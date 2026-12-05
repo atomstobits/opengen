@@ -530,7 +530,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           });
       }
       const server = new McpServer(
-        { name: mode === 'readonly' ? 'opengen-readonly' : 'opengen', version: '0.1.3' },
+        { name: mode === 'readonly' ? 'opengen-readonly' : 'opengen', version: '0.1.4' },
         {
           instructions: mode === 'readonly' ? readOnlyInstructions : fullInstructions,
           capabilities: {

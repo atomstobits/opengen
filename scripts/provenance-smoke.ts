@@ -350,7 +350,7 @@ export async function provenanceSmoke() {
       JSON.stringify({
         claim_version: 2,
         title: 'OpenGen synthetic C2PA smoke',
-        claim_generator_info: [{ name: 'OpenGen integration fixture', version: '0.1.3' }],
+        claim_generator_info: [{ name: 'OpenGen integration fixture', version: '0.1.4' }],
         assertions: [
           {
             label: 'c2pa.actions.v2',

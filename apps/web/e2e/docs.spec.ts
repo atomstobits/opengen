@@ -275,7 +275,7 @@ test('interactive OpenAPI explorer filters live spec endpoints, switches CodeTab
     route.fulfill({
       json: {
         openapi: '3.1.0',
-        info: { title: 'OpenGen API', version: '0.1.3' },
+        info: { title: 'OpenGen API', version: '0.1.4' },
         paths: {
           '/v1/models': {
             get: {

@@ -1252,7 +1252,7 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
     openapi: '3.1.0',
     info: {
       title: 'OpenGen API',
-      version: '0.1.3',
+      version: '0.1.4',
       description:
         'Regional image, video, and audio generation router. Public catalog discovery (GET /v1/models, GET /v1/pricing), stateless cost estimation (POST /v1/pricing/estimate), and zero-auth /mcp/readonly require no credentials or spend. Documented routes may not be executable; inspect route status, pricing, and privacy disclosures before submitting. Unknown provider acceptance must never trigger a blind paid retry. Responses on /v1/* emit IETF RateLimit and RateLimit-Policy headers (plus Retry-After on 429). Scheduled endpoint or version retirements follow RFC 8594 (Deprecation, Sunset, and Link rel="successor-version" headers); see /docs/versioning.',
       license: { name: 'Apache-2.0', identifier: 'Apache-2.0' },

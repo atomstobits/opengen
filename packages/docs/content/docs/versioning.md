@@ -20,10 +20,10 @@ mcpTopic: quickstart
 
 ## API versioning and schema contract
 
-OpenGen's Public Developer API is URL-versioned under **`/v1`** and documented by an authoritative OpenAPI **`3.1.0`** specification at **`GET /openapi.json`** (current contract version `0.1.3`, Apache-2.0 license).
+OpenGen's Public Developer API is URL-versioned under **`/v1`** and documented by an authoritative OpenAPI **`3.1.0`** specification at **`GET /openapi.json`** (current contract version `0.1.4`, Apache-2.0 license).
 
 - **Public surface size**: **24** public endpoints grouped across **6** tags (`models`, `pricing`, `generations`, `assets`, `webhooks`, `account`). Browse them interactively at [API Reference](/docs/api).
-- **Gateway liveness**: **`GET /health`** is unauthenticated, CORS-enabled, and served with `Cache-Control: no-store`, returning `{ "status": "ok", "database": <boolean>, "version": "0.1.3" }`.
+- **Gateway liveness**: **`GET /health`** is unauthenticated, CORS-enabled, and served with `Cache-Control: no-store`, returning `{ "status": "ok", "database": <boolean>, "version": "0.1.4" }`.
 
 ```bash tab="cURL"
 # Check liveness and current contract version

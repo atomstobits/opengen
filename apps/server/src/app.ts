@@ -359,7 +359,7 @@ export async function buildApp(options: AppOptions = {}) {
   app.get('/openapi.json', async () =>
     openApiDocument({ billing: billingAvailable, extensions: options.extensions }),
   );
-  app.get('/health', async () => ({ status: 'ok', database: !!options.engine, version: '0.1.3' }));
+  app.get('/health', async () => ({ status: 'ok', database: !!options.engine, version: '0.1.4' }));
   const discoveredModels = catalog.models.map((model) => ({
     ...model,
     generationProfiles: generationProfiles(model.id),

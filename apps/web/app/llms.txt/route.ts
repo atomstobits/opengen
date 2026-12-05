@@ -68,7 +68,7 @@ ${renderWhenToUseOpenGenMarkdown(origin)}
 - [Documentation hub](${canonicalUrl('/docs')}) ([Markdown](${canonicalUrl('/docs.md')}))
 - [Image-to-video walkthrough](${canonicalUrl('/docs/guides/image-to-video')}) ([Markdown](${canonicalUrl('/docs/guides/image-to-video.md')}))
 - [Agent setup and client support evidence](${canonicalUrl('/docs/clients')}) ([Markdown](${canonicalUrl('/docs/clients.md')}))
-- [OpenGen CLI on npm](${CLI_NPM_PACKAGE_URL}) (\`@opengen-dev/cli@0.1.3\`)
+- [OpenGen CLI on npm](${CLI_NPM_PACKAGE_URL}) (\`@opengen-dev/cli@0.1.4\`)
 
 ${agentEntry(origin)}
 ## Core links

@@ -209,7 +209,7 @@ export function parseOpenApiDocument(doc: unknown): {
   }
 
   return {
-    version: typeof info.version === 'string' ? info.version : '0.1.3',
+    version: typeof info.version === 'string' ? info.version : '0.1.4',
     specVersion: doc.openapi,
     description: typeof info.description === 'string' ? info.description : undefined,
     endpoints,

@@ -504,13 +504,13 @@ describe('portable private OpenGen CLI package', () => {
       expect(entry.mode).toBe(entry.name === 'package/bin/opengen.mjs' ? 0o755 : 0o644);
     }
     const checksum = await readFile(artifact.sha256Path, 'utf8');
-    expect(checksum.trim().split(/\s+/)).toEqual([digest(archive), 'opengen-cli-0.1.3.tgz']);
+    expect(checksum.trim().split(/\s+/)).toEqual([digest(archive), 'opengen-cli-0.1.4.tgz']);
     const manifest = JSON.parse(await readFile(artifact.manifestPath, 'utf8'));
     expect(manifest).toMatchObject({
       schemaVersion: 1,
       name: '@opengen-dev/cli',
-      version: '0.1.3',
-      tarball: { file: 'opengen-cli-0.1.3.tgz', sha256: digest(archive), size: archive.length },
+      version: '0.1.4',
+      tarball: { file: 'opengen-cli-0.1.4.tgz', sha256: digest(archive), size: archive.length },
     });
     expect(manifest.buildManifestSha256).toBe(
       digest(await readFile(join(artifact.packageDirectory, 'BUILD-MANIFEST.json'))),

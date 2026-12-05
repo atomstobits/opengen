@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
-const VERSION = '0.1.3';
+const VERSION = '0.1.4';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const destination = process.argv[2];
 if (!destination || !destination.endsWith('.tar.gz')) {

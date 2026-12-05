@@ -249,13 +249,13 @@ describe('fal/Replicate API & MCP parity upgrades', () => {
       transport: async () => undefined,
       request: async (url) => {
         forwardedUrl = String(url);
-        return Response.json({ status: 'ok', database: true, version: '0.1.3' });
+        return Response.json({ status: 'ok', database: true, version: '0.1.4' });
       },
     });
     const res = await forwarder(new Request('https://opengen.dev/health'), '/health');
     expect(res.status).toBe(200);
     expect(forwardedUrl).toBe('https://backend.example/health');
-    expect(await res.json()).toEqual({ status: 'ok', database: true, version: '0.1.3' });
+    expect(await res.json()).toEqual({ status: 'ok', database: true, version: '0.1.4' });
   });
 
   it('serves single-call GET /v1/models/{provider}/{model} across REST, Next.js fallback, OpenAPI, and SDK', async () => {
