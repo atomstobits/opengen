@@ -57,8 +57,11 @@ const EXCLUDED_CATALOG_PREFIXES = [
 
 const NEGOTIATED_HTML_SOURCES = [
   '/',
+  '/models',
   '/providers',
   '/pricing',
+  '/terms',
+  '/privacy',
   '/docs',
   '/docs/:slug((?!llms\\.txt$)(?!.*\\.md$)[^/]+)',
   '/docs/guides/:slug((?!.*\\.md$)[^/]+)',

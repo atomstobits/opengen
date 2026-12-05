@@ -20,8 +20,10 @@ OpenGen is an independent Apache-2.0 image, video, and audio API gateway. Do not
 
 ```sh
 npm run format:check
+npm run boundary:check
 npm run typecheck
 npm run catalog:check
+npm run docs:check
 npm test
 npm run test:sql
 npm run build

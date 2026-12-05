@@ -56,7 +56,7 @@ export function GET() {
 
   const text = `# OpenGen
 
-> Open-source, purely pay-as-you-go API and MCP gateway for image, video, and audio models (Seedance, GPT Image, Nano Banana, MiniMax, Gemini, Kling, Wan, Seedream, FLUX, and more) — no subscription, 0% markup on direct routes. Compare official providers (BytePlus, Google Gemini, OpenAI, Black Forest Labs / BFL, Alibaba Cloud, MiniMax, Kling AI, xAI) and multi-model aggregators (fal, Replicate, Runway, Pika) on source-linked published pricing and observed latency and reliability (keeping unknown rates and unmeasured metrics explicit). Every docs, client, provider${webEdition.features.pricingPage ? ', pricing,' : ','} and model series page also serves clean Markdown via \`.md\` URLs or \`Accept: text/markdown\`.
+> Open-source, purely pay-as-you-go API and MCP gateway for image, video, and audio models (Seedance, GPT Image, Nano Banana, MiniMax, Gemini, Kling, Wan, Seedream, FLUX, and more) — no subscription, 0% markup on direct routes. Compare official providers (BytePlus, Google Gemini, OpenAI, Black Forest Labs / BFL, Alibaba Cloud, MiniMax, Kling AI, xAI) and multi-model aggregators (fal, Replicate, Runway, Pika) on source-linked published pricing and observed latency and reliability (keeping unknown rates and unmeasured metrics explicit). Every docs, client, model catalog, provider${webEdition.features.pricingPage ? ', pricing,' : ','} and model series page also serves clean Markdown via \`.md\` URLs or \`Accept: text/markdown\`.
 
 ${renderWhenToUseOpenGenMarkdown(origin)}
 
@@ -74,7 +74,7 @@ ${agentEntry(origin)}
 ## Core links
 
 - [Home](${canonicalUrl('/')}) (supports \`Accept: text/markdown\`)
-- [Model catalog](${canonicalUrl('/models')})
+- [Model catalog](${canonicalUrl('/models')}) ([Markdown](${canonicalUrl('/models.md')}))
 - [Playground](${canonicalUrl('/playground')})
 - [Model providers](${canonicalUrl('/providers')}) ([Markdown](${canonicalUrl('/providers.md')}))
 - [Documentation hub](${canonicalUrl('/docs')}) ([Markdown](${canonicalUrl('/docs.md')}))

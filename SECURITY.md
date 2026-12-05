@@ -23,6 +23,6 @@ The installation token is a privileged operator bootstrap credential, not a shar
 
 ## Reporting and incident response
 
-Do not post secrets, private customer inputs or exploit details in a public issue. Use the repository's private security advisory/reporting channel when enabled; until then, contact a maintainer privately before sharing sensitive details.
+Do not post secrets, private customer inputs or exploit details in a public issue. Report vulnerabilities privately via GitHub Private Vulnerability Reporting on this repository (Security -> Advisories -> Report a vulnerability) rather than opening a public issue.
 
 If a credential is committed or exposed, revoke/rotate it first. Removing the current file does not revoke it or erase Git history, forks, build logs or caches. Follow the provider's incident procedures and document the affected scope without reproducing the key.

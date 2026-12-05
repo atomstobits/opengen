@@ -14,8 +14,6 @@ test-results/
 .DS_Store
 docs/evidence/
 .vercel/
-infra/.local/
-ee/infra/.local/
 *.pem
 *.key
 *-service-account.json

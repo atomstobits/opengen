@@ -37,6 +37,31 @@ function markdownResponse(
   return new NextResponse(body, { status, headers });
 }
 
+function respondFromMarkdownRoute(
+  upstream: Response,
+  method: string,
+  canonicalPath: string,
+): NextResponse {
+  const headers = new Headers(upstream.headers);
+  appendVaryToken(headers, 'Accept');
+  if (!headers.has('Link')) {
+    headers.set('Link', `<${canonicalUrl(canonicalPath)}>; rel="canonical"`);
+  }
+  if (method === 'HEAD') {
+    void upstream.body?.cancel().catch(() => {});
+    return new NextResponse(null, {
+      status: upstream.status,
+      statusText: upstream.statusText,
+      headers,
+    });
+  }
+  return new NextResponse(upstream.body, {
+    status: upstream.status,
+    statusText: upstream.statusText,
+    headers,
+  });
+}
+
 function htmlNotFoundResponse(method: string): NextResponse {
   const body =
     '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>404 — Not Found | OpenGen</title><meta name="robots" content="noindex, follow"></head><body><h1>404 — Not Found</h1><p><a href="/models">Browse the OpenGen model catalog</a></p></body></html>';
@@ -83,19 +108,23 @@ export function proxy(request: NextRequest): NextResponse {
     }
   }
 
-  if ((pathname === '/models' || pathname === '/models/') && searchParams.size > 0) {
-    const response = NextResponse.next();
-    response.headers.set('X-Robots-Tag', 'noindex, follow');
-    return response;
-  }
+  const isFilteredModelsQuery =
+    (pathname === '/models' || pathname === '/models/') && searchParams.size > 0;
 
   const markdownMatch = resolveMarkdownRoute(pathname, searchParams);
 
   if (markdownMatch) {
     if (markdownMatch.explicitMd || wantsMarkdown) {
+      if (markdownMatch.respond) {
+        return respondFromMarkdownRoute(
+          markdownMatch.respond(),
+          request.method,
+          markdownMatch.canonicalPath,
+        );
+      }
       return markdownResponse(markdownMatch.render(), request.method, 200, 'public, max-age=300', {
         canonicalPath: markdownMatch.canonicalPath,
-        noindex: markdownMatch.explicitMd,
+        noindex: markdownMatch.explicitMd || isFilteredModelsQuery,
       });
     }
     const seriesQuery = resolveSeriesVariantQuery(pathname, searchParams);
@@ -109,6 +138,9 @@ export function proxy(request: NextRequest): NextResponse {
     appendVaryToken(response.headers, 'Accept');
     if (pathname === '/') {
       response.headers.set('Link', `<${canonicalUrl('/')}>; rel="canonical"`);
+    }
+    if (isFilteredModelsQuery) {
+      response.headers.set('X-Robots-Tag', 'noindex, follow');
     }
     return response;
   }

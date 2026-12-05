@@ -7,5 +7,3 @@ playwright-report
 LICENSE
 apps/web/next-env.d.ts
 .vercel
-infra/.local
-ee/infra/.local

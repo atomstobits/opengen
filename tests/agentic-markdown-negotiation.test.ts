@@ -19,6 +19,8 @@ import {
 import { agentClients } from '../apps/web/app/docs/clients/clients';
 import { renderClientsHubMarkdown } from '../apps/web/app/docs/clients/client-markdown';
 import { GET as llmsGet } from '../apps/web/app/llms.txt/route';
+import { GET as privacyMdGet } from '../apps/web/app/privacy.md/route';
+import { GET as termsMdGet } from '../apps/web/app/terms.md/route';
 import { homeStructuredData, siteStructuredData } from '../apps/web/app/seo';
 
 const WEB_APP_DIR = resolve(process.cwd(), 'apps/web/app');
@@ -113,6 +115,7 @@ describe('Next.js 16 root proxy: homepage Markdown negotiation', () => {
     expect(body).toContain('https://opengen.dev/docs/llms.txt');
     expect(body).toContain('https://opengen.dev/llms-full.txt');
     expect(body).toContain('https://opengen.dev/models');
+    expect(body).toContain('https://opengen.dev/models.md');
     if (webEdition.features.pricingPage) {
       expect(body).toContain('https://opengen.dev/pricing');
     } else {
@@ -163,8 +166,11 @@ describe('Next.js 16 root proxy: homepage Markdown negotiation', () => {
     expect(varyHeader?.value).toContain('rsc');
     expect(varyHeader?.value).toContain('next-router-state-tree');
 
+    expect(configuredHeaders.some((rule) => rule.source === '/models')).toBe(true);
     expect(configuredHeaders.some((rule) => rule.source === '/providers')).toBe(true);
     expect(configuredHeaders.some((rule) => rule.source === '/pricing')).toBe(true);
+    expect(configuredHeaders.some((rule) => rule.source === '/terms')).toBe(true);
+    expect(configuredHeaders.some((rule) => rule.source === '/privacy')).toBe(true);
 
     const securityRule = configuredHeaders.find((rule) =>
       rule.headers.some((h) => h.key === 'Content-Security-Policy'),
@@ -283,7 +289,22 @@ describe('Next.js 16 root proxy: homepage Markdown negotiation', () => {
 
     const filteredModels = proxy(makeRequest('/models?modality=video', 'text/html'));
     expect(isPassThrough(filteredModels)).toBe(true);
+    expect(filteredModels.headers.get('vary')).toContain('Accept');
     expect(filteredModels.headers.get('x-robots-tag')).toBe('noindex, follow');
+
+    const filteredModelsMd = proxy(makeRequest('/models?modality=video', 'text/markdown'));
+    expect(filteredModelsMd.status).toBe(200);
+    expect(filteredModelsMd.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+    expect(filteredModelsMd.headers.get('vary')).toBe('Accept');
+    expect(filteredModelsMd.headers.get('link')).toBe(
+      '<https://opengen.dev/models>; rel="canonical"',
+    );
+    expect(filteredModelsMd.headers.get('x-robots-tag')).toBe('noindex, follow');
+
+    const modelsHtml = proxy(makeRequest('/models', 'text/html'));
+    expect(isPassThrough(modelsHtml)).toBe(true);
+    expect(modelsHtml.headers.get('vary')).toContain('Accept');
+    expect(modelsHtml.headers.get('x-robots-tag')).toBeNull();
 
     const explicitMdRes = proxy(makeRequest('/bytedance/seedance-2.5.md', 'text/html'));
     expect(explicitMdRes.status).toBe(200);
@@ -300,6 +321,149 @@ describe('Next.js 16 root proxy: homepage Markdown negotiation', () => {
     expect(negotiatedMdRes.headers.get('x-robots-tag')).toBeNull();
 
     expect(isPassThrough(proxy(makeRequest('/', 'text/markdown', 'POST')))).toBe(true);
+  });
+
+  it('serves /models.md and negotiates Accept: text/markdown on /models with HTML fallback', async () => {
+    const mdTwin = proxy(makeRequest('/models.md', 'text/html'));
+    expect(mdTwin.status).toBe(200);
+    expect(isPassThrough(mdTwin)).toBe(false);
+    expect(mdTwin.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+    expect(mdTwin.headers.get('vary')).toBe('Accept');
+    expect(mdTwin.headers.get('cache-control')).toBe('public, max-age=300');
+    expect(mdTwin.headers.get('link')).toBe('<https://opengen.dev/models>; rel="canonical"');
+    expect(mdTwin.headers.get('x-robots-tag')).toBe('noindex, follow');
+
+    const twinBody = await mdTwin.text();
+    expect(twinBody).toContain('# OpenGen AI Model Catalog');
+    expect(twinBody).toContain('## Agent Prompt');
+    expect(twinBody).toContain(`## Model Series (${modelSeries.length})`);
+    expect(twinBody).toContain(`## Exact Model Variants (${catalog.models.length})`);
+    for (const series of modelSeries) {
+      expect(twinBody, `missing series link ${series.id}`).toContain(
+        `https://opengen.dev/${series.id}.md`,
+      );
+      expect(twinBody, `missing series HTML link ${series.id}`).toContain(
+        `https://opengen.dev/${series.id})`,
+      );
+    }
+    for (const model of catalog.models) {
+      expect(twinBody, `missing exact variant ${model.id}`).toContain(`\`${model.id}\``);
+    }
+    expect(twinBody).not.toMatch(/\$0(?:\.0+)?\s*\//);
+    expect(twinBody).not.toMatch(/\?[^\s)]+\.md/);
+
+    const negotiated = proxy(makeRequest('/models', 'text/markdown'));
+    expect(negotiated.status).toBe(200);
+    expect(isPassThrough(negotiated)).toBe(false);
+    expect(negotiated.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+    expect(negotiated.headers.get('vary')).toBe('Accept');
+    expect(negotiated.headers.get('cache-control')).toBe('public, max-age=300');
+    expect(negotiated.headers.get('link')).toBe('<https://opengen.dev/models>; rel="canonical"');
+    expect(negotiated.headers.get('x-robots-tag')).toBeNull();
+    expect(await negotiated.text()).toBe(twinBody);
+
+    const headRes = proxy(makeRequest('/models', 'text/markdown', 'HEAD'));
+    expect(headRes.status).toBe(200);
+    expect(headRes.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+    expect(headRes.headers.get('vary')).toBe('Accept');
+    expect(Number(headRes.headers.get('content-length'))).toBe(
+      new TextEncoder().encode(twinBody).byteLength,
+    );
+    expect(await headRes.text()).toBe('');
+
+    const htmlRes = proxy(makeRequest('/models', 'text/html'));
+    expect(isPassThrough(htmlRes)).toBe(true);
+    expect(htmlRes.headers.get('vary')).toContain('Accept');
+  });
+
+  it('negotiates Accept: text/markdown on extensionless /terms and /privacy when hosted legal is enabled, preserving HTML fallback', async () => {
+    for (const [slug, twinHandler] of [
+      ['terms', termsMdGet],
+      ['privacy', privacyMdGet],
+    ] as const) {
+      const htmlRes = proxy(makeRequest(`/${slug}`, 'text/html'));
+      expect(isPassThrough(htmlRes), `HTML /${slug}`).toBe(true);
+      expect(htmlRes.headers.get('vary')).toContain('Accept');
+
+      const mdRes = proxy(makeRequest(`/${slug}`, 'text/markdown'));
+      if (webEdition.features.hostedLegal) {
+        expect(mdRes.status, `Markdown /${slug}`).toBe(200);
+        expect(isPassThrough(mdRes)).toBe(false);
+        expect(mdRes.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+        expect(mdRes.headers.get('vary')).toContain('Accept');
+        expect(mdRes.headers.get('cache-control')).toBe('no-store');
+        expect(mdRes.headers.get('link')).toBe(`<https://opengen.dev/${slug}>; rel="canonical"`);
+        expect(await mdRes.text()).toBe(await twinHandler().text());
+
+        const headRes = proxy(makeRequest(`/${slug}`, 'text/markdown', 'HEAD'));
+        expect(headRes.status, `HEAD /${slug}`).toBe(200);
+        expect(headRes.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+        expect(headRes.headers.get('vary')).toContain('Accept');
+        expect(await headRes.text()).toBe('');
+      } else {
+        expect(mdRes.status, `OSS 404 Markdown /${slug}`).toBe(404);
+        expect(mdRes.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+        expect(mdRes.headers.get('vary')).toBe('Accept');
+      }
+    }
+
+    // Exercise the hostedLegal=true negotiation path even when tests run under standalone OSS.
+    vi.resetModules();
+    try {
+      vi.doMock('@opengen/web-edition', () => ({
+        webEdition: {
+          ...webEdition,
+          edition: 'ee',
+          features: { ...webEdition.features, hostedLegal: true },
+          renderLegalMarkdown: (slug: 'terms' | 'privacy') =>
+            new Response(
+              `# OpenGen ${slug === 'terms' ? 'Terms of Service' : 'Privacy Notice'}\n`,
+              {
+                status: 200,
+                headers: {
+                  'Content-Type': 'text/markdown; charset=utf-8',
+                  'Cache-Control': 'no-store',
+                  'X-Content-Type-Options': 'nosniff',
+                  Link: `<https://opengen.dev/${slug}>; rel="canonical"`,
+                  'X-Robots-Tag': 'noindex, follow',
+                },
+              },
+            ),
+        },
+      }));
+      const { proxy: hostedProxy } = await import('../apps/web/proxy');
+
+      for (const [slug, heading] of [
+        ['terms', '# OpenGen Terms of Service'],
+        ['privacy', '# OpenGen Privacy Notice'],
+      ] as const) {
+        const mdRes = hostedProxy(makeRequest(`/${slug}`, 'text/markdown'));
+        expect(mdRes.status).toBe(200);
+        expect(isPassThrough(mdRes)).toBe(false);
+        expect(mdRes.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+        expect(mdRes.headers.get('vary')).toBe('Accept');
+        expect(mdRes.headers.get('cache-control')).toBe('no-store');
+        expect(mdRes.headers.get('link')).toBe(`<https://opengen.dev/${slug}>; rel="canonical"`);
+        expect(await mdRes.text()).toBe(`${heading}\n`);
+
+        const headRes = hostedProxy(makeRequest(`/${slug}`, 'text/markdown', 'HEAD'));
+        expect(headRes.status).toBe(200);
+        expect(headRes.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+        expect(headRes.headers.get('vary')).toBe('Accept');
+        expect(await headRes.text()).toBe('');
+
+        const htmlRes = hostedProxy(makeRequest(`/${slug}`, 'text/html'));
+        expect(isPassThrough(htmlRes)).toBe(true);
+        expect(htmlRes.headers.get('vary')).toContain('Accept');
+
+        // Explicit .md twin routes remain native App Router pass-through.
+        const nativeMd = hostedProxy(makeRequest(`/${slug}.md`, 'text/markdown'));
+        expect(isPassThrough(nativeMd)).toBe(true);
+      }
+    } finally {
+      vi.doUnmock('@opengen/web-edition');
+      vi.resetModules();
+    }
   });
 });
 
@@ -590,6 +754,7 @@ describe('/llms.txt and homepage JSON-LD enhancements', () => {
     expect(text).toContain('?expand=schemas');
     expect(text).toContain('DELETE /v1/assets?key=');
     expect(text).toContain('estimate_cost');
+    expect(text).toContain('https://opengen.dev/models.md');
     expect(text).toContain('https://opengen.dev/providers.md');
     if (webEdition.features.pricingPage) {
       expect(text).toContain('https://opengen.dev/pricing.md');
