@@ -58,6 +58,10 @@ The browser supports HttpOnly sessions; a self-hosted operator can bootstrap a s
 
 ## MCP
 
+[![OpenGen MCP server](https://glama.ai/mcp/servers/atomstobits/opengen/badges/score.svg)](https://glama.ai/mcp/servers/atomstobits/opengen)
+
+Browse OpenGen's MCP tools, inspect its Glama quality score, or test the hosted Streamable HTTP server online via [Glama MCP](https://glama.ai/mcp/servers/atomstobits/opengen) and [MCP Inspector](https://glama.ai/mcp/inspector).
+
 Try read-only model/pricing discovery with **zero login** via `https://opengen.dev/mcp/readonly` (or `http://127.0.0.1:4310/mcp/readonly` locally), or connect `https://opengen.dev/mcp` (or `http://127.0.0.1:4310/mcp`) with OAuth 2.1 DCR + PKCE or an OpenGen Bearer token to generate. Both endpoints support CORS (`Access-Control-Allow-Origin: *`) and default `curl`/`fetch` `Accept` headers (`*/*`, `application/json`, or omitted) without `406 Not Acceptable`.
 
 - **Zero-auth discovery (`/mcp/readonly`, unauthenticated — 4 public tools):** `tools/list` exposes only the 4 public discovery tools (`find_models`, `get_model`, `estimate_cost`, `search_docs`) plus public `opengen://` resources and prompts. Directly calling a workspace-private read tool without auth returns HTTP `401` with RFC 9728 `WWW-Authenticate` metadata pointing to `/.well-known/oauth-protected-resource/mcp/readonly` (`scope="read"`), and under-scoped tokens receive HTTP `403` `insufficient_scope`.
