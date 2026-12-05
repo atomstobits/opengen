@@ -32,6 +32,7 @@ jobs:
       TEST_NATIVE_POSTGRES: 1
       EXECUTION_NATIVE_DATABASE_URL: postgresql://opengen:test-only@127.0.0.1:5432/opengen_test
       NEXT_TELEMETRY_DISABLED: 1
+      OPENGEN_EDITION: oss
       OPENGEN_PUBLIC_URL: http://127.0.0.1:4320
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,47 +48,8 @@ jobs:
       - run: npm run catalog:check
       - run: npm run release:check
       - run: npm test -- --no-file-parallelism
-      - name: Qualify populated core upgrade and native backup/restore
-        if: hashFiles('ee/LICENSE') != ''
-        env:
-          OPENGEN_CORE_QUALIFICATION: '1'
-          TEST_DATABASE_URL: postgresql://opengen:test-only@127.0.0.1:5432/opengen_core_qualification_ci
-          OPENGEN_CORE_QUALIFICATION_PG_BIN: ${{ runner.temp }}/opengen-core-pg-tools
-        run: |
-          mkdir -p "$OPENGEN_CORE_QUALIFICATION_PG_BIN"
-          cat > "$OPENGEN_CORE_QUALIFICATION_PG_BIN/pg_dump" <<'DUMP'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          exec docker exec -i -e PGUSER -e PGPASSWORD -e PGDATABASE -e PGCONNECT_TIMEOUT '${{ job.services.postgres.id }}' pg_dump "$@"
-          DUMP
-          cat > "$OPENGEN_CORE_QUALIFICATION_PG_BIN/pg_restore" <<'RESTORE'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          exec docker exec -i -e PGUSER -e PGPASSWORD -e PGDATABASE -e PGCONNECT_TIMEOUT '${{ job.services.postgres.id }}' pg_restore "$@"
-          RESTORE
-          chmod 700 "$OPENGEN_CORE_QUALIFICATION_PG_BIN/pg_dump" "$OPENGEN_CORE_QUALIFICATION_PG_BIN/pg_restore"
-          docker exec -e PGPASSWORD=test-only '${{ job.services.postgres.id }}' psql -h 127.0.0.1 -U opengen -d opengen_test -v ON_ERROR_STOP=1 -c 'CREATE DATABASE opengen_core_qualification_ci'
-          node --import tsx ee/scripts/qualify-core-postgres.mjs
-          node node_modules/vitest/vitest.mjs run ee/tests/billing-migrations.test.ts ee/tests/terms-receipt-upgrade.test.ts ee/tests/staff-refund-live-upgrade.test.ts ee/tests/aged-cost-relief-upgrade.test.ts ee/tests/aged-cost-relief-native-tools.test.ts --no-file-parallelism
       - run: npm audit --omit=dev --audit-level=high
-      - name: Build web (OSS edition)
-        if: hashFiles('ee/LICENSE') != ''
-        env:
-          OPENGEN_EDITION: oss
-        run: |
-          rm -rf apps/web/.next
-          npm run build --workspace @media-router/web
-          rm -rf apps/web/.next
-      - name: Build workspace (EE edition)
-        if: hashFiles('ee/LICENSE') != ''
-        env:
-          OPENGEN_EDITION: ee
-        run: npm run build
-      - name: Build workspace (OSS edition)
-        if: hashFiles('ee/LICENSE') == ''
-        env:
-          OPENGEN_EDITION: oss
-        run: npm run build
+      - run: npm run build
       - name: Package standalone CLI without publishing
         run: npm run cli:package -- --repo-root "$GITHUB_WORKSPACE" --out-dir "$RUNNER_TEMP/opengen-cli-release"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -113,123 +75,20 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - run: npx playwright install --with-deps chrome
-      - name: Start local read-only catalog services (EE edition)
-        if: hashFiles('ee/LICENSE') != ''
-        env:
-          OPENGEN_EDITION: ee
-        run: |
-          npm run start --workspace @opengen/ee-server > /tmp/opengen-api.log 2>&1 &
-          npm run start --workspace @media-router/web > /tmp/opengen-web.log 2>&1 &
-          node scripts/wait-http.mjs http://127.0.0.1:4310/health http://127.0.0.1:4320
-      - name: Start local read-only catalog services (OSS edition)
-        if: hashFiles('ee/LICENSE') == ''
-        env:
-          OPENGEN_EDITION: oss
+      - name: Start local read-only catalog services
         run: |
           npm run dev:api > /tmp/opengen-api.log 2>&1 &
           npm run start --workspace @media-router/web > /tmp/opengen-web.log 2>&1 &
           node scripts/wait-http.mjs http://127.0.0.1:4310/health http://127.0.0.1:4320
-      - if: hashFiles('ee/LICENSE') != ''
-        env:
-          OPENGEN_EDITION: ee
-        run: |
-          npx playwright test --config apps/web/playwright.config.ts --workers=1
-          npx playwright test --config ee/tests/playwright.config.ts billing.spec.ts hero-comparison.spec.ts --workers=1
-          npx playwright test --config apps/web/onboarding.playwright.config.ts --project=phone --workers=1
-      - if: hashFiles('ee/LICENSE') == ''
-        env:
-          OPENGEN_EDITION: oss
-        run: |
+      - run: |
           npx playwright test --config apps/web/playwright.config.ts --workers=1
           npx playwright test --config apps/web/onboarding.playwright.config.ts --project=phone --workers=1
-      - name: Verify inactive Terms notice through the browser proxy
-        if: hashFiles('ee/LICENSE') != ''
-        run: |
-          TEST_PUBLIC_ORIGIN=http://127.0.0.1:4323 node --import tsx ee/tests/helpers/terms-browser-server.ts > /tmp/opengen-terms-fixture.log 2>&1 &
-          terms_fixture_pid=$!
-          MEDIA_ROUTER_API_URL=http://127.0.0.1:4313 OPENGEN_PUBLIC_URL=http://127.0.0.1:4323 node node_modules/next/dist/bin/next start apps/web --hostname 127.0.0.1 --port 4323 > /tmp/opengen-terms-web.log 2>&1 &
-          terms_web_pid=$!
-          trap 'kill "$terms_fixture_pid" "$terms_web_pid" 2>/dev/null || true' EXIT
-          node scripts/wait-http.mjs http://127.0.0.1:4313/health http://127.0.0.1:4323/terms
-          OPENGEN_TERMS_BROWSER_FIXTURE=1 PLAYWRIGHT_BASE_URL=http://127.0.0.1:4323 npx playwright test --config ee/tests/playwright.config.ts terms-login.spec.ts --workers=1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: browser-traces
-          path: |
-            apps/web/test-results
-            ee/tests/test-results
+          path: apps/web/test-results
           retention-days: 7
-  oss-export:
-    name: Verify exported OSS tree
-    if: github.repository != 'atomstobits/opengen'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      NEXT_TELEMETRY_DISABLED: 1
-      OPENGEN_EDITION: oss
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { fetch-depth: 0, persist-credentials: false }
-      - name: Check whether private ee/ edition is present
-        id: edition
-        run: |
-          if [ -f ee/LICENSE ]; then
-            echo "has_ee=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_ee=false" >> "$GITHUB_OUTPUT"
-          fi
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: steps.edition.outputs.has_ee == 'true'
-        with: { node-version: 22 }
-      - name: Export allowlisted OSS tree
-        if: steps.edition.outputs.has_ee == 'true'
-        run: node scripts/export-oss.mjs --out "$RUNNER_TEMP/opengen-oss" --clean
-      - name: Verify exported OSS tree without ee/ or internal/
-        if: steps.edition.outputs.has_ee == 'true'
-        working-directory: ${{ runner.temp }}/opengen-oss
-        run: |
-          ! test -d ee && ! test -d internal && ! test -d infra && ! test -d deploy/cloud
-          node -e '
-            const fs = require("node:fs");
-            const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
-            for (const [k, v] of Object.entries(lock.packages ?? {})) {
-              const name = String(v?.name ?? "");
-              if (
-                k === "ee" ||
-                k.startsWith("ee/") ||
-                k.includes("/ee/") ||
-                k.includes("node_modules/stripe") ||
-                k.includes("node_modules/@vercel/oidc") ||
-                k.includes("node_modules/@opengen/ee-") ||
-                name === "stripe" ||
-                name === "@vercel/oidc" ||
-                name.startsWith("@opengen/ee-")
-              ) {
-                throw new Error("Forbidden package-lock entry: " + k);
-              }
-            }
-          '
-          npm ci
-          npm run boundary:check
-          node scripts/build-onboarding.mjs --check
-          npm run docs:check
-          npm run format:check
-          npm run release:check
-          npm run typecheck
-          npm run catalog:check
-          npm run cli:package -- --repo-root "$RUNNER_TEMP/opengen-oss" --out-dir "$RUNNER_TEMP/opengen-oss-cli"
-          OPENGEN_EDITION=oss npm test -- --no-file-parallelism
-          OPENGEN_EDITION=oss npm run test:sql
-          OPENGEN_EDITION=oss npm run build --workspace @media-router/web
-      - name: Verify OSS server boot smoke
-        if: steps.edition.outputs.has_ee == 'true'
-        working-directory: ${{ runner.temp }}/opengen-oss
-        run: |
-          HOST=127.0.0.1 PORT=4319 OPENGEN_EDITION=oss node --import tsx apps/server/src/index.ts > /tmp/opengen-oss-server.log 2>&1 &
-          server_pid=$!
-          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
-          node scripts/wait-http.mjs http://127.0.0.1:4319/health
   secrets:
     runs-on: ubuntu-latest
     timeout-minutes: 5

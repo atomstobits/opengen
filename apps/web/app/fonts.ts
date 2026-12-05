@@ -23,7 +23,7 @@ export const jetbrainsMono = JetBrains_Mono({
 });
 
 export const geistPixel = localFont({
-  src: '../../../node_modules/@fontsource/geist-pixel/files/geist-pixel-latin-400-normal.woff2',
+  src: './fonts/geist-pixel-latin-400-normal.woff2',
   weight: '400',
   style: 'normal',
   display: 'swap',
