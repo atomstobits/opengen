@@ -348,6 +348,31 @@ it('returns JSON-RPC -32602 error for unknown MCP tools while preserving isError
     expect(privateRo.headers['www-authenticate']).toContain(
       'resource_metadata="https://opengen.dev/.well-known/oauth-protected-resource/mcp/readonly"',
     );
+    // Unknown tool with an unsupported MCP-Protocol-Version header must still be rejected with HTTP 400 by the transport.
+    const unsupportedVersion = await app.inject({
+      method: 'POST',
+      url: '/mcp/readonly',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json',
+        'mcp-protocol-version': '1999-01-01',
+      },
+      payload: {
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'tools/call',
+        params: { name: 'nonexistent_probe_tool', arguments: {} },
+      },
+    });
+    expect(unsupportedVersion.statusCode).toBe(400);
+    expect(unsupportedVersion.headers['cache-control']).toBe('no-store');
+    expect(unsupportedVersion.json()).toMatchObject({
+      jsonrpc: '2.0',
+      error: {
+        code: -32000,
+        message: expect.stringContaining('Unsupported protocol version'),
+      },
+    });
   } finally {
     await app.close();
   }

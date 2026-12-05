@@ -20,7 +20,10 @@ export { normalizeMcpAcceptHeader } from '@media-router/contracts';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import {
+  SUPPORTED_PROTOCOL_VERSIONS,
+  type CallToolResult,
+} from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import {
   catalog,
@@ -137,6 +140,12 @@ const workspaceReadOnlyToolNames = new Set([
   'jobs_list',
   'assets_list',
 ]);
+
+function hasUnsupportedMcpProtocolVersion(header: string | string[] | undefined): boolean {
+  if (header === undefined) return false;
+  const value = Array.isArray(header) ? header.join(', ') : header;
+  return !SUPPORTED_PROTOCOL_VERSIONS.includes(value);
+}
 
 function isJsonRpcId(value: unknown): value is string | number | null {
   return typeof value === 'string' || typeof value === 'number' || value === null;
@@ -2104,13 +2113,15 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         );
       }
 
-      const unknownToolError = buildUnknownToolJsonRpcError(request.body, registeredToolNames);
-      if (unknownToolError) {
-        return reply
-          .code(200)
-          .header('Cache-Control', 'no-store')
-          .header('Vary', 'Authorization')
-          .send(unknownToolError);
+      if (!hasUnsupportedMcpProtocolVersion(request.headers['mcp-protocol-version'])) {
+        const unknownToolError = buildUnknownToolJsonRpcError(request.body, registeredToolNames);
+        if (unknownToolError) {
+          return reply
+            .code(200)
+            .header('Cache-Control', 'no-store')
+            .header('Vary', 'Authorization')
+            .send(unknownToolError);
+        }
       }
 
       const normalizedAccept = normalizeMcpAcceptHeader(request.raw.headers.accept);
