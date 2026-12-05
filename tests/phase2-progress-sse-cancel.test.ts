@@ -42,7 +42,12 @@ const engines: ReturnType<typeof createEngine>[] = [];
 const isolatedDatabases: Awaited<ReturnType<typeof isolatedEngineDatabase>>[] = [];
 
 afterEach(async () => {
-  await Promise.all(apps.splice(0).map((app) => app.close()));
+  await Promise.all(
+    apps.splice(0).map((app) => {
+      app.server.closeAllConnections?.();
+      return app.close();
+    }),
+  );
   await Promise.all(
     engines
       .splice(0)
@@ -1259,6 +1264,7 @@ describe('WS 2.2 — Bounded SSE Status Stream, Proxy, and MCP Progress Notifica
     expect(qZeroRes.headers.get('content-type')).toContain('application/json');
     expect(qZeroRes.headers.get('cache-control')).toContain('no-store');
     expect(qZeroRes.headers.get('vary')).toContain('Authorization');
+    await qZeroRes.body?.cancel();
 
     // 2. Client with Accept: text/event-stream + _meta.progressToken on job_get(waitMs) -> SSE with notifications/progress!
     f.setOnQuery((count) => {

@@ -74,6 +74,10 @@ it('adds a private MCP result card and links only to the authorized job lookup',
     });
     expect(JSON.stringify(resource)).not.toContain(video.url);
     expect((resource as { text: string }).text).toContain('/^\\d{4}-\\d{2}-\\d{2}$/');
+    expect((resource as { text: string }).text).toContain(
+      '<meta name="color-scheme" content="light dark">',
+    );
+    expect((resource as { text: string }).text).toContain('@media (prefers-color-scheme: light)');
 
     const request = { name: 'job_get', arguments: { id } };
     const visible = await owner.callTool(request);
@@ -228,6 +232,148 @@ it('promotes verified first-party /media capability URLs in MCP job_get and allo
     });
   } finally {
     await owner.close();
+    await app.close();
+  }
+});
+
+it('returns JSON-RPC -32602 error for unknown MCP tools while preserving isError tool results for invalid arguments and 401 for private readonly tools', async () => {
+  const accounts = {
+    authenticate: async (token: string) =>
+      token === 'owner-fixture' ? { workspaceId: 'owner', scopes: ['read', 'generate'] } : null,
+  } as unknown as AccountStore;
+  const engine: EngineLike = {
+    accounts,
+    getExecutableRouteIds: () => [],
+    submit: async () => {
+      throw new Error('unused');
+    },
+    getJob: async () => null,
+    listJobs: async () => [],
+    cancel: async () => {
+      throw new Error('unused');
+    },
+    getBalance: async () => ({ availableMicros: 0, reservedMicros: 0, currency: 'USD' }),
+    routeMetrics: async () => [],
+  };
+  const app = await buildApp({
+    engine,
+    publicUrl: 'https://opengen.dev',
+    env: { NODE_ENV: 'test' },
+  });
+  try {
+    // Unknown tool on zero-auth /mcp/readonly returns JSON-RPC error -32602 with no-store and CORS.
+    const unknownRo = await app.inject({
+      method: 'POST',
+      url: '/mcp/readonly',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      payload: {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'nonexistent_probe_tool', arguments: {} },
+      },
+    });
+    expect(unknownRo.statusCode).toBe(200);
+    expect(unknownRo.headers['cache-control']).toBe('no-store');
+    expect(unknownRo.headers['access-control-allow-origin']).toBe('*');
+    expect(unknownRo.json()).toEqual({
+      jsonrpc: '2.0',
+      id: 1,
+      error: {
+        code: -32602,
+        message: 'Unknown tool: nonexistent_probe_tool',
+      },
+    });
+
+    // Unknown tool on authenticated /mcp also returns JSON-RPC error -32602.
+    const unknownFull = await app.inject({
+      method: 'POST',
+      url: '/mcp',
+      headers: {
+        authorization: 'Bearer owner-fixture',
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      payload: {
+        jsonrpc: '2.0',
+        id: 'probe-2',
+        method: 'tools/call',
+        params: { name: 'does_not_exist', arguments: {} },
+      },
+    });
+    expect(unknownFull.statusCode).toBe(200);
+    expect(unknownFull.json()).toEqual({
+      jsonrpc: '2.0',
+      id: 'probe-2',
+      error: {
+        code: -32602,
+        message: 'Unknown tool: does_not_exist',
+      },
+    });
+
+    // Registered tool with invalid arguments still returns CallToolResult with isError: true.
+    const badArgs = await app.inject({
+      method: 'POST',
+      url: '/mcp/readonly',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      payload: {
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'get_model', arguments: {} },
+      },
+    });
+    expect(badArgs.statusCode).toBe(200);
+    const badArgsBody = badArgs.json() as {
+      result?: { isError?: boolean; content?: Array<{ text?: string }> };
+      error?: unknown;
+    };
+    expect(badArgsBody.error).toBeUndefined();
+    expect(badArgsBody.result?.isError).toBe(true);
+    expect(badArgsBody.result?.content?.[0]?.text).toBeTruthy();
+
+    // Workspace-private read tool on unauthenticated /mcp/readonly still fails closed with HTTP 401.
+    const privateRo = await app.inject({
+      method: 'POST',
+      url: '/mcp/readonly',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      payload: {
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: { name: 'balance', arguments: {} },
+      },
+    });
+    expect(privateRo.statusCode).toBe(401);
+    expect(privateRo.headers['www-authenticate']).toContain(
+      'resource_metadata="https://opengen.dev/.well-known/oauth-protected-resource/mcp/readonly"',
+    );
+    // Unknown tool with an unsupported MCP-Protocol-Version header must still be rejected with HTTP 400 by the transport.
+    const unsupportedVersion = await app.inject({
+      method: 'POST',
+      url: '/mcp/readonly',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json',
+        'mcp-protocol-version': '1999-01-01',
+      },
+      payload: {
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'tools/call',
+        params: { name: 'nonexistent_probe_tool', arguments: {} },
+      },
+    });
+    expect(unsupportedVersion.statusCode).toBe(400);
+    expect(unsupportedVersion.headers['cache-control']).toBe('no-store');
+    expect(unsupportedVersion.json()).toMatchObject({
+      jsonrpc: '2.0',
+      error: {
+        code: -32000,
+        message: expect.stringContaining('Unsupported protocol version'),
+      },
+    });
+  } finally {
     await app.close();
   }
 });

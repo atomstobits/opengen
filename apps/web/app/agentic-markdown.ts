@@ -789,9 +789,12 @@ Full OpenAPI 3.1 specification: [${base}/openapi.json](${base}/openapi.json) · 
 - [OpenAPI 3.1 Specification](${base}/openapi.json)
 - [Documentation Hub](${base}/docs) ([Markdown](${base}/docs.md))
 - [Interactive API Reference](${base}/docs/api) ([Markdown](${base}/docs/api.md))
+- [API Versioning & Deprecation Policy](${base}/docs/versioning) ([Markdown](${base}/docs/versioning.md))
 - [Agent Clients & Setup Evidence](${base}/docs/clients) ([Markdown](${base}/docs/clients.md))
 - [Image-to-Video Guide](${base}/docs/guides/image-to-video) ([Markdown](${base}/docs/guides/image-to-video.md))
 - [Model Catalog](${base}/models)
+- [Interactive Playground](${base}/playground)
+- [Self-Serve Sign In](${base}/auth/login) · [Workspace API Keys](${base}/app/keys)
 - [Model Providers](${base}/providers) ([Markdown](${base}/providers.md))${
     webEdition.features.pricingPage
       ? `\n- [Pricing & BYOK](${base}/pricing) ([Markdown](${base}/pricing.md))`
@@ -1035,7 +1038,8 @@ Fetch the live OpenAPI 3.1 specification at ${base}/openapi.json (summarized at 
 - **OpenAPI 3.1 JSON:** [${base}/openapi.json](${base}/openapi.json)
 - **Authentication:** Send \`Authorization: Bearer <token>\` using a scoped workspace API key (\`/app/keys\`) or OAuth 2.1 DCR + PKCE token. Never send raw upstream provider keys as OpenGen bearer tokens. Public catalog, pricing, schema, JWKS, and health endpoints require no authentication.
 - **Caching & CORS:** Unauthenticated \`200 OK\` \`GET\`/\`HEAD\` catalog and \`/openapi.json\` responses return \`Cache-Control: public, max-age=60, s-maxage=300\` and \`Access-Control-Allow-Origin: *\`. Authenticated, cookie-bearing, private, and error responses always return \`Cache-Control: no-store\`.
-- **Rate Limits:** \`/v1/*\` responses include standard RFC \`RateLimit-Policy\` and \`RateLimit\` headers so agents and clients can self-throttle, plus \`Retry-After\` on \`429 Too Many Requests\`.
+- **Rate Limits:** Non-\`OPTIONS\` responses on \`/v1\`, \`/v1/*\`, \`/openapi.json\`, and \`/health\` include standard RFC \`RateLimit-Policy\` and \`RateLimit\` headers so agents and clients can self-throttle, plus \`Retry-After\` on \`429 Too Many Requests\`.
+- **Versioning & Deprecation:** Breaking contract changes move to a new major URL prefix (\`/v2\`). Scheduled retirements follow RFC 8594 / RFC 9745 (\`Deprecation\`, \`Sunset\`, and \`Link rel="successor-version"\` headers with a minimum 30-day advance notice window for non-security breaking removals); see [Versioning, Deprecation & HTTP Contracts](${base}/docs/versioning.md).
 - **Idempotency & Safety:** Persist a unique \`Idempotency-Key\` (1–200 chars) alongside the exact request before calling \`POST /v1/generations\`. Never invent a new key after a timeout or uncertain acceptance; recover read-only via \`GET /v1/generations/lookup?idempotencyKey=...\`.
 
 ## Endpoints by Tag (${endpoints.length} endpoints)
@@ -1062,6 +1066,7 @@ curl -fsS -X POST "${base}/v1/pricing/estimate" \\
 - [Private Workspace Assets](${base}/docs/assets.md)
 - [Ed25519 Webhooks](${base}/docs/webhooks.md)
 - [Errors & Recovery](${base}/docs/errors.md)
+- [Versioning, Deprecation & HTTP Contracts](${base}/docs/versioning.md)
 `;
 }
 

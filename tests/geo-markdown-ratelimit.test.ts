@@ -15,6 +15,7 @@ import { agentEntry } from '@media-router/contracts';
 import { DOC_PAGES } from '@media-router/docs';
 import { webEdition } from '@opengen/web-edition';
 import { buildApp } from '../apps/server/src/app.js';
+import { openApiDocument } from '../apps/server/src/openapi.js';
 import { PUBLIC_CORS_EXPOSE_HEADERS } from '../apps/server/src/public-http.js';
 import {
   formatRateLimitHeader,
@@ -30,8 +31,12 @@ import {
 } from '../apps/web/app/agentic-markdown';
 import { agentClients } from '../apps/web/app/docs/clients/clients';
 import { GET as docsLlmsGet } from '../apps/web/app/docs/llms.txt/route';
+import { GET as healthGet } from '../apps/web/app/health/route';
 import { GET as llmsFullGet } from '../apps/web/app/llms-full.txt/route';
 import { GET as llmsGet } from '../apps/web/app/llms.txt/route';
+import { GET as openapiGet } from '../apps/web/app/openapi.json/route';
+import { GET as v1RootGet } from '../apps/web/app/v1/route';
+import { GET as v1CatchAllGet } from '../apps/web/app/v1/[...path]/route';
 import { localCatalog } from '../apps/web/app/native-gateway';
 import { applyPublicEdgeHeaders, createForwarder } from '../apps/web/app/proxy';
 import {
@@ -45,7 +50,10 @@ import {
 import sitemap from '../apps/web/app/sitemap';
 import { proxy } from '../apps/web/proxy';
 
-const activeApps: Array<{ close(): Promise<void> }> = [];
+const activeApps: Array<{
+  close(): Promise<void>;
+  server?: { closeAllConnections?: () => void };
+}> = [];
 
 function makeRequest(path: string, accept?: string, method = 'GET'): NextRequest {
   const headers = new Headers();
@@ -60,7 +68,12 @@ function isPassThrough(response: Response): boolean {
 beforeEach(() => vi.stubEnv('OPENGEN_PUBLIC_URL', 'https://opengen.dev'));
 afterEach(() => vi.unstubAllEnvs());
 afterAll(async () => {
-  await Promise.all(activeApps.map((app) => app.close()));
+  await Promise.all(
+    activeApps.map((app) => {
+      app.server?.closeAllConnections?.();
+      return app.close();
+    }),
+  );
 });
 
 describe('Sitewide .md twins and Accept: text/markdown negotiation', () => {
@@ -793,5 +806,116 @@ describe('RFC RateLimit & RateLimit-Policy headers on REST API and web proxy', (
       headers: { authorization: 'Bearer test-token-0002' },
     });
     expect(afterRollover.headers['ratelimit']).toBe('"v1-read";r=119;t=60');
+  });
+
+  it('publishes OpenAPI servers, tags, and header references and emits RateLimit headers on /openapi.json, /health, /v1, and /v1 404s', async () => {
+    const spec = openApiDocument({ publicUrl: 'https://opengen.dev' });
+    expect(spec.servers).toEqual([
+      { url: 'https://opengen.dev', description: 'OpenGen Production API' },
+    ]);
+    expect(spec.tags.map((tag) => tag.name)).toEqual([
+      'models',
+      'pricing',
+      'generations',
+      'assets',
+      'webhooks',
+      'account',
+    ]);
+    expect(spec.externalDocs).toEqual({
+      description: 'API versioning, deprecation, and RFC 8594 Sunset policy',
+      url: 'https://opengen.dev/docs/versioning',
+    });
+
+    const modelsGetResponses = (
+      spec.paths['/v1/models'] as Record<
+        string,
+        { responses: Record<string, { headers?: Record<string, unknown> }> }
+      >
+    ).get!.responses;
+    expect(modelsGetResponses['200']?.headers).toMatchObject({
+      RateLimit: { $ref: '#/components/headers/RateLimit' },
+      'RateLimit-Policy': { $ref: '#/components/headers/RateLimit-Policy' },
+      Deprecation: { $ref: '#/components/headers/Deprecation' },
+      Sunset: { $ref: '#/components/headers/Sunset' },
+    });
+    expect(modelsGetResponses['429']?.headers).toMatchObject({
+      'Retry-After': { $ref: '#/components/headers/Retry-After' },
+      RateLimit: { $ref: '#/components/headers/RateLimit' },
+      'RateLimit-Policy': { $ref: '#/components/headers/RateLimit-Policy' },
+    });
+
+    const app = await buildApp({ publicUrl: 'https://opengen.dev' });
+    activeApps.push(app);
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    vi.stubEnv('MEDIA_ROUTER_API_URL', app.listeningOrigin);
+
+    // Direct Fastify /openapi.json keeps stateless RateLimit headers & public CDN caching.
+    const directSpec1 = await app.inject({ method: 'GET', url: '/openapi.json' });
+    const directSpec2 = await app.inject({ method: 'GET', url: '/openapi.json' });
+    expect(directSpec1.statusCode).toBe(200);
+    expect(directSpec1.headers['cache-control']).toBe('public, max-age=60, s-maxage=300');
+    expect(directSpec1.headers['ratelimit-policy']).toBe('"public-read";q=300;w=60');
+    expect(directSpec1.headers['ratelimit']).toBe('"public-read";r=300;t=60');
+    expect(directSpec2.headers['ratelimit']).toBe('"public-read";r=300;t=60');
+    expect(directSpec1.json().servers).toEqual([
+      { url: 'https://opengen.dev', description: 'OpenGen Production API' },
+    ]);
+
+    // Edge /openapi.json preserves CDN cache + stateless RateLimit headers.
+    const edgeSpec = await openapiGet(new Request('https://opengen.dev/openapi.json'));
+    expect(edgeSpec.status).toBe(200);
+    expect(edgeSpec.headers.get('cache-control')).toBe('public, max-age=60, s-maxage=300');
+    expect(edgeSpec.headers.get('ratelimit-policy')).toBe('"public-read";q=300;w=60');
+    expect(edgeSpec.headers.get('ratelimit')).toBe('"public-read";r=300;t=60');
+    await edgeSpec.body?.cancel();
+
+    // Direct & edge /health stay strictly no-store and emit RateLimit headers.
+    const directHealth = await app.inject({ method: 'GET', url: '/health' });
+    expect(directHealth.statusCode).toBe(200);
+    expect(directHealth.headers['cache-control']).toBe('no-store');
+    expect(directHealth.headers['ratelimit-policy']).toBe('"public-read";q=300;w=60');
+    expect(directHealth.headers['ratelimit']).toMatch(/^"public-read";r=\d+;t=\d+$/);
+
+    const edgeHealth = await healthGet(new Request('https://opengen.dev/health'));
+    expect(edgeHealth.status).toBe(200);
+    expect(edgeHealth.headers.get('cache-control')).toBe('no-store');
+    expect(edgeHealth.headers.get('ratelimit-policy')).toBe('"public-read";q=300;w=60');
+    expect(edgeHealth.headers.get('ratelimit')).toMatch(/^"public-read";r=\d+;t=\d+$/);
+    await edgeHealth.body?.cancel();
+
+    // Edge /v1 and /v1/nonexistent return JSON 404 with no-store and RFC RateLimit headers (no wildcard CORS).
+    const v1Root = await v1RootGet(new Request('https://opengen.dev/v1'));
+    expect(v1Root.status).toBe(404);
+    expect(v1Root.headers.get('content-type')).toContain('application/json');
+    expect(v1Root.headers.get('cache-control')).toBe('no-store');
+    expect(v1Root.headers.get('access-control-allow-origin')).toBeNull();
+    expect(v1Root.headers.get('ratelimit-policy')).toBe('"public-read";q=300;w=60');
+    expect(v1Root.headers.get('ratelimit')).toBe('"public-read";r=300;t=60');
+    await v1Root.body?.cancel();
+
+    const v1Missing = await v1CatchAllGet(
+      new Request('https://opengen.dev/v1/nonexistent-endpoint-check'),
+    );
+    expect(v1Missing.status).toBe(404);
+    expect(v1Missing.headers.get('content-type')).toContain('application/json');
+    expect(v1Missing.headers.get('cache-control')).toBe('no-store');
+    expect(v1Missing.headers.get('access-control-allow-origin')).toBeNull();
+    expect(v1Missing.headers.get('ratelimit-policy')).toBe('"public-read";q=300;w=60');
+    expect(v1Missing.headers.get('ratelimit')).toBe('"public-read";r=300;t=60');
+    await v1Missing.body?.cancel();
+
+    // Discovery surfaces link /docs/versioning and /app/keys honestly without false sandbox claims.
+    const rootLlmsText = await llmsGet().text();
+    expect(rootLlmsText).toContain('https://opengen.dev/docs/versioning');
+    expect(rootLlmsText).toContain('https://opengen.dev/app/keys');
+    expect(rootLlmsText.toLowerCase()).not.toContain('sandbox');
+
+    const docsLlmsText = await docsLlmsGet().text();
+    expect(docsLlmsText).toContain('https://opengen.dev/docs/versioning.md');
+
+    const homeMd = await proxy(makeRequest('/', 'text/markdown')).text();
+    expect(homeMd).toContain('https://opengen.dev/docs/versioning');
+    expect(homeMd).toContain('https://opengen.dev/app/keys');
+    expect(homeMd).toContain('https://opengen.dev/playground');
   });
 });

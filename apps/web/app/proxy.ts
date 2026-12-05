@@ -50,6 +50,48 @@ function allowsPublicCorsPassthrough(pathname: string): boolean {
   return OAUTH_AND_WELL_KNOWN_CORS_PATHS.has(pathname) || publicCorsAllowMethods(pathname) !== null;
 }
 
+function isRateLimitAnnotatedEdgePath(pathname: string): boolean {
+  return (
+    pathname === '/v1' ||
+    pathname.startsWith('/v1/') ||
+    pathname === '/openapi.json' ||
+    pathname === '/health'
+  );
+}
+
+function applyFallbackRateLimitHeaders(
+  request: Request,
+  response: Response,
+  pathname: string,
+  headers: Headers,
+): boolean {
+  if (!isRateLimitAnnotatedEdgePath(pathname) || request.method === 'OPTIONS') return false;
+  const hasAuthOrCookie = request.headers.has('authorization') || request.headers.has('cookie');
+  const policy =
+    pathname === '/v1/pricing/estimate' && request.method === 'POST'
+      ? { name: 'public-estimate', quota: 120, windowSeconds: 60 }
+      : ['GET', 'HEAD'].includes(request.method)
+        ? hasAuthOrCookie
+          ? { name: 'v1-read', quota: 120, windowSeconds: 60 }
+          : { name: 'public-read', quota: 300, windowSeconds: 60 }
+        : { name: 'v1-write', quota: 60, windowSeconds: 60 };
+  let mutated = false;
+  if (!headers.has('ratelimit-policy')) {
+    headers.set('ratelimit-policy', `"${policy.name}";q=${policy.quota};w=${policy.windowSeconds}`);
+    mutated = true;
+  }
+  if (!headers.has('ratelimit')) {
+    const retryAfterRaw = headers.get('retry-after')?.trim() ?? '';
+    const retryAfterSec = /^\d+$/.test(retryAfterRaw) ? Number(retryAfterRaw) : undefined;
+    const remaining = response.status === 429 ? 0 : policy.quota;
+    const resetSec =
+      response.status === 429 ? (retryAfterSec ?? policy.windowSeconds) : policy.windowSeconds;
+    headers.set('ratelimit', `"${policy.name}";r=${remaining};t=${resetSec}`);
+    mutated = true;
+  }
+  return mutated;
+}
+
 export function applyPublicEdgeHeaders(request: Request, response: Response): Response {
   const pathname = new URL(request.url).pathname;
   const cors = publicCorsHeaders(pathname);
@@ -59,9 +101,11 @@ export function applyPublicEdgeHeaders(request: Request, response: Response): Re
     existingCache && /(?:^|,)\s*no-store\s*(?:,|$)/i.test(existingCache),
   );
   if (!cors && !cacheablePath) {
-    if (response.status === 200 || existingHasNoStore) return response;
+    const needsNoStore = response.status !== 200 && !existingHasNoStore;
     const headers = new Headers(response.headers);
-    headers.set('cache-control', 'no-store');
+    if (needsNoStore) headers.set('cache-control', 'no-store');
+    const addedRateLimit = applyFallbackRateLimitHeaders(request, response, pathname, headers);
+    if (!needsNoStore && !addedRateLimit) return response;
     return new Response(
       request.method === 'HEAD' || [204, 205, 304].includes(response.status) ? null : response.body,
       { status: response.status, statusText: response.statusText, headers },
@@ -99,30 +143,7 @@ export function applyPublicEdgeHeaders(request: Request, response: Response): Re
     if (!existingHasNoStore) headers.set('cache-control', 'no-store');
   }
 
-  if ((pathname === '/v1' || pathname.startsWith('/v1/')) && request.method !== 'OPTIONS') {
-    const policy =
-      pathname === '/v1/pricing/estimate' && request.method === 'POST'
-        ? { name: 'public-estimate', quota: 120, windowSeconds: 60 }
-        : ['GET', 'HEAD'].includes(request.method)
-          ? hasAuthOrCookie
-            ? { name: 'v1-read', quota: 120, windowSeconds: 60 }
-            : { name: 'public-read', quota: 300, windowSeconds: 60 }
-          : { name: 'v1-write', quota: 60, windowSeconds: 60 };
-    if (!headers.has('ratelimit-policy')) {
-      headers.set(
-        'ratelimit-policy',
-        `"${policy.name}";q=${policy.quota};w=${policy.windowSeconds}`,
-      );
-    }
-    if (!headers.has('ratelimit')) {
-      const retryAfterRaw = headers.get('retry-after')?.trim() ?? '';
-      const retryAfterSec = /^\d+$/.test(retryAfterRaw) ? Number(retryAfterRaw) : undefined;
-      const remaining = response.status === 429 ? 0 : policy.quota;
-      const resetSec =
-        response.status === 429 ? (retryAfterSec ?? policy.windowSeconds) : policy.windowSeconds;
-      headers.set('ratelimit', `"${policy.name}";r=${remaining};t=${resetSec}`);
-    }
-  }
+  applyFallbackRateLimitHeaders(request, response, pathname, headers);
 
   return new Response(
     request.method === 'HEAD' || [204, 205, 304].includes(response.status) ? null : response.body,

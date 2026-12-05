@@ -115,17 +115,28 @@ interface AdvisoryWindow {
   resetAtMs: number;
 }
 
+function isRateLimitAnnotatedPath(pathname: string): boolean {
+  return (
+    pathname === '/v1' ||
+    pathname.startsWith('/v1/') ||
+    pathname === '/openapi.json' ||
+    pathname === '/health'
+  );
+}
+
 /**
- * Registers standard RFC `RateLimit-Policy` and `RateLimit` headers on `/v1/*` REST API
- * responses without altering `Cache-Control`, `Retry-After`, or CORS semantics.
+ * Registers standard RFC `RateLimit-Policy` and `RateLimit` headers on `/v1`, `/v1/*`,
+ * `/openapi.json`, and `/health` REST API responses without altering `Cache-Control`,
+ * `Retry-After`, or CORS semantics.
  *
  * - When a route-specific rate limiter (such as `@fastify/rate-limit` on `/v1/billing/trial-credit`)
  *   sets `x-ratelimit-*` headers, the real enforced quota/remaining/reset counts are emitted verbatim.
  * - On `429 Too Many Requests`, `r=0` and `t=<Retry-After>` are emitted while preserving `Retry-After`.
- * - On unauthenticated public CDN-cacheable `/v1/*` GET/HEAD responses, stateless documented policy
- *   headers are emitted so zero per-caller state can ever leak into a shared CDN cache.
- * - On non-cacheable authenticated or mutating `/v1/*` responses (already `no-store`), a bounded
- *   in-memory advisory window reports remaining quota and reset seconds so agents can self-throttle.
+ * - On unauthenticated public CDN-cacheable `GET`/`HEAD` responses (`/openapi.json`, `/v1/models*`,
+ *   `/v1/collections*`, `/v1/routes`, `/v1/pricing`), stateless documented policy headers are emitted
+ *   so zero per-caller state can ever leak into a shared CDN cache.
+ * - On non-cacheable authenticated, mutating, error, or `/health` responses (already `no-store`),
+ *   a bounded in-memory advisory window reports remaining quota and reset seconds so agents can self-throttle.
  */
 export function registerRateLimitHeaders(
   app: FastifyInstance,
@@ -183,7 +194,7 @@ export function registerRateLimitHeaders(
   app.addHook('onSend', async (request, reply, payload) => {
     if (reply.sent || reply.raw.headersSent) return payload;
     const pathname = request.url.split('?')[0] ?? '';
-    if (pathname !== '/v1' && !pathname.startsWith('/v1/')) return payload;
+    if (!isRateLimitAnnotatedPath(pathname)) return payload;
     if (request.method === 'OPTIONS') return payload;
 
     const hasPolicyHeader = reply.getHeader('ratelimit-policy') !== undefined;

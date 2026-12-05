@@ -2031,6 +2031,7 @@ export function Footer() {
           <AppLink href="/docs">Documentation</AppLink>
           <AppLink href="/docs/clients">Agent clients</AppLink>
           <AppLink href="/docs/api">API explorer</AppLink>
+          <AppLink href="/docs/versioning">Versioning &amp; deprecation</AppLink>
           <a href="/docs/llms.txt">docs/llms.txt</a>
           <a href="/llms.txt">llms.txt</a>
           <a href="/skill.md">skill.md</a>
@@ -2039,6 +2040,7 @@ export function Footer() {
         <div className="footer-col">
           <span className="footer-col-title">Workspace</span>
           <AppLink href="/app">Dashboard</AppLink>
+          <AppLink href="/app/keys">API keys</AppLink>
           {billing && <AppLink href="/billing">Credit &amp; billing</AppLink>}
           <AppLink href="/app/providers">Provider keys</AppLink>
           {feedback && <AppLink href="/feedback">Private feedback</AppLink>}
