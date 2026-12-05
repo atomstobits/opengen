@@ -32,13 +32,15 @@ import {
   routeResolutionsForOperation,
   sortOperations,
   variantHasFeatureDistinctions,
-  type Catalog,
-  type Deployment,
-  type Model,
-  type Operation,
-  type OutputAsset,
-  type Route,
-  type RouteMetrics,
+} from '@media-router/contracts/route-helpers';
+import type {
+  Catalog,
+  Deployment,
+  Model,
+  Operation,
+  OutputAsset,
+  Route,
+  RouteMetrics,
 } from '@media-router/contracts';
 
 const operationNames = operationLabels;

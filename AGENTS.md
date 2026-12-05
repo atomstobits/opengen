@@ -1,6 +1,6 @@
 # OpenGen
 
-OpenGen is an independent Apache-2.0 image and video API gateway. Do not copy treg code, branding, or catalog content; reference product patterns only and independently source all provider facts.
+OpenGen is an independent Apache-2.0 image, video, and audio API gateway. Do not copy treg code, branding, or catalog content; reference product patterns only and independently source all provider facts.
 
 ## Core invariants
 

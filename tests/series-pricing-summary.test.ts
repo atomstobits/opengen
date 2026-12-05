@@ -55,7 +55,7 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
 
       if (summary.providerCount >= 2 && summary.lowest) {
         expect(title).toBe(
-          `${series.name} API Pricing: ${summary.providerCount} Providers Compared (from ${summary.lowest.compactUnitPrice}) | OpenGen`,
+          `${series.name} API Pricing: ${summary.providerCount} Providers (from ${summary.lowest.compactUnitPrice}) | OpenGen`,
         );
       } else if (summary.lowest) {
         expect(title).toBe(
@@ -93,7 +93,7 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     const seedance = getSeries('bytedance/seedance-2.5')!;
     const seedanceSummary = buildSeriesPricingSummary(seedance);
     expect(seriesMetadata(seedance).title).toBe(
-      'Seedance 2.5 API Pricing: 5 Providers Compared (from ≈$0.07/sec) | OpenGen',
+      'Seedance 2.5 API Pricing: 5 Providers (from ≈$0.07/sec) | OpenGen',
     );
     expect(seedanceSummary.costPer1kColumnHeader).toBe('Cost per 1,000 sec');
     expect(seedanceSummary.rows[0]).toMatchObject({
@@ -111,7 +111,7 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     const nano = getSeries('google/nano-banana-2.1')!;
     const nanoSummary = buildSeriesPricingSummary(nano);
     expect(seriesMetadata(nano).title).toBe(
-      'Nano Banana 2.1 API Pricing: 5 Providers Compared (from $0.0336/image) | OpenGen',
+      'Nano Banana 2.1 API Pricing: 5 Providers (from $0.0336/image) | OpenGen',
     );
     expect(nanoSummary.costPer1kColumnHeader).toBe('Cost per 1,000 images');
     const nanoLowest = nanoSummary.rows.filter((r) => r.isLowestForVariant);
@@ -182,7 +182,7 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
       summary.rows.every((r) => r.unitPriceLabel === 'Unknown' && r.costPer1kLabel === '—'),
     ).toBe(true);
     const title = buildSeriesSeoTitle(baseSeries, summary);
-    expect(title).toBe('Nano Banana 2.1 API Pricing: 5 Providers Compared | OpenGen');
+    expect(title).toBe('Nano Banana 2.1 API Pricing: 5 Providers | OpenGen');
     expect(title).not.toMatch(/from|\$0|free/i);
   });
 

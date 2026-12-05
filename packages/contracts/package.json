@@ -5,6 +5,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./generation": "./src/generation.ts",
+    "./route-helpers": "./src/route-helpers.ts",
     "./zod-browser": "./src/zod-browser.ts"
   },
   "license": "Apache-2.0",

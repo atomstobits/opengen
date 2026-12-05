@@ -696,13 +696,13 @@ function buildProseSentences({
 }
 
 /**
- * Formats a ChatGPT/search-optimized title strictly from verified catalog rates:
- * `[Model] API Pricing: N Providers Compared (from $X) | OpenGen`.
+ * Formats a concise search- and answer-engine-optimized title strictly from verified catalog rates:
+ * `[Model] API Pricing: N Providers (from $X) | OpenGen`.
  */
 export function buildSeriesSeoTitle(series: ModelSeries, summary: SeriesPricingSummary): string {
   const fromClause = summary.lowest ? ` (from ${summary.lowest.compactUnitPrice})` : '';
   if (summary.providerCount >= 2) {
-    return `${series.name} API Pricing: ${summary.providerCount} Providers Compared${fromClause} | OpenGen`;
+    return `${series.name} API Pricing: ${summary.providerCount} Providers${fromClause} | OpenGen`;
   }
   if (summary.lowest) {
     return `${series.name} API Pricing${fromClause} | OpenGen`;

@@ -1,11 +1,5 @@
-import {
-  routeFeatureDiscriminator,
-  type Catalog,
-  type Deployment,
-  type Operation,
-  type Provider,
-  type Route,
-} from '@media-router/contracts';
+import { routeFeatureDiscriminator } from '@media-router/contracts/route-helpers';
+import type { Catalog, Deployment, Operation, Provider, Route } from '@media-router/contracts';
 
 export const regionNames: Record<string, string> = {
   'cn-beijing': 'CN',

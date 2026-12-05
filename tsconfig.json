@@ -14,6 +14,7 @@
     "paths": {
       "@media-router/contracts": ["./packages/contracts/src/index.ts"],
       "@media-router/contracts/generation": ["./packages/contracts/src/generation.ts"],
+      "@media-router/contracts/route-helpers": ["./packages/contracts/src/route-helpers.ts"],
       "@media-router/contracts/zod-browser": ["./packages/contracts/src/zod-browser.ts"],
       "@media-router/catalog": ["./packages/catalog/src/index.ts"],
       "@media-router/catalog/route-order": ["./packages/catalog/src/route-order.ts"],

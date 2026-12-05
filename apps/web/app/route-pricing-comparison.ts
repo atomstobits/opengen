@@ -5,12 +5,8 @@ import {
   routePublishedPricingForOperation,
   routeResolutionsForOperation,
   sortOperations,
-  type Catalog,
-  type Model,
-  type Operation,
-  type Rate,
-  type Route,
-} from '@media-router/contracts';
+} from '@media-router/contracts/route-helpers';
+import type { Catalog, Model, Operation, Rate, Route } from '@media-router/contracts';
 import { formatRouteLabel, routeIdentity } from './route-identity';
 
 export type PublishedOutputRate = NonNullable<

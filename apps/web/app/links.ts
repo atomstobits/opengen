@@ -1,4 +1,5 @@
-import { canonicalModelId, type Operation } from '@media-router/contracts';
+import { canonicalModelId } from '@media-router/contracts/route-helpers';
+import type { Operation } from '@media-router/contracts';
 /** Shared URL construction is usable by both server-rendered pages and client controls. */
 export function playgroundHref(
   modelId?: string,

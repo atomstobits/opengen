@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { operationLabel, type Operation } from '@media-router/contracts';
+import { operationLabel } from '@media-router/contracts/route-helpers';
+import type { Operation } from '@media-router/contracts';
 import type { ModelConnectDocLink, ModelConnectGuide } from '@media-router/docs';
 import { AgentPromptBox } from './docs/agent-prompt-box';
 import { CodeTabs } from './docs/code-tabs';

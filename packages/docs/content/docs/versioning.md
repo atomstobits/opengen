@@ -6,7 +6,7 @@ order: 3
 title: API Versioning, Caching, CORS & Contracts | OpenGen
 h1: Versioning & HTTP Contracts
 description: Review OpenGen's /v1 API stability policy, OpenAPI 3.1 contract, CDN Cache-Control rules, CORS headers, RateLimit headers, and Markdown discovery.
-summary: OpenGen versions its public REST API under /v1 with an OpenAPI 3.1.0 schema at GET /openapi.json covering 24 endpoints across 6 tags and gateway liveness at GET /health. Unauthenticated catalog reads carry public CDN caching and wildcard CORS, while all authenticated, private, MCP, and error responses enforce Cache-Control no-store.
+summary: OpenGen versions its public REST API under /v1 with an OpenAPI 3.1.0 schema at GET /openapi.json covering 24 endpoints across 6 tags, RFC 8594 Deprecation and Sunset headers for scheduled retirements, and gateway liveness at GET /health. Unauthenticated catalog reads carry public CDN caching and wildcard CORS, while all authenticated, private, MCP, and error responses enforce Cache-Control no-store.
 agentPrompt: |
   Verify OpenGen contract compatibility and HTTP behavior using {{ORIGIN}}/docs/versioning:
   1. Inspect gateway liveness at GET {{ORIGIN}}/health and fetch the authoritative 24-endpoint OpenAPI 3.1.0 contract at GET {{ORIGIN}}/openapi.json (cached publicly with max-age=60, s-maxage=300 when unauthenticated).

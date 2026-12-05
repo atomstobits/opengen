@@ -1110,7 +1110,7 @@ test('series pages render extractable above-the-fold pricing leads and ChatGPT c
 }) => {
   await page.goto('/bytedance/seedance-2.5');
   await expect(page).toHaveTitle(
-    'Seedance 2.5 API Pricing: 5 Providers Compared (from ≈$0.07/sec) | OpenGen',
+    'Seedance 2.5 API Pricing: 5 Providers (from ≈$0.07/sec) | OpenGen',
   );
   const summary = page.getByTestId('series-pricing-summary');
   await expect(summary).toBeVisible();
@@ -1138,9 +1138,7 @@ test('series pages render extractable above-the-fold pricing leads and ChatGPT c
   // Verify zero horizontal page overflow at 390px mobile width on multi-region Alibaba Wan 3.0.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/alibaba/wan-3.0');
-  await expect(page).toHaveTitle(
-    'Wan 3.0 API Pricing: 5 Providers Compared (from $0.0325/sec) | OpenGen',
-  );
+  await expect(page).toHaveTitle('Wan 3.0 API Pricing: 5 Providers (from $0.0325/sec) | OpenGen');
   const wanSummary = page.getByTestId('series-pricing-summary');
   await expect(wanSummary).toBeVisible();
   await expect(wanSummary).toContainText('CN, JP, DE, US, HK (+SG higher)');

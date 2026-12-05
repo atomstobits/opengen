@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useState } from 'react';
-import { canonicalModelId, type Operation } from '@media-router/contracts';
-import { generationOperations } from '@media-router/contracts/generation';
+import { canonicalModelId, operationOrder } from '@media-router/contracts/route-helpers';
+import type { Operation } from '@media-router/contracts';
 import { CopyForAgentButton } from './agent-copy-button';
 import { playgroundHref } from './links';
 import { Icon } from './ui';
@@ -51,7 +51,7 @@ export function useSelectedOperationParam(initialOperation?: Operation): Operati
     if (initialOperation !== undefined || typeof window === 'undefined') return;
     const sync = () => {
       const raw = new URLSearchParams(window.location.search).get('operation')?.trim();
-      if (raw && (generationOperations as readonly string[]).includes(raw)) {
+      if (raw && (operationOrder as readonly string[]).includes(raw)) {
         setSelectedOperation(raw as Operation);
       } else {
         setSelectedOperation(undefined);

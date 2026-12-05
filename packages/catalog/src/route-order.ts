@@ -2,10 +2,8 @@ import {
   canonicalModelId,
   operationOrder,
   sortOperations,
-  type Catalog,
-  type Deployment,
-  type Route,
-} from '@media-router/contracts';
+} from '@media-router/contracts/route-helpers';
+import type { Catalog, Deployment, Route } from '@media-router/contracts';
 
 function routeOperationRank(route: Route): number {
   const ordered = sortOperations(route.operations);

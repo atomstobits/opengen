@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { Job } from '@media-router/contracts';
 import { webEditionClient } from '@opengen/web-edition/client';
 import { CopyForAgentButton } from '../agent-copy-button';
@@ -571,12 +571,20 @@ export function Dashboard({
                 />
               ) : tab === 'team' ? (
                 TeamAdministration ? (
-                  <TeamAdministration
-                    section="account"
-                    includeSettings={false}
-                    expectedAuthority={privateIdentity}
-                    onActiveWorkspaceName={handleResolvedWorkspaceName}
-                  />
+                  <Suspense
+                    fallback={
+                      <p role="status" aria-live="polite" className="detail-note">
+                        Loading workspace…
+                      </p>
+                    }
+                  >
+                    <TeamAdministration
+                      section="account"
+                      includeSettings={false}
+                      expectedAuthority={privateIdentity}
+                      onActiveWorkspaceName={handleResolvedWorkspaceName}
+                    />
+                  </Suspense>
                 ) : (
                   <section className={consoleStyles.panel} aria-label="Workspace details">
                     <div className={consoleStyles.panelHeader}>
@@ -612,12 +620,20 @@ export function Dashboard({
                   </section>
                 )
               ) : tab === 'members' && TeamAdministration ? (
-                <TeamAdministration
-                  section="members"
-                  includeSettings={false}
-                  expectedAuthority={privateIdentity}
-                  onActiveWorkspaceName={handleResolvedWorkspaceName}
-                />
+                <Suspense
+                  fallback={
+                    <p role="status" aria-live="polite" className="detail-note">
+                      Loading team members…
+                    </p>
+                  }
+                >
+                  <TeamAdministration
+                    section="members"
+                    includeSettings={false}
+                    expectedAuthority={privateIdentity}
+                    onActiveWorkspaceName={handleResolvedWorkspaceName}
+                  />
+                </Suspense>
               ) : tab === 'keys' ? (
                 <ApiKeysConsole
                   workspaceId={session?.workspaceId}
