@@ -2,7 +2,15 @@
   "name": "opengen",
   "version": "0.1.4",
   "private": true,
-  "description": "An open-source, region-aware image and video API router.",
+  "description": "OpenGen (opengen.dev) — Apache-2.0 multi-provider image, video & audio generation API gateway, source-linked pricing catalog, CLI & native MCP server",
+  "homepage": "https://opengen.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/atomstobits/opengen.git"
+  },
+  "bugs": {
+    "url": "https://github.com/atomstobits/opengen/issues"
+  },
   "license": "Apache-2.0",
   "type": "module",
   "workspaces": [

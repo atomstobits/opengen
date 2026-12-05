@@ -1,5 +1,5 @@
 import { webEdition } from '@opengen/web-edition';
-import { webEditionPages } from '@opengen/web-edition/pages';
+import { renderLegalPage } from '@opengen/web-edition/legal-pages';
 
 export const dynamic = 'force-dynamic';
 
@@ -8,5 +8,5 @@ export function generateMetadata() {
 }
 
 export default function SubprocessorsReviewPage() {
-  return webEditionPages.renderLegalPage('subprocessors');
+  return renderLegalPage('subprocessors');
 }

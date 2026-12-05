@@ -1,5 +1,7 @@
 import { notFound } from 'next/navigation';
 import type { WebEditionPages } from './edition-contract';
+import { renderLegalPage, renderRefundsPage } from './edition-legal-pages-oss';
+import { PricingPage } from './edition-pricing-page-oss';
 
 function OssNotFoundPage(): never {
   notFound();
@@ -7,8 +9,8 @@ function OssNotFoundPage(): never {
 
 export const webEditionPages: WebEditionPages = {
   BillingPage: OssNotFoundPage,
-  PricingPage: OssNotFoundPage,
+  PricingPage,
   FeedbackPage: OssNotFoundPage,
-  renderLegalPage: () => notFound(),
-  renderRefundsPage: () => notFound(),
+  renderLegalPage,
+  renderRefundsPage,
 };

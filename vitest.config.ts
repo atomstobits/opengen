@@ -12,6 +12,14 @@ export default defineConfig({
         import.meta.dirname,
         'apps/web/app/edition-pages-oss.ts',
       ),
+      '@opengen/web-edition/pricing-page': resolve(
+        import.meta.dirname,
+        'apps/web/app/edition-pricing-page-oss.ts',
+      ),
+      '@opengen/web-edition/legal-pages': resolve(
+        import.meta.dirname,
+        'apps/web/app/edition-legal-pages-oss.ts',
+      ),
       '@opengen/web-edition': resolve(import.meta.dirname, 'apps/web/app/edition-oss.ts'),
     },
   },

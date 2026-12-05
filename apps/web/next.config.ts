@@ -8,6 +8,8 @@ const eeWebBase = existsSync(path.resolve(__dirname, '../../ee/web/src/index.ts'
 const eeWebEntry = path.resolve(__dirname, `${eeWebBase}/index.ts`);
 const eeWebClientEntry = path.resolve(__dirname, `${eeWebBase}/client.ts`);
 const eeWebPagesEntry = path.resolve(__dirname, `${eeWebBase}/pages.ts`);
+const eeWebPricingPageEntry = path.resolve(__dirname, `${eeWebBase}/pricing-page.ts`);
+const eeWebLegalPagesEntry = path.resolve(__dirname, `${eeWebBase}/legal-pages.ts`);
 const isEeEdition = () => process.env.OPENGEN_EDITION === 'ee' && existsSync(eeWebEntry);
 const isEe = isEeEdition();
 const parentWorkspaceRoot = path.resolve(__dirname, '../../..');
@@ -126,23 +128,35 @@ const nextConfig: NextConfig = {
   turbopack: {
     ...(usesParentWorkspaceRoot ? { root: parentWorkspaceRoot } : {}),
     resolveAlias: {
-      '@opengen/web-edition': isEe ? `${eeWebBase}/index.ts` : './app/edition-oss.ts',
       '@opengen/web-edition/client': isEe
         ? `${eeWebBase}/client.ts`
         : './app/edition-client-oss.ts',
       '@opengen/web-edition/pages': isEe ? `${eeWebBase}/pages.ts` : './app/edition-pages-oss.ts',
+      '@opengen/web-edition/pricing-page': isEe
+        ? `${eeWebBase}/pricing-page.ts`
+        : './app/edition-pricing-page-oss.ts',
+      '@opengen/web-edition/legal-pages': isEe
+        ? `${eeWebBase}/legal-pages.ts`
+        : './app/edition-legal-pages-oss.ts',
+      '@opengen/web-edition': isEe ? `${eeWebBase}/index.ts` : './app/edition-oss.ts',
     },
   },
   webpack(config) {
-    config.resolve.alias['@opengen/web-edition'] = isEe
-      ? eeWebEntry
-      : path.resolve(__dirname, 'app/edition-oss.ts');
     config.resolve.alias['@opengen/web-edition/client'] = isEe
       ? eeWebClientEntry
       : path.resolve(__dirname, 'app/edition-client-oss.ts');
     config.resolve.alias['@opengen/web-edition/pages'] = isEe
       ? eeWebPagesEntry
       : path.resolve(__dirname, 'app/edition-pages-oss.ts');
+    config.resolve.alias['@opengen/web-edition/pricing-page'] = isEe
+      ? eeWebPricingPageEntry
+      : path.resolve(__dirname, 'app/edition-pricing-page-oss.ts');
+    config.resolve.alias['@opengen/web-edition/legal-pages'] = isEe
+      ? eeWebLegalPagesEntry
+      : path.resolve(__dirname, 'app/edition-legal-pages-oss.ts');
+    config.resolve.alias['@opengen/web-edition'] = isEe
+      ? eeWebEntry
+      : path.resolve(__dirname, 'app/edition-oss.ts');
     return config;
   },
   async headers() {

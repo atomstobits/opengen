@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { build } from 'esbuild';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
 import {
   catalog,
@@ -14,7 +14,9 @@ import {
 import { publishedPricingFor } from '../packages/catalog/src/published-pricing';
 import { initialPlaygroundRequest } from '../apps/web/app/playground-request';
 
-const temporary = await mkdtemp(join(process.cwd(), 'node_modules/.pricing-ui-'));
+const requireFromTest = createRequire(import.meta.url);
+const nodeModulesDir = dirname(dirname(requireFromTest.resolve('react/package.json')));
+const temporary = await mkdtemp(join(nodeModulesDir, '.pricing-ui-'));
 const entry = join(temporary, 'pricing-ui.cjs');
 await build({
   stdin: {

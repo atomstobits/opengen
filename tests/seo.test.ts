@@ -91,7 +91,7 @@ describe('public canonical identity', () => {
         allow: '/',
         disallow: expect.arrayContaining(['/media/']),
       },
-      sitemap: ['https://opengen.dev/sitemap.xml', 'https://opengen.dev/resources/sitemap.xml'],
+      sitemap: 'https://opengen.dev/sitemap.xml',
       host: 'https://opengen.dev',
     });
     const publicPage = pageMetadata({ title: 'OpenGen', description: 'Public catalog', path: '/' });
