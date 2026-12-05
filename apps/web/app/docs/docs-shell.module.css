@@ -1,0 +1,323 @@
+.shell {
+  display: grid;
+  grid-template-columns: 264px minmax(0, 1fr);
+  gap: clamp(24px, 3vw, 44px);
+  align-items: start;
+  padding-top: clamp(22px, 3vw, 38px);
+  padding-bottom: 64px;
+}
+
+.mobileNav {
+  display: none;
+}
+
+.sidebar {
+  position: sticky;
+  top: 20px;
+  max-height: calc(100vh - 40px);
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 12px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--control-line) transparent;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  display: grid;
+  align-content: start;
+  gap: 16px;
+}
+
+.searchSlot {
+  min-width: 0;
+}
+
+.group,
+.onThisPage {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.onThisPage {
+  padding-top: 12px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.groupTitle {
+  display: block;
+  padding: 0 9px 5px;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--subtle);
+}
+
+.clientList {
+  display: grid;
+  gap: 2px;
+}
+
+.clientLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.navLink,
+.externalLink,
+.anchorLink {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-left: 3px solid transparent;
+  border-radius: 5px;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--muted);
+  text-decoration: none;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  transition:
+    background 0.14s ease,
+    color 0.14s ease,
+    border-color 0.14s ease;
+}
+
+.externalLink,
+.anchorLink {
+  font-size: 13px;
+  color: var(--subtle);
+}
+
+.navLink:hover,
+.externalLink:hover,
+.anchorLink:hover {
+  background: var(--raised);
+  color: var(--ink);
+}
+
+.navLink:focus-visible,
+.externalLink:focus-visible,
+.anchorLink:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.navLink[aria-current='page'] {
+  background: var(--raised);
+  color: var(--ink);
+  border-left-color: var(--accent);
+  font-weight: 600;
+}
+
+.liveDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--success);
+  flex-shrink: 0;
+}
+
+.main {
+  min-width: 0;
+}
+
+.main > :global(.docs-page) {
+  padding-top: 0;
+}
+
+.main > :global(.docs-page) > :global(.page-breadcrumb) {
+  margin-top: 0;
+}
+
+.main > :global(.docs-page) > :global(.docs-body) {
+  margin-top: 32px;
+  padding-top: 28px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+@media (max-width: 960px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    padding-top: 16px;
+  }
+
+  .main > :global(.docs-page) > :global(.docs-body) {
+    margin-top: 24px;
+    padding-top: 22px;
+  }
+
+  .sidebar {
+    display: none;
+  }
+
+  .mobileNav {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .mobileBar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+  }
+
+  .mobileBar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mobileBar a {
+    flex: 0 0 auto;
+    min-height: 34px;
+    padding: 6px 11px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--muted);
+    white-space: nowrap;
+    text-decoration: none;
+  }
+
+  .mobileBar a[aria-current='page'] {
+    border-color: var(--accent);
+    background: var(--raised);
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .mobileSections {
+    min-width: 0;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+  }
+
+  .mobileSectionsSummary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 40px;
+    padding: 8px 12px;
+    border-radius: 7px;
+    cursor: pointer;
+    list-style: none;
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--subtle);
+    transition:
+      background 0.14s ease,
+      color 0.14s ease;
+  }
+
+  .mobileSectionsSummary::-webkit-details-marker {
+    display: none;
+  }
+
+  .mobileSectionsSummary::after {
+    content: '+';
+    font-family: var(--mono);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1;
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+
+  .mobileSectionsSummary:hover {
+    background: var(--raised);
+    color: var(--ink);
+  }
+
+  .mobileSections[open] > .mobileSectionsSummary {
+    border-radius: 7px 7px 0 0;
+    border-bottom: 1px solid var(--line-subtle);
+    color: var(--ink);
+  }
+
+  .mobileSections[open] > .mobileSectionsSummary::after {
+    content: '−';
+  }
+
+  .mobileSectionsList {
+    display: grid;
+    gap: 2px;
+    padding: 8px 10px;
+    min-width: 0;
+  }
+
+  .mobileGroupHeading {
+    margin: 10px 0 4px;
+    padding: 0 9px;
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--subtle);
+  }
+
+  .mobileGroupHeading:first-child {
+    margin-top: 2px;
+  }
+
+  .mobileSectionLink {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+    min-height: 36px;
+    padding: 6px 9px;
+    border-radius: 5px;
+    font-size: 13.5px;
+    font-weight: 500;
+    line-height: 1.35;
+    color: var(--muted);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+    transition:
+      background 0.14s ease,
+      color 0.14s ease;
+  }
+
+  .mobileSectionLink:hover,
+  .mobileSectionLink[aria-current='page'] {
+    background: var(--raised);
+    color: var(--ink);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .navLink,
+  .externalLink,
+  .anchorLink,
+  .mobileSectionsSummary,
+  .mobileSectionLink {
+    transition: none;
+  }
+}

@@ -1,0 +1,582 @@
+import { createHmac } from 'node:crypto';
+import { isIP } from 'node:net';
+import { normalizeMcpAcceptHeader } from '@media-router/contracts';
+import { webEdition } from '@opengen/web-edition';
+import {
+  PUBLIC_CDN_CACHE_CONTROL,
+  isPublicCdnCacheablePath,
+  publicCorsAllowMethods,
+  publicCorsHeaders,
+  registeredBackendPath,
+} from './registered-http';
+export { normalizeMcpAcceptHeader } from '@media-router/contracts';
+export {
+  PUBLIC_CDN_CACHE_CONTROL,
+  isPublicCdnCacheablePath,
+  publicCorsAllowMethods,
+  publicCorsHeaders,
+} from './registered-http';
+
+function mergeVaryHeader(existing: string | null, additions: readonly string[]): string {
+  const tokens: string[] = [];
+  const seen = new Set<string>();
+  const addTokens = (raw: string) => {
+    for (const part of raw.split(',')) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      const lower = trimmed.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      tokens.push(trimmed);
+    }
+  };
+  if (existing) addTokens(existing);
+  for (const addition of additions) addTokens(addition);
+  return tokens.join(', ');
+}
+
+const OAUTH_AND_WELL_KNOWN_CORS_PATHS = new Set([
+  '/.well-known/oauth-authorization-server',
+  '/.well-known/oauth-protected-resource',
+  '/.well-known/oauth-protected-resource/mcp',
+  '/.well-known/oauth-protected-resource/mcp/readonly',
+  '/.well-known/webhook-jwks.json',
+  '/oauth/token',
+  '/oauth/register',
+  '/oauth/revoke',
+]);
+
+function allowsPublicCorsPassthrough(pathname: string): boolean {
+  return OAUTH_AND_WELL_KNOWN_CORS_PATHS.has(pathname) || publicCorsAllowMethods(pathname) !== null;
+}
+
+export function applyPublicEdgeHeaders(request: Request, response: Response): Response {
+  const pathname = new URL(request.url).pathname;
+  const cors = publicCorsHeaders(pathname);
+  const cacheablePath = isPublicCdnCacheablePath(pathname);
+  const existingCache = response.headers.get('cache-control');
+  const existingHasNoStore = Boolean(
+    existingCache && /(?:^|,)\s*no-store\s*(?:,|$)/i.test(existingCache),
+  );
+  if (!cors && !cacheablePath) {
+    if (response.status === 200 || existingHasNoStore) return response;
+    const headers = new Headers(response.headers);
+    headers.set('cache-control', 'no-store');
+    return new Response(
+      request.method === 'HEAD' || [204, 205, 304].includes(response.status) ? null : response.body,
+      { status: response.status, statusText: response.statusText, headers },
+    );
+  }
+
+  const headers = new Headers(response.headers);
+  if (cors) {
+    for (const [name, value] of Object.entries(cors)) {
+      if (!headers.has(name)) headers.set(name, value);
+    }
+    headers.delete('access-control-allow-credentials');
+  }
+
+  const hasAuthOrCookie = request.headers.has('authorization') || request.headers.has('cookie');
+  const hasSetCookie = headers.getSetCookie().length > 0;
+  const existingPrivateOrNoStore = Boolean(
+    existingCache && /(?:^|,)\s*(?:no-store|private)\s*(?:,|$)/i.test(existingCache),
+  );
+
+  if (hasAuthOrCookie || hasSetCookie) {
+    if (!existingHasNoStore) headers.set('cache-control', 'no-store');
+    if (cacheablePath) {
+      headers.set('vary', mergeVaryHeader(headers.get('vary'), ['Authorization', 'Cookie']));
+    }
+  } else if (
+    cacheablePath &&
+    ['GET', 'HEAD'].includes(request.method) &&
+    response.status === 200 &&
+    !existingPrivateOrNoStore
+  ) {
+    headers.set('cache-control', PUBLIC_CDN_CACHE_CONTROL);
+    headers.set('vary', mergeVaryHeader(headers.get('vary'), ['Authorization', 'Cookie']));
+  } else {
+    if (!existingHasNoStore) headers.set('cache-control', 'no-store');
+  }
+
+  if ((pathname === '/v1' || pathname.startsWith('/v1/')) && request.method !== 'OPTIONS') {
+    const policy =
+      pathname === '/v1/pricing/estimate' && request.method === 'POST'
+        ? { name: 'public-estimate', quota: 120, windowSeconds: 60 }
+        : ['GET', 'HEAD'].includes(request.method)
+          ? hasAuthOrCookie
+            ? { name: 'v1-read', quota: 120, windowSeconds: 60 }
+            : { name: 'public-read', quota: 300, windowSeconds: 60 }
+          : { name: 'v1-write', quota: 60, windowSeconds: 60 };
+    if (!headers.has('ratelimit-policy')) {
+      headers.set(
+        'ratelimit-policy',
+        `"${policy.name}";q=${policy.quota};w=${policy.windowSeconds}`,
+      );
+    }
+    if (!headers.has('ratelimit')) {
+      const retryAfterRaw = headers.get('retry-after')?.trim() ?? '';
+      const retryAfterSec = /^\d+$/.test(retryAfterRaw) ? Number(retryAfterRaw) : undefined;
+      const remaining = response.status === 429 ? 0 : policy.quota;
+      const resetSec =
+        response.status === 429 ? (retryAfterSec ?? policy.windowSeconds) : policy.windowSeconds;
+      headers.set('ratelimit', `"${policy.name}";r=${remaining};t=${resetSec}`);
+    }
+  }
+
+  return new Response(
+    request.method === 'HEAD' || [204, 205, 304].includes(response.status) ? null : response.body,
+    { status: response.status, statusText: response.statusText, headers },
+  );
+}
+
+const CLIENT_IP_PROOF_HEADER = 'x-opengen-client-ip-proof';
+const TRUSTED_SINGLE_IP_HEADERS = new Set([
+  'x-vercel-forwarded-for',
+  'cf-connecting-ip',
+  'fly-client-ip',
+  'x-real-ip',
+]);
+
+function normalizeProxyClientIp(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 64 || /[\u0000-\u001f\u007f\s%]/.test(trimmed)) return null;
+  if (isIP(trimmed) === 4) return trimmed;
+  if (isIP(trimmed) !== 6) return null;
+  let canonical: string;
+  try {
+    const parsed = new URL(`http://[${trimmed.toLowerCase()}]/`).hostname;
+    if (!parsed.startsWith('[') || !parsed.endsWith(']')) return null;
+    canonical = parsed.slice(1, -1).toLowerCase();
+  } catch {
+    return null;
+  }
+  const mappedDotted = canonical.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  if (mappedDotted && isIP(mappedDotted[1]!) === 4) return mappedDotted[1]!;
+  const mappedHex = canonical.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (mappedHex) {
+    const hi = Number.parseInt(mappedHex[1]!, 16);
+    const lo = Number.parseInt(mappedHex[2]!, 16);
+    const ipv4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+    if (isIP(ipv4) === 4) return ipv4;
+  }
+  return isIP(canonical) === 6 ? canonical : null;
+}
+
+function extractPlatformTrustedClientIp(
+  request: Request,
+  env: Readonly<Record<string, string | undefined>>,
+  injectedClientIp?: string | ((request: Request) => string | null),
+): string | null {
+  if (injectedClientIp !== undefined) {
+    const raw =
+      typeof injectedClientIp === 'function' ? injectedClientIp(request) : injectedClientIp;
+    return normalizeProxyClientIp(raw);
+  }
+  const explicitHeader = env.OPENGEN_TRUSTED_CLIENT_IP_HEADER?.trim().toLowerCase() ?? '';
+  if (explicitHeader) {
+    const raw = request.headers.get(explicitHeader);
+    if (!raw) return null;
+    if (TRUSTED_SINGLE_IP_HEADERS.has(explicitHeader)) {
+      return raw.includes(',') ? null : normalizeProxyClientIp(raw);
+    }
+    if (explicitHeader === 'x-forwarded-for') {
+      const parts = raw
+        .split(',')
+        .map((part) => part.trim())
+        .filter(Boolean);
+      return parts.length > 0 ? normalizeProxyClientIp(parts.at(-1)) : null;
+    }
+    return null;
+  }
+  if (env.VERCEL === '1') {
+    const vercelIp = request.headers.get('x-vercel-forwarded-for');
+    if (!vercelIp) return null;
+    const parts = vercelIp
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean);
+    return parts.length > 0 ? normalizeProxyClientIp(parts.at(-1)) : null;
+  }
+  return null;
+}
+
+function signProxyClientIpProof(params: {
+  secret: string;
+  ip: string;
+  method: string;
+  pathname: string;
+  nowMs: number;
+}): string {
+  const timestampSec = Math.floor(params.nowMs / 1000);
+  const ipB64 = Buffer.from(params.ip, 'utf8').toString('base64url');
+  const sig = createHmac('sha256', params.secret)
+    .update(
+      `opengen-client-ip-v1\n${timestampSec}\n${params.ip}\n${params.method.toUpperCase()}\n${params.pathname}`,
+    )
+    .digest('base64url');
+  return `v1.${timestampSec}.${ipB64}.${sig}`;
+}
+
+const unavailable = () =>
+  Response.json(
+    {
+      error:
+        'The gateway is not reachable. Start the API service and configure this installation before submitting a generation.',
+    },
+    { status: 503, headers: { 'Cache-Control': 'no-store' } },
+  );
+
+async function requestBody(
+  request: Request,
+  path: string,
+  useRawBody: boolean,
+): Promise<{ body: string | ArrayBuffer; contentType: string } | undefined> {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return undefined;
+  const pathname = path.split('?')[0]!;
+  const loginForm = pathname === '/auth/login' && request.method === 'POST';
+  const inputType = request.headers.get('content-type') ?? '';
+  if (
+    loginForm &&
+    !/^application\/x-www-form-urlencoded(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?\s*$/i.test(
+      inputType,
+    )
+  )
+    throw Object.assign(new Error('Invalid sign-in form media type.'), { status: 415 });
+  if (!request.body) return loginForm ? { body: '', contentType: inputType } : undefined;
+  const assetPost = pathname === '/v1/assets' && request.method === 'POST';
+  const multipart = assetPost && /^multipart\/form-data\s*;/i.test(inputType);
+  const bodyLimit = loginForm
+    ? 2048
+    : assetPost
+      ? 4 * 1024 * 1024 + 64 * 1024
+      : pathname.startsWith('/oauth/')
+        ? 16384
+        : 1_000_000;
+  const reader = request.body.getReader(),
+    chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > bodyLimit) {
+        await reader.cancel();
+        throw Object.assign(new Error('Request exceeds the gateway body limit.'), { status: 413 });
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  if (!size && !loginForm) return undefined;
+  const form =
+    loginForm ||
+    (['/oauth/token', '/oauth/revoke'].includes(pathname) &&
+      /^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(inputType));
+  if (!multipart && !form && !/^application\/json(?:\s*;|$)/i.test(inputType))
+    throw Object.assign(
+      new Error('Registered gateway operations accept application/json bodies only.'),
+      { status: 415 },
+    );
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  if (loginForm) {
+    try {
+      new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      throw Object.assign(new Error('Invalid UTF-8 sign-in form.'), { status: 400 });
+    }
+  }
+  return {
+    // Login action fields and signed webhooks stay byte-for-byte intact.
+    body: useRawBody || multipart || loginForm ? bytes.buffer : new TextDecoder().decode(bytes),
+    contentType:
+      useRawBody || multipart || loginForm
+        ? inputType
+        : form
+          ? 'application/x-www-form-urlencoded'
+          : 'application/json',
+  };
+}
+
+export function createForwarder(
+  options: {
+    env?: NodeJS.ProcessEnv;
+    request?: typeof fetch;
+    transport?: (backend: string) => Promise<string | undefined>;
+    clientIp?: string | ((request: Request) => string | null);
+    now?: () => number;
+  } = {},
+) {
+  const env = options.env ?? process.env;
+  const requestBackend = options.request ?? fetch;
+  const transport =
+    options.transport ??
+    webEdition.createBackendTransport?.({ env, request: requestBackend }) ??
+    (async () => undefined);
+  const hooks = webEdition.proxyHooks;
+  const now = options.now ?? Date.now;
+  return async (request: Request, path: string): Promise<Response> => {
+    if (!registeredBackendPath(path, request.method))
+      return Response.json(
+        { error: 'Unregistered backend operation.' },
+        { status: 404, headers: { 'Cache-Control': 'no-store' } },
+      );
+    const pathname = path.split('?')[0]!;
+    const loginNotice = pathname === '/auth/login';
+    const loginCallback = pathname === '/auth/callback';
+    const preflight = hooks?.preflightRequest?.({ request, path, pathname, env, unavailable });
+    if (preflight) return preflight;
+    try {
+      const backend = new URL(env.MEDIA_ROUTER_API_URL ?? 'http://127.0.0.1:4310');
+      if (
+        !['http:', 'https:'].includes(backend.protocol) ||
+        backend.username ||
+        backend.password ||
+        backend.pathname !== '/' ||
+        backend.search ||
+        backend.hash
+      )
+        return unavailable();
+      const useRawBody = Boolean(hooks?.useRawBody?.(pathname, request.method));
+      const body = await requestBody(request, path, useRawBody);
+      const compactStatus = /^\/v1\/generations\/[a-f0-9-]{36}\/status$/i.test(pathname);
+      const statusEvents = /^\/v1\/generations\/[a-f0-9-]{36}\/events$/i.test(pathname);
+      const mediaCapability = pathname.startsWith('/media/');
+      const headers = new Headers();
+      const hookRequestHeaders = hooks?.requestHeaders?.({ path, pathname });
+      for (const name of hookRequestHeaders ??
+        (mediaCapability
+          ? ['accept', 'range']
+          : [
+              'authorization',
+              'idempotency-key',
+              'prefer',
+              'last-event-id',
+              'x-opengen-workspace',
+              'x-opengen-recovery-scope',
+              'cookie',
+              'origin',
+              'accept',
+              'mcp-protocol-version',
+              'mcp-session-id',
+            ])) {
+        const value = request.headers.get(name);
+        if (value) headers.set(name, value);
+      }
+      if (body !== undefined) headers.set('content-type', body.contentType);
+      if (request.method === 'POST' && (pathname === '/mcp' || pathname === '/mcp/readonly')) {
+        headers.set('accept', normalizeMcpAcceptHeader(headers.get('accept')));
+      }
+      const proxyClientSecret = env.OPENGEN_PROXY_CLIENT_SECRET?.trim() ?? '';
+      const nowMs = now();
+      if (proxyClientSecret.length >= 32 && (loginNotice || loginCallback)) {
+        const trustedClientIp = extractPlatformTrustedClientIp(request, env, options.clientIp);
+        if (trustedClientIp) {
+          headers.set(
+            CLIENT_IP_PROOF_HEADER,
+            signProxyClientIpProof({
+              secret: proxyClientSecret,
+              ip: trustedClientIp,
+              method: request.method,
+              pathname,
+              nowMs,
+            }),
+          );
+        }
+      }
+      hooks?.decorateHeaders?.({
+        request,
+        headers,
+        path,
+        pathname,
+        env,
+        nowMs,
+        extractClientIp: (req, currentEnv) =>
+          extractPlatformTrustedClientIp(req, currentEnv, options.clientIp),
+        signClientIpProof: signProxyClientIpProof,
+        clientIpProofHeader: CLIENT_IP_PROOF_HEADER,
+      });
+      const identity = await transport(backend.origin);
+      if (hooks?.requiresTransportIdentity?.(pathname) && !identity) return unavailable();
+      if (identity) headers.set('X-Serverless-Authorization', `Bearer ${identity}`);
+      const backendPath = mediaCapability ? pathname : path;
+      const timeoutSignal = AbortSignal.timeout(
+        statusEvents
+          ? 55_000
+          : compactStatus ||
+              pathname === '/mcp' ||
+              pathname === '/mcp/readonly' ||
+              (pathname === '/v1/generations' &&
+                request.method === 'POST' &&
+                request.headers.has('prefer')) ||
+              (pathname === '/v1/assets' && request.method === 'POST') ||
+              mediaCapability
+            ? 35_000
+            : 15_000,
+      );
+      const upstreamSignal = request.signal
+        ? AbortSignal.any([request.signal, timeoutSignal])
+        : timeoutSignal;
+      const response = await requestBackend(`${backend.origin}${backendPath}`, {
+        method: request.method,
+        headers,
+        ...(body === undefined ? {} : { body: body.body }),
+        signal: upstreamSignal,
+        cache: 'no-store',
+        redirect: 'manual',
+      });
+      if (hooks?.isTransportStatusFailure?.(pathname, response.status)) return unavailable();
+      const responseContentType = response.headers.get('content-type');
+      const isEventStream = Boolean(
+        responseContentType && /^text\/event-stream\b/i.test(responseContentType),
+      );
+      const outputHeaders = new Headers({
+        'cache-control': mediaCapability ? 'private, no-store' : 'no-store',
+      });
+      if (responseContentType) outputHeaders.set('content-type', responseContentType);
+      else if (!(mediaCapability && response.status >= 300 && response.status < 400))
+        outputHeaders.set('content-type', 'application/json');
+      if (statusEvents || isEventStream) outputHeaders.set('x-accel-buffering', 'no');
+      const hookResponsePolicy = hooks?.responsePolicy?.({ path, pathname });
+      const forwardSetCookie = hookResponsePolicy
+        ? hookResponsePolicy.forwardSetCookie
+        : !mediaCapability;
+      if (forwardSetCookie)
+        for (const cookie of response.headers.getSetCookie())
+          outputHeaders.append('set-cookie', cookie);
+      for (const name of hookResponsePolicy?.headers ?? [
+        'content-disposition',
+        'x-next-cursor',
+        'x-accel-buffering',
+        'location',
+        'preference-applied',
+        'www-authenticate',
+        'mcp-session-id',
+        'mcp-protocol-version',
+        'retry-after',
+        'ratelimit',
+        'ratelimit-policy',
+        'deprecation',
+        'sunset',
+        'link',
+        'allow',
+        ...(loginNotice ? ['content-security-policy', 'x-content-type-options'] : []),
+        ...(loginNotice || loginCallback ? ['referrer-policy'] : []),
+        ...(mediaCapability
+          ? [
+              'accept-ranges',
+              'content-length',
+              'content-security-policy',
+              'x-content-type-options',
+              'referrer-policy',
+              'x-robots-tag',
+              'cross-origin-resource-policy',
+            ]
+          : []),
+        ...(allowsPublicCorsPassthrough(pathname)
+          ? [
+              'access-control-allow-origin',
+              'access-control-allow-methods',
+              'access-control-allow-headers',
+              'access-control-expose-headers',
+              'access-control-max-age',
+            ]
+          : []),
+        ...(pathname === '/mcp' ||
+        pathname === '/mcp/readonly' ||
+        isPublicCdnCacheablePath(pathname)
+          ? ['vary']
+          : []),
+      ]) {
+        const value = response.headers.get(name);
+        if (value) outputHeaders.set(name, value);
+      }
+      const upstreamCache = response.headers.get('cache-control');
+      const hasAuthOrCookie = request.headers.has('authorization') || request.headers.has('cookie');
+      const hasSetCookie = response.headers.getSetCookie().length > 0;
+      const upstreamPrivateOrNoStore = Boolean(
+        upstreamCache && /(?:^|,)\s*(?:no-store|private)\s*(?:,|$)/i.test(upstreamCache),
+      );
+      if (
+        (loginNotice || mediaCapability || statusEvents || isEventStream) &&
+        upstreamCache &&
+        /(?:^|,)\s*no-store\s*(?:,|$)/i.test(upstreamCache)
+      )
+        outputHeaders.set('cache-control', upstreamCache);
+      if (
+        pathname === '/.well-known/webhook-jwks.json' &&
+        response.ok &&
+        upstreamCache &&
+        !hasAuthOrCookie &&
+        !hasSetCookie &&
+        !upstreamPrivateOrNoStore
+      )
+        outputHeaders.set('cache-control', upstreamCache);
+      if (isPublicCdnCacheablePath(pathname)) {
+        if (
+          ['GET', 'HEAD'].includes(request.method) &&
+          response.status === 200 &&
+          !hasAuthOrCookie &&
+          !hasSetCookie &&
+          !upstreamPrivateOrNoStore
+        ) {
+          outputHeaders.set(
+            'cache-control',
+            upstreamCache && /(?:^|,)\s*public\s*(?:,|$)/i.test(upstreamCache)
+              ? upstreamCache
+              : PUBLIC_CDN_CACHE_CONTROL,
+          );
+          outputHeaders.set(
+            'vary',
+            mergeVaryHeader(outputHeaders.get('vary'), ['Authorization', 'Cookie']),
+          );
+        } else if (hasAuthOrCookie) {
+          outputHeaders.set(
+            'vary',
+            mergeVaryHeader(outputHeaders.get('vary'), ['Authorization', 'Cookie']),
+          );
+        }
+      }
+      return new Response(
+        request.method === 'HEAD' || [204, 205, 304].includes(response.status)
+          ? null
+          : response.body,
+        { status: response.status, headers: outputHeaders },
+      );
+    } catch (error) {
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'status' in error &&
+        ([413, 415].includes(Number(error.status)) || (loginNotice && Number(error.status) === 400))
+      )
+        return Response.json(
+          {
+            error:
+              Number(error.status) === 413
+                ? path.split('?')[0] === '/v1/assets' && request.method === 'POST'
+                  ? 'Direct upload is limited to 4 MiB (3 MiB for JSON base64). Use POST /v1/assets with { mediaType, size } (presigned PUT) for files up to 100 MiB.'
+                  : 'Request exceeds the gateway body limit.'
+                : loginNotice
+                  ? Number(error.status) === 400
+                    ? 'The sign-in form must contain valid UTF-8.'
+                    : 'The sign-in form requires application/x-www-form-urlencoded with UTF-8.'
+                  : 'Registered gateway operations accept application/json bodies only.',
+          },
+          { status: Number(error.status), headers: { 'Cache-Control': 'no-store' } },
+        );
+      return unavailable();
+    }
+  };
+}
+
+// Callers supply their own workspace authorization; installation/provider credentials are never injected.
+export const forward = createForwarder();

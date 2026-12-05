@@ -1,0 +1,14 @@
+{
+  "name": "@media-router/catalog",
+  "version": "0.1.3",
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": "./src/index.ts",
+    "./route-order": "./src/route-order.ts",
+    "./rate-units": "./src/rate-units.ts"
+  },
+  "dependencies": {
+    "@media-router/contracts": "*"
+  }
+}

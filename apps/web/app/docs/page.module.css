@@ -1,0 +1,268 @@
+.hero {
+  max-width: 820px;
+}
+
+.workflowGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+  margin-top: 28px;
+}
+
+.workflowCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-top-width: 3px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  text-decoration: none;
+  box-shadow: 4px 4px 0 rgba(4, 19, 14, 0.45);
+  min-width: 0;
+  transition:
+    transform 0.14s ease,
+    border-color 0.14s ease,
+    background 0.14s ease;
+}
+
+.workflowCard:hover {
+  background: var(--raised);
+  transform: translateY(-2px);
+}
+
+.workflowCard:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.toneStat {
+  border-top-color: var(--panel-stat);
+}
+
+.toneVideo {
+  border-top-color: var(--panel-video);
+}
+
+.toneAgent {
+  border-top-color: var(--panel-agent);
+}
+
+.toneImage {
+  border-top-color: var(--panel-image);
+}
+
+.toneAccent {
+  border-top-color: var(--accent);
+}
+
+.workflowKicker {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--subtle);
+}
+
+.workflowCard h2 {
+  margin: 0;
+  font-family: var(--heading);
+  font-size: 1.2rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.workflowCard p {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.workflowArrow {
+  margin-top: auto;
+  padding-top: 8px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--link);
+}
+
+.directory {
+  margin-top: 44px;
+  display: grid;
+  gap: 36px;
+}
+
+.dirSection {
+  padding-top: 28px;
+  border-top: 1px solid var(--line-subtle);
+  scroll-margin-top: 32px;
+}
+
+.dirHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 16px;
+}
+
+.dirHeader h2 {
+  margin: 0;
+  font-family: var(--heading);
+  font-size: clamp(1.375rem, 2.2vw, 1.75rem);
+  font-weight: 700;
+  line-height: 1.22;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+
+.dirCount {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--subtle);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.topicGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.topicCard {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  text-decoration: none;
+  min-width: 0;
+  transition:
+    background 0.14s ease,
+    border-color 0.14s ease;
+}
+
+.topicCard:hover {
+  background: var(--raised);
+  border-color: var(--control-line);
+}
+
+.topicCard:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.topicTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.topicCard h3 {
+  margin: 0;
+  font-family: var(--heading);
+  font-size: 1.05rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+.topicBadge {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(246, 243, 236, 0.08);
+  color: var(--panel-stat);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.topicCard p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.topicPath {
+  margin-top: auto;
+  padding-top: 6px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--subtle);
+  overflow-wrap: anywhere;
+}
+
+.discoveryStrip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin-top: 16px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  align-items: center;
+}
+
+.discoveryStrip a {
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--link);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--link) 55%, transparent);
+  text-underline-offset: 0.2em;
+}
+
+.discoveryStrip a:hover {
+  color: var(--link-hover);
+}
+
+.legalNote {
+  margin-top: 32px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line-subtle);
+  max-width: 68ch;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--subtle);
+}
+
+.legalNote a {
+  color: var(--link);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--link) 55%, transparent);
+  text-underline-offset: 0.2em;
+}
+
+@media (max-width: 720px) {
+  .topicGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workflowCard,
+  .topicCard {
+    transition: none;
+  }
+
+  .workflowCard:hover {
+    transform: none;
+  }
+}

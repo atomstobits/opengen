@@ -1,0 +1,1070 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { getGenerationDefinition } from '@media-router/contracts/generation';
+import {
+  resolveCatalogRoute,
+  routePricingSourceForOperation,
+  type Catalog,
+  type ComparisonChild,
+  type ComparisonJob,
+  type ComparisonRun,
+  type ComparisonSummary,
+  type Job,
+  type Route,
+} from '@media-router/contracts';
+import { CopyForAgentButton } from '../../agent-copy-button';
+import { GatewayAccess, readCachedBrowserSession, type BrowserSession } from '../../gateway-access';
+import { playgroundHref } from '../../links';
+import {
+  clearRecovery,
+  readRecovery,
+  recoveryContext,
+  recoveryKey,
+  writeRecovery,
+  type RecoveryContext,
+} from '../../playground-recovery';
+import { formatDisclosedRegion } from '../../route-identity';
+import styles from './comparison.module.css';
+
+const usd = (micros: number) =>
+  `$${(micros / 1_000_000).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 6,
+  })}`;
+const runPath = (id: string) => `/v1/comparisons/${encodeURIComponent(id)}`;
+const lookupPath = (idempotencyKey: string) =>
+  `/v1/comparisons/lookup?idempotencyKey=${encodeURIComponent(idempotencyKey)}`;
+const isRunId = (value: unknown): value is string =>
+  typeof value === 'string' && /^[\da-f-]{36}$/i.test(value);
+
+interface PendingComparisonSubmission {
+  idempotencyKey: string;
+  prompt: string;
+  routeIds: [string, string];
+}
+
+const isPendingSubmission = (value: unknown): value is PendingComparisonSubmission => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate.idempotencyKey === 'string' &&
+    candidate.idempotencyKey.length >= 1 &&
+    candidate.idempotencyKey.length <= 200 &&
+    typeof candidate.prompt === 'string' &&
+    candidate.prompt.trim().length >= 1 &&
+    Array.isArray(candidate.routeIds) &&
+    candidate.routeIds.length === 2 &&
+    typeof candidate.routeIds[0] === 'string' &&
+    candidate.routeIds[0].length > 0 &&
+    typeof candidate.routeIds[1] === 'string' &&
+    candidate.routeIds[1].length > 0
+  );
+};
+
+const canAdvance = (job: Job) =>
+  ['queued', 'submitting', 'running'].includes(job.status) ||
+  (job.status === 'succeeded' &&
+    ['pending', 'partial', 'unverified'].includes(job.deliveryStatus ?? '')) ||
+  (job.status === 'succeeded' && job.settledMicros === null);
+
+const isDefiniteRejection = (error: unknown): boolean =>
+  error instanceof GatewayError &&
+  error.status >= 400 &&
+  error.status < 500 &&
+  error.status !== 408 &&
+  error.status !== 409 &&
+  error.status !== 429;
+
+class GatewayError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+function routeChoice(catalog: Catalog, route: Route) {
+  const model = catalog.models.find((item) => item.id === route.modelId);
+  const deployment = catalog.deployments.find((item) => item.id === route.deploymentId);
+  const provider = catalog.providers.find((item) => item.id === deployment?.providerId);
+  const official = Boolean(
+    model && deployment && model.authorProviderIds.includes(deployment.providerId),
+  );
+  const modelName = model?.name ?? route.modelId;
+  const providerLabel = [
+    provider?.name ?? 'Provider',
+    route.providerModelName && route.providerModelName !== modelName
+      ? route.providerModelName
+      : undefined,
+    route.feature?.label,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const region = formatDisclosedRegion(deployment?.endpointRegion);
+  const resolution = getGenerationDefinition(route.modelId, 'text-to-image')?.defaults.resolution;
+  const rate = route.rates.find(
+    (entry) =>
+      entry.resolution === resolution &&
+      entry.unit === 'image' &&
+      (entry.operation === undefined || entry.operation === 'text-to-image'),
+  );
+  return { route, modelName, providerLabel, region, rate, resolution, official };
+}
+
+type Choice = ReturnType<typeof routeChoice>;
+
+export function PrivateComparison({ catalog }: { catalog: Catalog }) {
+  const [session, setSession] = useState<BrowserSession>(
+    () => readCachedBrowserSession() ?? { authenticated: false },
+  );
+  const active = Boolean(session.authenticated && !session.checkingAuthority);
+  const context = recoveryContext(
+    { ...session, authenticated: active || session.checkingAuthority === true },
+    'comparison',
+    'text-to-image',
+  );
+  const choices = catalog.routes
+    .filter(
+      (route) =>
+        route.status !== 'retired' && route.adapter && route.operations.includes('text-to-image'),
+    )
+    .map((route) => routeChoice(catalog, route))
+    .filter((choice) => choice.rate !== undefined)
+    .sort((left, right) => Number(right.official) - Number(left.official));
+
+  return (
+    <>
+      <GatewayAccess onChange={() => {}} onSession={setSession} />
+      {!active && (
+        <p role="status" className={styles.note}>
+          {session.checkingAuthority
+            ? 'Checking workspace access…'
+            : 'Sign in to run a private comparison.'}
+        </p>
+      )}
+      {context && context.scopes.includes('read') && (
+        <ComparisonWorkspace
+          key={JSON.stringify([context.workspaceId, context.recoveryScope, context.scopes])}
+          catalog={catalog}
+          context={context}
+          choices={choices}
+          active={active}
+        />
+      )}
+      {active && context && !context.scopes.includes('read') && (
+        <p role="status">This workspace session needs read access to open comparisons.</p>
+      )}
+    </>
+  );
+}
+
+function ComparisonWorkspace({
+  catalog,
+  context,
+  choices,
+  active,
+}: {
+  catalog: Catalog;
+  context: RecoveryContext;
+  choices: Choice[];
+  active: boolean;
+}) {
+  const canonicalRouteId = (id?: string) =>
+    (id ? resolveCatalogRoute(catalog, id)?.route.id : undefined) ?? id;
+  const defaultRouteIds: [string, string] = [
+    choices[0]?.route.id ?? '',
+    choices.find((choice) => choice.route.modelId !== choices[0]?.route.modelId)?.route.id ?? '',
+  ];
+  const [prompt, setPrompt] = useState('');
+  const [routeIds, setRouteIds] = useState(defaultRouteIds);
+  const [run, setRun] = useState<ComparisonRun | null>(null);
+  const [history, setHistory] = useState<ComparisonSummary[]>([]);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [restoring, setRestoring] = useState(true);
+  const [pendingSubmission, setPendingSubmission] = useState<PendingComparisonSubmission | null>(
+    null,
+  );
+  const [pendingLegacyApproval, setPendingLegacyApproval] = useState<string | null>(null);
+  const [pendingChecked, setPendingChecked] = useState(false);
+  const [recoveryBlocked, setRecoveryBlocked] = useState(false);
+  // Each tab keeps its own paid intent; another tab's completed pair must not erase it.
+  const pendingSubmissionRef = useRef<PendingComparisonSubmission | null>(null);
+  const pendingLegacyApprovalRef = useRef<string | null>(null);
+  const promptField = useRef<HTMLTextAreaElement>(null);
+  const requestInFlight = useRef(false);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const draftRevision = useRef(0);
+  const currentRunId = useRef<string | null>(null);
+  currentRunId.current = run?.id ?? null;
+  const namespace = `opengen.comparison.v1:${encodeURIComponent(context.workspaceId)}:${encodeURIComponent(context.recoveryScope)}`;
+  const expectedHeaders = {
+    'x-opengen-workspace': context.workspaceId,
+    'x-opengen-recovery-scope': context.recoveryScope,
+  };
+
+  async function gateway<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const response = await fetch(path, {
+      ...init,
+      cache: 'no-store',
+      headers: { ...expectedHeaders, ...init.headers },
+    });
+    const body = await response.json();
+    if (!response.ok)
+      throw new GatewayError(
+        typeof body.error === 'string'
+          ? body.error
+          : (body.error?.message ?? 'The comparison gateway could not complete this request.'),
+        response.status,
+      );
+    return body as T;
+  }
+
+  function remember(id: string) {
+    try {
+      localStorage.setItem(namespace, id);
+    } catch {
+      // Workspace history still recovers admitted comparisons when storage is unavailable.
+    }
+  }
+
+  function forget() {
+    try {
+      localStorage.removeItem(namespace);
+    } catch {
+      // Only the opaque run ID is stored.
+    }
+  }
+
+  function clearPending() {
+    clearRecovery(sessionStorage, context, 'comparison-submission');
+    pendingSubmissionRef.current = null;
+    setPendingSubmission(null);
+    setPendingChecked(false);
+  }
+
+  function clearLegacyPending() {
+    clearRecovery(sessionStorage, context, 'comparison-approval');
+    pendingLegacyApprovalRef.current = null;
+    setPendingLegacyApproval(null);
+  }
+
+  function show(value: ComparisonRun, clearPendingSubmission = false) {
+    if (
+      !value ||
+      typeof value !== 'object' ||
+      !isRunId(value.id) ||
+      !Array.isArray(value.children) ||
+      value.children.length !== 2 ||
+      !value.children.every(
+        (child) =>
+          child &&
+          typeof child === 'object' &&
+          child.input &&
+          typeof child.input === 'object' &&
+          child.input.input &&
+          typeof child.input.input === 'object',
+      ) ||
+      !Array.isArray(value.jobs)
+    ) {
+      throw new Error('The comparison gateway returned an invalid comparison response.');
+    }
+    const nextPrompt = value.children[0]!.input.input.prompt ?? '';
+    const nextRouteIds = value.children.map(
+      (child) => canonicalRouteId(child.input.routeId) ?? '',
+    ) as [string, string];
+    if (clearPendingSubmission) clearPending();
+    setRun(value);
+    setPrompt(nextPrompt);
+    setRouteIds(nextRouteIds);
+    remember(value.id);
+  }
+
+  async function refreshHistory(signal?: AbortSignal) {
+    const { data } = await gateway<{ data: ComparisonSummary[] }>('/v1/comparisons', { signal });
+    if (activeRef.current && !signal?.aborted) setHistory(data);
+  }
+
+  useEffect(() => {
+    if (!active) return;
+    const controller = new AbortController();
+    const revision = draftRevision.current;
+    void refreshHistory(controller.signal).catch(() => {});
+    let pending: PendingComparisonSubmission | null = null;
+    let legacyPending: string | null = null;
+    let savedRunId: string | null = null;
+    try {
+      const raw = sessionStorage.getItem(recoveryKey(context, 'comparison-submission'));
+      pending = readRecovery(sessionStorage, context, 'comparison-submission', isPendingSubmission);
+      const rawLegacy = sessionStorage.getItem(recoveryKey(context, 'comparison-approval'));
+      legacyPending = readRecovery(sessionStorage, context, 'comparison-approval', isRunId);
+      if ((raw !== null && !pending) || (rawLegacy !== null && !legacyPending)) {
+        setRecoveryBlocked(true);
+        setNotice(
+          'Submission recovery is damaged. Ask the installation operator to reconcile existing comparisons before creating another pair.',
+        );
+        setRestoring(false);
+        return () => controller.abort();
+      }
+      pendingSubmissionRef.current = pending;
+      setPendingSubmission(pending);
+      pendingLegacyApprovalRef.current = legacyPending;
+      setPendingLegacyApproval(legacyPending);
+      if (pending) {
+        setPrompt(pending.prompt);
+        setRouteIds(pending.routeIds);
+      } else if (!legacyPending) {
+        savedRunId = localStorage.getItem(namespace);
+      }
+    } catch {
+      setRecoveryBlocked(true);
+      setNotice('Browser submission recovery is unavailable. No new comparison can be submitted.');
+      setRestoring(false);
+      return () => controller.abort();
+    }
+
+    if (pending) {
+      const currentPending = pending;
+      void gateway<ComparisonRun>(lookupPath(currentPending.idempotencyKey), {
+        signal: controller.signal,
+      })
+        .then((value) => {
+          if (
+            activeRef.current &&
+            !controller.signal.aborted &&
+            revision === draftRevision.current
+          ) {
+            show(value, true);
+            void refreshHistory(controller.signal).catch(() => {});
+          }
+        })
+        .catch((cause: unknown) => {
+          if (
+            activeRef.current &&
+            !controller.signal.aborted &&
+            revision === draftRevision.current
+          ) {
+            if (cause instanceof GatewayError && cause.status === 404) {
+              setPendingChecked(true);
+              setNotice(
+                'Submission is still unresolved. Check again or retry this original submission; a new pair remains blocked.',
+              );
+            } else {
+              setNotice(
+                'The original submission is still unresolved. Check it again or ask the installation operator to reconcile it.',
+              );
+            }
+          }
+        })
+        .finally(() => {
+          if (activeRef.current && !controller.signal.aborted) setRestoring(false);
+        });
+    } else if (legacyPending) {
+      const currentLegacyId = legacyPending;
+      void gateway<ComparisonRun>(runPath(currentLegacyId), { signal: controller.signal })
+        .then((value) => {
+          if (
+            activeRef.current &&
+            !controller.signal.aborted &&
+            revision === draftRevision.current
+          ) {
+            show(value);
+            clearLegacyPending();
+            void refreshHistory(controller.signal).catch(() => {});
+          }
+        })
+        .catch(() => {
+          if (
+            activeRef.current &&
+            !controller.signal.aborted &&
+            revision === draftRevision.current
+          ) {
+            setNotice(
+              'A pre-upgrade comparison approval is still unresolved. Check it again or ask the installation operator to reconcile it before creating another pair.',
+            );
+          }
+        })
+        .finally(() => {
+          if (activeRef.current && !controller.signal.aborted) setRestoring(false);
+        });
+    } else if (savedRunId && !currentRunId.current && isRunId(savedRunId)) {
+      void gateway<ComparisonRun>(runPath(savedRunId), { signal: controller.signal })
+        .then((value) => {
+          if (
+            activeRef.current &&
+            !controller.signal.aborted &&
+            revision === draftRevision.current
+          ) {
+            show(value);
+          }
+        })
+        .catch((cause: unknown) => {
+          if (
+            activeRef.current &&
+            !controller.signal.aborted &&
+            revision === draftRevision.current
+          ) {
+            if (cause instanceof GatewayError && cause.status === 404) forget();
+            else setNotice('The saved comparison could not be loaded. Check Recent comparisons.');
+          }
+        })
+        .finally(() => {
+          if (activeRef.current && !controller.signal.aborted) setRestoring(false);
+        });
+    } else {
+      setRestoring(false);
+    }
+    return () => controller.abort();
+    // The component is keyed by workspace and authority, so session refresh can only resume this boundary.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, namespace]);
+
+  const runId = run?.id;
+  const polling = Boolean(run && run.jobs.some(canAdvance));
+  useEffect(() => {
+    if (!active || !runId || !polling) return;
+    const controller = new AbortController();
+    let pending = false;
+    let reads = 0;
+    const timer = window.setInterval(async () => {
+      if (pending || requestInFlight.current || document.hidden) return;
+      if (reads >= 120) {
+        window.clearInterval(timer);
+        return;
+      }
+      reads += 1;
+      const revision = draftRevision.current;
+      pending = true;
+      try {
+        const value = await gateway<ComparisonRun>(runPath(runId), { signal: controller.signal });
+        if (
+          activeRef.current &&
+          !controller.signal.aborted &&
+          currentRunId.current === runId &&
+          revision === draftRevision.current
+        )
+          setRun(value);
+      } catch {
+        // A transient read failure never changes the existing run or authorizes a retry.
+      } finally {
+        pending = false;
+      }
+    }, 4000);
+    return () => {
+      window.clearInterval(timer);
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, runId, polling]);
+
+  function editDraft() {
+    draftRevision.current += 1;
+    setError('');
+    setNotice('');
+  }
+
+  async function perform(label: string, action: () => Promise<void>) {
+    if (requestInFlight.current || !activeRef.current) return;
+    requestInFlight.current = true;
+    draftRevision.current += 1;
+    setBusy(label);
+    setError('');
+    setNotice('');
+    try {
+      await action();
+    } catch (cause) {
+      if (activeRef.current)
+        setError(cause instanceof Error ? cause.message : 'Comparison action failed.');
+    } finally {
+      requestInFlight.current = false;
+      setBusy('');
+    }
+  }
+
+  async function submitWithKey(submission: PendingComparisonSubmission, firstAttempt: boolean) {
+    if (!writeRecovery(sessionStorage, context, 'comparison-submission', submission))
+      throw new Error(
+        'Browser submission recovery could not be saved. This comparison has not been submitted.',
+      );
+    pendingSubmissionRef.current = submission;
+    setPendingSubmission(submission);
+    setPendingChecked(false);
+    try {
+      const admitted = await gateway<ComparisonRun>('/v1/comparisons', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'Idempotency-Key': submission.idempotencyKey,
+        },
+        body: JSON.stringify({ prompt: submission.prompt, routeIds: submission.routeIds }),
+      });
+      if (!activeRef.current) return;
+      show(admitted, true);
+      setNotice('Comparison admitted. Both jobs have been queued.');
+      void refreshHistory().catch(() => {});
+    } catch (cause) {
+      if (firstAttempt && isDefiniteRejection(cause)) {
+        clearPending();
+        throw cause;
+      }
+      if (
+        !firstAttempt &&
+        cause instanceof GatewayError &&
+        cause.status >= 400 &&
+        cause.status < 500
+      ) {
+        throw new Error(
+          `${cause.message} The original submission key was preserved because the earlier submission outcome remains unknown. Check the original comparison or reconcile before creating another pair.`,
+        );
+      }
+      throw new Error(
+        'Submission could not be confirmed. Check this original comparison before trying again. A new pair remains blocked.',
+      );
+    }
+  }
+
+  function runComparison() {
+    if (
+      restoring ||
+      recoveryBlocked ||
+      pendingSubmissionRef.current ||
+      pendingLegacyApprovalRef.current
+    )
+      return;
+    const submission: PendingComparisonSubmission = {
+      idempotencyKey: crypto.randomUUID(),
+      prompt: prompt.trim(),
+      routeIds: [...routeIds] as [string, string],
+    };
+    void perform('run', () => submitWithKey(submission, true));
+  }
+
+  function retryPendingSubmission() {
+    const submission = pendingSubmissionRef.current;
+    if (
+      !submission ||
+      restoring ||
+      recoveryBlocked ||
+      pendingLegacyApprovalRef.current ||
+      !pendingChecked
+    )
+      return;
+    void perform('retry', () => submitWithKey(submission, false));
+  }
+
+  function checkPendingSubmission() {
+    const submission = pendingSubmissionRef.current;
+    if (!submission) return;
+    void perform('recover', async () => {
+      try {
+        const value = await gateway<ComparisonRun>(lookupPath(submission.idempotencyKey));
+        if (!activeRef.current) return;
+        show(value, true);
+        setNotice('Recovered the original comparison.');
+        void refreshHistory().catch(() => {});
+      } catch (cause) {
+        if (!activeRef.current) return;
+        if (cause instanceof GatewayError && cause.status === 404) {
+          setPendingChecked(true);
+          setNotice(
+            'No admitted comparison is visible for this key yet. You can check again or retry only this original submission; a new pair remains blocked.',
+          );
+          return;
+        }
+        throw cause;
+      }
+    });
+  }
+
+  function checkLegacyApproval() {
+    const legacyId = pendingLegacyApprovalRef.current;
+    if (!legacyId) return;
+    void perform('recover', async () => {
+      try {
+        const value = await gateway<ComparisonRun>(runPath(legacyId));
+        if (!activeRef.current) return;
+        show(value);
+        clearLegacyPending();
+        setNotice('Recovered the original comparison.');
+        void refreshHistory().catch(() => {});
+      } catch (cause) {
+        if (!activeRef.current) return;
+        if (cause instanceof GatewayError && cause.status === 404) {
+          setNotice(
+            'No admitted comparison is visible for the pre-upgrade approval yet. Check again or ask the installation operator to reconcile it; a new pair remains blocked.',
+          );
+          return;
+        }
+        throw cause;
+      }
+    });
+  }
+
+  function open(id: string) {
+    if (pendingSubmissionRef.current || pendingLegacyApprovalRef.current) return;
+    void perform('open', async () => {
+      const value = await gateway<ComparisonRun>(runPath(id));
+      if (!activeRef.current) return;
+      show(value);
+      void refreshHistory().catch(() => {});
+      setNotice('Opened the existing comparison.');
+    });
+  }
+
+  function checkJob(job: Job) {
+    const activeRunId = currentRunId.current;
+    if (!activeRunId) return;
+    void perform(job.id, async () => {
+      const current = await gateway<ComparisonRun>(runPath(activeRunId));
+      if (!activeRef.current) return;
+      setRun(current);
+      const value = current.jobs.find((item) => item.id === job.id);
+      setNotice(
+        value
+          ? `Existing job status: ${value.status.replaceAll('-', ' ')}.`
+          : 'This job is unavailable.',
+      );
+    });
+  }
+
+  function openInPlayground(job: Job) {
+    if (!activeRef.current || job.workspaceId !== context.workspaceId) return;
+    const receipt = { id: job.id, modelId: job.input.modelId, operation: job.input.operation };
+    let saved = false;
+    try {
+      saved = writeRecovery(sessionStorage, context, 'last-result', receipt);
+    } catch {
+      // The browser can deny access to sessionStorage itself.
+    }
+    if (!saved) {
+      setError('Browser recovery is unavailable. Open this job from Workspace activity.');
+      return;
+    }
+    window.location.assign(
+      playgroundHref(receipt.modelId, canonicalRouteId(job.routeId), receipt.operation),
+    );
+  }
+
+  const selected = routeIds.map((id) =>
+    choices.find((item) => item.route.id === canonicalRouteId(id)),
+  );
+  const distinct = Boolean(
+    selected[0] && selected[1] && selected[0].route.modelId !== selected[1].route.modelId,
+  );
+  const combinedListedMicros =
+    distinct && selected[0]?.rate && selected[1]?.rate
+      ? selected[0].rate.usdMicros + selected[1].rate.usdMicros
+      : null;
+  const authorized = context.scopes.includes('generate');
+
+  if (!active) return null;
+
+  return (
+    <div aria-busy={Boolean(busy)}>
+      <div className={styles.workspace}>
+        <section className={styles.panel} aria-labelledby="comparison-input">
+          <span className="eyebrow">01 / SHARED INPUT</span>
+          <h2 id="comparison-input">One prompt, one image per model</h2>
+          <p className={styles.note}>
+            Each route uses its own rendering defaults. This mode uses workspace credits and
+            supports text-to-image with a shared prompt.
+          </p>
+          <fieldset disabled={Boolean(busy) || restoring}>
+            <legend className={styles.srOnly}>Comparison settings</legend>
+            <label className={styles.field} htmlFor="comparison-prompt">
+              Shared prompt
+              <textarea
+                id="comparison-prompt"
+                ref={promptField}
+                rows={4}
+                maxLength={32_000}
+                value={prompt}
+                onChange={(event) => {
+                  editDraft();
+                  setPrompt(event.target.value);
+                }}
+              />
+            </label>
+            <div className={styles.pair}>
+              {routeIds.map((routeId, index) => (
+                <div key={index} className={styles.route}>
+                  <label className={styles.field}>
+                    Model {index + 1} and route
+                    <select
+                      value={routeId}
+                      onChange={(event) => {
+                        editDraft();
+                        const next: [string, string] = [...routeIds];
+                        next[index] = event.target.value;
+                        setRouteIds(next);
+                      }}
+                    >
+                      <option value="">Choose a route</option>
+                      {routeId && !selected[index] && <option value={routeId}>{routeId}</option>}
+                      {choices.map((choice) => (
+                        <option key={choice.route.id} value={choice.route.id}>
+                          {[choice.modelName, choice.providerLabel, choice.region]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {selected[index] && <RouteRate choice={selected[index]} />}
+                </div>
+              ))}
+            </div>
+          </fieldset>
+          <button
+            className="button button-dark"
+            disabled={
+              !authorized ||
+              !prompt.trim() ||
+              !distinct ||
+              Boolean(busy) ||
+              restoring ||
+              recoveryBlocked ||
+              Boolean(pendingSubmission) ||
+              Boolean(pendingLegacyApproval)
+            }
+            onClick={runComparison}
+          >
+            {busy === 'run' ? 'Running comparison…' : 'Run comparison'}
+          </button>
+          {!distinct && (
+            <p className={styles.note}>Choose two different exact models with priced routes.</p>
+          )}
+          {!authorized && (
+            <p className={styles.note}>This session needs generation access to run a comparison.</p>
+          )}
+        </section>
+
+        <section className={styles.panel} aria-labelledby="comparison-budget">
+          <span className="eyebrow">02 / COMPARISON BUDGET</span>
+          <h2 id="comparison-budget">Comparison budget</h2>
+          {pendingSubmission && (
+            <>
+              <p className={styles.note}>
+                The original submission must be recovered before another pair can run.
+              </p>
+              <div className={styles.actions}>
+                <button
+                  className="button button-outline"
+                  disabled={Boolean(busy) || restoring}
+                  onClick={checkPendingSubmission}
+                >
+                  {busy === 'recover' ? 'Checking…' : 'Recover original comparison'}
+                </button>
+                <button
+                  className="button button-dark"
+                  disabled={
+                    !authorized ||
+                    Boolean(busy) ||
+                    restoring ||
+                    recoveryBlocked ||
+                    Boolean(pendingLegacyApproval) ||
+                    !pendingChecked
+                  }
+                  onClick={retryPendingSubmission}
+                >
+                  {busy === 'retry' ? 'Retrying…' : 'Retry original submission'}
+                </button>
+              </div>
+            </>
+          )}
+          {!pendingSubmission && pendingLegacyApproval && (
+            <>
+              <p className={styles.note}>
+                A pre-upgrade comparison approval must be recovered before another pair can run.
+              </p>
+              <div className={styles.actions}>
+                <button
+                  className="button button-outline"
+                  disabled={Boolean(busy) || restoring}
+                  onClick={checkLegacyApproval}
+                >
+                  {busy === 'recover' ? 'Checking…' : 'Recover original comparison'}
+                </button>
+              </div>
+            </>
+          )}
+          {combinedListedMicros !== null && (
+            <dl className={styles.money}>
+              <div>
+                <dt>Combined listed rate</dt>
+                <dd>{usd(combinedListedMicros)}</dd>
+              </div>
+            </dl>
+          )}
+          {run ? (
+            <dl className={styles.money}>
+              <div>
+                <dt>Approved maximum</dt>
+                <dd>{usd(run.ceilingMicros)}</dd>
+              </div>
+              <div>
+                <dt>Actual settled charge</dt>
+                <dd>
+                  {run.jobs.length === 2 && run.jobs.every((job) => job.settledMicros !== null)
+                    ? usd(run.jobs.reduce((total, job) => total + job.settledMicros!, 0))
+                    : 'Pending or unknown'}
+                </dd>
+              </div>
+            </dl>
+          ) : (
+            <p className={styles.note}>
+              Running submits both models together using workspace credit and reserves their credit
+              atomically.
+            </p>
+          )}
+          <p role="status" className={styles.notice}>
+            {notice}
+          </p>
+          {error && (
+            <p role="alert" className="error-notice">
+              {error}
+            </p>
+          )}
+        </section>
+      </div>
+
+      {run && (
+        <section className={styles.results} aria-labelledby="comparison-results">
+          <div className={styles.resultHeading}>
+            <div>
+              <span className="eyebrow">03 / PRIVATE RESULTS</span>
+              <h2 id="comparison-results">One comparison run</h2>
+              <p className={styles.note}>
+                These outputs reflect this prompt and these routes. Run ID <code>{run.id}</code>
+              </p>
+            </div>
+            <button
+              className="button button-outline"
+              disabled={Boolean(busy)}
+              onClick={() => {
+                show(run);
+                setRun(null);
+                setError('');
+                setNotice('Copied to a new draft. Review settings before running it.');
+                forget();
+                promptField.current?.focus();
+              }}
+            >
+              Copy comparison settings
+            </button>
+          </div>
+          <p className={styles.approvedPrompt}>
+            <strong>Approved prompt</strong>
+            {run.children[0].input.input.prompt}
+          </p>
+          <div className={styles.pair}>
+            {run.children.map((child, index) => {
+              const targetId = canonicalRouteId(child.input.routeId);
+              const choice = choices.find((item) => item.route.id === targetId);
+              const job = run.jobs.find((item) => canonicalRouteId(item.routeId) === targetId);
+              return (
+                <ChildCard
+                  key={targetId ?? child.input.routeId}
+                  position={index}
+                  child={child}
+                  choice={choice}
+                  job={job}
+                  routeId={canonicalRouteId(job?.routeId) ?? targetId}
+                  busy={Boolean(busy)}
+                  onCheck={checkJob}
+                  onPlayground={openInPlayground}
+                />
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {history.length > 0 && (
+        <details className={styles.history}>
+          <summary>Recent comparisons</summary>
+          <ul>
+            {history.map((item) => (
+              <li key={item.id}>
+                <button
+                  className="text-link"
+                  disabled={Boolean(busy) || Boolean(pendingSubmission)}
+                  onClick={() => open(item.id)}
+                >
+                  {new Date(item.admittedAt).toLocaleString()} ·{' '}
+                  {item.routeIds
+                    .map(
+                      (id) =>
+                        choices.find((choice) => choice.route.id === canonicalRouteId(id))
+                          ?.modelName ?? id,
+                    )
+                    .join(' + ')}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
+function RouteRate({ choice }: { choice: Choice }) {
+  return (
+    <>
+      <p className={styles.routeLabel}>
+        {choice.region ? `${choice.providerLabel} · ${choice.region}` : choice.providerLabel}
+      </p>
+      <p className={styles.note}>
+        {choice.rate
+          ? `Listed ${usd(choice.rate.usdMicros)} per ${choice.resolution} image`
+          : 'Published rate unavailable'}
+        {' · '}
+        <a
+          className="text-link"
+          href={routePricingSourceForOperation(choice.route, 'text-to-image').url}
+        >
+          Price source
+        </a>
+      </p>
+    </>
+  );
+}
+
+function ChildCard({
+  position,
+  child,
+  choice,
+  job,
+  routeId,
+  busy,
+  onCheck,
+  onPlayground,
+}: {
+  position: number;
+  child: ComparisonChild;
+  choice?: Choice;
+  job?: ComparisonJob;
+  routeId?: string;
+  busy: boolean;
+  onCheck: (job: Job) => void;
+  onPlayground: (job: Job) => void;
+}) {
+  const childRegion = formatDisclosedRegion(child.endpointRegion);
+  const childProviderLabel = choice?.providerLabel ?? child.providerId;
+  return (
+    <article className={styles.child}>
+      <span className="eyebrow">MODEL {position + 1}</span>
+      <h3>{choice?.modelName ?? child.input.modelId}</h3>
+      <p className={styles.routeLabel}>
+        {childRegion ? `${childProviderLabel} · ${childRegion}` : childProviderLabel}
+      </p>
+      <dl className={styles.money}>
+        <div>
+          <dt>Request estimate</dt>
+          <dd>{usd(child.estimatedMicros)}</dd>
+        </div>
+        {job ? (
+          <>
+            <div>
+              <dt>Credit reservation</dt>
+              <dd>{usd(job.reservedMicros)}</dd>
+            </div>
+            <div>
+              <dt>Actual settlement</dt>
+              <dd>{job.settledMicros === null ? 'Pending or unknown' : usd(job.settledMicros)}</dd>
+            </div>
+          </>
+        ) : (
+          <div>
+            <dt>Maximum charge</dt>
+            <dd>{usd(child.ceilingMicros)}</dd>
+          </div>
+        )}
+      </dl>
+      <p className={styles.note}>
+        One {child.input.input.resolution ?? choice?.resolution ?? 'default-resolution'} image.{' '}
+        {choice?.rate?.note}
+      </p>
+      {child.notices.map((notice) => (
+        <p className={styles.note} key={notice}>
+          {notice}
+        </p>
+      ))}
+      {job && (
+        <>
+          <p className="job-status" role="status">
+            {job.status.replaceAll('-', ' ')}
+            {job.deliveryStatus ? ` · delivery ${job.deliveryStatus}` : ''}
+          </p>
+          <p className={styles.note}>
+            Job <code>{job.id}</code>
+            {' · '}
+            <a className="text-link" href="/app/activity">
+              Workspace activity
+            </a>
+          </p>
+          <p className={styles.note}>
+            {job.executionTiming
+              ? `${(job.executionTiming.durationMs / 1000).toLocaleString(undefined, { maximumFractionDigits: 2 })} s execution · ${job.executionTiming.source === 'provider' ? 'provider-reported' : 'gateway-observed'}`
+              : 'Execution duration unavailable.'}
+          </p>
+          {job.structuredError?.message && (
+            <p className={styles.note}>{job.structuredError.message}</p>
+          )}
+          {job.status === 'submission-unknown' && (
+            <p className={styles.note}>
+              Ask the installation operator to reconcile this original job.
+            </p>
+          )}
+          {job.outputs.map((output, index) => {
+            const expired = output.expiresAt && Date.parse(output.expiresAt) <= Date.now();
+            return expired ? (
+              <p key={index} className={styles.note}>
+                Private link expired. Check the same job for a fresh link.
+              </p>
+            ) : (
+              <div key={index}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  className={styles.preview}
+                  src={output.url}
+                  referrerPolicy="no-referrer"
+                  alt={`Image from ${choice?.modelName ?? child.input.modelId}`}
+                />
+                <a className="text-link" href={output.url} rel="noreferrer" target="_blank">
+                  Open private image
+                </a>
+              </div>
+            );
+          })}
+          <div className={styles.actions}>
+            <button className="button button-outline" disabled={busy} onClick={() => onCheck(job)}>
+              Check same job
+            </button>
+            <button
+              className="button button-outline"
+              disabled={busy}
+              onClick={() => onPlayground(job)}
+            >
+              Open in Playground
+            </button>
+            <CopyForAgentButton
+              modelId={job.input.modelId}
+              routeId={routeId}
+              operation={job.input.operation}
+              region={childRegion}
+              variant="hero"
+              className={styles.agentCta}
+              ariaLabel={`Agent prompt (${choice?.modelName ?? child.input.modelId})`}
+            />
+          </div>
+        </>
+      )}
+    </article>
+  );
+}

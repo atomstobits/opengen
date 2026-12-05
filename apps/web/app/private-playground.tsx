@@ -1,0 +1,2163 @@
+'use client';
+
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { webEditionClient } from '@opengen/web-edition/client';
+import { groupRoutesByProvider, seriesHref } from '@media-router/catalog';
+import {
+  operationLabels,
+  resolveCatalogRoute,
+  sortOperations,
+  type Catalog,
+  type GenerateInput,
+  type Job,
+  type Model,
+  type Operation,
+  type Route,
+} from '@media-router/contracts';
+import { collectGenerationAssets } from '@media-router/contracts/generation';
+import { GatewayAccess, readCachedBrowserSession, type BrowserSession } from './gateway-access';
+import { buildLoginHref, notifyHeaderBalanceChanged, useHeaderSession } from './header-session';
+import { PlaygroundAuthority } from './playground-authority';
+import { PlaygroundCodeTabs } from './playground-code-tabs';
+import { PlaygroundResult } from './playground-result';
+import { CanonicalControls } from './playground-controls';
+import { getAssetOperationShortcuts } from './playground-fields';
+import { PlaygroundExample } from './playground-example';
+import { PlaygroundPricing, routeIdentity, usd } from './playground-pricing';
+import { PlaygroundModelSelector, PlaygroundOperationSelector } from './playground-selectors';
+import { formatDisclosedRegion, formatRouteLabel, isDisclosedRegion } from './route-identity';
+import { CopyButton, Icon } from './ui';
+import { playgroundHref } from './links';
+import {
+  clearConflictingRoutingFilters,
+  initialPlaygroundRequest,
+  isPlaygroundDraft,
+  resolveOperationRouteSwitch,
+  siblingRouteRoutingConflict,
+  validatePlaygroundRequest,
+} from './playground-request';
+import {
+  recoveryContext,
+  recoveryKey,
+  readRecovery,
+  writeRecovery,
+  retireLegacyPlaygroundStorage,
+  requestFingerprint,
+  equivalentRequestFingerprints,
+  prepareSubmission,
+  recordSubmissionJob,
+  recordSubmissionRejection,
+  findSubmission,
+  findSubmissionForJob,
+  type RecoveryContext,
+} from './playground-recovery';
+import styles from './private-playground.module.css';
+
+const names = operationLabels;
+const singleRegion = (request: GenerateInput) =>
+  request.routing?.endpointRegions?.length === 1 ? request.routing.endpointRegions[0] : undefined;
+
+const SIGNIN_HANDOFF_KEY = 'opengen.playground.v1:signin-handoff';
+const SIGNIN_HANDOFF_TTL_MS = 30 * 60 * 1000;
+
+const starterPromptsByOperation: Record<Operation, readonly { label: string; prompt: string }[]> = {
+  'text-to-image': [
+    {
+      label: 'Ceramic studio',
+      prompt:
+        'Hand-thrown matte stoneware teapot on a travertine plinth in soft morning window light, crisp shadows, editorial studio photography.',
+    },
+    {
+      label: 'Sunlit courtyard',
+      prompt:
+        'Minimalist concrete courtyard with a still reflecting pool and olive tree shadows across warm plaster walls, medium-format architectural photography.',
+    },
+    {
+      label: 'Botanical print',
+      prompt:
+        'Risograph art print of coastal pine branches and tide lines in deep emerald, warm cream and viva magenta ink on textured cotton paper.',
+    },
+  ],
+  'image-edit': [
+    {
+      label: 'Golden hour relight',
+      prompt:
+        'Relight the scene in warm late-afternoon golden hour sun with long soft shadows while keeping the subject and composition unchanged.',
+    },
+    {
+      label: 'Sandstone backdrop',
+      prompt:
+        'Replace the background with a clean matte sandstone studio sweep and balanced softbox rim lighting while preserving the subject.',
+    },
+    {
+      label: 'Winter snowfall',
+      prompt:
+        'Transform the weather into a crisp twilight winter evening with gentle falling snow and cool ambient light.',
+    },
+  ],
+  'image-upscale': [
+    {
+      label: 'Sharp editorial detail',
+      prompt:
+        'Crisp high-resolution photography detail, clean natural textures, subtle film grain, faithful to the original subject.',
+    },
+    {
+      label: 'Architectural texture',
+      prompt:
+        'Restore crisp fine stone, glass and foliage textures at high resolution without altering lighting or composition.',
+    },
+  ],
+  'background-remove': [],
+  'text-to-speech': [
+    {
+      label: 'Product briefing',
+      prompt:
+        'Welcome to OpenGen. Compare exact model variants, published provider tariffs, and regional endpoints through one consistent API.',
+    },
+    {
+      label: 'Calm narration',
+      prompt:
+        'Morning light moves slowly across the quiet courtyard while distant footsteps echo along the stone colonnade.',
+    },
+  ],
+  'text-to-video': [
+    {
+      label: 'Coastal road glide',
+      prompt:
+        'Slow cinematic tracking shot along a misty coastal cliff road at sunrise as ocean waves break below and warm light clears the fog.',
+    },
+    {
+      label: 'Espresso macro',
+      prompt:
+        'Close-up macro shot of rich espresso pouring into a warm ceramic cup in soft morning cafe light with delicate steam rising.',
+    },
+    {
+      label: 'Lantern alley rain',
+      prompt:
+        'Steady handheld dolly through a quiet lantern-lit stone alley after rain with warm reflections shimmering across wet cobblestones.',
+    },
+  ],
+  'image-to-video': [
+    {
+      label: 'Gentle camera push',
+      prompt:
+        'Slowly dolly forward into the frame while foliage and fabric stir in a light breeze, preserving the subject and lighting.',
+    },
+    {
+      label: 'Subtle parallax pan',
+      prompt:
+        'Smooth horizontal parallax pan across the scene with natural depth movement and steady ambient light.',
+    },
+    {
+      label: 'Atmospheric motion',
+      prompt:
+        'Keep the camera steady while soft clouds drift, light shifts gently across surfaces and subtle natural motion brings the image alive.',
+    },
+  ],
+  'reference-to-video': [
+    {
+      label: 'Consistent walk-through',
+      prompt:
+        'Follow the reference subject walking calmly through a sunlit architectural gallery in a single continuous medium tracking shot.',
+    },
+    {
+      label: 'Editorial orbit',
+      prompt:
+        'Slow 180-degree studio camera orbit around the referenced subject under soft directional key light with crisp shallow depth of field.',
+    },
+    {
+      label: 'Rainy window beat',
+      prompt:
+        'Quiet close-up of the referenced subject beside a rain-streaked glass window at dusk as warm city lights drift out of focus behind them.',
+    },
+  ],
+  'video-edit': [
+    {
+      label: 'Blue-hour grade',
+      prompt:
+        'Shift the lighting smoothly into crisp blue-hour twilight with warm glowing windows while keeping all camera and subject motion intact.',
+    },
+    {
+      label: 'Light rainfall',
+      prompt:
+        'Add gentle falling rain and damp reflective surfaces across the scene while preserving the original framing and camera path.',
+    },
+    {
+      label: 'Warm film stock',
+      prompt:
+        'Re-grade the clip with subtle warm 35mm daylight film tones and soft highlight roll-off while preserving original motion.',
+    },
+  ],
+  'video-extend': [
+    {
+      label: 'Continue camera glide',
+      prompt:
+        'Continue the existing camera glide smoothly into the surrounding space with consistent lighting, pace and natural motion.',
+    },
+    {
+      label: 'Settle on wide frame',
+      prompt:
+        'Ease the camera back gradually to reveal the wider environment while ambient movement continues naturally.',
+    },
+    {
+      label: 'Soft light shift',
+      prompt:
+        'Extend the scene seamlessly as sunlight warms across the frame and background details continue moving naturally.',
+    },
+  ],
+};
+
+const isSensitiveMediaUrl = (value: string) => {
+  try {
+    const url = new URL(value);
+    return (
+      !!(url.search || url.hash || url.username || url.password) || url.pathname.startsWith('/api/')
+    );
+  } catch {
+    return true;
+  }
+};
+
+function sanitizeSignedOutDraft(draft: GenerateInput): GenerateInput | null {
+  const { previousJobId: _omittedJob, ...withoutPrivateJob } = draft;
+  if (!isPlaygroundDraft(withoutPrivateJob)) return null;
+  if (
+    collectGenerationAssets(withoutPrivateJob.input).some(
+      ({ asset }) => !!asset.assetKey || (!!asset.url && isSensitiveMediaUrl(asset.url)),
+    )
+  ) {
+    return null;
+  }
+  const hasContent =
+    Boolean(withoutPrivateJob.input.prompt?.trim()) ||
+    collectGenerationAssets(withoutPrivateJob.input).length > 0;
+  return hasContent ? withoutPrivateJob : null;
+}
+
+function clearSignInHandoff() {
+  try {
+    sessionStorage.removeItem(SIGNIN_HANDOFF_KEY);
+  } catch {
+    /* Storage is optional. */
+  }
+}
+
+function writeSignInHandoff(draft: GenerateInput) {
+  try {
+    const sanitized = sanitizeSignedOutDraft(draft);
+    if (!sanitized) {
+      sessionStorage.removeItem(SIGNIN_HANDOFF_KEY);
+      return;
+    }
+    sessionStorage.setItem(
+      SIGNIN_HANDOFF_KEY,
+      JSON.stringify({ version: 1, savedAt: Date.now(), draft: sanitized }),
+    );
+  } catch {
+    /* Storage is optional for signed-out handoff. */
+  }
+}
+
+function consumeSignInHandoff(modelId: string, operation: Operation): GenerateInput | null {
+  try {
+    const raw = sessionStorage.getItem(SIGNIN_HANDOFF_KEY);
+    if (!raw) return null;
+    sessionStorage.removeItem(SIGNIN_HANDOFF_KEY);
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      (parsed as { version?: unknown }).version !== 1 ||
+      typeof (parsed as { savedAt?: unknown }).savedAt !== 'number'
+    ) {
+      return null;
+    }
+    const age = Date.now() - (parsed as { savedAt: number }).savedAt;
+    if (age < 0 || age > SIGNIN_HANDOFF_TTL_MS) return null;
+    const candidate = (parsed as { draft?: unknown }).draft;
+    if (!isPlaygroundDraft(candidate)) return null;
+    if (candidate.modelId !== modelId || candidate.operation !== operation) return null;
+    return sanitizeSignedOutDraft(candidate);
+  } catch {
+    clearSignInHandoff();
+    return null;
+  }
+}
+const message = (body: any) =>
+  typeof body.error === 'string'
+    ? body.error
+    : (body.error?.message ?? body.message ?? 'The gateway could not complete this request.');
+export type ReuseLineage = {
+  assetKey: string;
+  sourceJobId: string;
+  outputIndex: number;
+  expiresAt: string | null;
+};
+export type PlaygroundDraftTransfer = {
+  draft: GenerateInput;
+  lineage: ReuseLineage[];
+  boundary: string;
+};
+const isLineage = (value: unknown): value is ReuseLineage[] =>
+  Array.isArray(value) &&
+  value.every(
+    (entry) =>
+      entry &&
+      typeof entry.assetKey === 'string' &&
+      typeof entry.sourceJobId === 'string' &&
+      Number.isInteger(entry.outputIndex) &&
+      (entry.expiresAt === null || typeof entry.expiresAt === 'string'),
+  );
+const isJobReceipt = (value: unknown): value is { id: string; fingerprint: string } =>
+  !!value &&
+  typeof value === 'object' &&
+  typeof (value as any).id === 'string' &&
+  (value as any).id.length <= 160 &&
+  typeof (value as any).fingerprint === 'string';
+type ResultReceipt = { id: string; modelId: string; operation: Operation };
+const isResultReceipt = (value: unknown): value is ResultReceipt =>
+  !!value &&
+  typeof value === 'object' &&
+  'id' in value &&
+  typeof value.id === 'string' &&
+  value.id.length <= 160 &&
+  'modelId' in value &&
+  typeof value.modelId === 'string' &&
+  'operation' in value &&
+  typeof value.operation === 'string' &&
+  Object.hasOwn(names, value.operation);
+const isTerminal = (job: Job) => ['succeeded', 'failed', 'cancelled'].includes(job.status);
+const admissionRejections = new Set([
+  '402:insufficient_balance',
+  '402:budget_exceeded',
+  '409:billing_hold',
+  '422:no_executable_route',
+]);
+const authorityHeaders = (context: RecoveryContext) => ({
+  'x-opengen-workspace': context.workspaceId,
+  'x-opengen-recovery-scope': context.recoveryScope,
+});
+
+function checkJob(
+  body: any,
+  context: RecoveryContext,
+  expected: Omit<ResultReceipt, 'id'> & { id?: string },
+) {
+  const job = (body.data ?? body) as Job;
+  if (
+    !job.id ||
+    (expected.id && job.id !== expected.id) ||
+    job.workspaceId !== context.workspaceId ||
+    job.input?.modelId !== expected.modelId ||
+    job.input.operation !== expected.operation
+  )
+    throw new Error('The returned job does not belong to this workspace and request.');
+  return job;
+}
+
+async function getJob(context: RecoveryContext, expected: ResultReceipt, signal?: AbortSignal) {
+  const response = await fetch(`/api/generations/${encodeURIComponent(expected.id)}`, {
+    cache: 'no-store',
+    headers: authorityHeaders(context),
+    signal,
+  });
+  const body = await response.json();
+  if (!response.ok) throw new Error(message(body));
+  return checkJob(body, context, expected);
+}
+
+function resultReceipt(job: Job): ResultReceipt {
+  return { id: job.id, modelId: job.input.modelId, operation: job.input.operation };
+}
+
+export function Playground({
+  model,
+  routes: rawRoutes,
+  catalog,
+  initialRouteId,
+  initialOperation,
+  initialRegion,
+  gatewayOrigin,
+  transferredDraft,
+  onSelectModel,
+  onModelDraft,
+  onDraftTransferConsumed,
+}: {
+  model: Model;
+  routes: Route[];
+  catalog: Catalog;
+  initialRouteId?: string;
+  initialOperation?: Operation;
+  initialRegion?: string;
+  gatewayOrigin: string;
+  transferredDraft?: PlaygroundDraftTransfer;
+  onSelectModel?: (modelId: string) => void;
+  onModelDraft?: (transfer: PlaygroundDraftTransfer) => void;
+  onDraftTransferConsumed?: () => void;
+}) {
+  const routes = useMemo(
+    () =>
+      groupRoutesByProvider(
+        rawRoutes,
+        new Map(catalog.deployments.map((item) => [item.id, item])),
+        model.authorProviderIds,
+      ),
+    [catalog.deployments, model.authorProviderIds, rawRoutes],
+  );
+  const initial = () =>
+    initialPlaygroundRequest(model, routes, initialRouteId, initialOperation, initialRegion);
+  const selectionEdited = useRef(false);
+  const [draft, setDraft] = useState<GenerateInput>(initial);
+  const [authorityPending, setAuthorityPending] = useState(false);
+  const [session, setSession] = useState<BrowserSession>(
+    () => readCachedBrowserSession() ?? { authenticated: false },
+  );
+  const [sessionResolved, setSessionResolved] = useState(() => Boolean(readCachedBrowserSession()));
+  const [byokConnections, setByokConnections] = useState<{
+    boundary: string;
+    loaded: boolean;
+    ids: string[];
+  }>({ boundary: '', loaded: false, ids: [] });
+  const [insufficientBalance, setInsufficientBalance] = useState(false);
+  const headerSession = useHeaderSession();
+  const wasAuthenticated = useRef(Boolean(session.authenticated));
+  const signedOutEdited = useRef(false);
+  const workspaceTabBaseId = useId();
+  const [workspaceTab, setWorkspaceTab] = useState<'playground' | 'api'>('playground');
+  const [billingOpen, setBillingOpen] = useState(false);
+  const [mode, setMode] = useState<'form' | 'json'>('form');
+  const [json, setJson] = useState('');
+  const [jsonDirty, setJsonDirty] = useState(false);
+  const [controlsValid, setControlsValid] = useState(true);
+  const [controlsRevision, setControlsRevision] = useState(0);
+  const regionOf = (route?: Route) =>
+    catalog.deployments.find((deployment) => deployment.id === route?.deploymentId)?.endpointRegion;
+  const [job, setJob] = useState<Job | null>(null);
+  const [resultError, setResultError] = useState('');
+  const [resultView, setResultView] = useState<'preview' | 'json'>('preview');
+  const [newAttempt, setNewAttempt] = useState<{
+    jobId: string;
+    fingerprint: string;
+    sourceFingerprint: string;
+  } | null>(null);
+  const resultEpoch = useRef(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [pendingSiblingConflict, setPendingSiblingConflict] = useState<{
+    routeId: string;
+    label: string;
+    operation: Operation;
+  } | null>(null);
+  const [lineage, setLineage] = useState<ReuseLineage[]>([]);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const [storageReady, setStorageReady] = useState(true);
+  const context = recoveryContext(session, model.id, draft.operation);
+  const contextKey = context ? recoveryKey(context, 'draft') : null;
+  const resultKey = context ? recoveryKey(context, 'last-result') : null;
+  const boundary = JSON.stringify([
+    session.authenticated,
+    session.workspaceId,
+    session.recoveryScope,
+    [...(session.scopes ?? [])].sort(),
+  ]);
+  let validRequest: GenerateInput | undefined;
+  let validationError = '';
+  try {
+    validRequest = validatePlaygroundRequest(draft, catalog, model.id);
+  } catch (cause) {
+    validationError = cause instanceof Error ? cause.message : 'Check the canonical request.';
+  }
+  const fingerprint = requestFingerprint(validRequest ?? draft);
+  // Render-time guard prevents a response landing between a session change and effect cleanup.
+  const live = useRef({ boundary, fingerprint, version: 0 });
+  if (live.current.boundary !== boundary || live.current.fingerprint !== fingerprint)
+    live.current = { boundary, fingerprint, version: live.current.version + 1 };
+  const explicitOperation = useRef<{ boundary: string; request: GenerateInput } | null>(null);
+  const pendingRouteSwitch = useRef<{
+    operation: Operation;
+    routeId?: string;
+    label?: string;
+    notice: string;
+  } | null>(null);
+  const authChange = useCallback((_authenticated: boolean) => {}, []);
+  const sessionChange = useCallback(
+    (next: BrowserSession) => {
+      if (next.checkingAuthority) {
+        live.current.version++;
+        resultEpoch.current++;
+        setAuthorityPending(true);
+        setByokConnections({ boundary: '', loaded: false, ids: [] });
+        setInsufficientBalance(false);
+        setJob(null);
+        setBusy(false);
+        return;
+      }
+      setAuthorityPending(false);
+      if (wasAuthenticated.current && !next.authenticated) {
+        clearSignInHandoff();
+        signedOutEdited.current = false;
+      } else if (next.authenticated) {
+        signedOutEdited.current = false;
+      }
+      wasAuthenticated.current = next.authenticated;
+      setSessionResolved(true);
+      const nextBoundary = JSON.stringify([
+        next.authenticated,
+        next.workspaceId,
+        next.recoveryScope,
+        [...(next.scopes ?? [])].sort(),
+      ]);
+      if (nextBoundary !== live.current.boundary) {
+        live.current.version++;
+        resultEpoch.current++;
+        setDraft((current) =>
+          initialPlaygroundRequest(
+            model,
+            routes,
+            current.routeId,
+            current.operation,
+            singleRegion(current),
+          ),
+        );
+        setJob(null);
+        setJson('');
+        setJsonDirty(false);
+        setError('');
+        setNotice('');
+        setResultError('');
+        setNewAttempt(null);
+        setByokConnections({ boundary: '', loaded: false, ids: [] });
+        setInsufficientBalance(false);
+      }
+      setSession(next);
+    },
+    [model, routes],
+  );
+
+  const hasSessionByokList = Array.isArray(session.byokDeploymentIds);
+  const canReadConnections = Boolean(
+    !hasSessionByokList &&
+    !authorityPending &&
+    session.authenticated &&
+    context?.scopes.includes('connections:write'),
+  );
+  useEffect(() => {
+    if (!canReadConnections || !context) {
+      setByokConnections({ boundary: '', loaded: false, ids: [] });
+      return;
+    }
+    const controller = new AbortController();
+    const expectedBoundary = boundary;
+    void fetch('/api/connections', {
+      cache: 'no-store',
+      signal: controller.signal,
+      headers: authorityHeaders(context),
+    })
+      .then(async (response) => {
+        if (!response.ok) return null;
+        const body = await response.json();
+        const list = Array.isArray(body?.data) ? body.data : Array.isArray(body) ? body : [];
+        return list
+          .map((item: { deployment_id?: unknown; deploymentId?: unknown }) =>
+            typeof item?.deployment_id === 'string'
+              ? item.deployment_id
+              : typeof item?.deploymentId === 'string'
+                ? item.deploymentId
+                : '',
+          )
+          .filter(Boolean);
+      })
+      .then((ids) => {
+        if (!controller.signal.aborted && live.current.boundary === expectedBoundary) {
+          setByokConnections(
+            ids
+              ? { boundary: expectedBoundary, loaded: true, ids }
+              : { boundary: expectedBoundary, loaded: false, ids: [] },
+          );
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted && live.current.boundary === expectedBoundary) {
+          setByokConnections({ boundary: expectedBoundary, loaded: false, ids: [] });
+        }
+      });
+    return () => controller.abort();
+  }, [canReadConnections, boundary, context?.workspaceId, context?.recoveryScope]);
+
+  function update(next: GenerateInput, restoreOperationDraft = false) {
+    if (!session.authenticated && !authorityPending) signedOutEdited.current = true;
+    if (
+      next.operation !== draft.operation ||
+      next.routeId !== draft.routeId ||
+      singleRegion(next) !== singleRegion(draft)
+    )
+      selectionEdited.current = true;
+    if (next.operation !== draft.operation && !restoreOperationDraft)
+      explicitOperation.current = { boundary, request: next };
+    pendingRouteSwitch.current = null;
+    setPendingSiblingConflict(null);
+    live.current.version++;
+    setBusy(false);
+    setDraft(next);
+    setError('');
+    setNotice('');
+    setInsufficientBalance(false);
+  }
+  function buildRequest() {
+    if (jsonDirty) throw new Error('Apply or discard your JSON edits before continuing.');
+    if (!controlsValid)
+      throw new Error('Apply or discard the structured field edits before continuing.');
+    return validatePlaygroundRequest(draft, catalog, model.id);
+  }
+
+  function buildExportRequest() {
+    const request = buildRequest();
+    if (
+      !context?.scopes.includes('read') &&
+      (request.previousJobId ||
+        collectGenerationAssets(request.input).some(
+          ({ asset }) => !!asset.assetKey || (!!asset.url && isSensitiveMediaUrl(asset.url)),
+        ))
+    ) {
+      throw new Error(
+        'Sign in with workspace read access to copy a request with private references.',
+      );
+    }
+    return request;
+  }
+
+  useEffect(() => {
+    // Model-only keys cannot be attributed to an authorized identity. Never import them.
+    try {
+      retireLegacyPlaygroundStorage(sessionStorage);
+      retireLegacyPlaygroundStorage(localStorage);
+    } catch {
+      /* Storage is optional until submission. */
+    }
+  }, []);
+
+  useEffect(() => {
+    setError('');
+    setJsonDirty(false);
+    setControlsValid(true);
+    setLoadedKey(null);
+    const explicit =
+      explicitOperation.current?.boundary === boundary &&
+      explicitOperation.current.request.operation === draft.operation
+        ? explicitOperation.current.request
+        : null;
+    explicitOperation.current = null;
+    let next = explicit ?? draft;
+    let restoredNotice = '';
+    if (context && !explicit) {
+      try {
+        const handoff = consumeSignInHandoff(model.id, draft.operation);
+        const rawSaved =
+          handoff ?? readRecovery(sessionStorage, context, 'draft', isPlaygroundDraft);
+        if (rawSaved && rawSaved.modelId === model.id && rawSaved.operation === draft.operation) {
+          let saved = rawSaved;
+          if (rawSaved.routeId) {
+            const resolvedSaved = resolveCatalogRoute(catalog, rawSaved.routeId);
+            if (resolvedSaved?.alias) {
+              if (
+                resolvedSaved.alias.operation &&
+                resolvedSaved.alias.operation !== rawSaved.operation
+              ) {
+                const { routeId: _invalidAliasRoute, ...withoutRoute } = rawSaved;
+                saved = withoutRoute;
+              } else {
+                saved = { ...rawSaved, routeId: resolvedSaved.route.id };
+              }
+            }
+          }
+          next = saved;
+          const selectedRoutes = routes.filter(
+            (route) =>
+              route.operations.includes(saved.operation) &&
+              (!initialRouteId || route.id === initialRouteId) &&
+              (!initialRegion || regionOf(route) === initialRegion),
+          );
+          const savedFiltersConflict = !selectedRoutes.some((route) => {
+            const deployment = catalog.deployments.find((item) => item.id === route.deploymentId);
+            return (
+              deployment &&
+              (!saved.routing?.providerIds ||
+                saved.routing.providerIds.includes(deployment.providerId)) &&
+              (!saved.routing?.deploymentIds ||
+                saved.routing.deploymentIds.includes(deployment.id)) &&
+              (!saved.routing?.endpointRegions ||
+                saved.routing.endpointRegions.includes(deployment.endpointRegion))
+            );
+          });
+          const selectionChanged = initialRouteId
+            ? saved.routeId !== initialRouteId || savedFiltersConflict
+            : initialRegion &&
+              (saved.routeId || singleRegion(saved) !== initialRegion || savedFiltersConflict);
+          if (!selectionEdited.current && selectionChanged) {
+            const { routeId: _savedRouteId, maxCostMicros: _savedMaxCost, ...rest } = saved;
+            const {
+              endpointRegions: _savedRegions,
+              providerIds: _savedProviders,
+              deploymentIds: _savedDeployments,
+              ...routing
+            } = saved.routing ?? {};
+            next = {
+              ...rest,
+              ...(initialRouteId
+                ? { routeId: initialRouteId }
+                : _savedMaxCost !== undefined
+                  ? { maxCostMicros: _savedMaxCost }
+                  : {}),
+              routing: {
+                ...routing,
+                fallback: false,
+                ...(initialRegion ? { endpointRegions: [initialRegion] } : {}),
+              },
+            };
+          }
+          restoredNotice = handoff
+            ? 'Your Playground draft was restored after sign-in. Review settings before generating.'
+            : 'Your private draft was restored for this identity, workspace and operation. Nothing has been submitted.';
+        }
+      } catch {
+        setStorageReady(false);
+      }
+    }
+    setPendingSiblingConflict(null);
+    const switched =
+      pendingRouteSwitch.current?.operation === draft.operation ? pendingRouteSwitch.current : null;
+    pendingRouteSwitch.current = null;
+    if (switched) {
+      const switchedRoute = switched.routeId
+        ? routes.find((entry) => entry.id === switched.routeId)
+        : undefined;
+      if (
+        switchedRoute &&
+        siblingRouteRoutingConflict(model, switchedRoute, catalog.deployments, next)
+      ) {
+        const switchedLabel =
+          switched.label ?? routeIdentity(catalog, switchedRoute, switched.operation, routes).label;
+        setPendingSiblingConflict({
+          routeId: switchedRoute.id,
+          label: switchedLabel,
+          operation: switched.operation,
+        });
+        setNotice(
+          `Your saved ${names[switched.operation]} draft restricts routing in a way that excludes ${switchedLabel}. Choose whether to switch to ${switchedLabel} or keep your saved routing filters.`,
+        );
+      } else {
+        const {
+          routeId: _restoredRouteId,
+          maxCostMicros: _restoredMaxCost,
+          ...withoutRoute
+        } = next;
+        next = {
+          ...withoutRoute,
+          ...(switched.routeId
+            ? { routeId: switched.routeId }
+            : _restoredMaxCost !== undefined
+              ? { maxCostMicros: _restoredMaxCost }
+              : {}),
+          routing: { ...withoutRoute.routing, fallback: false },
+        };
+        setNotice(
+          switched.notice
+            ? restoredNotice
+              ? `${switched.notice} ${restoredNotice}`
+              : switched.notice
+            : restoredNotice,
+        );
+      }
+    } else if (!explicit) {
+      setNotice(restoredNotice);
+    }
+    setLineage(context ? (readRecovery(sessionStorage, context, 'lineage', isLineage) ?? []) : []);
+    setDraft(next);
+    setJson(JSON.stringify(next, null, 2));
+    setLoadedKey(contextKey);
+    // Scope/operation changes intentionally reload one namespace. Input edits do not.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boundary, contextKey]);
+
+  useEffect(() => {
+    if (!context || loadedKey !== contextKey) return;
+    try {
+      setStorageReady(writeRecovery(sessionStorage, context, 'draft', draft));
+    } catch {
+      setStorageReady(false);
+    }
+  }, [draft, contextKey, loadedKey]);
+
+  useEffect(() => {
+    if (!sessionResolved || session.authenticated || authorityPending || !signedOutEdited.current)
+      return;
+    writeSignInHandoff(draft);
+  }, [draft, sessionResolved, session.authenticated, authorityPending]);
+
+  useEffect(() => {
+    if (authorityPending || !context || !context.scopes.includes('read')) return;
+    const prior = readRecovery(sessionStorage, context, 'last-result', isResultReceipt);
+    const legacy = !prior && readRecovery(sessionStorage, context, 'job', isJobReceipt);
+    const saved =
+      prior ??
+      (legacy ? { id: legacy.id, modelId: context.modelId, operation: context.operation } : null);
+    if (!saved) return;
+    const abort = new AbortController();
+    const epoch = resultEpoch.current;
+    void getJob(context, saved, abort.signal)
+      .then((next) => {
+        if (
+          !abort.signal.aborted &&
+          boundary === live.current.boundary &&
+          epoch === resultEpoch.current
+        )
+          setJob(next);
+      })
+      .catch(() => {});
+    return () => abort.abort();
+  }, [resultKey, authorityPending]);
+
+  async function refreshJob(current: Job) {
+    if (!context?.scopes.includes('read')) return;
+    const epoch = resultEpoch.current;
+    const next = await getJob(context, resultReceipt(current));
+    if (boundary !== live.current.boundary || epoch !== resultEpoch.current) return;
+    setJob((previous) =>
+      previous?.id === next.id && Date.parse(previous.updatedAt) <= Date.parse(next.updatedAt)
+        ? next
+        : previous,
+    );
+  }
+
+  useEffect(() => {
+    if (
+      authorityPending ||
+      !context?.scopes.includes('read') ||
+      !job ||
+      ['failed', 'cancelled', 'submission-unknown'].includes(job.status) ||
+      (job.status === 'succeeded' &&
+        ['available', 'expired', 'failed', 'unverified'].includes(
+          job.deliveryStatus ?? 'unverified',
+        ))
+    )
+      return;
+    const timer = setInterval(() => {
+      void refreshJob(job).catch(() => {});
+    }, 2500);
+    return () => clearInterval(timer);
+  }, [job?.id, job?.status, job?.deliveryStatus, resultKey, authorityPending]);
+
+  useEffect(() => {
+    if (!transferredDraft || authorityPending || !context) return;
+    onDraftTransferConsumed?.();
+    if (transferredDraft.boundary !== boundary || transferredDraft.draft.modelId !== model.id)
+      return;
+    const next = transferredDraft.draft;
+    const target = recoveryContext(session, model.id, next.operation);
+    if (target) writeRecovery(sessionStorage, target, 'lineage', transferredDraft.lineage);
+    setLineage(transferredDraft.lineage);
+    setMode('form');
+    setJsonDirty(false);
+    setControlsRevision((revision) => revision + 1);
+    setControlsValid(true);
+    update(next);
+    setNotice('Private output attached to this draft. Review settings before generating.');
+  }, [transferredDraft, resultKey, authorityPending]);
+
+  let savedSubmission: ReturnType<typeof findSubmission>;
+  let hasResultSubmission = false;
+  try {
+    if (context && loadedKey === contextKey)
+      savedSubmission = findSubmission(
+        sessionStorage,
+        context,
+        equivalentRequestFingerprints(validRequest ?? draft, catalog),
+      );
+    if (job) {
+      const resultContext = recoveryContext(session, job.input.modelId, job.input.operation);
+      if (resultContext)
+        hasResultSubmission = !!findSubmissionForJob(sessionStorage, resultContext, job.id);
+    }
+  } catch {
+    // Generation still checks that its key survives a private storage write.
+  }
+  const pendingAttempt =
+    newAttempt?.fingerprint === fingerprint &&
+    (!savedSubmission || newAttempt.jobId === savedSubmission.jobId)
+      ? newAttempt
+      : null;
+  const canRecoverSubmission =
+    !authorityPending &&
+    !!context?.scopes.includes('read') &&
+    !!validRequest &&
+    !jsonDirty &&
+    controlsValid &&
+    !!savedSubmission &&
+    !savedSubmission.rejected &&
+    !pendingAttempt;
+  const submissionLabel = canRecoverSubmission
+    ? 'Recover same request'
+    : pendingAttempt || (savedSubmission?.rejected && savedSubmission.attemptAfter)
+      ? 'Generate new attempt'
+      : 'Generate';
+
+  useEffect(() => {
+    if (newAttempt && (newAttempt.fingerprint !== fingerprint || jsonDirty || !controlsValid))
+      setNewAttempt(null);
+  }, [fingerprint, jsonDirty, controlsValid, newAttempt]);
+
+  async function submitGeneration() {
+    let data: GenerateInput;
+    try {
+      data = buildRequest();
+    } catch (cause) {
+      setError((cause as Error).message);
+      return;
+    }
+    if (!canRecoverSubmission && !canGenerate) return;
+    const snapshot = { ...live.current };
+    const requestHash = requestFingerprint(data);
+    setBusy(true);
+    setError('');
+    setInsufficientBalance(false);
+    let submissionSent = false;
+    try {
+      if (!context) return;
+      const checked = await fetch('/api/session', { cache: 'no-store' });
+      if (!checked.ok)
+        throw new Error('Your session could not be verified. Reconnect to continue.');
+      const sessionBody = await checked.json();
+      const fresh = (sessionBody.data ?? sessionBody) as BrowserSession;
+      const freshContext = recoveryContext(fresh, model.id, data.operation);
+      if (!freshContext || recoveryKey(freshContext, 'draft') !== contextKey) {
+        sessionChange(fresh);
+        return;
+      }
+      if (snapshot.version !== live.current.version) return;
+      const epoch = ++resultEpoch.current;
+      const requestFingerprints = equivalentRequestFingerprints(data, catalog);
+      const existing = findSubmission(sessionStorage, context, requestFingerprints);
+      const recover = !!existing && !existing.rejected && !pendingAttempt;
+      if (!recover && (!canGenerate || canRecoverSubmission)) return;
+      if (
+        pendingAttempt &&
+        findSubmission(sessionStorage, context, pendingAttempt.sourceFingerprint)?.jobId !==
+          pendingAttempt.jobId
+      )
+        throw new Error('Recover the latest submission before starting another attempt.');
+      const receipt = recover
+        ? existing
+        : prepareSubmission(
+            sessionStorage,
+            context,
+            data,
+            undefined,
+            existing ? pendingAttempt?.jobId : undefined,
+            catalog,
+          );
+      const path = recover
+        ? receipt.jobId
+          ? `/api/generations/${encodeURIComponent(receipt.jobId)}`
+          : '/api/generations/lookup'
+        : '/api/generations';
+      submissionSent = !recover;
+      const response = await fetch(path, {
+        cache: 'no-store',
+        method: recover ? 'GET' : 'POST',
+        headers: {
+          ...authorityHeaders(context),
+          ...(!recover ? { 'content-type': 'application/json' } : {}),
+          ...(!receipt.jobId ? { 'idempotency-key': receipt.key } : {}),
+        },
+        ...(!recover ? { body: requestHash } : {}),
+      });
+      const body = await response.json();
+      if (!response.ok) {
+        const rejectionKey = `${response.status}:${body.error?.code}`;
+        if (!recover && rejectionKey === '402:insufficient_balance') {
+          if (snapshot.version === live.current.version) setInsufficientBalance(true);
+          notifyHeaderBalanceChanged();
+        }
+        if (
+          !recover &&
+          admissionRejections.has(rejectionKey) &&
+          recordSubmissionRejection(sessionStorage, context, receipt)
+        ) {
+          submissionSent = false;
+          if (snapshot.version === live.current.version) {
+            setNewAttempt(null);
+          }
+          throw new Error(`${message(body)} Review settings and try generating again.`);
+        }
+        throw new Error(message(body));
+      }
+      if (!recover) notifyHeaderBalanceChanged();
+      const next = checkJob(body, context, {
+        id: receipt.jobId,
+        modelId: data.modelId,
+        operation: data.operation,
+      });
+      const saved = recordSubmissionJob(sessionStorage, context, receipt, next.id);
+      writeRecovery(sessionStorage, context, 'job', { id: next.id, fingerprint: requestHash });
+      if (snapshot.boundary === live.current.boundary && epoch === resultEpoch.current) {
+        writeRecovery(sessionStorage, context, 'last-result', resultReceipt(next));
+        setJob(next);
+        setResultView('preview');
+        setResultError(
+          saved ? '' : 'Tab storage could not save the receipt. Keep this job ID to recover it.',
+        );
+        if (snapshot.version === live.current.version) {
+          setNewAttempt(null);
+          setNotice(recover ? 'Recovered the existing request.' : '');
+        }
+      }
+    } catch (cause) {
+      if (snapshot.version === live.current.version)
+        setError(
+          `${cause instanceof Error ? cause.message : 'Request failed.'}${submissionSent ? ' Your submission key is saved. Use Recover same request to look up its status.' : ''}`,
+        );
+    } finally {
+      if (snapshot.version === live.current.version) setBusy(false);
+    }
+  }
+  useEffect(() => {
+    setBusy(false);
+  }, [boundary, fingerprint]);
+
+  function applyResultDraft(next: GenerateInput, nextLineage: ReuseLineage[], note: string) {
+    if (next.modelId !== model.id) {
+      onModelDraft?.({ draft: next, lineage: nextLineage, boundary });
+      return;
+    }
+    const target = recoveryContext(session, model.id, next.operation);
+    if (target) writeRecovery(sessionStorage, target, 'lineage', nextLineage);
+    setLineage(nextLineage);
+    setMode('form');
+    setJsonDirty(false);
+    setControlsRevision((revision) => revision + 1);
+    setControlsValid(true);
+    setNewAttempt(null);
+    update(next);
+    setNotice(note);
+    const input = document.getElementById('playground-input');
+    input?.focus({ preventScroll: true });
+    input?.scrollIntoView({ block: 'start' });
+  }
+
+  function copyResultSettings(current: Job, startNew: boolean) {
+    setResultError('');
+    try {
+      const next = validatePlaygroundRequest(current.input, catalog, current.input.modelId);
+      const target = recoveryContext(session, next.modelId, next.operation);
+      if (!target) throw new Error('Reconnect your authorized workspace to restore settings.');
+      const nextFingerprint = requestFingerprint(next);
+      let attempt: typeof newAttempt = null;
+      if (startNew) {
+        // Admission freezes external references and narrows routing. The returned snapshot can
+        // differ from the original browser body, whose submission still guards the new attempt.
+        const source = findSubmissionForJob(sessionStorage, target, current.id);
+        const matchingDraft = findSubmission(
+          sessionStorage,
+          target,
+          equivalentRequestFingerprints(next, catalog),
+        );
+        if (
+          !isTerminal(current) ||
+          !source ||
+          findSubmission(sessionStorage, target, source.fingerprint)?.jobId !== current.id ||
+          (matchingDraft && matchingDraft.jobId !== current.id)
+        )
+          throw new Error(
+            'Recover the latest completed submission before preparing another attempt.',
+          );
+        attempt = {
+          jobId: current.id,
+          fingerprint: nextFingerprint,
+          sourceFingerprint: source.fingerprint,
+        };
+      }
+      const matchingLineage = readRecovery(sessionStorage, target, 'lineage', isLineage) ?? [];
+      applyResultDraft(
+        next,
+        matchingLineage,
+        startNew
+          ? 'New attempt prepared. Review settings before approving another charge.'
+          : 'Job settings copied to this draft. Review settings before generating.',
+      );
+      if (attempt) setNewAttempt(attempt);
+    } catch (cause) {
+      setResultError((cause as Error).message);
+    }
+  }
+
+  function applyJson() {
+    try {
+      const next = validatePlaygroundRequest(JSON.parse(json), catalog, model.id);
+      update(next);
+      setJson(JSON.stringify(next, null, 2));
+      setJsonDirty(false);
+      setControlsValid(true);
+      setNotice('Settings applied. Nothing has been submitted.');
+    } catch (cause) {
+      setError(
+        `JSON was not applied. ${cause instanceof Error ? cause.message : 'Check its syntax.'} Your previous form is preserved.`,
+      );
+    }
+  }
+  const operationRoutes = routes.filter((route) => route.operations.includes(draft.operation));
+  const regions = [
+    ...new Set(operationRoutes.map(regionOf).filter((region): region is string => !!region)),
+  ];
+  const disclosedRegions = regions
+    .filter(isDisclosedRegion)
+    .sort((left, right) =>
+      (formatDisclosedRegion(left) ?? left).localeCompare(formatDisclosedRegion(right) ?? right),
+    );
+  const pinnedRegion = draft.routeId
+    ? regionOf(routes.find((route) => route.id === draft.routeId))
+    : undefined;
+  const requestedRegion = singleRegion(draft);
+  const selectedRegion =
+    requestedRegion && regions.includes(requestedRegion) ? requestedRegion : undefined;
+  const selectionHref = playgroundHref(model.id, draft.routeId, draft.operation, selectedRegion);
+  const loginHref = buildLoginHref({ returnTo: selectionHref });
+  const persistSignedOutDraft = () => {
+    if (!session.authenticated && !authorityPending && signedOutEdited.current) {
+      writeSignInHandoff(draft);
+    }
+  };
+  useEffect(() => {
+    if (authorityPending || loadedKey !== contextKey) return;
+    if (window.location.pathname + window.location.search !== selectionHref)
+      window.history.replaceState(null, '', selectionHref);
+  }, [selectionHref, authorityPending, loadedKey, contextKey]);
+  const byokIds = hasSessionByokList
+    ? session.byokDeploymentIds!
+    : byokConnections.boundary === boundary
+      ? byokConnections.ids
+      : [];
+  const byokKnown =
+    hasSessionByokList || (byokConnections.loaded && byokConnections.boundary === boundary);
+  const pinnedRoute = draft.routeId
+    ? routes.find((route) => route.id === draft.routeId)
+    : undefined;
+  const hasByokForModel = byokIds.some((deploymentId) =>
+    routes.some((route) => route.deploymentId === deploymentId),
+  );
+  const hasByokForSelection = pinnedRoute
+    ? byokIds.includes(pinnedRoute.deploymentId)
+    : hasByokForModel;
+  const missingByokConnection = byokKnown && draft.billing === 'byok' && !hasByokForSelection;
+  const canGenerateWithoutByokInventory = Boolean(
+    !authorityPending &&
+    session.authenticated &&
+    context?.scopes.includes('generate') &&
+    !byokKnown,
+  );
+  const showBillingSelector =
+    hasByokForModel || canGenerateWithoutByokInventory || draft.billing === 'byok';
+
+  const verifiedAvailableMicros =
+    !authorityPending &&
+    !headerSession.checkingAuthority &&
+    context?.scopes.includes('read') &&
+    headerSession.session?.authenticated &&
+    headerSession.session.workspaceId === context.workspaceId &&
+    headerSession.session.recoveryScope === context.recoveryScope &&
+    headerSession.balanceStatus === 'ready' &&
+    headerSession.balance
+      ? headerSession.balance.availableMicros
+      : null;
+  const billingHref = webEditionClient.features.billing ? '/billing' : undefined;
+  const creditNotice = insufficientBalance
+    ? ({ kind: 'insufficient-balance', billingHref } as const)
+    : verifiedAvailableMicros === 0 && draft.billing !== 'byok'
+      ? ({
+          kind: 'zero-balance',
+          billingHref,
+          showByokOption: showBillingSelector,
+        } as const)
+      : undefined;
+  const signInNotice =
+    !authorityPending && sessionResolved && !session.authenticated && session.oidcEnabled
+      ? { loginHref, onNavigate: persistSignedOutDraft }
+      : undefined;
+  const starterPrompts = starterPromptsByOperation[draft.operation] ?? [];
+  const ready = !validationError && !jsonDirty && controlsValid;
+  const canGenerate =
+    !authorityPending &&
+    ready &&
+    !missingByokConnection &&
+    !!context?.scopes.includes('generate') &&
+    loadedKey === contextKey &&
+    storageReady;
+  let readiness =
+    'Review the published rate above and select Generate to submit this billable request.';
+  let mobileStatus = 'Ready to generate';
+  if (error) {
+    readiness = error;
+    mobileStatus = 'Request needs attention · See pricing';
+  } else if (busy) {
+    readiness = 'Submitting your request…';
+    mobileStatus = readiness;
+  } else if (canRecoverSubmission) {
+    readiness = 'Look up the existing submission with its saved request ID.';
+    mobileStatus = 'Existing submission · Recover status';
+  } else if (!ready) {
+    readiness = jsonDirty
+      ? 'Apply or discard your JSON edits.'
+      : !controlsValid
+        ? 'Apply or discard your advanced field edits.'
+        : validationError;
+    mobileStatus = jsonDirty ? 'Apply your JSON edits' : 'Input needs attention';
+  } else if (!session.authenticated) {
+    readiness = session.unavailable
+      ? 'Workspace sign-in is unavailable. Retry workspace access.'
+      : 'Sign in to your workspace before generating.';
+    mobileStatus = session.unavailable ? 'Workspace access unavailable' : 'Sign in to generate';
+  } else if (!context?.scopes.includes('generate')) {
+    readiness = 'Connect an authorized workspace identity with generation access.';
+    mobileStatus = 'Generation access required';
+  } else if (missingByokConnection) {
+    readiness = pinnedRoute
+      ? 'No saved provider connection matches the selected route. Add a connection, choose a connected route, or switch Pay with to OpenGen workspace credit.'
+      : 'No saved provider connection matches this model. Add a provider connection or switch Pay with to OpenGen workspace credit.';
+    mobileStatus = 'Provider connection unavailable · Check billing';
+  } else if (!storageReady) {
+    readiness = 'Enable tab storage to recover interrupted submissions.';
+    mobileStatus = 'Tab storage required';
+  }
+
+  const preferenceLabels: Record<'cost' | 'speed' | 'reliability', string> = {
+    cost: 'Lowest price',
+    speed: 'Fastest',
+    reliability: 'Most reliable',
+  };
+  const activePreference = draft.routing?.preference ?? 'cost';
+
+  const hasCustomRouting =
+    draft.billing === 'byok' ||
+    draft.maxCostMicros !== undefined ||
+    Boolean(draft.routing?.fallback) ||
+    Boolean(draft.previousJobId);
+  useEffect(() => {
+    if (hasCustomRouting) setBillingOpen(true);
+  }, [hasCustomRouting]);
+
+  const routingSummary = [
+    ...(showBillingSelector
+      ? [draft.billing === 'byok' ? 'Provider account' : 'Workspace credit']
+      : []),
+    draft.routeId ? 'Pinned route' : `Smart · ${preferenceLabels[activePreference]}`,
+    ...(draft.maxCostMicros !== undefined ? [`Cap ${usd(draft.maxCostMicros)}`] : []),
+    ...(draft.routing?.fallback ? ['Fallback'] : []),
+  ].join(' · ');
+
+  const handleOperationChange = (operation: Operation) => {
+    const { routeId, ...rest } = draft;
+    const { endpointRegions, ...routing } = rest.routing ?? {};
+    const available = routes.filter((route) => route.operations.includes(operation));
+    const resolution = resolveOperationRouteSwitch(routes, routeId, operation);
+    let switchNotice = '';
+    const targetRoute =
+      resolution.switchedRoute ??
+      (resolution.routeId ? routes.find((entry) => entry.id === resolution.routeId) : undefined);
+    const targetLabel = targetRoute
+      ? routeIdentity(catalog, targetRoute, operation, routes).label
+      : undefined;
+    if (resolution.outcome === 'switched-sibling' && targetLabel) {
+      switchNotice = `Switched pinned route to ${targetLabel} on the same deployment for ${names[operation]}. Review pricing before generating.`;
+    } else if (resolution.outcome === 'ambiguous-sibling') {
+      switchNotice = `Multiple routes on this deployment support ${names[operation]}. Pinned route reset to Smart routing — choose the specific feature route before generating.`;
+    } else if (resolution.outcome === 'cleared-unsupported') {
+      switchNotice = `The previously pinned route does not support ${names[operation]}. Pinned route reset to Smart routing.`;
+    }
+    const nextRouting = {
+      ...routing,
+      ...(endpointRegions &&
+      available.some((route) => endpointRegions.includes(regionOf(route) ?? ''))
+        ? { endpointRegions }
+        : {}),
+    };
+    const nextDraftBase: GenerateInput = {
+      ...rest,
+      operation,
+      routing: nextRouting,
+    };
+    const hasRoutingConflict = Boolean(
+      targetRoute &&
+      siblingRouteRoutingConflict(model, targetRoute, catalog.deployments, nextDraftBase),
+    );
+    const willPinRoute = Boolean(!hasRoutingConflict && resolution.routeId);
+    const { maxCostMicros: _keptMaxCost, ...draftWithoutCap } = nextDraftBase;
+    update(
+      {
+        ...draftWithoutCap,
+        ...(willPinRoute
+          ? { routeId: resolution.routeId }
+          : _keptMaxCost !== undefined
+            ? { maxCostMicros: _keptMaxCost }
+            : {}),
+        routing: {
+          ...nextRouting,
+          ...(willPinRoute ? { fallback: false } : {}),
+        },
+      },
+      true,
+    );
+    if (resolution.outcome !== 'none') {
+      pendingRouteSwitch.current = {
+        operation,
+        routeId: resolution.routeId,
+        ...(targetLabel ? { label: targetLabel } : {}),
+        notice: switchNotice,
+      };
+      if (hasRoutingConflict && targetRoute && targetLabel) {
+        setPendingSiblingConflict({
+          routeId: targetRoute.id,
+          label: targetLabel,
+          operation,
+        });
+        setNotice(
+          `Your current routing filters exclude ${targetLabel} for ${names[operation]}. Choose whether to switch to ${targetLabel} or keep your routing filters.`,
+        );
+      } else if (switchNotice) {
+        setNotice(switchNotice);
+      }
+    }
+  };
+
+  const resetDraft = () => {
+    const fresh = initialPlaygroundRequest(
+      model,
+      routes,
+      draft.routeId,
+      draft.operation,
+      selectedRegion,
+    );
+    setLineage([]);
+    setMode('form');
+    setJson(JSON.stringify(fresh, null, 2));
+    setJsonDirty(false);
+    setControlsRevision((revision) => revision + 1);
+    setControlsValid(true);
+    setNewAttempt(null);
+    update(fresh);
+    setNotice('Inputs reset to model defaults.');
+  };
+
+  const showResult = !authorityPending && context?.scopes.includes('read') && job;
+  const modelOperations = sortOperations(routes.flatMap((route) => route.operations));
+  const assetShortcuts = getAssetOperationShortcuts(model.id, draft.operation, modelOperations);
+
+  const starterFooter =
+    starterPrompts.length > 0 || assetShortcuts.length > 0 ? (
+      <div className={styles.promptFooterStack}>
+        {starterPrompts.length > 0 && (
+          <div className={styles.starterBar} role="group" aria-label="Starter prompts">
+            <span className={styles.starterLabel}>Try:</span>
+            <div className={styles.starterChips}>
+              {starterPrompts.map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  className={styles.starterChip}
+                  aria-pressed={draft.input.prompt === chip.prompt}
+                  onClick={() => {
+                    update({ ...draft, input: { ...draft.input, prompt: chip.prompt } });
+                  }}
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {assetShortcuts.length > 0 && (
+          <div className={styles.assetShortcutBar} role="group" aria-label="Add assets">
+            <span className={styles.starterLabel}>Add assets:</span>
+            <div className={styles.starterChips}>
+              {assetShortcuts.map((shortcut) => (
+                <button
+                  key={shortcut.operation}
+                  type="button"
+                  className={styles.assetShortcutChip}
+                  onClick={() => handleOperationChange(shortcut.operation)}
+                >
+                  + {shortcut.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    ) : undefined;
+
+  return (
+    <>
+      {authorityPending && (
+        <p className={styles.authorityStatus} role="status">
+          Checking your authorized workspace…
+        </p>
+      )}
+      <div
+        className={styles.workspace}
+        style={authorityPending ? { visibility: 'hidden' } : undefined}
+      >
+        <header className={styles.workspaceHeader}>
+          <div className={styles.breadcrumbBar}>
+            <span className={`model-glyph ${model.modality}`} aria-hidden="true">
+              {model.modality === 'video' ? '▶' : model.modality === 'audio' ? '♪' : '▧'}
+            </span>
+            <h1 className={styles.srOnly}>{model.name} playground</h1>
+            <span className={styles.creator}>{model.creator}</span>
+            <span className={styles.slash} aria-hidden="true">
+              /
+            </span>
+            {onSelectModel ? (
+              <PlaygroundModelSelector
+                catalog={catalog}
+                selectedModel={model}
+                onSelectModel={onSelectModel}
+              />
+            ) : (
+              <span className={styles.modelNameStatic}>{model.name}</span>
+            )}
+            <span className={styles.slash} aria-hidden="true">
+              /
+            </span>
+            <PlaygroundOperationSelector
+              operations={modelOperations}
+              value={draft.operation}
+              labels={names}
+              onChange={handleOperationChange}
+            />
+            <CopyButton
+              text={`${gatewayOrigin}${selectionHref}`}
+              label="Copy link"
+              className={styles.copyLinkBtn}
+            />
+            <span className="modality-tag">
+              {model.modality === 'video'
+                ? 'Video'
+                : model.modality === 'audio'
+                  ? 'Audio'
+                  : 'Image'}
+            </span>
+            {model.openness === 'open-weights' && <span className="weight-tag">Open weights</span>}
+          </div>
+          <div className={styles.headerLinks}>
+            <a className="text-link" href={seriesHref(model.id)}>
+              Model details ↗
+            </a>
+          </div>
+        </header>
+
+        <div className={styles.workspaceSubbar}>
+          <div className={styles.workspaceTabs}>
+            <div className={styles.workspaceTabsGroup} role="tablist" aria-label="Playground view">
+              {(
+                [
+                  { id: 'playground', label: 'Playground' },
+                  { id: 'api', label: 'API & Agent' },
+                ] as const
+              ).map((tab, index, all) => (
+                <button
+                  key={tab.id}
+                  id={`${workspaceTabBaseId}-tab-${tab.id}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={workspaceTab === tab.id}
+                  aria-controls={`${workspaceTabBaseId}-panel-${tab.id}`}
+                  tabIndex={workspaceTab === tab.id ? 0 : -1}
+                  onClick={() => setWorkspaceTab(tab.id)}
+                  onKeyDown={(event) => {
+                    let nextIndex: number | null = null;
+                    if (event.key === 'ArrowRight') nextIndex = (index + 1) % all.length;
+                    else if (event.key === 'ArrowLeft')
+                      nextIndex = (index - 1 + all.length) % all.length;
+                    else if (event.key === 'Home') nextIndex = 0;
+                    else if (event.key === 'End') nextIndex = all.length - 1;
+                    if (nextIndex === null) return;
+                    event.preventDefault();
+                    const next = all[nextIndex]!;
+                    setWorkspaceTab(next.id);
+                    document.getElementById(`${workspaceTabBaseId}-tab-${next.id}`)?.focus();
+                  }}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+            <a href="/playground/compare">Compare</a>
+          </div>
+
+          <div className={styles.routeControls}>
+            {disclosedRegions.length > 0 && (
+              <label className={styles.inlineSelect}>
+                <span>Region</span>
+                <select
+                  aria-label="Endpoint region"
+                  value={
+                    draft.routeId
+                      ? isDisclosedRegion(pinnedRegion)
+                        ? pinnedRegion
+                        : ''
+                      : isDisclosedRegion(selectedRegion)
+                        ? selectedRegion
+                        : ''
+                  }
+                  onChange={(event) => {
+                    const { routeId: _, ...rest } = draft;
+                    const { endpointRegions: __, ...routing } = draft.routing ?? {};
+                    update({
+                      ...rest,
+                      routing: {
+                        ...routing,
+                        ...(event.target.value ? { endpointRegions: [event.target.value] } : {}),
+                      },
+                    });
+                  }}
+                >
+                  <option value="">Any region</option>
+                  {disclosedRegions.map((region) => (
+                    <option key={region} value={region}>
+                      {formatDisclosedRegion(region) ?? region}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label className={styles.inlineSelect}>
+              <span>Route</span>
+              <select
+                aria-label="Provider route"
+                value={draft.routeId ?? 'auto'}
+                onChange={(event) => {
+                  const { routeId: _, maxCostMicros: _previousCap, ...rest } = draft;
+                  const pinned = event.target.value !== 'auto';
+                  update({
+                    ...rest,
+                    ...(pinned
+                      ? { routeId: event.target.value }
+                      : _previousCap !== undefined
+                        ? { maxCostMicros: _previousCap }
+                        : {}),
+                    routing: { ...draft.routing, fallback: false },
+                  });
+                }}
+              >
+                <option value="auto">Smart routing</option>
+                {operationRoutes
+                  .filter(
+                    (route) =>
+                      !selectedRegion ||
+                      regionOf(route) === selectedRegion ||
+                      route.id === draft.routeId,
+                  )
+                  .map((route) => {
+                    const identity = routeIdentity(catalog, route, draft.operation);
+                    return (
+                      <option key={route.id} value={route.id}>
+                        {formatRouteLabel(identity)}
+                      </option>
+                    );
+                  })}
+              </select>
+            </label>
+            {!draft.routeId && operationRoutes.length > 1 && (
+              <label className={styles.inlineSelect}>
+                <span>Optimize</span>
+                <select
+                  aria-label="Smart routing priority"
+                  value={activePreference}
+                  onChange={(event) =>
+                    update({
+                      ...draft,
+                      routing: {
+                        ...draft.routing,
+                        preference: event.target.value as 'cost' | 'speed' | 'reliability',
+                      },
+                    })
+                  }
+                >
+                  <option value="cost">Lowest price</option>
+                  <option value="speed">Fastest</option>
+                  <option value="reliability">Most reliable</option>
+                </select>
+              </label>
+            )}
+          </div>
+        </div>
+
+        {workspaceTab === 'api' && (
+          <div
+            id={`${workspaceTabBaseId}-panel-api`}
+            role="tabpanel"
+            aria-labelledby={`${workspaceTabBaseId}-tab-api`}
+            className={styles.apiPanel}
+          >
+            <PlaygroundCodeTabs
+              gatewayOrigin={gatewayOrigin}
+              buildRequest={buildExportRequest}
+              onBackToPlayground={() => setWorkspaceTab('playground')}
+            />
+          </div>
+        )}
+        <div
+          id={`${workspaceTabBaseId}-panel-playground`}
+          role="tabpanel"
+          aria-labelledby={`${workspaceTabBaseId}-tab-playground`}
+          className="playground-view"
+          hidden={workspaceTab !== 'playground'}
+        >
+          <div className={styles.inputPane}>
+            <div className={styles.paneHeader} id="playground-input" tabIndex={-1}>
+              <h2>Input</h2>
+              <div className={styles.paneControls}>
+                <div className={styles.modeToggle} aria-label="Input mode">
+                  {(['form', 'json'] as const).map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={mode === value}
+                      disabled={value === 'json' && !controlsValid}
+                      onClick={() => {
+                        if (value === 'json' && !jsonDirty)
+                          setJson(JSON.stringify(validRequest ?? draft, null, 2));
+                        setMode(value);
+                      }}
+                    >
+                      {value === 'form' ? 'Form' : 'JSON'}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className={styles.resetBtn}
+                  onClick={resetDraft}
+                  title="Reset inputs to model defaults"
+                >
+                  Reset
+                </button>
+              </div>
+            </div>
+
+            <div className="playground-form">
+              {lineage
+                .filter((parent) =>
+                  collectGenerationAssets(draft.input).some(
+                    ({ asset }) => asset.assetKey === parent.assetKey,
+                  ),
+                )
+                .map((parent) => (
+                  <p className={styles.lineage} key={parent.assetKey}>
+                    Attached output {parent.outputIndex + 1} from job {parent.sourceJobId}
+                    {parent.expiresAt ? ` · expires ${parent.expiresAt}` : ''}
+                  </p>
+                ))}
+              {notice && (
+                <p className="recovery-notice" role="status">
+                  {notice}
+                </p>
+              )}
+              {pendingSiblingConflict && pendingSiblingConflict.operation === draft.operation && (
+                <div
+                  className={styles.conflictActions}
+                  role="group"
+                  aria-label="Resolve routing conflict"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = routes.find(
+                        (entry) => entry.id === pendingSiblingConflict.routeId,
+                      );
+                      if (!target) {
+                        setPendingSiblingConflict(null);
+                        return;
+                      }
+                      const { routeId: _oldRouteId, maxCostMicros: _oldMaxCost, ...rest } = draft;
+                      update({
+                        ...rest,
+                        routeId: target.id,
+                        routing: {
+                          ...clearConflictingRoutingFilters(
+                            model,
+                            target,
+                            catalog.deployments,
+                            draft.routing,
+                          ),
+                          fallback: false,
+                        },
+                      });
+                      setNotice(
+                        `Switched pinned route to ${pendingSiblingConflict.label} and cleared conflicting routing filters. Review pricing before generating.`,
+                      );
+                    }}
+                  >
+                    Use {pendingSiblingConflict.label} (clear conflicting filters)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingSiblingConflict(null);
+                      setNotice(
+                        'Kept your saved routing filters. Review pricing before generating.',
+                      );
+                    }}
+                  >
+                    Keep saved routing filters
+                  </button>
+                </div>
+              )}
+
+              {mode === 'json' ? (
+                <div className={styles.jsonEditor}>
+                  <label>
+                    Canonical request JSON
+                    <textarea
+                      value={json}
+                      spellCheck={false}
+                      onChange={(event) => {
+                        setJson(event.target.value);
+                        setJsonDirty(true);
+                        live.current.version++;
+                        setBusy(false);
+                      }}
+                    />
+                  </label>
+                  <p className="detail-note">
+                    Apply validates atomically without submitting. Invalid JSON leaves the form
+                    unchanged.
+                  </p>
+                  <div className="playground-actions">
+                    <button type="button" className="button button-outline" onClick={applyJson}>
+                      Apply JSON
+                    </button>
+                    <button
+                      type="button"
+                      className="button button-outline"
+                      onClick={() => {
+                        setJson(JSON.stringify(validRequest ?? draft, null, 2));
+                        setJsonDirty(false);
+                        setError('');
+                      }}
+                    >
+                      Discard JSON edits
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className={styles.formStack}>
+                  <PlaygroundAuthority
+                    value={
+                      context
+                        ? {
+                            'x-opengen-workspace': context.workspaceId,
+                            'x-opengen-recovery-scope': context.recoveryScope,
+                          }
+                        : {}
+                    }
+                  >
+                    <CanonicalControls
+                      key={`${boundary}:${draft.operation}:${controlsRevision}`}
+                      modelId={model.id}
+                      operation={draft.operation}
+                      route={routes.find((route) => route.id === draft.routeId)}
+                      value={draft.input}
+                      authenticated={!authorityPending && !!context?.scopes.includes('generate')}
+                      promptFooter={starterFooter}
+                      onChange={(input) => update({ ...draft, input })}
+                      onValidityChange={setControlsValid}
+                    />
+                  </PlaygroundAuthority>
+
+                  <details
+                    className={styles.secondaryOptions}
+                    open={billingOpen}
+                    onToggle={(event) => setBillingOpen(event.currentTarget.open)}
+                  >
+                    <summary>
+                      <span>{showBillingSelector ? 'Routing & billing' : 'Routing & limits'}</span>
+                      <span className={styles.summaryPill}>{routingSummary}</span>
+                    </summary>
+                    <div className={styles.secondaryBody}>
+                      {!draft.routeId && activePreference !== 'cost' && (
+                        <p className="fallback-note">
+                          {activePreference === 'speed'
+                            ? 'Fastest selects the quickest measured route (requires ≥5 completed runs for this exact configuration).'
+                            : 'Most reliable selects the highest measured success rate (requires ≥10 classified outcomes for this exact configuration).'}
+                        </p>
+                      )}
+                      {showBillingSelector &&
+                      (!draft.routeId || draft.maxCostMicros !== undefined) ? (
+                        <>
+                          <div className="field-grid">
+                            <label>
+                              Pay with
+                              <select
+                                value={draft.billing ?? 'managed'}
+                                onChange={(event) =>
+                                  update({
+                                    ...draft,
+                                    billing: event.target.value as 'managed' | 'byok',
+                                  })
+                                }
+                              >
+                                <option value="managed">OpenGen workspace credit</option>
+                                <option value="byok">My provider account</option>
+                              </select>
+                            </label>
+                            <label>
+                              Maximum spend, USD
+                              <input
+                                type="number"
+                                min="0.000001"
+                                step="0.01"
+                                placeholder="No cap"
+                                value={
+                                  draft.maxCostMicros === undefined
+                                    ? ''
+                                    : draft.maxCostMicros / 1_000_000
+                                }
+                                onChange={(event) => {
+                                  const { maxCostMicros: _, ...rest } = draft;
+                                  update({
+                                    ...rest,
+                                    ...(event.target.value
+                                      ? {
+                                          maxCostMicros: Math.round(
+                                            Number(event.target.value) * 1_000_000,
+                                          ),
+                                        }
+                                      : {}),
+                                  });
+                                }}
+                              />
+                            </label>
+                          </div>
+                          <p className="fallback-note">
+                            {draft.routeId
+                              ? 'Optional cap from JSON. Clear it to use the pinned route rate directly.'
+                              : 'Optional ceiling for smart routing and fallback. Workspace and key caps still apply.'}
+                          </p>
+                        </>
+                      ) : !draft.routeId || draft.maxCostMicros !== undefined ? (
+                        <>
+                          <label>
+                            Maximum spend, USD
+                            <input
+                              type="number"
+                              min="0.000001"
+                              step="0.01"
+                              placeholder="No cap"
+                              value={
+                                draft.maxCostMicros === undefined
+                                  ? ''
+                                  : draft.maxCostMicros / 1_000_000
+                              }
+                              onChange={(event) => {
+                                const { maxCostMicros: _, ...rest } = draft;
+                                update({
+                                  ...rest,
+                                  ...(event.target.value
+                                    ? {
+                                        maxCostMicros: Math.round(
+                                          Number(event.target.value) * 1_000_000,
+                                        ),
+                                      }
+                                    : {}),
+                                });
+                              }}
+                            />
+                          </label>
+                          <p className="fallback-note">
+                            {draft.routeId
+                              ? 'Optional cap from JSON. Clear it to use the pinned route rate directly.'
+                              : 'Optional ceiling for smart routing and fallback. Workspace and key caps still apply.'}
+                          </p>
+                        </>
+                      ) : showBillingSelector ? (
+                        <label>
+                          Pay with
+                          <select
+                            value={draft.billing ?? 'managed'}
+                            onChange={(event) =>
+                              update({
+                                ...draft,
+                                billing: event.target.value as 'managed' | 'byok',
+                              })
+                            }
+                          >
+                            <option value="managed">OpenGen workspace credit</option>
+                            <option value="byok">My provider account</option>
+                          </select>
+                        </label>
+                      ) : null}
+                      {missingByokConnection ? (
+                        <p className={styles.incompatibility} role="alert">
+                          {pinnedRoute
+                            ? 'No saved provider connection matches the selected route. Add a connection in '
+                            : 'No saved provider connection is configured for this model. Add a connection in '}
+                          <a href="/app/providers">Provider keys (BYOK)</a>
+                          {pinnedRoute
+                            ? ', choose a connected route, or switch Pay with to OpenGen workspace credit.'
+                            : ' or switch Pay with to OpenGen workspace credit.'}
+                        </p>
+                      ) : (
+                        draft.billing === 'byok' && (
+                          <p className="byok-notice">
+                            Your provider bills your saved connection directly. Unknown-priced
+                            routes cannot enforce an OpenGen spending ceiling.
+                            {draft.maxCostMicros !== undefined
+                              ? ' Clear Maximum spend explicitly only if you accept that exposure.'
+                              : ''}
+                          </p>
+                        )
+                      )}
+                      <label className="fallback-setting">
+                        <input
+                          type="checkbox"
+                          checked={draft.routing?.fallback ?? false}
+                          disabled={!!draft.routeId}
+                          onChange={(event) =>
+                            update({
+                              ...draft,
+                              routing: { ...draft.routing, fallback: event.target.checked },
+                            })
+                          }
+                        />
+                        <span>
+                          Try another eligible provider after a confirmed, unbilled rejection
+                        </span>
+                      </label>
+                      <p className="fallback-note">
+                        {draft.routeId
+                          ? 'Pinned to exact regional route.'
+                          : 'Same exact variant and region rules. Timeouts never start a second paid attempt.'}
+                      </p>
+                      {draft.previousJobId && (
+                        <div className={styles.continuationRow}>
+                          <span>
+                            Continuation from job <code>{draft.previousJobId}</code>
+                          </span>
+                          <button
+                            type="button"
+                            className={styles.resetBtn}
+                            onClick={() => {
+                              const { previousJobId: _, ...rest } = draft;
+                              update(rest);
+                            }}
+                          >
+                            Clear
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </details>
+
+                  <PlaygroundExample
+                    modelId={model.id}
+                    operation={draft.operation}
+                    onLoad={(input) => {
+                      const { previousJobId: _, ...fresh } = draft;
+                      update({ ...fresh, input });
+                      setJsonDirty(false);
+                      setControlsRevision((revision) => revision + 1);
+                      setControlsValid(true);
+                      setNotice(
+                        'Example loaded into the draft. Review its settings before generating.',
+                      );
+                    }}
+                  />
+                </div>
+              )}
+
+              {validationError && (
+                <p className={styles.incompatibility}>Review settings: {validationError}</p>
+              )}
+              {!controlsValid && (
+                <p className={styles.incompatibility}>
+                  Apply or discard the structured field edits before generating.
+                </p>
+              )}
+              {jsonDirty && mode === 'form' && (
+                <p className={styles.incompatibility}>
+                  You have unapplied JSON edits. Return to JSON to apply or discard them.
+                </p>
+              )}
+              {session.authenticated && !context && (
+                <p className="detail-note">
+                  This session has no authorized recovery identity. Reconnect after the installation
+                  enables scoped browser recovery.
+                </p>
+              )}
+              {!storageReady && (
+                <p className="error-notice">
+                  Tab storage is unavailable. Enable it before submitting so an interrupted request
+                  can recover safely.
+                </p>
+              )}
+            </div>
+
+            <div className={styles.stickyFooter}>
+              <PlaygroundPricing
+                catalog={catalog}
+                model={model}
+                routes={routes}
+                draft={draft}
+                job={session.authenticated ? job : null}
+                readiness={readiness}
+                mobileStatus={mobileStatus}
+                busy={busy}
+                canGenerate={canGenerate || canRecoverSubmission}
+                submissionLabel={submissionLabel}
+                error={error}
+                creditNotice={creditNotice}
+                signInNotice={signInNotice}
+                onGenerate={() => void submitGeneration()}
+              />
+            </div>
+          </div>
+
+          <div className="job-panel" id="playground-result" tabIndex={-1}>
+            <div className={styles.paneHeader}>
+              <h2>Result</h2>
+              {showResult ? (
+                <div className={styles.modeToggle} role="group" aria-label="Result view">
+                  <button
+                    type="button"
+                    aria-pressed={resultView === 'preview'}
+                    onClick={() => setResultView('preview')}
+                  >
+                    Preview
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={resultView === 'json'}
+                    onClick={() => setResultView('json')}
+                  >
+                    Response JSON
+                  </button>
+                </div>
+              ) : (
+                <span className={styles.privateBadge}>Private</span>
+              )}
+            </div>
+            <div className={styles.resultBody}>
+              {!authorityPending && context && context.scopes.includes('read') && job ? (
+                <PlaygroundResult
+                  key={job.id}
+                  job={job}
+                  draft={draft}
+                  catalog={catalog}
+                  view={resultView}
+                  resultKey={
+                    context.scopes.includes('generate') ? (resultKey ?? undefined) : undefined
+                  }
+                  expectedHeaders={authorityHeaders(context)}
+                  allowModelTransfer={!!onModelDraft}
+                  onReuse={(next, outputIndex, lineageNote, asset) => {
+                    if (
+                      boundary !== live.current.boundary ||
+                      fingerprint !== live.current.fingerprint
+                    )
+                      return;
+                    const parent = { ...asset, sourceJobId: job.id, outputIndex };
+                    const nextLineage = [
+                      ...lineage.filter((entry) => entry.assetKey !== asset.assetKey),
+                      parent,
+                    ];
+                    setWorkspaceTab('playground');
+                    applyResultDraft(
+                      next,
+                      nextLineage,
+                      `${lineageNote} Settings restored; review before generating.`,
+                    );
+                  }}
+                  onRefresh={() => {
+                    setResultError('');
+                    void refreshJob(job).catch((cause) => {
+                      if (boundary === live.current.boundary) setResultError(cause.message);
+                    });
+                  }}
+                  onCopySettings={
+                    job.input.modelId === model.id || onModelDraft
+                      ? () => {
+                          setWorkspaceTab('playground');
+                          copyResultSettings(job, false);
+                        }
+                      : undefined
+                  }
+                  onNewAttempt={
+                    isTerminal(job) &&
+                    hasResultSubmission &&
+                    job.input.modelId === model.id &&
+                    context.scopes.includes('generate')
+                      ? () => {
+                          setWorkspaceTab('playground');
+                          copyResultSettings(job, true);
+                        }
+                      : undefined
+                  }
+                  onCancel={
+                    job.status === 'queued' && context.scopes.includes('generate')
+                      ? async () => {
+                          const epoch = resultEpoch.current;
+                          setResultError('');
+                          try {
+                            const response = await fetch(
+                              `/api/generations/${encodeURIComponent(job.id)}/cancel`,
+                              {
+                                method: 'POST',
+                                headers: authorityHeaders(context),
+                              },
+                            );
+                            const body = await response.json();
+                            if (epoch !== resultEpoch.current || boundary !== live.current.boundary)
+                              return;
+                            if (!response.ok) throw new Error(message(body));
+                            setJob(checkJob(body, context, resultReceipt(job)));
+                          } catch (cause) {
+                            if (epoch === resultEpoch.current && boundary === live.current.boundary)
+                              setResultError((cause as Error).message);
+                          }
+                        }
+                      : undefined
+                  }
+                  error={resultError}
+                />
+              ) : (
+                <div className="job-empty">
+                  <span className="empty-frame">
+                    {model.modality === 'video' ? (
+                      <Icon name="play" size={22} />
+                    ) : model.modality === 'audio' ? (
+                      '♪'
+                    ) : (
+                      '▧'
+                    )}
+                  </span>
+                  <h3>Your output appears here</h3>
+                  <p>Configure your inputs, then generate.</p>
+                  <span className="job-empty-label">PRIVATE TO YOUR WORKSPACE</span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div id="playground-account" tabIndex={-1} onClickCapture={persistSignedOutDraft}>
+          <GatewayAccess
+            compact
+            onChange={authChange}
+            onSession={sessionChange}
+            loginUrl={loginHref}
+          />
+        </div>
+      </div>
+    </>
+  );
+}

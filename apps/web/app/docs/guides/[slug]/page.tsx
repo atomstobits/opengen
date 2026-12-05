@@ -1,0 +1,44 @@
+import type { Metadata } from 'next';
+import { notFound } from 'next/navigation';
+import { getGuideBySlug, listDocsBySection } from '@media-router/docs';
+import { pageMetadata } from '../../../seo';
+import { DocPageView } from '../../doc-page-view';
+
+type Props = {
+  params: Promise<{ slug: string }>;
+};
+
+export function generateStaticParams() {
+  return listDocsBySection('guides').map((page) => ({
+    slug: page.frontmatter.slug,
+  }));
+}
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const { slug } = await params;
+  const page = getGuideBySlug(slug);
+  if (!page) return {};
+  return pageMetadata({
+    title: page.frontmatter.title,
+    description: page.frontmatter.description,
+    path: page.frontmatter.path,
+  });
+}
+
+export default async function GuideDetailPage({ params }: Props) {
+  const { slug } = await params;
+  const page = getGuideBySlug(slug);
+  if (!page) notFound();
+
+  return (
+    <DocPageView
+      page={page}
+      breadcrumbs={[
+        { name: 'OpenGen', path: '/' },
+        { name: 'Docs', path: '/docs' },
+        { name: 'Guides', path: '/docs#guides' },
+        { name: page.frontmatter.h1.replace(/\.$/, ''), path: page.frontmatter.path },
+      ]}
+    />
+  );
+}

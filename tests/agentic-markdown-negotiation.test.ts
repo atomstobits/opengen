@@ -1,0 +1,676 @@
+import { readdirSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NextRequest } from 'next/server';
+import { unstable_doesMiddlewareMatch } from 'next/experimental/testing/server';
+import { catalog, modelProviders, modelSeries } from '@media-router/catalog';
+import { webEdition } from '@opengen/web-edition';
+import nextConfig from '../apps/web/next.config';
+import { config as proxyConfig, proxy } from '../apps/web/proxy';
+import { DOC_PAGES, renderWhenToUseOpenGenMarkdown, searchDocPages } from '@media-router/docs';
+import {
+  CLI_NPM_PACKAGE_URL,
+  isBypassedPath,
+  isKnownWebRoute,
+  prefersMarkdown,
+  resolveMarkdownRoute,
+  sanitizeNotFoundPath,
+} from '../apps/web/app/agentic-markdown';
+import { agentClients } from '../apps/web/app/docs/clients/clients';
+import { renderClientsHubMarkdown } from '../apps/web/app/docs/clients/client-markdown';
+import { GET as llmsGet } from '../apps/web/app/llms.txt/route';
+import { homeStructuredData, siteStructuredData } from '../apps/web/app/seo';
+
+const WEB_APP_DIR = resolve(process.cwd(), 'apps/web/app');
+
+function collectStaticAppRouterPaths(dir: string, out: string[] = []): string[] {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (entry.name.startsWith('[')) continue;
+      collectStaticAppRouterPaths(join(dir, entry.name), out);
+      continue;
+    }
+    if (entry.name === 'page.tsx' || entry.name === 'route.ts') {
+      const rel = relative(WEB_APP_DIR, dir).replaceAll('\\', '/');
+      out.push(rel ? `/${rel}` : '/');
+    } else if (entry.name === 'robots.ts') {
+      out.push('/robots.txt');
+    } else if (entry.name === 'sitemap.ts') {
+      out.push('/sitemap.xml');
+    }
+  }
+  return out.sort();
+}
+
+function makeRequest(path: string, accept?: string, method = 'GET'): NextRequest {
+  const headers = new Headers();
+  if (accept !== undefined) headers.set('accept', accept);
+  return new NextRequest(new URL(path, 'https://opengen.dev'), { method, headers });
+}
+
+function isPassThrough(response: Response): boolean {
+  return response.headers.get('x-middleware-next') === '1';
+}
+
+beforeEach(() => vi.stubEnv('OPENGEN_PUBLIC_URL', 'https://opengen.dev'));
+afterEach(() => vi.unstubAllEnvs());
+
+describe('Accept header negotiation for Markdown', () => {
+  it('returns true only when text/markdown is explicitly requested and preferred over text/html', () => {
+    expect(prefersMarkdown('text/markdown')).toBe(true);
+    expect(prefersMarkdown('text/markdown; charset=utf-8')).toBe(true);
+    expect(prefersMarkdown('text/markdown, text/html;q=0.8')).toBe(true);
+    expect(prefersMarkdown('text/markdown;q=0.9, text/html;q=0.8, */*;q=0.1')).toBe(true);
+    expect(prefersMarkdown('text/markdown, text/html')).toBe(true);
+    expect(prefersMarkdown('TEXT/MARKDOWN; Q=0.8, TEXT/HTML; Q=0.5')).toBe(true);
+    expect(prefersMarkdown('text/markdown; charset=utf-8; q=0.9, text/html;q=0.8')).toBe(true);
+    expect(prefersMarkdown('text/markdown, application/json;q=0.9')).toBe(true);
+    expect(prefersMarkdown('text/markdown;q=0.9, text/html;q=0')).toBe(true);
+  });
+
+  it('returns false for browser defaults, wildcards, missing header, q=0, or higher text/html priority', () => {
+    expect(prefersMarkdown(undefined)).toBe(false);
+    expect(prefersMarkdown(null)).toBe(false);
+    expect(prefersMarkdown('')).toBe(false);
+    expect(prefersMarkdown('*/*')).toBe(false);
+    expect(prefersMarkdown('text/*')).toBe(false);
+    expect(
+      prefersMarkdown(
+        'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+      ),
+    ).toBe(false);
+    expect(prefersMarkdown('text/html')).toBe(false);
+    expect(prefersMarkdown('application/json')).toBe(false);
+    expect(prefersMarkdown('text/markdown;q=0')).toBe(false);
+    expect(prefersMarkdown('text/markdown;q=0, text/html')).toBe(false);
+    expect(prefersMarkdown('text/html, text/markdown;q=0.5')).toBe(false);
+    expect(prefersMarkdown('text/markdown;q=0.5, */*;q=0.9')).toBe(false);
+    expect(prefersMarkdown('text/markdown;q=invalid')).toBe(false);
+    expect(prefersMarkdown('text/markdown;q=1.5')).toBe(false);
+  });
+});
+
+describe('Next.js 16 root proxy: homepage Markdown negotiation', () => {
+  it('returns 200 text/markdown with Vary: Accept and accurate OpenGen overview on GET /', async () => {
+    const response = proxy(makeRequest('/', 'text/markdown'));
+    expect(response.status).toBe(200);
+    expect(isPassThrough(response)).toBe(false);
+    expect(response.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+    expect(response.headers.get('vary')).toBe('Accept');
+    expect(response.headers.get('cache-control')).toBe('public, max-age=300');
+
+    const body = await response.text();
+    expect(body.length).toBeGreaterThan(200);
+    expect(body).toContain('# OpenGen');
+    expect(body).toContain('## When to use OpenGen');
+    expect(body).toContain('24 endpoints across 6 tags');
+    expect(body).toContain('https://opengen.dev/mcp/readonly');
+    expect(body).toContain('https://opengen.dev/mcp');
+    expect(body).toContain('https://opengen.dev/llms.txt');
+    expect(body).toContain('https://opengen.dev/skill.md');
+    expect(body).toContain('https://opengen.dev/openapi.json');
+    expect(body).toContain('https://opengen.dev/docs');
+    expect(body).toContain('https://opengen.dev/docs/llms.txt');
+    expect(body).toContain('https://opengen.dev/llms-full.txt');
+    expect(body).toContain('https://opengen.dev/models');
+    if (webEdition.features.pricingPage) {
+      expect(body).toContain('https://opengen.dev/pricing');
+    } else {
+      expect(body).not.toContain('https://opengen.dev/pricing');
+    }
+    expect(body).toContain('https://opengen.dev/docs/guides/image-to-video');
+    expect(body).toContain('https://opengen.dev/docs/clients');
+    expect(body).toContain(CLI_NPM_PACKAGE_URL);
+    expect(body).toContain('GET /v1/analytics');
+    expect(body).toContain('?expand=schemas');
+    expect(body).toContain('DELETE /v1/assets?key=');
+  });
+
+  it('supports Accept: text/markdown, text/html;q=0.8 and HEAD / without body', async () => {
+    const getRes = proxy(makeRequest('/', 'text/markdown, text/html;q=0.8'));
+    expect(getRes.status).toBe(200);
+    expect(getRes.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+
+    const headRes = proxy(makeRequest('/', 'text/markdown', 'HEAD'));
+    expect(headRes.status).toBe(200);
+    expect(headRes.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+    expect(headRes.headers.get('vary')).toBe('Accept');
+    expect(headRes.headers.get('cache-control')).toBe('public, max-age=300');
+    expect(Number(headRes.headers.get('content-length'))).toBeGreaterThan(200);
+    expect(await headRes.text()).toBe('');
+  });
+
+  it('passes through normal HTML requests on / with Vary including Accept', async () => {
+    for (const accept of [
+      'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'text/html',
+      '*/*',
+      undefined,
+      'text/markdown;q=0',
+      'text/html, text/markdown;q=0.5',
+    ]) {
+      const response = proxy(makeRequest('/', accept));
+      expect(isPassThrough(response)).toBe(true);
+      expect(response.headers.get('vary')).toContain('Accept');
+      expect(response.headers.get('link')).toBe('<https://opengen.dev/>; rel="canonical"');
+    }
+
+    const configuredHeaders = (await nextConfig.headers?.()) ?? [];
+    const rootRule = configuredHeaders.find((rule) => rule.source === '/');
+    expect(rootRule).toBeDefined();
+    const varyHeader = rootRule?.headers.find((h) => h.key.toLowerCase() === 'vary');
+    expect(varyHeader?.value).toContain('Accept');
+    expect(varyHeader?.value).toContain('rsc');
+    expect(varyHeader?.value).toContain('next-router-state-tree');
+
+    expect(configuredHeaders.some((rule) => rule.source === '/providers')).toBe(true);
+    expect(configuredHeaders.some((rule) => rule.source === '/pricing')).toBe(true);
+
+    const securityRule = configuredHeaders.find((rule) =>
+      rule.headers.some((h) => h.key === 'Content-Security-Policy'),
+    );
+    expect(securityRule).toBeDefined();
+    const headerMap = new Map(securityRule!.headers.map((h) => [h.key, h.value]));
+    expect(headerMap.get('Content-Security-Policy')).toContain("default-src 'self'");
+    expect(headerMap.get('Content-Security-Policy')).toContain("frame-ancestors 'none'");
+    if (process.env.OPENGEN_EDITION === 'ee' && webEdition.features.billing) {
+      expect(headerMap.get('Content-Security-Policy')).toContain('https://js.stripe.com');
+      expect(headerMap.get('Content-Security-Policy')).toContain(
+        'https://static.cloudflareinsights.com',
+      );
+    } else {
+      expect(headerMap.get('Content-Security-Policy')).not.toContain('https://js.stripe.com');
+    }
+    if (webEdition.features.billing) {
+      vi.stubEnv('OPENGEN_EDITION', 'ee');
+      const eeHeaders = (await nextConfig.headers?.()) ?? [];
+      const eeSecurity = eeHeaders.find((rule) =>
+        rule.headers.some((h) => h.key === 'Content-Security-Policy'),
+      );
+      const eeCsp = eeSecurity?.headers.find((h) => h.key === 'Content-Security-Policy')?.value;
+      expect(eeCsp).toContain('https://js.stripe.com');
+      expect(eeCsp).toContain('https://static.cloudflareinsights.com');
+      vi.stubEnv('OPENGEN_EDITION', '');
+    }
+    expect(headerMap.get('Content-Security-Policy')).not.toContain("'unsafe-eval'");
+    expect(headerMap.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(headerMap.get('X-Frame-Options')).toBe('DENY');
+    expect(headerMap.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin');
+    expect(headerMap.get('Permissions-Policy')).toContain('camera=()');
+
+    // Development builds require 'unsafe-eval' for Next.js webpack dev bundles, while production omits it.
+    const previousNodeEnv = process.env.NODE_ENV;
+    try {
+      vi.stubEnv('NODE_ENV', 'development');
+      const devHeaders = (await nextConfig.headers?.()) ?? [];
+      const devSecurity = devHeaders.find((rule) =>
+        rule.headers.some((h) => h.key === 'Content-Security-Policy'),
+      );
+      const devCsp = devSecurity?.headers.find((h) => h.key === 'Content-Security-Policy')?.value;
+      expect(devCsp).toContain("script-src 'self' 'unsafe-inline' 'unsafe-eval'");
+
+      vi.stubEnv('NODE_ENV', 'production');
+      const prodHeaders = (await nextConfig.headers?.()) ?? [];
+      const prodSecurity = prodHeaders.find((rule) =>
+        rule.headers.some((h) => h.key === 'Content-Security-Policy'),
+      );
+      const prodCsp = prodSecurity?.headers.find((h) => h.key === 'Content-Security-Policy')?.value;
+      expect(prodCsp).not.toContain("'unsafe-eval'");
+    } finally {
+      if (previousNodeEnv === undefined) {
+        delete process.env.NODE_ENV;
+      } else {
+        vi.stubEnv('NODE_ENV', previousNodeEnv);
+      }
+    }
+
+    // Verify public HTML security header rule excludes routes with stricter route-owned policies.
+    expect(
+      unstable_doesMiddlewareMatch({
+        config: { matcher: [securityRule!.source] },
+        nextConfig,
+        url: '/',
+      }),
+    ).toBe(true);
+    expect(
+      unstable_doesMiddlewareMatch({
+        config: { matcher: [securityRule!.source] },
+        nextConfig,
+        url: '/bytedance/seedance-2.5',
+      }),
+    ).toBe(true);
+    for (const excluded of [
+      '/auth/login',
+      '/auth/callback',
+      '/media/v1.tok.png',
+      '/v1/models',
+      '/api/session',
+      '/mcp',
+      '/mcp/readonly',
+      '/openapi.json',
+      '/health',
+    ]) {
+      expect(
+        unstable_doesMiddlewareMatch({
+          config: { matcher: [securityRule!.source] },
+          nextConfig,
+          url: excluded,
+        }),
+        `public HTML security header rule must exclude ${excluded}`,
+      ).toBe(false);
+    }
+  });
+
+  it('handles legacy query redirect routes on / at the edge, emits .md canonicals/noindex, and preserves non-GET/HEAD requests', () => {
+    const playRes = proxy(makeRequest('/?view=playground', 'text/markdown'));
+    expect(playRes.status).toBe(308);
+    expect(new URL(playRes.headers.get('location')!).pathname).toBe('/playground');
+
+    const modelRes = proxy(makeRequest('/?model=openai/gpt-image-2', 'text/markdown'));
+    expect(modelRes.status).toBe(308);
+    expect(new URL(modelRes.headers.get('location')!).pathname).toBe('/openai/gpt-image-2');
+
+    const aliasVariantHtml = proxy(makeRequest('/minimax/h3?variant=fal%2Fh3-max', 'text/html'));
+    expect(aliasVariantHtml.status).toBe(308);
+    expect(aliasVariantHtml.headers.get('location')).toBe(
+      'https://opengen.dev/minimax/h3?variant=minimax%2Fh3-max',
+    );
+
+    const badVariantHtml = proxy(
+      makeRequest('/minimax/h3?variant=openai%2Fgpt-image-2', 'text/html'),
+    );
+    expect(badVariantHtml.status).toBe(404);
+
+    const filteredModels = proxy(makeRequest('/models?modality=video', 'text/html'));
+    expect(isPassThrough(filteredModels)).toBe(true);
+    expect(filteredModels.headers.get('x-robots-tag')).toBe('noindex, follow');
+
+    const explicitMdRes = proxy(makeRequest('/bytedance/seedance-2.5.md', 'text/html'));
+    expect(explicitMdRes.status).toBe(200);
+    expect(explicitMdRes.headers.get('link')).toBe(
+      '<https://opengen.dev/bytedance/seedance-2.5>; rel="canonical"',
+    );
+    expect(explicitMdRes.headers.get('x-robots-tag')).toBe('noindex, follow');
+
+    const negotiatedMdRes = proxy(makeRequest('/bytedance/seedance-2.5', 'text/markdown'));
+    expect(negotiatedMdRes.status).toBe(200);
+    expect(negotiatedMdRes.headers.get('link')).toBe(
+      '<https://opengen.dev/bytedance/seedance-2.5>; rel="canonical"',
+    );
+    expect(negotiatedMdRes.headers.get('x-robots-tag')).toBeNull();
+
+    expect(isPassThrough(proxy(makeRequest('/', 'text/markdown', 'POST')))).toBe(true);
+  });
+});
+
+describe('Next.js 16 root proxy: agent-friendly Markdown 404s and zero false positives', () => {
+  it('returns 404 text/markdown with discovery links for nonexistent web routes', async () => {
+    const response = proxy(makeRequest('/__probe-nonexistent-path', 'text/markdown'));
+    expect(response.status).toBe(404);
+    expect(isPassThrough(response)).toBe(false);
+    expect(response.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+    expect(response.headers.get('vary')).toBe('Accept');
+
+    const body = await response.text();
+    expect(body.length).toBeGreaterThan(20);
+    expect(body).toContain('/__probe-nonexistent-path');
+    expect(body).toContain('https://opengen.dev/docs');
+    expect(body).toContain('https://opengen.dev/llms.txt');
+    expect(body).toContain('https://opengen.dev/openapi.json');
+    expect(body).toContain('https://opengen.dev/sitemap.xml');
+    expect(body).toContain('https://opengen.dev/models');
+
+    const headRes = proxy(makeRequest('/__probe-nonexistent-path', 'text/markdown', 'HEAD'));
+    expect(headRes.status).toBe(404);
+    expect(headRes.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+    expect(headRes.headers.get('vary')).toBe('Accept');
+    expect(await headRes.text()).toBe('');
+  });
+
+  it('permanently redirects legacy /agents* and /guides/image-to-video* paths to /docs/** and preserves ?variant= on series Markdown', async () => {
+    const redirects = (await nextConfig.redirects?.()) ?? [];
+    expect(redirects).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          source: '/agents',
+          destination: '/docs/clients',
+          permanent: true,
+        }),
+        expect.objectContaining({
+          source: '/agents.md',
+          destination: '/docs/clients.md',
+          permanent: true,
+        }),
+        expect.objectContaining({
+          source: '/agents/:client',
+          destination: '/docs/clients/:client',
+          permanent: true,
+        }),
+        expect.objectContaining({
+          source: '/guides/image-to-video',
+          destination: '/docs/guides/image-to-video',
+          permanent: true,
+        }),
+        expect.objectContaining({
+          source: '/guides/image-to-video.md',
+          destination: '/docs/guides/image-to-video.md',
+          permanent: true,
+        }),
+      ]),
+    );
+
+    const legacyPairs: Array<[string, string]> = [
+      ['/agents', '/docs/clients'],
+      ['/agents.md', '/docs/clients.md'],
+      ['/agents/claude-code', '/docs/clients/claude-code'],
+      ['/agents/claude-code.md', '/docs/clients/claude-code.md'],
+      ['/guides/image-to-video', '/docs/guides/image-to-video'],
+      ['/guides/image-to-video.md', '/docs/guides/image-to-video.md'],
+    ];
+    for (const [legacyPath, canonicalPath] of legacyPairs) {
+      const res = proxy(makeRequest(legacyPath, 'text/markdown'));
+      expect(res.status, `expected 308 for ${legacyPath}`).toBe(308);
+      expect(new URL(res.headers.get('location')!).pathname).toBe(canonicalPath);
+    }
+
+    // Series Markdown negotiation preserves exact ?variant= selection and rejects out-of-series variants.
+    const flareRes = proxy(
+      makeRequest('/openai/gpt-image-2.6?variant=openai%2Fgpt-image-2.6-flare', 'text/markdown'),
+    );
+    expect(flareRes.status).toBe(200);
+    const flareMd = await flareRes.text();
+    expect(flareMd).toContain('Selected exact variant: `openai/gpt-image-2.6-flare`');
+    expect(flareMd).toContain('inspect exact variant "openai/gpt-image-2.6-flare"');
+    expect(flareMd).toContain('"modelId": "openai/gpt-image-2.6-flare"');
+    expect(flareMd).toContain('"id": "openai/gpt-image-2.6-flare"');
+
+    const sunburstRes = proxy(
+      makeRequest('/openai/gpt-image-2.6?variant=openai%2Fgpt-image-2.6-sunburst', 'text/markdown'),
+    );
+    expect(sunburstRes.status).toBe(200);
+    const sunburstMd = await sunburstRes.text();
+    expect(sunburstMd).toContain('Selected exact variant: `openai/gpt-image-2.6-sunburst`');
+    expect(sunburstMd).toContain('inspect exact variant "openai/gpt-image-2.6-sunburst"');
+    expect(sunburstMd).toContain('"modelId": "openai/gpt-image-2.6-sunburst"');
+    expect(sunburstMd).toContain('"id": "openai/gpt-image-2.6-sunburst"');
+
+    const invalidVariantRes = proxy(
+      makeRequest('/openai/gpt-image-2.6?variant=openai%2Fgpt-image-2', 'text/markdown'),
+    );
+    expect(invalidVariantRes.status).toBe(404);
+
+    // Series Markdown also supports optional ?operation= selection matching HTML connect docs.
+    const editRes = proxy(makeRequest('/openai/gpt-image-2.md?operation=image-edit'));
+    expect(editRes.status).toBe(200);
+    const editMd = await editRes.text();
+    expect(editMd).toContain('## Connect & Call `openai/gpt-image-2` (`image-edit`)');
+    expect(editMd).toContain('/v1/assets');
+    expect(editMd).toContain('### CLI (`@opengen-dev/cli`)');
+  });
+
+  it('returns 404 text/markdown for nonexistent dynamic segments and malformed encodings', async () => {
+    for (const badPath of [
+      '/agents/nonexistent-client',
+      '/guides/nonexistent-guide',
+      '/docs/clients/nonexistent-client',
+      '/docs/nonexistent-doc',
+      '/docs/guides/nonexistent-guide',
+      '/app/__missing__',
+      '/app/future-panel',
+      '/openai/nonexistent-model',
+      '/nonexistent-provider',
+      '/nonexistent-provider/nonexistent-series',
+      '/does-not-exist.md',
+      '/foo/bar/baz',
+      '/%E0%A4%A',
+    ]) {
+      const response = proxy(makeRequest(badPath, 'text/markdown'));
+      expect(response.status, `expected 404 for ${badPath}`).toBe(404);
+      expect(response.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+      expect(response.headers.get('vary')).toBe('Accept');
+    }
+
+    expect(sanitizeNotFoundPath('/bad`injected\r\npath')).toBe('/badinjectedpath');
+    const sanitized = await proxy(makeRequest('/bad`injected\r\npath', 'text/markdown')).text();
+    expect(sanitized).not.toContain('`injected');
+    expect(sanitized).toContain('/bad%60injectedpath');
+  });
+
+  it('does not intercept nonexistent routes for HTML browsers', () => {
+    const response = proxy(makeRequest('/__probe-nonexistent-path', 'text/html'));
+    expect(isPassThrough(response)).toBe(true);
+    expect(response.headers.get('vary')).toContain('Accept');
+  });
+
+  it('never falsely 404s any real static App Router page/route, provider, series, model, alias, or agent client', () => {
+    const disabledEditionRoutes = new Set<string>([
+      ...(!webEdition.features.billing ? ['/billing', '/app/billing'] : []),
+      ...(!webEdition.features.teams ? ['/app/members'] : []),
+      ...(!webEdition.features.pricingPage ? ['/pricing'] : []),
+      ...(!webEdition.features.feedback ? ['/feedback'] : []),
+      ...(!webEdition.features.hostedLegal
+        ? [
+            '/terms',
+            '/terms.md',
+            '/privacy',
+            '/privacy.md',
+            '/data-processing',
+            '/data-processing.md',
+            '/subprocessors',
+            '/subprocessors.md',
+            '/refunds',
+            '/refunds.md',
+            '/legal-publication.json',
+          ]
+        : []),
+    ]);
+    const staticRoutes = collectStaticAppRouterPaths(WEB_APP_DIR).filter(
+      (route) => route !== '/' && !isBypassedPath(route) && !disabledEditionRoutes.has(route),
+    );
+    expect(staticRoutes.length).toBeGreaterThan(15);
+
+    const validWebRoutes = new Set<string>([
+      ...staticRoutes,
+      '/app',
+      '/app/activity',
+      '/app/apps',
+      ...(webEdition.features.billing ? ['/app/billing'] : []),
+      '/app/keys',
+      ...(webEdition.features.teams ? ['/app/members'] : []),
+      '/app/providers',
+      '/app/workspaces',
+      '/openai',
+      '/openai/gpt-image-2',
+      '/bytedance/seedance-2.5',
+      '/docs/clients/claude-code',
+      '/docs',
+      '/docs/',
+      '/docs/api',
+      '/docs/clients',
+      '/about',
+      '/contact',
+      '/openai/',
+      ...DOC_PAGES.map((page) => page.frontmatter.path),
+      ...modelProviders.map((provider) => `/${provider.id}`),
+      ...modelSeries.map((series) => `/${series.id}`),
+      ...catalog.models.map((model) => `/${model.id}`),
+      ...catalog.models.flatMap((model) =>
+        model.aliases.filter((alias) => alias.includes('/')).map((alias) => `/${alias}`),
+      ),
+      ...agentClients.map((client) => `/docs/clients/${client.slug}`),
+    ]);
+
+    for (const route of validWebRoutes) {
+      expect(isKnownWebRoute(route), `expected known web route: ${route}`).toBe(true);
+      const response = proxy(makeRequest(route, 'text/markdown'));
+      if (resolveMarkdownRoute(route)) {
+        expect(response.status, `expected 200 markdown for ${route}`).toBe(200);
+        expect(response.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+        expect(response.headers.get('vary')).toBe('Accept');
+      } else {
+        expect(isPassThrough(response), `expected pass-through (not 404) for ${route}`).toBe(true);
+      }
+    }
+  });
+
+  it('never intercepts API, MCP, OAuth, Auth, Media, Well-Known, Webhooks, _next, or static asset paths', () => {
+    const bypassed = [
+      '/v1',
+      '/v1/models',
+      '/v1/nonexistent',
+      '/api',
+      '/api/session',
+      '/mcp',
+      '/mcp/readonly',
+      '/oauth/authorize',
+      '/oauth/consent',
+      '/auth/login',
+      '/media/v1.abc.def.png',
+      '/.well-known/oauth-authorization-server',
+      '/.well-known/oauth-protected-resource/mcp/readonly',
+      '/webhooks/stripe',
+      '/_next/static/chunks/main.js',
+      '/_next/image',
+      '/favicon.ico',
+      '/icon.svg',
+      '/apple-icon.png',
+      '/opengraph-image.png',
+      '/bytedance/seedance-2.5/opengraph-image',
+      '/hero-poster.png',
+      '/brand/opengen-mark-on-light.png',
+      '/agent-icons/codex.svg',
+    ];
+
+    for (const path of bypassed) {
+      expect(isBypassedPath(path), `expected bypassed path: ${path}`).toBe(true);
+      const response = proxy(makeRequest(path, 'text/markdown'));
+      expect(isPassThrough(response), `expected pass-through for bypassed path ${path}`).toBe(true);
+    }
+  });
+
+  it('matches homepage and unknown paths in Next.js proxy matcher while skipping API/internal prefixes', () => {
+    expect(unstable_doesMiddlewareMatch({ config: proxyConfig, nextConfig, url: '/' })).toBe(true);
+    expect(
+      unstable_doesMiddlewareMatch({
+        config: proxyConfig,
+        nextConfig,
+        url: '/__probe-nonexistent-path',
+      }),
+    ).toBe(true);
+    for (const skipped of [
+      '/v1/models',
+      '/api/session',
+      '/oauth/token',
+      '/auth/login',
+      '/media/v1.token.png',
+      '/.well-known/oauth-authorization-server',
+      '/webhooks/stripe',
+      '/_next/static/chunks/app.js',
+      '/_next/image?url=%2Fhero-poster.png',
+    ]) {
+      expect(
+        unstable_doesMiddlewareMatch({ config: proxyConfig, nextConfig, url: skipped }),
+        `expected proxy matcher to skip ${skipped}`,
+      ).toBe(false);
+    }
+  });
+});
+
+describe('/llms.txt and homepage JSON-LD enhancements', () => {
+  it('documents when to use OpenGen, analytics, slim models, asset deletion, and npm CLI URL in /llms.txt', async () => {
+    const response = llmsGet();
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    expect(text).toContain('## When to use OpenGen');
+    expect(text).toContain('https://opengen.dev/mcp/readonly');
+    expect(text).toContain('https://opengen.dev/mcp');
+    expect(text).toContain('POST https://opengen.dev/v1/pricing/estimate');
+    expect(text).toContain('POST https://opengen.dev/v1/generations');
+    expect(text).toContain('GET /v1/analytics');
+    expect(text).toContain('?expand=schemas');
+    expect(text).toContain('DELETE /v1/assets?key=');
+    expect(text).toContain('estimate_cost');
+    expect(text).toContain('https://opengen.dev/providers.md');
+    if (webEdition.features.pricingPage) {
+      expect(text).toContain('https://opengen.dev/pricing.md');
+    } else {
+      expect(text).not.toContain('https://opengen.dev/pricing.md');
+    }
+    expect(text).toContain(CLI_NPM_PACKAGE_URL);
+
+    // /llms.txt, /docs/clients.md (/agents.md), and /docs/clients Copy page as Markdown all consume the
+    // single-source canonical section compiled from packages/docs/content/docs/quickstart.md, and MCP search_docs retrieves it.
+    const canonicalWhenToUse = renderWhenToUseOpenGenMarkdown('https://opengen.dev');
+    expect(text).toContain(canonicalWhenToUse);
+
+    const clientsMdRes = proxy(makeRequest('/docs/clients.md', 'text/markdown'));
+    expect(clientsMdRes.status).toBe(200);
+    const clientsMd = await clientsMdRes.text();
+    const clientsHubCopyMd = renderClientsHubMarkdown('https://opengen.dev');
+    for (const rendered of [clientsMd, clientsHubCopyMd]) {
+      expect(rendered).toContain(canonicalWhenToUse);
+      expect(rendered).toContain('## When to use OpenGen');
+      expect(rendered).toContain('https://opengen.dev/mcp/readonly');
+      expect(rendered).toContain('POST https://opengen.dev/v1/pricing/estimate');
+      expect(rendered).toContain('POST https://opengen.dev/v1/generations');
+      expect(rendered).toContain('@opengen-dev/cli');
+    }
+
+    const searchResult = searchDocPages({
+      query: 'when to use OpenGen',
+      publicOrigin: 'https://opengen.dev',
+    });
+    expect(searchResult.docs.some((hit) => hit.content.includes('## When to use OpenGen'))).toBe(
+      true,
+    );
+  });
+
+  it('includes product keywords, knowsAbout, sameAs, alternateName, Delaware PostalAddress, and official contactPoint in JSON-LD without fake addresses or phones', () => {
+    const site = siteStructuredData();
+    const graph = site['@graph'] as Record<string, unknown>[];
+    const org = graph.find((node) => node['@type'] === 'Organization')!;
+    const software = graph.find((node) => node['@type'] === 'SoftwareApplication')!;
+    const home = homeStructuredData();
+
+    expect(org.legalName).toBe('ATOMSTOBITS LABS INC.');
+    expect(org.alternateName).toBe('opengen.dev');
+    expect(org.sameAs).toEqual(
+      expect.arrayContaining(['https://github.com/atomstobits/opengen', CLI_NPM_PACKAGE_URL]),
+    );
+    expect(org.address).toEqual({
+      '@type': 'PostalAddress',
+      addressRegion: 'DE',
+      addressCountry: 'US',
+    });
+    expect(org.knowsAbout).toEqual(
+      expect.arrayContaining([
+        'AI media generation API',
+        'image and video generation API',
+        'audio generation API',
+        'MCP server',
+      ]),
+    );
+    expect(org.contactPoint).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          '@type': 'ContactPoint',
+          email: 'support@opengen.dev',
+        }),
+        ...(webEdition.features.hostedLegal
+          ? [
+              expect.objectContaining({
+                '@type': 'ContactPoint',
+                email: 'legal@opengen.dev',
+              }),
+            ]
+          : []),
+      ]),
+    );
+    expect(String(software.keywords)).toContain('AI media generation API');
+    expect(String(software.keywords)).toContain('MCP server');
+    expect(String(home.keywords)).toContain('image and video generation API');
+
+    const serialized = JSON.stringify({ site, home });
+    expect(serialized).not.toMatch(/streetAddress|postalCode|telephone/i);
+  });
+});

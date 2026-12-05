@@ -1,0 +1,37 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "jsx": "react-jsx",
+    "noEmit": true,
+    "paths": {
+      "@media-router/contracts": ["./packages/contracts/src/index.ts"],
+      "@media-router/contracts/generation": ["./packages/contracts/src/generation.ts"],
+      "@media-router/contracts/zod-browser": ["./packages/contracts/src/zod-browser.ts"],
+      "@media-router/catalog": ["./packages/catalog/src/index.ts"],
+      "@media-router/catalog/route-order": ["./packages/catalog/src/route-order.ts"],
+      "@media-router/catalog/rate-units": ["./packages/catalog/src/rate-units.ts"],
+      "@media-router/docs": ["./packages/docs/src/index.ts"],
+      "@media-router/engine": ["./packages/engine/src/index.ts"],
+      "@media-router/sdk": ["./packages/sdk/src/index.ts"],
+      "@opengen/web-edition": ["./apps/web/app/edition-oss.ts"],
+      "@opengen/web-edition/client": ["./apps/web/app/edition-client-oss.ts"],
+      "@opengen/web-edition/pages": ["./apps/web/app/edition-pages-oss.ts"]
+    }
+  },
+  "include": [
+    "apps/**/*.ts",
+    "apps/**/*.tsx",
+    "packages/**/*.ts",
+    "scripts/**/*.ts",
+    "examples/**/*.ts"
+  ],
+  "exclude": ["node_modules", "**/.next", "**/dist"]
+}

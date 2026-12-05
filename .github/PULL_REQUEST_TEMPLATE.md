@@ -1,0 +1,24 @@
+## Problem and resulting behavior
+
+Describe the concrete trigger, change and user-visible result.
+
+## Validation
+
+List checks actually run and material limitations. Provider fixtures do not count as live smoke tests. Never include credentials or private inputs.
+
+## Manual testing plan
+
+Describe desktop/phone and agent/API steps relevant to the change, including failure/recovery behavior where applicable.
+
+## Catalog, money or security impact
+
+Record changed exact variants/regions, price/source evidence, admission/settlement behavior or authorization boundaries. Leave a brief "None" when irrelevant.
+
+## Docs, API & MCP consistency
+
+If this PR touches REST routes, OpenAPI, MCP tools, CLI commands, `@media-router/catalog` models/operations, or model pages, confirm all of the following (or write "N/A — no public API, MCP, CLI, or catalog surface changes"):
+
+- [ ] Updated single-source docs/guides in `packages/docs/content/` (including actionable top-of-page `agentPrompt` and live `@media-router/catalog` Supported Models links via `supportedOperation` where applicable)
+- [ ] Kept per-model connect docs, agent instructions, 5-tab examples, and doc backlinks on `/[provider]/[series]` and `/[provider]/[series].md` single-sourced through `packages/docs/src/model-connect.ts` (zero duplicate hand-written prompts/snippets)
+- [ ] Updated `docs/agent/SKILL.md` (and regenerated onboarding outputs), `/llms.txt` / `/docs/llms.txt` / `/llms-full.txt`, `README.md`, and affected `docs/*.md`
+- [ ] Passed `node scripts/build-docs.mjs --check`, `node scripts/build-onboarding.mjs --check`, and `tests/docs-schema-conformance.test.ts`

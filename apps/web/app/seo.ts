@@ -1,0 +1,658 @@
+import { createElement } from 'react';
+import type { Metadata } from 'next';
+import {
+  catalog,
+  modelProviders,
+  getModelProviderSeries,
+  getSeriesDetail,
+  modelSeries,
+  seriesHref,
+} from '@media-router/catalog';
+import type { ModelProvider, ModelSeries } from '@media-router/contracts';
+import { DOC_PAGES } from '@media-router/docs';
+import { webEdition } from '@opengen/web-edition';
+import { AGENT_EVIDENCE_DATE, AGENT_REVIEW_DATE, agentClients } from './docs/clients/clients';
+import { canonicalUrl, siteOrigin } from './origin';
+import {
+  buildSeriesPricingSummary,
+  buildSeriesSeoDescription,
+  buildSeriesSeoTitle,
+  latestSeriesSourceCheckDate,
+} from './series-pricing-summary';
+
+export { canonicalUrl, siteOrigin };
+
+export const SITE_NAME = 'OpenGen';
+export const SITE_DESCRIPTION =
+  'Find the cheapest API & MCP route for Seedance, GPT Image, MiniMax & Gemini. Compare BytePlus, Gemini, BFL, fal & Replicate — pay-as-you-go, no subscription.';
+
+const VERIFIED_ORG_SAME_AS = [
+  'https://github.com/atomstobits/opengen',
+  'https://www.npmjs.com/package/@opengen-dev/cli',
+] as const;
+
+function configuredOrgSameAs(): string[] {
+  const extra = (process.env.OPENGEN_ORG_SAME_AS ?? '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => {
+      if (!item) return false;
+      try {
+        const parsed = new URL(item);
+        return parsed.protocol === 'https:' && !parsed.username && !parsed.password;
+      } catch {
+        return false;
+      }
+    });
+  return [...new Set([...VERIFIED_ORG_SAME_AS, ...extra])];
+}
+
+export function publicIndexingEnabled(): boolean {
+  return process.env.VERCEL_ENV !== 'preview' && process.env.OPENGEN_NOINDEX !== 'true';
+}
+
+export function pageMetadata({
+  title,
+  description,
+  path,
+  noindex = false,
+  image,
+}: {
+  title: string;
+  description: string;
+  path: string;
+  noindex?: boolean;
+  image?: {
+    url: string;
+    width?: number;
+    height?: number;
+    alt: string;
+  };
+}): Metadata {
+  const url = canonicalUrl(path);
+  const index = publicIndexingEnabled() && !noindex;
+  const resolvedImage = {
+    url: image?.url ?? canonicalUrl('/opengraph-image.png'),
+    width: image?.width ?? 1200,
+    height: image?.height ?? 630,
+    alt: image?.alt ?? 'OpenGen — image, video, and audio model APIs',
+  };
+  return {
+    title,
+    description,
+    alternates: { canonical: url },
+    robots: {
+      index,
+      follow: true,
+      googleBot: { index, follow: true, 'max-image-preview': 'large' },
+    },
+    openGraph: {
+      type: 'website',
+      siteName: SITE_NAME,
+      title,
+      description,
+      url,
+      locale: 'en_US',
+      images: [resolvedImage],
+    },
+    twitter: { card: 'summary_large_image', title, description, images: [resolvedImage.url] },
+  };
+}
+
+export function providerMetadata(provider: ModelProvider): Metadata {
+  const seriesCount = getModelProviderSeries(provider.id).length;
+  return pageMetadata({
+    title: `${provider.name} AI models & regional APIs | OpenGen`,
+    description: `Explore ${seriesCount} ${provider.name} model series on OpenGen. Compare exact variants, regional API routes, documented prices and original sources.`,
+    path: `/${provider.id}`,
+  });
+}
+/** @deprecated Use providerMetadata. */
+export const companyMetadata = providerMetadata;
+
+export function seriesPageTitle(series: ModelSeries): string {
+  return buildSeriesSeoTitle(series, buildSeriesPricingSummary(series));
+}
+
+export function seriesMetadata(series: ModelSeries): Metadata {
+  const summary = buildSeriesPricingSummary(series);
+  return pageMetadata({
+    title: buildSeriesSeoTitle(series, summary),
+    description: buildSeriesSeoDescription(series, summary),
+    path: `/${series.id}`,
+    image: {
+      url: canonicalUrl(`/${series.id}/opengraph-image`),
+      width: 1200,
+      height: 630,
+      alt: `${series.name} API providers, variants & pricing — OpenGen`,
+    },
+  });
+}
+
+type JsonLdValue = Record<string, unknown>;
+export function serializeJsonLd(value: JsonLdValue): string {
+  return JSON.stringify(value).replace(/</g, '\\u003c');
+}
+export function JsonLd({ data }: { data: JsonLdValue }) {
+  return createElement('script', {
+    type: 'application/ld+json',
+    dangerouslySetInnerHTML: { __html: serializeJsonLd(data) },
+  });
+}
+
+const organizationId = () => `${canonicalUrl('/')}#organization`;
+const websiteId = () => `${canonicalUrl('/')}#website`;
+const providerEntityId = (id: string) => `${canonicalUrl(`/${id}`)}#provider`;
+const seriesId = (id: string) => `${canonicalUrl(`/${id}`)}#series`;
+const variantId = (id: string) => `${canonicalUrl('/')}#model-${encodeURIComponent(id)}`;
+
+function providerOrganization(provider: ModelProvider): JsonLdValue {
+  return {
+    '@type': 'Organization',
+    '@id': providerEntityId(provider.id),
+    name: provider.name,
+    url: provider.website,
+    sameAs: [provider.website],
+    ...(provider.parentProviderId
+      ? { parentOrganization: { '@id': providerEntityId(provider.parentProviderId) } }
+      : {}),
+  };
+}
+
+function breadcrumbs(items: { name: string; path: string }[]) {
+  return {
+    '@type': 'BreadcrumbList',
+    itemListElement: items.map((item, index) => ({
+      '@type': 'ListItem',
+      position: index + 1,
+      name: item.name,
+      item: canonicalUrl(item.path),
+    })),
+  };
+}
+
+export function docsBreadcrumbJsonLd(
+  items: readonly { name: string; path: string }[],
+): JsonLdValue {
+  return {
+    '@context': 'https://schema.org',
+    ...breadcrumbs([...items]),
+  };
+}
+
+export function faqJsonLd(items: readonly { question: string; answer: string }[]): JsonLdValue {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    mainEntity: items.map((item) => ({
+      '@type': 'Question',
+      name: item.question,
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: item.answer,
+      },
+    })),
+  };
+}
+
+const PRODUCT_KNOWS_ABOUT = [
+  'AI media generation API',
+  'image and video generation API',
+  'audio generation API',
+  'MCP server',
+  'regional AI model routing',
+] as const;
+
+const PRODUCT_KEYWORDS =
+  'AI media generation API, image and video generation API, audio generation API, MCP server, OpenGen, regional model routing, BYOK media gateway';
+
+export function siteStructuredData(): JsonLdValue {
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'Organization',
+        '@id': organizationId(),
+        name: SITE_NAME,
+        legalName: 'ATOMSTOBITS LABS INC.',
+        alternateName: 'opengen.dev',
+        url: canonicalUrl('/'),
+        sameAs: configuredOrgSameAs(),
+        address: {
+          '@type': 'PostalAddress',
+          addressRegion: 'DE',
+          addressCountry: 'US',
+        },
+        logo: {
+          '@type': 'ImageObject',
+          url: canonicalUrl('/brand/opengen-mark-on-light.png'),
+          width: 512,
+          height: 512,
+        },
+        knowsAbout: [...PRODUCT_KNOWS_ABOUT],
+        contactPoint: [
+          {
+            '@type': 'ContactPoint',
+            contactType: 'customer support',
+            email: 'support@opengen.dev',
+            url: canonicalUrl('/contact'),
+          },
+          ...(webEdition.features.hostedLegal
+            ? [
+                {
+                  '@type': 'ContactPoint',
+                  contactType: 'legal and privacy',
+                  email: 'legal@opengen.dev',
+                  url: canonicalUrl('/privacy'),
+                },
+              ]
+            : []),
+        ],
+      },
+      {
+        '@type': 'WebSite',
+        '@id': websiteId(),
+        name: SITE_NAME,
+        alternateName: 'opengen.dev',
+        url: canonicalUrl('/'),
+        description: SITE_DESCRIPTION,
+        publisher: { '@id': organizationId() },
+        inLanguage: 'en',
+      },
+      {
+        '@type': 'SoftwareApplication',
+        '@id': `${canonicalUrl('/')}#software`,
+        name: SITE_NAME,
+        url: canonicalUrl('/'),
+        applicationCategory: 'DeveloperApplication',
+        description: 'Open-source catalog and gateway for image, video, and audio generation APIs.',
+        keywords: PRODUCT_KEYWORDS,
+        license: 'https://www.apache.org/licenses/LICENSE-2.0',
+        publisher: { '@id': organizationId() },
+      },
+    ],
+  };
+}
+
+export function homeStructuredData(): JsonLdValue {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'WebPage',
+    '@id': `${canonicalUrl('/')}#page`,
+    name: 'Cheapest Image, Video & Audio API & MCP — Pay-as-You-Go | OpenGen',
+    url: canonicalUrl('/'),
+    description: SITE_DESCRIPTION,
+    keywords: PRODUCT_KEYWORDS,
+    isPartOf: { '@id': websiteId() },
+    mainEntity: { '@id': `${canonicalUrl('/')}#software` },
+    relatedLink: [canonicalUrl('/models'), canonicalUrl('/playground')],
+  };
+}
+
+export function modelsStructuredData(): JsonLdValue {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'CollectionPage',
+    '@id': `${canonicalUrl('/models')}#page`,
+    name: 'OpenGen image, video, and audio generation API catalog',
+    url: canonicalUrl('/models'),
+    description: SITE_DESCRIPTION,
+    isPartOf: { '@id': websiteId() },
+    breadcrumb: breadcrumbs([
+      { name: 'OpenGen', path: '/' },
+      { name: 'Models', path: '/models' },
+    ]),
+    mainEntity: {
+      '@type': 'ItemList',
+      numberOfItems: catalog.models.length,
+      itemListElement: catalog.models.map((model, index) => ({
+        '@type': 'ListItem',
+        position: index + 1,
+        name: model.name,
+        url: new URL(seriesHref(model.id)!, siteOrigin()).href,
+      })),
+    },
+  };
+}
+
+export function latestCatalogReviewDate(): string | undefined {
+  return latestIsoDate(modelSeries.map((series) => seriesReviewDate(series)));
+}
+
+export function modelsDatasetStructuredData(): JsonLdValue {
+  const modified = latestCatalogReviewDate();
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'Dataset',
+    '@id': `${canonicalUrl('/models')}#dataset`,
+    name: 'OpenGen AI Image, Video & Audio Model Catalog',
+    description: `Structured catalog of ${catalog.models.length} exact AI image, video, and audio model variants across ${modelSeries.length} series, ${modelProviders.length} model providers, and ${catalog.routes.length} documented regional API routes with source-linked metadata and privacy disclosures.`,
+    url: canonicalUrl('/models'),
+    license: 'https://www.apache.org/licenses/LICENSE-2.0',
+    isAccessibleForFree: true,
+    inLanguage: 'en',
+    ...(modified ? { dateModified: modified } : {}),
+    creator: { '@id': organizationId() },
+    publisher: { '@id': organizationId() },
+    keywords: [
+      'AI image generation API',
+      'AI video generation API',
+      'AI audio generation API',
+      'exact model variants',
+      'regional API deployments',
+    ],
+    distribution: [
+      {
+        '@type': 'DataDownload',
+        encodingFormat: 'application/json',
+        contentUrl: canonicalUrl('/v1/models'),
+      },
+      {
+        '@type': 'DataDownload',
+        encodingFormat: 'application/json',
+        contentUrl: canonicalUrl('/v1/routes'),
+      },
+    ],
+  };
+}
+
+export function providerDirectoryStructuredData(): JsonLdValue {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'CollectionPage',
+    '@id': `${canonicalUrl('/providers')}#page`,
+    name: 'AI model providers on OpenGen',
+    url: canonicalUrl('/providers'),
+    isPartOf: { '@id': websiteId() },
+    breadcrumb: breadcrumbs([
+      { name: 'OpenGen', path: '/' },
+      { name: 'Providers', path: '/providers' },
+    ]),
+    mainEntity: {
+      '@type': 'ItemList',
+      numberOfItems: modelProviders.length,
+      itemListElement: modelProviders.map((provider, index) => ({
+        '@type': 'ListItem',
+        position: index + 1,
+        name: provider.name,
+        url: canonicalUrl(`/${provider.id}`),
+      })),
+    },
+  };
+}
+/** @deprecated Use providerDirectoryStructuredData. */
+export const companyDirectoryStructuredData = providerDirectoryStructuredData;
+
+export function providerStructuredData(provider: ModelProvider): JsonLdValue {
+  const series = getModelProviderSeries(provider.id);
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      providerOrganization(provider),
+      {
+        '@type': 'CollectionPage',
+        '@id': `${canonicalUrl(`/${provider.id}`)}#page`,
+        name: `${provider.name} AI model series`,
+        description: provider.description,
+        url: canonicalUrl(`/${provider.id}`),
+        about: { '@id': providerEntityId(provider.id) },
+        isPartOf: { '@id': websiteId() },
+        breadcrumb: breadcrumbs([
+          { name: 'OpenGen', path: '/' },
+          { name: 'Models', path: '/models' },
+          { name: provider.name, path: `/${provider.id}` },
+        ]),
+        mainEntity: {
+          '@type': 'ItemList',
+          numberOfItems: series.length,
+          itemListElement: series.map((item, index) => ({
+            '@type': 'ListItem',
+            position: index + 1,
+            name: item.name,
+            url: canonicalUrl(`/${item.id}`),
+          })),
+        },
+      },
+    ],
+  };
+}
+/** @deprecated Use providerStructuredData. */
+export const companyStructuredData = providerStructuredData;
+
+export function seriesStructuredData(series: ModelSeries): JsonLdValue {
+  const detail = getSeriesDetail(series.id)!;
+  const pageUrl = canonicalUrl(`/${series.id}`);
+  const reviewed = seriesReviewDate(series);
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      providerOrganization(detail.modelProvider),
+      {
+        '@type': 'CreativeWorkSeries',
+        '@id': seriesId(series.id),
+        name: series.name,
+        description: series.description,
+        creator: { '@id': providerEntityId(series.providerId) },
+        url: pageUrl,
+      },
+      {
+        '@type': 'CollectionPage',
+        '@id': `${pageUrl}#page`,
+        name: `${series.name} API providers and variants`,
+        url: pageUrl,
+        description: series.description,
+        isPartOf: { '@id': websiteId() },
+        about: { '@id': seriesId(series.id) },
+        ...(reviewed ? { lastReviewed: reviewed } : {}),
+        breadcrumb: breadcrumbs([
+          { name: 'OpenGen', path: '/' },
+          { name: 'Models', path: '/models' },
+          { name: detail.modelProvider.name, path: `/${detail.modelProvider.id}` },
+          { name: series.name, path: `/${series.id}` },
+        ]),
+        mainEntity: {
+          '@type': 'ItemList',
+          numberOfItems: detail.models.length,
+          itemListElement: detail.models.map((model, index) => ({
+            '@type': 'ListItem',
+            position: index + 1,
+            item: { '@id': variantId(model.id) },
+          })),
+        },
+        mentions: detail.providers.map((provider) => ({
+          '@type': 'Organization',
+          name: provider.name,
+          url: provider.website,
+        })),
+      },
+      ...detail.models.map((model) => ({
+        '@type': 'SoftwareApplication',
+        '@id': variantId(model.id),
+        name: model.name,
+        identifier: model.id,
+        description: model.description,
+        applicationCategory: 'MultimediaApplication',
+        applicationSubCategory: `${model.modality === 'video' ? 'Video' : model.modality === 'audio' ? 'Audio' : 'Image'} generation model`,
+        url: `${pageUrl}#variant-${model.id.replaceAll('/', '-')}`,
+        creator: { '@type': 'Organization', name: model.creator },
+        isPartOf: { '@id': seriesId(series.id) },
+        conditionsOfAccess: model.license,
+        sameAs: model.source.url,
+      })),
+    ],
+  };
+}
+
+export function seriesReviewDate(series: ModelSeries): string | undefined {
+  const detail = getSeriesDetail(series.id)!;
+  return latestSeriesSourceCheckDate(detail.models, detail.routes);
+}
+
+function latestIsoDate(dates: Iterable<string | undefined>): string | undefined {
+  let latest: string | undefined;
+  for (const value of dates) {
+    if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) continue;
+    if (!latest || value > latest) latest = value;
+  }
+  return latest;
+}
+
+export function providerReviewDate(providerId: string): string | undefined {
+  return latestIsoDate(
+    getModelProviderSeries(providerId).map((series) => seriesReviewDate(series)),
+  );
+}
+
+export interface SitemapEntry {
+  path: string;
+  lastModified?: string;
+}
+
+/** Canonical public pages with truthful source/review dates: variants, aliases and operational URLs stay excluded. */
+export function sitemapEntries(): SitemapEntry[] {
+  const latestCatalogDate = latestIsoDate(modelSeries.map((series) => seriesReviewDate(series)));
+  const latestDocsDate = latestIsoDate(DOC_PAGES.map((page) => page.frontmatter.reviewedAt));
+  const latestSiteDate = latestIsoDate([latestCatalogDate, latestDocsDate, AGENT_EVIDENCE_DATE]);
+
+  const rawEntries: SitemapEntry[] = [
+    { path: '/', ...(latestSiteDate ? { lastModified: latestSiteDate } : {}) },
+    { path: '/models', ...(latestCatalogDate ? { lastModified: latestCatalogDate } : {}) },
+    { path: '/providers', ...(latestCatalogDate ? { lastModified: latestCatalogDate } : {}) },
+    ...(webEdition.features.pricingPage
+      ? [{ path: '/pricing', ...(latestCatalogDate ? { lastModified: latestCatalogDate } : {}) }]
+      : []),
+    {
+      path: '/about',
+      ...((latestDocsDate ?? latestSiteDate)
+        ? { lastModified: latestDocsDate ?? latestSiteDate }
+        : {}),
+    },
+    {
+      path: '/contact',
+      ...((latestDocsDate ?? latestSiteDate)
+        ? { lastModified: latestDocsDate ?? latestSiteDate }
+        : {}),
+    },
+    ...modelProviders.map((provider) => {
+      const reviewed = providerReviewDate(provider.id);
+      return { path: `/${provider.id}`, ...(reviewed ? { lastModified: reviewed } : {}) };
+    }),
+    ...modelSeries.map((series) => {
+      const reviewed = seriesReviewDate(series);
+      return { path: `/${series.id}`, ...(reviewed ? { lastModified: reviewed } : {}) };
+    }),
+    {
+      path: '/docs',
+      ...((latestDocsDate ?? AGENT_EVIDENCE_DATE)
+        ? { lastModified: latestDocsDate ?? AGENT_EVIDENCE_DATE }
+        : {}),
+    },
+    {
+      path: '/docs/api',
+      ...((latestDocsDate ?? latestCatalogDate)
+        ? { lastModified: latestDocsDate ?? latestCatalogDate }
+        : {}),
+    },
+    ...DOC_PAGES.map((page) => ({
+      path: page.frontmatter.path,
+      ...(page.frontmatter.reviewedAt ? { lastModified: page.frontmatter.reviewedAt } : {}),
+    })),
+    { path: '/docs/clients', lastModified: AGENT_EVIDENCE_DATE },
+    ...agentClients.map((client) => ({
+      path: `/docs/clients/${client.slug}`,
+      lastModified: client.reviewedAt ?? AGENT_REVIEW_DATE,
+    })),
+  ];
+
+  const seen = new Set<string>();
+  const deduped: SitemapEntry[] = [];
+  for (const entry of rawEntries) {
+    if (seen.has(entry.path)) continue;
+    seen.add(entry.path);
+    deduped.push(entry);
+  }
+  return deduped;
+}
+
+/** Canonical public pages only: variants, aliases and operational playground URLs are not sitemap entries. */
+export function sitemapPaths(): string[] {
+  return sitemapEntries().map((entry) => entry.path);
+}
+
+export function HomeOverview() {
+  return createElement(
+    'section',
+    {
+      className: 'page-width series-about home-overview',
+      id: 'about-opengen',
+      'aria-labelledby': 'about-opengen-title',
+    },
+    createElement('span', { className: 'eyebrow' }, 'ABOUT OPENGEN'),
+    createElement('h2', { id: 'about-opengen-title' }, 'What is OpenGen?'),
+    createElement(
+      'div',
+      { className: 'home-overview-grid' },
+      createElement(
+        'article',
+        { className: 'home-overview-card' },
+        createElement('h3', null, 'One API & MCP for flagship media models'),
+        createElement(
+          'p',
+          null,
+          'OpenGen is an open-source, purely pay-as-you-go API and MCP gateway built to help developers and AI agents find the cheapest, fastest, and most reliable provider for image, video, and audio generation APIs — including Seedance, GPT Image, Nano Banana, MiniMax, Gemini, Kling, Wan, Seedream, and FLUX — with no subscription and 0% markup on direct routes.',
+        ),
+      ),
+      createElement(
+        'article',
+        { className: 'home-overview-card' },
+        createElement('h3', null, 'How does OpenGen compare official providers and aggregators?'),
+        createElement(
+          'p',
+          null,
+          'For each exact model variant, OpenGen compares documented provider routes across official direct APIs (BytePlus, Google Gemini, OpenAI, Black Forest Labs / BFL, Alibaba Cloud, MiniMax, Kling AI, and xAI) alongside multi-model hosts and aggregators (fal, Replicate, Runway, and Pika) using source-linked published pricing, regional endpoint and privacy disclosures, and observed latency and reliability metrics where measured. Unknown pricing, latency, and success rates remain unknown.',
+        ),
+      ),
+      createElement(
+        'article',
+        { className: 'home-overview-card' },
+        createElement('h3', null, 'How does pay-as-you-go pricing work?'),
+        createElement(
+          'p',
+          null,
+          webEdition.features.billing
+            ? 'There are no subscriptions, no monthly minimums, and no seat fees. Browse models, compare published provider rates, and run stateless cost estimates with zero login via /mcp/readonly or REST. When you generate, fund prepaid USD credit (with upfront card processing fees shown before checkout) or connect your own provider API keys (BYOK) at $0 OpenGen platform fee.'
+            : 'There are no subscriptions, no monthly minimums, and no seat fees. Browse models, compare published provider rates, and run stateless cost estimates with zero login via /mcp/readonly or REST. When you generate, connect your own provider API keys (BYOK) or configure workspace balance on your self-hosted gateway at $0 OpenGen platform fee.',
+        ),
+      ),
+      createElement(
+        'article',
+        { className: 'home-overview-card' },
+        createElement('h3', null, 'Can I generate through every listed provider?'),
+        createElement(
+          'p',
+          null,
+          'Catalogued offerings are documented, not live-verification claims. Generation requires an installed gateway, matching provider credentials and a supported executable route. Estimates are not guaranteed final charges; use a spending ceiling and retain the job ID.',
+        ),
+      ),
+    ),
+    createElement('h3', null, 'Explore the model series'),
+    createElement(
+      'ul',
+      { className: 'operation-tags' },
+      ...modelSeries.map((series) =>
+        createElement(
+          'li',
+          { key: series.id },
+          createElement('a', { href: `/${series.id}` }, series.name),
+        ),
+      ),
+    ),
+    createElement(
+      'p',
+      null,
+      createElement('a', { href: '/models' }, 'Browse the model catalog'),
+      ' · ',
+      createElement('a', { href: '/docs' }, 'Read the API and self-hosting documentation'),
+    ),
+  );
+}

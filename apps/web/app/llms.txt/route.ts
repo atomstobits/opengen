@@ -1,0 +1,141 @@
+import { catalog, modelProviders, modelSeries } from '@media-router/catalog';
+import { agentEntry } from '@media-router/contracts';
+import { listDocsBySection, renderWhenToUseOpenGenMarkdown } from '@media-router/docs';
+import { webEdition } from '@opengen/web-edition';
+import { CLI_NPM_PACKAGE_URL } from '../agentic-markdown';
+import { agentClients } from '../docs/clients/clients';
+import { canonicalUrl, siteOrigin } from '../seo';
+
+export function GET() {
+  const origin = siteOrigin();
+  const gettingStarted = listDocsBySection('getting-started');
+  const concepts = listDocsBySection('concepts');
+  const guides = listDocsBySection('guides');
+  const reference = listDocsBySection('reference');
+  const compiledDocs = [...gettingStarted, ...concepts, ...reference];
+
+  const keyDocLinks =
+    compiledDocs.length > 0
+      ? compiledDocs
+          .map(
+            (page) =>
+              `- [${page.frontmatter.h1}](${canonicalUrl(`${page.frontmatter.path}.md`)}) — ${page.frontmatter.summary}`,
+          )
+          .join('\n')
+      : [
+          `- [Quickstart](${canonicalUrl('/docs/quickstart.md')})`,
+          `- [Authentication](${canonicalUrl('/docs/authentication.md')})`,
+          `- [MCP Integration](${canonicalUrl('/docs/mcp.md')})`,
+          `- [Models & Catalog](${canonicalUrl('/docs/models-and-catalog.md')})`,
+          `- [Regional Routing](${canonicalUrl('/docs/regional-routing.md')})`,
+          `- [Generations](${canonicalUrl('/docs/generations.md')})`,
+          `- [Private Assets](${canonicalUrl('/docs/assets.md')})`,
+          `- [Ed25519 Webhooks](${canonicalUrl('/docs/webhooks.md')})`,
+          `- [Pricing & Analytics](${canonicalUrl('/docs/pricing-and-analytics.md')})`,
+          `- [Errors & Recovery](${canonicalUrl('/docs/errors.md')})`,
+          `- [Versioning & Rate Limits](${canonicalUrl('/docs/versioning.md')})`,
+          `- [FAQ](${canonicalUrl('/docs/faq.md')})`,
+        ].join('\n');
+
+  const guideLinks =
+    guides.length > 0
+      ? guides
+          .map(
+            (page) =>
+              `- [${page.frontmatter.h1}](${canonicalUrl(`${page.frontmatter.path}.md`)}) ([HTML](${canonicalUrl(page.frontmatter.path)}))`,
+          )
+          .join('\n')
+      : `- [Image-to-video walkthrough](${canonicalUrl('/docs/guides/image-to-video')}) ([Markdown](${canonicalUrl('/docs/guides/image-to-video.md')}))`;
+
+  const pricingLine = webEdition.features.pricingPage
+    ? `- [Pricing](${canonicalUrl('/pricing')}) ([Markdown](${canonicalUrl('/pricing.md')}))\n`
+    : '';
+  const billingLine = webEdition.features.billing
+    ? `- [Billing and workspace credit](${canonicalUrl('/billing')})\n`
+    : '';
+
+  const text = `# OpenGen
+
+> Open-source, purely pay-as-you-go API and MCP gateway for image, video, and audio models (Seedance, GPT Image, Nano Banana, MiniMax, Gemini, Kling, Wan, Seedream, FLUX, and more) — no subscription, 0% markup on direct routes. Compare official providers (BytePlus, Google Gemini, OpenAI, Black Forest Labs / BFL, Alibaba Cloud, MiniMax, Kling AI, xAI) and multi-model aggregators (fal, Replicate, Runway, Pika) on source-linked published pricing and observed latency and reliability (keeping unknown rates and unmeasured metrics explicit). Every docs, client, provider, pricing, and model series page also serves clean Markdown via \`.md\` URLs or \`Accept: text/markdown\`.
+
+${renderWhenToUseOpenGenMarkdown(origin)}
+
+## Start here
+
+- [Documentation Markdown index (docs/llms.txt)](${canonicalUrl('/docs/llms.txt')})
+- [Full single-file documentation corpus (llms-full.txt)](${canonicalUrl('/llms-full.txt')})
+- [Installable OpenGen skill (skill.md)](${canonicalUrl('/skill.md')})
+- [Documentation hub](${canonicalUrl('/docs')}) ([Markdown](${canonicalUrl('/docs.md')}))
+- [Image-to-video walkthrough](${canonicalUrl('/docs/guides/image-to-video')}) ([Markdown](${canonicalUrl('/docs/guides/image-to-video.md')}))
+- [Agent setup and client support evidence](${canonicalUrl('/docs/clients')}) ([Markdown](${canonicalUrl('/docs/clients.md')}))
+- [OpenGen CLI on npm](${CLI_NPM_PACKAGE_URL}) (\`@opengen-dev/cli@0.1.3\`)
+
+${agentEntry(origin)}
+## Core links
+
+- [Home](${canonicalUrl('/')}) (supports \`Accept: text/markdown\`)
+- [Model catalog](${canonicalUrl('/models')})
+- [Playground](${canonicalUrl('/playground')})
+- [Model providers](${canonicalUrl('/providers')}) ([Markdown](${canonicalUrl('/providers.md')}))
+- [Documentation hub](${canonicalUrl('/docs')}) ([Markdown](${canonicalUrl('/docs.md')}))
+- [Interactive API explorer](${canonicalUrl('/docs/api')}) ([Markdown](${canonicalUrl('/docs/api.md')}))
+- [OpenAPI 3.1 specification](${canonicalUrl('/openapi.json')})
+${pricingLine}${billingLine}- [About OpenGen](${canonicalUrl('/about')}) ([Markdown](${canonicalUrl('/about.md')}))
+- [Contact OpenGen](${canonicalUrl('/contact')}) ([Markdown](${canonicalUrl('/contact.md')}))
+- [Sign in](${canonicalUrl('/auth/login')})
+- [Workspace](${canonicalUrl('/app')})
+- [Models API](${canonicalUrl('/v1/models')}) (slim catalog by default; pass \`?expand=schemas\` for full input schemas, or inspect one variant via \`GET /v1/models/{provider}/{model}\`)
+- [Pricing API](${canonicalUrl('/v1/pricing')}) and stateless [Cost Estimator](${canonicalUrl('/v1/pricing/estimate')})
+- [Assets API](${canonicalUrl('/v1/assets')}) (\`POST /v1/assets\`, \`GET /v1/assets\`, \`DELETE /v1/assets?key=\`)
+- [Workspace Analytics API](${canonicalUrl('/v1/analytics')}) (\`GET /v1/analytics\` — spend, usage, and latency cohorts; MCP \`analytics\`)
+- [Zero-auth Read-Only MCP](${canonicalUrl('/mcp/readonly')}) (try read-only model/pricing discovery with zero login — 4 public tools when unauthenticated: \`find_models\`, \`get_model\`, \`estimate_cost\`, \`search_docs\`; supply \`read\` auth to unlock all 9 read-only tools including \`analytics\`, \`balance\`, \`job_get\`, \`jobs_list\`, \`assets_list\`) or connect [Full MCP](${canonicalUrl('/mcp')}) with OAuth to generate (15 tools)
+- [Sitemap](${canonicalUrl('/sitemap.xml')})
+
+## Documentation (.md twins)
+
+${keyDocLinks}
+
+## Guides (.md twins)
+
+${guideLinks}
+
+## Agent clients
+
+${agentClients
+  .map(
+    (client) =>
+      `- [${client.name} setup](${canonicalUrl(`/docs/clients/${client.slug}`)}) ([Markdown](${canonicalUrl(`/docs/clients/${client.slug}.md`)}))`,
+  )
+  .join('\n')}
+
+## Providers
+
+${modelProviders
+  .map(
+    (provider) =>
+      `- [${provider.name}](${canonicalUrl(`/${provider.id}`)}) ([Markdown](${canonicalUrl(`/${provider.id}.md`)}))`,
+  )
+  .join('\n')}
+
+## Model series
+
+${modelSeries
+  .map(
+    (series) =>
+      `- [${series.name}](${canonicalUrl(`/${series.id}`)}) ([Markdown](${canonicalUrl(`/${series.id}.md`)})): ${series.description}`,
+  )
+  .join('\n')}
+
+## Evidence and execution
+
+The catalog currently includes ${catalog.models.length} exact variants and ${catalog.routes.length} documented routes. A listing does not mean a route is configured or live-verified. Original model and provider links, license notes and source-check dates are published on the series pages. Unknown prices and measurements remain unknown. Endpoint region, processing scope and data residency are different concepts.
+
+Use the operator's configured gateway for REST or MCP. Discovery is read-only. Paid generation needs authorization, a supported route, an exact model ID, a budget and a stable idempotency key. Retain the job ID and resume it; never blindly resubmit a request whose upstream acceptance is unknown. Provider keys stay on the gateway.
+`;
+  return new Response(text, {
+    headers: {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Cache-Control': 'public, max-age=300',
+    },
+  });
+}

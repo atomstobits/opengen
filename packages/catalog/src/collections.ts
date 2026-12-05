@@ -1,0 +1,212 @@
+import { generationOperations, getGenerationDefinition } from '@media-router/contracts/generation';
+import type {
+  Catalog,
+  CatalogCollectionDetail,
+  CatalogCollectionSummary,
+  GenerationDefinition,
+  Model,
+  ModelSeries,
+} from '@media-router/contracts';
+import { catalog as defaultCatalog } from './data';
+import { withRoutePrivacyDisclosure } from './privacy';
+import { selectModelRoutes } from './route-order';
+import { getSeriesForModel } from './series';
+
+interface CollectionDefinition {
+  slug: string;
+  name: string;
+  description: string;
+  criteria: string;
+  matches: (model: Model, definitions: readonly GenerationDefinition[]) => boolean;
+}
+
+const FAST_VARIANT_TOKEN = /(?:^|[-/])(flash|klein|lite|turbo|highspeed)(?:$|[-/])/i;
+
+const collectionDefinitions: readonly CollectionDefinition[] = [
+  {
+    slug: 'fast-image',
+    name: 'Fast & Lite Image',
+    description:
+      'Image models explicitly designated by their authors as Flash, Klein, Lite, Turbo, or Highspeed variants.',
+    criteria:
+      'modality === "image" and exact variant ID carries a Flash, Klein, Lite, Turbo, or Highspeed designation.',
+    matches: (model) => model.modality === 'image' && FAST_VARIANT_TOKEN.test(model.id),
+  },
+  {
+    slug: 'image-editing',
+    name: 'Image Editing',
+    description:
+      'Image models with a registered image-edit operation for reference-conditioned edits and variations.',
+    criteria: 'Documented image-edit operation in the canonical generation registry.',
+    matches: (model, definitions) =>
+      model.modality === 'image' && definitions.some((def) => def.operation === 'image-edit'),
+  },
+  {
+    slug: 'image-utilities',
+    name: 'Upscaling & Cutouts',
+    description:
+      'Specialized image transformation models for upscaling and transparent background removal.',
+    criteria:
+      'Documented image-upscale or background-remove operation in the canonical generation registry.',
+    matches: (model, definitions) =>
+      model.modality === 'image' &&
+      definitions.some(
+        (def) => def.operation === 'image-upscale' || def.operation === 'background-remove',
+      ),
+  },
+  {
+    slug: 'text-to-video',
+    name: 'Text to Video',
+    description: 'Video models supporting direct text-to-video generation across regional routes.',
+    criteria: 'Documented text-to-video operation in the canonical generation registry.',
+    matches: (model, definitions) =>
+      model.modality === 'video' && definitions.some((def) => def.operation === 'text-to-video'),
+  },
+  {
+    slug: 'image-to-video',
+    name: 'Image to Video',
+    description:
+      'Video models supporting first-frame, last-frame, or keyframe image-to-video conditioning.',
+    criteria: 'Documented image-to-video operation in the canonical generation registry.',
+    matches: (model, definitions) =>
+      model.modality === 'video' && definitions.some((def) => def.operation === 'image-to-video'),
+  },
+  {
+    slug: 'audio-enabled-video',
+    name: 'Audio-Enabled Video',
+    description:
+      'Video models with documented switchable or always-on synchronized native audio generation.',
+    criteria:
+      'modality === "video" and capabilities.audio is "switchable" or "always-on" in the canonical generation registry.',
+    matches: (model, definitions) =>
+      model.modality === 'video' &&
+      definitions.some(
+        (def) => def.capabilities.audio === 'switchable' || def.capabilities.audio === 'always-on',
+      ),
+  },
+  {
+    slug: 'reference-consistent-video',
+    name: 'Reference-Consistent Video',
+    description:
+      'Video models supporting reference-to-video conditioning with subject, image, video, audio, or element references.',
+    criteria: 'Documented reference-to-video operation in the canonical generation registry.',
+    matches: (model, definitions) =>
+      model.modality === 'video' &&
+      definitions.some((def) => def.operation === 'reference-to-video'),
+  },
+  {
+    slug: 'text-to-speech',
+    name: 'Text to Speech',
+    description: 'Audio speech synthesis models supporting the text-to-speech operation.',
+    criteria: 'Documented text-to-speech operation in the canonical generation registry.',
+    matches: (model, definitions) =>
+      model.modality === 'audio' && definitions.some((def) => def.operation === 'text-to-speech'),
+  },
+  {
+    slug: 'open-weights',
+    name: 'Open Weights',
+    description:
+      'Exact catalog variants published with open weights. Each variant retains its own license and commercial terms.',
+    criteria: 'model.openness === "open-weights" in the canonical catalog.',
+    matches: (model) => model.openness === 'open-weights',
+  },
+];
+
+function modelDefinitionsFor(modelId: string): GenerationDefinition[] {
+  return generationOperations.flatMap((operation) => {
+    const def = getGenerationDefinition(modelId, operation);
+    return def ? [def] : [];
+  });
+}
+
+function summarize(
+  definition: CollectionDefinition,
+  sourceCatalog: Pick<Catalog, 'models'>,
+): CatalogCollectionSummary {
+  const matched = sourceCatalog.models.filter((model) =>
+    definition.matches(model, modelDefinitionsFor(model.id)),
+  );
+  const modalities = [...new Set(matched.map((model) => model.modality))];
+  return {
+    slug: definition.slug,
+    name: definition.name,
+    description: definition.description,
+    criteria: definition.criteria,
+    modalities,
+    modelCount: matched.length,
+    modelIds: matched.map((model) => model.id),
+  };
+}
+
+/** Lists all curated factual catalog collections derived from live catalog metadata. */
+export function listCollections(
+  sourceCatalog: Pick<Catalog, 'models'> = defaultCatalog,
+): CatalogCollectionSummary[] {
+  return collectionDefinitions.map((definition) => summarize(definition, sourceCatalog));
+}
+
+/** Returns summary metadata for one collection slug, or undefined when unknown. */
+export function getCollection(
+  slug: string,
+  sourceCatalog: Pick<Catalog, 'models'> = defaultCatalog,
+): CatalogCollectionSummary | undefined {
+  const definition = collectionDefinitions.find((item) => item.slug === slug);
+  return definition ? summarize(definition, sourceCatalog) : undefined;
+}
+
+/** Returns full collection detail (models, series, and privacy-disclosed routes) for one slug. */
+export function getCollectionDetail(
+  slug: string,
+  sourceCatalog: Pick<Catalog, 'models' | 'deployments' | 'routes'> = defaultCatalog,
+): CatalogCollectionDetail | undefined {
+  const summary = getCollection(slug, sourceCatalog);
+  if (!summary) return undefined;
+  const idSet = new Set(summary.modelIds);
+  const models = sourceCatalog.models.filter((model) => idSet.has(model.id));
+  const seriesById = new Map<string, ModelSeries>();
+  for (const model of models) {
+    const series = getSeriesForModel(model.id);
+    if (series && !seriesById.has(series.id)) seriesById.set(series.id, series);
+  }
+  const routes = models.flatMap((model) =>
+    selectModelRoutes(model.id, sourceCatalog).map((route) =>
+      withRoutePrivacyDisclosure(route, sourceCatalog),
+    ),
+  );
+  return {
+    ...summary,
+    models,
+    series: [...seriesById.values()],
+    routes,
+  };
+}
+
+export function validateCollectionsCatalog(
+  sourceCatalog: Pick<Catalog, 'models'> = defaultCatalog,
+): string[] {
+  const errors: string[] = [];
+  const slugs = new Set<string>();
+  const modelIds = new Set(sourceCatalog.models.map((model) => model.id));
+  for (const definition of collectionDefinitions) {
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(definition.slug)) {
+      errors.push(`Invalid collection slug ${definition.slug}`);
+    }
+    if (slugs.has(definition.slug)) {
+      errors.push(`Duplicate collection slug ${definition.slug}`);
+    }
+    slugs.add(definition.slug);
+    if (!definition.name.trim() || !definition.description.trim() || !definition.criteria.trim()) {
+      errors.push(`Collection ${definition.slug} is missing required factual metadata`);
+    }
+    const summary = summarize(definition, sourceCatalog);
+    if (!summary.modelIds.length) {
+      errors.push(`Collection ${definition.slug} matched zero catalog models`);
+    }
+    for (const id of summary.modelIds) {
+      if (!modelIds.has(id)) {
+        errors.push(`Collection ${definition.slug} references unknown model ${id}`);
+      }
+    }
+  }
+  return errors;
+}

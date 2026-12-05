@@ -1,0 +1,1001 @@
+import type { Operation } from './index';
+import type {
+  GenerationArguments,
+  GenerationCapabilities,
+  GenerationDefinition,
+  ReferenceType,
+} from './generation-types';
+
+export type ModelDefinition = Omit<GenerationDefinition, 'modelId' | 'operation'> & {
+  operations: readonly Operation[];
+};
+const videoOps: Operation[] = ['text-to-video', 'image-to-video', 'reference-to-video'];
+const imageOps: Operation[] = ['text-to-image', 'image-edit'];
+const imageCommon: (keyof GenerationArguments)[] = [
+  'prompt',
+  'negativePrompt',
+  'references',
+  'resolution',
+  'size',
+  'aspectRatio',
+  'count',
+  'quality',
+  'outputFormat',
+  'outputCompression',
+  'seed',
+];
+const videoCommon: (keyof GenerationArguments)[] = [
+  'prompt',
+  'firstFrame',
+  'lastFrame',
+  'references',
+  'sourceVideo',
+  'duration',
+  'resolution',
+  'aspectRatio',
+  'audio',
+  'seed',
+  'count',
+];
+const ratios = ['auto', 'source', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'];
+const wideRatios = [
+  ...ratios,
+  '3:2',
+  '2:3',
+  '4:5',
+  '5:4',
+  '2:1',
+  '1:2',
+  '5:2',
+  '19.5:9',
+  '9:19.5',
+  '20:9',
+  '9:20',
+  '4:1',
+  '1:4',
+  '8:1',
+  '1:8',
+];
+const source = (url: string, checkedAt = '2026-11-03') => ({ url, checkedAt });
+const defs: Record<string, ModelDefinition> = {};
+function video(
+  id: string,
+  options: {
+    sources: string[];
+    checkedAt?: string;
+    resolutions: string[];
+    minimum?: number;
+    maximum?: number;
+    integer?: boolean;
+    auto?: boolean;
+    referenceMaximum?: Partial<Record<ReferenceType, number>>;
+    totalMaximum?: number;
+    lastOnly?: boolean;
+    keyframes?: number;
+    timed?: boolean;
+    mix?: boolean;
+    audio?: GenerationCapabilities['audio'];
+    extra?: (keyof GenerationArguments)[];
+    operations?: Operation[];
+    promptMax?: number | null;
+    notices?: string[];
+    verification?: ModelDefinition['verification'];
+    defaultResolution?: string;
+    aspectRatios?: string[];
+  },
+) {
+  const maximum = options.referenceMaximum ?? { image: 1 };
+  defs[id] = {
+    modality: 'video',
+    operations: options.operations ?? videoOps,
+    commonArguments: videoCommon,
+    modelSpecificArguments: options.extra ?? [],
+    defaults: { resolution: options.defaultResolution ?? '720p' },
+    capabilities: {
+      resolutions: options.resolutions,
+      aspectRatios: options.aspectRatios ?? ratios,
+      duration: {
+        minimum: options.minimum ?? 4,
+        maximum: options.maximum ?? 15,
+        integer: options.integer ?? true,
+        auto: options.auto ?? false,
+      },
+      references: {
+        types: Object.keys(maximum) as ReferenceType[],
+        maximum,
+        ...(options.totalMaximum === undefined ? {} : { totalMaximum: options.totalMaximum }),
+      },
+      frames: {
+        first: true,
+        last: true,
+        lastOnly: options.lastOnly ?? false,
+        keyframesMaximum: options.keyframes ?? 0,
+        timed: options.timed ?? false,
+      },
+      frameReferenceMix: options.mix ?? false,
+      audio: options.audio ?? 'switchable',
+      countMaximum: 1,
+    },
+    promptRequired: true,
+    promptMaximum: options.promptMax ?? null,
+    verification: options.verification ?? 'documented',
+    sources: options.sources.map((url) => source(url, options.checkedAt)),
+    notices: options.notices ?? [
+      'Documented capabilities are not live account access. Route and adapter restrictions may narrow this schema.',
+    ],
+  };
+}
+function image(
+  id: string,
+  options: {
+    sources: string[];
+    checkedAt?: string;
+    resolutions?: string[];
+    defaultResolution?: string;
+    maxReferences?: number;
+    types?: ReferenceType[];
+    countMaximum?: number;
+    quality?: string[];
+    extra?: (keyof GenerationArguments)[];
+    promptMax?: number | null;
+    verification?: ModelDefinition['verification'];
+    notices?: string[];
+    operations?: Operation[];
+    mask?: boolean;
+  },
+) {
+  defs[id] = {
+    modality: 'image',
+    operations: options.operations ?? imageOps,
+    commonArguments: options.mask ? [...imageCommon, 'mask'] : imageCommon,
+    modelSpecificArguments: options.extra ?? [],
+    defaults: { resolution: options.defaultResolution ?? '1K' },
+    capabilities: {
+      resolutions: options.resolutions ?? ['1K', '2K', '4K'],
+      aspectRatios: wideRatios,
+      references: {
+        types: options.types ?? ['image'],
+        maximum: options.maxReferences === undefined ? {} : { image: options.maxReferences },
+      },
+      frames: { first: false, last: false, lastOnly: false, keyframesMaximum: 0, timed: false },
+      frameReferenceMix: false,
+      audio: 'unsupported',
+      countMaximum: options.countMaximum ?? 1,
+      ...(options.quality ? { quality: options.quality } : {}),
+    },
+    promptRequired: true,
+    promptMaximum: options.promptMax ?? null,
+    verification: options.verification ?? 'documented',
+    sources: options.sources.map((url) => source(url, options.checkedAt)),
+    notices: options.notices ?? [
+      'Model-specific controls and route support must both be qualified. Delivery representation is broker-owned, not a generation argument.',
+    ],
+  };
+}
+const byteplus = 'https://docs.byteplus.com/en/docs/modelark/create-video-generation-task-api';
+video('bytedance/seedance-2.5', {
+  sources: [byteplus, 'https://fal.ai/models/bytedance/seedance-2.5/image-to-video/api'],
+  resolutions: ['480p', '720p', '1080p'],
+  minimum: 4,
+  maximum: 30,
+  auto: true,
+  referenceMaximum: { image: 30, video: 10, audio: 10 },
+  totalMaximum: 50,
+  extra: ['draft', 'draftJobId', 'codec', 'bitrateMode', 'watermark'],
+  operations: [...videoOps, 'video-edit', 'video-extend'],
+  notices: [
+    'Strict first/last-frame mode and omni references are mutually exclusive on native BytePlus. Supplier wrappers can expose different controls; seed/codec/bitrate are not universal native controls. Draft/finalization is deployment-bound.',
+  ],
+});
+video('bytedance/seedance-2.5-flash', {
+  sources: [
+    byteplus,
+    'https://docs.byteplus.com/en/docs/ModelArk/seedance-2-5',
+    'https://fal.ai/models/bytedance/seedance-2.5/flash/image-to-video/api',
+  ],
+  checkedAt: '2026-11-27',
+  resolutions: ['480p', '720p'],
+  minimum: 4,
+  maximum: 30,
+  auto: true,
+  referenceMaximum: { image: 10, video: 5, audio: 5 },
+  totalMaximum: 20,
+  extra: ['codec', 'bitrateMode', 'watermark'],
+  operations: [...videoOps, 'video-edit', 'video-extend'],
+  notices: [
+    'Seedance 2.5 Flash supports 480p and 720p (no 1080p, 4K or Draft mode), 4–30s duration and up to 10 images, 5 videos and 5 audio clips (20 combined assets). Strict first/last-frame mode and omni references are mutually exclusive on native BytePlus. Supplier wrappers can expose different controls; seed/codec/bitrate are not universal native controls.',
+  ],
+});
+for (const [id, resolutions] of [
+  ['bytedance/seedance-2.0', ['480p', '720p', '1080p', '4K']],
+  ['bytedance/seedance-2.0-fast', ['480p', '720p']],
+  ['bytedance/seedance-2.0-mini', ['480p', '720p']],
+] as const)
+  video(id, {
+    sources: [byteplus],
+    resolutions: [...resolutions],
+    maximum: 15,
+    auto: true,
+    referenceMaximum: { image: 9, video: 3, audio: 3 },
+    totalMaximum: 12,
+    extra: ['watermark'],
+    notices: [
+      'Audio-only conditioning is not qualified for this model. Strict frame mode cannot be mixed with omni references. A resolution tier is not an exact pixel-dimension guarantee across wrappers.',
+    ],
+  });
+video('bytedance/seedance-1.0-pro', {
+  sources: [
+    'https://docs.byteplus.com/en/docs/modelark/seedance-1-0-pro',
+    'https://fal.ai/models/fal-ai/bytedance/seedance/v1/pro/image-to-video/api',
+  ],
+  resolutions: ['480p', '720p', '1080p'],
+  minimum: 2,
+  maximum: 12,
+  referenceMaximum: {},
+  operations: ['text-to-video', 'image-to-video'],
+  audio: 'unsupported',
+  extra: ['watermark'],
+  notices: [
+    'Seedance 1.0 Pro generates silent video without native audio. Strict first/last-frame mode is supported on native BytePlus; fal v1/pro routes expose text-to-video and image-to-video.',
+  ],
+});
+video('bytedance/seedance-1.0-pro-fast', {
+  sources: [
+    'https://docs.byteplus.com/en/docs/modelark/seedance-1-0-pro-fast',
+    'https://fal.ai/models/fal-ai/bytedance/seedance/v1/pro/fast/image-to-video/api',
+  ],
+  resolutions: ['480p', '720p', '1080p'],
+  minimum: 2,
+  maximum: 12,
+  referenceMaximum: {},
+  operations: ['text-to-video', 'image-to-video'],
+  audio: 'unsupported',
+  extra: ['watermark'],
+  notices: [
+    'Seedance 1.0 Pro Fast supports text-to-video and first-frame image-to-video without last-frame or reference-image modes, and generates silent video.',
+  ],
+});
+defs['bytedance/seedance-1.0-pro-fast']!.capabilities.frames.last = false;
+video('kling/kling-4.0', {
+  sources: [
+    'https://kling.ai/document-api/api/usage-guide/kling-4-0',
+    'https://dev.runwayml.com/learn/kling-4-0-api',
+    'https://fal.ai/models/kling/v4/text-to-video/api',
+    'https://runware.ai/docs/models/klingai-video-4-0',
+  ],
+  resolutions: ['720p', '1080p', '4K'],
+  minimum: 3,
+  maximum: 30,
+  referenceMaximum: { image: 10, video: 5, audio: 3 },
+  totalMaximum: 15,
+  keyframes: 10,
+  mix: true,
+  audio: 'always-on',
+  operations: [...videoOps, 'video-edit'],
+  extra: ['keyframes', 'elements', 'shots'],
+  promptMax: 26000,
+  notices: [
+    'Official Kling 4.0 API (api-singapore.klingai.com) documents 720p/1080p/4K (plus optional HDR at 1080p/4K), 3–30s duration and up to 15 combined assets; reseller wrappers expose independent resolution and feature subsets. Keyframes and reference images share one combined ten-image budget. Timed placement is not inferred from ordered middle frames.',
+  ],
+});
+video('kling/kling-4.0-flash', {
+  sources: [
+    'https://kling.ai/document-api/api/video/4-0-flash/text-to-video',
+    'https://fal.ai/models/kling/v4/flash/text-to-video/api',
+    'https://docs.dev.runwayml.com/guides/pricing/',
+  ],
+  resolutions: ['720p'],
+  defaultResolution: '720p',
+  minimum: 3,
+  maximum: 20,
+  referenceMaximum: { image: 10, video: 5 },
+  totalMaximum: 15,
+  mix: true,
+  audio: 'always-on',
+  operations: [...videoOps, 'video-edit'],
+  extra: ['elements'],
+  promptMax: 26000,
+  aspectRatios: ['auto', 'source', '21:9', '16:9', '1:1', '9:16'],
+  notices: [
+    'Kling 4.0 Flash is a distinct 720p 3–20s sibling variant with native audio; end-frame and middle-keyframe controls are not exposed.',
+  ],
+});
+defs['kling/kling-4.0-flash']!.capabilities.frames.last = false;
+video('alibaba/happy-horse-1.1', {
+  sources: [
+    'https://www.alibabacloud.com/help/en/model-studio/happyhorse-api-reference/',
+    'https://fal.ai/models/alibaba/happy-horse/v1.1/text-to-video/api',
+    'https://fal.ai/models/alibaba/happy-horse/v1.1/reference-to-video/api',
+  ],
+  resolutions: ['480p', '720p', '1080p'],
+  defaultResolution: '1080p',
+  minimum: 3,
+  maximum: 15,
+  referenceMaximum: { image: 9 },
+  audio: 'always-on',
+  aspectRatios: ['source', '16:9', '9:16', '1:1', '4:3', '3:4', '21:9', '9:21', '5:4', '4:5'],
+  notices: [
+    'HappyHorse 1.1 generates video with native synchronized audio and up to nine reference images across 480p/720p/1080p on Alibaba Model Studio (720p/1080p on fal); end-frame interpolation is not exposed.',
+  ],
+});
+defs['alibaba/happy-horse-1.1']!.capabilities.frames.last = false;
+for (const id of ['alibaba/wan-3.0', 'alibaba/wan-3.0-prime'])
+  video(id, {
+    sources: [
+      'https://www.alibabacloud.com/help/en/model-studio/wan3-0-video',
+      'https://www.alibabacloud.com/help/en/model-studio/wan3-0-video-prime',
+    ],
+    resolutions: ['480p', '720p', '1080p'],
+    minimum: 2,
+    maximum: 30,
+    auto: true,
+    referenceMaximum: { image: 10, video: 5, audio: 5, document: 1 },
+    extra: ['watermark'],
+    notices: [
+      'Each regional deployment requires matching credentials. Endpoint region is distinct from inference/storage residency. Frame and omni-reference modes are mutually exclusive. Document/web-page mode is not silently translated into ordinary image references.',
+    ],
+  });
+const minimax = 'https://platform.minimax.io/docs/api-reference/video-generation-v2-create';
+for (const [id, resolutions] of [
+  ['minimax/h3', ['768p', '2K']],
+  ['minimax/h3-highspeed', ['480p', '768p']],
+  ['minimax/h3-lite', ['480p', '768p']],
+  ['minimax/h3-max', ['480p', '768p']],
+] as const)
+  video(id, {
+    sources: [minimax],
+    resolutions: [...resolutions],
+    defaultResolution: '768p',
+    minimum: id === 'minimax/h3-max' ? 5 : 4,
+    maximum: 15,
+    referenceMaximum: { image: 9, video: 3, audio: 3 },
+    extra: ['promptExpansion'],
+    promptMax: 7000,
+    notices: [
+      'Native frames and omni references are separate modes. Native last-only support is conflicting in prose/child descriptions and remains unqualified. Video and audio each have a combined 15-second input budget; byte/duration inspection is required separately.',
+    ],
+  });
+// Keep native MiniMax's narrower API profiles for route validation; the public profile is the union.
+const nativeH3 = structuredClone(defs['minimax/h3']!);
+export const nativeH3Definition: ModelDefinition = {
+  ...nativeH3,
+  commonArguments: nativeH3.commonArguments.filter((field) => field !== 'seed'),
+  capabilities: { ...nativeH3.capabilities, audio: 'always-on' },
+};
+video('minimax/h3', {
+  sources: [minimax, 'https://fal.ai/models/minimax/h3/reference-to-video/api'],
+  resolutions: ['480p', '768p', '2K', '4K'],
+  defaultResolution: '768p',
+  minimum: 4,
+  maximum: 15,
+  referenceMaximum: { image: 9, video: 3, audio: 3 },
+  extra: ['promptExpansion', 'targetAudio'],
+  promptMax: 50000,
+  notices: [
+    'MiniMax H3 is served natively by MiniMax (768p/2K) and on fal (480p/768p/2K/4K). The model profile is a capability union; native MiniMax and fal route limits are validated separately.',
+    ...nativeH3.notices,
+  ],
+});
+// The owner confirmed that the native and fal Max names refer to one exact variant.
+// Keep native's narrower API profile for route validation; the public profile is the union.
+const nativeH3Max = structuredClone(defs['minimax/h3-max']!);
+export const nativeH3MaxDefinition: ModelDefinition = {
+  ...nativeH3Max,
+  commonArguments: nativeH3Max.commonArguments.filter((field) => field !== 'seed'),
+  capabilities: { ...nativeH3Max.capabilities, audio: 'always-on' },
+};
+for (const [id, endpoint] of [
+  ['minimax/h3-max', 'minimax/h3-max'],
+  ['fal/h3-max-turbo', 'minimax/h3-max-turbo'],
+] as const)
+  video(id, {
+    sources: [
+      ...(id === 'minimax/h3-max' ? [minimax] : []),
+      `https://fal.ai/models/${endpoint}/reference-to-video/api`,
+    ],
+    resolutions: ['480p', '768p', '1080p'],
+    defaultResolution: '768p',
+    minimum: 0.92,
+    maximum: 15,
+    integer: false,
+    referenceMaximum: { image: 9, video: 3, audio: 3 },
+    totalMaximum: id === 'minimax/h3-max' ? 15 : 12,
+    mix: id === 'minimax/h3-max',
+    keyframes: id === 'minimax/h3-max' ? 1 : 0,
+    timed: id === 'minimax/h3-max',
+    extra: [
+      'promptExpansion',
+      'targetAudio',
+      ...(id === 'minimax/h3-max' ? ['keyframes' as const] : []),
+    ],
+    promptMax: 50000,
+    notices: [
+      ...(id === 'minimax/h3-max'
+        ? [
+            'MiniMax H3 Max and fal H3 Max are provider labels for one exact variant. The model profile is a capability union; native MiniMax and fal route limits are validated separately.',
+            ...nativeH3Max.notices,
+          ]
+        : ['Max Turbo remains a separate variant.']),
+      'Fractional duration, 1080p, seed, a timed middle frame and target-audio controls depend on the selected provider/operation. Output duration can drift. No unsupported controls are silently discarded.',
+    ],
+  });
+video('pika/h3-flex', {
+  sources: ['https://dev.pika.art/models/pika/pika-h3-flex/reference-to-video/api'],
+  resolutions: ['480p', '768p', '1080p', '2K', '4K'],
+  defaultResolution: '768p',
+  minimum: 5,
+  maximum: 15,
+  referenceMaximum: { image: 9, video: 3, audio: 3 },
+  totalMaximum: 12,
+  lastOnly: true,
+  mix: true,
+  extra: ['promptExpansion', 'targetAudio'],
+  promptMax: 8000,
+  notices: [
+    'Higher output tiers can be upscaled; do not label every tier native. Media completion and settled provider billing are distinct. Draft finishing/audio stems/prompt rewriting are separate operations, not implicit generation steps.',
+  ],
+});
+video('google/gemini-omni-1.1-flash', {
+  sources: [
+    'https://aistudio.google.com/docs/models/gemini-omni-flash',
+    'https://aistudio.google.com/api-reference/interactions-api',
+  ],
+  resolutions: ['360p', '720p', '1080p', '4K'],
+  minimum: 3,
+  maximum: 10,
+  referenceMaximum: { video: 3 },
+  mix: true,
+  operations: [...videoOps, 'video-edit', 'video-extend'],
+  audio: 'always-on',
+  verification: 'model-guided-partial',
+  aspectRatios: ['16:9', '9:16', 'source'],
+  notices: [
+    'Image-reference maximum is not documented; the generic broker bound is not a provider guarantee. Image references are supported despite no qualified maximum. Standalone audio references/negative prompts/seed are unqualified. URI delivery and stored interaction IDs are broker-owned. Uploaded-video edit/extend varies by region.',
+  ],
+});
+// Unknown provider maximum remains absent, rather than copying the old adapter limit of four.
+defs['google/gemini-omni-1.1-flash']!.capabilities.references.types = ['image', 'video'];
+defs['google/gemini-omni-1.1-flash']!.commonArguments = videoCommon.filter(
+  (field) => !['negativePrompt', 'seed'].includes(field),
+);
+video('google/gemini-omni-1.2-flash', {
+  sources: [
+    'https://aistudio.google.com/docs/models/gemini-omni-flash',
+    'https://aistudio.google.com/api-reference/interactions-api',
+    'https://fal.ai/models/google/gemini-omni-flash/v1.2/text-to-video/api',
+  ],
+  resolutions: ['360p', '720p', '1080p', '4K'],
+  minimum: 3,
+  maximum: 15,
+  referenceMaximum: { image: 10, video: 3 },
+  mix: true,
+  operations: [...videoOps, 'video-edit', 'video-extend'],
+  audio: 'always-on',
+  verification: 'model-guided-partial',
+  aspectRatios: ['16:9', '9:16', 'source'],
+  notices: [
+    'Gemini Omni 1.2 Flash expands generation duration up to 15 seconds while capping video extension and end-frame interpolation at 10 seconds per call. Stateful previousJobId continuation remains pinned to the originating deployment and model version.',
+  ],
+});
+defs['google/gemini-omni-1.2-flash']!.commonArguments = videoCommon.filter(
+  (field) => !['negativePrompt', 'seed'].includes(field),
+);
+video('bfl/flux-3-video', {
+  sources: [
+    'https://docs.bfl.ai/flux_3/flux3_video',
+    'https://fal.ai/models/blackforestlabs/flux-3/text-to-video/api',
+  ],
+  resolutions: ['720p', '1080p', '1440p', '2160p'],
+  defaultResolution: '720p',
+  minimum: 5,
+  maximum: 20,
+  auto: true,
+  referenceMaximum: {},
+  operations: ['text-to-video', 'image-to-video', 'video-edit', 'video-extend'],
+  audio: 'switchable',
+  aspectRatios: ['auto', 'source', '21:9', '2:1', '16:9', '4:3', '1:1', '3:4', '9:16'],
+  notices: [
+    'FLUX 3 Video supports 5–20s (or auto) 720p–2160p generation with switchable audio; video editing preserves source clip duration and dimensions.',
+  ],
+});
+defs['bfl/flux-3-video']!.capabilities.frames.last = false;
+video('fal/flux-3-max-video', {
+  sources: [
+    'https://fal.ai/models/blackforestlabs/flux-3-max/text-to-video/api',
+    'https://fal.ai/models/blackforestlabs/flux-3-max/image-to-video/api',
+  ],
+  resolutions: ['720p', '1080p', '2K', '4K'],
+  defaultResolution: '720p',
+  minimum: 5,
+  maximum: 20,
+  referenceMaximum: {},
+  operations: ['text-to-video', 'image-to-video'],
+  audio: 'switchable',
+  extra: ['complexity'],
+  aspectRatios: ['auto', 'source', '21:9', '2:1', '16:9', '4:3', '1:1', '3:4', '9:16'],
+  notices: [
+    'FLUX 3 Max Video is a post-trained fal Research derivative distinct from base FLUX 3 Video, exposing low/high reasoning complexity and optional end-frame conditioning.',
+  ],
+});
+video('xai/grok-imagine-video-1.5', {
+  sources: [
+    'https://docs.x.ai/developers/model-capabilities/video/generation',
+    'https://docs.x.ai/developers/model-capabilities/video/reference-to-video',
+  ],
+  resolutions: ['480p', '720p', '1080p'],
+  minimum: 1,
+  maximum: 15,
+  referenceMaximum: { image: 14, audio: 3 },
+  lastOnly: true,
+  keyframes: 4,
+  timed: true,
+  mix: true,
+  extra: ['keyframes'],
+  aspectRatios: wideRatios,
+  notices: [
+    'Reference output is qualified only up to 720p. Timed keyframes use a one-third-second grid. Preset voice references are a typed audio role, not arbitrary generic audio conditioning.',
+  ],
+});
+video('xai/grok-imagine-video-1.5-lite', {
+  sources: ['https://docs.x.ai/developers/model-capabilities/video/generation'],
+  resolutions: ['480p', '720p', '1080p'],
+  minimum: 1,
+  maximum: 15,
+  referenceMaximum: {},
+  operations: ['text-to-video', 'image-to-video'],
+  aspectRatios: wideRatios,
+  notices: [
+    'Lite does not qualify reference voices, reference images, last-frame or keyframe modes; 1080p is upscaled.',
+  ],
+});
+defs['xai/grok-imagine-video-1.5-lite']!.capabilities.frames.last = false;
+video('xai/grok-imagine-video', {
+  sources: [
+    'https://docs.x.ai/developers/model-capabilities/video/editing',
+    'https://docs.x.ai/developers/model-capabilities/video/generation',
+  ],
+  resolutions: ['480p', '720p'],
+  minimum: 1,
+  maximum: 15,
+  referenceMaximum: { image: 7 },
+  mix: true,
+  operations: [...videoOps, 'video-edit', 'video-extend'],
+  notices: [
+    'Legacy edit/extend uses source-derived duration/dimensions; a requested override cannot be silently discarded. The latest 1.5 family is a different exact model.',
+  ],
+});
+const openai = 'https://developers.openai.com/api/reference/resources/images/methods/generate';
+for (const id of ['openai/gpt-image-2.6-sunburst', 'openai/gpt-image-2.6-flare'])
+  image(id, {
+    sources: [
+      openai,
+      'https://developers.openai.com/api/reference/resources/images/methods/edit',
+      `https://developers.openai.com/api/docs/models/${id.slice('openai/'.length)}`,
+    ],
+    maxReferences: 16,
+    countMaximum: 10,
+    mask: true,
+    quality: ['auto', 'low', 'medium', 'high', 'xhigh', 'max'],
+    extra: ['background', 'complexity'],
+    promptMax: 32000,
+    notices: [
+      'GPT Image 2.6 Sunburst and Flare remain distinct variants with dedicated 2.6 output-token multipliers at low/medium quality and explicit complexity reasoning controls. Raster PNG/JPEG/WebP outputs are qualified.',
+    ],
+  });
+for (const id of ['openai/gpt-image-2.5-sunburst', 'openai/gpt-image-2.5-flare'])
+  image(id, {
+    sources: [openai, 'https://developers.openai.com/api/reference/resources/images/methods/edit'],
+    maxReferences: 16,
+    countMaximum: 10,
+    mask: true,
+    quality: ['auto', 'low', 'medium', 'high', 'xhigh', 'max'],
+    extra: ['background'],
+    promptMax: 32000,
+    notices: [
+      'Masks, exact dimensions and format/background combinations require validation. Conditional xhigh/max quality support must be qualified for the selected route. Raw URL/base64 delivery choice remains broker-owned.',
+    ],
+  });
+image('openai/gpt-image-2', {
+  sources: [openai, 'https://developers.openai.com/api/reference/resources/images/methods/edit'],
+  maxReferences: 16,
+  countMaximum: 10,
+  mask: true,
+  quality: ['auto', 'low', 'medium', 'high'],
+  extra: ['background'],
+  promptMax: 32000,
+  notices: [
+    'Input fidelity is not a portable client control on this exact model. The 2.0 name is a catalog alias, not a different execution checkpoint.',
+  ],
+});
+image('google/nano-banana-2.1', {
+  sources: [
+    'https://aistudio.google.com/docs/image-generation',
+    'https://fal.ai/models/google/nano-banana-2.1/edit/api',
+  ],
+  maxReferences: 14,
+  types: ['image', 'video', 'document'],
+  countMaximum: 4,
+  extra: ['thinkingLevel', 'systemPrompt', 'grounding'],
+  notices: [
+    'Video/PDF context is model/route-specific. Native model thinking/grounding is not a generic provider URL option. A transparent prompt is not a native background-setting guarantee.',
+  ],
+});
+image('google/nano-banana-pro', {
+  sources: [
+    'https://aistudio.google.com/docs/image-generation',
+    'https://fal.ai/models/fal-ai/nano-banana-pro/edit/api',
+  ],
+  resolutions: ['1K', '2K', '4K'],
+  maxReferences: 14,
+  types: ['image', 'document'],
+  countMaximum: 4,
+  extra: ['thinkingLevel', 'systemPrompt', 'grounding'],
+  promptMax: 50000,
+  notices: [
+    'Gemini 3 Pro Image (Nano Banana Pro) supports 1K, 2K and 4K generation and editing with high reasoning thinkingLevel.',
+  ],
+});
+image('google/nano-banana-2', {
+  sources: [
+    'https://aistudio.google.com/docs/image-generation',
+    'https://fal.ai/models/fal-ai/nano-banana-2/edit/api',
+  ],
+  resolutions: ['0.5K', '1K', '2K', '4K'],
+  defaultResolution: '1K',
+  maxReferences: 14,
+  types: ['image', 'video', 'document'],
+  countMaximum: 4,
+  extra: ['thinkingLevel', 'systemPrompt', 'grounding'],
+  promptMax: 50000,
+  notices: [
+    'Gemini 3.1 Flash Image (Nano Banana 2) supports 0.5K–4K generation and editing with minimal or high thinkingLevel.',
+  ],
+});
+image('google/nano-banana-2-lite', {
+  sources: [
+    'https://aistudio.google.com/docs/image-generation',
+    'https://fal.ai/models/google/nano-banana-2-lite/api',
+  ],
+  resolutions: ['1K'],
+  defaultResolution: '1K',
+  maxReferences: 14,
+  types: ['image'],
+  countMaximum: 4,
+  extra: ['thinkingLevel', 'systemPrompt'],
+  promptMax: 50000,
+  notices: [
+    'Gemini 3.1 Flash Lite Image (Nano Banana 2 Lite) targets 1K output; Google Direct supports text-to-image and image editing, while fal exposes text-to-image.',
+  ],
+});
+for (const [id, endpoint] of [
+  ['minimax/h3-image', 'minimax/h3-image'],
+  ['minimax/h3-image-highspeed', 'minimax/h3-image/highspeed'],
+] as const)
+  image(id, {
+    sources: [
+      'https://platform.minimax.io/docs/api-reference/image-generation-h3-generations',
+      'https://platform.minimax.io/docs/api-reference/image-generation-h3-edits',
+      `https://fal.ai/models/${endpoint}/text-to-image/api`,
+    ],
+    resolutions: ['1K', '2K', '4K'],
+    defaultResolution: '2K',
+    maxReferences: 16,
+    countMaximum: 10,
+    extra: ['promptExpansion'],
+    promptMax: 32000,
+    notices: [
+      'MiniMax H3 Image and Highspeed are distinct variants supporting 1K–4K tiers, custom dimensions up to 20MP, 1–10 outputs and 1–16 edit references. Prompt enhancement is configurable on text-to-image and always active on edits.',
+    ],
+  });
+image('bfl/flux-3-image', {
+  sources: [
+    'https://docs.bfl.ai/flux_3/flux3_image_generate',
+    'https://fal.ai/models/blackforestlabs/flux-3/text-to-image/api',
+  ],
+  resolutions: ['768sq', '1K', '1.5K', '2K', '4K'],
+  defaultResolution: '1K',
+  maxReferences: 10,
+  countMaximum: 1,
+  extra: ['promptExpansion'],
+  notices: [
+    'FLUX 3 Image supports 768sq–4K resolution tiers, PNG/JPEG output and up to 10 edit references.',
+  ],
+});
+image('bfl/flux-3-klein', {
+  sources: [
+    'https://docs.bfl.ai/flux_3/flux3_image_klein',
+    'https://fal.ai/models/blackforestlabs/flux-3/klein/text-to-image/api',
+  ],
+  resolutions: ['768sq', '1K', '1.5K', '2K', '4K'],
+  defaultResolution: '1K',
+  maxReferences: 10,
+  countMaximum: 4,
+  extra: ['promptExpansion'],
+  notices: [
+    'FLUX 3 Klein is a distinct 5.6B open-weights variant supporting 768sq–4K on official BFL (1K–4K on fal), 1–4 outputs, custom dimensions and up to 10 edit references.',
+  ],
+});
+image('xai/grok-imagine-image-2.0', {
+  sources: [
+    'https://docs.x.ai/developers/model-capabilities/images/generation',
+    'https://docs.x.ai/developers/model-capabilities/images/editing',
+  ],
+  resolutions: ['1K', '1.5K', '2K'],
+  maxReferences: 5,
+  countMaximum: 10,
+  quality: ['auto', 'low', 'medium'],
+  notices: [
+    '1.5K and maximum count differ across schema/guide channels. Quality-model retirement is not proof that the quality argument was retired. Delivery URL versus base64 is broker-owned.',
+  ],
+});
+image('bytedance/seedream-5.5', {
+  sources: [
+    'https://docs.byteplus.com/en/docs/modelark/seedream-5-5',
+    'https://fal.ai/models/bytedance/seedream/v5.5/edit/api',
+  ],
+  resolutions: ['1K', '1.5K', '2K'],
+  maxReferences: 14,
+  countMaximum: 6,
+  extra: ['background', 'watermark'],
+  promptMax: 4000,
+  notices: [
+    'Native BytePlus synchronous generation returns one image and accepts up to 14 edit references; fal v5.5 accepts up to 10 edit references and 1–6 outputs.',
+  ],
+});
+image('bytedance/seedream-5.0-pro', {
+  sources: [
+    'https://docs.byteplus.com/en/docs/modelark/seedream-5-0-pro',
+    'https://fal.ai/models/bytedance/seedream/v5/pro/edit/api',
+  ],
+  resolutions: ['1K', '1.5K', '2K'],
+  maxReferences: 10,
+  extra: ['background', 'layers', 'watermark'],
+  promptMax: 4000,
+  notices: [
+    'Layer decomposition and constrained transparent image editing are distinct modes; source/PNG requirements cannot be inferred from a background flag. Some wrappers silently retain only the last ten references; OpenGen rejects overflow.',
+  ],
+});
+image('bytedance/seedream-5.0-flash', {
+  sources: [
+    'https://docs.byteplus.com/en/docs/modelark/seedream-5-0-flash',
+    'https://fal.ai/models/bytedance/seedream/v5/flash/edit/api',
+  ],
+  resolutions: ['1K', '1.5K', '2K'],
+  maxReferences: 10,
+  countMaximum: 6,
+  extra: ['background', 'watermark'],
+  promptMax: 4000,
+  notices: [
+    'Fast Seedream 5.0 release; native BytePlus returns one image synchronously while both native BytePlus and fal v5/flash accept up to 10 edit references.',
+  ],
+});
+image('bytedance/seedream-5.0-lite', {
+  sources: [
+    'https://docs.byteplus.com/en/docs/modelark/seedream-5-0-lite',
+    'https://fal.ai/models/bytedance/seedream/v5/lite/edit/api',
+  ],
+  resolutions: ['2K', '3K', '4K'],
+  defaultResolution: '2K',
+  maxReferences: 14,
+  countMaximum: 6,
+  extra: ['watermark'],
+  promptMax: 4000,
+  notices: [
+    'Seedream 5.0 Lite operates in the high-resolution 2K–4K pixel range (3,686,400–16,777,216 pixels); 1K is not supported. Native BytePlus accepts up to 14 edit references while fal v5/lite accepts up to 10.',
+  ],
+});
+image('bytedance/seedream-4.5', {
+  sources: [
+    'https://docs.byteplus.com/en/docs/modelark/seedream-4-5',
+    'https://fal.ai/models/fal-ai/bytedance/seedream/v4.5/edit/api',
+  ],
+  resolutions: ['2K', '4K'],
+  defaultResolution: '2K',
+  maxReferences: 14,
+  countMaximum: 6,
+  extra: ['watermark'],
+  promptMax: 4000,
+  notices: [
+    'Seedream 4.5 supports 2K and 4K tiers; native BytePlus returns fixed JPEG output while fal v4.5 exposes seed without watermark or format controls.',
+  ],
+});
+image('bytedance/seedream-4.0', {
+  sources: [
+    'https://docs.byteplus.com/en/docs/modelark/seedream-4-0',
+    'https://fal.ai/models/fal-ai/bytedance/seedream/v4/edit/api',
+  ],
+  resolutions: ['1K', '2K', '4K'],
+  maxReferences: 14,
+  countMaximum: 6,
+  extra: ['watermark'],
+  promptMax: 4000,
+  notices: [
+    'Seedream 4.0 supports 1K, 2K and 4K tiers; native BytePlus returns fixed JPEG output while fal v4 exposes seed without watermark or format controls.',
+  ],
+});
+for (const [id, verification] of [
+  ['qwen/image-2.1', 'weights-only'],
+  ['qwen/image-2.1-turbo', 'documented'],
+  ['alibaba/qwen-image-2.1-pro', 'documented'],
+  ['alibaba/qwen-image-3.0-pro', 'documented'],
+] as const)
+  image(id, {
+    sources: [
+      'https://www.alibabacloud.com/help/en/model-studio/qwen-image-generation-and-editing-api-reference',
+      'https://github.com/QwenLM/Qwen-Image-2.1',
+    ],
+    resolutions: id.includes('3.0') ? ['1K', '2K'] : ['1K', '2K', '4K'],
+    maxReferences: id.includes('3.0') ? 3 : 10,
+    extra: verification === 'weights-only' ? [] : ['promptExtend', 'thinking', 'watermark'],
+    verification,
+    notices: [
+      'Published weights do not establish a hosted offering. Base/Turbo/hosted Pro identities differ. Prompt-guided RGBA is not a native background-control guarantee. Regional model access must be independently qualified.',
+    ],
+  });
+image('fal/qwen-image-3', {
+  sources: [
+    'https://fal.ai/models/alibaba/qwen-image-3/text-to-image/api',
+    'https://fal.ai/models/alibaba/qwen-image-3/edit/api',
+  ],
+  resolutions: ['1K', '2K'],
+  maxReferences: 3,
+  countMaximum: 4,
+  extra: ['promptExtend'],
+  notices: [
+    'fal hosts this endpoint as alibaba/qwen-image-3 without disclosing the exact upstream checkpoint suffix; it remains separate from alibaba/qwen-image-3.0-pro until equivalence is confirmed.',
+  ],
+});
+
+for (const id of [
+  'kling/kling-4.0',
+  'kling/kling-4.0-flash',
+  'minimax/h3-highspeed',
+  'minimax/h3-lite',
+  'google/gemini-omni-1.1-flash',
+  'google/gemini-omni-1.2-flash',
+  'bfl/flux-3-video',
+  'xai/grok-imagine-video-1.5',
+  'xai/grok-imagine-video-1.5-lite',
+  'xai/grok-imagine-video',
+])
+  defs[id]!.commonArguments = defs[id]!.commonArguments.filter((field) => field !== 'seed');
+for (const id of [
+  'minimax/h3',
+  'minimax/h3-highspeed',
+  'minimax/h3-lite',
+  'minimax/h3-max',
+  'fal/h3-max-turbo',
+  'pika/h3-flex',
+])
+  defs[id]!.capabilities.audio = 'always-on';
+for (const [id, model] of Object.entries(defs))
+  if (model.modality === 'image') {
+    const qwen = id.includes('qwen');
+    const gpt = id.startsWith('openai/');
+    const grok = id.startsWith('xai/');
+    const minimaxImage = id.startsWith('minimax/h3-image');
+    model.commonArguments = model.commonArguments.filter((field) =>
+      field === 'negativePrompt'
+        ? qwen
+        : field === 'quality'
+          ? gpt || grok
+          : field === 'size'
+            ? id !== 'bfl/flux-3-image'
+            : field === 'seed'
+              ? qwen ||
+                id.startsWith('google/nano-banana-') ||
+                id === 'bfl/flux-3-klein' ||
+                id === 'bytedance/seedream-4.5' ||
+                id === 'bytedance/seedream-4.0'
+              : field === 'outputCompression'
+                ? gpt || minimaxImage
+                : true,
+    );
+  }
+
+defs['clarity/clarity-upscaler'] = {
+  modality: 'image',
+  operations: ['image-upscale'],
+  commonArguments: ['references', 'prompt', 'negativePrompt', 'outputFormat', 'seed'],
+  modelSpecificArguments: ['scale', 'strength'],
+  defaults: { scale: 2 },
+  capabilities: {
+    resolutions: [],
+    aspectRatios: [],
+    references: { types: ['image'], maximum: { image: 1 }, totalMaximum: 1 },
+    frames: { first: false, last: false, lastOnly: false, keyframesMaximum: 0, timed: false },
+    frameReferenceMix: false,
+    audio: 'unsupported',
+    countMaximum: 1,
+  },
+  promptRequired: false,
+  promptMaximum: 4000,
+  verification: 'documented',
+  sources: [
+    source('https://fal.ai/models/fal-ai/clarity-upscaler', '2026-12-01'),
+    source('https://github.com/philz1337x/clarity-upscaler', '2026-12-01'),
+  ],
+  notices: [
+    'Documented image-upscale schema derived from fal-ai/clarity-upscaler. Output dimensions scale with the input image and scale factor; megapixel billing is not flat per image.',
+  ],
+};
+
+defs['bria/remove-background'] = {
+  modality: 'image',
+  operations: ['background-remove'],
+  commonArguments: ['references', 'outputFormat'],
+  modelSpecificArguments: [],
+  defaults: { outputFormat: 'png' },
+  capabilities: {
+    resolutions: [],
+    aspectRatios: [],
+    references: { types: ['image'], maximum: { image: 1 }, totalMaximum: 1 },
+    frames: { first: false, last: false, lastOnly: false, keyframesMaximum: 0, timed: false },
+    frameReferenceMix: false,
+    audio: 'unsupported',
+    countMaximum: 1,
+  },
+  promptRequired: false,
+  promptMaximum: null,
+  verification: 'documented',
+  sources: [
+    source('https://fal.ai/models/fal-ai/bria/background/remove', '2026-12-01'),
+    source('https://replicate.com/bria/remove-background', '2026-12-01'),
+  ],
+  notices: [
+    'Documented background-removal schema for BRIA RMBG 2.0 across fal and Replicate. Produces an alpha-capable cutout (PNG or WebP); open weights are CC BY-NC 4.0 while partner APIs include commercial usage under provider terms.',
+  ],
+};
+
+defs['openai/gpt-4o-mini-tts'] = {
+  modality: 'audio',
+  operations: ['text-to-speech'],
+  commonArguments: ['prompt', 'outputFormat'],
+  modelSpecificArguments: ['voice', 'speed', 'systemPrompt'],
+  defaults: { outputFormat: 'mp3' },
+  capabilities: {
+    resolutions: [],
+    aspectRatios: [],
+    references: { types: [], maximum: {} },
+    frames: { first: false, last: false, lastOnly: false, keyframesMaximum: 0, timed: false },
+    frameReferenceMix: false,
+    audio: 'always-on',
+    countMaximum: 1,
+  },
+  promptRequired: true,
+  promptMaximum: 4096,
+  verification: 'documented',
+  sources: [source('https://developers.openai.com/api/docs/models/gpt-4o-mini-tts', '2026-12-01')],
+  notices: [
+    'Documented OpenAI text-to-speech schema (/v1/audio/speech). Billing is token-based ($0.60 / 1M text input tokens + $12.00 / 1M audio output tokens); no flat per-request price is qualified.',
+  ],
+};
+
+defs['minimax/speech-02-hd'] = {
+  modality: 'audio',
+  operations: ['text-to-speech'],
+  commonArguments: ['prompt', 'outputFormat'],
+  modelSpecificArguments: ['voice', 'speed'],
+  defaults: { outputFormat: 'mp3' },
+  capabilities: {
+    resolutions: [],
+    aspectRatios: [],
+    references: { types: [], maximum: {} },
+    frames: { first: false, last: false, lastOnly: false, keyframesMaximum: 0, timed: false },
+    frameReferenceMix: false,
+    audio: 'always-on',
+    countMaximum: 1,
+  },
+  promptRequired: true,
+  promptMaximum: 10_000,
+  verification: 'documented',
+  sources: [
+    source('https://platform.minimax.io/docs/pricing/overview', '2026-12-01'),
+    source('https://fal.ai/models/fal-ai/minimax/speech-02-hd', '2026-12-01'),
+  ],
+  notices: [
+    'Documented MiniMax Speech-02 HD text-to-speech schema across MiniMax and fal. Character-based billing ($0.10 / 1,000 characters); live execution and settled billing remain unverified.',
+  ],
+};
+
+export const modelDefinitions: Readonly<Record<string, ModelDefinition>> = defs;

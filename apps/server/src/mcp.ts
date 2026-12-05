@@ -1,0 +1,2088 @@
+import {
+  isJobReadyForSyncReturn,
+  jobStatusQuerySchema,
+  readJobStatus,
+  waitForGenerationReady,
+} from './job-status.js';
+import {
+  agentEntry,
+  agentSkill,
+  canonicalModelId,
+  generationWebhookEvents,
+  mcpAcceptsEventStream,
+  mcpAcceptsJson,
+  normalizeMcpAcceptHeader,
+  type GenerateInput,
+  type Job,
+  type OperationId,
+} from '@media-router/contracts';
+export { normalizeMcpAcceptHeader } from '@media-router/contracts';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { z } from 'zod';
+import {
+  catalog,
+  catalogSearchFiltersSchema,
+  generationProfiles,
+  getCollectionDetail,
+  getModelRoutes,
+  getSeriesDetail,
+  getSeriesForModel,
+  listCollections,
+  listRoutePricing,
+  resolveRoute,
+  searchCatalog,
+  withRoutePrivacyDisclosure,
+} from '@media-router/catalog';
+import type { EngineLike } from './app.js';
+import {
+  INLINE_UPLOAD_MAX_BYTES,
+  parseMediaCapabilityUrl,
+  resolveMediaCapabilityOrigin,
+  resolveMediaCapabilitySecret,
+  type ExecutionStatusView,
+  type KeyScope,
+  type Principal,
+} from '@media-router/engine';
+import {
+  activityQuerySchema,
+  composeCallSchema,
+  readOnlyCallOperationSet,
+  resolveOperationRequest,
+} from './operations.js';
+import {
+  enabledExtensionOperations,
+  mergeExtensionBalanceExtras,
+  type ServerExtension,
+} from './extensions.js';
+import { generationSchema } from './validation.js';
+import { jobResultHtml } from './mcp-job-preview.js';
+import { DOC_TOPICS, searchOpenGenDocs } from './mcp-docs.js';
+import { publicCorsHeaders } from './public-http.js';
+
+interface Context {
+  oauthEnabled?: boolean;
+  billingAvailable?: boolean;
+  paymentsAvailable?: boolean;
+  minTopUpUsd?: number;
+  publicUrl?: string;
+  env: Readonly<Record<string, string | undefined>>;
+  extensions?: readonly ServerExtension[];
+  authenticate(header: string | undefined, scope?: KeyScope | null): Promise<Principal>;
+  readSubmittedJob?(
+    header: string | undefined,
+    workspaceId: string,
+    jobId: string,
+  ): Promise<Job | null>;
+  parseInput(input: unknown): GenerateInput;
+  requireEngine(): EngineLike;
+}
+
+const readOnly = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+} as const;
+
+const readOnlyTool = (title: string) => ({
+  title,
+  annotations: { title, ...readOnly },
+});
+
+const writeTool = (
+  title: string,
+  hints: {
+    destructiveHint: boolean;
+    idempotentHint: boolean;
+    openWorldHint: boolean;
+  },
+) => ({
+  title,
+  annotations: {
+    title,
+    readOnlyHint: false,
+    ...hints,
+  },
+});
+
+const result = (value: unknown) => ({
+  structuredContent:
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : { data: value },
+  content: [{ type: 'text' as const, text: JSON.stringify(value) }],
+});
+
+const previewUri = 'ui://opengen/job-result';
+const previewMimeType = 'text/html;profile=mcp-app';
+const previewToolMeta = {
+  ui: { resourceUri: previewUri, preferredModelDisplayMode: 'inline' },
+  // Match the MCP Apps SDK's compatibility metadata for older hosts.
+  'ui/resourceUri': previewUri,
+};
+
+const fullInstructions =
+  'Before generating, check balance, discover models with find_models, inspect the exact model (schema, routes, privacy disclosures, and published pricing) in one call with get_model, verify cost and route eligibility with estimate_cost, and consult search_docs when you need workflow or signature details; confirm the route and spend cap before submitting. Submit generations with generate (passing a persisted idempotencyKey, modelId, operation, input, billing, maxCostMicros, optional webhookUrl/webhookEvents, and optional waitMs up to 25000 for fast image models). For input media use upload_asset (source="url" for public HTTPS import, source="job_output" to reuse a prior output, source="presign_prepare"+"presign_complete" for local files up to 100 MiB, or source="base64" <= 64 KiB last resort) or upload_attachment for hosted chat file attachments. Browse uploaded workspace files with assets_list, remove unneeded inputs with delete_asset, purge terminal job output bytes with purge_job_outputs, and inspect workspace spend/latency rollups with analytics. To check, wait for, recover, play, or download a generation, call job_get with id (plus optional waitMs up to 25000 and afterRevision to poll with live progress until delivered) or with idempotencyKey to recover a lost submission response without resubmitting. When private delivery is available or partial, ALWAYS include clickable Open or Download links for each returned output URL (with its expiresAt and job ID) directly in your chat reply alongside any preview card so the user can still view or save the file if a host hides or fails to render the card. To refresh an expired link, call job_get with the same ID. Never submit a second generation to resume or recover an existing job.';
+
+const readOnlyInstructions =
+  'Read-only OpenGen MCP server — helps you compare available published prices to find the cheapest provider for Seedance, Nano Banana, GPT Image, MiniMax, Kling, Wan, Seedream, FLUX, and other supported exact image, video, and audio models across official and partner providers (keeping unknown or usage-dependent rates explicit; purely pay-as-you-go, no subscription, 0% direct markup). Public catalog discovery (find_models, get_model, estimate_cost, search_docs, and opengen:// resources) works with zero authentication — unauthenticated tools/list advertises only those 4 public tools. Supply an OpenGen Bearer token or OAuth grant with read scope to unlock all 9 read-only tools (adding balance, analytics, job_get, jobs_list, and assets_list); unauthenticated calls to workspace-private tools return HTTP 401 with RFC 9728 WWW-Authenticate metadata. To submit generations, upload files, or delete media, connect to /mcp.';
+
+const workspaceReadOnlyToolNames = new Set([
+  'balance',
+  'analytics',
+  'job_get',
+  'jobs_list',
+  'assets_list',
+]);
+
+function requestInvokesWorkspaceReadOnlyTool(body: unknown): boolean {
+  const messages = Array.isArray(body) ? body : [body];
+  for (const message of messages) {
+    if (!message || typeof message !== 'object') continue;
+    const record = message as { method?: unknown; params?: unknown };
+    if (record.method !== 'tools/call') continue;
+    const toolName =
+      record.params && typeof record.params === 'object'
+        ? (record.params as { name?: unknown }).name
+        : undefined;
+    if (typeof toolName === 'string' && workspaceReadOnlyToolNames.has(toolName)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const supportedAssetMediaTypes = [
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'video/mp4',
+  'video/webm',
+  'audio/mpeg',
+  'audio/wav',
+  'audio/ogg',
+  'audio/flac',
+  'audio/mp4',
+  'audio/webm',
+] as const;
+
+function storagePreviewOrigins(env: Readonly<Record<string, string | undefined>>): string[] {
+  if (env.S3_ENDPOINT) {
+    try {
+      const url = new URL(env.S3_ENDPOINT);
+      return url.protocol === 'https:' && !url.username && !url.password ? [url.origin] : [];
+    } catch {
+      return [];
+    }
+  }
+  const { S3_BUCKET: bucket, S3_REGION: region } = env;
+  if (!bucket || !region || !/^[a-z0-9.-]+$/.test(bucket) || !/^[a-z0-9-]+$/.test(region))
+    return [];
+  const host = `s3.${region}.${region.startsWith('cn-') ? 'amazonaws.com.cn' : 'amazonaws.com'}`;
+  return [`https://${bucket}.${host}`, `https://${host}`];
+}
+
+function jobResult(
+  jobId: string,
+  response: CallToolResult,
+  storageOrigins: string[],
+  firstParty?: { publicOrigin: string; secret: string },
+): CallToolResult {
+  if (response.isError) return response;
+  const job = response.structuredContent as Partial<Job> | undefined;
+  if (
+    typeof job?.id !== 'string' ||
+    job.id.toLowerCase() !== jobId.toLowerCase() ||
+    !Array.isArray(job.outputs)
+  )
+    return response;
+  const outputs = [];
+  const delivered = job.deliveryStatus === 'available' || job.deliveryStatus === 'partial';
+  const status =
+    !delivered && (job.status === 'submission-unknown' || job.status === 'cancelled')
+      ? job.status
+      : (job.deliveryStatus ?? job.status ?? 'unavailable');
+  for (const output of delivered ? job.outputs : []) {
+    if (
+      !['video/mp4', 'image/jpeg', 'image/png', 'image/webp', 'audio/mpeg', 'audio/wav'].includes(
+        output.mediaType,
+      ) ||
+      !output.expiresAt ||
+      !(Date.parse(output.expiresAt) > Date.now())
+    )
+      continue;
+    try {
+      const verifiedFirstParty = firstParty
+        ? parseMediaCapabilityUrl(output.url, firstParty.publicOrigin, firstParty.secret)
+        : null;
+      if (
+        verifiedFirstParty &&
+        verifiedFirstParty.jobId === job.id.toLowerCase() &&
+        verifiedFirstParty.mediaType === output.mediaType
+      ) {
+        outputs.push({
+          url: new URL(output.url).href,
+          mediaType: output.mediaType,
+          expiresAt: new Date(
+            Math.min(Date.parse(output.expiresAt), verifiedFirstParty.expiresAtMs),
+          ).toISOString(),
+        });
+        continue;
+      }
+      const url = new URL(output.url);
+      if (
+        url.protocol === 'https:' &&
+        !url.username &&
+        !url.password &&
+        storageOrigins.includes(url.origin) &&
+        url.pathname.includes(`/outputs/${job.id}/`) &&
+        url.searchParams.has('X-Amz-Signature')
+      )
+        outputs.push({
+          url: url.href,
+          mediaType: output.mediaType,
+          expiresAt: output.expiresAt,
+        });
+    } catch {
+      // An invalid capability is never promoted to a link or preview.
+    }
+  }
+  return {
+    ...response,
+    content: [
+      ...response.content,
+      ...outputs.map(({ url, mediaType }, index) => ({
+        type: 'resource_link' as const,
+        uri: url,
+        name: `Open private ${mediaType.startsWith('video/') ? 'video' : mediaType.startsWith('audio/') ? 'audio' : 'image'} ${index + 1}`,
+        mimeType: mediaType,
+      })),
+    ],
+    _meta: {
+      ...previewToolMeta,
+      openGenPreview: {
+        status,
+        media: outputs,
+      },
+    },
+  };
+}
+
+function formatStatusError(error: unknown): CallToolResult {
+  const failure = error as { code?: string; statusCode?: number; message?: string };
+  if (failure.code === 'status_wait_aborted') throw error;
+  return {
+    ...result({
+      error: {
+        code: failure.code ?? 'invalid_request',
+        message:
+          (failure.statusCode ?? 500) >= 500 &&
+          !['database_not_configured', 'authentication_not_configured'].includes(failure.code ?? '')
+            ? 'Service could not complete this request.'
+            : (failure.message ?? 'Service could not complete this request.'),
+      },
+    }),
+    isError: true,
+  };
+}
+
+function invalidArgsError(message: string): CallToolResult {
+  return {
+    ...result({ error: { code: 'invalid_request', message } }),
+    isError: true,
+  };
+}
+
+function setRawRequestHeader(raw: FastifyRequest['raw'], name: string, value: string): void {
+  const lower = name.toLowerCase();
+  raw.headers[lower] = value;
+  if (Array.isArray(raw.rawHeaders)) {
+    const nextRawHeaders: string[] = [];
+    for (let i = 0; i + 1 < raw.rawHeaders.length; i += 2) {
+      if (raw.rawHeaders[i]!.toLowerCase() === lower) continue;
+      nextRawHeaders.push(raw.rawHeaders[i]!, raw.rawHeaders[i + 1]!);
+    }
+    nextRawHeaders.push(name, value);
+    raw.rawHeaders = nextRawHeaders;
+  }
+}
+
+function acceptsEventStream(acceptHeader: string | string[] | undefined): boolean {
+  return mcpAcceptsEventStream(acceptHeader);
+}
+
+function enforcePrivateMcpHeaders(
+  raw: FastifyReply['raw'],
+  options: { sse: boolean; pathname: '/mcp' | '/mcp/readonly' },
+): void {
+  const originalWriteHead = raw.writeHead.bind(raw);
+  const cacheControl = options.sse ? 'private, no-store, no-transform' : 'no-store';
+  const corsHeaders = publicCorsHeaders(options.pathname) ?? {};
+  const managedLower = new Set<string>([
+    'cache-control',
+    'vary',
+    'access-control-allow-credentials',
+    ...(options.sse ? ['x-accel-buffering'] : []),
+    ...Object.keys(corsHeaders).map((key) => key.toLowerCase()),
+  ]);
+  const mergeHeaders = (
+    input: Record<string, unknown> | readonly string[] | undefined,
+  ): Record<string, string | string[] | number> => {
+    const out: Record<string, string | string[] | number> = {};
+    if (Array.isArray(input)) {
+      for (let i = 0; i + 1 < input.length; i += 2) {
+        const key = String(input[i]);
+        const value = String(input[i + 1]);
+        if (managedLower.has(key.toLowerCase())) continue;
+        const existing = out[key];
+        out[key] =
+          existing === undefined
+            ? value
+            : Array.isArray(existing)
+              ? [...existing, value]
+              : [String(existing), value];
+      }
+    } else if (input && typeof input === 'object') {
+      for (const [key, value] of Object.entries(input)) {
+        if (value === undefined) continue;
+        if (managedLower.has(key.toLowerCase())) continue;
+        out[key] = value as string | string[] | number;
+      }
+    }
+    out['Cache-Control'] = cacheControl;
+    out['Vary'] = 'Authorization';
+    if (options.sse) out['X-Accel-Buffering'] = 'no';
+    for (const [key, value] of Object.entries(corsHeaders)) {
+      out[key] = value;
+    }
+    return out;
+  };
+  raw.writeHead = ((
+    statusCode: number,
+    reasonOrHeaders?: string | Record<string, unknown> | readonly string[],
+    maybeHeaders?: Record<string, unknown> | readonly string[],
+  ) => {
+    raw.writeHead = originalWriteHead;
+    raw.setHeader('Cache-Control', cacheControl);
+    raw.setHeader('Vary', 'Authorization');
+    if (options.sse) raw.setHeader('X-Accel-Buffering', 'no');
+    for (const [key, value] of Object.entries(corsHeaders)) {
+      raw.setHeader(key, value);
+    }
+    raw.removeHeader('Access-Control-Allow-Credentials');
+    if (typeof reasonOrHeaders === 'string') {
+      return originalWriteHead(statusCode, reasonOrHeaders, mergeHeaders(maybeHeaders));
+    }
+    return originalWriteHead(statusCode, mergeHeaders(reasonOrHeaders));
+  }) as typeof raw.writeHead;
+}
+
+function validProgressToken(value: unknown): string | number | undefined {
+  if (typeof value === 'string' && value.length > 0 && value.length <= 200) return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  return undefined;
+}
+
+function requestWantsProgressSse(
+  acceptHeader: string | string[] | undefined,
+  body: unknown,
+): boolean {
+  if (!acceptsEventStream(acceptHeader)) return false;
+  const messages = Array.isArray(body) ? body : [body];
+  return messages.some((message) => {
+    if (!message || typeof message !== 'object') return false;
+    const record = message as Record<string, unknown>;
+    if (record.method !== 'tools/call') return false;
+    const params = record.params;
+    if (!params || typeof params !== 'object') return false;
+    const callParams = params as Record<string, unknown>;
+    const meta = callParams._meta;
+    if (!meta || typeof meta !== 'object') return false;
+    if (validProgressToken((meta as Record<string, unknown>).progressToken) === undefined)
+      return false;
+    const args = callParams.arguments;
+    if (!args || typeof args !== 'object') return false;
+    const argRecord = args as Record<string, unknown>;
+    if (callParams.name === 'job_get') {
+      const waitMs = argRecord.waitMs;
+      return (
+        (typeof waitMs === 'number' && Number.isFinite(waitMs) && waitMs > 0) ||
+        typeof argRecord.afterRevision === 'string'
+      );
+    }
+    if (callParams.name === 'generate') {
+      const waitMs = argRecord.waitMs;
+      return typeof waitMs === 'number' && Number.isFinite(waitMs) && waitMs > 0;
+    }
+    return false;
+  });
+}
+
+function formatProgressMessage(snapshot: ExecutionStatusView): string {
+  const parts = [`status=${snapshot.status}`];
+  if (snapshot.progress?.providerPhase) {
+    parts.push(`providerPhase=${snapshot.progress.providerPhase}`);
+  }
+  if (snapshot.progress?.queuePosition !== null && snapshot.progress?.queuePosition !== undefined) {
+    parts.push(`queuePosition=${snapshot.progress.queuePosition}`);
+  }
+  if (snapshot.progress?.percent !== null && snapshot.progress?.percent !== undefined) {
+    parts.push(`percent=${snapshot.progress.percent}`);
+  }
+  parts.push(`deliveryStatus=${snapshot.deliveryStatus}`);
+  if (snapshot.cancellationState && snapshot.cancellationState !== 'none') {
+    parts.push(`cancellationState=${snapshot.cancellationState}`);
+  }
+  return parts.join(' ');
+}
+
+export async function registerMcp(app: FastifyInstance, context: Context) {
+  const storageOrigins = storagePreviewOrigins(context.env);
+  const mediaSecret = resolveMediaCapabilitySecret(context.env);
+  const firstPartyOrigin = mediaSecret
+    ? resolveMediaCapabilityOrigin(context.publicUrl)
+    : undefined;
+  const firstParty =
+    firstPartyOrigin && mediaSecret
+      ? { publicOrigin: firstPartyOrigin, secret: mediaSecret }
+      : undefined;
+  const origins = firstPartyOrigin
+    ? [...new Set([firstPartyOrigin, ...storageOrigins])]
+    : storageOrigins;
+  const publicOrigin = context.publicUrl ?? 'https://opengen.dev';
+
+  const handleMcp =
+    (mode: 'full' | 'readonly') => async (request: FastifyRequest, reply: FastifyReply) => {
+      const mcpPath = mode === 'readonly' ? '/mcp/readonly' : '/mcp';
+      const metadataPath =
+        mode === 'readonly'
+          ? '/.well-known/oauth-protected-resource/mcp/readonly'
+          : '/.well-known/oauth-protected-resource/mcp';
+      const metadataUrl = new URL(metadataPath, publicOrigin).href;
+      const expectedResource = new URL(mcpPath, publicOrigin).href;
+      const useSseProgress = requestWantsProgressSse(request.headers.accept, request.body);
+      let authenticatedPrincipal: Principal | undefined;
+      const unauthorizedChallenge = () =>
+        reply
+          .code(401)
+          .header('Cache-Control', 'no-store')
+          .header('Vary', 'Authorization')
+          .header(
+            'WWW-Authenticate',
+            `Bearer resource_metadata="${metadataUrl}", scope="${mode === 'readonly' ? 'read' : 'read generate'}"`,
+          )
+          .send({ error: 'unauthorized' });
+      // Full /mcp always requires OAuth/Bearer when oauthEnabled is active (triggers OAuth DCR/PKCE discovery).
+      // Read-only /mcp/readonly permits zero-auth public discovery (4 public tools: find_models, get_model,
+      // estimate_cost, search_docs, plus public opengen:// resources), authenticates and fails closed whenever
+      // an Authorization header is sent, reveals the 5 workspace-private read tools (balance, analytics, job_get,
+      // jobs_list, assets_list) only when authenticated with read scope, and returns RFC 9728 HTTP 401 (or 403
+      // insufficient_scope) if an unauthenticated or under-scoped caller directly invokes a workspace-private tool.
+      if (
+        (mode === 'full' && context.oauthEnabled) ||
+        (mode === 'readonly' && request.headers.authorization !== undefined)
+      ) {
+        try {
+          authenticatedPrincipal = await context.authenticate(request.headers.authorization, null);
+          if (
+            authenticatedPrincipal.oauthResource &&
+            authenticatedPrincipal.oauthResource !== expectedResource
+          ) {
+            throw new Error(`OAuth token resource does not match ${mcpPath}.`);
+          }
+        } catch {
+          return unauthorizedChallenge();
+        }
+      }
+      if (mode === 'readonly' && requestInvokesWorkspaceReadOnlyTool(request.body)) {
+        if (!authenticatedPrincipal) {
+          return unauthorizedChallenge();
+        }
+        if (!authenticatedPrincipal.scopes.includes('read')) {
+          return reply
+            .code(403)
+            .header('Cache-Control', 'no-store')
+            .header('Vary', 'Authorization')
+            .header(
+              'WWW-Authenticate',
+              `Bearer error="insufficient_scope", resource_metadata="${metadataUrl}", scope="read"`,
+            )
+            .send({ error: 'insufficient_scope' });
+        }
+      }
+      const includeWorkspaceReadTools =
+        mode === 'full' || Boolean(authenticatedPrincipal?.scopes.includes('read'));
+      if (!mcpAcceptsJson(request.raw.headers.accept)) {
+        return reply
+          .code(406)
+          .header('Cache-Control', 'no-store')
+          .header('Vary', 'Authorization')
+          .send({
+            jsonrpc: '2.0',
+            error: {
+              code: -32000,
+              message: 'Not Acceptable: Client must accept application/json',
+            },
+            id: null,
+          });
+      }
+      const server = new McpServer(
+        { name: mode === 'readonly' ? 'opengen-readonly' : 'opengen', version: '0.1.3' },
+        {
+          instructions: mode === 'readonly' ? readOnlyInstructions : fullInstructions,
+          capabilities: {
+            extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: [previewMimeType] } },
+          },
+        },
+      );
+
+      // Resources: MCP App preview UI + agent docs + pricing table + per-model live schema/pricing template.
+      server.registerResource(
+        'Private generation result',
+        previewUri,
+        { mimeType: previewMimeType },
+        async (uri) => ({
+          contents: [
+            {
+              uri: uri.href,
+              mimeType: previewMimeType,
+              text: jobResultHtml,
+              _meta: { ui: { csp: { resourceDomains: origins } } },
+            },
+          ],
+        }),
+      );
+      server.registerResource(
+        'OpenGen agent skill guide',
+        'opengen://skill',
+        {
+          mimeType: 'text/markdown',
+          description:
+            'Safe discovery, cost estimation, upload, submit, and resume workflow guide.',
+        },
+        async (uri) => ({
+          contents: [
+            {
+              uri: uri.href,
+              mimeType: 'text/markdown',
+              text: agentSkill(publicOrigin),
+            },
+          ],
+        }),
+      );
+      server.registerResource(
+        'OpenGen LLM index',
+        'opengen://llms',
+        {
+          mimeType: 'text/plain',
+          description: 'Compact endpoint and discovery index (/llms.txt).',
+        },
+        async (uri) => ({
+          contents: [
+            {
+              uri: uri.href,
+              mimeType: 'text/plain',
+              text: `# OpenGen\n\nRead ${publicOrigin}/skill.md for the installable skill and safe generation workflow.\n\n${agentEntry(publicOrigin)}\nModels: ${publicOrigin}/v1/models. Pricing: ${publicOrigin}/v1/pricing. Estimate: ${publicOrigin}/v1/pricing/estimate. OpenAPI: ${publicOrigin}/openapi.json.`,
+            },
+          ],
+        }),
+      );
+      server.registerResource(
+        'OpenGen published route pricing',
+        'opengen://pricing',
+        {
+          mimeType: 'application/json',
+          description: 'Full canonical published route pricing table from @media-router/catalog.',
+        },
+        async (uri) => ({
+          contents: [
+            {
+              uri: uri.href,
+              mimeType: 'application/json',
+              text: JSON.stringify({ data: listRoutePricing({}, catalog) }),
+            },
+          ],
+        }),
+      );
+      server.registerResource(
+        'OpenGen model schema and pricing',
+        new ResourceTemplate('opengen://models/{provider}/{model}', {
+          list: async () => ({
+            resources: catalog.models.map((item) => ({
+              uri: `opengen://models/${item.id}`,
+              name: item.name,
+              description: `${item.modality} model (${item.id}) — effective generation schemas, routes, and published pricing.`,
+              mimeType: 'application/json',
+            })),
+          }),
+        }),
+        {
+          mimeType: 'application/json',
+          description:
+            'Effective canonical generation schemas, regional routes, and published pricing for one exact model.',
+        },
+        async (uri, variables) => {
+          const provider = String(variables.provider ?? '');
+          const modelSlug = String(variables.model ?? '');
+          const requestedId = `${provider}/${modelSlug}`;
+          const model = catalog.models.find((item) => item.id === canonicalModelId(requestedId));
+          const payload = model
+            ? {
+                model: { ...model, generationProfiles: generationProfiles(model.id) },
+                series: getSeriesForModel(model.id),
+                routes: getModelRoutes(model.id).map((route) =>
+                  withRoutePrivacyDisclosure(route, catalog),
+                ),
+                pricing: listRoutePricing({ modelId: model.id }, catalog),
+              }
+            : { error: 'not_found', requestedId };
+          return {
+            contents: [
+              {
+                uri: uri.href,
+                mimeType: 'application/json',
+                text: JSON.stringify(payload),
+              },
+            ],
+          };
+        },
+      );
+
+      // Guided prompts for common safe media workflows.
+      server.registerPrompt(
+        'generate-image',
+        {
+          title: 'Generate an image safely',
+          description:
+            'Inspect model schema and pricing, check stateless cost estimate, confirm spend, and generate with single-call wait.',
+          argsSchema: {
+            prompt: z.string().describe('What image to generate.'),
+            modelId: z
+              .string()
+              .optional()
+              .describe('Optional exact model ID (for example "openai/gpt-image-2").'),
+          },
+        },
+        async ({ prompt, modelId }) => ({
+          messages: [
+            {
+              role: 'user',
+              content: {
+                type: 'text',
+                text:
+                  `Generate an image using OpenGen for prompt: ${JSON.stringify(prompt)}.\n` +
+                  `1. Check workspace balance with balance.\n` +
+                  `2. ${modelId ? `Inspect exact model "${modelId}" (schema, routes, privacy disclosures, pricing) with get_model.` : 'Use find_models(modality="image") to choose an exact model, then call get_model.'}\n` +
+                  `3. Run estimate_cost with the exact payload to verify route eligibility and recommendedMaxCostMicros before spending.\n` +
+                  `4. Confirm the route and spend cap with me, then call generate with a stable idempotencyKey and waitMs=20000.\n` +
+                  `5. Always include clickable Open/Download output URLs, expiresAt, and job ID in your reply.`,
+              },
+            },
+          ],
+        }),
+      );
+      server.registerPrompt(
+        'image-to-video',
+        {
+          title: 'Animate an image into video',
+          description:
+            'Upload or reuse a private reference image, estimate cost, submit video generation, and follow via job_get.',
+          argsSchema: {
+            imageUrl: z.string().optional().describe('Public HTTPS image URL to import.'),
+            prompt: z.string().describe('Motion and camera instructions.'),
+            modelId: z
+              .string()
+              .optional()
+              .describe('Optional exact video model ID (for example "bytedance/seedance-2.5").'),
+          },
+        },
+        async ({ imageUrl, prompt, modelId }) => ({
+          messages: [
+            {
+              role: 'user',
+              content: {
+                type: 'text',
+                text:
+                  `Create an image-to-video generation on OpenGen.\n` +
+                  `Prompt: ${JSON.stringify(prompt)}\n` +
+                  `${imageUrl ? `Reference image URL: ${imageUrl} (import privately via upload_asset with source="url" first, or ask me to upload via Playground if private).\n` : 'Ask for a public HTTPS image URL (upload_asset source="url"), prior job output (upload_asset source="job_output"), chat attachment (upload_attachment), or local upload before submitting.\n'}` +
+                  `1. ${modelId ? `Inspect "${modelId}" via get_model(id="${modelId}", operation="image-to-video").` : 'Use find_models(modality="video", operation="image-to-video", inputRole="firstFrame") and inspect with get_model.'}\n` +
+                  `2. Call estimate_cost and confirm the estimated cost and route with me.\n` +
+                  `3. Submit once via generate with a saved idempotencyKey, then follow progress via job_get(id=..., afterRevision=..., waitMs=25000) until delivered.`,
+              },
+            },
+          ],
+        }),
+      );
+      server.registerPrompt(
+        'troubleshoot-job',
+        {
+          title: 'Diagnose an existing generation job',
+          description:
+            'Inspect a job, check balance, and recover links without risking duplicate spend.',
+          argsSchema: {
+            jobId: z.string().describe('Existing OpenGen job UUID.'),
+          },
+        },
+        async ({ jobId }) => ({
+          messages: [
+            {
+              role: 'user',
+              content: {
+                type: 'text',
+                text:
+                  `Troubleshoot OpenGen job ${jobId} without submitting any new generation:\n` +
+                  `1. Call job_get(id="${jobId}") to inspect current status, deliveryStatus, structuredError, and outputs.\n` +
+                  `2. If still running or delivery is pending, call job_get(id="${jobId}", waitMs=15000).\n` +
+                  `3. If blocked on balance or authorization, call balance and report exact recovery steps.\n` +
+                  `4. Never submit a replacement generation for an unknown or pending job.`,
+              },
+            },
+          ],
+        }),
+      );
+
+      const enabledExtraOps = enabledExtensionOperations(
+        context.extensions,
+        Boolean(context.billingAvailable),
+      );
+      const activeCallSchema = composeCallSchema(enabledExtraOps);
+      const activeReadOnlyOperations = new Set<string>([
+        ...readOnlyCallOperationSet,
+        ...enabledExtraOps
+          .filter((op) => op.metadata?.readOnly ?? op.method === 'GET')
+          .map((op) => op.operationId),
+      ]);
+
+      const invoke = async (
+        operationId: string,
+        input: unknown,
+        idempotencyKey?: string,
+        extraHeaders?: Record<string, string>,
+      ): Promise<CallToolResult> => {
+        try {
+          const { method, path, payload } = resolveOperationRequest(
+            operationId,
+            input,
+            context.extensions,
+          );
+          const response = await app.inject({
+            method,
+            url: path,
+            headers: {
+              ...(request.headers.authorization
+                ? { authorization: request.headers.authorization }
+                : {}),
+              ...(idempotencyKey === undefined ? {} : { 'idempotency-key': idempotencyKey }),
+              ...extraHeaders,
+            },
+            ...(payload === undefined ? {} : { payload }),
+          });
+          if (response.statusCode === 303) {
+            return result({ statusCode: 303, location: response.headers.location });
+          }
+          const body = response.json();
+          const rawNextCursor = response.headers['x-next-cursor'];
+          const nextCursor =
+            typeof rawNextCursor === 'string' && rawNextCursor.length > 0 ? rawNextCursor : null;
+          let value: unknown = body;
+          if (response.statusCode < 400) {
+            if (operationId === 'jobs.list' && Array.isArray(body)) {
+              value = { data: body, nextCursor };
+            } else if (
+              nextCursor !== null &&
+              body &&
+              typeof body === 'object' &&
+              !Array.isArray(body) &&
+              !('nextCursor' in body)
+            ) {
+              value = { ...(body as Record<string, unknown>), nextCursor };
+            }
+          }
+          return {
+            ...result(value),
+            ...(response.statusCode >= 400 ? { isError: true } : {}),
+          };
+        } catch {
+          return {
+            ...result({
+              error: {
+                code: 'operation_failed',
+                message: 'Service could not complete this request.',
+              },
+            }),
+            isError: true,
+          };
+        }
+      };
+
+      const executeOperation = async (
+        operationId: OperationId | string,
+        rawInput: unknown,
+        idempotencyKey?: string,
+        restrictReadOnly = false,
+      ): Promise<CallToolResult> => {
+        if (restrictReadOnly && !activeReadOnlyOperations.has(operationId)) {
+          return {
+            ...result({
+              error: {
+                code: 'read_only_violation',
+                message: `Operation "${operationId}" is not permitted in read-only mode.`,
+              },
+            }),
+            isError: true,
+          };
+        }
+        const parsed = activeCallSchema.safeParse({
+          operationId,
+          input: rawInput ?? {},
+          ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+        });
+        if (!parsed.success) {
+          const issue = parsed.error.issues[0];
+          const path = issue?.path?.length ? issue.path.join('.') : 'arguments';
+          return invalidArgsError(
+            `Invalid arguments for operation "${operationId}" at ${path}: ${issue?.message ?? 'validation failed'}.`,
+          );
+        }
+        const args = parsed.data;
+        if (args.operationId === 'jobs.status') {
+          try {
+            return result(
+              await readJobStatus(
+                request,
+                reply,
+                context.requireEngine().jobStatus,
+                () => context.authenticate(request.headers.authorization, null),
+                jobStatusQuerySchema.parse(args.input),
+              ),
+            );
+          } catch (error) {
+            return formatStatusError(error);
+          }
+        }
+        return invoke(
+          args.operationId,
+          args.input,
+          'idempotencyKey' in args ? args.idempotencyKey : undefined,
+        );
+      };
+
+      // =========================================================================
+      // Public zero-auth discovery tools (4 tools — always registered on BOTH
+      // /mcp and /mcp/readonly; require zero authentication on /mcp/readonly)
+      // =========================================================================
+
+      server.registerTool(
+        'find_models',
+        {
+          ...readOnlyTool('Find Media Models'),
+          description:
+            'Discover exact image, video, and audio models and curated capability collections (such as fast-image, image-editing, image-utilities, text-to-video, image-to-video, audio-enabled-video, reference-consistent-video, text-to-speech, and open-weights). Pass listCollections=true to list all collections, collection="<slug>" to inspect one collection, or query/modality/providerId/region/operation/inputRole to search models. Read-only.',
+          inputSchema: {
+            query: z
+              .string()
+              .max(200)
+              .optional()
+              .describe('Optional keyword search across model names, IDs, aliases, and fields.'),
+            listCollections: z
+              .boolean()
+              .optional()
+              .describe('Set true to list all curated factual model collections.'),
+            ...catalogSearchFiltersSchema.shape,
+          },
+        },
+        async ({ query, listCollections: wantCollections, ...filters }) => {
+          if (wantCollections) {
+            return result({ collections: listCollections(catalog) });
+          }
+          if (filters.collection) {
+            const detail = getCollectionDetail(filters.collection, catalog);
+            if (!detail) {
+              return {
+                ...result({
+                  error: {
+                    code: 'collection_not_found',
+                    message: `Collection "${filters.collection}" was not found.`,
+                  },
+                }),
+                isError: true,
+              };
+            }
+            const hasExtraFilters =
+              Boolean(query?.trim()) ||
+              Boolean(filters.modality) ||
+              Boolean(filters.familyId) ||
+              Boolean(filters.providerId) ||
+              Boolean(filters.region) ||
+              Boolean(filters.operation) ||
+              Boolean(filters.inputRole);
+            if (!hasExtraFilters) {
+              return result({
+                ...detail,
+                models: detail.models.map((item) => ({
+                  ...item,
+                  generationProfiles: generationProfiles(item.id),
+                })),
+              });
+            }
+            const matching = searchCatalog(query ?? '', filters);
+            const matchingIds = new Set(matching.map((item) => item.id));
+            const deploymentsById = new Map(
+              catalog.deployments.map((deployment) => [deployment.id, deployment]),
+            );
+            const filteredRoutes = detail.routes.filter((route) => {
+              if (!matchingIds.has(route.modelId)) return false;
+              const deployment = deploymentsById.get(route.deploymentId);
+              if (filters.providerId && deployment?.providerId !== filters.providerId) return false;
+              if (filters.region && deployment?.endpointRegion !== filters.region) return false;
+              if (filters.operation && !route.operations.includes(filters.operation)) return false;
+              return true;
+            });
+            return result({
+              collection: {
+                slug: detail.slug,
+                name: detail.name,
+                description: detail.description,
+                criteria: detail.criteria,
+                modalities: detail.modalities,
+                modelCount: matching.length,
+              },
+              models: matching.map((item) => ({
+                ...item,
+                generationProfiles: generationProfiles(item.id),
+              })),
+              routes: filteredRoutes,
+            });
+          }
+          const matches = searchCatalog(query ?? '', filters);
+          const isUnfiltered =
+            !query?.trim() &&
+            !filters.modality &&
+            !filters.familyId &&
+            !filters.providerId &&
+            !filters.region &&
+            !filters.operation &&
+            !filters.inputRole;
+          return result({
+            models: matches,
+            ...(isUnfiltered ? { collections: listCollections(catalog) } : {}),
+          });
+        },
+      );
+
+      server.registerTool(
+        'get_model',
+        {
+          ...readOnlyTool('Inspect Model Schema & Pricing'),
+          description:
+            'Inspect one exact model, series, or route in a single call. Returns canonical generationProfiles (exact JSON input schemas, defaults, capability bounds, asset roles, and example payloads), regional routes with public supplier privacy disclosures (unknown residency, logs, retention, and ZDR stay null), and published per-unit route pricing with dated sources from @media-router/catalog. Read-only.',
+          inputSchema: {
+            id: z
+              .string()
+              .min(1)
+              .max(200)
+              .describe(
+                'Exact model ID (e.g. "openai/gpt-image-2", "bytedance/seedance-2.5"), alias, series ID, or route ID.',
+              ),
+            operation: generationSchema.shape.operation
+              .optional()
+              .describe(
+                'Optional exact generation operation (e.g. "text-to-image", "image-to-video") to filter schemas, routes, and pricing.',
+              ),
+          },
+        },
+        async ({ id, operation }) => {
+          const normalizedId = canonicalModelId(id);
+          const model = catalog.models.find(
+            (item) => item.id === normalizedId || item.aliases.includes(id),
+          );
+          const series = getSeriesDetail(id);
+          if (model && !series) {
+            const allProfiles = generationProfiles(model.id);
+            const profiles = operation
+              ? allProfiles.filter((profile) => profile.operation === operation)
+              : allProfiles;
+            if (operation && !profiles.length) {
+              return {
+                ...result({
+                  error: {
+                    code: 'generation_schema_not_found',
+                    message: 'No schema is registered for this exact model and operation.',
+                  },
+                }),
+                isError: true,
+              };
+            }
+            const routes = getModelRoutes(model.id)
+              .filter((route) => !operation || route.operations.includes(operation))
+              .map((route) => withRoutePrivacyDisclosure(route, catalog));
+            const deploymentIds = new Set(routes.map((route) => route.deploymentId));
+            return result({
+              model: { ...model, generationProfiles: profiles },
+              series: getSeriesForModel(model.id),
+              routes,
+              pricing: listRoutePricing(
+                { modelId: model.id, ...(operation ? { operation } : {}) },
+                catalog,
+              ),
+              deployments: catalog.deployments.filter((item) => deploymentIds.has(item.id)),
+            });
+          }
+          if (series) {
+            const matchedModel =
+              model && (operation !== undefined || series.models.length === 1)
+                ? {
+                    ...model,
+                    generationProfiles: generationProfiles(model.id).filter(
+                      (profile) => !operation || profile.operation === operation,
+                    ),
+                  }
+                : undefined;
+            if (matchedModel && operation && !matchedModel.generationProfiles.length) {
+              return {
+                ...result({
+                  error: {
+                    code: 'generation_schema_not_found',
+                    message: 'No schema is registered for this exact model and operation.',
+                  },
+                }),
+                isError: true,
+              };
+            }
+            const routes = series.routes
+              .filter((route) => !operation || route.operations.includes(operation))
+              .map((route) => withRoutePrivacyDisclosure(route, catalog));
+            const routeIds = new Set(routes.map((route) => route.id));
+            return result({
+              ...series,
+              ...(matchedModel ? { model: matchedModel } : {}),
+              models: series.models.map((item) => ({
+                ...item,
+                generationProfiles: generationProfiles(item.id).filter(
+                  (profile) => !operation || profile.operation === operation,
+                ),
+              })),
+              routes,
+              pricing: listRoutePricing(operation ? { operation } : {}, catalog).filter((entry) =>
+                routeIds.has(entry.routeId),
+              ),
+            });
+          }
+          const resolvedRoute = resolveRoute(id);
+          const route = resolvedRoute?.route;
+          if (route) {
+            if (operation && !route.operations.includes(operation)) {
+              return {
+                ...result({
+                  error: {
+                    code: 'generation_schema_not_found',
+                    message: 'Route does not support the requested operation.',
+                  },
+                }),
+                isError: true,
+              };
+            }
+            const routeModel = catalog.models.find((item) => item.id === route.modelId);
+            return result({
+              route: withRoutePrivacyDisclosure(route, catalog),
+              ...(resolvedRoute?.alias ? { resolvedFromAlias: resolvedRoute.alias } : {}),
+              ...(routeModel ? { model: routeModel } : {}),
+              generationProfiles: generationProfiles(route.modelId).filter((profile) =>
+                operation
+                  ? profile.operation === operation
+                  : route.operations.includes(profile.operation),
+              ),
+              pricing: listRoutePricing(
+                { routeId: route.id, ...(operation ? { operation } : {}) },
+                catalog,
+              ),
+              deployment: catalog.deployments.find((item) => item.id === route.deploymentId),
+            });
+          }
+          return {
+            ...result({
+              error: {
+                code: 'not_found',
+                message: `Model, series, or route "${id}" was not found.`,
+              },
+            }),
+            isError: true,
+          };
+        },
+      );
+
+      server.registerTool(
+        'estimate_cost',
+        {
+          ...readOnlyTool('Estimate Generation Cost'),
+          description:
+            'Stateless dry-run cost and route-eligibility estimator. Validates the exact generation request and computes per-route estimatedCostMicros, recommendedMaxCostMicros, and workspaceEligibility without reserving credits, creating a quoteId, or calling upstream providers. Read-only.',
+          inputSchema: {
+            modelId: z.string().min(1).max(160).describe('Exact model ID.'),
+            operation: generationSchema.shape.operation.describe('Exact generation operation.'),
+            input: z
+              .looseObject({})
+              .describe(
+                'Canonical generation input object ({ prompt, resolution, duration, aspectRatio, count, quality, ... }).',
+              ),
+            billing: z.enum(['managed', 'byok']).optional().describe('Billing mode.'),
+            routeId: z.string().min(1).max(200).optional().describe('Optional pinned route ID.'),
+            routing: z
+              .looseObject({})
+              .optional()
+              .describe(
+                'Optional routing constraints ({ providerIds, endpointRegions, fallback, preference }).',
+              ),
+            maxCostMicros: z
+              .number()
+              .int()
+              .nonnegative()
+              .optional()
+              .describe('Optional spend ceiling in integer micro-USD.'),
+          },
+        },
+        async (args) => executeOperation('pricing.estimate', args, undefined, true),
+      );
+
+      server.registerTool(
+        'search_docs',
+        {
+          ...readOnlyTool('Search OpenGen Documentation'),
+          description:
+            'Search OpenGen API, MCP, webhook verification, upload, pricing, recovery, and CLI documentation. Public and read-only (no authentication required on /mcp/readonly).',
+          inputSchema: {
+            query: z
+              .string()
+              .min(1)
+              .max(200)
+              .describe(
+                'Search keywords or question (for example "webhook signature", "upload image", "idempotency recovery", "pricing estimate").',
+              ),
+            topic: z.enum(DOC_TOPICS).optional().describe('Optional documentation topic filter.'),
+            limit: z
+              .number()
+              .int()
+              .min(1)
+              .max(10)
+              .optional()
+              .describe('Maximum documentation sections to return (1–10, default 5).'),
+          },
+        },
+        async ({ query, topic, limit }) =>
+          result(searchOpenGenDocs({ query, topic, limit, publicOrigin })),
+      );
+
+      // =========================================================================
+      // Workspace-private read-only tools (5 tools — registered on /mcp, and on
+      // /mcp/readonly only when authenticated with read scope)
+      // =========================================================================
+
+      if (includeWorkspaceReadTools) {
+        server.registerTool(
+          'balance',
+          {
+            ...readOnlyTool('Check Workspace Balance'),
+            description:
+              'Read the authenticated workspace available and reserved USD balance, workspace ID, and billing link/minimum top-up when hosted top-ups are enabled. Read-only.',
+            inputSchema: {},
+          },
+          async () => {
+            let workspaceId = authenticatedPrincipal?.workspaceId;
+            if (!workspaceId) {
+              try {
+                workspaceId = (await context.authenticate(request.headers.authorization, 'read'))
+                  .workspaceId;
+              } catch {
+                // Fall through to invoke('balance.get') which enforces REST auth.
+              }
+            }
+            const response = await invoke(
+              'balance.get',
+              {},
+              undefined,
+              workspaceId ? { 'x-opengen-expected-workspace': workspaceId } : undefined,
+            );
+            if (response.isError || !response.structuredContent) return response;
+            const balanceExtras = mergeExtensionBalanceExtras(context.extensions, {
+              publicUrl: context.publicUrl,
+            });
+            const directPaymentExtras =
+              context.paymentsAvailable && Object.keys(balanceExtras).length === 0
+                ? {
+                    ...(context.publicUrl
+                      ? { billingUrl: new URL('/billing', context.publicUrl).href }
+                      : {}),
+                    ...(context.minTopUpUsd !== undefined
+                      ? { minTopUpUsd: context.minTopUpUsd }
+                      : {}),
+                  }
+                : {};
+            return result({
+              ...response.structuredContent,
+              ...(workspaceId ? { workspaceId } : {}),
+              ...directPaymentExtras,
+              ...balanceExtras,
+            });
+          },
+        );
+
+        server.registerTool(
+          'job_get',
+          {
+            ...readOnlyTool('Get or Wait for Generation Job'),
+            description:
+              'Check, wait for, recover, play, or download an existing generation job. Pass id to read immediately (refreshing temporary signed download URLs and attaching the inline preview card when delivered), optionally with waitMs (0–25000 ms) and afterRevision to long-poll with live progress updates until delivered or changed. Pass idempotencyKey instead of id to recover a job whose original generate response was lost without resubmitting. Always include clickable Open/Download output URLs (with expiresAt and job ID) in your reply text alongside any preview card. Read-only.',
+            inputSchema: {
+              id: z.string().optional().describe('Existing generation job UUID.'),
+              idempotencyKey: z
+                .string()
+                .min(1)
+                .max(200)
+                .optional()
+                .describe(
+                  'Original Idempotency-Key for read-only recovery when no job ID was received.',
+                ),
+              afterRevision: z
+                .string()
+                .regex(/^[a-f0-9]{64}$/)
+                .optional()
+                .describe('Optional previous 64-hex revision token to wait past.'),
+              waitMs: z
+                .number()
+                .int()
+                .min(0)
+                .max(25000)
+                .optional()
+                .describe(
+                  'Optional bounded wait window in milliseconds (0–25000) to follow job progress until delivered or changed.',
+                ),
+            },
+            _meta: previewToolMeta,
+          },
+          async ({ id, idempotencyKey, afterRevision, waitMs }, extra) => {
+            if (id && idempotencyKey) {
+              return invalidArgsError('Provide either id or idempotencyKey, not both.');
+            }
+            if (!id && !idempotencyKey) {
+              return invalidArgsError('Provide either id (job UUID) or idempotencyKey.');
+            }
+            if (idempotencyKey) {
+              if (waitMs !== undefined || afterRevision !== undefined) {
+                return invalidArgsError(
+                  'waitMs and afterRevision cannot be combined with idempotencyKey lookup; look up the job ID first.',
+                );
+              }
+              const lookup = await executeOperation(
+                'jobs.lookup',
+                { idempotencyKey },
+                undefined,
+                true,
+              );
+              const found = lookup.structuredContent as Partial<Job> | undefined;
+              if (!lookup.isError && typeof found?.id === 'string') {
+                return jobResult(found.id, lookup, storageOrigins, firstParty);
+              }
+              return lookup;
+            }
+            const wantsWait = (waitMs !== undefined && waitMs > 0) || afterRevision !== undefined;
+            if (!wantsWait) {
+              return jobResult(
+                id!,
+                await invoke('jobs.get', { id: id! }),
+                storageOrigins,
+                firstParty,
+              );
+            }
+            const parsed = jobStatusQuerySchema.safeParse({
+              id: id!,
+              ...(afterRevision !== undefined ? { afterRevision } : {}),
+              ...(waitMs !== undefined ? { waitMs } : {}),
+            });
+            if (!parsed.success) {
+              return invalidArgsError(
+                `Invalid arguments for job_get wait: ${parsed.error.issues[0]?.message ?? 'validation failed'}.`,
+              );
+            }
+            const progressToken = useSseProgress
+              ? validProgressToken(extra._meta?.progressToken)
+              : undefined;
+            const reauthorize = () => context.authenticate(request.headers.authorization, null);
+            try {
+              let finalSnapshot: Awaited<ReturnType<typeof readJobStatus>>;
+              let anyChanged = false;
+              if (progressToken === undefined) {
+                finalSnapshot = await readJobStatus(
+                  request,
+                  reply,
+                  context.requireEngine().jobStatus,
+                  reauthorize,
+                  parsed.data,
+                );
+                anyChanged = finalSnapshot.changed;
+              } else {
+                const totalWaitMs = parsed.data.waitMs ?? 0;
+                const deadline = Date.now() + totalWaitMs;
+                let currentAfterRevision = parsed.data.afterRevision;
+                let lastResult: Awaited<ReturnType<typeof readJobStatus>> | undefined;
+                let step = 0;
+                while (true) {
+                  const remaining = Math.max(0, Math.floor(deadline - Date.now()));
+                  if (lastResult && remaining <= 0) break;
+                  const snapshot = await readJobStatus(
+                    request,
+                    reply,
+                    context.requireEngine().jobStatus,
+                    reauthorize,
+                    {
+                      id: parsed.data.id,
+                      ...(currentAfterRevision ? { afterRevision: currentAfterRevision } : {}),
+                      waitMs: lastResult
+                        ? Math.min(remaining, 25_000)
+                        : Math.min(totalWaitMs, 25_000),
+                    },
+                  );
+                  const advanced =
+                    snapshot.changed && snapshot.job.revision !== currentAfterRevision;
+                  lastResult = snapshot;
+                  if (advanced) {
+                    anyChanged = true;
+                    currentAfterRevision = snapshot.job.revision;
+                    step += 1;
+                    await extra
+                      .sendNotification({
+                        method: 'notifications/progress',
+                        params: {
+                          progressToken,
+                          progress: step,
+                          message: formatProgressMessage(snapshot.job),
+                        },
+                      })
+                      .catch(() => {});
+                  }
+                  if (
+                    (parsed.data.afterRevision !== undefined && advanced) ||
+                    isJobReadyForSyncReturn(snapshot.job) ||
+                    totalWaitMs <= 0 ||
+                    Date.now() >= deadline ||
+                    snapshot.timedOut
+                  ) {
+                    break;
+                  }
+                }
+                finalSnapshot = {
+                  job: lastResult!.job,
+                  changed: anyChanged,
+                  timedOut: !anyChanged && lastResult!.timedOut,
+                };
+              }
+              const readyForFullOutput =
+                (finalSnapshot.job.status === 'succeeded' &&
+                  finalSnapshot.job.deliveryStatus !== 'pending') ||
+                (afterRevision === undefined && isJobReadyForSyncReturn(finalSnapshot.job));
+              if (readyForFullOutput) {
+                const fullResponse = await invoke('jobs.get', { id: id! });
+                if (fullResponse.isError) {
+                  return fullResponse;
+                }
+                if (fullResponse.structuredContent) {
+                  const fullJob = fullResponse.structuredContent as Partial<Job>;
+                  const revisionMatches =
+                    fullJob.status === finalSnapshot.job.status &&
+                    (fullJob.deliveryStatus ?? null) ===
+                      (finalSnapshot.job.deliveryStatus ?? null) &&
+                    fullJob.updatedAt === finalSnapshot.job.updatedAt;
+                  const enriched = result({
+                    ...fullResponse.structuredContent,
+                    ...(revisionMatches ? { revision: finalSnapshot.job.revision } : {}),
+                    changed: finalSnapshot.changed,
+                    timedOut: finalSnapshot.timedOut,
+                  });
+                  return jobResult(id!, enriched, storageOrigins, firstParty);
+                }
+              }
+              return result({
+                ...finalSnapshot.job,
+                job: finalSnapshot.job,
+                changed: finalSnapshot.changed,
+                timedOut: finalSnapshot.timedOut,
+              });
+            } catch (error) {
+              return formatStatusError(error);
+            }
+          },
+        );
+
+        server.registerTool(
+          'jobs_list',
+          {
+            ...readOnlyTool('List Generation Jobs'),
+            description:
+              'List recent private generation jobs in the authenticated workspace, optionally filtered by status, modelId, providerId, operation, project, or time window. Returns { data, nextCursor }; pass cursor=nextCursor to fetch the next page. Read-only.',
+            inputSchema: activityQuerySchema.shape,
+          },
+          async (args) => executeOperation('jobs.list', args, undefined, true),
+        );
+
+        server.registerTool(
+          'assets_list',
+          {
+            ...readOnlyTool('List Workspace Assets'),
+            description:
+              'List private workspace-owned uploaded/imported input assets with cursor pagination, filtered by state (default "ready") and optional mediaTypePrefix ("image/", "video/", "audio/"). Read-only.',
+            inputSchema: {
+              state: z
+                .enum([
+                  'prepared',
+                  'uploading',
+                  'processing',
+                  'ready',
+                  'failed',
+                  'expired',
+                  'deleted',
+                ])
+                .optional()
+                .describe('Asset lifecycle state filter (defaults to "ready").'),
+              mediaTypePrefix: z
+                .enum(['image/', 'video/', 'audio/'])
+                .optional()
+                .describe('Optional media category prefix ("image/", "video/", or "audio/").'),
+              limit: z
+                .number()
+                .int()
+                .min(1)
+                .max(100)
+                .optional()
+                .describe('Maximum items per page (1–100, default 50).'),
+              cursor: z
+                .string()
+                .min(1)
+                .max(2048)
+                .optional()
+                .describe('Opaque pagination cursor returned by a previous assets_list call.'),
+            },
+          },
+          async (args) => executeOperation('assets.get', args, undefined, true),
+        );
+
+        server.registerTool(
+          'analytics',
+          {
+            ...readOnlyTool('Get Workspace Usage Analytics'),
+            description:
+              'Read bounded workspace usage, spend (settledMicros, heldMicros, byKey, byTag), and per-model/route reliability and latency cohorts (p50Ms, p95Ms) over a date window up to 31 days. Read-only (requires read scope).',
+            inputSchema: {
+              modelId: z
+                .string()
+                .min(1)
+                .max(200)
+                .optional()
+                .describe('Optional exact model ID filter.'),
+              providerId: z
+                .string()
+                .min(1)
+                .max(200)
+                .optional()
+                .describe('Optional serving provider ID filter.'),
+              deploymentId: z
+                .string()
+                .min(1)
+                .max(200)
+                .optional()
+                .describe('Optional regional deployment ID filter.'),
+              endpointRegion: z
+                .string()
+                .min(1)
+                .max(200)
+                .optional()
+                .describe('Optional endpoint region filter.'),
+              operation: z
+                .string()
+                .min(1)
+                .max(200)
+                .optional()
+                .describe('Optional generation operation filter.'),
+              keyId: z.string().min(1).max(200).optional().describe('Optional API key ID filter.'),
+              status: activityQuerySchema.shape.status
+                .optional()
+                .describe('Optional generation status filter.'),
+              project: z
+                .string()
+                .min(1)
+                .max(200)
+                .optional()
+                .describe('Optional private metadata.project filter.'),
+              since: z
+                .string()
+                .max(50)
+                .optional()
+                .describe(
+                  'Optional inclusive ISO-8601 UTC start timestamp (default last 7 days, max 31-day window).',
+                ),
+              until: z
+                .string()
+                .max(50)
+                .optional()
+                .describe('Optional exclusive ISO-8601 UTC end timestamp (default now).'),
+            },
+          },
+          async (args) => executeOperation('analytics.get', args, undefined, true),
+        );
+      }
+
+      // =========================================================================
+      // Write / billable tools (6 tools — registered ONLY on /mcp)
+      // =========================================================================
+
+      if (mode === 'full') {
+        server.registerTool(
+          'generate',
+          {
+            ...writeTool('Submit Media Generation', {
+              destructiveHint: true,
+              idempotentHint: false,
+              openWorldHint: true,
+            }),
+            description:
+              'Submit one billable image, video, or audio generation with an explicit idempotencyKey after checking get_model and estimate_cost. Pass optional waitMs (0–25000, e.g. 20000 for fast images) to wait in the same call and return the inline preview card + signed download URLs immediately when complete. Never submit a second key to resume or recover an existing job.',
+            inputSchema: {
+              modelId: z.string().min(1).max(160).describe('Exact model ID.'),
+              operation: generationSchema.shape.operation.describe('Exact generation operation.'),
+              input: z
+                .looseObject({})
+                .describe(
+                  'Canonical model input object ({ prompt, resolution, duration, aspectRatio, firstFrame, references, ... }).',
+                ),
+              idempotencyKey: z
+                .string()
+                .min(1)
+                .max(200)
+                .describe(
+                  'Stable caller-generated unique key (1–200 chars). Reuse only for the identical request.',
+                ),
+              billing: z
+                .enum(['managed', 'byok'])
+                .optional()
+                .describe('Billing mode ("managed" or "byok").'),
+              routeId: z
+                .string()
+                .min(1)
+                .max(200)
+                .optional()
+                .describe('Optional exact regional route ID.'),
+              routing: z
+                .looseObject({})
+                .optional()
+                .describe(
+                  'Optional routing constraints ({ providerIds, endpointRegions, fallback, preference }).',
+                ),
+              maxCostMicros: z
+                .number()
+                .int()
+                .nonnegative()
+                .optional()
+                .describe('Maximum managed spend ceiling in integer micro-USD.'),
+              metadata: z
+                .looseObject({})
+                .optional()
+                .describe('Optional private project/tags metadata ({ project?, tags? }).'),
+              webhookUrl: z
+                .string()
+                .min(1)
+                .max(2048)
+                .optional()
+                .describe(
+                  'Optional public HTTPS webhook callback URL signed with Ed25519 (verifiable via /.well-known/webhook-jwks.json).',
+                ),
+              webhookEvents: z
+                .array(z.enum(generationWebhookEvents))
+                .min(1)
+                .max(generationWebhookEvents.length)
+                .optional()
+                .describe(
+                  'Optional lifecycle events for webhookUrl (defaults to generation.completed, generation.failed, generation.cancelled).',
+                ),
+              waitMs: z
+                .number()
+                .int()
+                .min(0)
+                .max(25000)
+                .optional()
+                .describe(
+                  'Optional synchronous wait window in ms (0–25000). Recommended 20000 for image models so fast results return in one call.',
+                ),
+            },
+            _meta: previewToolMeta,
+          },
+          async ({ idempotencyKey, waitMs, ...payload }, extra) => {
+            const submitted = await executeOperation('media.generate', payload, idempotencyKey);
+            if (submitted.isError) return submitted;
+            const created = submitted.structuredContent as Partial<Job> | undefined;
+            if (!created || typeof created.id !== 'string') return submitted;
+            if (isJobReadyForSyncReturn(created as Job)) {
+              return jobResult(created.id, submitted, storageOrigins, firstParty);
+            }
+            if (!waitMs || waitMs <= 0) return submitted;
+            const progressToken = useSseProgress
+              ? validProgressToken(extra._meta?.progressToken)
+              : undefined;
+            let progressStep = 0;
+            try {
+              const engine = context.requireEngine();
+              const initialPrincipal = await context.authenticate(
+                request.headers.authorization,
+                'generate',
+              );
+              const ownerWorkspaceId = created.workspaceId ?? initialPrincipal.workspaceId;
+              if (initialPrincipal.workspaceId !== ownerWorkspaceId) {
+                return submitted;
+              }
+              const canUseStatusStore = Boolean(
+                engine.jobStatus && initialPrincipal.scopes.includes('read'),
+              );
+              const reauthorize = async () => {
+                const current = await context.authenticate(
+                  request.headers.authorization,
+                  canUseStatusStore ? 'read' : 'generate',
+                );
+                if (current.workspaceId !== ownerWorkspaceId) {
+                  throw Object.assign(new Error('Workspace authorization changed during wait.'), {
+                    statusCode: 403,
+                    code: 'policy_denied',
+                  });
+                }
+                return current;
+              };
+              const getJob = async () => {
+                if (context.readSubmittedJob) {
+                  return context.readSubmittedJob(
+                    request.headers.authorization,
+                    ownerWorkspaceId,
+                    created.id!,
+                  );
+                }
+                const current = await context.authenticate(
+                  request.headers.authorization,
+                  'generate',
+                );
+                if (current.workspaceId !== ownerWorkspaceId) {
+                  throw Object.assign(new Error('Workspace authorization changed during wait.'), {
+                    statusCode: 403,
+                    code: 'policy_denied',
+                  });
+                }
+                return (await engine.getJob(ownerWorkspaceId, created.id!)) as Job | null;
+              };
+              const outcome = await waitForGenerationReady({
+                request,
+                reply,
+                job: created as Job,
+                waitMs,
+                statusStore: canUseStatusStore ? engine.jobStatus : undefined,
+                getJob,
+                reauthorize,
+                ...(progressToken !== undefined
+                  ? {
+                      onStatus: async (snapshot) => {
+                        progressStep += 1;
+                        await extra
+                          .sendNotification({
+                            method: 'notifications/progress',
+                            params: {
+                              progressToken,
+                              progress: progressStep,
+                              message: formatProgressMessage(snapshot),
+                            },
+                          })
+                          .catch(() => {});
+                      },
+                    }
+                  : {}),
+              });
+              return jobResult(outcome.job.id, result(outcome.job), storageOrigins, firstParty);
+            } catch (error) {
+              if ((error as { code?: string }).code === 'status_wait_aborted') throw error;
+              const statusCode = (error as { statusCode?: number }).statusCode;
+              if (statusCode === 401 || statusCode === 403) {
+                return formatStatusError(error);
+              }
+              // Never hide a committed generation behind a post-submit wait/backpressure error.
+              return submitted;
+            }
+          },
+        );
+
+        server.registerTool(
+          'job_cancel',
+          {
+            ...writeTool('Cancel Generation Job', {
+              destructiveHint: true,
+              idempotentHint: true,
+              openWorldHint: true,
+            }),
+            description:
+              'Request cancellation of an existing generation job. Only confirmed cancellation can release reserved funds; running provider tasks may not be cancellable.',
+            inputSchema: { id: z.string().describe('Existing generation job UUID.') },
+          },
+          async ({ id }) => invoke('jobs.cancel', { id }),
+        );
+
+        server.registerTool(
+          'upload_asset',
+          {
+            ...writeTool('Upload or Import Workspace Asset', {
+              destructiveHint: false,
+              idempotentHint: false,
+              openWorldHint: true,
+            }),
+            description:
+              'Upload, import, or reuse private workspace input media and obtain a reusable assetKey for generation inputs. Choose source: "url" (import a public HTTPS file; requires url, type, idempotencyKey), "job_output" (reuse a prior OpenGen job output; requires sourceJobId, idempotencyKey, optional outputIndex), "presign_prepare" (reserve a presigned PUT URL up to 100 MiB for local agents; requires mediaType, size), "presign_complete" (finalize a presigned PUT; requires key), or "base64" (last-resort inline bytes strictly capped at 64 KiB; requires mediaType, dataBase64, idempotencyKey). For hosted chat attachments, use upload_attachment.',
+            inputSchema: {
+              source: z
+                .enum(['url', 'job_output', 'presign_prepare', 'presign_complete', 'base64'])
+                .describe('Upload source mode.'),
+              url: z
+                .string()
+                .min(1)
+                .max(8192)
+                .optional()
+                .describe('Public HTTPS media URL (required when source="url").'),
+              type: z
+                .enum(['image', 'video', 'audio'])
+                .optional()
+                .describe('Expected media category (required when source="url").'),
+              sourceJobId: z
+                .uuid()
+                .optional()
+                .describe('Completed OpenGen job UUID (required when source="job_output").'),
+              outputIndex: z
+                .number()
+                .int()
+                .min(0)
+                .max(63)
+                .optional()
+                .describe('Zero-based output index for source="job_output" (default 0).'),
+              mediaType: z
+                .enum(supportedAssetMediaTypes)
+                .optional()
+                .describe(
+                  'Exact MIME type (required when source="presign_prepare" or source="base64").',
+                ),
+              size: z
+                .number()
+                .int()
+                .min(1)
+                .max(100 * 1024 * 1024)
+                .optional()
+                .describe(
+                  'Exact byte length up to 100 MiB (required when source="presign_prepare").',
+                ),
+              key: z
+                .string()
+                .min(1)
+                .max(300)
+                .optional()
+                .describe(
+                  'Asset key returned by presign_prepare (required when source="presign_complete").',
+                ),
+              dataBase64: z
+                .string()
+                .min(1)
+                .optional()
+                .describe(
+                  'Standard base64-encoded file bytes strictly capped at 64 KiB (required when source="base64").',
+                ),
+              idempotencyKey: z
+                .string()
+                .min(1)
+                .max(200)
+                .optional()
+                .describe(
+                  'Stable caller-generated unique key (1–200 chars; required for source="url", "job_output", and "base64").',
+                ),
+            },
+          },
+          async (args) => {
+            if (args.source === 'url') {
+              if (!args.url || !args.type || !args.idempotencyKey) {
+                return invalidArgsError('source="url" requires url, type, and idempotencyKey.');
+              }
+              return executeOperation(
+                'assets.create',
+                { source: 'url', url: args.url, type: args.type },
+                args.idempotencyKey,
+              );
+            }
+            if (args.source === 'job_output') {
+              if (!args.sourceJobId || !args.idempotencyKey) {
+                return invalidArgsError(
+                  'source="job_output" requires sourceJobId and idempotencyKey.',
+                );
+              }
+              return executeOperation(
+                'assets.create',
+                {
+                  source: 'job_output',
+                  sourceJobId: args.sourceJobId,
+                  outputIndex: args.outputIndex ?? 0,
+                },
+                args.idempotencyKey,
+              );
+            }
+            if (args.source === 'presign_prepare') {
+              if (!args.mediaType || args.size === undefined) {
+                return invalidArgsError('source="presign_prepare" requires mediaType and size.');
+              }
+              return executeOperation('assets.create', {
+                source: 'presign',
+                mediaType: args.mediaType,
+                size: args.size,
+              });
+            }
+            if (args.source === 'presign_complete') {
+              if (!args.key) {
+                return invalidArgsError('source="presign_complete" requires key.');
+              }
+              return executeOperation('assets.complete', { key: args.key });
+            }
+            // source === 'base64'
+            if (!args.mediaType || !args.dataBase64 || !args.idempotencyKey) {
+              return invalidArgsError(
+                'source="base64" requires mediaType, dataBase64, and idempotencyKey.',
+              );
+            }
+            try {
+              const principal = await context.authenticate(
+                request.headers.authorization,
+                'generate',
+              );
+              const maxBase64Chars = Math.ceil(INLINE_UPLOAD_MAX_BYTES / 3) * 4;
+              if (args.dataBase64.length > maxBase64Chars * 2) {
+                return {
+                  ...result({
+                    error: {
+                      code: 'upload_too_large',
+                      message: `Inline base64 upload is limited to ${INLINE_UPLOAD_MAX_BYTES} bytes (64 KiB). Use upload_asset with source="url", upload_attachment, or source="presign_prepare"+"presign_complete" for larger files.`,
+                    },
+                  }),
+                  isError: true,
+                };
+              }
+              const cleaned = args.dataBase64.replace(/\s+/g, '');
+              if (cleaned.length > maxBase64Chars) {
+                return {
+                  ...result({
+                    error: {
+                      code: 'upload_too_large',
+                      message: `Inline base64 upload is limited to ${INLINE_UPLOAD_MAX_BYTES} bytes (64 KiB). Use upload_asset with source="url", upload_attachment, or source="presign_prepare"+"presign_complete" for larger files.`,
+                    },
+                  }),
+                  isError: true,
+                };
+              }
+              if (
+                !cleaned.length ||
+                cleaned.length % 4 !== 0 ||
+                !/^[A-Za-z0-9+/]+={0,2}$/.test(cleaned)
+              ) {
+                return {
+                  ...result({
+                    error: {
+                      code: 'invalid_base64',
+                      message:
+                        'dataBase64 must contain valid standard base64 characters without a data URI prefix.',
+                    },
+                  }),
+                  isError: true,
+                };
+              }
+              const padding = cleaned.endsWith('==') ? 2 : cleaned.endsWith('=') ? 1 : 0;
+              const decodedLength = (cleaned.length / 4) * 3 - padding;
+              if (decodedLength < 1) {
+                return {
+                  ...result({
+                    error: {
+                      code: 'invalid_upload',
+                      message: 'Inline upload must contain at least 1 byte.',
+                    },
+                  }),
+                  isError: true,
+                };
+              }
+              if (decodedLength > INLINE_UPLOAD_MAX_BYTES) {
+                return {
+                  ...result({
+                    error: {
+                      code: 'upload_too_large',
+                      message: `Inline base64 upload is limited to ${INLINE_UPLOAD_MAX_BYTES} bytes (64 KiB). Use upload_asset with source="url", upload_attachment, or source="presign_prepare"+"presign_complete" for larger files.`,
+                    },
+                  }),
+                  isError: true,
+                };
+              }
+              const bytes = Buffer.from(cleaned, 'base64');
+              const assets = context.requireEngine().ownedAssets;
+              if (!assets) {
+                return {
+                  ...result({
+                    error: {
+                      code: 'storage_not_configured',
+                      message: 'Private object storage is not configured.',
+                    },
+                  }),
+                  isError: true,
+                };
+              }
+              const asset = await assets.uploadDirect(principal.workspaceId, bytes, {
+                mediaType: args.mediaType,
+                idempotencyKey: args.idempotencyKey,
+                maxBytes: INLINE_UPLOAD_MAX_BYTES,
+              });
+              return result(asset);
+            } catch (error) {
+              return formatStatusError(error);
+            }
+          },
+        );
+
+        server.registerTool(
+          'upload_attachment',
+          {
+            ...writeTool('Import Chat Attachment', {
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: true,
+            }),
+            description:
+              'Hosted-chat file upload: ingest a chat-attached file supplied by the host via file.download_url directly into private workspace storage using OpenGen SSRF-safe public HTTPS import, returning a reusable assetKey without passing file bytes through LLM tokens.',
+            inputSchema: {
+              file: z
+                .object({
+                  download_url: z
+                    .string()
+                    .url()
+                    .max(8192)
+                    .describe('Host-supplied HTTPS download URL for the attached file.'),
+                  file_id: z.string().min(1).max(256).describe('Host attachment identifier.'),
+                  mime_type: z
+                    .string()
+                    .min(1)
+                    .max(128)
+                    .optional()
+                    .describe('Optional MIME type supplied by the host.'),
+                  file_name: z
+                    .string()
+                    .min(1)
+                    .max(255)
+                    .optional()
+                    .describe('Optional file name supplied by the host.'),
+                })
+                .describe('Hosted chat file reference parameter.'),
+              type: z
+                .enum(['image', 'video', 'audio'])
+                .describe('Expected media category ("image", "video", or "audio").'),
+              idempotencyKey: z
+                .string()
+                .min(1)
+                .max(200)
+                .describe('Stable caller-generated unique key (1–200 chars).'),
+            },
+            _meta: { 'openai/fileParams': ['file'] },
+          },
+          async ({ file, type, idempotencyKey }) =>
+            executeOperation(
+              'assets.create',
+              { source: 'url', url: file.download_url, type },
+              idempotencyKey,
+            ),
+        );
+
+        server.registerTool(
+          'delete_asset',
+          {
+            ...writeTool('Delete Workspace Asset', {
+              destructiveHint: true,
+              idempotentHint: true,
+              openWorldHint: false,
+            }),
+            description:
+              'Delete (tombstone) a workspace-owned input asset key, immediately blocking new admissions while preserving pins for any already-accepted generation. Destructive (requires generate scope).',
+            inputSchema: {
+              key: z
+                .string()
+                .min(1)
+                .max(300)
+                .describe(
+                  'Workspace-owned input asset key (e.g. "inputs/<workspace>/<uuid>.png").',
+                ),
+            },
+          },
+          async ({ key }) => executeOperation('assets.delete', { key }),
+        );
+
+        server.registerTool(
+          'purge_job_outputs',
+          {
+            ...writeTool('Purge Job Output Media', {
+              destructiveHint: true,
+              idempotentHint: true,
+              openWorldHint: false,
+            }),
+            description:
+              'Permanently purge archived private output media bytes for a terminal workspace generation job while preserving job metadata and billing history. Destructive (requires generate scope).',
+            inputSchema: {
+              id: z
+                .string()
+                .uuid()
+                .describe(
+                  'Terminal workspace generation job UUID whose retained outputs should be purged.',
+                ),
+            },
+          },
+          async ({ id }) => executeOperation('jobs.purgeOutputs', { id }),
+        );
+      }
+
+      const normalizedAccept = normalizeMcpAcceptHeader(request.raw.headers.accept);
+      setRawRequestHeader(request.raw, 'Accept', normalizedAccept);
+      const transport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+        enableJsonResponse: !useSseProgress,
+      });
+      await server.connect(transport);
+      // The transport hijacks the socket, bypassing Fastify's onSend cache/CORS hooks.
+      reply.raw.setHeader(
+        'Cache-Control',
+        useSseProgress ? 'private, no-store, no-transform' : 'no-store',
+      );
+      reply.raw.setHeader('Vary', 'Authorization');
+      if (useSseProgress) reply.raw.setHeader('X-Accel-Buffering', 'no');
+      for (const [key, value] of Object.entries(publicCorsHeaders(mcpPath) ?? {})) {
+        reply.raw.setHeader(key, value);
+      }
+      reply.hijack();
+      enforcePrivateMcpHeaders(reply.raw, { sse: useSseProgress, pathname: mcpPath });
+      reply.raw.once('close', () => {
+        void server.close();
+      });
+      await transport.handleRequest(request.raw, reply.raw, request.body);
+    };
+
+  app.post('/mcp', handleMcp('full'));
+  app.get('/mcp', async (_request, reply) =>
+    reply
+      .code(405)
+      .header('Allow', 'POST, OPTIONS')
+      .send({ error: 'Use Streamable HTTP POST /mcp.' }),
+  );
+  app.post('/mcp/readonly', handleMcp('readonly'));
+  app.get('/mcp/readonly', async (_request, reply) =>
+    reply
+      .code(405)
+      .header('Allow', 'POST, OPTIONS')
+      .send({ error: 'Use Streamable HTTP POST /mcp/readonly.' }),
+  );
+}

@@ -1,0 +1,1517 @@
+import {
+  catalog,
+  generationProfiles,
+  getModel,
+  getModelProvider,
+  getModelProviderModels,
+  getModelProviderSeries,
+  getSeries,
+  getSeriesDetail,
+  getSeriesForModel,
+  listRoutePricing,
+  modelProviders,
+  modelSeries,
+  seriesHref,
+  withRoutePrivacyDisclosure,
+} from '@media-router/catalog';
+import {
+  canonicalModelId,
+  operationLabel,
+  sortOperations,
+  type ModelProvider,
+  type ModelSeries,
+  type Operation,
+  type Rate,
+  type Route,
+  type RoutePricing,
+} from '@media-router/contracts';
+import { generationOperations } from '@media-router/contracts/generation';
+import {
+  DOC_PAGES,
+  buildModelConnectGuide,
+  buildOperationGuideLinks,
+  getDocBySlug,
+  getGuideBySlug,
+  listDocsBySection,
+  renderDocPageMarkdown,
+  renderModelConnectMarkdown,
+  renderWhenToUseOpenGenMarkdown,
+} from '@media-router/docs';
+import { buildBaselineEndpoints } from './docs/api/baseline';
+import {
+  AGENT_EVIDENCE_DATE,
+  AGENT_REVIEW_DATE,
+  agentClients,
+  findAgentClient,
+  type AgentClient,
+} from './docs/clients/clients';
+import { webEdition } from '@opengen/web-edition';
+import { canonicalUrl, siteOrigin } from './origin';
+import { formatRouteUnitPrice } from './route-pricing-comparison';
+import { buildSeriesPricingSummary } from './series-pricing-summary';
+
+const QVALUE_RE = /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/;
+
+const BYPASS_PREFIXES = [
+  '/v1',
+  '/api',
+  '/mcp',
+  '/oauth',
+  '/auth',
+  '/media',
+  '/.well-known',
+  '/webhooks',
+  '/_next',
+  '/agent-icons',
+  '/brand',
+  '/licenses',
+  '/playground-examples',
+] as const;
+
+const STATIC_ASSET_EXT_RE =
+  /\.(?:png|jpe?g|webp|svg|ico|gif|avif|woff2?|ttf|otf|eot|css|js|mjs|cjs|map|mp4|webm|ogg|mp3|wav|pdf)$/i;
+
+/** Native App Router `.md` route handlers that serve their own responses directly. */
+const NATIVE_APP_ROUTER_MD_ROUTES = new Set<string>([
+  '/skill.md',
+  '/privacy.md',
+  '/terms.md',
+  '/refunds.md',
+  '/data-processing.md',
+  '/subprocessors.md',
+]);
+
+/** Dedicated `/docs/*` static segments that must never be matched as generic `/docs/[slug]` pages. */
+const RESERVED_DOC_SLUGS = new Set<string>(['api', 'clients', 'guides', 'llms.txt']);
+
+export const KNOWN_STATIC_WEB_ROUTES = new Set<string>([
+  '/',
+  '/about',
+  '/about.md',
+  '/app',
+  '/app/activity',
+  '/app/apps',
+  ...(webEdition.features.billing ? ['/app/billing', '/billing'] : []),
+  '/app/keys',
+  ...(webEdition.features.teams ? ['/app/members'] : []),
+  '/app/providers',
+  '/app/workspaces',
+  '/companies',
+  '/contact',
+  '/contact.md',
+  '/dashboard',
+  '/docs',
+  '/docs.md',
+  '/docs/api',
+  '/docs/api.md',
+  '/docs/clients',
+  '/docs/clients.md',
+  '/docs/llms.txt',
+  ...(webEdition.features.feedback ? ['/feedback'] : []),
+  '/health',
+  '/llms-full.txt',
+  '/llms.txt',
+  '/models',
+  '/openapi.json',
+  '/operator',
+  '/playground',
+  '/playground/compare',
+  ...(webEdition.features.pricingPage ? ['/pricing', '/pricing.md'] : []),
+  '/providers',
+  '/providers.md',
+  '/robots.txt',
+  '/sitemap.xml',
+  '/skill.md',
+  '/start',
+  ...(webEdition.features.hostedLegal
+    ? [
+        '/data-processing',
+        '/data-processing.md',
+        '/legal-publication.json',
+        '/privacy',
+        '/privacy.md',
+        '/refunds',
+        '/refunds.md',
+        '/subprocessors',
+        '/subprocessors.md',
+        '/terms',
+        '/terms.md',
+      ]
+    : []),
+]);
+
+export const CLI_NPM_PACKAGE_URL = 'https://www.npmjs.com/package/@opengen-dev/cli';
+
+const API_TAG_ORDER = [
+  'models',
+  'pricing',
+  'generations',
+  'assets',
+  'webhooks',
+  'account',
+] as const;
+
+const API_TAG_LABELS: Record<string, string> = {
+  models: 'Models & Catalog',
+  pricing: 'Pricing & Cost Estimation',
+  generations: 'Generations & Jobs',
+  assets: 'Private Workspace Assets',
+  webhooks: 'Per-Request Ed25519 Webhooks',
+  account: 'Account, Analytics & Health',
+};
+
+function escapeMdCell(value: string): string {
+  return value
+    .replace(/\\/g, '\\\\')
+    .replace(/\|/g, '\\|')
+    .replace(/\s*\r?\n\s*/g, ' ')
+    .trim();
+}
+
+function normalizeOrigin(origin?: string): string {
+  return (origin ?? siteOrigin()).replace(/\/$/, '');
+}
+
+function resolveHref(href: string, origin: string): string {
+  if (/^https?:\/\//i.test(href)) return href;
+  if (href.startsWith('/')) return `${origin}${href}`;
+  return `${origin}/${href}`;
+}
+
+function inferCodeLanguage(code: string): string {
+  const trimmed = code.trim();
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) return 'json';
+  if (trimmed.startsWith('mcp_servers:')) return 'yaml';
+  if (trimmed.startsWith('[mcp_servers.')) return 'toml';
+  return 'bash';
+}
+
+function parseOptionalOperation(raw: string | null | undefined): Operation | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  return (generationOperations as readonly string[]).includes(trimmed)
+    ? (trimmed as Operation)
+    : undefined;
+}
+
+/**
+ * Returns true only when the client explicitly requests `text/markdown` with a
+ * positive q-value at least as high as its preference for `text/html` (per RFC 9110).
+ * Wildcards (`*\/*`, `text/*`), browser HTML defaults, omitted headers, and `q=0` return false.
+ */
+export function prefersMarkdown(acceptHeader: string | null | undefined): boolean {
+  if (!acceptHeader) return false;
+
+  let markdownQ: number | undefined;
+  let exactHtmlQ: number | undefined;
+  let textWildcardQ: number | undefined;
+  let anyWildcardQ: number | undefined;
+
+  for (const rawRange of acceptHeader.split(',')) {
+    const parts = rawRange.split(';').map((part) => part.trim());
+    const mediaType = parts[0]?.toLowerCase();
+    if (!mediaType) continue;
+
+    let q = 1;
+    let valid = true;
+    for (let i = 1; i < parts.length; i += 1) {
+      const param = parts[i];
+      if (!param) continue;
+      const eq = param.indexOf('=');
+      if (eq === -1) continue;
+      const key = param.slice(0, eq).trim().toLowerCase();
+      if (key !== 'q') continue;
+      const rawValue = param.slice(eq + 1).trim();
+      if (!QVALUE_RE.test(rawValue)) {
+        valid = false;
+        break;
+      }
+      q = Number(rawValue);
+      break;
+    }
+    if (!valid) continue;
+
+    if (mediaType === 'text/markdown') {
+      markdownQ = markdownQ === undefined ? q : Math.max(markdownQ, q);
+    } else if (mediaType === 'text/html') {
+      exactHtmlQ = exactHtmlQ === undefined ? q : Math.max(exactHtmlQ, q);
+    } else if (mediaType === 'text/*') {
+      textWildcardQ = textWildcardQ === undefined ? q : Math.max(textWildcardQ, q);
+    } else if (mediaType === '*/*') {
+      anyWildcardQ = anyWildcardQ === undefined ? q : Math.max(anyWildcardQ, q);
+    }
+  }
+
+  if (markdownQ === undefined || markdownQ <= 0) return false;
+
+  const effectiveHtmlQ = exactHtmlQ ?? textWildcardQ ?? anyWildcardQ ?? 0;
+  return markdownQ >= effectiveHtmlQ;
+}
+
+export function isBypassedPath(pathname: string): boolean {
+  for (const prefix of BYPASS_PREFIXES) {
+    if (pathname === prefix || pathname.startsWith(`${prefix}/`)) return true;
+  }
+  if (/(?:^|\/)(?:opengraph-image|twitter-image)(?:\/|$)/i.test(pathname)) return true;
+  return STATIC_ASSET_EXT_RE.test(pathname);
+}
+
+export function appendVaryToken(headers: Headers, token: string): void {
+  const existing = headers.get('Vary');
+  if (!existing) {
+    headers.set('Vary', token);
+    return;
+  }
+  const tokens = existing
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  if (tokens.some((entry) => entry.toLowerCase() === token.toLowerCase())) return;
+  headers.set('Vary', [...tokens, token].join(', '));
+}
+
+export interface MarkdownRouteMatch {
+  explicitMd: boolean;
+  canonicalPath: string;
+  render: () => string;
+}
+
+export type EdgeQueryResolution =
+  { type: 'pass' } | { type: 'redirect'; destination: string } | { type: 'not-found' };
+
+/**
+ * Resolves retired homepage query shortcuts (`/?view=`, `/?model=`, `/?route=`) at the edge
+ * so the canonical `/` page can stay statically prerendered and CDN-cached.
+ */
+export function resolveLegacyHomeQuery(searchParams: URLSearchParams): EdgeQueryResolution {
+  if (!searchParams.has('view') && !searchParams.has('model') && !searchParams.has('route')) {
+    return { type: 'pass' };
+  }
+  const views = searchParams.getAll('view');
+  const models = searchParams.getAll('model');
+  const routes = searchParams.getAll('route');
+
+  if (views.includes('playground') || searchParams.has('route')) {
+    if (models.length > 1 || routes.length > 1) return { type: 'not-found' };
+    const target = new URLSearchParams();
+    const model = models[0];
+    const route = routes[0];
+    if (model) target.set('model', canonicalModelId(model));
+    if (route) target.set('route', route);
+    return {
+      type: 'redirect',
+      destination: `/playground${target.size ? `?${target}` : ''}`,
+    };
+  }
+
+  if (searchParams.has('model')) {
+    if (models.length !== 1) return { type: 'not-found' };
+    const modelId = canonicalModelId(models[0]!);
+    if (!catalog.models.some((model) => model.id === modelId)) return { type: 'not-found' };
+    const canonical = seriesHref(modelId);
+    if (!canonical) return { type: 'not-found' };
+    return { type: 'redirect', destination: canonical };
+  }
+
+  return { type: 'redirect', destination: '/models' };
+}
+
+/**
+ * Validates and canonicalizes `?variant=` on HTML model series routes at the edge
+ * so canonical `/[provider]/[series]` pages stay statically prerendered and CDN-cached.
+ */
+export function resolveSeriesVariantQuery(
+  pathname: string,
+  searchParams: URLSearchParams,
+): EdgeQueryResolution {
+  if (!searchParams.has('variant')) return { type: 'pass' };
+  const normalized =
+    pathname.endsWith('/') && pathname.length > 1 ? pathname.slice(0, -1) : pathname;
+  const rawSegments = normalized.slice(1).split('/');
+  if (rawSegments.length !== 2 || rawSegments.some((segment) => segment.length === 0)) {
+    return { type: 'pass' };
+  }
+  let segments: [string, string];
+  try {
+    segments = [decodeURIComponent(rawSegments[0]!), decodeURIComponent(rawSegments[1]!)];
+  } catch {
+    return { type: 'pass' };
+  }
+  if (segments[1].endsWith('.md')) return { type: 'pass' };
+  const series = getSeries(`${segments[0]}/${segments[1]}`);
+  if (!series || !getModelProvider(series.providerId)) return { type: 'pass' };
+
+  const variants = searchParams.getAll('variant');
+  if (variants.length !== 1) return { type: 'not-found' };
+  const rawVariant = variants[0]!;
+  const canonicalVariant = canonicalModelId(rawVariant);
+  if (!series.modelIds.includes(canonicalVariant)) return { type: 'not-found' };
+  if (rawVariant !== canonicalVariant) {
+    const destination = seriesHref(canonicalVariant);
+    if (!destination) return { type: 'not-found' };
+    const targetUrl = new URL(destination, 'https://opengen.dev');
+    const operation = searchParams.get('operation');
+    if (operation) targetUrl.searchParams.set('operation', operation);
+    return { type: 'redirect', destination: `${targetUrl.pathname}${targetUrl.search}` };
+  }
+  return { type: 'pass' };
+}
+
+/**
+ * Returns the canonical permanent redirect destination for retired legacy paths
+ * (`/agents`, `/agents/:client`, `/guides/image-to-video`, and their `.md` twins),
+ * or `null` for non-legacy paths and unknown legacy slugs.
+ */
+export function resolveLegacyRedirect(pathname: string): string | null {
+  if (!pathname.startsWith('/') || pathname.startsWith('//') || pathname.endsWith('.md/')) {
+    return null;
+  }
+  const normalized =
+    pathname.endsWith('/') && pathname.length > 1 ? pathname.slice(0, -1) : pathname;
+  if (normalized === '/agents') return '/docs/clients';
+  if (normalized === '/agents.md') return '/docs/clients.md';
+  if (normalized === '/guides/image-to-video') return '/docs/guides/image-to-video';
+  if (normalized === '/guides/image-to-video.md') return '/docs/guides/image-to-video.md';
+
+  if (normalized.startsWith('/agents/')) {
+    const rest = normalized.slice('/agents/'.length);
+    if (!rest || rest.includes('/')) return null;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(rest);
+    } catch {
+      return null;
+    }
+    const isMd = decoded.endsWith('.md');
+    const slug = isMd ? decoded.slice(0, -3) : decoded;
+    if (slug && findAgentClient(slug)) {
+      return isMd ? `/docs/clients/${slug}.md` : `/docs/clients/${slug}`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolves a web pathname to a Markdown-capable route (either an explicit `.md` twin
+ * or an HTML route that supports `Accept: text/markdown` negotiation).
+ * Returns `null` for native App Router `.md` route handlers (e.g. `/skill.md`, `/privacy.md`),
+ * non-Markdown web routes, retired paths (`/agents*`, `/guides/*`), or unknown paths.
+ */
+export function resolveMarkdownRoute(
+  pathname: string,
+  searchParams?: URLSearchParams,
+): MarkdownRouteMatch | null {
+  if (!pathname.startsWith('/') || pathname.startsWith('//')) return null;
+  if (pathname === '/') {
+    return { explicitMd: false, canonicalPath: '/', render: () => renderHomeMarkdown() };
+  }
+  if (pathname.endsWith('.md/')) return null;
+
+  const normalized = pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
+  if (NATIVE_APP_ROUTER_MD_ROUTES.has(normalized)) return null;
+
+  const rawSegments = normalized.slice(1).split('/');
+  if (rawSegments.some((segment) => segment.length === 0)) return null;
+
+  let segments: string[];
+  try {
+    segments = rawSegments.map((segment) => decodeURIComponent(segment));
+  } catch {
+    return null;
+  }
+
+  const lastSegment = segments[segments.length - 1]!;
+  let explicitMd = false;
+  if (lastSegment.endsWith('.md')) {
+    if (lastSegment.length <= 3) return null;
+    explicitMd = true;
+    segments = [...segments.slice(0, -1), lastSegment.slice(0, -3)];
+  }
+
+  if (segments.length === 1) {
+    const [first] = segments as [string];
+    if (first === 'docs') {
+      return { explicitMd, canonicalPath: '/docs', render: () => renderDocsHubMarkdown() };
+    }
+    if (first === 'about') {
+      return { explicitMd, canonicalPath: '/about', render: () => renderAboutMarkdown() };
+    }
+    if (first === 'contact') {
+      return { explicitMd, canonicalPath: '/contact', render: () => renderContactMarkdown() };
+    }
+    if (first === 'providers') {
+      return {
+        explicitMd,
+        canonicalPath: '/providers',
+        render: () => renderProvidersDirectoryMarkdown(),
+      };
+    }
+    if (first === 'pricing') {
+      const renderPricing = webEdition.features.pricingPage
+        ? webEdition.renderPricingMarkdown
+        : undefined;
+      return renderPricing
+        ? { explicitMd, canonicalPath: '/pricing', render: () => renderPricing() }
+        : null;
+    }
+    const provider = getModelProvider(first);
+    if (provider) {
+      return {
+        explicitMd,
+        canonicalPath: `/${provider.id}`,
+        render: () => renderProviderMarkdown(provider),
+      };
+    }
+    return null;
+  }
+
+  if (segments.length === 2) {
+    const [first, second] = segments as [string, string];
+    if (first === 'docs') {
+      if (second === 'api') {
+        return {
+          explicitMd,
+          canonicalPath: '/docs/api',
+          render: () => renderApiReferenceMarkdown(),
+        };
+      }
+      if (second === 'clients') {
+        return {
+          explicitMd,
+          canonicalPath: '/docs/clients',
+          render: () => renderClientsIndexMarkdown(),
+        };
+      }
+      if (RESERVED_DOC_SLUGS.has(second)) return null;
+      const page = getDocBySlug(second);
+      if (page) {
+        return {
+          explicitMd,
+          canonicalPath: page.frontmatter.path,
+          render: () => renderDocPageMarkdown(page, siteOrigin()),
+        };
+      }
+      return null;
+    }
+
+    const id = `${first}/${second}`;
+    const series = getSeries(id);
+    if (series && getModelProvider(series.providerId)) {
+      const rawVariant = searchParams?.get('variant')?.trim();
+      const rawOperation = parseOptionalOperation(searchParams?.get('operation'));
+      if (rawVariant) {
+        const canonicalVariant = canonicalModelId(rawVariant);
+        if (!series.modelIds.includes(canonicalVariant)) {
+          return null;
+        }
+        return {
+          explicitMd,
+          canonicalPath: `/${series.id}`,
+          render: () =>
+            renderSeriesMarkdown(
+              series,
+              siteOrigin(),
+              canonicalVariant,
+              rawVariant !== canonicalVariant ? rawVariant : undefined,
+              rawOperation,
+            ),
+        };
+      }
+      return {
+        explicitMd,
+        canonicalPath: `/${series.id}`,
+        render: () =>
+          renderSeriesMarkdown(series, siteOrigin(), undefined, undefined, rawOperation),
+      };
+    }
+    const exact = getModel(id);
+    if (exact && seriesHref(exact.id)) {
+      const parentSeries = getSeriesForModel(exact.id);
+      if (parentSeries) {
+        const rawOperation = parseOptionalOperation(searchParams?.get('operation'));
+        return {
+          explicitMd,
+          canonicalPath: `/${parentSeries.id}`,
+          render: () =>
+            renderSeriesMarkdown(
+              parentSeries,
+              siteOrigin(),
+              exact.id,
+              id !== exact.id ? id : undefined,
+              rawOperation,
+            ),
+        };
+      }
+    }
+    return null;
+  }
+
+  if (segments.length === 3) {
+    const [first, second, third] = segments as [string, string, string];
+    if (first === 'docs' && second === 'guides') {
+      const guide = getGuideBySlug(third);
+      if (guide) {
+        return {
+          explicitMd,
+          canonicalPath: guide.frontmatter.path,
+          render: () => renderDocPageMarkdown(guide, siteOrigin()),
+        };
+      }
+      return null;
+    }
+    if (first === 'docs' && second === 'clients') {
+      const client = findAgentClient(third);
+      if (client) {
+        return {
+          explicitMd,
+          canonicalPath: `/docs/clients/${client.slug}`,
+          render: () => renderClientDetailMarkdown(client),
+        };
+      }
+      return null;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Checks whether `pathname` resolves to a valid Next.js web route (static page,
+ * route handler, `/app/*` workspace route, `/docs/**` + `.md` twins, `/about` + `.md`,
+ * `/contact` + `.md`, `/[provider]` + `.md`, or `/[provider]/[series]` + `.md`
+ * including exact model IDs and legacy aliases that resolve to canonical series pages).
+ * Retired paths (`/agents*`, `/guides/*`) return `false` so agent requests get clean 404 Markdown.
+ */
+export function isKnownWebRoute(pathname: string, searchParams?: URLSearchParams): boolean {
+  if (!pathname.startsWith('/') || pathname.startsWith('//')) return false;
+  if (pathname === '/') return true;
+  if (pathname.endsWith('.md/')) return false;
+
+  const normalized = pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
+  if (KNOWN_STATIC_WEB_ROUTES.has(normalized)) return true;
+
+  return resolveMarkdownRoute(pathname, searchParams) !== null;
+}
+
+function collectPositiveRates(pricing: RoutePricing): Array<{
+  resolution: string;
+  quality?: string;
+  operation?: Operation;
+  unit: Rate['unit'];
+  usdMicros: number;
+  approximate: boolean;
+}> {
+  const collected: Array<{
+    resolution: string;
+    quality?: string;
+    operation?: Operation;
+    unit: Rate['unit'];
+    usdMicros: number;
+    approximate: boolean;
+  }> = [];
+  const seen = new Set<string>();
+
+  const pushRate = (item: {
+    resolution: string;
+    quality?: string;
+    operation?: Operation;
+    unit: Rate['unit'];
+    usdMicros: number;
+    approximate: boolean;
+  }) => {
+    if (!Number.isSafeInteger(item.usdMicros) || item.usdMicros <= 0) return;
+    const key = [
+      item.resolution.toLowerCase(),
+      item.quality ?? '',
+      item.operation ?? '',
+      item.unit,
+      item.usdMicros,
+      item.approximate ? 'approx' : 'exact',
+    ].join('|');
+    if (seen.has(key)) return;
+    seen.add(key);
+    collected.push(item);
+  };
+
+  for (const rate of pricing.rates) {
+    pushRate({
+      resolution: rate.resolution,
+      operation: rate.operation,
+      unit: rate.unit,
+      usdMicros: rate.usdMicros,
+      approximate: false,
+    });
+  }
+
+  for (const rate of pricing.publishedPricing?.outputRates ?? []) {
+    pushRate({
+      resolution: rate.resolution,
+      quality: rate.quality,
+      operation: rate.operation,
+      unit: rate.unit,
+      usdMicros: rate.usdMicros,
+      approximate: Boolean(rate.approximate),
+    });
+  }
+
+  if (collected.length === 0 && pricing.operationPricing) {
+    for (const [op, override] of Object.entries(pricing.operationPricing)) {
+      for (const rate of override?.publishedPricing?.outputRates ?? []) {
+        pushRate({
+          resolution: rate.resolution,
+          quality: rate.quality,
+          operation: rate.operation ?? (op as Operation),
+          unit: rate.unit,
+          usdMicros: rate.usdMicros,
+          approximate: Boolean(rate.approximate),
+        });
+      }
+    }
+  }
+
+  return collected;
+}
+
+function formatRoutePricingSummary(pricing: RoutePricing): string {
+  const rates = collectPositiveRates(pricing);
+  if (rates.length === 0) {
+    if (pricing.publishedPricing?.summary) {
+      return `Unknown (${pricing.publishedPricing.summary})`;
+    }
+    return 'Unknown';
+  }
+
+  const formatted = rates.map((rate) => {
+    const scopeParts = [
+      rate.resolution || null,
+      rate.quality ?? null,
+      rate.operation && pricing.operations.length > 1 ? rate.operation : null,
+    ].filter(Boolean);
+    const price = formatRouteUnitPrice(rate.usdMicros, rate.unit, rate.approximate);
+    return scopeParts.length > 0 ? `${scopeParts.join(' ')}: ${price}` : price;
+  });
+
+  if (formatted.length <= 4) {
+    return formatted.join('; ');
+  }
+  return `${formatted.slice(0, 3).join('; ')} (+${formatted.length - 3} more in /v1/pricing)`;
+}
+
+function formatLowestModelPrice(modelId: string): string {
+  const pricingEntries = listRoutePricing({ modelId }, catalog);
+  const allRates = pricingEntries.flatMap((entry) => collectPositiveRates(entry));
+  if (allRates.length === 0) return 'Unknown';
+  const units = new Set(allRates.map((rate) => rate.unit));
+  if (units.size !== 1) return 'Varies by billing unit';
+  let best = allRates[0]!;
+  for (const candidate of allRates.slice(1)) {
+    if (
+      candidate.usdMicros < best.usdMicros ||
+      (candidate.usdMicros === best.usdMicros && !candidate.approximate && best.approximate)
+    ) {
+      best = candidate;
+    }
+  }
+  return `From ${formatRouteUnitPrice(best.usdMicros, best.unit, best.approximate)}`;
+}
+
+function formatPrivacyCell(route: Route): string {
+  const { privacyDisclosure: privacy } = withRoutePrivacyDisclosure(route, catalog);
+  const processing = privacy.processingRegions.value?.length
+    ? privacy.processingRegions.value.join(', ')
+    : 'Unknown';
+  const storage = privacy.storageRegions.value?.length
+    ? privacy.storageRegions.value.join(', ')
+    : 'Unknown';
+  const zdr =
+    privacy.zeroDataRetention.value === null ? 'Unknown' : String(privacy.zeroDataRetention.value);
+  const controls: string[] = [];
+  if (privacy.controls.payloadHistoryOptOut.value === true) {
+    controls.push('X-Fal-Store-IO: 0 opt-out');
+  }
+  if (privacy.controls.outputExpiryControl.value === true) {
+    controls.push('output expiry control');
+  }
+  if (privacy.controls.privateOutputAcl.value === true) {
+    controls.push('private output ACL');
+  }
+  const controlText = controls.length > 0 ? `; Controls: ${controls.join(', ')} (not ZDR)` : '';
+  return `Processing: ${processing}; Storage: ${storage}; ZDR: ${zdr}${controlText}`;
+}
+
+export function renderHomeMarkdown(origin?: string): string {
+  const base = normalizeOrigin(origin);
+  return `# OpenGen
+
+> Open-source (Apache-2.0), purely pay-as-you-go API and MCP gateway for image, video, and audio generation models (Seedance, GPT Image, Nano Banana, MiniMax, Gemini, Kling, Wan, Seedream, FLUX, and more) — no subscription, 0% markup on direct routes. Compare official providers (BytePlus, Google Gemini, OpenAI, Black Forest Labs / BFL, Alibaba Cloud, MiniMax, Kling AI, xAI) and multi-model aggregators (fal, Replicate, Runway, Pika) on source-linked published pricing and observed latency and reliability (keeping unknown rates and unmeasured metrics explicit).
+
+## Agent Prompt
+
+\`\`\`text
+Use OpenGen at ${base} (AI index: ${base}/llms.txt, Docs index: ${base}/docs/llms.txt, OpenAPI: ${base}/openapi.json). Start with read-only discovery via ${base}/mcp/readonly (zero auth) or GET ${base}/v1/models and GET ${base}/v1/models/{provider}/{model}. Run POST ${base}/v1/pricing/estimate or MCP estimate_cost, confirm the exact model, regional route, and spend cap with the user, and always persist a unique Idempotency-Key before calling POST ${base}/v1/generations.
+\`\`\`
+
+## When to use OpenGen
+
+- **Compare published prices to find the cheapest provider before spending:** inspect exact model variants, available published rates (with unknown or usage-dependent tariffs kept explicit), endpoint regions, inference scopes, storage residency disclosures, billing units, and dated source links across providers in one place.
+- **Pay strictly as you go — no subscription or seat fees:** run stateless dry-run estimates with \`POST /v1/pricing/estimate\` or MCP \`estimate_cost\`, ${
+    webEdition.features.billing
+      ? 'then fund prepaid USD credit (upfront card processing fees shown before checkout) or use BYOK at 0% direct markup.'
+      : 'then connect your own provider keys (BYOK) on your self-hosted gateway at 0% direct markup.'
+  }
+- **Run exact image, video, and audio variants across providers with one schema:** call different serving providers using one canonical \`{ modelId, operation, input }\` contract, durable job IDs, and idempotent resume.
+- **Manage private workspace inputs and outputs:** upload, import, reuse, list, and delete workspace-private assets (\`/v1/assets\`) and retrieve outputs via first-party expiring \`/media\` capability URLs (all user generations stay private; there is no public gallery).
+- **Track workspace spend and latency:** query spend, job counts, and observed latency cohorts with \`GET /v1/analytics\` or MCP \`analytics\`.
+
+## Public Developer REST API (24 endpoints across 6 tags)
+
+Full OpenAPI 3.1 specification: [${base}/openapi.json](${base}/openapi.json) · Markdown Reference: [${base}/docs/api.md](${base}/docs/api.md) · Health check: [${base}/health](${base}/health)
+
+- **Models:** \`GET /v1/models\` (slim catalog by default; pass \`?expand=schemas\` for full input schemas), \`GET /v1/models/{provider}/{model}\` (single-call schemas, series, regional routes, privacy disclosures, and pricing), \`GET /v1/models/schema\`, \`GET /v1/collections\`, \`GET /v1/collections/{slug}\`, \`GET /v1/routes\`
+- **Pricing:** \`GET /v1/pricing\`, \`POST /v1/pricing/estimate\`
+- **Generations:** \`POST /v1/generations\` (requires \`Idempotency-Key\`; supports \`Prefer: wait\`), \`GET /v1/generations\`, \`GET /v1/generations/lookup\`, \`GET /v1/generations/{id}\`, \`GET /v1/generations/{id}/status\`, \`GET /v1/generations/{id}/events\` (SSE), \`POST /v1/generations/{id}/cancel\`, \`DELETE /v1/generations/{id}/outputs\`
+- **Assets:** \`POST /v1/assets\` (multipart, base64, HTTPS import, owned output reuse, or presigned PUT <= 100 MiB), \`POST /v1/assets/complete\`, \`GET /v1/assets\` (\`?key=\` to inspect one), \`DELETE /v1/assets?key=\`
+- **Webhooks:** per-request \`webhookUrl\` and \`webhookEvents\` on \`POST /v1/generations\`, verified with Ed25519 keys from \`GET /.well-known/webhook-jwks.json\`
+- **Account:** \`GET /v1/balance\`, \`GET /v1/analytics\`, \`GET /health\` (plus internal \`GET /v1/doctor\` for workspace readiness)
+
+## MCP Servers & CLI
+
+- **Zero-auth Read-Only MCP:** [${base}/mcp/readonly](${base}/mcp/readonly) — try read-only model/pricing discovery with zero login (4 public tools when unauthenticated: \`find_models\`, \`get_model\`, \`estimate_cost\`, \`search_docs\`, plus public \`opengen://\` resources); supply a \`read\` token or OAuth grant to unlock all 9 read-only tools (\`balance\`, \`analytics\`, \`job_get\`, \`jobs_list\`, \`assets_list\`; unauthenticated calls to workspace-private tools return HTTP \`401\` with RFC 9728 \`WWW-Authenticate\` metadata).
+- **Full MCP (OAuth 2.1 DCR + PKCE or Bearer key):** [${base}/mcp](${base}/mcp) — 15 focused typed tools adding \`generate\`, \`job_cancel\`, \`purge_job_outputs\`, \`upload_asset\`, \`upload_attachment\`, and \`delete_asset\`.
+- **Portable CLI (npm):** [@opengen-dev/cli](${CLI_NPM_PACKAGE_URL}) — Node 22.12+ CLI with browser PKCE login and offline bundle support.
+
+## Key Links
+
+- [AI Index (llms.txt)](${base}/llms.txt)
+- [Documentation Index (docs/llms.txt)](${base}/docs/llms.txt)
+- [Full Documentation Corpus (llms-full.txt)](${base}/llms-full.txt)
+- [Installable Agent Skill (skill.md)](${base}/skill.md)
+- [OpenAPI 3.1 Specification](${base}/openapi.json)
+- [Documentation Hub](${base}/docs) ([Markdown](${base}/docs.md))
+- [Interactive API Reference](${base}/docs/api) ([Markdown](${base}/docs/api.md))
+- [Agent Clients & Setup Evidence](${base}/docs/clients) ([Markdown](${base}/docs/clients.md))
+- [Image-to-Video Guide](${base}/docs/guides/image-to-video) ([Markdown](${base}/docs/guides/image-to-video.md))
+- [Model Catalog](${base}/models)
+- [Model Providers](${base}/providers) ([Markdown](${base}/providers.md))${
+    webEdition.features.pricingPage
+      ? `\n- [Pricing & BYOK](${base}/pricing) ([Markdown](${base}/pricing.md))`
+      : ''
+  }
+- [About OpenGen](${base}/about) ([Markdown](${base}/about.md))
+- [Contact OpenGen](${base}/contact) ([Markdown](${base}/contact.md))
+- [Sitemap](${base}/sitemap.xml)
+
+## Evidence & Safety
+
+Documented catalog routes are not claims of configured credentials or live verification; unknown prices and metrics stay unknown, never zero or 100%. Endpoint region, inference scope, and data residency are distinct concepts. Submit paid work once with a saved \`Idempotency-Key\`, persist the returned job ID, and resume read-only if acceptance is uncertain.
+`;
+}
+
+export function renderDocsHubMarkdown(origin?: string): string {
+  const base = normalizeOrigin(origin);
+  const gettingStarted = listDocsBySection('getting-started');
+  const concepts = listDocsBySection('concepts');
+  const guides = listDocsBySection('guides');
+  const reference = listDocsBySection('reference');
+
+  const formatDocList = (pages: typeof DOC_PAGES) =>
+    pages.length > 0
+      ? pages
+          .map(
+            (page) =>
+              `- [${page.frontmatter.h1}](${base}${page.frontmatter.path}.md) ([HTML](${base}${page.frontmatter.path})): ${page.frontmatter.summary}`,
+          )
+          .join('\n')
+      : '- No pages compiled in this section yet.';
+
+  return `# OpenGen Documentation
+
+> Single-source developer documentation for OpenGen’s 24-endpoint Public Developer REST API, 15-tool MCP server (plus zero-auth \`/mcp/readonly\`), all 10 catalog media operations, Ed25519 webhooks, and self-hosting. Every documentation page has a clean \`.md\` twin and supports \`Accept: text/markdown\`.
+
+## Agent Prompt
+
+\`\`\`text
+Read the OpenGen documentation index at ${base}/docs/llms.txt (or the full single-file corpus at ${base}/llms-full.txt) and the OpenAPI 3.1 spec at ${base}/openapi.json. For task workflows, fetch the matching /docs/guides/<operation>.md guide first, inspect the exact model with GET ${base}/v1/models/{provider}/{model} or MCP get_model, verify spend with estimate_cost, and confirm the route and maxCostMicros budget before submitting with a persisted Idempotency-Key.
+\`\`\`
+
+## Machine-Readable Indexes
+
+- [Docs AI Index (docs/llms.txt)](${base}/docs/llms.txt)
+- [Full Documentation Corpus (llms-full.txt)](${base}/llms-full.txt)
+- [Site AI Index (llms.txt)](${base}/llms.txt)
+- [Installable Agent Skill (skill.md)](${base}/skill.md)
+- [OpenAPI 3.1 Specification (openapi.json)](${base}/openapi.json)
+
+## Getting Started
+
+${formatDocList(gettingStarted)}
+
+## Core Concepts
+
+${formatDocList(concepts)}
+
+## Operation & Platform Guides
+
+${formatDocList(guides)}
+
+## Agent Clients & Setup Evidence
+
+- [All Agent Clients & Verification Matrix](${base}/docs/clients.md) ([HTML](${base}/docs/clients)): Setup instructions, OAuth/CLI snippets, and dated verification evidence across ${agentClients.length} clients.
+${agentClients.map((client) => `- [${client.name}](${base}/docs/clients/${client.slug}.md) ([HTML](${base}/docs/clients/${client.slug})): ${client.summary}`).join('\n')}
+
+## Reference
+
+- [Public Developer API Reference (24 endpoints)](${base}/docs/api.md) ([Interactive HTML](${base}/docs/api)): All 24 OpenAPI 3.1 endpoints across 6 tags with auth, idempotency, rate-limit, and raw-HTTP guidance.
+${formatDocList(reference)}
+`;
+}
+
+export function renderClientsIndexMarkdown(origin?: string): string {
+  const base = normalizeOrigin(origin);
+  const matrixRows = agentClients
+    .map((client) => {
+      const status = client.verification ? client.verification.badge : 'Documented only';
+      const evidence = client.verification
+        ? client.verification.matrixEvidence
+        : `Documentation reviewed ${client.reviewedAt ?? AGENT_REVIEW_DATE}; live connection not yet verified`;
+      return `| [${escapeMdCell(client.name)}](${base}/docs/clients/${client.slug}.md) | ${escapeMdCell(client.kind)} | ${escapeMdCell(client.approach)} | ${escapeMdCell(status)} | ${escapeMdCell(evidence)} |`;
+    })
+    .join('\n');
+
+  return `# Agent Clients & Setup Evidence
+
+> Connect hosted assistants, local coding agents, and shell runtimes to OpenGen via remote HTTP MCP (OAuth 2.1 DCR + PKCE), zero-auth read-only MCP (\`/mcp/readonly\`), or \`@opengen-dev/cli\`. Latest live verification evidence recorded ${AGENT_EVIDENCE_DATE}; primary client documentation reviewed ${AGENT_REVIEW_DATE}. Documentation is not a live interoperability guarantee.
+
+${renderWhenToUseOpenGenMarkdown(base)}
+
+## Agent Prompt
+
+\`\`\`text
+Help the user connect their current AI assistant or coding agent to OpenGen at ${base}. Inspect the client-specific guide at ${base}/docs/clients/<client>.md (or ${base}/docs/clients.md), verify whether the client supports remote HTTP MCP with OAuth 2.1 DCR + PKCE (${base}/mcp), zero-auth read-only discovery (${base}/mcp/readonly), or the portable npm CLI (@opengen-dev/cli). Never paste API keys into chat or checked-in files, and run a read-only balance / doctor check before proposing any paid generation.
+\`\`\`
+
+## Support & Verification Matrix
+
+| Client | Kind | Integration Approach | Verification Status | Dated Evidence |
+| --- | --- | --- | --- | --- |
+${matrixRows}
+
+## Individual Client Setup Guides
+
+${agentClients
+  .map(
+    (client) =>
+      `- [${client.name}](${base}/docs/clients/${client.slug}.md) ([HTML](${base}/docs/clients/${client.slug})) — ${client.summary}`,
+  )
+  .join('\n')}
+
+## Related Links
+
+- [MCP Integration Guide](${base}/docs/mcp.md)
+- [Quickstart Guide](${base}/docs/quickstart.md)
+- [Installable Skill (skill.md)](${base}/skill.md)
+- [OpenGen CLI on npm](${CLI_NPM_PACKAGE_URL})
+`;
+}
+
+export function renderClientDetailMarkdown(client: AgentClient, origin?: string): string {
+  const base = normalizeOrigin(origin);
+  const reviewedAt = client.reviewedAt ?? AGENT_REVIEW_DATE;
+  const verificationStatus = client.verification
+    ? client.verification.badge
+    : 'DOCUMENTED ONLY (LIVE INTEROPERABILITY UNVERIFIED)';
+  const primarySnippet = client.snippet?.(base);
+  const secondarySnippet = client.secondarySnippet?.(base);
+  const sourceHref = resolveHref(client.source.url, base);
+
+  const snippetSections: string[] = [];
+  if (primarySnippet) {
+    snippetSections.push(
+      `### ${primarySnippet.label}\n\n\`\`\`${inferCodeLanguage(primarySnippet.code)}\n${primarySnippet.code}\n\`\`\``,
+    );
+  }
+  if (secondarySnippet) {
+    snippetSections.push(
+      `### ${secondarySnippet.label}\n\n\`\`\`${inferCodeLanguage(secondarySnippet.code)}\n${secondarySnippet.code}\n\`\`\``,
+    );
+  }
+
+  const lines: string[] = [
+    `# ${client.name} — OpenGen Setup`,
+    '',
+    `> ${client.summary}`,
+    '',
+    `- **Client kind:** ${client.kind}`,
+    `- **Integration approach:** ${client.approach}`,
+    `- **Verification status:** ${verificationStatus}`,
+    `- **Reviewed:** ${reviewedAt}`,
+    `- **Canonical HTML:** ${base}/docs/clients/${client.slug}`,
+    `- **Source reference:** [${client.source.label}](${sourceHref})`,
+    '',
+    '## Agent Prompt',
+    '',
+    '```text',
+    `Walk the user through connecting ${client.name} to OpenGen (${base}/mcp for authenticated read+generate OAuth, ${base}/mcp/readonly for zero-auth catalog discovery, or @opengen-dev/cli for shell workflows) following ${base}/docs/clients/${client.slug}.md. Review configuration commands before running them, keep credentials out of prompts and version control, and verify read-only access (balance / find_models / opengen doctor) before proposing any paid generation.`,
+    '```',
+    '',
+    '## Setup Steps',
+    '',
+    ...client.steps.map((step, index) => `${index + 1}. ${step}`),
+  ];
+
+  if (snippetSections.length > 0) {
+    lines.push('', '## Configuration & Commands', '', snippetSections.join('\n\n'));
+  }
+
+  lines.push('', '## Verification Evidence & Cautions', '');
+  if (client.verification) {
+    lines.push(`**Recorded evidence (${reviewedAt}):** ${client.verification.detailEvidence}`, '');
+  }
+  lines.push(
+    `**Important boundaries:** ${client.caution}`,
+    '',
+    '## Related Links',
+    '',
+    `- [All Agent Clients & Support Matrix](${base}/docs/clients.md)`,
+    `- [MCP Integration Guide](${base}/docs/mcp.md)`,
+    `- [Quickstart Guide](${base}/docs/quickstart.md)`,
+    `- [Installable Skill (skill.md)](${base}/skill.md)`,
+    `- [AI Index (llms.txt)](${base}/llms.txt)`,
+    '',
+  );
+
+  return lines.join('\n');
+}
+
+export function renderApiReferenceMarkdown(origin?: string): string {
+  const base = normalizeOrigin(origin);
+  const endpoints = buildBaselineEndpoints();
+  const grouped = new Map<string, ReturnType<typeof buildBaselineEndpoints>>();
+
+  for (const tag of API_TAG_ORDER) {
+    grouped.set(tag, []);
+  }
+  for (const endpoint of endpoints) {
+    const primaryTag = endpoint.tags[0] ?? 'account';
+    const bucket = grouped.get(primaryTag) ?? [];
+    bucket.push(endpoint);
+    grouped.set(primaryTag, bucket);
+  }
+
+  const tagSections: string[] = [];
+  for (const [tag, groupEndpoints] of grouped) {
+    if (groupEndpoints.length === 0) continue;
+    const title = API_TAG_LABELS[tag] ?? tag;
+    const rows = groupEndpoints
+      .map((ep) => {
+        const auth = ep.publicAccess ? 'Public (no auth)' : 'Bearer token / session';
+        const idempParam = ep.parameters.find((p) => p.name.toLowerCase() === 'idempotency-key');
+        const idempotency = ep.requiresIdempotencyKey
+          ? 'Required'
+          : idempParam
+            ? 'Optional (required for url/job_output)'
+            : '—';
+        return `| \`${ep.method}\` | \`${ep.path}\` | \`${ep.operationId ?? ep.id}\` | ${auth} | ${idempotency} | ${escapeMdCell(ep.summary)} |`;
+      })
+      .join('\n');
+    tagSections.push(
+      `### ${title} (\`${tag}\`)\n\n| Method | Path | Operation ID | Auth | Idempotency-Key | Summary |\n| --- | --- | --- | --- | --- | --- |\n${rows}`,
+    );
+  }
+
+  return `# OpenGen Public Developer API Reference
+
+> Machine-readable OpenAPI 3.1 reference covering all ${endpoints.length} Public Developer REST API endpoints across ${API_TAG_ORDER.length} tags. Full JSON specification: [${base}/openapi.json](${base}/openapi.json) · Interactive explorer: [${base}/docs/api](${base}/docs/api).
+
+## Agent Prompt
+
+\`\`\`text
+Fetch the live OpenAPI 3.1 specification at ${base}/openapi.json (summarized at ${base}/docs/api.md). Start with unauthenticated read-only discovery (GET ${base}/v1/models, GET ${base}/v1/models/{provider}/{model}, GET ${base}/v1/pricing, POST ${base}/v1/pricing/estimate). Confirm the exact modelId, routeId, and maxCostMicros budget with the user before sending Authorization: Bearer $OPENGEN_API_KEY and a persisted Idempotency-Key to POST ${base}/v1/generations. Honor RateLimit, RateLimit-Policy, and Retry-After headers on all /v1/* calls.
+\`\`\`
+
+## Base URL, Authentication, Caching & Rate Limits
+
+- **Base URL:** \`${base}\` (override via \`OPENGEN_API_URL\` for self-hosted gateways)
+- **OpenAPI 3.1 JSON:** [${base}/openapi.json](${base}/openapi.json)
+- **Authentication:** Send \`Authorization: Bearer <token>\` using a scoped workspace API key (\`/app/keys\`) or OAuth 2.1 DCR + PKCE token. Never send raw upstream provider keys as OpenGen bearer tokens. Public catalog, pricing, schema, JWKS, and health endpoints require no authentication.
+- **Caching & CORS:** Unauthenticated \`200 OK\` \`GET\`/\`HEAD\` catalog and \`/openapi.json\` responses return \`Cache-Control: public, max-age=60, s-maxage=300\` and \`Access-Control-Allow-Origin: *\`. Authenticated, cookie-bearing, private, and error responses always return \`Cache-Control: no-store\`.
+- **Rate Limits:** \`/v1/*\` responses include standard RFC \`RateLimit-Policy\` and \`RateLimit\` headers so agents and clients can self-throttle, plus \`Retry-After\` on \`429 Too Many Requests\`.
+- **Idempotency & Safety:** Persist a unique \`Idempotency-Key\` (1–200 chars) alongside the exact request before calling \`POST /v1/generations\`. Never invent a new key after a timeout or uncertain acceptance; recover read-only via \`GET /v1/generations/lookup?idempotencyKey=...\`.
+
+## Endpoints by Tag (${endpoints.length} endpoints)
+
+${tagSections.join('\n\n')}
+
+## Quick Raw-HTTP Example
+
+\`\`\`bash
+# 1. Inspect one exact model (schema, regional routes, privacy disclosures, pricing)
+curl -fsS "${base}/v1/models/openai/gpt-image-2"
+
+# 2. Stateless dry-run cost estimate (no auth required for public catalog estimation)
+curl -fsS -X POST "${base}/v1/pricing/estimate" \\
+  -H "Content-Type: application/json" \\
+  -d '{"modelId":"openai/gpt-image-2","operation":"text-to-image","input":{"prompt":"A matte ceramic teapot on dark slate","resolution":"1K","quality":"low"},"billing":"managed"}'
+\`\`\`
+
+## Related Documentation
+
+- [Quickstart](${base}/docs/quickstart.md)
+- [Authentication & Scopes](${base}/docs/authentication.md)
+- [Generations & Safe Resume](${base}/docs/generations.md)
+- [Private Workspace Assets](${base}/docs/assets.md)
+- [Ed25519 Webhooks](${base}/docs/webhooks.md)
+- [Errors & Recovery](${base}/docs/errors.md)
+`;
+}
+
+export function renderProvidersDirectoryMarkdown(origin?: string): string {
+  const base = normalizeOrigin(origin);
+  const rows = modelProviders
+    .map((provider) => {
+      const seriesList = getModelProviderSeries(provider.id);
+      const models = getModelProviderModels(provider.id);
+      return `| [${escapeMdCell(provider.name)}](${base}/${provider.id}.md) ([HTML](${base}/${provider.id})) | ${seriesList.length} | ${models.length} | [${escapeMdCell(provider.website)}](${provider.website}) | ${escapeMdCell(provider.description)} |`;
+    })
+    .join('\n');
+
+  return `# AI Model Providers on OpenGen
+
+> Directory of ${modelProviders.length} AI image, video, and audio model providers across ${modelSeries.length} model series, ${catalog.models.length} exact model variants, and ${catalog.routes.length} documented regional API routes.
+
+- **Canonical HTML:** ${base}/providers
+- **Markdown Twin:** ${base}/providers.md
+- **Live REST Catalog:** \`GET ${base}/v1/models\`
+
+## Agent Prompt
+
+\`\`\`text
+Browse OpenGen model creators via ${base}/providers.md, then inspect a creator's canonical series and exact variants via ${base}/<creator>.md or search live catalog entries via GET ${base}/v1/models?q=<query> (or MCP find_models({ query: "<query>" }) on ${base}/mcp/readonly with zero auth). Use ?providerId=<servingProviderId> only for serving deployment providers (such as byteplus, alibaba, fal, or openai), which can differ from model creator slugs. Inspect exact route schemas, privacy disclosures, and source-linked tariffs with GET ${base}/v1/models/{provider}/{model} and estimate spend via POST ${base}/v1/pricing/estimate before submitting any billable generation with a persisted Idempotency-Key.
+\`\`\`
+
+## Model Providers (${modelProviders.length})
+
+| Provider | Model Series | Exact Variants | Official Website | Summary |
+| --- | --- | --- | --- | --- |
+${rows}
+
+## Evidence Boundaries
+
+Each provider directory page lists canonical model series and exact variants attributed to that creator, alongside independent regional serving routes and dated source links. Documented routes are not claims of configured credentials or live verification; unknown prices and measurements stay \`Unknown\`.
+`;
+}
+
+export function renderPricingMarkdown(origin?: string): string {
+  return webEdition.renderPricingMarkdown?.(origin) ?? '';
+}
+
+export function renderProviderMarkdown(provider: ModelProvider, origin?: string): string {
+  const base = normalizeOrigin(origin);
+  const seriesList = getModelProviderSeries(provider.id);
+  const models = getModelProviderModels(provider.id);
+  const parent = provider.parentProviderId
+    ? getModelProvider(provider.parentProviderId)
+    : undefined;
+
+  const seriesRows = seriesList
+    .map((series) => {
+      const detail = getSeriesDetail(series.id)!;
+      const modalities = [...new Set(detail.models.map((m) => m.modality))].join(', ');
+      return `| [${escapeMdCell(series.name)}](${base}/${series.id}.md) ([HTML](${base}/${series.id})) | ${detail.models.length} | ${detail.routes.length} | ${escapeMdCell(modalities)} | ${escapeMdCell(series.description)} |`;
+    })
+    .join('\n');
+
+  const modelRows = models
+    .map((model) => {
+      const series = getSeriesForModel(model.id);
+      const routes = listRoutePricing({ modelId: model.id }, catalog);
+      const ops = sortOperations(routes.flatMap((r) => r.operations));
+      const lowest = formatLowestModelPrice(model.id);
+      const seriesLink = series ? `[${escapeMdCell(series.name)}](${base}/${series.id}.md)` : '—';
+      return `| \`${model.id}\` | ${escapeMdCell(model.name)} | ${seriesLink} | ${model.modality} | ${escapeMdCell(ops.join(', '))} | ${routes.length} | ${escapeMdCell(lowest)} | ${model.openness === 'open-weights' ? 'Open weights' : 'Hosted'} |`;
+    })
+    .join('\n');
+
+  const servingProviders = [
+    ...new Set(
+      models
+        .flatMap((model) =>
+          listRoutePricing({ modelId: model.id }, catalog).map((route) => route.providerId),
+        )
+        .filter(Boolean),
+    ),
+  ].sort();
+  const servingProviderList = servingProviders.map((id) => `\`${id}\``).join(', ');
+  const servingProviderPlain = servingProviders.join(', ');
+
+  return `# ${provider.name} AI Models on OpenGen
+
+> ${provider.description} Explore ${seriesList.length} ${provider.name} model ${seriesList.length === 1 ? 'series' : 'series'} and ${models.length} exact variants with source-linked regional routes, privacy disclosures, and micro-USD pricing.
+
+- **Official website:** [${provider.website}](${provider.website})
+${parent ? `- **Parent provider:** [${parent.name}](${base}/${parent.id}.md)\n` : ''}- **Canonical HTML:** ${base}/${provider.id}
+- **Markdown Twin:** ${base}/${provider.id}.md
+- **Live REST Discovery:** \`GET ${base}/v1/models?q=${encodeURIComponent(provider.id)}\` (creator search${servingProviders.length ? `; serving-provider filter \`?providerId=<servingProviderId>\` uses deployment providers such as ${servingProviderList}` : ''})
+
+## Agent Prompt
+
+\`\`\`text
+Inspect ${provider.name}'s canonical series and exact variants via ${base}/${provider.id}.md, or search live catalog entries via GET ${base}/v1/models?q=${encodeURIComponent(provider.id)} or MCP find_models({ query: "${provider.id}" }) on ${base}/mcp/readonly${servingProviders.length ? ` (note: providerId filters serving deployments such as ${servingProviderPlain}, not creator directory slugs)` : ''}. Inspect each exact variant's schema, regional routes, privacy disclosures, and published pricing with GET ${base}/v1/models/{provider}/{model} or MCP get_model, estimate spend with estimate_cost, and obtain explicit user approval before submitting any billable generation with a persisted Idempotency-Key.
+\`\`\`
+
+## Model Series (${seriesList.length})
+
+| Series | Exact Variants | Documented Routes | Modalities | Description |
+| --- | --- | --- | --- | --- |
+${seriesRows}
+
+## Exact Model Variants (${models.length})
+
+| Exact Model ID | Name | Series | Modality | Operations | Routes | Published Pricing | Access |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+${modelRows}
+
+## Evidence & Pricing Boundaries
+
+Every variant retains its exact execution identity; OpenGen never merges derivatives by name or substitutes variants during routing. Documented routes are not claims of configured credentials or live verification. Unknown prices remain \`Unknown\`, never \`$0\` or free. Endpoint region, inference scope, and data residency are distinct concepts.
+`;
+}
+
+export interface SeriesMarkdownShell {
+  headerLines: string;
+  pricingSection: string;
+  variantsSection: string;
+  extraSeriesGuideLinksByKey: Record<string, string>;
+  footerSection: string;
+  reviewDate?: string;
+}
+
+export function renderSeriesMarkdownShell(
+  series: ModelSeries,
+  origin?: string,
+): SeriesMarkdownShell {
+  const base = normalizeOrigin(origin);
+  const detail = getSeriesDetail(series.id)!;
+  const pricingSummary = buildSeriesPricingSummary(series);
+  const reviewDate = pricingSummary.reviewDate;
+  const pricingSummaryRows = pricingSummary.rows
+    .map((row) => {
+      const providerLabel = `${row.providerName}${row.official ? ' (Official)' : ''}${row.scopeLabel ? ` — ${row.scopeLabel}` : ''}`;
+      return `| ${escapeMdCell(providerLabel)} | ${escapeMdCell(row.unitPriceLabel)} | ${escapeMdCell(row.costPer1kLabel)} | ${escapeMdCell(row.regionLabel)} |`;
+    })
+    .join('\n');
+  const pricingSection = [
+    '## Pricing at a Glance',
+    '',
+    pricingSummary.proseSentences.join(' '),
+    '',
+    `| Provider | Unit Price | ${escapeMdCell(pricingSummary.costPer1kColumnHeader)} | Region |`,
+    '| --- | --- | --- | --- |',
+    pricingSummaryRows,
+  ].join('\n');
+
+  const variantBlocks: string[] = [];
+  for (const model of detail.models) {
+    const profiles = generationProfiles(model.id);
+    const modelPricing = listRoutePricing({ modelId: model.id }, catalog);
+    const pricingByRouteId = new Map(modelPricing.map((entry) => [entry.routeId, entry]));
+    const routes = detail.routes.filter((route) => route.modelId === model.id);
+    const modelOps = sortOperations(routes.flatMap((route) => route.operations));
+
+    const opsLinks = modelOps
+      .map((op) => `[${operationLabel(op)}](${base}/docs/guides/${op}.md)`)
+      .join(', ');
+
+    const routeRows = routes
+      .map((route) => {
+        const pricing = pricingByRouteId.get(route.id);
+        const deployment = detail.deployments.find((d) => d.id === route.deploymentId);
+        const servingProvider = detail.providers.find((p) => p.id === deployment?.providerId);
+        const providerLabel = servingProvider
+          ? `${servingProvider.name}${pricing?.official ? ' (Official)' : ''}`
+          : route.deploymentId;
+        const region =
+          deployment?.endpointRegion && deployment.endpointRegion !== 'undisclosed'
+            ? deployment.endpointRegion
+            : 'Undisclosed';
+        const scope =
+          deployment?.scope && deployment.scope !== 'undisclosed'
+            ? deployment.scope
+            : 'Undisclosed';
+        const verifiedOps = route.liveVerification
+          ? (route.liveVerification.operations ?? [route.liveVerification.operation])
+          : [];
+        const status =
+          route.status === 'live-verified'
+            ? route.liveVerification
+              ? `live-verified (${verifiedOps.join(', ')}, ${route.liveVerification.checkedAt})`
+              : 'live-verified'
+            : route.status;
+        const tariff = pricing ? formatRoutePricingSummary(pricing) : 'Unknown';
+        const source = pricing?.pricingSource ?? route.source;
+        const sourceLink = `[Source (${source.checkedAt})](${source.url})`;
+        const privacyCell = formatPrivacyCell(route);
+        return `| \`${route.id}\` | ${escapeMdCell(providerLabel)} | ${escapeMdCell(region)} | ${escapeMdCell(scope)} | ${escapeMdCell(status)} | ${escapeMdCell(route.operations.join(', '))} | ${escapeMdCell(tariff)} · ${sourceLink} | ${escapeMdCell(privacyCell)} |`;
+      })
+      .join('\n');
+
+    const profileNotes = profiles
+      .map((profile) => {
+        const args = [...profile.commonArguments, ...profile.modelSpecificArguments];
+        return `- **\`${profile.operation}\`** ([Guide](${base}/docs/guides/${profile.operation}.md) · [Schema](${base}/v1/models/schema?modelId=${encodeURIComponent(model.id)}&operation=${encodeURIComponent(profile.operation)})): accepted inputs \`${args.join('`, `')}\``;
+      })
+      .join('\n');
+
+    const aliasLine =
+      model.aliases.length > 0
+        ? `- **Legacy / discovery aliases:** ${model.aliases.map((a) => `\`${a}\``).join(', ')}\n`
+        : '';
+
+    variantBlocks.push(
+      [
+        `### ${model.name} (\`${model.id}\`)`,
+        '',
+        model.description,
+        '',
+        `- **Exact model ID:** \`${model.id}\``,
+        `- **Creator:** ${model.creator}`,
+        `- **Modality:** ${model.modality}`,
+        `- **Access / License:** ${model.openness === 'open-weights' ? 'Open weights' : 'Hosted model'} (${model.license})`,
+        `- **Operations:** ${opsLinks || '—'}`,
+        `- **Lowest documented tariff:** ${formatLowestModelPrice(model.id)}`,
+        `- **Single-call API inspection:** \`GET ${base}/v1/models/${model.id}\``,
+        `- **Primary source:** [${model.source.url}](${model.source.url}) (checked ${model.source.checkedAt})`,
+        ...(aliasLine ? [aliasLine.trimEnd()] : []),
+        ...(profileNotes ? ['', '#### Effective Operation Schemas', '', profileNotes] : []),
+        '',
+        `#### Regional Routes, Tariffs & Privacy Disclosures (${routes.length})`,
+        '',
+        '| Route ID | Serving Provider | Endpoint Region | Inference Scope | Status | Operations | Published Tariff & Source | Privacy Disclosure |',
+        '| --- | --- | --- | --- | --- | --- | --- | --- |',
+        routeRows,
+      ].join('\n'),
+    );
+  }
+
+  const allOperations = sortOperations(detail.routes.flatMap((route) => route.operations));
+  const seriesGuideLinks = buildOperationGuideLinks(allOperations);
+  const extraSeriesGuideLinksByKey: Record<string, string> = {};
+  for (const model of detail.models) {
+    const defaultGuide = buildModelConnectGuide({
+      modelId: model.id,
+      origin: base,
+      catalog,
+    });
+    const extra = seriesGuideLinks
+      .filter((link) => link.operation && !defaultGuide.operations.includes(link.operation))
+      .map(
+        (link) =>
+          `- [${link.label}](${base}${link.path}) ([Markdown](${base}${link.markdownPath})): Additional operation documented across routes in series \`${series.id}\``,
+      )
+      .join('\n');
+    extraSeriesGuideLinksByKey[model.id] = extra;
+  }
+
+  return {
+    headerLines: [
+      `# ${series.name} (${detail.modelProvider.name})`,
+      '',
+      `> ${series.description} Compare ${detail.models.length} exact ${detail.models.length === 1 ? 'variant' : 'variants'} across ${detail.routes.length} documented regional provider routes with source-linked micro-USD tariffs and privacy disclosures.`,
+      '',
+      `- **Model Provider:** [${detail.modelProvider.name}](${base}/${detail.modelProvider.id}.md)`,
+      `- **Canonical HTML:** ${base}/${series.id}`,
+      `- **Markdown Twin:** ${base}/${series.id}.md`,
+    ].join('\n'),
+    pricingSection,
+    variantsSection: `## Exact Model Variants (${detail.models.length})\n\n${variantBlocks.join('\n\n')}`,
+    extraSeriesGuideLinksByKey,
+    footerSection:
+      '## Evidence & Safety\n\nDocumented catalog routes are not claims of configured credentials or live verification. Unknown prices and measurements stay `Unknown`, never `$0` or 100%. Endpoint region, inference scope, and data residency are distinct concepts. All user generations remain private to the owning workspace.\n',
+    ...(reviewDate ? { reviewDate } : {}),
+  };
+}
+
+export function renderSeriesMarkdown(
+  series: ModelSeries,
+  origin?: string,
+  selectedModelId?: string,
+  requestedAlias?: string,
+  selectedOperation?: Operation,
+): string {
+  const base = normalizeOrigin(origin);
+  const detail = getSeriesDetail(series.id)!;
+  const primaryModel =
+    (selectedModelId ? detail.models.find((m) => m.id === selectedModelId) : undefined) ??
+    detail.models[0]!;
+  const connectGuide = buildModelConnectGuide({
+    modelId: primaryModel.id,
+    operation: selectedOperation,
+    origin: base,
+    catalog,
+  });
+  const shell = renderSeriesMarkdownShell(series, base);
+  const extraLinks = shell.extraSeriesGuideLinksByKey[primaryModel.id] ?? '';
+  const connectMarkdown = renderModelConnectMarkdown(connectGuide, base);
+  const fullConnectMarkdown = extraLinks ? `${connectMarkdown}\n${extraLinks}` : connectMarkdown;
+
+  const aliasBanner = requestedAlias
+    ? `> Note: \`${requestedAlias}\` resolves to canonical variant \`${primaryModel.id}\` in series [${series.name}](${base}/${series.id}.md).\n\n`
+    : selectedModelId && selectedModelId !== series.id
+      ? `> Selected exact variant: \`${selectedModelId}\` in canonical series [${series.name}](${base}/${series.id}.md).\n\n`
+      : '';
+
+  const dynamicMeta = [
+    `- **Single-call REST Inspection:** \`GET ${base}${connectGuide.apiDetailPath}\``,
+    `- **Primary Operation Guide:** [${connectGuide.guideTitle}](${base}${connectGuide.guidePath}) ([Markdown](${base}${connectGuide.guidePath}.md))`,
+    ...(shell.reviewDate ? [`- **Latest catalog source check:** ${shell.reviewDate}`] : []),
+  ].join('\n');
+
+  return [
+    shell.headerLines,
+    dynamicMeta,
+    '',
+    ...(aliasBanner ? [aliasBanner.trimEnd(), ''] : []),
+    '## Agent Prompt',
+    '',
+    '```text',
+    connectGuide.agentPrompt,
+    '```',
+    '',
+    shell.pricingSection,
+    '',
+    shell.variantsSection,
+    '',
+    fullConnectMarkdown,
+    '',
+    shell.footerSection,
+  ].join('\n');
+}
+
+export function renderAboutMarkdown(origin?: string): string {
+  const base = normalizeOrigin(origin);
+  return `# About OpenGen
+
+> OpenGen is an independent open-source (Apache-2.0), purely pay-as-you-go catalog and gateway for image, video, and audio generation APIs (Seedance, Nano Banana, GPT Image, MiniMax, Kling, Wan, Seedream, FLUX, and more) — no subscription, 0% markup on direct routes. It helps developers and AI agents compare available published prices to find the cheapest provider across regional deployments (keeping unknown or usage-dependent rates explicit).
+
+## Agent Prompt
+
+\`\`\`text
+Summarize OpenGen's architecture, license (Apache-2.0), privacy model (private workspace outputs, no public gallery), and discovery endpoints (${base}/llms.txt, ${base}/docs/llms.txt, ${base}/openapi.json, ${base}/mcp/readonly) using ${base}/about.md. Direct users who need support or legal contact details to ${base}/contact.md.
+\`\`\`
+
+## Mission & Core Principles
+
+- **Exact variant identity:** OpenGen never merges model derivatives by marketing name or silently substitutes another variant at execution time. Every variant keeps its exact model ID, creator attribution, license, and dated primary source.
+- **First-class regional routing & privacy disclosures:** Endpoint region, inference processing scope, storage residency, and Zero Data Retention (ZDR) are modeled separately. Unknown residency, retention, and ZDR facts remain \`null\` / \`Unknown\`, never inferred from an endpoint name or opt-out header.
+- **Single-source, source-linked pricing:** Published tariffs live strictly in \`@media-router/catalog\` with positive integer micro-USD rates and dated HTTPS provider sources. Unknown prices remain \`Unknown\`, never \`$0\` or free.
+- **Transactional execution & money safety:** Every paid generation requires an explicit \`Idempotency-Key\`. Durable job IDs, upstream task IDs, and micro-USD ledger holds are persisted transactionally so timeouts trigger read-only recovery instead of blind duplicate paid retries.
+- **Private by default:** All user prompts, uploaded inputs, generated outputs, and receipts remain private to the owning workspace and authorized scopes. There is no public generation gallery, public share toggle, or private-content SEO.
+- **Agent-native open standards:** OpenGen ships a 24-endpoint OpenAPI 3.1 REST API, a 15-tool OAuth 2.1 MCP server (\`/mcp\`) plus zero-auth read-only MCP (\`/mcp/readonly\`), portable \`@opengen-dev/cli\`, Markdown twins (\`.md\` and \`Accept: text/markdown\`), and \`/llms.txt\` / \`/docs/llms.txt\` / \`/llms-full.txt\`.
+
+## Key Links
+
+- [Documentation Hub](${base}/docs) ([Markdown](${base}/docs.md))
+- [Interactive API Reference](${base}/docs/api) ([Markdown](${base}/docs/api.md))
+- [Model Catalog](${base}/models)
+- [Model Providers](${base}/providers) ([Markdown](${base}/providers.md))${
+    webEdition.features.pricingPage
+      ? `\n- [Pricing & BYOK](${base}/pricing) ([Markdown](${base}/pricing.md))`
+      : ''
+  }
+- [Contact OpenGen](${base}/contact) ([Markdown](${base}/contact.md))${
+    webEdition.features.hostedLegal
+      ? `\n- [Privacy Policy](${base}/privacy) ([Markdown](${base}/privacy.md))\n- [Terms of Service](${base}/terms) ([Markdown](${base}/terms.md))`
+      : ''
+  }
+`;
+}
+
+export function renderContactMarkdown(origin?: string): string {
+  const base = normalizeOrigin(origin);
+  const { billing, hostedLegal, feedback } = webEdition.features;
+  const isHosted = billing || hostedLegal || feedback;
+
+  if (!isHosted) {
+    return `# Contact OpenGen
+
+> Self-hosting resources, issue tracking, and documentation for the Apache-2.0 OpenGen gateway (${base}).
+
+## Agent Prompt
+
+\`\`\`text
+Direct users running self-hosted Apache-2.0 OpenGen to https://github.com/atomstobits/opengen for bug reports or catalog source corrections, and to ${base}/docs/guides/self-hosting.md and ${base}/docs/errors.md for deployment and recovery guidance. Never instruct users to share API keys, private prompts, or signed media URLs in public issue trackers.
+\`\`\`
+
+## Project & Operator Channels
+
+| Topic | Channel | Notes |
+| --- | --- | --- |
+| Open-source issues & PRs | [github.com/atomstobits/opengen](https://github.com/atomstobits/opengen) | Report bugs, contribute adapters, or submit dated catalog pricing corrections. |
+| Self-hosted operations | [${base}/docs/guides/self-hosting](${base}/docs/guides/self-hosting) | Deployment configuration, PostgreSQL migrations, and operator recovery. |
+
+## Self-Service Documentation
+
+- [Documentation Hub](${base}/docs) ([Markdown](${base}/docs.md))
+- [FAQ](${base}/docs/faq) ([Markdown](${base}/docs/faq.md))
+- [Errors & Recovery Guide](${base}/docs/errors) ([Markdown](${base}/docs/errors.md))
+`;
+  }
+
+  return `# Contact OpenGen
+
+> Official support, billing, legal, privacy, and workspace feedback channels for OpenGen (${base}).
+
+## Agent Prompt
+
+\`\`\`text
+Give the user the exact official OpenGen contact channel from ${base}/contact.md: support@opengen.dev for technical support, billing@opengen.dev for billing inquiries, legal@opengen.dev (or privacy@opengen.dev / dmca@opengen.dev) for legal/privacy requests, or ${base}/feedback for workspace-scoped catalog/route requests. Never instruct users to send API keys, private prompts, or signed media URLs in email or public issue trackers.
+\`\`\`
+
+## Official Contact Channels
+
+| Topic | Channel | Notes |
+| --- | --- | --- |
+| Customer & technical support | \`support@opengen.dev\` | Gateway setup, OAuth/MCP integration, API troubleshooting, and reconciliation help (include job ID only, never secrets or raw media). |
+| Billing & workspace credit | \`billing@opengen.dev\` | Prepaid workspace credit, receipts, refund eligibility, and billing holds. |
+| Legal, privacy & DMCA | \`legal@opengen.dev\` (also \`privacy@opengen.dev\`, \`dmca@opengen.dev\`) | Data-processing inquiries, privacy rights requests, subprocessor questions, and copyright notices. |
+| Private workspace feedback | [${base}/feedback](${base}/feedback) | Submit sanitized bug reports or missing model/route requests scoped to your workspace. |
+
+## Self-Service Documentation & Policies
+
+- [Documentation Hub](${base}/docs) ([Markdown](${base}/docs.md))
+- [FAQ](${base}/docs/faq) ([Markdown](${base}/docs/faq.md))
+- [Errors & Recovery Guide](${base}/docs/errors) ([Markdown](${base}/docs/errors.md))
+- [Privacy Policy](${base}/privacy) ([Markdown](${base}/privacy.md))
+- [Terms of Service](${base}/terms) ([Markdown](${base}/terms.md))
+- [Refund Policy](${base}/refunds) ([Markdown](${base}/refunds.md))
+- [Data Processing](${base}/data-processing) ([Markdown](${base}/data-processing.md))
+- [Subprocessors](${base}/subprocessors) ([Markdown](${base}/subprocessors.md))
+`;
+}
+
+export function sanitizeNotFoundPath(pathname: string): string {
+  const cleaned = pathname
+    .replace(/[\r\n\t\u0000-\u001f\u007f]/g, '')
+    .replaceAll('`', '')
+    .trim();
+  const bounded = cleaned.length > 160 ? `${cleaned.slice(0, 157)}...` : cleaned;
+  return bounded || '/';
+}
+
+export function renderNotFoundMarkdown(pathname: string): string {
+  const safePath = sanitizeNotFoundPath(pathname);
+  return `# 404 — Page Not Found
+
+The requested path \`${safePath}\` was not found on OpenGen.
+
+## Where to go next
+
+- [AI Index (llms.txt)](${canonicalUrl('/llms.txt')}) — concise overview, discovery endpoints, and full model directory
+- [Documentation Index (docs/llms.txt)](${canonicalUrl('/docs/llms.txt')}) — Markdown links for every guide, concept, API reference, and client setup page
+- [Full Documentation Corpus (llms-full.txt)](${canonicalUrl('/llms-full.txt')}) — complete single-file developer documentation
+- [Documentation Hub](${canonicalUrl('/docs')}) — quickstart, REST/MCP guides, client setup, and workflows
+- [OpenAPI 3.1 Specification](${canonicalUrl('/openapi.json')}) — 24 public Developer API endpoints across 6 tags
+- [Model Catalog](${canonicalUrl('/models')}) — browse all ${catalog.models.length} exact image, video, and audio variants
+- [Sitemap](${canonicalUrl('/sitemap.xml')}) — canonical list of all public pages
+`;
+}

@@ -1,0 +1,138 @@
+.example {
+  margin: 0;
+  border-top: 1px solid var(--line-subtle);
+  padding-top: 12px;
+  background: transparent;
+  min-width: 0;
+}
+
+.example summary {
+  min-height: 34px;
+  padding: 4px 0;
+  border-radius: 5px;
+  font-family: var(--sans);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.example[open] summary {
+  color: var(--ink);
+}
+
+.example summary:hover {
+  color: var(--ink);
+}
+
+.example summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 5px;
+}
+
+.example summary span {
+  margin: 0 6px 0 4px;
+  color: var(--subtle);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.body {
+  margin-top: 10px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 6px;
+  padding: 12px;
+  background: var(--canvas);
+}
+
+.media {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  max-width: 440px;
+  margin: 0 0 12px;
+}
+
+.media figure {
+  min-width: 0;
+  margin: 0;
+}
+
+.media figcaption {
+  margin-bottom: 6px;
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--subtle);
+}
+
+.media img,
+.media video {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 2 / 3;
+  object-fit: contain;
+  border-radius: 6px;
+  background: var(--canvas);
+}
+
+.settings {
+  width: fit-content;
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid rgba(246, 243, 236, 0.2);
+  border-radius: 6px;
+  background: rgba(246, 243, 236, 0.1);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.prompt {
+  font-size: 15px;
+  line-height: 1.55;
+  max-width: 68ch;
+  color: var(--ink);
+}
+
+.source,
+.action p {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.55;
+  max-width: 68ch;
+}
+
+.source a {
+  color: var(--link);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--link) 55%, transparent);
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 1.5px;
+}
+
+.source a:hover {
+  color: var(--link-hover);
+  text-decoration-color: currentColor;
+}
+
+.action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.action p {
+  margin: 0;
+}

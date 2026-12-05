@@ -1,0 +1,183 @@
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import type { NextConfig } from 'next';
+
+const eeWebEntry = path.resolve(__dirname, '../../ee/web/src/index.ts');
+const eeWebClientEntry = path.resolve(__dirname, '../../ee/web/src/client.ts');
+const eeWebPagesEntry = path.resolve(__dirname, '../../ee/web/src/pages.ts');
+const isEeEdition = () => process.env.OPENGEN_EDITION === 'ee' && existsSync(eeWebEntry);
+const isEe = isEeEdition();
+
+const NEGOTIATED_VARY_HEADER =
+  'Accept, rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch';
+
+// Non-catalog top-level prefixes excluded from provider/series Vary header rules.
+const EXCLUDED_CATALOG_PREFIXES = [
+  'v1',
+  'api',
+  'mcp',
+  'oauth',
+  'auth',
+  'media',
+  'webhooks',
+  '_next',
+  'app',
+  'dashboard',
+  'billing',
+  'playground',
+  'docs',
+  'about',
+  'contact',
+  'models',
+  'pricing',
+  'providers',
+  'start',
+  'privacy',
+  'terms',
+  'feedback',
+  'health',
+  'agents',
+  'guides',
+  'agent-icons',
+  'provider-icons',
+  'brand',
+  'licenses',
+  'playground-examples',
+].join('|');
+
+const NEGOTIATED_HTML_SOURCES = [
+  '/',
+  '/providers',
+  '/pricing',
+  '/docs',
+  '/docs/:slug((?!llms\\.txt$)(?!.*\\.md$)[^/]+)',
+  '/docs/guides/:slug((?!.*\\.md$)[^/]+)',
+  '/docs/clients/:client((?!.*\\.md$)[^/]+)',
+  '/about',
+  '/contact',
+  `/:provider((?!(?:${EXCLUDED_CATALOG_PREFIXES})$)[a-z0-9-]+)`,
+  `/:provider((?!(?:${EXCLUDED_CATALOG_PREFIXES})/)[a-z0-9-]+)/:series((?!.*\\.md$)[^/]+)`,
+];
+
+// Apply public web HTML security headers without overriding stricter route-owned policies
+// on /auth/*, /media/*, or JSON/MCP API endpoints.
+const PUBLIC_HTML_SECURITY_SOURCE =
+  '/((?!_next/static/|_next/image|auth(?:/|$)|media(?:/|$)|v1(?:/|$)|api(?:/|$)|oauth(?:/|$)|mcp(?:/|$)|webhooks(?:/|$)|\\.well-known(?:/|$)|openapi\\.json$|health$).*)';
+
+function buildPublicWebCsp(): string {
+  const isDevelopment = process.env.NODE_ENV === 'development';
+  const isVercel = process.env.VERCEL === '1';
+  const isVercelPreview = process.env.VERCEL_ENV === 'preview';
+  const includeHostedBillingCsp = isEeEdition();
+  const localLoopback = isVercel ? '' : ' http://127.0.0.1:* http://localhost:*';
+  const localWs = isVercel ? '' : ' ws://127.0.0.1:* ws://localhost:*';
+
+  const directives = [
+    "default-src 'self'",
+    "base-uri 'self'",
+    "object-src 'none'",
+    "frame-ancestors 'none'",
+    `script-src 'self' 'unsafe-inline'${isDevelopment ? " 'unsafe-eval'" : ''}${includeHostedBillingCsp ? ' https://js.stripe.com https://static.cloudflareinsights.com' : ''}${isVercelPreview ? ' https://vercel.live' : ''}`,
+    `style-src 'self' 'unsafe-inline'${isVercelPreview ? ' https://vercel.live' : ''}`,
+    `font-src 'self' data:${isVercelPreview ? ' https://vercel.live https://assets.vercel.com' : ''}`,
+    `img-src 'self' data: blob: https:${localLoopback}`,
+    `media-src 'self' blob: https:${localLoopback}`,
+    `connect-src 'self' https:${isVercelPreview ? ' wss://ws-us3.pusher.com' : ''}${localLoopback}${localWs}`,
+    `frame-src 'self'${includeHostedBillingCsp ? ' https://js.stripe.com https://hooks.stripe.com' : ''}${isVercelPreview ? ' https://vercel.live' : ''}`,
+    `form-action 'self'${includeHostedBillingCsp ? ' https://checkout.stripe.com' : ''}`,
+    ...(isVercel ? ['upgrade-insecure-requests'] : []),
+  ];
+  return directives.join('; ');
+}
+
+const nextConfig: NextConfig = {
+  transpilePackages: isEe
+    ? [
+        '@media-router/catalog',
+        '@media-router/contracts',
+        '@media-router/docs',
+        '@opengen/ee-web',
+        '@opengen/ee-catalog',
+        '@opengen/ee-contracts',
+        '@opengen/ee-engine',
+      ]
+    : ['@media-router/catalog', '@media-router/contracts', '@media-router/docs'],
+  poweredByHeader: false,
+  experimental: {
+    agentUpgrade: 'security',
+    ...(process.env.TURBOPACK
+      ? {
+          cssChunking: {
+            type: 'graph' as const,
+            requestCost: 8000,
+            weightDistribution: 1,
+          },
+        }
+      : {}),
+  },
+  turbopack: {
+    resolveAlias: {
+      '@opengen/web-edition': isEe ? '../../ee/web/src/index.ts' : './app/edition-oss.ts',
+      '@opengen/web-edition/client': isEe
+        ? '../../ee/web/src/client.ts'
+        : './app/edition-client-oss.ts',
+      '@opengen/web-edition/pages': isEe
+        ? '../../ee/web/src/pages.ts'
+        : './app/edition-pages-oss.ts',
+    },
+  },
+  webpack(config) {
+    config.resolve.alias['@opengen/web-edition'] = isEe
+      ? eeWebEntry
+      : path.resolve(__dirname, 'app/edition-oss.ts');
+    config.resolve.alias['@opengen/web-edition/client'] = isEe
+      ? eeWebClientEntry
+      : path.resolve(__dirname, 'app/edition-client-oss.ts');
+    config.resolve.alias['@opengen/web-edition/pages'] = isEe
+      ? eeWebPagesEntry
+      : path.resolve(__dirname, 'app/edition-pages-oss.ts');
+    return config;
+  },
+  async headers() {
+    return [
+      {
+        source: PUBLIC_HTML_SECURITY_SOURCE,
+        headers: [
+          { key: 'Content-Security-Policy', value: buildPublicWebCsp() },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+          { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
+        ],
+      },
+      ...NEGOTIATED_HTML_SOURCES.map((source) => ({
+        source,
+        headers: [
+          {
+            key: 'Vary',
+            value: NEGOTIATED_VARY_HEADER,
+          },
+        ],
+      })),
+    ];
+  },
+  async redirects() {
+    return [
+      { source: '/agents', destination: '/docs/clients', permanent: true },
+      { source: '/agents.md', destination: '/docs/clients.md', permanent: true },
+      { source: '/agents/:client', destination: '/docs/clients/:client', permanent: true },
+      {
+        source: '/guides/image-to-video',
+        destination: '/docs/guides/image-to-video',
+        permanent: true,
+      },
+      {
+        source: '/guides/image-to-video.md',
+        destination: '/docs/guides/image-to-video.md',
+        permanent: true,
+      },
+    ];
+  },
+};
+
+export default nextConfig;

@@ -1,0 +1,390 @@
+'use client';
+
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useRouter } from 'next/navigation';
+import type { DocsSearchItem } from '@media-router/docs';
+import { Icon } from '../ui';
+import styles from './docs-search.module.css';
+
+const OPEN_EVENT = 'opengen-docs-search-open';
+
+type KindFilter = 'all' | DocsSearchItem['kind'];
+
+const KIND_FILTERS: readonly { id: KindFilter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'doc', label: 'Docs' },
+  { id: 'guide', label: 'Guides' },
+  { id: 'client', label: 'Clients' },
+  { id: 'api', label: 'API' },
+  { id: 'mcp', label: 'MCP' },
+  { id: 'model', label: 'Models' },
+];
+
+const KIND_LABEL: Record<DocsSearchItem['kind'], string> = {
+  doc: 'Doc',
+  guide: 'Guide',
+  client: 'Client',
+  api: 'API',
+  mcp: 'MCP',
+  model: 'Model',
+};
+
+const KIND_CLASS: Record<DocsSearchItem['kind'], string> = {
+  doc: styles.kindDoc!,
+  guide: styles.kindGuide!,
+  client: styles.kindClient!,
+  api: styles.kindApi!,
+  mcp: styles.kindMcp!,
+  model: styles.kindModel!,
+};
+
+function scoreItem(item: DocsSearchItem, needle: string, tokens: readonly string[]): number {
+  const title = item.title.toLowerCase();
+  const path = item.path.toLowerCase();
+  const section = item.section.toLowerCase();
+  const summary = item.summary.toLowerCase();
+  const keywords = item.keywords.map((keyword) => keyword.toLowerCase());
+
+  if (!needle) {
+    // Default helpful ordering when query is empty
+    const basePriority: Record<DocsSearchItem['kind'], number> = {
+      doc: 60,
+      guide: 50,
+      client: 40,
+      api: 30,
+      mcp: 20,
+      model: 10,
+    };
+    return basePriority[item.kind];
+  }
+
+  let score = 0;
+  if (title === needle || path === needle) score += 220;
+  else if (title.startsWith(needle)) score += 140;
+  else if (title.includes(needle)) score += 95;
+
+  if (path.includes(needle)) score += 60;
+  if (keywords.some((kw) => kw === needle)) score += 120;
+  else if (keywords.some((kw) => kw.includes(needle))) score += 55;
+  if (summary.includes(needle)) score += 35;
+  if (section.includes(needle)) score += 20;
+
+  let matchedTokens = 0;
+  for (const token of tokens) {
+    if (
+      title.includes(token) ||
+      path.includes(token) ||
+      summary.includes(token) ||
+      section.includes(token) ||
+      keywords.some((kw) => kw.includes(token))
+    ) {
+      matchedTokens += 1;
+      if (title.includes(token)) score += 22;
+      else if (keywords.some((kw) => kw.includes(token))) score += 16;
+      else score += 8;
+    }
+  }
+
+  if (tokens.length > 1 && matchedTokens < tokens.length) {
+    return 0;
+  }
+
+  return score;
+}
+
+export function DocsSearchTrigger({ variant = 'sidebar' }: { variant?: 'sidebar' | 'mobile' }) {
+  return (
+    <button
+      type="button"
+      className={variant === 'mobile' ? styles.mobileTrigger : styles.sidebarTrigger}
+      data-testid={variant === 'mobile' ? 'docs-search-mobile-trigger' : 'docs-search-trigger'}
+      aria-label="Search documentation, API endpoints, MCP tools, and models"
+      onClick={(event) => {
+        window.dispatchEvent(
+          new CustomEvent<HTMLElement | null>(OPEN_EVENT, { detail: event.currentTarget }),
+        );
+      }}
+    >
+      <span className={styles.triggerLeft}>
+        <Icon name="search" size={15} />
+        <span>{variant === 'mobile' ? 'Search' : 'Search docs…'}</span>
+      </span>
+      {variant === 'sidebar' && <kbd className={styles.kbd}>⌘K</kbd>}
+    </button>
+  );
+}
+
+function DocsSearchModal({
+  items,
+  onClose,
+  onClearOpener,
+}: {
+  items: readonly DocsSearchItem[];
+  onClose: () => void;
+  onClearOpener: () => void;
+}) {
+  const router = useRouter();
+  const listId = useId();
+  const [query, setQuery] = useState('');
+  const [kindFilter, setKindFilter] = useState<KindFilter>('all');
+  const [activeIndex, setActiveIndex] = useState(0);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLUListElement | null>(null);
+
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const focusTimer = requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    });
+    return () => {
+      cancelAnimationFrame(focusTimer);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, []);
+
+  const results = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const tokens = needle.split(/\s+/).filter(Boolean);
+    const pool = kindFilter === 'all' ? items : items.filter((item) => item.kind === kindFilter);
+
+    const scored: { item: DocsSearchItem; score: number }[] = [];
+    for (const item of pool) {
+      const score = scoreItem(item, needle, tokens);
+      if (score > 0) scored.push({ item, score });
+    }
+    scored.sort((a, b) => b.score - a.score || a.item.title.localeCompare(b.item.title));
+    return scored.slice(0, 30).map((entry) => entry.item);
+  }, [items, query, kindFilter]);
+
+  const safeActiveIndex = results.length > 0 ? Math.min(activeIndex, results.length - 1) : -1;
+
+  useEffect(() => {
+    if (safeActiveIndex < 0) return;
+    const activeEl = listRef.current?.querySelector<HTMLElement>(
+      `[data-result-index="${safeActiveIndex}"]`,
+    );
+    activeEl?.scrollIntoView({ block: 'nearest' });
+  }, [safeActiveIndex]);
+
+  function navigateTo(item: DocsSearchItem) {
+    onClearOpener();
+    router.push(item.path);
+  }
+
+  return createPortal(
+    <div
+      className={styles.backdrop}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Search OpenGen documentation"
+        className={styles.dialog}
+        data-testid="docs-search-modal"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            onClose();
+          } else if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            if (results.length > 0) {
+              setActiveIndex((prev) => (prev + 1) % results.length);
+            }
+          } else if (event.key === 'ArrowUp') {
+            event.preventDefault();
+            if (results.length > 0) {
+              setActiveIndex((prev) => (prev - 1 + results.length) % results.length);
+            }
+          } else if (event.key === 'Enter' && safeActiveIndex >= 0 && results[safeActiveIndex]) {
+            event.preventDefault();
+            navigateTo(results[safeActiveIndex]!);
+          }
+        }}
+      >
+        <div className={styles.inputRow}>
+          <span className={styles.inputIcon} aria-hidden="true">
+            <Icon name="search" size={18} />
+          </span>
+          <input
+            ref={inputRef}
+            type="search"
+            className={styles.input}
+            data-testid="docs-search-input"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={listId}
+            aria-activedescendant={
+              safeActiveIndex >= 0 ? `${listId}-option-${safeActiveIndex}` : undefined
+            }
+            aria-label="Search docs, guides, clients, API endpoints, MCP tools, and models"
+            placeholder="Search docs, guides, clients, endpoints, MCP tools, or models…"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setActiveIndex(0);
+            }}
+          />
+          <button
+            type="button"
+            className={styles.closeBtn}
+            onClick={onClose}
+            aria-label="Close search"
+          >
+            Esc
+          </button>
+        </div>
+
+        <div className={styles.filters} role="group" aria-label="Filter search category">
+          {KIND_FILTERS.map((filter) => (
+            <button
+              key={filter.id}
+              type="button"
+              className={styles.filterBtn}
+              aria-pressed={kindFilter === filter.id}
+              onClick={() => {
+                setKindFilter(filter.id);
+                setActiveIndex(0);
+              }}
+            >
+              {filter.label}
+            </button>
+          ))}
+        </div>
+
+        {results.length === 0 ? (
+          <div className={styles.empty} role="status">
+            No matching docs, endpoints, MCP tools, or models for “{query}”.
+          </div>
+        ) : (
+          <ul
+            ref={listRef}
+            id={listId}
+            role="listbox"
+            aria-label="Search results"
+            className={styles.results}
+          >
+            {results.map((item, index) => {
+              const isActive = index === safeActiveIndex;
+              return (
+                <li
+                  key={item.id}
+                  id={`${listId}-option-${index}`}
+                  role="option"
+                  aria-selected={isActive}
+                  data-result-index={index}
+                  className={styles.resultItem}
+                >
+                  <a
+                    href={item.path}
+                    className={`${styles.resultLink} ${isActive ? styles.resultLinkActive : ''}`}
+                    onMouseEnter={() => setActiveIndex(index)}
+                    onClick={(event) => {
+                      if (
+                        event.metaKey ||
+                        event.ctrlKey ||
+                        event.shiftKey ||
+                        event.altKey ||
+                        event.button !== 0
+                      ) {
+                        return;
+                      }
+                      event.preventDefault();
+                      navigateTo(item);
+                    }}
+                  >
+                    <div className={styles.resultTop}>
+                      <span className={styles.resultTitle}>{item.title}</span>
+                      <span className={`${styles.kindBadge} ${KIND_CLASS[item.kind]}`}>
+                        {KIND_LABEL[item.kind]}
+                      </span>
+                    </div>
+                    <span className={styles.resultSummary}>{item.summary}</span>
+                    <span className={styles.resultMeta}>
+                      {item.section} · {item.path}
+                    </span>
+                  </a>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        <div className={styles.footer}>
+          <span>
+            {results.length} {results.length === 1 ? 'result' : 'results'} · {items.length} indexed
+          </span>
+          <div className={styles.footerHints} aria-hidden="true">
+            <span>↑↓ Navigate</span>
+            <span>↵ Open</span>
+            <span>Esc Close</span>
+          </div>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+export function DocsSearch({ items }: { items: readonly DocsSearchItem[] }) {
+  const [open, setOpen] = useState(false);
+  const openerRef = useRef<HTMLElement | null>(null);
+
+  const openModal = (opener?: HTMLElement | null) => {
+    openerRef.current =
+      opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    setOpen(true);
+  };
+
+  const closeModal = () => {
+    setOpen(false);
+    const opener = openerRef.current;
+    openerRef.current = null;
+    if (opener && opener.isConnected) {
+      requestAnimationFrame(() => opener.focus());
+    }
+  };
+
+  const clearOpenerAndClose = () => {
+    setOpen(false);
+    openerRef.current = null;
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setOpen((current) => {
+          if (current) {
+            const opener = openerRef.current;
+            openerRef.current = null;
+            if (opener && opener.isConnected) requestAnimationFrame(() => opener.focus());
+            return false;
+          }
+          openerRef.current =
+            document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          return true;
+        });
+      }
+    };
+    const onOpenEvent = (event: Event) => {
+      const custom = event as CustomEvent<HTMLElement | null>;
+      openModal(custom.detail ?? null);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    window.addEventListener(OPEN_EVENT, onOpenEvent);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener(OPEN_EVENT, onOpenEvent);
+    };
+  }, []);
+
+  if (!open || typeof document === 'undefined') return null;
+
+  return <DocsSearchModal items={items} onClose={closeModal} onClearOpener={clearOpenerAndClose} />;
+}

@@ -1,0 +1,251 @@
+import { catalog, getModelRoutes, seriesHref } from '@media-router/catalog';
+import { DOC_PAGES, type DocSection, type DocsSearchItem } from '@media-router/docs';
+import { siteOrigin } from '../seo';
+import { buildBaselineEndpoints, endpointAnchor } from './api/baseline';
+import { agentClients } from './clients/clients';
+
+const SECTION_LABELS: Record<DocSection, string> = {
+  'getting-started': 'Getting Started',
+  concepts: 'Core Concepts',
+  guides: 'Guides',
+  reference: 'Reference',
+};
+
+const MCP_TOOLS: readonly {
+  name: string;
+  summary: string;
+  keywords: readonly string[];
+  access: string;
+}[] = [
+  {
+    name: 'find_models',
+    summary:
+      'Discover exact image, video, and audio models and curated capability collections. Public and read-only on /mcp/readonly.',
+    keywords: ['mcp', 'catalog', 'models', 'collections', 'search', 'readonly', 'public'],
+    access: 'MCP Tool · Public Read-Only',
+  },
+  {
+    name: 'get_model',
+    summary:
+      'Inspect one exact model, series, or route in a single call with canonical schemas, regional routes, privacy disclosures, and pricing.',
+    keywords: ['mcp', 'schema', 'model', 'routes', 'pricing', 'privacy', 'readonly', 'public'],
+    access: 'MCP Tool · Public Read-Only',
+  },
+  {
+    name: 'estimate_cost',
+    summary:
+      'Stateless dry-run cost and route-eligibility estimator without reserving credits or calling upstream providers.',
+    keywords: ['mcp', 'estimate', 'cost', 'pricing', 'dry-run', 'readonly', 'public'],
+    access: 'MCP Tool · Public Read-Only',
+  },
+  {
+    name: 'search_docs',
+    summary:
+      'Search OpenGen API, MCP, webhook verification, upload, pricing, recovery, and CLI documentation. Public on /mcp/readonly.',
+    keywords: ['mcp', 'docs', 'documentation', 'search', 'readonly', 'public'],
+    access: 'MCP Tool · Public Read-Only',
+  },
+  {
+    name: 'balance',
+    summary: 'Read the authenticated workspace available and reserved USD credit balance.',
+    keywords: ['mcp', 'balance', 'credit', 'billing', 'workspace', 'readonly'],
+    access: 'MCP Tool · Read-Only',
+  },
+  {
+    name: 'analytics',
+    summary:
+      'Read bounded workspace usage, spend (settledMicros, heldMicros), and per-model/route reliability and latency cohorts.',
+    keywords: ['mcp', 'analytics', 'spend', 'latency', 'usage', 'p50', 'p95', 'readonly'],
+    access: 'MCP Tool · Read-Only',
+  },
+  {
+    name: 'job_get',
+    summary:
+      'Check, long-poll (waitMs), recover by idempotencyKey, or refresh signed output download URLs for an existing generation job.',
+    keywords: ['mcp', 'job', 'status', 'poll', 'recover', 'idempotency', 'outputs', 'readonly'],
+    access: 'MCP Tool · Read-Only',
+  },
+  {
+    name: 'jobs_list',
+    summary:
+      'List recent private generation jobs in the authenticated workspace with cursor pagination and filters.',
+    keywords: ['mcp', 'jobs', 'generations', 'history', 'list', 'readonly'],
+    access: 'MCP Tool · Read-Only',
+  },
+  {
+    name: 'assets_list',
+    summary:
+      'List private workspace-owned uploaded or imported input assets with cursor pagination.',
+    keywords: ['mcp', 'assets', 'uploads', 'media', 'list', 'readonly'],
+    access: 'MCP Tool · Read-Only',
+  },
+  {
+    name: 'generate',
+    summary:
+      'Submit one billable image, video, or audio generation with an explicit idempotencyKey and spend cap.',
+    keywords: ['mcp', 'generate', 'create', 'image', 'video', 'audio', 'idempotency', 'billable'],
+    access: 'MCP Tool · Write',
+  },
+  {
+    name: 'job_cancel',
+    summary: 'Request cancellation of an in-flight generation job.',
+    keywords: ['mcp', 'cancel', 'job', 'stop', 'abort'],
+    access: 'MCP Tool · Write',
+  },
+  {
+    name: 'purge_job_outputs',
+    summary:
+      'Permanently purge archived private output media bytes for a terminal job while preserving job metadata and billing history.',
+    keywords: ['mcp', 'purge', 'delete', 'outputs', 'privacy', 'retention'],
+    access: 'MCP Tool · Destructive',
+  },
+  {
+    name: 'upload_asset',
+    summary:
+      'Upload, import by public HTTPS URL, reuse a prior job output, prepare/complete a presigned PUT (up to 100 MiB), or send <= 64 KiB inline base64.',
+    keywords: ['mcp', 'upload', 'asset', 'presign', 'import', 'media', 'input'],
+    access: 'MCP Tool · Write',
+  },
+  {
+    name: 'upload_attachment',
+    summary:
+      'Ingest a hosted-chat attached file via SSRF-safe public HTTPS import into private workspace storage returning a reusable assetKey.',
+    keywords: ['mcp', 'attachment', 'upload', 'chat', 'chatgpt', 'claude', 'asset'],
+    access: 'MCP Tool · Write',
+  },
+  {
+    name: 'delete_asset',
+    summary:
+      'Delete (tombstone) a workspace-owned input asset key, immediately blocking new admissions while preserving active job pins.',
+    keywords: ['mcp', 'delete', 'asset', 'remove', 'tombstone'],
+    access: 'MCP Tool · Destructive',
+  },
+];
+
+export function buildDocsSearchIndex(): DocsSearchItem[] {
+  const cleanOrigin = siteOrigin().replace(/\/$/, '');
+  const items: DocsSearchItem[] = [
+    {
+      id: 'hub:/docs',
+      kind: 'doc',
+      title: 'Documentation Hub',
+      path: '/docs',
+      section: 'Getting Started',
+      summary:
+        'Start with raw HTTP quickstart, interactive API explorer, MCP & client guides, operation walkthroughs, and self-hosting docs.',
+      keywords: ['docs', 'home', 'hub', 'quickstart', 'overview', 'reference'],
+    },
+    {
+      id: 'hub:/docs/api',
+      kind: 'api',
+      title: 'Interactive OpenAPI 3.1 Reference',
+      path: '/docs/api',
+      section: 'Reference',
+      summary:
+        'Browse all 24 public REST API endpoints across 6 groups with schemas, parameters, and cURL, TypeScript, and Python examples.',
+      keywords: ['openapi', 'swagger', 'rest', 'api', 'endpoints', 'reference', 'http'],
+    },
+    {
+      id: 'hub:/docs/clients',
+      kind: 'client',
+      title: 'Connect an Agent, CLI & API',
+      path: '/docs/clients',
+      section: 'Agent Clients',
+      summary:
+        'Dated setup instructions and explicit verification evidence for ChatGPT, Claude, Claude Code, Codex, Cursor, Grok Bot, Muse, Hermes, OpenCode, OpenClaw, pi, and CLI.',
+      keywords: ['agents', 'clients', 'mcp', 'oauth', 'cli', 'setup', 'connectors'],
+    },
+  ];
+
+  for (const page of DOC_PAGES) {
+    const isGuide = page.frontmatter.section === 'guides';
+    items.push({
+      id: `doc:${page.frontmatter.path}`,
+      kind: isGuide ? 'guide' : 'doc',
+      title: page.frontmatter.h1,
+      path: page.frontmatter.path,
+      section: SECTION_LABELS[page.frontmatter.section] ?? 'Docs',
+      summary: page.frontmatter.summary.replaceAll('{{ORIGIN}}', cleanOrigin),
+      keywords: [
+        ...page.frontmatter.keywords,
+        page.frontmatter.slug,
+        page.frontmatter.mcpTopic,
+        ...(page.frontmatter.supportedOperation ? [page.frontmatter.supportedOperation] : []),
+        ...page.headings.map((heading) => heading.text),
+      ],
+    });
+  }
+
+  for (const client of agentClients) {
+    items.push({
+      id: `client:${client.slug}`,
+      kind: 'client',
+      title: `${client.name} setup`,
+      path: `/docs/clients/${client.slug}`,
+      section: `Agent Clients · ${client.kind}`,
+      summary: client.summary,
+      keywords: [
+        client.slug,
+        client.name,
+        client.kind,
+        client.approach,
+        ...(client.verification ? [client.verification.badge, client.verification.cardLabel] : []),
+      ],
+    });
+  }
+
+  for (const endpoint of buildBaselineEndpoints()) {
+    const anchor = endpointAnchor(endpoint);
+    items.push({
+      id: `api:${endpoint.id}`,
+      kind: 'api',
+      title: `${endpoint.method} ${endpoint.path}`,
+      path: `/docs/api#${anchor}`,
+      section: `REST API · ${endpoint.tags.join(', ')}`,
+      summary: endpoint.summary,
+      keywords: [
+        endpoint.method,
+        endpoint.path,
+        ...(endpoint.operationId ? [endpoint.operationId] : []),
+        ...endpoint.tags,
+        endpoint.publicAccess ? 'public' : 'authenticated',
+      ],
+    });
+  }
+
+  for (const tool of MCP_TOOLS) {
+    items.push({
+      id: `mcp:${tool.name}`,
+      kind: 'mcp',
+      title: tool.name,
+      path: '/docs/mcp',
+      section: tool.access,
+      summary: tool.summary,
+      keywords: [tool.name, ...tool.keywords],
+    });
+  }
+
+  for (const model of catalog.models) {
+    const routes = getModelRoutes(model.id, catalog);
+    const operations = Array.from(new Set(routes.flatMap((route) => route.operations)));
+    const href = seriesHref(model.id) ?? '/models';
+    items.push({
+      id: `model:${model.id}`,
+      kind: 'model',
+      title: model.name,
+      path: href,
+      section: `Model · ${model.creator} (${model.modality})`,
+      summary: model.description,
+      keywords: [
+        model.id,
+        model.creator,
+        model.modality,
+        model.openness,
+        ...model.aliases,
+        ...operations,
+      ],
+    });
+  }
+
+  return items;
+}

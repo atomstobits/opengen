@@ -1,0 +1,113 @@
+import type { Metadata } from 'next';
+import { notFound } from 'next/navigation';
+import {
+  catalog,
+  modelProviders,
+  getModelProvider,
+  getModelProviderModels,
+  getModelProviderSeries,
+} from '@media-router/catalog';
+import { ProviderIcon } from '../brand-icons';
+import { Footer, Icon, SiteHeader } from '../ui';
+import { SeriesCards } from '../provider-cards';
+import { JsonLd, providerMetadata, providerStructuredData } from '../seo';
+
+type Props = { params: Promise<{ provider: string }> };
+export function generateStaticParams() {
+  return modelProviders.map((provider) => ({ provider: provider.id }));
+}
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const provider = getModelProvider((await params).provider);
+  if (!provider)
+    return { title: 'Provider not found — OpenGen', robots: { index: false, follow: true } };
+  return providerMetadata(provider);
+}
+export default async function ProviderPage({ params }: Props) {
+  const provider = getModelProvider((await params).provider);
+  if (!provider) notFound();
+  const series = getModelProviderSeries(provider.id);
+  const models = getModelProviderModels(provider.id);
+  const modelIds = new Set(models.map((model) => model.id));
+  const routes = catalog.routes.filter((route) => modelIds.has(route.modelId));
+  const parent = provider.parentProviderId
+    ? getModelProvider(provider.parentProviderId)
+    : undefined;
+  return (
+    <>
+      <JsonLd data={providerStructuredData(provider)} />
+      <SiteHeader active="providers" />
+      <main className="directory-page page-width">
+        <div className="page-breadcrumb">
+          <a href="/models">Models</a>
+          <span>/</span>
+          <span>{provider.name}</span>
+        </div>
+        <header className="provider-hero">
+          <div>
+            <div className="hero-kicker">
+              <span className="status-dot" /> MODEL PROVIDER
+              {parent && (
+                <>
+                  <span>/</span>
+                  <a className="hero-kicker-provider" href={`/${parent.id}`}>
+                    <ProviderIcon
+                      providerId={parent.id}
+                      fallback={parent.name.slice(0, 1)}
+                      size={14}
+                    />
+                    <span>{parent.name}</span>
+                  </a>
+                </>
+              )}
+            </div>
+            <div className="provider-hero-heading">
+              <span className="provider-hero-mark" aria-hidden="true">
+                <ProviderIcon
+                  providerId={provider.id}
+                  fallback={provider.name.slice(0, 1)}
+                  size={30}
+                />
+              </span>
+              <h1>{provider.name}</h1>
+            </div>
+            <p>{provider.description}</p>
+            <p>
+              Compare {series.length} model series, {models.length} exact variants and{' '}
+              {routes.length} documented regional provider routes on OpenGen.
+            </p>
+            <a className="text-link" href={provider.website} target="_blank" rel="noreferrer">
+              Provider website <Icon name="external" size={14} />
+            </a>
+          </div>
+          <div className="provider-stats">
+            <div>
+              <strong>{series.length}</strong>
+              <span>model series</span>
+            </div>
+            <div>
+              <strong>{models.length}</strong>
+              <span>exact variants</span>
+            </div>
+            <div>
+              <strong>{routes.length}</strong>
+              <span>provider routes</span>
+            </div>
+          </div>
+        </header>
+        <div className="directory-section-title">
+          <div>
+            <span className="eyebrow">THE MODEL COLLECTION</span>
+            <h2>Models by {provider.name}</h2>
+          </div>
+          <p>Open a series to compare every variant and regional provider.</p>
+        </div>
+        <SeriesCards series={series} />
+        <p className="collection-note">
+          Provider attribution is separate from hosting. Derivatives stay in their original model
+          series with the team that created each variant clearly named.
+        </p>
+      </main>
+      <Footer />
+    </>
+  );
+}

@@ -1,0 +1,212 @@
+import type { Metadata } from 'next';
+import type { ComponentType, ReactNode } from 'react';
+import type { Catalog, Model, Operation } from '@media-router/contracts';
+import type { LegalSurfacePresentation } from './legal/presentation';
+
+export interface HeroModelPricing {
+  readonly modelId: string;
+  readonly modelName: string;
+  readonly seriesHref: string;
+  readonly resolution: string;
+  readonly providerName: string | null;
+  readonly priceLabel: string | null;
+  readonly comparePriceLabel: string | null;
+  readonly discountLabel: string | null;
+  readonly priceNote: string;
+  readonly sourceUrl: string;
+}
+
+export interface HeroComparisonMedia {
+  readonly heroPosterWebp: string;
+  readonly heroPosterAvif?: string;
+  readonly heroVideoAv1?: string;
+  readonly heroVideoH264: string;
+  readonly inputThumbWebp: string;
+  readonly inputImageWebp: string;
+  readonly inputImagesWebp: string[];
+  readonly modalLeftVideo: string;
+  readonly modalRightVideo: string;
+  readonly modalLeftPoster: string;
+  readonly modalRightPoster: string;
+}
+
+export interface HeroComparisonItem {
+  readonly id: string;
+  readonly resolution: '480p' | '720p' | '1080p';
+  readonly operation: Operation;
+  readonly durationSec: number;
+  readonly heroDurationSec: number;
+  readonly shortPrompt: string;
+  readonly fullPrompt: string;
+  readonly inputRole: string;
+  readonly inputCount: number;
+  readonly left: HeroModelPricing;
+  readonly right: HeroModelPricing;
+  readonly media: HeroComparisonMedia;
+}
+
+export interface PricingHighlightRow {
+  readonly routeId: string;
+  readonly modelId: string;
+  readonly modelName: string;
+  readonly modality: Model['modality'];
+  readonly href: string;
+  readonly providerName: string;
+  readonly official: boolean;
+  readonly region: string | null;
+  readonly status: 'live-verified' | 'documented';
+  readonly scopeLabel: string;
+  readonly priceLabel: string;
+  readonly priceAvailable: boolean;
+  readonly priceNote: string;
+  readonly checkedAt: string;
+  readonly sourceUrl: string;
+}
+
+export interface PricingCatalogSummary {
+  readonly stats: {
+    readonly modelsCount: number;
+    readonly seriesCount: number;
+    readonly routesCount: number;
+    readonly providersCount: number;
+    readonly liveVerifiedCount: number;
+    readonly documentedCount: number;
+  };
+  readonly liveVerifiedHighlights: readonly PricingHighlightRow[];
+  readonly documentedHighlights: readonly PricingHighlightRow[];
+}
+
+export interface WebEditionFeatures {
+  readonly billing: boolean;
+  readonly hostedLegal: boolean;
+  readonly pricingPage: boolean;
+  readonly operatorBilling: boolean;
+  readonly teams: boolean;
+  readonly feedback: boolean;
+  readonly heroVideo: boolean;
+}
+
+export interface WebProtocolTarget {
+  readonly method: string;
+  readonly path: string;
+}
+
+export interface WebPrivateWorkspaceAuthority {
+  readonly workspaceId: string | null;
+  readonly recoveryScope?: string | null;
+}
+
+export interface WebEditionClient {
+  readonly edition: 'oss' | 'ee';
+  readonly features: WebEditionFeatures;
+  readonly WorkspaceAdministration: ComponentType<{
+    section?: 'all' | 'account' | 'members';
+    includeSettings?: boolean;
+    expectedAuthority?: WebPrivateWorkspaceAuthority;
+    onActiveWorkspaceName?: (name: string | null) => void;
+  }> | null;
+  readonly HeroMedia: ComponentType<{
+    videoUrl?: string;
+    posterUrl?: string;
+  }> | null;
+  readonly HeroSplitMedia: ComponentType<{
+    clip: HeroComparisonItem;
+    nextClip?: HeroComparisonItem;
+    paused: boolean;
+    loopSingle: boolean;
+    onEnded: () => void;
+    onProgress: (percent: number) => void;
+  }> | null;
+  readonly HeroComparisonModal: ComponentType<{
+    clip: HeroComparisonItem;
+    agentPrompt: string;
+    agentGuides: readonly { readonly slug: string; readonly name: string }[];
+    onClose: () => void;
+  }> | null;
+}
+
+export type WebLegalSlug = 'terms' | 'privacy' | 'data-processing' | 'subprocessors';
+
+export interface WebProxyHooks {
+  readonly useRawBody?: (pathname: string, method: string) => boolean;
+  readonly preflightRequest?: (params: {
+    request: Request;
+    path: string;
+    pathname: string;
+    env: Readonly<Record<string, string | undefined>>;
+    unavailable: () => Response;
+  }) => Response | undefined;
+  readonly requestHeaders?: (params: {
+    path: string;
+    pathname: string;
+  }) => readonly string[] | undefined;
+  readonly responsePolicy?: (params: {
+    path: string;
+    pathname: string;
+  }) => { forwardSetCookie: boolean; headers?: readonly string[] } | undefined;
+  readonly decorateHeaders?: (params: {
+    request: Request;
+    headers: Headers;
+    path: string;
+    pathname: string;
+    env: Readonly<Record<string, string | undefined>>;
+    nowMs: number;
+    extractClientIp: (
+      request: Request,
+      env: Readonly<Record<string, string | undefined>>,
+    ) => string | null;
+    signClientIpProof: (params: {
+      secret: string;
+      ip: string;
+      method: string;
+      pathname: string;
+      nowMs: number;
+    }) => string;
+    clientIpProofHeader: string;
+  }) => void;
+  readonly requiresTransportIdentity?: (pathname: string) => boolean;
+  readonly isTransportStatusFailure?: (pathname: string, status: number) => boolean;
+}
+
+export interface WebEditionPages {
+  readonly BillingPage: ComponentType;
+  readonly PricingPage: ComponentType;
+  readonly FeedbackPage: ComponentType;
+  readonly renderLegalPage: (slug: WebLegalSlug) => ReactNode;
+  readonly renderRefundsPage: () => never;
+}
+
+export interface WebEdition {
+  readonly edition: 'oss' | 'ee';
+  readonly features: WebEditionFeatures;
+  readonly extraProtocolTargets: readonly WebProtocolTarget[];
+  readonly extraOperationTargets: Readonly<Record<string, WebProtocolTarget>>;
+  readonly hiddenOperationIds: readonly string[];
+  readonly paymentWebhookPath?: string;
+  readonly isExactRegisteredPath?: (
+    matchedPath: string,
+    requestPath: string,
+    method: string,
+  ) => boolean | undefined;
+  readonly createBackendTransport?: (options: {
+    env?: Readonly<Record<string, string | undefined>>;
+    request?: typeof fetch;
+  }) => (backendUrl: string) => Promise<string | undefined>;
+  readonly proxyHooks?: WebProxyHooks;
+  readonly readLegalPresentation: (
+    env?: Readonly<Record<string, string | undefined>>,
+    now?: number,
+  ) => LegalSurfacePresentation;
+  readonly getHeroComparisonsSafe: () => HeroComparisonItem[];
+  readonly renderPricingMarkdown?: (origin?: string) => string;
+  readonly pricingDatasetStructuredData?: (sourceCatalog?: Catalog) => Record<string, unknown>;
+  readonly buildPricingCatalogSummary?: (sourceCatalog?: Catalog) => PricingCatalogSummary;
+  readonly billingMetadata: Metadata;
+  readonly membersMetadata: Metadata;
+  readonly pricingMetadata: Metadata;
+  readonly feedbackMetadata: Metadata;
+  readonly legalPageMetadata: (slug: WebLegalSlug) => Metadata;
+  readonly renderLegalMarkdown: (slug: WebLegalSlug) => Response;
+  readonly renderLegalPublicationManifest: () => Response;
+  readonly renderRefundsMarkdown: () => Response;
+}

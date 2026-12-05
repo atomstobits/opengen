@@ -1,0 +1,21 @@
+.headingActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-shrink: 0;
+  margin-bottom: 4px;
+}
+
+.agentCta {
+  min-height: 38px;
+}
+
+@media (max-width: 780px) {
+  .headingActions {
+    justify-content: flex-start;
+    margin-top: 14px;
+    margin-bottom: 0;
+  }
+}

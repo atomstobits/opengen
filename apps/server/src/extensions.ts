@@ -1,0 +1,189 @@
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { z } from 'zod';
+import type { AccountStore, KeyScope, Principal } from '@media-router/engine';
+import type { AccountsEngine } from './accounts.js';
+import type { AppOptions } from './app.js';
+
+export interface AuthProvidersSummary {
+  oidc: boolean;
+  oidcLabel?: string;
+  github: boolean;
+  emailOtp: boolean;
+}
+
+export interface AuthExtensionContext {
+  app: FastifyInstance;
+  publicUrl: URL;
+  env: Readonly<Record<string, string | undefined>>;
+  cookieOptions: {
+    path: string;
+    httpOnly: boolean;
+    secure: boolean;
+    sameSite: 'lax';
+    maxAge: number;
+  };
+  engine?: AccountsEngine;
+  oidcProviderEnabled: boolean;
+  oidcLabel?: string;
+  authProviders: AuthProvidersSummary;
+  authenticate: (
+    request: Pick<FastifyRequest, 'headers' | 'cookies'>,
+    scope?: KeyScope | null,
+  ) => Promise<Principal>;
+  authenticateBrowser: (request: Pick<FastifyRequest, 'cookies'>) => Promise<Principal>;
+  unauthorized: () => Error;
+  requireAccountStore: () => AccountStore;
+  pendingMcpAuthorization: (id: string) => Promise<unknown>;
+  buildOidcAuthorizationUrl: (params: {
+    redirectUri: string;
+    state: string;
+    nonce: string;
+    codeChallenge: string;
+  }) => Promise<URL>;
+  exchangeOidcCallback: (
+    callbackUrl: URL,
+    expected: { pkceCodeVerifier: string; expectedState: string; expectedNonce: string },
+  ) => Promise<Record<string, unknown> & { iss: string; sub: string }>;
+  validateSafeReturnTo: (value: unknown) => string | null;
+}
+
+export interface AuthProviderExtension {
+  /** Additional provider flags merged into /v1/session `authProviders` and `oidcEnabled`. */
+  getProviders?(
+    env: Readonly<Record<string, string | undefined>>,
+    publicUrl?: URL,
+  ): Partial<AuthProvidersSummary>;
+  /** Extra URL pathnames exempt from origin checks on POST (e.g. webhook endpoints). */
+  originExemptPostPaths?: readonly string[];
+  /** Custom human login + callback routes replacing default OIDC-only /auth/login & /auth/callback. */
+  registerLoginRoutes?(ctx: AuthExtensionContext): Promise<boolean> | boolean;
+  /** Optional post-authentication hook after verified identity sign-in. */
+  onVerifiedIdentitySignIn?(params: {
+    request: FastifyRequest;
+    principal: Principal;
+    claims: Record<string, unknown> & { iss: string; sub: string };
+    verificationMethod?: string;
+    engine?: AccountsEngine;
+  }): Promise<void>;
+}
+
+export interface ServerOperationMetadata {
+  readonly scope: string;
+  readonly financialEffects: boolean;
+  readonly readOnly: boolean;
+  readonly description: string;
+}
+
+export interface ServerOperationDefinition {
+  readonly operationId: string;
+  readonly method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  readonly path: string;
+  readonly callInputSchema: z.ZodType;
+  readonly callDescription?: string;
+  readonly openApiInputSchema?: z.ZodType;
+  readonly summary?: string;
+  readonly responseSchema?: Record<string, unknown>;
+  readonly successCode?: '200' | '201' | '202';
+  readonly metadata?: ServerOperationMetadata;
+  readonly mcpMetaGroup?: string;
+  readonly isEnabled?: (ctx: { billingAvailable: boolean }) => boolean;
+}
+
+export interface ServerExtensionContext {
+  app: FastifyInstance;
+  options: AppOptions;
+  publicUrl: string;
+  env: Readonly<Record<string, string | undefined>>;
+  authenticate: (
+    request: Pick<FastifyRequest, 'headers' | 'cookies'>,
+    scope?: KeyScope | null,
+  ) => Promise<Principal>;
+  authenticateBrowser: (request: Pick<FastifyRequest, 'cookies'>) => Promise<Principal>;
+  oauthEnabled: boolean;
+  oidcEnabled: boolean;
+}
+
+export interface ServerExtension {
+  readonly id: string;
+  readonly authExtension?: AuthProviderExtension;
+  readonly extraOperations?: readonly ServerOperationDefinition[];
+  readonly extraOpenApiSchemas?: Readonly<Record<string, Record<string, unknown>>>;
+  readonly extraCallDescription?: string;
+  readonly billingAvailable?: boolean;
+  /** Optional extra fields merged into MCP balance tool output (e.g. hosted billing URL / min top-up). */
+  getBalanceExtras?(ctx: { publicUrl?: string }): Record<string, unknown> | undefined;
+  /** Validate extension-specific AppOptions invariants before registering routes. */
+  validateOptions?(options: AppOptions): void;
+  /** Mount extension HTTP routes. */
+  registerRoutes?(app: FastifyInstance, ctx: ServerExtensionContext): Promise<void> | void;
+  /** Start background loops owned by this extension (e.g. billing recharge worker). */
+  startBackgroundLoops?(app: FastifyInstance): { stop(): Promise<void> | void } | void;
+}
+
+export function enabledExtensionOperations(
+  extensions: readonly ServerExtension[] | undefined,
+  billingAvailable: boolean,
+): ServerOperationDefinition[] {
+  if (!extensions?.length) return [];
+  const list: ServerOperationDefinition[] = [];
+  for (const ext of extensions) {
+    for (const op of ext.extraOperations ?? []) {
+      if (op.isEnabled && !op.isEnabled({ billingAvailable })) continue;
+      list.push(op);
+    }
+  }
+  return list;
+}
+
+export function mergeExtensionOpenApiSchemas(
+  extensions: readonly ServerExtension[] | undefined,
+): Record<string, Record<string, unknown>> {
+  if (!extensions?.length) return {};
+  const merged: Record<string, Record<string, unknown>> = {};
+  for (const ext of extensions) {
+    if (ext.extraOpenApiSchemas) Object.assign(merged, ext.extraOpenApiSchemas);
+  }
+  return merged;
+}
+
+export function mergeExtensionBalanceExtras(
+  extensions: readonly ServerExtension[] | undefined,
+  ctx: { publicUrl?: string },
+): Record<string, unknown> {
+  if (!extensions?.length) return {};
+  const merged: Record<string, unknown> = {};
+  for (const ext of extensions) {
+    const extras = ext.getBalanceExtras?.(ctx);
+    if (extras) Object.assign(merged, extras);
+  }
+  return merged;
+}
+
+export function composeAuthProviderExtensions(
+  extensions: readonly ServerExtension[] | undefined,
+): AuthProviderExtension | undefined {
+  const auths = (extensions ?? [])
+    .map((ext) => ext.authExtension)
+    .filter((ext): ext is AuthProviderExtension => Boolean(ext));
+  if (auths.length === 0) return undefined;
+  if (auths.length === 1) return auths[0];
+  return {
+    originExemptPostPaths: auths.flatMap((ext) => ext.originExemptPostPaths ?? []),
+    getProviders(env, publicUrl) {
+      const merged: Partial<AuthProvidersSummary> = {};
+      for (const ext of auths) Object.assign(merged, ext.getProviders?.(env, publicUrl));
+      return merged;
+    },
+    async registerLoginRoutes(ctx) {
+      for (const ext of auths) {
+        if (await ext.registerLoginRoutes?.(ctx)) return true;
+      }
+      return false;
+    },
+    async onVerifiedIdentitySignIn(params) {
+      for (const ext of auths) {
+        await ext.onVerifiedIdentitySignIn?.(params);
+      }
+    },
+  };
+}

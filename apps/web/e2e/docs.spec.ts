@@ -1,0 +1,552 @@
+import { expect, test, type Page } from '@playwright/test';
+
+const isOss = process.env.OPENGEN_EDITION === 'oss';
+
+async function readJsonLdGraphs(page: Page): Promise<unknown[]> {
+  const texts = await page.locator('script[type="application/ld+json"]').allTextContents();
+  return texts.flatMap((raw) => {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return Array.isArray(parsed['@graph']) ? parsed['@graph'] : [parsed];
+  });
+}
+
+test('docs hub, quickstart CodeTabs, AgentPromptBox, DocsSearch Cmd+K, and OpenAPI spec work cleanly', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], {
+    origin: baseURL!,
+  });
+  const writes: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname.startsWith('/v1/'))
+      writes.push(request.url());
+  });
+
+  await page.goto('/docs');
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'OpenGen API, MCP & self-hosting docs.' }),
+  ).toBeVisible();
+
+  // Verify JSON-LD on Docs Hub
+  const hubGraph = await readJsonLdGraphs(page);
+  expect(
+    hubGraph.some((node) => (node as Record<string, unknown>)['@type'] === 'CollectionPage'),
+  ).toBe(true);
+  expect(
+    hubGraph.some((node) => (node as Record<string, unknown>)['@type'] === 'BreadcrumbList'),
+  ).toBe(true);
+
+  // Verify AgentPromptBox on /docs
+  const hubPrompt = page.getByTestId('agent-prompt-box');
+  await expect(hubPrompt).toBeVisible();
+  await expect(hubPrompt.getByRole('link', { name: 'View raw .md ↗' })).toHaveAttribute(
+    'href',
+    '/docs.md',
+  );
+  await hubPrompt.getByRole('button', { name: 'Copy prompt', exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toContain('/docs/llms.txt');
+  await hubPrompt.getByRole('button', { name: 'Copy page as Markdown', exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toContain('/openapi.json');
+
+  // Verify DocsShell sidebar scrollable containment on desktop
+  const docsSidebar = page.getByRole('complementary', { name: 'Documentation navigation' });
+  await expect(docsSidebar).toBeVisible();
+  const sidebarMetrics = await docsSidebar.evaluate((el) => {
+    const style = getComputedStyle(el);
+    return {
+      height: el.getBoundingClientRect().height,
+      viewportHeight: window.innerHeight,
+      overflowY: style.overflowY,
+      overscrollBehaviorY: style.overscrollBehaviorY,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    };
+  });
+  expect(sidebarMetrics.overflowY).toBe('auto');
+  expect(sidebarMetrics.overscrollBehaviorY).toBe('contain');
+  expect(sidebarMetrics.height).toBeLessThanOrEqual(sidebarMetrics.viewportHeight - 40 + 1);
+  expect(sidebarMetrics.scrollHeight).toBeGreaterThan(sidebarMetrics.clientHeight);
+
+  // Verify DocsSearch modal via Ctrl+K (Cmd+K / Ctrl+K) and Escape close
+  await page.keyboard.press('Control+k');
+  const searchModal = page.getByTestId('docs-search-modal');
+  await expect(searchModal).toBeVisible();
+  const searchInput = page.getByTestId('docs-search-input');
+  await expect(searchInput).toBeFocused();
+  await searchInput.fill('image-to-video');
+  await expect(searchModal.locator('a[href="/docs/guides/image-to-video"]').first()).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(searchModal).toHaveCount(0);
+
+  // Re-open DocsSearch via sidebar trigger and navigate to /docs/quickstart
+  await page.getByTestId('docs-search-trigger').click();
+  await expect(searchModal).toBeVisible();
+  await searchInput.fill('quickstart');
+  await searchModal.locator('a[href="/docs/quickstart"]').first().click();
+  await expect(page).toHaveURL(/\/docs\/quickstart$/);
+
+  // Verify AgentPromptBox, JSON-LD, and synchronized multi-language CodeTabs on /docs/quickstart
+  const quickstartPrompt = page.getByTestId('agent-prompt-box');
+  await expect(quickstartPrompt).toBeVisible();
+  await expect(quickstartPrompt.getByRole('link', { name: 'View raw .md ↗' })).toHaveAttribute(
+    'href',
+    '/docs/quickstart.md',
+  );
+  const quickstartGraph = await readJsonLdGraphs(page);
+  expect(
+    quickstartGraph.some((node) => (node as Record<string, unknown>)['@type'] === 'HowTo'),
+  ).toBe(true);
+
+  const codeTabGroups = page.getByTestId('docs-code-tabs');
+  expect(await codeTabGroups.count()).toBeGreaterThanOrEqual(2);
+  const firstTabs = codeTabGroups.first();
+  const secondTabs = codeTabGroups.nth(1);
+  await firstTabs.getByRole('tab', { name: 'TypeScript', exact: true }).click();
+  await expect(firstTabs.getByRole('tab', { name: 'TypeScript', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(secondTabs.getByRole('tab', { name: 'TypeScript', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  expect(await page.evaluate(() => window.localStorage.getItem('opengen_docs_lang'))).toBe(
+    'TypeScript',
+  );
+
+  await firstTabs.getByRole('tab', { name: 'cURL', exact: true }).click();
+  await firstTabs.getByRole('button', { name: 'Copy', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('/v1/');
+  expect(writes).toEqual([]);
+
+  const specification = await page.request.get('/openapi.json');
+  expect(specification.ok()).toBe(true);
+  const schema = await specification.json();
+  expect(schema.openapi).toBe('3.1.0');
+  expect(schema.paths['/v1/generations'].post.requestBody.content).toHaveProperty(
+    'application/json',
+  );
+  expect(schema.paths['/v1/images/edits']).toBeUndefined();
+
+  // Verify permanent redirects from retired /agents* and /guides/image-to-video* URLs.
+  for (const [legacyPath, targetPath] of [
+    ['/agents', '/docs/clients'],
+    ['/agents/claude-code', '/docs/clients/claude-code'],
+    ['/guides/image-to-video', '/docs/guides/image-to-video'],
+  ] as const) {
+    const redirectRes = await page.request.get(legacyPath, { maxRedirects: 0 });
+    expect(redirectRes.status(), legacyPath).toBe(308);
+    expect(redirectRes.headers().location, legacyPath).toContain(targetPath);
+  }
+});
+
+test('docs, guides, about, and contact remain readable on a 390px phone without JavaScript', async ({
+  browser,
+  baseURL,
+}) => {
+  const context = await browser.newContext({
+    baseURL,
+    javaScriptEnabled: false,
+    viewport: { width: 390, height: 844 },
+  });
+  const page = await context.newPage();
+  try {
+    await page.goto('/');
+    await expect(page.locator('footer a[href="/docs/clients"]')).toBeVisible();
+    await expect(page.locator('footer a[href="/docs/llms.txt"]')).toBeVisible();
+    await expect(page.locator('footer a[href="/llms.txt"]')).toBeVisible();
+    await expect(page.locator('footer a[href="/skill.md"]')).toBeVisible();
+    await expect(page.locator('footer a[href="/about"]')).toBeVisible();
+    await expect(page.locator('footer a[href="/contact"]')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
+
+    await page.goto('/docs');
+    await expect(page.getByTestId('agent-prompt-box')).toBeVisible();
+    await expect(
+      page.getByRole('region', { name: 'Choose your workflow' }).or(page.locator('#workflows')),
+    ).toBeVisible();
+    const docsOnThisPageToggle = page.locator('summary', { hasText: 'On this page' });
+    await expect(docsOnThisPageToggle).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
+    await docsOnThisPageToggle.click();
+    const docsOnThisPageNav = page.getByRole('navigation', { name: 'On this page' }).first();
+    await expect(
+      docsOnThisPageNav.getByRole('link', { name: 'Guides & cookbooks', exact: true }),
+    ).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
+
+    await page.goto('/docs/guides/image-to-video');
+    await expect(page.getByRole('heading', { level: 1 })).toContainText('image into video');
+    await expect(page.getByTestId('agent-prompt-box')).toBeVisible();
+    await expect(
+      page.getByTestId('agent-prompt-box').getByRole('link', { name: 'View raw .md ↗' }),
+    ).toHaveAttribute('href', '/docs/guides/image-to-video.md');
+    await expect(page.locator('main')).toContainText('/v1/assets');
+    await expect(page.locator('main')).toContainText('/v1/pricing/estimate');
+    await expect(page.locator('main')).toContainText('opengen job recover --idempotency-key');
+    await expect(page.getByTestId('supported-models-section')).toBeVisible();
+    await expect(
+      page
+        .getByTestId('supported-models-section')
+        .locator('a[href^="/bytedance/seedance-2.5"]')
+        .first(),
+    ).toBeVisible();
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
+      'href',
+      /\/docs\/guides\/image-to-video$/,
+    );
+    const guideGraph = await readJsonLdGraphs(page);
+    expect(guideGraph.some((node) => (node as Record<string, unknown>)['@type'] === 'HowTo')).toBe(
+      true,
+    );
+    const guideOnThisPageToggle = page.locator('summary', { hasText: 'On this page' });
+    await expect(guideOnThisPageToggle).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
+    await guideOnThisPageToggle.click();
+    await expect(
+      page
+        .getByRole('navigation', { name: 'On this page' })
+        .first()
+        .locator('a[href^="#"]')
+        .first(),
+    ).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
+
+    await page.goto('/about');
+    await expect(page.getByRole('heading', { level: 1 })).toContainText(
+      'Transparent routing for image, video, and audio models.',
+    );
+    const aboutGraph = await readJsonLdGraphs(page);
+    expect(
+      aboutGraph.some((node) => (node as Record<string, unknown>)['@type'] === 'AboutPage'),
+    ).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
+
+    await page.goto('/contact');
+    await expect(page.getByRole('heading', { level: 1, name: 'Contact OpenGen.' })).toBeVisible();
+    if (isOss) {
+      await expect(
+        page.locator('a[href="https://github.com/atomstobits/opengen"]').first(),
+      ).toBeVisible();
+      await expect(page.locator('a[href="mailto:support@opengen.dev"]')).toHaveCount(0);
+    } else {
+      await expect(page.locator('a[href="mailto:support@opengen.dev"]')).toBeVisible();
+      await expect(page.locator('a[href="mailto:legal@opengen.dev"]')).toBeVisible();
+    }
+    const contactGraph = await readJsonLdGraphs(page);
+    expect(
+      contactGraph.some((node) => (node as Record<string, unknown>)['@type'] === 'ContactPage'),
+    ).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
+  } finally {
+    await context.close();
+  }
+});
+
+test('interactive OpenAPI explorer filters live spec endpoints, switches CodeTabs, and stays inside 390px viewport', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], {
+    origin: baseURL!,
+  });
+  await page.route('**/openapi.json', (route) =>
+    route.fulfill({
+      json: {
+        openapi: '3.1.0',
+        info: { title: 'OpenGen API', version: '0.1.3' },
+        paths: {
+          '/v1/models': {
+            get: {
+              operationId: 'models.list',
+              summary: 'List exact model variants',
+              tags: ['models'],
+              security: [],
+              responses: { 200: { description: 'Catalog models' } },
+            },
+          },
+          '/v1/generations': {
+            post: {
+              operationId: 'media.generate',
+              summary: 'Submit one generation',
+              tags: ['generations'],
+              parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }],
+              requestBody: {
+                content: {
+                  'application/json': {
+                    schema: {
+                      type: 'object',
+                      properties: Object.fromEntries(
+                        Array.from({ length: 40 }, (_, i) => [
+                          `field_${i}`,
+                          { type: 'string', description: 'Sample schema property' },
+                        ]),
+                      ),
+                    },
+                  },
+                },
+              },
+              responses: { 202: { description: 'Job accepted' } },
+            },
+          },
+          '/v1/generations/{id}/cancel': {
+            post: {
+              operationId: 'jobs.cancel',
+              summary: 'Request cancellation of an existing job',
+              tags: ['generations'],
+              parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+              responses: { 200: { description: 'Cancellation requested' } },
+            },
+          },
+        },
+        components: {
+          parameters: {
+            IdempotencyKey: {
+              name: 'Idempotency-Key',
+              in: 'header',
+              required: true,
+              description: 'Persist this key before submission.',
+              schema: { type: 'string' },
+            },
+          },
+        },
+      },
+    }),
+  );
+
+  await page.goto('/docs/api');
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Interactive API reference.' }),
+  ).toBeVisible();
+  await expect(page.getByTestId('agent-prompt-box')).toBeVisible();
+  await expect(
+    page.getByTestId('agent-prompt-box').getByRole('link', { name: 'View raw .md ↗' }),
+  ).toHaveAttribute('href', '/docs/api.md');
+  const apiGraph = await readJsonLdGraphs(page);
+  expect(
+    apiGraph.some((node) => (node as Record<string, unknown>)['@type'] === 'TechArticle'),
+  ).toBe(true);
+  await expect(page.getByTestId('openapi-status')).toContainText('OpenAPI 3.1.0');
+  await expect(page.getByTestId('openapi-endpoint')).toHaveCount(3);
+
+  // Public GET catalog endpoint uses honest auth label and omits Authorization header.
+  const modelsCard = page.getByTestId('openapi-endpoint').first();
+  await modelsCard.locator('summary').click();
+  await expect(modelsCard).toContainText('Public (no auth required)');
+  await modelsCard.getByRole('tab', { name: 'cURL', exact: true }).click();
+  await modelsCard.getByRole('button', { name: 'Copy', exact: true }).click();
+  const modelsCurl = await page.evaluate(() => navigator.clipboard.readText());
+  expect(modelsCurl).toContain('/v1/models');
+  expect(modelsCurl).not.toContain('Authorization: Bearer');
+
+  // Large JSON Schema stays vertically bounded (<= 422px) and includes Idempotency-Key.
+  await page.getByLabel('Filter endpoints').fill('media.generate');
+  await expect(page.getByTestId('openapi-endpoint')).toHaveCount(1);
+  const card = page.getByTestId('openapi-endpoint').first();
+  await card.locator('summary').click();
+  await expect(card).toContainText('Idempotency-Key');
+  const schemaBox = await card.getByLabel('Request JSON Schema').boundingBox();
+  expect(schemaBox).not.toBeNull();
+  expect(schemaBox!.height).toBeLessThanOrEqual(422);
+  await card.getByRole('tab', { name: 'cURL', exact: true }).click();
+  await card.getByRole('button', { name: 'Copy', exact: true }).click();
+  const curl = await page.evaluate(() => navigator.clipboard.readText());
+  expect(curl).toContain('OPENGEN_API_URL');
+  expect(curl).toContain('OPENGEN_API_KEY');
+  expect(curl).toContain('Idempotency-Key: $OPENGEN_IDEMPOTENCY_KEY');
+  expect(curl).toContain('--data-binary @request.json');
+
+  // Bodyless POST omits Content-Type and --data-binary, and TS/Python preserve job ID interpolation.
+  await page.getByLabel('Filter endpoints').fill('jobs.cancel');
+  await expect(page.getByTestId('openapi-endpoint')).toHaveCount(1);
+  const cancelCard = page.getByTestId('openapi-endpoint').first();
+  await cancelCard.locator('summary').click();
+  await cancelCard.getByRole('tab', { name: 'cURL', exact: true }).click();
+  await cancelCard.getByRole('button', { name: 'Copy', exact: true }).click();
+  const cancelCurl = await page.evaluate(() => navigator.clipboard.readText());
+  expect(cancelCurl).toContain('-X POST');
+  expect(cancelCurl).not.toContain('--data-binary');
+  expect(cancelCurl).not.toContain('Content-Type');
+  await cancelCard.getByRole('tab', { name: 'TypeScript', exact: true }).click();
+  await cancelCard.getByRole('button', { name: 'Copy', exact: true }).click();
+  const cancelTs = await page.evaluate(() => navigator.clipboard.readText());
+  expect(cancelTs).toContain('const jobId =');
+  expect(cancelTs).toContain('/v1/generations/${jobId}/cancel');
+  expect(cancelTs).not.toContain('$<jobId>');
+  await cancelCard.getByRole('tab', { name: 'Python', exact: true }).click();
+  await cancelCard.getByRole('button', { name: 'Copy', exact: true }).click();
+  const cancelPy = await page.evaluate(() => navigator.clipboard.readText());
+  expect(cancelPy).toContain('job_id =');
+  expect(cancelPy).toContain('/v1/generations/{job_id}/cancel');
+  expect(cancelPy).not.toContain('<job_id>');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+  // Verify contracts fallback parity when /openapi.json is unreachable (503).
+  await page.unroute('**/openapi.json');
+  await page.route('**/openapi.json', (route) => route.fulfill({ status: 503, json: {} }));
+  await page.goto('/docs/api');
+  await expect(page.getByTestId('openapi-status')).toContainText('Public Developer API baseline');
+  // Group filter shows the 6 Public Developer API groups and scopes search cleanly.
+  const groupFilter = page.getByRole('group', { name: 'Filter by API group', exact: true });
+  await expect(
+    groupFilter.getByRole('button', { name: 'All groups', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await groupFilter.getByRole('button', { name: 'Generations & Jobs', exact: true }).click();
+  await expect(
+    groupFilter.getByRole('button', { name: 'Generations & Jobs', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await page.getByLabel('Filter endpoints').fill('models.list');
+  await expect(page.getByTestId('openapi-endpoint')).toHaveCount(0);
+  await groupFilter.getByRole('button', { name: 'All groups', exact: true }).click();
+  await expect(page.getByTestId('openapi-endpoint')).toHaveCount(1);
+  await expect(page.getByTestId('openapi-endpoint').first()).toContainText('models.list');
+  const fallbackModels = page.getByTestId('openapi-endpoint').first();
+  await fallbackModels.locator('summary').click();
+  await fallbackModels.getByRole('tab', { name: 'cURL', exact: true }).click();
+  await expect(fallbackModels).toContainText('Public (no auth required)');
+  await fallbackModels.getByRole('button', { name: 'Copy', exact: true }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).not.toContain(
+    'Authorization: Bearer',
+  );
+  await page.getByLabel('Filter endpoints').fill('assets.create');
+  const fallbackReuse = page.getByTestId('openapi-endpoint').first();
+  await fallbackReuse.locator('summary').click();
+  await expect(fallbackReuse).toContainText('Idempotency-Key');
+  await page.getByLabel('Filter endpoints').fill('jobs.cancel');
+  const fallbackCancel = page.getByTestId('openapi-endpoint').first();
+  await fallbackCancel.locator('summary').click();
+  await fallbackCancel.getByRole('tab', { name: 'cURL', exact: true }).click();
+  await fallbackCancel.getByRole('button', { name: 'Copy', exact: true }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).not.toContain('--data-binary');
+});
+
+test('client setup pages avoid 390px overflow, expose AgentPromptBox, first-prompt copy, billing links and per-model agent copy', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], {
+    origin: baseURL!,
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  await page.goto('/docs/clients');
+  await expect(page.getByTestId('agent-prompt-box')).toBeVisible();
+  await expect(page.locator('main')).not.toContainText(
+    'a guide is not a claim that the public service is ready',
+  );
+  if (process.env.OPENGEN_EDITION === 'oss') {
+    await expect(page.getByRole('link', { name: 'Add workspace credit ↗' })).toHaveCount(0);
+  } else {
+    await expect(
+      page.getByRole('link', { name: 'Add workspace credit ↗' }).first(),
+    ).toHaveAttribute('href', '/billing');
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+  for (const slug of ['cli', 'codex', 'cursor', 'claude-code', 'muse', 'grok-bot', 'pi']) {
+    await page.goto(`/docs/clients/${slug}`);
+    await expect(page.getByTestId('agent-prompt-box')).toBeVisible();
+    await expect(page.getByTestId('first-prompt')).toBeVisible();
+    if (process.env.OPENGEN_EDITION === 'oss') {
+      await expect(page.getByRole('link', { name: 'Add workspace credit ↗' })).toHaveCount(0);
+    } else {
+      await expect(
+        page.getByRole('link', { name: 'Add workspace credit ↗' }).first(),
+      ).toHaveAttribute('href', '/billing');
+    }
+    await expect(page.locator('main')).not.toContainText('/absolute/private/opengen-client');
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+      `/docs/clients/${slug} mobile overflow`,
+    ).toBeLessThanOrEqual(390);
+  }
+
+  await page.goto('/docs/clients/cli');
+  await expect(page.locator('main')).toContainText('OPENGEN_API_URL');
+  await expect(page.locator('main')).not.toContainText('opengen quote');
+  await expect(page.locator('main')).toContainText('opengen generate --input request.json');
+  await page.getByRole('button', { name: 'Copy first prompt', exact: true }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('openai/gpt-image-2');
+
+  await page.goto('/bytedance/seedance-2.5');
+  const variantSection = page.locator(
+    '[data-testid="series-variant"][data-model-id="bytedance/seedance-2.5"]',
+  );
+  await variantSection.getByRole('button', { name: 'Agent prompt', exact: true }).click();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toContain('/llms.txt');
+  expect(copied).toContain('bytedance/seedance-2.5');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('docs and guide pages inside DocsShell align with the sidebar and preserve lead intro sizing', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  await page.goto('/docs');
+  const docsSidebar = page.getByRole('complementary', { name: 'Documentation navigation' });
+  const docsMain = page.locator('main.docs-page');
+  const docsIntro = page.locator('main.docs-page p.docs-intro');
+
+  await expect(docsSidebar).toBeVisible();
+  await expect(docsMain).toBeVisible();
+  await expect(docsIntro).toBeVisible();
+
+  const [sidebarBox, mainBox] = await Promise.all([
+    docsSidebar.boundingBox(),
+    docsMain.boundingBox(),
+  ]);
+  expect(sidebarBox).not.toBeNull();
+  expect(mainBox).not.toBeNull();
+  expect(Math.abs(mainBox!.y - sidebarBox!.y)).toBeLessThanOrEqual(2);
+  expect(
+    await docsIntro.evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize)),
+  ).toBeGreaterThanOrEqual(17.5);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1280);
+
+  await page.goto('/docs/guides/image-to-video');
+  const guideSidebar = page.getByRole('complementary', { name: 'Documentation navigation' });
+  const guideMain = page.locator('main.docs-page');
+  const guideBody = page.locator('main.docs-page article.docs-body');
+  const guideIntro = page.locator('main.docs-page > p.docs-intro');
+
+  await expect(guideSidebar).toBeVisible();
+  await expect(guideBody).toBeVisible();
+
+  const [guideSidebarBox, guideMainBox] = await Promise.all([
+    guideSidebar.boundingBox(),
+    guideMain.boundingBox(),
+  ]);
+  expect(guideSidebarBox).not.toBeNull();
+  expect(guideMainBox).not.toBeNull();
+  expect(Math.abs(guideMainBox!.y - guideSidebarBox!.y)).toBeLessThanOrEqual(2);
+  expect(
+    await guideIntro.evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize)),
+  ).toBeGreaterThanOrEqual(17.5);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1280);
+});

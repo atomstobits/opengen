@@ -1,0 +1,692 @@
+import { operationalError } from './operational-error.js';
+import { parseTrustedProxies } from './client-ip.js';
+import { registerGovernance } from './governance.js';
+import {
+  AccountGovernanceStore,
+  RoutingPolicyStore,
+  loadWebhookKeyRingFromEnv,
+  resolveMediaCapabilitySecret,
+  revalidateGovernanceAuthority,
+  type WebhookKeyRing,
+} from '@media-router/engine';
+import { parsePreferWait, registerJobStatus, waitForGenerationReady } from './job-status.js';
+import type { JobStatusStore } from '@media-router/engine';
+import { registerOwnedAssetRoutes } from './owned-assets.js';
+import type { OwnedAssetService } from '@media-router/engine';
+import { registerActivity } from './activity.js';
+import { registerNotifications } from './notifications.js';
+import {
+  ActivityStore,
+  parseActivityFilters,
+  type ActivityFilters,
+  type NotificationStore,
+  type OwnedOutputAccess,
+  type AssetStore,
+} from '@media-router/engine';
+import { agentEntry, agentSkill, pricingQuerySchema } from '@media-router/contracts';
+import Fastify from 'fastify';
+import cors from '@fastify/cors';
+import { projectCustomerLedgerEntry, type Principal } from '@media-router/engine';
+import { registerAccounts, type AccountsEngine } from './accounts.js';
+import {
+  catalog,
+  estimateGenerationPricing,
+  modelProviders,
+  modelSeries,
+  generationProfiles,
+  catalogSearchQuerySchema,
+  getCollectionDetail,
+  getModelDetail,
+  getModelRoutes,
+  listCollections,
+  listRoutePricing,
+  searchCatalog,
+  withRoutePrivacyDisclosure,
+} from '@media-router/catalog';
+import type {
+  GenerateInput,
+  JobOutputsPurgeResult,
+  PricingEstimateResponse,
+  RouteMetrics,
+  Catalog,
+} from '@media-router/contracts';
+import {
+  GenerationValidationError,
+  getGenerationDefinition,
+  getGenerationSchema,
+  mapGenerationAssets,
+  parseGenerationRequest,
+} from '@media-router/contracts/generation';
+import { registerMcp } from './mcp.js';
+import { registerMcpAuthorization } from './mcp-authorization.js';
+import { registerPublicHttp } from './public-http.js';
+import { registerRateLimitHeaders } from './rate-limit-headers.js';
+import { registerMediaCapabilityRoutes } from './media-capability.js';
+import { registerOperator, ledgerQuerySchema } from './operator.js';
+import type { Job } from '@media-router/contracts';
+import type { Reconciliation } from '@media-router/engine';
+import { openApiDocument } from './openapi.js';
+import {
+  modelGetQuerySchema,
+  modelSchemaQuerySchema,
+  routesListQuerySchema,
+} from './operations.js';
+import { registerEvents } from './events.js';
+import { registerDoctor } from './doctor.js';
+import type { EventStore } from '@media-router/engine';
+import { registerComparison, type ComparisonEngine } from './comparison.js';
+import { composeAuthProviderExtensions, type ServerExtension } from './extensions.js';
+
+export interface EngineLike extends AccountsEngine, Partial<ComparisonEngine> {
+  catalog?: Catalog;
+  jobStatus?: Pick<JobStatusStore, 'wait'>;
+  events?: EventStore;
+  webhookKeyRing?: WebhookKeyRing;
+  activity?: ActivityStore;
+  notifications?: NotificationStore;
+  ownedOutputAccess?: OwnedOutputAccess;
+  storage?: AssetStore;
+  ownedAssets?: OwnedAssetService;
+  purgeJobOutputs?(workspaceId: string, id: string): Promise<JobOutputsPurgeResult>;
+  isJobOutputsPurged?(jobId: string): Promise<boolean>;
+  workspaceReadiness?(
+    workspaceId: string,
+  ): Promise<import('@media-router/contracts').WorkspaceReadiness>;
+  lookupJob?(workspaceId: string, idempotencyKey: string): Promise<Job | null>;
+  getExecutableRouteIds(input?: GenerateInput): string[];
+  estimateGeneration?(
+    input: GenerateInput,
+    principal?: Principal,
+  ): Promise<PricingEstimateResponse>;
+  submit(args: {
+    workspaceId: string;
+    idempotencyKey: string;
+    input: GenerateInput;
+    principal?: Principal;
+  }): Promise<unknown>;
+  getJob(workspaceId: string, id: string): Promise<unknown>;
+  inspectJob?(workspaceId: string, id: string): Promise<Job | null>;
+  listJobs(workspaceId: string, filters?: ActivityFilters): Promise<unknown>;
+  listJobsPage?(
+    workspaceId: string,
+    filters?: ActivityFilters,
+  ): Promise<{ items: unknown[]; nextCursor: string | null }>;
+  cancel(workspaceId: string, id: string): Promise<unknown>;
+  getBalance(workspaceId: string): Promise<unknown>;
+  routeMetrics(configuration?: GenerateInput): Promise<RouteMetrics[]>;
+  ledger?(workspaceId: string, options?: { after?: string; limit?: number }): Promise<unknown>;
+  reconcile?(
+    workspaceId: string,
+    id: string,
+    input: Reconciliation,
+    authority?: { operatorId: string },
+  ): Promise<Job>;
+  reconciliations?(workspaceId: string, id: string): Promise<unknown>;
+  pendingReconciliations?(options?: {
+    workspaceId?: string;
+    kind?: 'customer-hold' | 'supplier-cost' | 'all';
+    minAgeMinutes?: number;
+    limit?: number;
+  }): Promise<unknown>;
+  executableForWorkspace?(
+    workspaceId: string,
+    input: GenerateInput,
+    scopeInput?: GenerateInput,
+  ): Promise<string[]>;
+  resolveInput?(workspaceId: string, input: GenerateInput): Promise<GenerateInput>;
+}
+export interface AppOptions {
+  engine?: EngineLike;
+  apiToken?: string;
+  workspaceId?: string;
+  logger?: boolean;
+  publicUrl?: string;
+  sseMaxDurationMs?: number;
+  sseHeartbeatIntervalMs?: number;
+  env?: Readonly<Record<string, string | undefined>>;
+  resolvePublicEndpoint?: import('@media-router/engine').PublicResolver;
+  webhookKeyRing?: WebhookKeyRing;
+  extensions?: readonly ServerExtension[];
+}
+export async function buildApp(options: AppOptions = {}) {
+  const publicUrl = new URL(
+    options.publicUrl ??
+      options.env?.OPENGEN_PUBLIC_URL ??
+      process.env.OPENGEN_PUBLIC_URL ??
+      'http://localhost:4320',
+  ).origin;
+  if (options.engine?.mcpOAuth && options.engine.mcpOAuth.issuer !== publicUrl)
+    throw new Error(
+      'The engine OAuth issuer must match the HTTP public origin. Set the same publicUrl on the engine and application.',
+    );
+  for (const extension of options.extensions ?? []) {
+    extension.validateOptions?.(options);
+  }
+  const runtimeEnv = options.env ?? process.env;
+  const trustProxy = parseTrustedProxies(runtimeEnv.OPENGEN_TRUSTED_PROXIES);
+  const app = Fastify({
+    ...(trustProxy ? { trustProxy } : {}),
+    routerOptions: { maxParamLength: 200 },
+    logger: options.logger
+      ? {
+          serializers: {
+            err: (error) => ({
+              type: 'OperationError',
+              message: 'Operation failed.',
+              stack: '',
+              ...operationalError(error),
+            }),
+            req: (request) => ({
+              method: request.method,
+              url: request.routeOptions?.url ?? 'unmatched',
+              remoteAddress: request.ip,
+            }),
+          },
+          redact: ['req.headers.authorization', 'req.headers.cookie', 'res.headers.set-cookie'],
+        }
+      : false,
+    bodyLimit: 1_000_000,
+  });
+  await app.register(cors, { origin: false });
+  app.setErrorHandler((error, request, reply) => {
+    if (error instanceof GenerationValidationError)
+      return reply
+        .code(400)
+        .send({ error: { code: error.code, message: error.message, issues: error.issues } });
+    const e = error as {
+      statusCode?: number;
+      code?: string;
+      message: string;
+      name?: string;
+      retryAfterSeconds?: number;
+    };
+    if (
+      e.statusCode === 429 &&
+      typeof e.retryAfterSeconds === 'number' &&
+      Number.isSafeInteger(e.retryAfterSeconds) &&
+      e.retryAfterSeconds > 0
+    )
+      reply.header('Retry-After', String(e.retryAfterSeconds));
+    if (e.name === 'ZodError')
+      return reply.code(400).send({
+        error: {
+          code: 'invalid_input',
+          message: 'Request parameters do not match the documented schema.',
+        },
+      });
+    const status =
+      e.statusCode ?? (e.name === 'CatalogError' || e.code?.startsWith('FST_') ? 400 : 500);
+    if (status === 413 && request.url.split('?')[0] === '/v1/assets') {
+      return reply.code(413).send({
+        error: {
+          code: 'upload_too_large',
+          message:
+            'Direct upload is limited to 4 MiB (3 MiB for JSON base64). Use POST /v1/assets with { mediaType, size } for presigned PUT uploads up to 100 MiB.',
+        },
+      });
+    }
+    reply.status(status >= 400 && status < 600 ? status : 500).send({
+      error: {
+        code: e.code ?? 'invalid_request',
+        message:
+          status >= 500 &&
+          !['database_not_configured', 'authentication_not_configured'].includes(e.code ?? '')
+            ? 'Service could not complete this request.'
+            : e.message,
+      },
+    });
+  });
+  const { authenticate, authenticateBrowser, oauthEnabled, oidcEnabled } = await registerAccounts(
+    app,
+    {
+      ...options,
+      publicUrl,
+      authExtension: composeAuthProviderExtensions(options.extensions),
+    },
+  );
+  const governancePool = options.engine?.accounts?.pool;
+  const billingAvailable = (options.extensions ?? []).some(
+    (extension) => extension.billingAvailable === true,
+  );
+
+  await registerGovernance(app, {
+    authenticate,
+    keys: governancePool ? new AccountGovernanceStore(governancePool) : undefined,
+    policies: governancePool
+      ? new RoutingPolicyStore(
+          governancePool,
+          options.engine?.catalog ?? catalog,
+          revalidateGovernanceAuthority,
+        )
+      : undefined,
+  });
+  await registerJobStatus(app, {
+    store: options.engine?.jobStatus,
+    authenticate,
+    sseMaxDurationMs: options.sseMaxDurationMs,
+    sseHeartbeatIntervalMs: options.sseHeartbeatIntervalMs,
+  });
+  await registerActivity(app, { activity: options.engine?.activity, authenticate });
+  await registerNotifications(app, { notifications: options.engine?.notifications, authenticate });
+  await app.register(async (scoped) => {
+    registerOwnedAssetRoutes(scoped, { assets: options.engine?.ownedAssets, authenticate });
+  });
+  for (const extension of options.extensions ?? []) {
+    await extension.registerRoutes?.(app, {
+      app,
+      options,
+      publicUrl,
+      env: runtimeEnv,
+      authenticate,
+      authenticateBrowser,
+      oauthEnabled,
+      oidcEnabled,
+    });
+  }
+  await registerMcpAuthorization(app, {
+    store: options.engine?.mcpOAuth,
+    publicUrl,
+    signInEnabled: oidcEnabled,
+    authenticateBrowser,
+    authenticate,
+  });
+  const isJobOutputsPurged = options.engine?.isJobOutputsPurged
+    ? (jobId: string) => options.engine!.isJobOutputsPurged!(jobId)
+    : governancePool
+      ? async (jobId: string) => {
+          if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(jobId))
+            return false;
+          const { rows } = await governancePool.query<{ purged: boolean }>(
+            'SELECT outputs_purged_at IS NOT NULL AS purged FROM mr_jobs WHERE id=$1',
+            [jobId],
+          );
+          return Boolean(rows[0]?.purged);
+        }
+      : undefined;
+  await registerMediaCapabilityRoutes(app, {
+    storage: options.engine?.storage,
+    secret: resolveMediaCapabilitySecret(runtimeEnv),
+    isJobOutputsPurged,
+  });
+  const webhookKeyRing =
+    options.webhookKeyRing ??
+    options.engine?.webhookKeyRing ??
+    options.engine?.events?.keyRing ??
+    loadWebhookKeyRingFromEnv(runtimeEnv);
+  app.get('/.well-known/webhook-jwks.json', async (_request, reply) => {
+    reply
+      .header('Cache-Control', 'public, max-age=3600')
+      .header('Access-Control-Allow-Origin', '*')
+      .header('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS')
+      .header('Access-Control-Allow-Headers', 'Accept');
+    return webhookKeyRing.toJwks();
+  });
+  app.options('/.well-known/webhook-jwks.json', async (_request, reply) =>
+    reply
+      .code(204)
+      .header('Cache-Control', 'public, max-age=3600')
+      .header('Access-Control-Allow-Origin', '*')
+      .header('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS')
+      .header('Access-Control-Allow-Headers', 'Accept')
+      .header('Access-Control-Max-Age', '3600')
+      .send(),
+  );
+  app.addHook('onSend', async (request, reply, payload) => {
+    if (
+      request.headers.authorization ||
+      request.cookies.og_session ||
+      /^\/(auth|v1\/(session|keys|policies|connections|assets|generations|comparisons|ledger|balance|analytics|activity|workspaces))/.test(
+        request.url,
+      )
+    ) {
+      const existing = reply.getHeader('cache-control');
+      if (typeof existing !== 'string' || !/(?:^|,)\s*no-store\s*(?:,|$)/i.test(existing))
+        reply.header('Cache-Control', 'no-store');
+    }
+    return payload;
+  });
+  const requireEngine = () => {
+    if (!options.engine)
+      throw Object.assign(
+        new Error('Configure DATABASE_URL and run migrations to enable durable jobs.'),
+        { statusCode: 503, code: 'database_not_configured' },
+      );
+    return options.engine;
+  };
+  await registerDoctor(app, { authenticate, requireEngine });
+  registerComparison(app, authenticate, options.engine);
+  const parseInput = (input: unknown): GenerateInput => parseGenerationRequest(input);
+  app.get('/openapi.json', async () =>
+    openApiDocument({ billing: billingAvailable, extensions: options.extensions }),
+  );
+  app.get('/health', async () => ({ status: 'ok', database: !!options.engine, version: '0.1.3' }));
+  const discoveredModels = catalog.models.map((model) => ({
+    ...model,
+    generationProfiles: generationProfiles(model.id),
+  }));
+  const discoveredModelsById = new Map(discoveredModels.map((model) => [model.id, model]));
+  const disclosedRoutes = catalog.routes.map((route) => withRoutePrivacyDisclosure(route, catalog));
+  app.get('/v1/catalog', async () => ({
+    ...catalog,
+    models: discoveredModels,
+    routes: disclosedRoutes,
+    modelProviders,
+    companies: modelProviders,
+    series: modelSeries,
+  }));
+  app.get('/v1/collections', async (_request, reply) => {
+    reply.header('Cache-Control', 'public, max-age=0, s-maxage=60');
+    return { data: listCollections(catalog) };
+  });
+  app.get<{ Params: { slug: string } }>('/v1/collections/:slug', async (request, reply) => {
+    const entry = getCollectionDetail(request.params.slug, catalog);
+    if (!entry)
+      return reply
+        .code(404)
+        .send({ error: { code: 'collection_not_found', message: 'Collection not found.' } });
+    reply.header('Cache-Control', 'public, max-age=0, s-maxage=60');
+    return {
+      ...entry,
+      models: entry.models.map((model) => ({
+        ...model,
+        generationProfiles: generationProfiles(model.id),
+      })),
+    };
+  });
+  app.get('/v1/models', async (request) => {
+    const rawQuery = (request.query ?? {}) as Record<string, unknown>;
+    if (Object.keys(rawQuery).length === 0) return { data: catalog.models };
+    const { q, expand, ...filters } = catalogSearchQuerySchema.parse(rawQuery);
+    const hasFilters = Boolean(q) || Object.values(filters).some((value) => value !== undefined);
+    if (!hasFilters) {
+      return { data: expand === 'schemas' ? discoveredModels : catalog.models };
+    }
+    const matching = searchCatalog(q, filters);
+    if (expand === 'schemas') {
+      return {
+        data: matching.map(
+          (model) =>
+            discoveredModelsById.get(model.id) ?? {
+              ...model,
+              generationProfiles: generationProfiles(model.id),
+            },
+        ),
+      };
+    }
+    return { data: matching };
+  });
+  app.get('/v1/models/schema', async (request, reply) => {
+    const { modelId, operation } = modelSchemaQuerySchema.parse(request.query);
+    const definition = getGenerationDefinition(modelId, operation);
+    const inputSchema = getGenerationSchema(modelId, operation);
+    if (!definition || !inputSchema)
+      return reply.code(404).send({
+        error: {
+          code: 'generation_schema_not_found',
+          message: 'No schema is registered for this exact model and operation.',
+        },
+      });
+    return generationProfiles(modelId).find((profile) => profile.operation === operation);
+  });
+  app.get<{ Params: { provider: string; model: string } }>(
+    '/v1/models/:provider/:model',
+    async (request, reply) => {
+      const { operation } = modelGetQuerySchema.parse(request.query ?? {});
+      const id = `${request.params.provider}/${request.params.model}`;
+      const detail = getModelDetail(id, operation, catalog);
+      if (!detail) {
+        return reply.code(404).send({
+          error: { code: 'not_found', message: `Model "${id}" was not found.` },
+        });
+      }
+      if (operation && !detail.model.generationProfiles.length) {
+        return reply.code(404).send({
+          error: {
+            code: 'generation_schema_not_found',
+            message: 'No schema is registered for this exact model and operation.',
+          },
+        });
+      }
+      return detail;
+    },
+  );
+  app.get('/v1/routes', async (request) => {
+    const query = routesListQuerySchema.parse(request.query);
+    const routes = query.modelId ? getModelRoutes(query.modelId) : catalog.routes;
+    const filtered = query.operation
+      ? routes.filter((route) => route.operations.includes(query.operation!))
+      : routes;
+    return {
+      data: filtered.map((route) => withRoutePrivacyDisclosure(route, catalog)),
+    };
+  });
+  app.get('/v1/pricing', async (request) => {
+    const query = pricingQuerySchema.parse(request.query);
+    return { data: listRoutePricing(query, catalog) };
+  });
+  app.post('/v1/pricing/estimate', async (request, reply) => {
+    const hasAuth =
+      request.headers.authorization !== undefined || Boolean(request.cookies.og_session);
+    const principal = hasAuth ? await authenticate(request, 'read') : undefined;
+    const input = parseInput(request.body);
+    reply.header('Cache-Control', hasAuth ? 'private, no-store' : 'public, max-age=0, s-maxage=60');
+    if (options.engine?.estimateGeneration) {
+      return options.engine.estimateGeneration(input, principal);
+    }
+    if (options.engine) {
+      const preflightInput: GenerateInput = {
+        ...input,
+        input: await mapGenerationAssets(input.input, async (asset) =>
+          'assetKey' in asset && typeof asset.assetKey === 'string'
+            ? { url: `https://assets.opengen.dev/owned/${encodeURIComponent(asset.assetKey)}` }
+            : asset,
+        ),
+      };
+      const executableRouteIds =
+        input.billing === 'byok' ? [] : options.engine.getExecutableRouteIds(preflightInput);
+      return estimateGenerationPricing(input, { executableRouteIds });
+    }
+    return estimateGenerationPricing(input, { executableRouteIds: [] });
+  });
+  app.get('/v1/metrics', async () => ({
+    data: options.engine
+      ? await options.engine.routeMetrics()
+      : catalog.routes.map((route) => ({
+          routeId: route.id,
+          sampleCount: 0,
+          succeeded: 0,
+          failed: 0,
+          unresolved: 0,
+          unclassifiedFailures: 0,
+          technicalSuccessRate: null,
+          p50CompletionMs: null,
+          p75CompletionMs: null,
+          p90CompletionMs: null,
+          p95CompletionMs: null,
+          p99CompletionMs: null,
+          window: '7 days',
+          benchmarkOrigin: 'not configured',
+        })),
+  }));
+  app.post('/v1/generations', async (request, reply) => {
+    const principal = await authenticate(request, 'generate');
+    const preferWait = parsePreferWait(request.headers.prefer);
+    const input = parseInput(request.body);
+    const key = request.headers['idempotency-key'];
+    if (typeof key !== 'string' || key.length < 1 || key.length > 200)
+      throw Object.assign(new Error('An Idempotency-Key header of 1–200 characters is required.'), {
+        statusCode: 400,
+        code: 'idempotency_key_required',
+      });
+    const engine = requireEngine();
+    const job = (await engine.submit({
+      workspaceId: principal.workspaceId,
+      idempotencyKey: key,
+      input,
+      principal,
+    })) as Job;
+    reply.header('Location', `/v1/generations/${job.id}`);
+    if (!preferWait) {
+      reply.code(202);
+      return job;
+    }
+    const reauthorizeSameWorkspace = async (scope: 'read' | 'generate') => {
+      const current = await authenticate(request, scope);
+      if (current.workspaceId !== principal.workspaceId) {
+        throw Object.assign(new Error('Workspace authorization changed during wait.'), {
+          statusCode: 403,
+          code: 'policy_denied',
+        });
+      }
+      return current;
+    };
+    const canUseStatusStore = Boolean(engine.jobStatus && principal.scopes.includes('read'));
+    try {
+      const outcome = await waitForGenerationReady({
+        request,
+        reply,
+        job,
+        waitMs: preferWait.waitMs,
+        statusStore: canUseStatusStore ? engine.jobStatus : undefined,
+        getJob: async () => (await engine.getJob(principal.workspaceId, job.id)) as Job | null,
+        reauthorize: () => reauthorizeSameWorkspace(canUseStatusStore ? 'read' : 'generate'),
+      });
+      reply.header('Preference-Applied', `wait=${preferWait.appliedSeconds}`);
+      reply.code(outcome.ready ? 200 : 202);
+      return outcome.job;
+    } catch (error) {
+      if ((error as { code?: string }).code === 'status_wait_aborted') {
+        reply.hijack();
+        return reply;
+      }
+      const statusCode = (error as { statusCode?: number }).statusCode;
+      if (statusCode === 401 || statusCode === 403) {
+        throw error;
+      }
+      // Never hide a committed job behind a post-submit wait/backpressure error:
+      // omit Preference-Applied and return the accepted job asynchronously.
+      reply.code(202);
+      return job;
+    }
+  });
+  app.get('/v1/generations', async (request, reply) => {
+    const workspaceId = (await authenticate(request)).workspaceId;
+    const rawQuery = (request.query ?? {}) as Record<string, unknown>;
+    const hasFilters = Object.keys(rawQuery).length > 0;
+    const filters = hasFilters ? parseActivityFilters(rawQuery) : {};
+    const engine = requireEngine();
+    if (engine.listJobsPage) {
+      const page = await engine.listJobsPage(workspaceId, filters);
+      if (page.nextCursor) reply.header('X-Next-Cursor', page.nextCursor);
+      return page.items;
+    }
+    return hasFilters ? engine.listJobs(workspaceId, filters) : engine.listJobs(workspaceId);
+  });
+  app.get<{ Params: { id: string } }>('/v1/generations/:id', async (request, reply) => {
+    const job = await requireEngine().getJob(
+      (await authenticate(request)).workspaceId,
+      request.params.id,
+    );
+    return (
+      job ??
+      reply.code(404).send({ error: { code: 'not_found', message: 'Generation not found.' } })
+    );
+  });
+  app.post<{ Params: { id: string } }>('/v1/generations/:id/cancel', async (request, reply) => {
+    const cancelled = (await requireEngine().cancel(
+      (await authenticate(request, 'generate')).workspaceId,
+      request.params.id,
+    )) as Job;
+    if (cancelled?.status === 'running' && cancelled.cancellationState === 'requested') {
+      reply.code(202);
+    }
+    return cancelled;
+  });
+  app.delete<{ Params: { id: string } }>('/v1/generations/:id/outputs', async (request) => {
+    const workspaceId = (await authenticate(request, 'generate')).workspaceId;
+    const engine = requireEngine();
+    if (!engine.purgeJobOutputs)
+      throw Object.assign(new Error('Output purge is unavailable.'), {
+        code: 'storage_not_configured',
+        statusCode: 503,
+      });
+    return engine.purgeJobOutputs(workspaceId, request.params.id);
+  });
+  app.get('/v1/balance', async (request) => {
+    const principal = await authenticate(request);
+    if (
+      request.headers['x-opengen-expected-workspace'] !== undefined &&
+      request.headers['x-opengen-expected-workspace'] !== principal.workspaceId
+    ) {
+      throw Object.assign(new Error('The selected workspace changed.'), {
+        code: 'workspace_changed',
+        statusCode: 409,
+      });
+    }
+    return requireEngine().getBalance(principal.workspaceId);
+  });
+  app.get('/llms.txt', async (_request, reply) =>
+    reply
+      .type('text/plain; charset=utf-8')
+      .send(
+        [
+          '# OpenGen',
+          '',
+          `Read ${publicUrl}/skill.md for the installable skill and safe generation workflow.`,
+          '',
+          '## When to use OpenGen',
+          '',
+          '- **Compare regional pricing and privacy disclosures before generating:** inspect exact model variants, endpoint regions, inference scopes, storage residency disclosures, billing units, and dated provider sources before committing spend.',
+          '- **Run exact image, video, and audio variants across providers with one canonical schema:** invoke different serving providers through one `{ modelId, operation, input }` contract with durable job IDs and safe idempotent resume.',
+          '- **Estimate request cost before spending:** run dry-run cost estimates with MCP `estimate_cost` or `POST /v1/pricing/estimate` before submitting managed credit or BYOK work.',
+          '- **Manage private workspace assets and outputs:** upload, import, reuse, list, and delete workspace-private media (`POST /v1/assets`, `GET /v1/assets`, `DELETE /v1/assets?key=`, and MCP `upload_asset` / `delete_asset` / `purge_job_outputs`); all user generations stay private to the owning workspace.',
+          '- **Check workspace spend and latency:** inspect workspace spend, usage, and observed latency cohorts with `GET /v1/analytics` or MCP `analytics`.',
+          '',
+          `${agentEntry(publicUrl)}Docs: ${publicUrl}/docs (${publicUrl}/docs/llms.txt, ${publicUrl}/llms-full.txt). Guides: ${publicUrl}/docs/guides/image-to-video (${publicUrl}/docs/guides/image-to-video.md). Clients: ${publicUrl}/docs/clients (${publicUrl}/docs/clients.md). Models: ${publicUrl}/v1/models (slim summaries by default; pass ?expand=schemas for full input schemas, or inspect one variant via ${publicUrl}/v1/models/{provider}/{model}). Pricing: ${publicUrl}/v1/pricing. Estimate: ${publicUrl}/v1/pricing/estimate. Assets: ${publicUrl}/v1/assets (DELETE /v1/assets?key=). Analytics: ${publicUrl}/v1/analytics (MCP analytics). Zero-auth read-only MCP: ${publicUrl}/mcp/readonly (RFC 9728 metadata: ${publicUrl}/.well-known/oauth-protected-resource/mcp/readonly). Full MCP: ${publicUrl}/mcp. CLI: https://www.npmjs.com/package/@opengen-dev/cli. OpenAPI: ${publicUrl}/openapi.json.`,
+        ].join('\n'),
+      ),
+  );
+  app.get('/skill.md', async (_request, reply) =>
+    reply.type('text/markdown').send(agentSkill(publicUrl)),
+  );
+  app.get('/v1/ledger', async (request) => {
+    const principal = await authenticate(request);
+    const engine = requireEngine();
+    if (!engine.ledger)
+      throw Object.assign(new Error('Ledger is unavailable.'), { statusCode: 503 });
+    const query = ledgerQuerySchema.parse(request.query);
+    const data = (
+      (await engine.ledger(principal.workspaceId, query)) as Record<string, unknown>[]
+    ).map(projectCustomerLedgerEntry);
+    return { data, nextCursor: data.length === query.limit ? data.at(-1)!.id : null };
+  });
+  await registerOperator(app, { engine: options.engine, authenticate });
+  await registerEvents(app, { events: options.engine?.events, authenticate });
+  await registerMcp(app, {
+    billingAvailable,
+    oauthEnabled,
+    publicUrl,
+    env: runtimeEnv,
+    extensions: options.extensions,
+    authenticate: async (header, scope) =>
+      authenticate({ headers: { authorization: header }, cookies: {} }, scope),
+    readSubmittedJob: async (header, workspaceId, jobId) => {
+      const current = await authenticate(
+        { headers: { authorization: header }, cookies: {} },
+        'generate',
+      );
+      if (current.workspaceId !== workspaceId) {
+        throw Object.assign(new Error('Workspace authorization changed during wait.'), {
+          statusCode: 403,
+          code: 'policy_denied',
+        });
+      }
+      return (await requireEngine().getJob(workspaceId, jobId)) as Job | null;
+    },
+    parseInput,
+    requireEngine,
+  });
+  registerPublicHttp(app);
+  registerRateLimitHeaders(app);
+  return app;
+}

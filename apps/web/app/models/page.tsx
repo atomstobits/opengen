@@ -1,0 +1,57 @@
+import type { Metadata } from 'next';
+import { catalog, listCollections } from '@media-router/catalog';
+import { CopyForAgentButton } from '../agent-copy-button';
+import { buildPrecomputedModelsCatalog } from '../catalog-slice';
+import { ModelsCatalogView } from '../models-catalog-view';
+import { Footer, Icon, SiteHeader } from '../ui';
+import { JsonLd, modelsDatasetStructuredData, modelsStructuredData, pageMetadata } from '../seo';
+import styles from './page.module.css';
+
+export const revalidate = 3600;
+
+export const metadata: Metadata = pageMetadata({
+  title: 'Image, video & audio AI model catalog | OpenGen',
+  description:
+    'Explore image, video, and audio generation models. Compare exact variants, regional API providers, and source-linked pricing on OpenGen.',
+  path: '/models',
+});
+
+export default function ModelsPage() {
+  const precomputed = buildPrecomputedModelsCatalog(catalog, listCollections(catalog));
+  return (
+    <>
+      <JsonLd data={modelsStructuredData()} />
+      <JsonLd data={modelsDatasetStructuredData()} />
+      <SiteHeader active="catalog" />
+      <main className="models-page page-width">
+        <header className="browse-page-heading">
+          <div>
+            <span className="eyebrow">THE MODEL CATALOG</span>
+            <h1>AI image, video &amp; audio model catalog.</h1>
+            <p>
+              Explore image, video, and audio models. Open a model to compare its variations,
+              providers and regions.
+            </p>
+          </div>
+          <div className={styles.headingActions}>
+            <a className="button button-dark button-sm" href="/playground">
+              Start creating <Icon name="arrow" size={14} />
+            </a>
+            <CopyForAgentButton variant="inline" className={styles.agentCta} />
+          </div>
+        </header>
+        <ModelsCatalogView
+          entries={precomputed.entries}
+          collections={precomputed.collections}
+          regions={precomputed.regions}
+          syncUrlParams
+        />
+        <p className="collection-note">
+          Pricing and capabilities belong to each provider route. Original sources are linked on
+          every model page; unmeasured performance remains unknown.
+        </p>
+      </main>
+      <Footer />
+    </>
+  );
+}

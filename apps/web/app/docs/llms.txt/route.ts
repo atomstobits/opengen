@@ -1,0 +1,41 @@
+import { renderDocsLlmsIndex } from '@media-router/docs';
+import { agentClients } from '../clients/clients';
+import { siteOrigin } from '../../origin';
+
+export function GET() {
+  const origin = siteOrigin();
+  const baseIndex = renderDocsLlmsIndex(origin).trimEnd();
+  const text = `${baseIndex}
+
+## Interactive API Reference
+
+- [Public Developer API Reference (Markdown)](${origin}/docs/api.md): All 24 OpenAPI 3.1 endpoints across 6 tags with auth, idempotency, caching, and rate-limit rules.
+- [Interactive API Explorer (HTML)](${origin}/docs/api)
+- [OpenAPI 3.1 JSON Specification](${origin}/openapi.json)
+
+## Agent Clients & Setup Evidence
+
+- [All Agent Clients & Verification Matrix](${origin}/docs/clients.md): Setup steps, OAuth/CLI commands, and dated live verification evidence across ${agentClients.length} clients.
+${agentClients
+  .map(
+    (client) => `- [${client.name}](${origin}/docs/clients/${client.slug}.md): ${client.summary}`,
+  )
+  .join('\n')}
+
+## Full Corpus & Discovery
+
+- [Documentation Hub (Markdown)](${origin}/docs.md)
+- [Full Documentation Corpus (llms-full.txt)](${origin}/llms-full.txt)
+- [Site AI Index (llms.txt)](${origin}/llms.txt)
+- [Installable Agent Skill (skill.md)](${origin}/skill.md)
+- [About OpenGen](${origin}/about.md)
+- [Contact OpenGen](${origin}/contact.md)
+`;
+
+  return new Response(text, {
+    headers: {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Cache-Control': 'public, max-age=300',
+    },
+  });
+}

@@ -1,0 +1,211 @@
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-family: var(--sans);
+  line-height: 1.35;
+  white-space: nowrap;
+  cursor: pointer;
+  text-decoration: none;
+  flex-shrink: 0;
+  touch-action: manipulation;
+  transition:
+    background 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+    color 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.15s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.icon {
+  flex-shrink: 0;
+  transition: color 0.15s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.label {
+  display: inline-block;
+}
+
+/* Hero variant: co-primary dark-surface CTA paired with .button.button-dark */
+.hero {
+  min-height: 46px;
+  padding: 0 19px;
+  border-radius: 5px;
+  font-size: 14px;
+  font-weight: 600;
+  gap: 9px;
+  background: var(--raised);
+  color: var(--ink);
+  border: 1.5px solid var(--control-line);
+  box-shadow: 3px 3px 0 rgba(4, 19, 14, 0.72);
+}
+
+.hero .icon {
+  color: var(--panel-stat);
+}
+
+.hero:hover:not(:disabled) {
+  background: #1b4637;
+  border-color: var(--panel-stat);
+  color: #ffffff;
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0 rgba(230, 245, 152, 0.28);
+}
+
+.hero:active:not(:disabled) {
+  transform: translate(0, 0);
+  box-shadow: 2px 2px 0 rgba(4, 19, 14, 0.72);
+}
+
+.hero:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
+.hero[data-copied='true'] {
+  background: #143d2b;
+  border-color: var(--success-line);
+  color: var(--ink);
+}
+
+.hero[data-copied='true'] .icon {
+  color: var(--success);
+}
+
+/* Banner variant: equal-weight co-primary CTA inside light Pantone variant banners */
+.banner {
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  gap: 8px;
+  background: rgba(4, 19, 14, 0.08);
+  color: var(--on-light);
+  border: 1.5px solid var(--on-light);
+  box-shadow: 3px 3px 0 rgba(7, 30, 22, 0.3);
+}
+
+.banner .icon {
+  color: var(--on-light);
+}
+
+.banner:hover:not(:disabled) {
+  background: rgba(4, 19, 14, 0.16);
+  border-color: var(--on-light);
+  color: var(--on-light);
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0 rgba(7, 30, 22, 0.42);
+}
+
+.banner:active:not(:disabled) {
+  transform: translate(0, 0);
+  box-shadow: 2px 2px 0 rgba(7, 30, 22, 0.3);
+}
+
+.banner:focus-visible {
+  outline: 2px solid var(--on-light);
+  outline-offset: 2px;
+}
+
+.banner[data-copied='true'] {
+  background: var(--on-light);
+  border-color: var(--on-light);
+  color: var(--panel-stat);
+}
+
+.banner[data-copied='true'] .icon {
+  color: var(--panel-stat);
+}
+
+/* Inline variant: compact bordered CTA paired beside inline Playground links */
+.inline {
+  min-height: 36px;
+  padding: 0 13px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  gap: 7px;
+  background: var(--raised);
+  color: var(--ink);
+  border: 1px solid var(--control-line);
+  box-shadow: 2px 2px 0 rgba(4, 19, 14, 0.55);
+}
+
+.inline .icon {
+  color: var(--panel-stat);
+}
+
+.inline:hover:not(:disabled) {
+  background: #1b4637;
+  border-color: var(--control-line-hover);
+  color: #ffffff;
+  box-shadow: 3px 3px 0 rgba(230, 245, 152, 0.22);
+}
+
+.inline:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.inline[data-copied='true'] {
+  background: #143d2b;
+  border-color: var(--success-line);
+  color: var(--ink);
+}
+
+.inline[data-copied='true'] .icon {
+  color: var(--success);
+}
+
+/* Table variant: compact row-level CTA for ProviderTable and Dashboard search rows */
+.table {
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  gap: 6px;
+  background: rgba(246, 243, 236, 0.05);
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+
+.table .icon {
+  color: var(--panel-stat);
+}
+
+.table:hover:not(:disabled) {
+  background: var(--raised);
+  border-color: var(--control-line-hover);
+  color: #ffffff;
+}
+
+.table:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.table[data-copied='true'] {
+  background: #143d2b;
+  border-color: var(--success-line);
+  color: var(--success);
+}
+
+.table[data-copied='true'] .icon {
+  color: var(--success);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button,
+  .icon {
+    transition: none;
+  }
+
+  .hero:hover:not(:disabled),
+  .banner:hover:not(:disabled) {
+    transform: none;
+  }
+}

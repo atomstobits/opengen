@@ -1,0 +1,25 @@
+{
+  "name": "@opengen-dev/cli",
+  "version": "0.1.3",
+  "description": "Portable OpenGen CLI for exact regional image and video model discovery, pricing, generation and job recovery.",
+  "homepage": "https://opengen.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/atomstobits/opengen.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "license": "Apache-2.0",
+  "engines": { "node": ">=22.12" },
+  "bin": { "opengen": "bin/opengen.mjs" },
+  "files": [
+    "bin/opengen.mjs",
+    "LICENSE",
+    "NOTICE",
+    "THIRD-PARTY-NOTICES.txt",
+    "README.md",
+    "BUILD-MANIFEST.json"
+  ]
+}
