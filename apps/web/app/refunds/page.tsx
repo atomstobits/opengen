@@ -1,5 +1,5 @@
-import { webEditionPages } from '@opengen/web-edition/pages';
+import { renderRefundsPage } from '@opengen/web-edition/legal-pages';
 
 export default function RefundsRedirectPage() {
-  return webEditionPages.renderRefundsPage();
+  return renderRefundsPage();
 }

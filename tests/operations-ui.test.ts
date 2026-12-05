@@ -1,13 +1,15 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
 import { createElement, isValidElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 // Next preserves JSX in its local tsconfig. Compile the actual client components with the
 // production JSX runtime for SSR fixtures, without changing the monorepo/Vitest configuration.
-const temporary = await mkdtemp(join(process.cwd(), 'node_modules/.operations-ui-'));
+const requireFromTest = createRequire(import.meta.url);
+const nodeModulesDir = dirname(dirname(requireFromTest.resolve('react/package.json')));
+const temporary = await mkdtemp(join(nodeModulesDir, '.operations-ui-'));
 const entry = join(temporary, 'components.cjs');
 await build({
   stdin: {

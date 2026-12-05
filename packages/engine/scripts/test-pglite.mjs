@@ -1,9 +1,19 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
+const requireFromScript = createRequire(import.meta.url);
+const pgliteServerPath = resolve(
+  dirname(requireFromScript.resolve('@electric-sql/pglite-socket')),
+  'scripts/server.js',
+);
+const vitestBinPath = resolve(
+  dirname(requireFromScript.resolve('vitest/package.json')),
+  'vitest.mjs',
+);
 const port = Number(process.env.ENGINE_TEST_PORT ?? 55439);
 if (!Number.isInteger(port) || port < 1024 || port > 65535)
   throw new Error('Invalid ENGINE_TEST_PORT.');
@@ -11,7 +21,7 @@ const startupStartedAt = performance.now();
 const server = spawn(
   process.execPath,
   [
-    resolve(root, 'node_modules/@electric-sql/pglite-socket/dist/scripts/server.js'),
+    pgliteServerPath,
     '--db=memory://',
     `--port=${port}`,
     '--host=127.0.0.1',
@@ -66,7 +76,7 @@ try {
   const tests = spawn(
     process.execPath,
     [
-      resolve(root, 'node_modules/vitest/vitest.mjs'),
+      vitestBinPath,
       'run',
       '--no-file-parallelism',
       ...(process.argv.length > 2

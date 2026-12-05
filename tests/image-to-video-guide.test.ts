@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { build } from 'esbuild';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
 import { catalog, getModelRoutes, getSeries } from '@media-router/catalog';
 import {
@@ -14,7 +14,9 @@ import { getGuideBySlug, renderDocPageMarkdown } from '@media-router/docs';
 
 const origin = 'https://opengen.dev';
 // Match the existing operations UI fixtures. Next preserves JSX in its local tsconfig.
-const temporary = await mkdtemp(join(process.cwd(), 'node_modules/.guide-ui-'));
+const requireFromTest = createRequire(import.meta.url);
+const nodeModulesDir = dirname(dirname(requireFromTest.resolve('react/package.json')));
+const temporary = await mkdtemp(join(nodeModulesDir, '.guide-ui-'));
 const entry = join(temporary, 'guide.cjs');
 await build({
   stdin: {

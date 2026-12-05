@@ -179,7 +179,8 @@ describe('canonical common arguments across provider protocols (no network)', ()
     const png = Buffer.from('89504e470d0a1a0a00000000', 'hex');
     const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url, init) => {
       bodies.push(JSON.parse(String(init?.body)));
-      return String(url).includes('openai.com')
+      const host = new URL(url instanceof Request ? url.url : String(url)).hostname;
+      return host === 'api.openai.com' || host.endsWith('.openai.com')
         ? Response.json({ data: [{ b64_json: png.toString('base64') }] })
         : Response.json({ request_id: 'id' });
     });
@@ -217,7 +218,8 @@ describe('canonical common arguments across provider protocols (no network)', ()
     const bodies: Record<string, unknown>[] = [];
     const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (url, init) => {
       bodies.push(JSON.parse(String(init?.body)));
-      return String(url).includes('bytepluses.com')
+      const host = new URL(url instanceof Request ? url.url : String(url)).hostname;
+      return host === 'bytepluses.com' || host.endsWith('.bytepluses.com')
         ? Response.json({
             data: [{ url: 'https://assets.example.com/out.png', size: '720x1280' }],
             usage: { generated_images: 1 },

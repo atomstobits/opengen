@@ -24,7 +24,9 @@
       "@media-router/sdk": ["./packages/sdk/src/index.ts"],
       "@opengen/web-edition": ["./apps/web/app/edition-oss.ts"],
       "@opengen/web-edition/client": ["./apps/web/app/edition-client-oss.ts"],
-      "@opengen/web-edition/pages": ["./apps/web/app/edition-pages-oss.ts"]
+      "@opengen/web-edition/pages": ["./apps/web/app/edition-pages-oss.ts"],
+      "@opengen/web-edition/pricing-page": ["./apps/web/app/edition-pricing-page-oss.ts"],
+      "@opengen/web-edition/legal-pages": ["./apps/web/app/edition-legal-pages-oss.ts"]
     }
   },
   "include": [

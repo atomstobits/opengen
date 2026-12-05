@@ -148,6 +148,23 @@ export interface AppOptions {
   webhookKeyRing?: WebhookKeyRing;
   extensions?: readonly ServerExtension[];
 }
+function safeLogErrorCode(error: unknown): { errorCode: string; sqlState?: string } {
+  const rawCode =
+    error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+      ? error.code
+      : undefined;
+  if (!rawCode) return { errorCode: 'internal_error' };
+  if (/^[0-9A-Z]{5}$/.test(rawCode)) return { errorCode: 'database_error', sqlState: rawCode };
+  if (
+    /^[a-z][a-z0-9_.-]{0,63}$/.test(rawCode) ||
+    /^FST_[A-Z0-9_]{1,60}$/.test(rawCode) ||
+    /^E[A-Z]{2,31}$/.test(rawCode)
+  ) {
+    return { errorCode: rawCode };
+  }
+  return { errorCode: operationalError(error).code };
+}
+
 export async function buildApp(options: AppOptions = {}) {
   const publicUrl = new URL(
     options.publicUrl ??
@@ -225,11 +242,25 @@ export async function buildApp(options: AppOptions = {}) {
         },
       });
     }
-    reply.status(status >= 400 && status < 600 ? status : 500).send({
+    const responseStatus = status >= 400 && status < 600 ? status : 500;
+    if (responseStatus >= 500) {
+      const logEntry = {
+        ...safeLogErrorCode(error),
+        statusCode: responseStatus,
+        method: request.method,
+        route: request.routeOptions.url ?? request.url.split('?')[0],
+      };
+      if (responseStatus >= 502 && responseStatus <= 504) {
+        request.log.warn(logEntry, 'Server request failed.');
+      } else {
+        request.log.error(logEntry, 'Server request failed.');
+      }
+    }
+    reply.status(responseStatus).send({
       error: {
         code: e.code ?? 'invalid_request',
         message:
-          status >= 500 &&
+          responseStatus >= 500 &&
           !['database_not_configured', 'authentication_not_configured'].includes(e.code ?? '')
             ? 'Service could not complete this request.'
             : e.message,
