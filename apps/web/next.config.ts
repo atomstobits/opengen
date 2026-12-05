@@ -10,7 +10,11 @@ const eeWebClientEntry = path.resolve(__dirname, `${eeWebBase}/client.ts`);
 const eeWebPagesEntry = path.resolve(__dirname, `${eeWebBase}/pages.ts`);
 const isEeEdition = () => process.env.OPENGEN_EDITION === 'ee' && existsSync(eeWebEntry);
 const isEe = isEeEdition();
-const isSubmoduleEe = isEe && eeWebBase.startsWith('../../../');
+const parentWorkspaceRoot = path.resolve(__dirname, '../../..');
+const usesParentWorkspaceRoot =
+  (isEe && eeWebBase.startsWith('../../../')) ||
+  (!existsSync(path.resolve(__dirname, '../../node_modules')) &&
+    existsSync(path.resolve(parentWorkspaceRoot, 'node_modules')));
 
 const NEGOTIATED_VARY_HEADER =
   'Accept, rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch';
@@ -120,7 +124,7 @@ const nextConfig: NextConfig = {
       : {}),
   },
   turbopack: {
-    ...(isSubmoduleEe ? { root: path.resolve(__dirname, '../../..') } : {}),
+    ...(usesParentWorkspaceRoot ? { root: parentWorkspaceRoot } : {}),
     resolveAlias: {
       '@opengen/web-edition': isEe ? `${eeWebBase}/index.ts` : './app/edition-oss.ts',
       '@opengen/web-edition/client': isEe
