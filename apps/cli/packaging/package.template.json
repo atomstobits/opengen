@@ -1,7 +1,7 @@
 {
   "name": "@opengen-dev/cli",
   "version": "0.1.4",
-  "description": "Portable OpenGen CLI for exact regional image and video model discovery, pricing, generation and job recovery.",
+  "description": "Portable OpenGen CLI for exact regional image, video and audio model discovery, pricing, generation and job recovery.",
   "homepage": "https://opengen.dev",
   "repository": {
     "type": "git",

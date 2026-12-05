@@ -146,6 +146,16 @@ describe('Sitewide .md twins and Accept: text/markdown negotiation', () => {
         ],
       },
       {
+        html: '/models',
+        md: '/models.md',
+        expectSnippets: [
+          '# OpenGen AI Model Catalog',
+          '## Agent Prompt',
+          'https://opengen.dev/bytedance/seedance-2.5.md',
+          'https://opengen.dev/openai/gpt-image-2.md',
+        ],
+      },
+      {
         html: '/providers',
         md: '/providers.md',
         expectSnippets: [

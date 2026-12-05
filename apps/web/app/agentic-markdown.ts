@@ -112,6 +112,7 @@ export const KNOWN_STATIC_WEB_ROUTES = new Set<string>([
   '/llms-full.txt',
   '/llms.txt',
   '/models',
+  '/models.md',
   '/openapi.json',
   '/operator',
   '/playground',
@@ -270,11 +271,19 @@ export function appendVaryToken(headers: Headers, token: string): void {
   headers.set('Vary', [...tokens, token].join(', '));
 }
 
-export interface MarkdownRouteMatch {
-  explicitMd: boolean;
-  canonicalPath: string;
-  render: () => string;
-}
+export type MarkdownRouteMatch =
+  | {
+      explicitMd: boolean;
+      canonicalPath: string;
+      render: () => string;
+      respond?: undefined;
+    }
+  | {
+      explicitMd: boolean;
+      canonicalPath: string;
+      render?: undefined;
+      respond: () => Response;
+    };
 
 export type EdgeQueryResolution =
   { type: 'pass' } | { type: 'redirect'; destination: string } | { type: 'not-found' };
@@ -393,7 +402,8 @@ export function resolveLegacyRedirect(pathname: string): string | null {
 
 /**
  * Resolves a web pathname to a Markdown-capable route (either an explicit `.md` twin
- * or an HTML route that supports `Accept: text/markdown` negotiation).
+ * or an HTML route that supports `Accept: text/markdown` negotiation, including `/models`
+ * and edition-enabled `/terms` & `/privacy`).
  * Returns `null` for native App Router `.md` route handlers (e.g. `/skill.md`, `/privacy.md`),
  * non-Markdown web routes, retired paths (`/agents*`, `/guides/*`), or unknown paths.
  */
@@ -439,12 +449,28 @@ export function resolveMarkdownRoute(
     if (first === 'contact') {
       return { explicitMd, canonicalPath: '/contact', render: () => renderContactMarkdown() };
     }
+    if (first === 'models') {
+      return {
+        explicitMd,
+        canonicalPath: '/models',
+        render: () => renderModelsCatalogMarkdown(),
+      };
+    }
     if (first === 'providers') {
       return {
         explicitMd,
         canonicalPath: '/providers',
         render: () => renderProvidersDirectoryMarkdown(),
       };
+    }
+    if (!explicitMd && (first === 'terms' || first === 'privacy')) {
+      return webEdition.features.hostedLegal
+        ? {
+            explicitMd: false,
+            canonicalPath: `/${first}`,
+            respond: () => webEdition.renderLegalMarkdown(first),
+          }
+        : null;
     }
     if (first === 'pricing') {
       const renderPricing = webEdition.features.pricingPage
@@ -792,7 +818,7 @@ Full OpenAPI 3.1 specification: [${base}/openapi.json](${base}/openapi.json) · 
 - [API Versioning & Deprecation Policy](${base}/docs/versioning) ([Markdown](${base}/docs/versioning.md))
 - [Agent Clients & Setup Evidence](${base}/docs/clients) ([Markdown](${base}/docs/clients.md))
 - [Image-to-Video Guide](${base}/docs/guides/image-to-video) ([Markdown](${base}/docs/guides/image-to-video.md))
-- [Model Catalog](${base}/models)
+- [Model Catalog](${base}/models) ([Markdown](${base}/models.md))
 - [Interactive Playground](${base}/playground)
 - [Self-Serve Sign In](${base}/auth/login) · [Workspace API Keys](${base}/app/keys)
 - [Model Providers](${base}/providers) ([Markdown](${base}/providers.md))${
@@ -1067,6 +1093,61 @@ curl -fsS -X POST "${base}/v1/pricing/estimate" \\
 - [Ed25519 Webhooks](${base}/docs/webhooks.md)
 - [Errors & Recovery](${base}/docs/errors.md)
 - [Versioning, Deprecation & HTTP Contracts](${base}/docs/versioning.md)
+`;
+}
+
+export function renderModelsCatalogMarkdown(origin?: string): string {
+  const base = normalizeOrigin(origin);
+  const seriesRows = modelSeries
+    .map((series) => {
+      const detail = getSeriesDetail(series.id)!;
+      const modalities = [...new Set(detail.models.map((m) => m.modality))].join(', ');
+      return `| [${escapeMdCell(series.name)}](${base}/${series.id}.md) ([HTML](${base}/${series.id})) | [${escapeMdCell(detail.modelProvider.name)}](${base}/${detail.modelProvider.id}.md) | ${escapeMdCell(modalities)} | ${detail.models.length} | ${detail.routes.length} | ${escapeMdCell(series.description)} |`;
+    })
+    .join('\n');
+
+  const modelRows = catalog.models
+    .map((model) => {
+      const series = getSeriesForModel(model.id);
+      const routes = listRoutePricing({ modelId: model.id }, catalog);
+      const ops = sortOperations(routes.flatMap((r) => r.operations));
+      const lowest = formatLowestModelPrice(model.id);
+      const seriesLink = series ? `[${escapeMdCell(series.name)}](${base}/${series.id}.md)` : '—';
+      return `| \`${model.id}\` | ${escapeMdCell(model.name)} | ${seriesLink} | ${model.modality} | ${escapeMdCell(ops.join(', '))} | ${routes.length} | ${escapeMdCell(lowest)} | ${model.openness === 'open-weights' ? 'Open weights' : 'Hosted'} |`;
+    })
+    .join('\n');
+
+  return `# OpenGen AI Model Catalog
+
+> Structured catalog of ${catalog.models.length} exact AI image, video, and audio model variants across ${modelSeries.length} model series, ${modelProviders.length} model providers, and ${catalog.routes.length} documented regional API routes.
+
+- **Canonical HTML:** ${base}/models
+- **Markdown Twin:** ${base}/models.md
+- **Model Providers Directory:** [${base}/providers.md](${base}/providers.md) ([HTML](${base}/providers))
+- **Live REST Catalog:** \`GET ${base}/v1/models\` (slim catalog by default; pass \`?expand=schemas\` for full input schemas, or inspect one variant via \`GET ${base}/v1/models/{provider}/{model}\`)
+- **Zero-Auth Read-Only MCP:** [${base}/mcp/readonly](${base}/mcp/readonly) (\`find_models\`, \`get_model\`, \`estimate_cost\`, \`search_docs\`)
+
+## Agent Prompt
+
+\`\`\`text
+Browse OpenGen's ${modelSeries.length} canonical model series and ${catalog.models.length} exact variants via ${base}/models.md, then open any series page (${base}/<provider>/<series>.md) for regional routes, privacy disclosures, and source-linked micro-USD tariffs. For live filtering or input schemas, call GET ${base}/v1/models?q=<query> or MCP find_models on ${base}/mcp/readonly (zero auth), inspect one variant with GET ${base}/v1/models/{provider}/{model} or MCP get_model, estimate spend via POST ${base}/v1/pricing/estimate, and confirm the exact modelId, route, and maxCostMicros budget before submitting with a persisted Idempotency-Key.
+\`\`\`
+
+## Model Series (${modelSeries.length})
+
+| Series | Provider | Modalities | Exact Variants | Documented Routes | Summary |
+| --- | --- | --- | --- | --- | --- |
+${seriesRows}
+
+## Exact Model Variants (${catalog.models.length})
+
+| Exact Model ID | Name | Series | Modality | Operations | Routes | Published Pricing | Access |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+${modelRows}
+
+## Evidence & Pricing Boundaries
+
+Every variant retains its exact execution identity; OpenGen never merges derivatives by name or substitutes variants during routing. Documented routes are not claims of configured credentials or live verification; unknown prices and measurements stay \`Unknown\`, never \`$0\` or free. Endpoint region, inference scope, and data residency are distinct concepts.
 `;
 }
 
@@ -1417,7 +1498,7 @@ Summarize OpenGen's architecture, license (Apache-2.0), privacy model (private w
 
 - [Documentation Hub](${base}/docs) ([Markdown](${base}/docs.md))
 - [Interactive API Reference](${base}/docs/api) ([Markdown](${base}/docs/api.md))
-- [Model Catalog](${base}/models)
+- [Model Catalog](${base}/models) ([Markdown](${base}/models.md))
 - [Model Providers](${base}/providers) ([Markdown](${base}/providers.md))${
     webEdition.features.pricingPage
       ? `\n- [Pricing & BYOK](${base}/pricing) ([Markdown](${base}/pricing.md))`

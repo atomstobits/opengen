@@ -24,8 +24,10 @@ Run the relevant checks, then the release checks before proposing a release:
 
 ```sh
 npm run format:check
+npm run boundary:check
 npm run typecheck
 npm run catalog:check
+npm run docs:check
 npm test
 npm run test:sql
 npm run build

@@ -166,6 +166,7 @@ describe('truthful server-rendered evidence', () => {
       license: 'https://www.apache.org/licenses/LICENSE-2.0',
     });
     expect(JSON.stringify(modelsDataset)).toContain('https://opengen.dev/v1/models');
+    expect(JSON.stringify(modelsDataset)).toContain('https://opengen.dev/models.md');
     expect(JSON.stringify(modelsDataset)).not.toMatch(
       /aggregateRating|ratingValue|priceCurrency|offers/,
     );
@@ -297,6 +298,7 @@ describe('crawler discovery', () => {
     expect(text).toContain('# OpenGen');
     expect(text).toContain('https://opengen.dev/minimax/h3');
     expect(text).toContain('[Model catalog](https://opengen.dev/models)');
+    expect(text).toContain('https://opengen.dev/models.md');
     expect(text).toContain('[Model providers](https://opengen.dev/providers)');
     expect(text).toContain('[Playground](https://opengen.dev/playground)');
     expect(text).toContain('https://opengen.dev/docs/llms.txt');

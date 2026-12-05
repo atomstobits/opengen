@@ -352,6 +352,11 @@ export function modelsDatasetStructuredData(): JsonLdValue {
         encodingFormat: 'application/json',
         contentUrl: canonicalUrl('/v1/routes'),
       },
+      {
+        '@type': 'DataDownload',
+        encodingFormat: 'text/markdown',
+        contentUrl: canonicalUrl('/models.md'),
+      },
     ],
   };
 }
