@@ -2,7 +2,8 @@ import { createServer } from 'node:http';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +11,8 @@ import { describe, expect, it } from 'vitest';
 
 const run = promisify(execFile);
 const root = fileURLToPath(new URL('../', import.meta.url));
+const requireFromTest = createRequire(import.meta.url);
+const tsxCli = resolve(dirname(requireFromTest.resolve('tsx/package.json')), 'dist/cli.mjs');
 const input = {
   modelId: 'alibaba/wan-3.0',
   operation: 'text-to-video',
@@ -50,13 +53,7 @@ describe('persisted example receipt recovery', () => {
         try {
           await run(
             process.execPath,
-            [
-              join(root, 'node_modules/tsx/dist/cli.mjs'),
-              join(root, 'examples/generate.ts'),
-              '--receipt',
-              receiptPath,
-              '--execute',
-            ],
+            [tsxCli, join(root, 'examples/generate.ts'), '--receipt', receiptPath, '--execute'],
             {
               cwd: root,
               timeout: 15000,
