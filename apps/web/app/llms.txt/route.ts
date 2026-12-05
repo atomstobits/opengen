@@ -80,10 +80,12 @@ ${agentEntry(origin)}
 - [Documentation hub](${canonicalUrl('/docs')}) ([Markdown](${canonicalUrl('/docs.md')}))
 - [Interactive API explorer](${canonicalUrl('/docs/api')}) ([Markdown](${canonicalUrl('/docs/api.md')}))
 - [OpenAPI 3.1 specification](${canonicalUrl('/openapi.json')})
+- [API versioning & deprecation policy](${canonicalUrl('/docs/versioning')}) ([Markdown](${canonicalUrl('/docs/versioning.md')})) — \`/v1\` stability, RFC 8594 \`Sunset\` / RFC 9745 \`Deprecation\` headers, caching, CORS, and \`RateLimit\` headers
 ${pricingLine}${billingLine}- [About OpenGen](${canonicalUrl('/about')}) ([Markdown](${canonicalUrl('/about.md')}))
 - [Contact OpenGen](${canonicalUrl('/contact')}) ([Markdown](${canonicalUrl('/contact.md')}))
-- [Sign in](${canonicalUrl('/auth/login')})
+- [Sign in](${canonicalUrl('/auth/login')}) (self-serve workspace sign-in)
 - [Workspace](${canonicalUrl('/app')})
+- [API keys](${canonicalUrl('/app/keys')}) (self-serve scoped workspace API keys with spend caps and routing policies)
 - [Models API](${canonicalUrl('/v1/models')}) (slim catalog by default; pass \`?expand=schemas\` for full input schemas, or inspect one variant via \`GET /v1/models/{provider}/{model}\`)
 - [Pricing API](${canonicalUrl('/v1/pricing')}) and stateless [Cost Estimator](${canonicalUrl('/v1/pricing/estimate')})
 - [Assets API](${canonicalUrl('/v1/assets')}) (\`POST /v1/assets\`, \`GET /v1/assets\`, \`DELETE /v1/assets?key=\`)

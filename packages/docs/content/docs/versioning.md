@@ -3,18 +3,18 @@ slug: versioning
 path: /docs/versioning
 section: reference
 order: 3
-title: API Versioning, Caching, CORS & Contracts | OpenGen
-h1: Versioning & HTTP Contracts
-description: Review OpenGen's /v1 API stability policy, OpenAPI 3.1 contract, CDN Cache-Control rules, CORS headers, RateLimit headers, and Markdown discovery.
-summary: OpenGen versions its public REST API under /v1 with an OpenAPI 3.1.0 schema at GET /openapi.json covering 24 endpoints across 6 tags, RFC 8594 Deprecation and Sunset headers for scheduled retirements, and gateway liveness at GET /health. Unauthenticated catalog reads carry public CDN caching and wildcard CORS, while all authenticated, private, MCP, and error responses enforce Cache-Control no-store.
+title: API Versioning, Deprecation & HTTP Contracts | OpenGen
+h1: Versioning, Deprecation & HTTP Contracts
+description: Review OpenGen's /v1 API stability, deprecation and RFC 8594 Sunset policy, OpenAPI 3.1 contract, CDN Cache-Control rules, CORS headers, and RateLimit headers.
+summary: OpenGen versions its public REST API under /v1 with an OpenAPI 3.1.0 schema at GET /openapi.json covering 24 endpoints across 6 tags, RFC 8594 Sunset and RFC 9745 Deprecation policy (minimum 30 days advance notice for scheduled retirements), and gateway liveness at GET /health. Unauthenticated catalog reads carry public CDN caching, wildcard CORS, and stateless RFC RateLimit headers, while all authenticated, private, MCP, and error responses enforce Cache-Control no-store.
 agentPrompt: |
   Verify OpenGen contract compatibility and HTTP behavior using {{ORIGIN}}/docs/versioning:
   1. Inspect gateway liveness at GET {{ORIGIN}}/health and fetch the authoritative 24-endpoint OpenAPI 3.1.0 contract at GET {{ORIGIN}}/openapi.json (cached publicly with max-age=60, s-maxage=300 when unauthenticated).
   2. Never hardcode unshipped third-party SDK imports — use raw HTTP (curl, fetch, httpx), Streamable HTTP MCP ({{ORIGIN}}/mcp or {{ORIGIN}}/mcp/readonly), or @opengen-dev/cli.
-  3. Always handle additive response fields gracefully, respect RateLimit / RateLimit-Policy / Retry-After headers, confirm budgets via POST {{ORIGIN}}/v1/pricing/estimate, and persist an Idempotency-Key before calling POST {{ORIGIN}}/v1/generations.
-keywords: [versioning, openapi, health, cache-control, cors, rate limit, llms.txt, markdown]
+  3. Always handle additive response fields gracefully, respect RateLimit / RateLimit-Policy / Retry-After headers and RFC 8594 Deprecation / Sunset headers, confirm budgets via POST {{ORIGIN}}/v1/pricing/estimate, and persist an Idempotency-Key before calling POST {{ORIGIN}}/v1/generations.
+keywords: [versioning, deprecation, sunset, openapi, cache-control, cors, rate limit, llms.txt]
 schemaType: TechArticle
-reviewedAt: 2026-12-03
+reviewedAt: 2026-12-05
 mcpTopic: quickstart
 ---
 
@@ -76,13 +76,17 @@ Clients and AI agents should tolerate the following additive updates within `/v1
 - **Exact variant IDs** (`provider/model`) and **canonical route IDs** (`deployment/model-slug`) are stable execution contracts. Distinct derivatives are never merged under a shared ID.
 - Where a legacy split or provider-prefixed route ID is unified, OpenGen preserves resolution through the catalog `routeAliases` table (binding operation constraints when needed so an alias cannot silently execute a conflicting operation).
 
-### Deprecation and Sunset headers (RFC 8594)
+## Deprecation and Sunset policy (RFC 8594)
+
+OpenGen keeps `/v1` backwards-compatible for additive changes and introduces breaking API surface revisions under a new major URL prefix (`/v2`) rather than silently mutating `/v1` contracts.
 
 Active `/v1` endpoints omit `Deprecation` and `Sunset` headers. When an endpoint, parameter, or API version is scheduled for retirement, OpenGen follows RFC 8594 / RFC 9745 signaling and preserves these headers through the web edge proxy and CORS `Access-Control-Expose-Headers`:
 
+- **Advance notice window**: Minimum **30 days** advance notice for non-security breaking removals or endpoint retirements, documented here and announced via response headers before removal.
 - **`Deprecation`**: RFC 9745 structured date (`@<unix-timestamp>`) or `true` once deprecation begins.
-- **`Sunset`**: RFC 8594 HTTP-date announcing the scheduled removal date (minimum 30 days advance notice for non-security breaking removals).
+- **`Sunset`**: RFC 8594 HTTP-date announcing the scheduled removal date.
 - **`Link`**: `Link: <https://opengen.dev/...>; rel="successor-version"` pointing to the replacement endpoint or migration guide.
+- **OpenAPI declarations**: `Deprecation` and `Sunset` are defined under `components.headers` and referenced in `/openapi.json` (`externalDocs` links directly to `/docs/versioning`).
 
 ### Recent `/v1` surface consolidations
 
@@ -107,7 +111,7 @@ OpenGen enforces strict HTTP caching, CORS, and throttling invariants at the API
 | `/mcp` and `/mcp/readonly`                                                                                                                                                 | `no-store` (JSON) / `private, no-store, no-transform` (SSE)            | `Authorization`                          | `*` (`POST, OPTIONS`, never with credentials)                                                      |
 | Any request with `Authorization` header or `og_session` cookie, all private `/v1/generations*`, `/v1/assets*`, `/v1/balance`, `/v1/analytics`, and **all error responses** | `no-store` (or `private, no-store` on `/media/*` & status streams)     | `Authorization, Cookie` where applicable | No wildcard CORS on private `/v1/*` or `/auth/*` routes                                            |
 
-- **Rate-limit headers**: `/v1/*` REST responses include standard RFC `RateLimit` and `RateLimit-Policy` headers, plus `Retry-After` on `429` responses (see [Errors & Recovery](/docs/errors)).
+- **Rate-limit headers**: `/v1`, `/v1/*`, `/openapi.json`, and `/health` REST responses include standard RFC `RateLimit` and `RateLimit-Policy` headers, plus `Retry-After` on `429` responses (see [Errors & Recovery](/docs/errors)). Unauthenticated CDN-cacheable `200 OK` responses emit stateless policy headers so zero caller-specific state leaks into shared caches.
 - **Allowed & exposed CORS headers** on public CORS routes:
   - `Access-Control-Allow-Headers`: `Authorization, Content-Type, Accept, Idempotency-Key, Prefer, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID`
   - `Access-Control-Expose-Headers`: `Mcp-Session-Id, Mcp-Protocol-Version, X-Next-Cursor, Preference-Applied, WWW-Authenticate, Retry-After, RateLimit, RateLimit-Policy, Deprecation, Sunset, Link`

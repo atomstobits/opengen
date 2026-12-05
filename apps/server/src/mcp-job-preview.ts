@@ -5,10 +5,11 @@ export const jobResultHtml = String.raw`<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
 <title>OpenGen private preview</title>
 <style>
   :root {
-    color-scheme: dark;
+    color-scheme: light dark;
     --canvas: #061c15;
     --surface: #0c271e;
     --ink: #faf8f2;
@@ -19,6 +20,20 @@ export const jobResultHtml = String.raw`<!doctype html>
     --on-accent: #ffffff;
     --signal: #8ee5ea;
     --focus-ring: #f6f3ec;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --canvas: #f4f7f5;
+      --surface: #ffffff;
+      --ink: #0c271e;
+      --muted: #354c43;
+      --subtle: #50695f;
+      --line: rgba(12, 39, 30, 0.16);
+      --accent: #c4124d;
+      --on-accent: #ffffff;
+      --signal: #0d7a82;
+      --focus-ring: #0c271e;
+    }
   }
   * { box-sizing: border-box; }
   body { margin: 0; color: var(--ink); font: 15px/1.45 "Avenir Next", "Segoe UI", sans-serif; }

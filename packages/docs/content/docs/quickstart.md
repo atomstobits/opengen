@@ -16,7 +16,7 @@ agentPrompt: |
   5. Persist a unique Idempotency-Key before calling POST {{ORIGIN}}/v1/generations with Prefer: wait=20 (or MCP generate with waitMs=20000). Never blind-retry on timeout; recover with GET {{ORIGIN}}/v1/generations/lookup?idempotencyKey=... or job_get({ idempotencyKey }).
 keywords: [quickstart, raw http, curl, typescript, python, mcp, cli, idempotency-key]
 schemaType: HowTo
-reviewedAt: 2026-12-03
+reviewedAt: 2026-12-05
 mcpTopic: quickstart
 ---
 
@@ -40,7 +40,7 @@ Before submitting paid work, set two environment variables:
 - `OPENGEN_API_KEY`: a scoped workspace API key (`og_sk_...`) created in `/app/keys` with `read` and `generate` scopes, or authenticate interactively via `opengen login` (OAuth 2.1 DCR + PKCE). Never send a third-party provider key as an OpenGen Bearer token.
 
 > [!NOTE]
-> **Zero-auth discovery & `$0` dry-run sandbox:** You can browse models (`GET /v1/models`), inspect schemas (`GET /v1/models/{provider}/{model}`), query published rates (`GET /v1/pricing`), run dry-run cost estimates (`POST /v1/pricing/estimate`), and connect to zero-auth **`{{ORIGIN}}/mcp/readonly`** (`find_models`, `get_model`, `estimate_cost`, `search_docs`) with **no account, no API key, and `$0` spend**. New personal workspaces start with `$0` managed credit — on hosted `https://opengen.dev` (and billing-enabled EE deployments), add prepaid USD credit in `/billing` (minimum `$5` USD top-up); on self-hosted OSS gateways, grant workspace credit with the operator API (`POST /v1/workspaces/{id}/credits` using `MR_API_TOKEN` or `MR_INITIAL_BALANCE_MICROS`). Alternatively, store your own encrypted provider key per deployment in `/app/providers` and set `"billing": "byok"` in your request.
+> **Zero-auth discovery, `$0` dry-run estimation & self-serve keys:** You can browse models (`GET /v1/models`), inspect schemas (`GET /v1/models/{provider}/{model}`), query published rates (`GET /v1/pricing`), run stateless dry-run cost estimates (`POST /v1/pricing/estimate`), explore in [`/playground`](/playground), and connect to zero-auth **`{{ORIGIN}}/mcp/readonly`** (`find_models`, `get_model`, `estimate_cost`, `search_docs`) with **no account, no API key, and `$0` spend**. When ready to generate, sign in self-serve at [`/auth/login`](/auth/login) and create scoped workspace API keys at [`/app/keys`](/app/keys) (or authenticate via OAuth 2.1 DCR + PKCE). New personal workspaces start with `$0` managed credit — on hosted `https://opengen.dev` (and billing-enabled EE deployments), add prepaid USD credit in `/billing` (minimum `$5` USD top-up); on self-hosted OSS gateways, grant workspace credit with the operator API (`POST /v1/workspaces/{id}/credits` using `MR_API_TOKEN` or `MR_INITIAL_BALANCE_MICROS`). Alternatively, store your own encrypted provider key per deployment in `/app/providers` and set `"billing": "byok"` in your request.
 
 ## 1. Check gateway liveness and discover models
 

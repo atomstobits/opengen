@@ -55,6 +55,8 @@ const KNOWN_STATIC_ROUTES = new Set([
   '/playground/compare',
   '/start',
   '/app',
+  '/app/keys',
+  '/app/providers',
   '/dashboard',
   '/billing',
   '/auth/login',

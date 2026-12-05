@@ -625,16 +625,57 @@ export interface OpenApiOptions {
   billing?: boolean;
   billingAvailable?: boolean;
   surface?: 'public' | 'all';
+  publicOnly?: boolean;
+  publicUrl?: string;
   extensions?: readonly ServerExtension[];
 }
+
+const OPENAPI_TAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
+  models:
+    'Exact model variants, curated collections, regional routes, privacy disclosures, and effective JSON Schemas.',
+  pricing: 'Published per-unit route pricing and stateless dry-run cost estimation.',
+  generations:
+    'Idempotent media generation admission, status polling, SSE events, cancellation, and output purging.',
+  assets: 'Workspace-private input media uploads, imports, reuse, listing, and deletion.',
+  webhooks: 'Public Ed25519 JWKS verification keys for per-request generation webhooks.',
+  account: 'Workspace balance, usage analytics, and gateway liveness.',
+  session: 'Browser session cookie transport and workspace selection.',
+  comparisons: 'Private two-model image comparisons.',
+  operator: 'Installation operator administration and reconciliation.',
+};
 
 export function openApiDocument(options: boolean | OpenApiOptions = false) {
   const billingAvailable =
     typeof options === 'boolean' ? options : Boolean(options.billing ?? options.billingAvailable);
   const surface = typeof options === 'boolean' ? 'public' : (options.surface ?? 'public');
   const extensions = typeof options === 'boolean' ? undefined : options.extensions;
-  const publicOnly = surface === 'public';
+  const publicOnly =
+    typeof options === 'boolean'
+      ? true
+      : options.publicOnly !== undefined
+        ? options.publicOnly
+        : surface === 'public';
+  let serverOrigin = 'https://opengen.dev';
+  if (typeof options !== 'boolean' && options.publicUrl) {
+    try {
+      serverOrigin = new URL(options.publicUrl).origin;
+    } catch {
+      serverOrigin = 'https://opengen.dev';
+    }
+  }
   const paths: Record<string, Record<string, unknown>> = {};
+  const standardRateLimitHeaders = {
+    RateLimit: { $ref: '#/components/headers/RateLimit' },
+    'RateLimit-Policy': { $ref: '#/components/headers/RateLimit-Policy' },
+  };
+  const versionLifecycleHeaders = {
+    Deprecation: { $ref: '#/components/headers/Deprecation' },
+    Sunset: { $ref: '#/components/headers/Sunset' },
+  };
+  const v1ResponseHeaders = {
+    ...standardRateLimitHeaders,
+    ...versionLifecycleHeaders,
+  };
   const errorResponses = Object.fromEntries(
     Object.entries({
       400: 'Invalid or unsupported input.',
@@ -650,17 +691,14 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
       status,
       {
         description,
+        headers:
+          status === '429'
+            ? {
+                'Retry-After': { $ref: '#/components/headers/Retry-After' },
+                ...standardRateLimitHeaders,
+              }
+            : { ...standardRateLimitHeaders },
         content: { 'application/json': { schema: ref('Error') } },
-        ...(status === '429'
-          ? {
-              headers: {
-                'Retry-After': {
-                  description: 'Bounded delay in seconds, when supplied.',
-                  schema: { type: 'integer', minimum: 1 },
-                },
-              },
-            }
-          : {}),
       },
     ]),
   );
@@ -821,6 +859,7 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
           successCode === '202'
             ? 'Job accepted. Persist the returned ID and poll it.'
             : 'Successful response.',
+        headers: { ...v1ResponseHeaders },
         content: { 'application/json': { schema: response } },
       },
     };
@@ -828,6 +867,7 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
       responses['202'] = {
         description: 'Job accepted. Persist the returned ID and poll it.',
         headers: {
+          ...v1ResponseHeaders,
           Location: { schema: string },
           'Preference-Applied': { schema: string },
         },
@@ -837,6 +877,7 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
         description:
           'Job completed within the requested Prefer: wait window (terminal with non-pending delivery).',
         headers: {
+          ...v1ResponseHeaders,
           Location: { schema: string },
           'Preference-Applied': { schema: string },
         },
@@ -847,6 +888,7 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
       responses['200'] = {
         description: 'Filtered, newest-first list of private generation jobs.',
         headers: {
+          ...v1ResponseHeaders,
           'X-Next-Cursor': {
             description: 'Opaque cursor for fetching the next page when more results exist.',
             schema: string,
@@ -859,24 +901,31 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
       responses['200'] = {
         description:
           'Locally queued job cancelled immediately with hold released, or already terminal job returned idempotently.',
+        headers: { ...v1ResponseHeaders },
         content: { 'application/json': { schema: responseSchema(id) } },
       };
       responses['202'] = {
         description:
           'Upstream provider cancellation requested for a running job. Reserved credits remain held until polling confirms terminal non-billable cancellation.',
+        headers: { ...v1ResponseHeaders },
         content: { 'application/json': { schema: responseSchema(id) } },
       };
     }
     if (id === 'assets.create') {
       responses['413'] = {
         description: `File exceeds the 4 MiB multipart (or ${JSON_BASE64_ASSET_UPLOAD_LIMIT_BYTES / (1024 * 1024)} MiB JSON base64) direct upload limit. Use POST /v1/assets with { mediaType, size } (presigned PUT) for files up to 100 MiB.`,
+        headers: { ...standardRateLimitHeaders },
         content: { 'application/json': { schema: ref('Error') } },
       };
     }
     if (id === 'ledger.export')
       responses['200'] = {
         description: 'Private paginated accounting export. HTTP supports JSON or CSV.',
-        headers: { 'X-Next-Cursor': { schema: string }, 'Content-Disposition': { schema: string } },
+        headers: {
+          ...v1ResponseHeaders,
+          'X-Next-Cursor': { schema: string },
+          'Content-Disposition': { schema: string },
+        },
         content: {
           'application/json': { schema: envelope({ type: 'object' }) },
           'text/csv': { schema: string },
@@ -1214,6 +1263,7 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
           description:
             'SSE stream of status, done, reconnect, and error events with 10s heartbeats and 50s bounded connection window.',
           headers: {
+            ...v1ResponseHeaders,
             'Cache-Control': { schema: string },
             'X-Accel-Buffering': { schema: { const: 'no' } },
           },
@@ -1235,6 +1285,7 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
       responses: {
         200: {
           description: 'Gateway liveness and configuration state.',
+          headers: { ...standardRateLimitHeaders },
           content: {
             'application/json': {
               schema: object({
@@ -1248,18 +1299,55 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
       },
     },
   };
+  const usedTags = new Set<string>();
+  for (const pathItem of Object.values(paths)) {
+    for (const operation of Object.values(pathItem)) {
+      if (
+        operation &&
+        typeof operation === 'object' &&
+        'tags' in operation &&
+        Array.isArray(operation.tags)
+      ) {
+        for (const tag of operation.tags) {
+          if (typeof tag === 'string') usedTags.add(tag);
+        }
+      }
+    }
+  }
+  const tagOrder = Object.keys(OPENAPI_TAG_DESCRIPTIONS);
+  const tags = [...usedTags]
+    .sort((a, b) => {
+      const ai = tagOrder.indexOf(a);
+      const bi = tagOrder.indexOf(b);
+      if (ai !== -1 || bi !== -1) {
+        return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi);
+      }
+      return a.localeCompare(b);
+    })
+    .map((name) => ({
+      name,
+      ...(OPENAPI_TAG_DESCRIPTIONS[name] ? { description: OPENAPI_TAG_DESCRIPTIONS[name] } : {}),
+    }));
   return {
     openapi: '3.1.0',
     info: {
       title: 'OpenGen API',
       version: '0.1.4',
       description:
-        'Regional image, video, and audio generation router. Public catalog discovery (GET /v1/models, GET /v1/pricing), stateless cost estimation (POST /v1/pricing/estimate), and zero-auth /mcp/readonly require no credentials or spend. Documented routes may not be executable; inspect route status, pricing, and privacy disclosures before submitting. Unknown provider acceptance must never trigger a blind paid retry. Responses on /v1/* emit IETF RateLimit and RateLimit-Policy headers (plus Retry-After on 429). Scheduled endpoint or version retirements follow RFC 8594 (Deprecation, Sunset, and Link rel="successor-version" headers); see /docs/versioning.',
+        'Regional image, video, and audio generation router. Public catalog discovery (GET /v1/models, GET /v1/pricing), stateless cost estimation (POST /v1/pricing/estimate), and zero-auth /mcp/readonly require no credentials or spend. Documented routes may not be executable; inspect route status, pricing, and privacy disclosures before submitting. Unknown provider acceptance must never trigger a blind paid retry. Responses on /v1/*, /openapi.json, and /health emit IETF RateLimit and RateLimit-Policy headers (plus Retry-After on 429). Scheduled endpoint or version retirements follow RFC 8594 / RFC 9745 (Deprecation, Sunset, and Link rel="successor-version" headers with a minimum 30-day advance notice window); see /docs/versioning.',
       license: { name: 'Apache-2.0', identifier: 'Apache-2.0' },
     },
+    servers: [
+      {
+        url: serverOrigin,
+        description:
+          serverOrigin === 'https://opengen.dev' ? 'OpenGen Production API' : 'OpenGen API',
+      },
+    ],
+    tags,
     externalDocs: {
       description: 'API versioning, deprecation, and RFC 8594 Sunset policy',
-      url: 'https://opengen.dev/docs/versioning',
+      url: `${serverOrigin}/docs/versioning`,
     },
     paths,
     components: {

@@ -138,6 +138,58 @@ const workspaceReadOnlyToolNames = new Set([
   'assets_list',
 ]);
 
+function isJsonRpcId(value: unknown): value is string | number | null {
+  return typeof value === 'string' || typeof value === 'number' || value === null;
+}
+
+function unknownToolErrorForMessage(
+  message: unknown,
+  registeredToolNames: ReadonlySet<string>,
+): { jsonrpc: '2.0'; id: string | number | null; error: { code: -32602; message: string } } | null {
+  if (!message || typeof message !== 'object' || Array.isArray(message)) return null;
+  const record = message as {
+    jsonrpc?: unknown;
+    id?: unknown;
+    method?: unknown;
+    params?: unknown;
+  };
+  if (record.jsonrpc !== '2.0' || record.method !== 'tools/call') return null;
+  if (!('id' in record) || !isJsonRpcId(record.id)) return null;
+  const rawName =
+    record.params && typeof record.params === 'object' && !Array.isArray(record.params)
+      ? (record.params as { name?: unknown }).name
+      : undefined;
+  if (typeof rawName === 'string' && registeredToolNames.has(rawName)) return null;
+  const safeName =
+    typeof rawName === 'string' && rawName.trim().length > 0 ? rawName.trim().slice(0, 128) : null;
+  return {
+    jsonrpc: '2.0',
+    id: record.id,
+    error: {
+      code: -32602,
+      message: safeName ? `Unknown tool: ${safeName}` : 'Invalid params: tool name is required.',
+    },
+  };
+}
+
+function buildUnknownToolJsonRpcError(
+  body: unknown,
+  registeredToolNames: ReadonlySet<string>,
+):
+  | { jsonrpc: '2.0'; id: string | number | null; error: { code: -32602; message: string } }
+  | Array<{ jsonrpc: '2.0'; id: string | number | null; error: { code: -32602; message: string } }>
+  | null {
+  if (Array.isArray(body)) {
+    if (body.length === 0) return null;
+    const errors = body.map((entry) => unknownToolErrorForMessage(entry, registeredToolNames));
+    if (errors.every((entry): entry is NonNullable<typeof entry> => entry !== null)) {
+      return errors;
+    }
+    return null;
+  }
+  return unknownToolErrorForMessage(body, registeredToolNames);
+}
+
 function requestInvokesWorkspaceReadOnlyTool(body: unknown): boolean {
   const messages = Array.isArray(body) ? body : [body];
   for (const message of messages) {
@@ -538,6 +590,12 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           },
         },
       );
+      const registeredToolNames = new Set<string>();
+      const registerToolOriginal = server.registerTool.bind(server);
+      server.registerTool = ((name: string, ...rest: unknown[]) => {
+        registeredToolNames.add(name);
+        return (registerToolOriginal as (...args: unknown[]) => unknown)(name, ...rest);
+      }) as typeof server.registerTool;
 
       // Resources: MCP App preview UI + agent docs + pricing table + per-model live schema/pricing template.
       server.registerResource(
@@ -2044,6 +2102,15 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           },
           async ({ id }) => executeOperation('jobs.purgeOutputs', { id }),
         );
+      }
+
+      const unknownToolError = buildUnknownToolJsonRpcError(request.body, registeredToolNames);
+      if (unknownToolError) {
+        return reply
+          .code(200)
+          .header('Cache-Control', 'no-store')
+          .header('Vary', 'Authorization')
+          .send(unknownToolError);
       }
 
       const normalizedAccept = normalizeMcpAcceptHeader(request.raw.headers.accept);

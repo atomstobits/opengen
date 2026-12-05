@@ -388,7 +388,7 @@ export async function buildApp(options: AppOptions = {}) {
   registerComparison(app, authenticate, options.engine);
   const parseInput = (input: unknown): GenerateInput => parseGenerationRequest(input);
   app.get('/openapi.json', async () =>
-    openApiDocument({ billing: billingAvailable, extensions: options.extensions }),
+    openApiDocument({ billing: billingAvailable, extensions: options.extensions, publicUrl }),
   );
   app.get('/health', async () => ({ status: 'ok', database: !!options.engine, version: '0.1.4' }));
   const discoveredModels = catalog.models.map((model) => ({
@@ -673,7 +673,7 @@ export async function buildApp(options: AppOptions = {}) {
           '- **Manage private workspace assets and outputs:** upload, import, reuse, list, and delete workspace-private media (`POST /v1/assets`, `GET /v1/assets`, `DELETE /v1/assets?key=`, and MCP `upload_asset` / `delete_asset` / `purge_job_outputs`); all user generations stay private to the owning workspace.',
           '- **Check workspace spend and latency:** inspect workspace spend, usage, and observed latency cohorts with `GET /v1/analytics` or MCP `analytics`.',
           '',
-          `${agentEntry(publicUrl)}Docs: ${publicUrl}/docs (${publicUrl}/docs/llms.txt, ${publicUrl}/llms-full.txt). Guides: ${publicUrl}/docs/guides/image-to-video (${publicUrl}/docs/guides/image-to-video.md). Clients: ${publicUrl}/docs/clients (${publicUrl}/docs/clients.md). Models: ${publicUrl}/v1/models (slim summaries by default; pass ?expand=schemas for full input schemas, or inspect one variant via ${publicUrl}/v1/models/{provider}/{model}). Pricing: ${publicUrl}/v1/pricing. Estimate: ${publicUrl}/v1/pricing/estimate. Assets: ${publicUrl}/v1/assets (DELETE /v1/assets?key=). Analytics: ${publicUrl}/v1/analytics (MCP analytics). Zero-auth read-only MCP: ${publicUrl}/mcp/readonly (RFC 9728 metadata: ${publicUrl}/.well-known/oauth-protected-resource/mcp/readonly). Full MCP: ${publicUrl}/mcp. CLI: https://www.npmjs.com/package/@opengen-dev/cli. OpenAPI: ${publicUrl}/openapi.json.`,
+          `${agentEntry(publicUrl)}Docs: ${publicUrl}/docs (${publicUrl}/docs/llms.txt, ${publicUrl}/llms-full.txt). Versioning & deprecation policy: ${publicUrl}/docs/versioning (${publicUrl}/docs/versioning.md). Guides: ${publicUrl}/docs/guides/image-to-video (${publicUrl}/docs/guides/image-to-video.md). Clients: ${publicUrl}/docs/clients (${publicUrl}/docs/clients.md). Sign in: ${publicUrl}/auth/login. API keys: ${publicUrl}/app/keys. Playground: ${publicUrl}/playground. Models: ${publicUrl}/v1/models (slim summaries by default; pass ?expand=schemas for full input schemas, or inspect one variant via ${publicUrl}/v1/models/{provider}/{model}). Pricing: ${publicUrl}/v1/pricing. Estimate: ${publicUrl}/v1/pricing/estimate. Assets: ${publicUrl}/v1/assets (DELETE /v1/assets?key=). Analytics: ${publicUrl}/v1/analytics (MCP analytics). Zero-auth read-only MCP: ${publicUrl}/mcp/readonly (RFC 9728 metadata: ${publicUrl}/.well-known/oauth-protected-resource/mcp/readonly). Full MCP: ${publicUrl}/mcp. CLI: https://www.npmjs.com/package/@opengen-dev/cli. OpenAPI: ${publicUrl}/openapi.json.`,
         ].join('\n'),
       ),
   );
