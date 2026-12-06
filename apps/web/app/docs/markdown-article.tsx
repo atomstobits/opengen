@@ -118,7 +118,11 @@ export function renderInlineMarkdown(rawText: string, origin: string): ReactNode
               {children}
             </a>
           ) : (
-            <a key={`a-${index++}`} href={safe.href}>
+            <a
+              key={`a-${index++}`}
+              href={safe.href}
+              rel={safe.href.startsWith('/auth/') ? 'nofollow' : undefined}
+            >
               {children}
             </a>
           ),

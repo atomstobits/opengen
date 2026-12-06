@@ -12,12 +12,12 @@ export interface AgentPromptBoxProps {
   label?: string;
 }
 
-function resolveOriginPlaceholders(text: string, origin: string): string {
+export function resolveOriginPlaceholders(text: string, origin: string): string {
   const cleanOrigin = origin.replace(/\/$/, '');
   return text.replaceAll('{{ORIGIN}}', cleanOrigin);
 }
 
-function CopyRemoteMarkdownButton({
+export function CopyRemoteMarkdownButton({
   markdownUrl,
   className,
 }: {
