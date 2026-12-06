@@ -1,6 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
 import { webEditionClient } from '@opengen/web-edition/client';
 import { groupRoutesByProvider, seriesHref } from '@media-router/catalog';
 import {
@@ -1122,8 +1130,13 @@ export function Playground({
     requestedRegion && regions.includes(requestedRegion) ? requestedRegion : undefined;
   const selectionHref = playgroundHref(model.id, draft.routeId, draft.operation, selectedRegion);
   const loginHref = buildLoginHref({ returnTo: selectionHref });
+  const hasSignedOutDraft = Boolean(sanitizeSignedOutDraft(draft));
   const persistSignedOutDraft = () => {
-    if (!session.authenticated && !authorityPending && signedOutEdited.current) {
+    if (
+      !session.authenticated &&
+      !authorityPending &&
+      (signedOutEdited.current || hasSignedOutDraft)
+    ) {
       writeSignInHandoff(draft);
     }
   };
@@ -1181,7 +1194,12 @@ export function Playground({
       : undefined;
   const signInNotice =
     !authorityPending && sessionResolved && !session.authenticated && session.oidcEnabled
-      ? { loginHref, onNavigate: persistSignedOutDraft }
+      ? {
+          loginHref,
+          billingEnabled: webEditionClient.features.billing,
+          hasDraft: hasSignedOutDraft,
+          onNavigate: persistSignedOutDraft,
+        }
       : undefined;
   const starterPrompts = starterPromptsByOperation[draft.operation] ?? [];
   const ready = !validationError && !jsonDirty && controlsValid;
@@ -1204,6 +1222,15 @@ export function Playground({
   } else if (canRecoverSubmission) {
     readiness = 'Look up the existing submission with its saved request ID.';
     mobileStatus = 'Existing submission · Recover status';
+  } else if (signInNotice && !jsonDirty && controlsValid) {
+    readiness = hasSignedOutDraft
+      ? 'Your draft is saved. Sign up or sign in to generate privately.'
+      : 'Sign up or sign in to generate privately in your workspace.';
+    mobileStatus = hasSignedOutDraft
+      ? 'Draft saved · Sign up or sign in'
+      : webEditionClient.features.billing
+        ? 'Pay as you go · Cheapest routes'
+        : '0% markup on official routes';
   } else if (!ready) {
     readiness = jsonDirty
       ? 'Apply or discard your JSON edits.'
@@ -1347,6 +1374,34 @@ export function Playground({
     setNotice('Inputs reset to model defaults.');
   };
 
+  const handleWorkspaceKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (
+      event.defaultPrevented ||
+      event.repeat ||
+      event.nativeEvent.isComposing ||
+      event.altKey ||
+      event.shiftKey ||
+      !(event.metaKey || event.ctrlKey) ||
+      event.key !== 'Enter' ||
+      workspaceTab !== 'playground' ||
+      mode === 'json' ||
+      busy ||
+      (event.target instanceof Element && event.target.closest('a[href]'))
+    ) {
+      return;
+    }
+    if (signInNotice) {
+      event.preventDefault();
+      persistSignedOutDraft();
+      window.location.assign(signInNotice.loginHref);
+      return;
+    }
+    if (canGenerate || canRecoverSubmission) {
+      event.preventDefault();
+      void submitGeneration();
+    }
+  };
+
   const showResult = !authorityPending && context?.scopes.includes('read') && job;
   const modelOperations = sortOperations(routes.flatMap((route) => route.operations));
   const assetShortcuts = getAssetOperationShortcuts(model.id, draft.operation, modelOperations);
@@ -1404,6 +1459,7 @@ export function Playground({
       <div
         className={styles.workspace}
         style={authorityPending ? { visibility: 'hidden' } : undefined}
+        onKeyDown={handleWorkspaceKeyDown}
       >
         <header className={styles.workspaceHeader}>
           <div className={styles.breadcrumbBar}>
@@ -2141,7 +2197,21 @@ export function Playground({
                     )}
                   </span>
                   <h3>Your output appears here</h3>
-                  <p>Configure your inputs, then generate.</p>
+                  {signInNotice ? (
+                    <div className={styles.signedOutGuide} data-testid="playground-empty-guide">
+                      <p>
+                        Pick a starter prompt or enter your own on the left — your draft stays saved
+                        through sign-in.
+                      </p>
+                      <p className={styles.signedOutPitch}>
+                        {webEditionClient.features.billing
+                          ? 'Cheapest official & aggregator routes · Pay as you go.'
+                          : 'Compare official providers & aggregators · 0% OpenGen markup.'}
+                      </p>
+                    </div>
+                  ) : (
+                    <p>Configure your inputs, then generate.</p>
+                  )}
                   <span className="job-empty-label">PRIVATE TO YOUR WORKSPACE</span>
                 </div>
               )}

@@ -484,6 +484,7 @@ test('inline Add-Credit callout appears on $0.00 balance and after 402 insuffici
     await expect(
       creditCallout.getByRole('link', { name: 'Add workspace credit →', exact: true }),
     ).toHaveAttribute('href', '/billing');
+    await expect(creditCallout).not.toContainText('BYOK');
   }
 
   // Without BYOK configured, Pay with and Owned continuation job ID stay hidden,
@@ -531,6 +532,7 @@ test('inline Add-Credit callout appears on $0.00 balance and after 402 insuffici
     await expect(
       creditCallout.getByRole('link', { name: 'Add workspace credit →', exact: true }),
     ).toHaveAttribute('href', '/billing');
+    await expect(creditCallout).not.toContainText('BYOK');
   }
 });
 
@@ -548,20 +550,49 @@ test('signed-out sign-in CTA passes returnTo and restores the sanitized draft on
     return route.fulfill({ json: session });
   });
 
+  const isOss = process.env.OPENGEN_EDITION === 'oss';
   const targetHref = '/playground?model=openai%2Fgpt-image-2&operation=text-to-image';
   const expectedLoginHref = `/auth/login?returnTo=${encodeURIComponent(targetHref)}`;
   await page.goto(targetHref);
-  await expect(
-    page
-      .getByTestId('playground-signin-callout')
-      .getByRole('link', { name: /Sign in to generate/ }),
-  ).toHaveAttribute('href', expectedLoginHref);
+  // Signed-out primary CTA replaces the disabled Generate button with an active register/sign-in link.
+  await expect(page.getByRole('button', { name: 'Generate', exact: true })).toHaveCount(0);
+  const signInCta = page.getByTestId('playground-signin-cta');
+  await expect(signInCta).toHaveRole('link');
+  await expect(signInCta).toHaveAccessibleName('Sign up / Sign in & Generate');
+  await expect(signInCta).toHaveAttribute('href', expectedLoginHref);
+  await expect(signInCta).toHaveAttribute('rel', 'nofollow');
+
+  const signInCallout = page.getByTestId('playground-signin-callout');
+  await expect(signInCallout).not.toContainText('BYOK');
+  if (!isOss) {
+    await expect(signInCallout).toContainText('Pay as you go.');
+    await expect(signInCallout).toContainText('official');
+    await expect(signInCallout).toContainText(/from ≈?\$0\.0044\/image/);
+  } else {
+    await expect(signInCallout).toContainText('0% markup on official routes');
+  }
+  const emptyGuide = page.getByTestId('playground-empty-guide');
+  await expect(emptyGuide).not.toContainText('BYOK');
+  if (!isOss) {
+    await expect(emptyGuide).toContainText(
+      'Cheapest official & aggregator routes · Pay as you go.',
+    );
+  } else {
+    await expect(emptyGuide).toContainText(
+      'Compare official providers & aggregators · 0% OpenGen markup.',
+    );
+  }
+
   await expect(
     page.locator('#playground-account').getByRole('link', { name: 'Sign in or create account' }),
   ).toHaveAttribute('href', expectedLoginHref);
+  await expect(
+    page.locator('#playground-account').getByRole('link', { name: 'Sign in or create account' }),
+  ).toHaveAttribute('rel', 'nofollow');
 
   const prompt = page.getByRole('textbox', { name: 'Prompt', exact: true });
   await prompt.fill('Signed-out stoneware draft that should survive login.');
+  await expect(signInCallout).toContainText('Your current draft is saved through sign-in.');
 
   await expect
     .poll(() => page.evaluate(() => sessionStorage.getItem('opengen.playground.v1:signin-handoff')))
@@ -601,4 +632,44 @@ test('signed-out sign-in CTA passes returnTo and restores the sanitized draft on
   };
   await page.reload();
   await expect(prompt).toHaveValue('');
+});
+
+test('Control+Enter submits when signed in and preserves draft to sign-in when signed out', async ({
+  page,
+}) => {
+  const gateway = await stubGateway(page);
+  await page.goto('/playground');
+  await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
+  const prompt = page.getByRole('textbox', { name: 'Prompt', exact: true });
+  await prompt.fill('Shortcut submission stoneware bowl.');
+  await prompt.press('Control+Enter');
+  await expect.poll(() => gateway.submissions.length).toBe(1);
+  expect(gateway.submissions[0]!.input.prompt).toBe('Shortcut submission stoneware bowl.');
+
+  await page.unroute('**/api/session');
+  await page.route('**/api/session', (route) =>
+    route.fulfill({ json: { authenticated: false, oidcEnabled: true } }),
+  );
+  let navigatedLoginUrl = '';
+  await page.route('**/auth/login**', (route) => {
+    navigatedLoginUrl = route.request().url();
+    return route.fulfill({
+      status: 200,
+      contentType: 'text/html; charset=utf-8',
+      body: '<!doctype html><html><body><h1>Login handoff</h1></body></html>',
+    });
+  });
+
+  await page.goto('/playground?model=openai%2Fgpt-image-2&operation=text-to-image');
+  await expect(page.getByTestId('playground-signin-cta')).toBeVisible();
+  const signedOutPrompt = page.getByRole('textbox', { name: 'Prompt', exact: true });
+  await signedOutPrompt.fill('Signed-out shortcut stoneware draft.');
+  await signedOutPrompt.press('Control+Enter');
+  await expect(page.getByRole('heading', { name: 'Login handoff' })).toBeVisible();
+  expect(navigatedLoginUrl).toContain(
+    '/auth/login?returnTo=%2Fplayground%3Fmodel%3Dopenai%252Fgpt-image-2%26operation%3Dtext-to-image',
+  );
+  expect(
+    await page.evaluate(() => sessionStorage.getItem('opengen.playground.v1:signin-handoff')),
+  ).toContain('Signed-out shortcut stoneware draft.');
 });

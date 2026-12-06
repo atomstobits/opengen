@@ -435,7 +435,7 @@ export function GatewayAccess({
                       </>
                     )}
                   </span>
-                  <a className={styles.compactPrimary} href={resolvedLoginUrl}>
+                  <a className={styles.compactPrimary} href={resolvedLoginUrl} rel="nofollow">
                     Sign in or create account
                   </a>
                 </>
@@ -541,7 +541,7 @@ export function GatewayAccess({
           {signInAvailable && (
             <>
               <div className={styles.actions}>
-                <a className={styles.primary} href={resolvedLoginUrl}>
+                <a className={styles.primary} href={resolvedLoginUrl} rel="nofollow">
                   Sign in or create account
                 </a>
                 <a className={styles.quiet} href="/docs/clients">

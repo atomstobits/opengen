@@ -682,6 +682,26 @@
   text-align: center;
 }
 
+.signedOutGuide {
+  max-width: 46ch;
+  margin: 0 auto;
+  display: grid;
+  gap: 8px;
+  text-align: center;
+}
+
+.signedOutGuide p {
+  margin: 0;
+  color: var(--muted);
+  text-wrap: balance;
+}
+
+.signedOutPitch {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink) !important;
+}
+
 .resultJsonWrap {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
