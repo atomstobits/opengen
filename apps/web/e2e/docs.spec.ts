@@ -91,7 +91,7 @@ test('docs hub, quickstart CodeTabs, AgentPromptBox, DocsSearch Cmd+K, and OpenA
   await searchModal.locator('a[href="/docs/quickstart"]').first().click();
   await expect(page).toHaveURL(/\/docs\/quickstart$/);
 
-  // Verify DocsConnectBridge, AgentPromptBox, JSON-LD, and synchronized multi-language CodeTabs on /docs/quickstart
+  // Verify unified DocsConnectBridge (Agent prompt + MCP client tabs + API key CTA + readonly strip) on /docs/quickstart
   const quickstartBridge = page.getByTestId('docs-connect-bridge');
   await expect(quickstartBridge).toBeVisible();
   await expect(quickstartBridge.getByTestId('docs-bridge-api-key-cta')).toHaveAttribute(
@@ -101,11 +101,6 @@ test('docs hub, quickstart CodeTabs, AgentPromptBox, DocsSearch Cmd+K, and OpenA
   await expect(quickstartBridge.getByTestId('docs-bridge-readonly-strip')).toContainText(
     '/mcp/readonly',
   );
-  await quickstartBridge.getByRole('tab', { name: 'Claude Code', exact: true }).click();
-  await quickstartBridge.getByRole('button', { name: 'Copy command', exact: true }).click();
-  await expect
-    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-    .toContain('claude mcp add --transport http opengen');
 
   const quickstartPrompt = quickstartBridge.getByTestId('agent-prompt-box');
   await expect(quickstartPrompt).toBeVisible();
@@ -118,6 +113,12 @@ test('docs hub, quickstart CodeTabs, AgentPromptBox, DocsSearch Cmd+K, and OpenA
   await expect
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))
     .toContain('/docs/quickstart');
+
+  await quickstartPrompt.getByRole('tab', { name: 'Claude Code', exact: true }).click();
+  await quickstartPrompt.getByRole('button', { name: 'Copy command', exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toContain('claude mcp add --transport http opengen');
   const quickstartGraph = await readJsonLdGraphs(page);
   expect(
     quickstartGraph.some((node) => (node as Record<string, unknown>)['@type'] === 'HowTo'),

@@ -47,7 +47,7 @@ beforeEach(() => vi.stubEnv('OPENGEN_PUBLIC_URL', origin));
 afterEach(() => vi.unstubAllEnvs());
 
 describe('zero-auth MCP & docs -> account bridge', () => {
-  it('integrates AgentPromptBox inside DocsConnectBridge as a single unified ingress on /docs/mcp, /docs/quickstart, and /docs/authentication', async () => {
+  it('merges AgentPromptBox and MCP client tabs into one unified ingress on /docs/mcp, /docs/quickstart, and /docs/authentication', async () => {
     for (const slug of ['mcp', 'quickstart', 'authentication'] as const) {
       const rendered = await DocDetailPage({ params: Promise.resolve({ slug }) });
       const html = renderToStaticMarkup(rendered);
@@ -56,19 +56,19 @@ describe('zero-auth MCP & docs -> account bridge', () => {
       const promptIdx = html.indexOf('data-testid="agent-prompt-box"');
       const readonlyIdx = html.indexOf('data-testid="docs-bridge-readonly-strip"');
       expect(bridgeIdx, `/docs/${slug} must render DocsConnectBridge`).toBeGreaterThan(-1);
-      expect(promptIdx, `/docs/${slug} must render integrated AgentPromptBox`).toBeGreaterThan(
+      expect(promptIdx, `/docs/${slug} must render unified agent-prompt-box`).toBeGreaterThan(
         bridgeIdx,
       );
       expect(
         readonlyIdx,
-        `/docs/${slug} readonly strip should follow integrated AgentPromptBox inside bridge`,
+        `/docs/${slug} readonly strip should follow unified switcher inside bridge`,
       ).toBeGreaterThan(promptIdx);
       expect(
         html.match(/data-testid="agent-prompt-box"/g)?.length,
         `/docs/${slug} must not render a duplicate second AgentPromptBox`,
       ).toBe(1);
 
-      expect(html).toContain('Connect Full MCP (1-click OAuth)');
+      expect(html).toContain('Connect Full MCP or get an API key');
       expect(html).toContain(`${origin}/mcp`);
       expect(html).toContain(`${origin}/mcp/readonly`);
       expect(html).toContain('href="/auth/login?returnTo=%2Fapp%2Fkeys"');
@@ -78,7 +78,15 @@ describe('zero-auth MCP & docs -> account bridge', () => {
       expect(html).toContain('Copy page as Markdown');
       expect(html).toContain('href="/docs/clients"');
       expect(html).toContain('href="/playground"');
-      for (const tab of ['Claude', 'Claude Code', 'ChatGPT', 'Codex', 'Cursor', 'CLI']) {
+      for (const tab of [
+        'Agent prompt',
+        'Claude',
+        'Claude Code',
+        'ChatGPT',
+        'Codex',
+        'Cursor',
+        'CLI',
+      ]) {
         expect(html).toContain(`>${tab}<`);
       }
     }

@@ -5,7 +5,11 @@ import { AgentIcon } from '../brand-icons';
 import { buildLoginHref, useHeaderSession } from '../header-session';
 import { usePublicOrigin } from '../public-origin';
 import { CopyButton, Icon } from '../ui';
-import { AgentPromptBox, type AgentPromptBoxProps } from './agent-prompt-box';
+import {
+  CopyRemoteMarkdownButton,
+  resolveOriginPlaceholders,
+  type AgentPromptBoxProps,
+} from './agent-prompt-box';
 import { agentClients, findAgentClient } from './clients/clients';
 import styles from './docs-connect-bridge.module.css';
 
@@ -86,17 +90,19 @@ const QUICK_CLIENTS: readonly QuickClientOption[] = [
   },
 ];
 
+const AGENT_PROMPT_SLUG = 'agent-prompt';
+
 export function DocsConnectBridge({
   variant,
   agentPrompt,
 }: {
   variant: DocsConnectBridgeVariant;
-  agentPrompt?: Omit<AgentPromptBoxProps, 'embedded' | 'stepNumber'>;
+  agentPrompt: AgentPromptBoxProps;
 }) {
   const origin = usePublicOrigin();
   const cleanOrigin = origin.replace(/\/$/, '');
   const baseId = useId();
-  const [selectedSlug, setSelectedSlug] = useState<string>('claude');
+  const [selectedSlug, setSelectedSlug] = useState<string>(AGENT_PROMPT_SLUG);
   const { session, checkingAuthority } = useHeaderSession();
 
   const signedIn = Boolean(session?.authenticated && !checkingAuthority);
@@ -110,46 +116,125 @@ export function DocsConnectBridge({
       ? 'Open workspace keys'
       : 'Create free account & get API key';
 
-  const activeClient =
-    QUICK_CLIENTS.find((item) => item.slug === selectedSlug) ?? QUICK_CLIENTS[0]!;
-  const activeCode = activeClient.code(cleanOrigin);
+  const resolvedPrompt = resolveOriginPlaceholders(agentPrompt.prompt, cleanOrigin).trim();
+  const resolvedMarkdown =
+    agentPrompt.pageMarkdown !== undefined
+      ? resolveOriginPlaceholders(agentPrompt.pageMarkdown, cleanOrigin)
+      : undefined;
+
+  const mcpUrl = `${cleanOrigin}/mcp`;
   const readonlyUrl = `${cleanOrigin}/mcp/readonly`;
 
-  const mcpLead =
-    variant === 'mcp'
-      ? 'Connect /mcp with OAuth to generate — no API key setup needed. Adding the server triggers browser sign-in and creates your free workspace automatically.'
-      : 'Fastest path for Claude, ChatGPT, Claude Code, Codex, and Cursor: connect /mcp and let OAuth 2.1 create and authorize your workspace in one step.';
+  const allTabSlugs = [AGENT_PROMPT_SLUG, ...QUICK_CLIENTS.map((item) => item.slug)];
+  const activeClient =
+    selectedSlug === AGENT_PROMPT_SLUG
+      ? null
+      : (QUICK_CLIENTS.find((item) => item.slug === selectedSlug) ?? null);
 
-  const apiLead = signedIn
-    ? 'Signed in. Create a scoped og_sk_ key for cURL, TypeScript, or Python, connect your own provider keys (BYOK at 0% markup), or test in Playground.'
-    : oidcDisabled
-      ? 'Using cURL, TypeScript, Python, or a non-OAuth agent? Open workspace keys to mint scoped og_sk_ keys — free BYOK (0% markup) or pay-as-you-go.'
-      : 'Using cURL, TypeScript, Python, or a non-OAuth agent? Create a free workspace to mint scoped og_sk_ keys — free BYOK (0% markup) or pay-as-you-go.';
+  const activeCode = activeClient ? activeClient.code(cleanOrigin) : resolvedPrompt;
+  const activeCopyLabel = activeClient ? activeClient.copyLabel : 'Copy prompt';
+  const activeHint = activeClient
+    ? activeClient.hint
+    : 'Paste into your AI agent to follow this page, or pick a client tab above for 1-click OAuth setup.';
+
+  const leadCopy =
+    variant === 'mcp'
+      ? `Add ${mcpUrl} with OAuth 2.1 to create your free workspace automatically (15 tools), or create a scoped og_sk_ API key for REST and BYOK (0% markup).`
+      : signedIn
+        ? `Connect ${mcpUrl} with OAuth 2.1, paste the prompt into your agent, or mint a scoped og_sk_ key in /app/keys (0% BYOK or pay-as-you-go).`
+        : `Connect ${mcpUrl} with OAuth 2.1 (creates a free workspace automatically), paste the prompt into your agent, or create a scoped og_sk_ API key — free BYOK (0% markup) or pay-as-you-go.`;
+
+  function handleTabKeyDown(event: React.KeyboardEvent<HTMLButtonElement>, index: number) {
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowRight') nextIndex = (index + 1) % allTabSlugs.length;
+    else if (event.key === 'ArrowLeft')
+      nextIndex = (index - 1 + allTabSlugs.length) % allTabSlugs.length;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = allTabSlugs.length - 1;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const nextSlug = allTabSlugs[nextIndex]!;
+    setSelectedSlug(nextSlug);
+    document.getElementById(`${baseId}-tab-${nextSlug}`)?.focus();
+  }
 
   return (
     <section
       className={styles.bridge}
       data-testid="docs-connect-bridge"
-      aria-label="Connect full MCP or get an API key"
+      aria-label="Connect full MCP, paste agent prompt, or get an API key"
     >
-      <div className={styles.columns}>
-        <div className={styles.column}>
-          <div className={styles.kickerRow}>
-            <span className={styles.stepNum} aria-hidden="true">
-              01
+      <div className={styles.topBar}>
+        <div className={styles.topIntro}>
+          <span className={styles.eyebrowRow}>
+            <span className={styles.dot} aria-hidden="true" />
+            <span className={styles.eyebrow}>
+              CONNECT OPENGEN · FULL MCP (OAUTH 2.1) · API KEY · AGENT PROMPT
             </span>
-            <span className={styles.kicker}>FULL MCP · 15 TOOLS · OAUTH 2.1</span>
-          </div>
-          <h2 className={styles.title}>Connect Full MCP (1-click OAuth)</h2>
-          <p className={styles.copy}>{mcpLead}</p>
+          </span>
+          <h2 className={styles.title}>
+            {signedIn || oidcDisabled
+              ? 'Connect Full MCP or open API keys'
+              : 'Connect Full MCP or get an API key'}
+          </h2>
+          <p className={styles.copy}>{leadCopy}</p>
+        </div>
 
+        <div className={styles.topActions}>
+          <a
+            className={styles.primaryCta}
+            href={primaryHref}
+            rel={primaryIsLogin ? 'nofollow' : undefined}
+            data-testid="docs-bridge-api-key-cta"
+          >
+            <span>{primaryLabel}</span>
+            <Icon name="arrow" size={14} />
+          </a>
+          <div className={styles.secondaryLinks}>
+            <a className={styles.inlineLink} href="/playground">
+              Try in Playground <Icon name="arrow" size={13} />
+            </a>
+            {signedIn ? (
+              <a className={styles.inlineLink} href="/app/providers">
+                Provider keys (BYOK)
+              </a>
+            ) : (
+              <a className={styles.inlineLink} href="/docs/api">
+                API Reference
+              </a>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div
+        className={styles.switcherBand}
+        data-testid="agent-prompt-box"
+        aria-label={agentPrompt.label ?? 'Agent prompt'}
+      >
+        <div className={styles.tabRow}>
           <div
             className={styles.clientTabs}
             role="tablist"
-            aria-label="Choose an MCP client or CLI"
+            aria-label="Choose agent prompt or MCP client"
           >
-            {QUICK_CLIENTS.map((client, index) => {
-              const selected = client.slug === activeClient.slug;
+            <button
+              id={`${baseId}-tab-${AGENT_PROMPT_SLUG}`}
+              type="button"
+              role="tab"
+              aria-selected={selectedSlug === AGENT_PROMPT_SLUG}
+              aria-controls={`${baseId}-panel`}
+              tabIndex={selectedSlug === AGENT_PROMPT_SLUG ? 0 : -1}
+              className={styles.clientTab}
+              onClick={() => setSelectedSlug(AGENT_PROMPT_SLUG)}
+              onKeyDown={(event) => handleTabKeyDown(event, 0)}
+            >
+              <span className={styles.promptTabDot} aria-hidden="true" />
+              <span>Agent prompt</span>
+            </button>
+
+            {QUICK_CLIENTS.map((client, idx) => {
+              const selected = client.slug === selectedSlug;
               return (
                 <button
                   key={client.slug}
@@ -161,19 +246,7 @@ export function DocsConnectBridge({
                   tabIndex={selected ? 0 : -1}
                   className={styles.clientTab}
                   onClick={() => setSelectedSlug(client.slug)}
-                  onKeyDown={(event) => {
-                    let nextIndex: number | null = null;
-                    if (event.key === 'ArrowRight') nextIndex = (index + 1) % QUICK_CLIENTS.length;
-                    else if (event.key === 'ArrowLeft')
-                      nextIndex = (index - 1 + QUICK_CLIENTS.length) % QUICK_CLIENTS.length;
-                    else if (event.key === 'Home') nextIndex = 0;
-                    else if (event.key === 'End') nextIndex = QUICK_CLIENTS.length - 1;
-                    if (nextIndex === null) return;
-                    event.preventDefault();
-                    const next = QUICK_CLIENTS[nextIndex]!;
-                    setSelectedSlug(next.slug);
-                    document.getElementById(`${baseId}-tab-${next.slug}`)?.focus();
-                  }}
+                  onKeyDown={(event) => handleTabKeyDown(event, idx + 1)}
                 >
                   <AgentIcon
                     slug={client.slug}
@@ -185,77 +258,67 @@ export function DocsConnectBridge({
               );
             })}
           </div>
-
-          <div
-            id={`${baseId}-panel`}
-            role="tabpanel"
-            aria-labelledby={`${baseId}-tab-${activeClient.slug}`}
-            className={styles.snippetWell}
-          >
-            <pre className={styles.snippetPre}>
-              <code>{activeCode}</code>
-            </pre>
-            <CopyButton
-              text={activeCode}
-              label={activeClient.copyLabel}
-              className={styles.copyBtn}
-            />
-          </div>
-
-          <p className={styles.clientHint}>{activeClient.hint}</p>
-
-          <div className={styles.linkRow}>
-            <a className={styles.inlineLink} href={`/docs/clients/${activeClient.slug}`}>
-              Full {activeClient.label} guide <Icon name="arrow" size={13} />
-            </a>
-            <a className={styles.inlineLink} href="/docs/clients">
-              All {agentClients.length} clients
-            </a>
-          </div>
         </div>
 
-        <div className={styles.column}>
-          <div className={styles.kickerRow}>
-            <span className={styles.stepNum} aria-hidden="true">
-              02
-            </span>
-            <span className={styles.kicker}>REST API · BYOK OR PAY-AS-YOU-GO</span>
-          </div>
-          <h2 className={styles.title}>
-            {signedIn || oidcDisabled ? 'Get a workspace API key' : 'Create account & get API key'}
-          </h2>
-          <p className={styles.copy}>{apiLead}</p>
+        <div
+          id={`${baseId}-panel`}
+          role="tabpanel"
+          aria-labelledby={`${baseId}-tab-${selectedSlug}`}
+          className={styles.panelBody}
+        >
+          <pre className={activeClient ? styles.snippetPre : styles.promptPre}>
+            <code>{activeCode}</code>
+          </pre>
 
-          <div className={styles.ctaStack}>
-            <a
-              className={styles.primaryCta}
-              href={primaryHref}
-              rel={primaryIsLogin ? 'nofollow' : undefined}
-              data-testid="docs-bridge-api-key-cta"
-            >
-              <span>{primaryLabel}</span>
-              <Icon name="arrow" size={14} />
-            </a>
-          </div>
-
-          <div className={styles.linkRow}>
-            <a className={styles.inlineLink} href="/playground">
-              Try in Playground <Icon name="arrow" size={13} />
-            </a>
-            {signedIn ? (
-              <a className={styles.inlineLink} href="/app/providers">
-                Provider keys (BYOK)
-              </a>
+          <p className={styles.clientHint}>
+            <span>{activeHint}</span>
+            {activeClient ? (
+              <>
+                {' '}
+                <a className={styles.inlineLink} href={`/docs/clients/${activeClient.slug}`}>
+                  Full {activeClient.label} guide <Icon name="arrow" size={12} />
+                </a>
+                <span aria-hidden="true"> · </span>
+                <a className={styles.inlineLink} href="/docs/clients">
+                  All {agentClients.length} clients
+                </a>
+              </>
             ) : (
-              <a className={styles.inlineLink} href="/docs/api">
-                API Reference (24 endpoints)
-              </a>
+              <>
+                {' '}
+                <a className={styles.inlineLink} href="/docs/clients">
+                  All {agentClients.length} client guides <Icon name="arrow" size={12} />
+                </a>
+              </>
             )}
+          </p>
+
+          <div className={styles.actionBar}>
+            <CopyButton
+              text={activeCode}
+              label={activeCopyLabel}
+              className={styles.primaryCopyBtn}
+            />
+            <div className={styles.utilities}>
+              {resolvedMarkdown !== undefined ? (
+                <CopyButton
+                  text={resolvedMarkdown}
+                  label="Copy page as Markdown"
+                  className={styles.utilityCopyBtn}
+                />
+              ) : (
+                <CopyRemoteMarkdownButton
+                  markdownUrl={agentPrompt.markdownUrl}
+                  className={styles.utilityCopyBtn}
+                />
+              )}
+              <a href={agentPrompt.markdownUrl} className={styles.rawLink}>
+                View raw .md ↗
+              </a>
+            </div>
           </div>
         </div>
       </div>
-
-      {agentPrompt && <AgentPromptBox {...agentPrompt} embedded stepNumber="03" />}
 
       <div className={styles.readonlyStrip} data-testid="docs-bridge-readonly-strip">
         <div className={styles.readonlyText}>
@@ -265,7 +328,11 @@ export function DocsConnectBridge({
           <span>— switch to /mcp when ready to generate.</span>
         </div>
         <div className={styles.readonlyActions}>
-          <CopyButton text={readonlyUrl} label="Copy readonly URL" className={styles.copyBtn} />
+          <CopyButton
+            text={readonlyUrl}
+            label="Copy readonly URL"
+            className={styles.readonlyCopyBtn}
+          />
         </div>
       </div>
     </section>
