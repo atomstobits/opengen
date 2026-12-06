@@ -140,6 +140,9 @@ export function registeredBackendPath(path: string, method: string): boolean {
     (method === 'GET' &&
       [
         '/auth/login',
+        '/auth/start/oidc',
+        '/auth/start/google',
+        '/auth/start/github',
         '/auth/callback',
         '/oauth/authorize',
         '/oauth/login',
