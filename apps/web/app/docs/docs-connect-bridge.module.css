@@ -234,6 +234,13 @@
   border-top: 1px solid var(--line-subtle);
 }
 
+.primaryActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
 .primaryCopyBtn {
   background: var(--panel-light);
   color: var(--on-light);
@@ -253,6 +260,29 @@
 }
 
 .primaryCopyBtn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.secondaryPromptBtn {
+  background: rgba(246, 243, 236, 0.07);
+  border: 1px solid var(--control-line);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+  min-height: 34px;
+  padding: 5px 12px;
+  border-radius: 5px;
+}
+
+.secondaryPromptBtn:hover {
+  border-color: var(--panel-stat);
+  color: var(--panel-stat);
+  background: rgba(230, 245, 152, 0.08);
+}
+
+.secondaryPromptBtn:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -439,7 +469,13 @@
     align-items: stretch;
   }
 
-  .primaryCopyBtn {
+  .primaryActions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .primaryCopyBtn,
+  .secondaryPromptBtn {
     width: 100%;
     justify-content: center;
   }

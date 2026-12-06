@@ -10,7 +10,7 @@ import {
   resolveOriginPlaceholders,
   type AgentPromptBoxProps,
 } from './agent-prompt-box';
-import { agentClients, findAgentClient } from './clients/clients';
+import { agentClients, agentSetupPrompt, findAgentClient } from './clients/clients';
 import styles from './docs-connect-bridge.module.css';
 
 export type DocsConnectBridgeVariant = 'mcp' | 'quickstart' | 'authentication';
@@ -92,6 +92,19 @@ const QUICK_CLIENTS: readonly QuickClientOption[] = [
 
 const AGENT_PROMPT_SLUG = 'agent-prompt';
 
+export function composeClientAgentPrompt(
+  clientSlug: string,
+  origin: string,
+  pageAgentPrompt: string,
+): string {
+  const cleanOrigin = origin.replace(/\/$/, '');
+  const resolvedPagePrompt = resolveOriginPlaceholders(pageAgentPrompt, cleanOrigin).trim();
+  const client = findAgentClient(clientSlug);
+  if (!client) return resolvedPagePrompt;
+  const setupLine = agentSetupPrompt(client, cleanOrigin).trim();
+  return `${setupLine}\n\nPage instructions:\n${resolvedPagePrompt}`;
+}
+
 export function DocsConnectBridge({
   variant,
   agentPrompt,
@@ -133,6 +146,9 @@ export function DocsConnectBridge({
 
   const activeCode = activeClient ? activeClient.code(cleanOrigin) : resolvedPrompt;
   const activeCopyLabel = activeClient ? activeClient.copyLabel : 'Copy prompt';
+  const activeClientPrompt = activeClient
+    ? composeClientAgentPrompt(activeClient.slug, cleanOrigin, agentPrompt.prompt)
+    : null;
   const activeHint = activeClient
     ? activeClient.hint
     : 'Paste into your AI agent to follow this page, or pick a client tab above for 1-click OAuth setup.';
@@ -230,7 +246,7 @@ export function DocsConnectBridge({
               onKeyDown={(event) => handleTabKeyDown(event, 0)}
             >
               <span className={styles.promptTabDot} aria-hidden="true" />
-              <span>Agent prompt</span>
+              <span>Prompt any agent</span>
             </button>
 
             {QUICK_CLIENTS.map((client, idx) => {
@@ -294,11 +310,20 @@ export function DocsConnectBridge({
           </p>
 
           <div className={styles.actionBar}>
-            <CopyButton
-              text={activeCode}
-              label={activeCopyLabel}
-              className={styles.primaryCopyBtn}
-            />
+            <div className={styles.primaryActions}>
+              <CopyButton
+                text={activeCode}
+                label={activeCopyLabel}
+                className={styles.primaryCopyBtn}
+              />
+              {activeClient && activeClientPrompt && (
+                <CopyButton
+                  text={activeClientPrompt}
+                  label={`Copy ${activeClient.label} prompt`}
+                  className={styles.secondaryPromptBtn}
+                />
+              )}
+            </div>
             <div className={styles.utilities}>
               {resolvedMarkdown !== undefined ? (
                 <CopyButton

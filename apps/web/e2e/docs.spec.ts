@@ -119,6 +119,15 @@ test('docs hub, quickstart CodeTabs, AgentPromptBox, DocsSearch Cmd+K, and OpenA
   await expect
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))
     .toContain('claude mcp add --transport http opengen');
+  await quickstartPrompt
+    .getByRole('button', { name: 'Copy Claude Code prompt', exact: true })
+    .click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toContain('/docs/clients/claude-code');
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toContain('/docs/quickstart');
   const quickstartGraph = await readJsonLdGraphs(page);
   expect(
     quickstartGraph.some((node) => (node as Record<string, unknown>)['@type'] === 'HowTo'),

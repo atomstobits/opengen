@@ -21,6 +21,7 @@ await build({
     contents: [
       `export { default as DocDetailPage } from './apps/web/app/docs/[slug]/page';`,
       `export { renderInlineMarkdown } from './apps/web/app/docs/markdown-article';`,
+      `export { composeClientAgentPrompt } from './apps/web/app/docs/docs-connect-bridge';`,
     ].join(' '),
     resolveDir: ossRoot,
     loader: 'tsx',
@@ -36,9 +37,12 @@ await build({
 });
 
 vi.stubEnv('OPENGEN_PUBLIC_URL', origin);
-const { DocDetailPage, renderInlineMarkdown } = createRequire(import.meta.url)(entry) as {
+const { DocDetailPage, renderInlineMarkdown, composeClientAgentPrompt } = createRequire(
+  import.meta.url,
+)(entry) as {
   DocDetailPage: typeof import('../apps/web/app/docs/[slug]/page').default;
   renderInlineMarkdown: typeof import('../apps/web/app/docs/markdown-article').renderInlineMarkdown;
+  composeClientAgentPrompt: typeof import('../apps/web/app/docs/docs-connect-bridge').composeClientAgentPrompt;
 };
 vi.unstubAllEnvs();
 
@@ -79,7 +83,7 @@ describe('zero-auth MCP & docs -> account bridge', () => {
       expect(html).toContain('href="/docs/clients"');
       expect(html).toContain('href="/playground"');
       for (const tab of [
-        'Agent prompt',
+        'Prompt any agent',
         'Claude',
         'Claude Code',
         'ChatGPT',
@@ -90,6 +94,20 @@ describe('zero-auth MCP & docs -> account bridge', () => {
         expect(html).toContain(`>${tab}<`);
       }
     }
+  });
+
+  it('composes client-specific setup guidance on top of the page agentPrompt for hybrid client tabs', () => {
+    const mcpDoc = getDocBySlug('mcp')!;
+    const composed = composeClientAgentPrompt(
+      'claude-code',
+      origin,
+      mcpDoc.frontmatter.agentPrompt,
+    );
+    expect(composed).toContain(`${origin}/docs/clients/claude-code`);
+    expect(composed).toContain(`${origin}/mcp`);
+    expect(composed).toContain('Page instructions:');
+    expect(composed).toContain(`${origin}/docs/mcp`);
+    expect(composed).toContain('idempotencyKey');
   });
 
   it('omits DocsConnectBridge on non-onboarding concept/reference doc pages', async () => {
