@@ -5,6 +5,7 @@ import { AgentIcon } from '../brand-icons';
 import { buildLoginHref, useHeaderSession } from '../header-session';
 import { usePublicOrigin } from '../public-origin';
 import { CopyButton, Icon } from '../ui';
+import { AgentPromptBox, type AgentPromptBoxProps } from './agent-prompt-box';
 import { agentClients, findAgentClient } from './clients/clients';
 import styles from './docs-connect-bridge.module.css';
 
@@ -85,7 +86,13 @@ const QUICK_CLIENTS: readonly QuickClientOption[] = [
   },
 ];
 
-export function DocsConnectBridge({ variant }: { variant: DocsConnectBridgeVariant }) {
+export function DocsConnectBridge({
+  variant,
+  agentPrompt,
+}: {
+  variant: DocsConnectBridgeVariant;
+  agentPrompt?: Omit<AgentPromptBoxProps, 'embedded' | 'stepNumber'>;
+}) {
   const origin = usePublicOrigin();
   const cleanOrigin = origin.replace(/\/$/, '');
   const baseId = useId();
@@ -247,6 +254,8 @@ export function DocsConnectBridge({ variant }: { variant: DocsConnectBridgeVaria
           </div>
         </div>
       </div>
+
+      {agentPrompt && <AgentPromptBox {...agentPrompt} embedded stepNumber="03" />}
 
       <div className={styles.readonlyStrip} data-testid="docs-bridge-readonly-strip">
         <div className={styles.readonlyText}>

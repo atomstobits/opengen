@@ -10,6 +10,10 @@ export interface AgentPromptBoxProps {
   markdownUrl: string;
   pageMarkdown?: string;
   label?: string;
+  /** Render flush inside a parent ingress card (e.g. DocsConnectBridge) without outer box chrome. */
+  embedded?: boolean;
+  /** Optional step numeral (e.g. "03") shown in embedded mode to match sibling ingress tracks. */
+  stepNumber?: string;
 }
 
 function resolveOriginPlaceholders(text: string, origin: string): string {
@@ -117,11 +121,66 @@ export function AgentPromptBox({
   markdownUrl,
   pageMarkdown,
   label = 'Agent prompt',
+  embedded = false,
+  stepNumber,
 }: AgentPromptBoxProps) {
   const origin = usePublicOrigin();
   const resolvedPrompt = resolveOriginPlaceholders(prompt, origin).trim();
   const resolvedMarkdown =
     pageMarkdown !== undefined ? resolveOriginPlaceholders(pageMarkdown, origin) : undefined;
+
+  const actionsContent = (
+    <>
+      <CopyButton
+        text={resolvedPrompt}
+        label="Copy prompt"
+        className={embedded ? styles.primaryActionCompact : styles.primaryAction}
+      />
+      <div className={styles.utilities}>
+        {resolvedMarkdown !== undefined ? (
+          <CopyButton
+            text={resolvedMarkdown}
+            label="Copy page as Markdown"
+            className={embedded ? styles.utilityCopyCompact : styles.utilityCopy}
+          />
+        ) : (
+          <CopyRemoteMarkdownButton
+            markdownUrl={markdownUrl}
+            className={embedded ? styles.utilityCopyCompact : styles.utilityCopy}
+          />
+        )}
+        <a href={markdownUrl} className={styles.rawLink}>
+          View raw .md ↗
+        </a>
+      </div>
+    </>
+  );
+
+  if (embedded) {
+    return (
+      <section className={styles.embeddedBox} data-testid="agent-prompt-box" aria-label={label}>
+        <div className={styles.embeddedHeader}>
+          <span className={styles.eyebrowRow}>
+            {stepNumber && (
+              <span className={styles.stepNum} aria-hidden="true">
+                {stepNumber}
+              </span>
+            )}
+            <span className={styles.dot} aria-hidden="true" />
+            <span className={styles.eyebrow}>
+              AGENT PROMPT · PASTE INTO YOUR AGENT OR AUTO-READ
+            </span>
+          </span>
+          <div className={styles.embeddedActions}>{actionsContent}</div>
+        </div>
+        <div className={styles.embeddedBody}>
+          <pre className={styles.embeddedPrompt}>
+            <code>{resolvedPrompt}</code>
+          </pre>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className={styles.box} data-testid="agent-prompt-box" aria-label={label}>
@@ -135,23 +194,7 @@ export function AgentPromptBox({
         <pre className={styles.prompt}>
           <code>{resolvedPrompt}</code>
         </pre>
-        <div className={styles.actions}>
-          <CopyButton text={resolvedPrompt} label="Copy prompt" className={styles.primaryAction} />
-          <div className={styles.utilities}>
-            {resolvedMarkdown !== undefined ? (
-              <CopyButton
-                text={resolvedMarkdown}
-                label="Copy page as Markdown"
-                className={styles.utilityCopy}
-              />
-            ) : (
-              <CopyRemoteMarkdownButton markdownUrl={markdownUrl} className={styles.utilityCopy} />
-            )}
-            <a href={markdownUrl} className={styles.rawLink}>
-              View raw .md ↗
-            </a>
-          </div>
-        </div>
+        <div className={styles.actions}>{actionsContent}</div>
       </div>
     </section>
   );

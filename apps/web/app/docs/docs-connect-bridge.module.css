@@ -1,8 +1,10 @@
 .bridge {
   margin: 24px 0 0;
   border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
   border-radius: 8px;
   background: var(--surface);
+  box-shadow: 4px 4px 0 rgba(4, 19, 14, 0.55);
   overflow: hidden;
   min-width: 0;
   max-width: 100%;
@@ -14,10 +16,10 @@
 }
 
 .column {
-  padding: 20px 22px;
+  padding: 18px 22px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -246,9 +248,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px 16px;
-  padding: 12px 22px;
+  padding: 11px 22px;
   border-top: 1px solid var(--line-subtle);
-  background: var(--surface-code);
+  background: color-mix(in srgb, var(--surface) 62%, var(--surface-code));
   min-width: 0;
 }
 

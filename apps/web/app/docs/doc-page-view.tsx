@@ -91,18 +91,26 @@ export function DocPageView({
             <span>Reviewed {page.frontmatter.reviewedAt}</span>
           </div>
 
-          {(page.frontmatter.slug === 'mcp' ||
-            page.frontmatter.slug === 'quickstart' ||
-            page.frontmatter.slug === 'authentication') && (
-            <DocsConnectBridge variant={page.frontmatter.slug as DocsConnectBridgeVariant} />
+          {page.frontmatter.slug === 'mcp' ||
+          page.frontmatter.slug === 'quickstart' ||
+          page.frontmatter.slug === 'authentication' ? (
+            <DocsConnectBridge
+              variant={page.frontmatter.slug as DocsConnectBridgeVariant}
+              agentPrompt={{
+                prompt: page.frontmatter.agentPrompt,
+                markdownUrl,
+                pageMarkdown,
+                label: `${page.frontmatter.h1} agent prompt`,
+              }}
+            />
+          ) : (
+            <AgentPromptBox
+              prompt={page.frontmatter.agentPrompt}
+              markdownUrl={markdownUrl}
+              pageMarkdown={pageMarkdown}
+              label={`${page.frontmatter.h1} agent prompt`}
+            />
           )}
-
-          <AgentPromptBox
-            prompt={page.frontmatter.agentPrompt}
-            markdownUrl={markdownUrl}
-            pageMarkdown={pageMarkdown}
-            label={`${page.frontmatter.h1} agent prompt`}
-          />
 
           <MarkdownArticle page={page} origin={origin} />
 

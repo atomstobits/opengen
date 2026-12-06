@@ -107,12 +107,17 @@ test('docs hub, quickstart CodeTabs, AgentPromptBox, DocsSearch Cmd+K, and OpenA
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))
     .toContain('claude mcp add --transport http opengen');
 
-  const quickstartPrompt = page.getByTestId('agent-prompt-box');
+  const quickstartPrompt = quickstartBridge.getByTestId('agent-prompt-box');
   await expect(quickstartPrompt).toBeVisible();
+  await expect(page.getByTestId('agent-prompt-box')).toHaveCount(1);
   await expect(quickstartPrompt.getByRole('link', { name: 'View raw .md ↗' })).toHaveAttribute(
     'href',
     '/docs/quickstart.md',
   );
+  await quickstartPrompt.getByRole('button', { name: 'Copy prompt', exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toContain('/docs/quickstart');
   const quickstartGraph = await readJsonLdGraphs(page);
   expect(
     quickstartGraph.some((node) => (node as Record<string, unknown>)['@type'] === 'HowTo'),

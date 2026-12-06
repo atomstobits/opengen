@@ -154,9 +154,118 @@
   border-radius: 4px;
 }
 
+.embeddedBox {
+  border-top: 1px solid var(--line);
+  background: var(--surface-code);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.embeddedHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 11px 22px;
+  border-bottom: 1px solid var(--line-subtle);
+  background: var(--surface);
+}
+
+.stepNum {
+  font-family: var(--display);
+  font-size: 16px;
+  line-height: 1;
+  color: var(--panel-stat);
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.embeddedActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.embeddedBody {
+  padding: 13px 22px 15px;
+  min-width: 0;
+}
+
+.embeddedPrompt {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.58;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  max-width: 100%;
+}
+
+.primaryActionCompact {
+  background: var(--panel-light);
+  color: var(--on-light);
+  border-color: transparent;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  min-height: 30px;
+  padding: 4px 11px;
+  border-radius: 5px;
+}
+
+.primaryActionCompact:hover {
+  background: var(--panel-stat);
+  color: var(--on-light);
+}
+
+.primaryActionCompact:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.utilityCopyCompact {
+  background: transparent;
+  border: 1px solid var(--control-line);
+  color: var(--muted);
+  font-family: var(--sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: 5px;
+}
+
+.utilityCopyCompact:hover {
+  border-color: var(--control-line-hover);
+  color: var(--ink);
+  background: rgba(246, 243, 236, 0.06);
+}
+
 @media (max-width: 620px) {
   .header {
     padding: 10px 14px;
+  }
+
+  .embeddedHeader {
+    padding: 11px 16px;
+  }
+
+  .embeddedBody {
+    padding: 12px 16px 14px;
+  }
+
+  .embeddedActions {
+    width: 100%;
+    justify-content: flex-start;
   }
 
   .body {
