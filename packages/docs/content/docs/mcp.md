@@ -5,30 +5,66 @@ section: getting-started
 order: 3
 title: Streamable HTTP MCP Server & Tools | OpenGen
 h1: MCP Server & Tools
-description: Try read-only model/pricing discovery with zero login via /mcp/readonly (4 public tools; 9 with read auth), or connect /mcp (15 tools) with OAuth to generate.
-summary: OpenGen serves two stateless Streamable HTTP MCP endpoints. Try read-only model, schema, pricing, and documentation discovery with zero login via /mcp/readonly (unauthenticated tools/list exposes only the 4 public tools — find_models, get_model, estimate_cost, search_docs; read auth unlocks all 9 read-only tools, and unauthenticated calls to workspace-private read tools return RFC 9728 HTTP 401), or connect /mcp with OAuth 2.1 or an API key for all 15 read and write tools. Both publish RFC 9728 metadata, CORS headers, and standard Accept compatibility.
+description: Connect /mcp (15 tools) with OAuth 2.1 to create a free workspace and generate, or try zero-auth discovery via /mcp/readonly (4 public tools; 9 with read auth).
+summary: OpenGen serves two stateless Streamable HTTP MCP endpoints. Connect /mcp with automatic OAuth 2.1 DCR + PKCE browser sign-in (or an API key from /app/keys) for all 15 read and write tools — creating your free workspace in one step — or try zero-auth model, schema, pricing, and documentation discovery via /mcp/readonly (unauthenticated tools/list exposes only the 4 public tools — find_models, get_model, estimate_cost, search_docs; read auth unlocks all 9 read-only tools, and unauthenticated calls to workspace-private read tools return RFC 9728 HTTP 401). Both publish RFC 9728 metadata, CORS headers, and standard Accept compatibility.
 agentPrompt: |
   Connect to OpenGen over Streamable HTTP MCP using {{ORIGIN}}/docs/mcp:
-  1. Try read-only model/pricing discovery with zero login via {{ORIGIN}}/mcp/readonly: unauthenticated tools/list advertises only the 4 public discovery tools (find_models, get_model, estimate_cost, search_docs) plus opengen:// resources. Supply read auth on /mcp/readonly to unlock the 5 workspace-private read tools (balance, analytics, job_get, jobs_list, assets_list); unauthenticated calls to workspace-private tools return HTTP 401 with RFC 9728 WWW-Authenticate metadata.
-  2. For private workspace reads and paid generations, connect to {{ORIGIN}}/mcp with OAuth 2.1 DCR+PKCE (discovered at {{ORIGIN}}/.well-known/oauth-protected-resource/mcp) or an OpenGen Bearer token (all 15 tools).
+  1. For generation, uploads, and workspace balance, connect to {{ORIGIN}}/mcp with OAuth 2.1 DCR+PKCE (discovered at {{ORIGIN}}/.well-known/oauth-protected-resource/mcp — browser sign-in creates a free workspace automatically with no manual API key) or an OpenGen Bearer token from {{ORIGIN}}/app/keys (all 15 tools).
+  2. To try read-only model/pricing discovery with zero login first, connect to {{ORIGIN}}/mcp/readonly: unauthenticated tools/list advertises only the 4 public discovery tools (find_models, get_model, estimate_cost, search_docs) plus opengen:// resources. Supply read auth on /mcp/readonly to unlock the 5 workspace-private read tools (balance, analytics, job_get, jobs_list, assets_list); unauthenticated calls to workspace-private tools return HTTP 401 with RFC 9728 WWW-Authenticate metadata. Switch to {{ORIGIN}}/mcp when ready to generate.
   3. Always call get_model, estimate_cost, and balance before generate. Confirm the exact model, route, and maxCostMicros spend cap with the user, persist an idempotencyKey, and never call generate a second time to recover a timed-out job — use job_get({ idempotencyKey }) instead.
   4. When job_get or generate returns private delivery URLs, include clickable Open/Download links alongside expiresAt and the job ID in your response.
 keywords: [mcp, streamable http, mcp readonly, oauth, tools, mcp apps, resources, cli]
 schemaType: TechArticle
-reviewedAt: 2026-12-03
+reviewedAt: 2026-12-06
 mcpTopic: mcp-cli
 ---
 
 ## Two Streamable HTTP MCP endpoints
 
-OpenGen helps you compare available published prices to find the cheapest provider for Seedance, Nano Banana, GPT Image, MiniMax, Kling, Wan, and other supported exact image, video, and audio models (keeping unknown or usage-dependent rates explicit) and is **purely pay-as-you-go with no subscription** (prepaid USD credit or BYOK, 0% markup on direct routes). Try read-only model, schema, pricing, and documentation discovery with **zero login** via `{{ORIGIN}}/mcp/readonly`, or connect `{{ORIGIN}}/mcp` with OAuth 2.1 DCR + PKCE to generate. Both endpoints are stateless Streamable HTTP MCP servers (`POST` only; `GET` returns `405` with `Allow: POST, OPTIONS`):
+OpenGen helps you compare available published prices to find the cheapest provider for Seedance, Nano Banana, GPT Image, MiniMax, Kling, Wan, and other supported exact image, video, and audio models (keeping unknown or usage-dependent rates explicit) and is **purely pay-as-you-go with no subscription** (prepaid USD credit or BYOK, 0% markup on direct routes). Connect `{{ORIGIN}}/mcp` with **OAuth 2.1 DCR + PKCE** to create a free workspace and generate immediately (no API key setup), or try read-only discovery with **zero login** via `{{ORIGIN}}/mcp/readonly`. Both endpoints are stateless Streamable HTTP MCP servers (`POST` only; `GET` returns `405` with `Allow: POST, OPTIONS`):
 
 | Endpoint                  | Tools                                                                           | Authentication                                                                                                                                                                                                                                                               | RFC 9728 Protected Resource Metadata                           |
 | ------------------------- | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `{{ORIGIN}}/mcp`          | **15 tools** (9 read-only + 6 write/billable)                                   | **Recommended to generate:** OAuth 2.1 DCR + PKCE (`401` + `WWW-Authenticate` triggers automatic browser sign-in and workspace creation) or scoped API key from `/app/keys` (`read`, `generate`)                                                                             | `{{ORIGIN}}/.well-known/oauth-protected-resource/mcp`          |
 | `{{ORIGIN}}/mcp/readonly` | **4 public zero-auth tools** when unauthenticated (**9 read-only** with `read`) | **Zero auth** for `initialize`, `tools/list` (4 public tools), `resources/*`, `prompts/*`, `find_models`, `get_model`, `estimate_cost`, `search_docs`; `read` OAuth/Bearer unlocks all 9 read-only tools (unauthenticated workspace calls return `401` + `WWW-Authenticate`) | `{{ORIGIN}}/.well-known/oauth-protected-resource/mcp/readonly` |
-| `{{ORIGIN}}/mcp`          | **15 tools** (9 read-only + 6 write/billable)                                   | OAuth 2.1 DCR + PKCE (`401` + `WWW-Authenticate` on unauthenticated `initialize`) or OpenGen Bearer token (`read`, `generate`)                                                                                                                                               | `{{ORIGIN}}/.well-known/oauth-protected-resource/mcp`          |
 
 Both hosted endpoints are listed in the [Official MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=opengen) (`dev.opengen/opengen`) and inspectable online via Glama MCP connectors ([`/mcp`](https://glama.ai/mcp/connectors/dev.opengen/open-gen-opengendev) · [`/mcp/readonly`](https://glama.ai/mcp/connectors/dev.opengen/opengen)).
+
+## Connect full MCP (OAuth) or get an API key
+
+When you want to generate media, upload private assets, or check workspace balance, upgrade from `/mcp/readonly` to **`{{ORIGIN}}/mcp`** (or create an API key for REST/non-OAuth clients):
+
+- **Hosted assistants ([Claude](/docs/clients/claude), [ChatGPT](/docs/clients/chatgpt), [Grok Bot](/docs/clients/grok-bot)):** Add `{{ORIGIN}}/mcp` as a custom remote MCP connector with OAuth (DCR). Approving browser sign-in creates your free personal workspace automatically — no API key copy-paste needed.
+- **Local coding agents ([Claude Code](/docs/clients/claude-code), [Codex](/docs/clients/codex), [Cursor](/docs/clients/cursor), [Hermes](/docs/clients/hermes), [Muse](/docs/clients/muse)):** Register `{{ORIGIN}}/mcp` and run the client's OAuth login:
+
+```bash tab="Claude Code"
+claude mcp add --transport http opengen "{{ORIGIN}}/mcp"
+claude mcp login opengen
+```
+
+```bash tab="Codex"
+codex mcp add opengen --url "{{ORIGIN}}/mcp"
+codex mcp login opengen --scopes read,generate --oauth-client-registration dcr
+```
+
+```json tab="Cursor"
+{
+  "mcpServers": {
+    "opengen": {
+      "url": "{{ORIGIN}}/mcp"
+    }
+  }
+}
+```
+
+```bash tab="CLI"
+npm install --prefix "$HOME/.opengen/cli" @opengen-dev/cli --ignore-scripts --no-audit --no-fund
+export PATH="$HOME/.opengen/cli/node_modules/.bin:$PATH"
+opengen login
+opengen doctor
+```
+
+- **REST API or non-OAuth agents:** Sign in at [`/auth/login?returnTo=%2Fapp%2Fkeys`](/auth/login?returnTo=%2Fapp%2Fkeys) to create a free workspace and mint a scoped `og_sk_...` key at [`/app/keys`](/app/keys) (use your own provider keys via BYOK at `0%` markup in `/app/providers`, or fund prepaid USD credit in `/billing`). See all 12 client setup guides in [Agent Clients](/docs/clients).
 
 ### Edge ergonomics: CORS, `Accept`, and SSE progress
 

@@ -2,6 +2,7 @@ import { renderDocPageMarkdown, type DocPage } from '@media-router/docs';
 import { Footer, SiteHeader } from '../ui';
 import { JsonLd, siteOrigin } from '../seo';
 import { AgentPromptBox } from './agent-prompt-box';
+import { DocsConnectBridge, type DocsConnectBridgeVariant } from './docs-connect-bridge';
 import { buildDocPageJsonLd, type BreadcrumbItem } from './docs-jsonld';
 import { DocsShell } from './docs-shell';
 import { MarkdownArticle } from './markdown-article';
@@ -89,6 +90,12 @@ export function DocPageView({
             )}
             <span>Reviewed {page.frontmatter.reviewedAt}</span>
           </div>
+
+          {(page.frontmatter.slug === 'mcp' ||
+            page.frontmatter.slug === 'quickstart' ||
+            page.frontmatter.slug === 'authentication') && (
+            <DocsConnectBridge variant={page.frontmatter.slug as DocsConnectBridgeVariant} />
+          )}
 
           <AgentPromptBox
             prompt={page.frontmatter.agentPrompt}

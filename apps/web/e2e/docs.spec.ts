@@ -91,7 +91,22 @@ test('docs hub, quickstart CodeTabs, AgentPromptBox, DocsSearch Cmd+K, and OpenA
   await searchModal.locator('a[href="/docs/quickstart"]').first().click();
   await expect(page).toHaveURL(/\/docs\/quickstart$/);
 
-  // Verify AgentPromptBox, JSON-LD, and synchronized multi-language CodeTabs on /docs/quickstart
+  // Verify DocsConnectBridge, AgentPromptBox, JSON-LD, and synchronized multi-language CodeTabs on /docs/quickstart
+  const quickstartBridge = page.getByTestId('docs-connect-bridge');
+  await expect(quickstartBridge).toBeVisible();
+  await expect(quickstartBridge.getByTestId('docs-bridge-api-key-cta')).toHaveAttribute(
+    'href',
+    /^(\/auth\/login\?returnTo=%2Fapp%2Fkeys|\/app\/keys)$/,
+  );
+  await expect(quickstartBridge.getByTestId('docs-bridge-readonly-strip')).toContainText(
+    '/mcp/readonly',
+  );
+  await quickstartBridge.getByRole('tab', { name: 'Claude Code', exact: true }).click();
+  await quickstartBridge.getByRole('button', { name: 'Copy command', exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toContain('claude mcp add --transport http opengen');
+
   const quickstartPrompt = page.getByTestId('agent-prompt-box');
   await expect(quickstartPrompt).toBeVisible();
   await expect(quickstartPrompt.getByRole('link', { name: 'View raw .md ↗' })).toHaveAttribute(
@@ -183,6 +198,20 @@ test('docs, guides, about, and contact remain readable on a 390px phone without 
     await expect(
       docsOnThisPageNav.getByRole('link', { name: 'Guides & cookbooks', exact: true }),
     ).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
+
+    await page.goto('/docs/mcp');
+    await expect(page.getByTestId('docs-connect-bridge')).toBeVisible();
+    await expect(page.getByTestId('docs-bridge-readonly-strip')).toContainText('/mcp/readonly');
+    await expect(page.getByTestId('agent-prompt-box')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
+
+    await page.goto('/docs/quickstart');
+    await expect(page.getByTestId('docs-connect-bridge')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       390,
     );
