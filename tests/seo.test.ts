@@ -89,7 +89,7 @@ describe('public canonical identity', () => {
       rules: {
         userAgent: '*',
         allow: '/',
-        disallow: expect.arrayContaining(['/media/']),
+        disallow: expect.arrayContaining(['/media/', '/auth/', '/*?returnTo=']),
       },
       sitemap: 'https://opengen.dev/sitemap.xml',
       host: 'https://opengen.dev',

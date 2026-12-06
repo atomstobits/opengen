@@ -10,7 +10,15 @@ export default function robots(): MetadataRoute.Robots {
       ? {
           userAgent: '*',
           allow: '/',
-          disallow: ['/api/', '/dashboard/', '/operator/', '/settings/', '/auth/', '/media/'],
+          disallow: [
+            '/api/',
+            '/dashboard/',
+            '/operator/',
+            '/settings/',
+            '/auth/',
+            '/media/',
+            '/*?returnTo=',
+          ],
         }
       : { userAgent: '*', disallow: '/' },
     sitemap: canonicalUrl('/sitemap.xml'),

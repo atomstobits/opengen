@@ -352,6 +352,10 @@ export function createForwarder(
       );
     const pathname = path.split('?')[0]!;
     const loginNotice = pathname === '/auth/login';
+    const loginStart =
+      pathname === '/auth/start/oidc' ||
+      pathname === '/auth/start/google' ||
+      pathname === '/auth/start/github';
     const loginCallback = pathname === '/auth/callback';
     const preflight = hooks?.preflightRequest?.({ request, path, pathname, env, unavailable });
     if (preflight) return preflight;
@@ -388,6 +392,7 @@ export function createForwarder(
               'accept',
               'mcp-protocol-version',
               'mcp-session-id',
+              ...(loginStart ? ['sec-fetch-site', 'sec-purpose', 'purpose', 'referer'] : []),
             ])) {
         const value = request.headers.get(name);
         if (value) headers.set(name, value);
@@ -398,7 +403,7 @@ export function createForwarder(
       }
       const proxyClientSecret = env.OPENGEN_PROXY_CLIENT_SECRET?.trim() ?? '';
       const nowMs = now();
-      if (proxyClientSecret.length >= 32 && (loginNotice || loginCallback)) {
+      if (proxyClientSecret.length >= 32 && (loginNotice || loginStart || loginCallback)) {
         const trustedClientIp = extractPlatformTrustedClientIp(request, env, options.clientIp);
         if (trustedClientIp) {
           headers.set(
@@ -463,7 +468,11 @@ export function createForwarder(
         'cache-control': mediaCapability ? 'private, no-store' : 'no-store',
       });
       if (responseContentType) outputHeaders.set('content-type', responseContentType);
-      else if (!(mediaCapability && response.status >= 300 && response.status < 400))
+      else if (!(
+        (mediaCapability || loginStart) &&
+        response.status >= 300 &&
+        response.status < 400
+      ))
         outputHeaders.set('content-type', 'application/json');
       if (statusEvents || isEventStream) outputHeaders.set('x-accel-buffering', 'no');
       const hookResponsePolicy = hooks?.responsePolicy?.({ path, pathname });
@@ -489,8 +498,10 @@ export function createForwarder(
         'sunset',
         'link',
         'allow',
-        ...(loginNotice ? ['content-security-policy', 'x-content-type-options'] : []),
-        ...(loginNotice || loginCallback ? ['referrer-policy'] : []),
+        ...(loginNotice || loginStart
+          ? ['content-security-policy', 'x-content-type-options', 'x-robots-tag']
+          : []),
+        ...(loginNotice || loginStart || loginCallback ? ['referrer-policy'] : []),
         ...(mediaCapability
           ? [
               'accept-ranges',
@@ -527,7 +538,7 @@ export function createForwarder(
         upstreamCache && /(?:^|,)\s*(?:no-store|private)\s*(?:,|$)/i.test(upstreamCache),
       );
       if (
-        (loginNotice || mediaCapability || statusEvents || isEventStream) &&
+        (loginNotice || loginStart || mediaCapability || statusEvents || isEventStream) &&
         upstreamCache &&
         /(?:^|,)\s*no-store\s*(?:,|$)/i.test(upstreamCache)
       )
