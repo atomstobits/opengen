@@ -2,9 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { operationTargets, agentSkill } from '@media-router/contracts';
 import { catalog } from '@media-router/catalog';
 import { createForwarder } from '../apps/web/app/proxy';
+import { GET as authStartRouteGet } from '../apps/web/app/auth/start/[provider]/route';
 import { GET as mediaRouteGet, HEAD as mediaRouteHead } from '../apps/web/app/media/[token]/route';
 import { nativeGateway, localCatalog, nativeRoute } from '../apps/web/app/native-gateway';
 import { registeredBackendPath } from '../apps/web/app/registered-http';
+import { CLIENT_IP_PROOF_HEADER, verifyClientIpProof } from '../apps/server/src/client-ip';
 
 afterEach(() => vi.unstubAllEnvs());
 const backend = 'https://fixture-api-abc-uc.a.run.app';
@@ -536,5 +538,125 @@ describe('first-party /media/:token capability proxy', () => {
       );
       expect(headRes.status).toBe(404);
     }
+  });
+});
+
+describe('direct OAuth /auth/start/:provider proxy route', () => {
+  it('registers GET only for /auth/start/{oidc,google,github} and rejects other methods or encoded paths', async () => {
+    for (const path of ['/auth/start/oidc', '/auth/start/google', '/auth/start/github']) {
+      expect(registeredBackendPath(path, 'GET')).toBe(true);
+      expect(registeredBackendPath(`${path}?t=signed-token`, 'GET')).toBe(true);
+      expect(nativeRoute(path)).toBeUndefined();
+      for (const method of ['POST', 'HEAD', 'OPTIONS', 'PUT', 'PATCH', 'DELETE']) {
+        expect(registeredBackendPath(path, method)).toBe(false);
+      }
+    }
+    for (const badPath of [
+      '/auth/start/other',
+      '/auth/start/google/extra',
+      '/auth/start/%67oogle',
+      '/auth/start/../login',
+      '//attacker.example/auth/start/google',
+    ]) {
+      expect(registeredBackendPath(badPath, 'GET')).toBe(false);
+    }
+    // Route handler preserves raw percent-encoding so registeredBackendPath fails closed.
+    const encodedRes = await authStartRouteGet(
+      new Request('https://opengen.example/auth/start/%67oogle?t=abc', { method: 'GET' }),
+    );
+    expect(encodedRes.status).toBe(404);
+  });
+
+  it('forwards navigation guard headers, client IP proof, cookies, and 303 redirect headers strictly on /auth/start/*', async () => {
+    const secret = 'p'.repeat(40);
+    const fixedNow = 1_800_000_000_000;
+    const calls: { url: string; headers: Headers; method?: string; redirect?: RequestRedirect }[] =
+      [];
+    const forward = createForwarder({
+      env: {
+        NODE_ENV: 'test',
+        MEDIA_ROUTER_API_URL: backend,
+        VERCEL: '1',
+        OPENGEN_PROXY_CLIENT_SECRET: secret,
+      },
+      transport: async () => 'gcp-id-token',
+      now: () => fixedNow,
+      request: async (url, init) => {
+        calls.push({
+          url: String(url),
+          headers: new Headers(init?.headers),
+          method: init?.method,
+          redirect: init?.redirect,
+        });
+        const headers = new Headers({
+          location: 'https://accounts.google.com/o/oauth2/v2/auth?state=synthetic',
+          'cache-control': 'no-store',
+          'referrer-policy': 'no-referrer',
+          'x-content-type-options': 'nosniff',
+          'x-robots-tag': 'noindex, nofollow',
+        });
+        headers.append('set-cookie', 'og_login_intent=; HttpOnly; Secure; Max-Age=0');
+        headers.append('set-cookie', 'og_oidc=signed-tx; HttpOnly; Secure; SameSite=Lax');
+        return new Response(null, { status: 303, headers });
+      },
+    });
+
+    const startRes = await forward(
+      new Request('https://opengen.example/auth/start/google?t=signed-token', {
+        method: 'GET',
+        headers: {
+          cookie: 'og_login_intent=signed',
+          'sec-fetch-site': 'same-origin',
+          'sec-purpose': 'prefetch',
+          purpose: 'prefetch',
+          referer: 'https://opengen.example/auth/login',
+          'x-vercel-forwarded-for': '198.51.100.77',
+        },
+      }),
+      '/auth/start/google?t=signed-token',
+    );
+    expect(startRes.status).toBe(303);
+    expect(startRes.headers.get('location')).toBe(
+      'https://accounts.google.com/o/oauth2/v2/auth?state=synthetic',
+    );
+    expect(startRes.headers.get('cache-control')).toBe('no-store');
+    expect(startRes.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(startRes.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(startRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(startRes.headers.has('content-type')).toBe(false);
+    expect(startRes.headers.getSetCookie()).toHaveLength(2);
+    expect(calls[0]!.url).toBe(`${backend}/auth/start/google?t=signed-token`);
+    expect(calls[0]!.redirect).toBe('manual');
+    expect(calls[0]!.headers.get('sec-fetch-site')).toBe('same-origin');
+    expect(calls[0]!.headers.get('sec-purpose')).toBe('prefetch');
+    expect(calls[0]!.headers.get('purpose')).toBe('prefetch');
+    expect(calls[0]!.headers.get('referer')).toBe('https://opengen.example/auth/login');
+    expect(calls[0]!.headers.get('cookie')).toBe('og_login_intent=signed');
+    expect(
+      verifyClientIpProof({
+        proof: calls[0]!.headers.get(CLIENT_IP_PROOF_HEADER),
+        secret,
+        method: 'GET',
+        pathname: '/auth/start/google',
+        nowMs: fixedNow,
+      }),
+    ).toBe('198.51.100.77');
+
+    // Navigation guard headers are not forwarded on unrelated routes.
+    await forward(
+      new Request('https://opengen.example/v1/session', {
+        headers: {
+          'sec-fetch-site': 'same-origin',
+          'sec-purpose': 'prefetch',
+          purpose: 'prefetch',
+          referer: 'https://opengen.example/auth/login',
+        },
+      }),
+      '/v1/session',
+    );
+    expect(calls[1]!.headers.has('sec-fetch-site')).toBe(false);
+    expect(calls[1]!.headers.has('sec-purpose')).toBe(false);
+    expect(calls[1]!.headers.has('purpose')).toBe(false);
+    expect(calls[1]!.headers.has('referer')).toBe(false);
   });
 });
