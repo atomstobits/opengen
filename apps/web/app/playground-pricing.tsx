@@ -273,6 +273,82 @@ function PublishedRate({
   );
 }
 
+function shortRateUnit(unit: PublishedOutputRate['unit']): string {
+  if (unit === 'image') return 'image';
+  if (unit === 'megapixel') return 'megapixel';
+  if (unit === 'character-1k') return '1k chars';
+  return 'second';
+}
+
+type StartingRateCandidate = {
+  usdMicros: number;
+  unit: PublishedOutputRate['unit'];
+  approximate: boolean;
+};
+
+function pickLowerStartingRate(
+  current: StartingRateCandidate | null,
+  candidate: StartingRateCandidate,
+): StartingRateCandidate {
+  if (
+    !current ||
+    candidate.usdMicros < current.usdMicros ||
+    (candidate.usdMicros === current.usdMicros && !candidate.approximate && current.approximate)
+  ) {
+    return candidate;
+  }
+  return current;
+}
+
+/**
+ * Derives the lowest published starting rate for the active model/operation strictly from
+ * `@media-router/catalog` route definitions (never hardcoded; returns null when unpriced).
+ */
+function lowestPublishedStartingRate(
+  routes: readonly Route[],
+  model: Pick<Model, 'modality'>,
+  operation: GenerateInput['operation'],
+): string | null {
+  const allowedUnits = expectedRateUnitsForModality(model.modality);
+  let best: StartingRateCandidate | null = null;
+  for (const route of routes) {
+    if (route.status === 'retired' || !route.operations.includes(operation)) continue;
+    for (const rate of route.rates) {
+      if (rate.operation !== undefined && rate.operation !== operation) continue;
+      if (
+        !Number.isSafeInteger(rate.usdMicros) ||
+        rate.usdMicros <= 0 ||
+        !allowedUnits.includes(rate.unit)
+      ) {
+        continue;
+      }
+      best = pickLowerStartingRate(best, {
+        usdMicros: rate.usdMicros,
+        unit: rate.unit,
+        approximate: false,
+      });
+    }
+    const published = routePublishedPricingForOperation(route, operation);
+    for (const entry of published?.outputRates ?? []) {
+      if (entry.operation !== undefined && entry.operation !== operation) continue;
+      if (
+        !Number.isSafeInteger(entry.usdMicros) ||
+        entry.usdMicros <= 0 ||
+        !allowedUnits.includes(entry.unit)
+      ) {
+        continue;
+      }
+      best = pickLowerStartingRate(best, {
+        usdMicros: entry.usdMicros,
+        unit: entry.unit,
+        approximate: Boolean(entry.approximate),
+      });
+    }
+  }
+  if (!best) return null;
+  return `${best.approximate ? '≈' : ''}${usd(best.usdMicros)}/${shortRateUnit(best.unit)}`;
+}
+
 export function PlaygroundPricing({
   catalog,
   model,
@@ -308,6 +384,8 @@ export function PlaygroundPricing({
   };
   signInNotice?: {
     loginHref: string;
+    billingEnabled: boolean;
+    hasDraft: boolean;
     onNavigate?: () => void;
   };
 }) {
@@ -363,6 +441,13 @@ export function PlaygroundPricing({
     !displayRoute && priceRoutes.length > 1
       ? `View ${priceRoutes.length} regional route prices`
       : 'Pricing details';
+  const startingRateLabel = signInNotice?.billingEnabled
+    ? lowestPublishedStartingRate(
+        priceRoutes.length > 0 ? priceRoutes : routes,
+        model,
+        draft.operation,
+      )
+    : null;
 
   return (
     <section
@@ -508,33 +593,66 @@ export function PlaygroundPricing({
       )}
       {signInNotice && (
         <div className={styles.signInCallout} data-testid="playground-signin-callout">
-          <p>Sign in to generate and keep your current draft.</p>
-          <a
-            className={styles.signInAction}
-            href={signInNotice.loginHref}
-            onClick={signInNotice.onNavigate}
-          >
-            Sign in to generate →
-          </a>
+          <p>
+            {signInNotice.billingEnabled ? (
+              <>
+                <strong>Pay as you go.</strong> Cheapest official &amp; aggregator routes
+                {startingRateLabel ? ` from ${startingRateLabel}` : ''}.{' '}
+                {signInNotice.hasDraft
+                  ? 'Your current draft is saved through sign-in.'
+                  : 'Your prompt and settings stay saved through sign-in.'}
+              </>
+            ) : (
+              <>
+                <strong>0% markup on official routes.</strong>{' '}
+                {signInNotice.hasDraft
+                  ? 'Your current draft is saved through sign-in.'
+                  : 'Your prompt and settings stay saved through sign-in.'}
+              </>
+            )}
+          </p>
         </div>
       )}
       <div className={styles.actionDock}>
-        <p className={styles.desktopStatus} role="status" aria-atomic="true">
-          {error ? 'Review the request error above.' : readiness}
-        </p>
+        {(!signInNotice || error) && (
+          <p className={styles.desktopStatus} role="status" aria-atomic="true">
+            {error ? 'Review the request error above.' : readiness}
+          </p>
+        )}
         <p className={styles.mobileStatus} role="status" aria-atomic="true">
-          {mobileStatus}
+          {error ? 'Review the request error above.' : mobileStatus}
         </p>
         <div className={styles.actionRow}>
-          <button
-            className="button button-dark"
-            type="button"
-            disabled={busy || !canGenerate}
-            onClick={onGenerate}
-          >
-            {busy ? 'Submitting…' : submissionLabel}
-            <Icon name="arrow" size={14} />
-          </button>
+          {signInNotice ? (
+            <a
+              className={`button button-dark ${styles.primaryAction}`}
+              href={signInNotice.loginHref}
+              rel="nofollow"
+              onClick={signInNotice.onNavigate}
+              data-testid="playground-signin-cta"
+            >
+              <span>Sign up / Sign in &amp; Generate</span>
+              <kbd className={styles.shortcutHint} aria-hidden="true">
+                ⌘↵
+              </kbd>
+              <Icon name="arrow" size={14} />
+            </a>
+          ) : (
+            <button
+              className="button button-dark"
+              type="button"
+              disabled={busy || !canGenerate}
+              onClick={onGenerate}
+            >
+              {busy ? 'Submitting…' : submissionLabel}
+              {!busy && canGenerate && (
+                <kbd className={styles.shortcutHint} aria-hidden="true">
+                  ⌘↵
+                </kbd>
+              )}
+              <Icon name="arrow" size={14} />
+            </button>
+          )}
         </div>
         <nav className={styles.jumps} aria-label="Playground sections">
           <a href="#playground-input">Input</a>
