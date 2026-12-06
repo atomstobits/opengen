@@ -101,9 +101,14 @@ for (const viewport of [
         const nav = page.getByRole('navigation', { name: 'Main navigation' });
         const connect = nav.getByRole('button', { name: 'Connect an agent', exact: true });
         const signIn = nav.getByRole('link', { name: 'Sign in', exact: true });
+        const signUp = nav.getByRole('link', { name: 'Get free API key — Sign up', exact: true });
+        const expectedSignInHref =
+          path === '/' ? '/auth/login' : `/auth/login?returnTo=${encodeURIComponent(path)}`;
         await expect(connect).toBeVisible();
         await expect(signIn).toBeVisible();
-        await expect(signIn).toHaveAttribute('href', '/auth/login');
+        await expect(signIn).toHaveAttribute('href', expectedSignInHref);
+        await expect(signUp).toBeVisible();
+        await expect(signUp).toHaveAttribute('href', '/auth/login?returnTo=%2Fapp%2Fkeys');
         await expect(nav.getByRole('link', { name: 'Workspace', exact: true })).toHaveCount(0);
         await expect(page.getByTestId('header-balance')).toHaveCount(0);
         await assertHeaderClearance(page);
@@ -119,13 +124,16 @@ for (const viewport of [
       await expect(dialog).not.toBeVisible();
       await expect(connect).toBeFocused();
 
-      // Self-hosted / unconfigured OIDC links Sign in to /app instead of /auth/login.
+      // Self-hosted / unconfigured OIDC links Sign in to /app and Get free API key — Sign up to /app/keys.
       oidcEnabled = false;
       await page.goto('/models');
       await expect(nav.getByRole('link', { name: 'Sign in', exact: true })).toHaveAttribute(
         'href',
         '/app',
       );
+      await expect(
+        nav.getByRole('link', { name: 'Get free API key — Sign up', exact: true }),
+      ).toHaveAttribute('href', '/app/keys');
       expect(balanceCalls).toEqual([]);
     });
 
@@ -173,6 +181,7 @@ for (const viewport of [
           await expect(balancePill).toHaveAttribute('href', '/billing');
         }
         await expect(nav.getByRole('link', { name: 'Sign in', exact: true })).toHaveCount(0);
+        await expect(page.getByTestId('header-auth-capsule')).toHaveCount(0);
         if (path === '/') {
           // Signed-in home renders the workspace Dashboard instead of the public marketing hero.
           await expect(
@@ -400,7 +409,12 @@ test('preserves sign-out error across session revalidation until a new attempt s
     .getByRole('navigation', { name: 'Main navigation' })
     .getByRole('link', { name: 'Sign in', exact: true });
   await expect(signIn).toBeVisible();
-  await expect(signIn).toHaveAttribute('href', '/auth/login');
+  await expect(signIn).toHaveAttribute('href', '/auth/login?returnTo=%2Fmodels');
+  await expect(
+    page
+      .getByRole('navigation', { name: 'Main navigation' })
+      .getByRole('link', { name: 'Get free API key — Sign up', exact: true }),
+  ).toHaveAttribute('href', '/auth/login?returnTo=%2Fapp%2Fkeys');
 });
 
 test('refreshes remaining credit via bounded visible-page polling without session-change events', async ({

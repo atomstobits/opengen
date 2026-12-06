@@ -252,6 +252,10 @@ test('home keeps the agent-first hero and curated discovery while provider pages
   const pricing = page.getByRole('region', { name: '0% markup on direct routes.' });
   await expect(pricing).toContainText('provider rate + $0.000 OpenGen markup = your price');
   await expect(page.getByRole('button', { name: /pause/i })).toHaveCount(0);
+  await expect(hero.getByRole('link', { name: 'Get free API key' })).toHaveAttribute(
+    'href',
+    /^(?:\/auth\/login\?returnTo=%2Fapp%2Fkeys|\/app\/keys)$/,
+  );
   await expect(hero.getByRole('link', { name: 'Create in browser' })).toHaveAttribute(
     'href',
     '/playground',

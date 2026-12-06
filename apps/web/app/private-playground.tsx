@@ -36,6 +36,7 @@ import { PlaygroundModelSelector, PlaygroundOperationSelector } from './playgrou
 import { formatDisclosedRegion, formatRouteLabel, isDisclosedRegion } from './route-identity';
 import { CopyButton, Icon } from './ui';
 import { playgroundHref } from './links';
+import { clearPlaygroundPrefill, consumePlaygroundPrefill } from './playground-prefill';
 import {
   clearConflictingRoutingFilters,
   initialPlaygroundRequest,
@@ -504,6 +505,7 @@ export function Playground({
       setAuthorityPending(false);
       if (wasAuthenticated.current && !next.authenticated) {
         clearSignInHandoff();
+        clearPlaygroundPrefill();
         signedOutEdited.current = false;
       } else if (next.authenticated) {
         signedOutEdited.current = false;
@@ -661,8 +663,15 @@ export function Playground({
     if (context && !explicit) {
       try {
         const handoff = consumeSignInHandoff(model.id, draft.operation);
+        const prefill = !handoff ? consumePlaygroundPrefill(model.id, draft.operation) : null;
         const rawSaved =
-          handoff ?? readRecovery(sessionStorage, context, 'draft', isPlaygroundDraft);
+          handoff ??
+          (prefill
+            ? ({
+                ...next,
+                input: { ...next.input, prompt: prefill.prompt },
+              } as GenerateInput)
+            : readRecovery(sessionStorage, context, 'draft', isPlaygroundDraft));
         if (rawSaved && rawSaved.modelId === model.id && rawSaved.operation === draft.operation) {
           let saved = rawSaved;
           if (rawSaved.routeId) {
@@ -726,7 +735,9 @@ export function Playground({
           }
           restoredNotice = handoff
             ? 'Your Playground draft was restored after sign-in. Review settings before generating.'
-            : 'Your private draft was restored for this identity, workspace and operation. Nothing has been submitted.';
+            : prefill
+              ? 'Your prompt was loaded into the draft. Review settings before generating.'
+              : 'Your private draft was restored for this identity, workspace and operation. Nothing has been submitted.';
         }
       } catch {
         setStorageReady(false);
@@ -796,6 +807,22 @@ export function Playground({
       setStorageReady(false);
     }
   }, [draft, contextKey, loadedKey]);
+
+  useEffect(() => {
+    if (!sessionResolved || session.authenticated || authorityPending) return;
+    if (draft.modelId !== model.id) return;
+    const prefill = consumePlaygroundPrefill(model.id, draft.operation);
+    if (!prefill) return;
+    const updated: GenerateInput = {
+      ...draft,
+      input: { ...draft.input, prompt: prefill.prompt },
+    };
+    signedOutEdited.current = true;
+    setDraft(updated);
+    setJson(JSON.stringify(updated, null, 2));
+    setNotice('Prompt loaded into the draft. Sign in to generate.');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionResolved, session.authenticated, authorityPending, model.id, draft.operation]);
 
   useEffect(() => {
     if (!sessionResolved || session.authenticated || authorityPending || !signedOutEdited.current)
