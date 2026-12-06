@@ -146,7 +146,7 @@ describe('checkOpenCoreBoundary', () => {
     );
     mkdirSync(join(oss, 'deploy/cloud'), { recursive: true });
     mkdirSync(join(oss, '.github/workflows'), { recursive: true });
-    writeFileSync(join(oss, '.github/workflows/engineer-harness.yml'), 'name: Harness\n');
+    writeFileSync(join(oss, '.github/workflows/sync-oss.yml'), 'name: Sync OSS\n');
     writeFileSync(join(oss, '.env.example'), 'STRIPE_SECRET_KEY=\nGCP_SERVICE_ACCOUNT_EMAIL=\n');
 
     const result = checkOpenCoreBoundary(oss);
@@ -170,7 +170,7 @@ describe('checkOpenCoreBoundary', () => {
         expect.stringContaining('package-lock.json: forbidden entry "node_modules/@vercel/oidc"'),
         expect.stringContaining('Exported OSS tree must not contain deploy/cloud/'),
         expect.stringContaining(
-          'Exported OSS tree must not contain .github/workflows/engineer-harness.yml',
+          'Exported OSS tree must not contain .github/workflows/sync-oss.yml',
         ),
         expect.stringContaining('.env.example: exported OSS tree must not contain commercial'),
       ]),

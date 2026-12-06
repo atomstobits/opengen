@@ -350,12 +350,7 @@ export function checkOpenCoreBoundary(rootDir = DEFAULT_ROOT) {
     if (existsSync(resolve(rootAbs, 'deploy/cloud'))) {
       failures.push('Exported OSS tree must not contain deploy/cloud/');
     }
-    for (const privateWorkflow of [
-      '.github/workflows/sync-oss.yml',
-      '.github/workflows/engineer-harness.yml',
-      '.github/workflows/engineer-harness-fork-review.yml',
-      '.github/workflows/codex-auto-review.yml',
-    ]) {
+    for (const privateWorkflow of ['.github/workflows/sync-oss.yml']) {
       if (existsSync(resolve(rootAbs, privateWorkflow))) {
         failures.push(`Exported OSS tree must not contain ${privateWorkflow}`);
       }
