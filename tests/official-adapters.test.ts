@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { catalog, getRoute, planGeneration as quote } from '@media-router/catalog';
 import type { GenerateInput } from '@media-router/contracts';
-import { parseGenerationRequest } from '@media-router/contracts/generation';
+import {
+  GenerationValidationError,
+  parseGenerationRequest,
+} from '@media-router/contracts/generation';
 import { SubmissionRejected, SubmissionUnknown } from '../packages/engine/src/adapters.js';
 import { snapshotCredentialEnvironment } from '../packages/engine/src/attempt-credentials.js';
 import { createBflAdapter } from '../packages/engine/src/bfl.js';
@@ -236,19 +239,22 @@ describe('Official Kling AI adapter (synthetic fixtures, no network)', () => {
       /requires a prompt/i,
     );
 
-    const r2vSourceRatio = parseGenerationRequest({
+    const r2vSourceRatioInput = {
       modelId: 'kling/kling-4.0',
       routeId: route.id,
-      operation: 'reference-to-video',
+      operation: 'reference-to-video' as const,
       input: {
         prompt: 'Keep style from Image1.',
         resolution: '720p',
         duration: 3,
         aspectRatio: 'source',
-        references: [{ type: 'image', asset: { url: 'https://media.example.com/ref.png' } }],
+        references: [
+          { type: 'image' as const, asset: { url: 'https://media.example.com/ref.png' } },
+        ],
       },
-    });
-    expect(adapter.preflight?.({ route, deployment, input: r2vSourceRatio })).toMatch(
+    };
+    expect(() => parseGenerationRequest(r2vSourceRatioInput)).toThrow(GenerationValidationError);
+    expect(adapter.preflight?.({ route, deployment, input: r2vSourceRatioInput })).toMatch(
       /cannot guarantee source aspect-ratio preservation/i,
     );
 
@@ -639,7 +645,7 @@ describe('Official Alibaba HappyHorse 1.1 adapter (synthetic fixtures, no networ
     const { route, deployment } = routeAndDeployment(
       'alibaba-model-studio-eu-central-1/alibaba-happy-horse-1.1',
     );
-    const input: GenerateInput = parseGenerationRequest({
+    const input: GenerateInput = {
       modelId: 'alibaba/happy-horse-1.1',
       routeId: route.id,
       operation: 'image-to-video',
@@ -650,7 +656,8 @@ describe('Official Alibaba HappyHorse 1.1 adapter (synthetic fixtures, no networ
         aspectRatio: '9:16',
         firstFrame: { url: 'https://media.example.com/frame.png' },
       },
-    });
+    };
+    expect(() => parseGenerationRequest(input)).toThrow(GenerationValidationError);
     expect(adapter.preflight?.({ route, deployment, input })).toMatch(
       /does not support ratio overrides/i,
     );

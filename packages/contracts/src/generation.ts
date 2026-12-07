@@ -124,7 +124,7 @@ export const generationArgumentSchema = z
     codec: z.enum(['auto', 'H264', 'H265']).optional(),
     bitrateMode: z.enum(['standard', 'high']).optional(),
     promptExpansion: z
-      .union([z.boolean(), z.enum(['disabled', 'none', 'balanced', 'quality'])])
+      .union([z.boolean(), z.enum(['disabled', 'none', 'balanced', 'quality', 'standard', 'fast'])])
       .optional(),
     thinkingLevel: z.enum(['minimal', 'medium', 'high']).optional(),
     systemPrompt: z.string().max(50_000).optional(),
@@ -261,8 +261,50 @@ function operationDefinition(
     capabilities.frames.keyframesMaximum = 0;
     capabilities.frames.timed = false;
   }
-  if (isGoogleOmni(modelId) && !sourceRatioQualified)
+  if (
+    operation === 'text-to-image' ||
+    operation === 'text-to-video' ||
+    (isGoogleOmni(modelId) && !sourceRatioQualified)
+  )
     capabilities.aspectRatios = capabilities.aspectRatios.filter((ratio) => ratio !== 'source');
+  if (modelId === 'google/nano-banana-2-lite' && operation === 'image-edit')
+    capabilities.aspectRatios = capabilities.aspectRatios.filter((ratio) => ratio !== 'auto');
+  if (
+    operation === 'image-to-video' &&
+    (modelId.startsWith('bytedance/seedance-') ||
+      modelId.startsWith('kling/kling-4.0') ||
+      modelId === 'alibaba/happy-horse-1.1' ||
+      modelId.startsWith('minimax/h3') ||
+      modelId === 'fal/h3-max-turbo' ||
+      modelId.startsWith('xai/grok-imagine-video-1.5'))
+  )
+    capabilities.aspectRatios = capabilities.aspectRatios.filter((ratio) => ratio === 'source');
+  if (isGoogleOmni(modelId) && operation === 'video-extend')
+    capabilities.aspectRatios = capabilities.aspectRatios.filter((ratio) => ratio === 'source');
+  if (
+    modelId === 'xai/grok-imagine-video' &&
+    (operation === 'video-edit' || operation === 'video-extend')
+  )
+    capabilities.aspectRatios = capabilities.aspectRatios.filter((ratio) => ratio === 'source');
+  if (
+    operation === 'reference-to-video' &&
+    (modelId.startsWith('bytedance/seedance-') ||
+      modelId.startsWith('alibaba/wan-3.0') ||
+      modelId.startsWith('kling/kling-4.0') ||
+      modelId === 'alibaba/happy-horse-1.1' ||
+      modelId === 'pika/h3-flex' ||
+      modelId === 'xai/grok-imagine-video-1.5')
+  )
+    capabilities.aspectRatios = capabilities.aspectRatios.filter((ratio) => ratio !== 'source');
+  if (
+    (modelId.startsWith('minimax/h3-') || modelId === 'fal/h3-max-turbo') &&
+    (operation === 'text-to-video' || operation === 'reference-to-video')
+  )
+    capabilities.aspectRatios = capabilities.aspectRatios.filter(
+      (ratio) => ratio !== 'auto' && ratio !== 'source',
+    );
+  if (modelId === 'minimax/h3' && operation === 'text-to-video')
+    capabilities.aspectRatios = capabilities.aspectRatios.filter((ratio) => ratio !== 'auto');
   const forbidden = new Set<string>(
     operation === 'text-to-image' || operation === 'text-to-video' || operation === 'text-to-speech'
       ? ['firstFrame', 'lastFrame', 'references', 'sourceVideo', 'mask']
@@ -430,6 +472,7 @@ function inputIssues(
     !args.sourceVideo &&
     !args.keyframes?.length &&
     !request.previousJobId &&
+    !(request.modelId === 'bytedance/seedance-2.5' && args.draftJobId) &&
     !refs.length
   )
     issue(
@@ -614,7 +657,7 @@ function inputIssues(
         'Text-only generation does not accept source media; select the corresponding media operation.',
       );
   } else if (request.operation === 'image-to-video') {
-    if (!hasFrames)
+    if (!hasFrames && !(request.modelId === 'bytedance/seedance-2.5' && args.draftJobId))
       issue(
         'required_argument',
         'firstFrame',
@@ -627,7 +670,11 @@ function inputIssues(
         'Image-to-video cannot use source video or masks.',
       );
   } else if (request.operation === 'reference-to-video') {
-    if (!refs.length && !args.elements?.length)
+    if (
+      !refs.length &&
+      !args.elements?.length &&
+      !(request.modelId === 'bytedance/seedance-2.5' && args.draftJobId)
+    )
       issue(
         'required_argument',
         'references',
@@ -678,6 +725,74 @@ function inputIssues(
       'draft',
       'Qualified draft generation requires 480p and cannot promise native audio.',
     );
+  if (request.modelId === 'bytedance/seedance-2.5' && args.draft && args.draftJobId)
+    issue('incompatible_combination', 'draftJobId', 'Cannot combine draft and draftJobId.');
+  if (
+    request.modelId === 'bytedance/seedance-2.5' &&
+    args.draftJobId &&
+    args.resolution &&
+    args.resolution !== '1080p'
+  )
+    issue(
+      'unsupported_resolution',
+      'resolution',
+      'Draft finalization outputs 1080p only.',
+      '1080p',
+      args.resolution,
+    );
+  if (request.modelId === 'bytedance/seedance-2.5' && args.draftJobId) {
+    for (const field of [
+      'duration',
+      'aspectRatio',
+      'audio',
+      'bitrateMode',
+      'seed',
+      'firstFrame',
+      'lastFrame',
+      'references',
+      'sourceVideo',
+    ] as const) {
+      if (args[field] !== undefined) {
+        issue(
+          'incompatible_combination',
+          field,
+          `Draft finalization inherits ${field} from the source draft and only configures resolution (1080p) and codec.`,
+        );
+      }
+    }
+  }
+  if (args.promptExpansion !== undefined) {
+    if (request.modelId === 'bytedance/seedream-5.0-pro') {
+      if (args.promptExpansion !== 'standard' && args.promptExpansion !== 'fast')
+        issue(
+          'invalid_value',
+          'promptExpansion',
+          'Seedream 5.0 Pro promptExpansion supports standard or fast.',
+          'standard,fast',
+          String(args.promptExpansion),
+        );
+    } else if (
+      request.modelId === 'alibaba/wan-3.0' ||
+      request.modelId === 'alibaba/wan-3.0-prime'
+    ) {
+      if (typeof args.promptExpansion !== 'boolean')
+        issue(
+          'invalid_value',
+          'promptExpansion',
+          'Wan 3.0 promptExpansion must be a boolean.',
+          'boolean',
+          String(args.promptExpansion),
+        );
+    } else if (args.promptExpansion === 'standard' || args.promptExpansion === 'fast') {
+      issue(
+        'invalid_value',
+        'promptExpansion',
+        'Unsupported promptExpansion value for this model.',
+        'boolean,disabled,none,balanced,quality',
+        String(args.promptExpansion),
+      );
+    }
+  }
   if (request.modelId.startsWith('openai/gpt-image-') && args.size) {
     const { width, height } = args.size,
       area = width * height;
@@ -914,7 +1029,11 @@ export function parseGenerationRequest(value: unknown): GenerationRequest {
     ]);
   const normalized: GenerationRequest = {
     ...parsed,
-    input: { ...definition.defaults, ...parsed.input },
+    input: {
+      ...(parsed.input.draftJobId ? {} : definition.defaults),
+      ...parsed.input,
+      ...(parsed.input.draftJobId && !parsed.input.resolution ? { resolution: '1080p' } : {}),
+    },
   };
   if (parsed.input.size) {
     if (!parsed.input.resolution) delete normalized.input.resolution;
@@ -932,6 +1051,49 @@ export class GenerationValidationError extends Error {
     this.name = 'GenerationValidationError';
   }
 }
+const argumentDescriptions: Partial<Record<keyof GenerationArguments, string>> = {
+  prompt: 'Primary text description or script for the generation.',
+  negativePrompt: 'Concepts or artifacts to avoid in the generated output.',
+  firstFrame: 'Initial frame image conditioning the start of the video.',
+  lastFrame: 'Ending frame image conditioning the final frame of the video.',
+  sourceVideo: 'Source video asset for editing or extension.',
+  mask: 'PNG alpha mask image where transparent regions indicate areas to edit.',
+  references: 'Ordered reference images, videos, audio clips, or PDF documents.',
+  duration: 'Target output clip duration in seconds, or auto where supported.',
+  resolution: 'Output resolution tier (for example 720p, 1080p, 1K, or 2K).',
+  size: 'Exact output pixel dimensions (width × height), mutually exclusive with resolution and aspectRatio.',
+  aspectRatio: 'Output aspect ratio, auto, or source to preserve input proportions.',
+  count: 'Number of output variations to generate in one request.',
+  quality: 'Model quality or fidelity tier.',
+  outputFormat: 'Container or image format for the generated output.',
+  outputCompression: 'Lossy compression level (0–100) for JPEG or WebP outputs.',
+  background: 'Background handling mode (auto, opaque, or transparent).',
+  complexity: 'Model reasoning or visual complexity level.',
+  seed: 'Deterministic random seed (-1 or unset for random).',
+  audio: 'Generate synchronized native audio alongside video.',
+  draft: 'Generate a lower-cost 480p preview draft before 1080p finalization.',
+  draftJobId:
+    'Owned completed Seedance 2.5 draft job ID to finalize at 1080p (inherits duration, aspectRatio, audio, bitrateMode, seed, and source media from the draft; only resolution="1080p" and codec may be configured).',
+  codec: 'Video encoding codec (auto, H264, or H265).',
+  bitrateMode: 'Video bitrate target mode (standard or high).',
+  promptExpansion: 'Prompt enhancement setting to expand or enrich the input prompt.',
+  thinkingLevel: 'Visual reasoning depth for Nano Banana models.',
+  systemPrompt: 'System-level style or voice delivery instructions.',
+  grounding: 'Enable web search grounding during generation.',
+  targetAudio: 'Target audio track for synchronization or voice reference.',
+  layers: 'Number of decomposed image layers to output.',
+  strength: 'Transformation strength relative to the source input (0–1).',
+  keyframes: 'Ordered or timed keyframe images anchoring intermediate video moments.',
+  shots: 'Ordered multi-shot prompts and durations for multi-scene video generation.',
+  elements: 'Reusable subject or character elements referenced by @Element tags in the prompt.',
+  watermark: 'Include the provider watermark on generated media.',
+  promptExtend: 'Automatically expand and refine the prompt.',
+  thinking: 'Enable model chain-of-thought visual planning before generation.',
+  scale: 'Upscaling multiplier applied to the source image dimensions.',
+  voice: 'Speaker voice preset or custom voice ID for text-to-speech.',
+  speed: 'Speaking rate multiplier for text-to-speech.',
+};
+
 let cachedArgumentJsonSchema: Record<string, unknown> | undefined;
 function baseArgumentJsonSchema(): Record<string, unknown> {
   cachedArgumentJsonSchema ??= z.toJSONSchema(generationArgumentSchema) as Record<string, unknown>;
@@ -953,7 +1115,11 @@ export function getGenerationSchema(
   const properties: Record<string, Record<string, unknown>> = Object.fromEntries(
     [...keys].map((key) => [
       key,
-      { ...all[key], ...(key in definition.defaults ? { default: definition.defaults[key] } : {}) },
+      {
+        ...all[key],
+        ...(argumentDescriptions[key] ? { description: argumentDescriptions[key] } : {}),
+        ...(key in definition.defaults ? { default: definition.defaults[key] } : {}),
+      },
     ]),
   );
   const required = definition.promptRequired ? ['prompt'] : [];
@@ -972,6 +1138,39 @@ export function getGenerationSchema(
   ];
   if (definition.promptRequired)
     properties.prompt = { ...properties.prompt, minLength: 1, pattern: /\S/.source };
+  if (properties.aspectRatio && caps.aspectRatios.length)
+    properties.aspectRatio = { ...properties.aspectRatio, enum: caps.aspectRatios };
+  if (properties.promptExpansion) {
+    if (modelId === 'bytedance/seedream-5.0-pro') {
+      properties.promptExpansion = {
+        type: 'string',
+        enum: ['standard', 'fast'],
+        description: 'Prompt enhancement mode (standard or fast).',
+      };
+    } else if (modelId === 'alibaba/wan-3.0' || modelId === 'alibaba/wan-3.0-prime') {
+      properties.promptExpansion = {
+        type: 'boolean',
+        description: 'Automatically expand and enrich the prompt before video generation.',
+      };
+    } else {
+      properties.promptExpansion = {
+        oneOf: [
+          { type: 'boolean' },
+          { type: 'string', enum: ['disabled', 'none', 'balanced', 'quality'] },
+        ],
+        description: properties.promptExpansion.description ?? argumentDescriptions.promptExpansion,
+      };
+    }
+  }
+  if (
+    properties.thinking &&
+    (modelId === 'alibaba/wan-3.0' || modelId === 'alibaba/wan-3.0-prime')
+  ) {
+    properties.thinking = {
+      type: 'boolean',
+      description: 'Enable Wan 3.0 chain-of-thought visual planning (thinking).',
+    };
+  }
   if (properties.complexity && modelId === 'fal/flux-3-max-video')
     properties.complexity = { ...properties.complexity, enum: ['low', 'high'] };
   if (properties.thinkingLevel && modelId === 'google/nano-banana-pro')
@@ -1031,10 +1230,49 @@ export function getGenerationSchema(
           }),
     };
   }
+  const supportsDraftJobContinuation =
+    modelId === 'bytedance/seedance-2.5' && keys.has('draftJobId');
+  if (supportsDraftJobContinuation) {
+    const immutableWhenFinalizing = [
+      'draft',
+      'duration',
+      'aspectRatio',
+      'audio',
+      'bitrateMode',
+      'seed',
+      'firstFrame',
+      'lastFrame',
+      'references',
+      'sourceVideo',
+    ].filter((field) => keys.has(field as keyof GenerationArguments));
+    allOf.push({
+      if: { required: ['draftJobId'] },
+      then: {
+        properties: {
+          resolution: { enum: ['1080p'] },
+        },
+        ...(immutableWhenFinalizing.length
+          ? {
+              not: {
+                anyOf: immutableWhenFinalizing.map((field) => ({ required: [field] })),
+              },
+            }
+          : {}),
+      },
+    });
+  }
   if (operation === 'image-to-video') {
-    if (keys.has('firstFrame') && !caps.frames.lastOnly && !keys.has('keyframes'))
+    if (
+      keys.has('firstFrame') &&
+      !caps.frames.lastOnly &&
+      !keys.has('keyframes') &&
+      !supportsDraftJobContinuation
+    )
       required.push('firstFrame');
-    else allOf.push({ anyOf: frames });
+    else
+      allOf.push({
+        anyOf: [...frames, ...(supportsDraftJobContinuation ? [{ required: ['draftJobId'] }] : [])],
+      });
   }
   if (keys.has('lastFrame') && !caps.frames.lastOnly && !required.includes('firstFrame'))
     allOf.push({ if: { required: ['lastFrame'] }, then: { required: ['firstFrame'] } });
@@ -1051,6 +1289,7 @@ export function getGenerationSchema(
       anyOf: [
         ...(keys.has('references') ? [nonempty('references')] : []),
         ...(keys.has('elements') ? [nonempty('elements')] : []),
+        ...(supportsDraftJobContinuation ? [{ required: ['draftJobId'] }] : []),
       ],
     });
   if (keys.has('mask'))

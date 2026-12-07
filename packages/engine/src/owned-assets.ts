@@ -32,7 +32,12 @@ const assetStates = new Set<OwnedAssetState>([
   'expired',
   'deleted',
 ]);
-const assetMediaPrefixes = new Set<OwnedAssetMediaPrefix>(['image/', 'video/', 'audio/']);
+const assetMediaPrefixes = new Set<OwnedAssetMediaPrefix>([
+  'image/',
+  'video/',
+  'audio/',
+  'application/pdf',
+]);
 const genericUploadTypes = new Set(['application/octet-stream', 'binary/octet-stream']);
 const cursorTimestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
 
@@ -232,7 +237,7 @@ export class OwnedAssetService {
     if (mediaTypePrefix !== undefined && !assetMediaPrefixes.has(mediaTypePrefix))
       throw new AssetError(
         'invalid_asset_query',
-        'mediaTypePrefix must be image/, video/, or audio/.',
+        'mediaTypePrefix must be image/, video/, audio/, or application/pdf.',
         400,
       );
     const limit = query.limit ?? 50;
@@ -331,7 +336,7 @@ export class OwnedAssetService {
     if (!bytes.byteLength)
       throw new AssetError(
         'invalid_upload',
-        'Upload must be a nonempty supported image, video, or audio file.',
+        'Upload must be a nonempty supported image, video, audio, or PDF file.',
         400,
       );
     if (bytes.byteLength > maxBytes)
@@ -357,7 +362,7 @@ export class OwnedAssetService {
     } catch {
       throw new AssetError(
         'invalid_upload_media',
-        'Uploaded content does not match a supported image, video, or audio file signature.',
+        'Uploaded content does not match a supported image, video, audio, or PDF file signature.',
         400,
       );
     }
@@ -640,7 +645,7 @@ export class OwnedAssetService {
   async importAsset(
     workspaceId: string,
     url: string,
-    type: 'image' | 'video' | 'audio',
+    type: 'image' | 'video' | 'audio' | 'document',
     idempotencyKey: string,
   ) {
     if (!idempotencyKey || idempotencyKey.length > 200)

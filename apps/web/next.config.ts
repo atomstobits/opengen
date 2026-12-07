@@ -174,6 +174,13 @@ const nextConfig: NextConfig = {
           { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
         ],
       },
+      {
+        // Narrowly allow same-origin microphone access only on /playground where AudioRecorderControl is rendered.
+        source: '/playground',
+        headers: [
+          { key: 'Permissions-Policy', value: 'camera=(), microphone=(self), geolocation=()' },
+        ],
+      },
       ...NEGOTIATED_HTML_SOURCES.map((source) => ({
         source,
         headers: [

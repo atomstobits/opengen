@@ -133,6 +133,24 @@ describe('Next.js bundler-safe cssChunking config', () => {
       weightDistribution: 1,
     });
   });
+
+  it('allows same-origin microphone access strictly on /playground while keeping microphone=() on all other HTML pages', async () => {
+    vi.resetModules();
+    const config = (await import('../apps/web/next.config')).default;
+    const rules = (await config.headers?.()) ?? [];
+    const defaultRule = rules.find((rule) =>
+      rule.headers.some((h) => h.key === 'Content-Security-Policy'),
+    );
+    const playgroundRule = rules.find((rule) => rule.source === '/playground');
+
+    expect(defaultRule?.headers.find((h) => h.key === 'Permissions-Policy')?.value).toBe(
+      'camera=(), microphone=(), geolocation=()',
+    );
+    expect(playgroundRule?.headers.find((h) => h.key === 'Permissions-Policy')?.value).toBe(
+      'camera=(), microphone=(self), geolocation=()',
+    );
+    expect(rules.indexOf(playgroundRule!)).toBeGreaterThan(rules.indexOf(defaultRule!));
+  });
 });
 
 describe('Zod browser jitless CSP safety', () => {

@@ -784,7 +784,7 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
             file: {
               type: 'string',
               format: 'binary',
-              description: `Single supported image, video, or audio file part up to ${DIRECT_ASSET_UPLOAD_LIMIT_BYTES} bytes (4 MiB).`,
+              description: `Single supported image, video, audio, or PDF file part up to ${DIRECT_ASSET_UPLOAD_LIMIT_BYTES} bytes (4 MiB).`,
             },
           }),
           additionalProperties: false,
@@ -1129,11 +1129,11 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
       },
       post: {
         operationId: 'comparisons.create',
-        summary: 'Submit a private two-model image comparison',
+        summary: 'Submit a private two-route image comparison',
         tags: ['comparisons'],
         description:
           'Requires generate scope and a caller-generated Idempotency-Key header. ' +
-          'The prompt is trimmed before checking its bounds. Select two different exact models with executable, known-priced text-to-image routes. ' +
+          'The prompt is trimmed before checking its bounds. Select two different exact routes with executable, known-priced text-to-image support. ' +
           'Both children use the shared prompt, managed billing, pinned routes and no fallback, and are admitted and reserved atomically. ' +
           'Reusing the same Idempotency-Key with the identical request recovers the original admitted comparison; changing the request conflicts.',
         security: comparisonSecurity,

@@ -9,14 +9,36 @@ import type {
   Route,
 } from '@media-router/contracts';
 import { getGenerationDefinition } from '@media-router/contracts/generation';
-import { ReferenceUpload, type UploadedReference } from './reference-upload';
+import { usePlaygroundAuthority } from './playground-authority';
+import { MaskBrushModal } from './mask-brush-modal';
 import {
+  ReferenceUpload,
+  revokeLocalPreviewUrl,
+  uploadFileToWorkspaceAssets,
+  type ReferenceMediaKind,
+  type UploadedReference,
+} from './reference-upload';
+import {
+  WorkspaceAssetPicker,
+  type WorkspaceAssetMediaPrefix,
+  type WorkspaceAssetSelection,
+} from './workspace-asset-picker';
+import {
+  ElementsEditor,
+  KeyframesEditor,
+  MediaAssetSlot,
+  ShotsEditor,
+  SizeInput,
+  useStableRowKeys,
+  type AssetPreviewMap,
+} from './structured-inputs';
+import {
+  computeControlRouteCompatibility,
   exampleReferencePromptTokens,
   getPlaygroundFields,
   getReferencePromptTags,
   getReferenceTagRouteNote,
   insertPromptToken,
-  parseStructuredArgument,
   promptContainsReferenceToken,
   type ArgumentName,
   type PlaygroundField,
@@ -73,132 +95,52 @@ const assets = new Set<ArgumentName>([
   'targetAudio',
 ]);
 const structured = new Set<ArgumentName>(['size', 'keyframes', 'shots', 'elements']);
-const examples: Partial<Record<ArgumentName, unknown>> = {
-  size: { width: 1024, height: 1024 },
-  keyframes: [{ image: { url: 'https://example.com/frame.png' }, at: 'start' }],
-  shots: [{ prompt: 'A slow tracking shot', duration: 5 }],
-  elements: [
-    {
-      id: 'character-1',
-      images: [{ assetKey: 'your-ready-input-key' }],
-      description: 'Main character',
-    },
-  ],
-};
+const sliderNumericFields = new Set<ArgumentName>([
+  'duration',
+  'count',
+  'speed',
+  'outputCompression',
+  'scale',
+  'strength',
+]);
 
-function AssetEditor({
-  label,
-  value,
-  onChange,
-  media,
-  authenticated,
-  filenames,
-  rememberFile,
-  showHint = true,
-}: {
-  label: string;
-  value?: AssetRef;
-  onChange: (value: AssetRef | undefined) => void;
-  media: 'image' | 'video' | 'audio' | 'document';
-  authenticated: boolean;
-  filenames: Record<string, string>;
-  rememberFile: (file: UploadedReference) => void;
-  showHint?: boolean;
-}) {
-  const mode = value && 'assetKey' in value ? 'owned' : 'url';
-  const hasValue = Boolean(value?.url || value?.assetKey);
-  const id = useId();
-  let identity = value?.assetKey
-    ? (filenames[value.assetKey] ?? value.assetKey.split('/').at(-1))
-    : undefined;
-  if (value?.url) {
-    try {
-      const source = new URL(value.url);
-      if (source.protocol === 'https:')
-        identity = decodeURIComponent(
-          source.pathname.split('/').filter(Boolean).at(-1) ?? source.hostname,
-        );
-    } catch {
-      // The canonical validator reports incomplete or malformed URLs.
-    }
-  }
-  return (
-    <div className={styles.assetBox}>
-      <div className={styles.assetRow}>
-        {media !== 'document' && (
-          <ReferenceUpload
-            media={media}
-            label={label}
-            contextKey={`${label}:${JSON.stringify(value)}`}
-            authenticated={authenticated}
-            onAttach={(file) => {
-              rememberFile(file);
-              onChange({ assetKey: file.key });
-            }}
-          />
-        )}
-        <select
-          className={styles.assetMode}
-          aria-label={`${label} source`}
-          value={mode}
-          onChange={(event) =>
-            onChange(event.target.value === 'owned' ? { assetKey: '' } : { url: '' })
-          }
-        >
-          <option value="url">URL</option>
-          <option value="owned">Input key</option>
-        </select>
-        <input
-          id={id}
-          className={styles.assetInput}
-          aria-label={`${label} ${mode === 'owned' ? 'owned input key' : 'URL'}`}
-          type={mode === 'url' ? 'url' : 'text'}
-          autoComplete="off"
-          value={value?.assetKey ?? value?.url ?? ''}
-          placeholder={mode === 'owned' ? 'Workspace input key' : 'https://…'}
-          onChange={(event) =>
-            onChange(
-              event.target.value
-                ? mode === 'owned'
-                  ? { assetKey: event.target.value }
-                  : { url: event.target.value }
-                : undefined,
-            )
-          }
-        />
-        {hasValue && (
-          <button
-            type="button"
-            className={styles.clearBtn}
-            aria-label={`Clear ${label.toLowerCase()}`}
-            onClick={() => onChange(undefined)}
-          >
-            Clear
-          </button>
-        )}
-      </div>
-      {identity ? (
-        <p className={styles.attachment}>
-          <strong>{identity}</strong>
-          <span className={styles.meta}>
-            {mode === 'owned' ? 'Private workspace input' : 'External URL'}
-          </span>
-        </p>
-      ) : (
-        showHint && (
-          <p className={styles.hint}>
-            {authenticated
-              ? 'Drop or paste a private file, or provide an HTTPS URL.'
-              : 'Paste an HTTPS URL, or sign in to upload a private file.'}
-          </p>
-        )
-      )}
-    </div>
-  );
+function detectDropMediaKind(file: File): ReferenceMediaKind | null {
+  const mime = (file.type || '').split(';')[0]?.trim().toLowerCase() ?? '';
+  if (mime.startsWith('image/')) return 'image';
+  if (mime.startsWith('video/')) return 'video';
+  if (mime.startsWith('audio/')) return 'audio';
+  if (mime === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) return 'document';
+  return null;
 }
 
+function mediaPrefixForTypes(
+  types: readonly ReferenceMediaKind[],
+): WorkspaceAssetMediaPrefix | undefined {
+  if (types.length !== 1) return undefined;
+  const only = types[0];
+  if (only === 'image') return 'image/';
+  if (only === 'video') return 'video/';
+  if (only === 'audio') return 'audio/';
+  if (only === 'document') return 'application/pdf';
+  return undefined;
+}
+
+function inferReferenceTypeFromMediaType(
+  mediaType: string,
+  allowed: readonly ReferenceMediaKind[],
+): ReferenceMediaKind {
+  const lower = mediaType.toLowerCase();
+  if (lower.startsWith('image/') && allowed.includes('image')) return 'image';
+  if (lower.startsWith('video/') && allowed.includes('video')) return 'video';
+  if (lower.startsWith('audio/') && allowed.includes('audio')) return 'audio';
+  if (lower === 'application/pdf' && allowed.includes('document')) return 'document';
+  return allowed[0] ?? 'image';
+}
+
+const EMPTY_REFERENCES: MediaReference[] = [];
+
 function ReferencesEditor({
-  value = [],
+  value = EMPTY_REFERENCES,
   modelId,
   operation,
   required,
@@ -207,10 +149,14 @@ function ReferencesEditor({
   prompt,
   exampleTokens,
   routeNote,
+  description,
+  compatBadge,
   onInsertToken,
   onChange,
   filenames,
+  assetPreviews,
   rememberFile,
+  onOpenWorkspacePicker,
 }: {
   value?: MediaReference[];
   modelId: string;
@@ -221,27 +167,61 @@ function ReferencesEditor({
   prompt?: string;
   exampleTokens: readonly string[];
   routeNote?: string | null;
+  description?: string;
+  compatBadge?: ReactNode;
   onInsertToken: (token: string) => void;
   onChange: (value: MediaReference[] | undefined) => void;
   filenames: Record<string, string>;
+  assetPreviews: AssetPreviewMap;
   rememberFile: (file: UploadedReference) => void;
+  onOpenWorkspacePicker: (
+    mediaPrefix: WorkspaceAssetMediaPrefix | undefined,
+    onSelect: (asset: WorkspaceAssetSelection) => void,
+  ) => void;
 }) {
+  const authority = usePlaygroundAuthority();
+  const authorityKey = JSON.stringify(authority);
   const caps = getGenerationDefinition(modelId, operation)!.capabilities.references;
   const latest = useRef(value);
   latest.current = value;
+  const rowKeys = useStableRowKeys(value, 'ref');
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const rememberFileRef = useRef(rememberFile);
+  rememberFileRef.current = rememberFile;
+  const mountedRef = useRef(true);
+  const dropAbortRef = useRef<AbortController | null>(null);
+  const dropAttemptRef = useRef(0);
+  const [dragActive, setDragActive] = useState(false);
+  const [dropBusy, setDropBusy] = useState(false);
+  const [dropError, setDropError] = useState('');
+  const [infoOpen, setInfoOpen] = useState(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      dropAttemptRef.current += 1;
+      dropAbortRef.current?.abort();
+      dropAbortRef.current = null;
+    };
+  }, [modelId, operation, authorityKey]);
+
   function commit(next: MediaReference[]) {
     latest.current = next;
-    onChange(next.length ? next : undefined);
+    onChangeRef.current(next.length ? next : undefined);
   }
   function update(index: number, next: MediaReference) {
+    rowKeys.markLocalEdit();
     commit(latest.current.map((reference, position) => (position === index ? next : reference)));
   }
   function move(index: number, direction: number) {
     const next = [...latest.current];
     [next[index], next[index + direction]] = [next[index + direction]!, next[index]!];
+    rowKeys.markSwap(index, index + direction);
     commit(next);
   }
-  const full = (type: MediaReference['type'], list = value) =>
+  const full = (type: MediaReference['type'], list = latest.current) =>
     list.filter((reference) => reference.type === type).length >= (caps.maximum[type] ?? 50) ||
     list.length >= (caps.totalMaximum ?? 50);
 
@@ -256,49 +236,194 @@ function ReferencesEditor({
       ? ` Reference them in Prompt as ${exampleTokens.join(', ')}${exampleTokens.length === 1 ? ' (by order)' : ' (by order per type)'}.`
       : '';
 
+  async function handleMultiDrop(files: FileList) {
+    if (!authenticated || dropBusy) return;
+    const dropped = Array.from(files);
+    if (!dropped.length) return;
+    const controller = new AbortController();
+    dropAbortRef.current?.abort();
+    dropAbortRef.current = controller;
+    const attempt = ++dropAttemptRef.current;
+    const isStale = () =>
+      !mountedRef.current || controller.signal.aborted || dropAttemptRef.current !== attempt;
+    setDropError('');
+    setDropBusy(true);
+    try {
+      const uploadedBatch: Array<{ kind: ReferenceMediaKind; uploaded: UploadedReference }> = [];
+      const stagedRefs: MediaReference[] = [];
+      for (const file of dropped) {
+        if (isStale()) return;
+        const kind = detectDropMediaKind(file);
+        if (!kind || !caps.types.includes(kind)) {
+          throw new Error(`Unsupported reference file type for ${file.name || 'dropped file'}.`);
+        }
+        if (full(kind, [...latest.current, ...stagedRefs])) {
+          throw new Error(`Reference limit reached for ${kind}.`);
+        }
+        const uploaded = await uploadFileToWorkspaceAssets(file, {
+          signal: controller.signal,
+          authority,
+          expectedMedia: kind,
+        });
+        if (isStale()) {
+          revokeLocalPreviewUrl(uploaded.previewUrl);
+          for (const item of uploadedBatch) revokeLocalPreviewUrl(item.uploaded.previewUrl);
+          return;
+        }
+        uploadedBatch.push({ kind, uploaded });
+        stagedRefs.push({ type: kind, asset: { assetKey: uploaded.key } });
+      }
+      if (isStale()) {
+        for (const item of uploadedBatch) revokeLocalPreviewUrl(item.uploaded.previewUrl);
+        return;
+      }
+      if (stagedRefs.length) {
+        for (const item of uploadedBatch) rememberFileRef.current(item.uploaded);
+        rowKeys.markAdd(stagedRefs.length);
+        commit([...latest.current, ...stagedRefs]);
+      }
+    } catch (cause) {
+      if (isStale()) return;
+      setDropError(cause instanceof Error ? cause.message : 'Could not attach dropped files.');
+    } finally {
+      if (mountedRef.current && dropAttemptRef.current === attempt) {
+        if (dropAbortRef.current === controller) dropAbortRef.current = null;
+        setDropBusy(false);
+      }
+    }
+  }
+
   return (
-    <div className={styles.wide}>
+    <div
+      className={`${styles.wide} ${styles.multiDropContainer}`}
+      data-drag-active={dragActive ? 'true' : undefined}
+      onDragEnter={(event) => {
+        if (authenticated && !dropBusy && event.dataTransfer.types.includes('Files')) {
+          event.preventDefault();
+          setDragActive(true);
+        }
+      }}
+      onDragOver={(event) => {
+        if (authenticated && !dropBusy && event.dataTransfer.types.includes('Files')) {
+          event.preventDefault();
+          setDragActive(true);
+        }
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setDragActive(false);
+        }
+      }}
+      onDrop={(event) => {
+        setDragActive(false);
+        if (event.defaultPrevented) return;
+        const files = event.dataTransfer.files;
+        if (!files.length) return;
+        event.preventDefault();
+        void handleMultiDrop(files);
+      }}
+    >
       <div className={styles.label}>
-        <span>References</span>
+        <span className={styles.labelTitleGroup}>
+          <span>References</span>
+          {description && (
+            <button
+              type="button"
+              className={styles.infoBtn}
+              aria-label="About References"
+              title={description}
+              aria-expanded={infoOpen}
+              onClick={() => setInfoOpen((open) => !open)}
+            >
+              i
+            </button>
+          )}
+          {compatBadge}
+        </span>
         <span className={styles.labelMeta}>
           {required && <span className={styles.required}>required</span>}
           {limitsSummary && <span className={styles.meta}>{limitsSummary}</span>}
         </span>
       </div>
+      {infoOpen && description && (
+        <p className={styles.tooltipPopover} role="note">
+          {description}
+        </p>
+      )}
       <div className={styles.refToolbar}>
         {caps.types
-          .filter((type) => type !== 'document')
           .filter((type) => !full(type))
           .map((type) => (
             <ReferenceUpload
               key={type}
               media={type}
               label="new reference"
+              multiple={type !== 'document' && (caps.maximum[type] ?? 50) > 1}
               authenticated={authenticated}
               onAttach={(file) => {
                 if (full(type, latest.current)) return false;
                 rememberFile(file);
+                rowKeys.markAdd(1);
                 commit([...latest.current, { type, asset: { assetKey: file.key } }]);
               }}
             />
           ))}
+        <button
+          type="button"
+          className={styles.subtleAction}
+          disabled={!authenticated || caps.types.every((type) => full(type))}
+          title={
+            authenticated
+              ? 'Reuse an existing private file from your workspace'
+              : 'Sign in with generate access to browse workspace assets'
+          }
+          onClick={() =>
+            onOpenWorkspacePicker(mediaPrefixForTypes(caps.types), (selected) => {
+              const kind = inferReferenceTypeFromMediaType(selected.mediaType, caps.types);
+              if (full(kind, latest.current)) return;
+              rememberFile({
+                key: selected.assetKey,
+                filename: selected.assetKey.split('/').at(-1) ?? selected.assetKey,
+                mediaType: selected.mediaType,
+                ...(selected.previewUrl ? { previewUrl: selected.previewUrl } : {}),
+              });
+              rowKeys.markAdd(1);
+              commit([...latest.current, { type: kind, asset: { assetKey: selected.assetKey } }]);
+            })
+          }
+        >
+          Workspace assets
+        </button>
         {caps.types.map((type) => (
           <button
             type="button"
             className={styles.subtleAction}
             key={type}
             disabled={full(type)}
-            onClick={() => commit([...latest.current, { type, asset: { url: '' } }])}
+            onClick={() => {
+              rowKeys.markAdd(1);
+              commit([...latest.current, { type, asset: { url: '' } }]);
+            }}
           >
             + Add {type} URL
           </button>
         ))}
       </div>
+      {dropBusy && (
+        <p className={styles.hint} role="status">
+          Uploading dropped reference files…
+        </p>
+      )}
+      {dropError && (
+        <p className={styles.error} role="alert">
+          {dropError}
+        </p>
+      )}
       {value.length === 0 && (
         <>
           <p className={styles.hint}>
             {authenticated
-              ? `Drop, paste, upload private files, or add ordered HTTPS URLs.${promptTokenHint}`
+              ? `Drag & drop multiple files here, pick from Workspace assets, or add ordered HTTPS URLs.${promptTokenHint}`
               : `Add ordered HTTPS URLs, or sign in to upload private reference files.${promptTokenHint}`}
           </p>
           {routeNote && <p className={styles.hint}>{routeNote}</p>}
@@ -308,11 +433,12 @@ function ReferencesEditor({
         <>
           <div className={`${styles.refList} og-private-content`} data-og-private="true">
             {value.map((reference, index) => {
+              const rowKey = rowKeys.keys[index]!;
               const tag = tags[index];
               const token = tag?.promptToken ?? null;
               const referenced = token ? promptContainsReferenceToken(prompt, token) : false;
               return (
-                <div className={styles.refItem} key={index}>
+                <div className={styles.refItem} key={rowKey}>
                   <div className={styles.refItemHead}>
                     {tag && token ? (
                       <button
@@ -378,21 +504,27 @@ function ReferencesEditor({
                       <button
                         type="button"
                         aria-label={`Remove reference ${index + 1}`}
-                        onClick={() =>
-                          commit(latest.current.filter((_, position) => position !== index))
-                        }
+                        onClick={() => {
+                          rowKeys.markRemove(index);
+                          commit(latest.current.filter((_, position) => position !== index));
+                        }}
                       >
                         Remove
                       </button>
                     </div>
                   </div>
-                  <AssetEditor
+                  <MediaAssetSlot
                     label={`Reference ${index + 1}`}
+                    slotKey={rowKey}
                     value={reference.asset}
                     media={reference.type}
                     authenticated={authenticated}
                     filenames={filenames}
-                    rememberFile={rememberFile}
+                    assetPreviews={assetPreviews}
+                    onRememberFile={rememberFile}
+                    onOpenWorkspacePicker={(prefix, onSelect) =>
+                      onOpenWorkspacePicker(prefix, onSelect)
+                    }
                     showHint={false}
                     onChange={(asset) =>
                       update(index, { ...reference, asset: asset ?? { url: '' } })
@@ -415,119 +547,16 @@ function ReferencesEditor({
   );
 }
 
-function StructuredEditor({
-  field,
-  value,
-  onChange,
-  onPending,
-}: {
-  field: PlaygroundField;
-  value: unknown;
-  onChange: (value: unknown) => void;
-  onPending: (name: ArgumentName, pending: boolean) => void;
-}) {
-  const applied = value === undefined ? '' : JSON.stringify(value, null, 2);
-  const [text, setText] = useState(applied);
-  const [error, setError] = useState('');
-  const dirty = text !== applied;
-  const id = useId();
-  useEffect(() => {
-    setText(applied);
-    setError('');
-  }, [applied]);
-  useEffect(() => {
-    onPending(field.name, dirty);
-    return () => onPending(field.name, false);
-  }, [dirty, field.name, onPending]);
-  return (
-    <div className={`${styles.wide} ${styles.structured}`}>
-      <label className={styles.field} htmlFor={id}>
-        <span className={styles.label}>
-          {labels[field.name]} <span className={styles.meta}>JSON</span>
-        </span>
-        <textarea
-          id={id}
-          className="og-private-content"
-          data-og-private="true"
-          value={text}
-          rows={4}
-          spellCheck={false}
-          placeholder={JSON.stringify(examples[field.name], null, 2)}
-          aria-describedby={`${id}-help`}
-          aria-invalid={Boolean(error)}
-          onChange={(event) => {
-            setText(event.target.value);
-            setError('');
-          }}
-        />
-      </label>
-      <p id={`${id}-help`} className={styles.hint}>
-        {field.name === 'keyframes'
-          ? `Frame limit: ${field.schema.maxItems}. Timed positions use seconds when supported.`
-          : field.name === 'size'
-            ? 'Pixels. Cannot be combined with resolution or aspect ratio.'
-            : field.name === 'elements'
-              ? 'Each element needs a stable ID and images or video (optional voice).'
-              : 'Each shot has its own prompt and duration.'}
-      </p>
-      <div className={styles.actions}>
-        <button
-          type="button"
-          disabled={!dirty}
-          onClick={() => {
-            try {
-              const next = parseStructuredArgument(field.name, text);
-              onChange(next);
-              setError('');
-            } catch (cause) {
-              setError(cause instanceof Error ? cause.message : 'Check this value.');
-            }
-          }}
-        >
-          Apply {labels[field.name].toLowerCase()}
-        </button>
-        <button
-          type="button"
-          disabled={!dirty}
-          onClick={() => {
-            setText(applied);
-            setError('');
-          }}
-        >
-          Discard edit
-        </button>
-        {value !== undefined && (
-          <button
-            type="button"
-            onClick={() => {
-              onChange(undefined);
-              setText('');
-              setError('');
-            }}
-          >
-            Clear {labels[field.name].toLowerCase()}
-          </button>
-        )}
-      </div>
-      {dirty && (
-        <p className={styles.hint}>Apply or discard this edit before quoting or generating.</p>
-      )}
-      {error && (
-        <p className={styles.error} role="alert">
-          {error}
-        </p>
-      )}
-    </div>
-  );
-}
-
 /** All model/operation arguments use the same parent-owned canonical input as JSON and submission. */
 export function CanonicalControls({
   modelId,
   operation,
   route,
+  routes,
   value,
   authenticated,
+  assetPreviews,
+  onRememberFile,
   promptFooter,
   onChange,
   onValidityChange,
@@ -535,20 +564,41 @@ export function CanonicalControls({
   modelId: string;
   operation: Operation;
   route?: Route;
+  routes?: readonly Route[];
   value: GenerationArguments;
   authenticated: boolean;
+  assetPreviews?: AssetPreviewMap;
+  onRememberFile?: (file: UploadedReference) => void;
   promptFooter?: ReactNode;
   onChange: (value: GenerationArguments) => void;
   onValidityChange?: (valid: boolean) => void;
 }) {
   const fields = useMemo(
-    () => getPlaygroundFields(modelId, operation, route),
-    [modelId, operation, route],
+    () => getPlaygroundFields(modelId, operation, route, routes),
+    [modelId, operation, route, routes],
+  );
+  const compatibility = useMemo(
+    () => computeControlRouteCompatibility({ modelId, operation, route, routes, args: value }),
+    [modelId, operation, route, routes, value],
   );
   const prefix = useId();
   const definition = getGenerationDefinition(modelId, operation);
-  const [pending, setPending] = useState<Partial<Record<ArgumentName, boolean>>>({});
   const [filenames, setFilenames] = useState<Record<string, string>>({});
+  const [localPreviews, setLocalPreviews] = useState<AssetPreviewMap>({});
+  const [openTooltip, setOpenTooltip] = useState<ArgumentName | null>(null);
+  const [customVoiceMode, setCustomVoiceMode] = useState(false);
+  const [maskModalOpen, setMaskModalOpen] = useState(false);
+  const [sizePending, setSizePending] = useState(false);
+  const [pickerState, setPickerState] = useState<{
+    mediaPrefix?: WorkspaceAssetMediaPrefix;
+    onSelect: (asset: WorkspaceAssetSelection) => void;
+  } | null>(null);
+
+  const mergedPreviews = useMemo<AssetPreviewMap>(
+    () => ({ ...localPreviews, ...assetPreviews }),
+    [localPreviews, assetPreviews],
+  );
+
   const latestInput = useRef(value);
   latestInput.current = value;
   const promptRef = useRef<HTMLTextAreaElement | null>(null);
@@ -558,17 +608,25 @@ export function CanonicalControls({
     lastLocalPrompt.current = value.prompt;
     promptSelection.current = null;
   }
-  const rememberFile = ({ key, name }: UploadedReference) =>
-    setFilenames((current) => ({ ...current, [key]: name }));
-  const onPending = useMemo(
-    () => (name: ArgumentName, dirty: boolean) =>
-      setPending((current) => (current[name] === dirty ? current : { ...current, [name]: dirty })),
-    [],
-  );
-  const valid = !Object.values(pending).some(Boolean);
+
   useEffect(() => {
-    onValidityChange?.(valid);
-  }, [valid, onValidityChange]);
+    onValidityChange?.(!sizePending);
+  }, [sizePending, onValidityChange]);
+
+  const rememberFile = (file: UploadedReference) => {
+    setFilenames((current) => ({ ...current, [file.key]: file.filename }));
+    if (file.previewUrl) {
+      setLocalPreviews((current) => ({
+        ...current,
+        [file.key]: {
+          previewUrl: file.previewUrl!,
+          mediaType: file.mediaType ?? 'application/octet-stream',
+        },
+      }));
+    }
+    onRememberFile?.(file);
+  };
+
   const allowed = new Set(fields.map((field) => field.name));
   const unsupported = Object.keys(value).filter((name) => !allowed.has(name as ArgumentName));
   const primaryFields = fields.filter((field) => !field.advanced);
@@ -591,9 +649,30 @@ export function CanonicalControls({
   const exampleTokens = exampleReferencePromptTokens(modelId, operation, tagContext);
   const routeNote = getReferenceTagRouteNote(modelId, operation, value.references, tagContext);
 
+  const firstImageRef = value.references?.find((entry) => entry.type === 'image');
+  const firstImagePreviewUrl = firstImageRef?.asset.assetKey
+    ? mergedPreviews[firstImageRef.asset.assetKey]?.previewUrl
+    : firstImageRef?.asset.url;
+
   function set(name: ArgumentName, next: unknown) {
     const changed = { ...latestInput.current, [name]: next };
     if (next === undefined) delete changed[name];
+    if ((name === 'resolution' || name === 'aspectRatio') && next !== undefined) {
+      delete changed.size;
+    }
+    latestInput.current = changed;
+    onChange(changed);
+  }
+
+  function setSizeExclusive(nextSize: { width: number; height: number } | undefined) {
+    const changed = { ...latestInput.current };
+    if (nextSize === undefined) {
+      delete changed.size;
+    } else {
+      changed.size = nextSize;
+      delete changed.resolution;
+      delete changed.aspectRatio;
+    }
     latestInput.current = changed;
     onChange(changed);
   }
@@ -629,9 +708,29 @@ export function CanonicalControls({
     };
   }
 
+  function renderCompatBadge(field: PlaygroundField): ReactNode {
+    if (route !== undefined || compatibility.totalEligible <= 1) return null;
+    const info = compatibility.byField[field.name];
+    if (!info || info.supportedCount >= compatibility.totalEligible) return null;
+    const fieldLabel = field.label ?? labels[field.name];
+    let subject = fieldLabel.toLowerCase();
+    if (field.name === 'resolution' && value.resolution) subject = value.resolution;
+    else if (field.name === 'duration' && typeof value.duration === 'number')
+      subject = `${value.duration}s`;
+    const badgeText = `${info.supportedCount} of ${compatibility.totalEligible} routes support ${subject}`;
+    return (
+      <span className={info.supportedCount === 0 ? styles.compatBadgeWarn : styles.compatBadge}>
+        {badgeText}
+      </span>
+    );
+  }
+
   function renderField(field: PlaygroundField) {
     const { name } = field;
     const current = value[name];
+    const fieldLabel = field.label ?? labels[name];
+    const compatBadge = renderCompatBadge(field);
+
     if (name === 'references')
       return (
         <ReferencesEditor
@@ -645,9 +744,15 @@ export function CanonicalControls({
           prompt={value.prompt}
           exampleTokens={exampleTokens}
           routeNote={routeNote}
+          description={field.description}
+          compatBadge={compatBadge}
           onInsertToken={insertReferenceToken}
           filenames={filenames}
+          assetPreviews={mergedPreviews}
           rememberFile={rememberFile}
+          onOpenWorkspacePicker={(mediaPrefix, onSelect) =>
+            setPickerState({ mediaPrefix, onSelect })
+          }
           onChange={(next) => set(name, next)}
         />
       );
@@ -655,33 +760,118 @@ export function CanonicalControls({
       return (
         <div className={styles.wide} key={name}>
           <div className={styles.label}>
-            <span>{labels[name]}</span>
+            <span className={styles.labelTitleGroup}>
+              <span>{fieldLabel}</span>
+              {field.description && (
+                <button
+                  type="button"
+                  className={styles.infoBtn}
+                  aria-label={`About ${fieldLabel}`}
+                  title={field.description}
+                  aria-expanded={openTooltip === name}
+                  onClick={() => setOpenTooltip((open) => (open === name ? null : name))}
+                >
+                  i
+                </button>
+              )}
+              {compatBadge}
+            </span>
             {field.required && <span className={styles.required}>required</span>}
           </div>
-          <AssetEditor
-            label={labels[name]}
+          {openTooltip === name && field.description && (
+            <p className={styles.tooltipPopover} role="note">
+              {field.description}
+            </p>
+          )}
+          <MediaAssetSlot
+            label={fieldLabel}
             value={current as AssetRef | undefined}
             media={name === 'sourceVideo' ? 'video' : name === 'targetAudio' ? 'audio' : 'image'}
             authenticated={authenticated}
             filenames={filenames}
-            rememberFile={rememberFile}
+            assetPreviews={mergedPreviews}
+            onRememberFile={rememberFile}
+            onOpenWorkspacePicker={(mediaPrefix, onSelect) =>
+              setPickerState({ mediaPrefix, onSelect })
+            }
+            onOpenMaskBrush={name === 'mask' ? () => setMaskModalOpen(true) : undefined}
             onChange={(next) => set(name, next)}
           />
         </div>
       );
-    if (structured.has(name))
+    if (structured.has(name)) {
+      if (name === 'size') {
+        return (
+          <SizeInput
+            key={name}
+            value={value.size}
+            modelId={modelId}
+            description={field.description}
+            compatBadge={compatBadge}
+            onChange={(nextSize) => setSizeExclusive(nextSize)}
+            onPendingChange={setSizePending}
+          />
+        );
+      }
+      if (name === 'shots') {
+        return (
+          <ShotsEditor
+            key={name}
+            value={value.shots}
+            targetDuration={value.duration}
+            description={field.description}
+            compatBadge={compatBadge}
+            onChange={(next) => set('shots', next)}
+          />
+        );
+      }
+      if (name === 'elements') {
+        return (
+          <ElementsEditor
+            key={name}
+            value={value.elements}
+            maxElements={route?.adapter === 'fal' && modelId.startsWith('kling/') ? 7 : 15}
+            authenticated={authenticated}
+            prompt={value.prompt}
+            filenames={filenames}
+            assetPreviews={mergedPreviews}
+            description={field.description}
+            compatBadge={compatBadge}
+            onRememberFile={rememberFile}
+            onInsertPromptTag={insertReferenceToken}
+            onOpenWorkspacePicker={(mediaPrefix, onSelect) =>
+              setPickerState({ mediaPrefix, onSelect })
+            }
+            onChange={(next) => set('elements', next)}
+          />
+        );
+      }
       return (
-        <StructuredEditor
+        <KeyframesEditor
           key={name}
-          field={field}
-          value={current}
-          onChange={(next) => set(name, next)}
-          onPending={onPending}
+          value={value.keyframes}
+          maxKeyframes={definition?.capabilities.frames.keyframesMaximum ?? 10}
+          timed={Boolean(definition?.capabilities.frames.timed)}
+          snapOneThirdSecond={modelId === 'xai/grok-imagine-video-1.5'}
+          duration={value.duration}
+          authenticated={authenticated}
+          filenames={filenames}
+          assetPreviews={mergedPreviews}
+          description={field.description}
+          compatBadge={compatBadge}
+          onRememberFile={rememberFile}
+          onOpenWorkspacePicker={(mediaPrefix, onSelect) =>
+            setPickerState({ mediaPrefix, onSelect })
+          }
+          onChange={(next) => set('keyframes', next)}
         />
       );
+    }
+
     const defaultLabel =
       field.schema.default !== undefined ? String(field.schema.default) : undefined;
-    const placeholder = defaultLabel ? `Default (${defaultLabel})` : 'Default';
+    const placeholder =
+      field.placeholder ?? (defaultLabel ? `Default (${defaultLabel})` : 'Default');
     const multiline = ['prompt', 'negativePrompt', 'systemPrompt'].includes(name);
     const numeric =
       field.schema.type === 'number' || field.schema.type === 'integer' || name === 'duration';
@@ -689,94 +879,458 @@ export function CanonicalControls({
     const missingChoice =
       current !== undefined && choices && !choices.includes(current as string | number | boolean);
     const id = `${prefix}-${name}`;
+    const audioMode =
+      name === 'audio' ? (field.audioMode ?? definition?.capabilities.audio) : undefined;
+    const isBooleanSwitch =
+      field.schema.type === 'boolean' ||
+      (name === 'promptExpansion' && field.promptExpansionType === 'boolean') ||
+      (name === 'audio' && audioMode === 'switchable');
+    const isSliderControl =
+      !choices && sliderNumericFields.has(name) && (name !== 'count' || (field.maximum ?? 1) > 1);
+
+    const promptMax =
+      name === 'prompt'
+        ? (definition?.promptMaximum ??
+          (typeof field.schema.maxLength === 'number' ? field.schema.maxLength : 32_000))
+        : undefined;
+    const promptLen = name === 'prompt' && typeof current === 'string' ? current.length : 0;
+    const promptRatio = promptMax && promptMax > 0 ? promptLen / promptMax : 0;
+
+    const isAlwaysOnAudio = name === 'audio' && audioMode === 'always-on';
+    const hasExplicitBooleanDefault = isBooleanSwitch && typeof field.schema.default === 'boolean';
+    const isTriStateBoolean = isBooleanSwitch && !hasExplicitBooleanDefault;
+    const labelId = `${id}-label`;
+
     return (
       <div className={multiline ? styles.wide : styles.field} key={name}>
-        <label htmlFor={id} className={styles.label}>
-          <span>{labels[name]}</span>
+        <div className={styles.label}>
+          <span className={styles.labelTitleGroup}>
+            {isAlwaysOnAudio || isTriStateBoolean ? (
+              <span id={labelId} className={styles.labelText}>
+                {fieldLabel}
+              </span>
+            ) : (
+              <label htmlFor={id} className={styles.labelText}>
+                {fieldLabel}
+              </label>
+            )}
+            {field.description && (
+              <button
+                type="button"
+                className={styles.infoBtn}
+                aria-label={`About ${fieldLabel}`}
+                title={field.description}
+                aria-expanded={openTooltip === name}
+                onClick={() => setOpenTooltip((open) => (open === name ? null : name))}
+              >
+                i
+              </button>
+            )}
+            {compatBadge}
+          </span>
           {field.required ? (
             <span className={styles.required}>required</span>
           ) : defaultLabel ? (
             <span className={styles.meta}>Default: {defaultLabel}</span>
           ) : null}
-        </label>
-        {choices ? (
-          <select
-            id={id}
-            aria-label={labels[name]}
-            required={field.required}
-            value={current === undefined ? '' : String(current)}
-            onChange={(event) =>
-              set(
-                name,
-                event.target.value === ''
-                  ? undefined
-                  : (choices.find((choice) => String(choice) === event.target.value) ?? current),
-              )
-            }
-          >
-            <option value="">{placeholder}</option>
-            {missingChoice && (
-              <option value={String(current)}>{String(current)} (not supported here)</option>
-            )}
-            {choices.map((choice) => (
-              <option key={JSON.stringify(choice)} value={String(choice)}>
-                {typeof choice === 'boolean'
-                  ? choice
-                    ? 'On'
-                    : 'Off'
-                  : name === 'duration' && typeof choice === 'number'
-                    ? `${choice}s`
-                    : String(choice)}
-              </option>
-            ))}
-          </select>
-        ) : multiline ? (
-          <textarea
-            ref={name === 'prompt' ? promptRef : undefined}
-            id={id}
-            className="og-private-content"
-            data-og-private="true"
-            aria-label={labels[name]}
-            required={field.required}
-            rows={name === 'prompt' ? 4 : 3}
-            value={(current as string) ?? ''}
-            maxLength={
-              typeof field.schema.maxLength === 'number' ? field.schema.maxLength : undefined
-            }
-            placeholder={name === 'prompt' ? 'Describe what you want to create…' : undefined}
-            onSelect={
-              name === 'prompt'
-                ? (event) => rememberPromptSelection(event.currentTarget)
-                : undefined
-            }
-            onKeyUp={
-              name === 'prompt'
-                ? (event) => rememberPromptSelection(event.currentTarget)
-                : undefined
-            }
-            onClick={
-              name === 'prompt'
-                ? (event) => rememberPromptSelection(event.currentTarget)
-                : undefined
-            }
-            onBlur={
-              name === 'prompt'
-                ? (event) => rememberPromptSelection(event.currentTarget)
-                : undefined
-            }
-            onChange={(event) => {
-              const nextPrompt = event.target.value === '' ? undefined : event.target.value;
-              if (name === 'prompt') {
-                lastLocalPrompt.current = nextPrompt;
-                rememberPromptSelection(event.currentTarget);
+        </div>
+        {openTooltip === name && field.description && (
+          <p className={styles.tooltipPopover} role="note">
+            {field.description}
+          </p>
+        )}
+
+        {isAlwaysOnAudio ? (
+          <div className={styles.capabilityRow}>
+            <span
+              className={styles.capabilityPill}
+              title="Audio is always generated by this model and cannot be disabled."
+            >
+              Native audio included
+            </span>
+          </div>
+        ) : isBooleanSwitch ? (
+          hasExplicitBooleanDefault ? (
+            <div className={styles.switchRow}>
+              {(() => {
+                const defaultBool = field.schema.default as boolean;
+                const checked = typeof current === 'boolean' ? current : defaultBool;
+                return (
+                  <>
+                    <button
+                      id={id}
+                      type="button"
+                      role="switch"
+                      aria-checked={checked}
+                      aria-label={fieldLabel}
+                      className={styles.switchControl}
+                      onClick={() => set(name, !checked)}
+                    >
+                      <span className={styles.switchTrack}>
+                        <span className={styles.switchThumb} />
+                      </span>
+                      <span className={styles.switchState}>
+                        {current === undefined
+                          ? defaultBool
+                            ? 'On (default)'
+                            : 'Off (default)'
+                          : current
+                            ? 'On'
+                            : 'Off'}
+                      </span>
+                    </button>
+                    {current !== undefined && (
+                      <button
+                        type="button"
+                        className={styles.resetInlineBtn}
+                        onClick={() => set(name, undefined)}
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
+          ) : (
+            <div className={styles.chipRow} role="group" aria-labelledby={labelId}>
+              {(
+                [
+                  {
+                    label: 'Default',
+                    value: undefined,
+                    title: 'Omit this parameter and use the selected route/provider default.',
+                  },
+                  { label: 'On', value: true, title: `Set ${fieldLabel} to On` },
+                  { label: 'Off', value: false, title: `Set ${fieldLabel} to Off` },
+                ] as const
+              ).map((option) => (
+                <button
+                  key={option.label}
+                  type="button"
+                  className={styles.chipBtn}
+                  aria-pressed={current === option.value}
+                  title={option.title}
+                  onClick={() => set(name, option.value)}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          )
+        ) : name === 'voice' && field.voicePresets ? (
+          (() => {
+            const presets = field.voicePresets;
+            const currentStr = typeof current === 'string' ? current : '';
+            const isCustom =
+              customVoiceMode || (currentStr.length > 0 && !presets.includes(currentStr));
+            return (
+              <div className={styles.voiceRow}>
+                {isCustom ? (
+                  <input
+                    id={id}
+                    type="text"
+                    aria-label={fieldLabel}
+                    value={currentStr}
+                    placeholder="Enter custom voice ID…"
+                    onChange={(event) => set(name, event.target.value || undefined)}
+                  />
+                ) : (
+                  <select
+                    id={id}
+                    aria-label={fieldLabel}
+                    value={currentStr}
+                    onChange={(event) => set(name, event.target.value || undefined)}
+                  >
+                    <option value="">{placeholder}</option>
+                    {presets.map((preset) => (
+                      <option key={preset} value={preset}>
+                        {preset}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  className={styles.subtleAction}
+                  onClick={() => {
+                    if (isCustom) {
+                      setCustomVoiceMode(false);
+                      if (currentStr && !presets.includes(currentStr)) {
+                        set(name, presets[0]);
+                      }
+                    } else {
+                      setCustomVoiceMode(true);
+                    }
+                  }}
+                >
+                  {isCustom ? 'Use presets' : 'Custom voice ID…'}
+                </button>
+              </div>
+            );
+          })()
+        ) : isSliderControl ? (
+          (() => {
+            const min =
+              field.minimum ??
+              (name === 'count' ? 1 : name === 'speed' ? 0.25 : name === 'scale' ? 1 : 0);
+            const max =
+              field.maximum ??
+              (name === 'outputCompression'
+                ? 100
+                : name === 'speed'
+                  ? 4
+                  : name === 'scale'
+                    ? 8
+                    : 1);
+            const step =
+              field.schema.type === 'integer' ||
+              name === 'count' ||
+              name === 'outputCompression' ||
+              (name === 'duration' && definition?.capabilities.duration?.integer)
+                ? 1
+                : name === 'speed' || name === 'strength'
+                  ? 0.05
+                  : name === 'scale'
+                    ? 0.5
+                    : 0.01;
+            const fallbackNum =
+              typeof field.schema.default === 'number'
+                ? field.schema.default
+                : name === 'speed'
+                  ? 1
+                  : min;
+            const numericVal = typeof current === 'number' ? current : fallbackNum;
+            const durationPills =
+              name === 'duration' ? (field.durationConstraint?.quickPills ?? []) : [];
+            const speedPills =
+              name === 'speed' ? [0.75, 1, 1.25, 1.5].filter((v) => v >= min && v <= max) : [];
+            return (
+              <div className={styles.sliderStack}>
+                <div className={styles.sliderRow}>
+                  <input
+                    type="range"
+                    className={styles.rangeSlider}
+                    aria-label={`${fieldLabel} slider`}
+                    min={min}
+                    max={max}
+                    step={step}
+                    disabled={name === 'duration' && current === 'auto'}
+                    value={Math.min(max, Math.max(min, numericVal))}
+                    onChange={(event) => set(name, Number(event.target.value))}
+                  />
+                  <input
+                    id={id}
+                    type="number"
+                    className={styles.sliderNumber}
+                    aria-label={fieldLabel}
+                    min={min}
+                    max={max}
+                    step={step}
+                    placeholder={placeholder}
+                    disabled={name === 'duration' && current === 'auto'}
+                    value={typeof current === 'number' ? current : ''}
+                    onChange={(event) =>
+                      set(name, event.target.value === '' ? undefined : Number(event.target.value))
+                    }
+                  />
+                  {current !== undefined && (
+                    <button
+                      type="button"
+                      className={styles.resetInlineBtn}
+                      onClick={() => set(name, undefined)}
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+                {(durationPills.length > 0 ||
+                  speedPills.length > 0 ||
+                  (name === 'duration' && field.durationConstraint?.supportsAuto)) && (
+                  <div className={styles.chipRow}>
+                    {durationPills.map((pill) => {
+                      const supportedRoutes =
+                        field.durationConstraint?.supportedRouteIdsByValue[pill]?.length;
+                      return (
+                        <button
+                          key={pill}
+                          type="button"
+                          className={styles.chipBtn}
+                          aria-pressed={current === pill}
+                          title={
+                            supportedRoutes && route === undefined
+                              ? `${supportedRoutes} route${supportedRoutes === 1 ? '' : 's'} list ${pill}s preset`
+                              : undefined
+                          }
+                          onClick={() => set(name, pill)}
+                        >
+                          {pill}s
+                        </button>
+                      );
+                    })}
+                    {name === 'duration' && field.durationConstraint?.supportsAuto && (
+                      <button
+                        type="button"
+                        className={styles.chipBtn}
+                        aria-pressed={current === 'auto'}
+                        onClick={() => set(name, current === 'auto' ? undefined : 'auto')}
+                      >
+                        Auto
+                      </button>
+                    )}
+                    {speedPills.map((pill) => (
+                      <button
+                        key={pill}
+                        type="button"
+                        className={styles.chipBtn}
+                        aria-pressed={current === pill}
+                        onClick={() => set(name, pill)}
+                      >
+                        {pill}×
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()
+        ) : name === 'seed' ? (
+          <div className={styles.seedRow}>
+            <input
+              id={id}
+              aria-label={fieldLabel}
+              type="number"
+              min={-1}
+              step={1}
+              placeholder={placeholder}
+              value={typeof current === 'number' ? current : ''}
+              onChange={(event) =>
+                set(name, event.target.value === '' ? undefined : Number(event.target.value))
               }
-              set(name, nextPrompt);
-            }}
-          />
+            />
+            <button
+              type="button"
+              className={styles.subtleAction}
+              onClick={() => set('seed', Math.floor(Math.random() * 2_147_483_648))}
+            >
+              Randomize
+            </button>
+            {current !== undefined && (
+              <button
+                type="button"
+                className={styles.resetInlineBtn}
+                onClick={() => set('seed', undefined)}
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        ) : choices ? (
+          <div className={styles.selectStack}>
+            <select
+              id={id}
+              aria-label={fieldLabel}
+              required={field.required}
+              value={current === undefined ? '' : String(current)}
+              onChange={(event) =>
+                set(
+                  name,
+                  event.target.value === ''
+                    ? undefined
+                    : (choices.find((choice) => String(choice) === event.target.value) ?? current),
+                )
+              }
+            >
+              <option value="">{placeholder}</option>
+              {missingChoice && (
+                <option value={String(current)}>{String(current)} (not supported here)</option>
+              )}
+              {choices.map((choice) => (
+                <option key={JSON.stringify(choice)} value={String(choice)}>
+                  {typeof choice === 'boolean'
+                    ? choice
+                      ? 'On'
+                      : 'Off'
+                    : name === 'duration' && typeof choice === 'number'
+                      ? `${choice}s`
+                      : name === 'duration' && choice === 'auto'
+                        ? 'Auto'
+                        : String(choice)}
+                </option>
+              ))}
+            </select>
+            {name === 'duration' && field.durationConstraint?.supportsAuto && (
+              <button
+                type="button"
+                className={styles.chipBtn}
+                aria-pressed={current === 'auto'}
+                onClick={() => set(name, current === 'auto' ? undefined : 'auto')}
+              >
+                Auto
+              </button>
+            )}
+          </div>
+        ) : multiline ? (
+          <>
+            <textarea
+              ref={name === 'prompt' ? promptRef : undefined}
+              id={id}
+              className="og-private-content"
+              data-og-private="true"
+              aria-label={fieldLabel}
+              required={field.required}
+              rows={name === 'prompt' ? 4 : 3}
+              value={(current as string) ?? ''}
+              placeholder={placeholder}
+              onSelect={
+                name === 'prompt'
+                  ? (event) => rememberPromptSelection(event.currentTarget)
+                  : undefined
+              }
+              onKeyUp={
+                name === 'prompt'
+                  ? (event) => rememberPromptSelection(event.currentTarget)
+                  : undefined
+              }
+              onClick={
+                name === 'prompt'
+                  ? (event) => rememberPromptSelection(event.currentTarget)
+                  : undefined
+              }
+              onBlur={
+                name === 'prompt'
+                  ? (event) => rememberPromptSelection(event.currentTarget)
+                  : undefined
+              }
+              onChange={(event) => {
+                const nextPrompt = event.target.value === '' ? undefined : event.target.value;
+                if (name === 'prompt') {
+                  lastLocalPrompt.current = nextPrompt;
+                  rememberPromptSelection(event.currentTarget);
+                }
+                set(name, nextPrompt);
+              }}
+            />
+            {name === 'prompt' && promptMax !== undefined && (
+              <div className={styles.promptCounterRow}>
+                <span
+                  className={
+                    promptRatio > 1
+                      ? styles.charCounterDanger
+                      : promptRatio >= 0.85
+                        ? styles.charCounterWarn
+                        : styles.charCounter
+                  }
+                >
+                  {promptLen.toLocaleString('en-US')} / {promptMax.toLocaleString('en-US')}
+                </span>
+              </div>
+            )}
+          </>
         ) : (
           <input
             id={id}
-            aria-label={labels[name]}
+            aria-label={fieldLabel}
             required={field.required}
             type={numeric && current !== 'auto' ? 'number' : 'text'}
             value={(current as string | number) ?? ''}
@@ -832,25 +1386,14 @@ export function CanonicalControls({
           </div>
         )}
         {name === 'prompt' && promptFooter}
-        {name === 'duration' && !choices && definition?.capabilities.duration?.auto && (
-          <span className={styles.actions}>
-            <button
-              type="button"
-              onClick={() => set(name, current === 'auto' ? undefined : 'auto')}
-            >
-              {current === 'auto' ? 'Use default' : 'Use automatic duration'}
-            </button>
-          </span>
-        )}
         {name === 'audio' &&
-          definition?.capabilities.audio &&
-          definition.capabilities.audio !== 'switchable' && (
+          audioMode &&
+          audioMode !== 'switchable' &&
+          audioMode !== 'always-on' && (
             <span className={styles.hint}>
-              {definition.capabilities.audio === 'always-on'
-                ? 'Always generates audio.'
-                : definition.capabilities.audio === 'unsupported'
-                  ? 'Unsupported by this model.'
-                  : 'Audio control is unverified.'}
+              {audioMode === 'unsupported'
+                ? 'Unsupported by this model.'
+                : 'Audio control is unverified.'}
             </span>
           )}
         {name === 'count' && field.maximum !== undefined && (
@@ -896,6 +1439,27 @@ export function CanonicalControls({
           ))}
         </div>
       )}
+
+      <WorkspaceAssetPicker
+        open={Boolean(pickerState)}
+        mediaPrefix={pickerState?.mediaPrefix}
+        previewCache={mergedPreviews}
+        onClose={() => setPickerState(null)}
+        onSelect={(asset) => {
+          pickerState?.onSelect(asset);
+          setPickerState(null);
+        }}
+      />
+
+      <MaskBrushModal
+        open={maskModalOpen}
+        referencePreviewUrl={firstImagePreviewUrl}
+        onClose={() => setMaskModalOpen(false)}
+        onComplete={(uploaded) => {
+          rememberFile(uploaded);
+          set('mask', { assetKey: uploaded.key });
+        }}
+      />
     </div>
   );
 }

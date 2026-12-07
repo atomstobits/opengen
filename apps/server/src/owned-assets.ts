@@ -25,7 +25,7 @@ export const assetListQuerySchema = z
     state: z
       .enum(['prepared', 'uploading', 'processing', 'ready', 'failed', 'expired', 'deleted'])
       .optional(),
-    mediaTypePrefix: z.enum(['image/', 'video/', 'audio/']).optional(),
+    mediaTypePrefix: z.enum(['image/', 'video/', 'audio/', 'application/pdf']).optional(),
     limit: z.number().int().min(1).max(100).optional(),
     cursor: z.string().min(1).max(2048).optional(),
   })
@@ -54,7 +54,7 @@ export const assetImportSchema = z
   .object({
     source: z.literal('url'),
     url: z.string().min(1).max(8192),
-    type: z.enum(['image', 'video', 'audio']),
+    type: z.enum(['image', 'video', 'audio', 'document']),
   })
   .strict();
 export const assetBase64UploadSchema = z

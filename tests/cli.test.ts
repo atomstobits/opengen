@@ -320,6 +320,65 @@ describe('CLI journeys over the shared SDK', () => {
     expect(uploadCalls).toBe(1);
     expect(gatewayPaths).toEqual(['/v1/assets', '/v1/assets/complete']);
   });
+  it('uploads PDF documents by extension and explicit --media-type application/pdf and lists PDFs via --media-type-prefix', async () => {
+    const pdfBytes = Buffer.from('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n');
+    const pdfFile = await localFile('storyboard.pdf', pdfBytes);
+    const binFile = await localFile('storyboard.bin', pdfBytes);
+    const preparedMediaTypes: string[] = [];
+    let listQuery = '';
+    const client = new OpenGen({
+      baseUrl: 'https://gateway.example',
+      apiKey: 'fixture-workspace-key',
+      fetch: async (url, options) => {
+        const parsed = new URL(String(url));
+        if (parsed.pathname === '/v1/assets' && options?.method === 'POST') {
+          const body = JSON.parse(String(options.body)) as { mediaType: string; size: number };
+          preparedMediaTypes.push(body.mediaType);
+          return json({
+            key: 'inputs/owned/storyboard.pdf',
+            uploadUrl: 'https://storage.example/storyboard.pdf?X-Amz-Signature=private',
+            headers: { 'Content-Type': 'application/pdf' },
+            expiresAt: '2099-01-01T00:00:00Z',
+          });
+        }
+        if (parsed.pathname === '/v1/assets/complete') {
+          return json({
+            assetKey: 'inputs/owned/storyboard.pdf',
+            state: 'ready',
+            mediaType: 'application/pdf',
+            byteLength: pdfBytes.length,
+            sha256: 'b'.repeat(64),
+            expiresAt: null,
+            deletionPending: false,
+          });
+        }
+        listQuery = parsed.search;
+        return json({ items: [], nextCursor: null });
+      },
+    });
+    const uploadFetch: typeof fetch = async () => new Response(null, { status: 200 });
+
+    const byExt = await runCommand(['upload', pdfFile], { client, uploadFetch });
+    expect(byExt).toEqual({
+      asset: { assetKey: 'inputs/owned/storyboard.pdf' },
+      mediaType: 'application/pdf',
+      byteLength: pdfBytes.length,
+    });
+
+    const byFlag = await runCommand(['upload', binFile, '--media-type', 'application/pdf'], {
+      client,
+      uploadFetch,
+    });
+    expect(byFlag).toEqual({
+      asset: { assetKey: 'inputs/owned/storyboard.pdf' },
+      mediaType: 'application/pdf',
+      byteLength: pdfBytes.length,
+    });
+    expect(preparedMediaTypes).toEqual(['application/pdf', 'application/pdf']);
+
+    await runCommand(['assets', 'list', '--media-type-prefix', 'application/pdf'], { client });
+    expect(listQuery).toContain('mediaTypePrefix=application%2Fpdf');
+  });
   it('does not retry or print signed URLs when upload fails and removes its newly prepared object', async () => {
     const file = await localFile('source.webp', Buffer.from('synthetic upload bytes'));
     const methods: string[] = [];

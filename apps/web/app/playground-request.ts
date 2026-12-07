@@ -3,8 +3,13 @@ import {
   resolveCatalogRoute,
   routeDurationsForOperation,
   routeResolutionsForOperation,
+  type AssetRef,
   type Catalog,
   type GenerateInput,
+  type GenerationArguments,
+  type GenerationElement,
+  type GenerationShot,
+  type Keyframe,
   type Model,
   type Operation,
   type Route,
@@ -16,6 +21,109 @@ import {
   parseGenerationRequest,
   validateRouteInput,
 } from '@media-router/contracts/generation';
+
+function hasNonEmptyAssetRef(asset: AssetRef | undefined | null): asset is AssetRef {
+  if (!asset || typeof asset !== 'object') return false;
+  return Boolean(
+    ('assetKey' in asset && typeof asset.assetKey === 'string' && asset.assetKey.trim()) ||
+    ('url' in asset && typeof asset.url === 'string' && asset.url.trim()),
+  );
+}
+
+/**
+ * Prunes empty/incomplete structured arguments and enforces `size` mutual exclusivity with
+ * `resolution`/`aspectRatio` before submission or serialization.
+ */
+export function pruneGenerationInput(
+  input: GenerationArguments,
+  options?: { supportsAutoDuration?: boolean },
+): GenerationArguments {
+  const next: GenerationArguments = { ...input };
+
+  if (next.size !== undefined) {
+    const validSize =
+      typeof next.size === 'object' &&
+      next.size !== null &&
+      typeof next.size.width === 'number' &&
+      Number.isFinite(next.size.width) &&
+      next.size.width > 0 &&
+      typeof next.size.height === 'number' &&
+      Number.isFinite(next.size.height) &&
+      next.size.height > 0;
+    if (validSize) {
+      next.size = { width: Math.round(next.size.width), height: Math.round(next.size.height) };
+      delete next.resolution;
+      delete next.aspectRatio;
+    } else {
+      delete next.size;
+    }
+  }
+
+  if (Array.isArray(next.shots)) {
+    const validShots: GenerationShot[] = next.shots
+      .filter((shot) => shot && typeof shot.prompt === 'string' && shot.prompt.trim().length > 0)
+      .map((shot) => ({
+        prompt: shot.prompt,
+        duration:
+          typeof shot.duration === 'number' && Number.isFinite(shot.duration) && shot.duration > 0
+            ? Math.min(300, shot.duration)
+            : 5,
+      }));
+    if (validShots.length > 0) next.shots = validShots;
+    else delete next.shots;
+  }
+
+  if (Array.isArray(next.elements)) {
+    const validElements: GenerationElement[] = [];
+    for (const element of next.elements) {
+      if (!element || typeof element !== 'object') continue;
+      const id = typeof element.id === 'string' ? element.id.trim() : '';
+      if (!id) continue;
+      const description =
+        typeof element.description === 'string' && element.description.trim()
+          ? element.description
+          : undefined;
+      const voice = hasNonEmptyAssetRef(element.voice) ? element.voice : undefined;
+      if ('video' in element && element.video !== undefined) {
+        if (!hasNonEmptyAssetRef(element.video)) continue;
+        validElements.push({
+          id,
+          ...(description ? { description } : {}),
+          video: element.video,
+          ...(voice ? { voice } : {}),
+        });
+      } else if ('images' in element && Array.isArray(element.images)) {
+        const images = element.images.filter(hasNonEmptyAssetRef);
+        if (!images.length) continue;
+        validElements.push({
+          id,
+          ...(description ? { description } : {}),
+          images,
+          ...(voice ? { voice } : {}),
+        });
+      }
+    }
+    if (validElements.length > 0) next.elements = validElements;
+    else delete next.elements;
+  }
+
+  if (Array.isArray(next.keyframes)) {
+    const validKeyframes: Keyframe[] = next.keyframes
+      .filter((frame) => frame && hasNonEmptyAssetRef(frame.image))
+      .map((frame) => ({
+        image: frame.image,
+        ...(frame.at !== undefined ? { at: frame.at } : {}),
+      }));
+    if (validKeyframes.length > 0) next.keyframes = validKeyframes;
+    else delete next.keyframes;
+  }
+
+  if (next.duration === 'auto' && options?.supportsAutoDuration === false) {
+    delete next.duration;
+  }
+
+  return next;
+}
 
 export function initialPlaygroundRequest(
   model: Model,
@@ -129,13 +237,130 @@ export function eligibleReuseRoutes(
   );
 }
 
+function isEmptyAssetPlaceholder(asset: unknown): boolean {
+  if (!asset || typeof asset !== 'object') return false;
+  const keys = Object.keys(asset as Record<string, unknown>);
+  if (keys.length === 0) return true;
+  if (keys.length !== 1) return false;
+  const record = asset as { assetKey?: unknown; url?: unknown };
+  return (
+    (keys[0] === 'assetKey' && record.assetKey === '') || (keys[0] === 'url' && record.url === '')
+  );
+}
+
+function sanitizeEmptyStructuredPlaceholders(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const record = value as Record<string, unknown>;
+  if (!record.input || typeof record.input !== 'object' || Array.isArray(record.input)) {
+    return value;
+  }
+  const input = { ...(record.input as Record<string, unknown>) };
+  let changed = false;
+
+  if (Array.isArray(input.shots)) {
+    const kept = input.shots.filter((shot) => {
+      if (!shot || typeof shot !== 'object' || Array.isArray(shot)) return true;
+      const keys = Object.keys(shot as Record<string, unknown>);
+      const s = shot as { prompt?: unknown };
+      if (
+        keys.every((k) => k === 'prompt' || k === 'duration') &&
+        typeof s.prompt === 'string' &&
+        s.prompt.trim() === ''
+      ) {
+        return false;
+      }
+      return true;
+    });
+    if (kept.length !== input.shots.length || kept.length === 0) {
+      changed = true;
+      if (kept.length === 0) delete input.shots;
+      else input.shots = kept;
+    }
+  }
+
+  if (Array.isArray(input.keyframes)) {
+    const kept = input.keyframes.filter((frame) => {
+      if (!frame || typeof frame !== 'object' || Array.isArray(frame)) return true;
+      const keys = Object.keys(frame as Record<string, unknown>);
+      const f = frame as { image?: unknown };
+      if (keys.every((k) => k === 'image' || k === 'at') && isEmptyAssetPlaceholder(f.image)) {
+        return false;
+      }
+      return true;
+    });
+    if (kept.length !== input.keyframes.length || kept.length === 0) {
+      changed = true;
+      if (kept.length === 0) delete input.keyframes;
+      else input.keyframes = kept;
+    }
+  }
+
+  if (Array.isArray(input.elements)) {
+    const kept = input.elements
+      .map((el) => {
+        if (!el || typeof el !== 'object' || Array.isArray(el)) return el;
+        const keys = Object.keys(el as Record<string, unknown>);
+        if (!keys.every((k) => ['id', 'description', 'images', 'video', 'voice'].includes(k))) {
+          return el;
+        }
+        const entry = el as {
+          id?: unknown;
+          description?: unknown;
+          images?: unknown;
+          video?: unknown;
+          voice?: unknown;
+        };
+        const cleanVoice =
+          entry.voice !== undefined && isEmptyAssetPlaceholder(entry.voice)
+            ? undefined
+            : entry.voice;
+        const cleanDesc =
+          typeof entry.description === 'string' && entry.description.trim() === ''
+            ? undefined
+            : entry.description;
+        if ('video' in entry && entry.video !== undefined) {
+          if (isEmptyAssetPlaceholder(entry.video)) return null;
+          return {
+            id: entry.id,
+            ...(cleanDesc !== undefined ? { description: cleanDesc } : {}),
+            video: entry.video,
+            ...(cleanVoice !== undefined ? { voice: cleanVoice } : {}),
+          };
+        }
+        if (Array.isArray(entry.images)) {
+          const images = entry.images.filter((img) => !isEmptyAssetPlaceholder(img));
+          if (images.length === 0) return null;
+          return {
+            id: entry.id,
+            ...(cleanDesc !== undefined ? { description: cleanDesc } : {}),
+            images,
+            ...(cleanVoice !== undefined ? { voice: cleanVoice } : {}),
+          };
+        }
+        return el;
+      })
+      .filter((el) => el !== null);
+    if (
+      kept.length !== input.elements.length ||
+      kept.length === 0 ||
+      JSON.stringify(kept) !== JSON.stringify(input.elements)
+    ) {
+      changed = true;
+      if (kept.length === 0) delete input.elements;
+      else input.elements = kept;
+    }
+  }
+
+  return changed ? { ...record, input } : value;
+}
+
 /** Validation and export use exactly the same canonical parser as admission. */
 export function validatePlaygroundRequest(
   value: unknown,
   catalog: Catalog,
   modelId: string,
 ): GenerateInput {
-  const request = parseGenerationRequest(value);
+  const request = parseGenerationRequest(sanitizeEmptyStructuredPlaceholders(value));
   if (request.modelId !== modelId)
     throw new Error(
       'Choose that exact model in the model picker before applying its settings. Your current form is unchanged.',

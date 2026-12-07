@@ -9,6 +9,8 @@ import {
 } from '@media-router/contracts/generation';
 import type { Operation } from '@media-router/contracts';
 import {
+  TTS_VOICE_PRESETS,
+  computeControlRouteCompatibility,
   exampleReferencePromptTokens,
   getAssetOperationShortcuts,
   getPlaygroundFields,
@@ -17,7 +19,12 @@ import {
   insertPromptToken,
   parseStructuredArgument,
   promptContainsReferenceToken,
+  resolveSmartDurationConstraint,
 } from '../apps/web/app/playground-fields';
+import {
+  pruneGenerationInput,
+  validatePlaygroundRequest,
+} from '../apps/web/app/playground-request';
 
 const operations: Operation[] = [
   'text-to-image',
@@ -390,5 +397,228 @@ describe('atomic compound field edits', () => {
         'reference-to-video',
       ]),
     ).toEqual([]);
+  });
+});
+
+describe('Smart-routing duration, schema-derived promptExpansion, TTS, compatibility & pruning', () => {
+  it('resolves smart-routing duration constraints across all 79 active-route video pairs', () => {
+    const videoOps: Operation[] = [
+      'text-to-video',
+      'image-to-video',
+      'reference-to-video',
+      'video-edit',
+      'video-extend',
+    ];
+    let activeDurationPairs = 0;
+
+    for (const modelId of generationModelIds) {
+      for (const operation of videoOps) {
+        const schema = getGenerationSchema(modelId, operation);
+        if (!schema || !('duration' in (schema.properties as object))) continue;
+        const activeRoutes = catalog.routes.filter(
+          (r) =>
+            r.modelId === modelId && r.status !== 'retired' && r.operations.includes(operation),
+        );
+        if (activeRoutes.length === 0) continue;
+        activeDurationPairs += 1;
+
+        const constraint = resolveSmartDurationConstraint({
+          modelId,
+          operation,
+          catalog,
+        });
+        expect(constraint).toBeDefined();
+        expect(constraint!.min).toBeGreaterThan(0);
+        expect(constraint!.max).toBeGreaterThanOrEqual(constraint!.min);
+
+        const fields = getPlaygroundFields(modelId, operation, undefined, activeRoutes);
+        const durationField = fields.find((f) => f.name === 'duration');
+        expect(durationField).toBeDefined();
+        if (constraint!.discreteValues) {
+          expect(durationField!.choices).toBeDefined();
+          expect(durationField!.choices!.length).toBeGreaterThan(0);
+        } else {
+          expect(durationField!.minimum).toBe(constraint!.min);
+          expect(durationField!.maximum).toBe(constraint!.max);
+        }
+      }
+    }
+    expect(activeDurationPairs).toBe(79);
+
+    // Mixed discrete/continuous model: minimax/h3-max
+    const h3MaxConstraint = resolveSmartDurationConstraint({
+      modelId: 'minimax/h3-max',
+      operation: 'reference-to-video',
+      catalog,
+    })!;
+    expect(h3MaxConstraint.min).toBe(0.92);
+    expect(h3MaxConstraint.max).toBe(15);
+    expect(h3MaxConstraint.integer).toBe(false);
+    expect(h3MaxConstraint.discreteValues).toBeUndefined();
+    expect(h3MaxConstraint.quickPills).toEqual([5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    expect(h3MaxConstraint.isUnionAcrossRoutes).toBe(true);
+    expect(h3MaxConstraint.supportsAuto).toBe(false);
+
+    // Auto duration model: bytedance/seedance-2.5
+    const seedanceFields = getPlaygroundFields('bytedance/seedance-2.5', 'text-to-video');
+    const seedanceDuration = seedanceFields.find((f) => f.name === 'duration')!;
+    expect(seedanceDuration.durationConstraint?.supportsAuto).toBe(true);
+    expect(seedanceDuration.choices).toContain('auto');
+  });
+
+  it('excludes source from aspectRatio on text-only operations and derives promptExpansion from schema', () => {
+    for (const modelId of generationModelIds) {
+      for (const op of ['text-to-image', 'text-to-video'] as const) {
+        const aspectField = getPlaygroundFields(modelId, op).find((f) => f.name === 'aspectRatio');
+        if (aspectField?.choices) {
+          expect(aspectField.choices).not.toContain('source');
+        }
+      }
+    }
+
+    const wanExpansion = getPlaygroundFields('alibaba/wan-3.0', 'text-to-video').find(
+      (f) => f.name === 'promptExpansion',
+    );
+    expect(wanExpansion?.promptExpansionType).toBe('boolean');
+    expect(wanExpansion?.choices).toEqual([true, false]);
+
+    const seedreamExpansion = getPlaygroundFields(
+      'bytedance/seedream-5.0-pro',
+      'text-to-image',
+    ).find((f) => f.name === 'promptExpansion');
+    expect(seedreamExpansion?.promptExpansionType).toBe('enum');
+    expect(seedreamExpansion?.choices).toEqual(['standard', 'fast']);
+  });
+
+  it('exposes audioMode, schema descriptions, TTS promotion, and voice presets', () => {
+    const klingAudio = getPlaygroundFields('kling/kling-4.0', 'text-to-video').find(
+      (f) => f.name === 'audio',
+    );
+    expect(klingAudio?.audioMode).toBe('always-on');
+
+    const seedanceAudio = getPlaygroundFields('bytedance/seedance-2.5', 'text-to-video').find(
+      (f) => f.name === 'audio',
+    );
+    expect(seedanceAudio?.audioMode).toBe('switchable');
+    expect(seedanceAudio?.description).toBeTruthy();
+
+    const openaiTts = getPlaygroundFields('openai/gpt-4o-mini-tts', 'text-to-speech');
+    const promptField = openaiTts.find((f) => f.name === 'prompt')!;
+    const voiceField = openaiTts.find((f) => f.name === 'voice')!;
+    const speedField = openaiTts.find((f) => f.name === 'speed')!;
+    expect(promptField.label).toBe('Text to speak');
+    expect(promptField.advanced).toBe(false);
+    expect(voiceField.advanced).toBe(false);
+    expect(speedField.advanced).toBe(false);
+    expect(voiceField.voicePresets).toEqual(TTS_VOICE_PRESETS['openai/gpt-4o-mini-tts']);
+
+    const minimaxTts = getPlaygroundFields('minimax/speech-02-hd', 'text-to-speech');
+    expect(minimaxTts.find((f) => f.name === 'voice')?.voicePresets).toContain('English_CalmWoman');
+    expect(minimaxTts.find((f) => f.name === 'speed')?.minimum).toBe(0.5);
+    expect(minimaxTts.find((f) => f.name === 'speed')?.maximum).toBe(2);
+  });
+
+  it('computes inline route compatibility counts across eligible routes', () => {
+    const seedreamCompat = computeControlRouteCompatibility({
+      modelId: 'bytedance/seedream-5.0-pro',
+      operation: 'text-to-image',
+      args: { prompt: 'Portrait', resolution: '2K' },
+    });
+    expect(seedreamCompat.totalEligible).toBe(5);
+    expect(seedreamCompat.byField.promptExpansion?.supportedCount).toBe(1);
+    expect(seedreamCompat.byField.resolution?.supportedCount).toBe(5);
+
+    const h3MaxCompat = computeControlRouteCompatibility({
+      modelId: 'minimax/h3-max',
+      operation: 'reference-to-video',
+      args: { prompt: 'Test', keyframes: [{ image: { url: 'https://example.com/a.png' } }] },
+    });
+    expect(h3MaxCompat.totalEligible).toBe(2);
+    expect(h3MaxCompat.byField.keyframes?.supportedCount).toBe(1);
+
+    const klingCompat = computeControlRouteCompatibility({
+      modelId: 'kling/kling-4.0',
+      operation: 'reference-to-video',
+      args: {
+        prompt: 'Test',
+        elements: Array.from({ length: 8 }, (_, idx) => ({
+          id: `El${idx + 1}`,
+          images: [{ url: 'https://example.com/a.png' }],
+        })),
+      },
+    });
+    expect(klingCompat.byField.elements?.supportedCount).toBeLessThan(klingCompat.totalEligible);
+
+    const fluxKleinCompat = computeControlRouteCompatibility({
+      modelId: 'bfl/flux-3-klein',
+      operation: 'text-to-image',
+      args: { prompt: 'Cube', promptExpansion: true },
+    });
+    expect(fluxKleinCompat.totalEligible).toBe(2);
+    expect(fluxKleinCompat.byField.promptExpansion?.supportedCount).toBe(1);
+
+    const nanoAutoCompat = computeControlRouteCompatibility({
+      modelId: 'google/nano-banana-2',
+      operation: 'text-to-image',
+      args: { prompt: 'Cube', aspectRatio: 'auto' },
+    });
+    expect(nanoAutoCompat.totalEligible).toBe(2);
+    expect(nanoAutoCompat.byField.aspectRatio?.supportedCount).toBe(1);
+
+    const seedreamAutoCompat = computeControlRouteCompatibility({
+      modelId: 'bytedance/seedream-5.0-pro',
+      operation: 'text-to-image',
+      args: { prompt: 'Cube', aspectRatio: 'auto' },
+    });
+    expect(seedreamAutoCompat.totalEligible).toBe(5);
+    expect(seedreamAutoCompat.byField.aspectRatio?.supportedCount).toBe(4);
+  });
+
+  it('prunes empty/conflicting structured arguments cleanly in pruneGenerationInput and validatePlaygroundRequest', () => {
+    const prunedSize = pruneGenerationInput({
+      prompt: 'Studio',
+      size: { width: 1024, height: 1024 },
+      resolution: '1K',
+      aspectRatio: '1:1',
+    });
+    expect(prunedSize).toEqual({
+      prompt: 'Studio',
+      size: { width: 1024, height: 1024 },
+    });
+
+    const prunedEmpty = pruneGenerationInput(
+      {
+        prompt: 'Video',
+        duration: 'auto',
+        size: { width: 0, height: 0 },
+        shots: [{ prompt: '   ', duration: 5 }],
+        keyframes: [{ image: { url: '' }, at: 'start' }],
+        elements: [
+          { id: 'Element1', images: [{ url: '' }] },
+          {
+            id: 'Element2',
+            description: '   ',
+            video: { assetKey: 'inputs/ws/clip.mp4' },
+            voice: { url: '' },
+          },
+        ],
+      },
+      { supportsAutoDuration: false },
+    );
+    expect(prunedEmpty).toEqual({
+      prompt: 'Video',
+      elements: [{ id: 'Element2', video: { assetKey: 'inputs/ws/clip.mp4' } }],
+    });
+
+    const validatedEmptyShot = validatePlaygroundRequest(
+      {
+        modelId: 'kling/kling-4.0',
+        operation: 'text-to-video',
+        input: { prompt: 'Multi-shot', shots: [{ prompt: '  ', duration: 0 }] },
+      },
+      catalog,
+      'kling/kling-4.0',
+    );
+    expect(validatedEmptyShot.input.shots).toBeUndefined();
   });
 });

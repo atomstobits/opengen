@@ -87,7 +87,7 @@ export interface OwnedAssetView {
   deletionPending: boolean;
 }
 
-export type OwnedAssetMediaPrefix = 'image/' | 'video/' | 'audio/';
+export type OwnedAssetMediaPrefix = 'image/' | 'video/' | 'audio/' | 'application/pdf';
 
 export interface OwnedAssetListQuery {
   state?: OwnedAssetState;

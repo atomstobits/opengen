@@ -109,3 +109,117 @@ export function consumePlaygroundPrefill(
     return null;
   }
 }
+
+export const COMPARISON_PREFILL_KEY = 'opengen.comparison.v1:prompt-prefill';
+const MAX_COMPARISON_PROMPT_LENGTH = 32_000;
+
+export interface ComparisonPromptHandoff {
+  prompt: string;
+  routeIds: [string, string];
+  workspaceId?: string;
+}
+
+function comparisonPrefillStorageKey(workspaceId?: string): string {
+  return workspaceId
+    ? `${COMPARISON_PREFILL_KEY}:${encodeURIComponent(workspaceId)}`
+    : COMPARISON_PREFILL_KEY;
+}
+
+/**
+ * Transfers a private comparison prompt through same-tab sessionStorage instead of
+ * embedding customer input in GET navigation URLs, browser history, or Referer headers.
+ */
+export function writeComparisonPromptHandoff(
+  handoff: ComparisonPromptHandoff,
+  storage: Storage | null = defaultStorage(),
+): void {
+  if (!storage) return;
+  const key = comparisonPrefillStorageKey(handoff.workspaceId);
+  try {
+    const prompt = handoff.prompt.trim().slice(0, MAX_COMPARISON_PROMPT_LENGTH);
+    if (!prompt) {
+      storage.removeItem(key);
+      return;
+    }
+    storage.setItem(
+      key,
+      JSON.stringify({
+        version: 1,
+        savedAt: Date.now(),
+        routeIds: handoff.routeIds,
+        prompt,
+      }),
+    );
+  } catch {
+    /* Storage is optional for private tab handoff. */
+  }
+}
+
+export function clearComparisonPromptHandoff(
+  workspaceId?: string,
+  storage: Storage | null = defaultStorage(),
+): void {
+  if (!storage) return;
+  try {
+    storage.removeItem(comparisonPrefillStorageKey(workspaceId));
+    if (workspaceId) storage.removeItem(COMPARISON_PREFILL_KEY);
+  } catch {
+    /* Storage is optional. */
+  }
+}
+
+export function consumeComparisonPromptHandoff(
+  {
+    routeIds,
+    workspaceId,
+  }: {
+    routeIds?: readonly [string, string];
+    workspaceId?: string;
+  } = {},
+  storage: Storage | null = defaultStorage(),
+): string | null {
+  if (!storage) return null;
+  const keys = workspaceId
+    ? [comparisonPrefillStorageKey(workspaceId), COMPARISON_PREFILL_KEY]
+    : [COMPARISON_PREFILL_KEY];
+  for (const key of keys) {
+    try {
+      const raw = storage.getItem(key);
+      if (!raw) continue;
+      const parsed: unknown = JSON.parse(raw);
+      if (
+        !parsed ||
+        typeof parsed !== 'object' ||
+        (parsed as { version?: unknown }).version !== 1 ||
+        typeof (parsed as { savedAt?: unknown }).savedAt !== 'number' ||
+        typeof (parsed as { prompt?: unknown }).prompt !== 'string' ||
+        !Array.isArray((parsed as { routeIds?: unknown }).routeIds) ||
+        (parsed as { routeIds: unknown[] }).routeIds.length !== 2
+      ) {
+        storage.removeItem(key);
+        continue;
+      }
+      const age = Date.now() - (parsed as { savedAt: number }).savedAt;
+      if (age < 0 || age > PLAYGROUND_PREFILL_TTL_MS) {
+        storage.removeItem(key);
+        continue;
+      }
+      const savedRoutes = (parsed as { routeIds: unknown[] }).routeIds;
+      if (routeIds && (savedRoutes[0] !== routeIds[0] || savedRoutes[1] !== routeIds[1])) {
+        continue;
+      }
+      storage.removeItem(key);
+      const prompt = (parsed as { prompt: string }).prompt
+        .trim()
+        .slice(0, MAX_COMPARISON_PROMPT_LENGTH);
+      if (prompt) return prompt;
+    } catch {
+      try {
+        storage.removeItem(key);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  return null;
+}

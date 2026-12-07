@@ -1,0 +1,480 @@
+import { afterAll, describe, expect, it } from 'vitest';
+import { build } from 'esbuild';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { catalog, planGeneration } from '@media-router/catalog';
+import type { RouteMetrics } from '@media-router/contracts';
+import { initialPlaygroundRequest } from '../apps/web/app/playground-request';
+
+const testDir = dirname(fileURLToPath(import.meta.url));
+const ossDir = resolve(testDir, '..');
+const requireFromTest = createRequire(import.meta.url);
+const nodeModulesDir = dirname(dirname(requireFromTest.resolve('react/package.json')));
+const temporary = await mkdtemp(join(nodeModulesDir, '.playground-pricing-pill-'));
+const entry = join(temporary, 'pricing.cjs');
+
+await build({
+  stdin: {
+    contents: `
+      export {
+        PlaygroundPricing,
+        computePlaygroundCostSummary,
+        resolveCompareCheapestVsFastest,
+        formatEstimatedCostUsd,
+      } from './apps/web/app/playground-pricing';
+      export {
+        writeComparisonPromptHandoff,
+        consumeComparisonPromptHandoff,
+      } from './apps/web/app/playground-prefill';
+    `,
+    resolveDir: ossDir,
+    loader: 'tsx',
+  },
+  outfile: entry,
+  bundle: true,
+  platform: 'node',
+  format: 'cjs',
+  target: 'node22',
+  jsx: 'automatic',
+  external: ['react', 'react-dom', 'react/jsx-runtime', 'next/link', 'next/navigation'],
+  loader: { '.css': 'empty' },
+  alias: {
+    '@media-router/contracts': resolve(ossDir, 'packages/contracts/src/index.ts'),
+    '@media-router/contracts/generation': resolve(ossDir, 'packages/contracts/src/generation.ts'),
+    '@media-router/contracts/route-helpers': resolve(
+      ossDir,
+      'packages/contracts/src/route-helpers.ts',
+    ),
+    '@media-router/contracts/zod-browser': resolve(ossDir, 'packages/contracts/src/zod-browser.ts'),
+    '@media-router/catalog': resolve(ossDir, 'packages/catalog/src/index.ts'),
+    '@media-router/catalog/route-order': resolve(ossDir, 'packages/catalog/src/route-order.ts'),
+    '@media-router/catalog/rate-units': resolve(ossDir, 'packages/catalog/src/rate-units.ts'),
+  },
+});
+
+const {
+  PlaygroundPricing,
+  computePlaygroundCostSummary,
+  resolveCompareCheapestVsFastest,
+  formatEstimatedCostUsd,
+  writeComparisonPromptHandoff,
+  consumeComparisonPromptHandoff,
+} = requireFromTest(entry) as typeof import('../apps/web/app/playground-pricing') &
+  typeof import('../apps/web/app/playground-prefill');
+
+afterAll(() => rm(temporary, { recursive: true, force: true }));
+
+function makeMetric(
+  routeId: string,
+  p50CompletionMs: number,
+  sampleCount: number = 12,
+): RouteMetrics {
+  return {
+    routeId,
+    sampleCount,
+    succeeded: sampleCount,
+    failed: 0,
+    technicalSuccessRate: 1,
+    p50CompletionMs,
+    p75CompletionMs: p50CompletionMs * 1.15,
+    p90CompletionMs: p50CompletionMs * 1.3,
+    p95CompletionMs: p50CompletionMs * 1.4,
+    p99CompletionMs: p50CompletionMs * 1.6,
+    windowHours: 24,
+    configuration: { operation: 'text-to-image' },
+  };
+}
+
+describe('Live Cost & Savings Pill (catalog-derived only)', () => {
+  it('matches planGeneration estimatedCostMicros and computes cross-provider savings percentage', () => {
+    const wanRoutes = catalog.routes.filter(
+      (route) => route.modelId === 'alibaba/wan-3.0' && route.status !== 'retired',
+    );
+    const input = {
+      prompt: 'Morning espresso pour in macro light',
+      resolution: '720p',
+      duration: 5,
+      aspectRatio: '16:9',
+    };
+    const plan = planGeneration(
+      { modelId: 'alibaba/wan-3.0', operation: 'text-to-video', input },
+      { executableRouteIds: wanRoutes.map((r) => r.id) },
+    );
+    const expectedSelected = plan.candidates.find((c) => c.routeId === plan.selectedRouteId)!;
+    const expectedHighest = Math.max(
+      ...plan.candidates
+        .filter((c) => c.estimatedCostMicros !== null)
+        .map((c) => c.estimatedCostMicros!),
+    );
+    const expectedSavings = Math.round(
+      ((expectedHighest - expectedSelected.estimatedCostMicros!) / expectedHighest) * 100,
+    );
+
+    const summary = computePlaygroundCostSummary({
+      modelId: 'alibaba/wan-3.0',
+      operation: 'text-to-video',
+      routes: wanRoutes,
+      input,
+      catalog,
+    });
+    expect(summary.estimatedCostMicros).toBe(expectedSelected.estimatedCostMicros);
+    expect(summary.maxAlternativeMicros).toBe(expectedHighest);
+    expect(summary.savingsPercent).toBe(expectedSavings);
+    expect(summary.highestProviderName).toBeTruthy();
+
+    // Scaling by duration=10 should scale cost exactly like planGeneration
+    const input10 = { ...input, duration: 10 };
+    const plan10 = planGeneration(
+      { modelId: 'alibaba/wan-3.0', operation: 'text-to-video', input: input10 },
+      { executableRouteIds: wanRoutes.map((r) => r.id) },
+    );
+    const summary10 = computePlaygroundCostSummary({
+      modelId: 'alibaba/wan-3.0',
+      operation: 'text-to-video',
+      routes: wanRoutes,
+      input: input10,
+      catalog,
+    });
+    expect(summary10.estimatedCostMicros).toBe(
+      plan10.candidates.find((c) => c.routeId === plan10.selectedRouteId)?.estimatedCostMicros,
+    );
+  });
+
+  it('reports unpriced mode cleanly when planGeneration returns null estimate', () => {
+    const wanRoutes = catalog.routes.filter(
+      (route) => route.modelId === 'alibaba/wan-3.0' && route.status !== 'retired',
+    );
+    const summary = computePlaygroundCostSummary({
+      modelId: 'alibaba/wan-3.0',
+      operation: 'text-to-video',
+      routes: wanRoutes,
+      input: {
+        prompt: 'Thinking mode test',
+        resolution: '720p',
+        duration: 'auto',
+        aspectRatio: '16:9',
+      },
+      catalog,
+    });
+    expect(summary.estimatedCostMicros).toBeNull();
+    expect(summary.savingsPercent).toBeNull();
+
+    const model = catalog.models.find((m) => m.id === 'alibaba/wan-3.0')!;
+    const draft = initialPlaygroundRequest(model, wanRoutes, undefined, 'text-to-video');
+    draft.input.prompt = 'Thinking mode test';
+    draft.input.duration = 'auto';
+    const html = renderToStaticMarkup(
+      createElement(PlaygroundPricing, {
+        catalog,
+        model,
+        routes: wanRoutes,
+        draft,
+        job: null,
+        readiness: 'Ready',
+        mobileStatus: 'Ready',
+        busy: false,
+        canGenerate: true,
+        onGenerate: () => {},
+        error: '',
+      }),
+    );
+    expect(html).toContain('Unpriced mode — inspect route table');
+  });
+
+  it('renders Est. $X.XXXX and Save X% vs. provider pill next to Generate', () => {
+    const model = catalog.models.find((m) => m.id === 'bytedance/seedream-5.5')!;
+    const routes = catalog.routes.filter(
+      (route) => route.modelId === model.id && route.status !== 'retired',
+    );
+    const draft = initialPlaygroundRequest(model, routes, undefined, 'text-to-image');
+    draft.input.prompt = 'Editorial linen blazer portrait';
+
+    const summary = computePlaygroundCostSummary({
+      modelId: model.id,
+      operation: 'text-to-image',
+      routes,
+      input: draft.input,
+      catalog,
+    });
+    expect(summary.estimatedCostMicros).toBe(20_000);
+    expect(summary.savingsPercent).toBe(33);
+    expect(summary.highestProviderName).toBe('fal');
+
+    const html = renderToStaticMarkup(
+      createElement(PlaygroundPricing, {
+        catalog,
+        model,
+        routes,
+        draft,
+        job: null,
+        readiness: 'Ready',
+        mobileStatus: 'Ready',
+        busy: false,
+        canGenerate: true,
+        onGenerate: () => {},
+        error: '',
+      }),
+    );
+    expect(html).toContain(`Est. ${formatEstimatedCostUsd(20_000)}`);
+    expect(html).toContain('Save 33% vs. fal');
+  });
+
+  it('displays Est. $X.XXXX and Save X% immediately on initialPlaygroundRequest without prompt (except TTS)', () => {
+    const seedream = catalog.models.find((m) => m.id === 'bytedance/seedream-5.5')!;
+    const seedreamRoutes = catalog.routes.filter(
+      (route) => route.modelId === seedream.id && route.status !== 'retired',
+    );
+    const initialImageDraft = initialPlaygroundRequest(
+      seedream,
+      seedreamRoutes,
+      undefined,
+      'text-to-image',
+    );
+    expect(initialImageDraft.input.prompt).toBeUndefined();
+
+    const imageSummary = computePlaygroundCostSummary({
+      modelId: seedream.id,
+      operation: 'text-to-image',
+      routes: seedreamRoutes,
+      input: initialImageDraft.input,
+      catalog,
+    });
+    expect(imageSummary.estimatedCostMicros).toBe(20_000);
+    expect(imageSummary.savingsPercent).toBe(33);
+    expect(imageSummary.highestProviderName).toBe('fal');
+
+    const html = renderToStaticMarkup(
+      createElement(PlaygroundPricing, {
+        catalog,
+        model: seedream,
+        routes: seedreamRoutes,
+        draft: initialImageDraft,
+        job: null,
+        readiness: 'Ready',
+        mobileStatus: 'Ready',
+        busy: false,
+        canGenerate: false,
+        onGenerate: () => {},
+        error: '',
+      }),
+    );
+    expect(html).toContain(`Est. ${formatEstimatedCostUsd(20_000)}`);
+    expect(html).toContain('Save 33% vs. fal');
+
+    const tts = catalog.models.find((m) => m.id === 'minimax/speech-02-hd')!;
+    const ttsRoutes = catalog.routes.filter(
+      (route) => route.modelId === tts.id && route.status !== 'retired',
+    );
+    const initialTtsDraft = initialPlaygroundRequest(tts, ttsRoutes, undefined, 'text-to-speech');
+    const ttsSummary = computePlaygroundCostSummary({
+      modelId: tts.id,
+      operation: 'text-to-speech',
+      routes: ttsRoutes,
+      input: initialTtsDraft.input,
+      catalog,
+    });
+    expect(ttsSummary.estimatedCostMicros).toBeNull();
+  });
+});
+
+describe('Compare Cheapest vs. Fastest route resolution', () => {
+  it('picks cheapest vs fastest measured route on active model when >= 2 routes have >= 5 samples', () => {
+    const model = catalog.models.find((m) => m.id === 'bytedance/seedream-5.5')!;
+    const routes = catalog.routes.filter(
+      (route) => route.modelId === model.id && route.status !== 'retired',
+    );
+    const metrics: RouteMetrics[] = [
+      makeMetric('byteplus-modelark-ap-southeast-1/bytedance-seedream-5.5', 4200, 10),
+      makeMetric('fal-undisclosed/bytedance-seedream-5.5', 1650, 18),
+    ];
+
+    const resolved = resolveCompareCheapestVsFastest({
+      modelId: model.id,
+      operation: 'text-to-image',
+      routes,
+      metrics,
+      input: { prompt: 'Studio portrait', resolution: '1K', aspectRatio: '3:4' },
+      catalog,
+    });
+    expect(resolved.available).toBe(true);
+    expect(resolved.mode).toBe('fastest');
+    expect(resolved.label).toBe('Compare Cheapest vs. Fastest ↗');
+    expect(resolved.cheapestRouteId).toBe(
+      'byteplus-modelark-ap-southeast-1/bytedance-seedream-5.5',
+    );
+    expect(resolved.fastestRouteId).toBe('fal-undisclosed/bytedance-seedream-5.5');
+    expect(resolved.fastestP50Ms).toBe(1650);
+    expect(resolved.href).toContain('/playground/compare?');
+    expect(resolved.href).not.toContain('prompt=');
+    expect(resolved.href).not.toContain('Studio');
+    expect(resolved.href).toContain(
+      encodeURIComponent(
+        'byteplus-modelark-ap-southeast-1/bytedance-seedream-5.5,fal-undisclosed/bytedance-seedream-5.5',
+      ),
+    );
+    expect(resolved.href).toContain('settings=');
+
+    // Private prompt transfers through workspace-scoped tab sessionStorage, never GET URLs
+    const store = new Map<string, string>();
+    const fakeStorage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        store.set(key, value);
+      },
+      removeItem: (key: string) => {
+        store.delete(key);
+      },
+    } as unknown as Storage;
+    writeComparisonPromptHandoff(
+      {
+        prompt: 'Private studio portrait prompt',
+        routeIds: [resolved.cheapestRouteId!, resolved.fastestRouteId!],
+        workspaceId: 'ws-alpha',
+      },
+      fakeStorage,
+    );
+    expect(
+      consumeComparisonPromptHandoff(
+        {
+          routeIds: [resolved.cheapestRouteId!, resolved.fastestRouteId!],
+          workspaceId: 'ws-other',
+        },
+        fakeStorage,
+      ),
+    ).toBeNull();
+    expect(
+      consumeComparisonPromptHandoff(
+        {
+          routeIds: [resolved.cheapestRouteId!, resolved.fastestRouteId!],
+          workspaceId: 'ws-alpha',
+        },
+        fakeStorage,
+      ),
+    ).toBe('Private studio portrait prompt');
+    expect(
+      consumeComparisonPromptHandoff(
+        {
+          routeIds: [resolved.cheapestRouteId!, resolved.fastestRouteId!],
+          workspaceId: 'ws-alpha',
+        },
+        fakeStorage,
+      ),
+    ).toBeNull();
+  });
+
+  it('pairs single-route T2I model with fastest catalog text-to-image route when telemetry exists', () => {
+    const routes = catalog.routes.filter(
+      (route) => route.modelId === 'bfl/flux-3-klein' && route.status !== 'retired',
+    );
+    const metrics: RouteMetrics[] = [
+      makeMetric('bfl-undisclosed/bfl-flux-3-klein', 3200, 9),
+      makeMetric('byteplus-modelark-ap-southeast-1/bytedance-seedream-5.0-flash', 950, 20),
+      makeMetric('fal-undisclosed/bytedance-seedream-5.5', 1500, 15),
+    ];
+
+    const resolved = resolveCompareCheapestVsFastest({
+      modelId: 'bfl/flux-3-klein',
+      operation: 'text-to-image',
+      routes,
+      metrics,
+      input: { prompt: 'Apothecary bottle' },
+      catalog,
+    });
+    expect(resolved.available).toBe(true);
+    expect(resolved.mode).toBe('fastest');
+    expect(resolved.cheapestRouteId).toBe('bfl-undisclosed/bfl-flux-3-klein');
+    expect(resolved.fastestRouteId).toBe(
+      'byteplus-modelark-ap-southeast-1/bytedance-seedream-5.0-flash',
+    );
+  });
+
+  it('falls back honestly to Compare Cheapest vs. Alternate when < 2 routes have >= 5 latency samples', () => {
+    const model = catalog.models.find((m) => m.id === 'bytedance/seedream-5.5')!;
+    const routes = catalog.routes.filter(
+      (route) => route.modelId === model.id && route.status !== 'retired',
+    );
+    const insufficientMetrics: RouteMetrics[] = [
+      makeMetric('byteplus-modelark-ap-southeast-1/bytedance-seedream-5.5', 1200, 3), // < 5 samples
+      makeMetric('fal-undisclosed/bytedance-seedream-5.5', 1650, 8),
+    ];
+
+    const resolved = resolveCompareCheapestVsFastest({
+      modelId: model.id,
+      operation: 'text-to-image',
+      routes,
+      metrics: insufficientMetrics,
+      input: { prompt: 'Studio portrait' },
+      catalog,
+    });
+    expect(resolved.available).toBe(true);
+    expect(resolved.mode).toBe('alternate');
+    expect(resolved.label).toBe('Compare Cheapest vs. Alternate ↗');
+    expect(resolved.fastestP50Ms).toBeNull();
+    expect(resolved.sampledCount).toBe(1);
+
+    const draft = initialPlaygroundRequest(model, routes, undefined, 'text-to-image');
+    draft.input.prompt = 'Studio portrait';
+    const html = renderToStaticMarkup(
+      createElement(PlaygroundPricing, {
+        catalog,
+        model,
+        routes,
+        draft,
+        job: null,
+        readiness: 'Ready',
+        mobileStatus: 'Ready',
+        busy: false,
+        canGenerate: true,
+        onGenerate: () => {},
+        metrics: insufficientMetrics,
+        error: '',
+      }),
+    );
+    expect(html).toContain('Compare Cheapest vs. Alternate ↗');
+    expect(html).not.toContain('Compare Cheapest vs. Fastest ↗');
+  });
+
+  it('excludes routes with sampleCount >= 5 when succeeded < 5 in resolveCompareCheapestVsFastest', () => {
+    const model = catalog.models.find((m) => m.id === 'bytedance/seedream-5.5')!;
+    const routes = catalog.routes.filter(
+      (route) => route.modelId === model.id && route.status !== 'retired',
+    );
+    const mostlyFailedMetrics: RouteMetrics[] = [
+      {
+        ...makeMetric('byteplus-modelark-ap-southeast-1/bytedance-seedream-5.5', 1200, 10),
+        succeeded: 2,
+        failed: 8,
+      },
+      makeMetric('fal-undisclosed/bytedance-seedream-5.5', 1650, 8),
+    ];
+
+    const resolved = resolveCompareCheapestVsFastest({
+      modelId: model.id,
+      operation: 'text-to-image',
+      routes,
+      metrics: mostlyFailedMetrics,
+      input: { prompt: 'Studio portrait' },
+      catalog,
+    });
+    expect(resolved.mode).toBe('alternate');
+    expect(resolved.sampledCount).toBe(1);
+    expect(resolved.fastestP50Ms).toBeNull();
+  });
+
+  it('marks compare unavailable for non-text-to-image operations', () => {
+    const resolved = resolveCompareCheapestVsFastest({
+      modelId: 'alibaba/wan-3.0',
+      operation: 'text-to-video',
+      metrics: [],
+      input: { prompt: 'Espresso pour' },
+      catalog,
+    });
+    expect(resolved.available).toBe(false);
+    expect(resolved.mode).toBe('unavailable');
+    expect(resolved.title).toContain('text-to-image');
+  });
+});

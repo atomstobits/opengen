@@ -26,7 +26,7 @@ JSON
 
 Read the effective common/model schema, required roles, resolution/duration/aspect-ratio enums, reference counts and route-specific limits. Use its schema-derived example as the starting point; replace placeholders before submitting. This walkthrough uses one first frame, five seconds and 720p. Select a route that supports all three; do not infer support for another model or region. Endpoint region is distinct from inference scope and residency.
 
-The upload service accepts PNG/JPEG/WebP images, MP4/WebM video and supported MPEG/WAV/Ogg/FLAC/MP4/WebM audio up to 100 MiB. Individual models/routes may impose stricter roles, bytes, geometry or duration limits; upload acceptance does not establish model support. Completion freezes actual bytes and records type, size and SHA-256 with bounded container checks; it does not establish full decoded conformance. Require the returned `state: "ready"` before using its owned key. Prepare a valid image you own or have permission to use and inspect it locally. Do not upload credentials, private logs or unrelated files.
+The upload service accepts PNG/JPEG/WebP images, MP4/WebM video, supported MPEG/WAV/Ogg/FLAC/MP4/WebM audio, and PDF documents up to 100 MiB. Individual models/routes may impose stricter roles, bytes, geometry or duration limits; upload acceptance does not establish model support. Completion freezes actual bytes and records type, size and SHA-256 with bounded container checks; it does not establish full decoded conformance. Require the returned `state: "ready"` before using its owned key. Prepare a valid image you own or have permission to use and inspect it locally. Do not upload credentials, private logs or unrelated files.
 
 ## 3. Upload privately and complete ownership checks
 

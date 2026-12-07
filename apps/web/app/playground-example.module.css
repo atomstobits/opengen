@@ -48,6 +48,8 @@
   border-radius: 6px;
   padding: 12px;
   background: var(--canvas);
+  display: grid;
+  gap: 10px;
 }
 
 .media {
@@ -55,7 +57,7 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   max-width: 440px;
-  margin: 0 0 12px;
+  margin: 0;
 }
 
 .media figure {
@@ -83,23 +85,39 @@
   background: var(--canvas);
 }
 
+.media audio {
+  display: block;
+  width: 100%;
+}
+
+.starterCard {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--line-subtle);
+  background: var(--surface);
+}
+
 .settings {
   width: fit-content;
   max-width: 100%;
-  padding: 6px 10px;
+  margin: 0;
+  padding: 5px 10px;
   border: 1px solid rgba(246, 243, 236, 0.2);
-  border-radius: 6px;
-  background: rgba(246, 243, 236, 0.1);
+  border-radius: 5px;
+  background: rgba(246, 243, 236, 0.08);
   color: var(--ink);
   font-family: var(--mono);
-  font-size: 13px;
-  line-height: 1.55;
+  font-size: 12.5px;
+  line-height: 1.45;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 
 .prompt {
-  font-size: 15px;
+  margin: 0;
+  font-size: 14.5px;
   line-height: 1.55;
   max-width: 68ch;
   color: var(--ink);
@@ -107,8 +125,9 @@
 
 .source,
 .action p {
+  margin: 0;
   color: var(--muted);
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.55;
   max-width: 68ch;
 }

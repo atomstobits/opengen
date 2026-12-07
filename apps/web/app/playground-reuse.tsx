@@ -2,15 +2,21 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { getModelRoutes } from '@media-router/catalog';
-import type {
-  Catalog,
-  GenerateInput,
-  GenerationArguments,
-  Operation,
-  OutputAsset,
-  Route,
+import {
+  resolveCatalogRoute,
+  type Catalog,
+  type GenerateInput,
+  type GenerationArguments,
+  type Job,
+  type Operation,
+  type OutputAsset,
+  type Route,
 } from '@media-router/contracts';
-import { getGenerationDefinition } from '@media-router/contracts/generation';
+import {
+  getGenerationDefinition,
+  getGenerationSchema,
+  validateGenerationInput,
+} from '@media-router/contracts/generation';
 import { eligibleReuseRoutes, initialPlaygroundRequest } from './playground-request';
 import { formatRouteLabel, routeIdentity } from './route-identity';
 import styles from './private-playground.module.css';
@@ -21,6 +27,16 @@ type Destination = {
   label: string;
   type: 'image' | 'video' | 'audio';
 };
+
+export type QuickChainAction = {
+  id: 'edit-image' | 'animate-video' | 'upscale' | 'remove-bg' | 'extend-video' | 'edit-video';
+  label: string;
+  operation: Operation;
+  field: 'firstFrame' | 'sourceVideo' | 'references';
+  mediaType: 'image' | 'video';
+  targetModelId: string;
+};
+
 export function reuseDestinations(
   modelId: string,
   routes: Route[],
@@ -80,6 +96,609 @@ export function reuseDestinations(
       });
     return destinations;
   });
+}
+
+function findQuickChainModel(
+  catalog: Catalog,
+  preferredModelId: string,
+  operation: Operation,
+  requiredField: 'firstFrame' | 'sourceVideo' | 'references',
+  mediaType: 'image' | 'video',
+  explicitDefaultModelId?: string,
+): string | null {
+  const supports = (modelId: string) => {
+    const activeRoutes = getModelRoutes(modelId, catalog).filter(
+      (route) => route.status !== 'retired' && route.operations.includes(operation),
+    );
+    if (!activeRoutes.length) return false;
+    const def = getGenerationDefinition(modelId, operation);
+    if (!def) return false;
+    const fields = new Set([...def.commonArguments, ...def.modelSpecificArguments]);
+    if (!fields.has(requiredField)) return false;
+    if (requiredField === 'firstFrame') return def.capabilities.frames.first;
+    if (requiredField === 'references')
+      return def.capabilities.references.types.includes(mediaType);
+    return true;
+  };
+  if (supports(preferredModelId)) return preferredModelId;
+  if (explicitDefaultModelId && supports(explicitDefaultModelId)) return explicitDefaultModelId;
+  return catalog.models.find((m) => supports(m.id))?.id ?? null;
+}
+
+export function quickChainActionsForOutput(
+  outputMediaType: string,
+  sourceModelId: string,
+  catalog: Catalog,
+): QuickChainAction[] {
+  const actions: QuickChainAction[] = [];
+  if (outputMediaType.startsWith('image/')) {
+    const editModel = findQuickChainModel(
+      catalog,
+      sourceModelId,
+      'image-edit',
+      'references',
+      'image',
+    );
+    if (editModel) {
+      actions.push({
+        id: 'edit-image',
+        label: 'Edit image',
+        operation: 'image-edit',
+        field: 'references',
+        mediaType: 'image',
+        targetModelId: editModel,
+      });
+    }
+    const videoModel = findQuickChainModel(
+      catalog,
+      sourceModelId,
+      'image-to-video',
+      'firstFrame',
+      'image',
+      'bytedance/seedance-2.5',
+    );
+    if (videoModel) {
+      actions.push({
+        id: 'animate-video',
+        label: 'Animate to video',
+        operation: 'image-to-video',
+        field: 'firstFrame',
+        mediaType: 'image',
+        targetModelId: videoModel,
+      });
+    }
+    const upscaleModel = findQuickChainModel(
+      catalog,
+      sourceModelId,
+      'image-upscale',
+      'references',
+      'image',
+      'clarity/clarity-upscaler',
+    );
+    if (upscaleModel) {
+      actions.push({
+        id: 'upscale',
+        label: 'Upscale',
+        operation: 'image-upscale',
+        field: 'references',
+        mediaType: 'image',
+        targetModelId: upscaleModel,
+      });
+    }
+    const removeBgModel = findQuickChainModel(
+      catalog,
+      sourceModelId,
+      'background-remove',
+      'references',
+      'image',
+      'bria/remove-background',
+    );
+    if (removeBgModel) {
+      actions.push({
+        id: 'remove-bg',
+        label: 'Remove background',
+        operation: 'background-remove',
+        field: 'references',
+        mediaType: 'image',
+        targetModelId: removeBgModel,
+      });
+    }
+  } else if (outputMediaType.startsWith('video/')) {
+    const extendModel = findQuickChainModel(
+      catalog,
+      sourceModelId,
+      'video-extend',
+      'sourceVideo',
+      'video',
+      'bytedance/seedance-2.5',
+    );
+    if (extendModel) {
+      actions.push({
+        id: 'extend-video',
+        label: 'Extend video',
+        operation: 'video-extend',
+        field: 'sourceVideo',
+        mediaType: 'video',
+        targetModelId: extendModel,
+      });
+    }
+    const editVideoModel = findQuickChainModel(
+      catalog,
+      sourceModelId,
+      'video-edit',
+      'sourceVideo',
+      'video',
+      'bytedance/seedance-2.5',
+    );
+    if (editVideoModel) {
+      actions.push({
+        id: 'edit-video',
+        label: 'Edit video',
+        operation: 'video-edit',
+        field: 'sourceVideo',
+        mediaType: 'video',
+        targetModelId: editVideoModel,
+      });
+    }
+  }
+  return actions;
+}
+
+export async function registerJobOutputAsOwnedAsset({
+  sourceJobId,
+  outputIndex,
+  expectedMediaPrefix,
+  recoveryNamespace,
+  expectedHeaders,
+  fetchFn = fetch,
+}: {
+  sourceJobId: string;
+  outputIndex: number;
+  expectedMediaPrefix: 'image/' | 'video/' | 'audio/';
+  recoveryNamespace: string;
+  expectedHeaders: Record<string, string>;
+  fetchFn?: typeof fetch;
+}): Promise<{ assetKey: string; expiresAt: string | null; mediaType: string }> {
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(JSON.stringify([recoveryNamespace, sourceJobId, outputIndex])),
+  );
+  const key = `browser-reuse-${Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+  const response = await fetchFn('/api/assets', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'idempotency-key': key, ...expectedHeaders },
+    body: JSON.stringify({ source: 'job_output', sourceJobId, outputIndex }),
+  });
+  const body = await response.json();
+  if (!response.ok) {
+    throw new Error(
+      typeof body?.error === 'string'
+        ? body.error
+        : (body?.error?.message ?? 'This output is unavailable for owned input reuse.'),
+    );
+  }
+  const asset = body.data ?? body;
+  if (
+    asset.state !== 'ready' ||
+    typeof asset.assetKey !== 'string' ||
+    !asset.assetKey ||
+    asset.assetKey.length > 300 ||
+    typeof asset.mediaType !== 'string' ||
+    !asset.mediaType.startsWith(expectedMediaPrefix) ||
+    asset.deletionPending !== false ||
+    (asset.expiresAt !== null &&
+      (typeof asset.expiresAt !== 'string' ||
+        !Number.isFinite(Date.parse(asset.expiresAt)) ||
+        Date.parse(asset.expiresAt) <= Date.now()))
+  ) {
+    throw new Error(
+      `Owned input is ${asset.state ?? 'unverified'}. It cannot be used until ready and unexpired.`,
+    );
+  }
+  return {
+    assetKey: asset.assetKey,
+    expiresAt: asset.expiresAt ?? null,
+    mediaType: asset.mediaType,
+  };
+}
+
+export const normalizePayMode = (mode: GenerateInput['billing']): GenerateInput['billing'] =>
+  mode === 'byok' ? 'byok' : mode === 'managed' ? 'managed' : undefined;
+
+export function describeRoutingRestrictions(routing?: GenerateInput['routing']): string {
+  if (!routing) return 'routing filters';
+  const parts: string[] = [];
+  if (routing.modelIds?.length) parts.push(`models (${routing.modelIds.join(', ')})`);
+  if (routing.providerIds?.length) parts.push(`providers (${routing.providerIds.join(', ')})`);
+  if (routing.deploymentIds?.length)
+    parts.push(`deployments (${routing.deploymentIds.join(', ')})`);
+  if (routing.endpointRegions?.length)
+    parts.push(`endpoint regions (${routing.endpointRegions.join(', ')})`);
+  if (routing.processingRegions?.length)
+    parts.push(`processing regions (${routing.processingRegions.join(', ')})`);
+  if (routing.processingScopes?.length)
+    parts.push(`processing scopes (${routing.processingScopes.join(', ')})`);
+  if (routing.authorOnly) parts.push('official providers only');
+  if (routing.fidelity === 'native') parts.push('native fidelity only');
+  return parts.length ? parts.join(', ') : 'routing filters';
+}
+
+const CROSS_OPERATION_RESET_KEYS = new Set<string>([
+  'firstFrame',
+  'lastFrame',
+  'sourceVideo',
+  'references',
+  'mask',
+  'targetAudio',
+  'keyframes',
+  'shots',
+  'draft',
+  'draftJobId',
+]);
+
+function normalizeInputForDestinationOperation({
+  modelId,
+  operation,
+  sourceInput,
+  sameOperation,
+  attach,
+}: {
+  modelId: string;
+  operation: Operation;
+  sourceInput: GenerationArguments;
+  sameOperation: boolean;
+  attach: (input: GenerationArguments) => void;
+}): GenerationArguments {
+  const definition = getGenerationDefinition(modelId, operation);
+  if (!definition) {
+    const fallback: GenerationArguments = { ...sourceInput };
+    attach(fallback);
+    return fallback;
+  }
+
+  const allowed = new Set<string>([
+    ...definition.commonArguments,
+    ...definition.modelSpecificArguments,
+  ]);
+  const schema = getGenerationSchema(modelId, operation);
+  const schemaProps =
+    schema && typeof schema === 'object' && 'properties' in schema && schema.properties
+      ? (schema.properties as Record<string, { enum?: unknown[] }>)
+      : {};
+
+  const filtered: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(sourceInput)) {
+    if (value === undefined || !allowed.has(key)) continue;
+    if (!sameOperation && CROSS_OPERATION_RESET_KEYS.has(key)) continue;
+
+    if (key === 'resolution') {
+      if (!definition.capabilities.resolutions.includes(String(value))) continue;
+    } else if (key === 'aspectRatio') {
+      if (
+        ((operation === 'text-to-image' || operation === 'text-to-video') && value === 'source') ||
+        !definition.capabilities.aspectRatios.includes(String(value))
+      ) {
+        continue;
+      }
+    } else if (key === 'duration') {
+      const durCaps = definition.capabilities.duration;
+      if (!durCaps) continue;
+      if (value === 'auto') {
+        if (!durCaps.auto) continue;
+      } else if (
+        typeof value !== 'number' ||
+        value < durCaps.minimum ||
+        value > durCaps.maximum ||
+        (durCaps.integer && !Number.isInteger(value))
+      ) {
+        continue;
+      }
+    } else if (key === 'audio') {
+      if (
+        definition.capabilities.audio === 'unsupported' ||
+        definition.capabilities.audio === 'unverified' ||
+        (value === false && definition.capabilities.audio === 'always-on')
+      ) {
+        continue;
+      }
+    } else if (key === 'quality') {
+      if (
+        definition.capabilities.quality &&
+        !definition.capabilities.quality.includes(String(value))
+      ) {
+        continue;
+      }
+    } else if (key === 'count') {
+      if (
+        typeof value !== 'number' ||
+        !Number.isInteger(value) ||
+        value < 1 ||
+        value > definition.capabilities.countMaximum
+      ) {
+        continue;
+      }
+    } else {
+      const enumValues = schemaProps[key]?.enum;
+      if (Array.isArray(enumValues) && !enumValues.includes(value)) continue;
+    }
+
+    filtered[key] = structuredClone(value);
+  }
+
+  const next: GenerationArguments = {
+    ...structuredClone(definition.defaults),
+    ...(filtered as GenerationArguments),
+  };
+
+  if (next.size !== undefined) {
+    delete next.resolution;
+    delete next.aspectRatio;
+  }
+
+  if (operation === 'background-remove') {
+    delete next.prompt;
+  }
+
+  attach(next);
+
+  // Reconcile model- and operation-specific cross-field constraints (e.g. Omni 1.2 video-extend
+  // 10s duration ceiling, xAI reference-to-video 720p cap, or xAI video-edit resolution omission).
+  const protectedFields = new Set([
+    'prompt',
+    'references',
+    'firstFrame',
+    'lastFrame',
+    'sourceVideo',
+    'mask',
+    'targetAudio',
+  ]);
+  for (let pass = 0; pass < 2; pass += 1) {
+    const issues = validateGenerationInput({ modelId, operation, input: next });
+    const record = next as Record<string, unknown>;
+    const defaultsRecord = definition.defaults as Record<string, unknown>;
+    let mutated = false;
+    for (const entry of issues) {
+      if (!entry.field.startsWith('input.')) continue;
+      const key = entry.field.slice('input.'.length).split('.')[0]!;
+      if (protectedFields.has(key) || !(key in record)) continue;
+      const defaultVal = defaultsRecord[key];
+      if (defaultVal !== undefined && record[key] !== defaultVal) {
+        record[key] = structuredClone(defaultVal);
+      } else {
+        delete record[key];
+      }
+      if (key === 'size') {
+        if (defaultsRecord.resolution !== undefined) {
+          record.resolution = structuredClone(defaultsRecord.resolution);
+        }
+        if (defaultsRecord.aspectRatio !== undefined) {
+          record.aspectRatio = structuredClone(defaultsRecord.aspectRatio);
+        }
+      }
+      mutated = true;
+    }
+    if (!mutated) break;
+  }
+
+  return next;
+}
+
+export function buildQuickChainDraft({
+  catalog,
+  draft,
+  action,
+  assetKey,
+}: {
+  catalog: Catalog;
+  draft: GenerateInput;
+  action: QuickChainAction;
+  assetKey: string;
+}): GenerateInput | null {
+  const model = catalog.models.find((entry) => entry.id === action.targetModelId);
+  if (!model) return null;
+  const routes = getModelRoutes(model.id, catalog).filter((route) => route.status !== 'retired');
+  const candidates = eligibleReuseRoutes(
+    model,
+    routes,
+    catalog.deployments,
+    draft,
+    action.operation,
+  );
+  if (!candidates.length) return null;
+  const routePool = candidates;
+  const sameModel = model.id === draft.modelId;
+  const sameOperation = sameModel && draft.operation === action.operation;
+  const base = sameModel
+    ? draft
+    : initialPlaygroundRequest(model, routePool, undefined, action.operation);
+  const { maxCostMicros: _baseMaxCost, routeId: _previousRoute, ...cleanBase } = base;
+  const attachMedia = (targetInput: GenerationArguments) => {
+    if (action.field === 'references') {
+      delete targetInput.firstFrame;
+      delete targetInput.lastFrame;
+      delete targetInput.sourceVideo;
+      targetInput.references = [{ type: action.mediaType, asset: { assetKey } }];
+    } else if (action.field === 'firstFrame') {
+      delete targetInput.references;
+      delete targetInput.sourceVideo;
+      delete targetInput.mask;
+      targetInput.firstFrame = { assetKey };
+    } else if (action.field === 'sourceVideo') {
+      delete targetInput.firstFrame;
+      delete targetInput.lastFrame;
+      delete targetInput.references;
+      delete targetInput.mask;
+      targetInput.sourceVideo = { assetKey };
+    }
+  };
+  let baseInput: GenerationArguments;
+  if (sameModel) {
+    baseInput = normalizeInputForDestinationOperation({
+      modelId: model.id,
+      operation: action.operation,
+      sourceInput: draft.input,
+      sameOperation,
+      attach: attachMedia,
+    });
+  } else {
+    baseInput = { ...base.input };
+    if (action.operation === 'background-remove') {
+      delete baseInput.prompt;
+    } else if (draft.input.prompt !== undefined) {
+      baseInput.prompt = draft.input.prompt;
+    }
+    attachMedia(baseInput);
+  }
+  const pinnedRoute =
+    sameOperation && draft.routeId && routePool.some((route) => route.id === draft.routeId)
+      ? draft.routeId
+      : undefined;
+  const payMode = normalizePayMode(draft.billing) ?? normalizePayMode(cleanBase.billing);
+  const next: GenerateInput = {
+    ...cleanBase,
+    modelId: model.id,
+    operation: action.operation,
+    input: baseInput,
+    ...(pinnedRoute ? { routeId: pinnedRoute } : {}),
+    ...(payMode ? { billing: payMode } : {}),
+    ...(!pinnedRoute && draft.maxCostMicros !== undefined
+      ? { maxCostMicros: draft.maxCostMicros }
+      : {}),
+    routing: { ...(draft.routing ?? cleanBase.routing), fallback: false },
+  };
+  if (!sameOperation) delete next.previousJobId;
+  return next;
+}
+
+export function buildExtractedFrameDraft({
+  catalog,
+  draft,
+  currentModelId,
+  extractedAssetKey,
+}: {
+  catalog: Catalog;
+  draft: GenerateInput;
+  currentModelId: string;
+  extractedAssetKey: string;
+}): GenerateInput | null {
+  const currentRoutes = getModelRoutes(currentModelId, catalog).filter(
+    (route) => route.status !== 'retired',
+  );
+  const currentSupportsI2v = currentRoutes.some((route) =>
+    route.operations.includes('image-to-video'),
+  );
+  const targetModelId = currentSupportsI2v
+    ? currentModelId
+    : (catalog.models.find(
+        (entry) =>
+          entry.id === 'bytedance/seedance-2.5' ||
+          getModelRoutes(entry.id, catalog).some(
+            (route) => route.status !== 'retired' && route.operations.includes('image-to-video'),
+          ),
+      )?.id ?? currentModelId);
+  const targetModel = catalog.models.find((entry) => entry.id === targetModelId);
+  if (!targetModel) return null;
+  const targetRoutes = getModelRoutes(targetModel.id, catalog).filter(
+    (route) => route.status !== 'retired' && route.operations.includes('image-to-video'),
+  );
+  const sameModel = targetModel.id === draft.modelId;
+  const sameOperation = sameModel && draft.operation === 'image-to-video';
+  const base = sameModel
+    ? draft
+    : initialPlaygroundRequest(targetModel, targetRoutes, undefined, 'image-to-video');
+  const attachFirstFrame = (targetInput: GenerationArguments) => {
+    delete targetInput.sourceVideo;
+    delete targetInput.references;
+    delete targetInput.mask;
+    delete targetInput.lastFrame;
+    delete targetInput.draftJobId;
+    targetInput.firstFrame = { assetKey: extractedAssetKey };
+  };
+  let nextInput: GenerationArguments;
+  if (sameModel) {
+    nextInput = normalizeInputForDestinationOperation({
+      modelId: targetModel.id,
+      operation: 'image-to-video',
+      sourceInput: draft.input,
+      sameOperation,
+      attach: attachFirstFrame,
+    });
+  } else {
+    nextInput = { ...base.input };
+    if (draft.input.prompt !== undefined) {
+      nextInput.prompt = draft.input.prompt;
+    }
+    attachFirstFrame(nextInput);
+  }
+  const { routeId: _oldRoute, maxCostMicros: _oldCap, ...cleanBase } = base;
+  const pinnedRoute =
+    sameOperation && draft.routeId && targetRoutes.some((route) => route.id === draft.routeId)
+      ? draft.routeId
+      : undefined;
+  const payMode = normalizePayMode(draft.billing) ?? normalizePayMode(cleanBase.billing);
+  const nextRequest: GenerateInput = {
+    ...cleanBase,
+    modelId: targetModel.id,
+    operation: 'image-to-video',
+    input: nextInput,
+    ...(pinnedRoute ? { routeId: pinnedRoute } : {}),
+    ...(payMode ? { billing: payMode } : {}),
+    ...(!pinnedRoute && draft.maxCostMicros !== undefined
+      ? { maxCostMicros: draft.maxCostMicros }
+      : {}),
+    routing: { ...(draft.routing ?? cleanBase.routing), fallback: false },
+  };
+  if (!sameOperation) delete nextRequest.previousJobId;
+  return nextRequest;
+}
+
+export function isSeedanceDraftFinalizable(job: Job, catalog?: Catalog): boolean {
+  if (
+    job.input.modelId !== 'bytedance/seedance-2.5' ||
+    job.input.input.draft !== true ||
+    job.status !== 'succeeded'
+  ) {
+    return false;
+  }
+  if (catalog) {
+    const resolved = resolveCatalogRoute(catalog, job.routeId);
+    if (resolved) return resolved.route.adapter === 'fal';
+  }
+  return (
+    job.deploymentId.startsWith('fal-') ||
+    job.routeId.startsWith('fal-') ||
+    job.routeId.startsWith('fal/')
+  );
+}
+
+export function buildSeedanceDraftFinalizationRequest(
+  job: Job,
+  catalog?: Catalog,
+): GenerateInput | null {
+  if (!isSeedanceDraftFinalizable(job, catalog)) return null;
+  const operation = job.input.operation;
+  // Seedance 2.5 draft/complete inherits duration, aspectRatio, audio, seed, bitrateMode,
+  // and source media from the persisted draft_id; only resolution ("1080p") and codec apply.
+  const input: GenerationArguments = {
+    ...(job.input.input.prompt !== undefined ? { prompt: job.input.input.prompt } : {}),
+    draftJobId: job.id,
+    resolution: '1080p',
+    ...(job.input.input.codec ? { codec: job.input.input.codec } : {}),
+  };
+  const { maxCostMicros: _ignoredCap, billing: rawBilling, ...restRequest } = job.input;
+  const payMode = normalizePayMode(rawBilling);
+  return {
+    ...restRequest,
+    ...(payMode ? { billing: payMode } : {}),
+    modelId: 'bytedance/seedance-2.5',
+    operation,
+    input,
+    routeId: job.routeId,
+    routing: {
+      ...job.input.routing,
+      fallback: false,
+    },
+  };
 }
 
 /** Output URLs and storage keys never enter this registration request or canonical inputs. */
@@ -225,63 +844,56 @@ function ReuseAction({
     setBusy(true);
     setError('');
     try {
-      const digest = await crypto.subtle.digest(
-        'SHA-256',
-        new TextEncoder().encode(JSON.stringify([recoveryNamespace, sourceJobId, outputIndex])),
-      );
-      const key = `browser-reuse-${Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
-      const response = await fetch('/api/assets', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'idempotency-key': key, ...expectedHeaders },
-        body: JSON.stringify({ source: 'job_output', sourceJobId, outputIndex }),
+      const asset = await registerJobOutputAsOwnedAsset({
+        sourceJobId,
+        outputIndex,
+        expectedMediaPrefix: `${target.type}/`,
+        recoveryNamespace,
+        expectedHeaders,
       });
-      const body = await response.json();
       if (!active.current) return;
-      if (!response.ok)
-        throw new Error(
-          typeof body.error === 'string'
-            ? body.error
-            : (body.error?.message ?? 'This output is unavailable for owned input reuse.'),
-        );
-      const asset = body.data ?? body;
-      if (
-        asset.state !== 'ready' ||
-        typeof asset.assetKey !== 'string' ||
-        !asset.assetKey ||
-        asset.assetKey.length > 300 ||
-        typeof asset.mediaType !== 'string' ||
-        !asset.mediaType.startsWith(`${target.type}/`) ||
-        asset.deletionPending !== false ||
-        (asset.expiresAt !== null &&
-          (typeof asset.expiresAt !== 'string' ||
-            !Number.isFinite(Date.parse(asset.expiresAt)) ||
-            Date.parse(asset.expiresAt) <= Date.now()))
-      )
-        throw new Error(
-          `Owned input is ${asset.state ?? 'unverified'}. It cannot be used until ready and unexpired.`,
-        );
       const { routeId: previousRoute, ...base } = sameModel
         ? draft
         : initialPlaygroundRequest(model, candidates, routeId || undefined, target.operation);
       const sameOperation = sameModel && draft.operation === target.operation;
-      // Preserve explicit settings in the same model; a different model starts from its own defaults.
-      const input: GenerationArguments = {
-        ...base.input,
-        ...(!sameModel && draft.input.prompt !== undefined ? { prompt: draft.input.prompt } : {}),
-      };
       const ref = { assetKey: asset.assetKey };
-      if (target.field === 'references')
-        input.references = [...references, { type: target.type, asset: ref }];
-      else input[target.field] = ref;
+      const attachTarget = (targetInput: GenerationArguments) => {
+        if (target.field === 'references') {
+          targetInput.references = [...references, { type: target.type, asset: ref }];
+        } else {
+          targetInput[target.field] = ref;
+        }
+      };
+      // Preserve compatible settings in the same model; a different model starts from its own defaults.
+      const input: GenerationArguments =
+        sameModel && !sameOperation
+          ? normalizeInputForDestinationOperation({
+              modelId: model.id,
+              operation: target.operation,
+              sourceInput: draft.input,
+              sameOperation: false,
+              attach: attachTarget,
+            })
+          : (() => {
+              const copy: GenerationArguments = {
+                ...base.input,
+                ...(!sameModel && draft.input.prompt !== undefined
+                  ? { prompt: draft.input.prompt }
+                  : {}),
+              };
+              attachTarget(copy);
+              return copy;
+            })();
       const nextRouteId = sameOperation && previousRoute ? previousRoute : routeId || undefined;
-      const { maxCostMicros: _baseMaxCost, ...cleanBase } = base;
+      const { maxCostMicros: _baseMaxCost, billing: _baseBilling, ...cleanBase } = base;
+      const payMode = normalizePayMode(draft.billing);
       const next: GenerateInput = {
         ...cleanBase,
         // Attaching another input cannot silently replace an existing execution pin.
         ...(nextRouteId ? { routeId: nextRouteId } : {}),
         operation: target.operation,
         input,
-        billing: draft.billing,
+        ...(payMode !== undefined ? { billing: payMode } : {}),
         ...(!nextRouteId && draft.maxCostMicros !== undefined
           ? { maxCostMicros: draft.maxCostMicros }
           : {}),

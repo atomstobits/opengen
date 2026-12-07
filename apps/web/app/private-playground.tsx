@@ -11,7 +11,7 @@ import {
 } from 'react';
 import { webEditionClient } from '@opengen/web-edition/client';
 import { trackClientEvent } from './edition-analytics';
-import { groupRoutesByProvider, seriesHref } from '@media-router/catalog';
+import { getModelRoutes, groupRoutesByProvider, seriesHref } from '@media-router/catalog';
 import {
   operationLabels,
   resolveCatalogRoute,
@@ -23,7 +23,10 @@ import {
   type Operation,
   type Route,
 } from '@media-router/contracts';
-import { collectGenerationAssets } from '@media-router/contracts/generation';
+import {
+  collectGenerationAssets,
+  getGenerationDefinition,
+} from '@media-router/contracts/generation';
 import {
   GatewayAccess,
   readCachedBrowserSession,
@@ -39,13 +42,16 @@ import {
 import { PlaygroundAuthority } from './playground-authority';
 import { PlaygroundCodeTabs } from './playground-code-tabs';
 import { PlaygroundResult } from './playground-result';
+import { buildExtractedFrameDraft, normalizePayMode } from './playground-reuse';
 import { CanonicalControls } from './playground-controls';
 import { getAssetOperationShortcuts } from './playground-fields';
-import { PlaygroundExample } from './playground-example';
+import { getPlaygroundExample, PlaygroundExample } from './playground-example';
 import { PlaygroundPricing, routeIdentity, usd } from './playground-pricing';
 import { PlaygroundModelSelector, PlaygroundOperationSelector } from './playground-selectors';
+import type { UploadedReference } from './reference-upload';
 import { formatDisclosedRegion, formatRouteLabel, isDisclosedRegion } from './route-identity';
-import { CopyButton, Icon } from './ui';
+import type { AssetPreviewMap } from './structured-inputs';
+import { CopyButton, Icon, useRouteMetrics } from './ui';
 import { playgroundHref } from './links';
 import { clearPlaygroundPrefill, consumePlaygroundPrefill } from './playground-prefill';
 import {
@@ -239,7 +245,16 @@ const isSensitiveMediaUrl = (value: string) => {
 };
 
 function sanitizeSignedOutDraft(draft: GenerateInput): GenerateInput | null {
-  const { previousJobId: _omittedJob, ...withoutPrivateJob } = draft;
+  const payMode = normalizePayMode(draft.billing);
+  const withoutPrivateJob: GenerateInput = {
+    modelId: draft.modelId,
+    operation: draft.operation,
+    input: draft.input,
+    ...(draft.routeId !== undefined ? { routeId: draft.routeId } : {}),
+    ...(draft.routing !== undefined ? { routing: draft.routing } : {}),
+    ...(payMode !== undefined ? { billing: payMode } : {}),
+    ...(draft.maxCostMicros !== undefined ? { maxCostMicros: draft.maxCostMicros } : {}),
+  };
   if (!isPlaygroundDraft(withoutPrivateJob)) return null;
   if (
     collectGenerationAssets(withoutPrivateJob.input).some(
@@ -317,6 +332,7 @@ export type PlaygroundDraftTransfer = {
   draft: GenerateInput;
   lineage: ReuseLineage[];
   boundary: string;
+  assetPreviews?: AssetPreviewMap;
 };
 const isLineage = (value: unknown): value is ReuseLineage[] =>
   Array.isArray(value) &&
@@ -455,6 +471,38 @@ export function Playground({
   const [job, setJob] = useState<Job | null>(null);
   const [resultError, setResultError] = useState('');
   const [resultView, setResultView] = useState<'preview' | 'json'>('preview');
+  const [resultTab, setResultTab] = useState<'output' | 'history'>('output');
+  const [assetPreviews, setAssetPreviews] = useState<AssetPreviewMap>({});
+  const assetPreviewsRef = useRef<AssetPreviewMap>(assetPreviews);
+  assetPreviewsRef.current = assetPreviews;
+  const transferredPreviewsRef = useRef(false);
+  const routeMetrics = useRouteMetrics();
+  const handleRememberFile = useCallback((file: UploadedReference) => {
+    if (!file.previewUrl) return;
+    setAssetPreviews((current) => ({
+      ...current,
+      [file.key]: {
+        previewUrl: file.previewUrl!,
+        mediaType: file.mediaType ?? 'application/octet-stream',
+      },
+    }));
+  }, []);
+  useEffect(() => {
+    return () => {
+      if (transferredPreviewsRef.current || typeof URL === 'undefined' || !URL.revokeObjectURL) {
+        return;
+      }
+      for (const entry of Object.values(assetPreviewsRef.current)) {
+        if (entry.previewUrl.startsWith('blob:')) {
+          try {
+            URL.revokeObjectURL(entry.previewUrl);
+          } catch {
+            /* Ignore invalid blob cleanup. */
+          }
+        }
+      }
+    };
+  }, []);
   const [newAttempt, setNewAttempt] = useState<{
     jobId: string;
     fingerprint: string;
@@ -490,9 +538,18 @@ export function Playground({
   }
   const fingerprint = requestFingerprint(validRequest ?? draft);
   // Render-time guard prevents a response landing between a session change and effect cleanup.
-  const live = useRef({ boundary, fingerprint, version: 0 });
-  if (live.current.boundary !== boundary || live.current.fingerprint !== fingerprint)
-    live.current = { boundary, fingerprint, version: live.current.version + 1 };
+  const currentJobId = job?.id ?? null;
+  const live = useRef({ boundary, fingerprint, jobId: currentJobId, version: 0 });
+  if (live.current.boundary !== boundary || live.current.fingerprint !== fingerprint) {
+    live.current = {
+      boundary,
+      fingerprint,
+      jobId: currentJobId,
+      version: live.current.version + 1,
+    };
+  } else if (live.current.jobId !== currentJobId) {
+    live.current.jobId = currentJobId;
+  }
   const explicitOperation = useRef<{ boundary: string; request: GenerateInput } | null>(null);
   const pendingRouteSwitch = useRef<{
     operation: Operation;
@@ -913,6 +970,9 @@ export function Playground({
     const target = recoveryContext(session, model.id, next.operation);
     if (target) writeRecovery(sessionStorage, target, 'lineage', transferredDraft.lineage);
     setLineage(transferredDraft.lineage);
+    if (transferredDraft.assetPreviews) {
+      setAssetPreviews((current) => ({ ...current, ...transferredDraft.assetPreviews }));
+    }
     setMode('form');
     setJsonDirty(false);
     setControlsRevision((revision) => revision + 1);
@@ -1060,6 +1120,7 @@ export function Playground({
         writeRecovery(sessionStorage, context, 'last-result', resultReceipt(next));
         setJob(next);
         setResultView('preview');
+        setResultTab('output');
         setResultError(
           saved ? '' : 'Tab storage could not save the receipt. Keep this job ID to recover it.',
         );
@@ -1081,9 +1142,24 @@ export function Playground({
     setBusy(false);
   }, [boundary, fingerprint]);
 
-  function applyResultDraft(next: GenerateInput, nextLineage: ReuseLineage[], note: string) {
+  function applyResultDraft(
+    next: GenerateInput,
+    nextLineage: ReuseLineage[],
+    note: string,
+    extraPreviews?: AssetPreviewMap,
+  ) {
+    const mergedPreviews = extraPreviews ? { ...assetPreviews, ...extraPreviews } : assetPreviews;
+    if (extraPreviews) {
+      setAssetPreviews(mergedPreviews);
+    }
     if (next.modelId !== model.id) {
-      onModelDraft?.({ draft: next, lineage: nextLineage, boundary });
+      transferredPreviewsRef.current = true;
+      onModelDraft?.({
+        draft: next,
+        lineage: nextLineage,
+        boundary,
+        ...(Object.keys(mergedPreviews).length ? { assetPreviews: mergedPreviews } : {}),
+      });
       return;
     }
     const target = recoveryContext(session, model.id, next.operation);
@@ -1460,17 +1536,75 @@ export function Playground({
     }
   };
 
-  const showResult = !authorityPending && context?.scopes.includes('read') && job;
+  const canReadWorkspace = !authorityPending && !!context?.scopes.includes('read');
+  const showResult = canReadWorkspace && !!job;
   const modelOperations = sortOperations(routes.flatMap((route) => route.operations));
   const assetShortcuts = getAssetOperationShortcuts(model.id, draft.operation, modelOperations);
+  const modelStarterExample = useMemo(
+    () => getPlaygroundExample(model.id, draft.operation),
+    [model.id, draft.operation],
+  );
+  const beforePreviewUrl = useMemo(() => {
+    const pickImageAsset = (inputArgs?: GenerateInput['input']) =>
+      inputArgs?.references?.find((entry) => entry.type === 'image')?.asset ??
+      inputArgs?.firstFrame ??
+      inputArgs?.mask;
+    const resolveAsset = (candidate?: { assetKey?: string; url?: string }) => {
+      if (!candidate) return undefined;
+      if (candidate.assetKey) return assetPreviews[candidate.assetKey]?.previewUrl;
+      return candidate.url;
+    };
+    const sameAssetRef = (
+      left?: { assetKey?: string; url?: string },
+      right?: { assetKey?: string; url?: string },
+    ) => {
+      if (!left || !right) return false;
+      if (left.assetKey && right.assetKey) return left.assetKey === right.assetKey;
+      if (left.url && right.url) return left.url === right.url;
+      return false;
+    };
+    if (!job) return undefined;
+    const jobAsset = pickImageAsset(job.input.input);
+    const fromJob = resolveAsset(jobAsset);
+    if (fromJob) return fromJob;
+    if (job.input.modelId === draft.modelId && job.input.operation === draft.operation) {
+      const draftAsset = pickImageAsset(draft.input);
+      if (sameAssetRef(jobAsset, draftAsset)) {
+        return resolveAsset(draftAsset);
+      }
+    }
+    return undefined;
+  }, [assetPreviews, draft.input, draft.modelId, draft.operation, job]);
+
+  const starterPromptFromExample =
+    typeof modelStarterExample?.input.prompt === 'string' &&
+    modelStarterExample.input.prompt.trim().length > 0 &&
+    !starterPrompts.some((chip) => chip.prompt === modelStarterExample.input.prompt)
+      ? modelStarterExample.input.prompt
+      : null;
 
   const starterFooter =
-    starterPrompts.length > 0 || assetShortcuts.length > 0 ? (
+    starterPrompts.length > 0 || starterPromptFromExample || assetShortcuts.length > 0 ? (
       <div className={styles.promptFooterStack}>
-        {starterPrompts.length > 0 && (
+        {(starterPrompts.length > 0 || starterPromptFromExample) && (
           <div className={styles.starterBar} role="group" aria-label="Starter prompts">
             <span className={styles.starterLabel}>Try:</span>
             <div className={styles.starterChips}>
+              {starterPromptFromExample && (
+                <button
+                  type="button"
+                  className={styles.starterChip}
+                  aria-pressed={draft.input.prompt === starterPromptFromExample}
+                  onClick={() => {
+                    update({
+                      ...draft,
+                      input: { ...draft.input, prompt: starterPromptFromExample },
+                    });
+                  }}
+                >
+                  Try starter prompt
+                </button>
+              )}
               {starterPrompts.map((chip) => (
                 <button
                   key={chip.label}
@@ -1880,10 +2014,16 @@ export function Playground({
                       modelId={model.id}
                       operation={draft.operation}
                       route={routes.find((route) => route.id === draft.routeId)}
+                      routes={routes}
                       value={draft.input}
                       authenticated={!authorityPending && !!context?.scopes.includes('generate')}
+                      assetPreviews={assetPreviews}
+                      onRememberFile={handleRememberFile}
                       promptFooter={starterFooter}
-                      onChange={(input) => update({ ...draft, input })}
+                      onChange={(input) => {
+                        if (boundary !== live.current.boundary) return;
+                        update({ ...draft, input });
+                      }}
                       onValidityChange={setControlsValid}
                     />
                   </PlaygroundAuthority>
@@ -1916,7 +2056,7 @@ export function Playground({
                                 onChange={(event) =>
                                   update({
                                     ...draft,
-                                    billing: event.target.value as 'managed' | 'byok',
+                                    billing: event.target.value === 'byok' ? 'byok' : 'managed',
                                   })
                                 }
                               >
@@ -2001,7 +2141,7 @@ export function Playground({
                             onChange={(event) =>
                               update({
                                 ...draft,
-                                billing: event.target.value as 'managed' | 'byok',
+                                billing: event.target.value === 'byok' ? 'byok' : 'managed',
                               })
                             }
                           >
@@ -2085,6 +2225,10 @@ export function Playground({
                         'Example loaded into the draft. Review its settings before generating.',
                       );
                     }}
+                    onTryStarterPrompt={(prompt) => {
+                      update({ ...draft, input: { ...draft.input, prompt } });
+                      setNotice('Starter prompt loaded. Review settings before generating.');
+                    }}
                   />
                 </div>
               )}
@@ -2123,6 +2267,7 @@ export function Playground({
                 routes={routes}
                 draft={draft}
                 job={session.authenticated ? job : null}
+                workspaceId={context?.workspaceId}
                 readiness={readiness}
                 mobileStatus={mobileStatus}
                 busy={busy}
@@ -2131,6 +2276,7 @@ export function Playground({
                 error={error}
                 creditNotice={creditNotice}
                 signInNotice={signInNotice}
+                metrics={routeMetrics}
                 onGenerate={() => void submitGeneration()}
               />
             </div>
@@ -2139,7 +2285,7 @@ export function Playground({
           <div className="job-panel" id="playground-result" tabIndex={-1}>
             <div className={styles.paneHeader}>
               <h2>Result</h2>
-              {showResult ? (
+              {showResult && resultTab === 'output' ? (
                 <div className={styles.modeToggle} role="group" aria-label="Result view">
                   <button
                     type="button"
@@ -2161,13 +2307,18 @@ export function Playground({
               )}
             </div>
             <div className={styles.resultBody}>
-              {!authorityPending && context && context.scopes.includes('read') && job ? (
+              {canReadWorkspace && context ? (
                 <PlaygroundResult
-                  key={job.id}
+                  key={job?.id ?? 'empty'}
                   job={job}
                   draft={draft}
                   catalog={catalog}
                   view={resultView}
+                  resultTab={resultTab}
+                  onResultTabChange={setResultTab}
+                  activeModelId={model.id}
+                  activeOperation={draft.operation}
+                  beforePreviewUrl={beforePreviewUrl}
                   resultKey={
                     context.scopes.includes('generate') ? (resultKey ?? undefined) : undefined
                   }
@@ -2176,7 +2327,9 @@ export function Playground({
                   onReuse={(next, outputIndex, lineageNote, asset) => {
                     if (
                       boundary !== live.current.boundary ||
-                      fingerprint !== live.current.fingerprint
+                      fingerprint !== live.current.fingerprint ||
+                      !job ||
+                      job.id !== live.current.jobId
                     )
                       return;
                     const parent = { ...asset, sourceJobId: job.id, outputIndex };
@@ -2184,21 +2337,159 @@ export function Playground({
                       ...lineage.filter((entry) => entry.assetKey !== asset.assetKey),
                       parent,
                     ];
+                    const matchedOutput =
+                      job.outputs.find((item) => item.outputIndex === outputIndex) ??
+                      job.outputs[outputIndex];
+                    const extraPreview: AssetPreviewMap | undefined =
+                      matchedOutput?.url && asset.assetKey
+                        ? {
+                            [asset.assetKey]: {
+                              previewUrl: matchedOutput.url,
+                              mediaType: matchedOutput.mediaType,
+                            },
+                          }
+                        : undefined;
                     setWorkspaceTab('playground');
+                    setResultTab('output');
                     applyResultDraft(
                       next,
                       nextLineage,
                       `${lineageNote} Settings restored; review before generating.`,
+                      extraPreview,
                     );
                   }}
-                  onRefresh={() => {
-                    setResultError('');
-                    void refreshJob(job).catch((cause) => {
-                      if (boundary === live.current.boundary) setResultError(cause.message);
-                    });
+                  onChainAction={(nextRequest, lineageNote, asset) => {
+                    if (
+                      boundary !== live.current.boundary ||
+                      fingerprint !== live.current.fingerprint ||
+                      (job?.id ?? null) !== live.current.jobId
+                    )
+                      return;
+                    const slotMatch = /output (\d+)/.exec(lineageNote);
+                    const outputIndex = slotMatch ? Math.max(0, Number(slotMatch[1]) - 1) : 0;
+                    const matchedOutput =
+                      job?.outputs.find((item) => item.outputIndex === outputIndex) ??
+                      job?.outputs[outputIndex] ??
+                      job?.outputs[0];
+                    const nextLineage =
+                      asset.assetKey && job
+                        ? [
+                            ...lineage.filter((entry) => entry.assetKey !== asset.assetKey),
+                            {
+                              assetKey: asset.assetKey,
+                              sourceJobId: job.id,
+                              outputIndex,
+                              expiresAt: asset.expiresAt,
+                            },
+                          ]
+                        : lineage;
+                    const extraPreview: AssetPreviewMap | undefined =
+                      matchedOutput?.url && asset.assetKey
+                        ? {
+                            [asset.assetKey]: {
+                              previewUrl: matchedOutput.url,
+                              mediaType: matchedOutput.mediaType,
+                            },
+                          }
+                        : undefined;
+                    setWorkspaceTab('playground');
+                    setResultTab('output');
+                    applyResultDraft(
+                      nextRequest,
+                      nextLineage,
+                      `${lineageNote} Settings prepared; review before generating.`,
+                      extraPreview,
+                    );
                   }}
+                  onDraftFinalize={(finalRequest) => {
+                    if (
+                      boundary !== live.current.boundary ||
+                      (job?.id ?? null) !== live.current.jobId
+                    )
+                      return;
+                    setWorkspaceTab('playground');
+                    setResultTab('output');
+                    applyResultDraft(
+                      finalRequest,
+                      lineage,
+                      'Seedance 2.5 1080p finalization prepared. Review settings before generating.',
+                    );
+                  }}
+                  onExtractLastFrame={(extracted) => {
+                    if (
+                      boundary !== live.current.boundary ||
+                      extracted.sourceJobId !== live.current.jobId
+                    )
+                      return;
+                    const extraPreview: AssetPreviewMap | undefined = extracted.previewUrl
+                      ? {
+                          [extracted.assetKey]: {
+                            previewUrl: extracted.previewUrl,
+                            mediaType: 'image/png',
+                          },
+                        }
+                      : undefined;
+                    if (fingerprint !== live.current.fingerprint) {
+                      if (extraPreview) {
+                        setAssetPreviews((current) => ({ ...current, ...extraPreview }));
+                      }
+                      setNotice(
+                        `Last frame saved to workspace assets (${extracted.assetKey}), while your edited draft was kept intact.`,
+                      );
+                      return;
+                    }
+                    const nextRequest = buildExtractedFrameDraft({
+                      catalog,
+                      draft,
+                      currentModelId: model.id,
+                      extractedAssetKey: extracted.assetKey,
+                    });
+                    if (!nextRequest) return;
+                    const nextLineage: ReuseLineage[] = [
+                      ...lineage.filter((entry) => entry.assetKey !== extracted.assetKey),
+                      {
+                        assetKey: extracted.assetKey,
+                        sourceJobId: extracted.sourceJobId,
+                        outputIndex: extracted.outputIndex,
+                        expiresAt: extracted.expiresAt,
+                      },
+                    ];
+                    setWorkspaceTab('playground');
+                    setResultTab('output');
+                    applyResultDraft(
+                      nextRequest,
+                      nextLineage,
+                      `Last frame extracted from output ${extracted.outputIndex + 1} to First frame. Review settings before generating.`,
+                      extraPreview,
+                    );
+                  }}
+                  onSelectHistoryJob={(selectedJob) => {
+                    setJob(selectedJob);
+                    setResultView('preview');
+                    setResultTab('output');
+                  }}
+                  onReuseHistoryJob={(selectedJob) => {
+                    if (selectedJob.input.modelId !== model.id && !onModelDraft) {
+                      setResultError(
+                        'Cross-model reuse is unavailable in this single-model playground view.',
+                      );
+                      return;
+                    }
+                    setWorkspaceTab('playground');
+                    copyResultSettings(selectedJob, false);
+                  }}
+                  onRefresh={
+                    job
+                      ? () => {
+                          setResultError('');
+                          void refreshJob(job).catch((cause) => {
+                            if (boundary === live.current.boundary) setResultError(cause.message);
+                          });
+                        }
+                      : undefined
+                  }
                   onCopySettings={
-                    job.input.modelId === model.id || onModelDraft
+                    job && (job.input.modelId === model.id || onModelDraft)
                       ? () => {
                           setWorkspaceTab('playground');
                           copyResultSettings(job, false);
@@ -2206,6 +2497,7 @@ export function Playground({
                       : undefined
                   }
                   onNewAttempt={
+                    job &&
                     isTerminal(job) &&
                     hasResultSubmission &&
                     job.input.modelId === model.id &&
@@ -2217,7 +2509,7 @@ export function Playground({
                       : undefined
                   }
                   onCancel={
-                    job.status === 'queued' && context.scopes.includes('generate')
+                    job && job.status === 'queued' && context.scopes.includes('generate')
                       ? async () => {
                           const epoch = resultEpoch.current;
                           setResultError('');
