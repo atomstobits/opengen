@@ -23,8 +23,18 @@ import {
   type Route,
 } from '@media-router/contracts';
 import { collectGenerationAssets } from '@media-router/contracts/generation';
-import { GatewayAccess, readCachedBrowserSession, type BrowserSession } from './gateway-access';
-import { buildLoginHref, notifyHeaderBalanceChanged, useHeaderSession } from './header-session';
+import {
+  GatewayAccess,
+  readCachedBrowserSession,
+  safeReturnToPath,
+  type BrowserSession,
+} from './gateway-access';
+import {
+  buildLoginHref,
+  notifyHeaderBalanceChanged,
+  notifyPlaygroundLocationChanged,
+  useHeaderSession,
+} from './header-session';
 import { PlaygroundAuthority } from './playground-authority';
 import { PlaygroundCodeTabs } from './playground-code-tabs';
 import { PlaygroundResult } from './playground-result';
@@ -1169,8 +1179,10 @@ export function Playground({
   };
   useEffect(() => {
     if (authorityPending || loadedKey !== contextKey) return;
-    if (window.location.pathname + window.location.search !== selectionHref)
+    if (window.location.pathname + window.location.search !== selectionHref) {
       window.history.replaceState(null, '', selectionHref);
+      notifyPlaygroundLocationChanged();
+    }
   }, [selectionHref, authorityPending, loadedKey, contextKey]);
   const byokIds = hasSessionByokList
     ? session.byokDeploymentIds!
@@ -1209,7 +1221,10 @@ export function Playground({
     headerSession.balance
       ? headerSession.balance.availableMicros
       : null;
-  const billingHref = webEditionClient.features.billing ? '/billing' : undefined;
+  const billingReturnTo = safeReturnToPath(selectionHref) ?? '/playground';
+  const billingHref = webEditionClient.features.billing
+    ? `/billing?topup=1&returnTo=${encodeURIComponent(billingReturnTo)}`
+    : undefined;
   const creditNotice = insufficientBalance
     ? ({ kind: 'insufficient-balance', billingHref } as const)
     : verifiedAvailableMicros === 0 && draft.billing !== 'byok'
