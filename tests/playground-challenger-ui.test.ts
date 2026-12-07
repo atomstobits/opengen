@@ -623,7 +623,7 @@ describe('3. Challenger UI probes: Result Studio, History, Pricing, Compare & Ex
     expect(whitespaceCursor.nextCursor).toBeNull();
   });
 
-  it('buildSeedanceDraftFinalizationRequest preserves media, sets draftJobId, clears draft, sets 1080p, pins routeId, and passes parseGenerationRequest', () => {
+  it('buildSeedanceDraftFinalizationRequest omits original media, sets draftJobId, clears draft, sets 1080p, pins routeId, and passes parseGenerationRequest', () => {
     const scenarios: Array<{
       operation: Operation;
       input: Job['input']['input'];
@@ -682,13 +682,10 @@ describe('3. Challenger UI probes: Result Studio, History, Pricing, Compare & Ex
       expect(finalized!.input.draft).toBeUndefined();
       expect(finalized!.input.resolution).toBe('1080p');
       expect(finalized!.routeId).toBe('fal-undisclosed/bytedance-seedance-2.5');
-      if (scenario.operation === 'image-to-video') {
-        expect(finalized!.input.firstFrame).toEqual(scenario.input.firstFrame);
-        expect(finalized!.input.lastFrame).toEqual(scenario.input.lastFrame);
-      }
-      if (scenario.operation === 'reference-to-video') {
-        expect(finalized!.input.references).toEqual(scenario.input.references);
-      }
+      expect(finalized!.input.firstFrame).toBeUndefined();
+      expect(finalized!.input.lastFrame).toBeUndefined();
+      expect(finalized!.input.references).toBeUndefined();
+      expect(finalized!.input.sourceVideo).toBeUndefined();
       expect(() => parseGenerationRequest(finalized)).not.toThrow();
     }
   });

@@ -8,6 +8,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { catalog } from '@media-router/catalog';
 import type { GenerateInput, Job } from '@media-router/contracts';
+import { validateGenerationInput } from '@media-router/contracts/generation';
 
 const testDir = dirname(fileURLToPath(import.meta.url));
 const ossDir = resolve(testDir, '..');
@@ -335,7 +336,32 @@ describe('PlaygroundResult Studio, History, Quick-Chains & Compare Preload', () 
     expect(finalized?.input.draftJobId).toBe(draftJob.id);
     expect(finalized?.input.resolution).toBe('1080p');
     expect(finalized?.input.codec).toBe('H265');
-    expect(finalized?.input.firstFrame).toEqual({ assetKey: 'inputs/ws-1/frame-1.png' });
+    // Original source media must be omitted so expired/deleted uploads do not block draft finalization.
+    expect(finalized?.input.firstFrame).toBeUndefined();
+    expect(finalized?.input.lastFrame).toBeUndefined();
+    expect(finalized?.input.references).toBeUndefined();
+    expect(finalized?.input.sourceVideo).toBeUndefined();
+    expect(validateGenerationInput(finalized!)).toEqual([]);
+
+    const r2vDraftJob = makeJob({
+      ...draftJob,
+      input: {
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'reference-to-video',
+        routeId: 'fal-undisclosed/bytedance-seedance-2.5',
+        input: {
+          prompt: 'Subject walks through rain',
+          draft: true,
+          resolution: '480p',
+          references: [{ type: 'image', asset: { assetKey: 'inputs/ws-1/ref-1.png' } }],
+        },
+      },
+    });
+    const finalizedR2v = studio.buildSeedanceDraftFinalizationRequest(r2vDraftJob, catalog);
+    expect(finalizedR2v).not.toBeNull();
+    expect(finalizedR2v?.input.draftJobId).toBe(r2vDraftJob.id);
+    expect(finalizedR2v?.input.references).toBeUndefined();
+    expect(validateGenerationInput(finalizedR2v!)).toEqual([]);
 
     const html = renderToStaticMarkup(
       createElement(studio.PlaygroundResult, {

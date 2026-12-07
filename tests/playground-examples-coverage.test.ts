@@ -1,20 +1,23 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { catalog } from '@media-router/catalog';
-import type { Operation } from '@media-router/contracts';
+import type { Job, Operation } from '@media-router/contracts';
 import { parseGenerationRequest } from '@media-router/contracts/generation';
 import {
   buildPreviewGenerationPlan,
   MAX_PREVIEW_BUDGET_MICROS,
   parseBudgetConfirmUsd,
+  runLivePreviewGeneration,
   SKIPPED_DOCUMENTED_OR_WEIGHTS_ONLY_MODELS,
+  type PreviewGenerationPlan,
+  type PreviewStateFile,
 } from '../scripts/generate-playground-previews';
 
 const testDir = dirname(fileURLToPath(import.meta.url));
@@ -220,5 +223,200 @@ describe('54-model starter examples coverage & asset verification', () => {
     const tinyPlan = buildPreviewGenerationPlan({ budgetMicros: 50_000 });
     expect(tinyPlan.totalEstimatedMicros).toBeLessThanOrEqual(50_000);
     expect(tinyPlan.items.some((item) => item.status === 'skipped-over-budget')).toBe(true);
+  });
+
+  it('persists idempotency keys before POST, recovers lost responses via lookup, resumes polling, and never re-pays on restart', async () => {
+    const workDir = await mkdtemp(join(temporary, 'preview-receipts-'));
+    const outDir = join(workDir, 'out');
+    const statePath = join(workDir, 'state.json');
+    const origin = 'https://gateway.example';
+    const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+
+    const basePlan = buildPreviewGenerationPlan({ budgetMicros: MAX_PREVIEW_BUDGET_MICROS });
+    const firstPlanned = basePlan.items.find((item) => item.status === 'planned')!;
+    const secondPlanned = basePlan.items.find(
+      (item) => item.status === 'planned' && item.outputSlug !== firstPlanned.outputSlug,
+    )!;
+    const singlePlan: PreviewGenerationPlan = {
+      budgetMicros: 5_000_000,
+      totalEstimatedMicros: firstPlanned.estimatedCostMicros!,
+      items: [firstPlanned],
+    };
+
+    // 1. Simulate lost response after server accepted the POST: key must ALREADY be on disk before fetch runs.
+    let keySeenOnDiskBeforePost = '';
+    let postCount = 0;
+    const lostPostFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url === `${origin}/v1/generations` && init?.method === 'POST') {
+        postCount += 1;
+        const onDisk = JSON.parse(await readFile(statePath, 'utf8')) as PreviewStateFile;
+        const persisted = onDisk.receipts[firstPlanned.outputSlug];
+        expect(persisted?.status).toBe('submitted_unknown');
+        expect(persisted?.jobId).toBeNull();
+        const headerKey = (init.headers as Record<string, string>)['idempotency-key'];
+        expect(persisted?.idempotencyKey).toBe(headerKey);
+        keySeenOnDiskBeforePost = headerKey!;
+        throw new Error('ECONNRESET');
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    };
+
+    const run1 = await runLivePreviewGeneration(singlePlan, {
+      origin,
+      apiKey: 'og_test_key',
+      outDir,
+      statePath,
+      fetchImpl: lostPostFetch,
+      pollIntervalMs: 0,
+      maxPollAttempts: 2,
+    });
+    expect(postCount).toBe(1);
+    expect(run1.uncertainSlugs).toEqual([firstPlanned.outputSlug]);
+    expect(keySeenOnDiskBeforePost).toContain(`preview-${firstPlanned.outputSlug}-`);
+
+    // 2. If lookup returns 404, restart must NOT switch keys or submit a replacement POST.
+    let lookupCalls = 0;
+    const notFoundFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      expect(init?.method ?? 'GET').toBe('GET');
+      if (url.startsWith(`${origin}/v1/generations/lookup?`)) {
+        lookupCalls += 1;
+        expect(new URL(url).searchParams.get('idempotencyKey')).toBe(keySeenOnDiskBeforePost);
+        return new Response(JSON.stringify({ error: { code: 'submission_not_found' } }), {
+          status: 404,
+        });
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    };
+
+    const run2 = await runLivePreviewGeneration(singlePlan, {
+      origin,
+      apiKey: 'og_test_key',
+      outDir,
+      statePath,
+      fetchImpl: notFoundFetch,
+      pollIntervalMs: 0,
+      maxPollAttempts: 2,
+    });
+    expect(lookupCalls).toBe(1);
+    expect(run2.uncertainSlugs).toEqual([firstPlanned.outputSlug]);
+
+    // 3. When lookup returns the accepted job (still running), persist jobId and stop if polling times out.
+    const makeJob = (status: Job['status'], deliveryStatus?: Job['deliveryStatus']): Job =>
+      ({
+        id: 'job_recovered_1',
+        status,
+        deliveryStatus,
+        settledMicros: status === 'succeeded' ? 8000 : null,
+        outputs:
+          status === 'succeeded'
+            ? [
+                {
+                  outputIndex: 0,
+                  url: `${origin}/outputs/job_recovered_1.png`,
+                  mediaType: 'image/png',
+                },
+              ]
+            : [],
+      }) as unknown as Job;
+
+    const lookupRunningFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      expect(init?.method ?? 'GET').toBe('GET');
+      if (url.startsWith(`${origin}/v1/generations/lookup?`)) {
+        return new Response(JSON.stringify(makeJob('running')), { status: 200 });
+      }
+      if (url === `${origin}/v1/generations/job_recovered_1`) {
+        return new Response(JSON.stringify(makeJob('running')), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    };
+
+    const run3 = await runLivePreviewGeneration(singlePlan, {
+      origin,
+      apiKey: 'og_test_key',
+      outDir,
+      statePath,
+      fetchImpl: lookupRunningFetch,
+      pollIntervalMs: 0,
+      maxPollAttempts: 1,
+    });
+    expect(run3.uncertainSlugs).toEqual([firstPlanned.outputSlug]);
+    const midState = JSON.parse(await readFile(statePath, 'utf8')) as PreviewStateFile;
+    expect(midState.receipts[firstPlanned.outputSlug]?.jobId).toBe('job_recovered_1');
+    expect(midState.receipts[firstPlanned.outputSlug]?.status).toBe('submitted');
+
+    // 4. Restarting resumes GET /v1/generations/job_recovered_1 (zero POSTs), saves file, marks completed.
+    const resumeCompleteFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      expect(init?.method ?? 'GET').toBe('GET');
+      if (url === `${origin}/v1/generations/job_recovered_1`) {
+        return new Response(JSON.stringify(makeJob('succeeded', 'available')), { status: 200 });
+      }
+      if (url === `${origin}/outputs/job_recovered_1.png`) {
+        return new Response(pngBytes, { status: 200 });
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    };
+
+    const run4 = await runLivePreviewGeneration(singlePlan, {
+      origin,
+      apiKey: 'og_test_key',
+      outDir,
+      statePath,
+      fetchImpl: resumeCompleteFetch,
+      pollIntervalMs: 0,
+      maxPollAttempts: 2,
+    });
+    expect(run4.completedSlugs).toEqual([firstPlanned.outputSlug]);
+    expect(run4.recoveredSlugs).toEqual([firstPlanned.outputSlug]);
+    expect(existsSync(join(outDir, `${firstPlanned.outputSlug}.png`))).toBe(true);
+
+    // 5. Restarting again with both items skips the completed preview completely (0 POST for item 1).
+    const twoItemPlan: PreviewGenerationPlan = {
+      budgetMicros: 5_000_000,
+      totalEstimatedMicros: firstPlanned.estimatedCostMicros! + secondPlanned.estimatedCostMicros!,
+      items: [firstPlanned, secondPlanned],
+    };
+    const postedSlugs: string[] = [];
+    const secondRunFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url === `${origin}/v1/generations` && init?.method === 'POST') {
+        const key = (init.headers as Record<string, string>)['idempotency-key'] ?? '';
+        postedSlugs.push(key);
+        return new Response(
+          JSON.stringify({
+            id: 'job_second_2',
+            status: 'succeeded',
+            deliveryStatus: 'available',
+            settledMicros: 12000,
+            outputs: [
+              { outputIndex: 0, url: `${origin}/outputs/job_second_2.png`, mediaType: 'image/png' },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === `${origin}/outputs/job_second_2.png`) {
+        return new Response(pngBytes, { status: 200 });
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    };
+
+    const run5 = await runLivePreviewGeneration(twoItemPlan, {
+      origin,
+      apiKey: 'og_test_key',
+      outDir,
+      statePath,
+      fetchImpl: secondRunFetch,
+      pollIntervalMs: 0,
+      maxPollAttempts: 2,
+    });
+    expect(run5.skippedSlugs).toEqual([firstPlanned.outputSlug]);
+    expect(run5.completedSlugs).toEqual([secondPlanned.outputSlug]);
+    expect(postedSlugs).toHaveLength(1);
+    expect(postedSlugs[0]).toContain(`preview-${secondPlanned.outputSlug}-`);
+    expect(run5.committedMicros).toBe(20000);
   });
 });

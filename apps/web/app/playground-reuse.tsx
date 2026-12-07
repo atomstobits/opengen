@@ -676,7 +676,18 @@ export function buildSeedanceDraftFinalizationRequest(
   catalog?: Catalog,
 ): GenerateInput | null {
   if (!isSeedanceDraftFinalizable(job, catalog)) return null;
-  const { draft: _draftFlag, ...restInput } = job.input.input;
+  const {
+    draft: _draftFlag,
+    firstFrame: _firstFrame,
+    lastFrame: _lastFrame,
+    references: _references,
+    sourceVideo: _sourceVideo,
+    mask: _mask,
+    keyframes: _keyframes,
+    elements: _elements,
+    targetAudio: _targetAudio,
+    ...restInput
+  } = job.input.input;
   const operation = job.input.operation;
   const input: GenerationArguments = {
     ...restInput,
@@ -684,25 +695,11 @@ export function buildSeedanceDraftFinalizationRequest(
     resolution: '1080p',
     ...(job.input.input.codec ? { codec: job.input.input.codec } : {}),
   };
-  if (operation === 'image-to-video') {
-    delete input.references;
-    delete input.sourceVideo;
-    if (job.input.input.firstFrame) input.firstFrame = job.input.input.firstFrame;
-    if (job.input.input.lastFrame) input.lastFrame = job.input.input.lastFrame;
-  } else if (operation === 'reference-to-video') {
-    delete input.firstFrame;
-    delete input.lastFrame;
-    delete input.sourceVideo;
-    if (job.input.input.references) input.references = job.input.input.references;
-  } else if (operation === 'text-to-video') {
-    delete input.firstFrame;
-    delete input.lastFrame;
-    delete input.references;
-    delete input.sourceVideo;
-  }
-  const { maxCostMicros: _ignoredCap, ...restRequest } = job.input;
+  const { maxCostMicros: _ignoredCap, billing: rawBilling, ...restRequest } = job.input;
+  const payMode = normalizePayMode(rawBilling);
   return {
     ...restRequest,
+    ...(payMode ? { billing: payMode } : {}),
     modelId: 'bytedance/seedance-2.5',
     operation,
     input,

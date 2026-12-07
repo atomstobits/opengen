@@ -13,7 +13,7 @@
  *     tsx scripts/generate-playground-previews.ts --confirm-budget-usd 15
  */
 import { randomUUID } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { catalog, planGeneration } from '@media-router/catalog';
@@ -43,6 +43,48 @@ export interface PreviewGenerationPlan {
   budgetMicros: number;
   totalEstimatedMicros: number;
   items: PreviewPlanItem[];
+}
+
+export type PreviewReceiptStatus =
+  'submitted_unknown' | 'submitted' | 'completed' | 'failed' | 'cancelled' | 'rejected';
+
+export interface PreviewReceipt {
+  outputSlug: string;
+  modelId: string;
+  operation: Operation;
+  routeId: string | null;
+  idempotencyKey: string;
+  jobId: string | null;
+  status: PreviewReceiptStatus;
+  outputFile: string | null;
+  estimatedCostMicros: number | null;
+  settledMicros: number | null;
+  updatedAt: string;
+}
+
+export interface PreviewStateFile {
+  version: 1;
+  origin: string;
+  receipts: Record<string, PreviewReceipt>;
+}
+
+export interface LivePreviewRunOptions {
+  origin?: string;
+  apiKey?: string;
+  outDir?: string;
+  statePath?: string;
+  fetchImpl?: typeof fetch;
+  pollIntervalMs?: number;
+  maxPollAttempts?: number;
+}
+
+export interface LivePreviewRunSummary {
+  statePath: string;
+  committedMicros: number;
+  completedSlugs: string[];
+  recoveredSlugs: string[];
+  skippedSlugs: string[];
+  uncertainSlugs: string[];
 }
 
 const FLAGSHIP_PREVIEW_REQUESTS: ReadonlyArray<{
@@ -242,6 +284,20 @@ export function parseBudgetConfirmUsd(argv: readonly string[]): number | null {
   return null;
 }
 
+export function parseStateFileArg(argv: readonly string[]): string | null {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === '--state-file' && argv[i + 1]) {
+      return resolve(argv[i + 1]!);
+    }
+    if (arg.startsWith('--state-file=')) {
+      const value = arg.slice('--state-file='.length).trim();
+      if (value) return resolve(value);
+    }
+  }
+  return null;
+}
+
 export function buildPreviewGenerationPlan({
   budgetMicros = MAX_PREVIEW_BUDGET_MICROS,
   sourceCatalog = catalog,
@@ -365,75 +421,367 @@ function extensionFromMediaType(mediaType: string): string {
   return 'bin';
 }
 
-async function runLivePreviewGeneration(plan: PreviewGenerationPlan) {
-  const origin = process.env.OPENGEN_GATEWAY_ORIGIN?.replace(/\/$/, '');
-  const apiKey = process.env.OPENGEN_API_KEY?.trim();
+const DEFINITIVE_REJECTION_STATUSES = new Set([400, 401, 403, 404, 422]);
+
+async function fileExists(path: string): Promise<boolean> {
+  try {
+    await access(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function loadPreviewState(statePath: string, origin: string): Promise<PreviewStateFile> {
+  try {
+    const raw = await readFile(statePath, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<PreviewStateFile>;
+    if (
+      parsed.version !== 1 ||
+      typeof parsed.origin !== 'string' ||
+      !parsed.receipts ||
+      typeof parsed.receipts !== 'object' ||
+      Array.isArray(parsed.receipts)
+    ) {
+      throw new Error(`Invalid preview receipt state file at ${statePath}.`);
+    }
+    if (parsed.origin !== origin) {
+      throw new Error(
+        `Preview receipt state file ${statePath} belongs to gateway origin ${parsed.origin}, not ${origin}.`,
+      );
+    }
+    return {
+      version: 1,
+      origin: parsed.origin,
+      receipts: { ...parsed.receipts },
+    };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return { version: 1, origin, receipts: {} };
+    }
+    throw error;
+  }
+}
+
+async function persistPreviewState(statePath: string, state: PreviewStateFile): Promise<void> {
+  await mkdir(dirname(statePath), { recursive: true });
+  const tmpPath = `${statePath}.${process.pid}.${randomUUID()}.tmp`;
+  await writeFile(tmpPath, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
+  await rename(tmpPath, statePath);
+}
+
+function committedReceiptMicros(state: PreviewStateFile): number {
+  let total = 0;
+  for (const receipt of Object.values(state.receipts)) {
+    if (receipt.status === 'rejected') continue;
+    total += receipt.settledMicros ?? receipt.estimatedCostMicros ?? 0;
+  }
+  return total;
+}
+
+function isValidJobPayload(value: unknown): value is Job {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as { id?: unknown }).id === 'string' &&
+    (value as { id: string }).id.trim().length > 0 &&
+    typeof (value as { status?: unknown }).status === 'string'
+  );
+}
+
+export async function runLivePreviewGeneration(
+  plan: PreviewGenerationPlan,
+  options: LivePreviewRunOptions = {},
+): Promise<LivePreviewRunSummary> {
+  const origin = (options.origin ?? process.env.OPENGEN_GATEWAY_ORIGIN)?.replace(/\/$/, '');
+  const apiKey = (options.apiKey ?? process.env.OPENGEN_API_KEY)?.trim();
   if (!origin || !apiKey) {
     throw new Error(
       'OPENGEN_GATEWAY_ORIGIN and OPENGEN_API_KEY are required when running live preview generation.',
     );
   }
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const pollIntervalMs = options.pollIntervalMs ?? 2000;
+  const maxPollAttempts = options.maxPollAttempts ?? 90;
   const scriptDir = dirname(fileURLToPath(import.meta.url));
-  const outDir = resolve(scriptDir, '../apps/web/public/playground-examples');
-  await mkdir(outDir, { recursive: true });
+  const outDir = options.outDir ?? resolve(scriptDir, '../apps/web/public/playground-examples');
+  const statePath =
+    options.statePath ?? resolve(scriptDir, '../.local/playground-preview-receipts.json');
 
-  let spentMicros = 0;
+  await mkdir(outDir, { recursive: true });
+  const state = await loadPreviewState(statePath, origin);
+
+  const completedSlugs: string[] = [];
+  const recoveredSlugs: string[] = [];
+  const skippedSlugs: string[] = [];
+  const uncertainSlugs: string[] = [];
+
   for (const item of plan.items) {
     if (item.status !== 'planned' || item.estimatedCostMicros === null) continue;
-    if (spentMicros + item.estimatedCostMicros > plan.budgetMicros) {
-      console.warn(`Stopping before ${item.modelId}: would exceed budget cap.`);
-      break;
+    if (!/^[a-z0-9-]+$/i.test(item.outputSlug)) {
+      throw new Error(`Invalid preview outputSlug: ${item.outputSlug}`);
     }
-    const submitRes = await fetch(`${origin}/v1/generations`, {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${apiKey}`,
-        'content-type': 'application/json',
-        'idempotency-key': `preview-${item.outputSlug}-${randomUUID()}`,
-      },
-      body: JSON.stringify({
-        ...item.request,
-        maxCostMicros: item.estimatedCostMicros,
-      }),
-    });
-    if (!submitRes.ok) {
-      console.warn(`Skipped ${item.modelId}: gateway returned ${submitRes.status}`);
-      continue;
+
+    const existing = state.receipts[item.outputSlug];
+    let job: Job | null = null;
+    let recovered = false;
+
+    if (existing) {
+      if (existing.status === 'completed') {
+        if (existing.outputFile && (await fileExists(resolve(outDir, existing.outputFile)))) {
+          skippedSlugs.push(item.outputSlug);
+          continue;
+        }
+        if (!existing.jobId) {
+          console.warn(
+            `Skipping ${item.outputSlug}: receipt is marked completed without a jobId; refusing to re-submit.`,
+          );
+          skippedSlugs.push(item.outputSlug);
+          continue;
+        }
+        try {
+          const getRes = await fetchImpl(
+            `${origin}/v1/generations/${encodeURIComponent(existing.jobId)}`,
+            { headers: { authorization: `Bearer ${apiKey}` } },
+          );
+          if (getRes.ok) {
+            const parsed = (await getRes.json()) as unknown;
+            if (isValidJobPayload(parsed)) {
+              job = parsed;
+              recovered = true;
+            }
+          }
+        } catch {
+          // Leave receipt untouched for future read-only recovery.
+        }
+        if (!job) {
+          console.warn(
+            `Unable to re-read completed job ${existing.jobId} for ${item.outputSlug}; refusing to submit a replacement.`,
+          );
+          uncertainSlugs.push(item.outputSlug);
+          continue;
+        }
+      } else if (
+        existing.status === 'failed' ||
+        existing.status === 'cancelled' ||
+        existing.status === 'rejected'
+      ) {
+        console.warn(
+          `Skipping ${item.outputSlug}: prior receipt ended with status=${existing.status} (key=${existing.idempotencyKey}); clear this receipt explicitly after review before retrying.`,
+        );
+        skippedSlugs.push(item.outputSlug);
+        continue;
+      } else if (existing.jobId) {
+        try {
+          const getRes = await fetchImpl(
+            `${origin}/v1/generations/${encodeURIComponent(existing.jobId)}`,
+            { headers: { authorization: `Bearer ${apiKey}` } },
+          );
+          if (getRes.ok) {
+            const parsed = (await getRes.json()) as unknown;
+            if (isValidJobPayload(parsed)) {
+              job = parsed;
+              recovered = true;
+            }
+          }
+        } catch {
+          // Keep receipt with persisted jobId for subsequent resume.
+        }
+        if (!job) {
+          console.warn(
+            `Could not resume job ${existing.jobId} for ${item.outputSlug}; keeping persisted receipt without submitting a replacement.`,
+          );
+          uncertainSlugs.push(item.outputSlug);
+          continue;
+        }
+      } else {
+        // Prior submission acceptance is unknown: perform read-only lookup using the persisted key.
+        let lookupStatus: number | null = null;
+        try {
+          const lookupRes = await fetchImpl(
+            `${origin}/v1/generations/lookup?${new URLSearchParams({ idempotencyKey: existing.idempotencyKey })}`,
+            { headers: { authorization: `Bearer ${apiKey}` } },
+          );
+          lookupStatus = lookupRes.status;
+          if (lookupRes.ok) {
+            const parsed = (await lookupRes.json()) as unknown;
+            if (isValidJobPayload(parsed)) {
+              job = parsed;
+              recovered = true;
+              existing.jobId = parsed.id;
+              existing.status = 'submitted';
+              existing.settledMicros = parsed.settledMicros ?? existing.settledMicros;
+              existing.updatedAt = new Date().toISOString();
+              await persistPreviewState(statePath, state);
+            }
+          }
+        } catch {
+          lookupStatus = null;
+        }
+        if (!job) {
+          console.warn(
+            `Submission acceptance for ${item.outputSlug} (key=${existing.idempotencyKey}) remains unknown (lookup status=${lookupStatus ?? 'network-error'}). Repeat read-only lookup later or reconcile with the operator; refusing to submit a replacement.`,
+          );
+          uncertainSlugs.push(item.outputSlug);
+          continue;
+        }
+      }
+    } else {
+      if (committedReceiptMicros(state) + item.estimatedCostMicros > plan.budgetMicros) {
+        console.warn(`Stopping before ${item.modelId}: would exceed budget cap.`);
+        break;
+      }
+      const idempotencyKey = `preview-${item.outputSlug}-${randomUUID()}`;
+      const receipt: PreviewReceipt = {
+        outputSlug: item.outputSlug,
+        modelId: item.modelId,
+        operation: item.operation,
+        routeId: item.routeId,
+        idempotencyKey,
+        jobId: null,
+        status: 'submitted_unknown',
+        outputFile: null,
+        estimatedCostMicros: item.estimatedCostMicros,
+        settledMicros: null,
+        updatedAt: new Date().toISOString(),
+      };
+      state.receipts[item.outputSlug] = receipt;
+      // Persist the idempotency key durably BEFORE issuing the paid submission.
+      await persistPreviewState(statePath, state);
+
+      try {
+        const submitRes = await fetchImpl(`${origin}/v1/generations`, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${apiKey}`,
+            'content-type': 'application/json',
+            'idempotency-key': idempotencyKey,
+          },
+          body: JSON.stringify({
+            ...item.request,
+            maxCostMicros: item.estimatedCostMicros,
+          }),
+        });
+        if (!submitRes.ok) {
+          if (DEFINITIVE_REJECTION_STATUSES.has(submitRes.status)) {
+            receipt.status = 'rejected';
+            receipt.updatedAt = new Date().toISOString();
+            await persistPreviewState(statePath, state);
+            console.warn(`Rejected ${item.modelId}: gateway returned ${submitRes.status}`);
+            skippedSlugs.push(item.outputSlug);
+          } else {
+            console.warn(
+              `Submission status uncertain for ${item.modelId} (HTTP ${submitRes.status}); retained persisted key ${idempotencyKey} in ${statePath} for read-only recovery.`,
+            );
+            uncertainSlugs.push(item.outputSlug);
+          }
+          continue;
+        }
+        const parsed = (await submitRes.json()) as unknown;
+        if (!isValidJobPayload(parsed)) {
+          console.warn(
+            `Malformed submission response for ${item.modelId}; retained persisted key ${idempotencyKey} in ${statePath} for read-only recovery.`,
+          );
+          uncertainSlugs.push(item.outputSlug);
+          continue;
+        }
+        job = parsed;
+        receipt.jobId = parsed.id;
+        receipt.status = 'submitted';
+        receipt.settledMicros = parsed.settledMicros ?? null;
+        receipt.updatedAt = new Date().toISOString();
+        await persistPreviewState(statePath, state);
+      } catch (error) {
+        console.warn(
+          `Lost response submitting ${item.modelId} (${error instanceof Error ? error.message : String(error)}); retained persisted key ${idempotencyKey} in ${statePath} for read-only recovery.`,
+        );
+        uncertainSlugs.push(item.outputSlug);
+        continue;
+      }
     }
-    let job = (await submitRes.json()) as Job;
-    for (let attempt = 0; attempt < 90; attempt++) {
+
+    const receipt = state.receipts[item.outputSlug]!;
+    for (let attempt = 0; attempt < maxPollAttempts; attempt++) {
       if (
-        ['succeeded', 'failed', 'cancelled'].includes(job.status) &&
+        ['succeeded', 'failed', 'cancelled', 'submission-unknown'].includes(job.status) &&
         (job.status !== 'succeeded' || job.deliveryStatus === 'available')
       ) {
         break;
       }
-      await new Promise((r) => setTimeout(r, 2000));
-      const pollRes = await fetch(`${origin}/v1/generations/${encodeURIComponent(job.id)}`, {
-        headers: { authorization: `Bearer ${apiKey}` },
-      });
-      if (pollRes.ok) job = (await pollRes.json()) as Job;
-    }
-    spentMicros += job.settledMicros ?? item.estimatedCostMicros;
-    if (job.status === 'succeeded' && job.outputs[0]?.url) {
-      const output = job.outputs[0]!;
-      const mediaRes = await fetch(output.url);
-      if (mediaRes.ok) {
-        const bytes = new Uint8Array(await mediaRes.arrayBuffer());
-        const ext = extensionFromMediaType(output.mediaType);
-        const dest = resolve(outDir, `${item.outputSlug}.${ext}`);
-        await writeFile(dest, bytes);
-        console.log(`Saved verified preview: ${dest}`);
+      if (pollIntervalMs > 0) {
+        await new Promise((r) => setTimeout(r, pollIntervalMs));
+      }
+      try {
+        const pollRes = await fetchImpl(`${origin}/v1/generations/${encodeURIComponent(job.id)}`, {
+          headers: { authorization: `Bearer ${apiKey}` },
+        });
+        if (pollRes.ok) {
+          const parsed = (await pollRes.json()) as unknown;
+          if (isValidJobPayload(parsed)) job = parsed;
+        }
+      } catch {
+        // Transient poll failure; keep polling with the same persisted jobId.
       }
     }
+
+    if (job.settledMicros !== undefined && job.settledMicros !== null) {
+      receipt.settledMicros = job.settledMicros;
+    }
+
+    if (job.status === 'failed' || job.status === 'cancelled') {
+      receipt.status = job.status;
+      receipt.updatedAt = new Date().toISOString();
+      await persistPreviewState(statePath, state);
+      skippedSlugs.push(item.outputSlug);
+      continue;
+    }
+
+    if (job.status === 'succeeded' && job.deliveryStatus === 'available' && job.outputs[0]?.url) {
+      const output = job.outputs[0]!;
+      try {
+        const mediaRes = await fetchImpl(output.url);
+        if (mediaRes.ok) {
+          const bytes = new Uint8Array(await mediaRes.arrayBuffer());
+          const ext = extensionFromMediaType(output.mediaType);
+          const filename = `${item.outputSlug}.${ext}`;
+          const dest = resolve(outDir, filename);
+          await writeFile(dest, bytes);
+          receipt.status = 'completed';
+          receipt.outputFile = filename;
+          receipt.updatedAt = new Date().toISOString();
+          await persistPreviewState(statePath, state);
+          completedSlugs.push(item.outputSlug);
+          if (recovered) recoveredSlugs.push(item.outputSlug);
+          console.log(`Saved verified preview: ${dest}`);
+          continue;
+        }
+      } catch {
+        // Keep receipt in 'submitted' state with jobId so next run downloads without re-submitting.
+      }
+    }
+
+    receipt.updatedAt = new Date().toISOString();
+    await persistPreviewState(statePath, state);
+    uncertainSlugs.push(item.outputSlug);
   }
-  console.log(`Total live preview spend: $${(spentMicros / 1_000_000).toFixed(4)} USD`);
+
+  const committedMicros = committedReceiptMicros(state);
+  console.log(`Total committed preview spend: $${(committedMicros / 1_000_000).toFixed(4)} USD`);
+  return {
+    statePath,
+    committedMicros,
+    completedSlugs,
+    recoveredSlugs,
+    skippedSlugs,
+    uncertainSlugs,
+  };
 }
 
 async function main() {
   const argv = process.argv.slice(2);
   const dryRun = argv.includes('--dry-run');
   const confirmedMicros = parseBudgetConfirmUsd(argv);
+  const statePath = parseStateFileArg(argv) ?? undefined;
   const plan = buildPreviewGenerationPlan({
     budgetMicros: confirmedMicros ?? MAX_PREVIEW_BUDGET_MICROS,
   });
@@ -472,7 +820,7 @@ async function main() {
     return;
   }
 
-  await runLivePreviewGeneration(plan);
+  await runLivePreviewGeneration(plan, { statePath });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
