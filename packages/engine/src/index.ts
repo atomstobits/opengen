@@ -173,6 +173,44 @@ export class EngineError extends Error {
   }
 }
 
+class InsufficientBalanceEngineError extends EngineError {
+  constructor(
+    message: string,
+    readonly requiredMicros: number,
+  ) {
+    super('insufficient_balance', message, 402);
+  }
+}
+
+const engineUsdFormatter = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 6,
+});
+
+function formatEngineUsd(microsValue: number): string {
+  if (!Number.isFinite(microsValue)) return '$0.00';
+  const formatted = engineUsdFormatter.format(Math.abs(microsValue) / 1_000_000);
+  return microsValue < 0 ? `-$${formatted}` : `$${formatted}`;
+}
+
+function normalizeEnginePublicOrigin(publicUrl: string | undefined): string | null {
+  const raw = publicUrl?.trim();
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    if (
+      (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
+      parsed.username ||
+      parsed.password
+    ) {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
 export interface Balance {
   availableMicros: number;
   reservedMicros: number;
@@ -369,6 +407,8 @@ export interface EngineOptions {
   executionScope?: ExecutionScope;
   /** Commercial hooks supplied by EE packages when commercial billing/relief is enabled. */
   commercialHooks?: EngineCommercialHooks;
+  /** Whether hosted `/billing` top-up UI is available on this gateway (defaults to `Boolean(commercialHooks)`). */
+  hostedBillingEnabled?: boolean;
   /** Migration stream provider; defaults to OSS core migrations. */
   migrationProvider?: EngineMigrationProvider;
   /** Optional notification email capability port (supplied by EE). */
@@ -626,6 +666,8 @@ export class Engine {
   private readonly pollIntervalMs: number;
   private readonly leaseMs: number;
   private readonly deferredBillingFallbackMs: number;
+  private readonly publicOrigin: string | null;
+  private readonly hostedBillingEnabled: boolean;
   private readonly execution: NonNullable<EngineOptions['execution']>;
   /** Process-local cadence only; durable work identity remains in PostgreSQL. */
   private workerTurn = 0;
@@ -696,6 +738,10 @@ export class Engine {
       keyRing: this.webhookKeyRing,
     });
     this.accounts = new AccountStore(this.pool, options.vaultKey ?? process.env.MR_VAULT_KEY);
+    this.publicOrigin = normalizeEnginePublicOrigin(
+      options.publicUrl ?? process.env.OPENGEN_PUBLIC_URL,
+    );
+    this.hostedBillingEnabled = options.hostedBillingEnabled ?? Boolean(options.commercialHooks);
     this.mcpOAuth = new McpOAuthStore(this.pool, this.accounts, {
       issuer: options.publicUrl ?? process.env.OPENGEN_PUBLIC_URL ?? 'http://localhost:4320',
     });
@@ -2235,6 +2281,23 @@ export class Engine {
     };
   }
 
+  private insufficientBalanceError(
+    requiredMicros: number,
+    availableMicros: number,
+  ): InsufficientBalanceEngineError {
+    const billingUrl = this.publicOrigin ? `${this.publicOrigin}/billing` : '/billing';
+    const providersUrl = this.publicOrigin
+      ? `${this.publicOrigin}/app/providers`
+      : '/app/providers';
+    const action = this.hostedBillingEnabled
+      ? `Top up at ${billingUrl} or configure BYOK at ${providersUrl}.`
+      : `Ask your gateway operator for workspace credit or configure BYOK at ${providersUrl}.`;
+    return new InsufficientBalanceEngineError(
+      `Insufficient available credit: need ${formatEngineUsd(requiredMicros)}, have ${formatEngineUsd(availableMicros)}. ${action}`,
+      requiredMicros,
+    );
+  }
+
   private async admitSubmission(
     client: PoolClient,
     preparation: Awaited<ReturnType<Engine['prepareSubmission']>>,
@@ -2360,12 +2423,10 @@ export class Engine {
         'The route estimate exceeds this request’s spending ceiling.',
         402,
       );
-    if (Number(balance.rows[0].available_micros) < amount)
-      throw new EngineError(
-        'insufficient_balance',
-        'The workspace has insufficient available credit.',
-        402,
-      );
+    const availableMicros = Number(balance.rows[0].available_micros);
+    if (availableMicros < amount) {
+      throw this.insufficientBalanceError(amount, availableMicros);
+    }
     const route = this.catalog.routes.find((value) => value.id === candidate.routeId);
     const deployment = this.catalog.deployments.find((value) => value.id === route?.deploymentId);
     if (!route || !deployment)
@@ -2660,7 +2721,13 @@ export class Engine {
     }
 
     const accepted = await this.transaction(async (client) => {
-      await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [workspaceId]);
+      const workspaceRow = await client.query<{ id: string; available_micros: string }>(
+        'SELECT id, available_micros FROM mr_workspaces WHERE id=$1 FOR UPDATE',
+        [workspaceId],
+      );
+      const initialAvailableMicros = workspaceRow.rows[0]
+        ? Number(workspaceRow.rows[0].available_micros)
+        : null;
       const existing = (
         await client.query<ComparisonRow>(
           'SELECT * FROM mr_comparison_runs WHERE workspace_id=$1 AND idempotency_key=$2 AND admitted_at IS NOT NULL',
@@ -2687,8 +2754,20 @@ export class Engine {
         return { route, deployment };
       });
       await this.configureDispatchPools(client, workspaceId, routes, 'managed');
-      const firstJob = await this.admitSubmission(client, firstPrepared, firstRoute.id);
-      const secondJob = await this.admitSubmission(client, secondPrepared, secondRoute.id);
+      let firstJob: Job | undefined;
+      let secondJob: Job;
+      try {
+        firstJob = await this.admitSubmission(client, firstPrepared, firstRoute.id);
+        secondJob = await this.admitSubmission(client, secondPrepared, secondRoute.id);
+      } catch (error) {
+        if (error instanceof InsufficientBalanceEngineError && initialAvailableMicros !== null) {
+          const combinedRequiredMicros = firstJob
+            ? firstJob.reservedMicros + error.requiredMicros
+            : error.requiredMicros + children[1].ceilingMicros;
+          throw this.insufficientBalanceError(combinedRequiredMicros, initialAvailableMicros);
+        }
+        throw error;
+      }
       const inserted = await client.query<ComparisonRow>(
         `INSERT INTO mr_comparison_runs(
            workspace_id,id,quote,child_key_nonce,expires_at,admitted_at,

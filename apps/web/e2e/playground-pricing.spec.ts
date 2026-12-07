@@ -473,6 +473,7 @@ test('inline Add-Credit callout appears on $0.00 balance and after 402 insuffici
 
   await page.goto('/playground');
   const isOss = process.env.OPENGEN_EDITION === 'oss';
+  const expectedBillingHref = `/billing?topup=1&returnTo=${encodeURIComponent('/playground?model=openai%2Fgpt-image-2&operation=text-to-image')}`;
   const creditCallout = page.getByTestId('playground-credit-callout');
   await expect(creditCallout).toBeVisible();
   await expect(creditCallout).toContainText('$0.00 available credit');
@@ -483,7 +484,7 @@ test('inline Add-Credit callout appears on $0.00 balance and after 402 insuffici
   } else {
     await expect(
       creditCallout.getByRole('link', { name: 'Add workspace credit →', exact: true }),
-    ).toHaveAttribute('href', '/billing');
+    ).toHaveAttribute('href', expectedBillingHref);
     await expect(creditCallout).not.toContainText('BYOK');
   }
 
@@ -531,7 +532,7 @@ test('inline Add-Credit callout appears on $0.00 balance and after 402 insuffici
   } else {
     await expect(
       creditCallout.getByRole('link', { name: 'Add workspace credit →', exact: true }),
-    ).toHaveAttribute('href', '/billing');
+    ).toHaveAttribute('href', expectedBillingHref);
     await expect(creditCallout).not.toContainText('BYOK');
   }
 });

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
+import { selectPlaygroundModel } from './playground-selector-helpers';
 
 const isOss = process.env.OPENGEN_EDITION === 'oss';
 
@@ -178,7 +179,21 @@ for (const viewport of [
         } else {
           await expect(balancePill).toBeVisible();
           await expect(balancePill).toContainText('$9.60');
-          await expect(balancePill).toHaveAttribute('href', '/billing');
+          if (path === '/playground') {
+            await expect
+              .poll(async () => {
+                const currentLocation = await page.evaluate(
+                  () => `${window.location.pathname}${window.location.search}`,
+                );
+                return (
+                  (await balancePill.getAttribute('href')) ===
+                  `/billing?topup=1&returnTo=${encodeURIComponent(currentLocation)}`
+                );
+              })
+              .toBe(true);
+          } else {
+            await expect(balancePill).toHaveAttribute('href', '/billing');
+          }
         }
         await expect(nav.getByRole('link', { name: 'Sign in', exact: true })).toHaveCount(0);
         await expect(page.getByTestId('header-auth-capsule')).toHaveCount(0);
@@ -190,6 +205,31 @@ for (const viewport of [
           await expect(page.locator('.hero')).toHaveCount(0);
         }
         await assertHeaderClearance(page);
+        if (path === '/playground' && !isOss) {
+          await selectPlaygroundModel(page, 'alibaba/wan-3.0');
+          await expect
+            .poll(() => page.evaluate(() => window.location.search))
+            .toContain('model=alibaba%2Fwan-3.0');
+          const updatedLocation = await page.evaluate(
+            () => `${window.location.pathname}${window.location.search}`,
+          );
+          const updatedBillingHref = `/billing?topup=1&returnTo=${encodeURIComponent(updatedLocation)}`;
+          await expect(balancePill).toHaveAttribute('href', updatedBillingHref);
+          const playgroundTrigger = page.getByRole('button', {
+            name: 'Account menu for studio-a',
+            exact: true,
+          });
+          await playgroundTrigger.click();
+          const playgroundMenu = page.getByRole('menu', {
+            name: 'Workspace account',
+            exact: true,
+          });
+          await expect(
+            playgroundMenu.getByRole('menuitem', { name: 'Add credit' }),
+          ).toHaveAttribute('href', updatedBillingHref);
+          await page.keyboard.press('Escape');
+          await expect(playgroundMenu).not.toBeVisible();
+        }
       }
 
       // Account popover shows workspace identity, available + reserved breakdown, Add credit (EE) and Sign out.

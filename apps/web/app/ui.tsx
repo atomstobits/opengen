@@ -10,7 +10,13 @@ import { resolveAccountDisplay, UserAvatar } from './account-identity';
 import { RouteTryMenu } from './route-try-menu';
 import { AgentIcon, ProviderIcon } from './brand-icons';
 import { usePublicOrigin } from './public-origin';
-import { buildLoginHref, formatRemainingUsd, useHeaderSession } from './header-session';
+import {
+  buildLoginHref,
+  formatRemainingUsd,
+  playgroundLocationEvent,
+  safeReturnToPath,
+  useHeaderSession,
+} from './header-session';
 import { useLegalPresentation } from './legal/presentation';
 import type { HeroComparisonItem, HeroModelPricing } from './edition-contract';
 import { buildProviderRouteRows } from './provider-order';
@@ -329,6 +335,7 @@ export function SiteHeader({
   const showFeedback = webEditionClient.features.feedback;
   const [setup, setSetup] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [billingHref, setBillingHref] = useState('/billing');
   const accountRef = useRef<HTMLDivElement | null>(null);
   const accountTriggerRef = useRef<HTMLButtonElement | null>(null);
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
@@ -390,6 +397,28 @@ export function SiteHeader({
     setupOpenerRef.current = null;
     if (opener && opener.isConnected) opener.focus();
   };
+
+  useEffect(() => {
+    const syncBillingHref = () => {
+      const currentPathname = window.location.pathname;
+      const isPlayground =
+        currentPathname === '/playground' || currentPathname.startsWith('/playground/');
+      if (!isPlayground) {
+        setBillingHref('/billing');
+        return;
+      }
+      const currentLocation = `${currentPathname}${window.location.search}`;
+      const returnTo = safeReturnToPath(currentLocation) ?? '/playground';
+      setBillingHref(`/billing?topup=1&returnTo=${encodeURIComponent(returnTo)}`);
+    };
+    syncBillingHref();
+    window.addEventListener('popstate', syncBillingHref);
+    window.addEventListener(playgroundLocationEvent, syncBillingHref);
+    return () => {
+      window.removeEventListener('popstate', syncBillingHref);
+      window.removeEventListener(playgroundLocationEvent, syncBillingHref);
+    };
+  }, [pathname, accountOpen]);
 
   useEffect(() => {
     if (!signedIn && !checkingAuthority) {
@@ -533,7 +562,7 @@ export function SiteHeader({
                 <>
                   {showBilling && (
                     <AppLink
-                      href="/billing"
+                      href={billingHref}
                       className={`header-action header-balance ${balanceTone}`}
                       data-testid="header-balance"
                       title={balanceTitle}
@@ -636,7 +665,7 @@ export function SiteHeader({
                           {showBilling && (
                             <AppLink
                               className="button button-dark button-sm header-menu-topup"
-                              href="/billing"
+                              href={billingHref}
                               role="menuitem"
                               onClick={() => setAccountOpen(false)}
                             >
@@ -789,7 +818,7 @@ export function SiteHeader({
                     </AppLink>
                   )}
                   {showBilling && (
-                    <AppLink href="/billing" onClick={closeMobileNav}>
+                    <AppLink href={billingHref} onClick={closeMobileNav}>
                       Credit &amp; billing
                     </AppLink>
                   )}

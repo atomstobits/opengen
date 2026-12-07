@@ -38,6 +38,7 @@ export interface HeaderSessionState extends HeaderSessionSnapshot {
 
 const sessionEvent = 'opengen:session-changed';
 const balanceEvent = 'opengen:balance-changed';
+export const playgroundLocationEvent = 'opengen:playground-location-changed';
 const sessionSignal = 'opengen:session-signal';
 const sessionChannel = 'opengen-session';
 
@@ -47,6 +48,11 @@ const MAX_IDLE_BALANCE_POLLS = 20;
 export function notifyHeaderBalanceChanged(): void {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(new CustomEvent(balanceEvent));
+}
+
+export function notifyPlaygroundLocationChanged(): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent(playgroundLocationEvent));
 }
 
 const standardUsdFormatter = new Intl.NumberFormat('en-US', {

@@ -449,6 +449,11 @@ export function PlaygroundPricing({
       )
     : null;
 
+  const resolvedBillingHref =
+    creditNotice?.billingHref === '/billing'
+      ? '/billing?topup=1&returnTo=%2Fplayground'
+      : creditNotice?.billingHref;
+
   return (
     <section
       className={styles.pricing}
@@ -569,10 +574,10 @@ export function PlaygroundPricing({
                 : '$0.00 available credit.'}
             </strong>{' '}
             {creditNotice.kind === 'insufficient-balance'
-              ? creditNotice.billingHref
+              ? resolvedBillingHref
                 ? 'Top up your workspace credit, then try generating again.'
                 : 'Add workspace credit on your gateway or switch Pay with to BYOK, then try generating again.'
-              : creditNotice.billingHref
+              : resolvedBillingHref
                 ? creditNotice.showByokOption
                   ? 'Add prepaid credit or switch Pay with to your provider account.'
                   : 'Add prepaid credit to generate with OpenGen.'
@@ -580,8 +585,8 @@ export function PlaygroundPricing({
                   ? 'Switch Pay with to your provider account (BYOK) or fund workspace credit on your gateway.'
                   : 'Connect a provider key (BYOK) or fund workspace credit on your gateway.'}
           </p>
-          {creditNotice.billingHref ? (
-            <a className={styles.creditAction} href={creditNotice.billingHref}>
+          {resolvedBillingHref ? (
+            <a className={styles.creditAction} href={resolvedBillingHref}>
               Add workspace credit →
             </a>
           ) : (

@@ -131,6 +131,8 @@ describe.skipIf(!databaseUrl)('Private comparison admission and recovery', () =>
       engine.submitComparison(principal, { prompt: privatePrompt, routeIds, idempotencyKey }),
     ).rejects.toMatchObject({
       code: 'insufficient_balance',
+      statusCode: 402,
+      message: expect.stringContaining('have $0.06.'),
     });
     expect(await engine.getBalance(principal.workspaceId)).toMatchObject({
       availableMicros: 60_000,
