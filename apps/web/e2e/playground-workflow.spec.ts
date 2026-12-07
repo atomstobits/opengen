@@ -144,7 +144,10 @@ test('Agent / MCP view carries the selected variant and request without API cred
   page,
 }) => {
   const gateway = await stubGateway(page);
-  await gotoPlayground(page, '/playground?model=minimax%2Fh3-max&route=fal-undisclosed%2Ffal-h3-max');
+  await gotoPlayground(
+    page,
+    '/playground?model=minimax%2Fh3-max&route=fal-undisclosed%2Ffal-h3-max',
+  );
   await page
     .getByRole('textbox', { name: 'Prompt', exact: true })
     .fill('A paper sailboat on a quiet lake.');
