@@ -444,6 +444,8 @@ export function Playground({
     initialPlaygroundRequest(model, routes, initialRouteId, initialOperation, initialRegion);
   const selectionEdited = useRef(false);
   const [draft, setDraft] = useState<GenerateInput>(initial);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const [authorityPending, setAuthorityPending] = useState(false);
   const [session, setSession] = useState<BrowserSession>(
     () => readCachedBrowserSession() ?? { authenticated: false },
@@ -687,6 +689,7 @@ export function Playground({
     setPendingSiblingConflict(null);
     live.current.version++;
     setBusy(false);
+    draftRef.current = next;
     setDraft(next);
     setError('');
     setNotice('');
@@ -730,27 +733,32 @@ export function Playground({
     setJsonDirty(false);
     setControlsValid(true);
     setLoadedKey(null);
+    const activeDraft = draftRef.current;
     const explicit =
       explicitOperation.current?.boundary === boundary &&
-      explicitOperation.current.request.operation === draft.operation
+      explicitOperation.current.request.operation === activeDraft.operation
         ? explicitOperation.current.request
         : null;
     explicitOperation.current = null;
-    let next = explicit ?? draft;
+    let next: GenerateInput | null = explicit;
     let restoredNotice = '';
     if (context && !explicit) {
       try {
-        const handoff = consumeSignInHandoff(model.id, draft.operation);
-        const prefill = !handoff ? consumePlaygroundPrefill(model.id, draft.operation) : null;
+        const handoff = consumeSignInHandoff(model.id, activeDraft.operation);
+        const prefill = !handoff ? consumePlaygroundPrefill(model.id, activeDraft.operation) : null;
         const rawSaved =
           handoff ??
           (prefill
             ? ({
-                ...next,
-                input: { ...next.input, prompt: prefill.prompt },
+                ...activeDraft,
+                input: { ...activeDraft.input, prompt: prefill.prompt },
               } as GenerateInput)
             : readRecovery(sessionStorage, context, 'draft', isPlaygroundDraft));
-        if (rawSaved && rawSaved.modelId === model.id && rawSaved.operation === draft.operation) {
+        if (
+          rawSaved &&
+          rawSaved.modelId === model.id &&
+          rawSaved.operation === activeDraft.operation
+        ) {
           let saved = rawSaved;
           if (rawSaved.routeId) {
             const resolvedSaved = resolveCatalogRoute(catalog, rawSaved.routeId);
@@ -823,15 +831,18 @@ export function Playground({
     }
     setPendingSiblingConflict(null);
     const switched =
-      pendingRouteSwitch.current?.operation === draft.operation ? pendingRouteSwitch.current : null;
+      pendingRouteSwitch.current?.operation === activeDraft.operation
+        ? pendingRouteSwitch.current
+        : null;
     pendingRouteSwitch.current = null;
     if (switched) {
+      const baseDraft = next ?? activeDraft;
       const switchedRoute = switched.routeId
         ? routes.find((entry) => entry.id === switched.routeId)
         : undefined;
       if (
         switchedRoute &&
-        siblingRouteRoutingConflict(model, switchedRoute, catalog.deployments, next)
+        siblingRouteRoutingConflict(model, switchedRoute, catalog.deployments, baseDraft)
       ) {
         const switchedLabel =
           switched.label ?? routeIdentity(catalog, switchedRoute, switched.operation, routes).label;
@@ -848,7 +859,7 @@ export function Playground({
           routeId: _restoredRouteId,
           maxCostMicros: _restoredMaxCost,
           ...withoutRoute
-        } = next;
+        } = baseDraft;
         next = {
           ...withoutRoute,
           ...(switched.routeId
@@ -870,8 +881,13 @@ export function Playground({
       setNotice(restoredNotice);
     }
     setLineage(context ? (readRecovery(sessionStorage, context, 'lineage', isLineage) ?? []) : []);
-    setDraft(next);
-    setJson(JSON.stringify(next, null, 2));
+    if (next) {
+      draftRef.current = next;
+      setDraft(next);
+      setJson(JSON.stringify(next, null, 2));
+    } else {
+      setJson(JSON.stringify(activeDraft, null, 2));
+    }
     setLoadedKey(contextKey);
     // Scope/operation changes intentionally reload one namespace. Input edits do not.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -888,14 +904,16 @@ export function Playground({
 
   useEffect(() => {
     if (!sessionResolved || session.authenticated || authorityPending) return;
-    if (draft.modelId !== model.id) return;
-    const prefill = consumePlaygroundPrefill(model.id, draft.operation);
+    const current = draftRef.current;
+    if (current.modelId !== model.id) return;
+    const prefill = consumePlaygroundPrefill(model.id, current.operation);
     if (!prefill) return;
     const updated: GenerateInput = {
-      ...draft,
-      input: { ...draft.input, prompt: prefill.prompt },
+      ...current,
+      input: { ...current.input, prompt: prefill.prompt },
     };
     signedOutEdited.current = true;
+    draftRef.current = updated;
     setDraft(updated);
     setJson(JSON.stringify(updated, null, 2));
     setNotice('Prompt loaded into the draft. Sign in to generate.');
