@@ -645,7 +645,7 @@ export class OwnedAssetService {
   async importAsset(
     workspaceId: string,
     url: string,
-    type: 'image' | 'video' | 'audio',
+    type: 'image' | 'video' | 'audio' | 'document',
     idempotencyKey: string,
   ) {
     if (!idempotencyKey || idempotencyKey.length > 200)

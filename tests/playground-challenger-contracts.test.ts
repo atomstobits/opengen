@@ -36,8 +36,7 @@ import {
 } from '../apps/web/app/playground-fields';
 
 const testDir = dirname(fileURLToPath(import.meta.url));
-const repoRoot = resolve(testDir, '../..');
-const schemaBaseDir = resolve(repoRoot, 'internal/docs/research/canonical-inputs/schemas');
+const schemaBaseDir = resolve(testDir, 'fixtures/fal-openapi');
 
 const allEnv: Record<string, string> = {
   FAL_KEY: 'fal-test',
@@ -529,7 +528,7 @@ describe('2. Adapter preflight, saved fal OpenAPI schema parity, and media magic
         promptExpansion: false,
       }),
     );
-    const t2vDoc = loadSavedSchema('group1/fal-alibaba__wan-3.0__text-to-video.json') as {
+    const t2vDoc = loadSavedSchema('fal-alibaba__wan-3.0__text-to-video.json') as {
       schema: { input: Record<string, unknown>; components: Record<string, unknown> };
     };
     const validateT2v = ajv.compile({
@@ -556,7 +555,7 @@ describe('2. Adapter preflight, saved fal OpenAPI schema parity, and media magic
         ],
       }),
     );
-    const r2vDoc = loadSavedSchema('group1/fal-alibaba__wan-3.0__reference-to-video.json') as {
+    const r2vDoc = loadSavedSchema('fal-alibaba__wan-3.0__reference-to-video.json') as {
       schema: { input: Record<string, unknown>; components: Record<string, unknown> };
     };
     const validateR2v = ajv.compile({
@@ -603,7 +602,7 @@ describe('2. Adapter preflight, saved fal OpenAPI schema parity, and media magic
       }),
     );
     const t2iOpenApi = loadSavedSchema(
-      'group3/bytedance__seedream__v5__pro__text-to-image.openapi.json',
+      'bytedance__seedream__v5__pro__text-to-image.openapi.json',
     ) as {
       inputSchemaName: string;
       components: { schemas: Record<string, Record<string, unknown>> };
@@ -625,9 +624,7 @@ describe('2. Adapter preflight, saved fal OpenAPI schema parity, and media magic
         references: [{ type: 'image', asset: { url: 'https://example.com/vase.png' } }],
       }),
     );
-    const editOpenApi = loadSavedSchema(
-      'group3/bytedance__seedream__v5__pro__edit.openapi.json',
-    ) as {
+    const editOpenApi = loadSavedSchema('bytedance__seedream__v5__pro__edit.openapi.json') as {
       inputSchemaName: string;
       components: { schemas: Record<string, Record<string, unknown>> };
     };
@@ -687,7 +684,7 @@ describe('2. Adapter preflight, saved fal OpenAPI schema parity, and media magic
     expect(calls[0]!.body.pdf_url).toBe('https://example.com/spec.pdf');
     expect(calls[0]!.body).not.toHaveProperty('image_urls');
 
-    const nbOpenApi = loadSavedSchema('group3/google__nano-banana-2.1__edit.openapi.json') as {
+    const nbOpenApi = loadSavedSchema('google__nano-banana-2.1__edit.openapi.json') as {
       inputSchemaName: string;
       components: { schemas: Record<string, Record<string, unknown>> };
     };
@@ -714,7 +711,7 @@ describe('2. Adapter preflight, saved fal OpenAPI schema parity, and media magic
   it('bytedance/seedance-2.5 draftJobId rejects draft+draftJobId, Flash, BytePlus, and non-draft jobs, and validates fal draft/complete payloads across codecs', async () => {
     const ajv = new Ajv2020({ strict: false });
     const draftCompleteDoc = loadSavedSchema(
-      'group1/fal-bytedance__seedance-2.5__draft__complete.json',
+      'fal-bytedance__seedance-2.5__draft__complete.json',
     ) as {
       schema: { input: Record<string, unknown>; components: Record<string, unknown> };
     };

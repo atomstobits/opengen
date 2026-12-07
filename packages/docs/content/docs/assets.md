@@ -5,7 +5,7 @@ section: concepts
 order: 4
 title: Private Workspace Assets & Media Uploads | OpenGen
 h1: Private Assets
-description: Upload, import, reuse, list, and delete workspace-private input images, video, and audio via OpenGen's unified 4-route /v1/assets API and MCP tools.
+description: Upload, import, reuse, list, and delete workspace-private input images, video, audio, and PDF documents via OpenGen's unified 4-route /v1/assets API and MCP tools.
 summary: OpenGen manages private workspace input media through four REST endpoints (POST /v1/assets, POST /v1/assets/complete, GET /v1/assets, DELETE /v1/assets) and four MCP tools. Choose direct multipart (<= 4 MiB), JSON base64 (<= 3 MiB), MCP inline base64 (<= 64 KiB), or presigned single-PUT and public HTTPS import (<= 100 MiB) to obtain reusable assetKey handles.
 agentPrompt: |
   Ingest and manage private input media safely using {{ORIGIN}}/docs/assets:
@@ -47,11 +47,12 @@ Choose the upload path that matches your file size and runtime environment:
 
 ### Supported media types and container validation
 
-OpenGen validates actual file magic bytes and container structure (not just file extensions or `Content-Type` headers) across **11** supported MIME types:
+OpenGen validates actual file magic bytes and container structure (not just file extensions or `Content-Type` headers) across **12** supported MIME types:
 
 - **Images**: `image/png`, `image/jpeg`, `image/webp`
 - **Video**: `video/mp4`, `video/webm`
 - **Audio**: `audio/mpeg`, `audio/wav`, `audio/ogg`, `audio/flac`, `audio/mp4`, `audio/webm`
+- **Documents**: `application/pdf` (strict `%PDF-` magic-byte verification, up to `20 MiB`, for models supporting PDF/document references such as `alibaba/wan-3.0` and `google/nano-banana-2.1`)
 
 ### Public HTTPS URL import security (`source: "url"`)
 
@@ -254,7 +255,7 @@ opengen upload clip.mp4 --media-type video/mp4
 
 ### Hosted chat attachments over MCP (`upload_attachment`)
 
-Hosted chat assistants that support file parameter references (`_meta['openai/fileParams']`) call `upload_attachment` with `{ "file": { "download_url", "file_id", "mime_type?", "file_name?" }, "type": "image" | "video" | "audio", "idempotencyKey": "..." }`. OpenGen downloads the attachment directly via its SSRF-safe HTTPS importer into private workspace storage and returns a reusable `assetKey` without passing binary bytes through model context tokens.
+Hosted chat assistants that support file parameter references (`_meta['openai/fileParams']`) call `upload_attachment` with `{ "file": { "download_url", "file_id", "mime_type?", "file_name?" }, "type": "image" | "video" | "audio" | "document", "idempotencyKey": "..." }`. OpenGen downloads the attachment directly via its SSRF-safe HTTPS importer into private workspace storage and returns a reusable `assetKey` without passing binary bytes through model context tokens.
 
 ## Listing, inspecting, and deleting assets
 

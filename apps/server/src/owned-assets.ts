@@ -54,7 +54,7 @@ export const assetImportSchema = z
   .object({
     source: z.literal('url'),
     url: z.string().min(1).max(8192),
-    type: z.enum(['image', 'video', 'audio']),
+    type: z.enum(['image', 'video', 'audio', 'document']),
   })
   .strict();
 export const assetBase64UploadSchema = z

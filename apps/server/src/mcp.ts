@@ -243,6 +243,7 @@ const supportedAssetMediaTypes = [
   'audio/flac',
   'audio/mp4',
   'audio/webm',
+  'application/pdf',
 ] as const;
 
 function storagePreviewOrigins(env: Readonly<Record<string, string | undefined>>): string[] {
@@ -1641,7 +1642,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           {
             ...readOnlyTool('List Workspace Assets'),
             description:
-              'List private workspace-owned uploaded/imported input assets with cursor pagination, filtered by state (default "ready") and optional mediaTypePrefix ("image/", "video/", "audio/"). Read-only.',
+              'List private workspace-owned uploaded/imported input assets with cursor pagination, filtered by state (default "ready") and optional mediaTypePrefix ("image/", "video/", "audio/", "application/pdf"). Read-only.',
             inputSchema: {
               state: z
                 .enum([
@@ -1656,9 +1657,11 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 .optional()
                 .describe('Asset lifecycle state filter (defaults to "ready").'),
               mediaTypePrefix: z
-                .enum(['image/', 'video/', 'audio/'])
+                .enum(['image/', 'video/', 'audio/', 'application/pdf'])
                 .optional()
-                .describe('Optional media category prefix ("image/", "video/", or "audio/").'),
+                .describe(
+                  'Optional media category prefix ("image/", "video/", "audio/", or "application/pdf").',
+                ),
               limit: z
                 .number()
                 .int()
@@ -1960,9 +1963,11 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 .optional()
                 .describe('Public HTTPS media URL (required when source="url").'),
               type: z
-                .enum(['image', 'video', 'audio'])
+                .enum(['image', 'video', 'audio', 'document'])
                 .optional()
-                .describe('Expected media category (required when source="url").'),
+                .describe(
+                  'Expected media category ("image", "video", "audio", or "document"; required when source="url").',
+                ),
               sourceJobId: z
                 .uuid()
                 .optional()
@@ -2191,8 +2196,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 })
                 .describe('Hosted chat file reference parameter.'),
               type: z
-                .enum(['image', 'video', 'audio'])
-                .describe('Expected media category ("image", "video", or "audio").'),
+                .enum(['image', 'video', 'audio', 'document'])
+                .describe('Expected media category ("image", "video", "audio", or "document").'),
               idempotencyKey: z
                 .string()
                 .min(1)

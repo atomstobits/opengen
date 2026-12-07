@@ -24,6 +24,7 @@ import { hasCompletionSamples, Icon } from './ui';
 import { formatRouteLabel, routeIdentity } from './route-identity';
 export { routeIdentity };
 import { eligibleReuseRoutes } from './playground-request';
+import { writeComparisonPromptHandoff } from './playground-prefill';
 import styles from './playground-pricing.module.css';
 
 const usdFormatter = new Intl.NumberFormat('en-US', {
@@ -213,13 +214,11 @@ function summarizeCompareSettings(input: GenerateInput['input']): string {
 }
 
 function buildCompareHref(
-  prompt: string,
   firstRouteId: string,
   secondRouteId: string,
   settingsSummary: string,
 ): string {
   const params = new URLSearchParams();
-  params.set('prompt', prompt);
   params.set('routes', `${firstRouteId},${secondRouteId}`);
   if (settingsSummary) params.set('settings', settingsSummary);
   return `/playground/compare?${params.toString()}`;
@@ -359,7 +358,6 @@ export function resolveCompareCheapestVsFastest({
   );
   const sampledCount = measuredPool.length;
   const settingsSummary = summarizeCompareSettings(input);
-  const userPrompt = input.prompt ?? '';
 
   if (sampledCount >= 2) {
     const fastestDistinct = measuredPool.find(
@@ -371,12 +369,7 @@ export function resolveCompareCheapestVsFastest({
         mode: 'fastest',
         label: 'Compare Cheapest vs. Fastest ↗',
         title: `Open ${cheapestCandidate.routeId} (cheapest) vs. ${fastestDistinct.routeId} (fastest measured ${Math.round(fastestDistinct.p50CompletionMs)}ms p50) in side-by-side comparison.`,
-        href: buildCompareHref(
-          userPrompt,
-          cheapestCandidate.routeId,
-          fastestDistinct.routeId,
-          settingsSummary,
-        ),
+        href: buildCompareHref(cheapestCandidate.routeId, fastestDistinct.routeId, settingsSummary),
         cheapestRouteId: cheapestCandidate.routeId,
         fastestRouteId: fastestDistinct.routeId,
         cheapestMicros: cheapestCandidate.estimatedCostMicros,
@@ -397,7 +390,6 @@ export function resolveCompareCheapestVsFastest({
       title:
         'Fastest route unavailable (insufficient latency metrics); open cheapest vs. alternate priced route.',
       href: buildCompareHref(
-        userPrompt,
         cheapestCandidate.routeId,
         alternateCandidate.routeId,
         settingsSummary,
@@ -764,6 +756,7 @@ export function PlaygroundPricing({
   creditNotice,
   signInNotice,
   metrics,
+  workspaceId,
 }: {
   catalog: Catalog;
   model: Model;
@@ -789,6 +782,7 @@ export function PlaygroundPricing({
     onNavigate?: () => void;
   };
   metrics?: RouteMetrics[];
+  workspaceId?: string;
 }) {
   const active = routes.find((entry) => entry.id === draft.routeId);
   const activeIdentity = active && routeIdentity(catalog, active, draft.operation, routes);
@@ -1109,6 +1103,19 @@ export function PlaygroundPricing({
                 href={compareInfo.href}
                 title={compareInfo.title}
                 data-testid="playground-compare-cheapest-fastest"
+                onClick={() => {
+                  if (
+                    draft.input.prompt?.trim() &&
+                    compareInfo.cheapestRouteId &&
+                    compareInfo.fastestRouteId
+                  ) {
+                    writeComparisonPromptHandoff({
+                      prompt: draft.input.prompt,
+                      routeIds: [compareInfo.cheapestRouteId, compareInfo.fastestRouteId],
+                      workspaceId,
+                    });
+                  }
+                }}
               >
                 {compareInfo.label}
               </a>

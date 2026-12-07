@@ -244,7 +244,14 @@ const isSensitiveMediaUrl = (value: string) => {
 };
 
 function sanitizeSignedOutDraft(draft: GenerateInput): GenerateInput | null {
-  const { previousJobId: _omittedJob, ...withoutPrivateJob } = draft;
+  const withoutPrivateJob: GenerateInput = {
+    modelId: draft.modelId,
+    operation: draft.operation,
+    input: draft.input,
+    ...(draft.routeId !== undefined ? { routeId: draft.routeId } : {}),
+    ...(draft.routing !== undefined ? { routing: draft.routing } : {}),
+    ...(draft.maxCostMicros !== undefined ? { maxCostMicros: draft.maxCostMicros } : {}),
+  };
   if (!isPlaygroundDraft(withoutPrivateJob)) return null;
   if (
     collectGenerationAssets(withoutPrivateJob.input).some(
@@ -2233,6 +2240,7 @@ export function Playground({
                 routes={routes}
                 draft={draft}
                 job={session.authenticated ? job : null}
+                workspaceId={context?.workspaceId}
                 readiness={readiness}
                 mobileStatus={mobileStatus}
                 busy={busy}

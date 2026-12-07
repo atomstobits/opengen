@@ -99,6 +99,10 @@ await build({
         resolveCompareCheapestVsFastest,
       } from './apps/web/app/playground-pricing';
       export {
+        writeComparisonPromptHandoff,
+        consumeComparisonPromptHandoff,
+      } from './apps/web/app/playground-prefill';
+      export {
         ComparisonWorkspace,
         areComparisonRoutesDistinct,
         parseComparisonPrefillSearch,
@@ -157,6 +161,7 @@ const web = requireFromTest(entry) as typeof import('../apps/web/app/playground-
   typeof import('../apps/web/app/audio-waveform-player') &
   typeof import('../apps/web/app/before-after-slider') &
   typeof import('../apps/web/app/playground-pricing') &
+  typeof import('../apps/web/app/playground-prefill') &
   typeof import('../apps/web/app/playground/compare/private-comparison') &
   typeof import('../apps/web/app/playground-example');
 
@@ -999,12 +1004,40 @@ describe('Black-box acceptance: R3 Cost/Savings Pill, Compare Cheapest vs. Faste
     expect(resolved.available).toBe(true);
     expect(resolved.mode).toBe('fastest');
     expect(resolved.href).toContain('/playground/compare?');
+    expect(resolved.href).not.toContain('prompt=');
+    expect(resolved.href).not.toContain('Harbor');
 
     const query = resolved.href!.slice('/playground/compare'.length);
     const parsed = web.parseComparisonPrefillSearch(query, catalog);
     expect(parsed.hasPrefill).toBe(true);
-    expect(parsed.prompt).toBe('Harbor fog');
     expect(parsed.routeIds).toEqual([resolved.cheapestRouteId, resolved.fastestRouteId]);
+    const store = new Map<string, string>();
+    const fakeStorage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        store.set(key, value);
+      },
+      removeItem: (key: string) => {
+        store.delete(key);
+      },
+    } as unknown as Storage;
+    web.writeComparisonPromptHandoff(
+      {
+        prompt: 'Harbor fog',
+        routeIds: [resolved.cheapestRouteId!, resolved.fastestRouteId!],
+        workspaceId: 'ws-accept',
+      },
+      fakeStorage,
+    );
+    expect(
+      web.consumeComparisonPromptHandoff(
+        {
+          routeIds: [resolved.cheapestRouteId!, resolved.fastestRouteId!],
+          workspaceId: 'ws-accept',
+        },
+        fakeStorage,
+      ),
+    ).toBe('Harbor fog');
     expect(
       web.shouldAutoRestoreSavedComparisonRun({
         pending: null,

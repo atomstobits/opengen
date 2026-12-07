@@ -557,11 +557,11 @@ describe('PlaygroundResult Studio, History, Quick-Chains & Compare Preload', () 
     expect(seedreamRoutes.length).toBeGreaterThanOrEqual(2);
     const [routeA, routeB] = seedreamRoutes;
 
+    // Even if a legacy query contains prompt=, parseComparisonPrefillSearch only reads non-sensitive routes/settings
     const search = `?prompt=Sunset+harbor&routes=${encodeURIComponent(routeA!.id)},${encodeURIComponent(routeB!.id)}&settings=1K+%C2%B7+16%3A9`;
     const parsed = studio.parseComparisonPrefillSearch(search, catalog);
     expect(parsed).toEqual({
       hasPrefill: true,
-      prompt: 'Sunset harbor',
       routeIds: [routeA!.id, routeB!.id],
       settingsNote: '1K · 16:9',
     });
@@ -571,6 +571,14 @@ describe('PlaygroundResult Studio, History, Quick-Chains & Compare Preload', () 
         pending: null,
         legacyPending: null,
         search,
+      }),
+    ).toBe(false);
+    expect(
+      studio.shouldAutoRestoreSavedComparisonRun({
+        pending: null,
+        legacyPending: null,
+        search: '',
+        hasHandoffPrompt: true,
       }),
     ).toBe(false);
     expect(
@@ -623,7 +631,7 @@ describe('PlaygroundResult Studio, History, Quick-Chains & Compare Preload', () 
         initialSearch: search,
       }),
     );
-    expect(workspaceHtml).toContain('Sunset harbor');
+    expect(workspaceHtml).not.toContain('Sunset harbor');
     expect(workspaceHtml).toContain('data-testid="comparison-settings-note"');
     expect(workspaceHtml).toContain('1K · 16:9');
     expect(workspaceHtml).not.toContain(

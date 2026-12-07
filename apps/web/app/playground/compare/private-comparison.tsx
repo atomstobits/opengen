@@ -16,6 +16,7 @@ import {
 import { CopyForAgentButton } from '../../agent-copy-button';
 import { GatewayAccess, readCachedBrowserSession, type BrowserSession } from '../../gateway-access';
 import { playgroundHref } from '../../links';
+import { consumeComparisonPromptHandoff } from '../../playground-prefill';
 import {
   clearRecovery,
   readRecovery,
@@ -117,7 +118,6 @@ type Choice = ReturnType<typeof routeChoice>;
 
 export interface ComparisonPrefill {
   hasPrefill: boolean;
-  prompt?: string;
   routeIds?: [string, string];
   settingsNote?: string;
 }
@@ -130,13 +130,10 @@ export function parseComparisonPrefillSearch(
   const normalizedSearch = search.startsWith('?') ? search.slice(1) : search;
   if (!normalizedSearch) return { hasPrefill: false };
   const params = new URLSearchParams(normalizedSearch);
-  const rawPrompt = params.get('prompt');
+  // Private prompts are transferred via tab-scoped sessionStorage (playground-prefill.ts),
+  // never read from GET query strings.
   const rawRoutes = params.get('routes');
   const rawSettings = params.get('settings');
-  const prompt =
-    rawPrompt !== null && rawPrompt.trim().length > 0
-      ? rawPrompt.trim().slice(0, 32_000)
-      : undefined;
   const parsedRoutes = (rawRoutes ?? '')
     .split(',')
     .map((entry) => entry.trim())
@@ -152,10 +149,9 @@ export function parseComparisonPrefillSearch(
   }
   const settingsNote =
     rawSettings !== null && rawSettings.trim().length > 0 ? rawSettings.trim() : undefined;
-  const hasPrefill = Boolean(prompt !== undefined || routeIds !== undefined);
+  const hasPrefill = Boolean(routeIds !== undefined);
   return {
     hasPrefill,
-    ...(prompt !== undefined ? { prompt } : {}),
     ...(routeIds !== undefined ? { routeIds } : {}),
     ...(settingsNote !== undefined ? { settingsNote } : {}),
   };
@@ -165,16 +161,17 @@ export function shouldAutoRestoreSavedComparisonRun({
   pending,
   legacyPending,
   search,
+  hasHandoffPrompt = false,
 }: {
   pending: unknown;
   legacyPending: unknown;
   search: string;
+  hasHandoffPrompt?: boolean;
 }): boolean {
-  if (pending || legacyPending) return false;
+  if (pending || legacyPending || hasHandoffPrompt) return false;
   const normalizedSearch = search.startsWith('?') ? search.slice(1) : search;
   if (!normalizedSearch) return true;
   const params = new URLSearchParams(normalizedSearch);
-  const hasPrompt = Boolean(params.get('prompt')?.trim());
   const hasRoutes = Boolean(
     params
       .get('routes')
@@ -182,7 +179,7 @@ export function shouldAutoRestoreSavedComparisonRun({
       .map((entry) => entry.trim())
       .filter(Boolean).length,
   );
-  return !hasPrompt && !hasRoutes;
+  return !hasRoutes;
 }
 
 export function areComparisonRoutesDistinct(
@@ -270,13 +267,14 @@ export function ComparisonWorkspace({
     catalog,
     choices.map((choice) => choice.route.id),
   );
-  const [prompt, setPrompt] = useState(initialPrefill.prompt ?? '');
+  const [prompt, setPrompt] = useState('');
   const [routeIds, setRouteIds] = useState<[string, string]>(
     initialPrefill.routeIds ?? defaultRouteIds,
   );
   const [settingsNote, setSettingsNote] = useState<string | null>(
     initialPrefill.settingsNote ?? null,
   );
+  const consumedHandoffPrompt = useRef<string | null>(null);
   const [run, setRun] = useState<ComparisonRun | null>(null);
   const [history, setHistory] = useState<ComparisonSummary[]>([]);
   const [busy, setBusy] = useState('');
@@ -423,8 +421,15 @@ export function ComparisonWorkspace({
         setPrompt(pending.prompt);
         setRouteIds(pending.routeIds);
       } else if (!legacyPending) {
-        if (urlPrefill.hasPrefill) {
-          if (urlPrefill.prompt !== undefined) setPrompt(urlPrefill.prompt);
+        const handoffPrompt =
+          consumedHandoffPrompt.current ??
+          consumeComparisonPromptHandoff({
+            routeIds: urlPrefill.routeIds,
+            workspaceId: context.workspaceId,
+          });
+        if (handoffPrompt) consumedHandoffPrompt.current = handoffPrompt;
+        if (urlPrefill.hasPrefill || handoffPrompt) {
+          if (handoffPrompt !== null) setPrompt(handoffPrompt);
           if (urlPrefill.routeIds !== undefined) setRouteIds(urlPrefill.routeIds);
           if (urlPrefill.settingsNote !== undefined) setSettingsNote(urlPrefill.settingsNote);
         } else {

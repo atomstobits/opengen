@@ -827,12 +827,13 @@ describe('3. Challenger UI probes: Result Studio, History, Pricing, Compare & Ex
     expect(html).toContain('Unpriced mode');
   });
 
-  it('PrivateComparison skips savedRunId auto-restore when ?prompt= or ?routes= is present and allows distinct routes of same modelId', () => {
+  it('PrivateComparison skips savedRunId auto-restore when handoff prompt or ?routes= is present and allows distinct routes of same modelId', () => {
     expect(
       ui.shouldAutoRestoreSavedComparisonRun({
         pending: null,
         legacyPending: null,
-        search: '?prompt=Hello',
+        search: '',
+        hasHandoffPrompt: true,
       }),
     ).toBe(false);
     expect(

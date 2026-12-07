@@ -26,6 +26,10 @@ await build({
         resolveCompareCheapestVsFastest,
         formatEstimatedCostUsd,
       } from './apps/web/app/playground-pricing';
+      export {
+        writeComparisonPromptHandoff,
+        consumeComparisonPromptHandoff,
+      } from './apps/web/app/playground-prefill';
     `,
     resolveDir: ossDir,
     loader: 'tsx',
@@ -57,7 +61,10 @@ const {
   computePlaygroundCostSummary,
   resolveCompareCheapestVsFastest,
   formatEstimatedCostUsd,
-} = requireFromTest(entry) as typeof import('../apps/web/app/playground-pricing');
+  writeComparisonPromptHandoff,
+  consumeComparisonPromptHandoff,
+} = requireFromTest(entry) as typeof import('../apps/web/app/playground-pricing') &
+  typeof import('../apps/web/app/playground-prefill');
 
 afterAll(() => rm(temporary, { recursive: true, force: true }));
 
@@ -302,13 +309,61 @@ describe('Compare Cheapest vs. Fastest route resolution', () => {
     expect(resolved.fastestRouteId).toBe('fal-undisclosed/bytedance-seedream-5.5');
     expect(resolved.fastestP50Ms).toBe(1650);
     expect(resolved.href).toContain('/playground/compare?');
-    expect(resolved.href).toContain('prompt=Studio+portrait');
+    expect(resolved.href).not.toContain('prompt=');
+    expect(resolved.href).not.toContain('Studio');
     expect(resolved.href).toContain(
       encodeURIComponent(
         'byteplus-modelark-ap-southeast-1/bytedance-seedream-5.5,fal-undisclosed/bytedance-seedream-5.5',
       ),
     );
     expect(resolved.href).toContain('settings=');
+
+    // Private prompt transfers through workspace-scoped tab sessionStorage, never GET URLs
+    const store = new Map<string, string>();
+    const fakeStorage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        store.set(key, value);
+      },
+      removeItem: (key: string) => {
+        store.delete(key);
+      },
+    } as unknown as Storage;
+    writeComparisonPromptHandoff(
+      {
+        prompt: 'Private studio portrait prompt',
+        routeIds: [resolved.cheapestRouteId!, resolved.fastestRouteId!],
+        workspaceId: 'ws-alpha',
+      },
+      fakeStorage,
+    );
+    expect(
+      consumeComparisonPromptHandoff(
+        {
+          routeIds: [resolved.cheapestRouteId!, resolved.fastestRouteId!],
+          workspaceId: 'ws-other',
+        },
+        fakeStorage,
+      ),
+    ).toBeNull();
+    expect(
+      consumeComparisonPromptHandoff(
+        {
+          routeIds: [resolved.cheapestRouteId!, resolved.fastestRouteId!],
+          workspaceId: 'ws-alpha',
+        },
+        fakeStorage,
+      ),
+    ).toBe('Private studio portrait prompt');
+    expect(
+      consumeComparisonPromptHandoff(
+        {
+          routeIds: [resolved.cheapestRouteId!, resolved.fastestRouteId!],
+          workspaceId: 'ws-alpha',
+        },
+        fakeStorage,
+      ),
+    ).toBeNull();
   });
 
   it('pairs single-route T2I model with fastest catalog text-to-image route when telemetry exists', () => {

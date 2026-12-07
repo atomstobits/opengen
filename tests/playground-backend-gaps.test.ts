@@ -33,7 +33,9 @@ import {
   inspectInputBytes,
 } from '../packages/engine/src/input-media';
 import { openApiDocument } from '../apps/server/src/openapi';
-import { assetListQuerySchema } from '../apps/server/src/owned-assets';
+import { assetImportSchema, assetListQuerySchema } from '../apps/server/src/owned-assets';
+import { buildApp } from '../apps/server/src/app';
+import { getDocBySlug } from '@media-router/docs';
 
 const pdfBytes = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n', 'utf8');
 const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
@@ -222,10 +224,17 @@ describe('M1: PDF upload, storage key, OwnedAssetService, and OpenAPI parity', (
     ).rejects.toMatchObject({ code: 'invalid_upload_media', statusCode: 400 });
   });
 
-  it('publishes application/pdf in assetListQuerySchema and OpenAPI docs', () => {
+  it('publishes application/pdf in REST schemas, OpenAPI, MCP tools, and canonical asset docs', async () => {
     expect(assetListQuerySchema.parse({ mediaTypePrefix: 'application/pdf' })).toEqual({
       mediaTypePrefix: 'application/pdf',
     });
+    expect(
+      assetImportSchema.parse({
+        source: 'url',
+        url: 'https://example.com/brief.pdf',
+        type: 'document',
+      }),
+    ).toMatchObject({ source: 'url', type: 'document' });
     const doc = openApiDocument();
     const assetsGet = doc.paths['/v1/assets']!.get as {
       parameters: Array<{ name: string; schema?: { enum?: string[] } }>;
@@ -242,6 +251,69 @@ describe('M1: PDF upload, storage key, OwnedAssetService, and OpenAPI parity', (
     expect(
       assetsPost.requestBody.content['multipart/form-data'].schema.properties.file.description,
     ).toContain('PDF');
+
+    // Canonical docs must document application/pdf alongside image/video/audio
+    const assetsDoc = getDocBySlug('assets');
+    expect(assetsDoc?.bodyMarkdown).toContain('application/pdf');
+    expect(assetsDoc?.bodyMarkdown).toContain('12');
+
+    // Real MCP server tools/list must advertise application/pdf and document support
+    const app = await buildApp({ catalog, adapters: [] });
+    try {
+      const initRes = await app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        payload: {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-03-26',
+            capabilities: {},
+            clientInfo: { name: 'pdf-test', version: '1.0.0' },
+          },
+        },
+      });
+      const sessionId = initRes.headers['mcp-session-id'];
+      const listRes = await app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          ...(sessionId ? { 'mcp-session-id': String(sessionId) } : {}),
+        },
+        payload: { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
+      });
+      const bodyText = listRes.body;
+      const jsonLine = bodyText
+        .split('\n')
+        .find((line) => line.startsWith('data: '))
+        ?.slice(6);
+      const parsed = JSON.parse(jsonLine ?? bodyText) as {
+        result: {
+          tools: Array<{
+            name: string;
+            inputSchema: { properties?: Record<string, { enum?: string[] }> };
+          }>;
+        };
+      };
+      const uploadAsset = parsed.result.tools.find((t) => t.name === 'upload_asset');
+      const uploadAttachment = parsed.result.tools.find((t) => t.name === 'upload_attachment');
+      const assetsList = parsed.result.tools.find((t) => t.name === 'assets_list');
+      expect(uploadAsset?.inputSchema.properties?.mediaType?.enum).toContain('application/pdf');
+      expect(uploadAsset?.inputSchema.properties?.type?.enum).toContain('document');
+      expect(uploadAttachment?.inputSchema.properties?.type?.enum).toContain('document');
+      expect(assetsList?.inputSchema.properties?.mediaTypePrefix?.enum).toContain(
+        'application/pdf',
+      );
+    } finally {
+      await app.close();
+    }
   });
 });
 
