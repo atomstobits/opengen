@@ -2,6 +2,7 @@ import { renderDocPageMarkdown, type DocPage } from '@media-router/docs';
 import { Footer, SiteHeader } from '../ui';
 import { JsonLd, siteOrigin } from '../seo';
 import { AgentPromptBox } from './agent-prompt-box';
+import { DocsConnectBridge, type DocsConnectBridgeVariant } from './docs-connect-bridge';
 import { buildDocPageJsonLd, type BreadcrumbItem } from './docs-jsonld';
 import { DocsShell } from './docs-shell';
 import { MarkdownArticle } from './markdown-article';
@@ -90,12 +91,26 @@ export function DocPageView({
             <span>Reviewed {page.frontmatter.reviewedAt}</span>
           </div>
 
-          <AgentPromptBox
-            prompt={page.frontmatter.agentPrompt}
-            markdownUrl={markdownUrl}
-            pageMarkdown={pageMarkdown}
-            label={`${page.frontmatter.h1} agent prompt`}
-          />
+          {page.frontmatter.slug === 'mcp' ||
+          page.frontmatter.slug === 'quickstart' ||
+          page.frontmatter.slug === 'authentication' ? (
+            <DocsConnectBridge
+              variant={page.frontmatter.slug as DocsConnectBridgeVariant}
+              agentPrompt={{
+                prompt: page.frontmatter.agentPrompt,
+                markdownUrl,
+                pageMarkdown,
+                label: `${page.frontmatter.h1} agent prompt`,
+              }}
+            />
+          ) : (
+            <AgentPromptBox
+              prompt={page.frontmatter.agentPrompt}
+              markdownUrl={markdownUrl}
+              pageMarkdown={pageMarkdown}
+              label={`${page.frontmatter.h1} agent prompt`}
+            />
+          )}
 
           <MarkdownArticle page={page} origin={origin} />
 
