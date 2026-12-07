@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type {
   AssetRef,
   GenerationElement,
@@ -75,8 +75,65 @@ function mediaBadgeLabel(media: ReferenceMediaKind): string {
   return 'IMG';
 }
 
+const EMPTY_ELEMENTS: GenerationElement[] = [];
+const EMPTY_KEYFRAMES: Keyframe[] = [];
+
+export function useStableRowKeys<T>(items: readonly T[], prefix: string) {
+  const nextIdRef = useRef(0);
+  const keysRef = useRef<string[]>([]);
+  const prevItemsRef = useRef<readonly T[]>(items);
+  const localMutationRef = useRef(false);
+
+  const allocateKey = () => `${prefix}-${++nextIdRef.current}`;
+
+  if (items !== prevItemsRef.current) {
+    prevItemsRef.current = items;
+    if (localMutationRef.current) {
+      localMutationRef.current = false;
+    } else {
+      keysRef.current = items.map(() => allocateKey());
+    }
+  }
+  while (keysRef.current.length < items.length) {
+    keysRef.current.push(allocateKey());
+  }
+  if (keysRef.current.length > items.length) {
+    keysRef.current.length = items.length;
+  }
+
+  return {
+    keys: keysRef.current,
+    markLocalEdit: () => {
+      localMutationRef.current = true;
+    },
+    markAdd: (count = 1) => {
+      localMutationRef.current = true;
+      for (let i = 0; i < count; i += 1) {
+        keysRef.current.push(allocateKey());
+      }
+    },
+    markRemove: (index: number) => {
+      localMutationRef.current = true;
+      keysRef.current.splice(index, 1);
+    },
+    markSwap: (from: number, to: number) => {
+      localMutationRef.current = true;
+      const next = [...keysRef.current];
+      const temp = next[from];
+      next[from] = next[to]!;
+      next[to] = temp!;
+      keysRef.current = next;
+    },
+    markClear: () => {
+      localMutationRef.current = true;
+      keysRef.current = [];
+    },
+  };
+}
+
 export function MediaAssetSlot({
   label,
+  slotKey,
   value,
   media,
   authenticated,
@@ -90,6 +147,7 @@ export function MediaAssetSlot({
   onChange,
 }: {
   label: string;
+  slotKey?: string;
   value?: AssetRef;
   media: ReferenceMediaKind;
   authenticated: boolean;
@@ -161,7 +219,7 @@ export function MediaAssetSlot({
         <ReferenceUpload
           media={media}
           label={label}
-          contextKey={`${label}:${JSON.stringify(value)}`}
+          contextKey={`${slotKey ?? label}:${JSON.stringify(value)}`}
           authenticated={authenticated}
           disabled={disabled}
           onAttach={(file) => {
@@ -807,8 +865,100 @@ export function ShotsEditor({
   );
 }
 
+function ElementImagesEditor({
+  elementIndex,
+  elementKey,
+  images,
+  authenticated,
+  disabled,
+  filenames,
+  assetPreviews,
+  onRememberFile,
+  onOpenWorkspacePicker,
+  onChange,
+}: {
+  elementIndex: number;
+  elementKey: string;
+  images: AssetRef[];
+  authenticated: boolean;
+  disabled: boolean;
+  filenames?: Record<string, string>;
+  assetPreviews?: AssetPreviewMap;
+  onRememberFile: (file: UploadedReference) => void;
+  onOpenWorkspacePicker?: (
+    mediaPrefix: WorkspaceAssetMediaPrefix,
+    onSelect: (asset: WorkspaceAssetSelection) => void,
+  ) => void;
+  onChange: (nextImages: AssetRef[]) => void;
+}) {
+  const imageKeys = useStableRowKeys(images, `${elementKey}-img`);
+
+  return (
+    <div className={styles.elementImagesStack}>
+      {images.map((img, imgIdx) => {
+        const imgKey = imageKeys.keys[imgIdx]!;
+        return (
+          <div className={styles.elementImageItem} key={imgKey}>
+            <div className={styles.subCardHead}>
+              <span className={styles.meta}>Image {imgIdx + 1}</span>
+              {images.length > 1 && (
+                <button
+                  type="button"
+                  className={styles.clearBtn}
+                  aria-label={`Remove element ${elementIndex + 1} image ${imgIdx + 1}`}
+                  disabled={disabled}
+                  onClick={() => {
+                    imageKeys.markRemove(imgIdx);
+                    onChange(images.filter((_, p) => p !== imgIdx));
+                  }}
+                >
+                  Remove image
+                </button>
+              )}
+            </div>
+            <MediaAssetSlot
+              label={`Element ${elementIndex + 1} image ${imgIdx + 1}`}
+              slotKey={imgKey}
+              media="image"
+              value={img}
+              authenticated={authenticated}
+              disabled={disabled}
+              filenames={filenames}
+              assetPreviews={assetPreviews}
+              onRememberFile={onRememberFile}
+              onOpenWorkspacePicker={onOpenWorkspacePicker}
+              showHint={false}
+              onChange={(nextAsset) => {
+                imageKeys.markLocalEdit();
+                onChange(
+                  images.map((item, p) => (p === imgIdx ? (nextAsset ?? { url: '' }) : item)),
+                );
+              }}
+            />
+          </div>
+        );
+      })}
+      {images.length < 10 && (
+        <div className={styles.actions}>
+          <button
+            type="button"
+            className={styles.subtleAction}
+            disabled={disabled}
+            onClick={() => {
+              imageKeys.markAdd(1);
+              onChange([...images, { url: '' }]);
+            }}
+          >
+            + Add element image
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ElementsEditor({
-  value = [],
+  value = EMPTY_ELEMENTS,
   maxElements = 15,
   authenticated,
   prompt,
@@ -840,6 +990,7 @@ export function ElementsEditor({
   onChange: (next: GenerationElement[] | undefined) => void;
 }) {
   const [infoOpen, setInfoOpen] = useState(false);
+  const rowKeys = useStableRowKeys(value, 'element');
 
   function commit(next: GenerationElement[]) {
     onChange(next.length > 0 ? next : undefined);
@@ -853,6 +1004,7 @@ export function ElementsEditor({
   }
 
   function updateElement(index: number, nextEl: GenerationElement) {
+    rowKeys.markLocalEdit();
     commit(value.map((el, pos) => (pos === index ? nextEl : el)));
   }
 
@@ -895,13 +1047,14 @@ export function ElementsEditor({
       ) : (
         <div className={styles.cardList}>
           {value.map((element, index) => {
+            const rowKey = rowKeys.keys[index]!;
             const isVideoMode = 'video' in element && element.video !== undefined;
             const trimmedId = element.id.trim();
             const token = trimmedId ? `@${trimmedId}` : null;
             const referenced = token ? promptContainsReferenceToken(prompt, token) : false;
 
             return (
-              <div className={styles.subCard} key={index}>
+              <div className={styles.subCard} key={rowKey}>
                 <div className={styles.subCardHead}>
                   <span className={styles.refIndex}>Element {index + 1}</span>
                   {token && onInsertPromptTag && (
@@ -921,7 +1074,10 @@ export function ElementsEditor({
                       type="button"
                       aria-label={`Remove element ${index + 1}`}
                       disabled={disabled}
-                      onClick={() => commit(value.filter((_, pos) => pos !== index))}
+                      onClick={() => {
+                        rowKeys.markRemove(index);
+                        commit(value.filter((_, pos) => pos !== index));
+                      }}
                     >
                       Remove
                     </button>
@@ -1020,6 +1176,7 @@ export function ElementsEditor({
                 {isVideoMode ? (
                   <MediaAssetSlot
                     label={`Element ${index + 1} video`}
+                    slotKey={`${rowKey}-video`}
                     media="video"
                     value={element.video}
                     authenticated={authenticated}
@@ -1039,72 +1196,27 @@ export function ElementsEditor({
                     }
                   />
                 ) : (
-                  <div className={styles.elementImagesStack}>
-                    {element.images.map((img, imgIdx) => (
-                      <div className={styles.elementImageItem} key={imgIdx}>
-                        <div className={styles.subCardHead}>
-                          <span className={styles.meta}>Image {imgIdx + 1}</span>
-                          {element.images.length > 1 && (
-                            <button
-                              type="button"
-                              className={styles.clearBtn}
-                              aria-label={`Remove element ${index + 1} image ${imgIdx + 1}`}
-                              disabled={disabled}
-                              onClick={() =>
-                                updateElement(index, {
-                                  ...element,
-                                  images: element.images.filter((_, p) => p !== imgIdx),
-                                })
-                              }
-                            >
-                              Remove image
-                            </button>
-                          )}
-                        </div>
-                        <MediaAssetSlot
-                          label={`Element ${index + 1} image ${imgIdx + 1}`}
-                          media="image"
-                          value={img}
-                          authenticated={authenticated}
-                          disabled={disabled}
-                          filenames={filenames}
-                          assetPreviews={assetPreviews}
-                          onRememberFile={onRememberFile}
-                          onOpenWorkspacePicker={onOpenWorkspacePicker}
-                          showHint={false}
-                          onChange={(nextAsset) => {
-                            const updated = element.images.map((item, p) =>
-                              p === imgIdx ? (nextAsset ?? { url: '' }) : item,
-                            );
-                            updateElement(index, { ...element, images: updated });
-                          }}
-                        />
-                      </div>
-                    ))}
-                    {element.images.length < 10 && (
-                      <div className={styles.actions}>
-                        <button
-                          type="button"
-                          className={styles.subtleAction}
-                          disabled={disabled}
-                          onClick={() =>
-                            updateElement(index, {
-                              ...element,
-                              images: [...element.images, { url: '' }],
-                            })
-                          }
-                        >
-                          + Add element image
-                        </button>
-                      </div>
-                    )}
-                  </div>
+                  <ElementImagesEditor
+                    elementIndex={index}
+                    elementKey={rowKey}
+                    images={element.images}
+                    authenticated={authenticated}
+                    disabled={disabled}
+                    filenames={filenames}
+                    assetPreviews={assetPreviews}
+                    onRememberFile={onRememberFile}
+                    onOpenWorkspacePicker={onOpenWorkspacePicker}
+                    onChange={(nextImages) =>
+                      updateElement(index, { ...element, images: nextImages })
+                    }
+                  />
                 )}
 
                 <div className={styles.elementVoiceWrap}>
                   <span className={styles.meta}>Voice reference (optional)</span>
                   <MediaAssetSlot
                     label={`Element ${index + 1} voice`}
+                    slotKey={`${rowKey}-voice`}
                     media="audio"
                     value={element.voice}
                     authenticated={authenticated}
@@ -1144,15 +1256,16 @@ export function ElementsEditor({
           type="button"
           className={styles.subtleAction}
           disabled={disabled || value.length >= maxElements}
-          onClick={() =>
+          onClick={() => {
+            rowKeys.markAdd(1);
             commit([
               ...value,
               {
                 id: nextElementId(),
                 images: [{ url: '' }],
               },
-            ])
-          }
+            ]);
+          }}
         >
           + Add element
         </button>
@@ -1161,7 +1274,10 @@ export function ElementsEditor({
             type="button"
             className={styles.clearBtn}
             disabled={disabled}
-            onClick={() => onChange(undefined)}
+            onClick={() => {
+              rowKeys.markClear();
+              onChange(undefined);
+            }}
           >
             Clear elements
           </button>
@@ -1178,7 +1294,7 @@ export function snapKeyframeSeconds(seconds: number, oneThirdGrid: boolean): num
 }
 
 export function KeyframesEditor({
-  value = [],
+  value = EMPTY_KEYFRAMES,
   maxKeyframes = 10,
   timed = false,
   snapOneThirdSecond = false,
@@ -1212,15 +1328,22 @@ export function KeyframesEditor({
   onChange: (next: Keyframe[] | undefined) => void;
 }) {
   const [infoOpen, setInfoOpen] = useState(false);
+  const rowKeys = useStableRowKeys(value, 'keyframe');
   const maxSeconds = typeof duration === 'number' && duration > 0 ? duration : 300;
 
   function commit(next: Keyframe[]) {
     onChange(next.length > 0 ? next : undefined);
   }
 
+  function updateFrames(next: Keyframe[]) {
+    rowKeys.markLocalEdit();
+    commit(next);
+  }
+
   function move(index: number, delta: number) {
     const next = [...value];
     [next[index], next[index + delta]] = [next[index + delta]!, next[index]!];
+    rowKeys.markSwap(index, index + delta);
     commit(next);
   }
 
@@ -1271,6 +1394,7 @@ export function KeyframesEditor({
       ) : (
         <div className={styles.cardList}>
           {value.map((frame, index) => {
+            const rowKey = rowKeys.keys[index]!;
             const posMode =
               frame.at === undefined
                 ? 'unset'
@@ -1279,7 +1403,7 @@ export function KeyframesEditor({
                   : 'seconds';
 
             return (
-              <div className={styles.subCard} key={index}>
+              <div className={styles.subCard} key={rowKey}>
                 <div className={styles.subCardHead}>
                   <span className={styles.refIndex}>Keyframe {index + 1}</span>
                   <div className={styles.refItemActions}>
@@ -1307,7 +1431,10 @@ export function KeyframesEditor({
                       type="button"
                       aria-label={`Remove keyframe ${index + 1}`}
                       disabled={disabled}
-                      onClick={() => commit(value.filter((_, pos) => pos !== index))}
+                      onClick={() => {
+                        rowKeys.markRemove(index);
+                        commit(value.filter((_, pos) => pos !== index));
+                      }}
                     >
                       Remove
                     </button>
@@ -1331,7 +1458,7 @@ export function KeyframesEditor({
                             const raw = Number(event.target.value);
                             if (!Number.isFinite(raw)) return;
                             const snapped = snapKeyframeSeconds(Math.min(maxSeconds, raw), true);
-                            commit(
+                            updateFrames(
                               value.map((item, pos) =>
                                 pos === index ? { ...item, at: snapped } : item,
                               ),
@@ -1356,7 +1483,7 @@ export function KeyframesEditor({
                                   : typeof frame.at === 'number'
                                     ? frame.at
                                     : 0;
-                            commit(
+                            updateFrames(
                               value.map((item, pos) =>
                                 pos === index
                                   ? nextAt === undefined
@@ -1385,7 +1512,7 @@ export function KeyframesEditor({
                               const raw = Number(event.target.value);
                               if (!Number.isFinite(raw)) return;
                               const clamped = Math.max(0, Math.min(maxSeconds, raw));
-                              commit(
+                              updateFrames(
                                 value.map((item, pos) =>
                                   pos === index ? { ...item, at: clamped } : item,
                                 ),
@@ -1400,6 +1527,7 @@ export function KeyframesEditor({
 
                 <MediaAssetSlot
                   label={`Keyframe ${index + 1} image`}
+                  slotKey={rowKey}
                   media="image"
                   value={frame.image}
                   authenticated={authenticated}
@@ -1410,7 +1538,7 @@ export function KeyframesEditor({
                   onOpenWorkspacePicker={onOpenWorkspacePicker}
                   showHint={false}
                   onChange={(nextImage) =>
-                    commit(
+                    updateFrames(
                       value.map((item, pos) =>
                         pos === index ? { ...item, image: nextImage ?? { url: '' } } : item,
                       ),
@@ -1434,6 +1562,7 @@ export function KeyframesEditor({
               : value.length === 0
                 ? 'start'
                 : 'end';
+            rowKeys.markAdd(1);
             commit([...value, { image: { url: '' }, at: defaultAt }]);
           }}
         >
@@ -1444,7 +1573,10 @@ export function KeyframesEditor({
             type="button"
             className={styles.clearBtn}
             disabled={disabled}
-            onClick={() => onChange(undefined)}
+            onClick={() => {
+              rowKeys.markClear();
+              onChange(undefined);
+            }}
           >
             Clear keyframes
           </button>

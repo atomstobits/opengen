@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { operationLabels, type Catalog, type Job, type Operation } from '@media-router/contracts';
 import styles from './playground-result.module.css';
 
@@ -77,9 +77,28 @@ export function PlaygroundHistory({
   const [error, setError] = useState('');
 
   const headersSignature = JSON.stringify(expectedHeaders);
+  const abortRef = useRef<AbortController | null>(null);
+  const requestIdRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      requestIdRef.current += 1;
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, []);
 
   const loadPage = useCallback(
-    async (cursor: string | null, append: boolean, signal?: AbortSignal) => {
+    async (cursor: string | null, append: boolean) => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const requestId = ++requestIdRef.current;
+      const isStale = () =>
+        !mountedRef.current || controller.signal.aborted || requestIdRef.current !== requestId;
       if (append) setLoadingMore(true);
       else setLoading(true);
       setError('');
@@ -92,10 +111,10 @@ export function PlaygroundHistory({
         const response = await fetch(path, {
           cache: 'no-store',
           headers: expectedHeaders,
-          signal,
+          signal: controller.signal,
         });
         const body = await response.json();
-        if (signal?.aborted) return;
+        if (isStale()) return;
         if (!response.ok) {
           throw new Error(
             typeof body?.error === 'string'
@@ -104,6 +123,7 @@ export function PlaygroundHistory({
           );
         }
         const page = parseGenerationsHistoryResponse(response, body);
+        if (isStale()) return;
         setItems((previous) => {
           if (!append) return page.items;
           const seen = new Set(previous.map((item) => item.id));
@@ -111,12 +131,13 @@ export function PlaygroundHistory({
         });
         setNextCursor(page.nextCursor);
       } catch (cause) {
-        if (signal?.aborted) return;
+        if (isStale()) return;
         setError(
           cause instanceof Error ? cause.message : 'Could not load workspace generation history.',
         );
       } finally {
-        if (!signal?.aborted) {
+        if (mountedRef.current && requestIdRef.current === requestId) {
+          if (abortRef.current === controller) abortRef.current = null;
           setLoading(false);
           setLoadingMore(false);
         }
@@ -127,10 +148,20 @@ export function PlaygroundHistory({
   );
 
   useEffect(() => {
-    if (initialItems !== undefined && scopeFilter === 'all') return;
-    const controller = new AbortController();
-    void loadPage(null, false, controller.signal);
-    return () => controller.abort();
+    requestIdRef.current += 1;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    if (initialItems !== undefined && scopeFilter === 'all') {
+      setLoading(false);
+      setLoadingMore(false);
+      return;
+    }
+    void loadPage(null, false);
+    return () => {
+      requestIdRef.current += 1;
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
   }, [loadPage, initialItems, scopeFilter]);
 
   const filteredItems =

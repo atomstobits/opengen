@@ -52,7 +52,7 @@ OpenGen validates actual file magic bytes and container structure (not just file
 - **Images**: `image/png`, `image/jpeg`, `image/webp`
 - **Video**: `video/mp4`, `video/webm`
 - **Audio**: `audio/mpeg`, `audio/wav`, `audio/ogg`, `audio/flac`, `audio/mp4`, `audio/webm`
-- **Documents**: `application/pdf` (strict `%PDF-` magic-byte verification, up to `20 MiB`, for models supporting PDF/document references such as `alibaba/wan-3.0` and `google/nano-banana-2.1`)
+- **Documents**: `application/pdf` (strict `%PDF-` magic-byte verification, up to the shared `100 MiB` storage limit via presigned PUT or URL import — `4 MiB` multipart, `3 MiB` JSON base64, `64 KiB` MCP inline base64; route-specific adapters may enforce stricter reference-size caps, such as Google Direct's `20 MiB` total reference limit, for models supporting PDF/document references like `alibaba/wan-3.0` and `google/nano-banana-2.1`)
 
 ### Public HTTPS URL import security (`source: "url"`)
 

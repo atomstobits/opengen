@@ -473,5 +473,22 @@ describe('AudioRecorderControl', () => {
     );
     expect(resultSource).toContain('latestDraftVersionRef.current !== startDraftVersion');
     expect(resultSource).not.toContain('onChainActionRef');
+
+    const structuredSource = await readFile(
+      resolve(import.meta.dirname, '../apps/web/app/structured-inputs.tsx'),
+      'utf8',
+    );
+    expect(structuredSource).toContain("useStableRowKeys(value, 'element')");
+    expect(structuredSource).toContain("useStableRowKeys(value, 'keyframe')");
+    expect(structuredSource).toContain('key={rowKey}');
+    expect(controlsSource).toContain("useStableRowKeys(value, 'ref')");
+
+    const historySource = await readFile(
+      resolve(import.meta.dirname, '../apps/web/app/playground-history.tsx'),
+      'utf8',
+    );
+    expect(historySource).toContain('const abortRef = useRef<AbortController | null>(null);');
+    expect(historySource).toContain('const requestIdRef = useRef(0);');
+    expect(historySource).toContain('abortRef.current?.abort();');
   });
 });

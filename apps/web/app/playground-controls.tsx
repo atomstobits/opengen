@@ -29,6 +29,7 @@ import {
   MediaAssetSlot,
   ShotsEditor,
   SizeInput,
+  useStableRowKeys,
   type AssetPreviewMap,
 } from './structured-inputs';
 import {
@@ -136,8 +137,10 @@ function inferReferenceTypeFromMediaType(
   return allowed[0] ?? 'image';
 }
 
+const EMPTY_REFERENCES: MediaReference[] = [];
+
 function ReferencesEditor({
-  value = [],
+  value = EMPTY_REFERENCES,
   modelId,
   operation,
   required,
@@ -181,6 +184,7 @@ function ReferencesEditor({
   const caps = getGenerationDefinition(modelId, operation)!.capabilities.references;
   const latest = useRef(value);
   latest.current = value;
+  const rowKeys = useStableRowKeys(value, 'ref');
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const rememberFileRef = useRef(rememberFile);
@@ -208,11 +212,13 @@ function ReferencesEditor({
     onChangeRef.current(next.length ? next : undefined);
   }
   function update(index: number, next: MediaReference) {
+    rowKeys.markLocalEdit();
     commit(latest.current.map((reference, position) => (position === index ? next : reference)));
   }
   function move(index: number, direction: number) {
     const next = [...latest.current];
     [next[index], next[index + direction]] = [next[index + direction]!, next[index]!];
+    rowKeys.markSwap(index, index + direction);
     commit(next);
   }
   const full = (type: MediaReference['type'], list = latest.current) =>
@@ -273,6 +279,7 @@ function ReferencesEditor({
       }
       if (stagedRefs.length) {
         for (const item of uploadedBatch) rememberFileRef.current(item.uploaded);
+        rowKeys.markAdd(stagedRefs.length);
         commit([...latest.current, ...stagedRefs]);
       }
     } catch (cause) {
@@ -356,6 +363,7 @@ function ReferencesEditor({
               onAttach={(file) => {
                 if (full(type, latest.current)) return false;
                 rememberFile(file);
+                rowKeys.markAdd(1);
                 commit([...latest.current, { type, asset: { assetKey: file.key } }]);
               }}
             />
@@ -379,6 +387,7 @@ function ReferencesEditor({
                 mediaType: selected.mediaType,
                 ...(selected.previewUrl ? { previewUrl: selected.previewUrl } : {}),
               });
+              rowKeys.markAdd(1);
               commit([...latest.current, { type: kind, asset: { assetKey: selected.assetKey } }]);
             })
           }
@@ -391,7 +400,10 @@ function ReferencesEditor({
             className={styles.subtleAction}
             key={type}
             disabled={full(type)}
-            onClick={() => commit([...latest.current, { type, asset: { url: '' } }])}
+            onClick={() => {
+              rowKeys.markAdd(1);
+              commit([...latest.current, { type, asset: { url: '' } }]);
+            }}
           >
             + Add {type} URL
           </button>
@@ -421,11 +433,12 @@ function ReferencesEditor({
         <>
           <div className={`${styles.refList} og-private-content`} data-og-private="true">
             {value.map((reference, index) => {
+              const rowKey = rowKeys.keys[index]!;
               const tag = tags[index];
               const token = tag?.promptToken ?? null;
               const referenced = token ? promptContainsReferenceToken(prompt, token) : false;
               return (
-                <div className={styles.refItem} key={index}>
+                <div className={styles.refItem} key={rowKey}>
                   <div className={styles.refItemHead}>
                     {tag && token ? (
                       <button
@@ -491,9 +504,10 @@ function ReferencesEditor({
                       <button
                         type="button"
                         aria-label={`Remove reference ${index + 1}`}
-                        onClick={() =>
-                          commit(latest.current.filter((_, position) => position !== index))
-                        }
+                        onClick={() => {
+                          rowKeys.markRemove(index);
+                          commit(latest.current.filter((_, position) => position !== index));
+                        }}
                       >
                         Remove
                       </button>
@@ -501,6 +515,7 @@ function ReferencesEditor({
                   </div>
                   <MediaAssetSlot
                     label={`Reference ${index + 1}`}
+                    slotKey={rowKey}
                     value={reference.asset}
                     media={reference.type}
                     authenticated={authenticated}
