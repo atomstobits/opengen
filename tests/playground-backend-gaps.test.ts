@@ -752,6 +752,36 @@ describe('M1: Seedance 2.5 draftJobId finalization, route continuity, and adapte
       engine.resolveInput(workspaceId, { ...finalizeReq, routeId: byteplusRoute.id }),
     ).rejects.toMatchObject({ code: 'continuation_route_mismatch' });
 
+    // Operation mismatch and immutable setting overrides must be rejected in schema, engine, and adapter preflight
+    await expect(
+      engine.resolveInput(workspaceId, { ...finalizeReq, operation: 'image-to-video' }),
+    ).rejects.toMatchObject({ code: 'invalid_continuation' });
+    await expect(
+      engine.resolveInput(workspaceId, {
+        ...finalizeReq,
+        input: { ...finalizeReq.input, duration: 8 },
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_generation_input' });
+    expect(() =>
+      parseGenerationRequest({
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'text-to-video',
+        input: { prompt: 'Ocean cliff at dusk', draftJobId, duration: 5 },
+      }),
+    ).toThrow(GenerationValidationError);
+    expect(
+      fal.preflight!({
+        route: falRoute,
+        deployment: falDeployment,
+        input: {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'text-to-video',
+          input: { prompt: 'Ocean cliff at dusk', resolution: '1080p', draftJobId, audio: false },
+        },
+        previousUpstreamId: falDraftToken,
+      }),
+    ).toMatch(/inherits audio from the source draft/i);
+
     // Draft jobs without a persisted provider_draft_id (even with upstream_id set) must be rejected
     const draftMissingTokenId = randomUUID();
     await db.query(

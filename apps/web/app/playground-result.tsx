@@ -214,10 +214,14 @@ export interface VideoFrameSourceElement {
   currentTime: number;
   videoWidth: number;
   videoHeight: number;
+  readyState?: number;
   addEventListener: (event: string, handler: () => void, options?: { once?: boolean }) => void;
   removeEventListener?: (event: string, handler: () => void) => void;
   load?: () => void;
 }
+
+const FRAME_SEEK_TIMEOUT_MESSAGE =
+  'Timed out waiting for the video to seek to its final frame. Wait for playback buffering to finish and retry.';
 
 export interface FrameCanvasElement {
   width: number;
@@ -235,6 +239,7 @@ export async function extractLastFrameFromVideoUrl({
   createVideo,
   createCanvas,
   createObjectUrl,
+  seekTimeoutMs = 8000,
 }: {
   videoUrl: string;
   expectedHeaders?: Record<string, string>;
@@ -242,6 +247,7 @@ export async function extractLastFrameFromVideoUrl({
   createVideo?: () => VideoFrameSourceElement;
   createCanvas?: () => FrameCanvasElement;
   createObjectUrl?: (blob: Blob) => string;
+  seekTimeoutMs?: number;
 }): Promise<{ assetKey: string; previewUrl?: string; expiresAt: string | null }> {
   const videoFactory =
     createVideo ?? (() => document.createElement('video') as unknown as VideoFrameSourceElement);
@@ -262,13 +268,24 @@ export async function extractLastFrameFromVideoUrl({
 
   await new Promise<void>((resolve, reject) => {
     let settled = false;
+    const cleanup = () => {
+      clearTimeout(timer);
+      video.removeEventListener?.('loadeddata', onReady);
+      video.removeEventListener?.('loadedmetadata', onReady);
+      video.removeEventListener?.('error', onError);
+    };
     const finish = (fn: () => void) => {
       if (settled) return;
       settled = true;
+      cleanup();
       fn();
     };
     const onReady = () => finish(resolve);
     const onError = () => finish(() => reject(new Error(CORS_FRAME_EXPORT_MESSAGE)));
+    const timer = setTimeout(
+      () => finish(() => reject(new Error(FRAME_SEEK_TIMEOUT_MESSAGE))),
+      seekTimeoutMs,
+    );
     video.addEventListener('loadeddata', onReady, { once: true });
     video.addEventListener('loadedmetadata', onReady, { once: true });
     video.addEventListener('error', onError, { once: true });
@@ -280,26 +297,59 @@ export async function extractLastFrameFromVideoUrl({
     Number.isFinite(video.duration) && video.duration > 0 ? Math.max(0, video.duration - 0.05) : 0;
 
   if (targetTime > 0) {
-    await new Promise<void>((resolve) => {
+    await new Promise<void>((resolve, reject) => {
       let done = false;
-      const timer = setTimeout(() => {
-        if (!done) {
-          done = true;
-          resolve();
-        }
-      }, 2500);
-      video.addEventListener(
-        'seeked',
-        () => {
-          if (!done) {
-            done = true;
-            clearTimeout(timer);
-            resolve();
-          }
-        },
-        { once: true },
+      const cleanup = () => {
+        clearTimeout(timer);
+        video.removeEventListener?.('seeked', onSeeked);
+        video.removeEventListener?.('error', onError);
+      };
+      const finish = (fn: () => void) => {
+        if (done) return;
+        done = true;
+        cleanup();
+        fn();
+      };
+      const onSeeked = () => finish(resolve);
+      const onError = () => finish(() => reject(new Error(CORS_FRAME_EXPORT_MESSAGE)));
+      const timer = setTimeout(
+        () => finish(() => reject(new Error(FRAME_SEEK_TIMEOUT_MESSAGE))),
+        seekTimeoutMs,
       );
+      video.addEventListener('seeked', onSeeked, { once: true });
+      video.addEventListener('error', onError, { once: true });
       video.currentTime = targetTime;
+    });
+  }
+
+  // Ensure the target frame is actually decoded (HTMLMediaElement.HAVE_CURRENT_DATA === 2) before drawImage().
+  if (typeof video.readyState === 'number' && video.readyState < 2) {
+    await new Promise<void>((resolve, reject) => {
+      let done = false;
+      const cleanup = () => {
+        clearTimeout(timer);
+        video.removeEventListener?.('loadeddata', onDecoded);
+        video.removeEventListener?.('canplay', onDecoded);
+        video.removeEventListener?.('error', onError);
+      };
+      const finish = (fn: () => void) => {
+        if (done) return;
+        done = true;
+        cleanup();
+        fn();
+      };
+      const onDecoded = () => {
+        if (typeof video.readyState === 'number' && video.readyState < 2) return;
+        finish(resolve);
+      };
+      const onError = () => finish(() => reject(new Error(CORS_FRAME_EXPORT_MESSAGE)));
+      const timer = setTimeout(
+        () => finish(() => reject(new Error(FRAME_SEEK_TIMEOUT_MESSAGE))),
+        seekTimeoutMs,
+      );
+      video.addEventListener('loadeddata', onDecoded, { once: true });
+      video.addEventListener('canplay', onDecoded, { once: true });
+      video.addEventListener('error', onError, { once: true });
     });
   }
 

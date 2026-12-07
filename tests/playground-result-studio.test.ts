@@ -336,11 +336,16 @@ describe('PlaygroundResult Studio, History, Quick-Chains & Compare Preload', () 
     expect(finalized?.input.draftJobId).toBe(draftJob.id);
     expect(finalized?.input.resolution).toBe('1080p');
     expect(finalized?.input.codec).toBe('H265');
-    // Original source media must be omitted so expired/deleted uploads do not block draft finalization.
+    // Original source media and immutable draft settings must be omitted on draft finalization.
     expect(finalized?.input.firstFrame).toBeUndefined();
     expect(finalized?.input.lastFrame).toBeUndefined();
     expect(finalized?.input.references).toBeUndefined();
     expect(finalized?.input.sourceVideo).toBeUndefined();
+    expect(finalized?.input.duration).toBeUndefined();
+    expect(finalized?.input.aspectRatio).toBeUndefined();
+    expect(finalized?.input.audio).toBeUndefined();
+    expect(finalized?.input.bitrateMode).toBeUndefined();
+    expect(finalized?.input.seed).toBeUndefined();
     expect(validateGenerationInput(finalized!)).toEqual([]);
 
     const r2vDraftJob = makeJob({
@@ -515,6 +520,97 @@ describe('PlaygroundResult Studio, History, Quick-Chains & Compare Preload', () 
         createCanvas: () => taintedCanvas,
       }),
     ).rejects.toThrow(/Video host blocks frame export \(CORS\)/);
+
+    // Seeking timeout must reject rather than exporting an unseeked frame
+    const drawAfterTimeout = vi.fn();
+    const neverSeeksVideo = () => {
+      const listeners: Record<string, Array<() => void>> = {};
+      let src = '';
+      return {
+        crossOrigin: null as string | null,
+        muted: false,
+        playsInline: false,
+        preload: '',
+        duration: 6,
+        videoWidth: 1280,
+        videoHeight: 720,
+        readyState: 4,
+        get src() {
+          return src;
+        },
+        set src(val: string) {
+          src = val;
+          queueMicrotask(() => listeners.loadedmetadata?.forEach((fn) => fn()));
+        },
+        currentTime: 0,
+        addEventListener(name: string, handler: () => void) {
+          listeners[name] ??= [];
+          listeners[name]!.push(handler);
+        },
+        removeEventListener(name: string, handler: () => void) {
+          listeners[name] = (listeners[name] ?? []).filter((fn) => fn !== handler);
+        },
+      };
+    };
+    const timeoutFetch = vi.fn<typeof fetch>();
+    await expect(
+      studio.extractLastFrameFromVideoUrl({
+        videoUrl: 'https://private-storage.example/slow.mp4',
+        fetchFn: timeoutFetch,
+        seekTimeoutMs: 30,
+        createVideo: neverSeeksVideo,
+        createCanvas: () => ({
+          width: 0,
+          height: 0,
+          getContext: () => ({ drawImage: drawAfterTimeout }),
+          toBlob: (cb: (b: Blob | null) => void) => cb(new Blob([new Uint8Array([1, 2, 3])])),
+        }),
+      }),
+    ).rejects.toThrow(/Timed out waiting for the video to seek/i);
+    expect(drawAfterTimeout).not.toHaveBeenCalled();
+    expect(timeoutFetch).not.toHaveBeenCalled();
+
+    // Unready decoded frame (readyState < HAVE_CURRENT_DATA) must also reject on timeout without drawing
+    const unreadyVideo = () => {
+      const base = neverSeeksVideo();
+      base.readyState = 1;
+      const listeners: Record<string, Array<() => void>> = {};
+      let currentTime = 0;
+      return {
+        ...base,
+        get currentTime() {
+          return currentTime;
+        },
+        set currentTime(val: number) {
+          currentTime = val;
+          queueMicrotask(() => listeners.seeked?.forEach((fn) => fn()));
+        },
+        addEventListener(name: string, handler: () => void) {
+          listeners[name] ??= [];
+          listeners[name]!.push(handler);
+          base.addEventListener(name, handler);
+        },
+        removeEventListener(name: string, handler: () => void) {
+          listeners[name] = (listeners[name] ?? []).filter((fn) => fn !== handler);
+          base.removeEventListener(name, handler);
+        },
+      };
+    };
+    await expect(
+      studio.extractLastFrameFromVideoUrl({
+        videoUrl: 'https://private-storage.example/unready.mp4',
+        fetchFn: timeoutFetch,
+        seekTimeoutMs: 30,
+        createVideo: unreadyVideo,
+        createCanvas: () => ({
+          width: 0,
+          height: 0,
+          getContext: () => ({ drawImage: drawAfterTimeout }),
+          toBlob: (cb: (b: Blob | null) => void) => cb(new Blob([new Uint8Array([1, 2, 3])])),
+        }),
+      }),
+    ).rejects.toThrow(/Timed out waiting for the video to seek/i);
+    expect(drawAfterTimeout).not.toHaveBeenCalled();
   });
 
   it('renders AudioWaveformPlayer with canvas, deterministic fallback peaks, clock & download', () => {

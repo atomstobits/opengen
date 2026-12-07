@@ -676,21 +676,11 @@ export function buildSeedanceDraftFinalizationRequest(
   catalog?: Catalog,
 ): GenerateInput | null {
   if (!isSeedanceDraftFinalizable(job, catalog)) return null;
-  const {
-    draft: _draftFlag,
-    firstFrame: _firstFrame,
-    lastFrame: _lastFrame,
-    references: _references,
-    sourceVideo: _sourceVideo,
-    mask: _mask,
-    keyframes: _keyframes,
-    elements: _elements,
-    targetAudio: _targetAudio,
-    ...restInput
-  } = job.input.input;
   const operation = job.input.operation;
+  // Seedance 2.5 draft/complete inherits duration, aspectRatio, audio, seed, bitrateMode,
+  // and source media from the persisted draft_id; only resolution ("1080p") and codec apply.
   const input: GenerationArguments = {
-    ...restInput,
+    ...(job.input.input.prompt !== undefined ? { prompt: job.input.input.prompt } : {}),
     draftJobId: job.id,
     resolution: '1080p',
     ...(job.input.input.codec ? { codec: job.input.input.codec } : {}),

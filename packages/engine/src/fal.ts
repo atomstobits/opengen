@@ -610,6 +610,21 @@ export function createFalAdapter(
           return 'Unsupported Seedance codec.';
         if (args.resolution !== undefined && args.resolution.toLowerCase() !== '1080p')
           return 'Draft finalization outputs 1080p only.';
+        for (const field of [
+          'duration',
+          'aspectRatio',
+          'audio',
+          'bitrateMode',
+          'seed',
+          'firstFrame',
+          'lastFrame',
+          'references',
+          'sourceVideo',
+        ] as const) {
+          if (args[field] !== undefined) {
+            return `Draft finalization inherits ${field} from the source draft and only configures resolution (1080p) and codec.`;
+          }
+        }
         return null;
       }
       if (!seedance.resolutions.includes((args.resolution ?? '').toLowerCase()))

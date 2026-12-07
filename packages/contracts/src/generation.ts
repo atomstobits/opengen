@@ -740,6 +740,27 @@ function inputIssues(
       '1080p',
       args.resolution,
     );
+  if (request.modelId === 'bytedance/seedance-2.5' && args.draftJobId) {
+    for (const field of [
+      'duration',
+      'aspectRatio',
+      'audio',
+      'bitrateMode',
+      'seed',
+      'firstFrame',
+      'lastFrame',
+      'references',
+      'sourceVideo',
+    ] as const) {
+      if (args[field] !== undefined) {
+        issue(
+          'incompatible_combination',
+          field,
+          `Draft finalization inherits ${field} from the source draft and only configures resolution (1080p) and codec.`,
+        );
+      }
+    }
+  }
   if (args.promptExpansion !== undefined) {
     if (request.modelId === 'bytedance/seedream-5.0-pro') {
       if (args.promptExpansion !== 'standard' && args.promptExpansion !== 'fast')
@@ -1009,7 +1030,7 @@ export function parseGenerationRequest(value: unknown): GenerationRequest {
   const normalized: GenerationRequest = {
     ...parsed,
     input: {
-      ...definition.defaults,
+      ...(parsed.input.draftJobId ? {} : definition.defaults),
       ...parsed.input,
       ...(parsed.input.draftJobId && !parsed.input.resolution ? { resolution: '1080p' } : {}),
     },
@@ -1051,7 +1072,8 @@ const argumentDescriptions: Partial<Record<keyof GenerationArguments, string>> =
   seed: 'Deterministic random seed (-1 or unset for random).',
   audio: 'Generate synchronized native audio alongside video.',
   draft: 'Generate a lower-cost 480p preview draft before 1080p finalization.',
-  draftJobId: 'Completed Seedance 2.5 draft job ID to finalize at 1080p.',
+  draftJobId:
+    'Owned completed Seedance 2.5 draft job ID to finalize at 1080p (inherits duration, aspectRatio, audio, bitrateMode, seed, and source media from the draft; only resolution="1080p" and codec may be configured).',
   codec: 'Video encoding codec (auto, H264, or H265).',
   bitrateMode: 'Video bitrate target mode (standard or high).',
   promptExpansion: 'Prompt enhancement setting to expand or enrich the input prompt.',
@@ -1210,6 +1232,35 @@ export function getGenerationSchema(
   }
   const supportsDraftJobContinuation =
     modelId === 'bytedance/seedance-2.5' && keys.has('draftJobId');
+  if (supportsDraftJobContinuation) {
+    const immutableWhenFinalizing = [
+      'draft',
+      'duration',
+      'aspectRatio',
+      'audio',
+      'bitrateMode',
+      'seed',
+      'firstFrame',
+      'lastFrame',
+      'references',
+      'sourceVideo',
+    ].filter((field) => keys.has(field as keyof GenerationArguments));
+    allOf.push({
+      if: { required: ['draftJobId'] },
+      then: {
+        properties: {
+          resolution: { enum: ['1080p'] },
+        },
+        ...(immutableWhenFinalizing.length
+          ? {
+              not: {
+                anyOf: immutableWhenFinalizing.map((field) => ({ required: [field] })),
+              },
+            }
+          : {}),
+      },
+    });
+  }
   if (operation === 'image-to-video') {
     if (
       keys.has('firstFrame') &&

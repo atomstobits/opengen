@@ -438,10 +438,23 @@ describe('published generation JSON Schema media roles', () => {
       [{ firstFrame: last }, true],
       [{ firstFrame: last, lastFrame: last }, true],
       [{ draftJobId: '00000000-0000-4000-8000-000000000001' }, true],
+      [
+        { draftJobId: '00000000-0000-4000-8000-000000000001', resolution: '1080p', codec: 'H265' },
+        true,
+      ],
+      [{ draftJobId: '00000000-0000-4000-8000-000000000001', resolution: '720p' }, false],
+      [{ draftJobId: '00000000-0000-4000-8000-000000000001', duration: 5 }, false],
+      [{ draftJobId: '00000000-0000-4000-8000-000000000001', aspectRatio: '16:9' }, false],
+      [{ draftJobId: '00000000-0000-4000-8000-000000000001', audio: false }, false],
+      [{ draftJobId: '00000000-0000-4000-8000-000000000001', bitrateMode: 'high' }, false],
+      [{ draftJobId: '00000000-0000-4000-8000-000000000001', seed: 42 }, false],
+      [{ draftJobId: '00000000-0000-4000-8000-000000000001', firstFrame: last }, false],
     ]);
     parity('bytedance/seedance-2.5', 'reference-to-video', [
       [{}, false],
       [{ draftJobId: '00000000-0000-4000-8000-000000000001' }, true],
+      [{ draftJobId: '00000000-0000-4000-8000-000000000001', duration: 5 }, false],
+      [{ draftJobId: '00000000-0000-4000-8000-000000000001', references: [image] }, false],
     ]);
     parity('kling/kling-4.0', 'image-to-video', [
       [{ keyframes: [] }, false],

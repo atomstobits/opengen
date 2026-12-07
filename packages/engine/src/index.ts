@@ -1871,6 +1871,30 @@ export class Engine {
           'invalid_continuation',
           'Draft finalization is only supported for completed bytedance/seedance-2.5 draft jobs.',
         );
+      if (input.operation !== previous.input.operation)
+        throw new EngineError(
+          'invalid_continuation',
+          'Draft finalization must use the same operation as the source draft.',
+        );
+      const immutableDraftFields = [
+        'duration',
+        'aspectRatio',
+        'audio',
+        'bitrateMode',
+        'seed',
+        'firstFrame',
+        'lastFrame',
+        'references',
+        'sourceVideo',
+      ] as const;
+      for (const field of immutableDraftFields) {
+        if (input.input[field] !== undefined) {
+          throw new EngineError(
+            'invalid_continuation',
+            `Draft finalization inherits ${field} from the source draft and only configures resolution (1080p) and codec.`,
+          );
+        }
+      }
       const previousRouteId =
         resolveCatalogRoute(this.catalog, previous.route_snapshot.id)?.route.id ??
         previous.route_snapshot.id;
