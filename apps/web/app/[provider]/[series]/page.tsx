@@ -27,11 +27,7 @@ import { sliceCatalogForModels } from '../../catalog-slice';
 import { Footer, Icon, SiteHeader, CopyButton } from '../../ui';
 import { SeriesConnectSection, type SeriesConnectVariantOption } from '../../series-connect';
 import { SeriesProviders, type VariantCapabilitySummary } from '../../series-content';
-import {
-  SeriesHeroActions,
-  SeriesPricingCta,
-  SeriesWalkthroughCallout,
-} from '../../series-query-sync';
+import { SeriesHeroActions, SeriesWalkthroughCallout } from '../../series-query-sync';
 import { buildSeriesPricingSummary } from '../../series-pricing-summary';
 import { SeriesSidebar } from '../../series-sidebar';
 import { JsonLd, seriesMetadata, seriesStructuredData, seriesReviewDate } from '../../seo';
@@ -272,19 +268,33 @@ export default async function ModelSeriesPage({ params }: Props) {
               modelNamesById={modelNamesById}
             />
           </div>
-          <div className="provider-stats">
-            <div>
-              <strong>{models.length}</strong>
-              <span>{models.length === 1 ? 'exact variant' : 'exact variants'}</span>
+          <div className="provider-stats series-hero-stats">
+            <div className="series-hero-stats-grid">
+              <div>
+                <strong>{models.length}</strong>
+                <span>{models.length === 1 ? 'exact variant' : 'exact variants'}</span>
+              </div>
+              <div>
+                <strong>{servingProviderIds.length}</strong>
+                <span>serving providers</span>
+              </div>
+              <div>
+                <strong>{routes.length}</strong>
+                <span>regional routes</span>
+              </div>
             </div>
-            <div>
-              <strong>{servingProviderIds.length}</strong>
-              <span>serving providers</span>
-            </div>
-            <div>
-              <strong>{routes.length}</strong>
-              <span>regional routes</span>
-            </div>
+            {pricingSummary.lowest && (
+              <div className="series-hero-price-foot" data-testid="series-hero-price">
+                <span>
+                  From <strong>{pricingSummary.lowest.compactUnitPrice}</strong>
+                </span>
+                {pricingSummary.savings && pricingSummary.savings.maxPercentOff > 0 && (
+                  <span className="series-hero-spread">
+                    Up to {pricingSummary.savings.maxPercentOff}% spread
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </header>
         <div className="series-layout">
@@ -298,85 +308,6 @@ export default async function ModelSeriesPage({ params }: Props) {
             }))}
           />
           <div className="series-main">
-            <section
-              className="series-pricing-summary"
-              id="pricing-summary"
-              aria-labelledby="pricing-summary-title"
-              data-testid="series-pricing-summary"
-            >
-              <div className="series-pricing-summary-head">
-                <div>
-                  <span className="eyebrow">PRICING AT A GLANCE</span>
-                  <h2 id="pricing-summary-title">{series.name} API pricing summary</h2>
-                </div>
-                {pricingSummary.reviewDate && (
-                  <span className="series-pricing-checked">
-                    Checked {pricingSummary.reviewDate}
-                  </span>
-                )}
-              </div>
-              <p className="series-pricing-lead">{pricingSummary.proseSentences.join(' ')}</p>
-              <div className="series-pricing-table-wrap">
-                <table className="series-pricing-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Provider</th>
-                      <th scope="col">Unit Price</th>
-                      <th scope="col">{pricingSummary.costPer1kColumnHeader}</th>
-                      <th scope="col">Region</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {pricingSummary.rows.map((row) => (
-                      <tr
-                        key={row.providerId}
-                        data-provider-id={row.providerId}
-                        data-lowest={row.isLowestForVariant ? 'true' : undefined}
-                      >
-                        <td>
-                          <div className="series-pricing-provider-cell">
-                            <span className="series-pricing-provider-head">
-                              <span className="provider-icon-tile small" aria-hidden="true">
-                                <ProviderIcon
-                                  providerId={row.providerId}
-                                  fallback={row.providerName.slice(0, 1)}
-                                  size={14}
-                                />
-                              </span>
-                              <strong>{row.providerName}</strong>
-                              {row.official && <span className="official-tag">Official</span>}
-                              {row.isLowestForVariant && (
-                                <span className="cheapest-tag">Lowest</span>
-                              )}
-                            </span>
-                            {row.scopeLabel && (
-                              <span className="series-pricing-scope">{row.scopeLabel}</span>
-                            )}
-                          </div>
-                        </td>
-                        <td className="series-pricing-num">
-                          {row.usdMicros !== null ? (
-                            <strong>{row.unitPriceLabel}</strong>
-                          ) : (
-                            <span className="unknown-price">{row.unitPriceLabel}</span>
-                          )}
-                        </td>
-                        <td className="series-pricing-num series-pricing-per1k">
-                          {row.costPer1kLabel}
-                        </td>
-                        <td className="series-pricing-region">{row.regionLabel}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <SeriesPricingCta
-                defaultModelId={first.id}
-                providerCount={servingProviderIds.length}
-                lowestPriceLabel={pricingSummary.lowest?.unitPriceLabel ?? null}
-                savingsPercentOff={pricingSummary.savings?.maxPercentOff ?? null}
-              />
-            </section>
             <SeriesProviders
               catalog={seriesCatalog}
               models={models}
@@ -416,6 +347,9 @@ export default async function ModelSeriesPage({ params }: Props) {
                 is not a claim that credentials are configured or that a live generation was tested.
               </p>
               <h3>How are prices and performance compared?</h3>
+              <p data-testid="series-about-pricing-summary">
+                {pricingSummary.proseSentences.join(' ')}
+              </p>
               <p>
                 The table lists supported resolutions and shows available prices per video second or
                 image. The price details include the provider&apos;s billing terms and source.
