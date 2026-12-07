@@ -24,7 +24,9 @@ import {
   createFalAdapter,
   createInputKey,
 } from '@media-router/engine';
+import { createBflAdapter } from '../packages/engine/src/bfl';
 import { createBytePlusVideoAdapter } from '../packages/engine/src/byteplus-video';
+import { createReplicateAdapter } from '../packages/engine/src/replicate';
 import { executionScopeAllows } from '../packages/engine/src/execution-scope';
 import { publishedTariffQuote } from '../packages/engine/src/opaque-tariff';
 import {
@@ -1005,9 +1007,110 @@ describe('M1: /api/generations query forwarding, same-model comparison, aspectRa
     expect(
       getGenerationDefinition('bytedance/seedream-5.0-pro', 'text-to-image')!.capabilities
         .aspectRatios,
-    ).toEqual(['auto', '1:1', '4:3', '3:4', '16:9', '9:16']);
+    ).toEqual(['auto', '21:9', '16:9', '4:3', '3:2', '1:1', '2:3', '3:4', '9:16']);
+    expect(
+      getGenerationDefinition('bytedance/seedream-5.0-pro', 'image-edit')!.capabilities
+        .aspectRatios,
+    ).toEqual(['auto', 'source', '21:9', '16:9', '4:3', '3:2', '1:1', '2:3', '3:4', '9:16']);
+    expect(
+      getGenerationDefinition('bfl/flux-3-image', 'text-to-image')!.capabilities.aspectRatios,
+    ).toContain('9:21');
     expect(
       getGenerationDefinition('bfl/flux-3-klein', 'text-to-image')!.capabilities.aspectRatios,
-    ).toEqual(['auto', '21:9', '16:9', '4:3', '3:2', '1:1', '2:3', '3:4', '9:16']);
+    ).toEqual([
+      'auto',
+      '21:9',
+      '2:1',
+      '16:9',
+      '3:2',
+      '7:5',
+      '4:3',
+      '5:4',
+      '1:1',
+      '4:5',
+      '3:4',
+      '5:7',
+      '2:3',
+      '9:16',
+      '1:2',
+      '9:21',
+    ]);
+    expect(
+      getGenerationDefinition('minimax/h3-image', 'text-to-image')!.capabilities.aspectRatios,
+    ).toEqual(expect.arrayContaining(['21:9', '20:9', '5:2', '7:5', '5:7', '9:20', '9:21']));
+  });
+
+  it('retains multi-route aspect ratios in shared validation while adapters enforce narrower route subsets', () => {
+    const replicate = createReplicateAdapter({ env: { REPLICATE_API_TOKEN: 'r8_test' } });
+    const fal = createFalAdapter({ env: { FAL_KEY: 'fal_test' } });
+    const byteplus = createBytePlusAdapter({ env: { ARK_API_KEY: 'ark_test' } });
+    const bfl = createBflAdapter({ env: { BFL_API_KEY: 'bfl_test' } });
+
+    for (const aspectRatio of ['21:9', '3:2', '2:3'] as const) {
+      const validated = parseGenerationRequest({
+        modelId: 'bytedance/seedream-5.0-pro',
+        operation: 'text-to-image',
+        input: { prompt: 'Studio portrait', resolution: '1K', aspectRatio },
+      });
+      expect(validated.input.aspectRatio).toBe(aspectRatio);
+      expect(
+        replicate.preflight!(
+          adapterContext('bytedance/seedream-5.0-pro', 'replicate', 'text-to-image', {
+            prompt: 'Studio portrait',
+            resolution: '1K',
+            aspectRatio,
+          }),
+        ),
+      ).toBeNull();
+      expect(
+        fal.preflight!(
+          adapterContext('bytedance/seedream-5.0-pro', 'fal', 'text-to-image', {
+            prompt: 'Studio portrait',
+            resolution: '1K',
+            aspectRatio,
+          }),
+        ),
+      ).toMatch(/Unsupported exact Seedream dimensions/i);
+      expect(
+        byteplus.preflight!(
+          adapterContext('bytedance/seedream-5.0-pro', 'byteplus', 'text-to-image', {
+            prompt: 'Studio portrait',
+            resolution: '1K',
+            aspectRatio,
+          }),
+        ),
+      ).toMatch(/Unsupported exact Seedream dimensions/i);
+    }
+
+    for (const [modelId, aspectRatio] of [
+      ['bfl/flux-3-image', '9:21'],
+      ['bfl/flux-3-klein', '2:1'],
+      ['bfl/flux-3-klein', '9:21'],
+    ] as const) {
+      const validated = parseGenerationRequest({
+        modelId,
+        operation: 'text-to-image',
+        input: { prompt: 'Studio portrait', resolution: '1K', aspectRatio },
+      });
+      expect(validated.input.aspectRatio).toBe(aspectRatio);
+      expect(
+        bfl.preflight!(
+          adapterContext(modelId, 'bfl', 'text-to-image', {
+            prompt: 'Studio portrait',
+            resolution: '1K',
+            aspectRatio,
+          }),
+        ),
+      ).toBeNull();
+      expect(
+        fal.preflight!(
+          adapterContext(modelId, 'fal', 'text-to-image', {
+            prompt: 'Studio portrait',
+            resolution: '1K',
+            aspectRatio,
+          }),
+        ),
+      ).toMatch(/Unsupported FLUX 3/i);
+    }
   });
 });
