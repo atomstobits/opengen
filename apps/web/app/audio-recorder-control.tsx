@@ -82,6 +82,8 @@ export function AudioRecorderControl({
   const requestingRef = useRef(false);
   const previewUrlRef = useRef<string | undefined>(undefined);
   previewUrlRef.current = previewUrl;
+  const onUploadedRef = useRef(onUploaded);
+  onUploadedRef.current = onUploaded;
 
   const stopTimer = () => {
     if (timerRef.current !== null) {
@@ -290,8 +292,8 @@ export function AudioRecorderControl({
         revokeLocalPreviewUrl(uploaded.previewUrl);
         return;
       }
-      onUploaded(uploaded);
-      revokeLocalPreviewUrl(previewUrl);
+      onUploadedRef.current(uploaded);
+      revokeLocalPreviewUrl(previewUrlRef.current);
       setPreviewUrl(undefined);
       setRecordedBlob(null);
       setElapsedMs(0);

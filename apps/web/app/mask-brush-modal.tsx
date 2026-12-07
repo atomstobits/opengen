@@ -91,6 +91,10 @@ export function MaskBrushModal({
   const activeRef = useRef(true);
   const saveAbortRef = useRef<AbortController | null>(null);
   const saveAttemptRef = useRef(0);
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   const [dimensions, setDimensions] = useState<{ width: number; height: number }>({
     width: DEFAULT_MASK_SIZE,
@@ -320,8 +324,8 @@ export function MaskBrushModal({
         revokeLocalPreviewUrl(uploaded.previewUrl);
         return;
       }
-      onComplete(uploaded);
-      onClose();
+      onCompleteRef.current(uploaded);
+      onCloseRef.current();
     } catch (cause) {
       if (isStale()) return;
       if (isCanvasSecurityError(cause)) {

@@ -442,4 +442,29 @@ describe('AudioRecorderControl', () => {
       /const stream = await navigator\.mediaDevices\.getUserMedia\(\{ audio: true \}\);\s*if \(!mountedRef\.current \|\| attemptIdRef\.current !== attemptId\) \{\s*stopTracks\(stream\);\s*return;\s*\}/,
     );
   });
+
+  it('invokes latest async upload completion callbacks via refs across AudioRecorderControl, MaskBrushModal, and ReferencesEditor', async () => {
+    const audioSource = await readFile(
+      resolve(import.meta.dirname, '../apps/web/app/audio-recorder-control.tsx'),
+      'utf8',
+    );
+    expect(audioSource).toContain('const onUploadedRef = useRef(onUploaded);');
+    expect(audioSource).toContain('onUploadedRef.current = onUploaded;');
+    expect(audioSource).toContain('onUploadedRef.current(uploaded);');
+
+    const maskSource = await readFile(
+      resolve(import.meta.dirname, '../apps/web/app/mask-brush-modal.tsx'),
+      'utf8',
+    );
+    expect(maskSource).toContain('const onCompleteRef = useRef(onComplete);');
+    expect(maskSource).toContain('onCompleteRef.current(uploaded);');
+    expect(maskSource).toContain('onCloseRef.current();');
+
+    const controlsSource = await readFile(
+      resolve(import.meta.dirname, '../apps/web/app/playground-controls.tsx'),
+      'utf8',
+    );
+    expect(controlsSource).toContain('const onChangeRef = useRef(onChange);');
+    expect(controlsSource).toContain('onChangeRef.current(next.length ? next : undefined);');
+  });
 });

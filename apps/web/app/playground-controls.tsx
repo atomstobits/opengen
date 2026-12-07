@@ -181,6 +181,10 @@ function ReferencesEditor({
   const caps = getGenerationDefinition(modelId, operation)!.capabilities.references;
   const latest = useRef(value);
   latest.current = value;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const rememberFileRef = useRef(rememberFile);
+  rememberFileRef.current = rememberFile;
   const mountedRef = useRef(true);
   const dropAbortRef = useRef<AbortController | null>(null);
   const dropAttemptRef = useRef(0);
@@ -201,7 +205,7 @@ function ReferencesEditor({
 
   function commit(next: MediaReference[]) {
     latest.current = next;
-    onChange(next.length ? next : undefined);
+    onChangeRef.current(next.length ? next : undefined);
   }
   function update(index: number, next: MediaReference) {
     commit(latest.current.map((reference, position) => (position === index ? next : reference)));
@@ -268,7 +272,7 @@ function ReferencesEditor({
         return;
       }
       if (stagedRefs.length) {
-        for (const item of uploadedBatch) rememberFile(item.uploaded);
+        for (const item of uploadedBatch) rememberFileRef.current(item.uploaded);
         commit([...latest.current, ...stagedRefs]);
       }
     } catch (cause) {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   resolveCatalogRoute,
   type Catalog,
@@ -556,6 +556,12 @@ export function PlaygroundResult({
   const [actionBusy, setActionBusy] = useState('');
   const [actionError, setActionError] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const onChainActionRef = useRef(onChainAction);
+  onChainActionRef.current = onChainAction;
+  const onReuseRef = useRef(onReuse);
+  onReuseRef.current = onReuse;
+  const onExtractLastFrameRef = useRef(onExtractLastFrame);
+  onExtractLastFrameRef.current = onExtractLastFrame;
 
   const jobId = job?.id ?? '';
   const outputCount = job?.outputs.length ?? 0;
@@ -668,8 +674,8 @@ export function PlaygroundResult({
         );
       }
       const lineageNote = `Private parent job ${job.id}, output ${slot + 1}. Owned input ${asset.assetKey}${asset.expiresAt ? ` expires ${asset.expiresAt}` : ''}.`;
-      if (onChainAction) {
-        onChainAction(
+      if (onChainActionRef.current) {
+        onChainActionRef.current(
           nextRequest,
           lineageNote,
           {
@@ -678,8 +684,8 @@ export function PlaygroundResult({
           },
           action.targetModelId,
         );
-      } else if (onReuse) {
-        onReuse(nextRequest, slot, lineageNote, {
+      } else if (onReuseRef.current) {
+        onReuseRef.current(nextRequest, slot, lineageNote, {
           assetKey: asset.assetKey,
           expiresAt: asset.expiresAt,
         });
@@ -701,8 +707,8 @@ export function PlaygroundResult({
         videoUrl: output.url,
         expectedHeaders,
       });
-      if (onExtractLastFrame) {
-        onExtractLastFrame({
+      if (onExtractLastFrameRef.current) {
+        onExtractLastFrameRef.current({
           ...extracted,
           outputIndex: slot,
           sourceJobId,
@@ -719,15 +725,15 @@ export function PlaygroundResult({
         },
       };
       const lineageNote = `Extracted last frame from job ${sourceJobId}, output ${slot + 1}. Owned input ${extracted.assetKey}.`;
-      if (onChainAction) {
-        onChainAction(
+      if (onChainActionRef.current) {
+        onChainActionRef.current(
           nextRequest,
           lineageNote,
           { assetKey: extracted.assetKey, expiresAt: extracted.expiresAt },
           baseDraft.modelId,
         );
-      } else if (onReuse) {
-        onReuse(nextRequest, slot, lineageNote, {
+      } else if (onReuseRef.current) {
+        onReuseRef.current(nextRequest, slot, lineageNote, {
           assetKey: extracted.assetKey,
           expiresAt: extracted.expiresAt,
         });
