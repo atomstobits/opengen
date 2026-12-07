@@ -566,11 +566,13 @@ export async function buildApp(options: AppOptions = {}) {
     const surface =
       explicitClient === 'opengen-cli' || explicitClient === 'cli'
         ? 'cli'
-        : principal.keyKind === 'browser'
-          ? 'web'
-          : principal.keyKind === 'oauth' || Boolean(principal.grantId)
-            ? 'mcp'
-            : 'api';
+        : explicitClient === 'opengen-mcp' || explicitClient === 'mcp'
+          ? 'mcp'
+          : principal.keyKind === 'browser'
+            ? 'web'
+            : principal.keyKind === 'oauth' || Boolean(principal.grantId)
+              ? 'mcp'
+              : 'api';
     let job: Job;
     try {
       job = (await engine.submit({

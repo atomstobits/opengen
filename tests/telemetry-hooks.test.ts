@@ -418,4 +418,100 @@ describe('OSS vendor-neutral telemetry hooks', () => {
       await app.close();
     }
   });
+
+  it('classifies MCP generation submissions and credit blocks as surface="mcp" for both API-key and OAuth auth', async () => {
+    const events: ServerTelemetryEvent[] = [];
+    let nextAuthMode: 'api' | 'oauth' = 'api';
+    let nextOutcome: 'submit' | 'block' = 'submit';
+    const accounts = {
+      authenticate: async () =>
+        nextAuthMode === 'oauth'
+          ? {
+              workspaceId: 'user-mcp-1',
+              scopes: ['read', 'generate'],
+              keyKind: 'oauth' as const,
+              grantId: 'grant-mcp-1',
+            }
+          : {
+              workspaceId: 'user-mcp-1',
+              scopes: ['read', 'generate'],
+              keyKind: 'api' as const,
+            },
+    } as unknown as AccountStore;
+
+    const app = await buildApp({
+      publicUrl: 'https://opengen.example',
+      engine: {
+        accounts,
+        submit: async ({ idempotencyKey, input }) => {
+          if (nextOutcome === 'block') {
+            throw Object.assign(new Error('Insufficient workspace credit.'), {
+              statusCode: 402,
+              code: 'insufficient_balance',
+            });
+          }
+          return {
+            id: `job-${idempotencyKey}`,
+            workspaceId: 'user-mcp-1',
+            status: 'queued',
+            routeId: 'google/nano-banana-2@fal',
+            input,
+          };
+        },
+        getJob: async () => null,
+        listJobs: async () => [],
+        cancelJob: async () => null,
+      },
+      extensions: [
+        {
+          id: 'mcp-surface-telemetry',
+          onTelemetryEvent(event) {
+            events.push(event);
+          },
+        },
+      ],
+    });
+
+    try {
+      for (const mode of ['api', 'oauth'] as const) {
+        nextAuthMode = mode;
+        for (const outcome of ['submit', 'block'] as const) {
+          nextOutcome = outcome;
+          const res = await app.inject({
+            method: 'POST',
+            url: '/mcp',
+            headers: {
+              authorization: 'Bearer test-token',
+              accept: 'application/json, text/event-stream',
+              'content-type': 'application/json',
+            },
+            payload: {
+              jsonrpc: '2.0',
+              id: `${mode}-${outcome}`,
+              method: 'tools/call',
+              params: {
+                name: 'generate',
+                arguments: {
+                  modelId: 'google/nano-banana-2',
+                  operation: 'text-to-image',
+                  input: { prompt: 'hello' },
+                  idempotencyKey: `mcp-${mode}-${outcome}`,
+                },
+              },
+            },
+          });
+          expect(res.statusCode).toBe(200);
+        }
+      }
+
+      const submitted = events.filter((e) => e.name === 'generation_submitted');
+      const blocked = events.filter((e) => e.name === 'generation_blocked_insufficient_credit');
+      expect(submitted).toHaveLength(2);
+      expect(blocked).toHaveLength(2);
+      expect(submitted.map((e) => e.properties?.surface)).toEqual(['mcp', 'mcp']);
+      expect(blocked.map((e) => e.properties?.surface)).toEqual(['mcp', 'mcp']);
+    } finally {
+      await app.close();
+    }
+  });
 });

@@ -986,6 +986,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 : {}),
               ...(idempotencyKey === undefined ? {} : { 'idempotency-key': idempotencyKey }),
               ...extraHeaders,
+              'x-opengen-client': 'opengen-mcp',
             },
             ...(payload === undefined ? {} : { payload }),
           });
