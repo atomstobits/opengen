@@ -27,7 +27,11 @@ import { sliceCatalogForModels } from '../../catalog-slice';
 import { Footer, Icon, SiteHeader, CopyButton } from '../../ui';
 import { SeriesConnectSection, type SeriesConnectVariantOption } from '../../series-connect';
 import { SeriesProviders, type VariantCapabilitySummary } from '../../series-content';
-import { SeriesHeroActions, SeriesWalkthroughCallout } from '../../series-query-sync';
+import {
+  SeriesHeroActions,
+  SeriesPricingCta,
+  SeriesWalkthroughCallout,
+} from '../../series-query-sync';
 import { buildSeriesPricingSummary } from '../../series-pricing-summary';
 import { SeriesSidebar } from '../../series-sidebar';
 import { JsonLd, seriesMetadata, seriesStructuredData, seriesReviewDate } from '../../seo';
@@ -162,9 +166,11 @@ export default async function ModelSeriesPage({ params }: Props) {
   const connectGuidesByKey: Record<string, ModelConnectGuide> = {};
   const agentPromptByModel: Record<string, string> = {};
   const defaultOperationByModel: Record<string, Operation> = {};
+  const modelNamesById: Record<string, string> = {};
   const connectVariants: SeriesConnectVariantOption[] = [];
 
   for (const model of models) {
+    modelNamesById[model.id] = model.name;
     const defaultGuide = buildModelConnectGuide({
       modelId: model.id,
       origin: '{{ORIGIN}}',
@@ -263,6 +269,7 @@ export default async function ModelSeriesPage({ params }: Props) {
               validModelIds={series.modelIds}
               defaultOperationByModel={defaultOperationByModel}
               agentPromptByModel={agentPromptByModel}
+              modelNamesById={modelNamesById}
             />
           </div>
           <div className="provider-stats">
@@ -363,6 +370,12 @@ export default async function ModelSeriesPage({ params }: Props) {
                   </tbody>
                 </table>
               </div>
+              <SeriesPricingCta
+                defaultModelId={first.id}
+                providerCount={servingProviderIds.length}
+                lowestPriceLabel={pricingSummary.lowest?.unitPriceLabel ?? null}
+                savingsPercentOff={pricingSummary.savings?.maxPercentOff ?? null}
+              />
             </section>
             <SeriesProviders
               catalog={seriesCatalog}

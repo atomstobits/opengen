@@ -788,29 +788,45 @@ test('model detail hero, variant banner, and ProviderTable Agent prompt CTAs mat
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/bytedance/seedance-2.5');
 
-  // Hero: Open playground, Agent prompt, and Connect & API share one aligned 46px action row.
+  // Hero: Get free API key + shared inline TryActionGroup (Agent prompt | Playground) + Connect & API align cleanly on one 46px row.
   const heroActions = page.locator('.series-hero-actions');
-  const heroPlayground = heroActions.getByRole('link', { name: 'Open playground', exact: true });
-  const heroCopy = heroActions.getByRole('button', { name: 'Agent prompt', exact: true });
+  const heroApiKey = heroActions.getByRole('link', { name: 'Get free API key', exact: true });
+  const heroTryGroup = heroActions.getByRole('group', { name: 'Try Seedance 2.5', exact: true });
+  const heroPlayground = heroTryGroup.getByRole('link', { name: 'Open playground', exact: true });
+  const heroCopy = heroTryGroup.getByRole('button', { name: 'Agent prompt', exact: true });
   const heroConnect = heroActions.getByRole('link', { name: 'Connect & API', exact: true });
+  await expect(heroApiKey).toBeVisible();
+  await expect(heroApiKey).toHaveAttribute(
+    'href',
+    /^(?:\/auth\/login\?returnTo=%2Fapp%2Fkeys|\/app\/keys)$/,
+  );
+  await expect(heroTryGroup).toBeVisible();
   await expect(heroPlayground).toBeVisible();
   await expect(heroCopy).toBeVisible();
   await expect(heroConnect).toBeVisible();
-  await expect(heroCopy).toHaveAttribute('data-variant', 'hero');
+  await expect(page.getByTestId('series-hero-reassurance')).toContainText('0% OpenGen markup');
+
+  const pricingCta = page.getByTestId('series-pricing-cta');
+  await expect(pricingCta).toBeVisible();
+  await expect(
+    pricingCta.getByRole('link', { name: 'Get free API key', exact: true }),
+  ).toBeVisible();
+  await expect(pricingCta.getByRole('link', { name: 'Playground', exact: true })).toBeVisible();
+
   await expect(
     page.locator('.series-canonical-id').getByRole('link', { name: 'Original model' }),
   ).toBeVisible();
-  const [heroPlayBox, heroCopyBox, heroConnectBox] = await Promise.all([
-    heroPlayground.boundingBox(),
-    heroCopy.boundingBox(),
+  const [heroApiKeyBox, heroTryBox, heroConnectBox] = await Promise.all([
+    heroApiKey.boundingBox(),
+    heroTryGroup.boundingBox(),
     heroConnect.boundingBox(),
   ]);
-  expect(heroPlayBox).not.toBeNull();
-  expect(heroCopyBox).not.toBeNull();
+  expect(heroApiKeyBox).not.toBeNull();
+  expect(heroTryBox).not.toBeNull();
   expect(heroConnectBox).not.toBeNull();
-  expect(Math.abs(heroPlayBox!.height - heroCopyBox!.height)).toBeLessThanOrEqual(1);
-  expect(Math.abs(heroPlayBox!.height - heroConnectBox!.height)).toBeLessThanOrEqual(1);
-  expect(Math.abs(heroPlayBox!.y - heroConnectBox!.y)).toBeLessThanOrEqual(2);
+  expect(Math.abs(heroApiKeyBox!.height - heroTryBox!.height)).toBeLessThanOrEqual(1);
+  expect(Math.abs(heroApiKeyBox!.height - heroConnectBox!.height)).toBeLessThanOrEqual(1);
+  expect(Math.abs(heroApiKeyBox!.y - heroConnectBox!.y)).toBeLessThanOrEqual(2);
 
   // Left sidebar: top-level links share left edge, variants are nested cleanly under Providers & variants, and stay single-line.
   const sidebar = page.getByRole('complementary', { name: 'Series navigation', exact: true });
@@ -1143,4 +1159,68 @@ test('series pages render extractable above-the-fold pricing leads and ChatGPT c
   await expect(wanSummary).toBeVisible();
   await expect(wanSummary).toContainText('CN, JP, DE, US, HK (+SG higher)');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('series pages hide Get free API key signup ingress when signed in and prefill Playground once from sessionStorage', async ({
+  page,
+}) => {
+  let authenticated = false;
+  await page.route('**/api/session', (route) =>
+    route.fulfill({
+      json: authenticated
+        ? {
+            authenticated: true,
+            workspaceId: 'studio-a',
+            recoveryScope: 'series-auth-gating-scope',
+            scopes: ['read', 'generate'],
+            role: 'admin',
+            oidcEnabled: true,
+          }
+        : { authenticated: false, oidcEnabled: true },
+    }),
+  );
+  await page.route('**/api/balance', (route) =>
+    route.fulfill({ json: { availableMicros: 5_000_000, reservedMicros: 0 } }),
+  );
+
+  await page.goto('/bytedance/seedance-2.5');
+  await expect(page.getByRole('link', { name: /Get free API key/ })).toHaveCount(4);
+  await expect(page.getByTestId('series-pricing-cta')).toBeVisible();
+  await expect(page.getByTestId('series-hero-reassurance')).toBeVisible();
+
+  // Signed-in visitors see zero signup ingress while TryActionGroup stays visible.
+  authenticated = true;
+  await page.goto('/bytedance/seedance-2.5');
+  await expect(page.getByRole('link', { name: /Get free API key/ })).toHaveCount(0);
+  await expect(page.getByTestId('series-pricing-cta')).toHaveCount(0);
+  await expect(page.getByTestId('series-hero-reassurance')).toHaveCount(0);
+  const heroTryGroup = page
+    .locator('.series-hero-actions')
+    .getByRole('group', { name: 'Try Seedance 2.5', exact: true });
+  await expect(heroTryGroup).toBeVisible();
+  await expect(
+    heroTryGroup.getByRole('link', { name: 'Open playground', exact: true }),
+  ).toBeVisible();
+
+  // Verify one-time Playground prompt prefill handoff from sessionStorage.
+  const promptText = 'Slow dolly shot across misty bamboo forest at dawn';
+  await page.evaluate((prompt) => {
+    window.sessionStorage.setItem(
+      'opengen.playground.v1:prompt-prefill',
+      JSON.stringify({
+        version: 1,
+        savedAt: Date.now(),
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'text-to-video',
+        prompt,
+      }),
+    );
+  }, promptText);
+  await page.goto('/playground?model=bytedance%2Fseedance-2.5&operation=text-to-video');
+  await expect(page.getByLabel('Prompt', { exact: true })).toHaveValue(promptText);
+  await expect
+    .poll(() =>
+      page.evaluate(() => window.sessionStorage.getItem('opengen.playground.v1:prompt-prefill')),
+    )
+    .toBeNull();
 });
