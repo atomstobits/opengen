@@ -123,6 +123,8 @@ export interface OpenGenOptions {
   apiKey?: string;
   fetch?: typeof fetch;
   requestTimeoutMs?: number;
+  /** Optional safe client identifier forwarded via X-OpenGen-Client (e.g. 'opengen-cli'). */
+  clientId?: string;
 }
 
 export class OpenGenAPIError extends Error {
@@ -372,6 +374,7 @@ export class OpenGen {
   private readonly fetcher: typeof fetch;
   private readonly requestTimeoutMs: number;
   private readonly apiKey?: string;
+  private readonly clientId?: string;
   constructor(options: OpenGenOptions) {
     this.base = new URL(options.baseUrl);
     if (
@@ -387,6 +390,14 @@ export class OpenGen {
     if (!this.base.pathname.endsWith('/')) this.base.pathname += '/';
     this.fetcher = options.fetch ?? fetch;
     this.apiKey = options.apiKey;
+    if (options.clientId !== undefined) {
+      if (!/^[a-z0-9._-]{1,40}$/i.test(options.clientId)) {
+        throw new TypeError(
+          'clientId must be 1-40 ASCII letters, digits, dots, underscores, or hyphens.',
+        );
+      }
+      this.clientId = options.clientId;
+    }
     this.requestTimeoutMs = positiveDuration(
       options.requestTimeoutMs ?? 15_000,
       'requestTimeoutMs',
@@ -409,6 +420,7 @@ export class OpenGen {
     const headers = new Headers({ Accept: 'application/json' });
     if (body !== undefined) headers.set('Content-Type', 'application/json');
     if (this.apiKey) headers.set('Authorization', `Bearer ${this.apiKey}`);
+    if (this.clientId) headers.set('X-OpenGen-Client', this.clientId);
     if (options.idempotencyKey) headers.set('Idempotency-Key', options.idempotencyKey);
     if (options.preferWaitSeconds !== undefined) {
       if (

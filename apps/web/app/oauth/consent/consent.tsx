@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { webEditionClient } from '@opengen/web-edition/client';
+import { trackClientEvent } from '../../edition-analytics';
 import { GatewayAccess } from '../../gateway-access';
 import { useLegalPresentation } from '../../legal/presentation';
 import { Icon } from '../../ui';
@@ -74,6 +75,9 @@ export function McpConsent({
         setView(data);
         setWorkspace(data.workspaces[0]?.id ?? '');
         setSelected(data.availableScopes);
+        trackClientEvent('mcp_oauth_consent_viewed', {
+          scopes: Array.isArray(data.availableScopes) ? data.availableScopes.join(',') : '',
+        });
       })
       .catch((cause) => {
         if (!controller.signal.aborted)
@@ -167,7 +171,11 @@ export function McpConsent({
             </section>
           )}
           {view && (
-            <section className={styles.card} aria-label="Agent authorization">
+            <section
+              className={`${styles.card} og-private-content`}
+              data-og-private="true"
+              aria-label="Agent authorization"
+            >
               <div className={styles.client}>
                 <span className={styles.clientMark} aria-hidden="true">
                   {view.client.name.trim().slice(0, 1).toUpperCase() || 'A'}

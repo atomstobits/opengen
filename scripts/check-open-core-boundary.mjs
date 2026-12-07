@@ -15,16 +15,36 @@ const SKIP_DIRS = new Set([
 ]);
 const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']);
 const COMMERCIAL_ENV_PATTERN =
-  /STRIPE_|OPENGEN_BILLING_|OPENGEN_HERO_|RESEND_|OPENGEN_GITHUB_|OPENGEN_EMAIL_OTP_|OPENGEN_TRIAL_CREDIT_|OPENGEN_LEGAL_PUBLICATION_|GCP_WORKLOAD_IDENTITY_|GCP_SERVICE_ACCOUNT_|OPENGEN_NOTIFICATION_EMAIL_/;
+  /STRIPE_|POSTHOG_|NEXT_PUBLIC_POSTHOG_|OPENGEN_BILLING_|OPENGEN_HERO_|RESEND_|OPENGEN_GITHUB_|OPENGEN_EMAIL_OTP_|OPENGEN_TRIAL_CREDIT_|OPENGEN_LEGAL_PUBLICATION_|GCP_WORKLOAD_IDENTITY_|GCP_SERVICE_ACCOUNT_|OPENGEN_NOTIFICATION_EMAIL_/;
 
 export function hasForbiddenPackageName(name) {
   return (
     name === 'stripe' ||
     name.startsWith('stripe/') ||
+    name === 'posthog' ||
+    name.startsWith('posthog-') ||
+    name.startsWith('posthog/') ||
+    name.startsWith('@posthog/') ||
     name === '@vercel/oidc' ||
     name.startsWith('@vercel/oidc/') ||
     name.startsWith('@opengen/ee-')
   );
+}
+
+function lockfileKeyPackageNames(pkgKey) {
+  const names = [];
+  const parts = String(pkgKey ?? '').split('/');
+  for (let i = 0; i < parts.length; i += 1) {
+    if (parts[i] !== 'node_modules') continue;
+    const next = parts[i + 1];
+    if (!next) continue;
+    if (next.startsWith('@') && parts[i + 2]) {
+      names.push(`${next}/${parts[i + 2]}`);
+    } else {
+      names.push(next);
+    }
+  }
+  return names;
 }
 
 export function isForbiddenLockfileEntry(pkgKey, meta) {
@@ -36,13 +56,7 @@ export function isForbiddenLockfileEntry(pkgKey, meta) {
     pkgKey === 'internal' ||
     pkgKey.startsWith('internal/') ||
     pkgKey.includes('/internal/') ||
-    pkgKey === 'node_modules/stripe' ||
-    pkgKey.endsWith('/node_modules/stripe') ||
-    pkgKey.includes('node_modules/stripe/') ||
-    pkgKey === 'node_modules/@vercel/oidc' ||
-    pkgKey.endsWith('/node_modules/@vercel/oidc') ||
-    pkgKey.includes('node_modules/@vercel/oidc/') ||
-    pkgKey.includes('node_modules/@opengen/ee-') ||
+    lockfileKeyPackageNames(pkgKey).some((name) => hasForbiddenPackageName(name)) ||
     hasForbiddenPackageName(pkgName)
   );
 }

@@ -75,7 +75,11 @@ import { registerEvents } from './events.js';
 import { registerDoctor } from './doctor.js';
 import type { EventStore } from '@media-router/engine';
 import { registerComparison, type ComparisonEngine } from './comparison.js';
-import { composeAuthProviderExtensions, type ServerExtension } from './extensions.js';
+import {
+  composeAuthProviderExtensions,
+  emitTelemetryEvent,
+  type ServerExtension,
+} from './extensions.js';
 
 export interface EngineLike extends AccountsEngine, Partial<ComparisonEngine> {
   catalog?: Catalog;
@@ -267,12 +271,15 @@ export async function buildApp(options: AppOptions = {}) {
       },
     });
   });
+  const emitTelemetry = (event: Parameters<typeof emitTelemetryEvent>[1]) =>
+    emitTelemetryEvent(options.extensions, event);
   const { authenticate, authenticateBrowser, oauthEnabled, oidcEnabled } = await registerAccounts(
     app,
     {
       ...options,
       publicUrl,
       authExtension: composeAuthProviderExtensions(options.extensions),
+      onTelemetryEvent: emitTelemetry,
     },
   );
   const governancePool = options.engine?.accounts?.pool;
@@ -318,8 +325,10 @@ export async function buildApp(options: AppOptions = {}) {
     store: options.engine?.mcpOAuth,
     publicUrl,
     signInEnabled: oidcEnabled,
+    env: runtimeEnv,
     authenticateBrowser,
     authenticate,
+    onTelemetryEvent: emitTelemetry,
   });
   const isJobOutputsPurged = options.engine?.isJobOutputsPurged
     ? (jobId: string) => options.engine!.isJobOutputsPurged!(jobId)
@@ -550,12 +559,54 @@ export async function buildApp(options: AppOptions = {}) {
         code: 'idempotency_key_required',
       });
     const engine = requireEngine();
-    const job = (await engine.submit({
-      workspaceId: principal.workspaceId,
-      idempotencyKey: key,
-      input,
-      principal,
-    })) as Job;
+    const explicitClient =
+      typeof request.headers['x-opengen-client'] === 'string'
+        ? request.headers['x-opengen-client'].trim().toLowerCase()
+        : '';
+    const surface =
+      explicitClient === 'opengen-cli' || explicitClient === 'cli'
+        ? 'cli'
+        : principal.keyKind === 'browser'
+          ? 'web'
+          : principal.keyKind === 'oauth' || Boolean(principal.grantId)
+            ? 'mcp'
+            : 'api';
+    let job: Job;
+    try {
+      job = (await engine.submit({
+        workspaceId: principal.workspaceId,
+        idempotencyKey: key,
+        input,
+        principal,
+      })) as Job;
+    } catch (error) {
+      const cause = error as { statusCode?: number; code?: string };
+      if (cause.code === 'insufficient_balance') {
+        emitTelemetry({
+          name: 'generation_blocked_insufficient_credit',
+          distinctId: principal.workspaceId,
+          properties: {
+            model_id: input.modelId,
+            operation: input.operation,
+            billing_mode: input.billing ?? 'managed',
+            surface,
+            error_code: cause.code ?? 'insufficient_balance',
+          },
+        });
+      }
+      throw error;
+    }
+    emitTelemetry({
+      name: 'generation_submitted',
+      distinctId: principal.workspaceId,
+      properties: {
+        model_id: job.input?.modelId ?? input.modelId,
+        operation: job.input?.operation ?? input.operation,
+        billing_mode: job.input?.billing ?? input.billing ?? 'managed',
+        surface,
+        route_id: job.routeId ?? null,
+      },
+    });
     reply.header('Location', `/v1/generations/${job.id}`);
     if (!preferWait) {
       reply.code(202);

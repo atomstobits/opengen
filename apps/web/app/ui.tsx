@@ -240,10 +240,12 @@ export function CopyButton({
   text,
   label = 'Copy',
   className,
+  onCopied,
 }: {
   text: string;
   label?: string;
   className?: string;
+  onCopied?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -252,6 +254,7 @@ export function CopyButton({
       await navigator.clipboard.writeText(text);
       setCopied(true);
       setFailed(false);
+      onCopied?.();
       setTimeout(() => setCopied(false), 1800);
     } catch {
       setFailed(true);
@@ -613,7 +616,7 @@ export function SiteHeader({
                         size={24}
                         className="header-account-mark"
                       />
-                      <span className="header-account-name">{workspaceLabel}</span>
+                      <span className="header-account-name og-private-text">{workspaceLabel}</span>
                       <span className="header-account-chevron" aria-hidden="true">
                         <Icon name="chevron" size={11} />
                       </span>
@@ -640,11 +643,11 @@ export function SiteHeader({
                               className="header-menu-avatar"
                             />
                             <div className="header-menu-identity-text">
-                              <strong className="header-menu-workspace">
+                              <strong className="header-menu-workspace og-private-text">
                                 {accountDisplay.menuPrimary}
                               </strong>
                               {accountDisplay.menuSecondary && (
-                                <span className="header-menu-sub">
+                                <span className="header-menu-sub og-private-text">
                                   {accountDisplay.menuSecondary}
                                 </span>
                               )}
@@ -2091,6 +2094,7 @@ export function OutputCredentials({ asset }: { asset: OutputAsset }) {
 export function Footer() {
   const legal = useLegalPresentation();
   const { pricingPage, billing, feedback, hostedLegal } = webEditionClient.features;
+  const FooterAnalyticsControl = webEditionClient.AnalyticsFooterControl;
   return (
     <footer className="site-footer page-width">
       <div className="footer-grid">
@@ -2154,6 +2158,7 @@ export function Footer() {
               <AppLink href="/subprocessors">Subprocessors</AppLink>
             </>
           )}
+          {FooterAnalyticsControl && <FooterAnalyticsControl />}
         </div>
       </div>
     </footer>

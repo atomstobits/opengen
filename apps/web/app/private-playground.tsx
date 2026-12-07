@@ -10,6 +10,7 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { webEditionClient } from '@opengen/web-edition/client';
+import { trackClientEvent } from './edition-analytics';
 import { groupRoutesByProvider, seriesHref } from '@media-router/catalog';
 import {
   operationLabels,
@@ -605,7 +606,17 @@ export function Playground({
     return () => controller.abort();
   }, [canReadConnections, boundary, context?.workspaceId, context?.recoveryScope]);
 
+  const draftStartedTracked = useRef(false);
+
   function update(next: GenerateInput, restoreOperationDraft = false) {
+    if (!draftStartedTracked.current) {
+      draftStartedTracked.current = true;
+      trackClientEvent('playground_draft_started', {
+        model_id: next.modelId,
+        operation: next.operation,
+        signed_in: session.authenticated,
+      });
+    }
     if (!session.authenticated && !authorityPending) signedOutEdited.current = true;
     if (
       next.operation !== draft.operation ||
@@ -1434,6 +1445,11 @@ export function Playground({
     }
     if (signInNotice) {
       event.preventDefault();
+      trackClientEvent('playground_signin_clicked', {
+        model_id: model.id,
+        operation: draft.operation,
+        source: 'playground_shortcut',
+      });
       persistSignedOutDraft();
       window.location.assign(signInNotice.loginHref);
       return;
@@ -2261,7 +2277,21 @@ export function Playground({
           </div>
         </div>
 
-        <div id="playground-account" tabIndex={-1} onClickCapture={persistSignedOutDraft}>
+        <div
+          id="playground-account"
+          tabIndex={-1}
+          onClickCapture={(event) => {
+            persistSignedOutDraft();
+            const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
+            if (anchor?.getAttribute('href')?.startsWith('/auth/login')) {
+              trackClientEvent('playground_signin_clicked', {
+                model_id: model.id,
+                operation: draft.operation,
+                source: 'playground_gate',
+              });
+            }
+          }}
+        >
           <GatewayAccess
             compact
             onChange={authChange}

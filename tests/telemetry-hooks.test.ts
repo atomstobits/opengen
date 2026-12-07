@@ -1,0 +1,421 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { AccountStore } from '@media-router/engine';
+import { buildApp } from '../apps/server/src/app.js';
+import { emitTelemetryEvent, type ServerTelemetryEvent } from '../apps/server/src/extensions.js';
+import { runCommand } from '../apps/cli/src/index.js';
+import * as analyticsConfigRoute from '../apps/web/app/api/og-events/config/route';
+import * as analyticsProxyRoute from '../apps/web/app/api/og-events/[...path]/route';
+import { trackClientEvent } from '../apps/web/app/edition-analytics';
+import { webEditionClient } from '../apps/web/app/edition-client-oss';
+
+describe('OSS vendor-neutral telemetry hooks', () => {
+  it('swallows sync and async sink errors in emitTelemetryEvent without unhandled rejections', async () => {
+    const received: ServerTelemetryEvent[] = [];
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      expect(() =>
+        emitTelemetryEvent(
+          [
+            {
+              id: 'broken-sync-sink',
+              onTelemetryEvent() {
+                throw new Error('sync sink exploded');
+              },
+            },
+            {
+              id: 'broken-async-sink',
+              async onTelemetryEvent() {
+                throw new Error('async sink rejected');
+              },
+            },
+            {
+              id: 'healthy-sink',
+              onTelemetryEvent(event) {
+                received.push(event);
+              },
+            },
+          ],
+          { name: 'test_event', distinctId: 'user-1', properties: { ok: true } },
+        ),
+      ).not.toThrow();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(received).toHaveLength(1);
+      expect(received[0]?.name).toBe('test_event');
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('keeps web client edition hooks no-op and returns 404 no-store from OSS event proxy routes', async () => {
+    expect(webEditionClient.AnalyticsProvider).toBeNull();
+    expect(webEditionClient.AnalyticsFooterControl).toBeNull();
+    expect(() =>
+      webEditionClient.trackEvent('docs_bridge_tab_selected', { tab: 'claude' }),
+    ).not.toThrow();
+
+    const configRes = await analyticsConfigRoute.GET(
+      new Request('https://opengen.example/api/og-events/config'),
+    );
+    expect(configRes.status).toBe(404);
+    expect(configRes.headers.get('cache-control')).toBe('no-store');
+
+    const proxyGetRes = await analyticsProxyRoute.GET(
+      new Request('https://opengen.example/api/og-events/static/recorder.js'),
+      { params: Promise.resolve({ path: ['static', 'recorder.js'] }) },
+    );
+    expect(proxyGetRes.status).toBe(404);
+    expect(proxyGetRes.headers.get('cache-control')).toBe('no-store');
+
+    const proxyPostRes = await analyticsProxyRoute.POST(
+      new Request('https://opengen.example/api/og-events/e/', { method: 'POST', body: '{}' }),
+      { params: Promise.resolve({ path: ['e'] }) },
+    );
+    expect(proxyPostRes.status).toBe(404);
+    expect(proxyPostRes.headers.get('cache-control')).toBe('no-store');
+  });
+
+  it('isolates throwing sync and async browser trackEvent sinks via trackClientEvent', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    const spy = vi.spyOn(webEditionClient, 'trackEvent');
+    try {
+      spy.mockImplementationOnce(() => {
+        throw new Error('sync analytics boom');
+      });
+      expect(() =>
+        trackClientEvent('playground_draft_started', { signed_in: false }),
+      ).not.toThrow();
+
+      spy.mockImplementationOnce(
+        () => Promise.reject(new Error('async analytics boom')) as unknown as void,
+      );
+      expect(() => trackClientEvent('model_try_clicked', { action: 'playground' })).not.toThrow();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(unhandled).toEqual([]);
+    } finally {
+      spy.mockRestore();
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('classifies CLI generation requests as surface="cli" for both API-key and OAuth credentials', async () => {
+    const events: ServerTelemetryEvent[] = [];
+    let nextAuthMode: 'api' | 'oauth' = 'api';
+    const accounts = {
+      authenticate: async () =>
+        nextAuthMode === 'oauth'
+          ? {
+              workspaceId: 'user-cli-1',
+              scopes: ['read', 'generate'],
+              keyKind: 'oauth' as const,
+              grantId: 'grant-1',
+            }
+          : {
+              workspaceId: 'user-cli-1',
+              scopes: ['read', 'generate'],
+              keyKind: 'api' as const,
+            },
+    } as unknown as AccountStore;
+
+    const app = await buildApp({
+      publicUrl: 'https://opengen.example',
+      engine: {
+        accounts,
+        submit: async () => {
+          throw Object.assign(new Error('Insufficient workspace credit.'), {
+            statusCode: 402,
+            code: 'insufficient_balance',
+          });
+        },
+        getJob: async () => null,
+        listJobs: async () => [],
+        cancelJob: async () => null,
+      },
+      extensions: [
+        {
+          id: 'cli-surface-telemetry',
+          onTelemetryEvent(event) {
+            events.push(event);
+          },
+        },
+      ],
+    });
+
+    const injectFetch: typeof fetch = async (input, init) => {
+      const url = new URL(typeof input === 'string' ? input : input.toString());
+      const headers: Record<string, string> = {};
+      new Headers(init?.headers).forEach((value, key) => {
+        headers[key] = value;
+      });
+      const res = await app.inject({
+        method: (init?.method ?? 'GET') as 'GET' | 'POST',
+        url: `${url.pathname}${url.search}`,
+        headers,
+        payload: typeof init?.body === 'string' ? init.body : undefined,
+      });
+      return new Response(res.body, {
+        status: res.statusCode,
+        headers: res.headers as Record<string, string>,
+      });
+    };
+
+    try {
+      for (const mode of ['api', 'oauth'] as const) {
+        nextAuthMode = mode;
+        const headerCapture: string[] = [];
+        const wrappedFetch: typeof fetch = async (input, init) => {
+          const clientHeader = new Headers(init?.headers).get('x-opengen-client');
+          if (clientHeader) headerCapture.push(clientHeader);
+          return injectFetch(input, init);
+        };
+        await expect(
+          runCommand(
+            [
+              'generate',
+              JSON.stringify({
+                modelId: 'google/nano-banana-2',
+                operation: 'text-to-image',
+                input: { prompt: 'hello' },
+              }),
+              '--idempotency-key',
+              `idem-${mode}`,
+            ],
+            {
+              env: {
+                OPENGEN_API_URL: 'https://opengen.example',
+                OPENGEN_API_KEY: 'test-key',
+              },
+              request: wrappedFetch,
+            },
+          ),
+        ).rejects.toThrow();
+        expect(headerCapture).toContain('opengen-cli');
+      }
+
+      const cliBlocked = events.filter((e) => e.name === 'generation_blocked_insufficient_credit');
+      expect(cliBlocked).toHaveLength(2);
+      expect(cliBlocked[0]?.properties?.surface).toBe('cli');
+      expect(cliBlocked[1]?.properties?.surface).toBe('cli');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('emits generation_blocked_insufficient_credit and mcp_readonly_tool_called through ServerExtension', async () => {
+    const events: ServerTelemetryEvent[] = [];
+    const app = await buildApp({
+      apiToken: 'test-token',
+      workspaceId: 'user-test-1',
+      publicUrl: 'https://opengen.example',
+      engine: {
+        submit: async () => {
+          throw Object.assign(new Error('Insufficient workspace credit.'), {
+            statusCode: 402,
+            code: 'insufficient_balance',
+          });
+        },
+        getJob: async () => null,
+        listJobs: async () => [],
+        cancelJob: async () => null,
+      },
+      extensions: [
+        {
+          id: 'test-telemetry',
+          onTelemetryEvent(event) {
+            events.push(event);
+          },
+        },
+      ],
+    });
+
+    try {
+      const genRes = await app.inject({
+        method: 'POST',
+        url: '/v1/generations',
+        headers: {
+          authorization: 'Bearer test-token',
+          'idempotency-key': 'idem-1',
+          'content-type': 'application/json',
+        },
+        payload: {
+          modelId: 'google/nano-banana-2',
+          operation: 'text-to-image',
+          input: { prompt: 'secret private prompt that must never leak' },
+        },
+      });
+      expect(genRes.statusCode).toBe(402);
+
+      const blocked = events.find((e) => e.name === 'generation_blocked_insufficient_credit');
+      expect(blocked).toBeDefined();
+      expect(blocked?.distinctId).toBe('user-test-1');
+      expect(blocked?.properties?.model_id).toBe('google/nano-banana-2');
+      expect(blocked?.properties?.operation).toBe('text-to-image');
+      expect(JSON.stringify(blocked)).not.toContain('secret private prompt');
+
+      const mcpRes = await app.inject({
+        method: 'POST',
+        url: '/mcp/readonly',
+        headers: {
+          accept: 'application/json, text/event-stream',
+          'content-type': 'application/json',
+        },
+        payload: {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: {
+            name: 'get_model',
+            arguments: { id: 'google/nano-banana-2' },
+          },
+        },
+      });
+      expect(mcpRes.statusCode).toBe(200);
+
+      const mcpEvent = events.find((e) => e.name === 'mcp_readonly_tool_called');
+      expect(mcpEvent).toBeDefined();
+      expect(mcpEvent?.processPersonProfile).toBe(false);
+      expect(mcpEvent?.anonymousId).toMatch(/^mcp_ro_[0-9a-f]{24}$/);
+      expect(mcpEvent?.properties?.tool_name).toBe('get_model');
+      expect(mcpEvent?.properties?.model_id).toBe('google/nano-banana-2');
+      expect(mcpEvent?.properties?.is_error).toBe(false);
+
+      // Unresolved model input must emit model_id: null (never echo arbitrary user text).
+      const unknownModelRes = await app.inject({
+        method: 'POST',
+        url: '/mcp/readonly',
+        headers: {
+          accept: 'application/json, text/event-stream',
+          'content-type': 'application/json',
+        },
+        payload: {
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: {
+            name: 'get_model',
+            arguments: { id: 'pasted private prompt text that is not a catalog model' },
+          },
+        },
+      });
+      expect(unknownModelRes.statusCode).toBe(200);
+      const roEvents = events.filter((e) => e.name === 'mcp_readonly_tool_called');
+      expect(roEvents).toHaveLength(2);
+      expect(roEvents[1]?.properties?.model_id).toBeNull();
+      expect(roEvents[1]?.properties?.is_error).toBe(true);
+      expect(JSON.stringify(roEvents[1])).not.toContain('pasted private prompt');
+
+      // Full /mcp with oauthEnabled=false and valid Authorization header emits mcp_tool_called.
+      const fullMcpRes = await app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          authorization: 'Bearer test-token',
+          accept: 'application/json, text/event-stream',
+          'content-type': 'application/json',
+        },
+        payload: {
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'tools/call',
+          params: {
+            name: 'get_model',
+            arguments: { id: 'google/nano-banana-2' },
+          },
+        },
+      });
+      expect(fullMcpRes.statusCode).toBe(200);
+      const fullMcpEvent = events.find((e) => e.name === 'mcp_tool_called');
+      expect(fullMcpEvent).toBeDefined();
+      expect(fullMcpEvent?.distinctId).toBe('user-test-1');
+      expect(fullMcpEvent?.properties?.endpoint).toBe('/mcp');
+      expect(fullMcpEvent?.properties?.tool_name).toBe('get_model');
+      expect(fullMcpEvent?.properties?.model_id).toBe('google/nano-banana-2');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('does not count 402 budget_exceeded as insufficient credit and classifies OAuth DCR client family without raw PII', async () => {
+    const events: ServerTelemetryEvent[] = [];
+    const app = await buildApp({
+      apiToken: 'test-token',
+      workspaceId: 'user-budget-1',
+      publicUrl: 'https://opengen.example',
+      engine: {
+        mcpOAuth: {
+          issuer: 'https://opengen.example',
+          registerClient: async (input: { clientName?: string; redirectUris: string[] }) => ({
+            client_id: 'cid-1',
+            client_name: input.clientName,
+            redirect_uris: input.redirectUris,
+            token_endpoint_auth_method: 'none' as const,
+            grant_types: ['authorization_code', 'refresh_token'] as const,
+            response_types: ['code'] as const,
+          }),
+        } as unknown as NonNullable<Parameters<typeof buildApp>[0]['engine']>['mcpOAuth'],
+        submit: async () => {
+          throw Object.assign(new Error('Estimated cost exceeds maxCostMicros.'), {
+            statusCode: 402,
+            code: 'budget_exceeded',
+          });
+        },
+        getJob: async () => null,
+        listJobs: async () => [],
+        cancelJob: async () => null,
+      },
+      extensions: [
+        {
+          id: 'budget-and-dcr-telemetry',
+          onTelemetryEvent(event) {
+            events.push(event);
+          },
+        },
+      ],
+    });
+
+    try {
+      const budgetRes = await app.inject({
+        method: 'POST',
+        url: '/v1/generations',
+        headers: {
+          authorization: 'Bearer test-token',
+          'idempotency-key': 'idem-budget-1',
+          'content-type': 'application/json',
+        },
+        payload: {
+          modelId: 'google/nano-banana-2',
+          operation: 'text-to-image',
+          input: { prompt: 'hello' },
+        },
+      });
+      expect(budgetRes.statusCode).toBe(402);
+      expect(events.filter((e) => e.name === 'generation_blocked_insufficient_credit')).toEqual([]);
+
+      const dcrRes = await app.inject({
+        method: 'POST',
+        url: '/oauth/register',
+        headers: { 'content-type': 'application/json' },
+        payload: {
+          client_name: "Alice Smith's personal assistant",
+          redirect_uris: ['https://claude.ai/api/mcp/auth_callback'],
+        },
+      });
+      expect(dcrRes.statusCode).toBe(201);
+      const dcrEvent = events.find((e) => e.name === 'mcp_oauth_registered');
+      expect(dcrEvent).toBeDefined();
+      expect(dcrEvent?.properties?.client_family).toBe('other');
+      expect(dcrEvent?.properties?.redirect_host).toBe('claude.ai');
+      expect(JSON.stringify(dcrEvent)).not.toContain('Alice Smith');
+    } finally {
+      await app.close();
+    }
+  });
+});

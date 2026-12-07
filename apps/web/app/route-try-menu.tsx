@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { trackClientEvent } from './edition-analytics';
 import { AgentCopyIcon, buildModelAgentPrompt, copyTextToClipboard } from './agent-copy-button';
 import { usePublicOrigin } from './public-origin';
 import styles from './route-try-menu.module.css';
@@ -129,7 +130,25 @@ export function TryActionGroup({
   }
 
   const copyStatus = externalCopyStatus ?? localCopyStatus;
-  const handleCopy = externalOnCopyAgent ?? (() => void handleLocalCopy());
+  const handleCopy = () => {
+    trackClientEvent('model_try_clicked', {
+      model_id: modelId,
+      operation: operation ?? null,
+      route_id: routeId ?? null,
+      action: 'agent_prompt',
+    });
+    if (externalOnCopyAgent) externalOnCopyAgent();
+    else void handleLocalCopy();
+  };
+  const trackPlaygroundClick = () => {
+    trackClientEvent('model_try_clicked', {
+      model_id: modelId,
+      operation: operation ?? null,
+      route_id: routeId ?? null,
+      action: 'playground',
+    });
+    onPlayground?.();
+  };
   const copied = copyStatus === 'copied';
   const copyLabel = copied ? 'Copied' : copyStatus === 'failed' ? 'Copy failed' : 'Agent prompt';
   const resolvedAgentAriaLabel = agentAriaLabel
@@ -194,7 +213,7 @@ export function TryActionGroup({
             className={playgroundClassName}
             href={playgroundHref}
             aria-label={resolvedPlaygroundAriaLabel}
-            onClick={onPlayground ? () => onPlayground() : undefined}
+            onClick={trackPlaygroundClick}
           >
             <span className={styles.childPlaygroundIcon} aria-hidden="true">
               <PlayTriangleIcon size={iconSize} />
@@ -207,7 +226,7 @@ export function TryActionGroup({
             type="button"
             className={playgroundClassName}
             aria-label={resolvedPlaygroundAriaLabel}
-            onClick={() => onPlayground?.()}
+            onClick={trackPlaygroundClick}
           >
             <span className={styles.childPlaygroundIcon} aria-hidden="true">
               <PlayTriangleIcon size={iconSize} />
@@ -555,7 +574,15 @@ export function RouteTryMenu({
               role="menuitem"
               className={styles.item}
               data-copied={copied ? 'true' : undefined}
-              onClick={() => handleCopyAgentPrompt(true)}
+              onClick={() => {
+                trackClientEvent('model_try_clicked', {
+                  model_id: modelId,
+                  operation: operation ?? null,
+                  route_id: routeId,
+                  action: 'agent_prompt',
+                });
+                void handleCopyAgentPrompt(true);
+              }}
             >
               <span className={`${styles.itemIcon} ${styles.itemIconAgent}`} aria-hidden="true">
                 <AgentCopyIcon copied={copied} size={15} />
@@ -578,7 +605,15 @@ export function RouteTryMenu({
                 role="menuitem"
                 className={styles.item}
                 href={playgroundHref}
-                onClick={() => onOpenChange(false)}
+                onClick={() => {
+                  trackClientEvent('model_try_clicked', {
+                    model_id: modelId,
+                    operation: operation ?? null,
+                    route_id: routeId,
+                    action: 'playground',
+                  });
+                  onOpenChange(false);
+                }}
               >
                 <span
                   className={`${styles.itemIcon} ${styles.itemIconPlayground}`}
@@ -601,6 +636,12 @@ export function RouteTryMenu({
                 role="menuitem"
                 className={styles.item}
                 onClick={() => {
+                  trackClientEvent('model_try_clicked', {
+                    model_id: modelId,
+                    operation: operation ?? null,
+                    route_id: routeId,
+                    action: 'playground',
+                  });
                   closeRestoringTriggerFocusIfInsideMenu();
                   onPlayground?.();
                 }}

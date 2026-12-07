@@ -113,7 +113,7 @@ OpenGen enforces strict HTTP caching, CORS, and throttling invariants at the API
 
 - **Rate-limit headers**: Non-`OPTIONS` responses on `/v1`, `/v1/*`, `/openapi.json`, and `/health` include standard RFC `RateLimit` and `RateLimit-Policy` headers, plus `Retry-After` on `429` responses (see [Errors & Recovery](/docs/errors)). Unauthenticated CDN-cacheable `200 OK` responses emit stateless policy headers so zero caller-specific state leaks into shared caches.
 - **Allowed & exposed CORS headers** on public CORS routes:
-  - `Access-Control-Allow-Headers`: `Authorization, Content-Type, Accept, Idempotency-Key, Prefer, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID`
+  - `Access-Control-Allow-Headers`: `Authorization, Content-Type, Accept, Idempotency-Key, Prefer, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID, X-OpenGen-Client`
   - `Access-Control-Expose-Headers`: `Mcp-Session-Id, Mcp-Protocol-Version, X-Next-Cursor, Preference-Applied, WWW-Authenticate, Retry-After, RateLimit, RateLimit-Policy, Deprecation, Sunset, Link`
 
 ## Agentic Markdown discovery & `llms.txt`

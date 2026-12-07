@@ -92,6 +92,9 @@ describe('checkOpenCoreBoundary', () => {
       join(oss, 'packages/core/src/index.ts'),
       [
         "import Stripe from 'stripe';",
+        "import posthog from 'posthog-js';",
+        "import { PostHog } from 'posthog-node';",
+        "import { PostHogProvider } from 'posthog-react-native';",
         "import { getVercelOidcToken } from '@vercel/oidc';",
         "import { foo } from '@opengen/ee-engine';",
         "import { bar } from '../../ee/server/src/index.js';",
@@ -121,7 +124,13 @@ describe('checkOpenCoreBoundary', () => {
           name: '@media-router/web',
           version: '0.1.3',
           license: 'UNLICENSED',
-          dependencies: { stripe: '^23.1.0', '@vercel/oidc': '^4.0.0' },
+          dependencies: {
+            stripe: '^23.1.0',
+            'posthog-js': '^1.0.0',
+            'posthog-node': '^5.0.0',
+            'posthog-react-native': '^4.0.0',
+            '@vercel/oidc': '^4.0.0',
+          },
         },
         null,
         2,
@@ -137,6 +146,10 @@ describe('checkOpenCoreBoundary', () => {
             '': {},
             ee: { name: 'ee-root' },
             'node_modules/stripe': { name: 'stripe', version: '23.1.0' },
+            'node_modules/posthog-js': { name: 'posthog-js', version: '1.0.0' },
+            'node_modules/posthog-node': { name: 'posthog-node', version: '5.0.0' },
+            'node_modules/posthog-react-native': { version: '4.0.0' },
+            'node_modules/@posthog/core': { version: '1.0.0' },
             'node_modules/@vercel/oidc': { name: '@vercel/oidc', version: '4.0.0' },
           },
         },
@@ -147,13 +160,19 @@ describe('checkOpenCoreBoundary', () => {
     mkdirSync(join(oss, 'deploy/cloud'), { recursive: true });
     mkdirSync(join(oss, '.github/workflows'), { recursive: true });
     writeFileSync(join(oss, '.github/workflows/sync-oss.yml'), 'name: Sync OSS\n');
-    writeFileSync(join(oss, '.env.example'), 'STRIPE_SECRET_KEY=\nGCP_SERVICE_ACCOUNT_EMAIL=\n');
+    writeFileSync(
+      join(oss, '.env.example'),
+      ['STRIPE_SECRET_KEY=', 'POSTHOG_API_KEY=', 'GCP_SERVICE_ACCOUNT_EMAIL=', ''].join('\n'),
+    );
 
     const result = checkOpenCoreBoundary(oss);
     expect(result.ok).toBe(false);
     expect(result.failures).toEqual(
       expect.arrayContaining([
         expect.stringContaining('forbidden import/require/export "stripe"'),
+        expect.stringContaining('forbidden import/require/export "posthog-js"'),
+        expect.stringContaining('forbidden import/require/export "posthog-node"'),
+        expect.stringContaining('forbidden import/require/export "posthog-react-native"'),
         expect.stringContaining('forbidden import/require/export "@vercel/oidc"'),
         expect.stringContaining('forbidden import/require/export "@opengen/ee-engine"'),
         expect.stringContaining('forbidden import/require/export "@opengen/ee-catalog"'),
@@ -164,9 +183,18 @@ describe('checkOpenCoreBoundary', () => {
         expect.stringContaining('packages/docs/package.json: expected license "Apache-2.0"'),
         expect.stringContaining('apps/web/package.json: expected license "Apache-2.0"'),
         expect.stringContaining('forbidden dependencies entry "stripe"'),
+        expect.stringContaining('forbidden dependencies entry "posthog-js"'),
+        expect.stringContaining('forbidden dependencies entry "posthog-node"'),
+        expect.stringContaining('forbidden dependencies entry "posthog-react-native"'),
         expect.stringContaining('forbidden dependencies entry "@vercel/oidc"'),
         expect.stringContaining('package-lock.json: forbidden entry "ee"'),
         expect.stringContaining('package-lock.json: forbidden entry "node_modules/stripe"'),
+        expect.stringContaining('package-lock.json: forbidden entry "node_modules/posthog-js"'),
+        expect.stringContaining('package-lock.json: forbidden entry "node_modules/posthog-node"'),
+        expect.stringContaining(
+          'package-lock.json: forbidden entry "node_modules/posthog-react-native"',
+        ),
+        expect.stringContaining('package-lock.json: forbidden entry "node_modules/@posthog/core"'),
         expect.stringContaining('package-lock.json: forbidden entry "node_modules/@vercel/oidc"'),
         expect.stringContaining('Exported OSS tree must not contain deploy/cloud/'),
         expect.stringContaining(

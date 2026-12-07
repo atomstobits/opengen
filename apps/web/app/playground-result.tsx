@@ -48,7 +48,7 @@ function OutputPreview({ output }: { output: OutputAsset }) {
     );
 
   return (
-    <div className={styles.mediaFrame}>
+    <div className={`${styles.mediaFrame} og-private-content`} data-og-private="true">
       <div className={styles.mediaStage}>
         {output.mediaType.startsWith('image/') ? (
           <img src={output.url} alt="Generated output" referrerPolicy="no-referrer" />
@@ -132,7 +132,12 @@ export function PlaygroundResult({
           <p className={styles.scope}>
             Private workspace response. Signed media links are hidden in JSON view.
           </p>
-          <pre className={styles.responseJson} tabIndex={0} aria-label="Private response JSON">
+          <pre
+            className={`${styles.responseJson} og-private-content`}
+            data-og-private="true"
+            tabIndex={0}
+            aria-label="Private response JSON"
+          >
             {JSON.stringify(
               job,
               (key, value) =>

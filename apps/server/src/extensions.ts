@@ -103,6 +103,16 @@ export interface ServerExtensionContext {
   oidcEnabled: boolean;
 }
 
+export type ServerTelemetryValue = string | number | boolean | null | undefined;
+
+export interface ServerTelemetryEvent {
+  readonly name: string;
+  readonly distinctId?: string;
+  readonly anonymousId?: string;
+  readonly processPersonProfile?: boolean;
+  readonly properties?: Readonly<Record<string, ServerTelemetryValue>>;
+}
+
 export interface ServerExtension {
   readonly id: string;
   readonly authExtension?: AuthProviderExtension;
@@ -110,6 +120,8 @@ export interface ServerExtension {
   readonly extraOpenApiSchemas?: Readonly<Record<string, Record<string, unknown>>>;
   readonly extraCallDescription?: string;
   readonly billingAvailable?: boolean;
+  /** Optional fire-and-forget non-PII product telemetry sink. Never awaited and sync/async errors are ignored. */
+  onTelemetryEvent?(event: ServerTelemetryEvent): void | Promise<void>;
   /** Optional extra fields merged into MCP balance tool output (e.g. hosted billing URL / min top-up). */
   getBalanceExtras?(ctx: { publicUrl?: string }): Record<string, unknown> | undefined;
   /** Validate extension-specific AppOptions invariants before registering routes. */
@@ -157,6 +169,23 @@ export function mergeExtensionBalanceExtras(
     if (extras) Object.assign(merged, extras);
   }
   return merged;
+}
+
+export function emitTelemetryEvent(
+  extensions: readonly ServerExtension[] | undefined,
+  event: ServerTelemetryEvent,
+): void {
+  if (!extensions?.length) return;
+  for (const ext of extensions) {
+    if (!ext.onTelemetryEvent) continue;
+    try {
+      void Promise.resolve(ext.onTelemetryEvent(event)).catch(() => {
+        // Async telemetry sinks must never produce unhandled rejections.
+      });
+    } catch {
+      // Telemetry sinks must never disrupt request handling.
+    }
+  }
 }
 
 export function composeAuthProviderExtensions(

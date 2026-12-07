@@ -52,7 +52,7 @@ export function nativeRoute(pathname: string) {
 }
 
 export const PUBLIC_CORS_ALLOW_HEADERS =
-  'Authorization, Content-Type, Accept, Idempotency-Key, Prefer, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID';
+  'Authorization, Content-Type, Accept, Idempotency-Key, Prefer, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID, X-OpenGen-Client';
 
 export const PUBLIC_CORS_EXPOSE_HEADERS =
   'Mcp-Session-Id, Mcp-Protocol-Version, X-Next-Cursor, Preference-Applied, WWW-Authenticate, Retry-After, RateLimit, RateLimit-Policy, Deprecation, Sunset, Link';

@@ -387,6 +387,7 @@ export function createForwarder(
               'last-event-id',
               'x-opengen-workspace',
               'x-opengen-recovery-scope',
+              'x-opengen-client',
               'cookie',
               'origin',
               'accept',
