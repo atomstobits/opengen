@@ -1103,6 +1103,10 @@ test('team page modals support pasting Member ID JSON, role updates, and confirm
   await inviteTrigger.click();
   dialog = page.getByRole('dialog', { name: 'Invite member', exact: true });
   await expect(dialog).toBeVisible();
+  const memberIdTab = dialog.getByRole('tab', { name: 'Member ID', exact: true });
+  if (await memberIdTab.isVisible()) {
+    await memberIdTab.click();
+  }
   await dialog
     .getByLabel('Member ID or subject', { exact: true })
     .fill(JSON.stringify({ issuer: 'https://github.com', subject: 'dana-dev' }));
