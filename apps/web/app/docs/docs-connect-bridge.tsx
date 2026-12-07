@@ -1,6 +1,7 @@
 'use client';
 
 import { useId, useState } from 'react';
+import { trackClientEvent } from '../edition-analytics';
 import { AgentIcon } from '../brand-icons';
 import { buildLoginHref, useHeaderSession } from '../header-session';
 import { usePublicOrigin } from '../public-origin';
@@ -262,6 +263,15 @@ export function DocsConnectBridge({
     : null;
   const activeHint = activeClient ? activeClient.hint(signInEnabled) : presentation.promptTabHint;
 
+  function selectTab(nextSlug: string) {
+    setSelectedSlug(nextSlug);
+    trackClientEvent('docs_bridge_tab_selected', {
+      variant,
+      tab: nextSlug,
+      signed_in: signedIn,
+    });
+  }
+
   function handleTabKeyDown(event: React.KeyboardEvent<HTMLButtonElement>, index: number) {
     let nextIndex: number | null = null;
     if (event.key === 'ArrowRight') nextIndex = (index + 1) % allTabSlugs.length;
@@ -272,7 +282,7 @@ export function DocsConnectBridge({
     if (nextIndex === null) return;
     event.preventDefault();
     const nextSlug = allTabSlugs[nextIndex]!;
-    setSelectedSlug(nextSlug);
+    selectTab(nextSlug);
     document.getElementById(`${baseId}-tab-${nextSlug}`)?.focus();
   }
 
@@ -298,22 +308,59 @@ export function DocsConnectBridge({
             href={primaryHref}
             rel={primaryIsLogin ? 'nofollow' : undefined}
             data-testid="docs-bridge-api-key-cta"
+            onClick={() =>
+              trackClientEvent('docs_bridge_cta_clicked', {
+                variant,
+                cta: primaryIsLogin ? 'sign_in' : 'manage_keys',
+                signed_in: signedIn,
+              })
+            }
           >
             <span>{primaryLabel}</span>
             <Icon name="arrow" size={14} />
           </a>
           <div className={styles.secondaryLinks}>
-            <a className={styles.inlineLink} href="/playground">
+            <a
+              className={styles.inlineLink}
+              href="/playground"
+              onClick={() =>
+                trackClientEvent('docs_bridge_cta_clicked', {
+                  variant,
+                  cta: 'open_playground',
+                  signed_in: signedIn,
+                })
+              }
+            >
               Try in Playground <Icon name="arrow" size={13} />
             </a>
             {signedIn ? (
-              <a className={styles.inlineLink} href="/app/providers">
+              <a
+                className={styles.inlineLink}
+                href="/app/providers"
+                onClick={() =>
+                  trackClientEvent('docs_bridge_cta_clicked', {
+                    variant,
+                    cta: 'provider_keys',
+                    signed_in: signedIn,
+                  })
+                }
+              >
                 Provider keys (BYOK)
               </a>
             ) : (
               <>
                 {primaryIsLogin ? (
-                  <a className={styles.inlineLink} href="/app/keys">
+                  <a
+                    className={styles.inlineLink}
+                    href="/app/keys"
+                    onClick={() =>
+                      trackClientEvent('docs_bridge_cta_clicked', {
+                        variant,
+                        cta: 'workspace_keys',
+                        signed_in: signedIn,
+                      })
+                    }
+                  >
                     Workspace keys
                   </a>
                 ) : (
@@ -349,7 +396,7 @@ export function DocsConnectBridge({
               aria-controls={`${baseId}-panel`}
               tabIndex={selectedSlug === AGENT_PROMPT_SLUG ? 0 : -1}
               className={styles.clientTab}
-              onClick={() => setSelectedSlug(AGENT_PROMPT_SLUG)}
+              onClick={() => selectTab(AGENT_PROMPT_SLUG)}
               onKeyDown={(event) => handleTabKeyDown(event, 0)}
             >
               <span className={styles.promptTabDot} aria-hidden="true" />
@@ -368,7 +415,7 @@ export function DocsConnectBridge({
                   aria-controls={`${baseId}-panel`}
                   tabIndex={selected ? 0 : -1}
                   className={styles.clientTab}
-                  onClick={() => setSelectedSlug(client.slug)}
+                  onClick={() => selectTab(client.slug)}
                   onKeyDown={(event) => handleTabKeyDown(event, idx + 1)}
                 >
                   <AgentIcon
@@ -431,6 +478,14 @@ export function DocsConnectBridge({
                 text={activeCode}
                 label={activeCopyLabel}
                 className={styles.primaryCopyBtn}
+                onCopied={() =>
+                  trackClientEvent('docs_bridge_copy_clicked', {
+                    variant,
+                    tab: selectedSlug,
+                    copy_kind: activeClient ? 'snippet' : 'agent_prompt',
+                    signed_in: signedIn,
+                  })
+                }
               />
               {activeClient && activeClientPrompt && (
                 <CopyButton
@@ -438,6 +493,14 @@ export function DocsConnectBridge({
                   text={activeClientPrompt}
                   label={`Copy ${activeClient.label} prompt`}
                   className={styles.secondaryPromptBtn}
+                  onCopied={() =>
+                    trackClientEvent('docs_bridge_copy_clicked', {
+                      variant,
+                      tab: activeClient.slug,
+                      copy_kind: 'client_prompt',
+                      signed_in: signedIn,
+                    })
+                  }
                 />
               )}
             </div>
@@ -447,11 +510,27 @@ export function DocsConnectBridge({
                   text={resolvedMarkdown}
                   label="Copy page as Markdown"
                   className={styles.utilityCopyBtn}
+                  onCopied={() =>
+                    trackClientEvent('docs_bridge_copy_clicked', {
+                      variant,
+                      tab: selectedSlug,
+                      copy_kind: 'markdown',
+                      signed_in: signedIn,
+                    })
+                  }
                 />
               ) : (
                 <CopyRemoteMarkdownButton
                   markdownUrl={agentPrompt.markdownUrl}
                   className={styles.utilityCopyBtn}
+                  onCopied={() =>
+                    trackClientEvent('docs_bridge_copy_clicked', {
+                      variant,
+                      tab: selectedSlug,
+                      copy_kind: 'markdown',
+                      signed_in: signedIn,
+                    })
+                  }
                 />
               )}
               <a href={agentPrompt.markdownUrl} className={styles.rawLink}>
@@ -474,6 +553,14 @@ export function DocsConnectBridge({
             text={readonlyUrl}
             label="Copy readonly URL"
             className={styles.readonlyCopyBtn}
+            onCopied={() =>
+              trackClientEvent('docs_bridge_copy_clicked', {
+                variant,
+                tab: 'readonly',
+                copy_kind: 'readonly_url',
+                signed_in: signedIn,
+              })
+            }
           />
         </div>
       </div>

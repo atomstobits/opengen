@@ -15,6 +15,9 @@ export const ossEditionFeatures: WebEditionFeatures = Object.freeze({
 export const webEditionClient: WebEditionClient = {
   edition: 'oss',
   features: ossEditionFeatures,
+  AnalyticsProvider: null,
+  AnalyticsFooterControl: null,
+  trackEvent: () => {},
   WorkspaceAdministration: null,
   HeroMedia: null,
   HeroSplitMedia: null,

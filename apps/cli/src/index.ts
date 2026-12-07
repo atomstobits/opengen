@@ -188,13 +188,15 @@ export async function runCommand(args: string[], options: CommandOptions = {}): 
       environmentTokenConfigured: Boolean(environmentToken),
     };
   if (command === 'collections') {
-    const publicClient = options.client ?? new OpenGen({ baseUrl, fetch: options.request });
+    const publicClient =
+      options.client ?? new OpenGen({ baseUrl, fetch: options.request, clientId: 'opengen-cli' });
     return action
       ? publicClient.collection(action, { signal })
       : publicClient.collections({ signal });
   }
   if (command === 'pricing' && action !== 'estimate') {
-    const publicClient = options.client ?? new OpenGen({ baseUrl, fetch: options.request });
+    const publicClient =
+      options.client ?? new OpenGen({ baseUrl, fetch: options.request, clientId: 'opengen-cli' });
     return publicClient.pricing(
       pricingQuerySchema.parse({
         modelId: values.model,
@@ -208,7 +210,8 @@ export async function runCommand(args: string[], options: CommandOptions = {}): 
     );
   }
   if (command === 'routes') {
-    const publicClient = options.client ?? new OpenGen({ baseUrl, fetch: options.request });
+    const publicClient =
+      options.client ?? new OpenGen({ baseUrl, fetch: options.request, clientId: 'opengen-cli' });
     return publicClient.routes(
       {
         ...(values.model ? { modelId: values.model } : {}),
@@ -256,6 +259,7 @@ export async function runCommand(args: string[], options: CommandOptions = {}): 
       baseUrl,
       apiKey: environmentToken ?? profile?.accessToken,
       fetch: options.request,
+      clientId: 'opengen-cli',
     });
   if (diagnosis) {
     const summary = {

@@ -306,7 +306,7 @@ function ReferencesEditor({
       )}
       {value.length > 0 && (
         <>
-          <div className={styles.refList}>
+          <div className={`${styles.refList} og-private-content`} data-og-private="true">
             {value.map((reference, index) => {
               const tag = tags[index];
               const token = tag?.promptToken ?? null;
@@ -447,6 +447,8 @@ function StructuredEditor({
         </span>
         <textarea
           id={id}
+          className="og-private-content"
+          data-og-private="true"
           value={text}
           rows={4}
           spellCheck={false}
@@ -732,6 +734,8 @@ export function CanonicalControls({
           <textarea
             ref={name === 'prompt' ? promptRef : undefined}
             id={id}
+            className="og-private-content"
+            data-og-private="true"
             aria-label={labels[name]}
             required={field.required}
             rows={name === 'prompt' ? 4 : 3}

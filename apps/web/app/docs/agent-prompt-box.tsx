@@ -20,9 +20,11 @@ export function resolveOriginPlaceholders(text: string, origin: string): string 
 export function CopyRemoteMarkdownButton({
   markdownUrl,
   className,
+  onCopied,
 }: {
   markdownUrl: string;
   className?: string;
+  onCopied?: () => void;
 }) {
   const [status, setStatus] = useState<'idle' | 'loading' | 'copied' | 'error'>('idle');
   const mountedRef = useRef(true);
@@ -82,6 +84,7 @@ export function CopyRemoteMarkdownButton({
       }
       if (!mountedRef.current) return;
       setStatus('copied');
+      onCopied?.();
       scheduleReset(1600);
     } catch {
       if (!mountedRef.current) return;

@@ -17,6 +17,7 @@ import {
   type OperationId,
 } from '@media-router/contracts';
 export { normalizeMcpAcceptHeader } from '@media-router/contracts';
+import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -55,7 +56,9 @@ import {
   readOnlyCallOperationSet,
   resolveOperationRequest,
 } from './operations.js';
+import { resolveTrustedClientIp } from './client-ip.js';
 import {
+  emitTelemetryEvent,
   enabledExtensionOperations,
   mergeExtensionBalanceExtras,
   type ServerExtension,
@@ -616,9 +619,132 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
       );
       const registeredToolNames = new Set<string>();
       const registerToolOriginal = server.registerTool.bind(server);
+      const hasTelemetrySink = Boolean(context.extensions?.some((ext) => ext.onTelemetryEvent));
+      const readonlyCallerId = !authenticatedPrincipal
+        ? `mcp_ro_${createHash('sha256')
+            .update(`mcp-ro\0${resolveTrustedClientIp(request, context.env ?? process.env).ip}`)
+            .digest('hex')
+            .slice(0, 24)}`
+        : undefined;
+      let resolvedTelemetryPrincipal: Principal | undefined = authenticatedPrincipal;
+      let telemetryPrincipalResolved = Boolean(authenticatedPrincipal);
+      const resolveTelemetryPrincipal = async (): Promise<Principal | undefined> => {
+        if (telemetryPrincipalResolved) return resolvedTelemetryPrincipal;
+        telemetryPrincipalResolved = true;
+        if (!hasTelemetrySink || mode !== 'full' || !request.headers.authorization) {
+          return undefined;
+        }
+        try {
+          const candidate = await context.authenticate(request.headers.authorization, null);
+          if (candidate.oauthResource && candidate.oauthResource !== expectedResource) {
+            return undefined;
+          }
+          resolvedTelemetryPrincipal = candidate;
+        } catch {
+          resolvedTelemetryPrincipal = undefined;
+        }
+        return resolvedTelemetryPrincipal;
+      };
+      const resolveTelemetryModelId = (rawModel: string | null): string | null => {
+        if (!rawModel) return null;
+        const trimmed = rawModel.trim();
+        if (!trimmed || trimmed.length > 200) return null;
+        const normalizedId = canonicalModelId(trimmed);
+        const exactModel = catalog.models.find(
+          (item) => item.id === normalizedId || item.aliases.includes(trimmed),
+        );
+        if (exactModel) return exactModel.id;
+        const series = getSeriesDetail(trimmed);
+        if (series && series.models.length === 1) {
+          return series.models[0]!.id;
+        }
+        const routeModelId = resolveRoute(trimmed)?.route.modelId;
+        if (routeModelId) {
+          const routeModel = catalog.models.find((item) => item.id === routeModelId);
+          if (routeModel) return routeModel.id;
+        }
+        return null;
+      };
       server.registerTool = ((name: string, ...rest: unknown[]) => {
         registeredToolNames.add(name);
-        return (registerToolOriginal as (...args: unknown[]) => unknown)(name, ...rest);
+        const handlerIndex = rest.length - 1;
+        const originalHandler =
+          handlerIndex >= 0 && typeof rest[handlerIndex] === 'function'
+            ? (rest[handlerIndex] as (...handlerArgs: unknown[]) => Promise<unknown>)
+            : null;
+        if (!originalHandler) {
+          return (registerToolOriginal as (...args: unknown[]) => unknown)(name, ...rest);
+        }
+        const wrappedArgs = [...rest];
+        wrappedArgs[handlerIndex] = async (...handlerArgs: unknown[]) => {
+          const rawInput =
+            handlerArgs[0] && typeof handlerArgs[0] === 'object'
+              ? (handlerArgs[0] as Record<string, unknown>)
+              : undefined;
+          const rawModel =
+            typeof rawInput?.modelId === 'string'
+              ? rawInput.modelId
+              : typeof rawInput?.model === 'string'
+                ? rawInput.model
+                : name === 'get_model' && typeof rawInput?.id === 'string'
+                  ? rawInput.id
+                  : null;
+          const modelId = resolveTelemetryModelId(rawModel);
+          const emitToolEvent = async (isError: boolean, errorCode: string | null) => {
+            if (!hasTelemetrySink) return;
+            try {
+              const principal = authenticatedPrincipal ?? (await resolveTelemetryPrincipal());
+              if (principal) {
+                emitTelemetryEvent(context.extensions, {
+                  name: 'mcp_tool_called',
+                  distinctId: principal.workspaceId,
+                  properties: {
+                    endpoint: mcpPath,
+                    tool_name: name,
+                    model_id: modelId,
+                    is_error: isError,
+                    error_code: errorCode,
+                  },
+                });
+              } else if (mode === 'readonly') {
+                emitTelemetryEvent(context.extensions, {
+                  name: 'mcp_readonly_tool_called',
+                  anonymousId: readonlyCallerId,
+                  processPersonProfile: false,
+                  properties: {
+                    tool_name: name,
+                    model_id: modelId,
+                    is_error: isError,
+                  },
+                });
+              }
+            } catch {
+              // Telemetry must never disrupt MCP tool execution.
+            }
+          };
+          try {
+            const result = await originalHandler(...handlerArgs);
+            const record =
+              result && typeof result === 'object'
+                ? (result as {
+                    isError?: boolean;
+                    structuredContent?: { error?: { code?: unknown } };
+                  })
+                : undefined;
+            const isError = Boolean(record?.isError);
+            const rawCode = record?.structuredContent?.error?.code;
+            const errorCode = typeof rawCode === 'string' && rawCode.length <= 80 ? rawCode : null;
+            await emitToolEvent(isError, errorCode);
+            return result;
+          } catch (error) {
+            const rawCode = (error as { code?: unknown })?.code;
+            const errorCode =
+              typeof rawCode === 'string' && rawCode.length <= 80 ? rawCode : 'unexpected_error';
+            await emitToolEvent(true, errorCode);
+            throw error;
+          }
+        };
+        return (registerToolOriginal as (...args: unknown[]) => unknown)(name, ...wrappedArgs);
       }) as typeof server.registerTool;
 
       // Resources: MCP App preview UI + agent docs + pricing table + per-model live schema/pricing template.
@@ -860,6 +986,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 : {}),
               ...(idempotencyKey === undefined ? {} : { 'idempotency-key': idempotencyKey }),
               ...extraHeaders,
+              'x-opengen-client': 'opengen-mcp',
             },
             ...(payload === undefined ? {} : { payload }),
           });

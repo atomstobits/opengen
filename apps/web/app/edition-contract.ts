@@ -96,9 +96,15 @@ export interface WebPrivateWorkspaceAuthority {
   readonly recoveryScope?: string | null;
 }
 
+export type WebAnalyticsValue = string | number | boolean | null | undefined;
+export type WebAnalyticsProperties = Readonly<Record<string, WebAnalyticsValue>>;
+
 export interface WebEditionClient {
   readonly edition: 'oss' | 'ee';
   readonly features: WebEditionFeatures;
+  readonly AnalyticsProvider: ComponentType<{ children: ReactNode }> | null;
+  readonly AnalyticsFooterControl: ComponentType | null;
+  readonly trackEvent: (name: string, properties?: WebAnalyticsProperties) => void;
   readonly WorkspaceAdministration: ComponentType<{
     section?: 'all' | 'account' | 'members';
     includeSettings?: boolean;
@@ -193,6 +199,11 @@ export interface WebEdition {
     request?: typeof fetch;
   }) => (backendUrl: string) => Promise<string | undefined>;
   readonly proxyHooks?: WebProxyHooks;
+  readonly handleAnalyticsProxy?: (
+    request: Request,
+    segments: readonly string[],
+  ) => Promise<Response> | Response;
+  readonly handleAnalyticsConfig?: (request: Request) => Promise<Response> | Response;
   readonly readLegalPresentation: (
     env?: Readonly<Record<string, string | undefined>>,
     now?: number,

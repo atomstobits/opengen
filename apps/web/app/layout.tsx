@@ -4,6 +4,7 @@ import { fontVariableClassName } from './fonts';
 import { JsonLd, SITE_DESCRIPTION, siteOrigin, siteStructuredData } from './seo';
 import { PublicOriginProvider } from './public-origin';
 import { LegalPresentationProvider } from './legal/presentation';
+import { EditionAnalyticsProvider } from './edition-analytics-provider';
 import { webEdition } from '@opengen/web-edition';
 
 export const metadata: Metadata = {
@@ -20,7 +21,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         <JsonLd data={siteStructuredData()} />
         <PublicOriginProvider origin={siteOrigin()}>
           <LegalPresentationProvider presentation={webEdition.readLegalPresentation()}>
-            {children}
+            <EditionAnalyticsProvider>{children}</EditionAnalyticsProvider>
           </LegalPresentationProvider>
         </PublicOriginProvider>
       </body>

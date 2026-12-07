@@ -1,14 +1,19 @@
+import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { McpOAuthError, McpOAuthStore, mcpOAuthScopes, type Principal } from '@media-router/engine';
+import { resolveTrustedClientIp } from './client-ip.js';
+import type { ServerTelemetryEvent } from './extensions.js';
 
 interface Context {
   store?: McpOAuthStore;
   publicUrl: string;
   signInEnabled?: boolean;
+  env?: Readonly<Record<string, string | undefined>>;
   /** Cookie session only: never treat a caller-supplied bearer token as browser consent. */
   authenticateBrowser(request: FastifyRequest): Promise<Principal>;
   authenticate(request: FastifyRequest): Promise<Principal>;
+  onTelemetryEvent?: (event: ServerTelemetryEvent) => void | Promise<void>;
 }
 const scalar = z.string().max(4096);
 // RFC 6749 §4.1.1 / OAuth 2.1 requires ignoring unrecognized authorization parameters
@@ -231,10 +236,56 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
         })
         .parse(request.body);
       reply.code(201);
-      return store().registerClient(
+      const registered = await store().registerClient(
         { clientName: input.client_name, redirectUris: input.redirect_uris },
         request.ip,
       );
+      let redirectHost: string | null = null;
+      try {
+        redirectHost = new URL(input.redirect_uris[0] ?? '').hostname || null;
+      } catch {
+        redirectHost = null;
+      }
+      const normalizedClientName = input.client_name?.trim().toLowerCase();
+      const clientFamily = !normalizedClientName
+        ? null
+        : normalizedClientName.includes('claude')
+          ? 'claude'
+          : normalizedClientName.includes('chatgpt') || normalizedClientName.includes('openai')
+            ? 'chatgpt'
+            : normalizedClientName.includes('codex')
+              ? 'codex'
+              : normalizedClientName.includes('cursor')
+                ? 'cursor'
+                : normalizedClientName.includes('windsurf')
+                  ? 'windsurf'
+                  : normalizedClientName.includes('vscode') ||
+                      normalizedClientName.includes('visual studio code')
+                    ? 'vscode'
+                    : normalizedClientName.includes('opengen')
+                      ? 'opengen'
+                      : 'other';
+      try {
+        void Promise.resolve(
+          context.onTelemetryEvent?.({
+            name: 'mcp_oauth_registered',
+            anonymousId: `dcr_${createHash('sha256')
+              .update(`mcp-dcr\0${resolveTrustedClientIp(request, context.env ?? process.env).ip}`)
+              .digest('hex')
+              .slice(0, 24)}`,
+            processPersonProfile: false,
+            properties: {
+              client_family: clientFamily,
+              redirect_host: redirectHost,
+            },
+          }),
+        ).catch(() => {
+          // Async telemetry sinks must never produce unhandled rejections.
+        });
+      } catch {
+        // Telemetry must never disrupt OAuth DCR.
+      }
+      return registered;
     }),
   );
   app.get(
@@ -321,13 +372,29 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
         })
         .strict()
         .parse(request.body);
-      return store().approve(
+      const decision = await store().approve(
         input.requestId,
         actor,
         input.workspaceId,
         input.scopes,
         input.approve,
       );
+      try {
+        void Promise.resolve(
+          context.onTelemetryEvent?.({
+            name: input.approve ? 'mcp_oauth_consent_approved' : 'mcp_oauth_consent_denied',
+            distinctId: input.workspaceId,
+            properties: {
+              scopes: [...input.scopes].sort().join(','),
+            },
+          }),
+        ).catch(() => {
+          // Async telemetry sinks must never produce unhandled rejections.
+        });
+      } catch {
+        // Telemetry must never disrupt OAuth consent.
+      }
+      return decision;
     }),
   );
   app.post(

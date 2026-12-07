@@ -25,7 +25,11 @@ import {
 } from '@media-router/engine';
 import { catalog } from '@media-router/catalog';
 import { createOAuthResource } from './oauth.js';
-import type { AuthProviderExtension, AuthProvidersSummary } from './extensions.js';
+import type {
+  AuthProviderExtension,
+  AuthProvidersSummary,
+  ServerTelemetryEvent,
+} from './extensions.js';
 
 export type { AuthProvidersSummary } from './extensions.js';
 
@@ -181,8 +185,19 @@ export async function registerAccounts(
     resolvePublicEndpoint?: PublicResolver;
     /** Optional extension for commercial auth providers, Terms assent, and post-sign-in hooks. */
     authExtension?: AuthProviderExtension;
+    /** Optional fire-and-forget non-PII telemetry sink. */
+    onTelemetryEvent?: (event: ServerTelemetryEvent) => void | Promise<void>;
   },
 ) {
+  const emit = (event: ServerTelemetryEvent) => {
+    try {
+      void Promise.resolve(options.onTelemetryEvent?.(event)).catch(() => {
+        // Async telemetry sinks must never produce unhandled rejections.
+      });
+    } catch {
+      // Telemetry must never disrupt account routes.
+    }
+  };
   const env = options.env ?? process.env;
   await app.register(cookie, { secret: env.MR_SESSION_SECRET });
   const publicUrl = new URL(options.publicUrl ?? env.OPENGEN_PUBLIC_URL ?? 'http://localhost:4320');
@@ -469,7 +484,18 @@ export async function registerAccounts(
         statusCode: 403,
       });
     reply.code(201).header('Cache-Control', 'no-store');
-    return new AccountGovernanceStore(store().pool).createKey(p, input);
+    const created = await new AccountGovernanceStore(store().pool).createKey(p, input);
+    emit({
+      name: 'api_key_created',
+      distinctId: p.workspaceId,
+      properties: {
+        scopes: [...input.scopes].sort().join(','),
+        has_spend_cap: input.monthlyCapMicros !== undefined,
+        has_policy: input.policyId !== undefined,
+        has_expiry: input.expiresAt !== undefined,
+      },
+    });
+    return created;
   });
   app.delete<{ Params: { id: string } }>('/v1/keys/:id', async (request) => ({
     revoked: await new AccountGovernanceStore(store().pool).revokeKey(
@@ -586,6 +612,14 @@ export async function registerAccounts(
           );
         await store().putConnection(p.workspaceId, deployment.id, { apiKey: input.apiKey });
       }
+      emit({
+        name: 'byok_connection_added',
+        distinctId: p.workspaceId,
+        properties: {
+          deployment_id: deployment.id,
+          provider_id: deployment.providerId,
+        },
+      });
       return { deploymentId: deployment.id, configured: true };
     },
   );
