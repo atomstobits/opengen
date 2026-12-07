@@ -362,6 +362,7 @@ describe('private generation admission and customer projection', () => {
   });
 
   it('reports combined comparison reservation and pre-debit balance when second child fails insufficient_balance', async () => {
+    vi.stubEnv('OPENGEN_PUBLIC_URL', undefined);
     const source = { url: 'https://example.com/provider-docs', checkedAt: '2026-11-02' };
     const firstModelId = 'fixture/model-a';
     const secondModelId = 'fixture/model-b';
