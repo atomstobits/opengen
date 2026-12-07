@@ -531,6 +531,7 @@ export function CanonicalControls({
   const [openTooltip, setOpenTooltip] = useState<ArgumentName | null>(null);
   const [customVoiceMode, setCustomVoiceMode] = useState(false);
   const [maskModalOpen, setMaskModalOpen] = useState(false);
+  const [sizePending, setSizePending] = useState(false);
   const [pickerState, setPickerState] = useState<{
     mediaPrefix?: WorkspaceAssetMediaPrefix;
     onSelect: (asset: WorkspaceAssetSelection) => void;
@@ -552,8 +553,8 @@ export function CanonicalControls({
   }
 
   useEffect(() => {
-    onValidityChange?.(true);
-  }, [onValidityChange]);
+    onValidityChange?.(!sizePending);
+  }, [sizePending, onValidityChange]);
 
   const rememberFile = (file: UploadedReference) => {
     setFilenames((current) => ({ ...current, [file.key]: file.filename }));
@@ -751,6 +752,7 @@ export function CanonicalControls({
             description={field.description}
             compatBadge={compatBadge}
             onChange={(nextSize) => setSizeExclusive(nextSize)}
+            onPendingChange={setSizePending}
           />
         );
       }
@@ -838,13 +840,18 @@ export function CanonicalControls({
     const promptRatio = promptMax && promptMax > 0 ? promptLen / promptMax : 0;
 
     const isAlwaysOnAudio = name === 'audio' && audioMode === 'always-on';
+    const hasExplicitBooleanDefault = isBooleanSwitch && typeof field.schema.default === 'boolean';
+    const isTriStateBoolean = isBooleanSwitch && !hasExplicitBooleanDefault;
+    const labelId = `${id}-label`;
 
     return (
       <div className={multiline ? styles.wide : styles.field} key={name}>
         <div className={styles.label}>
           <span className={styles.labelTitleGroup}>
-            {isAlwaysOnAudio ? (
-              <span className={styles.labelText}>{fieldLabel}</span>
+            {isAlwaysOnAudio || isTriStateBoolean ? (
+              <span id={labelId} className={styles.labelText}>
+                {fieldLabel}
+              </span>
             ) : (
               <label htmlFor={id} className={styles.labelText}>
                 {fieldLabel}
@@ -886,48 +893,74 @@ export function CanonicalControls({
             </span>
           </div>
         ) : isBooleanSwitch ? (
-          <div className={styles.switchRow}>
-            {(() => {
-              const defaultBool =
-                typeof field.schema.default === 'boolean' ? field.schema.default : false;
-              const checked = typeof current === 'boolean' ? current : defaultBool;
-              return (
-                <>
-                  <button
-                    id={id}
-                    type="button"
-                    role="switch"
-                    aria-checked={checked}
-                    aria-label={fieldLabel}
-                    className={styles.switchControl}
-                    onClick={() => set(name, !checked)}
-                  >
-                    <span className={styles.switchTrack}>
-                      <span className={styles.switchThumb} />
-                    </span>
-                    <span className={styles.switchState}>
-                      {current === undefined
-                        ? defaultBool
-                          ? 'On (default)'
-                          : 'Off (default)'
-                        : current
-                          ? 'On'
-                          : 'Off'}
-                    </span>
-                  </button>
-                  {current !== undefined && (
+          hasExplicitBooleanDefault ? (
+            <div className={styles.switchRow}>
+              {(() => {
+                const defaultBool = field.schema.default as boolean;
+                const checked = typeof current === 'boolean' ? current : defaultBool;
+                return (
+                  <>
                     <button
+                      id={id}
                       type="button"
-                      className={styles.resetInlineBtn}
-                      onClick={() => set(name, undefined)}
+                      role="switch"
+                      aria-checked={checked}
+                      aria-label={fieldLabel}
+                      className={styles.switchControl}
+                      onClick={() => set(name, !checked)}
                     >
-                      Reset
+                      <span className={styles.switchTrack}>
+                        <span className={styles.switchThumb} />
+                      </span>
+                      <span className={styles.switchState}>
+                        {current === undefined
+                          ? defaultBool
+                            ? 'On (default)'
+                            : 'Off (default)'
+                          : current
+                            ? 'On'
+                            : 'Off'}
+                      </span>
                     </button>
-                  )}
-                </>
-              );
-            })()}
-          </div>
+                    {current !== undefined && (
+                      <button
+                        type="button"
+                        className={styles.resetInlineBtn}
+                        onClick={() => set(name, undefined)}
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
+          ) : (
+            <div className={styles.chipRow} role="group" aria-labelledby={labelId}>
+              {(
+                [
+                  {
+                    label: 'Default',
+                    value: undefined,
+                    title: 'Omit this parameter and use the selected route/provider default.',
+                  },
+                  { label: 'On', value: true, title: `Set ${fieldLabel} to On` },
+                  { label: 'Off', value: false, title: `Set ${fieldLabel} to Off` },
+                ] as const
+              ).map((option) => (
+                <button
+                  key={option.label}
+                  type="button"
+                  className={styles.chipBtn}
+                  aria-pressed={current === option.value}
+                  title={option.title}
+                  onClick={() => set(name, option.value)}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          )
         ) : name === 'voice' && field.voicePresets ? (
           (() => {
             const presets = field.voicePresets;

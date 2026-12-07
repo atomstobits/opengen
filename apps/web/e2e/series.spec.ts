@@ -638,7 +638,8 @@ test('model series pages render SSR API inputs, limits, and schema links per var
   await specs.locator('summary').click();
   await expect(specs).toContainText('text-to-image, image-edit');
   await expect(specs).toContainText('1K, 2K, 4K');
-  await expect(specs).toContainText('Aspect ratios (23)');
+  await expect(specs).toContainText('Aspect ratios (5)');
+  await expect(specs).toContainText('1:1, 16:9, 9:16, 4:3, 3:4');
   await expect(specs).toContainText('auto, low, medium, high');
   await expect(specs).toContainText('Up to 10 per request');
   await expect(specs).toContainText('background');

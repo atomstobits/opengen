@@ -793,8 +793,8 @@ test('members without connections:write can select configured BYOK and pending s
     .filter({ hasText: 'Additional settings' })
     .locator('summary')
     .click();
-  const sizeInput = page.getByRole('textbox', { name: /Exact output size/i });
-  await sizeInput.fill('{"width": 1024, "height": 1024}');
+  const widthInput = page.getByRole('spinbutton', { name: 'Width (px)', exact: true });
+  await widthInput.fill('1024');
   await expect(page.getByRole('button', { name: 'Generate', exact: true })).toBeDisabled();
 
   await page.getByRole('tab', { name: 'API & Agent', exact: true }).click();
@@ -802,7 +802,7 @@ test('members without connections:write can select configured BYOK and pending s
     'Apply or discard the structured field edits before continuing.',
   );
   await page.getByRole('tab', { name: 'Playground', exact: true }).click();
-  await expect(sizeInput).toHaveValue('{"width": 1024, "height": 1024}');
+  await expect(widthInput).toHaveValue('1024');
   await expect(page.getByRole('button', { name: 'Generate', exact: true })).toBeDisabled();
 
   await page.getByRole('button', { name: 'Discard edit', exact: true }).click();

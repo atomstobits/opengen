@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { catalog } from '@media-router/catalog';
-import type { Job } from '@media-router/contracts';
+import type { GenerateInput, Job } from '@media-router/contracts';
 
 const testDir = dirname(fileURLToPath(import.meta.url));
 const ossDir = resolve(testDir, '..');
@@ -657,5 +657,128 @@ describe('PlaygroundResult Studio, History, Quick-Chains & Compare Preload', () 
     expect(duplicateHtml).toContain(
       'Choose two different exact routes with priced text-to-image support.',
     );
+  });
+
+  it('normalizes same-model quick-chain drafts against destination operation constraints', async () => {
+    const { validateGenerationInput } = await import('@media-router/contracts/generation');
+
+    // 1. xai/grok-imagine-video text-to-video -> video-extend drops forbidden resolution and incompatible 16:9 aspectRatio
+    const xaiDraft: GenerateInput = {
+      modelId: 'xai/grok-imagine-video',
+      operation: 'text-to-video',
+      input: {
+        prompt: 'Cinematic desert drone shot',
+        resolution: '720p',
+        aspectRatio: '16:9',
+        duration: 5,
+      },
+      billing: 'managed',
+      routing: { preference: 'cost', fallback: false },
+    };
+    const xaiExtend = studio
+      .quickChainActionsForOutput('video/mp4', xaiDraft.modelId, catalog)
+      .find((action: { id: string }) => action.id === 'extend-video');
+    expect(xaiExtend).toBeDefined();
+    const xaiNext = studio.buildQuickChainDraft({
+      catalog,
+      draft: xaiDraft,
+      action: xaiExtend!,
+      assetKey: 'inputs/ws-1/grok-out.mp4',
+    });
+    expect(xaiNext).not.toBeNull();
+    expect(xaiNext!.input.resolution).toBeUndefined();
+    expect(xaiNext!.input.aspectRatio).toBe('source');
+    expect(xaiNext!.input.sourceVideo).toEqual({ assetKey: 'inputs/ws-1/grok-out.mp4' });
+    expect(validateGenerationInput(xaiNext!)).toEqual([]);
+
+    // 2. bfl/flux-3-video text-to-video -> video-edit drops forbidden resolution, duration, aspectRatio, audio
+    const bflDraft: GenerateInput = {
+      modelId: 'bfl/flux-3-video',
+      operation: 'text-to-video',
+      input: {
+        prompt: 'Rain-slick neon boulevard',
+        resolution: '1080p',
+        aspectRatio: '16:9',
+        duration: 10,
+        audio: true,
+      },
+      billing: 'managed',
+      routing: { preference: 'cost', fallback: false },
+    };
+    const bflEdit = studio
+      .quickChainActionsForOutput('video/mp4', bflDraft.modelId, catalog)
+      .find((action: { id: string }) => action.id === 'edit-video');
+    expect(bflEdit).toBeDefined();
+    const bflNext = studio.buildQuickChainDraft({
+      catalog,
+      draft: bflDraft,
+      action: bflEdit!,
+      assetKey: 'inputs/ws-1/bfl-out.mp4',
+    });
+    expect(bflNext).not.toBeNull();
+    expect(bflNext!.input.resolution).toBeUndefined();
+    expect(bflNext!.input.duration).toBeUndefined();
+    expect(bflNext!.input.aspectRatio).toBeUndefined();
+    expect(bflNext!.input.audio).toBeUndefined();
+    expect(bflNext!.input.sourceVideo).toEqual({ assetKey: 'inputs/ws-1/bfl-out.mp4' });
+    expect(validateGenerationInput(bflNext!)).toEqual([]);
+
+    // 3. google/gemini-omni-1.2-flash 15s text-to-video -> video-extend reconciles 10s ceiling & source aspectRatio
+    const omniDraft: GenerateInput = {
+      modelId: 'google/gemini-omni-1.2-flash',
+      operation: 'text-to-video',
+      input: {
+        prompt: 'Coastal lighthouse at dawn',
+        resolution: '1080p',
+        aspectRatio: '16:9',
+        duration: 15,
+      },
+      billing: 'managed',
+      routing: { preference: 'cost', fallback: false },
+    };
+    const omniExtend = studio
+      .quickChainActionsForOutput('video/mp4', omniDraft.modelId, catalog)
+      .find((action: { id: string }) => action.id === 'extend-video');
+    expect(omniExtend).toBeDefined();
+    const omniNext = studio.buildQuickChainDraft({
+      catalog,
+      draft: omniDraft,
+      action: omniExtend!,
+      assetKey: 'inputs/ws-1/omni-out.mp4',
+    });
+    expect(omniNext).not.toBeNull();
+    expect(omniNext!.input.aspectRatio).toBe('source');
+    expect(typeof omniNext!.input.duration).toBe('number');
+    expect((omniNext!.input.duration as number) <= 10).toBe(true);
+    expect(validateGenerationInput(omniNext!)).toEqual([]);
+
+    // 4. Exhaustive sweep across every catalog model's quick-chain actions produces zero canonical issues
+    const { getGenerationDefinition } = await import('@media-router/contracts/generation');
+    for (const model of catalog.models) {
+      const mediaType =
+        model.modality === 'image' ? 'image/png' : model.modality === 'video' ? 'video/mp4' : null;
+      if (!mediaType) continue;
+      const sourceOp = model.modality === 'image' ? 'text-to-image' : 'text-to-video';
+      const sourceDef = getGenerationDefinition(model.id, sourceOp);
+      if (!sourceDef) continue;
+      const sourceDraft: GenerateInput = {
+        modelId: model.id,
+        operation: sourceOp,
+        input: { ...sourceDef.defaults, prompt: 'Test prompt' },
+        billing: 'managed',
+        routing: { preference: 'cost', fallback: false },
+      };
+      const actions = studio.quickChainActionsForOutput(mediaType, model.id, catalog);
+      for (const action of actions) {
+        const chained = studio.buildQuickChainDraft({
+          catalog,
+          draft: sourceDraft,
+          action,
+          assetKey: mediaType === 'image/png' ? 'inputs/ws-1/out.png' : 'inputs/ws-1/out.mp4',
+        });
+        expect(chained).not.toBeNull();
+        expect(validateGenerationInput(chained!)).toEqual([]);
+      }
+    }
   });
 });

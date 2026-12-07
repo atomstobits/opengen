@@ -620,10 +620,11 @@ describe('Black-box acceptance: R1 smart-routing, schema parity, TTS, Wan 3.0 & 
         onChange: () => {},
       }),
     );
-    expect(wanHtml).toContain('role="switch"');
-    expect(wanHtml).toContain('aria-checked="true"');
+    expect(wanHtml).toContain('role="group"');
+    expect(wanHtml).toContain('aria-pressed="true"');
+    expect(wanHtml).toContain('>Default<');
+    expect(wanHtml).not.toContain('Off (default)');
     expect(wanHtml).toContain('type="number"');
-    expect(wanHtml).toContain('>Reset<');
     expect(wanHtml).toContain('Randomize');
     expect(wanHtml).toContain('11 / 100,000');
     expect(wanHtml).toContain('aria-label="About Prompt"');

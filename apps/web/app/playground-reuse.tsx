@@ -11,7 +11,11 @@ import type {
   OutputAsset,
   Route,
 } from '@media-router/contracts';
-import { getGenerationDefinition } from '@media-router/contracts/generation';
+import {
+  getGenerationDefinition,
+  getGenerationSchema,
+  validateGenerationInput,
+} from '@media-router/contracts/generation';
 import { eligibleReuseRoutes, initialPlaygroundRequest } from './playground-request';
 import { formatRouteLabel, routeIdentity } from './route-identity';
 import styles from './private-playground.module.css';
@@ -297,6 +301,170 @@ export async function registerJobOutputAsOwnedAsset({
   };
 }
 
+const normalizePayMode = (mode: GenerateInput['billing']): GenerateInput['billing'] =>
+  mode === 'byok' ? 'byok' : mode === 'managed' ? 'managed' : undefined;
+
+const CROSS_OPERATION_RESET_KEYS = new Set<string>([
+  'firstFrame',
+  'lastFrame',
+  'sourceVideo',
+  'references',
+  'mask',
+  'targetAudio',
+  'keyframes',
+  'shots',
+  'elements',
+  'draft',
+  'draftJobId',
+]);
+
+function normalizeInputForDestinationOperation({
+  modelId,
+  operation,
+  sourceInput,
+  sameOperation,
+  attach,
+}: {
+  modelId: string;
+  operation: Operation;
+  sourceInput: GenerationArguments;
+  sameOperation: boolean;
+  attach: (input: GenerationArguments) => void;
+}): GenerationArguments {
+  const definition = getGenerationDefinition(modelId, operation);
+  if (!definition) {
+    const fallback: GenerationArguments = { ...sourceInput };
+    attach(fallback);
+    return fallback;
+  }
+
+  const allowed = new Set<string>([
+    ...definition.commonArguments,
+    ...definition.modelSpecificArguments,
+  ]);
+  const schema = getGenerationSchema(modelId, operation);
+  const schemaProps =
+    schema && typeof schema === 'object' && 'properties' in schema && schema.properties
+      ? (schema.properties as Record<string, { enum?: unknown[] }>)
+      : {};
+
+  const filtered: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(sourceInput)) {
+    if (value === undefined || !allowed.has(key)) continue;
+    if (!sameOperation && CROSS_OPERATION_RESET_KEYS.has(key)) continue;
+
+    if (key === 'resolution') {
+      if (!definition.capabilities.resolutions.includes(String(value))) continue;
+    } else if (key === 'aspectRatio') {
+      if (
+        ((operation === 'text-to-image' || operation === 'text-to-video') && value === 'source') ||
+        !definition.capabilities.aspectRatios.includes(String(value))
+      ) {
+        continue;
+      }
+    } else if (key === 'duration') {
+      const durCaps = definition.capabilities.duration;
+      if (!durCaps) continue;
+      if (value === 'auto') {
+        if (!durCaps.auto) continue;
+      } else if (
+        typeof value !== 'number' ||
+        value < durCaps.minimum ||
+        value > durCaps.maximum ||
+        (durCaps.integer && !Number.isInteger(value))
+      ) {
+        continue;
+      }
+    } else if (key === 'audio') {
+      if (
+        definition.capabilities.audio === 'unsupported' ||
+        definition.capabilities.audio === 'unverified' ||
+        (value === false && definition.capabilities.audio === 'always-on')
+      ) {
+        continue;
+      }
+    } else if (key === 'quality') {
+      if (
+        definition.capabilities.quality &&
+        !definition.capabilities.quality.includes(String(value))
+      ) {
+        continue;
+      }
+    } else if (key === 'count') {
+      if (
+        typeof value !== 'number' ||
+        !Number.isInteger(value) ||
+        value < 1 ||
+        value > definition.capabilities.countMaximum
+      ) {
+        continue;
+      }
+    } else {
+      const enumValues = schemaProps[key]?.enum;
+      if (Array.isArray(enumValues) && !enumValues.includes(value)) continue;
+    }
+
+    filtered[key] = structuredClone(value);
+  }
+
+  const next: GenerationArguments = {
+    ...structuredClone(definition.defaults),
+    ...(filtered as GenerationArguments),
+  };
+
+  if (next.size !== undefined) {
+    delete next.resolution;
+    delete next.aspectRatio;
+  }
+
+  if (operation === 'background-remove') {
+    delete next.prompt;
+  }
+
+  attach(next);
+
+  // Reconcile model- and operation-specific cross-field constraints (e.g. Omni 1.2 video-extend
+  // 10s duration ceiling, xAI reference-to-video 720p cap, or xAI video-edit resolution omission).
+  const protectedFields = new Set([
+    'prompt',
+    'references',
+    'firstFrame',
+    'lastFrame',
+    'sourceVideo',
+    'mask',
+    'targetAudio',
+  ]);
+  for (let pass = 0; pass < 2; pass += 1) {
+    const issues = validateGenerationInput({ modelId, operation, input: next });
+    const record = next as Record<string, unknown>;
+    const defaultsRecord = definition.defaults as Record<string, unknown>;
+    let mutated = false;
+    for (const entry of issues) {
+      if (!entry.field.startsWith('input.')) continue;
+      const key = entry.field.slice('input.'.length).split('.')[0]!;
+      if (protectedFields.has(key) || !(key in record)) continue;
+      const defaultVal = defaultsRecord[key];
+      if (defaultVal !== undefined && record[key] !== defaultVal) {
+        record[key] = structuredClone(defaultVal);
+      } else {
+        delete record[key];
+      }
+      if (key === 'size') {
+        if (defaultsRecord.resolution !== undefined) {
+          record.resolution = structuredClone(defaultsRecord.resolution);
+        }
+        if (defaultsRecord.aspectRatio !== undefined) {
+          record.aspectRatio = structuredClone(defaultsRecord.aspectRatio);
+        }
+      }
+      mutated = true;
+    }
+    if (!mutated) break;
+  }
+
+  return next;
+}
+
 export function buildQuickChainDraft({
   catalog,
   draft,
@@ -327,43 +495,55 @@ export function buildQuickChainDraft({
     ? draft
     : initialPlaygroundRequest(model, routePool, undefined, action.operation);
   const { maxCostMicros: _baseMaxCost, routeId: _previousRoute, ...cleanBase } = base;
-  const baseInput = sameModel
-    ? { ...getGenerationDefinition(model.id, action.operation)?.defaults, ...draft.input }
-    : { ...base.input };
-  if (action.operation === 'background-remove') {
-    delete baseInput.prompt;
-  } else if (!sameModel && draft.input.prompt !== undefined) {
-    baseInput.prompt = draft.input.prompt;
-  }
-  // Clean mutually exclusive media fields when transitioning across operation categories.
-  if (action.field === 'references') {
-    delete baseInput.firstFrame;
-    delete baseInput.lastFrame;
-    delete baseInput.sourceVideo;
-    baseInput.references = [{ type: action.mediaType, asset: { assetKey } }];
-  } else if (action.field === 'firstFrame') {
-    delete baseInput.references;
-    delete baseInput.sourceVideo;
-    delete baseInput.mask;
-    baseInput.firstFrame = { assetKey };
-  } else if (action.field === 'sourceVideo') {
-    delete baseInput.firstFrame;
-    delete baseInput.lastFrame;
-    delete baseInput.references;
-    delete baseInput.mask;
-    baseInput.sourceVideo = { assetKey };
+  const attachMedia = (targetInput: GenerationArguments) => {
+    if (action.field === 'references') {
+      delete targetInput.firstFrame;
+      delete targetInput.lastFrame;
+      delete targetInput.sourceVideo;
+      targetInput.references = [{ type: action.mediaType, asset: { assetKey } }];
+    } else if (action.field === 'firstFrame') {
+      delete targetInput.references;
+      delete targetInput.sourceVideo;
+      delete targetInput.mask;
+      targetInput.firstFrame = { assetKey };
+    } else if (action.field === 'sourceVideo') {
+      delete targetInput.firstFrame;
+      delete targetInput.lastFrame;
+      delete targetInput.references;
+      delete targetInput.mask;
+      targetInput.sourceVideo = { assetKey };
+    }
+  };
+  let baseInput: GenerationArguments;
+  if (sameModel) {
+    baseInput = normalizeInputForDestinationOperation({
+      modelId: model.id,
+      operation: action.operation,
+      sourceInput: draft.input,
+      sameOperation,
+      attach: attachMedia,
+    });
+  } else {
+    baseInput = { ...base.input };
+    if (action.operation === 'background-remove') {
+      delete baseInput.prompt;
+    } else if (draft.input.prompt !== undefined) {
+      baseInput.prompt = draft.input.prompt;
+    }
+    attachMedia(baseInput);
   }
   const pinnedRoute =
     sameOperation && draft.routeId && routePool.some((route) => route.id === draft.routeId)
       ? draft.routeId
       : undefined;
+  const payMode = normalizePayMode(draft.billing) ?? normalizePayMode(cleanBase.billing);
   const next: GenerateInput = {
     ...cleanBase,
     modelId: model.id,
     operation: action.operation,
     input: baseInput,
     ...(pinnedRoute ? { routeId: pinnedRoute } : {}),
-    billing: draft.billing ?? cleanBase.billing,
+    ...(payMode ? { billing: payMode } : {}),
     ...(!pinnedRoute && draft.maxCostMicros !== undefined
       ? { maxCostMicros: draft.maxCostMicros }
       : {}),
@@ -576,24 +756,44 @@ function ReuseAction({
         ? draft
         : initialPlaygroundRequest(model, candidates, routeId || undefined, target.operation);
       const sameOperation = sameModel && draft.operation === target.operation;
-      // Preserve explicit settings in the same model; a different model starts from its own defaults.
-      const input: GenerationArguments = {
-        ...base.input,
-        ...(!sameModel && draft.input.prompt !== undefined ? { prompt: draft.input.prompt } : {}),
-      };
       const ref = { assetKey: asset.assetKey };
-      if (target.field === 'references')
-        input.references = [...references, { type: target.type, asset: ref }];
-      else input[target.field] = ref;
+      const attachTarget = (targetInput: GenerationArguments) => {
+        if (target.field === 'references') {
+          targetInput.references = [...references, { type: target.type, asset: ref }];
+        } else {
+          targetInput[target.field] = ref;
+        }
+      };
+      // Preserve compatible settings in the same model; a different model starts from its own defaults.
+      const input: GenerationArguments =
+        sameModel && !sameOperation
+          ? normalizeInputForDestinationOperation({
+              modelId: model.id,
+              operation: target.operation,
+              sourceInput: draft.input,
+              sameOperation: false,
+              attach: attachTarget,
+            })
+          : (() => {
+              const copy: GenerationArguments = {
+                ...base.input,
+                ...(!sameModel && draft.input.prompt !== undefined
+                  ? { prompt: draft.input.prompt }
+                  : {}),
+              };
+              attachTarget(copy);
+              return copy;
+            })();
       const nextRouteId = sameOperation && previousRoute ? previousRoute : routeId || undefined;
       const { maxCostMicros: _baseMaxCost, ...cleanBase } = base;
+      const payMode = normalizePayMode(draft.billing);
       const next: GenerateInput = {
         ...cleanBase,
         // Attaching another input cannot silently replace an existing execution pin.
         ...(nextRouteId ? { routeId: nextRouteId } : {}),
         operation: target.operation,
         input,
-        billing: draft.billing,
+        ...(payMode ? { billing: payMode } : {}),
         ...(!nextRouteId && draft.maxCostMicros !== undefined
           ? { maxCostMicros: draft.maxCostMicros }
           : {}),

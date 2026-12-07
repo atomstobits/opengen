@@ -213,7 +213,7 @@ describe('CanonicalControls modern primitives, TTS, media slots, and route badge
     expect(klingI2vHtml).not.toContain('Apply keyframes');
   });
 
-  it('renders switch toggles, slider+number controls, seed randomizer, tooltips, and prompt char counter', () => {
+  it('renders tri-state booleans without mislabeling unset provider defaults, slider+number controls, seed randomizer, tooltips, and prompt char counter', () => {
     const wanHtml = renderToStaticMarkup(
       createElement(CanonicalControls, {
         modelId: 'alibaba/wan-3.0',
@@ -224,14 +224,35 @@ describe('CanonicalControls modern primitives, TTS, media slots, and route badge
         onChange: () => {},
       }),
     );
-    expect(wanHtml).toContain('role="switch"');
-    expect(wanHtml).toContain('aria-checked="true"');
-    expect(wanHtml).toContain('aria-label="Thinking"');
-    expect(wanHtml).toContain('aria-label="Prompt expansion"');
+    expect(wanHtml).toContain('role="group"');
+    expect(wanHtml).toContain('aria-pressed="true"');
+    expect(wanHtml).toContain('>Thinking<');
+    expect(wanHtml).toContain('>Prompt expansion<');
+    expect(wanHtml).toContain('>Default<');
+    expect(wanHtml).toContain('>On<');
+    expect(wanHtml).toContain('>Off<');
+    expect(wanHtml).not.toContain('Off (default)');
     expect(wanHtml).toContain('Randomize');
     expect(wanHtml).toContain('aria-label="About Prompt"');
     expect(wanHtml).toContain('17 / 100,000');
     expect(wanHtml).toContain('>Auto<');
+
+    // Seedance 2.5 audio and BytePlus watermark omit explicit schema defaults (providers default true):
+    // untouched controls must show explicit Default state rather than false "Off (default)".
+    const seedanceHtml = renderToStaticMarkup(
+      createElement(CanonicalControls, {
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'text-to-video',
+        routes: catalog.routes.filter((r) => r.modelId === 'bytedance/seedance-2.5'),
+        value: { prompt: 'Lantern alley rain' },
+        authenticated: true,
+        onChange: () => {},
+      }),
+    );
+    expect(seedanceHtml).toContain('>Audio<');
+    expect(seedanceHtml).toContain('>Watermark<');
+    expect(seedanceHtml).toContain('>Default<');
+    expect(seedanceHtml).not.toContain('Off (default)');
 
     const h3MaxHtml = renderToStaticMarkup(
       createElement(CanonicalControls, {

@@ -2029,7 +2029,7 @@ export function Playground({
                                 onChange={(event) =>
                                   update({
                                     ...draft,
-                                    billing: event.target.value as 'managed' | 'byok',
+                                    billing: event.target.value === 'byok' ? 'byok' : 'managed',
                                   })
                                 }
                               >
@@ -2114,7 +2114,7 @@ export function Playground({
                             onChange={(event) =>
                               update({
                                 ...draft,
-                                billing: event.target.value as 'managed' | 'byok',
+                                billing: event.target.value === 'byok' ? 'byok' : 'managed',
                               })
                             }
                           >

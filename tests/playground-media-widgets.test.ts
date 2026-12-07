@@ -416,4 +416,18 @@ describe('AudioRecorderControl', () => {
     expect(recordingFilenameForMime('audio/mp4')).toBe('recording.m4a');
     expect(formatRecordingDuration(15_400)).toBe('0:15');
   });
+
+  it('tracks mount and attempt lifetime so late getUserMedia resolutions after unmount stop tracks without starting recording', async () => {
+    const source = await readFile(
+      resolve(import.meta.dirname, '../apps/web/app/audio-recorder-control.tsx'),
+      'utf8',
+    );
+    expect(source).toContain('const mountedRef = useRef(true);');
+    expect(source).toContain('const attemptIdRef = useRef(0);');
+    expect(source).toContain('mountedRef.current = false;');
+    expect(source).toContain('attemptIdRef.current += 1;');
+    expect(source).toMatch(
+      /const stream = await navigator\.mediaDevices\.getUserMedia\(\{ audio: true \}\);\s*if \(!mountedRef\.current \|\| attemptIdRef\.current !== attemptId\) \{\s*stopTracks\(stream\);\s*return;\s*\}/,
+    );
+  });
 });

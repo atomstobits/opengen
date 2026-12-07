@@ -291,6 +291,7 @@ export function SizeInput({
   description,
   compatBadge,
   onChange,
+  onPendingChange,
 }: {
   value?: { width: number; height: number };
   modelId: string;
@@ -298,6 +299,7 @@ export function SizeInput({
   description?: string;
   compatBadge?: ReactNode;
   onChange: (next: { width: number; height: number } | undefined) => void;
+  onPendingChange?: (pending: boolean) => void;
 }) {
   const step = modelId.startsWith('openai/gpt-image-') ? 16 : 8;
   const [lockedRatio, setLockedRatio] = useState<number | null>(null);
@@ -314,10 +316,32 @@ export function SizeInput({
   const widthId = useId();
   const heightId = useId();
 
-  const parsedW = Number(widthText);
-  const parsedH = Number(heightText);
+  const widthTrim = widthText.trim();
+  const heightTrim = heightText.trim();
+  const bothEmpty = !widthTrim && !heightTrim;
+  const parsedW = Number(widthTrim);
+  const parsedH = Number(heightTrim);
   const hasValidDims =
-    Number.isFinite(parsedW) && parsedW > 0 && Number.isFinite(parsedH) && parsedH > 0;
+    Boolean(widthTrim) &&
+    Boolean(heightTrim) &&
+    Number.isFinite(parsedW) &&
+    parsedW > 0 &&
+    Number.isFinite(parsedH) &&
+    parsedH > 0;
+  const matchesValue = bothEmpty
+    ? value === undefined
+    : hasValidDims && value?.width === Math.round(parsedW) && value?.height === Math.round(parsedH);
+  const hasPendingEdit = !matchesValue;
+
+  useEffect(() => {
+    onPendingChange?.(hasPendingEdit);
+  }, [hasPendingEdit, onPendingChange]);
+
+  useEffect(() => {
+    return () => {
+      onPendingChange?.(false);
+    };
+  }, [onPendingChange]);
 
   function snapDim(dim: number): number {
     const clamped = Math.max(64, Math.min(16384, Math.round(dim)));
@@ -473,6 +497,20 @@ export function SizeInput({
           {locked ? 'Ratio locked' : 'Lock ratio'}
         </button>
 
+        {hasPendingEdit && (
+          <button
+            type="button"
+            className={styles.clearBtn}
+            disabled={disabled}
+            onClick={() => {
+              setWidthText(value?.width ? String(value.width) : '');
+              setHeightText(value?.height ? String(value.height) : '');
+            }}
+          >
+            Discard edit
+          </button>
+        )}
+
         {value !== undefined && (
           <button
             type="button"
@@ -515,9 +553,15 @@ export function SizeInput({
         })}
       </div>
 
-      <p className={styles.hint}>
-        Setting exact pixel dimensions automatically clears resolution and aspect ratio.
-      </p>
+      {hasPendingEdit ? (
+        <p className={styles.error} role="alert">
+          Enter both width and height (positive pixels) or discard this edit before generating.
+        </p>
+      ) : (
+        <p className={styles.hint}>
+          Setting exact pixel dimensions automatically clears resolution and aspect ratio.
+        </p>
+      )}
     </div>
   );
 }

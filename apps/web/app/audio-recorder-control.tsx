@@ -75,6 +75,9 @@ export function AudioRecorderControl({
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startedAtRef = useRef(0);
   const uploadAbortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
+  const attemptIdRef = useRef(0);
+  const requestingRef = useRef(false);
   const previewUrlRef = useRef<string | undefined>(undefined);
   previewUrlRef.current = previewUrl;
 
@@ -85,9 +88,7 @@ export function AudioRecorderControl({
     }
   };
 
-  const stopStreamTracks = () => {
-    const stream = streamRef.current;
-    streamRef.current = null;
+  const stopTracks = (stream: MediaStream | null) => {
     if (!stream) return;
     for (const track of stream.getTracks()) {
       try {
@@ -98,17 +99,34 @@ export function AudioRecorderControl({
     }
   };
 
+  const stopStreamTracks = () => {
+    const stream = streamRef.current;
+    streamRef.current = null;
+    stopTracks(stream);
+  };
+
   useEffect(() => {
+    mountedRef.current = true;
     setMounted(true);
     setSupported(hasAudioRecordingSupport());
     return () => {
+      mountedRef.current = false;
+      attemptIdRef.current += 1;
+      requestingRef.current = false;
       stopTimer();
       uploadAbortRef.current?.abort();
-      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-        try {
-          recorderRef.current.stop();
-        } catch {
-          // Ignore recorder stop failures during unmount.
+      const recorder = recorderRef.current;
+      recorderRef.current = null;
+      if (recorder) {
+        recorder.ondataavailable = null;
+        recorder.onstop = null;
+        recorder.onerror = null;
+        if (recorder.state !== 'inactive') {
+          try {
+            recorder.stop();
+          } catch {
+            // Ignore recorder stop failures during unmount.
+          }
         }
       }
       stopStreamTracks();
@@ -117,10 +135,16 @@ export function AudioRecorderControl({
   }, []);
 
   async function startRecording() {
-    if (disabled || !supported || phase !== 'idle') return;
+    if (disabled || !supported || phase !== 'idle' || requestingRef.current) return;
+    requestingRef.current = true;
+    const attemptId = ++attemptIdRef.current;
     setError('');
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mountedRef.current || attemptIdRef.current !== attemptId) {
+        stopTracks(stream);
+        return;
+      }
       streamRef.current = stream;
       chunksRef.current = [];
       const chosenMime = selectSupportedAudioMimeType();
@@ -133,6 +157,7 @@ export function AudioRecorderControl({
       recorderRef.current = recorder;
 
       recorder.ondataavailable = (event) => {
+        if (!mountedRef.current || attemptIdRef.current !== attemptId) return;
         if (event.data && event.data.size > 0) {
           chunksRef.current.push(event.data);
         }
@@ -141,6 +166,10 @@ export function AudioRecorderControl({
       recorder.onstop = () => {
         stopTimer();
         stopStreamTracks();
+        if (!mountedRef.current || attemptIdRef.current !== attemptId) {
+          chunksRef.current = [];
+          return;
+        }
         const mimeType = normalizeRecordedAudioMimeType(recorder.mimeType || chosenMime);
         const blob = new Blob(chunksRef.current, { type: mimeType });
         chunksRef.current = [];
@@ -162,6 +191,7 @@ export function AudioRecorderControl({
       recorder.onerror = () => {
         stopTimer();
         stopStreamTracks();
+        if (!mountedRef.current || attemptIdRef.current !== attemptId) return;
         setError('Recording failed. Check microphone permissions and try again.');
         setPhase('idle');
       };
@@ -171,11 +201,16 @@ export function AudioRecorderControl({
       setPhase('recording');
       recorder.start(250);
       timerRef.current = setInterval(() => {
+        if (!mountedRef.current || attemptIdRef.current !== attemptId) {
+          stopTimer();
+          return;
+        }
         setElapsedMs(Date.now() - startedAtRef.current);
       }, 100);
     } catch (cause) {
       stopTimer();
       stopStreamTracks();
+      if (!mountedRef.current || attemptIdRef.current !== attemptId) return;
       const name =
         cause && typeof cause === 'object' && 'name' in cause
           ? String((cause as { name?: unknown }).name)
@@ -190,6 +225,10 @@ export function AudioRecorderControl({
         setError(cause instanceof Error ? cause.message : 'Could not start microphone recording.');
       }
       setPhase('idle');
+    } finally {
+      if (attemptIdRef.current === attemptId) {
+        requestingRef.current = false;
+      }
     }
   }
 
@@ -232,7 +271,7 @@ export function AudioRecorderControl({
         authority,
         expectedMedia: 'audio',
       });
-      if (controller.signal.aborted) {
+      if (!mountedRef.current || controller.signal.aborted) {
         revokeLocalPreviewUrl(uploaded.previewUrl);
         return;
       }
@@ -243,7 +282,7 @@ export function AudioRecorderControl({
       setElapsedMs(0);
       setPhase('idle');
     } catch (cause) {
-      if (controller.signal.aborted) return;
+      if (!mountedRef.current || controller.signal.aborted) return;
       setError(cause instanceof Error ? cause.message : 'Could not upload audio recording.');
       setPhase('preview');
     }
