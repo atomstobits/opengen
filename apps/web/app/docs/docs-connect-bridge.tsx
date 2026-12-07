@@ -18,16 +18,21 @@ export type DocsConnectBridgeVariant = 'mcp' | 'quickstart' | 'authentication';
 interface QuickClientOption {
   slug: string;
   label: string;
-  copyLabel: string;
-  code: (origin: string) => string;
-  hint: string;
+  copyLabel: (signInEnabled: boolean) => string;
+  code: (origin: string, signInEnabled: boolean) => string;
+  hint: (signInEnabled: boolean) => string;
 }
 
-export function buildCliLoginCommand(origin: string): string {
+export function buildCliLoginCommand(origin: string, signInEnabled = true): string {
   const cleanOrigin = origin.replace(/\/$/, '');
-  return cleanOrigin === 'https://opengen.dev'
-    ? 'opengen login && opengen doctor'
-    : `export OPENGEN_API_URL='${cleanOrigin.replace(/'/g, "'\\''")}'\nopengen login && opengen doctor`;
+  const exportUrlLine =
+    cleanOrigin === 'https://opengen.dev'
+      ? ''
+      : `export OPENGEN_API_URL='${cleanOrigin.replace(/'/g, "'\\''")}'\n`;
+  if (!signInEnabled) {
+    return `${exportUrlLine}export OPENGEN_API_KEY='og_sk_...'\nopengen doctor`;
+  }
+  return `${exportUrlLine}opengen login && opengen doctor`;
 }
 
 function clientSnippetCode(slug: string, origin: string, fallback: string): string {
@@ -38,73 +43,171 @@ const QUICK_CLIENTS: readonly QuickClientOption[] = [
   {
     slug: 'claude',
     label: 'Claude',
-    copyLabel: 'Copy URL',
+    copyLabel: () => 'Copy URL',
     code: (origin) => `${origin}/mcp`,
-    hint: 'Customize → Connectors → Add custom connector with OAuth (DCR). Creates your workspace in one browser step.',
+    hint: (signInEnabled) =>
+      signInEnabled
+        ? 'Customize → Connectors → Add custom connector with OAuth (DCR). Creates your workspace in one browser step.'
+        : 'Browser sign-in is disabled on this gateway — add this /mcp URL and authorize consent with an existing scoped API key from /app/keys (or operator bootstrap).',
   },
   {
     slug: 'claude-code',
     label: 'Claude Code',
-    copyLabel: 'Copy command',
+    copyLabel: () => 'Copy command',
     code: (origin) =>
       clientSnippetCode(
         'claude-code',
         origin,
         `claude mcp add --transport http opengen ${origin}/mcp`,
       ),
-    hint: 'Then run claude mcp login opengen to complete browser OAuth sign-in and workspace consent.',
+    hint: (signInEnabled) =>
+      signInEnabled
+        ? 'Then run claude mcp login opengen to complete browser OAuth sign-in and workspace consent.'
+        : 'Browser sign-in is disabled on this gateway — register the server, then authorize consent with an existing scoped API key from /app/keys (or operator bootstrap).',
   },
   {
     slug: 'chatgpt',
     label: 'ChatGPT',
-    copyLabel: 'Copy URL',
+    copyLabel: () => 'Copy URL',
     code: (origin) => `${origin}/mcp`,
-    hint: 'Plugins → Add custom MCP server → select OAuth (DCR) and approve workspace consent.',
+    hint: (signInEnabled) =>
+      signInEnabled
+        ? 'Plugins → Add custom MCP server → select OAuth (DCR) and approve workspace consent.'
+        : 'Browser sign-in is disabled on this gateway — add this /mcp URL and authorize consent with an existing scoped API key from /app/keys (or operator bootstrap).',
   },
   {
     slug: 'codex',
     label: 'Codex',
-    copyLabel: 'Copy commands',
+    copyLabel: () => 'Copy commands',
     code: (origin) =>
       clientSnippetCode(
         'codex',
         origin,
         `codex mcp add opengen --url ${origin}/mcp\ncodex mcp login opengen --scopes read,generate --oauth-client-registration dcr`,
       ),
-    hint: 'Registers the Streamable HTTP server and opens browser OAuth with read and generate scopes.',
+    hint: (signInEnabled) =>
+      signInEnabled
+        ? 'Registers the Streamable HTTP server and opens browser OAuth with read and generate scopes.'
+        : 'Browser sign-in is disabled on this gateway — approve consent using an existing scoped API key from /app/keys (or operator bootstrap) instead of browser login.',
   },
   {
     slug: 'cursor',
     label: 'Cursor',
-    copyLabel: 'Copy JSON',
+    copyLabel: () => 'Copy JSON',
     code: (origin) =>
       clientSnippetCode(
         'cursor',
         origin,
         JSON.stringify({ mcpServers: { opengen: { url: `${origin}/mcp` } } }, null, 2),
       ),
-    hint: 'Merge into your MCP config (URL-only) and let Cursor trigger OAuth in your browser.',
+    hint: (signInEnabled) =>
+      signInEnabled
+        ? 'Merge into your MCP config (URL-only) and let Cursor trigger OAuth in your browser.'
+        : 'Browser sign-in is disabled on this gateway — merge into your MCP config and authorize consent with an existing scoped API key from /app/keys.',
   },
   {
     slug: 'cli',
     label: 'CLI',
-    copyLabel: 'Copy command',
-    code: (origin) => buildCliLoginCommand(origin),
-    hint: 'Install @opengen-dev/cli on Node 22.12+, then sign in with browser PKCE OAuth.',
+    copyLabel: (signInEnabled) => (signInEnabled ? 'Copy command' : 'Copy commands'),
+    code: (origin, signInEnabled) => buildCliLoginCommand(origin, signInEnabled),
+    hint: (signInEnabled) =>
+      signInEnabled
+        ? 'Install @opengen-dev/cli on Node 22.12+, then sign in with browser PKCE OAuth.'
+        : 'Browser sign-in is disabled on this gateway — export an existing scoped og_sk_ key from /app/keys (or operator bootstrap) and run opengen doctor.',
   },
 ];
 
 const AGENT_PROMPT_SLUG = 'agent-prompt';
 
+export function buildDocsBridgePresentation({
+  variant,
+  origin,
+  signedIn,
+  signInEnabled,
+}: {
+  variant: DocsConnectBridgeVariant;
+  origin: string;
+  signedIn: boolean;
+  signInEnabled: boolean;
+}): {
+  eyebrow: string;
+  title: string;
+  leadCopy: string;
+  promptTabHint: string;
+} {
+  const cleanOrigin = origin.replace(/\/$/, '');
+  const mcpUrl = `${cleanOrigin}/mcp`;
+  if (!signInEnabled) {
+    return {
+      eyebrow: 'CONNECT OPENGEN · FULL MCP (API KEY) · AGENT PROMPT',
+      title: 'Connect Full MCP or open API keys',
+      leadCopy:
+        variant === 'mcp'
+          ? `Connect ${mcpUrl} with a scoped workspace API key from /app/keys (15 tools; browser sign-in is disabled on this gateway — see Self-Hosting for OIDC or operator bootstrap).`
+          : `Connect ${mcpUrl} with a scoped workspace API key from /app/keys (free BYOK at 0% markup or funded workspace credit), paste the prompt into your agent, or see Self-Hosting for OIDC and operator bootstrap.`,
+      promptTabHint:
+        'Paste into your AI agent to follow this page, or pick a client tab above to connect with an existing scoped workspace API key (browser sign-in is disabled on this gateway).',
+    };
+  }
+  return {
+    eyebrow: 'CONNECT OPENGEN · FULL MCP (OAUTH 2.1) · API KEY · AGENT PROMPT',
+    title: signedIn ? 'Connect Full MCP or open API keys' : 'Connect Full MCP or get an API key',
+    leadCopy:
+      variant === 'mcp'
+        ? `Add ${mcpUrl} with OAuth 2.1 to create your free workspace automatically (15 tools), or create a scoped og_sk_ API key for REST and BYOK (0% markup).`
+        : signedIn
+          ? `Connect ${mcpUrl} with OAuth 2.1, paste the prompt into your agent, or mint a scoped og_sk_ key in /app/keys (0% BYOK or pay-as-you-go).`
+          : `Connect ${mcpUrl} with OAuth 2.1 (creates a free workspace automatically), paste the prompt into your agent, or create a scoped og_sk_ API key — free BYOK (0% markup) or pay-as-you-go.`,
+    promptTabHint:
+      'Paste into your AI agent to follow this page, or pick a client tab above for 1-click OAuth setup.',
+  };
+}
+
+export function getQuickClientOption(
+  clientSlug: string,
+  origin: string,
+  signInEnabled = true,
+): { code: string; hint: string; copyLabel: string } | null {
+  const cleanOrigin = origin.replace(/\/$/, '');
+  const client = QUICK_CLIENTS.find((item) => item.slug === clientSlug);
+  if (!client) return null;
+  return {
+    code: client.code(cleanOrigin, signInEnabled),
+    hint: client.hint(signInEnabled),
+    copyLabel: client.copyLabel(signInEnabled),
+  };
+}
+
+export function resolveBridgeAgentPrompt(
+  origin: string,
+  pageAgentPrompt: string,
+  signInEnabled = true,
+): string {
+  const cleanOrigin = origin.replace(/\/$/, '');
+  const resolvedPagePrompt = resolveOriginPlaceholders(pageAgentPrompt, cleanOrigin).trim();
+  if (signInEnabled) return resolvedPagePrompt;
+  return `Note: Browser sign-in is disabled on ${cleanOrigin}. Connect with an existing scoped workspace API key from ${cleanOrigin}/app/keys (or follow ${cleanOrigin}/docs/guides/self-hosting for OIDC / operator bootstrap) instead of browser OAuth sign-in.\n\n${resolvedPagePrompt}`;
+}
+
 export function composeClientAgentPrompt(
   clientSlug: string,
   origin: string,
   pageAgentPrompt: string,
+  signInEnabled = true,
 ): string {
   const cleanOrigin = origin.replace(/\/$/, '');
   const resolvedPagePrompt = resolveOriginPlaceholders(pageAgentPrompt, cleanOrigin).trim();
   const client = findAgentClient(clientSlug);
-  if (!client) return resolvedPagePrompt;
+  if (!client) return resolveBridgeAgentPrompt(cleanOrigin, pageAgentPrompt, signInEnabled);
+  if (!signInEnabled) {
+    const guideUrl = `${cleanOrigin}/docs/clients/${client.slug}`;
+    const selfHostingUrl = `${cleanOrigin}/docs/guides/self-hosting`;
+    const setupLine =
+      client.slug === 'cli'
+        ? `Set up the OpenGen CLI following ${guideUrl} and ${selfHostingUrl}: browser sign-in is disabled on ${cleanOrigin}, so export OPENGEN_API_URL=${cleanOrigin} and an existing scoped workspace API key (OPENGEN_API_KEY from ${cleanOrigin}/app/keys or operator bootstrap), then run opengen doctor.`
+        : `Set up OpenGen in ${client.name} following ${guideUrl} and ${selfHostingUrl}: browser sign-in is disabled on ${cleanOrigin}, so connect to ${cleanOrigin}/mcp and authorize workspace consent using an existing scoped API key from ${cleanOrigin}/app/keys (or operator bootstrap), then verify workspace access.`;
+    return `${setupLine}\n\nPage instructions:\n${resolvedPagePrompt}`;
+  }
   const setupLine = agentSetupPrompt(client, cleanOrigin).trim();
   return `${setupLine}\n\nPage instructions:\n${resolvedPagePrompt}`;
 }
@@ -124,6 +227,7 @@ export function DocsConnectBridge({
 
   const signedIn = Boolean(session?.authenticated && !checkingAuthority);
   const oidcDisabled = Boolean(session && !session.oidcEnabled);
+  const signInEnabled = !oidcDisabled;
   const keysLoginHref = buildLoginHref({ returnTo: '/app/keys' });
   const primaryHref = signedIn || oidcDisabled ? '/app/keys' : keysLoginHref;
   const primaryIsLogin = !signedIn && !oidcDisabled;
@@ -133,13 +237,12 @@ export function DocsConnectBridge({
       ? 'Open workspace keys'
       : 'Create free account & get API key';
 
-  const resolvedPrompt = resolveOriginPlaceholders(agentPrompt.prompt, cleanOrigin).trim();
+  const resolvedPrompt = resolveBridgeAgentPrompt(cleanOrigin, agentPrompt.prompt, signInEnabled);
   const resolvedMarkdown =
     agentPrompt.pageMarkdown !== undefined
       ? resolveOriginPlaceholders(agentPrompt.pageMarkdown, cleanOrigin)
       : undefined;
 
-  const mcpUrl = `${cleanOrigin}/mcp`;
   const readonlyUrl = `${cleanOrigin}/mcp/readonly`;
 
   const allTabSlugs = [AGENT_PROMPT_SLUG, ...QUICK_CLIENTS.map((item) => item.slug)];
@@ -148,21 +251,19 @@ export function DocsConnectBridge({
       ? null
       : (QUICK_CLIENTS.find((item) => item.slug === selectedSlug) ?? null);
 
-  const activeCode = activeClient ? activeClient.code(cleanOrigin) : resolvedPrompt;
-  const activeCopyLabel = activeClient ? activeClient.copyLabel : 'Copy prompt';
-  const activeClientPrompt = activeClient
-    ? composeClientAgentPrompt(activeClient.slug, cleanOrigin, agentPrompt.prompt)
-    : null;
-  const activeHint = activeClient
-    ? activeClient.hint
-    : 'Paste into your AI agent to follow this page, or pick a client tab above for 1-click OAuth setup.';
+  const presentation = buildDocsBridgePresentation({
+    variant,
+    origin: cleanOrigin,
+    signedIn,
+    signInEnabled,
+  });
 
-  const leadCopy =
-    variant === 'mcp'
-      ? `Add ${mcpUrl} with OAuth 2.1 to create your free workspace automatically (15 tools), or create a scoped og_sk_ API key for REST and BYOK (0% markup).`
-      : signedIn
-        ? `Connect ${mcpUrl} with OAuth 2.1, paste the prompt into your agent, or mint a scoped og_sk_ key in /app/keys (0% BYOK or pay-as-you-go).`
-        : `Connect ${mcpUrl} with OAuth 2.1 (creates a free workspace automatically), paste the prompt into your agent, or create a scoped og_sk_ API key — free BYOK (0% markup) or pay-as-you-go.`;
+  const activeCode = activeClient ? activeClient.code(cleanOrigin, signInEnabled) : resolvedPrompt;
+  const activeCopyLabel = activeClient ? activeClient.copyLabel(signInEnabled) : 'Copy prompt';
+  const activeClientPrompt = activeClient
+    ? composeClientAgentPrompt(activeClient.slug, cleanOrigin, agentPrompt.prompt, signInEnabled)
+    : null;
+  const activeHint = activeClient ? activeClient.hint(signInEnabled) : presentation.promptTabHint;
 
   function handleTabKeyDown(event: React.KeyboardEvent<HTMLButtonElement>, index: number) {
     let nextIndex: number | null = null;
@@ -188,16 +289,10 @@ export function DocsConnectBridge({
         <div className={styles.topIntro}>
           <span className={styles.eyebrowRow}>
             <span className={styles.dot} aria-hidden="true" />
-            <span className={styles.eyebrow}>
-              CONNECT OPENGEN · FULL MCP (OAUTH 2.1) · API KEY · AGENT PROMPT
-            </span>
+            <span className={styles.eyebrow}>{presentation.eyebrow}</span>
           </span>
-          <h2 className={styles.title}>
-            {signedIn || oidcDisabled
-              ? 'Connect Full MCP or open API keys'
-              : 'Connect Full MCP or get an API key'}
-          </h2>
-          <p className={styles.copy}>{leadCopy}</p>
+          <h2 className={styles.title}>{presentation.title}</h2>
+          <p className={styles.copy}>{presentation.leadCopy}</p>
         </div>
 
         <div className={styles.topActions}>
@@ -220,9 +315,13 @@ export function DocsConnectBridge({
               </a>
             ) : (
               <>
-                {primaryIsLogin && (
+                {primaryIsLogin ? (
                   <a className={styles.inlineLink} href="/app/keys">
                     Workspace keys
+                  </a>
+                ) : (
+                  <a className={styles.inlineLink} href="/docs/guides/self-hosting">
+                    Self-Hosting
                   </a>
                 )}
                 <a className={styles.inlineLink} href="/docs/api">
@@ -315,6 +414,14 @@ export function DocsConnectBridge({
                 {' '}
                 <a className={styles.inlineLink} href="/docs/clients">
                   All {agentClients.length} client guides <Icon name="arrow" size={12} />
+                </a>
+              </>
+            )}
+            {oidcDisabled && (
+              <>
+                <span aria-hidden="true"> · </span>
+                <a className={styles.inlineLink} href="/docs/guides/self-hosting">
+                  Self-Hosting
                 </a>
               </>
             )}

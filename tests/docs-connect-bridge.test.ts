@@ -21,7 +21,7 @@ await build({
     contents: [
       `export { default as DocDetailPage } from './apps/web/app/docs/[slug]/page';`,
       `export { renderInlineMarkdown } from './apps/web/app/docs/markdown-article';`,
-      `export { buildCliLoginCommand, composeClientAgentPrompt } from './apps/web/app/docs/docs-connect-bridge';`,
+      `export { buildCliLoginCommand, buildDocsBridgePresentation, composeClientAgentPrompt, getQuickClientOption, resolveBridgeAgentPrompt } from './apps/web/app/docs/docs-connect-bridge';`,
     ].join(' '),
     resolveDir: ossRoot,
     loader: 'tsx',
@@ -37,13 +37,23 @@ await build({
 });
 
 vi.stubEnv('OPENGEN_PUBLIC_URL', origin);
-const { DocDetailPage, renderInlineMarkdown, buildCliLoginCommand, composeClientAgentPrompt } =
-  createRequire(import.meta.url)(entry) as {
-    DocDetailPage: typeof import('../apps/web/app/docs/[slug]/page').default;
-    renderInlineMarkdown: typeof import('../apps/web/app/docs/markdown-article').renderInlineMarkdown;
-    buildCliLoginCommand: typeof import('../apps/web/app/docs/docs-connect-bridge').buildCliLoginCommand;
-    composeClientAgentPrompt: typeof import('../apps/web/app/docs/docs-connect-bridge').composeClientAgentPrompt;
-  };
+const {
+  DocDetailPage,
+  renderInlineMarkdown,
+  buildCliLoginCommand,
+  buildDocsBridgePresentation,
+  composeClientAgentPrompt,
+  getQuickClientOption,
+  resolveBridgeAgentPrompt,
+} = createRequire(import.meta.url)(entry) as {
+  DocDetailPage: typeof import('../apps/web/app/docs/[slug]/page').default;
+  renderInlineMarkdown: typeof import('../apps/web/app/docs/markdown-article').renderInlineMarkdown;
+  buildCliLoginCommand: typeof import('../apps/web/app/docs/docs-connect-bridge').buildCliLoginCommand;
+  buildDocsBridgePresentation: typeof import('../apps/web/app/docs/docs-connect-bridge').buildDocsBridgePresentation;
+  composeClientAgentPrompt: typeof import('../apps/web/app/docs/docs-connect-bridge').composeClientAgentPrompt;
+  getQuickClientOption: typeof import('../apps/web/app/docs/docs-connect-bridge').getQuickClientOption;
+  resolveBridgeAgentPrompt: typeof import('../apps/web/app/docs/docs-connect-bridge').resolveBridgeAgentPrompt;
+};
 vi.unstubAllEnvs();
 
 afterAll(() => rm(temporary, { recursive: true, force: true }));
@@ -116,6 +126,57 @@ describe('zero-auth MCP & docs -> account bridge', () => {
     expect(buildCliLoginCommand('https://media.example.com/')).toBe(
       "export OPENGEN_API_URL='https://media.example.com'\nopengen login && opengen doctor",
     );
+    expect(buildCliLoginCommand('https://media.example.com/', false)).toBe(
+      "export OPENGEN_API_URL='https://media.example.com'\nexport OPENGEN_API_KEY='og_sk_...'\nopengen doctor",
+    );
+  });
+
+  it('switches lead copy, client hints, and composed prompts to API-key/bootstrap guidance when sign-in is disabled', () => {
+    const customOrigin = 'https://media.example.com';
+    const mcpDoc = getDocBySlug('mcp')!;
+
+    for (const variant of ['mcp', 'quickstart', 'authentication'] as const) {
+      const presentation = buildDocsBridgePresentation({
+        variant,
+        origin: customOrigin,
+        signedIn: false,
+        signInEnabled: false,
+      });
+      expect(presentation.eyebrow).not.toContain('OAUTH 2.1');
+      expect(presentation.leadCopy).toContain('/app/keys');
+      expect(presentation.leadCopy).toContain('Self-Hosting');
+      expect(presentation.leadCopy).not.toContain('creates a free workspace');
+      expect(presentation.leadCopy).not.toContain('create your free workspace');
+      expect(presentation.promptTabHint).toContain('disabled');
+      expect(presentation.promptTabHint).not.toContain('1-click OAuth');
+    }
+
+    const basePrompt = resolveBridgeAgentPrompt(
+      customOrigin,
+      mcpDoc.frontmatter.agentPrompt,
+      false,
+    );
+    expect(basePrompt).toContain(`Browser sign-in is disabled on ${customOrigin}`);
+    expect(basePrompt).toContain(`${customOrigin}/docs/guides/self-hosting`);
+
+    for (const slug of ['claude', 'claude-code', 'chatgpt', 'codex', 'cursor', 'cli'] as const) {
+      const option = getQuickClientOption(slug, customOrigin, false)!;
+      expect(option.hint).toContain('disabled');
+      expect(option.hint).toContain('/app/keys');
+      expect(option.hint).not.toContain('Creates your workspace');
+      expect(option.hint).not.toContain('complete browser OAuth sign-in');
+
+      const composed = composeClientAgentPrompt(
+        slug,
+        customOrigin,
+        mcpDoc.frontmatter.agentPrompt,
+        false,
+      );
+      expect(composed).toContain(`browser sign-in is disabled on ${customOrigin}`);
+      expect(composed).toContain(`${customOrigin}/app/keys`);
+      expect(composed).toContain(`${customOrigin}/docs/guides/self-hosting`);
+      expect(composed).toContain('Page instructions:');
+    }
   });
 
   it('omits DocsConnectBridge on non-onboarding concept/reference doc pages', async () => {
