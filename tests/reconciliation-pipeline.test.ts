@@ -2337,9 +2337,7 @@ describe.skipIf(!databaseUrl)('reconciliation pipeline, resolve action, and 1-ho
         r.adapter === 'fal' &&
         resolveRouteUpstreamModelId(r, 'text-to-video') === 'minimax/h3-max-turbo/text-to-video',
     )!;
-    const pikaRoute = catalog.routes.find(
-      (r) => r.adapter === 'pika' && r.operations.includes('text-to-video'),
-    )!;
+    const pikaRoute = catalog.routes.find((r) => r.id === 'pika-undisclosed/pika-h3-flex')!;
     const bflVideo = catalog.routes.find((r) => r.id === 'bfl-undisclosed/bfl-flux-3-video')!;
 
     // Unit verification of listedPriceFallbackQuote across fixed-tariff, token-quoted, BYOK, and synthetic fixture routes

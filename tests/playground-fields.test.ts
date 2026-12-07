@@ -331,6 +331,95 @@ describe('atomic compound field edits', () => {
       ),
     ).toBeNull();
 
+    // HappyWan native Alibaba adapter prepends sourceVideo as Video1 on video-edit/video-extend,
+    // while fal and Pika keep sourceVideo in video_url separately from reference_video_urls.
+    const happyWanAlibabaRoute = catalog.routes.find(
+      (route) => route.modelId === 'alibaba/happy-wan' && route.adapter === 'alibaba',
+    );
+    const happyWanFalRoute = catalog.routes.find(
+      (route) => route.modelId === 'alibaba/happy-wan' && route.adapter === 'fal',
+    );
+    const happyWanPikaRoute = catalog.routes.find(
+      (route) => route.modelId === 'alibaba/happy-wan' && route.adapter === 'pika',
+    );
+    expect(happyWanAlibabaRoute).toBeDefined();
+    expect(happyWanFalRoute).toBeDefined();
+    expect(happyWanPikaRoute).toBeDefined();
+    const happyWanRefs = [
+      { type: 'image' as const, asset: { url: 'https://example.com/ref.png' } },
+      { type: 'video' as const, asset: { url: 'https://example.com/extra.mp4' } },
+      { type: 'audio' as const, asset: { url: 'https://example.com/voice.mp3' } },
+    ];
+    for (const op of ['video-edit', 'video-extend'] as const) {
+      expect(
+        getReferencePromptTags('alibaba/happy-wan', op, happyWanRefs, {
+          route: happyWanAlibabaRoute,
+          hasSourceVideo: true,
+        }),
+      ).toEqual([
+        { typeIndex: 1, label: '@Image1', promptToken: '@Image1' },
+        { typeIndex: 1, label: '@Video2', promptToken: '@Video2' },
+        { typeIndex: 1, label: '@Audio1', promptToken: '@Audio1' },
+      ]);
+      for (const separateRoute of [happyWanFalRoute, happyWanPikaRoute]) {
+        expect(
+          getReferencePromptTags('alibaba/happy-wan', op, happyWanRefs, {
+            route: separateRoute,
+            hasSourceVideo: true,
+          }),
+        ).toEqual([
+          { typeIndex: 1, label: '@Image1', promptToken: '@Image1' },
+          { typeIndex: 1, label: '@Video1', promptToken: '@Video1' },
+          { typeIndex: 1, label: '@Audio1', promptToken: '@Audio1' },
+        ]);
+      }
+      expect(
+        getReferencePromptTags('alibaba/happy-wan', op, happyWanRefs, {
+          hasSourceVideo: true,
+        }),
+      ).toEqual([
+        { typeIndex: 1, label: '@Image1', promptToken: '@Image1' },
+        { typeIndex: 1, label: 'Video 1', promptToken: null },
+        { typeIndex: 1, label: '@Audio1', promptToken: '@Audio1' },
+      ]);
+      expect(
+        getReferenceTagRouteNote('alibaba/happy-wan', op, happyWanRefs, {
+          hasSourceVideo: true,
+        }),
+      ).toMatch(/Alibaba Model Studio/i);
+      expect(
+        getReferenceTagRouteNote(
+          'alibaba/happy-wan',
+          op,
+          [{ type: 'image', asset: { url: 'https://example.com/ref.png' } }],
+          { hasSourceVideo: true },
+        ),
+      ).toBeNull();
+      expect(
+        getReferenceTagRouteNote('alibaba/happy-wan', op, happyWanRefs, {
+          route: happyWanAlibabaRoute,
+          hasSourceVideo: true,
+        }),
+      ).toBeNull();
+    }
+    expect(
+      getReferencePromptTags('alibaba/happy-wan-prime', 'reference-to-video', happyWanRefs),
+    ).toEqual([
+      { typeIndex: 1, label: '@Image1', promptToken: '@Image1' },
+      { typeIndex: 1, label: '@Video1', promptToken: '@Video1' },
+      { typeIndex: 1, label: '@Audio1', promptToken: '@Audio1' },
+    ]);
+    const happyWanCompat = computeControlRouteCompatibility({
+      modelId: 'alibaba/happy-wan',
+      operation: 'text-to-video',
+      routes: catalog.routes,
+    });
+    expect(happyWanCompat.totalEligible).toBe(5);
+    expect(happyWanCompat.byField.watermark?.supportedCount).toBe(4);
+    expect(happyWanCompat.byField.watermark?.supportedRouteIds).not.toContain(
+      'fal-undisclosed/alibaba-happy-wan',
+    );
+
     expect(
       getReferencePromptTags('openai/gpt-image-2', 'image-edit', [
         { type: 'image', asset: { url: 'https://example.com/a.png' } },

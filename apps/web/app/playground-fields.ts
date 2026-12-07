@@ -377,6 +377,15 @@ function routeSupportsField(
     if (canonical === 'bytedance/seedream-5.0-pro' && route.adapter === 'replicate') return false;
     return true;
   }
+  if (field === 'watermark') {
+    if (
+      (canonical === 'alibaba/happy-wan' || canonical === 'alibaba/happy-wan-prime') &&
+      route.adapter === 'fal'
+    ) {
+      return false;
+    }
+    return true;
+  }
   return true;
 }
 
@@ -589,6 +598,11 @@ const referenceTagOrder: readonly MediaReference['type'][] = [
  *   reseller wrappers (`fal.ts`, `runway.ts`) keep frames/source video in separate fields.
  *   Under Smart routing with mixed frames/source video on Kling, affected tags stay
  *   unclickable (`promptToken: null`) until a route is pinned so clicks never target the wrong asset.
+ * - Native Alibaba HappyWan (`happywan.ts`) prepends `sourceVideo` as the first `reference_video`
+ *   on `video-edit` and `video-extend` (shifting additional video references to `@Video2`+),
+ *   whereas `fal` and `pika` keep `video_url` separate from `reference_video_urls` (`@Video1`+).
+ *   Under Smart routing with `sourceVideo` on HappyWan, video reference tags stay unclickable
+ *   until a route is pinned while image/audio reference tags remain `@Image1` / `@Audio1`.
  * - Native Google Omni (`google-video.ts`) binds `<IMAGE_REF_0>` / `<VIDEO_REF_0>` aliases
  *   ahead of shifted `@ImageN` indices when frames or `sourceVideo` are combined with references;
  *   only native Google accepts mixed frames/sourceVideo + references, so those aliases are also
@@ -603,10 +617,13 @@ export function getReferencePromptTags(
   options?: ReferencePromptTagOptions,
 ): ReferencePromptTag[] {
   if (!references?.length) return [];
-  const definition = getGenerationDefinition(modelId, operation);
+  const canonical = canonicalModelId(modelId);
+  const definition = getGenerationDefinition(canonical, operation);
   const isVideo = definition?.modality === 'video';
-  const isGoogleOmni = isVideo && modelId.startsWith('google/gemini-omni');
-  const isKling = isVideo && modelId.startsWith('kling/');
+  const isGoogleOmni = isVideo && canonical.startsWith('google/gemini-omni');
+  const isKling = isVideo && canonical.startsWith('kling/');
+  const isHappyWan =
+    isVideo && (canonical === 'alibaba/happy-wan' || canonical === 'alibaba/happy-wan-prime');
   const hasGoogleMixedMedia = Boolean(
     options?.hasFirstFrame || options?.hasLastFrame || options?.hasSourceVideo,
   );
@@ -643,6 +660,16 @@ export function getReferencePromptTags(
         }
       }
     }
+    if (isHappyWan && reference.type === 'video' && Boolean(options?.hasSourceVideo)) {
+      if (!options?.route) {
+        // Smart routing may pick native Alibaba (+1 offset) or fal/Pika (separate video_url field).
+        return { typeIndex, label: `${title} ${typeIndex}`, promptToken: null };
+      }
+      if (options.route.adapter === 'alibaba') {
+        const token = `@${title}${typeIndex + 1}`;
+        return { typeIndex, label: token, promptToken: token };
+      }
+    }
     const token = `@${title}${typeIndex}`;
     return { typeIndex, label: token, promptToken: token };
   });
@@ -656,15 +683,23 @@ export function getReferenceTagRouteNote(
   options?: ReferencePromptTagOptions,
 ): string | null {
   if (options?.route) return null;
-  const definition = getGenerationDefinition(modelId, operation);
-  if (definition?.modality !== 'video' || !modelId.startsWith('kling/')) return null;
+  const canonical = canonicalModelId(modelId);
+  const definition = getGenerationDefinition(canonical, operation);
+  if (definition?.modality !== 'video') return null;
   const activeTypes = references?.length
     ? new Set(references.map((reference) => reference.type))
     : new Set(definition.capabilities.references.types);
-  const hasImageConflict = Boolean(options?.hasFirstFrame) && activeTypes.has('image');
-  const hasVideoConflict = Boolean(options?.hasSourceVideo) && activeTypes.has('video');
-  if (!hasImageConflict && !hasVideoConflict) return null;
-  return 'Pin a provider route to insert exact prompt tags when combining frames or source video with references — Kling AI numbers the first frame/source video first, while fal/Runway use separate reference lists.';
+  if (canonical.startsWith('kling/')) {
+    const hasImageConflict = Boolean(options?.hasFirstFrame) && activeTypes.has('image');
+    const hasVideoConflict = Boolean(options?.hasSourceVideo) && activeTypes.has('video');
+    if (!hasImageConflict && !hasVideoConflict) return null;
+    return 'Pin a provider route to insert exact prompt tags when combining frames or source video with references — Kling AI numbers the first frame/source video first, while fal/Runway use separate reference lists.';
+  }
+  if (canonical === 'alibaba/happy-wan' || canonical === 'alibaba/happy-wan-prime') {
+    if (!options?.hasSourceVideo || !activeTypes.has('video')) return null;
+    return 'Pin a provider route to insert exact video reference tags when combining source video with additional video references — Alibaba Model Studio numbers the source video first, while fal/Pika use separate source and reference video fields.';
+  }
+  return null;
 }
 
 /** Sample prompt tokens shown in the empty References hint, matched to the model's supported types. */
