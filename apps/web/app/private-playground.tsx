@@ -2020,7 +2020,10 @@ export function Playground({
                       assetPreviews={assetPreviews}
                       onRememberFile={handleRememberFile}
                       promptFooter={starterFooter}
-                      onChange={(input) => update({ ...draft, input })}
+                      onChange={(input) => {
+                        if (boundary !== live.current.boundary) return;
+                        update({ ...draft, input });
+                      }}
                       onValidityChange={setControlsValid}
                     />
                   </PlaygroundAuthority>

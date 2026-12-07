@@ -2,14 +2,15 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { getModelRoutes } from '@media-router/catalog';
-import type {
-  Catalog,
-  GenerateInput,
-  GenerationArguments,
-  Job,
-  Operation,
-  OutputAsset,
-  Route,
+import {
+  resolveCatalogRoute,
+  type Catalog,
+  type GenerateInput,
+  type GenerationArguments,
+  type Job,
+  type Operation,
+  type OutputAsset,
+  type Route,
 } from '@media-router/contracts';
 import {
   getGenerationDefinition,
@@ -651,16 +652,30 @@ export function buildExtractedFrameDraft({
   return nextRequest;
 }
 
-export function isSeedanceDraftFinalizable(job: Job): boolean {
+export function isSeedanceDraftFinalizable(job: Job, catalog?: Catalog): boolean {
+  if (
+    job.input.modelId !== 'bytedance/seedance-2.5' ||
+    job.input.input.draft !== true ||
+    job.status !== 'succeeded'
+  ) {
+    return false;
+  }
+  if (catalog) {
+    const resolved = resolveCatalogRoute(catalog, job.routeId);
+    if (resolved) return resolved.route.adapter === 'fal';
+  }
   return (
-    job.input.modelId === 'bytedance/seedance-2.5' &&
-    job.input.input.draft === true &&
-    job.status === 'succeeded'
+    job.deploymentId.startsWith('fal-') ||
+    job.routeId.startsWith('fal-') ||
+    job.routeId.startsWith('fal/')
   );
 }
 
-export function buildSeedanceDraftFinalizationRequest(job: Job): GenerateInput | null {
-  if (!isSeedanceDraftFinalizable(job)) return null;
+export function buildSeedanceDraftFinalizationRequest(
+  job: Job,
+  catalog?: Catalog,
+): GenerateInput | null {
+  if (!isSeedanceDraftFinalizable(job, catalog)) return null;
   const { draft: _draftFlag, ...restInput } = job.input.input;
   const operation = job.input.operation;
   const input: GenerationArguments = {

@@ -357,7 +357,24 @@ describe('PlaygroundResult Studio, History, Quick-Chains & Compare Preload', () 
         input: { prompt: 'Flash run', resolution: '720p' },
       },
     });
-    expect(studio.isSeedanceDraftFinalizable(nonDraftJob)).toBe(false);
+    expect(studio.isSeedanceDraftFinalizable(nonDraftJob, catalog)).toBe(false);
+
+    // Native BytePlus Seedance 2.5 drafts do not support fal draft/complete finalization.
+    const byteplusDraftJob = makeJob({
+      ...draftJob,
+      routeId: 'byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5',
+      deploymentId: 'byteplus-modelark-ap-southeast-1',
+    });
+    expect(studio.isSeedanceDraftFinalizable(byteplusDraftJob, catalog)).toBe(false);
+    expect(studio.buildSeedanceDraftFinalizationRequest(byteplusDraftJob, catalog)).toBeNull();
+    const byteplusHtml = renderToStaticMarkup(
+      createElement(studio.PlaygroundResult, {
+        job: byteplusDraftJob,
+        draft: byteplusDraftJob.input,
+        catalog,
+      }),
+    );
+    expect(byteplusHtml).not.toContain('Render final from draft');
   });
 
   it('extracts last video frame via canvas PNG upload and surfaces CORS SecurityError gracefully', async () => {

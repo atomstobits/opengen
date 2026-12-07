@@ -9,7 +9,11 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { usePlaygroundAuthority } from './playground-authority';
-import { uploadFileToWorkspaceAssets, type UploadedReference } from './reference-upload';
+import {
+  revokeLocalPreviewUrl,
+  uploadFileToWorkspaceAssets,
+  type UploadedReference,
+} from './reference-upload';
 import styles from './media-widgets.module.css';
 
 export const DEFAULT_MASK_SIZE = 1024;
@@ -77,12 +81,16 @@ export function MaskBrushModal({
   onClose: () => void;
 }) {
   const authority = usePlaygroundAuthority();
+  const authorityKey = JSON.stringify(authority);
   const titleId = useId();
   const displayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const strokeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const undoStackRef = useRef<ImageData[]>([]);
   const drawingRef = useRef(false);
   const lastPointRef = useRef<{ x: number; y: number } | null>(null);
+  const activeRef = useRef(true);
+  const saveAbortRef = useRef<AbortController | null>(null);
+  const saveAttemptRef = useRef(0);
 
   const [dimensions, setDimensions] = useState<{ width: number; height: number }>({
     width: DEFAULT_MASK_SIZE,
@@ -258,9 +266,25 @@ export function MaskBrushModal({
     renderPreview(false);
   }
 
+  useEffect(() => {
+    activeRef.current = open;
+    return () => {
+      activeRef.current = false;
+      saveAttemptRef.current += 1;
+      saveAbortRef.current?.abort();
+      saveAbortRef.current = null;
+    };
+  }, [open, authorityKey]);
+
   async function handleSave() {
     const stroke = strokeCanvasRef.current;
     if (!stroke || saving) return;
+    const controller = new AbortController();
+    saveAbortRef.current?.abort();
+    saveAbortRef.current = controller;
+    const attempt = ++saveAttemptRef.current;
+    const isStale = () =>
+      !activeRef.current || controller.signal.aborted || saveAttemptRef.current !== attempt;
     setError('');
     setSaving(true);
     try {
@@ -285,21 +309,31 @@ export function MaskBrushModal({
           else reject(new Error('Could not encode mask PNG.'));
         }, 'image/png');
       });
+      if (isStale()) return;
       const file = new File([blob], 'mask.png', { type: 'image/png' });
       const uploaded = await uploadFileToWorkspaceAssets(file, {
+        signal: controller.signal,
         authority,
         expectedMedia: 'image',
       });
+      if (isStale()) {
+        revokeLocalPreviewUrl(uploaded.previewUrl);
+        return;
+      }
       onComplete(uploaded);
       onClose();
     } catch (cause) {
+      if (isStale()) return;
       if (isCanvasSecurityError(cause)) {
         setCorsNotice(CORS_MASK_NOTICE);
       } else {
         setError(cause instanceof Error ? cause.message : 'Could not save mask.');
       }
     } finally {
-      setSaving(false);
+      if (activeRef.current && saveAttemptRef.current === attempt) {
+        if (saveAbortRef.current === controller) saveAbortRef.current = null;
+        setSaving(false);
+      }
     }
   }
 

@@ -741,7 +741,7 @@ export function PlaygroundResult({
 
   const runFinalizeDraft = () => {
     if (!job) return;
-    const finalRequest = buildSeedanceDraftFinalizationRequest(job);
+    const finalRequest = buildSeedanceDraftFinalizationRequest(job, catalog);
     if (!finalRequest) return;
     if (onDraftFinalize) {
       onDraftFinalize(finalRequest);
@@ -842,7 +842,7 @@ export function PlaygroundResult({
   const quickChains = activeOutput
     ? quickChainActionsForOutput(activeOutput.mediaType, job.input.modelId, catalog)
     : [];
-  const canFinalizeDraft = isSeedanceDraftFinalizable(job);
+  const canFinalizeDraft = isSeedanceDraftFinalizable(job, catalog);
   const effectiveDraft = draft ?? job.input;
   const activeLinkUsable = activeOutput ? usableLink(activeOutput) : false;
   const canLightbox = Boolean(

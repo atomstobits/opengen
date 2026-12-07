@@ -377,6 +377,18 @@ describe('MaskBrushModal', () => {
       /useEffect\(\(\) => \{\s*if \(!open\) return;\s*renderPreview\(inverted\);\s*\}, \[open, inverted, renderPreview\]\);/,
     );
   });
+
+  it('aborts and invalidates pending mask saves when the modal closes or workspace authority changes', async () => {
+    const source = await readFile(
+      resolve(import.meta.dirname, '../apps/web/app/mask-brush-modal.tsx'),
+      'utf8',
+    );
+    expect(source).toContain('const authorityKey = JSON.stringify(authority);');
+    expect(source).toContain('const saveAbortRef = useRef<AbortController | null>(null);');
+    expect(source).toContain('saveAbortRef.current?.abort();');
+    expect(source).toContain('signal: controller.signal,');
+    expect(source).toContain('revokeLocalPreviewUrl(uploaded.previewUrl);');
+  });
 });
 
 describe('AudioRecorderControl', () => {

@@ -61,6 +61,7 @@ export function AudioRecorderControl({
   disabled?: boolean;
 }) {
   const authority = usePlaygroundAuthority();
+  const authorityKey = JSON.stringify(authority);
   const [mounted, setMounted] = useState(false);
   const [supported, setSupported] = useState(false);
   const [phase, setPhase] = useState<'idle' | 'recording' | 'preview' | 'uploading'>('idle');
@@ -75,6 +76,7 @@ export function AudioRecorderControl({
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startedAtRef = useRef(0);
   const uploadAbortRef = useRef<AbortController | null>(null);
+  const uploadAttemptRef = useRef(0);
   const mountedRef = useRef(true);
   const attemptIdRef = useRef(0);
   const requestingRef = useRef(false);
@@ -254,6 +256,14 @@ export function AudioRecorderControl({
     setPhase('idle');
   }
 
+  useEffect(() => {
+    return () => {
+      uploadAttemptRef.current += 1;
+      uploadAbortRef.current?.abort();
+      uploadAbortRef.current = null;
+    };
+  }, [authorityKey]);
+
   async function useRecording() {
     if (!recordedBlob || phase !== 'preview') return;
     setError('');
@@ -261,6 +271,7 @@ export function AudioRecorderControl({
     const controller = new AbortController();
     uploadAbortRef.current?.abort();
     uploadAbortRef.current = controller;
+    const uploadAttempt = ++uploadAttemptRef.current;
     try {
       const mimeType = normalizeRecordedAudioMimeType(recordedBlob.type);
       const file = new File([recordedBlob], recordingFilenameForMime(mimeType), {
@@ -271,7 +282,11 @@ export function AudioRecorderControl({
         authority,
         expectedMedia: 'audio',
       });
-      if (!mountedRef.current || controller.signal.aborted) {
+      if (
+        !mountedRef.current ||
+        controller.signal.aborted ||
+        uploadAttemptRef.current !== uploadAttempt
+      ) {
         revokeLocalPreviewUrl(uploaded.previewUrl);
         return;
       }
@@ -282,7 +297,12 @@ export function AudioRecorderControl({
       setElapsedMs(0);
       setPhase('idle');
     } catch (cause) {
-      if (!mountedRef.current || controller.signal.aborted) return;
+      if (
+        !mountedRef.current ||
+        controller.signal.aborted ||
+        uploadAttemptRef.current !== uploadAttempt
+      )
+        return;
       setError(cause instanceof Error ? cause.message : 'Could not upload audio recording.');
       setPhase('preview');
     }
