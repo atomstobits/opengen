@@ -556,20 +556,27 @@ export function PlaygroundResult({
   const [actionBusy, setActionBusy] = useState('');
   const [actionError, setActionError] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const onChainActionRef = useRef(onChainAction);
-  onChainActionRef.current = onChainAction;
-  const onReuseRef = useRef(onReuse);
-  onReuseRef.current = onReuse;
-  const onExtractLastFrameRef = useRef(onExtractLastFrame);
-  onExtractLastFrameRef.current = onExtractLastFrame;
-
+  const mountedRef = useRef(true);
   const jobId = job?.id ?? '';
   const outputCount = job?.outputs.length ?? 0;
+  const draftVersion = JSON.stringify(draft ?? job?.input ?? null);
+  const latestJobIdRef = useRef(jobId);
+  latestJobIdRef.current = jobId;
+  const latestDraftVersionRef = useRef(draftVersion);
+  latestDraftVersionRef.current = draftVersion;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     setSelectedOutputIdx(0);
     setLightboxOpen(false);
     setActionError('');
+    setActionBusy('');
   }, [jobId]);
 
   useEffect(() => {
@@ -639,6 +646,8 @@ export function PlaygroundResult({
 
   const runQuickChain = async (action: QuickChainAction, output: OutputAsset, slot: number) => {
     if (!job || actionBusy) return;
+    const startJobId = job.id;
+    const startDraftVersion = latestDraftVersionRef.current;
     const baseDraft = draft ?? job.input;
     const eligibleProbe = buildQuickChainDraft({
       catalog,
@@ -656,12 +665,19 @@ export function PlaygroundResult({
     setActionError('');
     try {
       const asset = await registerJobOutputAsOwnedAsset({
-        sourceJobId: job.id,
+        sourceJobId: startJobId,
         outputIndex: slot,
         expectedMediaPrefix: `${action.mediaType}/`,
         recoveryNamespace: resultKey ?? `studio:${job.workspaceId}`,
         expectedHeaders,
       });
+      if (
+        !mountedRef.current ||
+        latestJobIdRef.current !== startJobId ||
+        latestDraftVersionRef.current !== startDraftVersion
+      ) {
+        return;
+      }
       const nextRequest = buildQuickChainDraft({
         catalog,
         draft: baseDraft,
@@ -673,9 +689,9 @@ export function PlaygroundResult({
           `No destination route for ${action.label} matches your current ${describeRoutingRestrictions(baseDraft.routing)}. Update routing restrictions before chaining.`,
         );
       }
-      const lineageNote = `Private parent job ${job.id}, output ${slot + 1}. Owned input ${asset.assetKey}${asset.expiresAt ? ` expires ${asset.expiresAt}` : ''}.`;
-      if (onChainActionRef.current) {
-        onChainActionRef.current(
+      const lineageNote = `Private parent job ${startJobId}, output ${slot + 1}. Owned input ${asset.assetKey}${asset.expiresAt ? ` expires ${asset.expiresAt}` : ''}.`;
+      if (onChainAction) {
+        onChainAction(
           nextRequest,
           lineageNote,
           {
@@ -684,22 +700,26 @@ export function PlaygroundResult({
           },
           action.targetModelId,
         );
-      } else if (onReuseRef.current) {
-        onReuseRef.current(nextRequest, slot, lineageNote, {
+      } else if (onReuse) {
+        onReuse(nextRequest, slot, lineageNote, {
           assetKey: asset.assetKey,
           expiresAt: asset.expiresAt,
         });
       }
     } catch (cause) {
+      if (!mountedRef.current || latestJobIdRef.current !== startJobId) return;
       setActionError(cause instanceof Error ? cause.message : 'Quick-chain failed.');
     } finally {
-      setActionBusy('');
+      if (mountedRef.current && latestJobIdRef.current === startJobId) {
+        setActionBusy('');
+      }
     }
   };
 
   const runExtractLastFrame = async (output: OutputAsset, slot: number) => {
     if (!job || actionBusy || !usableLink(output)) return;
     const sourceJobId = job.id;
+    const startDraftVersion = latestDraftVersionRef.current;
     setActionBusy('extract-frame');
     setActionError('');
     try {
@@ -707,12 +727,18 @@ export function PlaygroundResult({
         videoUrl: output.url,
         expectedHeaders,
       });
-      if (onExtractLastFrameRef.current) {
-        onExtractLastFrameRef.current({
+      if (!mountedRef.current || latestJobIdRef.current !== sourceJobId) {
+        return;
+      }
+      if (onExtractLastFrame) {
+        onExtractLastFrame({
           ...extracted,
           outputIndex: slot,
           sourceJobId,
         });
+        return;
+      }
+      if (latestDraftVersionRef.current !== startDraftVersion) {
         return;
       }
       const baseDraft = draft ?? job.input;
@@ -725,23 +751,26 @@ export function PlaygroundResult({
         },
       };
       const lineageNote = `Extracted last frame from job ${sourceJobId}, output ${slot + 1}. Owned input ${extracted.assetKey}.`;
-      if (onChainActionRef.current) {
-        onChainActionRef.current(
+      if (onChainAction) {
+        onChainAction(
           nextRequest,
           lineageNote,
           { assetKey: extracted.assetKey, expiresAt: extracted.expiresAt },
           baseDraft.modelId,
         );
-      } else if (onReuseRef.current) {
-        onReuseRef.current(nextRequest, slot, lineageNote, {
+      } else if (onReuse) {
+        onReuse(nextRequest, slot, lineageNote, {
           assetKey: extracted.assetKey,
           expiresAt: extracted.expiresAt,
         });
       }
     } catch (cause) {
+      if (!mountedRef.current || latestJobIdRef.current !== sourceJobId) return;
       setActionError(cause instanceof Error ? cause.message : CORS_FRAME_EXPORT_MESSAGE);
     } finally {
-      setActionBusy('');
+      if (mountedRef.current && latestJobIdRef.current === sourceJobId) {
+        setActionBusy('');
+      }
     }
   };
 

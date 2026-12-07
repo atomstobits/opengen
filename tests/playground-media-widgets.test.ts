@@ -466,5 +466,12 @@ describe('AudioRecorderControl', () => {
     );
     expect(controlsSource).toContain('const onChangeRef = useRef(onChange);');
     expect(controlsSource).toContain('onChangeRef.current(next.length ? next : undefined);');
+
+    const resultSource = await readFile(
+      resolve(import.meta.dirname, '../apps/web/app/playground-result.tsx'),
+      'utf8',
+    );
+    expect(resultSource).toContain('latestDraftVersionRef.current !== startDraftVersion');
+    expect(resultSource).not.toContain('onChainActionRef');
   });
 });
