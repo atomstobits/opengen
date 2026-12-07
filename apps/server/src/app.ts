@@ -696,7 +696,7 @@ export async function buildApp(options: AppOptions = {}) {
   await registerMcp(app, {
     billingAvailable,
     oauthEnabled,
-    signInEnabled: oidcEnabled,
+    signInEnabled: oidcEnabled && Boolean(options.engine?.mcpOAuth),
     publicUrl,
     env: runtimeEnv,
     extensions: options.extensions,

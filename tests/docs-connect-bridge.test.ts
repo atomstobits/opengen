@@ -121,8 +121,10 @@ describe('zero-auth MCP & docs -> account bridge', () => {
     expect(composed).toContain('idempotencyKey');
   });
 
-  it('exports OPENGEN_API_URL for both opengen login and opengen doctor on custom origins', () => {
-    expect(buildCliLoginCommand('https://opengen.dev')).toBe('opengen login && opengen doctor');
+  it('always exports OPENGEN_API_URL for both hosted and custom origins in CLI login commands', () => {
+    expect(buildCliLoginCommand('https://opengen.dev')).toBe(
+      "export OPENGEN_API_URL='https://opengen.dev'\nopengen login && opengen doctor",
+    );
     expect(buildCliLoginCommand('https://media.example.com/')).toBe(
       "export OPENGEN_API_URL='https://media.example.com'\nopengen login && opengen doctor",
     );
@@ -131,7 +133,7 @@ describe('zero-auth MCP & docs -> account bridge', () => {
     );
   });
 
-  it('switches lead copy, client hints, and composed prompts to API-key/bootstrap guidance when sign-in is disabled', () => {
+  it('switches lead copy, client hints, and composed prompts to scoped API-key guidance when sign-in is disabled', () => {
     const customOrigin = 'https://media.example.com';
     const mcpDoc = getDocBySlug('mcp')!;
 
@@ -157,14 +159,18 @@ describe('zero-auth MCP & docs -> account bridge', () => {
       false,
     );
     expect(basePrompt).toContain(`Browser sign-in is disabled on ${customOrigin}`);
+    expect(basePrompt).toContain(`POST ${customOrigin}/v1/keys`);
+    expect(basePrompt).toContain('cannot authorize MCP OAuth consent');
     expect(basePrompt).toContain(`${customOrigin}/docs/guides/self-hosting`);
 
     for (const slug of ['claude', 'claude-code', 'chatgpt', 'codex', 'cursor', 'cli'] as const) {
       const option = getQuickClientOption(slug, customOrigin, false)!;
       expect(option.hint).toContain('disabled');
       expect(option.hint).toContain('/app/keys');
+      expect(option.hint).toContain('POST /v1/keys');
       expect(option.hint).not.toContain('Creates your workspace');
       expect(option.hint).not.toContain('complete browser OAuth sign-in');
+      expect(option.hint).not.toContain('(or operator bootstrap)');
 
       const composed = composeClientAgentPrompt(
         slug,
@@ -174,6 +180,7 @@ describe('zero-auth MCP & docs -> account bridge', () => {
       );
       expect(composed).toContain(`browser sign-in is disabled on ${customOrigin}`);
       expect(composed).toContain(`${customOrigin}/app/keys`);
+      expect(composed).toContain(`POST ${customOrigin}/v1/keys`);
       expect(composed).toContain(`${customOrigin}/docs/guides/self-hosting`);
       expect(composed).toContain('Page instructions:');
     }
@@ -215,15 +222,17 @@ describe('zero-auth MCP & docs -> account bridge', () => {
     expect(mcpMd).toContain('/app/keys');
     expect(mcpMd).toContain(`export OPENGEN_API_URL="${origin}"`);
     expect(mcpMd).toContain('/docs/guides/self-hosting');
+    expect(mcpMd).toContain(`POST ${origin}/v1/keys`);
 
     const quickstartMd = renderDocPageMarkdown(quickstartDoc!, origin);
     expect(quickstartMd).toContain(`${origin}/mcp`);
     expect(quickstartMd).toContain(`${origin}/mcp/readonly`);
     expect(quickstartMd).toContain('/auth/login?returnTo=%2Fapp%2Fkeys');
     expect(quickstartMd).toContain('/app/keys');
+    expect(quickstartMd).toContain('required for the raw HTTP');
   });
 
-  it('advertises OAuth 2.1 browser sign-in in /mcp/readonly initialize instructions only when sign-in is enabled', async () => {
+  it('advertises OAuth 2.1 browser sign-in in /mcp/readonly initialize instructions only when both sign-in and MCP OAuth store are enabled', async () => {
     const initPayload = {
       jsonrpc: '2.0',
       id: 1,
@@ -235,59 +244,74 @@ describe('zero-auth MCP & docs -> account bridge', () => {
       },
     };
 
-    const noSignInApp = await buildApp({
-      publicUrl: origin,
-      env: { NODE_ENV: 'test' },
-    });
-    try {
-      const initRes = await noSignInApp.inject({
-        method: 'POST',
-        url: '/mcp/readonly',
-        headers: { 'content-type': 'application/json', accept: 'application/json' },
-        payload: initPayload,
-      });
-      expect(initRes.statusCode).toBe(200);
-      const instructions =
-        (initRes.json() as { result?: { instructions?: string } }).result?.instructions ?? '';
-      expect(instructions).toContain(`${origin}/mcp`);
-      expect(instructions).toContain(`${origin}/docs/clients`);
-      expect(instructions).toContain(`${origin}/app/keys`);
-      expect(instructions).not.toContain('browser sign-in');
-      expect(instructions).not.toContain('creates a free workspace');
-    } finally {
-      await noSignInApp.close();
-    }
+    const readInstructions = async (app: Awaited<ReturnType<typeof buildApp>>) => {
+      try {
+        const initRes = await app.inject({
+          method: 'POST',
+          url: '/mcp/readonly',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          payload: initPayload,
+        });
+        expect(initRes.statusCode).toBe(200);
+        return (
+          (initRes.json() as { result?: { instructions?: string } }).result?.instructions ?? ''
+        );
+      } finally {
+        await app.close();
+      }
+    };
 
-    const signInApp = await buildApp({
-      publicUrl: origin,
-      env: { NODE_ENV: 'test' },
-      extensions: [
-        {
-          id: 'test-sign-in',
-          authExtension: {
-            getProviders: () => ({ github: true }),
+    const noSignIn = await readInstructions(
+      await buildApp({
+        publicUrl: origin,
+        env: { NODE_ENV: 'test' },
+      }),
+    );
+    expect(noSignIn).toContain(`${origin}/mcp`);
+    expect(noSignIn).toContain(`${origin}/docs/clients`);
+    expect(noSignIn).toContain(`${origin}/app/keys`);
+    expect(noSignIn).not.toContain('browser sign-in');
+    expect(noSignIn).not.toContain('creates a free workspace');
+
+    const signInWithoutOAuthStore = await readInstructions(
+      await buildApp({
+        publicUrl: origin,
+        env: { NODE_ENV: 'test' },
+        extensions: [
+          {
+            id: 'test-sign-in-no-store',
+            authExtension: {
+              getProviders: () => ({ github: true }),
+            },
           },
-        },
-      ],
-    });
-    try {
-      const initRes = await signInApp.inject({
-        method: 'POST',
-        url: '/mcp/readonly',
-        headers: { 'content-type': 'application/json', accept: 'application/json' },
-        payload: initPayload,
-      });
-      expect(initRes.statusCode).toBe(200);
-      const instructions =
-        (initRes.json() as { result?: { instructions?: string } }).result?.instructions ?? '';
-      expect(instructions).toContain(`${origin}/mcp`);
-      expect(instructions).toContain('OAuth 2.1');
-      expect(instructions).toContain('browser sign-in');
-      expect(instructions).toContain('BYOK');
-      expect(instructions).toContain(`${origin}/docs/clients`);
-      expect(instructions).toContain(`${origin}/app/keys`);
-    } finally {
-      await signInApp.close();
-    }
+        ],
+      }),
+    );
+    expect(signInWithoutOAuthStore).toContain(`${origin}/mcp`);
+    expect(signInWithoutOAuthStore).toContain(`${origin}/app/keys`);
+    expect(signInWithoutOAuthStore).not.toContain('browser sign-in');
+    expect(signInWithoutOAuthStore).not.toContain('creates a free workspace');
+
+    const signInWithOAuthStore = await readInstructions(
+      await buildApp({
+        publicUrl: origin,
+        env: { NODE_ENV: 'test' },
+        engine: { mcpOAuth: { issuer: origin } as never } as never,
+        extensions: [
+          {
+            id: 'test-sign-in',
+            authExtension: {
+              getProviders: () => ({ github: true }),
+            },
+          },
+        ],
+      }),
+    );
+    expect(signInWithOAuthStore).toContain(`${origin}/mcp`);
+    expect(signInWithOAuthStore).toContain('OAuth 2.1');
+    expect(signInWithOAuthStore).toContain('browser sign-in');
+    expect(signInWithOAuthStore).toContain('BYOK');
+    expect(signInWithOAuthStore).toContain(`${origin}/docs/clients`);
+    expect(signInWithOAuthStore).toContain(`${origin}/app/keys`);
   });
 });

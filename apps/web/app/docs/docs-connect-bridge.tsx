@@ -25,10 +25,7 @@ interface QuickClientOption {
 
 export function buildCliLoginCommand(origin: string, signInEnabled = true): string {
   const cleanOrigin = origin.replace(/\/$/, '');
-  const exportUrlLine =
-    cleanOrigin === 'https://opengen.dev'
-      ? ''
-      : `export OPENGEN_API_URL='${cleanOrigin.replace(/'/g, "'\\''")}'\n`;
+  const exportUrlLine = `export OPENGEN_API_URL='${cleanOrigin.replace(/'/g, "'\\''")}'\n`;
   if (!signInEnabled) {
     return `${exportUrlLine}export OPENGEN_API_KEY='og_sk_...'\nopengen doctor`;
   }
@@ -48,7 +45,7 @@ const QUICK_CLIENTS: readonly QuickClientOption[] = [
     hint: (signInEnabled) =>
       signInEnabled
         ? 'Customize → Connectors → Add custom connector with OAuth (DCR). Creates your workspace in one browser step.'
-        : 'Browser sign-in is disabled on this gateway — add this /mcp URL and authorize consent with an existing scoped API key from /app/keys (or operator bootstrap).',
+        : 'Browser sign-in is disabled on this gateway — add this /mcp URL and authorize consent with a scoped workspace API key (mint one via /app/keys or POST /v1/keys; bootstrap tokens cannot authorize consent).',
   },
   {
     slug: 'claude-code',
@@ -63,7 +60,7 @@ const QUICK_CLIENTS: readonly QuickClientOption[] = [
     hint: (signInEnabled) =>
       signInEnabled
         ? 'Then run claude mcp login opengen to complete browser OAuth sign-in and workspace consent.'
-        : 'Browser sign-in is disabled on this gateway — register the server, then authorize consent with an existing scoped API key from /app/keys (or operator bootstrap).',
+        : 'Browser sign-in is disabled on this gateway — register the server, then authorize consent with a scoped workspace API key (mint one via /app/keys or POST /v1/keys; bootstrap tokens cannot authorize consent).',
   },
   {
     slug: 'chatgpt',
@@ -73,7 +70,7 @@ const QUICK_CLIENTS: readonly QuickClientOption[] = [
     hint: (signInEnabled) =>
       signInEnabled
         ? 'Plugins → Add custom MCP server → select OAuth (DCR) and approve workspace consent.'
-        : 'Browser sign-in is disabled on this gateway — add this /mcp URL and authorize consent with an existing scoped API key from /app/keys (or operator bootstrap).',
+        : 'Browser sign-in is disabled on this gateway — add this /mcp URL and authorize consent with a scoped workspace API key (mint one via /app/keys or POST /v1/keys; bootstrap tokens cannot authorize consent).',
   },
   {
     slug: 'codex',
@@ -88,7 +85,7 @@ const QUICK_CLIENTS: readonly QuickClientOption[] = [
     hint: (signInEnabled) =>
       signInEnabled
         ? 'Registers the Streamable HTTP server and opens browser OAuth with read and generate scopes.'
-        : 'Browser sign-in is disabled on this gateway — approve consent using an existing scoped API key from /app/keys (or operator bootstrap) instead of browser login.',
+        : 'Browser sign-in is disabled on this gateway — approve consent using a scoped workspace API key (mint one via /app/keys or POST /v1/keys; bootstrap tokens cannot authorize consent).',
   },
   {
     slug: 'cursor',
@@ -103,17 +100,17 @@ const QUICK_CLIENTS: readonly QuickClientOption[] = [
     hint: (signInEnabled) =>
       signInEnabled
         ? 'Merge into your MCP config (URL-only) and let Cursor trigger OAuth in your browser.'
-        : 'Browser sign-in is disabled on this gateway — merge into your MCP config and authorize consent with an existing scoped API key from /app/keys.',
+        : 'Browser sign-in is disabled on this gateway — merge into your MCP config and authorize consent with a scoped workspace API key (mint one via /app/keys or POST /v1/keys; bootstrap tokens cannot authorize consent).',
   },
   {
     slug: 'cli',
     label: 'CLI',
-    copyLabel: (signInEnabled) => (signInEnabled ? 'Copy command' : 'Copy commands'),
+    copyLabel: () => 'Copy commands',
     code: (origin, signInEnabled) => buildCliLoginCommand(origin, signInEnabled),
     hint: (signInEnabled) =>
       signInEnabled
         ? 'Install @opengen-dev/cli on Node 22.12+, then sign in with browser PKCE OAuth.'
-        : 'Browser sign-in is disabled on this gateway — export an existing scoped og_sk_ key from /app/keys (or operator bootstrap) and run opengen doctor.',
+        : 'Browser sign-in is disabled on this gateway — mint a scoped og_sk_ workspace key via /app/keys or POST /v1/keys, export OPENGEN_API_KEY, and run opengen doctor.',
   },
 ];
 
@@ -186,7 +183,7 @@ export function resolveBridgeAgentPrompt(
   const cleanOrigin = origin.replace(/\/$/, '');
   const resolvedPagePrompt = resolveOriginPlaceholders(pageAgentPrompt, cleanOrigin).trim();
   if (signInEnabled) return resolvedPagePrompt;
-  return `Note: Browser sign-in is disabled on ${cleanOrigin}. Connect with an existing scoped workspace API key from ${cleanOrigin}/app/keys (or follow ${cleanOrigin}/docs/guides/self-hosting for OIDC / operator bootstrap) instead of browser OAuth sign-in.\n\n${resolvedPagePrompt}`;
+  return `Note: Browser sign-in is disabled on ${cleanOrigin}. First mint a scoped workspace API key (read, generate) via ${cleanOrigin}/app/keys or POST ${cleanOrigin}/v1/keys (using the operator MR_API_TOKEN — the bootstrap token itself cannot authorize MCP OAuth consent; see ${cleanOrigin}/docs/guides/self-hosting), then connect with that scoped key.\n\n${resolvedPagePrompt}`;
 }
 
 export function composeClientAgentPrompt(
@@ -204,8 +201,8 @@ export function composeClientAgentPrompt(
     const selfHostingUrl = `${cleanOrigin}/docs/guides/self-hosting`;
     const setupLine =
       client.slug === 'cli'
-        ? `Set up the OpenGen CLI following ${guideUrl} and ${selfHostingUrl}: browser sign-in is disabled on ${cleanOrigin}, so export OPENGEN_API_URL=${cleanOrigin} and an existing scoped workspace API key (OPENGEN_API_KEY from ${cleanOrigin}/app/keys or operator bootstrap), then run opengen doctor.`
-        : `Set up OpenGen in ${client.name} following ${guideUrl} and ${selfHostingUrl}: browser sign-in is disabled on ${cleanOrigin}, so connect to ${cleanOrigin}/mcp and authorize workspace consent using an existing scoped API key from ${cleanOrigin}/app/keys (or operator bootstrap), then verify workspace access.`;
+        ? `Set up the OpenGen CLI following ${guideUrl} and ${selfHostingUrl}: browser sign-in is disabled on ${cleanOrigin}, so first mint a scoped workspace API key (read, generate) via ${cleanOrigin}/app/keys or POST ${cleanOrigin}/v1/keys, export OPENGEN_API_URL=${cleanOrigin} and OPENGEN_API_KEY, then run opengen doctor.`
+        : `Set up OpenGen in ${client.name} following ${guideUrl} and ${selfHostingUrl}: browser sign-in is disabled on ${cleanOrigin}, so first mint a scoped workspace API key (read, generate) via ${cleanOrigin}/app/keys or POST ${cleanOrigin}/v1/keys (bootstrap tokens cannot authorize MCP OAuth consent), connect to ${cleanOrigin}/mcp and authorize consent with that scoped key, then verify workspace access.`;
     return `${setupLine}\n\nPage instructions:\n${resolvedPagePrompt}`;
   }
   const setupLine = agentSetupPrompt(client, cleanOrigin).trim();
@@ -430,12 +427,14 @@ export function DocsConnectBridge({
           <div className={styles.actionBar}>
             <div className={styles.primaryActions}>
               <CopyButton
+                key={activeCode}
                 text={activeCode}
                 label={activeCopyLabel}
                 className={styles.primaryCopyBtn}
               />
               {activeClient && activeClientPrompt && (
                 <CopyButton
+                  key={activeClientPrompt}
                   text={activeClientPrompt}
                   label={`Copy ${activeClient.label} prompt`}
                   className={styles.secondaryPromptBtn}
