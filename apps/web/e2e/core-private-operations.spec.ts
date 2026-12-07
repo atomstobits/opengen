@@ -680,9 +680,15 @@ for (const width of [1440, 390]) {
         await page.goto('/app#members');
         await page.getByRole('button', { name: 'Invite member', exact: true }).click();
         const inviteDialog = page.getByRole('dialog', { name: 'Invite member', exact: true });
-        await inviteDialog
-          .getByLabel('Member ID or subject', { exact: true })
-          .fill('must-not-invite-in-another-workspace');
+        await expect(inviteDialog).toBeVisible();
+        const emailField = inviteDialog.getByLabel('Email address', { exact: true });
+        if ((await emailField.count()) > 0) {
+          await emailField.fill('must-not-invite@example.invalid');
+        } else {
+          await inviteDialog
+            .getByLabel('Member ID or subject', { exact: true })
+            .fill('must-not-invite-in-another-workspace');
+        }
         await staleManagementWrite(
           page,
           f,
