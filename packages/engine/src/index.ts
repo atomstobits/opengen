@@ -281,6 +281,7 @@ export const CORE_LEGACY_MIGRATION_NAMES = [
   '043.sql',
   '044.sql',
   '045.sql',
+  '046.sql',
 ] as const;
 
 export async function readCoreMigrationFile(name: string): Promise<string> {
@@ -292,7 +293,7 @@ export async function listFutureCoreMigrationNames(): Promise<string[]> {
   return entries
     .filter((name) => {
       const match = /^(\d{3,})\.sql$/.exec(name);
-      return match !== null && Number(match[1]) >= 46;
+      return match !== null && Number(match[1]) >= 47;
     })
     .sort((a, b) => Number(a.slice(0, -4)) - Number(b.slice(0, -4)));
 }
@@ -475,6 +476,7 @@ interface JobRow {
   deployment_snapshot: Deployment;
   status: JobStatus;
   upstream_id: string | null;
+  provider_draft_id?: string | null;
   outputs: Job['outputs'];
   error: string | null;
   reserved_micros: string;
@@ -1744,9 +1746,22 @@ export class Engine {
     )
       return [];
     const firstFrameVerified = await this.qualificationFrameMatches(workspaceId, scopeInput);
-    const previousUpstreamId = input.previousJobId
-      ? ((await this.internalJob(workspaceId, input.previousJobId))?.upstreamId ?? undefined)
-      : undefined;
+    let previousUpstreamId: string | undefined;
+    if (input.previousJobId) {
+      previousUpstreamId =
+        (await this.internalJob(workspaceId, input.previousJobId))?.upstreamId ?? undefined;
+    } else if (input.input.draftJobId) {
+      const previousDraft = await this.privateJobRow(workspaceId, input.input.draftJobId);
+      if (
+        previousDraft &&
+        previousDraft.status === 'succeeded' &&
+        previousDraft.input.modelId === 'bytedance/seedance-2.5' &&
+        previousDraft.input.input.draft === true &&
+        previousDraft.provider_draft_id
+      ) {
+        previousUpstreamId = previousDraft.provider_draft_id;
+      }
+    }
     const ids = new Set(
       input.billing === 'byok'
         ? []
@@ -1837,6 +1852,32 @@ export class Engine {
         throw new EngineError(
           'continuation_route_mismatch',
           'Continue on the original deployment; cross-provider continuation is not supported.',
+        );
+      input = { ...input, routeId: previousRouteId };
+    }
+    if (input.input.draftJobId) {
+      const previous = await this.privateJobRow(workspaceId, input.input.draftJobId);
+      if (!previous || previous.status !== 'succeeded' || !previous.provider_draft_id)
+        throw new EngineError(
+          'invalid_continuation',
+          'Draft finalization requires a completed generation in this workspace with a provider draft ID.',
+        );
+      if (
+        input.modelId !== 'bytedance/seedance-2.5' ||
+        previous.input.modelId !== 'bytedance/seedance-2.5' ||
+        previous.input.input.draft !== true
+      )
+        throw new EngineError(
+          'invalid_continuation',
+          'Draft finalization is only supported for completed bytedance/seedance-2.5 draft jobs.',
+        );
+      const previousRouteId =
+        resolveCatalogRoute(this.catalog, previous.route_snapshot.id)?.route.id ??
+        previous.route_snapshot.id;
+      if (input.routeId && input.routeId !== previousRouteId)
+        throw new EngineError(
+          'continuation_route_mismatch',
+          'Finalize on the original deployment; cross-provider draft finalization is not supported.',
         );
       input = { ...input, routeId: previousRouteId };
     }
@@ -2626,12 +2667,12 @@ export class Engine {
     if (
       !firstRoute ||
       !secondRoute ||
-      firstRoute.modelId === secondRoute.modelId ||
+      firstRoute.id === secondRoute.id ||
       ![firstRoute, secondRoute].every((route) => route.operations.includes('text-to-image'))
     )
       throw new EngineError(
         'incompatible_comparison',
-        'Choose two different exact models with text-to-image routes.',
+        'Choose two different exact text-to-image routes.',
         422,
       );
 
@@ -4489,8 +4530,15 @@ export class Engine {
           : pendingCancelDispatch
             ? 0
             : this.pollIntervalMs;
+      const persistedDraftId =
+        status === 'succeeded' &&
+        typeof result.providerDraftId === 'string' &&
+        result.providerDraftId.trim().length > 0 &&
+        result.providerDraftId.trim().length <= 8192
+          ? result.providerDraftId.trim()
+          : null;
       const updated = await client.query<JobRow>(
-        `UPDATE mr_jobs SET status=$2,outputs=$3,error=$4,failure_category=$7,delivery_status=COALESCE($8,delivery_status),delivery_errors=COALESCE($9,delivery_errors),billing_poll_pending=$10,execution_progress=$11,execution_error=$12,execution_timings=COALESCE($13,execution_timings),cancellation_state=$14,lease_until=NULL,
+        `UPDATE mr_jobs SET status=$2,outputs=$3,error=$4,failure_category=$7,delivery_status=COALESCE($8,delivery_status),delivery_errors=COALESCE($9,delivery_errors),billing_poll_pending=$10,execution_progress=$11,execution_error=$12,execution_timings=COALESCE($13,execution_timings),cancellation_state=$14,provider_draft_id=COALESCE($15,provider_draft_id),lease_until=NULL,
          completed_at=CASE WHEN $5 THEN now() ELSE completed_at END,
          next_poll_at=now()+($6 * interval '1 millisecond'),updated_at=now() WHERE id=$1 RETURNING *`,
         [
@@ -4510,6 +4558,7 @@ export class Engine {
           JSON.stringify(observationError),
           mergedTimings ? JSON.stringify(mergedTimings) : null,
           nextCancellationState,
+          persistedDraftId,
         ],
       );
       if (isTerminal) await this.ownedAssets?.releaseJobPins(client, workspaceId, id);
@@ -4926,10 +4975,25 @@ export class Engine {
           forDispatch: true,
           jobId: candidate.id,
         });
-        previousUpstreamId = candidate.input.previousJobId
-          ? ((await this.internalJob(candidate.workspace_id, candidate.input.previousJobId))
-              ?.upstreamId ?? undefined)
-          : undefined;
+        if (candidate.input.previousJobId) {
+          previousUpstreamId =
+            (await this.internalJob(candidate.workspace_id, candidate.input.previousJobId))
+              ?.upstreamId ?? undefined;
+        } else if (candidate.input.input.draftJobId) {
+          const previousDraft = await this.privateJobRow(
+            candidate.workspace_id,
+            candidate.input.input.draftJobId,
+          );
+          if (
+            previousDraft &&
+            previousDraft.status === 'succeeded' &&
+            previousDraft.input.modelId === 'bytedance/seedance-2.5' &&
+            previousDraft.input.input.draft === true &&
+            previousDraft.provider_draft_id
+          ) {
+            previousUpstreamId = previousDraft.provider_draft_id;
+          }
+        }
       } catch {
         // An outage may cross a deadline. Close a never-submitted expired job
         // before rescheduling; neither path manufactures unknown acceptance.

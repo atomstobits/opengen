@@ -115,7 +115,90 @@ function routeChoice(catalog: Catalog, route: Route) {
 
 type Choice = ReturnType<typeof routeChoice>;
 
-export function PrivateComparison({ catalog }: { catalog: Catalog }) {
+export interface ComparisonPrefill {
+  hasPrefill: boolean;
+  prompt?: string;
+  routeIds?: [string, string];
+  settingsNote?: string;
+}
+
+export function parseComparisonPrefillSearch(
+  search: string,
+  catalog: Catalog,
+  fallbackRoutes: readonly string[] = [],
+): ComparisonPrefill {
+  const normalizedSearch = search.startsWith('?') ? search.slice(1) : search;
+  if (!normalizedSearch) return { hasPrefill: false };
+  const params = new URLSearchParams(normalizedSearch);
+  const rawPrompt = params.get('prompt');
+  const rawRoutes = params.get('routes');
+  const rawSettings = params.get('settings');
+  const prompt =
+    rawPrompt !== null && rawPrompt.trim().length > 0
+      ? rawPrompt.trim().slice(0, 32_000)
+      : undefined;
+  const parsedRoutes = (rawRoutes ?? '')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map((entry) => resolveCatalogRoute(catalog, entry)?.route.id ?? entry);
+  let routeIds: [string, string] | undefined;
+  if (parsedRoutes.length >= 2) {
+    routeIds = [parsedRoutes[0]!, parsedRoutes[1]!];
+  } else if (parsedRoutes.length === 1) {
+    const first = parsedRoutes[0]!;
+    const second = fallbackRoutes.find((id) => id && id !== first) ?? '';
+    routeIds = [first, second];
+  }
+  const settingsNote =
+    rawSettings !== null && rawSettings.trim().length > 0 ? rawSettings.trim() : undefined;
+  const hasPrefill = Boolean(prompt !== undefined || routeIds !== undefined);
+  return {
+    hasPrefill,
+    ...(prompt !== undefined ? { prompt } : {}),
+    ...(routeIds !== undefined ? { routeIds } : {}),
+    ...(settingsNote !== undefined ? { settingsNote } : {}),
+  };
+}
+
+export function shouldAutoRestoreSavedComparisonRun({
+  pending,
+  legacyPending,
+  search,
+}: {
+  pending: unknown;
+  legacyPending: unknown;
+  search: string;
+}): boolean {
+  if (pending || legacyPending) return false;
+  const normalizedSearch = search.startsWith('?') ? search.slice(1) : search;
+  if (!normalizedSearch) return true;
+  const params = new URLSearchParams(normalizedSearch);
+  const hasPrompt = Boolean(params.get('prompt')?.trim());
+  const hasRoutes = Boolean(
+    params
+      .get('routes')
+      ?.split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean).length,
+  );
+  return !hasPrompt && !hasRoutes;
+}
+
+export function areComparisonRoutesDistinct(
+  first?: { route: { id: string } },
+  second?: { route: { id: string } },
+): boolean {
+  return Boolean(first && second && first.route.id !== second.route.id);
+}
+
+export function PrivateComparison({
+  catalog,
+  initialSearch,
+}: {
+  catalog: Catalog;
+  initialSearch?: string;
+}) {
   const [session, setSession] = useState<BrowserSession>(
     () => readCachedBrowserSession() ?? { authenticated: false },
   );
@@ -151,6 +234,7 @@ export function PrivateComparison({ catalog }: { catalog: Catalog }) {
           context={context}
           choices={choices}
           active={active}
+          initialSearch={initialSearch}
         />
       )}
       {active && context && !context.scopes.includes('read') && (
@@ -160,25 +244,39 @@ export function PrivateComparison({ catalog }: { catalog: Catalog }) {
   );
 }
 
-function ComparisonWorkspace({
+export function ComparisonWorkspace({
   catalog,
   context,
   choices,
   active,
+  initialSearch,
 }: {
   catalog: Catalog;
   context: RecoveryContext;
   choices: Choice[];
   active: boolean;
+  initialSearch?: string;
 }) {
   const canonicalRouteId = (id?: string) =>
     (id ? resolveCatalogRoute(catalog, id)?.route.id : undefined) ?? id;
   const defaultRouteIds: [string, string] = [
     choices[0]?.route.id ?? '',
-    choices.find((choice) => choice.route.modelId !== choices[0]?.route.modelId)?.route.id ?? '',
+    choices.find((choice) => choice.route.modelId !== choices[0]?.route.modelId)?.route.id ??
+      choices.find((choice) => choice.route.id !== choices[0]?.route.id)?.route.id ??
+      '',
   ];
-  const [prompt, setPrompt] = useState('');
-  const [routeIds, setRouteIds] = useState(defaultRouteIds);
+  const initialPrefill = parseComparisonPrefillSearch(
+    initialSearch ?? (typeof window !== 'undefined' ? window.location.search : ''),
+    catalog,
+    choices.map((choice) => choice.route.id),
+  );
+  const [prompt, setPrompt] = useState(initialPrefill.prompt ?? '');
+  const [routeIds, setRouteIds] = useState<[string, string]>(
+    initialPrefill.routeIds ?? defaultRouteIds,
+  );
+  const [settingsNote, setSettingsNote] = useState<string | null>(
+    initialPrefill.settingsNote ?? null,
+  );
   const [run, setRun] = useState<ComparisonRun | null>(null);
   const [history, setHistory] = useState<ComparisonSummary[]>([]);
   const [busy, setBusy] = useState('');
@@ -297,6 +395,13 @@ function ComparisonWorkspace({
     let pending: PendingComparisonSubmission | null = null;
     let legacyPending: string | null = null;
     let savedRunId: string | null = null;
+    const currentSearch =
+      initialSearch ?? (typeof window !== 'undefined' ? window.location.search : '');
+    const urlPrefill = parseComparisonPrefillSearch(
+      currentSearch,
+      catalog,
+      choices.map((choice) => choice.route.id),
+    );
     try {
       const raw = sessionStorage.getItem(recoveryKey(context, 'comparison-submission'));
       pending = readRecovery(sessionStorage, context, 'comparison-submission', isPendingSubmission);
@@ -318,7 +423,13 @@ function ComparisonWorkspace({
         setPrompt(pending.prompt);
         setRouteIds(pending.routeIds);
       } else if (!legacyPending) {
-        savedRunId = localStorage.getItem(namespace);
+        if (urlPrefill.hasPrefill) {
+          if (urlPrefill.prompt !== undefined) setPrompt(urlPrefill.prompt);
+          if (urlPrefill.routeIds !== undefined) setRouteIds(urlPrefill.routeIds);
+          if (urlPrefill.settingsNote !== undefined) setSettingsNote(urlPrefill.settingsNote);
+        } else {
+          savedRunId = localStorage.getItem(namespace);
+        }
       }
     } catch {
       setRecoveryBlocked(true);
@@ -652,9 +763,7 @@ function ComparisonWorkspace({
   const selected = routeIds.map((id) =>
     choices.find((item) => item.route.id === canonicalRouteId(id)),
   );
-  const distinct = Boolean(
-    selected[0] && selected[1] && selected[0].route.modelId !== selected[1].route.modelId,
-  );
+  const distinct = areComparisonRoutesDistinct(selected[0], selected[1]);
   const combinedListedMicros =
     distinct && selected[0]?.rate && selected[1]?.rate
       ? selected[0].rate.usdMicros + selected[1].rate.usdMicros
@@ -673,6 +782,11 @@ function ComparisonWorkspace({
             Each route uses its own rendering defaults. This mode uses workspace credits and
             supports text-to-image with a shared prompt.
           </p>
+          {settingsNote && (
+            <p className={styles.note} data-testid="comparison-settings-note">
+              <strong>Playground settings:</strong> <code>{settingsNote}</code>
+            </p>
+          )}
           <fieldset disabled={Boolean(busy) || restoring}>
             <legend className={styles.srOnly}>Comparison settings</legend>
             <label className={styles.field} htmlFor="comparison-prompt">
@@ -736,7 +850,9 @@ function ComparisonWorkspace({
             {busy === 'run' ? 'Running comparison…' : 'Run comparison'}
           </button>
           {!distinct && (
-            <p className={styles.note}>Choose two different exact models with priced routes.</p>
+            <p className={styles.note}>
+              Choose two different exact routes with priced text-to-image support.
+            </p>
           )}
           {!authorized && (
             <p className={styles.note}>This session needs generation access to run a comparison.</p>

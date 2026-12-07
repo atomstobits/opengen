@@ -14,6 +14,7 @@ const extensions = new Map([
   ['audio/flac', 'flac'],
   ['audio/mp4', 'm4a'],
   ['audio/webm', 'weba'],
+  ['application/pdf', 'pdf'],
 ]);
 export function inputMediaExtension(mediaType: string): string | undefined {
   return extensions.get(mediaType);
@@ -283,6 +284,16 @@ function flac(bytes: Buffer): boolean {
   }
   return false;
 }
+function pdf(bytes: Buffer): boolean {
+  return (
+    bytes.length >= 5 &&
+    bytes[0] === 0x25 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x44 &&
+    bytes[3] === 0x46 &&
+    bytes[4] === 0x2d
+  );
+}
 export function detectInputMediaType(value: Uint8Array): string | null {
   if (!value.byteLength || value.byteLength > maxInputBytes) return null;
   const bytes = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
@@ -293,6 +304,7 @@ export function detectInputMediaType(value: Uint8Array): string | null {
   if (mpeg(bytes)) return 'audio/mpeg';
   if (ogg(bytes)) return 'audio/ogg';
   if (flac(bytes)) return 'audio/flac';
+  if (pdf(bytes)) return 'application/pdf';
   return mp4(bytes) ?? webm(bytes);
 }
 export function inspectInputBytes(

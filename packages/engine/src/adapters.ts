@@ -75,6 +75,8 @@ export interface ProviderResult {
   supplierCostMicros?: number | null;
   /** Private typed observation from a trusted adapter. The engine checks the attempt binding. */
   costEvidence?: AdapterCostEvidence;
+  /** Private provider-issued draft continuation token (e.g. fal Seedance 2.5 draft_id); never projected to public Job DTOs. */
+  providerDraftId?: string | null;
 }
 
 export interface ProviderCancelResult {
@@ -287,6 +289,8 @@ export function createAlibabaAdapter(
     'references',
     'audio',
     'seed',
+    'promptExpansion',
+    'thinking',
     'promptExtend',
     'watermark',
     'count',
@@ -306,6 +310,8 @@ export function createAlibabaAdapter(
     const args = context.input.input;
     const issue = adapterInputIssue(context, fields);
     if (issue) return issue;
+    if (args.promptExpansion !== undefined && typeof args.promptExpansion !== 'boolean')
+      return 'Wan promptExpansion must be boolean.';
     if ((args.prompt ?? '').length > 20000)
       return 'Wan prompt exceeds 20,000 characters; it will not be truncated.';
     if (!['480p', '720p', '1080p'].includes(args.resolution?.toLowerCase() ?? ''))
@@ -390,6 +396,7 @@ export function createAlibabaAdapter(
           url: assetUrl(reference.asset),
         })),
       ];
+      const promptExtend = args.promptExpansion ?? args.promptExtend;
       let response: Response;
       try {
         response = await request(`${auth.base}/services/aigc/video-generation/video-synthesis`, {
@@ -417,7 +424,8 @@ export function createAlibabaAdapter(
                     : args.aspectRatio,
               audio: args.audio ?? true,
               ...(args.seed === undefined ? {} : { seed: args.seed }),
-              ...(args.promptExtend === undefined ? {} : { prompt_extend: args.promptExtend }),
+              ...(promptExtend === undefined ? {} : { prompt_extend: promptExtend }),
+              ...(args.thinking === undefined ? {} : { enable_thinking: args.thinking }),
               ...(args.watermark === undefined ? {} : { watermark: args.watermark }),
             },
           }),

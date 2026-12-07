@@ -160,6 +160,7 @@ describe.skipIf(!databaseUrl)('OSS core two-stream migrations and SQL compatibil
       expect(applied).toContain('043.sql');
       expect(applied).toContain('044.sql');
       expect(applied).toContain('045.sql');
+      expect(applied).toContain('046.sql');
       expect(applied).not.toContain('040.sql');
 
       const eeTables = (

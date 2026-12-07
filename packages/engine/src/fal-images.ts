@@ -378,11 +378,11 @@ function fluxKleinImageSize(
   const tier = (args.resolution ?? '1K').toUpperCase();
   if (!['1K', '2K', '4K'].includes(tier)) return null;
   if (operation === 'text-to-image' && args.aspectRatio === 'source') return null;
+  if (operation === 'image-edit' && args.aspectRatio === 'source')
+    return args.resolution === undefined || tier === '1K' ? 'omit' : null;
   if (
     operation === 'image-edit' &&
-    (args.aspectRatio === undefined ||
-      args.aspectRatio === 'auto' ||
-      args.aspectRatio === 'source') &&
+    (args.aspectRatio === undefined || args.aspectRatio === 'auto') &&
     (args.resolution === undefined || tier === '1K')
   )
     return 'omit';
@@ -455,6 +455,7 @@ export function falImageFields(id: string): readonly (keyof GenerationArguments)
     'size',
     ...(endpoint.legacyV4 ? ['seed' as const] : ['watermark' as const]),
     ...(endpoint.backgroundModes?.length ? ['background' as const] : []),
+    ...(id.startsWith('bytedance/seedream/v5/pro/') ? ['promptExpansion' as const] : []),
   ];
 }
 
@@ -472,15 +473,20 @@ export function falImageInput(
   const fields = falImageFields(modelId);
   const issue = adapterInputIssue(context, fields);
   if (issue) return { error: issue };
-  const typeIssue = referenceTypeIssue(input);
+  const allowDoc = modelId === 'google/nano-banana-2.1/edit';
+  const typeIssue = referenceTypeIssue(input, allowDoc ? ['image', 'document'] : ['image']);
   if (typeIssue) return { error: typeIssue };
-  const references = referenceUrls(input);
+  const references = referenceUrls(input, 'image');
+  const docRefs = allowDoc ? referenceUrls(input, 'document') : [];
+  if (docRefs.length > 1)
+    return { error: 'Nano Banana 2.1 edit supports at most 1 PDF document reference.' };
+  const totalReferences = references.length + docRefs.length;
   if (
-    references.length > endpoint.maxReferences ||
-    (input.operation === 'image-edit' && references.length < 1)
+    totalReferences > endpoint.maxReferences ||
+    (input.operation === 'image-edit' && totalReferences < 1)
   )
     return {
-      error: `This endpoint requires ${input.operation === 'image-edit' ? '1–' : ''}${endpoint.maxReferences} image references; none are dropped.`,
+      error: `This endpoint requires ${input.operation === 'image-edit' ? '1–' : ''}${endpoint.maxReferences} ${allowDoc ? 'image or document' : 'image'} references; none are dropped.`,
     };
   const maxCount =
     endpoint.kind === 'gpt' || endpoint.kind === 'minimax-image'
@@ -545,7 +551,7 @@ export function falImageInput(
     num_images: args.count ?? 1,
     ...(endpoint.legacyV4 ? {} : { output_format: args.outputFormat ?? 'png' }),
     sync_mode: false,
-    ...(input.operation === 'image-edit' ? { image_urls: references } : {}),
+    ...(input.operation === 'image-edit' && references.length ? { image_urls: references } : {}),
   };
 
   if (endpoint.kind === 'nano-banana') {
@@ -585,6 +591,7 @@ export function falImageInput(
         ...(isLite ? {} : { enable_web_search: args.grounding ?? false }),
         ...(args.seed === undefined ? {} : { seed: args.seed }),
         ...(args.systemPrompt === undefined ? {} : { system_prompt: args.systemPrompt }),
+        ...(docRefs[0] ? { pdf_url: docRefs[0] } : {}),
         limit_generations: true,
       },
     };
@@ -731,6 +738,10 @@ export function falImageInput(
     args.outputFormat !== 'png'
   )
     return { error: 'Seedream transparent output requires PNG.' };
+  if (modelId.startsWith('bytedance/seedream/v5/pro/') && args.promptExpansion !== undefined) {
+    if (args.promptExpansion !== 'standard' && args.promptExpansion !== 'fast')
+      return { error: 'Seedream 5.0 Pro prompt expansion supports standard or fast.' };
+  }
   const dimensions = seedreamImageSize(args, {
     tiers: endpoint.tiers ?? stdSeedream.tiers,
     minPixels: endpoint.minPixels ?? stdSeedream.minPixels,
@@ -754,6 +765,9 @@ export function falImageInput(
         : { watermark: args.watermark ?? true }),
       enable_safety_checker: true,
       ...(args.background ? { background: args.background } : {}),
+      ...(modelId.startsWith('bytedance/seedream/v5/pro/') && args.promptExpansion !== undefined
+        ? { enhance_prompt_mode: args.promptExpansion }
+        : {}),
     },
   };
 }

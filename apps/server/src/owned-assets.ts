@@ -25,7 +25,7 @@ export const assetListQuerySchema = z
     state: z
       .enum(['prepared', 'uploading', 'processing', 'ready', 'failed', 'expired', 'deleted'])
       .optional(),
-    mediaTypePrefix: z.enum(['image/', 'video/', 'audio/']).optional(),
+    mediaTypePrefix: z.enum(['image/', 'video/', 'audio/', 'application/pdf']).optional(),
     limit: z.number().int().min(1).max(100).optional(),
     cursor: z.string().min(1).max(2048).optional(),
   })

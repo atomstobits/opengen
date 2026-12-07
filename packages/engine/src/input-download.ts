@@ -40,6 +40,7 @@ const accept = [
   'audio/flac',
   'audio/mp4',
   'audio/webm',
+  'application/pdf',
 ].join(',');
 
 function failure(code: string, message: string): InputImportError {

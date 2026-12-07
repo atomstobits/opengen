@@ -6,6 +6,7 @@ import type {
   Catalog,
   GenerateInput,
   GenerationArguments,
+  Job,
   Operation,
   OutputAsset,
   Route,
@@ -21,6 +22,16 @@ type Destination = {
   label: string;
   type: 'image' | 'video' | 'audio';
 };
+
+export type QuickChainAction = {
+  id: 'edit-image' | 'animate-video' | 'upscale' | 'remove-bg' | 'extend-video' | 'edit-video';
+  label: string;
+  operation: Operation;
+  field: 'firstFrame' | 'sourceVideo' | 'references';
+  mediaType: 'image' | 'video';
+  targetModelId: string;
+};
+
 export function reuseDestinations(
   modelId: string,
   routes: Route[],
@@ -80,6 +91,334 @@ export function reuseDestinations(
       });
     return destinations;
   });
+}
+
+function findQuickChainModel(
+  catalog: Catalog,
+  preferredModelId: string,
+  operation: Operation,
+  requiredField: 'firstFrame' | 'sourceVideo' | 'references',
+  mediaType: 'image' | 'video',
+  explicitDefaultModelId?: string,
+): string | null {
+  const supports = (modelId: string) => {
+    const activeRoutes = getModelRoutes(modelId, catalog).filter(
+      (route) => route.status !== 'retired' && route.operations.includes(operation),
+    );
+    if (!activeRoutes.length) return false;
+    const def = getGenerationDefinition(modelId, operation);
+    if (!def) return false;
+    const fields = new Set([...def.commonArguments, ...def.modelSpecificArguments]);
+    if (!fields.has(requiredField)) return false;
+    if (requiredField === 'firstFrame') return def.capabilities.frames.first;
+    if (requiredField === 'references')
+      return def.capabilities.references.types.includes(mediaType);
+    return true;
+  };
+  if (supports(preferredModelId)) return preferredModelId;
+  if (explicitDefaultModelId && supports(explicitDefaultModelId)) return explicitDefaultModelId;
+  return catalog.models.find((m) => supports(m.id))?.id ?? null;
+}
+
+export function quickChainActionsForOutput(
+  outputMediaType: string,
+  sourceModelId: string,
+  catalog: Catalog,
+): QuickChainAction[] {
+  const actions: QuickChainAction[] = [];
+  if (outputMediaType.startsWith('image/')) {
+    const editModel = findQuickChainModel(
+      catalog,
+      sourceModelId,
+      'image-edit',
+      'references',
+      'image',
+    );
+    if (editModel) {
+      actions.push({
+        id: 'edit-image',
+        label: 'Edit image',
+        operation: 'image-edit',
+        field: 'references',
+        mediaType: 'image',
+        targetModelId: editModel,
+      });
+    }
+    const videoModel = findQuickChainModel(
+      catalog,
+      sourceModelId,
+      'image-to-video',
+      'firstFrame',
+      'image',
+      'bytedance/seedance-2.5',
+    );
+    if (videoModel) {
+      actions.push({
+        id: 'animate-video',
+        label: 'Animate to video',
+        operation: 'image-to-video',
+        field: 'firstFrame',
+        mediaType: 'image',
+        targetModelId: videoModel,
+      });
+    }
+    const upscaleModel = findQuickChainModel(
+      catalog,
+      sourceModelId,
+      'image-upscale',
+      'references',
+      'image',
+      'clarity/clarity-upscaler',
+    );
+    if (upscaleModel) {
+      actions.push({
+        id: 'upscale',
+        label: 'Upscale',
+        operation: 'image-upscale',
+        field: 'references',
+        mediaType: 'image',
+        targetModelId: upscaleModel,
+      });
+    }
+    const removeBgModel = findQuickChainModel(
+      catalog,
+      sourceModelId,
+      'background-remove',
+      'references',
+      'image',
+      'bria/remove-background',
+    );
+    if (removeBgModel) {
+      actions.push({
+        id: 'remove-bg',
+        label: 'Remove background',
+        operation: 'background-remove',
+        field: 'references',
+        mediaType: 'image',
+        targetModelId: removeBgModel,
+      });
+    }
+  } else if (outputMediaType.startsWith('video/')) {
+    const extendModel = findQuickChainModel(
+      catalog,
+      sourceModelId,
+      'video-extend',
+      'sourceVideo',
+      'video',
+      'bytedance/seedance-2.5',
+    );
+    if (extendModel) {
+      actions.push({
+        id: 'extend-video',
+        label: 'Extend video',
+        operation: 'video-extend',
+        field: 'sourceVideo',
+        mediaType: 'video',
+        targetModelId: extendModel,
+      });
+    }
+    const editVideoModel = findQuickChainModel(
+      catalog,
+      sourceModelId,
+      'video-edit',
+      'sourceVideo',
+      'video',
+      'bytedance/seedance-2.5',
+    );
+    if (editVideoModel) {
+      actions.push({
+        id: 'edit-video',
+        label: 'Edit video',
+        operation: 'video-edit',
+        field: 'sourceVideo',
+        mediaType: 'video',
+        targetModelId: editVideoModel,
+      });
+    }
+  }
+  return actions;
+}
+
+export async function registerJobOutputAsOwnedAsset({
+  sourceJobId,
+  outputIndex,
+  expectedMediaPrefix,
+  recoveryNamespace,
+  expectedHeaders,
+  fetchFn = fetch,
+}: {
+  sourceJobId: string;
+  outputIndex: number;
+  expectedMediaPrefix: 'image/' | 'video/' | 'audio/';
+  recoveryNamespace: string;
+  expectedHeaders: Record<string, string>;
+  fetchFn?: typeof fetch;
+}): Promise<{ assetKey: string; expiresAt: string | null; mediaType: string }> {
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(JSON.stringify([recoveryNamespace, sourceJobId, outputIndex])),
+  );
+  const key = `browser-reuse-${Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+  const response = await fetchFn('/api/assets', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'idempotency-key': key, ...expectedHeaders },
+    body: JSON.stringify({ source: 'job_output', sourceJobId, outputIndex }),
+  });
+  const body = await response.json();
+  if (!response.ok) {
+    throw new Error(
+      typeof body?.error === 'string'
+        ? body.error
+        : (body?.error?.message ?? 'This output is unavailable for owned input reuse.'),
+    );
+  }
+  const asset = body.data ?? body;
+  if (
+    asset.state !== 'ready' ||
+    typeof asset.assetKey !== 'string' ||
+    !asset.assetKey ||
+    asset.assetKey.length > 300 ||
+    typeof asset.mediaType !== 'string' ||
+    !asset.mediaType.startsWith(expectedMediaPrefix) ||
+    asset.deletionPending !== false ||
+    (asset.expiresAt !== null &&
+      (typeof asset.expiresAt !== 'string' ||
+        !Number.isFinite(Date.parse(asset.expiresAt)) ||
+        Date.parse(asset.expiresAt) <= Date.now()))
+  ) {
+    throw new Error(
+      `Owned input is ${asset.state ?? 'unverified'}. It cannot be used until ready and unexpired.`,
+    );
+  }
+  return {
+    assetKey: asset.assetKey,
+    expiresAt: asset.expiresAt ?? null,
+    mediaType: asset.mediaType,
+  };
+}
+
+export function buildQuickChainDraft({
+  catalog,
+  draft,
+  action,
+  assetKey,
+}: {
+  catalog: Catalog;
+  draft: GenerateInput;
+  action: QuickChainAction;
+  assetKey: string;
+}): GenerateInput | null {
+  const model = catalog.models.find((entry) => entry.id === action.targetModelId);
+  if (!model) return null;
+  const routes = getModelRoutes(model.id, catalog).filter((route) => route.status !== 'retired');
+  const candidates = eligibleReuseRoutes(
+    model,
+    routes,
+    catalog.deployments,
+    draft,
+    action.operation,
+  );
+  const routePool = candidates.length
+    ? candidates
+    : routes.filter((route) => route.operations.includes(action.operation));
+  const sameModel = model.id === draft.modelId;
+  const sameOperation = sameModel && draft.operation === action.operation;
+  const base = sameModel
+    ? draft
+    : initialPlaygroundRequest(model, routePool, undefined, action.operation);
+  const { maxCostMicros: _baseMaxCost, routeId: _previousRoute, ...cleanBase } = base;
+  const baseInput = sameModel
+    ? { ...getGenerationDefinition(model.id, action.operation)?.defaults, ...draft.input }
+    : { ...base.input };
+  if (action.operation === 'background-remove') {
+    delete baseInput.prompt;
+  } else if (!sameModel && draft.input.prompt !== undefined) {
+    baseInput.prompt = draft.input.prompt;
+  }
+  // Clean mutually exclusive media fields when transitioning across operation categories.
+  if (action.field === 'references') {
+    delete baseInput.firstFrame;
+    delete baseInput.lastFrame;
+    delete baseInput.sourceVideo;
+    baseInput.references = [{ type: action.mediaType, asset: { assetKey } }];
+  } else if (action.field === 'firstFrame') {
+    delete baseInput.references;
+    delete baseInput.sourceVideo;
+    delete baseInput.mask;
+    baseInput.firstFrame = { assetKey };
+  } else if (action.field === 'sourceVideo') {
+    delete baseInput.firstFrame;
+    delete baseInput.lastFrame;
+    delete baseInput.references;
+    delete baseInput.mask;
+    baseInput.sourceVideo = { assetKey };
+  }
+  const pinnedRoute =
+    sameOperation && draft.routeId && routePool.some((route) => route.id === draft.routeId)
+      ? draft.routeId
+      : undefined;
+  const next: GenerateInput = {
+    ...cleanBase,
+    modelId: model.id,
+    operation: action.operation,
+    input: baseInput,
+    ...(pinnedRoute ? { routeId: pinnedRoute } : {}),
+    billing: draft.billing ?? cleanBase.billing,
+    ...(!pinnedRoute && draft.maxCostMicros !== undefined
+      ? { maxCostMicros: draft.maxCostMicros }
+      : {}),
+    routing: { ...(draft.routing ?? cleanBase.routing), fallback: false },
+  };
+  if (!sameOperation) delete next.previousJobId;
+  return next;
+}
+
+export function isSeedanceDraftFinalizable(job: Job): boolean {
+  return (
+    job.input.modelId === 'bytedance/seedance-2.5' &&
+    job.input.input.draft === true &&
+    job.status === 'succeeded'
+  );
+}
+
+export function buildSeedanceDraftFinalizationRequest(job: Job): GenerateInput | null {
+  if (!isSeedanceDraftFinalizable(job)) return null;
+  const { draft: _draftFlag, ...restInput } = job.input.input;
+  const operation = job.input.operation;
+  const input: GenerationArguments = {
+    ...restInput,
+    draftJobId: job.id,
+    resolution: '1080p',
+    ...(job.input.input.codec ? { codec: job.input.input.codec } : {}),
+  };
+  if (operation === 'image-to-video') {
+    delete input.references;
+    delete input.sourceVideo;
+    if (job.input.input.firstFrame) input.firstFrame = job.input.input.firstFrame;
+    if (job.input.input.lastFrame) input.lastFrame = job.input.input.lastFrame;
+  } else if (operation === 'reference-to-video') {
+    delete input.firstFrame;
+    delete input.lastFrame;
+    delete input.sourceVideo;
+    if (job.input.input.references) input.references = job.input.input.references;
+  } else if (operation === 'text-to-video') {
+    delete input.firstFrame;
+    delete input.lastFrame;
+    delete input.references;
+    delete input.sourceVideo;
+  }
+  const { maxCostMicros: _ignoredCap, ...restRequest } = job.input;
+  return {
+    ...restRequest,
+    modelId: 'bytedance/seedance-2.5',
+    operation,
+    input,
+    routeId: job.routeId,
+    routing: {
+      ...job.input.routing,
+      fallback: false,
+    },
+  };
 }
 
 /** Output URLs and storage keys never enter this registration request or canonical inputs. */
@@ -225,41 +564,14 @@ function ReuseAction({
     setBusy(true);
     setError('');
     try {
-      const digest = await crypto.subtle.digest(
-        'SHA-256',
-        new TextEncoder().encode(JSON.stringify([recoveryNamespace, sourceJobId, outputIndex])),
-      );
-      const key = `browser-reuse-${Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
-      const response = await fetch('/api/assets', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'idempotency-key': key, ...expectedHeaders },
-        body: JSON.stringify({ source: 'job_output', sourceJobId, outputIndex }),
+      const asset = await registerJobOutputAsOwnedAsset({
+        sourceJobId,
+        outputIndex,
+        expectedMediaPrefix: `${target.type}/`,
+        recoveryNamespace,
+        expectedHeaders,
       });
-      const body = await response.json();
       if (!active.current) return;
-      if (!response.ok)
-        throw new Error(
-          typeof body.error === 'string'
-            ? body.error
-            : (body.error?.message ?? 'This output is unavailable for owned input reuse.'),
-        );
-      const asset = body.data ?? body;
-      if (
-        asset.state !== 'ready' ||
-        typeof asset.assetKey !== 'string' ||
-        !asset.assetKey ||
-        asset.assetKey.length > 300 ||
-        typeof asset.mediaType !== 'string' ||
-        !asset.mediaType.startsWith(`${target.type}/`) ||
-        asset.deletionPending !== false ||
-        (asset.expiresAt !== null &&
-          (typeof asset.expiresAt !== 'string' ||
-            !Number.isFinite(Date.parse(asset.expiresAt)) ||
-            Date.parse(asset.expiresAt) <= Date.now()))
-      )
-        throw new Error(
-          `Owned input is ${asset.state ?? 'unverified'}. It cannot be used until ready and unexpired.`,
-        );
       const { routeId: previousRoute, ...base } = sameModel
         ? draft
         : initialPlaygroundRequest(model, candidates, routeId || undefined, target.operation);

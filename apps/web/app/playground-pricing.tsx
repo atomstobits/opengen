@@ -1,6 +1,10 @@
 'use client';
 
-import { expectedRateUnitsForModality, getPublishedRate } from '@media-router/catalog';
+import {
+  expectedRateUnitsForModality,
+  getPublishedRate,
+  planGeneration,
+} from '@media-router/catalog';
 import {
   resolveRouteUpstreamModelId,
   routeDurationsForOperation,
@@ -11,9 +15,12 @@ import {
   type GenerateInput,
   type Job,
   type Model,
+  type Operation,
   type Route,
+  type RouteMetrics,
 } from '@media-router/contracts';
-import { Icon } from './ui';
+import { getGenerationDefinition } from '@media-router/contracts/generation';
+import { hasCompletionSamples, Icon } from './ui';
 import { formatRouteLabel, routeIdentity } from './route-identity';
 export { routeIdentity };
 import { eligibleReuseRoutes } from './playground-request';
@@ -24,6 +31,398 @@ const usdFormatter = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 6,
 });
 export const usd = (micros: number) => `$${usdFormatter.format(micros / 1_000_000)}`;
+
+export function formatEstimatedCostUsd(micros: number): string {
+  const dollars = micros / 1_000_000;
+  const maxDecimals = micros > 0 && micros < 100 ? 6 : 4;
+  return `$${dollars.toLocaleString('en-US', {
+    minimumFractionDigits: 4,
+    maximumFractionDigits: maxDecimals,
+  })}`;
+}
+
+export interface PlaygroundCostSummary {
+  estimatedCostMicros: number | null;
+  selectedRouteId: string | null;
+  selectedProviderId: string | null;
+  selectedProviderName: string | null;
+  maxAlternativeMicros: number | null;
+  highestProviderId: string | null;
+  highestProviderName: string | null;
+  savingsPercent: number | null;
+  unpricedReason: string | null;
+}
+
+export function computePlaygroundCostSummary({
+  modelId,
+  operation,
+  route,
+  routes,
+  input,
+  catalog,
+  billing = 'managed',
+  routing,
+  maxCostMicros,
+  metrics,
+}: {
+  modelId: string;
+  operation: Operation;
+  route?: Route;
+  routes?: readonly Route[];
+  input: GenerateInput['input'];
+  catalog: Catalog;
+  billing?: GenerateInput['billing'];
+  routing?: GenerateInput['routing'];
+  maxCostMicros?: number;
+  metrics?: RouteMetrics[];
+}): PlaygroundCostSummary {
+  const pool = (routes ?? catalog.routes).filter(
+    (entry) => entry.modelId === modelId && entry.status !== 'retired',
+  );
+  const executableRouteIds = pool
+    .filter((entry) => entry.adapter !== null)
+    .map((entry) => entry.id);
+  const providerName = (providerId?: string | null) =>
+    providerId
+      ? (catalog.providers.find((provider) => provider.id === providerId)?.name ?? providerId)
+      : null;
+
+  const definition = getGenerationDefinition(modelId, operation);
+  const needsProbePrompt =
+    operation !== 'text-to-speech' &&
+    !input.prompt?.trim() &&
+    (!definition || definition.promptRequired || definition.commonArguments.includes('prompt'));
+  const effectiveInput: GenerateInput['input'] = needsProbePrompt
+    ? { ...input, prompt: 'Cost estimate probe' }
+    : input;
+
+  const baseRequest: GenerateInput = {
+    modelId,
+    operation,
+    input: effectiveInput,
+    ...(route ? { routeId: route.id } : {}),
+    ...(routing ? { routing } : {}),
+    ...(billing ? { billing } : {}),
+    ...(maxCostMicros !== undefined ? { maxCostMicros } : {}),
+  };
+
+  let plan: ReturnType<typeof planGeneration> | null = null;
+  let comparisonPlan: ReturnType<typeof planGeneration> | null = null;
+  let planError: string | null = null;
+  try {
+    plan = planGeneration(baseRequest, { executableRouteIds, metrics });
+    comparisonPlan = route
+      ? planGeneration({ ...baseRequest, routeId: undefined }, { executableRouteIds, metrics })
+      : plan;
+  } catch (cause) {
+    planError = cause instanceof Error ? cause.message : 'Unpriced mode';
+  }
+
+  if (!plan) {
+    return {
+      estimatedCostMicros: null,
+      selectedRouteId: route?.id ?? null,
+      selectedProviderId: null,
+      selectedProviderName: null,
+      maxAlternativeMicros: null,
+      highestProviderId: null,
+      highestProviderName: null,
+      savingsPercent: null,
+      unpricedReason: planError,
+    };
+  }
+
+  const selectedCandidate =
+    (plan.selectedRouteId
+      ? plan.candidates.find((candidate) => candidate.routeId === plan.selectedRouteId)
+      : undefined) ??
+    (route ? plan.candidates.find((candidate) => candidate.routeId === route.id) : undefined) ??
+    plan.candidates.find(
+      (candidate) =>
+        candidate.estimatedCostMicros !== null && (candidate.issues?.length ?? 0) === 0,
+    ) ??
+    null;
+
+  const estimatedCostMicros = selectedCandidate?.estimatedCostMicros ?? null;
+  const selectedProviderId = selectedCandidate?.providerId ?? null;
+  const selectedProviderName = providerName(selectedProviderId);
+
+  const alternativePool = (comparisonPlan?.candidates ?? plan.candidates).filter(
+    (candidate) =>
+      candidate.routeId !== selectedCandidate?.routeId &&
+      candidate.estimatedCostMicros !== null &&
+      (candidate.issues?.length ?? 0) === 0,
+  );
+
+  alternativePool.sort((left, right) => {
+    const costDiff = right.estimatedCostMicros! - left.estimatedCostMicros!;
+    if (costDiff !== 0) return costDiff;
+    const leftDiffProvider = left.providerId !== selectedProviderId ? 1 : 0;
+    const rightDiffProvider = right.providerId !== selectedProviderId ? 1 : 0;
+    return rightDiffProvider - leftDiffProvider;
+  });
+
+  const highestAlt = alternativePool[0] ?? null;
+  const maxAlternativeMicros = highestAlt?.estimatedCostMicros ?? null;
+  const highestProviderId = highestAlt?.providerId ?? null;
+  const highestProviderName = providerName(highestProviderId);
+
+  const savingsPercent =
+    estimatedCostMicros !== null &&
+    maxAlternativeMicros !== null &&
+    maxAlternativeMicros > estimatedCostMicros
+      ? Math.round(((maxAlternativeMicros - estimatedCostMicros) / maxAlternativeMicros) * 100)
+      : null;
+
+  return {
+    estimatedCostMicros,
+    selectedRouteId: selectedCandidate?.routeId ?? null,
+    selectedProviderId,
+    selectedProviderName,
+    maxAlternativeMicros,
+    highestProviderId,
+    highestProviderName,
+    savingsPercent: savingsPercent !== null && savingsPercent >= 1 ? savingsPercent : null,
+    unpricedReason:
+      estimatedCostMicros === null
+        ? (selectedCandidate?.reason ?? 'Unpriced mode — inspect route table')
+        : null,
+  };
+}
+
+export interface CompareCheapestFastestResult {
+  available: boolean;
+  mode: 'fastest' | 'alternate' | 'unavailable';
+  label: string;
+  title: string;
+  href: string | null;
+  cheapestRouteId: string | null;
+  fastestRouteId: string | null;
+  cheapestMicros: number | null;
+  fastestP50Ms: number | null;
+  sampledCount: number;
+}
+
+function summarizeCompareSettings(input: GenerateInput['input']): string {
+  const parts: string[] = [];
+  if (input.resolution) parts.push(input.resolution);
+  if (input.aspectRatio) parts.push(input.aspectRatio);
+  if (input.quality) parts.push(`quality=${input.quality}`);
+  if (typeof input.seed === 'number') parts.push(`seed=${input.seed}`);
+  return parts.join(' · ');
+}
+
+function buildCompareHref(
+  prompt: string,
+  firstRouteId: string,
+  secondRouteId: string,
+  settingsSummary: string,
+): string {
+  const params = new URLSearchParams();
+  params.set('prompt', prompt);
+  params.set('routes', `${firstRouteId},${secondRouteId}`);
+  if (settingsSummary) params.set('settings', settingsSummary);
+  return `/playground/compare?${params.toString()}`;
+}
+
+export function resolveCompareCheapestVsFastest({
+  modelId,
+  operation,
+  routes,
+  metrics,
+  input,
+  catalog,
+}: {
+  modelId: string;
+  operation: Operation;
+  routes?: readonly Route[];
+  metrics?: RouteMetrics[];
+  input: GenerateInput['input'];
+  catalog: Catalog;
+}): CompareCheapestFastestResult {
+  if (operation !== 'text-to-image') {
+    return {
+      available: false,
+      mode: 'unavailable',
+      label: 'Compare Cheapest vs. Fastest ↗',
+      title: 'Side-by-side comparison currently supports text-to-image routes.',
+      href: null,
+      cheapestRouteId: null,
+      fastestRouteId: null,
+      cheapestMicros: null,
+      fastestP50Ms: null,
+      sampledCount: 0,
+    };
+  }
+
+  const probePrompt = input.prompt?.trim() ? input.prompt : 'Comparison probe';
+  const planModelPricedT2I = (targetModelId: string, modelRoutes: readonly Route[]) => {
+    const active = modelRoutes.filter(
+      (entry) =>
+        entry.modelId === targetModelId &&
+        entry.status !== 'retired' &&
+        entry.adapter !== null &&
+        entry.operations.includes('text-to-image'),
+    );
+    if (!active.length) return [];
+    try {
+      const plan = planGeneration(
+        {
+          modelId: targetModelId,
+          operation: 'text-to-image',
+          input: { prompt: probePrompt, count: 1 },
+        },
+        { executableRouteIds: active.map((entry) => entry.id) },
+      );
+      return plan.candidates.filter(
+        (candidate) =>
+          candidate.estimatedCostMicros !== null && (candidate.issues?.length ?? 0) === 0,
+      );
+    } catch {
+      return [];
+    }
+  };
+
+  const activeRoutes = routes ?? catalog.routes;
+  const activePriced = planModelPricedT2I(modelId, activeRoutes);
+
+  const catalogT2IModelIds = [
+    ...new Set(
+      catalog.routes
+        .filter(
+          (entry) =>
+            entry.status !== 'retired' &&
+            entry.adapter !== null &&
+            entry.operations.includes('text-to-image'),
+        )
+        .map((entry) => entry.modelId),
+    ),
+  ];
+
+  const catalogPriced = catalogT2IModelIds
+    .flatMap((id) => planModelPricedT2I(id, catalog.routes))
+    .sort(
+      (left, right) =>
+        left.estimatedCostMicros! - right.estimatedCostMicros! ||
+        left.routeId.localeCompare(right.routeId),
+    );
+
+  const poolCandidates = activePriced.length >= 2 ? activePriced : catalogPriced;
+  const cheapestCandidate = activePriced[0] ?? catalogPriced[0] ?? null;
+
+  if (!cheapestCandidate || poolCandidates.length < 2) {
+    return {
+      available: false,
+      mode: 'unavailable',
+      label: 'Compare Cheapest vs. Fastest ↗',
+      title: 'Fastest route unavailable (insufficient latency metrics)',
+      href: null,
+      cheapestRouteId: cheapestCandidate?.routeId ?? null,
+      fastestRouteId: null,
+      cheapestMicros: cheapestCandidate?.estimatedCostMicros ?? null,
+      fastestP50Ms: null,
+      sampledCount: 0,
+    };
+  }
+
+  const poolIds = new Set(poolCandidates.map((candidate) => candidate.routeId));
+  const bestMetricByRoute = new Map<string, { routeId: string; p50CompletionMs: number }>();
+
+  for (const observation of metrics ?? []) {
+    if (!poolIds.has(observation.routeId)) continue;
+    if (
+      observation.configuration?.operation &&
+      observation.configuration.operation !== 'text-to-image'
+    ) {
+      continue;
+    }
+    if (
+      !hasCompletionSamples(observation) ||
+      observation.sampleCount < 5 ||
+      observation.succeeded < 5 ||
+      typeof observation.p50CompletionMs !== 'number'
+    ) {
+      continue;
+    }
+    const existing = bestMetricByRoute.get(observation.routeId);
+    if (!existing || observation.p50CompletionMs < existing.p50CompletionMs) {
+      bestMetricByRoute.set(observation.routeId, {
+        routeId: observation.routeId,
+        p50CompletionMs: observation.p50CompletionMs,
+      });
+    }
+  }
+
+  const measuredPool = [...bestMetricByRoute.values()].sort(
+    (left, right) =>
+      left.p50CompletionMs - right.p50CompletionMs || left.routeId.localeCompare(right.routeId),
+  );
+  const sampledCount = measuredPool.length;
+  const settingsSummary = summarizeCompareSettings(input);
+  const userPrompt = input.prompt ?? '';
+
+  if (sampledCount >= 2) {
+    const fastestDistinct = measuredPool.find(
+      (entry) => entry.routeId !== cheapestCandidate.routeId,
+    );
+    if (fastestDistinct) {
+      return {
+        available: true,
+        mode: 'fastest',
+        label: 'Compare Cheapest vs. Fastest ↗',
+        title: `Open ${cheapestCandidate.routeId} (cheapest) vs. ${fastestDistinct.routeId} (fastest measured ${Math.round(fastestDistinct.p50CompletionMs)}ms p50) in side-by-side comparison.`,
+        href: buildCompareHref(
+          userPrompt,
+          cheapestCandidate.routeId,
+          fastestDistinct.routeId,
+          settingsSummary,
+        ),
+        cheapestRouteId: cheapestCandidate.routeId,
+        fastestRouteId: fastestDistinct.routeId,
+        cheapestMicros: cheapestCandidate.estimatedCostMicros,
+        fastestP50Ms: fastestDistinct.p50CompletionMs,
+        sampledCount,
+      };
+    }
+  }
+
+  const alternateCandidate = poolCandidates.find(
+    (candidate) => candidate.routeId !== cheapestCandidate.routeId,
+  );
+  if (alternateCandidate) {
+    return {
+      available: true,
+      mode: 'alternate',
+      label: 'Compare Cheapest vs. Alternate ↗',
+      title:
+        'Fastest route unavailable (insufficient latency metrics); open cheapest vs. alternate priced route.',
+      href: buildCompareHref(
+        userPrompt,
+        cheapestCandidate.routeId,
+        alternateCandidate.routeId,
+        settingsSummary,
+      ),
+      cheapestRouteId: cheapestCandidate.routeId,
+      fastestRouteId: alternateCandidate.routeId,
+      cheapestMicros: cheapestCandidate.estimatedCostMicros,
+      fastestP50Ms: null,
+      sampledCount,
+    };
+  }
+
+  return {
+    available: false,
+    mode: 'unavailable',
+    label: 'Compare Cheapest vs. Fastest ↗',
+    title: 'Fastest route unavailable (insufficient latency metrics)',
+    href: null,
+    cheapestRouteId: cheapestCandidate.routeId,
+    fastestRouteId: null,
+    cheapestMicros: cheapestCandidate.estimatedCostMicros,
+    fastestP50Ms: null,
+    sampledCount,
+  };
+}
 
 type PublishedOutputRate = NonNullable<
   NonNullable<Route['publishedPricing']>['outputRates']
@@ -364,6 +763,7 @@ export function PlaygroundPricing({
   error,
   creditNotice,
   signInNotice,
+  metrics,
 }: {
   catalog: Catalog;
   model: Model;
@@ -388,6 +788,7 @@ export function PlaygroundPricing({
     hasDraft: boolean;
     onNavigate?: () => void;
   };
+  metrics?: RouteMetrics[];
 }) {
   const active = routes.find((entry) => entry.id === draft.routeId);
   const activeIdentity = active && routeIdentity(catalog, active, draft.operation, routes);
@@ -448,6 +849,28 @@ export function PlaygroundPricing({
         draft.operation,
       )
     : null;
+
+  const costSummary = computePlaygroundCostSummary({
+    modelId: model.id,
+    operation: draft.operation,
+    route: active,
+    routes,
+    input: draft.input,
+    catalog,
+    billing: draft.billing,
+    routing: draft.routing,
+    maxCostMicros: draft.maxCostMicros,
+    metrics,
+  });
+
+  const compareInfo = resolveCompareCheapestVsFastest({
+    modelId: model.id,
+    operation: draft.operation,
+    routes,
+    metrics,
+    input: draft.input,
+    catalog,
+  });
 
   const resolvedBillingHref =
     creditNotice?.billingHref === '/billing'
@@ -627,6 +1050,24 @@ export function PlaygroundPricing({
         <p className={styles.mobileStatus} role="status" aria-atomic="true">
           {error ? 'Review the request error above.' : mobileStatus}
         </p>
+
+        <div className={styles.costPillBar} aria-live="polite" data-testid="playground-cost-pill">
+          {costSummary.estimatedCostMicros !== null ? (
+            <>
+              <span className={styles.costPill}>
+                Est. {formatEstimatedCostUsd(costSummary.estimatedCostMicros)}
+              </span>
+              {costSummary.savingsPercent !== null && costSummary.highestProviderName && (
+                <span className={styles.savingsPill}>
+                  Save {costSummary.savingsPercent}% vs. {costSummary.highestProviderName}
+                </span>
+              )}
+            </>
+          ) : (
+            <span className={styles.costPillUnpriced}>Unpriced mode — inspect route table</span>
+          )}
+        </div>
+
         <div className={styles.actionRow}>
           {signInNotice ? (
             <a
@@ -659,6 +1100,32 @@ export function PlaygroundPricing({
             </button>
           )}
         </div>
+
+        {draft.operation === 'text-to-image' && (
+          <div className={styles.compareRow}>
+            {compareInfo.available && compareInfo.href ? (
+              <a
+                className={styles.compareAction}
+                href={compareInfo.href}
+                title={compareInfo.title}
+                data-testid="playground-compare-cheapest-fastest"
+              >
+                {compareInfo.label}
+              </a>
+            ) : (
+              <button
+                type="button"
+                className={styles.compareActionDisabled}
+                disabled
+                title={compareInfo.title}
+                data-testid="playground-compare-cheapest-fastest"
+              >
+                {compareInfo.label}
+              </button>
+            )}
+          </div>
+        )}
+
         <nav className={styles.jumps} aria-label="Playground sections">
           <a href="#playground-input">Input</a>
           <a href="#playground-pricing">Pricing</a>

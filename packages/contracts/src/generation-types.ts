@@ -44,7 +44,7 @@ export interface GenerationArguments {
   draftJobId?: string;
   codec?: 'auto' | 'H264' | 'H265';
   bitrateMode?: 'standard' | 'high';
-  promptExpansion?: boolean | 'disabled' | 'none' | 'balanced' | 'quality';
+  promptExpansion?: boolean | 'disabled' | 'none' | 'balanced' | 'quality' | 'standard' | 'fast';
   thinkingLevel?: 'minimal' | 'medium' | 'high';
   systemPrompt?: string;
   grounding?: boolean;

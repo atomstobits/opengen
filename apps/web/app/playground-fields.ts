@@ -1,7 +1,11 @@
+import { catalog as defaultCatalog } from '@media-router/catalog';
 import {
+  canonicalModelId,
   routeDurationsForOperation,
   routeResolutionsForOperation,
+  type Catalog,
   type GenerationArguments,
+  type GenerationCapabilities,
   type MediaReference,
   type Operation,
   type Route,
@@ -14,6 +18,16 @@ import {
 
 export type ArgumentName = keyof GenerationArguments;
 export type FieldSchema = Record<string, unknown>;
+export type SmartDurationConstraint = {
+  min: number;
+  max: number;
+  integer: boolean;
+  quickPills: number[];
+  discreteValues?: number[];
+  isUnionAcrossRoutes: boolean;
+  supportedRouteIdsByValue: Record<number, string[]>;
+  supportsAuto: boolean;
+};
 export type PlaygroundField = {
   name: ArgumentName;
   schema: FieldSchema;
@@ -22,6 +36,21 @@ export type PlaygroundField = {
   choices?: readonly (string | number | boolean)[];
   minimum?: number;
   maximum?: number;
+  description?: string;
+  label?: string;
+  placeholder?: string;
+  promptExpansionType?: 'boolean' | 'enum';
+  audioMode?: GenerationCapabilities['audio'];
+  durationConstraint?: SmartDurationConstraint;
+  voicePresets?: readonly string[];
+};
+export type FieldRouteCompatibility = {
+  supportedCount: number;
+  supportedRouteIds: string[];
+};
+export type ControlRouteCompatibility = {
+  totalEligible: number;
+  byField: Partial<Record<ArgumentName, FieldRouteCompatibility>>;
 };
 export type ReferencePromptTag = {
   /** 1-based position within the reference's media type (image, video, audio, document). */
@@ -42,6 +71,32 @@ export type AssetOperationShortcut = {
   label: string;
 };
 
+export const TTS_VOICE_PRESETS: Readonly<Record<string, readonly string[]>> = {
+  'openai/gpt-4o-mini-tts': [
+    'alloy',
+    'ash',
+    'ballad',
+    'coral',
+    'echo',
+    'fable',
+    'nova',
+    'onyx',
+    'sage',
+    'shimmer',
+    'verse',
+  ],
+  'minimax/speech-02-hd': [
+    'English_CalmWoman',
+    'English_expressive_narrator',
+    'English_Graceful_Lady',
+    'English_Gentleman',
+    'English_Friendly_Person',
+    'English_Deep_Voice_Man',
+    'English_Bright_Girl',
+    'English_Trustworthy_Man',
+  ],
+};
+
 const primary = new Set<ArgumentName>([
   'prompt',
   'firstFrame',
@@ -55,63 +110,441 @@ const primary = new Set<ArgumentName>([
   'audio',
 ]);
 
+/** Resolves duration constraints and discrete/continuous quick-pills for either a pinned route or Smart Routing. */
+export function resolveSmartDurationConstraint({
+  modelId,
+  operation,
+  catalog,
+  route,
+  routes,
+}: {
+  modelId: string;
+  operation: Operation;
+  catalog?: Pick<Catalog, 'routes'>;
+  route?: Route;
+  routes?: readonly Route[];
+}): SmartDurationConstraint | undefined {
+  const canonical = canonicalModelId(modelId);
+  const definition = getGenerationDefinition(canonical, operation);
+  const caps = definition?.capabilities.duration;
+  if (!caps) return undefined;
+
+  if (route) {
+    const falMax = canonical === 'minimax/h3-max' && route.adapter === 'fal';
+    const valid = [
+      ...new Set(
+        routeDurationsForOperation(route, operation).filter(
+          (value) => value >= caps.minimum && value <= caps.maximum,
+        ),
+      ),
+    ].sort((a, b) => a - b);
+    const supportedRouteIdsByValue: Record<number, string[]> = {};
+    for (const value of valid) supportedRouteIdsByValue[value] = [route.id];
+    return {
+      min: caps.minimum,
+      max: caps.maximum,
+      integer: caps.integer,
+      quickPills: valid,
+      discreteValues: !falMax && valid.length > 0 ? valid : undefined,
+      isUnionAcrossRoutes: false,
+      supportedRouteIdsByValue,
+      supportsAuto: Boolean(caps.auto),
+    };
+  }
+
+  const pool = routes ?? catalog?.routes ?? defaultCatalog.routes;
+  const eligible = pool.filter(
+    (entry) =>
+      canonicalModelId(entry.modelId) === canonical &&
+      entry.status !== 'retired' &&
+      entry.operations.includes(operation),
+  );
+  const supportedRouteIdsByValue: Record<number, string[]> = {};
+  let hasContinuousRoute = !caps.integer;
+
+  for (const entry of eligible) {
+    if (canonical === 'minimax/h3-max' && entry.adapter === 'fal') {
+      hasContinuousRoute = true;
+    }
+    const routeDurations = [
+      ...new Set(
+        routeDurationsForOperation(entry, operation).filter(
+          (value) => value >= caps.minimum && value <= caps.maximum,
+        ),
+      ),
+    ];
+    if (routeDurations.length === 0) {
+      hasContinuousRoute = true;
+    }
+    for (const value of routeDurations) {
+      const list = supportedRouteIdsByValue[value] ?? [];
+      if (!list.includes(entry.id)) list.push(entry.id);
+      supportedRouteIdsByValue[value] = list;
+    }
+  }
+
+  const quickPills = Object.keys(supportedRouteIdsByValue)
+    .map(Number)
+    .sort((a, b) => a - b);
+  const discreteValues =
+    !hasContinuousRoute && eligible.length > 0 && quickPills.length > 0 ? quickPills : undefined;
+
+  return {
+    min: caps.minimum,
+    max: caps.maximum,
+    integer: caps.integer,
+    quickPills,
+    discreteValues,
+    isUnionAcrossRoutes: eligible.length > 1,
+    supportedRouteIdsByValue,
+    supportsAuto: Boolean(caps.auto),
+  };
+}
+
+function routeSupportsField(
+  route: Route,
+  canonical: string,
+  operation: Operation,
+  field: ArgumentName,
+  args: GenerationArguments,
+): boolean {
+  if (field === 'resolution') {
+    if (!args.resolution) return true;
+    return routeResolutionsForOperation(route, operation).some(
+      (value) => value.toLowerCase() === args.resolution!.toLowerCase(),
+    );
+  }
+  if (field === 'duration') {
+    if (typeof args.duration !== 'number') return true;
+    if (canonical === 'minimax/h3-max' && route.adapter === 'fal') return true;
+    return routeDurationsForOperation(route, operation).includes(args.duration);
+  }
+  if (field === 'keyframes') {
+    if (canonical === 'minimax/h3-max' && route.adapter === 'minimax') return false;
+    if (canonical.startsWith('kling/') && route.adapter === 'runway') return false;
+    if (
+      (route.adapter === 'byteplus' || route.adapter === 'alibaba') &&
+      Boolean(args.references?.length)
+    ) {
+      return false;
+    }
+    return true;
+  }
+  if (field === 'references') {
+    const refs = args.references ?? [];
+    if (
+      (canonical === 'minimax/h3-max' || canonical === 'minimax/h3') &&
+      route.adapter === 'fal' &&
+      refs.length > 12
+    ) {
+      return false;
+    }
+    if (refs.some((ref) => ref.type === 'document')) {
+      if (route.adapter === 'alibaba') return false;
+      if (
+        route.adapter === 'fal' &&
+        (canonical === 'google/nano-banana-pro' || canonical === 'google/nano-banana-2')
+      ) {
+        return false;
+      }
+    }
+    if (
+      (route.adapter === 'byteplus' || route.adapter === 'alibaba') &&
+      refs.length > 0 &&
+      Boolean(args.firstFrame || args.lastFrame || args.keyframes?.length)
+    ) {
+      return false;
+    }
+    if (
+      route.adapter === 'replicate' &&
+      canonical === 'bytedance/seedance-2.5' &&
+      operation === 'image-to-video' &&
+      refs.length > 0
+    ) {
+      return false;
+    }
+    return true;
+  }
+  if (field === 'firstFrame' || field === 'lastFrame') {
+    if (
+      (route.adapter === 'byteplus' || route.adapter === 'alibaba') &&
+      Boolean(args.references?.length)
+    ) {
+      return false;
+    }
+    if (canonical.startsWith('kling/') && route.adapter === 'runway' && field === 'lastFrame') {
+      return false;
+    }
+    if (
+      route.adapter === 'replicate' &&
+      canonical === 'bytedance/seedance-2.5' &&
+      operation === 'reference-to-video'
+    ) {
+      return false;
+    }
+    return true;
+  }
+  if (field === 'elements') {
+    if (canonical.startsWith('kling/')) {
+      if (route.adapter === 'runway' || route.adapter === 'replicate') return false;
+      if (route.adapter === 'fal' && args.elements && args.elements.length > 7) return false;
+    }
+    return true;
+  }
+  if (field === 'shots') {
+    if (
+      canonical.startsWith('kling/') &&
+      (route.adapter === 'runway' || route.adapter === 'replicate')
+    ) {
+      return false;
+    }
+    return true;
+  }
+  if (field === 'draft') {
+    if (canonical === 'bytedance/seedance-2.5' && route.adapter === 'replicate') return false;
+    return true;
+  }
+  if (field === 'draftJobId') {
+    if (canonical === 'bytedance/seedance-2.5' && route.adapter !== 'fal') return false;
+    return true;
+  }
+  if (field === 'codec' || field === 'bitrateMode') {
+    if (
+      canonical.startsWith('bytedance/seedance-2.5') &&
+      (route.adapter === 'byteplus' || route.adapter === 'replicate')
+    ) {
+      return false;
+    }
+    return true;
+  }
+  if (field === 'aspectRatio') {
+    if (!args.aspectRatio) return true;
+    if (canonical.startsWith('google/nano-banana-') && route.adapter === 'google') {
+      if (args.aspectRatio === 'auto') return false;
+      if (args.aspectRatio === 'source' && operation === 'image-edit') {
+        return (args.references?.length ?? 0) === 1;
+      }
+    }
+    if (canonical === 'bytedance/seedream-5.0-pro' && route.adapter === 'replicate') {
+      return ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9', '3:2', '2:3', 'source'].includes(
+        args.aspectRatio,
+      );
+    }
+    if (route.adapter === 'bfl' && args.aspectRatio === 'source') {
+      return false;
+    }
+    if (
+      route.adapter === 'replicate' &&
+      canonical === 'bytedance/seedance-2.5' &&
+      (args.aspectRatio === 'auto' ||
+        (operation === 'image-to-video' && args.aspectRatio !== 'source'))
+    ) {
+      return false;
+    }
+    if (route.adapter === 'minimax') {
+      if (operation === 'image-to-video') return args.aspectRatio === 'source';
+      return ['16:9', '9:16', '1:1'].includes(args.aspectRatio);
+    }
+    if (route.adapter === 'kling') {
+      if (operation === 'image-to-video') return args.aspectRatio === 'source';
+      if (operation === 'reference-to-video' || operation === 'video-edit') {
+        return args.aspectRatio !== 'source';
+      }
+    }
+    if (route.adapter === 'runway' && canonical.startsWith('kling/')) {
+      if (operation === 'image-to-video') return args.aspectRatio === 'source';
+      return ['16:9', '9:16', '1:1', '21:9', 'auto'].includes(args.aspectRatio);
+    }
+    return true;
+  }
+  if (field === 'promptExpansion') {
+    if (route.adapter === 'bfl') return false;
+    if (canonical === 'bytedance/seedream-5.0-pro' && route.adapter !== 'fal') return false;
+    if (canonical === 'minimax/h3' && route.adapter === 'minimax') return false;
+    return true;
+  }
+  if (field === 'targetAudio') {
+    if ((canonical === 'minimax/h3' || canonical === 'minimax/h3-max') && route.adapter !== 'fal') {
+      return false;
+    }
+    return true;
+  }
+  if (field === 'layers') {
+    if (canonical === 'bytedance/seedream-5.0-pro' && route.adapter !== 'fal') return false;
+    return true;
+  }
+  if (field === 'size' || field === 'seed') {
+    if (canonical === 'bytedance/seedream-5.0-pro' && route.adapter === 'replicate') return false;
+    return true;
+  }
+  return true;
+}
+
+/** Computes per-control route compatibility counts across eligible non-retired routes. */
+export function computeControlRouteCompatibility({
+  modelId,
+  operation,
+  route,
+  routes,
+  args = {},
+}: {
+  modelId: string;
+  operation: Operation;
+  route?: Route;
+  routes?: readonly Route[];
+  args?: GenerationArguments;
+}): ControlRouteCompatibility {
+  const canonical = canonicalModelId(modelId);
+  const schema = getGenerationSchema(canonical, operation);
+  if (!schema) return { totalEligible: 0, byField: {} };
+  const pool = routes ?? defaultCatalog.routes;
+  const eligible = route
+    ? [route]
+    : pool.filter(
+        (entry) =>
+          canonicalModelId(entry.modelId) === canonical &&
+          entry.status !== 'retired' &&
+          entry.operations.includes(operation),
+      );
+  const totalEligible = eligible.length;
+  const byField: Partial<Record<ArgumentName, FieldRouteCompatibility>> = {};
+  const properties = schema.properties as Record<string, FieldSchema>;
+
+  for (const key of Object.keys(properties)) {
+    const field = key as ArgumentName;
+    const supportedRouteIds = eligible
+      .filter((entry) => routeSupportsField(entry, canonical, operation, field, args))
+      .map((entry) => entry.id);
+    byField[field] = {
+      supportedCount: supportedRouteIds.length,
+      supportedRouteIds,
+    };
+  }
+
+  return { totalEligible, byField };
+}
+
 /** Use the effective model/operation schema; optional controls never add an argument by themselves. */
-export function getPlaygroundFields(modelId: string, operation: Operation, route?: Route) {
-  const definition = getGenerationDefinition(modelId, operation);
-  const schema = getGenerationSchema(modelId, operation);
+export function getPlaygroundFields(
+  modelId: string,
+  operation: Operation,
+  route?: Route,
+  routes?: readonly Route[],
+) {
+  const canonical = canonicalModelId(modelId);
+  const definition = getGenerationDefinition(canonical, operation);
+  const schema = getGenerationSchema(canonical, operation);
   if (!definition || !schema) return [];
   const required = new Set(schema.required as string[]);
   const properties = schema.properties as Record<ArgumentName, FieldSchema>;
   const caps = definition.capabilities;
   const routeResolutions = route ? routeResolutionsForOperation(route, operation) : undefined;
-  const routeDurations = route ? routeDurationsForOperation(route, operation) : undefined;
-  return Object.entries(properties).map(([key, schema]): PlaygroundField => {
+  const durationConstraint = resolveSmartDurationConstraint({
+    modelId: canonical,
+    operation,
+    route,
+    routes,
+  });
+  const effectivePrimary =
+    operation === 'text-to-speech'
+      ? new Set<ArgumentName>([...primary, 'voice', 'speed'])
+      : primary;
+
+  return Object.entries(properties).map(([key, propSchema]): PlaygroundField => {
     const name = key as ArgumentName;
+    const description =
+      typeof propSchema.description === 'string' ? propSchema.description : undefined;
     const field: PlaygroundField = {
       name,
-      schema,
+      schema: propSchema,
       required: required.has(name),
-      advanced: !required.has(name) && !primary.has(name),
-      ...(typeof schema.minimum === 'number' ? { minimum: schema.minimum } : {}),
-      ...(typeof schema.maximum === 'number' ? { maximum: schema.maximum } : {}),
-      ...(Array.isArray(schema.enum) ? { choices: schema.enum } : {}),
+      advanced: !required.has(name) && !effectivePrimary.has(name),
+      ...(description ? { description } : {}),
+      ...(typeof propSchema.minimum === 'number' ? { minimum: propSchema.minimum } : {}),
+      ...(typeof propSchema.maximum === 'number' ? { maximum: propSchema.maximum } : {}),
+      ...(Array.isArray(propSchema.enum) ? { choices: propSchema.enum } : {}),
     };
     if (name === 'resolution')
       field.choices = caps.resolutions.filter(
         (value) => !routeResolutions || routeResolutions.includes(value),
       );
-    if (name === 'aspectRatio') field.choices = caps.aspectRatios;
+    if (name === 'aspectRatio') {
+      field.choices =
+        operation === 'text-to-image' || operation === 'text-to-video'
+          ? caps.aspectRatios.filter((ratio) => ratio !== 'source')
+          : caps.aspectRatios;
+    }
     if (name === 'quality' && caps.quality) field.choices = caps.quality;
-    if (name === 'complexity' && modelId === 'fal/flux-3-max-video')
+    if (name === 'complexity' && canonical === 'fal/flux-3-max-video')
       field.choices = ['low', 'high'];
     if (name === 'thinkingLevel') {
-      if (modelId === 'google/nano-banana-pro') field.choices = ['high'];
-      else if (modelId === 'google/nano-banana-2' || modelId === 'google/nano-banana-2-lite')
+      if (canonical === 'google/nano-banana-pro') field.choices = ['high'];
+      else if (canonical === 'google/nano-banana-2' || canonical === 'google/nano-banana-2-lite')
         field.choices = ['minimal', 'high'];
     }
     if (name === 'count') field.maximum = caps.countMaximum;
     if (name === 'prompt' && definition.promptMaximum !== null)
-      field.schema = { ...schema, maxLength: definition.promptMaximum };
+      field.schema = { ...propSchema, maxLength: definition.promptMaximum };
+    if (name === 'prompt' && operation === 'text-to-speech') {
+      field.label = 'Text to speak';
+      field.placeholder = 'Enter or paste the script to synthesize…';
+    }
+    if (name === 'voice' && operation === 'text-to-speech') {
+      const presets = TTS_VOICE_PRESETS[canonical];
+      if (presets) field.voicePresets = presets;
+    }
     if (name === 'duration' && caps.duration) {
       field.minimum = caps.duration.minimum;
       field.maximum = caps.duration.maximum;
-      // fal H3 Max accepts the documented continuous range; its route duration list is not exhaustive.
-      const falMax = modelId === 'minimax/h3-max' && route?.adapter === 'fal';
-      if (routeDurations && !falMax)
-        field.choices = [
-          ...routeDurations.filter(
-            (value) => value >= caps.duration!.minimum && value <= caps.duration!.maximum,
-          ),
-          ...(caps.duration.auto ? ['auto'] : []),
-        ];
+      if (durationConstraint) {
+        field.durationConstraint = durationConstraint;
+        if (durationConstraint.discreteValues) {
+          field.choices = [
+            ...durationConstraint.discreteValues,
+            ...(durationConstraint.supportsAuto ? ['auto'] : []),
+          ];
+        }
+      }
     }
-    if (schema.type === 'boolean') field.choices = [true, false];
-    if (name === 'audio')
+    if (propSchema.type === 'boolean') field.choices = [true, false];
+    if (name === 'audio') {
+      field.audioMode = caps.audio;
       field.choices =
         caps.audio === 'switchable' ? [true, false] : caps.audio === 'always-on' ? [true] : [];
+    }
     if (name === 'promptExpansion') {
-      // The shared union includes booleans and tiers; keep the actual JSON types in the request.
-      field.choices = [true, false, 'disabled', 'none', 'balanced', 'quality'];
+      if (propSchema.type === 'boolean') {
+        field.choices = [true, false];
+        field.promptExpansionType = 'boolean';
+      } else if (Array.isArray(propSchema.enum)) {
+        field.choices = propSchema.enum as (string | number | boolean)[];
+        field.promptExpansionType = 'enum';
+      } else if (Array.isArray(propSchema.oneOf)) {
+        const derived: (string | number | boolean)[] = [];
+        for (const branch of propSchema.oneOf as Record<string, unknown>[]) {
+          if (branch.type === 'boolean') {
+            derived.push(true, false);
+          } else if (Array.isArray(branch.enum)) {
+            for (const entry of branch.enum) {
+              if (
+                (typeof entry === 'string' ||
+                  typeof entry === 'number' ||
+                  typeof entry === 'boolean') &&
+                !derived.includes(entry)
+              ) {
+                derived.push(entry);
+              }
+            }
+          }
+        }
+        field.choices = derived.length
+          ? derived
+          : [true, false, 'disabled', 'none', 'balanced', 'quality'];
+        field.promptExpansionType = 'enum';
+      } else {
+        field.choices = [true, false, 'disabled', 'none', 'balanced', 'quality'];
+        field.promptExpansionType = 'enum';
+      }
     }
     return field;
   });

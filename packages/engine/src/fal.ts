@@ -435,7 +435,7 @@ export function createFalAdapter(
         'count',
         'outputFormat',
         ...(!model.includes('/mini/') ? ['bitrateMode' as const] : []),
-        ...(seedance.draft ? ['draft' as const] : []),
+        ...(seedance.draft ? ['draft' as const, 'draftJobId' as const] : []),
         ...(seedance.seed ? ['seed' as const] : []),
       ];
     }
@@ -450,6 +450,8 @@ export function createFalAdapter(
         'references',
         'audio',
         'seed',
+        'promptExpansion',
+        'thinking',
         'promptExtend',
         'count',
         'outputFormat',
@@ -601,6 +603,15 @@ export function createFalAdapter(
     if (seedance) {
       if (operation !== seedance.operation)
         return 'The chosen fal endpoint does not implement this operation.';
+      if (args.draftJobId) {
+        if (!seedance.draft) return 'Draft finalization is only supported on Seedance 2.5.';
+        if (args.draft) return 'Cannot combine draft and draftJobId.';
+        if (args.codec !== undefined && !['auto', 'H264', 'H265'].includes(args.codec))
+          return 'Unsupported Seedance codec.';
+        if (args.resolution !== undefined && args.resolution.toLowerCase() !== '1080p')
+          return 'Draft finalization outputs 1080p only.';
+        return null;
+      }
       if (!seedance.resolutions.includes((args.resolution ?? '').toLowerCase()))
         return 'Unsupported fal Seedance resolution.';
       if (
@@ -670,12 +681,13 @@ export function createFalAdapter(
         (args.firstFrame || args.lastFrame || !args.references?.length)
       )
         return 'Wan omni generation requires references without first/last frames.';
-      if (args.references?.some((ref) => ref.type === 'document'))
-        return 'This fal Wan adapter does not execute document mode.';
+      if (args.promptExpansion !== undefined && typeof args.promptExpansion !== 'boolean')
+        return 'Wan promptExpansion must be boolean.';
       for (const [type, max] of [
         ['image', 10],
         ['video', 5],
         ['audio', 5],
+        ['document', 1],
       ] as const)
         if ((args.references ?? []).filter((ref) => ref.type === type).length > max)
           return `Wan supports at most ${max} ${type} references.`;
@@ -1172,6 +1184,18 @@ export function createFalAdapter(
       let payload: Record<string, unknown>;
       if (image && 'body' in image) {
         payload = image.body;
+      } else if (seedance && args.draftJobId) {
+        if (!context.previousUpstreamId)
+          throw new SubmissionRejected(
+            'Draft finalization requires an owned completed draft job with a provider draft ID.',
+          );
+        // The engine supplies the verified persisted mr_jobs.provider_draft_id token returned in
+        // Seedance 2.5 draft completion output (distinct from fal's queue request_id).
+        payload = {
+          draft_id: context.previousUpstreamId,
+          resolution: '1080p',
+          codec: args.codec ?? 'auto',
+        };
       } else if (seedance) {
         payload = {
           ...(args.prompt === undefined ? {} : { prompt: args.prompt }),
@@ -1218,8 +1242,8 @@ export function createFalAdapter(
                   ? 'adaptive'
                   : '16:9')),
           audio: args.audio ?? true,
-          enable_prompt_expansion: args.promptExtend ?? false,
-          enable_thinking: false,
+          enable_prompt_expansion: args.promptExpansion ?? args.promptExtend ?? false,
+          enable_thinking: args.thinking ?? false,
           enable_safety_checker: true,
           ...(args.seed === undefined ? {} : { seed: args.seed }),
           ...(operation === 'image-to-video'
@@ -1228,11 +1252,15 @@ export function createFalAdapter(
                 ...(args.lastFrame ? { end_image_url: frameUrl(context.input, 'last') } : {}),
               }
             : operation === 'reference-to-video'
-              ? {
-                  reference_image_urls: referenceUrls(context.input, 'image'),
-                  reference_video_urls: referenceUrls(context.input, 'video'),
-                  reference_audio_urls: referenceUrls(context.input, 'audio'),
-                }
+              ? (() => {
+                  const documentUrl = referenceUrls(context.input, 'document')[0];
+                  return {
+                    reference_image_urls: referenceUrls(context.input, 'image'),
+                    reference_video_urls: referenceUrls(context.input, 'video'),
+                    reference_audio_urls: referenceUrls(context.input, 'audio'),
+                    ...(documentUrl ? { file_url: documentUrl } : {}),
+                  };
+                })()
               : {}),
         };
       } else if (omni) {
@@ -1428,10 +1456,14 @@ export function createFalAdapter(
             : {}),
         };
       }
+      const submitUrl =
+        seedance && args.draftJobId
+          ? 'https://queue.fal.run/bytedance/seedance-2.5/draft/complete'
+          : `https://queue.fal.run/${model}`;
       const body = await submitProviderJson(
         request,
         'fal',
-        `https://queue.fal.run/${model}`,
+        submitUrl,
         {
           ...auth(),
           'X-Fal-No-Retry': '1',
@@ -1598,6 +1630,15 @@ export function createFalAdapter(
         context.attemptStartedAt,
         true,
       );
+      const seedancePoll = seedanceEndpoints.get(upstreamModel);
+      const providerDraftId =
+        seedancePoll?.draft &&
+        context.input.input.draft === true &&
+        typeof output.draft_id === 'string' &&
+        output.draft_id.trim().length > 0 &&
+        output.draft_id.trim().length <= 8192
+          ? output.draft_id.trim()
+          : undefined;
       if (options.captureOutputs) {
         const captured = await captureProviderResult(
           options.captureOutputs,
@@ -1614,11 +1655,13 @@ export function createFalAdapter(
         return {
           ...captured,
           ...(billing.retryAfterMs ? { retryAfterMs: billing.retryAfterMs } : {}),
+          ...(providerDraftId ? { providerDraftId } : {}),
         };
       }
       return {
         status: 'succeeded',
         ...billing,
+        ...(providerDraftId ? { providerDraftId } : {}),
         outputs: assets.map((asset) => ({
           url: String(asset.url),
           mediaType: assetMediaType(asset),

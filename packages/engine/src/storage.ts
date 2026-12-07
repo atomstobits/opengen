@@ -72,7 +72,7 @@ const googleStorageEndpoint = 'https://storage.googleapis.com';
 const googleCreateOnlyHeader = 'x-goog-if-generation-match';
 const googleSha256Header = 'x-goog-meta-sha256';
 const inputKeyPattern =
-  /^inputs\/[a-zA-Z0-9_-]+\/[a-f0-9-]+\.(png|jpg|webp|mp4|webm|mp3|wav|ogg|flac|m4a|weba|bin)$/;
+  /^inputs\/[a-zA-Z0-9_-]+\/[a-f0-9-]+\.(png|jpg|webp|mp4|webm|mp3|wav|ogg|flac|m4a|weba|pdf|bin)$/;
 const outputKeyPattern =
   /^outputs\/[a-zA-Z0-9_-]+\/[a-f0-9-]+\.(png|jpg|webp|mp4|webm|mp3|wav|ogg|flac|m4a|weba)$/;
 function bad(message: string) {
@@ -98,7 +98,7 @@ function validateWorkspaceId(workspaceId: string) {
 function validateMediaSize(mediaType: string, size: number) {
   const extension = inputMediaExtension(mediaType);
   if (!extension || !Number.isSafeInteger(size) || size < 1 || size > maxInputBytes)
-    throw bad('Upload must be a supported image, video or audio file up to 100 MiB.');
+    throw bad('Upload must be a supported image, video, audio, or PDF file up to 100 MiB.');
   return extension;
 }
 async function boundedBytes(body: unknown, signal: AbortSignal): Promise<Buffer> {

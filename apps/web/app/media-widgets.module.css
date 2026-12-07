@@ -1,0 +1,490 @@
+.dropzone {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  min-width: 0;
+  padding: 6px;
+  border: 1px dashed var(--control-line);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--canvas) 75%, transparent);
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.dropzone[data-drag-active='true'] {
+  background: color-mix(in srgb, var(--accent) 14%, var(--raised));
+  border-color: var(--accent);
+}
+
+.dropzoneDisabled {
+  border-color: var(--line-subtle);
+  opacity: 0.72;
+}
+
+.modalBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(4, 19, 14, 0.82);
+  backdrop-filter: blur(6px);
+}
+
+.modalDialog {
+  width: min(860px, 100%);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--control-line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 6px 6px 0 rgba(4, 19, 14, 0.72);
+  overflow: hidden;
+}
+
+.modalHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+  background: var(--raised);
+}
+
+.modalTitleWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.modalTitle {
+  margin: 0;
+  font-family: var(--heading);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+.modalSubtitle {
+  margin: 0;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--subtle);
+}
+
+.modalClose {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--control-line);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.modalClose:hover:not(:disabled) {
+  background: var(--raised-hover);
+  border-color: var(--control-line-hover);
+}
+
+.modalBody {
+  padding: 16px 18px;
+  overflow-y: auto;
+  display: grid;
+  gap: 14px;
+}
+
+.modalFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--line);
+  background: var(--canvas);
+}
+
+.modalActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.primaryBtn {
+  min-height: 38px;
+  padding: 7px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-family: var(--sans);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.primaryBtn:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.primaryBtn:disabled {
+  background: var(--raised);
+  border-color: var(--line);
+  color: var(--subtle);
+  opacity: 1;
+}
+
+.secondaryBtn {
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--control-line);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.secondaryBtn:hover:not(:disabled) {
+  background: var(--raised);
+  border-color: var(--control-line-hover);
+}
+
+.secondaryBtn[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 18%, var(--raised));
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.secondaryBtn:disabled {
+  border-color: var(--line-subtle);
+  color: var(--subtle);
+}
+
+.modalDialog button:focus-visible,
+.modalDialog input:focus-visible,
+.modalDialog select:focus-visible,
+.recorderBar button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.pickerToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pickerFilters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pickerGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
+  gap: 10px;
+}
+
+.pickerCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  color: var(--ink);
+  text-align: left;
+  transition:
+    border-color 0.14s ease,
+    background 0.14s ease;
+}
+
+.pickerCard:hover:not(:disabled) {
+  border-color: var(--control-line-hover);
+  background: var(--raised);
+}
+
+.pickerCard:disabled {
+  opacity: 0.6;
+}
+
+.pickerThumbWrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--line-subtle);
+  background: var(--surface);
+  display: grid;
+  place-items: center;
+}
+
+.pickerThumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.pickerPlaceholder {
+  display: grid;
+  place-items: center;
+  gap: 4px;
+  padding: 8px;
+  text-align: center;
+}
+
+.pickerKindBadge {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: var(--raised);
+  color: var(--panel-stat);
+}
+
+.pickerMeta {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.pickerKey {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pickerSub {
+  font-family: var(--sans);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--subtle);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.pickerStateBadge {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--warning);
+}
+
+.pickerEmpty {
+  margin: 0;
+  padding: 20px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+  color: var(--muted);
+  font-size: 13.5px;
+  text-align: center;
+}
+
+.maskToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.maskToolGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.maskSliderLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.maskSliderLabel input[type='range'] {
+  width: 130px;
+  accent-color: var(--accent);
+}
+
+.maskStage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+  overflow: hidden;
+}
+
+.maskCheckerboard {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  max-width: 100%;
+  border-radius: 6px;
+  overflow: hidden;
+  background-color: #16241e;
+  background-image:
+    linear-gradient(45deg, rgba(246, 243, 236, 0.08) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(246, 243, 236, 0.08) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(246, 243, 236, 0.08) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(246, 243, 236, 0.08) 75%);
+  background-size: 16px 16px;
+  background-position:
+    0 0,
+    0 8px,
+    8px -8px,
+    -8px 0;
+}
+
+.maskReferenceImg {
+  display: block;
+  max-width: 100%;
+  max-height: 54vh;
+  width: auto;
+  height: auto;
+  user-select: none;
+  pointer-events: none;
+}
+
+.maskCanvas {
+  display: block;
+  max-width: 100%;
+  max-height: 54vh;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.maskCanvasOverlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.noticeBanner {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--warning-line);
+  background: color-mix(in srgb, var(--warning) 10%, var(--canvas));
+  color: var(--warning);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.errorBanner {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--danger-line);
+  background: var(--danger-surface);
+  color: var(--danger);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.recorderBar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.recorderLive {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--danger-line);
+  background: var(--danger-surface);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.recorderDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.recorderTimer {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--panel-stat);
+}
+
+.recorderWarn {
+  font-size: 12.5px;
+  color: var(--warning);
+}
+
+.recorderPreview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+}
+
+.recorderAudio {
+  height: 34px;
+  max-width: 240px;
+}
+
+@media (max-width: 620px) {
+  .modalDialog input,
+  .modalDialog select {
+    font-size: 16px;
+  }
+
+  .pickerGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

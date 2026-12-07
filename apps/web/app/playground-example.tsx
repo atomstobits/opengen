@@ -1,16 +1,29 @@
 'use client';
 
 import type { GenerateInput, Operation } from '@media-router/contracts';
+import { getGenerationDefinition } from '@media-router/contracts/generation';
 import { useState } from 'react';
 import styles from './playground-example.module.css';
+
+export type PlaygroundExampleMediaKind = 'image' | 'video' | 'audio';
 
 export type PlaygroundExampleEntry = {
   title: string;
   settings: string;
-  input: GenerateInput['input'] & { prompt: string };
-  reference?: { src: string; alt: string; role: string };
-  result?: { src: string; description: string };
+  input: GenerateInput['input'];
+  reference?: {
+    src: string;
+    alt: string;
+    role: string;
+    kind?: PlaygroundExampleMediaKind;
+  };
+  result?: {
+    src: string;
+    description: string;
+    kind?: PlaygroundExampleMediaKind;
+  };
   source?: { label: string; url: string };
+  badgeLabel?: string;
   notes: string;
 };
 
@@ -23,6 +36,534 @@ const wanPrompt =
 
 export const playgroundExamples: Partial<Record<`${string}:${Operation}`, PlaygroundExampleEntry>> =
   {
+    // === Video Families ===
+    'bytedance/seedance-2.5:text-to-video': {
+      title: 'Misty coastal cliff road at sunrise',
+      settings: '720p · 5 seconds · 16:9 · Audio on',
+      input: {
+        prompt:
+          'Slow cinematic tracking shot along a misty coastal cliff road at sunrise as ocean waves break below and warm light clears the morning fog.',
+        resolution: '720p',
+        duration: 5,
+        aspectRatio: '16:9',
+        audio: true,
+        count: 1,
+      },
+      notes:
+        'An original OpenGen starter prompt for Seedance 2.5. No preview clip is fabricated; load the settings and review before generating.',
+    },
+    'bytedance/seedance-2.5:image-to-video': {
+      title: 'Time-coded sunset billboard push-in',
+      settings: '480p · 5 seconds · Audio off · Draft-ready',
+      input: {
+        prompt:
+          '0-2s: Gentle forward push-in toward the roadside billboard while evening traffic light trails glide past. 2-5s: Warm sunset clouds drift across the sky as pine branches sway softly.',
+        firstFrame: { url: billboardInput },
+        resolution: '480p',
+        duration: 5,
+        audio: false,
+        count: 1,
+      },
+      reference: {
+        src: '/playground-examples/billboard-sunset.webp',
+        alt: 'A roadside shampoo billboard in warm sunset light',
+        role: 'First frame',
+        kind: 'image',
+      },
+      source: { label: 'OpenAI Cookbook reference image', url: gptSource },
+      notes:
+        'Uses time-coded beats from Seedance community workflows with an MIT-licensed reference frame.',
+    },
+    'bytedance/seedance-2.5-flash:text-to-video': {
+      title: 'Time-coded night train crossing steel bridge',
+      settings: '480p · 4 seconds · 16:9 · Audio off',
+      input: {
+        prompt:
+          '0-2s: Wide establishing shot of a river valley at dusk with mist curling over steel trusses. 2-4s: An express passenger train glides smoothly across the bridge.',
+        resolution: '480p',
+        duration: 4,
+        aspectRatio: '16:9',
+        audio: false,
+        count: 1,
+      },
+      result: {
+        src: '/playground-examples/seedance-2-5-flash-bridge.mp4',
+        description:
+          'Verified Seedance 2.5 Flash 480p 4-second video of a misty steel truss river bridge at dusk',
+        kind: 'video',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified OpenGen preview generated via byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5-flash (2026-12-07) using Seedance time-coded beat pacing.',
+    },
+    'bytedance/seedance-2.0:text-to-video': {
+      title: 'Multi-beat watchmaker bench macro',
+      settings: '720p · 5 seconds · 16:9 · Audio on',
+      input: {
+        prompt:
+          '0-3s: Macro dolly-in over brass watch gears arranged on dark green leather under a warm desk lamp. 3-5s: Tweezers place the balance wheel cleanly into motion with soft mechanical ticks.',
+        resolution: '720p',
+        duration: 5,
+        aspectRatio: '16:9',
+        audio: true,
+        count: 1,
+      },
+      notes:
+        'Follows the Seedance One-Move Rule with time-coded beat transitions and subtle foley.',
+    },
+    'bytedance/seedance-2.0-fast:text-to-video': {
+      title: 'Two-beat ceramic studio reveal',
+      settings: '720p · 5 seconds · 16:9 · Audio on',
+      input: {
+        prompt:
+          '0-2s: Slow lateral slide past sunlit shelving lined with matte stoneware vessels. 2-5s: Camera settles on a potter shaping a stoneware bowl on a spinning wheel.',
+        resolution: '720p',
+        duration: 5,
+        aspectRatio: '16:9',
+        audio: true,
+        count: 1,
+      },
+      notes: 'Fast Seedance 2.0 preset tuned for crisp two-beat continuity.',
+    },
+    'bytedance/seedance-2.0-mini:text-to-video': {
+      title: 'Rain-washed Tokyo crosswalk reflections',
+      settings: '480p · 5 seconds · 16:9 · Audio on',
+      input: {
+        prompt:
+          '0-3s: Low-angle static shot of wet asphalt reflecting warm amber and aqua shop signs. 3-5s: Two pedestrians with clear umbrellas walk smoothly through the frame.',
+        resolution: '480p',
+        duration: 5,
+        aspectRatio: '16:9',
+        audio: true,
+        count: 1,
+      },
+      notes: 'Compact 480p starter preset for rapid Seedance 2.0 Mini prototyping.',
+    },
+    'bytedance/seedance-1.0-pro:text-to-video': {
+      title: 'Desert sandstone arch wind drift',
+      settings: '720p · 5 seconds · 16:9',
+      input: {
+        prompt:
+          'Slow crane-up reveal over sculpted red sandstone arches at golden hour as fine desert sand drifts across the ridge in crisp sidelight.',
+        resolution: '720p',
+        duration: 5,
+        aspectRatio: '16:9',
+        count: 1,
+      },
+      notes: 'Uses a single continuous crane-up rig aligned with Seedance 1.0 Pro strengths.',
+    },
+    'bytedance/seedance-1.0-pro-fast:text-to-video': {
+      title: 'Alpine gondola over morning pine ridge',
+      settings: '720p · 5 seconds · 16:9',
+      input: {
+        prompt:
+          'Steady tracking shot beside a crimson alpine gondola gliding silently above snow-dusted pine treetops in clear morning sunlight.',
+        resolution: '720p',
+        duration: 5,
+        aspectRatio: '16:9',
+        count: 1,
+      },
+      notes: 'Fast 720p tracking-shot preset for Seedance 1.0 Pro Fast.',
+    },
+    'kling/kling-4.0:text-to-video': {
+      title: 'Lantern-lit stone alley after rain',
+      settings: '720p · 5 seconds · 16:9 · Native audio',
+      input: {
+        prompt:
+          'Steady cinematic dolly through a quiet lantern-lit stone alley just after rain, warm reflections shimmering across wet cobblestones with soft ambient rain.',
+        resolution: '720p',
+        duration: 5,
+        aspectRatio: '16:9',
+        count: 1,
+      },
+      notes:
+        'An original OpenGen starter prompt for Kling 4.0 at 720p. No preview clip is fabricated; load the settings and review before generating.',
+    },
+    'kling/kling-4.0:reference-to-video': {
+      title: '50mm orbital arc with @Element1 grounding',
+      settings: '720p · 5 seconds · 16:9 · Native audio',
+      input: {
+        prompt:
+          'Slow 180-degree orbital arc over 5 seconds around @Element1, 50mm lens, f/2.8, smooth golden hour rim light across trees and signage, natural ambient breeze.',
+        elements: [
+          {
+            id: 'Element1',
+            description: 'Roadside billboard subject',
+            images: [{ url: billboardInput }],
+          },
+        ],
+        resolution: '720p',
+        duration: 5,
+        aspectRatio: '16:9',
+        count: 1,
+      },
+      reference: {
+        src: '/playground-examples/billboard-sunset.webp',
+        alt: 'A roadside shampoo billboard in warm sunset light',
+        role: '@Element1 reference',
+        kind: 'image',
+      },
+      source: { label: 'OpenAI Cookbook reference image', url: gptSource },
+      notes:
+        'Kling community cinematography preset using @Element1 object grounding with an MIT-licensed reference image.',
+    },
+    'kling/kling-4.0-flash:text-to-video': {
+      title: '50mm slow dolly across greenhouse glass',
+      settings: '720p · 4 seconds · 16:9 · Native audio',
+      input: {
+        prompt:
+          'Slow dolly-in over 4 seconds, 50mm lens, crisp droplets clinging to warm greenhouse glass with lush fern fronds swaying gently behind, soft rain patter.',
+        resolution: '720p',
+        duration: 4,
+        aspectRatio: '16:9',
+        count: 1,
+      },
+      result: {
+        src: '/playground-examples/kling-4-0-flash-greenhouse.mp4',
+        description:
+          'Verified Kling 4.0 Flash 720p 4-second video of rain droplets on greenhouse glass with lush ferns swaying behind',
+        kind: 'video',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified OpenGen preview generated via fal-undisclosed/kling-kling-4.0-flash (2026-12-07) using explicit lens focal length and rig speed.',
+    },
+    'alibaba/happy-horse-1.1:text-to-video': {
+      title: 'Locked-off sunlit atelier window breeze',
+      settings: '1080p · 5 seconds · 16:9 · Native audio',
+      input: {
+        prompt:
+          'Locked-off static medium shot of sheer linen curtains billowing slowly beside an open timber window overlooking olive hills, warm late-afternoon light and gentle wind chime.',
+        resolution: '1080p',
+        duration: 5,
+        aspectRatio: '16:9',
+        count: 1,
+      },
+      notes: 'HappyHorse 1.1 starter preset with native 1080p audio-visual atmosphere.',
+    },
+    'alibaba/wan-3.0:text-to-video': {
+      title: 'Morning espresso pour in macro light',
+      settings: '480p · 2 seconds · 16:9 · 1 video',
+      input: {
+        prompt:
+          'Close-up macro shot of rich espresso pouring into a warm stoneware cup in soft morning cafe light, delicate crema forming and steam rising slowly.',
+        resolution: '480p',
+        duration: 2,
+        aspectRatio: '16:9',
+        count: 1,
+      },
+      result: {
+        src: '/playground-examples/wan-3-0-espresso.mp4',
+        description:
+          'Verified Wan 3.0 480p 2-second macro video of rich espresso pouring into a stoneware cup',
+        kind: 'video',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified OpenGen preview generated via alibaba/ap-northeast-1/wan-3.0 (2026-12-07) using the compact 480p 2-second configuration.',
+    },
+    'alibaba/wan-3.0:image-to-video': {
+      title: 'Animate a roadside billboard scene',
+      settings: '480p · 2 seconds · 1 video',
+      input: {
+        prompt: wanPrompt,
+        firstFrame: { url: billboardInput },
+        duration: 2,
+        resolution: '480p',
+        count: 1,
+      },
+      reference: {
+        src: '/playground-examples/billboard-sunset.webp',
+        alt: 'A roadside shampoo billboard in warm sunset light',
+        role: 'First frame',
+        kind: 'image',
+      },
+      source: { label: 'OpenAI Cookbook reference image', url: gptSource },
+      notes:
+        'An original OpenGen prompt with an MIT-licensed reference image. Use this sample input to prepare your own generation.',
+    },
+    'alibaba/wan-3.0-prime:text-to-video': {
+      title: 'Slow dolly-left past rain-slicked vinyl shop',
+      settings: '720p · 5 seconds · 16:9 · Thinking enabled',
+      input: {
+        prompt:
+          'Slow dolly-left shot across a warm-lit independent vinyl record storefront at dusk, wet asphalt reflections, steam rising from a street grate, crisp architectural detail.',
+        resolution: '720p',
+        duration: 5,
+        aspectRatio: '16:9',
+        thinking: true,
+        promptExpansion: false,
+        count: 1,
+      },
+      notes: 'Showcases Wan 3.0 Prime physical detail and thinking mode.',
+    },
+    'minimax/h3:text-to-video': {
+      title: 'Six-block cyclist dawn boulevard glide',
+      settings: '768p · 5 seconds · 16:9 · Native audio',
+      input: {
+        prompt:
+          'A solitary road cyclist pedals smoothly forward along a quiet tree-lined boulevard at dawn. [Tracking shot, gentle push in] Golden morning rim lighting cuts through thin mist, commercial cinema color grade, natural tire hum.',
+        resolution: '768p',
+        duration: 5,
+        aspectRatio: '16:9',
+        count: 1,
+      },
+      notes: 'Follows the Hailuo/MiniMax 6-block formula with bracketed camera movement.',
+    },
+    'minimax/h3-highspeed:text-to-video': {
+      title: 'Six-block glassblower furnace glow',
+      settings: '768p · 5 seconds · 16:9 · Native audio',
+      input: {
+        prompt:
+          'An artisan glassblower rotates a glowing molten vessel at the end of a steel blowpipe inside a dim studio. [Slow push in] Warm amber furnace light and crisp rim reflections, documentary cinema style, mute, mouth closed.',
+        resolution: '768p',
+        duration: 5,
+        aspectRatio: '16:9',
+        count: 1,
+      },
+      notes: 'Community 6-block Hailuo formula including bracketed camera move and mute cue.',
+    },
+    'minimax/h3-lite:text-to-video': {
+      title: 'Six-block sailboats leaving quiet harbor',
+      settings: '480p · 4 seconds · 16:9 · Native audio',
+      input: {
+        prompt:
+          'Two white wooden sailboats glide past a weathered stone breakwater into open sea. [Pan left, steady drone shot] Crisp morning coastal daylight and gentle water ripples, natural cinema look.',
+        resolution: '480p',
+        duration: 4,
+        aspectRatio: '16:9',
+        count: 1,
+      },
+      result: {
+        src: '/playground-examples/minimax-h3-lite-harbor.mp4',
+        description:
+          'Verified MiniMax H3 Lite 480p 4-second aerial video of two sailboats gliding past a stone breakwater',
+        kind: 'video',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified OpenGen preview generated via minimax-undisclosed/minimax-h3-lite (2026-12-07) using the 6-block bracketed camera formula.',
+    },
+    'minimax/h3-max:text-to-video': {
+      title: 'Sub-second precision studio perfume pour',
+      settings: '768p · 5 seconds · 16:9 · Native audio',
+      input: {
+        prompt:
+          'Amber botanical oil drops slowly onto dark volcanic basalt inside a minimalist studio. [Macro push in, 100mm lens] Soft diffused overhead key light and subtle specular highlights, high-craft commercial style.',
+        resolution: '768p',
+        duration: 5,
+        aspectRatio: '16:9',
+        count: 1,
+      },
+      notes: 'Supports continuous sub-second durations (0.92–15s) alongside 5s/10s presets.',
+    },
+    'fal/h3-max-turbo:text-to-video': {
+      title: 'Turbo six-block urban tram rain glide',
+      settings: '768p · 5 seconds · 16:9 · Native audio',
+      input: {
+        prompt:
+          'A vintage green streetcar glides smoothly along wet iron rails through a historic European square. [Tracking shot] Cool overcast twilight balanced by warm shopfront glow, crisp cinema grain.',
+        resolution: '768p',
+        duration: 5,
+        aspectRatio: '16:9',
+        count: 1,
+      },
+      notes: 'Uses the MiniMax 6-block formula tuned for fal H3 Max Turbo.',
+    },
+    'pika/h3-flex:text-to-video': {
+      title: 'Six-block mountain cabin chimney smoke',
+      settings: '768p · 5 seconds · 16:9 · Native audio',
+      input: {
+        prompt:
+          'Thin white woodsmoke drifts upward from a stone cabin chimney nestled among frost-covered pines. [Crane up, slow tilt] Soft blue-hour snow light and warm cabin windows, cinema style.',
+        resolution: '768p',
+        duration: 5,
+        aspectRatio: '16:9',
+        count: 1,
+      },
+      notes: 'Community 6-block bracketed camera prompt for Pika H3 Flex.',
+    },
+    'google/gemini-omni-1.2-flash:text-to-video': {
+      title: 'Audio-synced courtyard fountain footsteps',
+      settings: '720p · 5 seconds · 16:9 · Native audio',
+      input: {
+        prompt:
+          'Single continuous tracking shot following leather boots walking across damp limestone courtyard tiles toward a tiered stone fountain. Soft water splash and synchronized crisp footsteps on wet stone.',
+        resolution: '720p',
+        duration: 5,
+        aspectRatio: '16:9',
+        count: 1,
+      },
+      notes: 'Designed for Gemini Omni 1.2 Flash audio-visual synchronization.',
+    },
+    'google/gemini-omni-1.1-flash:text-to-video': {
+      title: 'Handheld café terrace morning foley',
+      settings: '360p · 4 seconds · 16:9 · Native audio',
+      input: {
+        prompt:
+          'Handheld medium shot across an outdoor bistro table as dappled sunlight shifts over a porcelain cup and folded newspaper. Subtle morning street tone and soft breeze.',
+        resolution: '360p',
+        duration: 4,
+        aspectRatio: '16:9',
+        count: 1,
+      },
+      result: {
+        src: '/playground-examples/gemini-omni-1-1-flash-cafe.mp4',
+        description:
+          'Verified Gemini Omni 1.1 Flash 360p 4-second handheld video of a sunlit cafe table with coffee and newspaper',
+        kind: 'video',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified OpenGen preview generated via fal-undisclosed/google-gemini-omni-1.1-flash (2026-12-07) pairing handheld motion with ambient foley.',
+    },
+    'bfl/flux-3-video:text-to-video': {
+      title: 'Continuous dolly across brutalist gallery',
+      settings: '720p · 5 seconds · 16:9 · Audio on',
+      input: {
+        prompt:
+          'Single continuous 35mm tracking shot gliding forward through a sunlit board-formed concrete gallery where sharp geometric shadows slowly lengthen across travertine floors, quiet gallery room tone.',
+        resolution: '720p',
+        duration: 5,
+        aspectRatio: '16:9',
+        audio: true,
+        count: 1,
+      },
+      notes: 'Natural language camera rig and architectural lighting for FLUX 3 Video.',
+    },
+    'fal/flux-3-max-video:text-to-video': {
+      title: 'Orbital reveal of sculptural brass lamp',
+      settings: '720p · 5 seconds · 16:9 · Audio on',
+      input: {
+        prompt:
+          'Smooth 90-degree camera arc around a brushed brass table lamp resting on dark walnut in an evening study, warm pool of tungsten light across linen wallpaper, subtle vinyl crackle room tone.',
+        resolution: '720p',
+        duration: 5,
+        aspectRatio: '16:9',
+        audio: true,
+        count: 1,
+      },
+      notes: 'Continuous camera arc with subtle room tone for FLUX 3 Max Video.',
+    },
+    'xai/grok-imagine-video-1.5:text-to-video': {
+      title: 'Handheld vérité night market wok steam',
+      settings: '720p · 5 seconds · 16:9 · Audio on',
+      input: {
+        prompt:
+          'Handheld vérité medium close-up at an open-air night food stall as fragrant steam curls off a cast-iron skillet beneath warm hanging bulbs, synchronized sizzle and quiet street murmur.',
+        resolution: '720p',
+        duration: 5,
+        aspectRatio: '16:9',
+        audio: true,
+        count: 1,
+      },
+      notes: 'Uses handheld vérité framing and synchronized ambient foley.',
+    },
+    'xai/grok-imagine-video-1.5-lite:text-to-video': {
+      title: 'Aerial glide over terraced emerald tea hills',
+      settings: '480p · 4 seconds · 16:9 · Audio on',
+      input: {
+        prompt:
+          'Smooth low-altitude tracking glide over terraced emerald tea slopes at dawn as thin valley clouds lift cleanly between ridges, soft morning wind.',
+        resolution: '480p',
+        duration: 4,
+        aspectRatio: '16:9',
+        audio: true,
+        count: 1,
+      },
+      result: {
+        src: '/playground-examples/grok-imagine-video-1-5-lite-tea.mp4',
+        description:
+          'Verified Grok Imagine Video 1.5 Lite 480p 4-second aerial video over terraced emerald tea hills at dawn',
+        kind: 'video',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified OpenGen preview generated via fal-undisclosed/xai-grok-imagine-video-1.5-lite (2026-12-07) at 480p with native audio.',
+    },
+    'xai/grok-imagine-video:video-edit': {
+      title: 'Blue-hour atmospheric re-light edit',
+      settings: 'Video edit · Source aspect ratio · Audio on',
+      input: {
+        prompt:
+          'Shift the scene lighting smoothly into crisp blue-hour twilight with warm glowing window accents while keeping original subject motion and camera framing intact.',
+        aspectRatio: 'source',
+        audio: true,
+        count: 1,
+      },
+      notes: 'Attach a source video clip to re-light or restyle while preserving original motion.',
+    },
+    'xai/grok-imagine-video:video-extend': {
+      title: 'Continue camera glide seamlessly',
+      settings: 'Video extend · 5 seconds · Source aspect ratio',
+      input: {
+        prompt:
+          'Continue the existing camera glide smoothly forward into the surrounding architectural space with consistent lighting, pace, and ambient foley.',
+        duration: 5,
+        aspectRatio: 'source',
+        audio: true,
+        count: 1,
+      },
+      notes: 'Attach a source video clip to extend it seamlessly by 5 seconds.',
+    },
+
+    // === Image Families ===
+    'openai/gpt-image-2.6-sunburst:text-to-image': {
+      title: 'Clean product comparison bento UI card',
+      settings: '1K · Medium quality · 16:9 · 1 PNG',
+      input: {
+        prompt:
+          'High-craft UI/UX dashboard mockup card on deep emerald #061c15 surface with crisp cream #faf8f2 typography, viva magenta primary action button, tabular route latency bars, and clean geometric grid.',
+        resolution: '1K',
+        aspectRatio: '16:9',
+        quality: 'medium',
+        outputFormat: 'png',
+        count: 1,
+      },
+      notes: 'GPT Image 2.6 Sunburst excels at structured UI layouts and exact palette adherence.',
+    },
+    'openai/gpt-image-2.6-flare:text-to-image': {
+      title: 'Botanical apothecary infographic poster',
+      settings: '1K · Medium quality · 3:4 · 1 PNG',
+      input: {
+        prompt:
+          "Clean editorial botanical infographic poster titled 'FOREST ESSENTIALS' in crisp sans-serif type, three labeled glass dropper bottles on warm paper cream #f6f3ec background, fine technical callout lines.",
+        resolution: '1K',
+        aspectRatio: '3:4',
+        quality: 'medium',
+        outputFormat: 'png',
+        count: 1,
+      },
+      notes: 'Tuned for GPT Image 2.6 Flare fast typography and clean infographic structure.',
+    },
+    'openai/gpt-image-2.5-sunburst:text-to-image': {
+      title: 'Modular synthesizer faceplate diagram',
+      settings: '1K · Medium quality · 4:3 · 1 PNG',
+      input: {
+        prompt:
+          "Overhead flat-lay product photograph of a retro-futuristic brushed aluminum synthesizer module labeled 'OPENGEN MK-II', crisp knurled knobs, aqua and magenta LED indicators, studio softbox lighting.",
+        resolution: '1K',
+        aspectRatio: '4:3',
+        quality: 'medium',
+        outputFormat: 'png',
+        count: 1,
+      },
+      notes: 'Demonstrates GPT Image 2.5 Sunburst precision labeling and industrial design.',
+    },
+    'openai/gpt-image-2.5-flare:text-to-image': {
+      title: 'Architectural elevation blueprint card',
+      settings: '1K · Medium quality · 1:1 · 1 PNG',
+      input: {
+        prompt:
+          "Clean architectural axonometric illustration of a timber courtyard pavilion on textured off-white cotton paper, crisp ink linework, muted sage and apricot accents, title block reading 'COURTYARD 04'.",
+        resolution: '1K',
+        aspectRatio: '1:1',
+        quality: 'medium',
+        outputFormat: 'png',
+        count: 1,
+      },
+      notes: 'Fast editorial diagram preset for GPT Image 2.5 Flare.',
+    },
     'openai/gpt-image-2:text-to-image': {
       title: 'Architectural stoneware studio still life',
       settings: '1K · Low quality · 1:1 · 1 PNG',
@@ -53,14 +594,188 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
         src: '/playground-examples/billboard-sunset.webp',
         alt: 'A roadside shampoo billboard in warm sunset light',
         role: 'Input image',
+        kind: 'image',
       },
       result: {
         src: '/playground-examples/billboard-winter.webp',
         description: 'The same roadside billboard on a snowy winter evening',
+        kind: 'image',
       },
       source: { label: 'OpenAI Cookbook', url: gptSource },
       notes:
         'This edit uses the original cookbook prompt and reference. The images shown are resized previews.',
+    },
+    'google/nano-banana-2.1:text-to-image': {
+      title: '35mm neon rain street corner editorial',
+      settings: '1K · 3:2 · 1 image',
+      input: {
+        prompt:
+          "35mm film camera street photograph of a corner flower shop at blue hour after rain, natural film grain, warm tungsten interior glowing against wet cobblestones, hand-painted window sign reading 'FLORA'.",
+        resolution: '1K',
+        aspectRatio: '3:2',
+        count: 1,
+      },
+      notes: 'Grounded in Nano Banana community 35mm street photography and crisp signage prompts.',
+    },
+    'google/nano-banana-2.1:image-edit': {
+      title: 'Editorial billboard season transform',
+      settings: '1K · Reference image · 1 image',
+      input: {
+        prompt:
+          'Transform the roadside scene into crisp winter twilight with light snowfall dusting the evergreens while preserving every letter on the billboard.',
+        references: [{ type: 'image', asset: { url: billboardInput } }],
+        resolution: '1K',
+        count: 1,
+      },
+      reference: {
+        src: '/playground-examples/billboard-sunset.webp',
+        alt: 'A roadside shampoo billboard in warm sunset light',
+        role: 'Input image',
+        kind: 'image',
+      },
+      source: { label: 'OpenAI Cookbook reference image', url: gptSource },
+      notes: 'Nano Banana 2.1 also supports optional PDF document references in image-edit.',
+    },
+    'google/nano-banana-pro:text-to-image': {
+      title: 'Multi-line editorial magazine cover',
+      settings: '1K · 3:4 · 1 image',
+      input: {
+        prompt:
+          "Editorial architecture magazine cover photographed on medium-format film, sunlit terracotta stairwell casting geometric shadows, crisp multi-line masthead reading 'LIGHT & FORM' above subtitle 'AUTUMN ISSUE'.",
+        resolution: '1K',
+        aspectRatio: '3:4',
+        count: 1,
+      },
+      notes: 'Nano Banana Pro preset showcasing crisp multi-line editorial typography.',
+    },
+    'google/nano-banana-2:text-to-image': {
+      title: '35mm rainy station platform portrait',
+      settings: '1K · 16:9 · 1 image',
+      input: {
+        prompt:
+          '35mm film camera candid wide shot of a quiet commuter train platform in misty twilight, subtle halation around overhead lamps, wet concrete reflections, natural color grading.',
+        resolution: '1K',
+        aspectRatio: '16:9',
+        count: 1,
+      },
+      notes: 'Atmospheric 35mm cinema still preset for Nano Banana 2.',
+    },
+    'google/nano-banana-2-lite:text-to-image': {
+      title: 'Sunlit bookshop sidewalk stand',
+      settings: '1K · 4:3 · 1 image',
+      input: {
+        prompt:
+          "35mm street photograph of wooden crates of vintage art books outside a Paris bookshop, crisp painted fascia reading 'LIBRAIRIE', dappled morning plane-tree shadows.",
+        resolution: '1K',
+        aspectRatio: '4:3',
+        count: 1,
+      },
+      result: {
+        src: '/playground-examples/nano-banana-2-lite-librairie.webp',
+        description:
+          "Verified Nano Banana 2 Lite 1K street photograph of a Paris bookshop with 'LIBRAIRIE' fascia and crates of vintage art books",
+        kind: 'image',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified OpenGen preview generated via google-undisclosed/google-nano-banana-2-lite (2026-12-07).',
+    },
+    'minimax/h3-image:text-to-image': {
+      title: 'Matte sage ceramic pour-over brief',
+      settings: '2K · 1:1 · 1 image',
+      input: {
+        prompt:
+          'Matte sage-green ceramic pour-over coffee dripper resting on brushed travertine, dark espresso crema dripping into ribbed glass carafe, sunlit kitchen studio setting, hard afternoon sun with crisp fill flash, centered 3/4 composition.',
+        resolution: '2K',
+        aspectRatio: '1:1',
+        count: 1,
+      },
+      notes: 'Structured visual brief (Subject → Details → Setting → Light/Color → Composition).',
+    },
+    'minimax/h3-image-highspeed:text-to-image': {
+      title: 'Highspeed citrus glassware tabletop',
+      settings: '2K · 4:3 · 1 image',
+      input: {
+        prompt:
+          'Hand-blown pale aqua drinking glass beside sliced yuzu on honed limestone, crisp morning window refraction and sharp caustic shadows, editorial overhead 45-degree tabletop composition.',
+        resolution: '2K',
+        aspectRatio: '4:3',
+        count: 1,
+      },
+      notes: 'Visual brief preset tuned for MiniMax H3 Image Highspeed.',
+    },
+    'bfl/flux-3-image:text-to-image': {
+      title: 'Hasselblad X2D typography poster study',
+      settings: '1K · 3:4 · 1 image',
+      input: {
+        prompt:
+          "Shot on Hasselblad X2D, 135mm lens at f/5.6, natural overcast daylight. Minimalist gallery poster framed in brushed oak reading 'HORIZON' in bold Swiss grotesk type above a coastal horizon photograph.",
+        resolution: '1K',
+        aspectRatio: '3:4',
+        count: 1,
+      },
+      notes: 'FLUX 3 natural-language camera/lens specification with quoted typography.',
+    },
+    'bfl/flux-3-klein:text-to-image': {
+      title: 'Hasselblad overcast linen & glass bottle',
+      settings: '1K · 4:3 · 1 image',
+      input: {
+        prompt:
+          "Shot on Hasselblad X2D, 90mm macro lens at f/4, soft overcast window daylight. Amber apothecary bottle with crisp cream paper label reading 'LUMEN' resting on raw unbleached linen.",
+        resolution: '1K',
+        aspectRatio: '4:3',
+        count: 1,
+      },
+      result: {
+        src: '/playground-examples/flux-3-klein-apothecary.webp',
+        description:
+          "Verified FLUX 3 Klein 1K photograph of an amber apothecary bottle labeled 'LUMEN' on raw unbleached linen",
+        kind: 'image',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified OpenGen preview generated via bfl-undisclosed/bfl-flux-3-klein (2026-12-07) with Hasselblad lens spec and quoted label typography.',
+    },
+    'xai/grok-imagine-image-2.0:text-to-image': {
+      title: 'Visual brief matte ceramic & fill flash',
+      settings: '1K · Low quality · 1:1 · 1 image',
+      input: {
+        prompt:
+          'Subject: matte sage-green ceramic pour-over dripper with hand-glazed rim. Setting: warm oak counter against plaster wall. Light: hard afternoon sun paired with subtle on-camera fill flash. Composition: clean 3/4 hero framing.',
+        resolution: '1K',
+        aspectRatio: '1:1',
+        quality: 'low',
+        count: 1,
+      },
+      result: {
+        src: '/playground-examples/grok-imagine-image-2-ceramic.webp',
+        description:
+          'Verified Grok Imagine Image 2.0 1K image of a matte sage-green ceramic pour-over dripper on a warm oak counter',
+        kind: 'image',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified OpenGen preview generated via fal-undisclosed/xai-grok-imagine-image-2.0 (2026-12-07) at low quality tier.',
+    },
+    'bytedance/seedream-5.5:text-to-image': {
+      title: 'Editorial linen blazer studio portrait',
+      settings: '1K · 3:4 · 1 image',
+      input: {
+        prompt:
+          "Editorial fashion studio portrait against seamless warm cream paper, tailored olive linen jacket, crisp studio key light with soft reflector fill, subtle woven label reading 'ATELIER 09', medium-format film clarity.",
+        resolution: '1K',
+        aspectRatio: '3:4',
+        count: 1,
+      },
+      result: {
+        src: '/playground-examples/seedream-5-5-atelier.webp',
+        description:
+          "Verified Seedream 5.5 1K studio portrait wearing an olive linen jacket with woven 'ATELIER 09' label",
+        kind: 'image',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified OpenGen preview generated via byteplus-modelark-ap-southeast-1/bytedance-seedream-5.5 (2026-12-07).',
     },
     'bytedance/seedream-5.0-pro:text-to-image': {
       title: 'Sunlit glass botanical conservatory',
@@ -75,97 +790,380 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       notes:
         'An original OpenGen starter prompt for Seedream 5.0 Pro at 1K resolution. No preview image is fabricated; load the settings and review before generating.',
     },
-    'bytedance/seedance-2.5:text-to-video': {
-      title: 'Misty coastal cliff road at sunrise',
-      settings: '720p · 5 seconds · 16:9 · Audio on',
+    'bytedance/seedream-5.0-pro:image-edit': {
+      title: 'Billboard winter snowfall edit',
+      settings: '1K · Reference image · 1 image',
       input: {
         prompt:
-          'Slow cinematic tracking shot along a misty coastal cliff road at sunrise as ocean waves break below and warm light clears the morning fog.',
-        resolution: '720p',
-        duration: 5,
-        aspectRatio: '16:9',
-        audio: true,
-        count: 1,
-      },
-      notes:
-        'An original OpenGen starter prompt for Seedance 2.5. No preview clip is fabricated; load the settings and review before generating.',
-    },
-    'kling/kling-4.0:text-to-video': {
-      title: 'Lantern-lit stone alley after rain',
-      settings: '720p · 5 seconds · 16:9 · Native audio',
-      input: {
-        prompt:
-          'Steady cinematic dolly through a quiet lantern-lit stone alley just after rain, warm reflections shimmering across wet cobblestones with soft ambient rain.',
-        resolution: '720p',
-        duration: 5,
-        aspectRatio: '16:9',
-        count: 1,
-      },
-      notes:
-        'An original OpenGen starter prompt for Kling 4.0 at 720p. No preview clip is fabricated; load the settings and review before generating.',
-    },
-    'alibaba/wan-3.0:text-to-video': {
-      title: 'Morning espresso pour in macro light',
-      settings: '480p · 2 seconds · 16:9 · 1 video',
-      input: {
-        prompt:
-          'Close-up macro shot of rich espresso pouring into a warm stoneware cup in soft morning cafe light, delicate crema forming and steam rising slowly.',
-        resolution: '480p',
-        duration: 2,
-        aspectRatio: '16:9',
-        count: 1,
-      },
-      notes:
-        'An original OpenGen starter prompt using the compact 480p 2-second configuration. No preview clip is fabricated; load the settings and review before generating.',
-    },
-    'alibaba/wan-3.0:image-to-video': {
-      title: 'Animate a roadside billboard scene',
-      settings: '480p · 2 seconds · 1 video',
-      input: {
-        prompt: wanPrompt,
-        firstFrame: { url: billboardInput },
-        duration: 2,
-        resolution: '480p',
+          'Replace the warm sunset atmosphere with a crisp snowy winter evening and cool blue-hour ambient light while keeping the billboard intact.',
+        references: [{ type: 'image', asset: { url: billboardInput } }],
+        resolution: '1K',
         count: 1,
       },
       reference: {
         src: '/playground-examples/billboard-sunset.webp',
         alt: 'A roadside shampoo billboard in warm sunset light',
-        role: 'First frame',
+        role: 'Input image',
+        kind: 'image',
+      },
+      source: { label: 'OpenAI Cookbook reference image', url: gptSource },
+      notes: 'Seedream 5.0 Pro image edit preset using the MIT-licensed billboard reference.',
+    },
+    'bytedance/seedream-5.0-flash:text-to-image': {
+      title: 'Minimalist packaging box studio shot',
+      settings: '1K · 1:1 · 1 image',
+      input: {
+        prompt:
+          "Clean studio product shot of a debossed matte forest-green skincare box labeled 'SOLSTICE 05' on brushed travertine, crisp key lighting, medium-format sharpness.",
+        resolution: '1K',
+        aspectRatio: '1:1',
+        count: 1,
+      },
+      result: {
+        src: '/playground-examples/seedream-5-0-flash-solstice.webp',
+        description:
+          "Verified Seedream 5.0 Flash 1K studio shot of a matte forest-green skincare box labeled 'SOLSTICE 05' on travertine",
+        kind: 'image',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified OpenGen preview generated via byteplus-modelark-ap-southeast-1/bytedance-seedream-5.0-flash (2026-12-07).',
+    },
+    'bytedance/seedream-5.0-lite:text-to-image': {
+      title: 'Modernist concrete courtyard shadows',
+      settings: '2K · 16:9 · 1 image',
+      input: {
+        prompt:
+          'Minimalist concrete courtyard with a still reflecting pool and olive tree shadows across warm plaster walls, clean natural daylight, medium-format architectural photography.',
+        resolution: '2K',
+        aspectRatio: '16:9',
+        count: 1,
+      },
+      notes: 'Default 2K architectural photography preset for Seedream 5.0 Lite.',
+    },
+    'bytedance/seedream-4.5:text-to-image': {
+      title: 'Brushed steel espresso kettle still life',
+      settings: '2K · 4:3 · 1 image',
+      input: {
+        prompt:
+          'Brushed stainless gooseneck kettle beside a dark walnut dosing tray on honed soapstone, clean studio side lighting, razor-sharp metallic textures.',
+        resolution: '2K',
+        aspectRatio: '4:3',
+        count: 1,
+      },
+      notes: 'Clean 2K studio product preset for Seedream 4.5.',
+    },
+    'bytedance/seedream-4.0:text-to-image': {
+      title: 'Terracotta vase & dried eucalyptus study',
+      settings: '1K · 3:4 · 1 image',
+      input: {
+        prompt:
+          'Unglazed terracotta amphora holding silver-dollar eucalyptus stems beside a plaster archway, warm afternoon sidelight, editorial interior photography.',
+        resolution: '1K',
+        aspectRatio: '3:4',
+        count: 1,
+      },
+      notes: 'Balanced 1K interior still-life preset for Seedream 4.0.',
+    },
+    'qwen/image-2.1:text-to-image': {
+      title: '85mm artisan ceramics shelf study',
+      settings: '1K · 4:3 · Documented weights-only model',
+      input: {
+        prompt:
+          'Hand-glazed celadon teacups arranged on charred cedar shelving, quiet gallery interior, 85mm lens f/2.8, soft diffused skylight, crisp ceramic crackle glaze texture.',
+        resolution: '1K',
+        aspectRatio: '4:3',
+        count: 1,
+      },
+      notes:
+        'Open-weights model (0 hosted active routes). Use this starter prompt and schema-verified settings for self-hosted deployments.',
+    },
+    'qwen/image-2.1-turbo:text-to-image': {
+      title: '85mm sunlit bookstore window display',
+      settings: '1K · 1:1 · 1 image',
+      input: {
+        prompt:
+          "Independent design bookstore corner window display with stacked linen monographs, 85mm lens f/4, crisp gold-leaf window lettering reading 'MONOGRAPH', warm morning light.",
+        resolution: '1K',
+        aspectRatio: '1:1',
+        count: 1,
+      },
+      result: {
+        src: '/playground-examples/qwen-image-2-1-turbo-monograph.webp',
+        description:
+          "Verified Qwen Image 2.1 Turbo 1K photograph of a design bookstore window with gold-leaf 'MONOGRAPH' lettering and stacked linen books",
+        kind: 'image',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified OpenGen preview generated via alibaba-model-studio-ap-northeast-1/qwen-image-2.1-turbo (2026-12-07).',
+    },
+    'alibaba/qwen-image-2.1-pro:text-to-image': {
+      title: '85mm precision horology dial macro',
+      settings: '1K · 1:1 · 1 image',
+      input: {
+        prompt:
+          'Mechanical chronograph watch resting on dark slate, 85mm macro lens, crisp sapphire crystal anti-reflective sheen, finely brushed steel bezel and embossed dial numerals, studio rim lighting.',
+        resolution: '1K',
+        aspectRatio: '1:1',
+        count: 1,
+      },
+      notes: 'Material-texture and typography focused starter preset for Qwen Image 2.1 Pro.',
+    },
+    'alibaba/qwen-image-3.0-pro:text-to-image': {
+      title: 'Storefront sign & material precision study',
+      settings: '1K · 4:3 · 1 image',
+      input: {
+        prompt:
+          "Modernist neighborhood bakery facade with warm timber framing and frosted glass transom, painted brass sign reading 'GRAND OPENING', 85mm lens, morning sun, crisp wood grain and plaster textures.",
+        resolution: '1K',
+        aspectRatio: '4:3',
+        count: 1,
+      },
+      notes: 'Qwen Image 3.0 Pro starter preset highlighting crisp signage and surface grain.',
+    },
+    'fal/qwen-image-3:text-to-image': {
+      title: 'Precision storefront text edit study',
+      settings: '1K · 16:9 · 1 image',
+      input: {
+        prompt:
+          "Minimalist coastal cafe exterior in bleached oak and limestone, clean enamel fascia sign reading 'ATELIER MER', 85mm lens, crisp natural daylight, realistic stucco and timber textures.",
+        resolution: '1K',
+        aspectRatio: '16:9',
+        count: 1,
+      },
+      result: {
+        src: '/playground-examples/fal-qwen-image-3-atelier-mer.webp',
+        description:
+          "Verified Qwen Image 3 1K architectural exterior of a bleached oak and limestone cafe with 'ATELIER MER' enamel sign",
+        kind: 'image',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified OpenGen preview generated via fal-undisclosed/fal-qwen-image-3 (2026-12-07) showcasing crisp signage and material grain.',
+    },
+
+    // === Enhancement & Utility Families ===
+    'clarity/clarity-upscaler:image-upscale': {
+      title: 'Fine detail & natural micro-texture refine',
+      settings: '2× upscale · Strength 0.35 · PNG',
+      input: {
+        prompt:
+          'Upscale refine, realistic light and shadows, crisp micro-textures, natural foliage and surface grain, controlled local contrast.',
+        references: [{ type: 'image', asset: { url: billboardInput } }],
+        scale: 2,
+        strength: 0.35,
+        outputFormat: 'png',
+      },
+      reference: {
+        src: '/playground-examples/billboard-sunset.webp',
+        alt: 'A roadside shampoo billboard in warm sunset light',
+        role: 'Input image',
+        kind: 'image',
       },
       source: { label: 'OpenAI Cookbook reference image', url: gptSource },
       notes:
-        'An original OpenGen prompt with an MIT-licensed reference image. Use this sample input to prepare your own generation.',
+        'Uses Clarity Upscaler community refine prompt at conservative 0.35 strength to avoid hallucination.',
+    },
+    'bria/remove-background:background-remove': {
+      title: 'Clean alpha subject cutout',
+      settings: 'Transparent PNG · Auto foreground isolation',
+      input: {
+        references: [{ type: 'image', asset: { url: billboardInput } }],
+        outputFormat: 'png',
+      },
+      reference: {
+        src: '/playground-examples/billboard-sunset.webp',
+        alt: 'A roadside shampoo billboard in warm sunset light',
+        role: 'Input image',
+        kind: 'image',
+      },
+      source: { label: 'OpenAI Cookbook reference image', url: gptSource },
+      notes:
+        'Isolates the primary foreground subject onto a clean alpha channel. Inspect the result with the Transparency grid toggle.',
+    },
+
+    // === Text-to-Speech Families ===
+    'openai/gpt-4o-mini-tts:text-to-speech': {
+      title: 'Natural product studio narration',
+      settings: 'MP3 · Voice: coral · Speed 1.0× · Documented route',
+      input: {
+        prompt:
+          "Welcome back to the studio. Today we're routing every generation to the fastest verified endpoint—automatically.",
+        voice: 'coral',
+        speed: 1,
+        outputFormat: 'mp3',
+        systemPrompt: 'Warm, clear studio narrator with natural conversational pacing.',
+      },
+      notes:
+        'Documented route (`adapter: null`). Copy or load this expressive script and voice preset into your draft.',
+    },
+    'minimax/speech-02-hd:text-to-speech': {
+      title: 'Expressive studio briefing voiceover',
+      settings: 'MP3 · Voice: English_expressive_narrator · Speed 1.0× · Documented route',
+      input: {
+        prompt:
+          'Morning light moves slowly across the quiet courtyard, while every provider route stays transparent—down to the fraction of a cent.',
+        voice: 'English_expressive_narrator',
+        speed: 1,
+        outputFormat: 'mp3',
+      },
+      notes:
+        'Documented route (`adapter: null`). Load this MiniMax Speech-02 HD preset to test voice and speed controls.',
     },
   };
+
+export function adaptExampleInputForOperation(
+  entry: PlaygroundExampleEntry,
+  modelId: string,
+  operation: Operation,
+): GenerateInput['input'] {
+  const definition = getGenerationDefinition(modelId, operation);
+  if (!definition) return structuredClone(entry.input);
+  const allowed = new Set<string>([
+    ...definition.commonArguments,
+    ...definition.modelSpecificArguments,
+  ]);
+  const next: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(entry.input)) {
+    if (allowed.has(key) && value !== undefined) {
+      next[key] = structuredClone(value);
+    }
+  }
+  if (
+    next.aspectRatio !== undefined &&
+    (((operation === 'text-to-image' || operation === 'text-to-video') &&
+      next.aspectRatio === 'source') ||
+      !definition.capabilities.aspectRatios.includes(String(next.aspectRatio)))
+  ) {
+    delete next.aspectRatio;
+  }
+  if (
+    next.resolution !== undefined &&
+    !definition.capabilities.resolutions.includes(String(next.resolution))
+  ) {
+    delete next.resolution;
+  }
+  if (typeof next.duration === 'number') {
+    const durCaps = definition.capabilities.duration;
+    if (
+      !durCaps ||
+      next.duration < durCaps.minimum ||
+      next.duration > durCaps.maximum ||
+      (durCaps.integer && !Number.isInteger(next.duration))
+    ) {
+      delete next.duration;
+    }
+  } else if (next.duration === 'auto' && !definition.capabilities.duration?.auto) {
+    delete next.duration;
+  }
+
+  const merged: Record<string, unknown> = {
+    ...definition.defaults,
+    ...next,
+  };
+  if (merged.size !== undefined) {
+    delete merged.resolution;
+    delete merged.aspectRatio;
+  }
+  return merged as GenerateInput['input'];
+}
+
+export function getPlaygroundExample(
+  modelId: string,
+  operation?: Operation,
+): PlaygroundExampleEntry | undefined {
+  if (operation) {
+    const exact = playgroundExamples[`${modelId}:${operation}`];
+    if (exact) return exact;
+  }
+  const prefix = `${modelId}:`;
+  const fallbackKey = (Object.keys(playgroundExamples) as `${string}:${Operation}`[]).find((key) =>
+    key.startsWith(prefix),
+  );
+  if (!fallbackKey) return undefined;
+  const fallback = playgroundExamples[fallbackKey];
+  if (!fallback) return undefined;
+  if (!operation) return fallback;
+  return {
+    ...fallback,
+    input: adaptExampleInputForOperation(fallback, modelId, operation),
+  };
+}
 
 export function PlaygroundExample({
   modelId,
   operation,
   onLoad,
+  onTryStarterPrompt,
 }: {
   modelId: string;
   operation: Operation;
   onLoad: (input: GenerateInput['input']) => void;
+  onTryStarterPrompt?: (prompt: string, input: GenerateInput['input']) => void;
 }) {
-  const example = playgroundExamples[`${modelId}:${operation}`];
+  const example = getPlaygroundExample(modelId, operation);
   if (!example) return null;
-  return <ExampleDisclosure key={`${modelId}:${operation}`} example={example} onLoad={onLoad} />;
+  return (
+    <ExampleDisclosure
+      key={`${modelId}:${operation}`}
+      example={example}
+      onLoad={onLoad}
+      onTryStarterPrompt={onTryStarterPrompt}
+    />
+  );
+}
+
+function ExampleMediaFigure({
+  src,
+  caption,
+  alt,
+  kind = 'image',
+  crossOriginExternal = false,
+}: {
+  src: string;
+  caption: string;
+  alt: string;
+  kind?: PlaygroundExampleMediaKind;
+  crossOriginExternal?: boolean;
+}) {
+  return (
+    <figure>
+      <figcaption>{caption}</figcaption>
+      {kind === 'video' ? (
+        <video src={src} controls muted playsInline preload="metadata" aria-label={alt} />
+      ) : kind === 'audio' ? (
+        <audio src={src} controls preload="metadata" aria-label={alt} />
+      ) : (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={src}
+          alt={alt}
+          width="600"
+          height="900"
+          loading="lazy"
+          referrerPolicy={crossOriginExternal ? 'no-referrer' : undefined}
+        />
+      )}
+    </figure>
+  );
 }
 
 function ExampleDisclosure({
   example,
   onLoad,
+  onTryStarterPrompt,
 }: {
   example: PlaygroundExampleEntry;
   onLoad: (input: GenerateInput['input']) => void;
+  onTryStarterPrompt?: (prompt: string, input: GenerateInput['input']) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const badge = example.result
-    ? 'Public example'
-    : example.reference
-      ? 'Input example'
-      : 'Starter example';
+  const badge =
+    example.badgeLabel ??
+    (example.result ? 'Public example' : example.reference ? 'Input example' : 'Starter example');
+
+  const promptText = typeof example.input.prompt === 'string' ? example.input.prompt : '';
 
   return (
     <details className={styles.example} onToggle={(event) => setOpen(event.currentTarget.open)}>
@@ -177,34 +1175,39 @@ function ExampleDisclosure({
           {(example.reference || example.result) && (
             <div className={styles.media}>
               {example.reference && (
-                <figure>
-                  <figcaption>{example.reference.role}</figcaption>
-                  <img
-                    src={example.reference.src}
-                    alt={example.reference.alt}
-                    width="600"
-                    height="900"
-                    loading="lazy"
-                    referrerPolicy="no-referrer"
-                  />
-                </figure>
+                <ExampleMediaFigure
+                  src={example.reference.src}
+                  caption={example.reference.role}
+                  alt={example.reference.alt}
+                  kind={example.reference.kind}
+                  crossOriginExternal
+                />
               )}
               {example.result && (
-                <figure>
-                  <figcaption>Published result</figcaption>
-                  <img
-                    src={example.result.src}
-                    alt={example.result.description}
-                    width="600"
-                    height="900"
-                    loading="lazy"
-                  />
-                </figure>
+                <ExampleMediaFigure
+                  src={example.result.src}
+                  caption={
+                    example.badgeLabel === 'Verified preview'
+                      ? 'Verified output'
+                      : 'Published result'
+                  }
+                  alt={example.result.description}
+                  kind={example.result.kind}
+                />
               )}
             </div>
           )}
-          <p className={styles.settings}>{example.settings}</p>
-          <p className={styles.prompt}>{example.input.prompt}</p>
+          <div className={styles.starterCard}>
+            <p className={styles.settings}>{example.settings}</p>
+            {promptText ? (
+              <p className={styles.prompt}>{promptText}</p>
+            ) : (
+              <p className={styles.prompt}>
+                Visual subject isolation preset — attach an image reference to extract a clean alpha
+                cutout.
+              </p>
+            )}
+          </div>
           <p className={styles.source}>
             {example.notes}
             {example.source && (
@@ -222,6 +1225,15 @@ function ExampleDisclosure({
             >
               Use example in draft
             </button>
+            {promptText && onTryStarterPrompt && (
+              <button
+                type="button"
+                className="button button-outline"
+                onClick={() => onTryStarterPrompt(promptText, structuredClone(example.input))}
+              >
+                Try starter prompt
+              </button>
+            )}
             <p>
               Replaces your inputs for this operation. You can review the settings before
               generating.
