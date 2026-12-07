@@ -37,6 +37,13 @@ async function stubGateway(page: Page) {
   return { submissions };
 }
 
+async function gotoPlayground(page: Page, url: string) {
+  await page.goto(url);
+  await expect(
+    page.getByRole('region', { name: 'OpenGen account' }).getByRole('status'),
+  ).toContainText('Account sign-in is not configured on this installation.');
+}
+
 async function copiedText(page: Page) {
   return page.evaluate(() => (window as Window & { opengenCopiedText?: string }).opengenCopiedText);
 }
@@ -45,7 +52,10 @@ test('API & Agent tab exports the pinned image-to-video request and updates with
   page,
 }) => {
   const gateway = await stubGateway(page);
-  await page.goto('/playground?model=alibaba%2Fwan-3.0&route=alibaba%2Fap-southeast-1%2Fwan-3.0');
+  await gotoPlayground(
+    page,
+    '/playground?model=alibaba%2Fwan-3.0&route=alibaba%2Fap-southeast-1%2Fwan-3.0',
+  );
   await expect(page.getByTestId('playground-code-tabs')).toHaveCount(0);
   await selectPlaygroundOperation(page, 'image-to-video');
   const prompt = "A producer's scene: $(touch /tmp/never-run); `id`\nKeep this as ordinary text.";
@@ -134,7 +144,7 @@ test('Agent / MCP view carries the selected variant and request without API cred
   page,
 }) => {
   const gateway = await stubGateway(page);
-  await page.goto('/playground?model=minimax%2Fh3-max&route=fal-undisclosed%2Ffal-h3-max');
+  await gotoPlayground(page, '/playground?model=minimax%2Fh3-max&route=fal-undisclosed%2Ffal-h3-max');
   await page
     .getByRole('textbox', { name: 'Prompt', exact: true })
     .fill('A paper sailboat on a quiet lake.');
@@ -194,7 +204,7 @@ test('phone users can switch between Playground and API & Agent without losing t
 }) => {
   const gateway = await stubGateway(page);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/playground?model=bytedance%2Fseedance-2.0-fast');
+  await gotoPlayground(page, '/playground?model=bytedance%2Fseedance-2.0-fast');
   const prompt = `A studio portrait with a carefully composed backdrop. ${'x'.repeat(240)}`;
   await page.getByRole('textbox', { name: 'Prompt', exact: true }).fill(prompt);
   await page.locator('details').filter({ hasText: 'Routing & limits' }).locator('summary').click();
@@ -240,7 +250,7 @@ for (const viewport of [
   }) => {
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
     const gateway = await stubGateway(page);
-    await page.goto('/playground?model=openai%2Fgpt-image-2');
+    await gotoPlayground(page, '/playground?model=openai%2Fgpt-image-2');
     await page.getByRole('tab', { name: 'API & Agent', exact: true }).click();
     const codeTabs = page.getByTestId('playground-code-tabs');
     await expect(codeTabs).toContainText('requires a nonempty prompt');
