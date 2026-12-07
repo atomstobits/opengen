@@ -13,6 +13,7 @@ import { usePlaygroundAuthority } from './playground-authority';
 import { MaskBrushModal } from './mask-brush-modal';
 import {
   ReferenceUpload,
+  revokeLocalPreviewUrl,
   uploadFileToWorkspaceAssets,
   type ReferenceMediaKind,
   type UploadedReference,
@@ -176,13 +177,27 @@ function ReferencesEditor({
   ) => void;
 }) {
   const authority = usePlaygroundAuthority();
+  const authorityKey = JSON.stringify(authority);
   const caps = getGenerationDefinition(modelId, operation)!.capabilities.references;
   const latest = useRef(value);
   latest.current = value;
+  const mountedRef = useRef(true);
+  const dropAbortRef = useRef<AbortController | null>(null);
+  const dropAttemptRef = useRef(0);
   const [dragActive, setDragActive] = useState(false);
   const [dropBusy, setDropBusy] = useState(false);
   const [dropError, setDropError] = useState('');
   const [infoOpen, setInfoOpen] = useState(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      dropAttemptRef.current += 1;
+      dropAbortRef.current?.abort();
+      dropAbortRef.current = null;
+    };
+  }, [modelId, operation, authorityKey]);
 
   function commit(next: MediaReference[]) {
     latest.current = next;
@@ -215,32 +230,55 @@ function ReferencesEditor({
     if (!authenticated || dropBusy) return;
     const dropped = Array.from(files);
     if (!dropped.length) return;
+    const controller = new AbortController();
+    dropAbortRef.current?.abort();
+    dropAbortRef.current = controller;
+    const attempt = ++dropAttemptRef.current;
+    const isStale = () =>
+      !mountedRef.current || controller.signal.aborted || dropAttemptRef.current !== attempt;
     setDropError('');
     setDropBusy(true);
     try {
-      const nextEntries: MediaReference[] = [];
+      const uploadedBatch: Array<{ kind: ReferenceMediaKind; uploaded: UploadedReference }> = [];
+      const stagedRefs: MediaReference[] = [];
       for (const file of dropped) {
+        if (isStale()) return;
         const kind = detectDropMediaKind(file);
         if (!kind || !caps.types.includes(kind)) {
           throw new Error(`Unsupported reference file type for ${file.name || 'dropped file'}.`);
         }
-        if (full(kind, [...latest.current, ...nextEntries])) {
+        if (full(kind, [...latest.current, ...stagedRefs])) {
           throw new Error(`Reference limit reached for ${kind}.`);
         }
         const uploaded = await uploadFileToWorkspaceAssets(file, {
+          signal: controller.signal,
           authority,
           expectedMedia: kind,
         });
-        rememberFile(uploaded);
-        nextEntries.push({ type: kind, asset: { assetKey: uploaded.key } });
+        if (isStale()) {
+          revokeLocalPreviewUrl(uploaded.previewUrl);
+          for (const item of uploadedBatch) revokeLocalPreviewUrl(item.uploaded.previewUrl);
+          return;
+        }
+        uploadedBatch.push({ kind, uploaded });
+        stagedRefs.push({ type: kind, asset: { assetKey: uploaded.key } });
       }
-      if (nextEntries.length) {
-        commit([...latest.current, ...nextEntries]);
+      if (isStale()) {
+        for (const item of uploadedBatch) revokeLocalPreviewUrl(item.uploaded.previewUrl);
+        return;
+      }
+      if (stagedRefs.length) {
+        for (const item of uploadedBatch) rememberFile(item.uploaded);
+        commit([...latest.current, ...stagedRefs]);
       }
     } catch (cause) {
+      if (isStale()) return;
       setDropError(cause instanceof Error ? cause.message : 'Could not attach dropped files.');
     } finally {
-      setDropBusy(false);
+      if (mountedRef.current && dropAttemptRef.current === attempt) {
+        if (dropAbortRef.current === controller) dropAbortRef.current = null;
+        setDropBusy(false);
+      }
     }
   }
 

@@ -809,5 +809,55 @@ describe('PlaygroundResult Studio, History, Quick-Chains & Compare Preload', () 
       assetKey: 'inputs/ws-1/extracted-last-frame.png',
     });
     expect(validateGenerationInput(extractedNext!)).toEqual([]);
+
+    // 6. Kling 4.0 image-to-video with elements -> video-edit preserves supported elements
+    const klingDraft: GenerateInput = {
+      modelId: 'kling/kling-4.0',
+      operation: 'image-to-video',
+      input: {
+        prompt: 'Keep @Element1 walking into the atrium',
+        resolution: '720p',
+        aspectRatio: 'source',
+        duration: 5,
+        firstFrame: { assetKey: 'inputs/ws-1/start.png' },
+        elements: [{ id: 'Element1', images: [{ assetKey: 'inputs/ws-1/el1.png' }] }],
+      },
+      billing: 'managed',
+      routing: { preference: 'cost', fallback: false },
+    };
+    const klingEditVideo = studio
+      .quickChainActionsForOutput('video/mp4', klingDraft.modelId, catalog)
+      .find((action: { id: string }) => action.id === 'edit-video');
+    expect(klingEditVideo).toBeDefined();
+    const klingNext = studio.buildQuickChainDraft({
+      catalog,
+      draft: klingDraft,
+      action: klingEditVideo!,
+      assetKey: 'inputs/ws-1/kling-out.mp4',
+    });
+    expect(klingNext).not.toBeNull();
+    expect(klingNext!.input.elements).toEqual(klingDraft.input.elements);
+    expect(validateGenerationInput(klingNext!)).toEqual([]);
+
+    // 7. Quick-chain refuses to prepare a draft when routing restrictions exclude every destination route
+    const restrictedDraft: GenerateInput = {
+      modelId: 'openai/gpt-image-2',
+      operation: 'text-to-image',
+      input: { prompt: 'Studio ceramic vase', resolution: '1K' },
+      billing: 'managed',
+      routing: { preference: 'cost', fallback: false, deploymentIds: ['openai-undisclosed'] },
+    };
+    const upscaleAction = studio
+      .quickChainActionsForOutput('image/png', restrictedDraft.modelId, catalog)
+      .find((action: { id: string }) => action.id === 'upscale');
+    expect(upscaleAction).toBeDefined();
+    expect(
+      studio.buildQuickChainDraft({
+        catalog,
+        draft: restrictedDraft,
+        action: upscaleAction!,
+        assetKey: 'inputs/ws-1/gpt-out.png',
+      }),
+    ).toBeNull();
   });
 });

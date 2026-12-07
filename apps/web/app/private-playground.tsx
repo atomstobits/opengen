@@ -42,7 +42,7 @@ import {
 import { PlaygroundAuthority } from './playground-authority';
 import { PlaygroundCodeTabs } from './playground-code-tabs';
 import { PlaygroundResult } from './playground-result';
-import { buildExtractedFrameDraft } from './playground-reuse';
+import { buildExtractedFrameDraft, normalizePayMode } from './playground-reuse';
 import { CanonicalControls } from './playground-controls';
 import { getAssetOperationShortcuts } from './playground-fields';
 import { getPlaygroundExample, PlaygroundExample } from './playground-example';
@@ -245,12 +245,14 @@ const isSensitiveMediaUrl = (value: string) => {
 };
 
 function sanitizeSignedOutDraft(draft: GenerateInput): GenerateInput | null {
+  const payMode = normalizePayMode(draft.billing);
   const withoutPrivateJob: GenerateInput = {
     modelId: draft.modelId,
     operation: draft.operation,
     input: draft.input,
     ...(draft.routeId !== undefined ? { routeId: draft.routeId } : {}),
     ...(draft.routing !== undefined ? { routing: draft.routing } : {}),
+    ...(payMode !== undefined ? { billing: payMode } : {}),
     ...(draft.maxCostMicros !== undefined ? { maxCostMicros: draft.maxCostMicros } : {}),
   };
   if (!isPlaygroundDraft(withoutPrivateJob)) return null;
@@ -536,9 +538,18 @@ export function Playground({
   }
   const fingerprint = requestFingerprint(validRequest ?? draft);
   // Render-time guard prevents a response landing between a session change and effect cleanup.
-  const live = useRef({ boundary, fingerprint, version: 0 });
-  if (live.current.boundary !== boundary || live.current.fingerprint !== fingerprint)
-    live.current = { boundary, fingerprint, version: live.current.version + 1 };
+  const currentJobId = job?.id ?? null;
+  const live = useRef({ boundary, fingerprint, jobId: currentJobId, version: 0 });
+  if (live.current.boundary !== boundary || live.current.fingerprint !== fingerprint) {
+    live.current = {
+      boundary,
+      fingerprint,
+      jobId: currentJobId,
+      version: live.current.version + 1,
+    };
+  } else if (live.current.jobId !== currentJobId) {
+    live.current.jobId = currentJobId;
+  }
   const explicitOperation = useRef<{ boundary: string; request: GenerateInput } | null>(null);
   const pendingRouteSwitch = useRef<{
     operation: Operation;
@@ -1534,21 +1545,33 @@ export function Playground({
     [model.id, draft.operation],
   );
   const beforePreviewUrl = useMemo(() => {
-    const resolveAsset = (inputArgs?: GenerateInput['input']) => {
-      if (!inputArgs) return undefined;
-      const candidate =
-        inputArgs.references?.find((entry) => entry.type === 'image')?.asset ??
-        inputArgs.firstFrame ??
-        inputArgs.mask;
+    const pickImageAsset = (inputArgs?: GenerateInput['input']) =>
+      inputArgs?.references?.find((entry) => entry.type === 'image')?.asset ??
+      inputArgs?.firstFrame ??
+      inputArgs?.mask;
+    const resolveAsset = (candidate?: { assetKey?: string; url?: string }) => {
       if (!candidate) return undefined;
       if (candidate.assetKey) return assetPreviews[candidate.assetKey]?.previewUrl;
       return candidate.url;
     };
+    const sameAssetRef = (
+      left?: { assetKey?: string; url?: string },
+      right?: { assetKey?: string; url?: string },
+    ) => {
+      if (!left || !right) return false;
+      if (left.assetKey && right.assetKey) return left.assetKey === right.assetKey;
+      if (left.url && right.url) return left.url === right.url;
+      return false;
+    };
     if (!job) return undefined;
-    const fromJob = resolveAsset(job.input.input);
+    const jobAsset = pickImageAsset(job.input.input);
+    const fromJob = resolveAsset(jobAsset);
     if (fromJob) return fromJob;
     if (job.input.modelId === draft.modelId && job.input.operation === draft.operation) {
-      return resolveAsset(draft.input);
+      const draftAsset = pickImageAsset(draft.input);
+      if (sameAssetRef(jobAsset, draftAsset)) {
+        return resolveAsset(draftAsset);
+      }
     }
     return undefined;
   }, [assetPreviews, draft.input, draft.modelId, draft.operation, job]);
@@ -2302,7 +2325,8 @@ export function Playground({
                     if (
                       boundary !== live.current.boundary ||
                       fingerprint !== live.current.fingerprint ||
-                      !job
+                      !job ||
+                      job.id !== live.current.jobId
                     )
                       return;
                     const parent = { ...asset, sourceJobId: job.id, outputIndex };
@@ -2334,7 +2358,8 @@ export function Playground({
                   onChainAction={(nextRequest, lineageNote, asset) => {
                     if (
                       boundary !== live.current.boundary ||
-                      fingerprint !== live.current.fingerprint
+                      fingerprint !== live.current.fingerprint ||
+                      (job?.id ?? null) !== live.current.jobId
                     )
                       return;
                     const slotMatch = /output (\d+)/.exec(lineageNote);
@@ -2374,6 +2399,11 @@ export function Playground({
                     );
                   }}
                   onDraftFinalize={(finalRequest) => {
+                    if (
+                      boundary !== live.current.boundary ||
+                      (job?.id ?? null) !== live.current.jobId
+                    )
+                      return;
                     setWorkspaceTab('playground');
                     setResultTab('output');
                     applyResultDraft(
@@ -2383,6 +2413,28 @@ export function Playground({
                     );
                   }}
                   onExtractLastFrame={(extracted) => {
+                    if (
+                      boundary !== live.current.boundary ||
+                      extracted.sourceJobId !== live.current.jobId
+                    )
+                      return;
+                    const extraPreview: AssetPreviewMap | undefined = extracted.previewUrl
+                      ? {
+                          [extracted.assetKey]: {
+                            previewUrl: extracted.previewUrl,
+                            mediaType: 'image/png',
+                          },
+                        }
+                      : undefined;
+                    if (fingerprint !== live.current.fingerprint) {
+                      if (extraPreview) {
+                        setAssetPreviews((current) => ({ ...current, ...extraPreview }));
+                      }
+                      setNotice(
+                        `Last frame saved to workspace assets (${extracted.assetKey}), while your edited draft was kept intact.`,
+                      );
+                      return;
+                    }
                     const nextRequest = buildExtractedFrameDraft({
                       catalog,
                       draft,
@@ -2394,25 +2446,17 @@ export function Playground({
                       ...lineage.filter((entry) => entry.assetKey !== extracted.assetKey),
                       {
                         assetKey: extracted.assetKey,
-                        sourceJobId: job?.id ?? 'extracted-frame',
-                        outputIndex: 0,
+                        sourceJobId: extracted.sourceJobId,
+                        outputIndex: extracted.outputIndex,
                         expiresAt: extracted.expiresAt,
                       },
                     ];
-                    const extraPreview: AssetPreviewMap | undefined = extracted.previewUrl
-                      ? {
-                          [extracted.assetKey]: {
-                            previewUrl: extracted.previewUrl,
-                            mediaType: 'image/png',
-                          },
-                        }
-                      : undefined;
                     setWorkspaceTab('playground');
                     setResultTab('output');
                     applyResultDraft(
                       nextRequest,
                       nextLineage,
-                      'Last frame extracted to First frame. Review settings before generating.',
+                      `Last frame extracted from output ${extracted.outputIndex + 1} to First frame. Review settings before generating.`,
                       extraPreview,
                     );
                   }}

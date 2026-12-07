@@ -16,6 +16,7 @@ import { routeIdentity } from './playground-pricing';
 import {
   buildQuickChainDraft,
   buildSeedanceDraftFinalizationRequest,
+  describeRoutingRestrictions,
   isSeedanceDraftFinalizable,
   OutputReuse,
   quickChainActionsForOutput,
@@ -535,6 +536,8 @@ export function PlaygroundResult({
     assetKey: string;
     previewUrl?: string;
     expiresAt: string | null;
+    outputIndex: number;
+    sourceJobId: string;
   }) => void;
   onSelectHistoryJob?: (job: Job) => void;
   onReuseHistoryJob?: (job: Job) => void;
@@ -631,6 +634,18 @@ export function PlaygroundResult({
   const runQuickChain = async (action: QuickChainAction, output: OutputAsset, slot: number) => {
     if (!job || actionBusy) return;
     const baseDraft = draft ?? job.input;
+    const eligibleProbe = buildQuickChainDraft({
+      catalog,
+      draft: baseDraft,
+      action,
+      assetKey: 'inputs/probe/eligibility-check',
+    });
+    if (!eligibleProbe) {
+      setActionError(
+        `No destination route for ${action.label} matches your current ${describeRoutingRestrictions(baseDraft.routing)}. Update routing restrictions before chaining.`,
+      );
+      return;
+    }
     setActionBusy(action.id);
     setActionError('');
     try {
@@ -648,7 +663,9 @@ export function PlaygroundResult({
         assetKey: asset.assetKey,
       });
       if (!nextRequest) {
-        throw new Error(`No compatible route found for ${action.label}.`);
+        throw new Error(
+          `No destination route for ${action.label} matches your current ${describeRoutingRestrictions(baseDraft.routing)}. Update routing restrictions before chaining.`,
+        );
       }
       const lineageNote = `Private parent job ${job.id}, output ${slot + 1}. Owned input ${asset.assetKey}${asset.expiresAt ? ` expires ${asset.expiresAt}` : ''}.`;
       if (onChainAction) {
@@ -674,8 +691,9 @@ export function PlaygroundResult({
     }
   };
 
-  const runExtractLastFrame = async (output: OutputAsset) => {
+  const runExtractLastFrame = async (output: OutputAsset, slot: number) => {
     if (!job || actionBusy || !usableLink(output)) return;
+    const sourceJobId = job.id;
     setActionBusy('extract-frame');
     setActionError('');
     try {
@@ -684,7 +702,11 @@ export function PlaygroundResult({
         expectedHeaders,
       });
       if (onExtractLastFrame) {
-        onExtractLastFrame(extracted);
+        onExtractLastFrame({
+          ...extracted,
+          outputIndex: slot,
+          sourceJobId,
+        });
         return;
       }
       const baseDraft = draft ?? job.input;
@@ -696,7 +718,7 @@ export function PlaygroundResult({
           firstFrame: { assetKey: extracted.assetKey },
         },
       };
-      const lineageNote = `Extracted last frame from job ${job.id}. Owned input ${extracted.assetKey}.`;
+      const lineageNote = `Extracted last frame from job ${sourceJobId}, output ${slot + 1}. Owned input ${extracted.assetKey}.`;
       if (onChainAction) {
         onChainAction(
           nextRequest,
@@ -705,7 +727,7 @@ export function PlaygroundResult({
           baseDraft.modelId,
         );
       } else if (onReuse) {
-        onReuse(nextRequest, selectedOutputIdx, lineageNote, {
+        onReuse(nextRequest, slot, lineageNote, {
           assetKey: extracted.assetKey,
           expiresAt: extracted.expiresAt,
         });
@@ -969,7 +991,9 @@ export function PlaygroundResult({
                     type="button"
                     className={studioStyles.actionBtn}
                     disabled={Boolean(actionBusy)}
-                    onClick={() => void runExtractLastFrame(activeOutput)}
+                    onClick={() =>
+                      void runExtractLastFrame(activeOutput, activeSlot ?? selectedOutputIdx)
+                    }
                   >
                     {actionBusy === 'extract-frame'
                       ? 'Extracting frame…'

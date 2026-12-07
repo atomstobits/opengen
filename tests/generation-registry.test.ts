@@ -429,14 +429,19 @@ describe('published generation JSON Schema media roles', () => {
       }
   });
   it('requires qualified first/keyframe roles without substituting a last frame', () => {
-    expect(getGenerationSchema('bytedance/seedance-2.5', 'image-to-video')!.required).toContain(
-      'firstFrame',
-    );
+    expect(
+      getGenerationSchema('bytedance/seedance-2.5-flash', 'image-to-video')!.required,
+    ).toContain('firstFrame');
     parity('bytedance/seedance-2.5', 'image-to-video', [
       [{}, false],
       [{ lastFrame: last }, false],
       [{ firstFrame: last }, true],
       [{ firstFrame: last, lastFrame: last }, true],
+      [{ draftJobId: '00000000-0000-4000-8000-000000000001' }, true],
+    ]);
+    parity('bytedance/seedance-2.5', 'reference-to-video', [
+      [{}, false],
+      [{ draftJobId: '00000000-0000-4000-8000-000000000001' }, true],
     ]);
     parity('kling/kling-4.0', 'image-to-video', [
       [{ keyframes: [] }, false],

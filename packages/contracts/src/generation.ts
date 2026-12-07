@@ -1208,10 +1208,20 @@ export function getGenerationSchema(
           }),
     };
   }
+  const supportsDraftJobContinuation =
+    modelId === 'bytedance/seedance-2.5' && keys.has('draftJobId');
   if (operation === 'image-to-video') {
-    if (keys.has('firstFrame') && !caps.frames.lastOnly && !keys.has('keyframes'))
+    if (
+      keys.has('firstFrame') &&
+      !caps.frames.lastOnly &&
+      !keys.has('keyframes') &&
+      !supportsDraftJobContinuation
+    )
       required.push('firstFrame');
-    else allOf.push({ anyOf: frames });
+    else
+      allOf.push({
+        anyOf: [...frames, ...(supportsDraftJobContinuation ? [{ required: ['draftJobId'] }] : [])],
+      });
   }
   if (keys.has('lastFrame') && !caps.frames.lastOnly && !required.includes('firstFrame'))
     allOf.push({ if: { required: ['lastFrame'] }, then: { required: ['firstFrame'] } });
@@ -1228,6 +1238,7 @@ export function getGenerationSchema(
       anyOf: [
         ...(keys.has('references') ? [nonempty('references')] : []),
         ...(keys.has('elements') ? [nonempty('elements')] : []),
+        ...(supportsDraftJobContinuation ? [{ required: ['draftJobId'] }] : []),
       ],
     });
   if (keys.has('mask'))

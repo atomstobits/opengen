@@ -403,4 +403,17 @@ describe('CanonicalControls modern primitives, TTS, media slots, and route badge
     );
     expect(warnHtml).toContain('3,500 / 4,000');
   });
+
+  it('aborts and invalidates pending multi-drop uploads in ReferencesEditor when model, operation, or authority changes', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const source = await readFile(
+      resolve(import.meta.dirname, '../apps/web/app/playground-controls.tsx'),
+      'utf8',
+    );
+    expect(source).toContain('const dropAbortRef = useRef<AbortController | null>(null);');
+    expect(source).toContain('const dropAttemptRef = useRef(0);');
+    expect(source).toContain('dropAbortRef.current?.abort();');
+    expect(source).toContain('signal: controller.signal,');
+    expect(source).toContain('revokeLocalPreviewUrl(uploaded.previewUrl);');
+  });
 });

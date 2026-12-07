@@ -301,8 +301,26 @@ export async function registerJobOutputAsOwnedAsset({
   };
 }
 
-const normalizePayMode = (mode: GenerateInput['billing']): GenerateInput['billing'] =>
+export const normalizePayMode = (mode: GenerateInput['billing']): GenerateInput['billing'] =>
   mode === 'byok' ? 'byok' : mode === 'managed' ? 'managed' : undefined;
+
+export function describeRoutingRestrictions(routing?: GenerateInput['routing']): string {
+  if (!routing) return 'routing filters';
+  const parts: string[] = [];
+  if (routing.modelIds?.length) parts.push(`models (${routing.modelIds.join(', ')})`);
+  if (routing.providerIds?.length) parts.push(`providers (${routing.providerIds.join(', ')})`);
+  if (routing.deploymentIds?.length)
+    parts.push(`deployments (${routing.deploymentIds.join(', ')})`);
+  if (routing.endpointRegions?.length)
+    parts.push(`endpoint regions (${routing.endpointRegions.join(', ')})`);
+  if (routing.processingRegions?.length)
+    parts.push(`processing regions (${routing.processingRegions.join(', ')})`);
+  if (routing.processingScopes?.length)
+    parts.push(`processing scopes (${routing.processingScopes.join(', ')})`);
+  if (routing.authorOnly) parts.push('official providers only');
+  if (routing.fidelity === 'native') parts.push('native fidelity only');
+  return parts.length ? parts.join(', ') : 'routing filters';
+}
 
 const CROSS_OPERATION_RESET_KEYS = new Set<string>([
   'firstFrame',
@@ -313,7 +331,6 @@ const CROSS_OPERATION_RESET_KEYS = new Set<string>([
   'targetAudio',
   'keyframes',
   'shots',
-  'elements',
   'draft',
   'draftJobId',
 ]);
@@ -486,9 +503,8 @@ export function buildQuickChainDraft({
     draft,
     action.operation,
   );
-  const routePool = candidates.length
-    ? candidates
-    : routes.filter((route) => route.operations.includes(action.operation));
+  if (!candidates.length) return null;
+  const routePool = candidates;
   const sameModel = model.id === draft.modelId;
   const sameOperation = sameModel && draft.operation === action.operation;
   const base = sameModel
@@ -867,7 +883,7 @@ function ReuseAction({
               return copy;
             })();
       const nextRouteId = sameOperation && previousRoute ? previousRoute : routeId || undefined;
-      const { maxCostMicros: _baseMaxCost, ...cleanBase } = base;
+      const { maxCostMicros: _baseMaxCost, billing: _baseBilling, ...cleanBase } = base;
       const payMode = normalizePayMode(draft.billing);
       const next: GenerateInput = {
         ...cleanBase,
@@ -875,7 +891,7 @@ function ReuseAction({
         ...(nextRouteId ? { routeId: nextRouteId } : {}),
         operation: target.operation,
         input,
-        ...(payMode ? { billing: payMode } : {}),
+        ...(payMode !== undefined ? { billing: payMode } : {}),
         ...(!nextRouteId && draft.maxCostMicros !== undefined
           ? { maxCostMicros: draft.maxCostMicros }
           : {}),

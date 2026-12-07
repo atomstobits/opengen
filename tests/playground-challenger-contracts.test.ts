@@ -860,4 +860,31 @@ describe('2. Adapter preflight, saved fal OpenAPI schema parity, and media magic
       byteLength: validPdf.length,
     });
   });
+
+  it('publishes draftJobId continuation alternatives in Seedance 2.5 image-to-video and reference-to-video JSON Schemas', async () => {
+    const { default: Ajv2020 } = await import('ajv/dist/2020.js');
+    const { getGenerationSchema } = await import('@media-router/contracts/generation');
+    const ajv = new Ajv2020({ strict: false });
+    const draftJobId = randomUUID();
+
+    for (const operation of ['image-to-video', 'reference-to-video'] as const) {
+      const schema = getGenerationSchema('bytedance/seedance-2.5', operation);
+      expect(schema).toBeDefined();
+      const validate = ajv.compile(schema!);
+
+      // Media-free continuation with draftJobId passes the published JSON Schema.
+      expect(
+        validate({ prompt: 'Finalize draft', draftJobId, resolution: '1080p', codec: 'H264' }),
+        `bytedance/seedance-2.5 ${operation} draftJobId: ${ajv.errorsText(validate.errors)}`,
+      ).toBe(true);
+
+      // Missing both media and draftJobId still fails the published JSON Schema.
+      expect(validate({ prompt: 'Missing media and draftJobId', resolution: '1080p' })).toBe(false);
+    }
+
+    // Standard i2v models without draftJobId continue to require firstFrame in JSON Schema.
+    const flashSchema = getGenerationSchema('bytedance/seedance-2.5-flash', 'image-to-video');
+    expect(flashSchema).toBeDefined();
+    expect(ajv.compile(flashSchema!)({ prompt: 'No frame', resolution: '720p' })).toBe(false);
+  });
 });
