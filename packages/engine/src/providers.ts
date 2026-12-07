@@ -22,6 +22,7 @@ import {
 import { createGoogleImageAdapter } from './google.js';
 import { createQwenImageAdapter, isQwenImageModel, observedQwenImageCostMicros } from './qwen.js';
 import { createHappyHorseAdapter, isHappyHorseModel } from './happyhorse.js';
+import { createHappyWanAdapter, isHappyWanModel } from './happywan.js';
 import { createReplicateAdapter } from './replicate.js';
 import { createGoogleVideoAdapter } from './google-video.js';
 import { createRunwayAdapter } from './runway.js';
@@ -42,6 +43,7 @@ export {
   createQwenImageAdapter,
   observedQwenImageCostMicros,
   createHappyHorseAdapter,
+  createHappyWanAdapter,
   createReplicateAdapter,
   createGoogleVideoAdapter,
   createRunwayAdapter,
@@ -51,25 +53,30 @@ export {
 };
 export { openAIImageSize, type StoreProviderImage, type StoreProviderOutput } from './openai.js';
 
-/** One public Alibaba adapter ID, with explicit Wan-video, HappyHorse-video, and Qwen-image protocol branches. */
+/** One public Alibaba adapter ID, with explicit Wan-video, HappyWan-video, HappyHorse-video, and Qwen-image protocol branches. */
 export function createAlibabaMediaAdapter(
   options: { env?: NodeJS.ProcessEnv; fetch?: typeof fetch; resolve?: PublicResolver } = {},
 ): ProviderAdapter {
   const wan = createAlibabaAdapter(options);
+  const happyWan = createHappyWanAdapter(options);
   const happyHorse = createHappyHorseAdapter(options);
   const qwen = createQwenImageAdapter(options);
   const forRoute = (route: Parameters<ProviderAdapter['isConfigured']>[0]) =>
     isQwenImageModel(route.upstreamModelId)
       ? qwen
-      : isHappyHorseModel(route.upstreamModelId)
-        ? happyHorse
-        : wan;
+      : isHappyWanModel(route.upstreamModelId)
+        ? happyWan
+        : isHappyHorseModel(route.upstreamModelId)
+          ? happyHorse
+          : wan;
   return {
     id: 'alibaba',
     supportedOperations: [
       'text-to-video',
       'image-to-video',
       'reference-to-video',
+      'video-edit',
+      'video-extend',
       'text-to-image',
       'image-edit',
     ],

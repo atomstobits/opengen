@@ -43,6 +43,17 @@ describe('actionable, compact catalog discovery', () => {
       'alibaba/wan-3.0-prime',
     ]);
     expect(
+      searchCatalog('', { ...filters, region: 'ap-southeast-1' })
+        .map((model) => model.id)
+        .sort(),
+    ).toEqual([
+      'alibaba/happy-horse-1.1',
+      'alibaba/happy-wan',
+      'alibaba/happy-wan-prime',
+      'alibaba/wan-3.0',
+      'alibaba/wan-3.0-prime',
+    ]);
+    expect(
       searchCatalog('', { ...filters, region: 'cn-hongkong' })
         .map((model) => model.id)
         .sort(),
@@ -56,12 +67,12 @@ describe('actionable, compact catalog discovery', () => {
       searchCatalog('', { operation: 'reference-to-video', inputRole: 'references.audio' }).length,
     ).toBeGreaterThan(0);
   });
-  it('registers all 138 model-operation generation profiles across image, video, and audio catalogs', () => {
+  it('registers all 148 model-operation generation profiles across image, video, and audio catalogs', () => {
     const total = catalog.models.reduce(
       (sum, model) => sum + generationProfiles(model.id).length,
       0,
     );
-    expect(total).toBe(138);
+    expect(total).toBe(148);
   });
   it.each(['video', 'image', 'audio'] as const)(
     'derives valid request templates for every registered %s model operation',

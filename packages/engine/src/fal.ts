@@ -364,6 +364,16 @@ const happyHorseEndpoints = new Map<
   ['alibaba/happy-horse/v1.1/image-to-video', 'image-to-video'],
   ['alibaba/happy-horse/v1.1/reference-to-video', 'reference-to-video'],
 ]);
+const happyWanEndpoints = new Map<
+  string,
+  'text-to-video' | 'image-to-video' | 'reference-to-video' | 'video-edit' | 'video-extend'
+>([
+  ['alibaba/happy-wan/text-to-video', 'text-to-video'],
+  ['alibaba/happy-wan/image-to-video', 'image-to-video'],
+  ['alibaba/happy-wan/reference-to-video', 'reference-to-video'],
+  ['alibaba/happy-wan/edit-video', 'video-edit'],
+  ['alibaba/happy-wan/extend-video', 'video-extend'],
+]);
 
 function mapKlingElements(
   elements: GenerationArguments['elements'],
@@ -557,6 +567,22 @@ export function createFalAdapter(
         'outputFormat',
         ...(happyHorse === 'image-to-video' ? ['firstFrame' as const] : []),
         ...(happyHorse === 'reference-to-video' ? ['references' as const] : []),
+      ];
+    const happyWan = happyWanEndpoints.get(model);
+    if (happyWan)
+      return [
+        'prompt',
+        'resolution',
+        'aspectRatio',
+        'audio',
+        'count',
+        'outputFormat',
+        ...(happyWan === 'video-edit' ? [] : ['duration' as const]),
+        ...(happyWan === 'image-to-video' ? ['firstFrame' as const, 'lastFrame' as const] : []),
+        ...(happyWan === 'reference-to-video' ? ['references' as const] : []),
+        ...(happyWan === 'video-edit' || happyWan === 'video-extend'
+          ? ['sourceVideo' as const, 'references' as const]
+          : []),
       ];
     const operation = h3Endpoints.get(model);
     const isBaseH3 = model.startsWith('minimax/h3/');
@@ -987,6 +1013,69 @@ export function createFalAdapter(
       }
       return null;
     }
+    const happyWanOp = happyWanEndpoints.get(model);
+    if (happyWanOp) {
+      if (operation !== happyWanOp)
+        return 'The chosen fal Happy Wan endpoint does not implement this operation.';
+      if (!(args.prompt ?? '').trim()) return 'Fal Happy Wan requires a prompt.';
+      if ((args.prompt ?? '').length > 20_000)
+        return 'Fal Happy Wan prompt exceeds 20,000 characters; it will not be truncated.';
+      if (!['480p', '720p', '1080p'].includes((args.resolution ?? '').toLowerCase()))
+        return 'Fal Happy Wan supports 480p, 720p, and 1080p resolution.';
+      if (
+        operation !== 'video-edit' &&
+        args.duration !== undefined &&
+        args.duration !== 'auto' &&
+        (!Number.isInteger(numericDuration(context.input)) ||
+          numericDuration(context.input) < 2 ||
+          numericDuration(context.input) > 45)
+      )
+        return 'Fal Happy Wan duration must be 2–45 integer seconds or auto.';
+      if (args.references?.length && referenceTypeIssue(context.input, ['image', 'video', 'audio']))
+        return 'Fal Happy Wan supports image, video, and audio references only.';
+      if (referenceUrls(context.input, 'image').length > 50)
+        return 'Fal Happy Wan supports at most 50 reference images.';
+      if (referenceUrls(context.input, 'audio').length > 10)
+        return 'Fal Happy Wan supports at most 10 reference audio clips.';
+      if (operation === 'text-to-video') {
+        if (args.aspectRatio === 'source') return 'Source aspect ratio requires input media.';
+        if (args.aspectRatio && args.aspectRatio !== 'auto' && !ratios.has(args.aspectRatio))
+          return 'Unsupported fal Happy Wan aspect ratio.';
+        return null;
+      }
+      if (operation === 'image-to-video') {
+        if (!(args.firstFrame || args.lastFrame))
+          return 'Fal Happy Wan image-to-video requires firstFrame, lastFrame, or both.';
+        if (
+          args.aspectRatio &&
+          args.aspectRatio !== 'source' &&
+          args.aspectRatio !== 'auto' &&
+          !ratios.has(args.aspectRatio)
+        )
+          return 'Unsupported fal Happy Wan aspect ratio.';
+        return null;
+      }
+      if (operation === 'reference-to-video') {
+        if (!args.references?.length)
+          return 'Fal Happy Wan reference-to-video requires at least one reference asset.';
+        if (referenceUrls(context.input, 'video').length > 10)
+          return 'Fal Happy Wan supports at most 10 reference videos.';
+        if (
+          args.aspectRatio &&
+          args.aspectRatio !== 'source' &&
+          args.aspectRatio !== 'auto' &&
+          !ratios.has(args.aspectRatio)
+        )
+          return 'Unsupported fal Happy Wan aspect ratio.';
+        return null;
+      }
+      if (!args.sourceVideo) return `Fal Happy Wan ${operation} requires sourceVideo.`;
+      if (referenceUrls(context.input, 'video').length > 9)
+        return `Fal Happy Wan ${operation} supports at most 9 additional reference videos.`;
+      if (args.aspectRatio && args.aspectRatio !== 'source' && args.aspectRatio !== 'auto')
+        return 'Fal Happy Wan edit/extend preserves source aspect ratio.';
+      return null;
+    }
     if (h3Endpoints.get(model) !== operation) return 'Unsupported fal H3 endpoint/operation.';
     const isBaseH3 = model.startsWith('minimax/h3/');
     if (args.prompt && args.prompt.length > 50000)
@@ -1151,6 +1240,7 @@ export function createFalAdapter(
     klingEndpoints.has(endpoint) ||
     fluxVideoEndpoints.has(endpoint) ||
     happyHorseEndpoints.has(endpoint) ||
+    happyWanEndpoints.has(endpoint) ||
     isFalImageEndpoint(endpoint);
   const supportedOperations: Operation[] = [
     'text-to-video',
@@ -1183,6 +1273,7 @@ export function createFalAdapter(
       const kling = klingEndpoints.get(model);
       const fluxVideo = fluxVideoEndpoints.get(model);
       const happyHorseOp = happyHorseEndpoints.get(model);
+      const happyWanOp = happyWanEndpoints.get(model);
       const image = falImageInput(context),
         args = context.input.input,
         operation = context.input.operation;
@@ -1434,6 +1525,44 @@ export function createFalAdapter(
             : { aspect_ratio: args.aspectRatio ?? '16:9' }),
           ...(operation === 'reference-to-video'
             ? { image_urls: referenceUrls(context.input, 'image') }
+            : {}),
+        };
+      } else if (happyWanOp) {
+        const imageRefs = referenceUrls(context.input, 'image');
+        const videoRefs = referenceUrls(context.input, 'video');
+        const audioRefs = referenceUrls(context.input, 'audio');
+        const aspectRatio =
+          !args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto'
+            ? 'adaptive'
+            : args.aspectRatio;
+        const duration =
+          args.duration === undefined || args.duration === 'auto' ? null : args.duration;
+        payload = {
+          prompt: args.prompt,
+          resolution: args.resolution?.toLowerCase(),
+          audio: args.audio ?? true,
+          enable_safety_checker: true,
+          ...(operation !== 'video-edit' ? { duration } : {}),
+          ...(operation !== 'video-edit' && operation !== 'video-extend'
+            ? { aspect_ratio: aspectRatio }
+            : {}),
+          ...(operation === 'image-to-video'
+            ? {
+                ...(args.firstFrame ? { start_image_url: frameUrl(context.input, 'first') } : {}),
+                ...(args.lastFrame ? { end_image_url: frameUrl(context.input, 'last') } : {}),
+              }
+            : {}),
+          ...(operation === 'video-edit' || operation === 'video-extend'
+            ? { video_url: sourceVideoUrl(context.input) }
+            : {}),
+          ...(operation === 'reference-to-video' ||
+          operation === 'video-edit' ||
+          operation === 'video-extend'
+            ? {
+                ...(imageRefs.length ? { reference_image_urls: imageRefs } : {}),
+                ...(videoRefs.length ? { reference_video_urls: videoRefs } : {}),
+                ...(audioRefs.length ? { reference_audio_urls: audioRefs } : {}),
+              }
             : {}),
         };
       } else {

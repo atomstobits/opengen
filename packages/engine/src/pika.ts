@@ -2,6 +2,7 @@ import {
   resolveRouteUpstreamModelId,
   routeUpstreamModelIds,
   type GenerationArguments,
+  type Operation,
 } from '@media-router/contracts';
 import {
   isPublicHttpsAssetUrl,
@@ -9,6 +10,7 @@ import {
   referenceUrls,
   referenceTypeIssue,
   frameUrl,
+  sourceVideoUrl,
   numericDuration,
   SubmissionRejected,
   SubmissionUnknown,
@@ -24,7 +26,22 @@ const endpoints = new Map([
   ['pika/pika-h3-flex/reference-to-video', 'reference-to-video'],
   ['pika/pika-h3-flex/image-to-video', 'image-to-video'],
 ]);
+const happyWanEndpoints = new Map<string, Operation>(
+  ['alibaba/happywan', 'alibaba/happywan-prime'].flatMap((prefix) =>
+    (
+      [
+        ['text-to-video', 'text-to-video'],
+        ['image-to-video', 'image-to-video'],
+        ['reference-to-video', 'reference-to-video'],
+        ['video-to-video', 'video-edit'],
+        ['video-extension', 'video-extend'],
+      ] as const
+    ).map(([slug, operation]) => [`${prefix}/${slug}`, operation] as const),
+  ),
+);
 const resolutions = new Set(['480p', '768p', '1080p', '2k', '4k']);
+const happyWanResolutions = new Set(['480p', '720p', '1080p']);
+const happyWanRatios = new Set(['21:9', '16:9', '4:3', '1:1', '3:4', '9:16']);
 const ratios = new Set([
   'auto',
   '21:9',
@@ -40,7 +57,7 @@ const ratios = new Set([
   '9:21',
 ]);
 
-/** H3 Flex native/upscaled video, with prompt rewriting and additional audio-stem charges disabled. */
+/** Pika API adapter for H3 Flex and Alibaba HappyWan / HappyWan Prime routes. */
 export function createPikaAdapter(
   options: { env?: NodeJS.ProcessEnv; fetch?: typeof fetch } = {},
 ): ProviderAdapter {
@@ -60,8 +77,103 @@ export function createPikaAdapter(
     'outputFormat',
     'promptExpansion',
   ];
+  function fieldsFor(context: Omit<AdapterContext, 'jobId'>): (keyof GenerationArguments)[] {
+    const upstream = resolveRouteUpstreamModelId(context.route, context.input.operation);
+    const happyWanOp = happyWanEndpoints.get(upstream);
+    if (!happyWanOp) return fields;
+    return [
+      'prompt',
+      'resolution',
+      'aspectRatio',
+      'audio',
+      'watermark',
+      'count',
+      'outputFormat',
+      ...(happyWanOp === 'video-edit' ? [] : ['duration' as const]),
+      ...(happyWanOp === 'image-to-video' ? ['firstFrame' as const, 'lastFrame' as const] : []),
+      ...(happyWanOp === 'reference-to-video' ? ['references' as const] : []),
+      ...(happyWanOp === 'video-edit' || happyWanOp === 'video-extend'
+        ? ['sourceVideo' as const, 'references' as const]
+        : []),
+    ];
+  }
   function preflight({ input, route, deployment }: Omit<AdapterContext, 'jobId'>): string | null {
     const upstream = resolveRouteUpstreamModelId(route, input.operation);
+    const happyWanOp = happyWanEndpoints.get(upstream);
+    if (happyWanOp) {
+      if (deployment.providerId !== 'pika' || happyWanOp !== input.operation)
+        return 'Unsupported Pika HappyWan route or operation.';
+      if (input.previousJobId)
+        return 'Pika HappyWan requires an explicit sourceVideo asset rather than previousJobId.';
+      const args = input.input;
+      const issue =
+        adapterInputIssue({ input, route, deployment }, fieldsFor({ input, route, deployment })) ??
+        referenceTypeIssue(input, ['image', 'video', 'audio']);
+      if (issue) return issue;
+      if (!(args.prompt ?? '').trim()) return 'Pika HappyWan requires a prompt.';
+      if ((args.prompt ?? '').length > 20_000)
+        return 'Pika HappyWan prompt exceeds 20,000 characters; it will not be truncated.';
+      if (!happyWanResolutions.has((args.resolution ?? '').toLowerCase()))
+        return 'Pika HappyWan supports 480p, 720p, and 1080p resolution.';
+      if (args.count !== undefined && args.count !== 1) return 'Pika returns one video per job.';
+      if (args.outputFormat !== undefined && args.outputFormat !== 'mp4')
+        return 'Pika returns MP4.';
+      if (
+        input.operation !== 'video-edit' &&
+        args.duration !== undefined &&
+        args.duration !== 'auto' &&
+        (!Number.isInteger(numericDuration(input)) ||
+          numericDuration(input) < 2 ||
+          numericDuration(input) > 45)
+      )
+        return 'Pika HappyWan duration must be an integer from 2 through 45 seconds or auto.';
+      if (referenceUrls(input, 'image').length > 50)
+        return 'Pika HappyWan supports at most 50 reference images.';
+      if (referenceUrls(input, 'audio').length > 10)
+        return 'Pika HappyWan supports at most 10 reference audio clips.';
+      if (input.operation === 'text-to-video') {
+        if (args.aspectRatio === 'source') return 'Source aspect ratio requires input media.';
+        if (
+          args.aspectRatio &&
+          args.aspectRatio !== 'auto' &&
+          !happyWanRatios.has(args.aspectRatio)
+        )
+          return 'Unsupported Pika HappyWan aspect ratio.';
+        return null;
+      }
+      if (input.operation === 'image-to-video') {
+        if (!(args.firstFrame || args.lastFrame))
+          return 'Pika HappyWan image-to-video requires firstFrame, lastFrame, or both.';
+        if (
+          args.aspectRatio &&
+          args.aspectRatio !== 'source' &&
+          args.aspectRatio !== 'auto' &&
+          !happyWanRatios.has(args.aspectRatio)
+        )
+          return 'Unsupported Pika HappyWan aspect ratio.';
+        return null;
+      }
+      if (input.operation === 'reference-to-video') {
+        if (!args.references?.length)
+          return 'Pika HappyWan reference-to-video requires at least one reference asset.';
+        if (referenceUrls(input, 'video').length > 10)
+          return 'Pika HappyWan supports at most 10 reference videos.';
+        if (
+          args.aspectRatio &&
+          args.aspectRatio !== 'source' &&
+          args.aspectRatio !== 'auto' &&
+          !happyWanRatios.has(args.aspectRatio)
+        )
+          return 'Unsupported Pika HappyWan aspect ratio.';
+        return null;
+      }
+      if (!args.sourceVideo) return `Pika HappyWan ${input.operation} requires sourceVideo.`;
+      if (referenceUrls(input, 'video').length > 9)
+        return `Pika HappyWan ${input.operation} supports at most 9 additional reference videos.`;
+      if (args.aspectRatio && args.aspectRatio !== 'source' && args.aspectRatio !== 'auto')
+        return 'Pika HappyWan video-edit and video-extend preserve source aspect ratio.';
+      return null;
+    }
     if (deployment.providerId !== 'pika' || endpoints.get(upstream) !== input.operation)
       return 'Unsupported Pika H3 Flex route or operation.';
     if (!resolutions.has((input.input.resolution ?? '').toLowerCase()))
@@ -124,39 +236,89 @@ export function createPikaAdapter(
   }
   return {
     id: 'pika',
-    supportedOperations: ['text-to-video', 'image-to-video', 'reference-to-video'],
+    supportedOperations: [
+      'text-to-video',
+      'image-to-video',
+      'reference-to-video',
+      'video-edit',
+      'video-extend',
+    ],
     preflight,
-    inputFields: () => fields,
+    inputFields: fieldsFor,
     isConfigured: (route, deployment) =>
       route.adapter === 'pika' &&
       deployment.providerId === 'pika' &&
-      routeUpstreamModelIds(route).some((upstream) => endpoints.has(upstream)) &&
+      routeUpstreamModelIds(route).some(
+        (upstream) => endpoints.has(upstream) || happyWanEndpoints.has(upstream),
+      ) &&
       Boolean(env.PIKA_API_KEY),
     async submit(context) {
       const issue = preflight(context);
       if (issue) throw new SubmissionRejected(issue);
       const { input, route } = context;
       const upstream = resolveRouteUpstreamModelId(route, input.operation);
-      const body = await submitProviderJson(
-        request,
-        'Pika',
-        `https://api.dev.pika.art/v1/media/${upstream}`,
-        { ...auth(), 'Idempotency-Key': context.jobId },
-        {
-          prompt: input.input.prompt,
-          ...(input.input.seed === undefined ? {} : { seed: input.input.seed }),
-          ...(input.input.firstFrame ? { image: frameUrl(input, 'first') } : {}),
-          ...(input.input.lastFrame ? { last_frame_image: frameUrl(input, 'last') } : {}),
-          duration: input.input.duration,
-          resolution: (input.input.resolution ?? '').toLowerCase(),
-          aspect_ratio:
-            input.input.aspectRatio === 'source' ? 'auto' : (input.input.aspectRatio ?? '16:9'),
+      const args = input.input;
+      let payload: Record<string, unknown>;
+      if (happyWanEndpoints.has(upstream)) {
+        const imageRefs = referenceUrls(input, 'image');
+        const videoRefs = referenceUrls(input, 'video');
+        const audioRefs = referenceUrls(input, 'audio');
+        const ratio =
+          !args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto'
+            ? 'adaptive'
+            : args.aspectRatio;
+        payload = {
+          prompt: args.prompt,
+          resolution: (args.resolution ?? '').toLowerCase(),
+          audio: args.audio ?? true,
+          watermark: args.watermark ?? false,
+          ...(input.operation !== 'video-edit' && input.operation !== 'video-extend'
+            ? { ratio }
+            : {}),
+          ...(input.operation !== 'video-edit'
+            ? { duration: args.duration ?? (input.operation === 'video-extend' ? 'auto' : 5) }
+            : {}),
+          ...(input.operation === 'image-to-video'
+            ? {
+                ...(args.firstFrame ? { first_frame_url: frameUrl(input, 'first') } : {}),
+                ...(args.lastFrame ? { last_frame_url: frameUrl(input, 'last') } : {}),
+              }
+            : {}),
+          ...(input.operation === 'video-edit' || input.operation === 'video-extend'
+            ? { video_url: sourceVideoUrl(input) }
+            : {}),
+          ...(input.operation === 'reference-to-video' ||
+          input.operation === 'video-edit' ||
+          input.operation === 'video-extend'
+            ? {
+                ...(imageRefs.length ? { reference_image_urls: imageRefs } : {}),
+                ...(videoRefs.length ? { reference_video_urls: videoRefs } : {}),
+                ...(audioRefs.length ? { reference_audio_urls: audioRefs } : {}),
+              }
+            : {}),
+        };
+      } else {
+        payload = {
+          prompt: args.prompt,
+          ...(args.seed === undefined ? {} : { seed: args.seed }),
+          ...(args.firstFrame ? { image: frameUrl(input, 'first') } : {}),
+          ...(args.lastFrame ? { last_frame_image: frameUrl(input, 'last') } : {}),
+          duration: args.duration,
+          resolution: (args.resolution ?? '').toLowerCase(),
+          aspect_ratio: args.aspectRatio === 'source' ? 'auto' : (args.aspectRatio ?? '16:9'),
           rewrite: false,
           output_mode: 'video',
           ...(input.operation === 'reference-to-video'
             ? { references: referenceUrls(input).map((url) => ({ type: 'image', url })) }
             : {}),
-        },
+        };
+      }
+      const body = await submitProviderJson(
+        request,
+        'Pika',
+        `https://api.dev.pika.art/v1/media/${upstream}`,
+        { ...auth(), 'Idempotency-Key': context.jobId },
+        payload,
       );
       if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
       return { upstreamId: body.id };
@@ -193,6 +355,13 @@ export function createPikaAdapter(
             : {}),
         };
       };
+      if (body.status === 'cancelled')
+        return {
+          status: 'cancelled',
+          error: 'Pika cancelled this job. The final provider charge is tracked separately.',
+          ...settleCost(false),
+          ...retry,
+        };
       if (body.status === 'failed')
         return {
           status: 'failed',

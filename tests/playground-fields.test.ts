@@ -401,7 +401,7 @@ describe('atomic compound field edits', () => {
 });
 
 describe('Smart-routing duration, schema-derived promptExpansion, TTS, compatibility & pruning', () => {
-  it('resolves smart-routing duration constraints across all 79 active-route video pairs', () => {
+  it('resolves smart-routing duration constraints across all 87 active-route video pairs', () => {
     const videoOps: Operation[] = [
       'text-to-video',
       'image-to-video',
@@ -443,7 +443,7 @@ describe('Smart-routing duration, schema-derived promptExpansion, TTS, compatibi
         }
       }
     }
-    expect(activeDurationPairs).toBe(79);
+    expect(activeDurationPairs).toBe(87);
 
     // Mixed discrete/continuous model: minimax/h3-max
     const h3MaxConstraint = resolveSmartDurationConstraint({

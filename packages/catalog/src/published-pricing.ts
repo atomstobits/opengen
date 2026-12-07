@@ -8,6 +8,7 @@ const recheckedAt = '2026-11-14';
 const officialCheckedAt = '2026-11-26';
 const flashCheckedAt = '2026-11-27';
 const phase4CheckedAt = '2026-12-01';
+const happyWanCheckedAt = '2026-12-07';
 const regionUnknown = 'No region-specific tariff or inference/storage residency was verified.';
 const tariff = (
   summary: string,
@@ -79,6 +80,8 @@ const alibabaPricing = 'https://www.alibabacloud.com/help/en/model-studio/billin
 const alibabaModelPricing = 'https://www.alibabacloud.com/help/en/model-studio/model-pricing';
 const wanStandard = 'https://www.alibabacloud.com/help/en/model-studio/wan3-0-video';
 const wanPrime = 'https://www.alibabacloud.com/help/en/model-studio/wan3-0-video-prime';
+const happyWanStandard = 'https://www.alibabacloud.com/help/en/model-studio/happywan';
+const happyWanPrime = 'https://www.alibabacloud.com/help/en/model-studio/happywan-prime';
 const klingPricing = 'https://kling.ai/document-api/pricing/base/video';
 const bflPricing = 'https://docs.bfl.ai/quick_start/pricing';
 const runwayPricing = 'https://docs.dev.runwayml.com/guides/pricing/';
@@ -746,6 +749,58 @@ const published: Record<string, PublishedPricing> = {
           officialCheckedAt,
           outputRates('output-second', rates),
         ),
+      ];
+    }),
+  ),
+  // Alibaba Model Studio regional HappyWan & HappyWan Prime offerings across OpenGen's supported Model Studio regions.
+  ...Object.fromEntries(
+    ['ap-southeast-1', 'ap-northeast-1', 'us-east-1'].flatMap((code) => {
+      const sg = code === 'ap-southeast-1';
+      const std = sg ? [50_000, 100_000, 200_000] : [41_256, 82_513, 165_025];
+      const prm = sg ? [68_000, 140_000, 280_000] : [63_600, 127_199, 254_399];
+      return [
+        [
+          `alibaba-model-studio-${code}|alibaba/happy-wan`,
+          regionalTariff(
+            sg
+              ? 'Singapore International: $0.05 / second at 480p; $0.10 at 720p; $0.20 at 1080p.'
+              : 'Model Studio regional tariff: $0.041256 / second at 480p; $0.082513 at 720p; $0.165025 at 1080p.',
+            happyWanStandard,
+            [
+              sg
+                ? 'Output and input videos are both billed at $0.05 / $0.10 / $0.20 per second by output resolution (480p / 720p / 1080p); audio on/off costs the same, images and audio inputs are unbilled, and no free quota is offered.'
+                : 'Output and input videos are both billed at $0.041256 / $0.082513 / $0.165025 per second (CNY 0.30 / 0.60 / 1.20) by output resolution (480p / 720p / 1080p); audio on/off costs the same, images and audio inputs are unbilled, and no free quota is offered.',
+              'Regional list tariff excluding promotions; processing and storage residency commitments remain unqualified.',
+            ],
+            happyWanCheckedAt,
+            outputRates('output-second', [
+              ['480p', std[0]!],
+              ['720p', std[1]!],
+              ['1080p', std[2]!],
+            ]),
+          ),
+        ],
+        [
+          `alibaba-model-studio-${code}|alibaba/happy-wan-prime`,
+          regionalTariff(
+            sg
+              ? 'Singapore International: $0.068 / second output at 480p; $0.14 at 720p; $0.28 at 1080p.'
+              : 'Model Studio regional tariff: $0.0636 / second output at 480p; $0.127199 at 720p; $0.254399 at 1080p.',
+            happyWanPrime,
+            [
+              sg
+                ? 'Output video is billed at $0.068 / $0.14 / $0.28 per second and input video is billed at $0.0408 / $0.084 / $0.168 per second by output resolution (480p / 720p / 1080p); audio on/off costs the same and no free quota is offered.'
+                : 'Output video is billed at $0.0636 / $0.127199 / $0.254399 per second (CNY 0.45 / 0.90 / 1.80) and input video is billed at $0.03816 / $0.076319 / $0.152639 per second (CNY 0.27 / 0.54 / 1.08) by output resolution (480p / 720p / 1080p); audio on/off costs the same and no free quota is offered.',
+              'Regional list tariff excluding promotions; processing and storage residency commitments remain unqualified.',
+            ],
+            happyWanCheckedAt,
+            outputRates('output-second', [
+              ['480p', prm[0]!],
+              ['720p', prm[1]!],
+              ['1080p', prm[2]!],
+            ]),
+          ),
+        ],
       ];
     }),
   ),
@@ -1529,6 +1584,20 @@ const published: Record<string, PublishedPricing> = {
       ['1080p', 280_000],
     ]),
   ),
+  'fal-undisclosed|alibaba/happy-wan': tariff(
+    'Output video: $0.05 / second at 480p; $0.10 at 720p; $0.20 at 1080p.',
+    'https://fal.ai/models/alibaba/happy-wan/text-to-video',
+    [
+      'Audio, input frames, reference images, and reference audio incur no additional charge.',
+      'Reference-to-video, video editing, and video extension also bill source and reference video duration at the output-resolution rate ($0.05 / $0.10 / $0.20 per second) and remain unquoted by a flat output-second formula.',
+    ],
+    happyWanCheckedAt,
+    outputRates('output-second', [
+      ['480p', 50_000],
+      ['720p', 100_000],
+      ['1080p', 200_000],
+    ]),
+  ),
   'fal-undisclosed|alibaba/happy-horse-1.1': tariff(
     'Output video: $0.14 / second across 720p and 1080p.',
     'https://fal.ai/models/alibaba/happy-horse/v1.1/text-to-video',
@@ -1851,6 +1920,40 @@ const published: Record<string, PublishedPricing> = {
         ['1080p', 210_000],
       ],
       'Output-second rate; omni reference-to-video adds matching per-second video-input billing.',
+    ),
+  ),
+  'pika-undisclosed|alibaba/happy-wan': tariff(
+    'Output video: $0.05 / second at 480p; $0.10 at 720p; $0.20 at 1080p.',
+    'https://dev.pika.art/models/alibaba/happywan/text-to-video',
+    [
+      'Reference-to-video, video-to-video editing, and video extension add matching per-second video-input charges ($0.05 / $0.10 / $0.20 per input second); only successful generations are charged.',
+    ],
+    happyWanCheckedAt,
+    outputRates(
+      'output-second',
+      [
+        ['480p', 50_000],
+        ['720p', 100_000],
+        ['1080p', 200_000],
+      ],
+      'Output-second rate; video-input operations add matching per-second input-video billing.',
+    ),
+  ),
+  'pika-undisclosed|alibaba/happy-wan-prime': tariff(
+    'Output video: $0.068 / second at 480p; $0.14 at 720p; $0.28 at 1080p.',
+    'https://dev.pika.art/models/alibaba/happywan-prime/text-to-video',
+    [
+      'Reference-to-video, video-to-video editing, and video extension add per-second video-input charges ($0.0408 / $0.084 / $0.168 per input second); only successful generations are charged.',
+    ],
+    happyWanCheckedAt,
+    outputRates(
+      'output-second',
+      [
+        ['480p', 68_000],
+        ['720p', 140_000],
+        ['1080p', 280_000],
+      ],
+      'Output-second rate; video-input operations add $0.0408 / $0.084 / $0.168 per input video second.',
     ),
   ),
   'pika-undisclosed|kling/kling-4.0': tariff(

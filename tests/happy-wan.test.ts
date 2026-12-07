@@ -1,0 +1,705 @@
+import { describe, expect, it } from 'vitest';
+import {
+  catalog,
+  getModel,
+  getModelRoutes,
+  getRoute,
+  getSeriesDetail,
+  listRoutePricing,
+  planGeneration as quote,
+  resolveRoute,
+  searchCatalog,
+  validateCatalog,
+  validateCatalogPricing,
+} from '@media-router/catalog';
+import {
+  GenerationValidationError,
+  getGenerationDefinition,
+  parseGenerationRequest,
+} from '@media-router/contracts/generation';
+import type { GenerateInput, GenerationArguments, Operation } from '@media-router/contracts';
+import { SubmissionRejected, type AdapterContext } from '../packages/engine/src/adapters.js';
+import { createAlibabaMediaAdapter } from '../packages/engine/src/providers.js';
+import { createFalAdapter } from '../packages/engine/src/fal.js';
+import { createPikaAdapter } from '../packages/engine/src/pika.js';
+
+function routeAndDeployment(routeId: string) {
+  const route = getRoute(routeId);
+  expect(route, `missing route ${routeId}`).toBeDefined();
+  const deployment = catalog.deployments.find((entry) => entry.id === route!.deploymentId);
+  expect(deployment, `missing deployment ${route!.deploymentId}`).toBeDefined();
+  return { route: route!, deployment: deployment! };
+}
+
+function adapterCtx(
+  routeId: string,
+  operation: Operation,
+  input: GenerationArguments,
+): AdapterContext {
+  const { route, deployment } = routeAndDeployment(routeId);
+  return {
+    jobId: 'job-happywan-fixture',
+    workspaceId: 'ws-happywan-fixture',
+    route,
+    deployment,
+    input: parseGenerationRequest({
+      modelId: route.modelId,
+      routeId: route.id,
+      operation,
+      input,
+    } satisfies GenerateInput),
+  };
+}
+
+describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (synthetic fixtures, no network)', () => {
+  const supportedRegions = [
+    ['ap-southeast-1', 'AP_SOUTHEAST_1'],
+    ['ap-northeast-1', 'AP_NORTHEAST_1'],
+    ['us-east-1', 'US_EAST_1'],
+  ] as const;
+
+  it('registers HappyWan and HappyWan Prime across Alibaba (3 supported regions), fal (standard only), and Pika (both), with zero unverified Replicate/Runway routes', () => {
+    expect(validateCatalog()).toEqual([]);
+    expect(validateCatalogPricing()).toEqual([]);
+
+    const std = getModel('alibaba/happy-wan');
+    const prime = getModel('alibaba/happy-wan-prime');
+    expect(std).toMatchObject({ id: 'alibaba/happy-wan', name: 'HappyWan', creator: 'Alibaba' });
+    expect(prime).toMatchObject({
+      id: 'alibaba/happy-wan-prime',
+      name: 'HappyWan Prime',
+      creator: 'Alibaba',
+    });
+    expect(getModel('happywan')).toBe(std);
+    expect(getModel('alibaba/happywan')).toBe(std);
+    expect(getModel('happywan-prime')).toBe(prime);
+    expect(getModel('alibaba/happywan-prime')).toBe(prime);
+    expect(searchCatalog('happy wan').map((m) => m.id)).toEqual([
+      'alibaba/happy-wan',
+      'alibaba/happy-wan-prime',
+    ]);
+
+    const seriesDetail = getSeriesDetail('alibaba/happy-wan')!;
+    expect(seriesDetail.series.modelIds).toEqual(['alibaba/happy-wan', 'alibaba/happy-wan-prime']);
+    expect(seriesDetail.providers[0]?.id).toBe('alibaba');
+
+    const stdRoutes = getModelRoutes('alibaba/happy-wan');
+    expect(stdRoutes).toHaveLength(5);
+    expect(stdRoutes.slice(0, 3).every((r) => r.adapter === 'alibaba')).toBe(true);
+    expect(stdRoutes.map((r) => r.deploymentId)).toEqual([
+      'alibaba-model-studio-ap-southeast-1',
+      'alibaba-model-studio-ap-northeast-1',
+      'alibaba-model-studio-us-east-1',
+      'fal-undisclosed',
+      'pika-undisclosed',
+    ]);
+
+    const primeRoutes = getModelRoutes('alibaba/happy-wan-prime');
+    expect(primeRoutes).toHaveLength(4);
+    expect(primeRoutes.slice(0, 3).every((r) => r.adapter === 'alibaba')).toBe(true);
+    expect(primeRoutes.map((r) => r.deploymentId)).toEqual([
+      'alibaba-model-studio-ap-southeast-1',
+      'alibaba-model-studio-ap-northeast-1',
+      'alibaba-model-studio-us-east-1',
+      'pika-undisclosed',
+    ]);
+    // Confirm unsupported Alibaba regions, fal Prime, and Replicate/Runway routes are absent.
+    for (const unsupportedRegion of ['cn-beijing', 'eu-central-1', 'cn-hongkong']) {
+      expect(
+        getRoute(`alibaba-model-studio-${unsupportedRegion}/alibaba-happy-wan`),
+      ).toBeUndefined();
+      expect(
+        getRoute(`alibaba-model-studio-${unsupportedRegion}/alibaba-happy-wan-prime`),
+      ).toBeUndefined();
+    }
+    expect(primeRoutes.some((r) => r.deploymentId === 'fal-undisclosed')).toBe(false);
+    expect(
+      [...stdRoutes, ...primeRoutes].some(
+        (r) =>
+          r.deploymentId === 'replicate-undisclosed' || r.deploymentId === 'runway-undisclosed',
+      ),
+    ).toBe(false);
+    expect([...stdRoutes, ...primeRoutes].every((r) => r.status === 'documented')).toBe(true);
+
+    // Unified aggregator routes expose all 5 operations and resolve retired split aliases cleanly.
+    const falRoute = getRoute('fal-undisclosed/alibaba-happy-wan')!;
+    expect(falRoute.upstreamModelId).toBe('alibaba/happy-wan');
+    expect(falRoute.upstreamEndpoints).toEqual({
+      'text-to-video': 'alibaba/happy-wan/text-to-video',
+      'image-to-video': 'alibaba/happy-wan/image-to-video',
+      'reference-to-video': 'alibaba/happy-wan/reference-to-video',
+      'video-edit': 'alibaba/happy-wan/edit-video',
+      'video-extend': 'alibaba/happy-wan/extend-video',
+    });
+    expect(resolveRoute('fal-undisclosed/alibaba/happy-wan/extend-video')?.route.id).toBe(
+      'fal-undisclosed/alibaba-happy-wan',
+    );
+
+    const pikaStd = getRoute('pika-undisclosed/alibaba-happy-wan')!;
+    const pikaPrime = getRoute('pika-undisclosed/alibaba-happy-wan-prime')!;
+    expect(pikaStd.adapter).toBe('pika');
+    expect(pikaPrime.adapter).toBe('pika');
+    expect(pikaStd.upstreamEndpoints).toEqual({
+      'text-to-video': 'alibaba/happywan/text-to-video',
+      'image-to-video': 'alibaba/happywan/image-to-video',
+      'reference-to-video': 'alibaba/happywan/reference-to-video',
+      'video-edit': 'alibaba/happywan/video-to-video',
+      'video-extend': 'alibaba/happywan/video-extension',
+    });
+    expect(pikaPrime.upstreamEndpoints?.['video-extend']).toBe(
+      'alibaba/happywan-prime/video-extension',
+    );
+  });
+
+  it('enforces HappyWan canonical schema: 2-45s or auto, lastOnly frame mode, up to 70 multimodal references, and video-edit/extend bounds', () => {
+    const t2vDef = getGenerationDefinition('alibaba/happy-wan', 'text-to-video')!;
+    expect(t2vDef.capabilities.duration).toEqual({
+      minimum: 2,
+      maximum: 45,
+      integer: true,
+      auto: true,
+    });
+    expect(t2vDef.commonArguments).not.toContain('seed');
+    expect(t2vDef.modelSpecificArguments).toContain('watermark');
+
+    // Last-frame-only image-to-video is explicitly qualified on HappyWan.
+    const lastOnly = parseGenerationRequest({
+      modelId: 'alibaba/happy-wan',
+      operation: 'image-to-video',
+      input: {
+        prompt: 'Pull back from the doorway into the courtyard.',
+        lastFrame: { url: 'https://assets.example/end.png' },
+        resolution: '720p',
+        duration: 45,
+      },
+    });
+    expect(lastOnly.input.duration).toBe(45);
+    expect(lastOnly.input.lastFrame).toEqual({ url: 'https://assets.example/end.png' });
+
+    // Up to 70 references (50 images + 10 videos + 10 audio) pass canonical validation.
+    const seventyRefs = [
+      ...Array.from({ length: 50 }, (_, i) => ({
+        type: 'image' as const,
+        asset: { url: `https://assets.example/img-${i}.png` },
+      })),
+      ...Array.from({ length: 10 }, (_, i) => ({
+        type: 'video' as const,
+        asset: { url: `https://assets.example/vid-${i}.mp4` },
+      })),
+      ...Array.from({ length: 10 }, (_, i) => ({
+        type: 'audio' as const,
+        asset: { url: `https://assets.example/aud-${i}.mp3` },
+      })),
+    ];
+    const r2vParsed = parseGenerationRequest({
+      modelId: 'alibaba/happy-wan-prime',
+      operation: 'reference-to-video',
+      input: {
+        prompt: 'Combine Image 1, Video 1, and Audio 1.',
+        references: seventyRefs,
+        duration: 'auto',
+        resolution: '1080p',
+      },
+    });
+    expect(r2vParsed.input.references).toHaveLength(70);
+
+    // 51 images exceeds the per-type image ceiling.
+    expect(() =>
+      parseGenerationRequest({
+        modelId: 'alibaba/happy-wan',
+        operation: 'reference-to-video',
+        input: {
+          prompt: 'Too many images.',
+          references: Array.from({ length: 51 }, (_, i) => ({
+            type: 'image' as const,
+            asset: { url: `https://assets.example/img-${i}.png` },
+          })),
+        },
+      }),
+    ).toThrow(GenerationValidationError);
+
+    // video-edit forbids duration and restricts aspectRatio to source/auto.
+    const editDef = getGenerationDefinition('alibaba/happy-wan', 'video-edit')!;
+    expect(editDef.commonArguments).not.toContain('duration');
+    expect(editDef.capabilities.aspectRatios).toEqual(['source', 'auto']);
+    expect(editDef.capabilities.references.maximum.video).toBe(9);
+    expect(() =>
+      parseGenerationRequest({
+        modelId: 'alibaba/happy-wan',
+        operation: 'video-edit',
+        input: {
+          prompt: 'Restyle into claymation.',
+          sourceVideo: { url: 'https://assets.example/clip.mp4' },
+          duration: 5,
+        },
+      }),
+    ).toThrow(GenerationValidationError);
+    expect(() =>
+      parseGenerationRequest({
+        modelId: 'alibaba/happy-wan',
+        operation: 'video-extend',
+        input: {
+          prompt: 'Continue forward.',
+          sourceVideo: { url: 'https://assets.example/clip.mp4' },
+          aspectRatio: '16:9',
+          duration: 5,
+        },
+      }),
+    ).toThrow(GenerationValidationError);
+  });
+
+  it('quotes text-to-video and image-to-video with single-source pricing and keeps video-input operations unquoted for managed credit', () => {
+    const sgStdQuote = quote(
+      {
+        modelId: 'alibaba/happy-wan',
+        routeId: 'alibaba-model-studio-ap-southeast-1/alibaba-happy-wan',
+        operation: 'text-to-video',
+        input: { prompt: 'Ocean waves at dawn.', resolution: '720p', duration: 10 },
+      },
+      { executableRouteIds: ['alibaba-model-studio-ap-southeast-1/alibaba-happy-wan'] },
+    );
+    expect(sgStdQuote.reservationMicros).toBe(1_000_000);
+
+    const tokyoPrimeQuote = quote(
+      {
+        modelId: 'alibaba/happy-wan-prime',
+        routeId: 'alibaba-model-studio-ap-northeast-1/alibaba-happy-wan-prime',
+        operation: 'image-to-video',
+        input: {
+          prompt: 'Gentle breeze.',
+          lastFrame: { url: 'https://assets.example/end.png' },
+          resolution: '480p',
+          duration: 5,
+        },
+      },
+      { executableRouteIds: ['alibaba-model-studio-ap-northeast-1/alibaba-happy-wan-prime'] },
+    );
+    expect(tokyoPrimeQuote.reservationMicros).toBe(318_000);
+
+    const falQuote = quote(
+      {
+        modelId: 'alibaba/happy-wan',
+        routeId: 'fal-undisclosed/alibaba-happy-wan',
+        operation: 'text-to-video',
+        input: { prompt: 'Neon rain.', resolution: '1080p', duration: 5 },
+      },
+      { executableRouteIds: ['fal-undisclosed/alibaba-happy-wan'] },
+    );
+    expect(falQuote.reservationMicros).toBe(1_000_000);
+
+    const pikaPrimeQuote = quote(
+      {
+        modelId: 'alibaba/happy-wan-prime',
+        routeId: 'pika-undisclosed/alibaba-happy-wan-prime',
+        operation: 'text-to-video',
+        input: { prompt: 'Fast sunrise.', resolution: '720p', duration: 5 },
+      },
+      { executableRouteIds: ['pika-undisclosed/alibaba-happy-wan-prime'] },
+    );
+    expect(pikaPrimeQuote.reservationMicros).toBe(700_000);
+
+    // Reference-to-video / video-edit / video-extend stay comparison-only for managed billing.
+    const r2vManaged = quote(
+      {
+        modelId: 'alibaba/happy-wan',
+        routeId: 'fal-undisclosed/alibaba-happy-wan',
+        operation: 'video-edit',
+        input: {
+          prompt: 'Turn scene into watercolor.',
+          sourceVideo: { url: 'https://assets.example/src.mp4' },
+          resolution: '720p',
+        },
+      },
+      { executableRouteIds: ['fal-undisclosed/alibaba-happy-wan'] },
+    );
+    expect(r2vManaged.selectedRouteId).toBeNull();
+    expect(r2vManaged.reservationMicros).toBeNull();
+
+    // Pricing API projection matches catalog single-source for all 9 routes.
+    expect(listRoutePricing({ modelId: 'alibaba/happy-wan' })).toHaveLength(5);
+    expect(listRoutePricing({ modelId: 'alibaba/happy-wan-prime' })).toHaveLength(4);
+  });
+
+  it('executes official Alibaba HappyWan & HappyWan Prime across the 3 supported regions and settles strictly from route.rates', async () => {
+    const calls: Array<{ url: string; body: Record<string, unknown> | null }> = [];
+    const env: NodeJS.ProcessEnv = Object.fromEntries(
+      supportedRegions.flatMap(([region, suffix]) => [
+        [`ALIBABA_${suffix}_API_KEY`, `sk-${region}`],
+        [`ALIBABA_${suffix}_ENDPOINT`, `https://ws-${region}.example.com/api/v1`],
+      ]),
+    );
+    const adapter = createAlibabaMediaAdapter({
+      env,
+      fetch: async (url, init) => {
+        const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
+        calls.push({ url: String(url), body });
+        if (init?.method === 'POST') {
+          expect(new Headers(init.headers).get('X-DashScope-Async')).toBe('enable');
+          return Response.json({ output: { task_id: 'hw-task-1', task_status: 'PENDING' } });
+        }
+        if (String(url).includes('hw-task-prime-edit')) {
+          return Response.json({
+            output: {
+              task_id: 'hw-task-prime-edit',
+              task_status: 'SUCCEEDED',
+              video_url: 'https://dashscope-result.example.com/prime-edit.mp4',
+            },
+            usage: {
+              video_count: 1,
+              duration: 19.8,
+              input_video_duration: 10.0,
+              output_video_duration: 9.8,
+              SR: 720,
+            },
+          });
+        }
+        if (String(url).includes('hw-task-unexpected-in-dur')) {
+          return Response.json({
+            output: {
+              task_id: 'hw-task-unexpected-in-dur',
+              task_status: 'SUCCEEDED',
+              video_url: 'https://dashscope-result.example.com/unexpected.mp4',
+            },
+            usage: {
+              video_count: 1,
+              duration: 10.0,
+              input_video_duration: 5.0,
+              output_video_duration: 5.0,
+              SR: 720,
+            },
+          });
+        }
+        return Response.json({
+          output: {
+            task_id: 'hw-task-1',
+            task_status: 'SUCCEEDED',
+            video_url: 'https://dashscope-result.example.com/out.mp4',
+          },
+          usage: {
+            video_count: 1,
+            duration: 5.0,
+            input_video_duration: 0.0,
+            output_video_duration: 5.0,
+            SR: 720,
+          },
+        });
+      },
+    });
+
+    // Verify all 3 supported regions are configured for both happywan and happywan-prime.
+    for (const [region] of supportedRegions) {
+      for (const suffix of ['alibaba-happy-wan', 'alibaba-happy-wan-prime']) {
+        const { route, deployment } = routeAndDeployment(
+          `alibaba-model-studio-${region}/${suffix}`,
+        );
+        expect(adapter.isConfigured(route, deployment)).toBe(true);
+      }
+    }
+
+    // Unsupported Alibaba regions (e.g., Frankfurt) are rejected by preflight and isConfigured.
+    const sgRoute = routeAndDeployment(
+      'alibaba-model-studio-ap-southeast-1/alibaba-happy-wan',
+    ).route;
+    const frankfurtDep = catalog.deployments.find(
+      (entry) => entry.id === 'alibaba-model-studio-eu-central-1',
+    )!;
+    expect(adapter.isConfigured(sgRoute, frankfurtDep)).toBe(false);
+    expect(
+      adapter.preflight!({
+        route: sgRoute,
+        deployment: frankfurtDep,
+        input: parseGenerationRequest({
+          modelId: 'alibaba/happy-wan',
+          operation: 'text-to-video',
+          input: { prompt: 'Test', resolution: '720p', duration: 5 },
+        }),
+      }),
+    ).toContain('Singapore, Tokyo, and Virginia');
+
+    // 1. Last-frame-only image-to-video on Tokyo (happywan)
+    const tokyoI2v = adapterCtx(
+      'alibaba-model-studio-ap-northeast-1/alibaba-happy-wan',
+      'image-to-video',
+      {
+        prompt: 'Rabbit appears inside pumpkin.',
+        lastFrame: { url: 'https://assets.example/last.png' },
+        resolution: '720p',
+        duration: 5,
+        audio: false,
+        watermark: false,
+      },
+    );
+    expect(await adapter.submit(tokyoI2v)).toEqual({ upstreamId: 'hw-task-1' });
+    expect(calls[0]).toEqual({
+      url: 'https://ws-ap-northeast-1.example.com/api/v1/services/aigc/video-generation/video-synthesis',
+      body: {
+        model: 'happywan',
+        input: {
+          prompt: 'Rabbit appears inside pumpkin.',
+          media: [{ type: 'last_frame', url: 'https://assets.example/last.png' }],
+        },
+        parameters: {
+          reference_task_type: 'auto',
+          resolution: '720P',
+          ratio: 'adaptive',
+          duration: 5,
+          audio: false,
+          watermark: false,
+        },
+      },
+    });
+    // Tokyo 720p happywan output = $0.082513/s * 5s = 412_565 micro-USD (derived from route.rates)
+    expect(await adapter.poll({ ...tokyoI2v, upstreamId: 'hw-task-1' })).toEqual({
+      status: 'succeeded',
+      billedCostMicros: 412_565,
+      outputs: [
+        {
+          url: 'https://dashscope-result.example.com/out.mp4',
+          mediaType: 'video/mp4',
+          fidelity: 'unverified',
+        },
+      ],
+    });
+    // Fail-closed if an unexpected non-zero input_video_duration is reported on an image-to-video run
+    expect(
+      await adapter.poll({ ...tokyoI2v, upstreamId: 'hw-task-unexpected-in-dur' }),
+    ).toMatchObject({
+      status: 'succeeded',
+      billedCostMicros: null,
+    });
+
+    // 2. Video edit on Singapore (happywan-prime): sourceVideo becomes first reference_video, duration=-1, ratio=adaptive
+    const sgEdit = adapterCtx(
+      'alibaba-model-studio-ap-southeast-1/alibaba-happy-wan-prime',
+      'video-edit',
+      {
+        prompt: 'Convert Video 1 into clay style using Image 1.',
+        sourceVideo: { url: 'https://assets.example/source.mp4' },
+        references: [{ type: 'image', asset: { url: 'https://assets.example/style.png' } }],
+        resolution: '720p',
+      },
+    );
+    await adapter.submit(sgEdit);
+    expect(calls[3]?.body).toEqual({
+      model: 'happywan-prime',
+      input: {
+        prompt: 'Convert Video 1 into clay style using Image 1.',
+        media: [
+          { type: 'reference_video', url: 'https://assets.example/source.mp4' },
+          { type: 'reference_image', url: 'https://assets.example/style.png' },
+        ],
+      },
+      parameters: {
+        reference_task_type: 'edit',
+        resolution: '720P',
+        ratio: 'adaptive',
+        duration: -1,
+        audio: true,
+      },
+    });
+    // Video-input operations are not priced in route.rates and stay null for reconciliation
+    expect(await adapter.poll({ ...sgEdit, upstreamId: 'hw-task-prime-edit' })).toMatchObject({
+      status: 'succeeded',
+      billedCostMicros: null,
+    });
+  });
+
+  it('executes fal Happy Wan across all 5 endpoints and rejects unsupported watermark / >20k prompts', async () => {
+    const submitted: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const fal = createFalAdapter({
+      env: { FAL_KEY: 'fal-fixture-key' },
+      fetch: async (url, init) => {
+        submitted.push({ url: String(url), body: JSON.parse(String(init?.body)) });
+        return Response.json({ request_id: 'fal-hw-req-1' });
+      },
+    });
+    const { route, deployment } = routeAndDeployment('fal-undisclosed/alibaba-happy-wan');
+    expect(fal.isConfigured(route, deployment)).toBe(true);
+
+    // 1. text-to-video with duration='auto' -> duration: null
+    const t2v = adapterCtx('fal-undisclosed/alibaba-happy-wan', 'text-to-video', {
+      prompt: 'A kitten runs across a rooftop.',
+      resolution: '1080p',
+      aspectRatio: '21:9',
+      duration: 'auto',
+      audio: true,
+    });
+    expect(await fal.submit(t2v)).toEqual({ upstreamId: 'fal-hw-req-1' });
+    expect(submitted[0]).toEqual({
+      url: 'https://queue.fal.run/alibaba/happy-wan/text-to-video',
+      body: {
+        prompt: 'A kitten runs across a rooftop.',
+        resolution: '1080p',
+        aspect_ratio: '21:9',
+        duration: null,
+        audio: true,
+        enable_safety_checker: true,
+      },
+    });
+
+    // 2. image-to-video with lastFrame only
+    const i2v = adapterCtx('fal-undisclosed/alibaba-happy-wan', 'image-to-video', {
+      prompt: 'End on the sword raised.',
+      lastFrame: { url: 'https://assets.example/end.jpg' },
+      resolution: '720p',
+      duration: 6,
+    });
+    await fal.submit(i2v);
+    expect(submitted[1]).toEqual({
+      url: 'https://queue.fal.run/alibaba/happy-wan/image-to-video',
+      body: {
+        prompt: 'End on the sword raised.',
+        end_image_url: 'https://assets.example/end.jpg',
+        resolution: '720p',
+        aspect_ratio: 'adaptive',
+        duration: 6,
+        audio: true,
+        enable_safety_checker: true,
+      },
+    });
+
+    // 3. video-extend with extra reference image & audio
+    const extend = adapterCtx('fal-undisclosed/alibaba-happy-wan', 'video-extend', {
+      prompt: 'Extend Video 1 indoors with Audio 1.',
+      sourceVideo: { url: 'https://assets.example/v1.mp4' },
+      references: [
+        { type: 'image', asset: { url: 'https://assets.example/i1.png' } },
+        { type: 'audio', asset: { url: 'https://assets.example/a1.mp3' } },
+      ],
+      resolution: '1080p',
+      duration: 8,
+    });
+    await fal.submit(extend);
+    expect(submitted[2]).toEqual({
+      url: 'https://queue.fal.run/alibaba/happy-wan/extend-video',
+      body: {
+        prompt: 'Extend Video 1 indoors with Audio 1.',
+        video_url: 'https://assets.example/v1.mp4',
+        reference_image_urls: ['https://assets.example/i1.png'],
+        reference_audio_urls: ['https://assets.example/a1.mp3'],
+        resolution: '1080p',
+        duration: 8,
+        audio: true,
+        enable_safety_checker: true,
+      },
+    });
+
+    // 4. Reject watermark (unsupported on fal) and prompts > 20,000 chars
+    const withWatermark = adapterCtx('fal-undisclosed/alibaba-happy-wan', 'text-to-video', {
+      prompt: 'Watermark test.',
+      resolution: '720p',
+      duration: 5,
+      watermark: true,
+    });
+    await expect(fal.submit(withWatermark)).rejects.toBeInstanceOf(SubmissionRejected);
+
+    const longPrompt = adapterCtx('fal-undisclosed/alibaba-happy-wan', 'text-to-video', {
+      prompt: 'a'.repeat(20_001),
+      resolution: '720p',
+      duration: 5,
+    });
+    await expect(fal.submit(longPrompt)).rejects.toBeInstanceOf(SubmissionRejected);
+  });
+
+  it('executes Pika HappyWan & HappyWan Prime across text, frame, reference, edit, and extend endpoints and settles billing cleanly', async () => {
+    const submitted: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const pika = createPikaAdapter({
+      env: { PIKA_API_KEY: 'pika-fixture-key' },
+      fetch: async (url, init) => {
+        if (init?.method === 'POST') {
+          submitted.push({ url: String(url), body: JSON.parse(String(init.body)) });
+          return Response.json({ id: 'media_hw_1', status: 'queued' });
+        }
+        return Response.json({
+          id: 'media_hw_1',
+          status: 'completed',
+          output: {
+            media_type: 'video',
+            video: { url: 'https://api.dev.pika.art/v1/files/hw_1.mp4', content_type: 'video/mp4' },
+          },
+          billing: { state: 'settled', charge_micro_usd: 700_000 },
+        });
+      },
+    });
+
+    const { route: stdRoute, deployment: pikaDep } = routeAndDeployment(
+      'pika-undisclosed/alibaba-happy-wan',
+    );
+    const { route: primeRoute } = routeAndDeployment('pika-undisclosed/alibaba-happy-wan-prime');
+    expect(pika.isConfigured(stdRoute, pikaDep)).toBe(true);
+    expect(pika.isConfigured(primeRoute, pikaDep)).toBe(true);
+
+    // 1. Pika HappyWan Prime text-to-video
+    const primeT2v = adapterCtx('pika-undisclosed/alibaba-happy-wan-prime', 'text-to-video', {
+      prompt: 'Wind blowing through fur.',
+      resolution: '720p',
+      aspectRatio: '16:9',
+      duration: 5,
+      audio: true,
+      watermark: false,
+    });
+    expect(await pika.submit(primeT2v)).toEqual({ upstreamId: 'media_hw_1' });
+    expect(submitted[0]).toEqual({
+      url: 'https://api.dev.pika.art/v1/media/alibaba/happywan-prime/text-to-video',
+      body: {
+        prompt: 'Wind blowing through fur.',
+        resolution: '720p',
+        audio: true,
+        watermark: false,
+        ratio: '16:9',
+        duration: 5,
+      },
+    });
+    expect(await pika.poll({ ...primeT2v, upstreamId: 'media_hw_1' })).toEqual({
+      status: 'succeeded',
+      billedCostMicros: 700_000,
+      outputs: [
+        {
+          url: 'https://api.dev.pika.art/v1/files/hw_1.mp4',
+          mediaType: 'video/mp4',
+          fidelity: 'unverified',
+        },
+      ],
+    });
+
+    // 2. Pika HappyWan video-edit -> /video-to-video (no ratio, no duration)
+    const stdEdit = adapterCtx('pika-undisclosed/alibaba-happy-wan', 'video-edit', {
+      prompt: 'Convert style to oil painting.',
+      sourceVideo: { url: 'https://assets.example/src.mp4' },
+      references: [{ type: 'image', asset: { url: 'https://assets.example/ref.png' } }],
+      resolution: '1080p',
+    });
+    await pika.submit(stdEdit);
+    expect(submitted[1]).toEqual({
+      url: 'https://api.dev.pika.art/v1/media/alibaba/happywan/video-to-video',
+      body: {
+        prompt: 'Convert style to oil painting.',
+        resolution: '1080p',
+        audio: true,
+        watermark: false,
+        video_url: 'https://assets.example/src.mp4',
+        reference_image_urls: ['https://assets.example/ref.png'],
+      },
+    });
+
+    // 3. Pika HappyWan Prime video-extend -> /video-extension (duration: 'auto')
+    const primeExtend = adapterCtx('pika-undisclosed/alibaba-happy-wan-prime', 'video-extend', {
+      prompt: 'Extend Video 1 forward.',
+      sourceVideo: { url: 'https://assets.example/src.mp4' },
+      resolution: '1080p',
+      duration: 'auto',
+    });
+    await pika.submit(primeExtend);
+    expect(submitted[2]).toEqual({
+      url: 'https://api.dev.pika.art/v1/media/alibaba/happywan-prime/video-extension',
+      body: {
+        prompt: 'Extend Video 1 forward.',
+        resolution: '1080p',
+        audio: true,
+        watermark: false,
+        video_url: 'https://assets.example/src.mp4',
+        duration: 'auto',
+      },
+    });
+  });
+});

@@ -320,6 +320,42 @@ video('alibaba/happy-horse-1.1', {
   ],
 });
 defs['alibaba/happy-horse-1.1']!.capabilities.frames.last = false;
+for (const [id, modelDoc] of [
+  ['alibaba/happy-wan', 'https://www.alibabacloud.com/help/en/model-studio/happywan'],
+  ['alibaba/happy-wan-prime', 'https://www.alibabacloud.com/help/en/model-studio/happywan-prime'],
+] as const) {
+  video(id, {
+    sources: [
+      modelDoc,
+      'https://www.alibabacloud.com/help/en/model-studio/happywan-video-generation-api-reference',
+      ...(id === 'alibaba/happy-wan'
+        ? [
+            'https://fal.ai/models/alibaba/happy-wan/text-to-video/api',
+            'https://fal.ai/models/alibaba/happy-wan/reference-to-video/api',
+            'https://dev.pika.art/models/alibaba/happywan/text-to-video/api',
+          ]
+        : ['https://dev.pika.art/models/alibaba/happywan-prime/text-to-video/api']),
+    ],
+    checkedAt: '2026-12-07',
+    resolutions: ['480p', '720p', '1080p'],
+    defaultResolution: '1080p',
+    minimum: 2,
+    maximum: 45,
+    auto: true,
+    lastOnly: true,
+    referenceMaximum: { image: 50, video: 10, audio: 10 },
+    totalMaximum: 70,
+    operations: [...videoOps, 'video-edit', 'video-extend'],
+    extra: ['watermark'],
+    promptMax: 25_000,
+    notices: [
+      id === 'alibaba/happy-wan'
+        ? 'HappyWan supports 2–45s (or auto) video generation across 480p/720p/1080p, first-frame/last-frame/first+last-frame modes, up to 70 multimodal references (50 images, 10 videos, 10 audio clips), video editing, and video extension. Frame mode and omni-reference mode are mutually exclusive. Reseller routes (fal, Pika) cap prompts at 20,000 characters; fal does not expose watermark.'
+        : 'HappyWan Prime is the fast HappyWan sibling with the same 2–45s (or auto), 480p/720p/1080p, first/last-frame, 70-reference, video-edit, and video-extend capabilities and separate per-second input/output tariffs. Frame mode and omni-reference mode are mutually exclusive; Pika caps prompts at 20,000 characters.',
+    ],
+  });
+  defs[id]!.commonArguments = defs[id]!.commonArguments.filter((field) => field !== 'seed');
+}
 for (const id of ['alibaba/wan-3.0', 'alibaba/wan-3.0-prime'])
   video(id, {
     sources: [

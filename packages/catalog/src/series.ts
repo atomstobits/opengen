@@ -25,7 +25,7 @@ export const modelProviders: ModelProvider[] = [
     name: 'Alibaba',
     website: 'https://www.alibabacloud.com/',
     description:
-      'Wan video models and the Qwen image model brand, with separately documented regional offerings.',
+      'Wan, HappyWan and HappyHorse video models and the Qwen image model brand, with separately documented regional offerings.',
   },
   {
     id: 'minimax',
@@ -136,6 +136,14 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     description:
       'Alibaba’s HappyHorse 1.1 synchronized audio-video generation and multi-image reference series.',
     modelIds: ['alibaba/happy-horse-1.1'],
+  },
+  {
+    id: 'alibaba/happy-wan',
+    providerId: 'alibaba',
+    name: 'HappyWan',
+    description:
+      'Alibaba’s HappyWan and HappyWan Prime all-in-one video generation, editing, and extension series across Singapore, Tokyo, and Virginia Model Studio deployments and documented third-party routes.',
+    modelIds: ['alibaba/happy-wan', 'alibaba/happy-wan-prime'],
   },
   {
     id: 'minimax/h3',

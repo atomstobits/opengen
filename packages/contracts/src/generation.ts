@@ -96,7 +96,7 @@ export const generationArgumentSchema = z
           .object({ type: z.enum(['image', 'video', 'audio', 'document']), asset: assetRefSchema })
           .strict(),
       )
-      .max(50)
+      .max(70)
       .optional(),
     duration: z.union([z.number().positive().max(300), z.literal('auto')]).optional(),
     resolution: z.string().min(1).max(30).optional(),
@@ -245,6 +245,9 @@ export function getGenerationDefinition(
 function isGoogleOmni(modelId: string): boolean {
   return modelId === 'google/gemini-omni-1.1-flash' || modelId === 'google/gemini-omni-1.2-flash';
 }
+function isHappyWan(modelId: string): boolean {
+  return modelId === 'alibaba/happy-wan' || modelId === 'alibaba/happy-wan-prime';
+}
 function operationDefinition(
   modelId: string,
   operation: Operation,
@@ -305,6 +308,14 @@ function operationDefinition(
     );
   if (modelId === 'minimax/h3' && operation === 'text-to-video')
     capabilities.aspectRatios = capabilities.aspectRatios.filter((ratio) => ratio !== 'auto');
+  if (isHappyWan(modelId) && (operation === 'video-edit' || operation === 'video-extend')) {
+    capabilities.aspectRatios = ['source', 'auto'];
+    capabilities.references.maximum = {
+      ...capabilities.references.maximum,
+      video: 9,
+    };
+    capabilities.references.totalMaximum = 69;
+  }
   const forbidden = new Set<string>(
     operation === 'text-to-image' || operation === 'text-to-video' || operation === 'text-to-speech'
       ? ['firstFrame', 'lastFrame', 'references', 'sourceVideo', 'mask']
@@ -324,7 +335,9 @@ function operationDefinition(
   );
   if (!capabilities.references.types.length) forbidden.add('references');
   if (
-    (modelId === 'xai/grok-imagine-video' || modelId === 'bfl/flux-3-video') &&
+    (modelId === 'xai/grok-imagine-video' ||
+      modelId === 'bfl/flux-3-video' ||
+      isHappyWan(modelId)) &&
     operation === 'video-edit'
   )
     forbidden.add('duration');

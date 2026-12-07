@@ -6,7 +6,7 @@ order: 5
 title: Generate Video from Text Prompts via API | OpenGen
 h1: Generate video from text prompts
 description: Generate private videos across Wan 3.0, Kling 4.0, Seedance 2.5, and FLUX 3 Video with regional route pinning, cost caps, and safe polling.
-summary: OpenGen routes text-to-video prompts across 25 exact video model variants using one canonical schema for resolution, duration, aspect ratio, and native audio. Inspect regional endpoints and published per-second or token pricing via GET /v1/models/{provider}/{model}, verify spend with POST /v1/pricing/estimate, submit once with a persisted Idempotency-Key, and stream or poll private delivery progress without risking duplicate charges.
+summary: OpenGen routes text-to-video prompts across 27 exact video model variants using one canonical schema for resolution, duration, aspect ratio, and native audio. Inspect regional endpoints and published per-second or token pricing via GET /v1/models/{provider}/{model}, verify spend with POST /v1/pricing/estimate, submit once with a persisted Idempotency-Key, and stream or poll private delivery progress without risking duplicate charges.
 agentPrompt: |
   Walk me through a text-to-video generation on OpenGen ({{ORIGIN}}):
   1. Discover video models via GET {{ORIGIN}}/v1/models?operation=text-to-video (or MCP find_models with operation="text-to-video").
@@ -21,12 +21,13 @@ reviewedAt: 2026-12-02
 mcpTopic: generation
 ---
 
-OpenGen `text-to-video` turns a text prompt into a private MP4 clip across 25 exact video variants while keeping regional endpoints, native audio policies, and per-second or token pricing explicit before you spend.
+OpenGen `text-to-video` turns a text prompt into a private MP4 clip across 27 exact video variants while keeping regional endpoints, native audio policies, and per-second or token pricing explicit before you spend.
 
 ## 1. Compare exact video variants and regional routes
 
 Video models differ sharply in resolution tiers, duration ranges, audio support (`switchable`, `always-on`, or `unsupported`), and regional endpoints:
 
+- [HappyWan](/alibaba/happy-wan) (`alibaba/happy-wan` and `alibaba/happy-wan-prime`): documented across Singapore, Tokyo, and Virginia Alibaba Model Studio deployments plus fal (standard) and Pika (standard and Prime), supporting `480p`/`720p`/`1080p`, `2`–`45` seconds (or `"auto"`), switchable native audio, and published per-second tariffs (`$0.05`/`$0.10`/`$0.20` per second standard in Singapore, fal, and Pika).
 - [Wan 3.0](/alibaba/wan-3.0) (`alibaba/wan-3.0`): official Singapore route `alibaba/ap-southeast-1/wan-3.0` is live-verified for `text-to-video` and `image-to-video` at `480p` / `2s` (higher resolutions and longer durations remain documented), supporting `480p`/`720p`/`1080p`, `2`–`30` seconds (or `"auto"`), switchable audio, and published per-second tariffs of `$0.05/s` at `480p`, `$0.10/s` at `720p`, and `$0.20/s` at `1080p`.
 - [Kling 4.0](/kling/kling-4.0) (`kling/kling-4.0`): live-verified for `text-to-video` at `720p` / `3s` on `kling-ap-southeast-1/kling-kling-4.0` and `runway-undisclosed/kling-kling-4.0` (other resolutions and durations remain documented), supporting `720p`/`1080p`/`4K`, `3`–`30` seconds, always-on native audio, and multi-shot `shots` arrays.
 - [FLUX 3 Video](/bfl/flux-3-video) (`bfl/flux-3-video`): live-verified for `text-to-video` at `720p` / `5s` on `bfl-undisclosed/bfl-flux-3-video` (higher resolutions and other durations remain documented), supporting `720p`–`2160p`, `5`–`20` seconds (or `"auto"`), and switchable audio.

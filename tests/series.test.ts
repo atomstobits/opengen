@@ -99,10 +99,11 @@ describe('public provider and model-series identity', () => {
     expect(getModelProviderSeries('alibaba').map((series) => series.id)).toEqual([
       'alibaba/wan-3.0',
       'alibaba/happy-horse-1.1',
+      'alibaba/happy-wan',
       'qwen/image-2.1',
       'qwen/image-3.0-pro',
     ]);
-    expect(getModelProviderModels('alibaba')).toHaveLength(8);
+    expect(getModelProviderModels('alibaba')).toHaveLength(10);
     expect(seriesHref('alibaba/qwen-image-3.0-pro')).toBe('/qwen/image-3.0-pro');
 
     const qwen = getModelProvider('qwen')!;
