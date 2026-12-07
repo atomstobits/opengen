@@ -239,7 +239,7 @@ export interface OperationInputs {
   'metrics.list': Empty;
   'assets.create':
     | { source?: 'presign'; mediaType: string; size: number }
-    | { source: 'url'; url: string; type: 'image' | 'video' | 'audio' }
+    | { source: 'url'; url: string; type: 'image' | 'video' | 'audio' | 'document' }
     | { source: 'job_output'; sourceJobId: string; outputIndex: number }
     | { source: 'base64'; mediaType: string; dataBase64: string };
   'assets.get': { key: string } | OwnedAssetListQuery;
@@ -666,7 +666,7 @@ export class OpenGen {
   }
   importAsset(
     url: string,
-    type: 'image' | 'video' | 'audio',
+    type: 'image' | 'video' | 'audio' | 'document',
     options: SubmitOptions,
   ): Promise<OwnedAssetView> {
     return this.call(

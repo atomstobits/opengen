@@ -553,6 +553,88 @@ export function buildQuickChainDraft({
   return next;
 }
 
+export function buildExtractedFrameDraft({
+  catalog,
+  draft,
+  currentModelId,
+  extractedAssetKey,
+}: {
+  catalog: Catalog;
+  draft: GenerateInput;
+  currentModelId: string;
+  extractedAssetKey: string;
+}): GenerateInput | null {
+  const currentRoutes = getModelRoutes(currentModelId, catalog).filter(
+    (route) => route.status !== 'retired',
+  );
+  const currentSupportsI2v = currentRoutes.some((route) =>
+    route.operations.includes('image-to-video'),
+  );
+  const targetModelId = currentSupportsI2v
+    ? currentModelId
+    : (catalog.models.find(
+        (entry) =>
+          entry.id === 'bytedance/seedance-2.5' ||
+          getModelRoutes(entry.id, catalog).some(
+            (route) => route.status !== 'retired' && route.operations.includes('image-to-video'),
+          ),
+      )?.id ?? currentModelId);
+  const targetModel = catalog.models.find((entry) => entry.id === targetModelId);
+  if (!targetModel) return null;
+  const targetRoutes = getModelRoutes(targetModel.id, catalog).filter(
+    (route) => route.status !== 'retired' && route.operations.includes('image-to-video'),
+  );
+  const sameModel = targetModel.id === draft.modelId;
+  const sameOperation = sameModel && draft.operation === 'image-to-video';
+  const base = sameModel
+    ? draft
+    : initialPlaygroundRequest(targetModel, targetRoutes, undefined, 'image-to-video');
+  const attachFirstFrame = (targetInput: GenerationArguments) => {
+    delete targetInput.sourceVideo;
+    delete targetInput.references;
+    delete targetInput.mask;
+    delete targetInput.lastFrame;
+    delete targetInput.draftJobId;
+    targetInput.firstFrame = { assetKey: extractedAssetKey };
+  };
+  let nextInput: GenerationArguments;
+  if (sameModel) {
+    nextInput = normalizeInputForDestinationOperation({
+      modelId: targetModel.id,
+      operation: 'image-to-video',
+      sourceInput: draft.input,
+      sameOperation,
+      attach: attachFirstFrame,
+    });
+  } else {
+    nextInput = { ...base.input };
+    if (draft.input.prompt !== undefined) {
+      nextInput.prompt = draft.input.prompt;
+    }
+    attachFirstFrame(nextInput);
+  }
+  const { routeId: _oldRoute, maxCostMicros: _oldCap, ...cleanBase } = base;
+  const pinnedRoute =
+    sameOperation && draft.routeId && targetRoutes.some((route) => route.id === draft.routeId)
+      ? draft.routeId
+      : undefined;
+  const payMode = normalizePayMode(draft.billing) ?? normalizePayMode(cleanBase.billing);
+  const nextRequest: GenerateInput = {
+    ...cleanBase,
+    modelId: targetModel.id,
+    operation: 'image-to-video',
+    input: nextInput,
+    ...(pinnedRoute ? { routeId: pinnedRoute } : {}),
+    ...(payMode ? { billing: payMode } : {}),
+    ...(!pinnedRoute && draft.maxCostMicros !== undefined
+      ? { maxCostMicros: draft.maxCostMicros }
+      : {}),
+    routing: { ...(draft.routing ?? cleanBase.routing), fallback: false },
+  };
+  if (!sameOperation) delete nextRequest.previousJobId;
+  return nextRequest;
+}
+
 export function isSeedanceDraftFinalizable(job: Job): boolean {
   return (
     job.input.modelId === 'bytedance/seedance-2.5' &&

@@ -39,7 +39,7 @@ npm run cli -- upload /absolute/private/source.png
 npm run cli -- assets list
 ```
 
-The CLI accepts PNG, JPEG, WebP images, MP4/WebM video, and MPEG/WAV/Ogg/FLAC/MP4/WebM audio files up to 100 MiB. Use `--media-type` with one of those exact MIME types when the filename does not identify its format. The gateway validates the uploaded object and the selected generation operation/provider remains authoritative about allowed references.
+The CLI accepts PNG, JPEG, WebP images, MP4/WebM video, MPEG/WAV/Ogg/FLAC/MP4/WebM audio, and PDF documents up to 100 MiB. Use `--media-type` with one of those exact MIME types when the filename does not identify its format. The gateway validates the uploaded object and the selected generation operation/provider remains authoritative about allowed references.
 
 Upload runs prepare → one storage PUT → complete and prints `asset: {assetKey}`, media type and size. It never forwards your gateway Authorization header to storage or prints signed storage URLs. Put the returned asset in a named role such as `input.firstFrame`, `input.lastFrame`, `input.sourceVideo` or `input.mask`, or in an ordered `input.references` entry `{type: 'image', asset: {assetKey}}`. Select a role/type supported by the inspected model; do not persist a temporary preview URL. A failed upload attempts to remove its newly prepared object and never starts generation or repeats the PUT automatically.
 

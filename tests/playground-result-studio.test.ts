@@ -36,6 +36,7 @@ await build({
         OutputReuse,
         quickChainActionsForOutput,
         buildQuickChainDraft,
+        buildExtractedFrameDraft,
         buildSeedanceDraftFinalizationRequest,
         isSeedanceDraftFinalizable,
         registerJobOutputAsOwnedAsset,
@@ -780,5 +781,33 @@ describe('PlaygroundResult Studio, History, Quick-Chains & Compare Preload', () 
         expect(validateGenerationInput(chained!)).toEqual([]);
       }
     }
+    // 5. Attaching an extracted last frame from Seedance 2.5 T2V (16:9) normalizes to i2v source aspectRatio
+    const seedanceT2vDraft: GenerateInput = {
+      modelId: 'bytedance/seedance-2.5',
+      operation: 'text-to-video',
+      input: {
+        prompt: 'Lantern-lit wet cobblestones',
+        resolution: '720p',
+        aspectRatio: '16:9',
+        duration: 5,
+        draft: true,
+      },
+      billing: 'managed',
+      routing: { preference: 'cost', fallback: false },
+    };
+    const extractedNext = studio.buildExtractedFrameDraft({
+      catalog,
+      draft: seedanceT2vDraft,
+      currentModelId: 'bytedance/seedance-2.5',
+      extractedAssetKey: 'inputs/ws-1/extracted-last-frame.png',
+    });
+    expect(extractedNext).not.toBeNull();
+    expect(extractedNext!.operation).toBe('image-to-video');
+    expect(extractedNext!.input.aspectRatio).toBe('source');
+    expect(extractedNext!.input.draft).toBeUndefined();
+    expect(extractedNext!.input.firstFrame).toEqual({
+      assetKey: 'inputs/ws-1/extracted-last-frame.png',
+    });
+    expect(validateGenerationInput(extractedNext!)).toEqual([]);
   });
 });

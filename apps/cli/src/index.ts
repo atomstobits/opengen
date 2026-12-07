@@ -57,8 +57,8 @@ Commands:
       [--modality image|video|audio] [--operation OPERATION]
   pricing estimate --input <request.json|->
   generate --input <request.json|-> --idempotency-key <persisted-key> [--wait <0-25>]
-  upload <file> [--media-type image/png|image/jpeg|image/webp|video/mp4]
-  assets list [--state ready|...] [--media-type-prefix image/|video/|audio/] [--limit 1-100] [--cursor <cursor>]
+  upload <file> [--media-type image/png|image/jpeg|image/webp|video/mp4|application/pdf|...]
+  assets list [--state ready|...] [--media-type-prefix image/|video/|audio/|application/pdf] [--limit 1-100] [--cursor <cursor>]
   call <registered-operation-id> [--input <private.json|->] [--idempotency-key <persisted-key>]
   job recover --idempotency-key <persisted-key> (read-only lookup)
   comparison recover --idempotency-key <persisted-key> (read-only lookup)
@@ -102,6 +102,7 @@ const mediaTypes = new Map([
   ['.ogg', 'audio/ogg'],
   ['.flac', 'audio/flac'],
   ['.m4a', 'audio/mp4'],
+  ['.pdf', 'application/pdf'],
 ]);
 const uploadLimit = 100 * 1024 * 1024;
 async function readBounded(stream: AsyncIterable<Uint8Array>, limit: number): Promise<Buffer> {
@@ -411,12 +412,13 @@ export async function runCommand(args: string[], options: CommandOptions = {}): 
     return action === 'media.generate' ? withRecovery(data) : data;
   }
   if (command === 'upload') {
-    if (!action) throw new Error('Supply a supported private image, video or audio file.');
+    if (!action)
+      throw new Error('Supply a supported private image, video, audio or PDF document file.');
     const file = resolve(action);
     const mediaType = values['media-type'] ?? mediaTypes.get(extname(file).toLowerCase());
     if (!mediaType || ![...mediaTypes.values(), 'audio/webm'].includes(mediaType))
       throw new Error(
-        'Upload a supported PNG/JPEG/WebP image, MP4/WebM video or MPEG/WAV/Ogg/FLAC/MP4/WebM audio; use --media-type for an exact supported container.',
+        'Upload a supported PNG/JPEG/WebP image, MP4/WebM video, MPEG/WAV/Ogg/FLAC/MP4/WebM audio or PDF document; use --media-type for an exact supported container.',
       );
     const metadata = await stat(file);
     if (!metadata.isFile() || metadata.size < 1 || metadata.size > uploadLimit)
@@ -474,7 +476,9 @@ export async function runCommand(args: string[], options: CommandOptions = {}): 
     if (values.state !== undefined && !values.state.length)
       throw new Error('--state must be a nonempty asset state.');
     if (values['media-type-prefix'] !== undefined && !values['media-type-prefix'].length)
-      throw new Error('--media-type-prefix must be one of image/, video/, or audio/.');
+      throw new Error(
+        '--media-type-prefix must be one of image/, video/, audio/, or application/pdf.',
+      );
     if (values.cursor !== undefined && !values.cursor.length)
       throw new Error('--cursor must be a nonempty pagination cursor.');
     return client.listAssets(

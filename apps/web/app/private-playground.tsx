@@ -42,6 +42,7 @@ import {
 import { PlaygroundAuthority } from './playground-authority';
 import { PlaygroundCodeTabs } from './playground-code-tabs';
 import { PlaygroundResult } from './playground-result';
+import { buildExtractedFrameDraft } from './playground-reuse';
 import { CanonicalControls } from './playground-controls';
 import { getAssetOperationShortcuts } from './playground-fields';
 import { getPlaygroundExample, PlaygroundExample } from './playground-example';
@@ -2382,58 +2383,13 @@ export function Playground({
                     );
                   }}
                   onExtractLastFrame={(extracted) => {
-                    const targetModelId = modelOperations.includes('image-to-video')
-                      ? model.id
-                      : (catalog.models.find(
-                          (entry) =>
-                            entry.id === 'bytedance/seedance-2.5' ||
-                            getModelRoutes(entry.id, catalog).some(
-                              (route) =>
-                                route.status !== 'retired' &&
-                                route.operations.includes('image-to-video'),
-                            ),
-                        )?.id ?? model.id);
-                    const targetModel =
-                      catalog.models.find((entry) => entry.id === targetModelId) ?? model;
-                    const targetRoutes = getModelRoutes(targetModel.id, catalog).filter(
-                      (route) =>
-                        route.status !== 'retired' && route.operations.includes('image-to-video'),
-                    );
-                    const base =
-                      targetModel.id === model.id
-                        ? draft
-                        : initialPlaygroundRequest(
-                            targetModel,
-                            targetRoutes,
-                            undefined,
-                            'image-to-video',
-                          );
-                    const def = getGenerationDefinition(targetModel.id, 'image-to-video');
-                    const nextInput: GenerateInput['input'] = {
-                      ...def?.defaults,
-                      ...base.input,
-                      firstFrame: { assetKey: extracted.assetKey },
-                    };
-                    delete nextInput.sourceVideo;
-                    delete nextInput.references;
-                    delete nextInput.mask;
-                    delete nextInput.lastFrame;
-                    delete nextInput.draftJobId;
-                    const { routeId: _oldRoute, maxCostMicros: _oldCap, ...cleanBase } = base;
-                    const pinnedRoute =
-                      targetModel.id === model.id &&
-                      draft.routeId &&
-                      targetRoutes.some((r) => r.id === draft.routeId)
-                        ? draft.routeId
-                        : undefined;
-                    const nextRequest: GenerateInput = {
-                      ...cleanBase,
-                      modelId: targetModel.id,
-                      operation: 'image-to-video',
-                      input: nextInput,
-                      ...(pinnedRoute ? { routeId: pinnedRoute } : {}),
-                      routing: { ...(draft.routing ?? cleanBase.routing), fallback: false },
-                    };
+                    const nextRequest = buildExtractedFrameDraft({
+                      catalog,
+                      draft,
+                      currentModelId: model.id,
+                      extractedAssetKey: extracted.assetKey,
+                    });
+                    if (!nextRequest) return;
                     const nextLineage: ReuseLineage[] = [
                       ...lineage.filter((entry) => entry.assetKey !== extracted.assetKey),
                       {
