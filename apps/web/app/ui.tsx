@@ -4,12 +4,13 @@ import { Suspense, useEffect, useId, useRef, useState, type ComponentProps } fro
 import { createPortal } from 'react-dom';
 import Image from 'next/image';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { webEditionClient } from '@opengen/web-edition/client';
 import { resolveAccountDisplay, UserAvatar } from './account-identity';
 import { RouteTryMenu } from './route-try-menu';
 import { AgentIcon, ProviderIcon } from './brand-icons';
 import { usePublicOrigin } from './public-origin';
-import { formatRemainingUsd, useHeaderSession } from './header-session';
+import { buildLoginHref, formatRemainingUsd, useHeaderSession } from './header-session';
 import { useLegalPresentation } from './legal/presentation';
 import type { HeroComparisonItem, HeroModelPricing } from './edition-contract';
 import { buildProviderRouteRows } from './provider-order';
@@ -335,6 +336,7 @@ export function SiteHeader({
   const setupOpenerRef = useRef<HTMLElement | null>(null);
   const lastAccountIdentityRef = useRef<string | null>(null);
   const mobileNavRef = useRef<HTMLDetailsElement | null>(null);
+  const pathname = usePathname();
   const headerSession = useHeaderSession();
   const session = headerSession?.session ?? null;
   const checkingAuthority = Boolean(headerSession?.checkingAuthority);
@@ -344,7 +346,9 @@ export function SiteHeader({
     : null;
   const balance = headerSession?.balance ?? null;
   const balanceStatus = headerSession?.balanceStatus ?? 'idle';
-  const signInHref = session && !session.oidcEnabled ? '/app' : '/auth/login';
+  const oidcDisabled = Boolean(session && !session.oidcEnabled);
+  const signInHref = oidcDisabled ? '/app' : buildLoginHref({ currentLocation: pathname ?? '/' });
+  const getApiKeyHref = oidcDisabled ? '/app/keys' : buildLoginHref({ returnTo: '/app/keys' });
   const accountDisplay = resolveAccountDisplay(session);
   const workspaceLabel = accountDisplay.headerLabel;
   const workspaceMonogram = accountDisplay.monogram;
@@ -733,9 +737,29 @@ export function SiteHeader({
                   Checking…
                 </span>
               ) : (
-                <a className="header-action header-signin" href={signInHref}>
-                  Sign in
-                </a>
+                <div className="header-auth-capsule" data-testid="header-auth-capsule">
+                  <a
+                    className="header-auth-signup"
+                    href={getApiKeyHref}
+                    aria-label="Get free API key — Sign up"
+                    rel={getApiKeyHref.startsWith('/auth/login') ? 'nofollow' : undefined}
+                  >
+                    <span className="header-auth-perk" aria-hidden="true">
+                      <Icon name="key" size={12} />
+                      <span className="header-auth-perk-full">Get free API key</span>
+                      <span className="header-auth-perk-short">Free API key</span>
+                    </span>
+                    <span className="header-auth-signup-pill">Sign up</span>
+                  </a>
+                  <span className="header-auth-divider" aria-hidden="true" />
+                  <a
+                    className="header-auth-signin"
+                    href={signInHref}
+                    rel={signInHref.startsWith('/auth/login') ? 'nofollow' : undefined}
+                  >
+                    Sign in
+                  </a>
+                </div>
               )}
               <details className="mobile-nav" ref={mobileNavRef}>
                 <summary aria-label="Navigation menu">
@@ -781,9 +805,22 @@ export function SiteHeader({
                     </AppLink>
                   )}
                   {!signedIn && !checkingAuthority && (
-                    <a href={signInHref} onClick={closeMobileNav}>
-                      Sign in
-                    </a>
+                    <>
+                      <a
+                        href={getApiKeyHref}
+                        rel={getApiKeyHref.startsWith('/auth/login') ? 'nofollow' : undefined}
+                        onClick={closeMobileNav}
+                      >
+                        Get free API key
+                      </a>
+                      <a
+                        href={signInHref}
+                        rel={signInHref.startsWith('/auth/login') ? 'nofollow' : undefined}
+                        onClick={closeMobileNav}
+                      >
+                        Sign in
+                      </a>
+                    </>
                   )}
                   <button
                     type="button"
@@ -963,6 +1000,12 @@ export function HomeHero({
   comparisons?: HeroComparisonItem[];
 }) {
   const publicOrigin = usePublicOrigin();
+  const headerSession = useHeaderSession();
+  const checkingAuthority = Boolean(headerSession?.checkingAuthority);
+  const signedIn = Boolean(headerSession?.session?.authenticated && !checkingAuthority);
+  const showSignupIngress = !signedIn && !checkingAuthority;
+  const oidcDisabled = Boolean(headerSession?.session && !headerSession.session.oidcEnabled);
+  const heroApiKeyHref = oidcDisabled ? '/app/keys' : buildLoginHref({ returnTo: '/app/keys' });
   const setupPrompt = `Set up OpenGen - ${agentUrl ?? new URL('/llms.txt', publicOrigin).href}`;
   const [sequenceIndex, setSequenceIndex] = useState(0);
   const [progress, setProgress] = useState(0);
@@ -1050,9 +1093,20 @@ export function HomeHero({
           <a href="/docs/quickstart">API docs</a>
           {hasComparisons && <a href="/models">Explore models</a>}
         </div>
-        <a className="hero-create-link" href="/playground">
-          Create in browser <Icon name="arrow" size={20} />
-        </a>
+        <div className="hero-cta-row">
+          {showSignupIngress && (
+            <a
+              className="button button-dark hero-primary-cta"
+              href={heroApiKeyHref}
+              rel={heroApiKeyHref.startsWith('/auth/login') ? 'nofollow' : undefined}
+            >
+              Get free API key <Icon name="arrow" size={16} />
+            </a>
+          )}
+          <a className="hero-create-link" href="/playground">
+            Create in browser <Icon name="arrow" size={20} />
+          </a>
+        </div>
       </div>
 
       {activeClip ? (

@@ -6,8 +6,9 @@ import type { Operation } from '@media-router/contracts';
 import type { ModelConnectDocLink, ModelConnectGuide } from '@media-router/docs';
 import { AgentPromptBox } from './docs/agent-prompt-box';
 import { CodeTabs } from './docs/code-tabs';
+import { buildLoginHref, useHeaderSession } from './header-session';
 import { useSelectedOperationParam, useSelectedVariantParam } from './series-query-sync';
-import { CopyButton } from './ui';
+import { CopyButton, Icon } from './ui';
 import styles from './series-connect.module.css';
 
 export interface SeriesConnectVariantOption {
@@ -40,6 +41,12 @@ export function SeriesConnectSection({
   const validModelIds = useMemo(() => variants.map((item) => item.modelId), [variants]);
   const queryVariant = useSelectedVariantParam(validModelIds);
   const queryOperation = useSelectedOperationParam(initialOperation);
+  const headerSession = useHeaderSession();
+  const checkingAuthority = Boolean(headerSession?.checkingAuthority);
+  const signedIn = Boolean(headerSession?.session?.authenticated && !checkingAuthority);
+  const showSignupIngress = !signedIn && !checkingAuthority;
+  const oidcDisabled = Boolean(headerSession?.session && !headerSession.session.oidcEnabled);
+  const apiKeyHref = oidcDisabled ? '/app/keys' : buildLoginHref({ returnTo: '/app/keys' });
 
   const initialVariant = variants.find((item) => item.modelId === initialModelId) ?? variants[0];
   const defaultModelId = initialVariant?.modelId ?? initialModelId;
@@ -169,6 +176,19 @@ export function SeriesConnectSection({
           </div>
         </div>
         <div className={styles.headerLinks}>
+          {showSignupIngress && (
+            <>
+              <a
+                href={apiKeyHref}
+                className={styles.apiKeyLink}
+                rel={apiKeyHref.startsWith('/auth/login') ? 'nofollow' : undefined}
+              >
+                <Icon name="key" size={13} />
+                <span>Get free API key →</span>
+              </a>
+              <span className={styles.headerDivider} aria-hidden="true" />
+            </>
+          )}
           <a href={activeGuide.guidePath} className={styles.headerLink}>
             {operationLabel(activeGuide.operation)} guide ↗
           </a>

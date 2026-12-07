@@ -9,6 +9,7 @@ import {
   type BrowserSession,
 } from './gateway-access';
 import { hasWorkspaceAuthority, privateWorkspaceHeaders } from './dashboard/activity-view';
+import { clearPlaygroundPrefill } from './playground-prefill';
 import { subscribeBroadcastChannel } from './session-broadcast';
 
 export { buildLoginHref, safeReturnToPath };
@@ -417,6 +418,7 @@ async function signOut(): Promise<boolean> {
     const current = (body.data ?? body) as BrowserSession;
     verifiedSession = current;
     writeCachedBrowserSession(current);
+    clearPlaygroundPrefill();
     update({
       session: current,
       checked: true,

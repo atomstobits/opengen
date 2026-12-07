@@ -6,6 +6,27 @@ import { AgentCopyIcon, buildModelAgentPrompt, copyTextToClipboard } from './age
 import { usePublicOrigin } from './public-origin';
 import styles from './route-try-menu.module.css';
 
+export interface TryActionGroupProps {
+  headerLabel: string;
+  groupAriaLabel: string;
+  modelId: string;
+  operation?: string;
+  routeId?: string;
+  region?: string | null;
+  agentPrompt?: string;
+  agentAriaLabel?: string;
+  playgroundHref?: string;
+  playgroundLabel?: string;
+  playgroundAriaLabel?: string;
+  onPlayground?: () => void;
+  alwaysVisible?: boolean;
+  layout?: 'stacked' | 'inline';
+  playgroundTone?: 'default' | 'primary';
+  size?: 'compact' | 'comfortable' | 'hero';
+  copyStatus?: 'idle' | 'copied' | 'failed';
+  onCopyAgent?: () => void;
+}
+
 export interface RouteTryMenuProps {
   routeLabel: string;
   triggerAriaLabel: string;
@@ -57,6 +78,146 @@ function RightArrowIcon({ className, size = 14 }: { className?: string; size?: n
     >
       <path d="M4 12h16M14 6l6 6-6 6" />
     </svg>
+  );
+}
+
+export function TryActionGroup({
+  headerLabel,
+  groupAriaLabel,
+  modelId,
+  operation,
+  routeId,
+  region,
+  agentPrompt,
+  agentAriaLabel,
+  playgroundHref,
+  playgroundLabel = 'Playground',
+  playgroundAriaLabel,
+  onPlayground,
+  alwaysVisible = false,
+  layout = 'stacked',
+  playgroundTone = 'default',
+  size = 'compact',
+  copyStatus: externalCopyStatus,
+  onCopyAgent: externalOnCopyAgent,
+}: TryActionGroupProps) {
+  const origin = usePublicOrigin();
+  const [localCopyStatus, setLocalCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const resetTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current);
+    };
+  }, []);
+
+  async function handleLocalCopy() {
+    const cleanOrigin = origin.replace(/\/$/, '');
+    const promptText = agentPrompt
+      ? agentPrompt.replaceAll('{{ORIGIN}}', cleanOrigin).trim()
+      : buildModelAgentPrompt({ origin, modelId, operation, routeId, region });
+    const ok = await copyTextToClipboard(promptText);
+    if (resetTimerRef.current !== null) {
+      window.clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
+    }
+    setLocalCopyStatus(ok ? 'copied' : 'failed');
+    resetTimerRef.current = window.setTimeout(() => {
+      setLocalCopyStatus('idle');
+      resetTimerRef.current = null;
+    }, 2000);
+  }
+
+  const copyStatus = externalCopyStatus ?? localCopyStatus;
+  const handleCopy = externalOnCopyAgent ?? (() => void handleLocalCopy());
+  const copied = copyStatus === 'copied';
+  const copyLabel = copied ? 'Copied' : copyStatus === 'failed' ? 'Copy failed' : 'Agent prompt';
+  const resolvedAgentAriaLabel = agentAriaLabel
+    ? copied
+      ? agentAriaLabel.startsWith('Copied')
+        ? agentAriaLabel
+        : `Copied ${agentAriaLabel}`
+      : copyStatus === 'failed'
+        ? `Copy failed — ${agentAriaLabel}`
+        : agentAriaLabel
+    : undefined;
+  const resolvedPlaygroundAriaLabel = playgroundAriaLabel ?? playgroundLabel;
+  const iconSize = size === 'hero' ? 14 : size === 'comfortable' ? 13 : 12;
+  const agentIconSize = size === 'hero' ? 14 : size === 'comfortable' ? 13 : 13;
+  const isInline = layout === 'inline';
+  const groupClassName = [
+    styles.expanded,
+    alwaysVisible ? styles.alwaysVisible : '',
+    isInline ? styles.inline : '',
+    size === 'comfortable' ? styles.comfortable : '',
+    size === 'hero' ? styles.hero : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const playgroundClassName = [
+    styles.childAction,
+    styles.childPlayground,
+    playgroundTone === 'primary' ? styles.childPlaygroundPrimary : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  return (
+    <div className={groupClassName} role="group" aria-label={groupAriaLabel}>
+      <span className={styles.expandedHeader} aria-hidden="true">
+        {headerLabel}
+      </span>
+      {isInline && <span className={styles.inlineHeaderDivider} aria-hidden="true" />}
+      <div className={styles.expandedActions}>
+        <button
+          type="button"
+          className={`${styles.childAction} ${styles.childAgent}`}
+          aria-label={resolvedAgentAriaLabel}
+          data-copied={copied ? 'true' : undefined}
+          onClick={handleCopy}
+        >
+          <span className={styles.childAgentIcon} aria-hidden="true">
+            <AgentCopyIcon copied={copied} size={agentIconSize} />
+          </span>
+          <span className={styles.childLabelStack}>
+            <span className={styles.childLabelSizer} aria-hidden="true">
+              Agent prompt
+            </span>
+            <span className={styles.childLabelLive} aria-live="polite">
+              {copyLabel}
+            </span>
+          </span>
+        </button>
+        {isInline && <span className={styles.inlineActionDivider} aria-hidden="true" />}
+        {playgroundHref ? (
+          <a
+            className={playgroundClassName}
+            href={playgroundHref}
+            aria-label={resolvedPlaygroundAriaLabel}
+            onClick={onPlayground ? () => onPlayground() : undefined}
+          >
+            <span className={styles.childPlaygroundIcon} aria-hidden="true">
+              <PlayTriangleIcon size={iconSize} />
+            </span>
+            <span>{playgroundLabel}</span>
+            <RightArrowIcon className={styles.childArrow} size={iconSize} />
+          </a>
+        ) : (
+          <button
+            type="button"
+            className={playgroundClassName}
+            aria-label={resolvedPlaygroundAriaLabel}
+            onClick={() => onPlayground?.()}
+          >
+            <span className={styles.childPlaygroundIcon} aria-hidden="true">
+              <PlayTriangleIcon size={iconSize} />
+            </span>
+            <span>{playgroundLabel}</span>
+            <RightArrowIcon className={styles.childArrow} size={iconSize} />
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -304,58 +465,20 @@ export function RouteTryMenu({
 
   return (
     <div className={styles.wrap}>
-      <div className={styles.expanded} role="group" aria-label={triggerAriaLabel}>
-        <span className={styles.expandedHeader} aria-hidden="true">
-          Try this route
-        </span>
-        <div className={styles.expandedActions}>
-          <button
-            type="button"
-            className={`${styles.childAction} ${styles.childAgent}`}
-            aria-label={expandedAgentAriaLabel}
-            data-copied={copied ? 'true' : undefined}
-            onClick={() => handleCopyAgentPrompt(false)}
-          >
-            <span className={styles.childAgentIcon} aria-hidden="true">
-              <AgentCopyIcon copied={copied} size={13} />
-            </span>
-            <span className={styles.childLabelStack}>
-              <span className={styles.childLabelSizer} aria-hidden="true">
-                Agent prompt
-              </span>
-              <span className={styles.childLabelLive} aria-live="polite">
-                {copyLabel}
-              </span>
-            </span>
-          </button>
-          {playgroundHref ? (
-            <a
-              className={`${styles.childAction} ${styles.childPlayground}`}
-              href={playgroundHref}
-              aria-label={expandedPlaygroundAriaLabel}
-            >
-              <span className={styles.childPlaygroundIcon} aria-hidden="true">
-                <PlayTriangleIcon size={12} />
-              </span>
-              <span>Playground</span>
-              <RightArrowIcon className={styles.childArrow} size={12} />
-            </a>
-          ) : (
-            <button
-              type="button"
-              className={`${styles.childAction} ${styles.childPlayground}`}
-              aria-label={expandedPlaygroundAriaLabel}
-              onClick={() => onPlayground?.()}
-            >
-              <span className={styles.childPlaygroundIcon} aria-hidden="true">
-                <PlayTriangleIcon size={12} />
-              </span>
-              <span>Playground</span>
-              <RightArrowIcon className={styles.childArrow} size={12} />
-            </button>
-          )}
-        </div>
-      </div>
+      <TryActionGroup
+        headerLabel="Try this route"
+        groupAriaLabel={triggerAriaLabel}
+        modelId={modelId}
+        operation={operation}
+        routeId={routeId}
+        region={region}
+        agentAriaLabel={expandedAgentAriaLabel}
+        playgroundHref={playgroundHref}
+        playgroundAriaLabel={expandedPlaygroundAriaLabel}
+        onPlayground={onPlayground}
+        copyStatus={copyStatus}
+        onCopyAgent={() => void handleCopyAgentPrompt(false)}
+      />
 
       <div className={styles.compact}>
         <button
