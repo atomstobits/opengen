@@ -21,7 +21,7 @@ await build({
     contents: [
       `export { default as DocDetailPage } from './apps/web/app/docs/[slug]/page';`,
       `export { renderInlineMarkdown } from './apps/web/app/docs/markdown-article';`,
-      `export { composeClientAgentPrompt } from './apps/web/app/docs/docs-connect-bridge';`,
+      `export { buildCliLoginCommand, composeClientAgentPrompt } from './apps/web/app/docs/docs-connect-bridge';`,
     ].join(' '),
     resolveDir: ossRoot,
     loader: 'tsx',
@@ -37,13 +37,13 @@ await build({
 });
 
 vi.stubEnv('OPENGEN_PUBLIC_URL', origin);
-const { DocDetailPage, renderInlineMarkdown, composeClientAgentPrompt } = createRequire(
-  import.meta.url,
-)(entry) as {
-  DocDetailPage: typeof import('../apps/web/app/docs/[slug]/page').default;
-  renderInlineMarkdown: typeof import('../apps/web/app/docs/markdown-article').renderInlineMarkdown;
-  composeClientAgentPrompt: typeof import('../apps/web/app/docs/docs-connect-bridge').composeClientAgentPrompt;
-};
+const { DocDetailPage, renderInlineMarkdown, buildCliLoginCommand, composeClientAgentPrompt } =
+  createRequire(import.meta.url)(entry) as {
+    DocDetailPage: typeof import('../apps/web/app/docs/[slug]/page').default;
+    renderInlineMarkdown: typeof import('../apps/web/app/docs/markdown-article').renderInlineMarkdown;
+    buildCliLoginCommand: typeof import('../apps/web/app/docs/docs-connect-bridge').buildCliLoginCommand;
+    composeClientAgentPrompt: typeof import('../apps/web/app/docs/docs-connect-bridge').composeClientAgentPrompt;
+  };
 vi.unstubAllEnvs();
 
 afterAll(() => rm(temporary, { recursive: true, force: true }));
@@ -76,6 +76,7 @@ describe('zero-auth MCP & docs -> account bridge', () => {
       expect(html).toContain(`${origin}/mcp`);
       expect(html).toContain(`${origin}/mcp/readonly`);
       expect(html).toContain('href="/auth/login?returnTo=%2Fapp%2Fkeys"');
+      expect(html).toContain('href="/app/keys"');
       expect(html).toContain('rel="nofollow"');
       expect(html).toContain(`href="/docs/${slug}.md"`);
       expect(html).toContain('Copy prompt');
@@ -108,6 +109,13 @@ describe('zero-auth MCP & docs -> account bridge', () => {
     expect(composed).toContain('Page instructions:');
     expect(composed).toContain(`${origin}/docs/mcp`);
     expect(composed).toContain('idempotencyKey');
+  });
+
+  it('exports OPENGEN_API_URL for both opengen login and opengen doctor on custom origins', () => {
+    expect(buildCliLoginCommand('https://opengen.dev')).toBe('opengen login && opengen doctor');
+    expect(buildCliLoginCommand('https://media.example.com/')).toBe(
+      "export OPENGEN_API_URL='https://media.example.com'\nopengen login && opengen doctor",
+    );
   });
 
   it('omits DocsConnectBridge on non-onboarding concept/reference doc pages', async () => {
@@ -144,6 +152,8 @@ describe('zero-auth MCP & docs -> account bridge', () => {
     expect(mcpMd).toContain(`${origin}/mcp/readonly`);
     expect(mcpMd).toContain('/auth/login?returnTo=%2Fapp%2Fkeys');
     expect(mcpMd).toContain('/app/keys');
+    expect(mcpMd).toContain(`export OPENGEN_API_URL="${origin}"`);
+    expect(mcpMd).toContain('/docs/guides/self-hosting');
 
     const quickstartMd = renderDocPageMarkdown(quickstartDoc!, origin);
     expect(quickstartMd).toContain(`${origin}/mcp`);
@@ -152,39 +162,71 @@ describe('zero-auth MCP & docs -> account bridge', () => {
     expect(quickstartMd).toContain('/app/keys');
   });
 
-  it('advertises full /mcp OAuth, /docs/clients, and /app/keys in unauthenticated /mcp/readonly initialize instructions', async () => {
-    const app = await buildApp({
+  it('advertises OAuth 2.1 browser sign-in in /mcp/readonly initialize instructions only when sign-in is enabled', async () => {
+    const initPayload = {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: {
+        protocolVersion: '2025-03-26',
+        capabilities: {},
+        clientInfo: { name: 'bridge-test', version: '1.0.0' },
+      },
+    };
+
+    const noSignInApp = await buildApp({
       publicUrl: origin,
       env: { NODE_ENV: 'test' },
     });
     try {
-      const initRes = await app.inject({
+      const initRes = await noSignInApp.inject({
         method: 'POST',
         url: '/mcp/readonly',
-        headers: {
-          'content-type': 'application/json',
-          accept: 'application/json',
-        },
-        payload: {
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'initialize',
-          params: {
-            protocolVersion: '2025-03-26',
-            capabilities: {},
-            clientInfo: { name: 'bridge-test', version: '1.0.0' },
-          },
-        },
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        payload: initPayload,
       });
       expect(initRes.statusCode).toBe(200);
-      const initBody = initRes.json() as { result?: { instructions?: string } };
-      const instructions = initBody.result?.instructions ?? '';
+      const instructions =
+        (initRes.json() as { result?: { instructions?: string } }).result?.instructions ?? '';
+      expect(instructions).toContain(`${origin}/mcp`);
+      expect(instructions).toContain(`${origin}/docs/clients`);
+      expect(instructions).toContain(`${origin}/app/keys`);
+      expect(instructions).not.toContain('browser sign-in');
+      expect(instructions).not.toContain('creates a free workspace');
+    } finally {
+      await noSignInApp.close();
+    }
+
+    const signInApp = await buildApp({
+      publicUrl: origin,
+      env: { NODE_ENV: 'test' },
+      extensions: [
+        {
+          id: 'test-sign-in',
+          authExtension: {
+            getProviders: () => ({ github: true }),
+          },
+        },
+      ],
+    });
+    try {
+      const initRes = await signInApp.inject({
+        method: 'POST',
+        url: '/mcp/readonly',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        payload: initPayload,
+      });
+      expect(initRes.statusCode).toBe(200);
+      const instructions =
+        (initRes.json() as { result?: { instructions?: string } }).result?.instructions ?? '';
       expect(instructions).toContain(`${origin}/mcp`);
       expect(instructions).toContain('OAuth 2.1');
+      expect(instructions).toContain('browser sign-in');
+      expect(instructions).toContain('BYOK');
       expect(instructions).toContain(`${origin}/docs/clients`);
       expect(instructions).toContain(`${origin}/app/keys`);
     } finally {
-      await app.close();
+      await signInApp.close();
     }
   });
 });

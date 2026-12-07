@@ -21,7 +21,7 @@ mcpTopic: mcp-cli
 
 ## Two Streamable HTTP MCP endpoints
 
-OpenGen helps you compare available published prices to find the cheapest provider for Seedance, Nano Banana, GPT Image, MiniMax, Kling, Wan, and other supported exact image, video, and audio models (keeping unknown or usage-dependent rates explicit) and is **purely pay-as-you-go with no subscription** (prepaid USD credit or BYOK, 0% markup on direct routes). Connect `{{ORIGIN}}/mcp` with **OAuth 2.1 DCR + PKCE** to create a free workspace and generate immediately (no API key setup), or try read-only discovery with **zero login** via `{{ORIGIN}}/mcp/readonly`. Both endpoints are stateless Streamable HTTP MCP servers (`POST` only; `GET` returns `405` with `Allow: POST, OPTIONS`):
+OpenGen helps you compare available published prices to find the cheapest provider for Seedance, Nano Banana, GPT Image, MiniMax, Kling, Wan, and other supported exact image, video, and audio models (keeping unknown or usage-dependent rates explicit) and is **purely pay-as-you-go with no subscription** (prepaid USD credit or BYOK, 0% markup on direct routes). Connect `{{ORIGIN}}/mcp` with **OAuth 2.1 DCR + PKCE** to create a free workspace (no API key setup; add prepaid USD credit in `/billing` or configure BYOK in `/app/providers` before paid generations), or try read-only discovery with **zero login** via `{{ORIGIN}}/mcp/readonly`. Both endpoints are stateless Streamable HTTP MCP servers (`POST` only; `GET` returns `405` with `Allow: POST, OPTIONS`):
 
 | Endpoint                  | Tools                                                                           | Authentication                                                                                                                                                                                                                                                               | RFC 9728 Protected Resource Metadata                           |
 | ------------------------- | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
@@ -60,11 +60,12 @@ codex mcp login opengen --scopes read,generate --oauth-client-registration dcr
 ```bash tab="CLI"
 npm install --prefix "$HOME/.opengen/cli" @opengen-dev/cli --ignore-scripts --no-audit --no-fund
 export PATH="$HOME/.opengen/cli/node_modules/.bin:$PATH"
+export OPENGEN_API_URL="{{ORIGIN}}"
 opengen login
 opengen doctor
 ```
 
-- **REST API or non-OAuth agents:** Sign in at [`/auth/login?returnTo=%2Fapp%2Fkeys`](/auth/login?returnTo=%2Fapp%2Fkeys) to create a free workspace and mint a scoped `og_sk_...` key at [`/app/keys`](/app/keys) (use your own provider keys via BYOK at `0%` markup in `/app/providers`, or fund prepaid USD credit in `/billing`). See all 12 client setup guides in [Agent Clients](/docs/clients).
+- **REST API or non-OAuth agents:** On hosted OpenGen or OIDC-configured gateways, sign in at [`/auth/login?returnTo=%2Fapp%2Fkeys`](/auth/login?returnTo=%2Fapp%2Fkeys) to create a free workspace and mint a scoped `og_sk_...` key at [`/app/keys`](/app/keys) (use your own provider keys via BYOK at `0%` markup in `/app/providers`, or fund prepaid USD credit in `/billing`). On self-hosted gateways without OIDC, configure OIDC or use the operator bootstrap in [Self-Hosting](/docs/guides/self-hosting). See all 12 client setup guides in [Agent Clients](/docs/clients).
 
 ### Edge ergonomics: CORS, `Accept`, and SSE progress
 

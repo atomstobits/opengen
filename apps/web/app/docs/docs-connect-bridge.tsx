@@ -23,6 +23,13 @@ interface QuickClientOption {
   hint: string;
 }
 
+export function buildCliLoginCommand(origin: string): string {
+  const cleanOrigin = origin.replace(/\/$/, '');
+  return cleanOrigin === 'https://opengen.dev'
+    ? 'opengen login && opengen doctor'
+    : `export OPENGEN_API_URL='${cleanOrigin.replace(/'/g, "'\\''")}'\nopengen login && opengen doctor`;
+}
+
 function clientSnippetCode(slug: string, origin: string, fallback: string): string {
   return findAgentClient(slug)?.snippet?.(origin)?.code ?? fallback;
 }
@@ -82,10 +89,7 @@ const QUICK_CLIENTS: readonly QuickClientOption[] = [
     slug: 'cli',
     label: 'CLI',
     copyLabel: 'Copy command',
-    code: (origin) =>
-      origin === 'https://opengen.dev'
-        ? 'opengen login && opengen doctor'
-        : `OPENGEN_API_URL='${origin.replace(/'/g, "'\\''")}' opengen login && opengen doctor`,
+    code: (origin) => buildCliLoginCommand(origin),
     hint: 'Install @opengen-dev/cli on Node 22.12+, then sign in with browser PKCE OAuth.',
   },
 ];
@@ -215,9 +219,16 @@ export function DocsConnectBridge({
                 Provider keys (BYOK)
               </a>
             ) : (
-              <a className={styles.inlineLink} href="/docs/api">
-                API Reference
-              </a>
+              <>
+                {primaryIsLogin && (
+                  <a className={styles.inlineLink} href="/app/keys">
+                    Workspace keys
+                  </a>
+                )}
+                <a className={styles.inlineLink} href="/docs/api">
+                  API Reference
+                </a>
+              </>
             )}
           </div>
         </div>

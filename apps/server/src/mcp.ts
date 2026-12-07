@@ -67,6 +67,7 @@ import { publicCorsHeaders } from './public-http.js';
 
 interface Context {
   oauthEnabled?: boolean;
+  signInEnabled?: boolean;
   billingAvailable?: boolean;
   paymentsAvailable?: boolean;
   minTopUpUsd?: number;
@@ -130,14 +131,17 @@ const previewToolMeta = {
 const fullInstructions =
   'Before generating, check balance, discover models with find_models, inspect the exact model (schema, routes, privacy disclosures, and published pricing) in one call with get_model, verify cost and route eligibility with estimate_cost, and consult search_docs when you need workflow or signature details; confirm the route and spend cap before submitting. Submit generations with generate (passing a persisted idempotencyKey, modelId, operation, input, billing, maxCostMicros, optional webhookUrl/webhookEvents, and optional waitMs up to 25000 for fast image models). For input media use upload_asset (source="url" for public HTTPS import, source="job_output" to reuse a prior output, source="presign_prepare"+"presign_complete" for local files up to 100 MiB, or source="base64" <= 64 KiB last resort) or upload_attachment for hosted chat file attachments. Browse uploaded workspace files with assets_list, remove unneeded inputs with delete_asset, purge terminal job output bytes with purge_job_outputs, and inspect workspace spend/latency rollups with analytics. To check, wait for, recover, play, or download a generation, call job_get with id (plus optional waitMs up to 25000 and afterRevision to poll with live progress until delivered) or with idempotencyKey to recover a lost submission response without resubmitting. When private delivery is available or partial, ALWAYS include clickable Open or Download links for each returned output URL (with its expiresAt and job ID) directly in your chat reply alongside any preview card so the user can still view or save the file if a host hides or fails to render the card. To refresh an expired link, call job_get with the same ID. Never submit a second generation to resume or recover an existing job.';
 
-function buildReadOnlyInstructions(publicUrl?: string): string {
+function buildReadOnlyInstructions(publicUrl?: string, signInEnabled = false): string {
   const cleanOrigin = publicUrl?.replace(/\/$/, '');
   const mcpUrl = cleanOrigin ? `${cleanOrigin}/mcp` : '/mcp';
   const clientsUrl = cleanOrigin ? `${cleanOrigin}/docs/clients` : '/docs/clients';
   const keysUrl = cleanOrigin ? `${cleanOrigin}/app/keys` : '/app/keys';
+  const upgradeGuidance = signInEnabled
+    ? `Ready to generate media, upload files, or check workspace balance? Connect your client to ${mcpUrl} (supports automatic OAuth 2.1 DCR + PKCE browser sign-in — creates a free workspace with no manual API key; add prepaid credit or configure BYOK at 0% markup before generating; setup guides at ${clientsUrl}) or create a scoped workspace API key at ${keysUrl}.`
+    : `Ready to generate media, upload files, or check workspace balance? Connect your client to ${mcpUrl} with a scoped workspace API key from ${keysUrl} (setup guides at ${clientsUrl}; configure BYOK at 0% markup or fund workspace credit before generating).`;
   return (
     'Read-only OpenGen MCP server — helps you compare available published prices to find the cheapest provider for Seedance, Nano Banana, GPT Image, MiniMax, Kling, Wan, Seedream, FLUX, and other supported exact image, video, and audio models across official and partner providers (keeping unknown or usage-dependent rates explicit; purely pay-as-you-go, no subscription, 0% direct markup). Public catalog discovery (find_models, get_model, estimate_cost, search_docs, and opengen:// resources) works with zero authentication — unauthenticated tools/list advertises only those 4 public tools. Supply an OpenGen Bearer token or OAuth grant with read scope to unlock all 9 read-only tools (adding balance, analytics, job_get, jobs_list, and assets_list); unauthenticated calls to workspace-private tools return HTTP 401 with RFC 9728 WWW-Authenticate metadata. ' +
-    `Ready to generate media, upload files, or check workspace balance? Connect your client to ${mcpUrl} (supports automatic OAuth 2.1 DCR + PKCE browser sign-in — creates a free workspace with no manual API key; setup guides at ${clientsUrl}) or create a scoped workspace API key at ${keysUrl} (free BYOK at 0% markup or pay-as-you-go).`
+    upgradeGuidance
   );
 }
 
@@ -602,7 +606,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         { name: mode === 'readonly' ? 'opengen-readonly' : 'opengen', version: '0.1.4' },
         {
           instructions:
-            mode === 'readonly' ? buildReadOnlyInstructions(context.publicUrl) : fullInstructions,
+            mode === 'readonly'
+              ? buildReadOnlyInstructions(context.publicUrl, Boolean(context.signInEnabled))
+              : fullInstructions,
           capabilities: {
             extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: [previewMimeType] } },
           },
