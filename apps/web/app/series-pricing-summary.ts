@@ -666,11 +666,11 @@ function buildProseSentences({
     const allProviderNames = joinEnglishList(rows.map((r) => r.providerName));
     if (pricedMicros.size === 1 && rows.every((r) => r.usdMicros !== null)) {
       sentences.push(
-        `Documented starting rates are aligned across all ${providerCount} listed providers (${allProviderNames}); inspect exact billing terms and primary sources in the route tables below.`,
+        `Documented starting rates are aligned across all ${providerCount} listed providers (${allProviderNames}); inspect exact billing terms and primary sources in the route tables for this series.`,
       );
     } else {
       sentences.push(
-        `Listed serving providers include ${allProviderNames}; each exact variant and regional deployment keeps its own published rate and billing source below.`,
+        `Listed serving providers include ${allProviderNames}; each exact variant and regional deployment keeps its own published rate and billing source in the route tables.`,
       );
     }
   }

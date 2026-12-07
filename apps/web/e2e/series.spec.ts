@@ -806,12 +806,25 @@ test('model detail hero, variant banner, and ProviderTable Agent prompt CTAs mat
   await expect(heroConnect).toBeVisible();
   await expect(page.getByTestId('series-hero-reassurance')).toContainText('0% OpenGen markup');
 
-  const pricingCta = page.getByTestId('series-pricing-cta');
-  await expect(pricingCta).toBeVisible();
-  await expect(
-    pricingCta.getByRole('link', { name: 'Get free API key', exact: true }),
-  ).toBeVisible();
-  await expect(pricingCta.getByRole('link', { name: 'Playground', exact: true })).toBeVisible();
+  const heroPrice = page.getByTestId('series-hero-price');
+  await expect(heroPrice).toBeVisible();
+  await expect(heroPrice).toContainText('From ≈$0.07/sec');
+  await expect(heroPrice).toContainText('Up to 53% spread');
+  const heroStatItems = page.locator('.series-hero-stats-grid > div');
+  await expect(heroStatItems).toHaveCount(3);
+  const [stat0Box, stat2Box, heroPriceBox] = await Promise.all([
+    heroStatItems.nth(0).boundingBox(),
+    heroStatItems.nth(2).boundingBox(),
+    heroPrice.boundingBox(),
+  ]);
+  expect(stat0Box).not.toBeNull();
+  expect(stat2Box).not.toBeNull();
+  expect(heroPriceBox).not.toBeNull();
+  expect(Math.abs(stat0Box!.y - stat2Box!.y)).toBeLessThanOrEqual(2);
+  expect(stat2Box!.x).toBeGreaterThan(stat0Box!.x);
+  expect(heroPriceBox!.y).toBeGreaterThan(stat0Box!.y + stat0Box!.height - 1);
+  await expect(page.getByTestId('series-pricing-summary')).toHaveCount(0);
+  await expect(page.getByTestId('series-pricing-cta')).toHaveCount(0);
 
   await expect(
     page.locator('.series-canonical-id').getByRole('link', { name: 'Original model' }),
@@ -1121,43 +1134,39 @@ test('route Try control adapts threshold when 5-column live metrics are present'
   expect(tableFits.scrollWidth).toBeLessThanOrEqual(tableFits.clientWidth);
 });
 
-test('series pages render extractable above-the-fold pricing leads and ChatGPT citation titles without mobile overflow', async ({
+test('series pages surface headline price in hero, lead straight into variant tables, keep pricing prose in about, and avoid mobile overflow', async ({
   page,
 }) => {
   await page.goto('/bytedance/seedance-2.5');
   await expect(page).toHaveTitle(
     'Seedance 2.5 API Pricing: 5 Providers (from ≈$0.07/sec) | OpenGen',
   );
-  const summary = page.getByTestId('series-pricing-summary');
-  await expect(summary).toBeVisible();
-  await expect(summary.locator('.series-pricing-lead')).toContainText('≈$0.07 / sec');
-  await expect(summary.locator('.series-pricing-lead')).toContainText('≈$70.00 per 1,000 sec');
-  await expect(summary.locator('.series-pricing-table thead th[scope="col"]')).toHaveText([
-    'Provider',
-    'Unit Price',
-    'Cost per 1,000 sec',
-    'Region',
-  ]);
-  await expect(summary.locator('.series-pricing-table tbody tr')).toHaveCount(5);
-  await expect(summary.locator('.series-pricing-table tbody tr').first()).toContainText('BytePlus');
-  await expect(summary.locator('.series-pricing-table tbody tr').first()).toContainText('≈$70.00');
+  await expect(page.getByTestId('series-pricing-summary')).toHaveCount(0);
+  const heroPrice = page.getByTestId('series-hero-price');
+  await expect(heroPrice).toBeVisible();
+  await expect(heroPrice).toContainText('From ≈$0.07/sec');
+  await expect(heroPrice).toContainText('Up to 53% spread');
 
-  // Verify the pricing summary appears above the first variant section in DOM and vertical layout.
-  const [summaryBox, firstVariantBox] = await Promise.all([
-    summary.boundingBox(),
-    page.getByTestId('series-variant').first().boundingBox(),
-  ]);
-  expect(summaryBox).not.toBeNull();
-  expect(firstVariantBox).not.toBeNull();
-  expect(summaryBox!.y + summaryBox!.height).toBeLessThanOrEqual(firstVariantBox!.y + 2);
+  // Verify the main column leads directly with Providers & variants (no duplicate summary block above it).
+  const firstChildId = await page
+    .locator('.series-main > :first-child')
+    .evaluate((el) => el.getAttribute('id'));
+  expect(firstChildId).toBe('providers');
+
+  // Extractable pricing summary prose stays in SSR HTML under #about.
+  const aboutPricing = page.getByTestId('series-about-pricing-summary');
+  await expect(aboutPricing).toContainText('≈$0.07 / sec');
+  await expect(aboutPricing).toContainText('≈$70.00 per 1,000 sec');
 
   // Verify zero horizontal page overflow at 390px mobile width on multi-region Alibaba Wan 3.0.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/alibaba/wan-3.0');
   await expect(page).toHaveTitle('Wan 3.0 API Pricing: 5 Providers (from $0.0325/sec) | OpenGen');
-  const wanSummary = page.getByTestId('series-pricing-summary');
-  await expect(wanSummary).toBeVisible();
-  await expect(wanSummary).toContainText('CN, JP, DE, US, HK (+SG higher)');
+  await expect(page.getByTestId('series-pricing-summary')).toHaveCount(0);
+  await expect(page.getByTestId('series-hero-price')).toContainText('From $0.0325/sec');
+  await expect(page.getByTestId('series-about-pricing-summary')).toContainText(
+    'CN, SG, JP, DE, US, HK',
+  );
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
@@ -1184,8 +1193,8 @@ test('series pages hide Get free API key signup ingress when signed in and prefi
   );
 
   await page.goto('/bytedance/seedance-2.5');
-  await expect(page.getByRole('link', { name: /Get free API key/ })).toHaveCount(4);
-  await expect(page.getByTestId('series-pricing-cta')).toBeVisible();
+  await expect(page.getByRole('link', { name: /Get free API key/ })).toHaveCount(3);
+  await expect(page.getByTestId('series-pricing-cta')).toHaveCount(0);
   await expect(page.getByTestId('series-hero-reassurance')).toBeVisible();
 
   // Signed-in visitors see zero signup ingress while TryActionGroup stays visible.

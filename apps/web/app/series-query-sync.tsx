@@ -135,62 +135,6 @@ export function SeriesHeroActions({
   );
 }
 
-export function SeriesPricingCta({
-  defaultModelId,
-  providerCount,
-  lowestPriceLabel,
-  savingsPercentOff,
-}: {
-  defaultModelId: string;
-  providerCount: number;
-  lowestPriceLabel?: string | null;
-  savingsPercentOff?: number | null;
-}) {
-  const headerSession = useHeaderSession();
-  const checkingAuthority = Boolean(headerSession?.checkingAuthority);
-  const signedIn = Boolean(headerSession?.session?.authenticated && !checkingAuthority);
-  if (signedIn || checkingAuthority) return null;
-
-  const oidcDisabled = Boolean(headerSession?.session && !headerSession.session.oidcEnabled);
-  const apiKeyHref = oidcDisabled ? '/app/keys' : buildLoginHref({ returnTo: '/app/keys' });
-  const providerCopy =
-    providerCount === 1
-      ? 'One API key for direct provider access'
-      : `One API key for all ${providerCount} providers`;
-
-  return (
-    <div className="series-pricing-cta-bar" data-testid="series-pricing-cta">
-      <div className="series-pricing-cta-copy">
-        {lowestPriceLabel && (
-          <div className="series-pricing-cta-headline">
-            <span className="series-pricing-cta-label">Lowest published rate</span>
-            <strong className="series-pricing-cta-rate">{lowestPriceLabel}</strong>
-            {typeof savingsPercentOff === 'number' && savingsPercentOff > 0 && (
-              <span className="cheapest-tag">Up to {savingsPercentOff}% off</span>
-            )}
-          </div>
-        )}
-        <p className="series-pricing-cta-sub">
-          {providerCopy} · 0% OpenGen markup · No subscription
-        </p>
-      </div>
-      <div className="series-pricing-cta-actions">
-        <a
-          className="button button-dark button-sm"
-          href={apiKeyHref}
-          rel={apiKeyHref.startsWith('/auth/login') ? 'nofollow' : undefined}
-        >
-          Get free API key <Icon name="arrow" size={14} />
-        </a>
-        <a className="button button-outline button-sm" href={playgroundHref(defaultModelId)}>
-          <Icon name="play" size={12} />
-          <span>Playground</span>
-        </a>
-      </div>
-    </div>
-  );
-}
-
 export function SeriesWalkthroughCallout({
   validModelIds,
   firstFrameModelIds,
