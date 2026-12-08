@@ -85,14 +85,18 @@ describe('public canonical identity', () => {
     vi.stubEnv('VERCEL_ENV', 'production');
     vi.stubEnv('OPENGEN_NOINDEX', 'false');
     expect(publicIndexingEnabled()).toBe(true);
-    expect(robots()).toMatchObject({
+    const productionRobots = robots();
+    expect(productionRobots).toMatchObject({
       rules: {
         userAgent: '*',
         allow: '/',
-        disallow: expect.arrayContaining(['/media/', '/auth/', '/*?returnTo=']),
+        disallow: expect.arrayContaining(['/media/', '/auth/', '/oauth/', '/*?returnTo=']),
       },
       sitemap: 'https://opengen.dev/sitemap.xml',
       host: 'https://opengen.dev',
+    });
+    expect(productionRobots.rules).not.toMatchObject({
+      disallow: expect.arrayContaining(['/app/']),
     });
     const publicPage = pageMetadata({ title: 'OpenGen', description: 'Public catalog', path: '/' });
     const operationalPage = pageMetadata({

@@ -16,6 +16,7 @@ export default function robots(): MetadataRoute.Robots {
             '/operator/',
             '/settings/',
             '/auth/',
+            '/oauth/',
             '/media/',
             '/*?returnTo=',
           ],

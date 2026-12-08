@@ -240,6 +240,13 @@ function signProxyClientIpProof(params: {
   return `v1.${timestampSec}.${ipB64}.${sig}`;
 }
 
+const KNOWN_AUTH_CRAWLER_UA_PATTERN =
+  /\b(?:googlebot|google-inspectiontool|bingbot|applebot|duckduckbot|baiduspider|yandexbot|slurp|petalbot|bytespider|ahrefsbot|semrushbot|mj12bot|dotbot|barkrowler|dataforseobot|gptbot|oai-searchbot|claudebot|claude-web|anthropic-ai|perplexitybot|amazonbot|meta-externalagent|facebookexternalhit|twitterbot|linkedinbot|slackbot|discordbot|telegrambot|pinterestbot|ccbot|screaming frog|sitebulb|seznambot|sogou|exabot|rogerbot|blexbot)\b/i;
+
+export function isKnownAuthCrawlerUserAgent(userAgent: string | null | undefined): boolean {
+  return typeof userAgent === 'string' && KNOWN_AUTH_CRAWLER_UA_PATTERN.test(userAgent);
+}
+
 const unavailable = () =>
   Response.json(
     {
@@ -357,6 +364,23 @@ export function createForwarder(
       pathname === '/auth/start/google' ||
       pathname === '/auth/start/github';
     const loginCallback = pathname === '/auth/callback';
+    if (
+      (request.method === 'GET' || request.method === 'HEAD') &&
+      (loginNotice || loginStart) &&
+      isKnownAuthCrawlerUserAgent(request.headers.get('user-agent'))
+    ) {
+      const headers = {
+        'Cache-Control': 'no-store',
+        'X-Robots-Tag': 'noindex, nofollow',
+      };
+      if (request.method === 'HEAD') {
+        return new Response(null, { status: 403, headers });
+      }
+      return Response.json(
+        { error: 'Automated crawlers cannot access sign-in endpoints.' },
+        { status: 403, headers },
+      );
+    }
     const preflight = hooks?.preflightRequest?.({ request, path, pathname, env, unavailable });
     if (preflight) return preflight;
     try {
