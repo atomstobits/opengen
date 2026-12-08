@@ -243,18 +243,25 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
     },
     'alibaba/happy-wan:text-to-video': {
       title: 'Lantern-lit harbor ferry gliding at dusk',
-      settings: '1080p · 5 seconds · 16:9 · Native audio',
+      settings: '480p · 2 seconds · 16:9 · Native audio',
       input: {
         prompt:
           'Slow tracking shot along a timber pier at blue hour as a warm-lit wooden commuter ferry glides across rippled harbor water, soft bell chime and gentle waves lapping against pilings.',
-        resolution: '1080p',
-        duration: 5,
+        resolution: '480p',
+        duration: 2,
         aspectRatio: '16:9',
         audio: true,
         count: 1,
       },
+      result: {
+        src: '/playground-examples/happy-wan-harbor-ferry.mp4',
+        description:
+          'Verified HappyWan 480p 2-second native-audio video of a lantern-lit wooden harbor ferry gliding past a timber pier at blue hour',
+        kind: 'video',
+      },
+      badgeLabel: 'Verified preview',
       notes:
-        'Original OpenGen starter preset for HappyWan at 1080p with native synchronized audio. No preview clip is fabricated; load the settings and review before generating.',
+        'Verified OpenGen preview generated via alibaba-model-studio-ap-southeast-1/alibaba-happy-wan (2026-12-08) using the compact 480p 2-second native-audio configuration.',
     },
     'alibaba/happy-wan:video-edit': {
       title: 'Restyle source clip into warm lantern-lit dusk',
@@ -287,18 +294,25 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
     },
     'alibaba/happy-wan-prime:text-to-video': {
       title: 'Rain-washed Kyoto tram turning past warm tea house',
-      settings: '1080p · 5 seconds · 16:9 · Native audio',
+      settings: '480p · 2 seconds · 16:9 · Native audio',
       input: {
         prompt:
           'Steady 50mm dolly shot of a vintage single-car tram gliding around a wet stone corner past glowing paper shoji screens at dusk, crisp reflections in puddles and quiet rain ambience.',
-        resolution: '1080p',
-        duration: 5,
+        resolution: '480p',
+        duration: 2,
         aspectRatio: '16:9',
         audio: true,
         count: 1,
       },
+      result: {
+        src: '/playground-examples/happy-wan-prime-kyoto-tram.mp4',
+        description:
+          'Verified HappyWan Prime 480p 2-second native-audio video of a vintage Kyoto tram turning past glowing paper shoji screens in dusk rain',
+        kind: 'video',
+      },
+      badgeLabel: 'Verified preview',
       notes:
-        'Original OpenGen starter preset for HappyWan Prime at 1080p with native synchronized audio. No preview clip is fabricated; load the settings and review before generating.',
+        'Verified OpenGen preview generated via alibaba-model-studio-ap-southeast-1/alibaba-happy-wan-prime (2026-12-08) using the compact 480p 2-second native-audio configuration.',
     },
     'alibaba/happy-wan-prime:video-edit': {
       title: 'Restyle source street shot into rain-washed dusk',
