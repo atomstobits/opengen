@@ -419,6 +419,28 @@ describe('atomic compound field edits', () => {
     expect(happyWanCompat.byField.watermark?.supportedRouteIds).not.toContain(
       'fal-undisclosed/alibaba-happy-wan',
     );
+    // Pinned fal/Pika HappyWan routes expose required prompt (maxLength 20k) on media ops while Alibaba keeps prompt optional.
+    const falI2vPrompt = getPlaygroundFields(
+      'alibaba/happy-wan',
+      'image-to-video',
+      happyWanFalRoute,
+    ).find((f) => f.name === 'prompt');
+    const pikaI2vPrompt = getPlaygroundFields(
+      'alibaba/happy-wan',
+      'image-to-video',
+      happyWanPikaRoute,
+    ).find((f) => f.name === 'prompt');
+    const alibabaI2vPrompt = getPlaygroundFields(
+      'alibaba/happy-wan',
+      'image-to-video',
+      happyWanAlibabaRoute,
+    ).find((f) => f.name === 'prompt');
+    expect(falI2vPrompt?.required).toBe(true);
+    expect(falI2vPrompt?.schema.maxLength).toBe(20_000);
+    expect(pikaI2vPrompt?.required).toBe(true);
+    expect(pikaI2vPrompt?.schema.maxLength).toBe(20_000);
+    expect(alibabaI2vPrompt?.required).toBe(false);
+    expect(alibabaI2vPrompt?.schema.maxLength).toBe(25_000);
 
     expect(
       getReferencePromptTags('openai/gpt-image-2', 'image-edit', [

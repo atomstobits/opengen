@@ -350,8 +350,8 @@ for (const [id, modelDoc] of [
     promptMax: 25_000,
     notices: [
       id === 'alibaba/happy-wan'
-        ? 'HappyWan supports 2–45s (or auto) video generation across 480p/720p/1080p, first-frame/last-frame/first+last-frame modes, up to 70 multimodal references (50 images, 10 videos, 10 audio clips), video editing, and video extension. Frame mode and omni-reference mode are mutually exclusive. Reseller routes (fal, Pika) cap prompts at 20,000 characters; fal does not expose watermark.'
-        : 'HappyWan Prime is the fast HappyWan sibling with the same 2–45s (or auto), 480p/720p/1080p, first/last-frame, 70-reference, video-edit, and video-extend capabilities and separate per-second input/output tariffs. Frame mode and omni-reference mode are mutually exclusive; Pika caps prompts at 20,000 characters.',
+        ? 'HappyWan supports 2–45s (or auto) video generation across 480p/720p/1080p, first-frame/last-frame/first+last-frame modes, up to 70 multimodal references (50 images, 10 videos, 10 audio clips), video editing, and video extension. Frame mode and omni-reference mode are mutually exclusive. Official Alibaba Model Studio routes allow optional prompts (up to 25,000 characters) on media operations and support watermark; fal and Pika routes require a non-empty prompt (up to 20,000 characters) across all operations, and fal does not expose watermark.'
+        : 'HappyWan Prime is the fast HappyWan sibling with the same 2–45s (or auto), 480p/720p/1080p, first/last-frame, 70-reference, video-edit, and video-extend capabilities and separate per-second input/output tariffs. Frame mode and omni-reference mode are mutually exclusive. Official Alibaba Model Studio routes allow optional prompts (up to 25,000 characters) on media operations; Pika requires a non-empty prompt (up to 20,000 characters) across all operations.',
     ],
   });
   defs[id]!.commonArguments = defs[id]!.commonArguments.filter((field) => field !== 'seed');

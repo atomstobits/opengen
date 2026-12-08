@@ -1426,7 +1426,7 @@ for (const [operation, suffix] of [
     },
     source: source(
       `https://fal.ai/models/${upstream}/api`,
-      'Explicit fal Happy Wan queue endpoint OpenAPI schema checked; not live-verified.',
+      'Explicit fal Happy Wan queue endpoint OpenAPI schema checked; requires a non-empty prompt (up to 20,000 chars) and does not expose watermark; not live-verified.',
       happyWanCheckedAt,
     ),
   });
@@ -1480,7 +1480,7 @@ for (const [modelId, prefix, prices, inputPrices] of [
       },
       source: source(
         `https://dev.pika.art/models/${upstream}/api`,
-        'Explicit Pika HappyWan endpoint schema and published tariff checked; not live-verified.',
+        'Explicit Pika HappyWan endpoint schema and published tariff checked; requires a non-empty prompt (up to 20,000 chars); not live-verified.',
         happyWanCheckedAt,
       ),
     });

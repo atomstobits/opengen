@@ -15,7 +15,9 @@ import {
 import {
   GenerationValidationError,
   getGenerationDefinition,
+  getGenerationSchema,
   parseGenerationRequest,
+  validateRouteInput,
 } from '@media-router/contracts/generation';
 import type { GenerateInput, GenerationArguments, Operation } from '@media-router/contracts';
 import { SubmissionRejected, type AdapterContext } from '../packages/engine/src/adapters.js';
@@ -218,11 +220,65 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
       }),
     ).toThrow(GenerationValidationError);
 
-    // video-edit forbids duration and restricts aspectRatio to source/auto.
+    // video-edit forbids duration, requires sourceVideo (rejects previousJobId), and restricts aspectRatio to source/auto.
     const editDef = getGenerationDefinition('alibaba/happy-wan', 'video-edit')!;
+    const editSchema = getGenerationSchema('alibaba/happy-wan', 'video-edit')!;
+    const extendSchema = getGenerationSchema('alibaba/happy-wan', 'video-extend')!;
     expect(editDef.commonArguments).not.toContain('duration');
     expect(editDef.capabilities.aspectRatios).toEqual(['source', 'auto']);
     expect(editDef.capabilities.references.maximum.video).toBe(9);
+    expect(editSchema.required).toContain('sourceVideo');
+    expect(extendSchema.required).toContain('sourceVideo');
+    expect(() =>
+      parseGenerationRequest({
+        modelId: 'alibaba/happy-wan',
+        operation: 'video-edit',
+        previousJobId: '00000000-0000-4000-8000-000000000001',
+        input: { prompt: 'Edit previous job.', resolution: '720p' },
+      }),
+    ).toThrow(GenerationValidationError);
+    // Non-HappyWan image models keep the 50-reference cap in both schema and parser.
+    const nbSchema = getGenerationSchema('google/nano-banana-2.1', 'image-edit')!;
+    expect((nbSchema.properties as { references: { maxItems: number } }).references.maxItems).toBe(
+      50,
+    );
+    expect(() =>
+      parseGenerationRequest({
+        modelId: 'google/nano-banana-2.1',
+        operation: 'image-edit',
+        input: {
+          prompt: 'Summarize documents.',
+          references: Array.from({ length: 51 }, (_, i) => ({
+            type: 'document' as const,
+            asset: { url: `https://assets.example/doc-${i}.pdf` },
+          })),
+        },
+      }),
+    ).toThrow(GenerationValidationError);
+    // Pinned fal/Pika HappyWan routes report required prompt in route validation while Alibaba allows promptless media ops.
+    const falRoute = getRoute('fal-undisclosed/alibaba-happy-wan')!;
+    const pikaRoute = getRoute('pika-undisclosed/alibaba-happy-wan')!;
+    const sgRoute = getRoute('alibaba-model-studio-ap-southeast-1/alibaba-happy-wan')!;
+    const promptlessI2v = parseGenerationRequest({
+      modelId: 'alibaba/happy-wan',
+      operation: 'image-to-video',
+      input: {
+        firstFrame: { url: 'https://assets.example/first.png' },
+        resolution: '720p',
+        duration: 5,
+      },
+    });
+    expect(validateRouteInput(promptlessI2v, sgRoute)).toEqual([]);
+    expect(validateRouteInput(promptlessI2v, falRoute)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 'required_argument', field: 'input.prompt' }),
+      ]),
+    );
+    expect(validateRouteInput(promptlessI2v, pikaRoute)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 'required_argument', field: 'input.prompt' }),
+      ]),
+    );
     expect(() =>
       parseGenerationRequest({
         modelId: 'alibaba/happy-wan',
@@ -369,6 +425,16 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
             },
           });
         }
+        if (String(url).includes('hw-task-missing-url')) {
+          return Response.json({
+            output: { task_id: 'hw-task-missing-url', task_status: 'SUCCEEDED' },
+          });
+        }
+        if (String(url).includes('hw-task-weird-status')) {
+          return Response.json({
+            output: { task_id: 'hw-task-weird-status', task_status: 'PAUSED' },
+          });
+        }
         return Response.json({
           output: {
             task_id: 'hw-task-1',
@@ -448,10 +514,11 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
         },
       },
     });
-    // Tokyo 720p happywan output = $0.082513/s * 5s = 412_565 micro-USD (derived from route.rates)
+    // Tokyo 720p happywan output = $0.082513/s * 5s = 412_565 micro-USD (derived from route.rates; supplier cost stays null)
     expect(await adapter.poll({ ...tokyoI2v, upstreamId: 'hw-task-1' })).toEqual({
       status: 'succeeded',
       billedCostMicros: 412_565,
+      supplierCostMicros: null,
       outputs: [
         {
           url: 'https://dashscope-result.example.com/out.mp4',
@@ -466,7 +533,15 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
     ).toMatchObject({
       status: 'succeeded',
       billedCostMicros: null,
+      supplierCostMicros: null,
     });
+    // Distinguish missing/invalid output video_url on SUCCEEDED from unrecognized task status
+    await expect(adapter.poll({ ...tokyoI2v, upstreamId: 'hw-task-missing-url' })).rejects.toThrow(
+      /without a valid public HTTPS video URL/i,
+    );
+    await expect(adapter.poll({ ...tokyoI2v, upstreamId: 'hw-task-weird-status' })).rejects.toThrow(
+      /unrecognized task status/i,
+    );
 
     // 2. Video edit on Singapore (happywan-prime): sourceVideo becomes first reference_video, duration=-1, ratio=adaptive
     const sgEdit = adapterCtx(
@@ -480,7 +555,7 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
       },
     );
     await adapter.submit(sgEdit);
-    expect(calls[3]?.body).toEqual({
+    expect(calls[5]?.body).toEqual({
       model: 'happywan-prime',
       input: {
         prompt: 'Convert Video 1 into clay style using Image 1.',

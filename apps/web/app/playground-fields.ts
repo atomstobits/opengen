@@ -386,6 +386,16 @@ function routeSupportsField(
     }
     return true;
   }
+  if (field === 'prompt') {
+    if (
+      (canonical === 'alibaba/happy-wan' || canonical === 'alibaba/happy-wan-prime') &&
+      (route.adapter === 'fal' || route.adapter === 'pika')
+    ) {
+      if ((args.prompt ?? '').length > 20_000) return false;
+      if (operation !== 'text-to-video' && !(args.prompt ?? '').trim()) return false;
+    }
+    return true;
+  }
   return true;
 }
 
@@ -494,6 +504,16 @@ export function getPlaygroundFields(
     if (name === 'count') field.maximum = caps.countMaximum;
     if (name === 'prompt' && definition.promptMaximum !== null)
       field.schema = { ...propSchema, maxLength: definition.promptMaximum };
+    if (
+      name === 'prompt' &&
+      route &&
+      (canonical === 'alibaba/happy-wan' || canonical === 'alibaba/happy-wan-prime') &&
+      (route.adapter === 'fal' || route.adapter === 'pika')
+    ) {
+      field.required = true;
+      field.advanced = false;
+      field.schema = { ...field.schema, maxLength: 20_000 };
+    }
     if (name === 'prompt' && operation === 'text-to-speech') {
       field.label = 'Text to speak';
       field.placeholder = 'Enter or paste the script to synthesize…';

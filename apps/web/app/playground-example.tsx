@@ -256,6 +256,35 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       notes:
         'Original OpenGen starter preset for HappyWan at 1080p with native synchronized audio. No preview clip is fabricated; load the settings and review before generating.',
     },
+    'alibaba/happy-wan:video-edit': {
+      title: 'Restyle source clip into warm lantern-lit dusk',
+      settings: '1080p · Source duration · Source aspect ratio · Native audio',
+      input: {
+        prompt:
+          'Transform the lighting in the source clip into warm blue-hour harbor lantern light with soft water reflections while preserving the subject motion and camera framing.',
+        resolution: '1080p',
+        aspectRatio: 'source',
+        audio: true,
+        count: 1,
+      },
+      notes:
+        'Original OpenGen starter preset for HappyWan video-edit (preserves source clip duration and aspect ratio). Attach a source video before generating.',
+    },
+    'alibaba/happy-wan:video-extend': {
+      title: 'Continue harbor motion past the timber pier',
+      settings: '1080p · 5 seconds · Source aspect ratio · Native audio',
+      input: {
+        prompt:
+          'Continue smoothly forward from the end of the source clip as the ferry glides into open dusk water and warm pier lanterns recede behind.',
+        resolution: '1080p',
+        duration: 5,
+        aspectRatio: 'source',
+        audio: true,
+        count: 1,
+      },
+      notes:
+        'Original OpenGen starter preset for HappyWan video-extend (matches source aspect ratio). Attach a source video before generating.',
+    },
     'alibaba/happy-wan-prime:text-to-video': {
       title: 'Rain-washed Kyoto tram turning past warm tea house',
       settings: '1080p · 5 seconds · 16:9 · Native audio',
@@ -270,6 +299,35 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       notes:
         'Original OpenGen starter preset for HappyWan Prime at 1080p with native synchronized audio. No preview clip is fabricated; load the settings and review before generating.',
+    },
+    'alibaba/happy-wan-prime:video-edit': {
+      title: 'Restyle source street shot into rain-washed dusk',
+      settings: '1080p · Source duration · Source aspect ratio · Native audio',
+      input: {
+        prompt:
+          'Convert the source clip to wet dusk stone streets glowing with warm paper lantern reflections and gentle rain ambience while preserving original camera movement.',
+        resolution: '1080p',
+        aspectRatio: 'source',
+        audio: true,
+        count: 1,
+      },
+      notes:
+        'Original OpenGen starter preset for HappyWan Prime video-edit (preserves source clip duration and aspect ratio). Attach a source video before generating.',
+    },
+    'alibaba/happy-wan-prime:video-extend': {
+      title: 'Extend tram glide around the glowing corner',
+      settings: '1080p · 5 seconds · Source aspect ratio · Native audio',
+      input: {
+        prompt:
+          'Extend the source clip seamlessly as the tram completes its turn down the lantern-lit lane and rain ripples across the stone pavement.',
+        resolution: '1080p',
+        duration: 5,
+        aspectRatio: 'source',
+        audio: true,
+        count: 1,
+      },
+      notes:
+        'Original OpenGen starter preset for HappyWan Prime video-extend (matches source aspect ratio). Attach a source video before generating.',
     },
     'alibaba/wan-3.0:text-to-video': {
       title: 'Morning espresso pour in macro light',

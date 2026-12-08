@@ -281,12 +281,11 @@ export function createHappyWanAdapter(
           status: 'cancelled',
           error: 'Provider cancelled the task; billing requires reconciliation.',
         };
-      if (
-        state !== 'SUCCEEDED' ||
-        typeof output.video_url !== 'string' ||
-        !isPublicHttpsAssetUrl(output.video_url)
-      ) {
+      if (state !== 'SUCCEEDED') {
         throw new Error('Alibaba HappyWan returned an unrecognized task status.');
+      }
+      if (typeof output.video_url !== 'string' || !isPublicHttpsAssetUrl(output.video_url)) {
+        throw new Error('Alibaba HappyWan task succeeded without a valid public HTTPS video URL.');
       }
       const usage = providerObject(body.usage);
       const requestedResolution = (context.input.input.resolution ?? '').toLowerCase();
@@ -334,6 +333,7 @@ export function createHappyWanAdapter(
       return {
         status: 'succeeded',
         billedCostMicros,
+        supplierCostMicros: null,
         outputs: [
           {
             url: output.video_url,

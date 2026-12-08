@@ -165,6 +165,15 @@ describe('56-model starter examples coverage & asset verification', () => {
     expect(adaptedVideoEdit).toBeDefined();
     expect(adaptedVideoEdit!.input.duration).toBeUndefined();
 
+    for (const hwId of ['alibaba/happy-wan', 'alibaba/happy-wan-prime'] as const) {
+      const hwEdit = getPlaygroundExample(hwId, 'video-edit');
+      expect(hwEdit).toBeDefined();
+      expect(hwEdit!.input.duration).toBeUndefined();
+      expect(hwEdit!.input.aspectRatio).toBe('source');
+      expect(hwEdit!.settings).toContain('Source duration');
+      expect(hwEdit!.settings).not.toMatch(/\b5 seconds\b|16:9/);
+    }
+
     const adaptedImageEdit = adaptExampleInputForOperation(
       {
         title: 'Test',
