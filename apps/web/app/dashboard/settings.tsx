@@ -163,6 +163,7 @@ function SettingsRecords({
   const [createdKeyId, setCreatedKeyId] = useState('');
   const [createdKey, setCreatedKey] = useState('');
   const [createdKeyName, setCreatedKeyName] = useState('');
+  const keyNameInputRef = useRef<HTMLInputElement | null>(null);
   const [policyName, setPolicyName] = useState('');
   const [preference, setPreference] = useState<RoutingPolicy['preference']>('cost');
   const [regions, setRegions] = useState<string[]>([]);
@@ -294,6 +295,7 @@ function SettingsRecords({
               token={createdKey}
               workspaceId={workspaceId}
               keyName={createdKeyName}
+              fallbackFocusRef={keyNameInputRef}
               onConfirmSaved={() => {
                 setCreatedKey('');
                 setCreatedKeyId('');
@@ -327,6 +329,7 @@ function SettingsRecords({
               <label>
                 Key name
                 <input
+                  ref={keyNameInputRef}
                   required
                   maxLength={80}
                   value={keyName}
