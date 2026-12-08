@@ -14,7 +14,7 @@ agentPrompt: |
   3. Never substitute a derivative or sibling variant by marketing name, and never assume a documented route is live-verified — inspect route.status and call POST {{ORIGIN}}/v1/pricing/estimate before asking the user to confirm spend and submitting with an Idempotency-Key.
 keywords: [models, catalog, collections, schemas, routes, variants, input roles, operations]
 schemaType: TechArticle
-reviewedAt: 2026-12-07
+reviewedAt: 2026-12-08
 mcpTopic: models
 ---
 
@@ -25,7 +25,7 @@ OpenGen separates four concepts so execution choices stay explicit and auditable
 - **Exact model variant (`modelId`)**: A fixed `<creator>/<variant>` execution identity (for example `openai/gpt-image-2`, `bytedance/seedance-2.5`, `alibaba/wan-3.0`, `alibaba/happy-wan`, or `minimax/h3-max`). OpenGen catalogs **56** exact variants (**7** published with `open-weights`, each retaining its own license). Derivatives and speed tiers (`Fast`, `Flash`, `Lite`, `Mini`, `Turbo`, `Prime`, `Klein`) are never merged by marketing name. Where equivalence is explicitly confirmed — such as `minimax/h3-max` served by MiniMax and fal — legacy aliases (`fal/h3-max`) resolve cleanly without merging distinct derivatives (`fal/h3-max-turbo`, `pika/h3-flex`).
 - **Model series**: A public grouping of closely related variants for browsing (34 series across 11 model providers — for example [GPT Image 2](/openai/gpt-image-2), [Seedance 2.5](/bytedance/seedance-2.5), [HappyWan](/alibaba/happy-wan), [Wan 3.0](/alibaba/wan-3.0), [Kling 4.0](/kling/kling-4.0), [Nano Banana 2](/google/nano-banana-2), [FLUX 3 Image](/bfl/flux-3-image), [MiniMax H3](/minimax/h3), and [GPT-4o mini TTS](/openai/gpt-4o-mini-tts)).
 - **Regional deployment (`deploymentId`)**: A serving provider's specific API endpoint region and scope (20 deployments across 12 serving providers: Alibaba Cloud, Black Forest Labs, BytePlus, fal, Google, Kling AI, MiniMax, OpenAI, Pika, Replicate, Runway, and xAI).
-- **Regional route (`routeId`)**: One exact `modelId` served on one `deploymentId` with explicit supported operations, resolutions, durations, single-source pricing, privacy disclosure, and verification status (193 total routes: **19** `live-verified` with scoped `liveVerification` metadata and **174** `documented`).
+- **Regional route (`routeId`)**: One exact `modelId` served on one `deploymentId` with explicit supported operations, resolutions, durations, single-source pricing, privacy disclosure, and verification status (193 total routes: **25** `live-verified` with scoped `liveVerification` metadata and **168** `documented`).
 
 > [!IMPORTANT]
 > A `documented` catalog listing is **not** a claim of live execution availability or live-verified behavior on `{{ORIGIN}}`. Check `route.status`, `route.liveVerification`, and `POST /v1/pricing/estimate` (`selectedRouteId`, `candidates[].executable`, and `workspaceEligibility`) before submitting.

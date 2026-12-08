@@ -1,0 +1,23 @@
+name: Engineer Harness Base Edit
+
+# SECURITY: Lightweight unprivileged signal workflow for pull request base-branch edits.
+# Keeping `pull_request_target: [edited]` out of `engineer-harness.yml` prevents non-base
+# title/body edits (e.g. review bot summaries) from creating a newer skipped `Engineer Harness`
+# check suite that shadows the required `engineer-harness/ready` check run on the PR head SHA.
+on:
+  pull_request_target:
+    types: [edited]
+
+permissions: {}
+
+jobs:
+  signal:
+    if: ${{ github.event.changes.base != null }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Signal privileged harness sync via workflow_run
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          echo "Signaling Engineer Harness sync for retargeted PR #${PR_NUMBER}."

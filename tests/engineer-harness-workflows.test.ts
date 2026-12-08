@@ -15,6 +15,10 @@ const forkReviewWorkflow = readFileSync(
   resolve(repoRoot, '.github/workflows/engineer-harness-fork-review.yml'),
   'utf8',
 );
+const baseEditWorkflow = readFileSync(
+  resolve(repoRoot, '.github/workflows/engineer-harness-base-edit.yml'),
+  'utf8',
+);
 const autoReviewWorkflow = readFileSync(
   resolve(repoRoot, '.github/workflows/codex-auto-review.yml'),
   'utf8',
@@ -60,10 +64,10 @@ describe('engineer-harness.yml workflow contract and security invariants', () =>
     ]);
     expect(onBlock).toMatch(/push:\n {4}branches: \[main\]\n/);
     expect(onBlock).toMatch(
-      /pull_request_target:\n {4}types: \[opened, edited, synchronize, reopened, ready_for_review, closed, converted_to_draft\]\n/,
+      /pull_request_target:\n {4}types: \[opened, synchronize, reopened, ready_for_review, closed, converted_to_draft\]\n/,
     );
     expect(onBlock).toMatch(
-      /workflow_run:\n {4}workflows: \['Checks', 'Engineer Harness Fork Review'\]\n {4}types: \[completed\]\n/,
+      /workflow_run:\n {4}workflows: \['Checks', 'Engineer Harness Fork Review', 'Engineer Harness Base Edit'\]\n {4}types: \[completed\]\n/,
     );
     expect(harnessWorkflow).toMatch(
       /permissions:\n {2}actions: read\n {2}checks: write\n {2}contents: write\n {2}issues: write\n {2}pull-requests: write\n/,
@@ -85,8 +89,8 @@ describe('engineer-harness.yml workflow contract and security invariants', () =>
     expect(reconcileSection).toContain(
       "(github.event.action == 'converted_to_draft' && github.event.pull_request.base.ref == 'main')",
     );
-    expect(reconcileSection).toContain(
-      "(github.event.action == 'edited' && github.event.changes.base.ref.from == 'main' && github.event.pull_request.base.ref != 'main')",
+    expect(reconcileSection.replace(/\s+/g, ' ')).toContain(
+      "( github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Engineer Harness Base Edit' && github.event.workflow_run.event == 'pull_request_target' && github.event.workflow_run.conclusion == 'success' )",
     );
     expect(reconcileSection).toContain("needs.sync.result == 'success'");
     expect(reconcileSection).toContain("needs.sync.outputs.base_ref == 'main'");
@@ -107,8 +111,8 @@ describe('engineer-harness.yml workflow contract and security invariants', () =>
 
     const expectedClauses = [
       "github.event_name != 'push'",
-      "( github.event_name != 'pull_request_target' || ( github.event.action != 'closed' && github.event.action != 'converted_to_draft' && (github.event.action != 'edited' || github.event.changes.base != null) ) )",
-      "( github.event_name != 'workflow_run' || (github.event.workflow_run.name == 'Checks' && github.event.workflow_run.event == 'pull_request') || ( github.event.workflow_run.name == 'Engineer Harness Fork Review' && (github.event.workflow_run.event == 'pull_request_review' || github.event.workflow_run.event == 'pull_request_review_comment') && github.event.workflow_run.conclusion == 'success' ) )",
+      "( github.event_name != 'pull_request_target' || ( github.event.action != 'closed' && github.event.action != 'converted_to_draft' ) )",
+      "( github.event_name != 'workflow_run' || (github.event.workflow_run.name == 'Checks' && github.event.workflow_run.event == 'pull_request') || ( github.event.workflow_run.name == 'Engineer Harness Fork Review' && (github.event.workflow_run.event == 'pull_request_review' || github.event.workflow_run.event == 'pull_request_review_comment') && github.event.workflow_run.conclusion == 'success' ) || ( github.event.workflow_run.name == 'Engineer Harness Base Edit' && github.event.workflow_run.event == 'pull_request_target' && github.event.workflow_run.conclusion == 'success' ) )",
       `( github.event_name != 'issue_comment' || ( github.event.issue.pull_request != null && ( ${actorClause('github.event.comment.user.login')} || contains(github.event.comment.body, '@codex') || contains(github.event.comment.body, 'codex-auto-review') ) ) )`,
       `( github.event_name != 'pull_request_review' || ( github.event.pull_request.head.repo.full_name == github.repository && ( ${actorClause('github.event.review.user.login')} || github.event.review.state == 'approved' || github.event.review.state == 'changes_requested' ) ) )`,
       `( github.event_name != 'pull_request_review_comment' || ( github.event.pull_request.head.repo.full_name == github.repository && github.event.comment.user.login != (vars.CODEX_REVIEW_ACTOR || 'chatgpt-codex-connector') && github.event.comment.user.login != format('{0}[bot]', vars.CODEX_REVIEW_ACTOR || 'chatgpt-codex-connector') ) )`,
@@ -125,6 +129,14 @@ describe('engineer-harness.yml workflow contract and security invariants', () =>
     );
     expect(forkReviewWorkflow).toMatch(
       /run: \|\n {10}echo "Signaling Engineer Harness sync for fork PR #\$\{PR_NUMBER\}\."\n/,
+    );
+
+    expect(baseEditWorkflow).toContain('name: Engineer Harness Base Edit');
+    expect(baseEditWorkflow).toMatch(/^permissions: \{\}$/m);
+    expect(baseEditWorkflow).toMatch(/pull_request_target:\n {4}types: \[edited\]\n/);
+    expect(baseEditWorkflow).toContain('if: ${{ github.event.changes.base != null }}');
+    expect(baseEditWorkflow).toMatch(
+      /run: \|\n {10}echo "Signaling Engineer Harness sync for retargeted PR #\$\{PR_NUMBER\}\."\n/,
     );
   });
 
@@ -162,10 +174,12 @@ describe('engineer-harness.yml workflow contract and security invariants', () =>
       '        with:\n          ref: ${{ github.event.repository.default_branch }}\n          persist-credentials: false\n',
     ]);
 
-    // codex-auto-review.yml and engineer-harness-fork-review.yml must NEVER check out repository or PR code.
+    // codex-auto-review.yml, engineer-harness-fork-review.yml, and engineer-harness-base-edit.yml must NEVER check out repository or PR code.
     expect(autoReviewWorkflow).not.toMatch(/uses:\s*actions\/checkout/);
     expect(forkReviewWorkflow).not.toMatch(/uses:\s*actions\/checkout/);
     expect([...forkReviewWorkflow.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)]).toEqual([]);
+    expect(baseEditWorkflow).not.toMatch(/uses:\s*actions\/checkout/);
+    expect([...baseEditWorkflow.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)]).toEqual([]);
 
     // Every external `uses:` across harness + CI workflows must be pinned to a 40-char commit SHA.
     for (const wf of [harnessWorkflow, autoReviewWorkflow, checkWorkflow]) {

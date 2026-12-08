@@ -17,7 +17,7 @@ agentPrompt: |
 keywords: [text-to-video API, AI video API, Wan 3.0, Kling 4.0, FLUX 3 Video, OpenGen]
 schemaType: HowTo
 supportedOperation: text-to-video
-reviewedAt: 2026-12-02
+reviewedAt: 2026-12-08
 mcpTopic: generation
 ---
 
@@ -27,7 +27,7 @@ OpenGen `text-to-video` turns a text prompt into a private MP4 clip across 27 ex
 
 Video models differ sharply in resolution tiers, duration ranges, audio support (`switchable`, `always-on`, or `unsupported`), and regional endpoints:
 
-- [HappyWan](/alibaba/happy-wan) (`alibaba/happy-wan` and `alibaba/happy-wan-prime`): documented across Singapore, Tokyo, and Virginia Alibaba Model Studio deployments plus fal (standard) and Pika (standard and Prime), supporting `480p`/`720p`/`1080p`, `2`–`45` seconds (or `"auto"`), switchable native audio, and published per-second tariffs (`$0.05`/`$0.10`/`$0.20` per second standard in Singapore, fal, and Pika).
+- [HappyWan](/alibaba/happy-wan) (`alibaba/happy-wan` and `alibaba/happy-wan-prime`): hosted live-verified for `text-to-video` at `480p` / `2s` on Alibaba Singapore & Virginia (standard and Prime), fal (standard), and Pika (standard), while Alibaba Tokyo, Pika Prime, and higher resolutions/longer durations remain `documented`; supports `480p`/`720p`/`1080p`, `2`–`45` seconds (or `"auto"`), switchable native audio, and published per-second tariffs (`$0.05`/`$0.10`/`$0.20` per second standard in Singapore, fal, and Pika).
 - [Wan 3.0](/alibaba/wan-3.0) (`alibaba/wan-3.0`): official Singapore route `alibaba/ap-southeast-1/wan-3.0` is live-verified for `text-to-video` and `image-to-video` at `480p` / `2s` (higher resolutions and longer durations remain documented), supporting `480p`/`720p`/`1080p`, `2`–`30` seconds (or `"auto"`), switchable audio, and published per-second tariffs of `$0.05/s` at `480p`, `$0.10/s` at `720p`, and `$0.20/s` at `1080p`.
 - [Kling 4.0](/kling/kling-4.0) (`kling/kling-4.0`): live-verified for `text-to-video` at `720p` / `3s` on `kling-ap-southeast-1/kling-kling-4.0` and `runway-undisclosed/kling-kling-4.0` (other resolutions and durations remain documented), supporting `720p`/`1080p`/`4K`, `3`–`30` seconds, always-on native audio, and multi-shot `shots` arrays.
 - [FLUX 3 Video](/bfl/flux-3-video) (`bfl/flux-3-video`): live-verified for `text-to-video` at `720p` / `5s` on `bfl-undisclosed/bfl-flux-3-video` (higher resolutions and other durations remain documented), supporting `720p`–`2160p`, `5`–`20` seconds (or `"auto"`), and switchable audio.

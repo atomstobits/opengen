@@ -1323,9 +1323,12 @@ for (const operation of ['text-to-video', 'image-to-video', 'reference-to-video'
 
 // Official Alibaba Cloud Model Studio HappyWan and HappyWan Prime routes across OpenGen's currently supported Model Studio regions.
 const supportedAlibabaHappyWanRegions = new Set(['ap-southeast-1', 'ap-northeast-1', 'us-east-1']);
+const liveVerifiedAlibabaHappyWanRegions = new Set(['ap-southeast-1', 'us-east-1']);
+const happyWanVerifiedAt = '2026-12-08';
 for (const region of regionalDefinitions.filter((item) =>
   supportedAlibabaHappyWanRegions.has(item.code),
 )) {
+  const isVerifiedAlibabaHappyWan = liveVerifiedAlibabaHappyWanRegions.has(region.code);
   for (const prime of [false, true]) {
     const modelId = prime ? 'alibaba/happy-wan-prime' : 'alibaba/happy-wan';
     const upstreamModelId = prime ? 'happywan-prime' : 'happywan';
@@ -1358,7 +1361,17 @@ for (const region of regionalDefinitions.filter((item) =>
       durations(2, 45),
       {
         adapter: 'alibaba',
-        status: 'documented',
+        status: isVerifiedAlibabaHappyWan ? 'live-verified' : 'documented',
+        ...(isVerifiedAlibabaHappyWan
+          ? {
+              liveVerification: {
+                checkedAt: happyWanVerifiedAt,
+                operation: 'text-to-video' as const,
+                resolution: '480p',
+                duration: 2,
+              },
+            }
+          : {}),
         operationCapabilities: {
           'video-edit': {
             durations: [],
@@ -1367,13 +1380,17 @@ for (const region of regionalDefinitions.filter((item) =>
         rates,
         pricingSource: source(
           prime ? happyWanPrime : happyWanStandard,
-          `Official Alibaba Cloud Model Studio ${region.name} ${prime ? 'HappyWan Prime' : 'HappyWan'} output-second list tariff (excluding promotions; input videos billed separately per second). Live account access and settled billing remain unverified.`,
-          happyWanCheckedAt,
+          isVerifiedAlibabaHappyWan
+            ? `Official Alibaba Cloud Model Studio ${region.name} ${prime ? 'HappyWan Prime' : 'HappyWan'} output-second list tariff (excluding promotions; input videos billed separately per second). Hosted 480p 2s text-to-video delivery-verified settlement checked on ${happyWanVerifiedAt}; supplier invoice remains tracked separately.`
+            : `Official Alibaba Cloud Model Studio ${region.name} ${prime ? 'HappyWan Prime' : 'HappyWan'} output-second list tariff (excluding promotions; input videos billed separately per second). Live account access and settled billing remain unverified.`,
+          isVerifiedAlibabaHappyWan ? happyWanVerifiedAt : happyWanCheckedAt,
         ),
         source: source(
           happyWanGuide,
-          `Official Alibaba Cloud Model Studio ${region.name} ${upstreamModelId} offering across text-to-video, image-to-video, reference-to-video, video-edit, and video-extend. Direct HappyWan adapter checked against docs; not live-verified.`,
-          happyWanCheckedAt,
+          isVerifiedAlibabaHappyWan
+            ? `Official Alibaba Cloud Model Studio ${region.name} ${upstreamModelId} offering; hosted live-verified on ${happyWanVerifiedAt} for 480p 2s 16:9 native-audio text-to-video; image-to-video, reference-to-video, video-edit, video-extend, and other resolutions/durations remain documented.`
+            : `Official Alibaba Cloud Model Studio ${region.name} ${upstreamModelId} offering across text-to-video, image-to-video, reference-to-video, video-edit, and video-extend. Direct HappyWan adapter checked against docs; not live-verified.`,
+          isVerifiedAlibabaHappyWan ? happyWanVerifiedAt : happyWanCheckedAt,
         ),
       },
     );
@@ -1390,6 +1407,7 @@ for (const [operation, suffix] of [
 ] as const) {
   const upstream = `alibaba/happy-wan/${suffix}`;
   const priced = operation === 'text-to-video' || operation === 'image-to-video';
+  const isVerifiedFalHappyWan = operation === 'text-to-video';
   routes.push({
     id: `fal-undisclosed/${upstream}`,
     modelId: 'alibaba/happy-wan',
@@ -1401,7 +1419,17 @@ for (const [operation, suffix] of [
     durations: operation === 'video-edit' ? [] : durations(2, 45),
     fidelity: 'unknown',
     adapter: 'fal',
-    status: 'documented',
+    status: isVerifiedFalHappyWan ? 'live-verified' : 'documented',
+    ...(isVerifiedFalHappyWan
+      ? {
+          liveVerification: {
+            checkedAt: happyWanVerifiedAt,
+            operation: 'text-to-video' as const,
+            resolution: '480p',
+            duration: 2,
+          },
+        }
+      : {}),
     rates: priced
       ? (
           [
@@ -1419,15 +1447,19 @@ for (const [operation, suffix] of [
       : [],
     pricingSource: {
       url: `https://fal.ai/models/${upstream}`,
-      checkedAt: happyWanCheckedAt,
-      note: priced
-        ? 'Exact fal Happy Wan output-second list estimate ($0.05/$0.10/$0.20 per second at 480p/720p/1080p); audio and input frames incur no extra charge.'
-        : 'Input/source/reference video duration is billed additionally at the output-resolution rate ($0.05/$0.10/$0.20 per second) and is not quoted by a flat output-second formula.',
+      checkedAt: isVerifiedFalHappyWan ? happyWanVerifiedAt : happyWanCheckedAt,
+      note: isVerifiedFalHappyWan
+        ? `Exact fal Happy Wan output-second list rate ($0.05/$0.10/$0.20 per second at 480p/720p/1080p); hosted 480p 2s text-to-video auto-settled at $0.10 via fal billing API on ${happyWanVerifiedAt}.`
+        : priced
+          ? 'Exact fal Happy Wan output-second list estimate ($0.05/$0.10/$0.20 per second at 480p/720p/1080p); audio and input frames incur no extra charge.'
+          : 'Input/source/reference video duration is billed additionally at the output-resolution rate ($0.05/$0.10/$0.20 per second) and is not quoted by a flat output-second formula.',
     },
     source: source(
       `https://fal.ai/models/${upstream}/api`,
-      'Explicit fal Happy Wan queue endpoint OpenAPI schema checked; requires a non-empty prompt (up to 20,000 chars) and does not expose watermark; not live-verified.',
-      happyWanCheckedAt,
+      isVerifiedFalHappyWan
+        ? `Explicit fal Happy Wan queue endpoint; hosted live-verified on ${happyWanVerifiedAt} for 480p 2s 16:9 native-audio text-to-video (auto-settled at $0.10 via fal billing API); image-to-video, reference-to-video, video-edit, video-extend, and other resolutions/durations remain documented.`
+        : 'Explicit fal Happy Wan queue endpoint OpenAPI schema checked; requires a non-empty prompt (up to 20,000 chars) and does not expose watermark; not live-verified.',
+      isVerifiedFalHappyWan ? happyWanVerifiedAt : happyWanCheckedAt,
     ),
   });
 }
@@ -1451,6 +1483,7 @@ for (const [modelId, prefix, prices, inputPrices] of [
   ] as const) {
     const upstream = `${prefix}/${suffix}`;
     const priced = operation === 'text-to-video' || operation === 'image-to-video';
+    const isVerifiedPikaHappyWan = modelId === 'alibaba/happy-wan' && operation === 'text-to-video';
     routes.push({
       id: `pika-undisclosed/${upstream}`,
       modelId,
@@ -1461,7 +1494,17 @@ for (const [modelId, prefix, prices, inputPrices] of [
       durations: operation === 'video-edit' ? [] : durations(2, 45),
       fidelity: 'unknown',
       adapter: 'pika',
-      status: 'documented',
+      status: isVerifiedPikaHappyWan ? 'live-verified' : 'documented',
+      ...(isVerifiedPikaHappyWan
+        ? {
+            liveVerification: {
+              checkedAt: happyWanVerifiedAt,
+              operation: 'text-to-video' as const,
+              resolution: '480p',
+              duration: 2,
+            },
+          }
+        : {}),
       rates: priced
         ? (['480p', '720p', '1080p'] as const).map((resolution, index) => ({
             operation,
@@ -1473,15 +1516,19 @@ for (const [modelId, prefix, prices, inputPrices] of [
         : [],
       pricingSource: {
         url: `https://dev.pika.art/models/${upstream}`,
-        checkedAt: happyWanCheckedAt,
-        note: priced
-          ? 'Published Pika output-second list tariff verified from live model documentation.'
-          : `Input/source/reference video seconds incur additional per-second billing (${inputPrices} at 480p/720p/1080p) and are not quoted by a flat output-second formula.`,
+        checkedAt: isVerifiedPikaHappyWan ? happyWanVerifiedAt : happyWanCheckedAt,
+        note: isVerifiedPikaHappyWan
+          ? `Published Pika output-second list tariff; hosted 480p 2s text-to-video auto-settled at $0.10 via Pika provider billing on ${happyWanVerifiedAt}.`
+          : priced
+            ? 'Published Pika output-second list tariff verified from live model documentation.'
+            : `Input/source/reference video seconds incur additional per-second billing (${inputPrices} at 480p/720p/1080p) and are not quoted by a flat output-second formula.`,
       },
       source: source(
         `https://dev.pika.art/models/${upstream}/api`,
-        'Explicit Pika HappyWan endpoint schema and published tariff checked; requires a non-empty prompt (up to 20,000 chars); not live-verified.',
-        happyWanCheckedAt,
+        isVerifiedPikaHappyWan
+          ? `Explicit Pika HappyWan endpoint; hosted live-verified on ${happyWanVerifiedAt} for 480p 2s 16:9 native-audio text-to-video (auto-settled at $0.10 via Pika billing); image-to-video, reference-to-video, video-edit, video-extend, and other resolutions/durations remain documented.`
+          : 'Explicit Pika HappyWan endpoint schema and published tariff checked; requires a non-empty prompt (up to 20,000 chars); not live-verified.',
+        isVerifiedPikaHappyWan ? happyWanVerifiedAt : happyWanCheckedAt,
       ),
     });
   }
