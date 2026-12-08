@@ -1,0 +1,41 @@
+name: Engineer Harness Base Edit
+
+# SECURITY: Lightweight unprivileged signal workflow for pull request base-branch edits.
+# Keeping `pull_request_target: [edited]` out of `engineer-harness.yml` prevents non-base
+# title/body edits (e.g. review bot summaries) from creating a newer skipped `Engineer Harness`
+# check suite that shadows the required `engineer-harness/ready` check run on the PR head SHA.
+# Because `pull_request_target` runs against the default branch, persist the retargeted PR
+# number in a strictly validated artifact so `engineer-harness.yml` never relies on
+# `workflow_run.head_sha` or `workflow_run.pull_requests` to identify the pull request.
+on:
+  pull_request_target:
+    types: [edited]
+
+permissions: {}
+
+jobs:
+  signal:
+    if: ${{ github.event.changes.base != null }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Persist retargeted pull request number
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          OUT_DIR: ${{ runner.temp }}/engineer-harness-base-edit
+        run: |
+          set -euo pipefail
+          if [[ ! "${PR_NUMBER}" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid pull request number." >&2
+            exit 1
+          fi
+          mkdir -p "${OUT_DIR}"
+          printf '{"prNumber":%s}\n' "${PR_NUMBER}" > "${OUT_DIR}/pr.json"
+
+      - name: Upload base-edit pull request handoff artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engineer-harness-base-edit-pr
+          path: ${{ runner.temp }}/engineer-harness-base-edit/pr.json
+          retention-days: 1
+          if-no-files-found: error

@@ -456,7 +456,7 @@ describe('regional quote selection', () => {
       catalog.deployments.map((deployment) => [deployment.id, deployment]),
     );
     const liveRoutes = catalog.routes.filter((route) => route.status === 'live-verified');
-    expect(liveRoutes).toHaveLength(19);
+    expect(liveRoutes).toHaveLength(25);
     const verifiedProviders = new Set(
       liveRoutes.map((route) => deployments.get(route.deploymentId)?.providerId),
     );
@@ -533,6 +533,54 @@ describe('regional quote selection', () => {
         resolution: '1K',
         expectedNotice: 'Live verification covered text-to-image at 1K.',
       },
+      {
+        id: 'alibaba-model-studio-ap-southeast-1/alibaba-happy-wan',
+        checkedAt: '2026-12-08',
+        operation: 'text-to-video',
+        resolution: '480p',
+        duration: 2,
+        expectedNotice: 'Live verification covered text-to-video at 480p for 2s.',
+      },
+      {
+        id: 'alibaba-model-studio-us-east-1/alibaba-happy-wan',
+        checkedAt: '2026-12-08',
+        operation: 'text-to-video',
+        resolution: '480p',
+        duration: 2,
+        expectedNotice: 'Live verification covered text-to-video at 480p for 2s.',
+      },
+      {
+        id: 'fal-undisclosed/alibaba-happy-wan',
+        checkedAt: '2026-12-08',
+        operation: 'text-to-video',
+        resolution: '480p',
+        duration: 2,
+        expectedNotice: 'Live verification covered text-to-video at 480p for 2s.',
+      },
+      {
+        id: 'pika-undisclosed/alibaba-happy-wan',
+        checkedAt: '2026-12-08',
+        operation: 'text-to-video',
+        resolution: '480p',
+        duration: 2,
+        expectedNotice: 'Live verification covered text-to-video at 480p for 2s.',
+      },
+      {
+        id: 'alibaba-model-studio-ap-southeast-1/alibaba-happy-wan-prime',
+        checkedAt: '2026-12-08',
+        operation: 'text-to-video',
+        resolution: '480p',
+        duration: 2,
+        expectedNotice: 'Live verification covered text-to-video at 480p for 2s.',
+      },
+      {
+        id: 'alibaba-model-studio-us-east-1/alibaba-happy-wan-prime',
+        checkedAt: '2026-12-08',
+        operation: 'text-to-video',
+        resolution: '480p',
+        duration: 2,
+        expectedNotice: 'Live verification covered text-to-video at 480p for 2s.',
+      },
     ];
 
     for (const item of providerCoverage) {
@@ -576,6 +624,9 @@ describe('regional quote selection', () => {
       'byteplus-modelark-ap-southeast-1/bytedance-seedream-5.5',
       'replicate-undisclosed/bytedance-seedance-2.5',
       'fal-undisclosed/fal-flux-3-max-video',
+      'alibaba-model-studio-ap-northeast-1/alibaba-happy-wan',
+      'alibaba-model-studio-ap-northeast-1/alibaba-happy-wan-prime',
+      'pika-undisclosed/alibaba-happy-wan-prime',
     ]) {
       const route = catalog.routes.find((entry) => entry.id === unverifiedSibling)!;
       expect(route.status).toBe('documented');

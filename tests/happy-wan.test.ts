@@ -121,7 +121,28 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
           r.deploymentId === 'replicate-undisclosed' || r.deploymentId === 'runway-undisclosed',
       ),
     ).toBe(false);
-    expect([...stdRoutes, ...primeRoutes].every((r) => r.status === 'documented')).toBe(true);
+    const verifiedHappyWanIds = new Set([
+      'alibaba-model-studio-ap-southeast-1/alibaba-happy-wan',
+      'alibaba-model-studio-us-east-1/alibaba-happy-wan',
+      'fal-undisclosed/alibaba-happy-wan',
+      'pika-undisclosed/alibaba-happy-wan',
+      'alibaba-model-studio-ap-southeast-1/alibaba-happy-wan-prime',
+      'alibaba-model-studio-us-east-1/alibaba-happy-wan-prime',
+    ]);
+    for (const r of [...stdRoutes, ...primeRoutes]) {
+      if (verifiedHappyWanIds.has(r.id)) {
+        expect(r.status).toBe('live-verified');
+        expect(r.liveVerification).toEqual({
+          checkedAt: '2026-12-08',
+          operation: 'text-to-video',
+          resolution: '480p',
+          duration: 2,
+        });
+      } else {
+        expect(r.status).toBe('documented');
+        expect(r.liveVerification).toBeUndefined();
+      }
+    }
 
     // Unified aggregator routes expose all 5 operations and resolve retired split aliases cleanly.
     const falRoute = getRoute('fal-undisclosed/alibaba-happy-wan')!;

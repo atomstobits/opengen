@@ -1,5 +1,7 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   hasCodexReviewRequest,
@@ -13,6 +15,10 @@ const harnessWorkflow = readFileSync(
 );
 const forkReviewWorkflow = readFileSync(
   resolve(repoRoot, '.github/workflows/engineer-harness-fork-review.yml'),
+  'utf8',
+);
+const baseEditWorkflow = readFileSync(
+  resolve(repoRoot, '.github/workflows/engineer-harness-base-edit.yml'),
   'utf8',
 );
 const autoReviewWorkflow = readFileSync(
@@ -60,10 +66,10 @@ describe('engineer-harness.yml workflow contract and security invariants', () =>
     ]);
     expect(onBlock).toMatch(/push:\n {4}branches: \[main\]\n/);
     expect(onBlock).toMatch(
-      /pull_request_target:\n {4}types: \[opened, edited, synchronize, reopened, ready_for_review, closed, converted_to_draft\]\n/,
+      /pull_request_target:\n {4}types: \[opened, synchronize, reopened, ready_for_review, closed, converted_to_draft\]\n/,
     );
     expect(onBlock).toMatch(
-      /workflow_run:\n {4}workflows: \['Checks', 'Engineer Harness Fork Review'\]\n {4}types: \[completed\]\n/,
+      /workflow_run:\n {4}workflows: \['Checks', 'Engineer Harness Fork Review', 'Engineer Harness Base Edit'\]\n {4}types: \[completed\]\n/,
     );
     expect(harnessWorkflow).toMatch(
       /permissions:\n {2}actions: read\n {2}checks: write\n {2}contents: write\n {2}issues: write\n {2}pull-requests: write\n/,
@@ -85,8 +91,8 @@ describe('engineer-harness.yml workflow contract and security invariants', () =>
     expect(reconcileSection).toContain(
       "(github.event.action == 'converted_to_draft' && github.event.pull_request.base.ref == 'main')",
     );
-    expect(reconcileSection).toContain(
-      "(github.event.action == 'edited' && github.event.changes.base.ref.from == 'main' && github.event.pull_request.base.ref != 'main')",
+    expect(reconcileSection.replace(/\s+/g, ' ')).toContain(
+      "( github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Engineer Harness Base Edit' && github.event.workflow_run.event == 'pull_request_target' && github.event.workflow_run.conclusion == 'success' )",
     );
     expect(reconcileSection).toContain("needs.sync.result == 'success'");
     expect(reconcileSection).toContain("needs.sync.outputs.base_ref == 'main'");
@@ -107,8 +113,8 @@ describe('engineer-harness.yml workflow contract and security invariants', () =>
 
     const expectedClauses = [
       "github.event_name != 'push'",
-      "( github.event_name != 'pull_request_target' || ( github.event.action != 'closed' && github.event.action != 'converted_to_draft' && (github.event.action != 'edited' || github.event.changes.base != null) ) )",
-      "( github.event_name != 'workflow_run' || (github.event.workflow_run.name == 'Checks' && github.event.workflow_run.event == 'pull_request') || ( github.event.workflow_run.name == 'Engineer Harness Fork Review' && (github.event.workflow_run.event == 'pull_request_review' || github.event.workflow_run.event == 'pull_request_review_comment') && github.event.workflow_run.conclusion == 'success' ) )",
+      "( github.event_name != 'pull_request_target' || ( github.event.action != 'closed' && github.event.action != 'converted_to_draft' ) )",
+      "( github.event_name != 'workflow_run' || (github.event.workflow_run.name == 'Checks' && github.event.workflow_run.event == 'pull_request') || ( github.event.workflow_run.name == 'Engineer Harness Fork Review' && (github.event.workflow_run.event == 'pull_request_review' || github.event.workflow_run.event == 'pull_request_review_comment') && github.event.workflow_run.conclusion == 'success' ) || ( github.event.workflow_run.name == 'Engineer Harness Base Edit' && github.event.workflow_run.event == 'pull_request_target' && github.event.workflow_run.conclusion == 'success' ) )",
       `( github.event_name != 'issue_comment' || ( github.event.issue.pull_request != null && ( ${actorClause('github.event.comment.user.login')} || contains(github.event.comment.body, '@codex') || contains(github.event.comment.body, 'codex-auto-review') ) ) )`,
       `( github.event_name != 'pull_request_review' || ( github.event.pull_request.head.repo.full_name == github.repository && ( ${actorClause('github.event.review.user.login')} || github.event.review.state == 'approved' || github.event.review.state == 'changes_requested' ) ) )`,
       `( github.event_name != 'pull_request_review_comment' || ( github.event.pull_request.head.repo.full_name == github.repository && github.event.comment.user.login != (vars.CODEX_REVIEW_ACTOR || 'chatgpt-codex-connector') && github.event.comment.user.login != format('{0}[bot]', vars.CODEX_REVIEW_ACTOR || 'chatgpt-codex-connector') ) )`,
@@ -126,6 +132,17 @@ describe('engineer-harness.yml workflow contract and security invariants', () =>
     expect(forkReviewWorkflow).toMatch(
       /run: \|\n {10}echo "Signaling Engineer Harness sync for fork PR #\$\{PR_NUMBER\}\."\n/,
     );
+
+    expect(baseEditWorkflow).toContain('name: Engineer Harness Base Edit');
+    expect(baseEditWorkflow).toMatch(/^permissions: \{\}$/m);
+    expect(baseEditWorkflow).toMatch(/pull_request_target:\n {4}types: \[edited\]\n/);
+    expect(baseEditWorkflow).toContain('if: ${{ github.event.changes.base != null }}');
+    expect(baseEditWorkflow).toContain('name: engineer-harness-base-edit-pr');
+    expect(baseEditWorkflow).toContain('if-no-files-found: error');
+    expect(baseEditWorkflow).toContain('retention-days: 1');
+    expect(syncSection).toContain('name: Download base-edit pull request handoff artifact');
+    expect(syncSection).toContain('name: engineer-harness-base-edit-pr');
+    expect(syncSection).toContain('run-id: ${{ github.event.workflow_run.id }}');
   });
 
   it('keeps workflow event filters coupled to controller.ts Codex review request syntax', () => {
@@ -162,13 +179,14 @@ describe('engineer-harness.yml workflow contract and security invariants', () =>
       '        with:\n          ref: ${{ github.event.repository.default_branch }}\n          persist-credentials: false\n',
     ]);
 
-    // codex-auto-review.yml and engineer-harness-fork-review.yml must NEVER check out repository or PR code.
+    // codex-auto-review.yml, engineer-harness-fork-review.yml, and engineer-harness-base-edit.yml must NEVER check out repository or PR code.
     expect(autoReviewWorkflow).not.toMatch(/uses:\s*actions\/checkout/);
     expect(forkReviewWorkflow).not.toMatch(/uses:\s*actions\/checkout/);
     expect([...forkReviewWorkflow.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)]).toEqual([]);
+    expect(baseEditWorkflow).not.toMatch(/uses:\s*actions\/checkout/);
 
     // Every external `uses:` across harness + CI workflows must be pinned to a 40-char commit SHA.
-    for (const wf of [harnessWorkflow, autoReviewWorkflow, checkWorkflow]) {
+    for (const wf of [harnessWorkflow, baseEditWorkflow, autoReviewWorkflow, checkWorkflow]) {
       const externalUses = [...wf.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)]
         .map((m) => m[1]!)
         .filter((target) => !target.startsWith('./'));
@@ -194,8 +212,20 @@ describe('engineer-harness.yml workflow contract and security invariants', () =>
     }
     const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (
       ...args: string[]
-    ) => (github: unknown, context: unknown, core: unknown) => Promise<void>;
-    const resolvePrScript = new AsyncFunction('github', 'context', 'core', bodyLines.join('\n'));
+    ) => (
+      requireFn: NodeRequire,
+      github: unknown,
+      context: unknown,
+      core: unknown,
+    ) => Promise<void>;
+    const resolvePrScript = new AsyncFunction(
+      'require',
+      'github',
+      'context',
+      'core',
+      bodyLines.join('\n'),
+    );
+    const scriptRequire = createRequire(import.meta.url);
 
     const runResolve = async (options: {
       workflowRun: Record<string, unknown>;
@@ -204,6 +234,7 @@ describe('engineer-harness.yml workflow contract and security invariants', () =>
     }): Promise<string | undefined> => {
       const outputs = new Map<string, string>();
       await resolvePrScript(
+        scriptRequire,
         {
           rest: {
             pulls: {
@@ -274,6 +305,61 @@ describe('engineer-harness.yml workflow contract and security invariants', () =>
         },
       }),
     ).resolves.toBe('');
+
+    // 5. Base-edit workflow_run resolves strictly from the validated handoff artifact (never default-branch head_sha).
+    const tempRunnerDir = mkdtempSync(join(tmpdir(), 'harness-base-edit-'));
+    const previousRunnerTemp = process.env.RUNNER_TEMP;
+    try {
+      process.env.RUNNER_TEMP = tempRunnerDir;
+      const handoffDir = join(tempRunnerDir, 'engineer-harness-base-edit');
+      mkdirSync(handoffDir, { recursive: true });
+      writeFileSync(join(handoffDir, 'pr.json'), '{"prNumber":42}\n', 'utf8');
+
+      await expect(
+        runResolve({
+          workflowRun: {
+            name: 'Engineer Harness Base Edit',
+            pull_requests: [],
+            head_repository: { owner: { login: 'atomstobits' } },
+            head_branch: 'main',
+            head_sha: 'd'.repeat(40),
+          },
+          commitPulls: [{ number: 99, state: 'closed' }],
+        }),
+      ).resolves.toBe('42');
+
+      // Invalid/missing prNumber must fail explicitly rather than falling back to default-branch commit PRs.
+      writeFileSync(join(handoffDir, 'pr.json'), '{"prNumber":0}\n', 'utf8');
+      await expect(
+        runResolve({
+          workflowRun: {
+            name: 'Engineer Harness Base Edit',
+            pull_requests: [],
+            head_sha: 'd'.repeat(40),
+          },
+          commitPulls: [{ number: 99, state: 'closed' }],
+        }),
+      ).rejects.toThrow(/positive prNumber/);
+
+      rmSync(join(handoffDir, 'pr.json'));
+      await expect(
+        runResolve({
+          workflowRun: {
+            name: 'Engineer Harness Base Edit',
+            pull_requests: [],
+            head_sha: 'd'.repeat(40),
+          },
+          commitPulls: [{ number: 99, state: 'closed' }],
+        }),
+      ).rejects.toThrow(/Failed to read base-edit PR handoff artifact/);
+    } finally {
+      if (previousRunnerTemp === undefined) {
+        delete process.env.RUNNER_TEMP;
+      } else {
+        process.env.RUNNER_TEMP = previousRunnerTemp;
+      }
+      rmSync(tempRunnerDir, { recursive: true, force: true });
+    }
   });
 });
 
