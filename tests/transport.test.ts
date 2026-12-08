@@ -659,4 +659,64 @@ describe('direct OAuth /auth/start/:provider proxy route', () => {
     expect(calls[1]!.headers.has('purpose')).toBe(false);
     expect(calls[1]!.headers.has('referer')).toBe(false);
   });
+
+  it('blocks known automated crawlers on /auth/login and /auth/start/* before forwarding to the backend', async () => {
+    const backendCalls: string[] = [];
+    const forward = createForwarder({
+      env: { MEDIA_ROUTER_API_URL: backend },
+      transport: async () => 'gcp-id-token',
+      request: async (url) => {
+        backendCalls.push(String(url));
+        return new Response('<html>sign in</html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        });
+      },
+    });
+
+    for (const [path, ua] of [
+      [
+        '/auth/login?returnTo=%2Fkling',
+        'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+      ],
+      [
+        '/auth/start/google?t=signed',
+        'Mozilla/5.0 (compatible; AhrefsBot/7.0; +http://ahrefs.com/robot/)',
+      ],
+      [
+        '/auth/start/github?t=signed',
+        'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.0',
+      ],
+      [
+        '/auth/login',
+        'Mozilla/5.0 (compatible; SemrushBot/7~bl; +http://www.semrush.com/bot.html)',
+      ],
+    ] as const) {
+      const res = await forward(
+        new Request(`https://opengen.example${path}`, {
+          method: 'GET',
+          headers: { 'user-agent': ua },
+        }),
+        path,
+      );
+      expect(res.status, path).toBe(403);
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    }
+    expect(backendCalls).toHaveLength(0);
+
+    // Normal browser user agents still forward to /auth/login cleanly.
+    const humanRes = await forward(
+      new Request('https://opengen.example/auth/login?returnTo=%2Fbilling', {
+        method: 'GET',
+        headers: {
+          'user-agent':
+            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36',
+        },
+      }),
+      '/auth/login?returnTo=%2Fbilling',
+    );
+    expect(humanRes.status).toBe(200);
+    expect(backendCalls).toEqual([`${backend}/auth/login?returnTo=%2Fbilling`]);
+  });
 });

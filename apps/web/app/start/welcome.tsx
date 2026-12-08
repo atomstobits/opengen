@@ -55,7 +55,7 @@ export function Welcome() {
               >
                 Try again
               </button>
-              <a className={styles.quiet} href="/auth/login">
+              <a className={styles.quiet} href="/auth/login" rel="nofollow">
                 Continue to sign in →
               </a>
               <a className={styles.quiet} href="/app">
