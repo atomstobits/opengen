@@ -100,6 +100,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - name: Download base-edit pull request handoff artifact
+        if: >-
+          ${{
+            github.event_name == 'workflow_run' &&
+            github.event.workflow_run.name == 'Engineer Harness Base Edit'
+          }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: engineer-harness-base-edit-pr
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.event.workflow_run.id }}
+          path: ${{ runner.temp }}/engineer-harness-base-edit
+
       - name: Resolve target pull request
         id: pr
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
@@ -130,6 +144,32 @@ jobs:
             }
 
             const workflowRun = context.payload.workflow_run;
+            if (workflowRun?.name === 'Engineer Harness Base Edit') {
+              const fs = require('node:fs');
+              const path = require('node:path');
+              const handoffPath = path.join(
+                process.env.RUNNER_TEMP || '',
+                'engineer-harness-base-edit',
+                'pr.json',
+              );
+              let parsed;
+              try {
+                parsed = JSON.parse(fs.readFileSync(handoffPath, 'utf8'));
+              } catch (error) {
+                core.setFailed(
+                  `Failed to read base-edit PR handoff artifact: ${error instanceof Error ? error.message : String(error)}`,
+                );
+                return;
+              }
+              const pullRequestNumber = Number(parsed?.prNumber);
+              if (!Number.isSafeInteger(pullRequestNumber) || pullRequestNumber <= 0) {
+                core.setFailed('Base-edit PR handoff artifact must contain a positive prNumber.');
+                return;
+              }
+              core.setOutput('number', String(pullRequestNumber));
+              return;
+            }
+
             const directPullRequests = workflowRun?.pull_requests ?? [];
             if (directPullRequests.length > 0 && directPullRequests[0]?.number) {
               core.setOutput('number', String(directPullRequests[0].number));

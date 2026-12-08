@@ -1,5 +1,7 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   hasCodexReviewRequest,
@@ -135,9 +137,12 @@ describe('engineer-harness.yml workflow contract and security invariants', () =>
     expect(baseEditWorkflow).toMatch(/^permissions: \{\}$/m);
     expect(baseEditWorkflow).toMatch(/pull_request_target:\n {4}types: \[edited\]\n/);
     expect(baseEditWorkflow).toContain('if: ${{ github.event.changes.base != null }}');
-    expect(baseEditWorkflow).toMatch(
-      /run: \|\n {10}echo "Signaling Engineer Harness sync for retargeted PR #\$\{PR_NUMBER\}\."\n/,
-    );
+    expect(baseEditWorkflow).toContain('name: engineer-harness-base-edit-pr');
+    expect(baseEditWorkflow).toContain('if-no-files-found: error');
+    expect(baseEditWorkflow).toContain('retention-days: 1');
+    expect(syncSection).toContain('name: Download base-edit pull request handoff artifact');
+    expect(syncSection).toContain('name: engineer-harness-base-edit-pr');
+    expect(syncSection).toContain('run-id: ${{ github.event.workflow_run.id }}');
   });
 
   it('keeps workflow event filters coupled to controller.ts Codex review request syntax', () => {
@@ -179,10 +184,9 @@ describe('engineer-harness.yml workflow contract and security invariants', () =>
     expect(forkReviewWorkflow).not.toMatch(/uses:\s*actions\/checkout/);
     expect([...forkReviewWorkflow.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)]).toEqual([]);
     expect(baseEditWorkflow).not.toMatch(/uses:\s*actions\/checkout/);
-    expect([...baseEditWorkflow.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)]).toEqual([]);
 
     // Every external `uses:` across harness + CI workflows must be pinned to a 40-char commit SHA.
-    for (const wf of [harnessWorkflow, autoReviewWorkflow, checkWorkflow]) {
+    for (const wf of [harnessWorkflow, baseEditWorkflow, autoReviewWorkflow, checkWorkflow]) {
       const externalUses = [...wf.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)]
         .map((m) => m[1]!)
         .filter((target) => !target.startsWith('./'));
@@ -208,8 +212,20 @@ describe('engineer-harness.yml workflow contract and security invariants', () =>
     }
     const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (
       ...args: string[]
-    ) => (github: unknown, context: unknown, core: unknown) => Promise<void>;
-    const resolvePrScript = new AsyncFunction('github', 'context', 'core', bodyLines.join('\n'));
+    ) => (
+      requireFn: NodeRequire,
+      github: unknown,
+      context: unknown,
+      core: unknown,
+    ) => Promise<void>;
+    const resolvePrScript = new AsyncFunction(
+      'require',
+      'github',
+      'context',
+      'core',
+      bodyLines.join('\n'),
+    );
+    const scriptRequire = createRequire(import.meta.url);
 
     const runResolve = async (options: {
       workflowRun: Record<string, unknown>;
@@ -218,6 +234,7 @@ describe('engineer-harness.yml workflow contract and security invariants', () =>
     }): Promise<string | undefined> => {
       const outputs = new Map<string, string>();
       await resolvePrScript(
+        scriptRequire,
         {
           rest: {
             pulls: {
@@ -288,6 +305,61 @@ describe('engineer-harness.yml workflow contract and security invariants', () =>
         },
       }),
     ).resolves.toBe('');
+
+    // 5. Base-edit workflow_run resolves strictly from the validated handoff artifact (never default-branch head_sha).
+    const tempRunnerDir = mkdtempSync(join(tmpdir(), 'harness-base-edit-'));
+    const previousRunnerTemp = process.env.RUNNER_TEMP;
+    try {
+      process.env.RUNNER_TEMP = tempRunnerDir;
+      const handoffDir = join(tempRunnerDir, 'engineer-harness-base-edit');
+      mkdirSync(handoffDir, { recursive: true });
+      writeFileSync(join(handoffDir, 'pr.json'), '{"prNumber":42}\n', 'utf8');
+
+      await expect(
+        runResolve({
+          workflowRun: {
+            name: 'Engineer Harness Base Edit',
+            pull_requests: [],
+            head_repository: { owner: { login: 'atomstobits' } },
+            head_branch: 'main',
+            head_sha: 'd'.repeat(40),
+          },
+          commitPulls: [{ number: 99, state: 'closed' }],
+        }),
+      ).resolves.toBe('42');
+
+      // Invalid/missing prNumber must fail explicitly rather than falling back to default-branch commit PRs.
+      writeFileSync(join(handoffDir, 'pr.json'), '{"prNumber":0}\n', 'utf8');
+      await expect(
+        runResolve({
+          workflowRun: {
+            name: 'Engineer Harness Base Edit',
+            pull_requests: [],
+            head_sha: 'd'.repeat(40),
+          },
+          commitPulls: [{ number: 99, state: 'closed' }],
+        }),
+      ).rejects.toThrow(/positive prNumber/);
+
+      rmSync(join(handoffDir, 'pr.json'));
+      await expect(
+        runResolve({
+          workflowRun: {
+            name: 'Engineer Harness Base Edit',
+            pull_requests: [],
+            head_sha: 'd'.repeat(40),
+          },
+          commitPulls: [{ number: 99, state: 'closed' }],
+        }),
+      ).rejects.toThrow(/Failed to read base-edit PR handoff artifact/);
+    } finally {
+      if (previousRunnerTemp === undefined) {
+        delete process.env.RUNNER_TEMP;
+      } else {
+        process.env.RUNNER_TEMP = previousRunnerTemp;
+      }
+      rmSync(tempRunnerDir, { recursive: true, force: true });
+    }
   });
 });
 
