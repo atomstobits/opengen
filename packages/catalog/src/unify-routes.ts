@@ -31,7 +31,7 @@ function commonUpstreamModelId(endpoints: readonly string[]): string {
     // Strip trailing single-operation suffix on single-endpoint provider paths (e.g. Pika '.../image-to-video').
     const single = endpoints[0]!;
     const stripped = single.replace(
-      /\/(text-to-video|image-to-video|reference-to-video|video-to-video|text-to-image|image-to-image|edit|edit-video|extend-video|edit-image|omni-video)$/,
+      /\/(text-to-video|image-to-video|reference-to-video|video-to-video|video-extension|text-to-image|image-to-image|edit|edit-video|extend-video|edit-image|omni-video)$/,
       '',
     );
     return stripped.includes('/') ? stripped : single;

@@ -6,7 +6,7 @@ order: 6
 title: Animate Images into Video with Private Frames | OpenGen
 h1: Animate an owned image into video
 description: Upload a private first frame to OpenGen, inspect Seedance 2.5 or Wan 3.0 frame limits, cap spend, submit safely, and recover jobs read-only.
-summary: OpenGen image-to-video animates workspace-private start and optional end frames across 25 video models without publishing your source media. Upload your image through POST /v1/assets until state is ready, place its assetKey in input.firstFrame, run POST /v1/pricing/estimate to verify route capabilities and cost, submit once with a persisted Idempotency-Key, and resume or recover read-only until private video delivery is available.
+summary: OpenGen image-to-video animates workspace-private start and optional end frames across 27 video models without publishing your source media. Upload your image through POST /v1/assets until state is ready, place its assetKey in input.firstFrame, run POST /v1/pricing/estimate to verify route capabilities and cost, submit once with a persisted Idempotency-Key, and resume or recover read-only until private video delivery is available.
 agentPrompt: |
   Walk me through an image-to-video generation on OpenGen ({{ORIGIN}}):
   1. Discover image-to-video models with GET {{ORIGIN}}/v1/models?operation=image-to-video&inputRole=firstFrame (or MCP find_models with operation="image-to-video", inputRole="firstFrame").
@@ -33,6 +33,7 @@ OpenGen `image-to-video` animates an owned start frame (and optional end frame o
 Check which frame controls your exact variant supports before uploading:
 
 - [Seedance 2.5](/bytedance/seedance-2.5) (`bytedance/seedance-2.5`): `firstFrame` and optional `lastFrame`, `480p`/`720p`/`1080p`, `4`–`30` seconds (or `"auto"`), `aspectRatio: "source"`. Native BytePlus prohibits mixing strict frames with `references`.
+- [HappyWan](/alibaba/happy-wan) (`alibaba/happy-wan` and `alibaba/happy-wan-prime`): supports `firstFrame`, `lastFrame`-only, or both (`2`–`45` seconds or `"auto"`, `480p`/`720p`/`1080p`) across Singapore, Tokyo, and Virginia Alibaba Model Studio deployments plus fal (standard) and Pika (standard and Prime); all HappyWan routes remain `documented`.
 - [Wan 3.0](/alibaba/wan-3.0) (`alibaba/wan-3.0`): Singapore route `alibaba/ap-southeast-1/wan-3.0` is live-verified for `image-to-video` at `480p` / `2s` (higher resolutions and longer durations remain documented), supporting `480p`/`720p`/`1080p`, `2`–`30` seconds, `firstFrame` + optional `lastFrame`.
 - [Kling 4.0](/kling/kling-4.0) (`kling/kling-4.0`): active official adapter on `kling-ap-southeast-1/kling-kling-4.0` (live-verified for `text-to-video` at `720p` / `3s`; `image-to-video` remains `documented`), supporting `firstFrame`, `lastFrame`, and up to 10 combined `keyframes` + reference images.
 

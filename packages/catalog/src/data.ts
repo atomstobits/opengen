@@ -17,6 +17,7 @@ const recheckedAt = '2026-11-14';
 const officialCheckedAt = '2026-11-26';
 const flashCheckedAt = '2026-11-27';
 const phase4CheckedAt = '2026-12-01';
+const happyWanCheckedAt = '2026-12-07';
 const source = (url: string, note?: string, checkedOn = checkedAt): Source => ({
   url,
   checkedAt: checkedOn,
@@ -64,6 +65,10 @@ const modelAuthors = {
 const wanGuide = 'https://help.aliyun.com/en/model-studio/wan3-video-generation-api-reference';
 const wanStandard = 'https://www.alibabacloud.com/help/en/model-studio/wan3-0-video';
 const wanPrime = 'https://www.alibabacloud.com/help/en/model-studio/wan3-0-video-prime';
+const happyWanGuide =
+  'https://www.alibabacloud.com/help/en/model-studio/happywan-video-generation-api-reference';
+const happyWanStandard = 'https://www.alibabacloud.com/help/en/model-studio/happywan';
+const happyWanPrime = 'https://www.alibabacloud.com/help/en/model-studio/happywan-prime';
 const regionalDefinitions: Array<{ code: string; name: string; scope: Deployment['scope'] }> = [
   { code: 'cn-beijing', name: 'Beijing', scope: 'mainland-china' },
   { code: 'ap-southeast-1', name: 'Singapore', scope: 'international' },
@@ -293,6 +298,32 @@ const models: Model[] = [
         undefined,
         officialCheckedAt,
       ),
+    },
+  ),
+  model(
+    'alibaba/happy-wan',
+    'HappyWan',
+    'Alibaba',
+    'happy-wan',
+    'video',
+    happyWanStandard,
+    'All-in-one 2–45s video generation, editing, and extension with up to 70 multimodal references across Singapore, Tokyo, and Virginia Model Studio deployments.',
+    {
+      aliases: ['happywan', 'HappyWan', 'Happy Wan', 'alibaba/happywan'],
+      source: source(happyWanStandard, undefined, happyWanCheckedAt),
+    },
+  ),
+  model(
+    'alibaba/happy-wan-prime',
+    'HappyWan Prime',
+    'Alibaba',
+    'happy-wan',
+    'video',
+    happyWanPrime,
+    'Fast HappyWan sibling with identical 2–45s generation, editing, extension, and 70-reference capabilities across Singapore, Tokyo, and Virginia Model Studio deployments.',
+    {
+      aliases: ['happywan-prime', 'HappyWan Prime', 'Happy Wan Prime', 'alibaba/happywan-prime'],
+      source: source(happyWanPrime, undefined, happyWanCheckedAt),
     },
   ),
   model(
@@ -1288,6 +1319,172 @@ for (const operation of ['text-to-video', 'image-to-video', 'reference-to-video'
       'Explicit fal HappyHorse 1.1 queue endpoint schema checked; not live-verified.',
     ),
   });
+}
+
+// Official Alibaba Cloud Model Studio HappyWan and HappyWan Prime routes across OpenGen's currently supported Model Studio regions.
+const supportedAlibabaHappyWanRegions = new Set(['ap-southeast-1', 'ap-northeast-1', 'us-east-1']);
+for (const region of regionalDefinitions.filter((item) =>
+  supportedAlibabaHappyWanRegions.has(item.code),
+)) {
+  for (const prime of [false, true]) {
+    const modelId = prime ? 'alibaba/happy-wan-prime' : 'alibaba/happy-wan';
+    const upstreamModelId = prime ? 'happywan-prime' : 'happywan';
+    const isSingapore = region.code === 'ap-southeast-1';
+    const prices = prime
+      ? isSingapore
+        ? [68_000, 140_000, 280_000]
+        : [63_600, 127_199, 254_399]
+      : isSingapore
+        ? [50_000, 100_000, 200_000]
+        : [41_256, 82_513, 165_025];
+    const rates: Rate[] = ['480p', '720p', '1080p'].flatMap((resolution, index) =>
+      (['text-to-video', 'image-to-video'] satisfies Operation[]).map((operation) => ({
+        resolution,
+        operation,
+        unit: 'output-second' as const,
+        usdMicros: prices[index]!,
+        note: prime
+          ? 'Published output-second list tariff, excluding promotions. Input video seconds incur a separate per-second charge and remain unquoted for managed reference/edit/extend requests.'
+          : 'Published output-second list tariff, excluding promotions. Input video seconds incur a matching per-second charge and remain unquoted for managed reference/edit/extend requests.',
+      })),
+    );
+    route(
+      modelId,
+      `alibaba-model-studio-${region.code}`,
+      upstreamModelId,
+      happyWanGuide,
+      [...videoOps],
+      ['480p', '720p', '1080p'],
+      durations(2, 45),
+      {
+        adapter: 'alibaba',
+        status: 'documented',
+        operationCapabilities: {
+          'video-edit': {
+            durations: [],
+          },
+        },
+        rates,
+        pricingSource: source(
+          prime ? happyWanPrime : happyWanStandard,
+          `Official Alibaba Cloud Model Studio ${region.name} ${prime ? 'HappyWan Prime' : 'HappyWan'} output-second list tariff (excluding promotions; input videos billed separately per second). Live account access and settled billing remain unverified.`,
+          happyWanCheckedAt,
+        ),
+        source: source(
+          happyWanGuide,
+          `Official Alibaba Cloud Model Studio ${region.name} ${upstreamModelId} offering across text-to-video, image-to-video, reference-to-video, video-edit, and video-extend. Direct HappyWan adapter checked against docs; not live-verified.`,
+          happyWanCheckedAt,
+        ),
+      },
+    );
+  }
+}
+
+// Documented and executable fal.ai Happy Wan routes (standard variant only; fal has not published HappyWan Prime).
+for (const [operation, suffix] of [
+  ['text-to-video', 'text-to-video'],
+  ['image-to-video', 'image-to-video'],
+  ['reference-to-video', 'reference-to-video'],
+  ['video-edit', 'edit-video'],
+  ['video-extend', 'extend-video'],
+] as const) {
+  const upstream = `alibaba/happy-wan/${suffix}`;
+  const priced = operation === 'text-to-video' || operation === 'image-to-video';
+  routes.push({
+    id: `fal-undisclosed/${upstream}`,
+    modelId: 'alibaba/happy-wan',
+    deploymentId: 'fal-undisclosed',
+    upstreamModelId: upstream,
+    providerModelName: 'Happy Wan',
+    operations: [operation],
+    resolutions: ['480p', '720p', '1080p'],
+    durations: operation === 'video-edit' ? [] : durations(2, 45),
+    fidelity: 'unknown',
+    adapter: 'fal',
+    status: 'documented',
+    rates: priced
+      ? (
+          [
+            ['480p', 50_000],
+            ['720p', 100_000],
+            ['1080p', 200_000],
+          ] as const
+        ).map(([resolution, usdMicros]) => ({
+          operation,
+          resolution,
+          unit: 'output-second' as const,
+          usdMicros,
+          note: 'Published fal Happy Wan output-second list estimate ($0.05/$0.10/$0.20 per second; audio and input frames unbilled).',
+        }))
+      : [],
+    pricingSource: {
+      url: `https://fal.ai/models/${upstream}`,
+      checkedAt: happyWanCheckedAt,
+      note: priced
+        ? 'Exact fal Happy Wan output-second list estimate ($0.05/$0.10/$0.20 per second at 480p/720p/1080p); audio and input frames incur no extra charge.'
+        : 'Input/source/reference video duration is billed additionally at the output-resolution rate ($0.05/$0.10/$0.20 per second) and is not quoted by a flat output-second formula.',
+    },
+    source: source(
+      `https://fal.ai/models/${upstream}/api`,
+      'Explicit fal Happy Wan queue endpoint OpenAPI schema checked; requires a non-empty prompt (up to 20,000 chars) and does not expose watermark; not live-verified.',
+      happyWanCheckedAt,
+    ),
+  });
+}
+
+// Documented and executable Pika API routes for both HappyWan and HappyWan Prime across all five video operations.
+for (const [modelId, prefix, prices, inputPrices] of [
+  ['alibaba/happy-wan', 'alibaba/happywan', [50_000, 100_000, 200_000], '$0.05/$0.10/$0.20'],
+  [
+    'alibaba/happy-wan-prime',
+    'alibaba/happywan-prime',
+    [68_000, 140_000, 280_000],
+    '$0.0408/$0.084/$0.168',
+  ],
+] as const) {
+  for (const [operation, suffix] of [
+    ['text-to-video', 'text-to-video'],
+    ['image-to-video', 'image-to-video'],
+    ['reference-to-video', 'reference-to-video'],
+    ['video-edit', 'video-to-video'],
+    ['video-extend', 'video-extension'],
+  ] as const) {
+    const upstream = `${prefix}/${suffix}`;
+    const priced = operation === 'text-to-video' || operation === 'image-to-video';
+    routes.push({
+      id: `pika-undisclosed/${upstream}`,
+      modelId,
+      deploymentId: 'pika-undisclosed',
+      upstreamModelId: upstream,
+      operations: [operation],
+      resolutions: ['480p', '720p', '1080p'],
+      durations: operation === 'video-edit' ? [] : durations(2, 45),
+      fidelity: 'unknown',
+      adapter: 'pika',
+      status: 'documented',
+      rates: priced
+        ? (['480p', '720p', '1080p'] as const).map((resolution, index) => ({
+            operation,
+            resolution,
+            unit: 'output-second' as const,
+            usdMicros: prices[index]!,
+            note: 'Published Pika output-second list rate; only successful generations are charged.',
+          }))
+        : [],
+      pricingSource: {
+        url: `https://dev.pika.art/models/${upstream}`,
+        checkedAt: happyWanCheckedAt,
+        note: priced
+          ? 'Published Pika output-second list tariff verified from live model documentation.'
+          : `Input/source/reference video seconds incur additional per-second billing (${inputPrices} at 480p/720p/1080p) and are not quoted by a flat output-second formula.`,
+      },
+      source: source(
+        `https://dev.pika.art/models/${upstream}/api`,
+        'Explicit Pika HappyWan endpoint schema and published tariff checked; requires a non-empty prompt (up to 20,000 chars); not live-verified.',
+        happyWanCheckedAt,
+      ),
+    });
+  }
 }
 
 // Singapore ModelArk endpoints are independently qualified, separate from unqualified regional listings.

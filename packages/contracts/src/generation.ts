@@ -96,7 +96,7 @@ export const generationArgumentSchema = z
           .object({ type: z.enum(['image', 'video', 'audio', 'document']), asset: assetRefSchema })
           .strict(),
       )
-      .max(50)
+      .max(70)
       .optional(),
     duration: z.union([z.number().positive().max(300), z.literal('auto')]).optional(),
     resolution: z.string().min(1).max(30).optional(),
@@ -245,6 +245,9 @@ export function getGenerationDefinition(
 function isGoogleOmni(modelId: string): boolean {
   return modelId === 'google/gemini-omni-1.1-flash' || modelId === 'google/gemini-omni-1.2-flash';
 }
+function isHappyWan(modelId: string): boolean {
+  return modelId === 'alibaba/happy-wan' || modelId === 'alibaba/happy-wan-prime';
+}
 function operationDefinition(
   modelId: string,
   operation: Operation,
@@ -305,6 +308,14 @@ function operationDefinition(
     );
   if (modelId === 'minimax/h3' && operation === 'text-to-video')
     capabilities.aspectRatios = capabilities.aspectRatios.filter((ratio) => ratio !== 'auto');
+  if (isHappyWan(modelId) && (operation === 'video-edit' || operation === 'video-extend')) {
+    capabilities.aspectRatios = ['source', 'auto'];
+    capabilities.references.maximum = {
+      ...capabilities.references.maximum,
+      video: 9,
+    };
+    capabilities.references.totalMaximum = 69;
+  }
   const forbidden = new Set<string>(
     operation === 'text-to-image' || operation === 'text-to-video' || operation === 'text-to-speech'
       ? ['firstFrame', 'lastFrame', 'references', 'sourceVideo', 'mask']
@@ -324,7 +335,9 @@ function operationDefinition(
   );
   if (!capabilities.references.types.length) forbidden.add('references');
   if (
-    (modelId === 'xai/grok-imagine-video' || modelId === 'bfl/flux-3-video') &&
+    (modelId === 'xai/grok-imagine-video' ||
+      modelId === 'bfl/flux-3-video' ||
+      isHappyWan(modelId)) &&
     operation === 'video-edit'
   )
     forbidden.add('duration');
@@ -632,12 +645,14 @@ function inputIssues(
     if (max !== undefined && count > max)
       issue('too_many_references', 'references', `Too many ${type} references.`, max, count);
   }
-  if (caps.references.totalMaximum !== undefined && refs.length > caps.references.totalMaximum)
+  const defaultReferenceTotalMaximum = 50;
+  const effectiveTotalMaximum = caps.references.totalMaximum ?? defaultReferenceTotalMaximum;
+  if (refs.length > effectiveTotalMaximum)
     issue(
       'too_many_references',
       'references',
       'Combined reference count exceeds the model limit.',
-      caps.references.totalMaximum,
+      effectiveTotalMaximum,
       refs.length,
     );
   if (args.audio !== undefined && (caps.audio === 'unsupported' || caps.audio === 'unverified'))
@@ -706,6 +721,19 @@ function inputIssues(
         'incompatible_combination',
         'firstFrame',
         'Image operations use references, not video-frame roles.',
+      );
+  } else if (isHappyWan(request.modelId)) {
+    if (request.previousJobId)
+      issue(
+        'unsupported_argument',
+        'previousJobId',
+        'HappyWan requires an explicit input.sourceVideo asset rather than previousJobId.',
+      );
+    if (!args.sourceVideo)
+      issue(
+        'required_argument',
+        'sourceVideo',
+        'HappyWan video editing/extension requires input.sourceVideo.',
       );
   } else if (!args.sourceVideo && !request.previousJobId)
     issue(
@@ -1197,7 +1225,7 @@ export function getGenerationSchema(
   if (properties.references) {
     const reference = properties.references.items as Record<string, unknown>;
     const fields = reference.properties as Record<string, unknown>;
-    const maximum = caps.references.totalMaximum;
+    const maximum = caps.references.totalMaximum ?? 50;
     const limits = Object.entries(caps.references.maximum)
       .filter(([, maximum]) => maximum !== undefined)
       .map(([type, maxContains]) => ({
@@ -1207,11 +1235,9 @@ export function getGenerationSchema(
       }));
     properties.references = {
       ...properties.references,
-      ...(maximum === undefined
-        ? {}
-        : { maxItems: Math.min(properties.references.maxItems as number, maximum) }),
+      maxItems: Math.min(properties.references.maxItems as number, maximum),
       items: { ...reference, properties: { ...fields, type: { enum: caps.references.types } } },
-      // A missing per-type maximum stays unknown; the generic broker array bound is unchanged.
+      // A missing per-type maximum stays unknown; the total array bound still enforces the model cap (default 50).
       ...(limits.length ? { allOf: limits } : {}),
     };
   }
@@ -1292,6 +1318,9 @@ export function getGenerationSchema(
         ...(supportsDraftJobContinuation ? [{ required: ['draftJobId'] }] : []),
       ],
     });
+  if (isHappyWan(modelId) && (operation === 'video-edit' || operation === 'video-extend')) {
+    required.push('sourceVideo');
+  }
   if (keys.has('mask'))
     allOf.push({
       if: { required: ['mask'] },
@@ -1318,7 +1347,9 @@ export function getGenerationSchema(
         ...definition.notices,
         ...(['video-edit', 'video-extend'].includes(operation)
           ? [
-              'This schema describes input arguments only. The full request requires input.sourceVideo or an owned top-level previousJobId; continuation ownership, model and original deployment are checked by the executor.',
+              isHappyWan(modelId)
+                ? 'HappyWan video editing and extension require an explicit input.sourceVideo asset; previousJobId continuation is not supported.'
+                : 'This schema describes input arguments only. The full request requires input.sourceVideo or an owned top-level previousJobId; continuation ownership, model and original deployment are checked by the executor.',
             ]
           : []),
         ...(caps.aspectRatios.includes('source')
@@ -1394,6 +1425,28 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
       code: 'incompatible_combination',
       field: 'input.references',
       message: 'This provider prohibits combining strict frames with references.',
+    });
+  if (isHappyWan(request.modelId) && (route.adapter === 'fal' || route.adapter === 'pika')) {
+    if (!(args.prompt ?? '').trim())
+      issues.push({
+        code: 'required_argument',
+        field: 'input.prompt',
+        message: 'This route requires a non-empty prompt.',
+      });
+    if ((args.prompt ?? '').length > 20_000)
+      issues.push({
+        code: 'invalid_value',
+        field: 'input.prompt',
+        message: 'This route limits prompts to 20,000 characters.',
+        limit: 20_000,
+        received: (args.prompt ?? '').length,
+      });
+  }
+  if (isHappyWan(request.modelId) && route.adapter === 'fal' && args.watermark !== undefined)
+    issues.push({
+      code: 'unsupported_argument',
+      field: 'input.watermark',
+      message: 'This fal Happy Wan endpoint does not support watermark.',
     });
   return issues;
 }

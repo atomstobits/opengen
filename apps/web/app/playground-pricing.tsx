@@ -470,6 +470,20 @@ function routeSupportsDraft(route: Route, modelId: string, draft: GenerateInput)
   ) {
     return false;
   }
+  if (
+    (modelId === 'alibaba/happy-wan' || modelId === 'alibaba/happy-wan-prime') &&
+    route.adapter === 'fal' &&
+    args.watermark !== undefined
+  ) {
+    return false;
+  }
+  if (
+    (modelId === 'alibaba/happy-wan' || modelId === 'alibaba/happy-wan-prime') &&
+    (route.adapter === 'fal' || route.adapter === 'pika') &&
+    (args.prompt ?? '').length > 20_000
+  ) {
+    return false;
+  }
   return true;
 }
 

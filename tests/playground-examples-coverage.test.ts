@@ -80,9 +80,9 @@ function primaryOperationForModel(modelId: string): Operation {
   return 'text-to-image';
 }
 
-describe('54-model starter examples coverage & asset verification', () => {
-  it('covers 100% of all 54 catalog models via getPlaygroundExample', () => {
-    expect(catalog.models).toHaveLength(54);
+describe('56-model starter examples coverage & asset verification', () => {
+  it('covers 100% of all 56 catalog models via getPlaygroundExample', () => {
+    expect(catalog.models).toHaveLength(56);
     for (const model of catalog.models) {
       const op = primaryOperationForModel(model.id);
       const example = getPlaygroundExample(model.id, op);
@@ -95,7 +95,7 @@ describe('54-model starter examples coverage & asset verification', () => {
 
   it('passes parseGenerationRequest for every starter entry in playgroundExamples', () => {
     const entries = Object.entries(playgroundExamples);
-    expect(entries.length).toBeGreaterThanOrEqual(54);
+    expect(entries.length).toBeGreaterThanOrEqual(56);
 
     for (const [key, example] of entries) {
       expect(example).toBeDefined();
@@ -164,6 +164,15 @@ describe('54-model starter examples coverage & asset verification', () => {
     const adaptedVideoEdit = getPlaygroundExample('bfl/flux-3-video', 'video-edit');
     expect(adaptedVideoEdit).toBeDefined();
     expect(adaptedVideoEdit!.input.duration).toBeUndefined();
+
+    for (const hwId of ['alibaba/happy-wan', 'alibaba/happy-wan-prime'] as const) {
+      const hwEdit = getPlaygroundExample(hwId, 'video-edit');
+      expect(hwEdit).toBeDefined();
+      expect(hwEdit!.input.duration).toBeUndefined();
+      expect(hwEdit!.input.aspectRatio).toBe('source');
+      expect(hwEdit!.settings).toContain('Source duration');
+      expect(hwEdit!.settings).not.toMatch(/\b5 seconds\b|16:9/);
+    }
 
     const adaptedImageEdit = adaptExampleInputForOperation(
       {
