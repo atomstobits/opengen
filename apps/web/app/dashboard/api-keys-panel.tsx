@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { catalog } from '@media-router/catalog';
 import { keyScopes as permissionScopes, type RoutingPolicy } from '@media-router/contracts';
-import { AppLink, CopyButton, Icon } from '../ui';
+import { AppLink, Icon } from '../ui';
 import { notifyBrowserSessionChanged } from '../gateway-access';
 import { formatDisclosedRegion, isDisclosedRegion } from '../route-identity';
 import { readApiJson, ApiResponseError } from './api-response';
@@ -15,6 +15,7 @@ import {
 } from './activity-view';
 import { KeyGovernanceEditor, type GovernanceKey } from '../governance/key-editor';
 import { PolicyGovernanceEditor, type GovernancePolicy } from '../governance/policy-editor';
+import { CreatedKeyDialog } from './created-key-dialog';
 import { isTimestampExpired, useDialogFocus } from './dialog-focus';
 import styles from './settings-console.module.css';
 
@@ -252,6 +253,7 @@ function ApiKeysInner({
   const [expiresAt, setExpiresAt] = useState('');
   const [createdKeyId, setCreatedKeyId] = useState('');
   const [createdKey, setCreatedKey] = useState('');
+  const [createdKeyName, setCreatedKeyName] = useState('');
 
   // Manage existing key modal (Governance editor)
   const [managingKeyId, setManagingKeyId] = useState<string | null>(null);
@@ -272,6 +274,7 @@ function ApiKeysInner({
   const managePolicyDialogRef = useRef<HTMLDivElement | null>(null);
   const keysTabRef = useRef<HTMLButtonElement | null>(null);
   const policiesTabRef = useRef<HTMLButtonElement | null>(null);
+  const addKeyButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const endpointRegions = [
     ...new Set(catalog.deployments.map((item) => item.endpointRegion).filter(isDisclosedRegion)),
@@ -592,6 +595,7 @@ function ApiKeysInner({
             </button>
             {section === 'keys' && canManageKeys && (
               <button
+                ref={addKeyButtonRef}
                 type="button"
                 className="button button-dark button-sm"
                 disabled={busy || Boolean(createdKey)}
@@ -633,26 +637,6 @@ function ApiKeysInner({
         <p className="recovery-notice" role="status">
           {notice}
         </p>
-      )}
-
-      {createdKey && (
-        <div className="new-key-notice">
-          <strong>Your API key is shown once.</strong>
-          <p>
-            Copy it into your application’s secret manager before dismissing this message. It cannot
-            be retrieved later.
-          </p>
-          <p>
-            Workspace: <strong>{workspaceId}</strong>
-          </p>
-          <div className="command-box">
-            <code>{createdKey}</code>
-            <CopyButton text={createdKey} label="Copy key" />
-          </div>
-          <button type="button" className="text-link" onClick={() => setCreatedKey('')}>
-            I’ve saved this key
-          </button>
-        </div>
       )}
 
       {section === 'keys' && (
@@ -793,7 +777,11 @@ function ApiKeysInner({
                                           `/api/keys/${encodeURIComponent(item.id)}`,
                                           'DELETE',
                                         );
-                                        if (item.id === createdKeyId) setCreatedKey('');
+                                        if (item.id === createdKeyId) {
+                                          setCreatedKey('');
+                                          setCreatedKeyId('');
+                                          setCreatedKeyName('');
+                                        }
                                         setNotice(
                                           'Key revoked. Sessions using that key also lose access.',
                                         );
@@ -1131,8 +1119,9 @@ function ApiKeysInner({
                 onSubmit={(event) => {
                   event.preventDefault();
                   void act(async () => {
+                    const requestedName = keyName.trim();
                     const result = await request<ApiKey & { token: string }>('/api/keys', 'POST', {
-                      name: keyName.trim(),
+                      name: requestedName,
                       scopes: keyScopes,
                       ...(keyPolicy ? { policyId: keyPolicy } : {}),
                       expiresAt:
@@ -1142,6 +1131,7 @@ function ApiKeysInner({
                     });
                     setCreatedKey(result.token);
                     setCreatedKeyId(result.id);
+                    setCreatedKeyName(result.name || requestedName);
                     setKeyName('');
                     setModalError('');
                     setCreateKeyOpen(false);
@@ -1320,6 +1310,21 @@ function ApiKeysInner({
         </div>
       )}
 
+      {/* ── Created API Key Confirmation Dialog ──────────────────────────────────────── */}
+      {createdKey && (
+        <CreatedKeyDialog
+          token={createdKey}
+          workspaceId={workspaceId}
+          keyName={createdKeyName}
+          fallbackFocusRef={addKeyButtonRef}
+          onConfirmSaved={() => {
+            setCreatedKey('');
+            setCreatedKeyId('');
+            setCreatedKeyName('');
+          }}
+        />
+      )}
+
       {/* ── Manage Key Modal (Monthly cap & secret rotation) ─────────────────────────── */}
       {managedGovKey && (
         <div
@@ -1405,6 +1410,7 @@ function ApiKeysInner({
                     if (active.current && mountedGovEditorKeyIdRef.current !== id) {
                       setCreatedKey(result.token);
                       setCreatedKeyId(id);
+                      setCreatedKeyName(govKeys[id]?.name ?? '');
                       setManagingKeyId(null);
                     }
                     return result;

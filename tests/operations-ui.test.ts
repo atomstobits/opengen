@@ -13,7 +13,7 @@ const temporary = await mkdtemp(join(nodeModulesDir, '.operations-ui-'));
 const entry = join(temporary, 'components.cjs');
 await build({
   stdin: {
-    contents: `export {WorkspaceSettings} from './apps/web/app/dashboard/settings'; export {ConnectedApps} from './apps/web/app/dashboard/connected-apps'; export {PrivateActivity} from './apps/web/app/dashboard/activity'; export {WorkspaceOperations} from './apps/web/app/dashboard/operations'; export {PrivateAttributionTables,activityConfigurationLabel} from './apps/web/app/dashboard/activity-analytics';`,
+    contents: `export {CreatedKeyDialog} from './apps/web/app/dashboard/created-key-dialog'; export {WorkspaceSettings} from './apps/web/app/dashboard/settings'; export {ConnectedApps} from './apps/web/app/dashboard/connected-apps'; export {PrivateActivity} from './apps/web/app/dashboard/activity'; export {WorkspaceOperations} from './apps/web/app/dashboard/operations'; export {PrivateAttributionTables,activityConfigurationLabel} from './apps/web/app/dashboard/activity-analytics';`,
     resolveDir: process.cwd(),
     loader: 'tsx',
   },
@@ -27,13 +27,17 @@ await build({
   loader: { '.css': 'empty' },
 });
 const {
+  CreatedKeyDialog,
   PrivateActivity,
   WorkspaceSettings,
   ConnectedApps,
   WorkspaceOperations,
   PrivateAttributionTables,
   activityConfigurationLabel,
-} = createRequire(import.meta.url)(entry) as typeof import('../apps/web/app/dashboard/activity') &
+} = createRequire(import.meta.url)(
+  entry,
+) as typeof import('../apps/web/app/dashboard/created-key-dialog') &
+  typeof import('../apps/web/app/dashboard/activity') &
   typeof import('../apps/web/app/dashboard/operations') &
   typeof import('../apps/web/app/dashboard/activity-analytics') &
   typeof import('../apps/web/app/dashboard/settings') &
@@ -325,5 +329,24 @@ describe('private Activity presentation', () => {
         initial,
       );
     }
+  });
+  it('renders CreatedKeyDialog with secret, workspace context, and disabled confirmation button', () => {
+    const html = renderToStaticMarkup(
+      createElement(CreatedKeyDialog, {
+        token: 'og_sk_test_secret_value',
+        workspaceId: 'team-apob',
+        keyName: 'apob',
+        onConfirmSaved: () => {},
+      }),
+    );
+    expect(html).toContain('role="dialog"');
+    expect(html).toContain('aria-modal="true"');
+    expect(html).toContain('API key created');
+    expect(html).toContain('og_sk_test_secret_value');
+    expect(html).toContain('team-apob');
+    expect(html).toContain('apob');
+    expect(html).toContain('type="checkbox"');
+    expect(html).toContain('disabled=""');
+    expect(html).toContain('I’ve saved this key');
   });
 });

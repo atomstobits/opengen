@@ -234,13 +234,29 @@ test('workspace creates a scoped key and keeps the one-time token out of browser
   const dialog = page.getByRole('dialog', { name: 'Create API key', exact: true });
   await dialog.getByLabel('Key name', { exact: true }).fill('Test agent');
   await dialog.getByRole('button', { name: 'Create API key', exact: true }).click();
-  await expect(page.locator('.new-key-notice')).toContainText(token);
+  const createdDialog = page.getByRole('dialog', { name: 'API key created', exact: true });
+  await expect(createdDialog).toBeVisible();
+  await expect(createdDialog).toContainText(token);
+  await expect(createdDialog).toContainText('Test agent');
+  const confirmButton = createdDialog.getByRole('button', {
+    name: 'I’ve saved this key',
+    exact: true,
+  });
+  await expect(confirmButton).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(createdDialog).toBeVisible();
   expect(input).toMatchObject({ name: 'Test agent', scopes: ['read', 'generate'] });
   expect(Date.parse(String(input?.expiresAt))).toBeGreaterThan(Date.now() + 29 * 86400000);
   const storage = await page.evaluate(() => JSON.stringify({ ...sessionStorage, ...localStorage }));
   expect(storage).not.toContain(token);
-  await page.getByRole('button', { name: 'I’ve saved this key', exact: true }).click();
-  await expect(page.locator('.new-key-notice')).toHaveCount(0);
+  await createdDialog
+    .getByRole('checkbox', {
+      name: /I have copied and saved this API key/,
+    })
+    .check();
+  await expect(confirmButton).toBeEnabled();
+  await confirmButton.click();
+  await expect(createdDialog).toHaveCount(0);
 });
 
 test('private uploads submit stable owned asset keys and restore them after reload', async ({
