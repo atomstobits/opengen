@@ -165,15 +165,33 @@ test('scoped keys expire explicitly, appear once, revoke and stay out of browser
   await dialog.getByLabel('Key name', { exact: true }).fill('Studio agent');
   const before = Date.now();
   await dialog.getByRole('button', { name: 'Create API key', exact: true }).click();
-  await expect(page.locator('.new-key-notice')).toContainText(token);
-  await expect(page.locator('.new-key-notice')).toContainText('studio-a');
+  const createdDialog = page.getByRole('dialog', { name: 'API key created', exact: true });
+  await expect(createdDialog).toBeVisible();
+  await expect(createdDialog).toContainText(token);
+  await expect(createdDialog).toContainText('Studio agent');
+  await expect(createdDialog).toContainText('studio-a');
+  const confirmButton = createdDialog.getByRole('button', {
+    name: 'I’ve saved this key',
+    exact: true,
+  });
+  await expect(confirmButton).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(createdDialog).toBeVisible();
+  await page.mouse.click(10, 10);
+  await expect(createdDialog).toBeVisible();
   expect(input?.scopes).toEqual(['read', 'generate']);
   expect(Date.parse(String(input?.expiresAt))).toBeGreaterThan(before + 29 * 86400000);
   expect(
     await page.evaluate(() => JSON.stringify({ ...sessionStorage, ...localStorage })),
   ).not.toContain(token);
-  await page.getByRole('button', { name: 'I’ve saved this key', exact: true }).click();
-  await expect(page.locator('.new-key-notice')).toHaveCount(0);
+  await createdDialog
+    .getByRole('checkbox', {
+      name: /I have copied and saved this API key/,
+    })
+    .check();
+  await expect(confirmButton).toBeEnabled();
+  await confirmButton.click();
+  await expect(createdDialog).toHaveCount(0);
   await page.reload();
   await expect(page.getByText(token)).toHaveCount(0);
   await page.getByRole('button', { name: 'Revoke', exact: true }).click();

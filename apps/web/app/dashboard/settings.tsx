@@ -3,10 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { catalog } from '@media-router/catalog';
 import { keyScopes as permissionScopes, type RoutingPolicy } from '@media-router/contracts';
-import { CopyButton } from '../ui';
 import { notifyBrowserSessionChanged } from '../gateway-access';
 import { formatDeploymentLabel, formatDisclosedRegion, isDisclosedRegion } from '../route-identity';
 import { readApiJson } from './api-response';
+import { CreatedKeyDialog } from './created-key-dialog';
 import {
   hasWorkspaceAuthority,
   privateWorkspaceHeaders,
@@ -162,6 +162,8 @@ function SettingsRecords({
   const [expiresAt, setExpiresAt] = useState('');
   const [createdKeyId, setCreatedKeyId] = useState('');
   const [createdKey, setCreatedKey] = useState('');
+  const [createdKeyName, setCreatedKeyName] = useState('');
+  const keyNameInputRef = useRef<HTMLInputElement | null>(null);
   const [policyName, setPolicyName] = useState('');
   const [preference, setPreference] = useState<RoutingPolicy['preference']>('cost');
   const [regions, setRegions] = useState<string[]>([]);
@@ -289,31 +291,26 @@ function SettingsRecords({
             New keys stay bound to this workspace.
           </p>
           {createdKey && (
-            <div className="new-key-notice">
-              <strong>Your key is shown once.</strong>
-              <p>
-                Copy it into your application’s secret manager, then dismiss this message. It cannot
-                be shown again.
-              </p>
-              <p>
-                Workspace: <strong>{workspaceId ?? 'current authenticated workspace'}</strong>
-              </p>
-              <div className="command-box">
-                <code>{createdKey}</code>
-                <CopyButton text={createdKey} label="Copy key" />
-              </div>
-              <button className="text-link" onClick={() => setCreatedKey('')}>
-                I’ve saved this key
-              </button>
-            </div>
+            <CreatedKeyDialog
+              token={createdKey}
+              workspaceId={workspaceId}
+              keyName={createdKeyName}
+              fallbackFocusRef={keyNameInputRef}
+              onConfirmSaved={() => {
+                setCreatedKey('');
+                setCreatedKeyId('');
+                setCreatedKeyName('');
+              }}
+            />
           )}
           <form
             className="settings-form"
             onSubmit={(event) => {
               event.preventDefault();
               void act(async () => {
+                const requestedName = keyName.trim();
                 const result = await request<ApiKey & { token: string }>('/api/keys', 'POST', {
-                  name: keyName.trim(),
+                  name: requestedName,
                   scopes: keyScopes,
                   ...(keyPolicy ? { policyId: keyPolicy } : {}),
                   expiresAt:
@@ -323,6 +320,7 @@ function SettingsRecords({
                 });
                 setCreatedKey(result.token);
                 setCreatedKeyId(result.id);
+                setCreatedKeyName(result.name || requestedName);
                 setKeyName('');
               });
             }}
@@ -331,6 +329,7 @@ function SettingsRecords({
               <label>
                 Key name
                 <input
+                  ref={keyNameInputRef}
                   required
                   maxLength={80}
                   value={keyName}
@@ -430,7 +429,11 @@ function SettingsRecords({
                     onClick={() =>
                       act(async () => {
                         await request(`/api/keys/${encodeURIComponent(key.id)}`, 'DELETE');
-                        if (key.id === createdKeyId) setCreatedKey('');
+                        if (key.id === createdKeyId) {
+                          setCreatedKey('');
+                          setCreatedKeyId('');
+                          setCreatedKeyName('');
+                        }
                         setNotice('Key revoked. Sessions using that key also lose access.');
                       })
                     }
