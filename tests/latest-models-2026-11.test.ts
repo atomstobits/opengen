@@ -195,7 +195,7 @@ describe('November 2026 frontier models & provider routes', () => {
       }),
     ).toThrow(GenerationValidationError);
 
-    // $12/1M on 1.2 vs $17.50/1M on 1.1
+    // Both 1.2 and 1.1 bill at $12/1M video output (effective Dec 3, 2026, Google routes 1.1 to 1.2 rates)
     const sampleBody = {
       usage: {
         total_input_tokens: 200,
@@ -209,7 +209,7 @@ describe('November 2026 frontier models & provider routes', () => {
       },
     };
     expect(observedGoogleVideoCostMicros(sampleBody, 'gemini-omni-1.2-flash')).toBe(718_800);
-    expect(observedGoogleVideoCostMicros(sampleBody, 'gemini-omni-1.1-flash')).toBe(1_037_800);
+    expect(observedGoogleVideoCostMicros(sampleBody, 'gemini-omni-1.1-flash')).toBe(718_800);
 
     const falOmniQuote = routeEstimate({
       modelId: 'google/gemini-omni-1.2-flash',
@@ -640,14 +640,14 @@ describe('November 2026 frontier models & provider routes', () => {
       end_image_url: 'https://example.com/end.png',
     });
 
-    // 4. Alibaba HappyHorse 1.1 quote ($0.14/s * 5s = $0.70) & fal submission
+    // 4. Alibaba HappyHorse 1.1 quote ($0.18/s * 5s = $0.90 at 1080p) & fal submission
     const hhQuote = routeEstimate({
       modelId: 'alibaba/happy-horse-1.1',
       operation: 'text-to-video',
       routeId: 'fal-undisclosed/alibaba/happy-horse/v1.1/text-to-video',
       input: { prompt: 'Lantern festival', resolution: '1080p', duration: 5, aspectRatio: '9:21' },
     });
-    expect(hhQuote).toBe(700_000);
+    expect(hhQuote).toBe(900_000);
     await fal.submit(
       ctx('fal-undisclosed/alibaba/happy-horse/v1.1/text-to-video', 'text-to-video', {
         prompt: 'Lantern festival',

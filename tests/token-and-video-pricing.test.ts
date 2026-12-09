@@ -380,9 +380,10 @@ describe('Google Nano Banana 2.1 and Gemini Omni 1.1 Flash bounded max-token quo
       },
       { executableRouteIds: [omniRoute.id] },
     );
-    // (68 * 1,500 + 8,192 * 9,000 + 30,000 * 17,500) pico = 102,000 + 73,728,000 + 525,000,000 = 598,830,000 pico -> 598,830 micros
+    // (68 * 1,500 + 8,192 * 9,000 + 30,000 * 12,000) pico = 102,000 + 73,728,000 + 360,000,000 = 433,830,000 pico -> 433,830 micros
+    // (Effective Dec 3, 2026, Google routes gemini-omni-1.1-flash to gemini-omni-1.2-flash and bills at $12/1M video output.)
     expect(omniQuote.selectedRouteId).toBe(omniRoute.id);
-    expect(omniQuote.reservationMicros).toBe(598_830);
+    expect(omniQuote.reservationMicros).toBe(433_830);
 
     // Image-to-video, reference-to-video, video-edit, and video-extend now produce bounded max-token quotes on Omni
     const omniI2v = quote(
@@ -401,7 +402,7 @@ describe('Google Nano Banana 2.1 and Gemini Omni 1.1 Flash bounded max-token quo
     );
     expect(omniI2v.selectedRouteId).toBe(omniRoute.id);
     // Adds 3,000 image input tokens * $1.50/1M = 4,500 micros over text-to-video
-    expect(omniI2v.reservationMicros).toBe(598_830 + 4_500);
+    expect(omniI2v.reservationMicros).toBe(433_830 + 4_500);
   });
 
   it('settles conserved Google modality token usage and leaves incomplete or cached usage unresolved', async () => {
@@ -582,7 +583,7 @@ describe('Google Nano Banana 2.1 and Gemini Omni 1.1 Flash bounded max-token quo
     });
     expect(polledNano).toMatchObject({ status: 'succeeded', billedCostMicros: 35_955 });
 
-    // Omni: 20 input ($1.50/1M = 30,000 pico) + 400 thought ($9/1M = 3,600,000 pico) + 28,960 video ($17.50/1M = 506,800,000 pico) = 510,430,000 pico -> 510,430 micros
+    // Omni 1.1 (routed to 1.2 rates effective Dec 3, 2026): 20 input ($1.50/1M = 30,000 pico) + 400 thought ($9/1M = 3,600,000 pico) + 28,960 video ($12/1M = 347,520,000 pico) = 351,150,000 pico -> 351,150 micros
     const omniRoute = catalog.routes.find(
       (entry) => entry.modelId === 'google/gemini-omni-1.1-flash' && entry.adapter === 'google',
     )!;
@@ -625,6 +626,6 @@ describe('Google Nano Banana 2.1 and Gemini Omni 1.1 Flash bounded max-token quo
       route: omniRoute,
       deployment,
     });
-    expect(polledOmni).toMatchObject({ status: 'succeeded', billedCostMicros: 510_430 });
+    expect(polledOmni).toMatchObject({ status: 'succeeded', billedCostMicros: 351_150 });
   });
 });

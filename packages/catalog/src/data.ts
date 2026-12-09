@@ -19,6 +19,7 @@ const flashCheckedAt = '2026-11-27';
 const phase4CheckedAt = '2026-12-01';
 const happyWanCheckedAt = '2026-12-07';
 const nanoBanana3CheckedAt = '2026-12-09';
+const pricingAuditDate = '2026-12-09';
 const source = (url: string, note?: string, checkedOn = checkedAt): Source => ({
   url,
   checkedAt: checkedOn,
@@ -1066,19 +1067,20 @@ route(
         resolution: '720p',
         unit: 'output-second' as const,
         usdMicros: 157_000,
-        note: 'Standard list rate ($0.157/sec). Active 20% off Runway promotion through November 30, 2026 UTC bills $0.1256/sec.',
+        note: 'Standard list rate ($0.157/sec, 15.7 Runway credits/sec).',
       },
       {
         operation: operation as Operation,
         resolution: '1080p',
         unit: 'output-second' as const,
         usdMicros: 235_000,
-        note: 'Standard list rate ($0.235/sec). Active 20% off Runway promotion through November 30, 2026 UTC bills $0.188/sec.',
+        note: 'Standard list rate ($0.235/sec, 23.5 Runway credits/sec).',
       },
     ]),
     pricingSource: source(
       'https://dev.runwayml.com/learn/kling-4-0-api',
-      'Standard output-only generation list tariff including generated sound; 20% promotional discount ($0.1256/$0.188 per second) runs through November 30, 2026 UTC. Video input/edit operations have separate input billing and are not priced by this formula.',
+      'Standard output-only generation list tariff including generated sound ($0.157/sec at 720p, $0.235/sec at 1080p). Video input/edit operations have separate input billing and use bounded managed reservations.',
+      pricingAuditDate,
     ),
     source: source(
       'https://dev.runwayml.com/learn/kling-4-0-api',
@@ -1321,16 +1323,16 @@ for (const operation of ['text-to-video', 'image-to-video', 'reference-to-video'
           operation,
           resolution,
           unit: 'output-second' as const,
-          usdMicros: 140_000,
-          note: 'Published fal HappyHorse 1.1 output-second list estimate ($0.14/s).',
+          usdMicros: resolution === '1080p' ? 180_000 : 140_000,
+          note: 'Published fal HappyHorse 1.1 output-second list estimate ($0.14/s at 720p, $0.18/s at 1080p).',
         }))
       : [],
     pricingSource: {
       url: `https://fal.ai/models/${upstream}`,
-      checkedAt: '2026-11-14',
+      checkedAt: pricingAuditDate,
       note: priced
-        ? 'Exact fal HappyHorse 1.1 output-second list estimate ($0.14/s across 720p and 1080p).'
-        : 'Reference-to-video uses bounded managed reservations based on published output-second rates.',
+        ? 'Exact fal HappyHorse 1.1 output-second list estimate ($0.14/s at 720p, $0.18/s at 1080p).'
+        : 'Reference-to-video uses bounded managed reservations based on published output-second rates ($0.14/s at 720p, $0.18/s at 1080p).',
     },
     source: source(
       `https://fal.ai/models/${upstream}/api`,
@@ -1798,8 +1800,8 @@ route(
   {
     pricingSource: source(
       'https://fal.ai/models/bytedance/seedance-2.0/us/text-to-video',
-      'US-hosted token tariff ($0.0168 per 1,000 video tokens at 480p/720p); requires approved US-company account onboarding.',
-      recheckedAt,
+      'US-hosted token tariff ($0.014 per 1,000 video tokens at 480p/720p, $0.0154 at 1080p, $0.008 at 4K); requires approved US-company account onboarding.',
+      pricingAuditDate,
     ),
   },
 );
@@ -1855,11 +1857,11 @@ route(
       resolution,
       unit: 'output-second' as const,
       usdMicros: [50_000, 80_000, 160_000][index]!,
-      note: 'Standard list estimate for text-only generation with prompt expansion disabled. The November 1–15, 2026 promotion is $0.035/$0.056/$0.112 per second at 480p/768p/1080p; standard rates resume November 16. Actual output may run about 0.7 seconds longer than requested. This estimate is not settled billing or a provider charge ceiling.',
+      note: 'Standard list estimate for text-only generation with prompt expansion disabled. Actual output may run about 0.7 seconds longer than requested. This estimate is not settled billing or a provider charge ceiling.',
     })),
     pricingSource: {
       url: 'https://fal.ai/models/minimax/h3-max/text-to-video',
-      checkedAt: '2026-11-03',
+      checkedAt: pricingAuditDate,
       note: 'Exact fal H3 Max text-to-video endpoint: standard output-second rates, excluding promotional discounts. Qualified only without media inputs and with prompt expansion disabled. No reference/edit pricing, regional access, actual duration or settled charge is established.',
     },
   },
@@ -1879,11 +1881,11 @@ route(
       resolution,
       unit: 'output-second' as const,
       usdMicros: [25_000, 40_000, 80_000][index]!,
-      note: 'Standard list estimate for text-only generation with prompt expansion disabled. The November 1–15, 2026 promotion is $0.0175/$0.028/$0.056 per second at 480p/768p/1080p; standard rates resume November 16. Actual output may run about 0.7 seconds longer than requested. This estimate is not settled billing or a provider charge ceiling.',
+      note: 'Standard list estimate for text-only generation with prompt expansion disabled. Actual output may run about 0.7 seconds longer than requested. This estimate is not settled billing or a provider charge ceiling.',
     })),
     pricingSource: {
       url: 'https://fal.ai/models/minimax/h3-max-turbo/text-to-video',
-      checkedAt: '2026-11-03',
+      checkedAt: pricingAuditDate,
       note: 'Exact H3 Max Turbo text-to-video endpoint: standard output-second rates, excluding promotional discounts. Qualified only without media inputs and with prompt expansion disabled. No reference/edit pricing, regional access, actual duration or settled charge is established.',
     },
   },
@@ -2201,12 +2203,12 @@ for (const [operation, suffix, allowedResolutions, allowedDurations] of [
       : [],
     pricingSource: {
       url: `https://fal.ai/models/${upstream}`,
-      checkedAt: '2026-11-14',
+      checkedAt: pricingAuditDate,
       note: priced
         ? 'Regular fal FLUX 3 Video output-second list estimate ($0.17/$0.29/$0.32/$0.47 per second across 720p/1080p/1440p/2160p) for fixed integer durations.'
         : operation === 'video-edit'
-          ? 'Source-derived video-edit billing uses bounded managed reservations (tightened when uploaded clips expose verified container duration).'
-          : 'Video-extend billing uses bounded managed reservations based on the requested output duration or duration cap (not reduced by source clip duration).',
+          ? 'Source-derived video-edit billing ($0.03/s at 720p) uses bounded managed reservations (tightened when uploaded clips expose verified container duration).'
+          : 'Video-extend billing ($0.41/s at 720p, $0.53/s at 1080p) uses bounded managed reservations based on the requested output duration or duration cap (not reduced by source clip duration).',
     },
     source: source(
       `https://fal.ai/models/${upstream}/api`,
@@ -2227,17 +2229,17 @@ for (const operation of ['text-to-video', 'image-to-video'] as const) {
     fidelity: 'unknown',
     adapter: 'fal',
     status: 'documented',
-    rates: ['720p', '1080p'].map((resolution, index) => ({
+    rates: ['720p', '1080p', '2K', '4K'].map((resolution, index) => ({
       operation,
       resolution,
       unit: 'output-second' as const,
-      usdMicros: [170_000, 290_000][index]!,
-      note: 'Regular fal FLUX 3 Max Video list rate ($0.17/s at 720p, $0.29/s at 1080p; excluding temporary November 8–22 promotional discounts).',
+      usdMicros: [170_000, 290_000, 400_000, 800_000][index]!,
+      note: 'Published fal FLUX 3 Max Video output-second list rate ($0.17/s at 720p, $0.29/s at 1080p, $0.40/s at 2K, $0.80/s at 4K).',
     })),
     pricingSource: {
       url: `https://fal.ai/models/${upstream}`,
-      checkedAt: '2026-11-14',
-      note: 'Regular fal FLUX 3 Max Video output-second list rates at 720p and 1080p, excluding temporary promotional discounts; 2K and 4K use conservative bounded managed reservations.',
+      checkedAt: pricingAuditDate,
+      note: 'Published fal FLUX 3 Max Video output-second list rates ($0.17/$0.29/$0.40/$0.80 per second across 720p/1080p/2K/4K).',
     },
     source: source(
       `https://fal.ai/models/${upstream}/api`,
@@ -2813,8 +2815,8 @@ for (const [modelId, prefix, resolutions, t2iPrices, priceNote] of [
     'bytedance/seedream-5.5',
     'bytedance/seedream/v5.5',
     ['1K', '1.5K', '2K'],
-    [30_000, 30_000, 40_500],
-    'Exact fal Seedream v5.5 text-to-image list tariff ($0.03 up to 2.61MP, $0.0405 at 2K). Image editing adds $0.012 per input image per output in bounded managed quotes.',
+    [30_000, 30_000, 52_500],
+    'Exact fal Seedream v5.5 text-to-image list tariff ($0.03 at 1K/1.5K up to 2,601,123 px, $0.0525 at 2K up to 4,624,220 px; custom 4K up to 8,294,400 px is $0.1185). Image editing adds $0.012 per input image per output in bounded managed quotes.',
   ],
   ['bytedance/seedream-5.0-flash', 'bytedance/seedream/v5/flash', ['1K', '1.5K', '2K'], null, null],
   [
@@ -3111,15 +3113,28 @@ route(
     ),
   },
 );
-for (const [modelId, prefix, resolutions] of [
-  ['bfl/flux-3-image', 'blackforestlabs/flux-3', ['768sq', '1K', '1.5K', '2K', '4K']],
-  ['bfl/flux-3-klein', 'blackforestlabs/flux-3/klein', ['1K', '2K', '4K']],
+for (const [modelId, prefix, resolutions, tierPrices, priceNote] of [
+  [
+    'bfl/flux-3-image',
+    'blackforestlabs/flux-3',
+    ['768sq', '1K', '1.5K', '2K', '4K'],
+    [41_000, 48_000, 70_000, 100_000, 607_000],
+    'Published fal FLUX 3 Image per-image tier list tariff ($0.041/$0.048/$0.07/$0.10/$0.607 across 768sq–4K; aspect ratio and up to 10 reference images do not change the price).',
+  ],
+  [
+    'bfl/flux-3-klein',
+    'blackforestlabs/flux-3/klein',
+    ['1K', '2K', '4K'],
+    [9_000, 14_000, 36_000],
+    'Published fal FLUX 3 Klein per-image tier list tariff ($0.008 at 768×768, $0.009 at 1K, $0.011 at 1.5K, $0.014 at 2K, $0.036 at 4K; same rates for generation and editing).',
+  ],
 ] as const) {
   for (const [operation, suffix] of [
     ['text-to-image', 'text-to-image'],
     ['image-edit', 'edit-image'],
   ] as const) {
     const upstream = `${prefix}/${suffix}`;
+    const priced = operation === 'text-to-image';
     routes.push({
       id: `fal-undisclosed/${upstream}`,
       modelId,
@@ -3131,11 +3146,21 @@ for (const [modelId, prefix, resolutions] of [
       fidelity: 'unknown',
       adapter: 'fal',
       status: 'documented',
-      rates: [],
+      rates: priced
+        ? resolutions.map((resolution, index) => ({
+            operation,
+            resolution,
+            unit: 'image' as const,
+            usdMicros: tierPrices[index]!,
+            note: priceNote,
+          }))
+        : [],
       pricingSource: {
         url: `https://fal.ai/models/${upstream}`,
-        checkedAt: '2026-11-14',
-        note: 'Megapixel-billed output depends on exact output dimensions; flat per-tier fees are not assumed.',
+        checkedAt: pricingAuditDate,
+        note: priced
+          ? priceNote
+          : `${priceNote} Multi-reference editing and custom/source-derived sizes use bounded managed reservations.`,
       },
       source: source(
         `https://fal.ai/models/${upstream}/api`,
@@ -3611,7 +3636,7 @@ route(
         operation: 'background-remove',
         unit: 'image',
         usdMicros: 18_000,
-        note: 'Published fal flat list rate ($0.018 per output image).',
+        note: 'Published fal flat list rate ($0.018 per output image without a prompt; $0.03 with a prompt).',
       },
     ],
     source: source(
@@ -3621,8 +3646,8 @@ route(
     ),
     pricingSource: source(
       'https://fal.ai/models/fal-ai/bria/background/remove',
-      'Published fal list rate: $0.018 per output image. Live billing reconciliation remains unverified.',
-      phase4CheckedAt,
+      'Published fal list rate: $0.018 per output image without a prompt ($0.03 with a prompt). Live billing reconciliation remains unverified.',
+      pricingAuditDate,
     ),
   },
 );
@@ -3751,6 +3776,7 @@ route(
 );
 
 for (const route of routes) {
+  route.pricingSource = { ...route.pricingSource, checkedAt: pricingAuditDate };
   const publishedPricing = publishedPricingFor(route);
   if (publishedPricing) route.publishedPricing = publishedPricing;
 }

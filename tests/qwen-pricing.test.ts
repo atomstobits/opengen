@@ -46,7 +46,7 @@ describe('Alibaba Model Studio regional Qwen text-only public list estimates', (
           expect(result.reservationMicros).toBe(prices[index]);
           expect(result.candidates[0]!.source).toMatchObject({
             url: 'https://www.alibabacloud.com/help/en/model-studio/billing-for-model-studio',
-            checkedAt: '2026-11-13',
+            checkedAt: '2026-12-09',
           });
           expect(quote(request).selectedRouteId).toBeNull();
           expect(

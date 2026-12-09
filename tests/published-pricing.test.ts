@@ -60,7 +60,7 @@ describe('informational provider tariffs', () => {
     );
     expect(native.rates).toHaveLength(2);
     expect(native.rates.every((rate) => rate.operation === 'text-to-video')).toBe(true);
-    expect(native.pricingSource.checkedAt).toBe('2026-11-03');
+    expect(native.pricingSource.checkedAt).toBe('2026-12-09');
     expect(fal.rates.map((rate) => [rate.resolution, rate.usdMicros])).toEqual([
       ['480p', 50_000],
       ['768p', 80_000],
@@ -123,7 +123,9 @@ describe('informational provider tariffs', () => {
       (route) => route.deploymentId === 'fal-seedance-us-account-enabled',
     )!;
     expect(global.publishedPricing?.summary).toContain('$0.014');
-    expect(regional.publishedPricing?.summary).toContain('$0.0168');
+    expect(regional.publishedPricing?.summary).toContain('$0.014');
+    expect(regional.publishedPricing?.summary).toContain('$0.0154');
+    expect(regional.publishedPricing?.summary).not.toBe(global.publishedPricing?.summary);
     expect(regional.publishedPricing?.source.url).toBe(
       'https://fal.ai/models/bytedance/seedance-2.0/us/text-to-video',
     );
@@ -148,16 +150,6 @@ describe('informational provider tariffs', () => {
         0,
       );
       for (const resolution of route.resolutions) {
-        if (
-          route.modelId === 'fal/flux-3-max-video' &&
-          (resolution === '2K' || resolution === '4K')
-        ) {
-          // 2K and 4K list rates on fal FLUX 3 Max Video are genuinely unitemized by the provider.
-          expect(
-            allRates.find((rate) => rate.resolution.toLowerCase() === resolution.toLowerCase()),
-          ).toBeUndefined();
-          continue;
-        }
         const matched = allRates.find(
           (rate) => rate.resolution.toLowerCase() === resolution.toLowerCase(),
         );
@@ -188,11 +180,9 @@ describe('informational provider tariffs', () => {
       const tableHtml = renderToStaticMarkup(
         createElement(ProviderTable, { model, routes, catalog }),
       );
-      if (model.id !== 'fal/flux-3-max-video') {
-        expect(tableHtml, `Unexpected unknown-price placeholder on ${model.id}`).not.toContain(
-          'unknown-price',
-        );
-      }
+      expect(tableHtml, `Unexpected unknown-price placeholder on ${model.id}`).not.toContain(
+        'unknown-price',
+      );
       expect(tableHtml, `Unexpected tariff-only non-dollar badge on ${model.id}`).not.toContain(
         'tariff-only',
       );

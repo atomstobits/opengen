@@ -1,0 +1,76 @@
+name: Daily Provider Pricing Audit
+on:
+  schedule:
+    # 09:00 PST / 10:00 PDT (17:00 UTC) daily
+    - cron: '0 17 * * *'
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: 'Optional comma-separated provider filter (leave blank for all 12 providers)'
+        required: false
+        type: string
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: daily-pricing-audit
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.repository == 'atomstobits/opengen'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Run live primary-source provider pricing audit
+        id: audit
+        env:
+          PROVIDER_FILTER: ${{ inputs.provider }}
+        run: |
+          args=(--json "$RUNNER_TEMP/pricing-audit.json" --markdown "$RUNNER_TEMP/pricing-audit.md" --fail-on-drift)
+          if [ -n "${PROVIDER_FILTER:-}" ]; then
+            args+=(--provider "$PROVIDER_FILTER")
+          fi
+          set +e
+          npm run pricing:audit -- "${args[@]}"
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/pricing-audit.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "exit_code=$rc" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: provider-pricing-audit
+          path: |
+            ${{ runner.temp }}/pricing-audit.json
+            ${{ runner.temp }}/pricing-audit.md
+          if-no-files-found: error
+          retention-days: 14
+      - name: Open or update pricing-drift issue when drift is detected
+        if: steps.audit.outputs.exit_code == '2'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh label create pricing-drift --repo "$REPO" --color B60205 --description "Automated daily provider pricing drift alert" --force || true
+          existing=$(gh issue list --repo "$REPO" --label pricing-drift --state open --json number --jq '.[0].number // empty')
+          body_file="$RUNNER_TEMP/pricing-issue.md"
+          {
+            cat "$RUNNER_TEMP/pricing-audit.md"
+            echo ""
+            echo "Workflow run: $RUN_URL"
+          } > "$body_file"
+          if [ -n "$existing" ]; then
+            gh issue edit "$existing" --repo "$REPO" --body-file "$body_file"
+            gh issue comment "$existing" --repo "$REPO" --body "Daily pricing audit detected drift again. Updated issue body from $RUN_URL."
+          else
+            gh issue create --repo "$REPO" --title "Daily pricing audit detected provider rate drift" --label pricing-drift --body-file "$body_file"
+          fi
+      - name: Fail job if audit errored unexpectedly
+        if: steps.audit.outputs.exit_code != '0' && steps.audit.outputs.exit_code != '2'
+        run: exit 1
