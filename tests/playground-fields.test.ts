@@ -414,8 +414,8 @@ describe('atomic compound field edits', () => {
       operation: 'text-to-video',
       routes: catalog.routes,
     });
-    expect(happyWanCompat.totalEligible).toBe(5);
-    expect(happyWanCompat.byField.watermark?.supportedCount).toBe(4);
+    expect(happyWanCompat.totalEligible).toBe(4);
+    expect(happyWanCompat.byField.watermark?.supportedCount).toBe(3);
     expect(happyWanCompat.byField.watermark?.supportedRouteIds).not.toContain(
       'fal-undisclosed/alibaba-happy-wan',
     );

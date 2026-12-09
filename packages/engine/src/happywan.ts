@@ -22,7 +22,7 @@ import { pollProviderJson, providerObject, submitProviderJson } from './provider
 import { createPublicPinnedFetch, type PublicResolver } from './public-network.js';
 import { providerProgress } from './execution-telemetry.js';
 
-const happyWanRegions = new Set(['ap-southeast-1', 'ap-northeast-1', 'us-east-1']);
+const happyWanRegions = new Set(['ap-southeast-1', 'us-east-1']);
 const happyWanModels = new Set(['happywan', 'happywan-prime']);
 const ratios = new Set(['21:9', '16:9', '4:3', '1:1', '3:4', '9:16']);
 
@@ -74,7 +74,7 @@ export function createHappyWanAdapter(
       !happyWanRegions.has(deployment.endpointRegion) ||
       deployment.id !== `alibaba-model-studio-${deployment.endpointRegion}`
     ) {
-      return 'HappyWan is supported only on Singapore, Tokyo, and Virginia Model Studio deployments.';
+      return 'HappyWan is supported only on Singapore and Virginia Model Studio deployments.';
     }
     const upstream = resolveRouteUpstreamModelId(route, input.operation);
     if (!isHappyWanModel(upstream)) return 'Unsupported HappyWan model.';

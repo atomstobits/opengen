@@ -753,9 +753,9 @@ const published: Record<string, PublishedPricing> = {
       ];
     }),
   ),
-  // Alibaba Model Studio regional HappyWan & HappyWan Prime offerings across OpenGen's supported Model Studio regions.
+  // Alibaba Model Studio regional HappyWan & HappyWan Prime offerings across Singapore and Virginia Model Studio deployments.
   ...Object.fromEntries(
-    ['ap-southeast-1', 'ap-northeast-1', 'us-east-1'].flatMap((code) => {
+    ['ap-southeast-1', 'us-east-1'].flatMap((code) => {
       const sg = code === 'ap-southeast-1';
       const std = sg ? [50_000, 100_000, 200_000] : [41_256, 82_513, 165_025];
       const prm = sg ? [68_000, 140_000, 280_000] : [63_600, 127_199, 254_399];
