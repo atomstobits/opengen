@@ -1149,9 +1149,7 @@ test('series pages surface headline price in hero, lead straight into variant ta
   page,
 }) => {
   await page.goto('/bytedance/seedance-2.5');
-  await expect(page).toHaveTitle(
-    'Seedance 2.5 API Pricing: From ≈$0.07/s, Up to 53% Off | OpenGen',
-  );
+  await expect(page).toHaveTitle('Seedance 2.5 API & MCP: From ≈$0.07/s, Up to 53% Off | OpenGen');
   await expect(page.getByTestId('series-pricing-summary')).toHaveCount(0);
   const heroPrice = page.getByTestId('series-hero-price');
   await expect(heroPrice).toBeVisible();
@@ -1172,7 +1170,9 @@ test('series pages surface headline price in hero, lead straight into variant ta
   // Verify zero horizontal page overflow at 390px mobile width on multi-region Alibaba Wan 3.0.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/alibaba/wan-3.0');
-  await expect(page).toHaveTitle('Wan 3.0 API Pricing: From $0.033/s, Up to 35% Off | OpenGen');
+  await expect(page).toHaveTitle(
+    'Wan 3.0 API & MCP Pricing: From $0.033/s, Up to 35% Off | OpenGen',
+  );
   await expect(page.getByTestId('series-pricing-summary')).toHaveCount(0);
   await expect(page.getByTestId('series-hero-price')).toContainText('From $0.033/s');
   await expect(page.getByTestId('series-about-pricing-summary')).toContainText(
