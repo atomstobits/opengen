@@ -808,7 +808,8 @@ describe('November 2026 frontier models & provider routes', () => {
         references: [{ type: 'video', asset: { url: 'https://example.com/in.mp4' } }],
       },
     });
-    expect(bpQuoteVideoIn).toBeNull();
+    // Conservative video-input token bound (>= published 5s output + 30s input max of $3.25)
+    expect(bpQuoteVideoIn).toBeGreaterThanOrEqual(3_250_000);
 
     const bpBodies: Record<string, unknown>[] = [];
     const byteplus = createBytePlusAdapter({

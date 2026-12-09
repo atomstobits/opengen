@@ -17,7 +17,7 @@ agentPrompt: |
 keywords: [reference-to-video API, consistent video, HappyHorse 1.1, Kling 4.0, OpenGen]
 schemaType: HowTo
 supportedOperation: reference-to-video
-reviewedAt: 2026-12-02
+reviewedAt: 2026-12-08
 mcpTopic: generation
 ---
 
@@ -169,8 +169,8 @@ opengen upload /absolute/path/character-side.png --media-type image/png
 
 Order your uploaded references inside `input.references`, run `POST /v1/pricing/estimate`, and review route eligibility before submitting.
 
-> [!IMPORTANT]
-> On `alibaba-model-studio-ap-southeast-1/alibaba-happy-horse-1.1`, managed `reference-to-video` quotes are currently comparison-only (`selectedRouteId: null`). The executable example below uses `"billing": "byok"` with your connected Alibaba Model Studio credential (omit `maxCostMicros`, since BYOK bills your own provider account directly). For managed credit reservations on `reference-to-video`, inspect qualified routes on [Seedance 2.5](/bytedance/seedance-2.5) (`byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5`).
+> [!NOTE]
+> Managed `reference-to-video` requests work across all executable routes (including [HappyHorse 1.1](/alibaba/happy-horse-1.1), [HappyWan](/alibaba/happy-wan), [Seedance 2.5](/bytedance/seedance-2.5), [Kling 4.0](/kling/kling-4.0), and [Wan 3.0](/alibaba/wan-3.0)). OpenGen reserves a conservative upper bound (tightened automatically when uploaded video references expose container duration), settles against authoritative provider billing, and releases any unused hold. Switch `"billing"` to `"byok"` if you prefer to bill your connected provider account directly.
 
 ```bash tab="cURL"
 set -eu
@@ -206,7 +206,7 @@ cat <<'JSON' > r2v-request.json
     "audio": true
   },
   "routeId": "alibaba-model-studio-ap-southeast-1/alibaba-happy-horse-1.1",
-  "billing": "byok"
+  "billing": "managed"
 }
 JSON
 chmod 600 r2v-request.json
@@ -247,7 +247,7 @@ curl --fail-with-body \
       "audio": true
     },
     "routeId": "alibaba-model-studio-ap-southeast-1/alibaba-happy-horse-1.1",
-    "billing": "byok"
+    "billing": "managed"
   }
 }
 ```
@@ -258,7 +258,7 @@ opengen pricing estimate --input r2v-request.json
 
 ### Submit once after reviewing the estimate
 
-Run this step only after reviewing the estimate output above and confirming `selectedRouteId`, `workspaceEligibility`, and your BYOK billing payer.
+Run this step only after reviewing the estimate output above and confirming `selectedRouteId`, `workspaceEligibility`, and your spend ceiling.
 
 ```bash tab="cURL"
 set -eu
@@ -300,7 +300,7 @@ const r2vPayload = {
     audio: true,
   },
   routeId: 'alibaba-model-studio-ap-southeast-1/alibaba-happy-horse-1.1',
-  billing: 'byok',
+  billing: 'managed',
 } as const;
 
 const auth = {
@@ -367,7 +367,7 @@ r2v_payload = {
         "audio": True,
     },
     "routeId": "alibaba-model-studio-ap-southeast-1/alibaba-happy-horse-1.1",
-    "billing": "byok",
+    "billing": "managed",
 }
 
 with httpx.Client(timeout=45.0) as client:
@@ -425,7 +425,7 @@ with httpx.Client(timeout=45.0) as client:
       "audio": true
     },
     "routeId": "alibaba-model-studio-ap-southeast-1/alibaba-happy-horse-1.1",
-    "billing": "byok"
+    "billing": "managed"
   }
 }
 ```
@@ -446,7 +446,7 @@ opengen generate --input r2v-request.json --idempotency-key "$IDEMPOTENCY_KEY" >
 
 ### Structured subject `elements` on Kling 4.0
 
-On [Kling 4.0](/kling/kling-4.0) (`kling/kling-4.0`), you can group multi-angle images (or a reference video) under named `input.elements` entries so the prompt can address each subject explicitly (using `"billing": "byok"` while managed `reference-to-video` quotes on `kling-ap-southeast-1/kling-kling-4.0` remain comparison-only):
+On [Kling 4.0](/kling/kling-4.0) (`kling/kling-4.0`), you can group multi-angle images (or a reference video) under named `input.elements` entries so the prompt can address each subject explicitly:
 
 ```json
 {
@@ -470,7 +470,7 @@ On [Kling 4.0](/kling/kling-4.0) (`kling/kling-4.0`), you can group multi-angle 
     "audio": true
   },
   "routeId": "kling-ap-southeast-1/kling-kling-4.0",
-  "billing": "byok"
+  "billing": "managed"
 }
 ```
 

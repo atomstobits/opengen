@@ -325,3 +325,220 @@ export function validateInputMedia(bytes: Uint8Array, mediaType: string) {
   const facts = inspectInputBytes(bytes, mediaType);
   return { mediaType: facts.mediaType, size: facts.byteLength, sha256: facts.sha256 };
 }
+
+function inspectMp4DurationSeconds(bytes: Buffer): number | null {
+  let boxes = 0;
+  let ambiguous = false;
+  let maxDurationSeconds = 0;
+
+  function record(duration: number) {
+    if (!Number.isFinite(duration) || duration <= 0 || duration > 3600) {
+      ambiguous = true;
+      return;
+    }
+    if (duration > maxDurationSeconds) maxDurationSeconds = duration;
+  }
+
+  function walk(start: number, end: number, depth: number, trackTimescale: number): boolean {
+    let offset = start;
+    let currentTimescale = trackTimescale;
+    while (offset < end) {
+      if (++boxes > 100_000 || offset + 8 > end) return false;
+      let size = bytes.readUInt32BE(offset);
+      let header = 8;
+      if (size === 1) {
+        if (offset + 16 > end) return false;
+        const extended = bytes.readBigUInt64BE(offset + 8);
+        if (extended > BigInt(maxInputBytes)) return false;
+        size = Number(extended);
+        header = 16;
+      } else if (size === 0) {
+        size = end - offset;
+      }
+      if (size < header || offset + size > end) return false;
+      const type = ascii(bytes, offset + 4, 4);
+      const bodyStart = offset + header;
+      const bodyEnd = offset + size;
+
+      // Fragmented MP4s may omit or under-report total duration in mvhd/stts; fail closed to null
+      // so managed quoting conservatively reserves up to the model's documented maximum clip length.
+      if (type === 'mvex' || type === 'moof') {
+        ambiguous = true;
+        return true;
+      }
+
+      if (type === 'mvhd') {
+        if (bodyEnd - bodyStart < 20) return false;
+        const version = bytes[bodyStart]!;
+        if (version === 0) {
+          const timescale = bytes.readUInt32BE(bodyStart + 12);
+          const duration = bytes.readUInt32BE(bodyStart + 16);
+          if (duration === 0xffffffff) {
+            ambiguous = true;
+          } else if (timescale > 0 && duration > 0) {
+            record(duration / timescale);
+          }
+        } else if (version === 1 && bodyEnd - bodyStart >= 32) {
+          const timescale = bytes.readUInt32BE(bodyStart + 20);
+          const rawDur = bytes.readBigUInt64BE(bodyStart + 24);
+          if (rawDur === 0xffffffffffffffffn) {
+            ambiguous = true;
+          } else if (timescale > 0 && rawDur > 0n) {
+            record(Number(rawDur) / timescale);
+          }
+        } else {
+          ambiguous = true;
+        }
+      } else if (type === 'mdhd') {
+        if (bodyEnd - bodyStart < 20) return false;
+        const version = bytes[bodyStart]!;
+        if (version === 0) {
+          const timescale = bytes.readUInt32BE(bodyStart + 12);
+          const duration = bytes.readUInt32BE(bodyStart + 16);
+          if (duration === 0xffffffff) {
+            ambiguous = true;
+          } else if (timescale > 0) {
+            currentTimescale = timescale;
+            if (duration > 0) record(duration / timescale);
+          }
+        } else if (version === 1 && bodyEnd - bodyStart >= 32) {
+          const timescale = bytes.readUInt32BE(bodyStart + 20);
+          const rawDur = bytes.readBigUInt64BE(bodyStart + 24);
+          if (rawDur === 0xffffffffffffffffn) {
+            ambiguous = true;
+          } else if (timescale > 0) {
+            currentTimescale = timescale;
+            if (rawDur > 0n) record(Number(rawDur) / timescale);
+          }
+        } else {
+          ambiguous = true;
+        }
+      } else if (type === 'stts' && currentTimescale > 0) {
+        if (bodyEnd - bodyStart < 8) return false;
+        const entryCount = bytes.readUInt32BE(bodyStart + 4);
+        if (entryCount > 100_000 || bodyStart + 8 + entryCount * 8 > bodyEnd) {
+          ambiguous = true;
+        } else {
+          let totalTicks = 0;
+          for (let i = 0; i < entryCount; i++) {
+            const sampleCount = bytes.readUInt32BE(bodyStart + 8 + i * 8);
+            const sampleDelta = bytes.readUInt32BE(bodyStart + 12 + i * 8);
+            totalTicks += sampleCount * sampleDelta;
+          }
+          if (totalTicks > 0) record(totalTicks / currentTimescale);
+        }
+      } else if (['moov', 'trak', 'mdia', 'minf', 'stbl'].includes(type)) {
+        if (depth >= 6) {
+          ambiguous = true;
+          return true;
+        }
+        if (!walk(bodyStart, bodyEnd, depth + 1, type === 'trak' ? 0 : currentTimescale))
+          return false;
+      }
+      offset = bodyEnd;
+    }
+    return offset === end;
+  }
+
+  if (!walk(0, bytes.length, 0, 0) || ambiguous || maxDurationSeconds <= 0) return null;
+  return maxDurationSeconds;
+}
+
+function inspectWebmDurationSeconds(bytes: Buffer): number | null {
+  function vint(
+    offset: number,
+    id: boolean,
+  ): { value: number; length: number; unknown: boolean } | null {
+    const first = bytes[offset];
+    if (!first) return null;
+    let length = 1;
+    let mask = 0x80;
+    while (!(first & mask)) {
+      length++;
+      mask >>= 1;
+    }
+    if (length > (id ? 4 : 8) || offset + length > bytes.length) return null;
+    let value = BigInt(id ? first : first & (mask - 1));
+    for (let i = 1; i < length; i++) value = (value << 8n) | BigInt(bytes[offset + i]!);
+    const unknown = !id && value === (1n << BigInt(7 * length)) - 1n;
+    if (!unknown && value > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+    return { value: unknown ? 0 : Number(value), length, unknown };
+  }
+
+  let timestampScaleNs = 1_000_000;
+  let rawDuration: number | null = null;
+  let maxClusterTimestamp = 0;
+  let segmentCount = 0;
+  let count = 0;
+
+  function readUintBE(start: number, end: number): number | null {
+    const len = end - start;
+    if (len < 1 || len > 8) return null;
+    let value = 0n;
+    for (let i = start; i < end; i++) value = (value << 8n) | BigInt(bytes[i]!);
+    return value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : null;
+  }
+
+  function walk(start: number, end: number, depth: number): boolean {
+    let offset = start;
+    while (offset < end) {
+      if (++count > 100_000) return false;
+      const id = vint(offset, true);
+      if (!id) return false;
+      const size = vint(offset + id.length, false);
+      if (!size) return false;
+      const content = offset + id.length + size.length;
+      const next = size.unknown ? end : content + size.value;
+      if (next > end) return false;
+
+      if (id.value === 0x18538067 && depth === 0) {
+        segmentCount++;
+        if (segmentCount > 1 || !walk(content, next, depth + 1)) return false;
+      } else if (id.value === 0x1549a966 && depth === 1) {
+        if (!walk(content, next, depth + 1)) return false;
+      } else if (id.value === 0x1f43b675 && depth === 1) {
+        if (!walk(content, next, depth + 1)) return false;
+      } else if (id.value === 0x2ad7b1 && depth === 2) {
+        const scale = readUintBE(content, next);
+        if (scale === null || scale <= 0) return false;
+        timestampScaleNs = scale;
+      } else if (id.value === 0x4489 && depth === 2) {
+        const len = next - content;
+        if (len === 4) rawDuration = bytes.readFloatBE(content);
+        else if (len === 8) rawDuration = bytes.readDoubleBE(content);
+        else return false;
+      } else if (id.value === 0xe7 && depth === 2) {
+        const ts = readUintBE(content, next);
+        if (ts === null) return false;
+        if (ts > maxClusterTimestamp) maxClusterTimestamp = ts;
+      }
+      offset = next;
+    }
+    return offset === end;
+  }
+
+  if (bytes.length < 16 || bytes.readUInt32BE(0) !== 0x1a45dfa3 || !walk(0, bytes.length, 0))
+    return null;
+  if (rawDuration === null || !Number.isFinite(rawDuration) || rawDuration <= 0) return null;
+  // Fail closed if any Cluster timestamp meets or exceeds Info.Duration (spoofed/truncated header).
+  if (maxClusterTimestamp > 0 && maxClusterTimestamp >= rawDuration) return null;
+  const seconds = (rawDuration * timestampScaleNs) / 1_000_000_000;
+  return Number.isFinite(seconds) && seconds > 0 && seconds <= 3600 ? seconds : null;
+}
+
+/**
+ * Pure-JS, bounded container-header video duration probe used to tighten managed video-edit /
+ * video-extend / video-reference reservations once input bytes are frozen in private storage.
+ * Fails closed to `null` on fragmented, streaming, or ambiguous containers so quoting falls back
+ * safely to the model's documented maximum clip length.
+ */
+export function inspectInputVideoDurationSeconds(
+  value: Uint8Array,
+  mediaType: string,
+): number | null {
+  if (!value.byteLength || value.byteLength > maxInputBytes) return null;
+  const bytes = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+  if (mediaType === 'video/mp4') return inspectMp4DurationSeconds(bytes);
+  if (mediaType === 'video/webm') return inspectWebmDurationSeconds(bytes);
+  return null;
+}

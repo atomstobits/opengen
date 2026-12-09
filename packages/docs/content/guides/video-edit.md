@@ -17,7 +17,7 @@ agentPrompt: |
 keywords: [video-edit API, AI video editing, FLUX 3 Video, Grok Imagine Video, OpenGen]
 schemaType: HowTo
 supportedOperation: video-edit
-reviewedAt: 2026-12-02
+reviewedAt: 2026-12-08
 mcpTopic: generation
 ---
 
@@ -27,7 +27,7 @@ OpenGen `video-edit` transforms an existing private video clip (`input.sourceVid
 
 | Model                                                                                                     | Route(s) & verification scope                                                                                                                              | Required source                  | Forbidden / restricted fields on `video-edit`                                                                                                                                                                                                                   |
 | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [FLUX 3 Video](/bfl/flux-3-video) (`bfl/flux-3-video`)                                                    | `bfl-undisclosed/bfl-flux-3-video` (active BFL adapter; live-verified for `text-to-video` `720p`/`5s`, `video-edit` remains `documented`)                  | `sourceVideo` or `previousJobId` | Preserves source clip length (up to 15s), dimensions (downscales >720p to 720p), and audio; `duration`, `resolution`, `aspectRatio`, and `audio` are rejected. Published tariff: `$0.03/s`.                                                                     |
+| [FLUX 3 Video](/bfl/flux-3-video) (`bfl/flux-3-video`)                                                    | `fal-undisclosed/bfl-flux-3-video` (active fal `edit-video` adapter; `bfl-undisclosed/bfl-flux-3-video` does not execute `video-edit`)                     | `sourceVideo` or `previousJobId` | Preserves source clip length (up to 15s), dimensions (downscales >720p to 720p), and audio; `duration`, `resolution`, `aspectRatio`, and `audio` are rejected. Published BFL list tariff: `$0.03/s`.                                                            |
 | [Grok Imagine Video](/xai/grok-imagine-video?variant=xai%2Fgrok-imagine-video) (`xai/grok-imagine-video`) | `xai-undisclosed/xai-grok-imagine-video` (live-verified for `video-edit` at `720p`/`3s`; other durations/resolutions remain `documented`)                  | `sourceVideo` or `previousJobId` | Preserves source clip duration (`duration` is rejected); accepts `resolution` (`480p`/`720p`), `aspectRatio`, `audio`, and up to `7` image `references`.                                                                                                        |
 | [Kling 4.0](/kling/kling-4.0) (`kling/kling-4.0`)                                                         | `kling-ap-southeast-1/kling-kling-4.0`, `runway-undisclosed/kling-kling-4.0` (live-verified for `text-to-video` `720p`/`3s`; `video-edit` is `documented`) | `sourceVideo` or `previousJobId` | Accepts `prompt` (required), `duration`, `resolution`, `references`, and `elements`; `audio` is always on.                                                                                                                                                      |
 | [Gemini Omni 1.2 Flash](/google/gemini-omni-1.2-flash) (`google/gemini-omni-1.2-flash`)                   | Documented routes                                                                                                                                          | `sourceVideo` or `previousJobId` | Supports stateful `previousJobId` continuation pinned to the originating deployment and model version.                                                                                                                                                          |
@@ -159,8 +159,8 @@ opengen upload /absolute/path/source-clip.mp4 --media-type video/mp4
 
 Notice that `bfl/flux-3-video` on `video-edit` accepts only `prompt` and `sourceVideo` (plus optional `count`).
 
-> [!IMPORTANT]
-> Because `video-edit` pricing depends on the decoded duration and dimensions of `input.sourceVideo`, managed `video-edit` quotes on `bfl-undisclosed/bfl-flux-3-video` (and other `video-edit` routes in the current catalog) are **comparison-only** (`estimatedCostMicros: null`, `selectedRouteId: null`, reason `"Request price is not qualified; comparison only."`). To execute live `video-edit` jobs today, connect your own provider credential and submit with `"billing": "byok"` (your connected provider account is billed directly; omit `maxCostMicros`, since OpenGen cannot enforce a spend cap on direct BYOK charges).
+> [!NOTE]
+> Managed `video-edit` requests reserve a conservative upper bound based on the route's duration cap and tighten the hold automatically at submission when the uploaded MP4/WebM `sourceVideo` exposes a valid container duration, then settle against authoritative provider billing and release any unused hold. Switch `"billing"` to `"byok"` to bill your connected provider account directly.
 
 ```bash tab="cURL"
 set -eu
@@ -180,8 +180,8 @@ cat <<'JSON' > video-edit-request.json
       "assetKey": "inputs/YOUR_WORKSPACE/RETURNED_VIDEO_UUID.mp4"
     }
   },
-  "routeId": "bfl-undisclosed/bfl-flux-3-video",
-  "billing": "byok"
+  "routeId": "fal-undisclosed/bfl-flux-3-video",
+  "billing": "managed"
 }
 JSON
 chmod 600 video-edit-request.json
@@ -206,8 +206,8 @@ curl --fail-with-body \
         "assetKey": "inputs/YOUR_WORKSPACE/RETURNED_VIDEO_UUID.mp4"
       }
     },
-    "routeId": "bfl-undisclosed/bfl-flux-3-video",
-    "billing": "byok"
+    "routeId": "fal-undisclosed/bfl-flux-3-video",
+    "billing": "managed"
   }
 }
 ```
@@ -218,7 +218,7 @@ opengen pricing estimate --input video-edit-request.json
 
 ### Submit once after reviewing the estimate
 
-Run this step only after reviewing the estimate output above and confirming `selectedRouteId`, `workspaceEligibility`, and your BYOK billing payer.
+Run this step only after reviewing the estimate output above and confirming `selectedRouteId`, `workspaceEligibility`, and your spend ceiling.
 
 ```bash tab="cURL"
 set -eu
@@ -252,8 +252,8 @@ const editVideoPayload = {
       'Change the overcast sky to warm golden-hour sunlight and add gentle reflections on the wet pavement.',
     sourceVideo: { assetKey: reused.assetKey },
   },
-  routeId: 'bfl-undisclosed/bfl-flux-3-video',
-  billing: 'byok',
+  routeId: 'fal-undisclosed/bfl-flux-3-video',
+  billing: 'managed',
 } as const;
 
 const estRes = await fetch(`${origin}/v1/pricing/estimate`, {
@@ -305,8 +305,8 @@ edit_video_payload = {
         "prompt": "Change the overcast sky to warm golden-hour sunlight and add gentle reflections on the wet pavement.",
         "sourceVideo": {"assetKey": reused["assetKey"]},
     },
-    "routeId": "bfl-undisclosed/bfl-flux-3-video",
-    "billing": "byok",
+    "routeId": "fal-undisclosed/bfl-flux-3-video",
+    "billing": "managed",
 }
 
 with httpx.Client(timeout=45.0) as client:
@@ -352,8 +352,8 @@ with httpx.Client(timeout=45.0) as client:
         "assetKey": "inputs/YOUR_WORKSPACE/RETURNED_VIDEO_UUID.mp4"
       }
     },
-    "routeId": "bfl-undisclosed/bfl-flux-3-video",
-    "billing": "byok"
+    "routeId": "fal-undisclosed/bfl-flux-3-video",
+    "billing": "managed"
   }
 }
 ```
@@ -374,7 +374,7 @@ opengen generate --input video-edit-request.json --idempotency-key "$IDEMPOTENCY
 
 ### Reference-guided editing on Grok Imagine Video
 
-If you want to specify target resolution (`480p` or `720p`) or supply reference images alongside `sourceVideo`, use [Grok Imagine Video](/xai/grok-imagine-video?variant=xai%2Fgrok-imagine-video) (`xai/grok-imagine-video`, omitting `duration`, with `"billing": "byok"` since managed `video-edit` quotes are comparison-only):
+If you want to specify target resolution (`480p` or `720p`) or supply reference images alongside `sourceVideo`, use [Grok Imagine Video](/xai/grok-imagine-video?variant=xai%2Fgrok-imagine-video) (`xai/grok-imagine-video`, omitting `duration`):
 
 ```json
 {
@@ -397,7 +397,7 @@ If you want to specify target resolution (`480p` or `720p`) or supply reference 
     "aspectRatio": "source"
   },
   "routeId": "xai-undisclosed/xai-grok-imagine-video",
-  "billing": "byok"
+  "billing": "managed"
 }
 ```
 

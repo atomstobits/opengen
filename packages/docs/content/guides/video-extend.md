@@ -17,7 +17,7 @@ agentPrompt: |
 keywords: [video-extend API, video continuation, FLUX 3 Video, Gemini Omni 1.2, OpenGen]
 schemaType: HowTo
 supportedOperation: video-extend
-reviewedAt: 2026-12-02
+reviewedAt: 2026-12-08
 mcpTopic: generation
 ---
 
@@ -157,8 +157,8 @@ opengen upload /absolute/path/clip-to-extend.mp4 --media-type video/mp4
 
 Run `POST /v1/pricing/estimate` first to confirm route and duration eligibility before submitting.
 
-> [!IMPORTANT]
-> Because `video-extend` billing depends on source-video duration and extension rules, managed `video-extend` quotes on `bfl-undisclosed/bfl-flux-3-video` are currently **comparison-only** (`selectedRouteId: null`). The executable example below uses `"billing": "byok"` with your connected provider account (omit `maxCostMicros`, since OpenGen cannot cap direct BYOK provider charges).
+> [!NOTE]
+> Managed `video-extend` requests reserve a conservative upper bound covering the requested extension duration (and any source-video input billing, tightened automatically when uploaded clips expose container duration), then settle against authoritative provider billing and release any unused hold. Switch `"billing"` to `"byok"` to bill your connected provider account directly.
 
 ```bash tab="cURL"
 set -eu
@@ -183,7 +183,7 @@ cat <<'JSON' > video-extend-request.json
     "audio": true
   },
   "routeId": "bfl-undisclosed/bfl-flux-3-video",
-  "billing": "byok"
+  "billing": "managed"
 }
 JSON
 chmod 600 video-extend-request.json
@@ -213,7 +213,7 @@ curl --fail-with-body \
       "audio": true
     },
     "routeId": "bfl-undisclosed/bfl-flux-3-video",
-    "billing": "byok"
+    "billing": "managed"
   }
 }
 ```
@@ -224,7 +224,7 @@ opengen pricing estimate --input video-extend-request.json
 
 ### Submit once after reviewing the estimate
 
-Run this step only after reviewing the estimate output above and confirming `selectedRouteId`, `workspaceEligibility`, and your BYOK billing payer.
+Run this step only after reviewing the estimate output above and confirming `selectedRouteId`, `workspaceEligibility`, and your spend ceiling.
 
 ```bash tab="cURL"
 set -eu
@@ -263,7 +263,7 @@ const extendPayload = {
     audio: true,
   },
   routeId: 'bfl-undisclosed/bfl-flux-3-video',
-  billing: 'byok',
+  billing: 'managed',
 } as const;
 
 const estRes = await fetch(`${origin}/v1/pricing/estimate`, {
@@ -320,7 +320,7 @@ extend_payload = {
         "audio": True,
     },
     "routeId": "bfl-undisclosed/bfl-flux-3-video",
-    "billing": "byok",
+    "billing": "managed",
 }
 
 with httpx.Client(timeout=45.0) as client:
@@ -371,7 +371,7 @@ with httpx.Client(timeout=45.0) as client:
       "audio": true
     },
     "routeId": "bfl-undisclosed/bfl-flux-3-video",
-    "billing": "byok"
+    "billing": "managed"
   }
 }
 ```
@@ -392,7 +392,7 @@ opengen generate --input video-extend-request.json --idempotency-key "$IDEMPOTEN
 
 ### Stateful continuation with top-level `previousJobId`
 
-On stateful continuation models such as [Gemini Omni 1.2 Flash](/google/gemini-omni-1.2-flash) (`google/gemini-omni-1.2-flash`), you can omit `input.sourceVideo` and pass top-level `previousJobId` instead. OpenGen verifies workspace ownership and pins the continuation to the original model version and deployment (use `"billing": "byok"` while managed `video-extend` quotes remain comparison-only):
+On stateful continuation models such as [Gemini Omni 1.2 Flash](/google/gemini-omni-1.2-flash) (`google/gemini-omni-1.2-flash`), you can omit `input.sourceVideo` and pass top-level `previousJobId` instead. OpenGen verifies workspace ownership and pins the continuation to the original model version and deployment:
 
 ```json
 {
@@ -406,7 +406,7 @@ On stateful continuation models such as [Gemini Omni 1.2 Flash](/google/gemini-o
     "aspectRatio": "source"
   },
   "routeId": "google-undisclosed/google-gemini-omni-1.2-flash",
-  "billing": "byok"
+  "billing": "managed"
 }
 ```
 

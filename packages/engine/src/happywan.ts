@@ -293,41 +293,69 @@ export function createHappyWanAdapter(
         usage.SR === 480 || usage.SR === 720 || usage.SR === 1080
           ? `${usage.SR}p`
           : requestedResolution;
-      const rate = context.route.rates.find(
-        (entry) =>
-          entry.resolution.toLowerCase() === observedResolution &&
-          entry.unit === 'output-second' &&
-          (!entry.operation || entry.operation === context.input.operation),
-      );
+      const rate =
+        context.route.rates.find(
+          (entry) =>
+            entry.resolution.toLowerCase() === observedResolution &&
+            entry.unit === 'output-second' &&
+            (!entry.operation || entry.operation === context.input.operation),
+        ) ??
+        context.route.rates.find(
+          (entry) =>
+            entry.resolution.toLowerCase() === observedResolution &&
+            entry.unit === 'output-second' &&
+            entry.operation === 'text-to-video',
+        );
       const hasInputVideo = Boolean(
         context.input.input.sourceVideo ||
         (context.input.input.references ?? []).some((reference) => reference.type === 'video'),
       );
       let billedCostMicros: number | null = null;
-      if (!hasInputVideo && rate) {
+      if (rate) {
         const inputDuration = usage.input_video_duration;
         const outputDuration = usage.output_video_duration;
         const totalDuration = usage.duration;
-        const hasUnexpectedInputCharge =
-          inputDuration !== undefined &&
-          (typeof inputDuration !== 'number' ||
-            !Number.isFinite(inputDuration) ||
-            inputDuration !== 0);
-        if (!hasUnexpectedInputCharge) {
-          if (
-            typeof outputDuration === 'number' &&
-            Number.isFinite(outputDuration) &&
-            outputDuration >= 0
-          ) {
-            billedCostMicros = ceilMicros(outputDuration * rate.usdMicros);
-          } else if (
-            outputDuration === undefined &&
-            typeof totalDuration === 'number' &&
-            Number.isFinite(totalDuration) &&
-            totalDuration >= 0
-          ) {
-            billedCostMicros = ceilMicros(totalDuration * rate.usdMicros);
+        if (!hasInputVideo) {
+          const hasUnexpectedInputCharge =
+            inputDuration !== undefined &&
+            (typeof inputDuration !== 'number' ||
+              !Number.isFinite(inputDuration) ||
+              inputDuration !== 0);
+          if (!hasUnexpectedInputCharge) {
+            if (
+              typeof outputDuration === 'number' &&
+              Number.isFinite(outputDuration) &&
+              outputDuration >= 0
+            ) {
+              billedCostMicros = ceilMicros(outputDuration * rate.usdMicros);
+            } else if (
+              outputDuration === undefined &&
+              typeof totalDuration === 'number' &&
+              Number.isFinite(totalDuration) &&
+              totalDuration >= 0
+            ) {
+              billedCostMicros = ceilMicros(totalDuration * rate.usdMicros);
+            }
           }
+        } else if (
+          typeof outputDuration === 'number' &&
+          Number.isFinite(outputDuration) &&
+          outputDuration >= 0 &&
+          typeof inputDuration === 'number' &&
+          Number.isFinite(inputDuration) &&
+          inputDuration >= 0
+        ) {
+          const isPrime = context.route.upstreamModelId === 'happywan-prime';
+          const isSingapore = context.deployment.endpointRegion === 'ap-southeast-1';
+          const inputRate = isPrime
+            ? isSingapore
+              ? ({ '480p': 40_800, '720p': 84_000, '1080p': 168_000 }[observedResolution] ??
+                Math.ceil(rate.usdMicros * 0.6))
+              : Math.ceil(rate.usdMicros * 0.6)
+            : rate.usdMicros;
+          billedCostMicros = ceilMicros(
+            outputDuration * rate.usdMicros + inputDuration * inputRate,
+          );
         }
       }
       return {

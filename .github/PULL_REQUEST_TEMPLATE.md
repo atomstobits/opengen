@@ -14,6 +14,8 @@ Describe desktop/phone and agent/API steps relevant to the change, including fai
 
 Record changed exact variants/regions, price/source evidence, admission/settlement behavior or authorization boundaries. Leave a brief "None" when irrelevant.
 
+- [ ] **Managed billing always works:** Verified every added or modified executable REST API and MCP model, operation, resolution, and variable-input mode (edits, references, `sourceVideo`, `previousJobId`, `duration: "auto"`, masks, upscaling) supports `billing: "managed"` across `POST /v1/pricing/estimate`, `POST /v1/generations`, MCP `estimate_cost`/`generate`, and settlement with conservative upper-bound reservations and passing `npm run catalog:check` + `tests/managed-billing-coverage.test.ts` (no executable operation left BYOK-only; write "N/A — no execution/catalog/pricing changes" only when untouched)
+
 ## Docs, API & MCP consistency
 
 If this PR touches REST routes, OpenAPI, MCP tools, CLI commands, `@media-router/catalog` models/operations, or model pages, confirm all of the following (or write "N/A — no public API, MCP, CLI, or catalog surface changes"):

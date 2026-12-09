@@ -370,20 +370,31 @@ export function createBytePlusAdapter(
         );
       }
       const format = config.jpegOnly ? 'jpeg' : (context.input.input.outputFormat ?? 'png');
+      const baseObserved = observedImageCost(
+        context.route,
+        image,
+        object(body.usage).generated_images,
+        config.maxPixels,
+      );
+      let billedCostMicros: number | null = null;
+      if (baseObserved !== null) {
+        if (context.input.operation === 'text-to-image') {
+          billedCostMicros = baseObserved;
+        } else if (context.input.operation === 'image-edit') {
+          const refCount = referenceUrls(context.input).length;
+          const perInputImageMicros =
+            context.route.modelId === 'bytedance/seedream-5.5'
+              ? 8_000
+              : context.route.modelId === 'bytedance/seedream-5.0-pro'
+                ? 3_000
+                : 0;
+          billedCostMicros = baseObserved + refCount * perInputImageMicros;
+        }
+      }
       return {
         immediateResult: {
           status: 'succeeded',
-          // The qualified fixed-image tariff covers text generation only. Edit inputs
-          // have additional, unqualified billing and must remain pending reconciliation.
-          billedCostMicros:
-            context.input.operation === 'text-to-image'
-              ? observedImageCost(
-                  context.route,
-                  image,
-                  object(body.usage).generated_images,
-                  config.maxPixels,
-                )
-              : null,
+          billedCostMicros,
           outputs: [
             {
               url: image.url,

@@ -23,18 +23,20 @@ const qwenTierMaxPixels: Record<string, number> = {
 };
 
 /**
- * Exact Alibaba Model Studio Qwen Image text-to-image settlement from returned usage
- * multiplied by the job's frozen regional route rate. Fail-closed on edits, custom sizes,
- * thinking mode, missing/mismatched usage, oversized dimensions, or missing route tariff.
+ * Exact Alibaba Model Studio Qwen Image settlement from returned usage multiplied by the job's
+ * frozen regional route rate (plus per-input-image surcharge on qwen-image-3.0-pro edits).
+ * Fail-closed on custom sizes, thinking mode, missing/mismatched usage, oversized dimensions,
+ * or missing route tariff.
  */
 export function observedQwenImageCostMicros(
   context: Pick<AdapterContext, 'input' | 'route'>,
   body: Record<string, unknown>,
 ): number | null {
-  if (context.input.operation !== 'text-to-image') return null;
+  if (context.input.operation !== 'text-to-image' && context.input.operation !== 'image-edit')
+    return null;
   const args = context.input.input;
   if (args.size || args.thinking === true) return null;
-  const tier = (args.resolution ?? '').toUpperCase();
+  const tier = (args.resolution ?? '1K').toUpperCase();
   const maxPixels = qwenTierMaxPixels[tier];
   if (!maxPixels) return null;
   const rate = context.route.rates.find(
@@ -63,7 +65,15 @@ export function observedQwenImageCostMicros(
     )
       return null;
   }
-  const total = rate.usdMicros * rawCount;
+  const refImages =
+    context.input.operation === 'image-edit'
+      ? (args.references ?? []).filter((ref) => ref.type === 'image').length
+      : 0;
+  if (context.input.operation === 'image-edit' && refImages < 1) return null;
+  const isSingapore = context.route.deploymentId === 'alibaba-model-studio-ap-southeast-1';
+  const perInputImageMicros =
+    context.route.upstreamModelId === 'qwen-image-3.0-pro' ? (isSingapore ? 3_000 : 2_750) : 0;
+  const total = rate.usdMicros * rawCount + refImages * perInputImageMicros;
   return Number.isSafeInteger(total) && total >= 0 ? total : null;
 }
 

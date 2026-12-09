@@ -502,12 +502,21 @@ export function createAlibabaAdapter(
       }
       const usage = object(body.usage);
       const duration = usage.duration;
-      const rate = context.route.rates.find(
-        (rate) =>
-          rate.resolution.toLowerCase() === (context.input.input.resolution ?? '').toLowerCase() &&
-          rate.unit === 'output-second' &&
-          (!rate.operation || rate.operation === context.input.operation),
-      );
+      const rate =
+        context.route.rates.find(
+          (rate) =>
+            rate.resolution.toLowerCase() ===
+              (context.input.input.resolution ?? '').toLowerCase() &&
+            rate.unit === 'output-second' &&
+            (!rate.operation || rate.operation === context.input.operation),
+        ) ??
+        context.route.rates.find(
+          (rate) =>
+            rate.resolution.toLowerCase() ===
+              (context.input.input.resolution ?? '').toLowerCase() &&
+            rate.unit === 'output-second' &&
+            rate.operation === 'text-to-video',
+        );
       const billedCostMicros =
         !(context.input.input.references ?? []).some((reference) => reference.type === 'video') &&
         typeof duration === 'number' &&

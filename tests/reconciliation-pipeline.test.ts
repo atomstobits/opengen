@@ -538,7 +538,25 @@ describe('Alibaba Qwen Image usage settlement (unit & adapter fixtures)', () => 
       ),
     ).toBe(68_761);
 
-    // Fail-closed: image-edit, thinking, custom size, count != 1, missing usage, empty rates
+    // Valid image-edit with 1 reference image on Singapore 2K qwen-image-3.0-pro adds $0.003 input image surcharge
+    expect(
+      observedQwenImageCostMicros(
+        {
+          ...baseCtx,
+          input: {
+            ...baseCtx.input,
+            operation: 'image-edit',
+            input: {
+              ...baseCtx.input.input,
+              references: [{ type: 'image', asset: { url: 'https://media.example.com/in.png' } }],
+            },
+          },
+        },
+        { usage: { image_count: 1, width: 2048, height: 1152 } },
+      ),
+    ).toBe(78_000);
+
+    // Fail-closed: image-edit without references, thinking, custom size, count != 1, missing usage, empty rates
     expect(
       observedQwenImageCostMicros(
         { ...baseCtx, input: { ...baseCtx.input, operation: 'image-edit' } },

@@ -108,6 +108,7 @@ export function createGoogleMediaAdapter(
     supportedOperations: [
       'text-to-image',
       'image-edit',
+      'image-upscale',
       'text-to-video',
       'image-to-video',
       'reference-to-video',

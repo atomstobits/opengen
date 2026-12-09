@@ -17,7 +17,7 @@ agentPrompt: |
 keywords: [image-edit API, AI image editing, inpainting mask, GPT Image 2, Seedream, OpenGen]
 schemaType: HowTo
 supportedOperation: image-edit
-reviewedAt: 2026-12-02
+reviewedAt: 2026-12-08
 mcpTopic: generation
 ---
 
@@ -157,8 +157,8 @@ opengen upload /absolute/path/ceramic-mug.png --media-type image/png
 
 Pass uploaded images in `input.references` as `{ "type": "image", "asset": { "assetKey": "..." } }`. Image operations never use video-frame fields (`firstFrame` or `lastFrame`).
 
-> [!IMPORTANT]
-> Because image-edit billing varies with input-image tokens and dimensions, managed `image-edit` estimates on `openai-undisclosed/openai-gpt-image-2` are currently comparison-only (`selectedRouteId: null`). To execute live `image-edit` jobs today, connect your own provider credential and submit with `"billing": "byok"` (your connected provider account is billed directly; omit `maxCostMicros`, since OpenGen does not cap direct BYOK charges).
+> [!NOTE]
+> Managed `image-edit` requests reserve a conservative upper bound covering prompt, input-image, optional mask, and output tokens (or per-reference surcharges on flat-rate providers), then settle against actual provider billing and release any unused credit hold automatically. Run `POST /v1/pricing/estimate` first to review `recommendedMaxCostMicros` (or pass `"billing": "byok"` to bill your connected provider account directly).
 
 ```bash tab="cURL"
 set -eu
@@ -187,7 +187,7 @@ cat <<'JSON' > edit-request.json
     "outputFormat": "png"
   },
   "routeId": "openai-undisclosed/openai-gpt-image-2",
-  "billing": "byok"
+  "billing": "managed"
 }
 JSON
 chmod 600 edit-request.json
@@ -221,7 +221,7 @@ curl --fail-with-body \
       "outputFormat": "png"
     },
     "routeId": "openai-undisclosed/openai-gpt-image-2",
-    "billing": "byok"
+    "billing": "managed"
   }
 }
 ```
@@ -232,7 +232,7 @@ opengen pricing estimate --input edit-request.json
 
 ### Submit once after reviewing the estimate
 
-Run this step only after reviewing the estimate output above and confirming `selectedRouteId`, `workspaceEligibility` (`policyAllowed: true`, `hasActiveBillingHold: false`, `executableCandidateCount > 0`, `blockers: []`), and your BYOK billing payer.
+Run this step only after reviewing the estimate output above and confirming `selectedRouteId`, `workspaceEligibility` (`policyAllowed: true`, `hasActiveBillingHold: false`, `executableCandidateCount > 0`, `sufficientBalance: true`, `blockers: []`), and your spend ceiling.
 
 ```bash tab="cURL"
 set -eu
@@ -276,7 +276,7 @@ const editPayload = {
     outputFormat: 'png',
   },
   routeId: 'openai-undisclosed/openai-gpt-image-2',
-  billing: 'byok',
+  billing: 'managed',
 } as const;
 
 const headers = {
@@ -343,7 +343,7 @@ edit_payload = {
         "outputFormat": "png",
     },
     "routeId": "openai-undisclosed/openai-gpt-image-2",
-    "billing": "byok",
+    "billing": "managed",
 }
 
 with httpx.Client(timeout=45.0) as client:
@@ -396,7 +396,7 @@ with httpx.Client(timeout=45.0) as client:
       "outputFormat": "png"
     },
     "routeId": "openai-undisclosed/openai-gpt-image-2",
-    "billing": "byok",
+    "billing": "managed",
     "waitMs": 20000
   }
 }
@@ -418,7 +418,7 @@ opengen generate --input edit-request.json --idempotency-key "$IDEMPOTENCY_KEY" 
 
 ### Adding an optional inpainting mask
 
-On mask-capable variants (`openai/gpt-image-2`, `openai/gpt-image-2.5-*`, `openai/gpt-image-2.6-*`), upload a second workspace-private PNG mask and attach it under `input.mask` alongside at least one `image` entry in `input.references` (using `"billing": "byok"` since managed `image-edit` quotes are currently comparison-only):
+On mask-capable variants (`openai/gpt-image-2`, `openai/gpt-image-2.5-*`, `openai/gpt-image-2.6-*`), upload a second workspace-private PNG mask and attach it under `input.mask` alongside at least one `image` entry in `input.references`:
 
 ```json
 {
@@ -442,7 +442,7 @@ On mask-capable variants (`openai/gpt-image-2`, `openai/gpt-image-2.5-*`, `opena
     "outputFormat": "png"
   },
   "routeId": "openai-undisclosed/openai-gpt-image-2",
-  "billing": "byok"
+  "billing": "managed"
 }
 ```
 

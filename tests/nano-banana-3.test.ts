@@ -319,7 +319,7 @@ describe('Google Nano Banana 3 onboarding (catalog, contracts, pricing, adapters
     });
     expect(boundedTokenEstimate(googleRoute, req1kMin)?.estimatedCostMicros).toBe(49_062);
 
-    // Upscale and image-edit remain unpriced for managed quotes
+    // Upscale and image-edit produce conservative bounded max-token quotes on Google, fal, and Pika
     const upscaleReq = parseGenerationRequest({
       modelId: 'google/nano-banana-3',
       operation: 'image-upscale',
@@ -328,7 +328,8 @@ describe('Google Nano Banana 3 onboarding (catalog, contracts, pricing, adapters
         resolution: '4K',
       },
     });
-    expect(boundedTokenEstimate(googleRoute, upscaleReq)).toBeNull();
+    // 4K upscale: (64 framing + 3,000 image input) * 1,500n + 2,048 * 7,500n + 3,780 * 30,000n = 133,356 micros
+    expect(boundedTokenEstimate(googleRoute, upscaleReq)?.estimatedCostMicros).toBe(133_356);
 
     // Observed Google Interactions usage math at 8K:
     // 250 input ($1.50/1M = 375,000n) + 1,000 thought ($7.50/1M = 7,500,000n) + 11,340 image ($30/1M = 340,200,000n)

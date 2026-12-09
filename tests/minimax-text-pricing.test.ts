@@ -79,9 +79,14 @@ describe('native MiniMax H3 text-only tariffs', () => {
     expect(quote(input).selectedRouteId).toBeNull();
   });
 
-  it.each(['minimax/h3', 'minimax/h3-highspeed', 'minimax/h3-lite', 'minimax/h3-max'])(
-    'does not extend %s output-only pricing to frames, references or extra modes',
-    (modelId) => {
+  it.each([
+    ['minimax/h3', 400_000],
+    ['minimax/h3-highspeed', 300_000],
+    ['minimax/h3-lite', 200_000],
+    ['minimax/h3-max', 400_000],
+  ] as const)(
+    'quotes %s managed bounds for frames, references, and extra modes while keeping flat route.rates scoped to text-to-video',
+    (modelId, expectedBaseMicros) => {
       const input = request(modelId, '768p', 5);
       const asset = { url: 'https://media.example.com/input.png' };
       const candidates: GenerateInput[] = [
@@ -99,9 +104,20 @@ describe('native MiniMax H3 text-only tariffs', () => {
       ];
       for (const candidate of candidates) {
         const result = quoted(candidate);
-        expect(result.selectedRouteId).toBeNull();
-        expect(result.candidates[0]!.estimatedCostMicros).toBeNull();
+        expect(result.selectedRouteId).toBe(input.routeId);
+        expect(result.candidates[0]!.estimatedCostMicros).toBe(expectedBaseMicros);
       }
+      // Extra reference images beyond the free quota add per-image surcharges
+      const manyRefs = quoted({
+        ...input,
+        operation: 'reference-to-video',
+        input: {
+          ...input.input,
+          references: Array.from({ length: 6 }, () => ({ type: 'image' as const, asset })),
+        },
+      });
+      expect(manyRefs.selectedRouteId).toBe(input.routeId);
+      expect(manyRefs.reservationMicros).toBeGreaterThan(expectedBaseMicros);
       expect(nativeRoute(modelId).rates.every((rate) => rate.operation === 'text-to-video')).toBe(
         true,
       );

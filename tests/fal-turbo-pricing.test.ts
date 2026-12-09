@@ -41,33 +41,43 @@ describe('fal H3 Max Turbo scoped standard tariff', () => {
     },
   );
   it.each([true, 'balanced', 'quality'] as const)(
-    'keeps unqualified expansion %s unpriced',
+    'reserves a conservative +1s headroom bound for expansion %s',
     (promptExpansion) => {
       const result = quote({ ...input, input: { ...input.input, promptExpansion } }, options);
-      expect(result.selectedRouteId).toBeNull();
-      expect(result.candidates[0]!.estimatedCostMicros).toBeNull();
+      expect(result.selectedRouteId).toBe(routeId);
+      // 5s + 1s over-generation headroom at $0.025/s = $0.15
+      expect(result.candidates[0]!.estimatedCostMicros).toBe(150_000);
     },
   );
-  it('does not extend the output tariff to target audio, frames or reference operations', () => {
+  it('reserves conservative managed bounds for target audio, frames, and higher-tier reference operations without mutating flat text rates', () => {
     const asset = { url: 'https://media.example.com/input' };
-    const requests: GenerateInput[] = [
-      { ...input, input: { ...input.input, targetAudio: asset } },
+    const audioQuote = quote({ ...input, input: { ...input.input, targetAudio: asset } }, options);
+    expect(audioQuote.selectedRouteId).toBe(routeId);
+    expect(audioQuote.reservationMicros).toBe(150_000);
+
+    const i2vQuote = quote(
       {
         ...input,
         operation: 'image-to-video',
         input: { ...input.input, firstFrame: asset, aspectRatio: 'source' },
       },
+      options,
+    );
+    expect(i2vQuote.selectedRouteId).toBe(routeId);
+    expect(i2vQuote.reservationMicros).toBe(150_000);
+
+    // Reference-to-video uses the higher $0.05/s 480p base tier (6s * $0.05 = $0.30)
+    const r2vQuote = quote(
       {
         ...input,
         operation: 'reference-to-video',
         input: { ...input.input, references: [{ type: 'image', asset }] },
       },
-    ];
-    for (const request of requests) {
-      const result = quote(request, options);
-      expect(result.selectedRouteId).toBeNull();
-      expect(result.candidates[0]!.estimatedCostMicros).toBeNull();
-    }
+      options,
+    );
+    expect(r2vQuote.selectedRouteId).toBe(routeId);
+    expect(r2vQuote.reservationMicros).toBe(300_000);
+
     const route = catalog.routes.find((value) => value.id === routeId)!;
     expect(route.operations).toEqual(['text-to-video', 'image-to-video', 'reference-to-video']);
     expect(route.rates.every((rate) => rate.operation === 'text-to-video')).toBe(true);

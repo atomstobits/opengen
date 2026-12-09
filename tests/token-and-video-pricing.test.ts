@@ -64,8 +64,9 @@ describe('fal H3 Max and xAI Grok Imagine Video 1.5 scoped text-to-video tariffs
       },
       { executableRouteIds: [routeId] },
     );
-    expect(expanded.selectedRouteId).toBeNull();
-    expect(expanded.candidates[0]!.estimatedCostMicros).toBeNull();
+    expect(expanded.selectedRouteId).toBe(routeId);
+    // Conservative +1s headroom above the base 5s tariff
+    expect(expanded.candidates[0]!.estimatedCostMicros).toBe(expected + expected / 5);
   });
 
   it.each([
@@ -112,7 +113,7 @@ describe('fal H3 Max and xAI Grok Imagine Video 1.5 scoped text-to-video tariffs
       700_000,
     ],
   ] as const)(
-    'quotes %s (%s) at %s for %ss and keeps media-input operations unpriced',
+    'quotes %s (%s) at %s for %ss and adds +$0.01 input-image fee for image-to-video',
     (modelId, routeId, resolution, duration, expected) => {
       const textResult = quote(
         {
@@ -143,8 +144,8 @@ describe('fal H3 Max and xAI Grok Imagine Video 1.5 scoped text-to-video tariffs
         },
         { executableRouteIds: [routeId] },
       );
-      expect(frameResult.selectedRouteId).toBeNull();
-      expect(frameResult.candidates[0]!.estimatedCostMicros).toBeNull();
+      expect(frameResult.selectedRouteId).toBe(routeId);
+      expect(frameResult.candidates[0]!.estimatedCostMicros).toBe(expected + 10_000);
     },
   );
 
@@ -208,39 +209,40 @@ describe('OpenAI GPT Image 2 and 2.5 bounded max-token quotes and exact usage se
     },
   );
 
-  it('keeps OpenAI image-edit, custom pixel size and unsupported 4K square unpriced', () => {
+  it('quotes OpenAI image-edit and custom pixel size conservatively while keeping unsupported 4K square unpriced', () => {
     const route = catalog.routes.find(
       (entry) => entry.modelId === 'openai/gpt-image-2' && entry.adapter === 'openai',
     )!;
     const options = { executableRouteIds: [route.id] };
 
-    expect(
-      quote(
-        {
-          modelId: route.modelId,
-          routeId: route.id,
-          operation: 'image-edit',
-          input: {
-            prompt: 'Edit sky.',
-            resolution: '1K',
-            references: [{ type: 'image', asset: { url: 'https://media.example.com/ref.png' } }],
-          },
+    const editQuote = quote(
+      {
+        modelId: route.modelId,
+        routeId: route.id,
+        operation: 'image-edit',
+        input: {
+          prompt: 'Edit sky.',
+          resolution: '1K',
+          references: [{ type: 'image', asset: { url: 'https://media.example.com/ref.png' } }],
         },
-        options,
-      ).selectedRouteId,
-    ).toBeNull();
+      },
+      options,
+    );
+    expect(editQuote.selectedRouteId).toBe(route.id);
+    // 1K medium text + 4,096 image input tokens ($0.032768) + 2,500 output tokens ($0.075)
+    expect(editQuote.reservationMicros).toBeGreaterThan(107_000);
 
-    expect(
-      quote(
-        {
-          modelId: route.modelId,
-          routeId: route.id,
-          operation: 'text-to-image',
-          input: { prompt: 'Custom box.', size: { width: 1024, height: 1024 } },
-        },
-        options,
-      ).selectedRouteId,
-    ).toBeNull();
+    const customSizeQuote = quote(
+      {
+        modelId: route.modelId,
+        routeId: route.id,
+        operation: 'text-to-image',
+        input: { prompt: 'Custom box.', size: { width: 1024, height: 1024 } },
+      },
+      options,
+    );
+    expect(customSizeQuote.selectedRouteId).toBe(route.id);
+    expect(customSizeQuote.reservationMicros).toBeGreaterThan(75_000);
 
     expect(
       quote(
@@ -382,23 +384,24 @@ describe('Google Nano Banana 2.1 and Gemini Omni 1.1 Flash bounded max-token quo
     expect(omniQuote.selectedRouteId).toBe(omniRoute.id);
     expect(omniQuote.reservationMicros).toBe(598_830);
 
-    // Reference-to-video and image-to-video remain unpriced on Omni
-    expect(
-      quote(
-        {
-          modelId: omniRoute.modelId,
-          routeId: omniRoute.id,
-          operation: 'image-to-video',
-          input: {
-            prompt: 'Boat',
-            resolution: '720p',
-            duration: 5,
-            firstFrame: { url: 'https://media.example.com/f.png' },
-          },
+    // Image-to-video, reference-to-video, video-edit, and video-extend now produce bounded max-token quotes on Omni
+    const omniI2v = quote(
+      {
+        modelId: omniRoute.modelId,
+        routeId: omniRoute.id,
+        operation: 'image-to-video',
+        input: {
+          prompt: 'Boat',
+          resolution: '720p',
+          duration: 5,
+          firstFrame: { url: 'https://media.example.com/f.png' },
         },
-        { executableRouteIds: [omniRoute.id] },
-      ).selectedRouteId,
-    ).toBeNull();
+      },
+      { executableRouteIds: [omniRoute.id] },
+    );
+    expect(omniI2v.selectedRouteId).toBe(omniRoute.id);
+    // Adds 3,000 image input tokens * $1.50/1M = 4,500 micros over text-to-video
+    expect(omniI2v.reservationMicros).toBe(598_830 + 4_500);
   });
 
   it('settles conserved Google modality token usage and leaves incomplete or cached usage unresolved', async () => {

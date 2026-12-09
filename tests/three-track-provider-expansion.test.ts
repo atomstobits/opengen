@@ -206,7 +206,7 @@ describe('Track 2: BytePlus ModelArk Seedream & Seedance expansion + token billi
     },
   );
 
-  it('keeps Seedance reference-to-video with video inputs unquoted so partial output-only prices are never quoted', () => {
+  it('quotes a conservative combined input+output video-token bound for Seedance reference-to-video with video inputs', () => {
     const routeId = 'byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5';
     const quoted = quote(
       {
@@ -222,8 +222,9 @@ describe('Track 2: BytePlus ModelArk Seedream & Seedance expansion + token billi
       },
       { executableRouteIds: [routeId] },
     );
-    expect(quoted.selectedRouteId).toBeNull();
-    expect(quoted.candidates[0]!.estimatedCostMicros).toBeNull();
+    expect(quoted.selectedRouteId).toBe(routeId);
+    // Combined 5s output + up to 30s input video at $6.40/1M tokens (strictly above 5s output-only ~$1.22)
+    expect(quoted.candidates[0]!.estimatedCostMicros).toBeGreaterThan(4_000_000);
   });
 });
 
