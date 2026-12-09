@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { GenerateInput } from '@media-router/contracts';
 import { createEngine, type Engine, type ProviderAdapter } from '@media-router/engine';
+import { applyWebPromotionDiscountMicros } from '../apps/web/app/edition-contract.js';
 import { isolatedEngineDatabase, workUntilJob } from './helpers/isolated-engine.js';
 import { privateOutputFixture, privateStorageFixture } from './helpers/private-storage.js';
 
@@ -93,7 +94,13 @@ describe.skipIf(!databaseUrl)('EnginePromotionHooks admission and settlement con
                 });
                 return {
                   chargedMicros: 0,
-                  ledgerDetails: { promotion: { id: 'test-free', status: 'consumed' } },
+                  ledgerDetails: {
+                    id: 'test-free',
+                    status: 'consumed',
+                    upstreamCostMicros: 999_999,
+                    jobId: 'spoofed-job',
+                    internalSecretNote: 'never-leak',
+                  },
                 };
               },
             },
@@ -142,6 +149,27 @@ describe.skipIf(!databaseUrl)('EnginePromotionHooks admission and settlement con
       expect(Number(auditRow.upstream_cost_micros)).toBe(40_000);
       expect(Number(auditRow.settled_micros)).toBe(0);
 
+      // Engine-owned ledger & event fields take precedence over hook-supplied keys, and customer
+      // billing.settled events only allow-list public promotion fields.
+      const ledgerRow = (
+        await engine.pool.query<{ details: Record<string, unknown> }>(
+          "SELECT details FROM mr_ledger WHERE job_id = $1 AND kind = 'settle'",
+          [submitted.id],
+        )
+      ).rows[0]!;
+      expect(ledgerRow.details.upstreamCostMicros).toBe(40_000);
+      expect(ledgerRow.details.promotion).toMatchObject({ id: 'test-free', status: 'consumed' });
+
+      const eventRow = (
+        await engine.pool.query<{ data: Record<string, unknown> }>(
+          "SELECT data FROM mr_events WHERE workspace_id = $1 AND type = 'billing.settled'",
+          [workspaceId],
+        )
+      ).rows[0]!;
+      expect(eventRow.data.jobId).toBe(submitted.id);
+      expect(eventRow.data.chargedMicros).toBe(0);
+      expect(eventRow.data.promotion).toEqual({ id: 'test-free', status: 'consumed' });
+
       // A hook returning reservationMicros: 0 when fallback includes an unpromoted 40_000 candidate is rejected.
       await expect(
         engine.submit({
@@ -158,4 +186,27 @@ describe.skipIf(!databaseUrl)('EnginePromotionHooks admission and settlement con
       ).rejects.toMatchObject({ code: 'invalid_promotion_quote', statusCode: 409 });
     },
   );
+});
+
+describe('applyWebPromotionDiscountMicros', () => {
+  it('handles full-cost promos, clamps/truncates malformed discountBps, and never throws', () => {
+    expect(applyWebPromotionDiscountMicros(40_000, { coversFullCost: true, discountBps: 0 })).toBe(
+      0,
+    );
+    expect(
+      applyWebPromotionDiscountMicros(40_000, { coversFullCost: false, discountBps: 5000 }),
+    ).toBe(20_000);
+    expect(
+      applyWebPromotionDiscountMicros(40_000, { coversFullCost: false, discountBps: 3333.7 }),
+    ).toBe(26_668);
+    expect(
+      applyWebPromotionDiscountMicros(40_000, { coversFullCost: false, discountBps: 15_000 }),
+    ).toBe(0);
+    expect(
+      applyWebPromotionDiscountMicros(40_000, { coversFullCost: false, discountBps: -500 }),
+    ).toBe(40_000);
+    expect(
+      applyWebPromotionDiscountMicros(40_000, { coversFullCost: false, discountBps: Number.NaN }),
+    ).toBe(40_000);
+  });
 });

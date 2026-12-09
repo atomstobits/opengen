@@ -18,11 +18,12 @@ import {
   useHeaderSession,
 } from './header-session';
 import { useLegalPresentation } from './legal/presentation';
-import type {
-  HeroComparisonItem,
-  HeroModelPricing,
-  WebRoutePromotionPreview,
-  WebRoutePromotionTarget,
+import {
+  applyWebPromotionDiscountMicros,
+  type HeroComparisonItem,
+  type HeroModelPricing,
+  type WebRoutePromotionPreview,
+  type WebRoutePromotionTarget,
 } from './edition-contract';
 import { buildProviderRouteRows } from './provider-order';
 import { formatDisclosedRegion, isDisclosedRegion, regionNames } from './route-identity';
@@ -1388,7 +1389,10 @@ function ProviderPrice({
       >
         {resolution && <span className="price-resolution">{resolution}</span>}
         {rate ? (
-          promotionPreview && promotionPreview.discountBps > 0 ? (
+          promotionPreview &&
+          (promotionPreview.coversFullCost ||
+            (Number.isFinite(promotionPreview.discountBps) &&
+              Math.trunc(promotionPreview.discountBps) > 0)) ? (
             <>
               <s className="price-list-strike">
                 {resolved?.approximate && '≈'}
@@ -1398,12 +1402,7 @@ function ProviderPrice({
                 {promotionPreview.coversFullCost
                   ? '$0.00'
                   : `${resolved?.approximate ? '≈' : ''}${usd(
-                      Math.floor(
-                        Number(
-                          (BigInt(rate.usdMicros) * BigInt(10_000 - promotionPreview.discountBps)) /
-                            10_000n,
-                        ),
-                      ),
+                      applyWebPromotionDiscountMicros(rate.usdMicros, promotionPreview),
                     )}`}
               </strong>
               <small>/ {unitLabel}</small>

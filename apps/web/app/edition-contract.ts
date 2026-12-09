@@ -123,6 +123,23 @@ export interface WebRoutePromotionPreview {
   readonly secondaryBadgeLabel?: string;
 }
 
+/**
+ * Safely applies a route promotion preview to an integer micro-USD list price.
+ * Clamps and truncates `discountBps` into `0..10000` so malformed values never throw during render.
+ */
+export function applyWebPromotionDiscountMicros(
+  listMicros: number,
+  promotion: Pick<WebRoutePromotionPreview, 'coversFullCost' | 'discountBps'>,
+): number {
+  if (!Number.isFinite(listMicros) || listMicros <= 0) return listMicros;
+  if (promotion.coversFullCost) return 0;
+  if (!Number.isFinite(promotion.discountBps)) return listMicros;
+  const clampedBps = Math.min(10_000, Math.max(0, Math.trunc(promotion.discountBps)));
+  if (clampedBps <= 0) return listMicros;
+  if (clampedBps >= 10_000) return 0;
+  return Number((BigInt(Math.trunc(listMicros)) * BigInt(10_000 - clampedBps)) / 10_000n);
+}
+
 export interface WebEditionClient {
   readonly edition: 'oss' | 'ee';
   readonly features: WebEditionFeatures;

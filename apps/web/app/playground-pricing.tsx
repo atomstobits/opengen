@@ -21,7 +21,7 @@ import {
 } from '@media-router/contracts';
 import { getGenerationDefinition } from '@media-router/contracts/generation';
 import { webEditionClient } from '@opengen/web-edition/client';
-import type { WebRoutePromotionTarget } from './edition-contract';
+import { applyWebPromotionDiscountMicros, type WebRoutePromotionTarget } from './edition-contract';
 import { hasCompletionSamples, Icon } from './ui';
 import { formatRouteLabel, routeIdentity } from './route-identity';
 export { routeIdentity };
@@ -908,13 +908,7 @@ export function PlaygroundPricing({
     : null;
   const discountedEstimatedCostMicros =
     costSummary.estimatedCostMicros !== null && activePromotion
-      ? activePromotion.coversFullCost
-        ? 0
-        : Number(
-            (BigInt(costSummary.estimatedCostMicros) *
-              BigInt(10_000 - activePromotion.discountBps)) /
-              10_000n,
-          )
+      ? applyWebPromotionDiscountMicros(costSummary.estimatedCostMicros, activePromotion)
       : costSummary.estimatedCostMicros;
   const effectiveCreditNotice =
     creditNotice?.kind === 'zero-balance' && activePromotion?.coversFullCost

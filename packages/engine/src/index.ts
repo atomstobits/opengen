@@ -2179,7 +2179,7 @@ export class Engine {
         ...(metrics ? { metrics } : {}),
         scopeInput: parsed,
       });
-      if (this.commercialHooks?.promotions && billingMode !== 'byok') {
+      if (this.commercialHooks?.promotions && billingMode !== 'byok' && !parsed.feeAcceptance) {
         plan = await this.commercialHooks.promotions.applyEstimatePromotions(this.pool, {
           catalog: this.catalog,
           input: parsed,
@@ -2228,7 +2228,12 @@ export class Engine {
       ...(metrics ? { metrics } : {}),
       scopeInput: effectiveInput,
     });
-    if (policyAllowed && this.commercialHooks?.promotions && billingMode !== 'byok') {
+    if (
+      policyAllowed &&
+      this.commercialHooks?.promotions &&
+      billingMode !== 'byok' &&
+      !effectiveInput.feeAcceptance
+    ) {
       plan = await this.commercialHooks.promotions.applyEstimatePromotions(this.pool, {
         catalog: this.catalog,
         input: effectiveInput,
@@ -2561,14 +2566,14 @@ export class Engine {
       ...(inputMedia ? { inputMedia } : {}),
     });
     const promotionAdmission =
-      this.commercialHooks?.promotions && input.billing !== 'byok'
+      this.commercialHooks?.promotions && input.billing !== 'byok' && !snapshot
         ? await this.commercialHooks.promotions.prepareAdmissionInTransaction(client, {
             catalog: this.catalog,
             workspaceId,
             input: prepared,
             plan: basePlan,
             executableRouteIds,
-            hasFeeAdmission: Boolean(snapshot),
+            hasFeeAdmission: false,
           })
         : { plan: basePlan };
     const plan = promotionAdmission.plan;
@@ -3805,7 +3810,7 @@ export class Engine {
       );
     const reservation = Number(row.reserved_micros);
     let effectiveChargedMicros = micros(chargedMicros);
-    let mergedExtraDetails = extraDetails;
+    let promotionLedgerDetails: Record<string, unknown> | undefined;
     if (
       !row.fee_admission &&
       (row.input.billing ?? 'managed') === 'managed' &&
@@ -3820,8 +3825,17 @@ export class Engine {
         reservedMicros: reservation,
       });
       effectiveChargedMicros = micros(promoResult.chargedMicros);
-      if (promoResult.ledgerDetails) {
-        mergedExtraDetails = { ...(mergedExtraDetails ?? {}), ...promoResult.ledgerDetails };
+      if (promoResult.ledgerDetails && typeof promoResult.ledgerDetails === 'object') {
+        const keys = Object.keys(promoResult.ledgerDetails);
+        const unwrapped =
+          keys.length === 1 &&
+          keys[0] === 'promotion' &&
+          promoResult.ledgerDetails.promotion &&
+          typeof promoResult.ledgerDetails.promotion === 'object' &&
+          !Array.isArray(promoResult.ledgerDetails.promotion)
+            ? (promoResult.ledgerDetails.promotion as Record<string, unknown>)
+            : promoResult.ledgerDetails;
+        promotionLedgerDetails = { ...unwrapped };
       }
     }
     const charge = Math.min(effectiveChargedMicros, reservation);
@@ -3872,6 +3886,8 @@ export class Engine {
         row.id,
         charge,
         JSON.stringify({
+          ...(extraDetails ?? {}),
+          ...(promotionLedgerDetails ? { promotion: promotionLedgerDetails } : {}),
           upstreamCostMicros,
           billing: row.input.billing ?? 'managed',
           operatorOverrunMicros:
@@ -3881,7 +3897,6 @@ export class Engine {
               : upstreamCostMicros === null
                 ? null
                 : Math.max(0, upstreamCostMicros - charge)),
-          ...(mergedExtraDetails ?? {}),
           ...(feeSettlement ? { billingFee: feeSettlement } : {}),
         }),
       ],
@@ -3903,18 +3918,38 @@ export class Engine {
         releaseLedgerId,
       },
     );
-    const customerExtras = mergedExtraDetails
-      ? sanitizeCustomerSettlementDetails(mergedExtraDetails)
+    const customerExtras = extraDetails
+      ? sanitizeCustomerSettlementDetails(extraDetails)
+      : undefined;
+    const customerPromotion = promotionLedgerDetails
+      ? (() => {
+          const allowed = [
+            'id',
+            'kind',
+            'units',
+            'discountBps',
+            'listCostMicros',
+            'customerCostMicros',
+            'discountMicros',
+            'status',
+          ] as const;
+          const out: Record<string, unknown> = {};
+          for (const key of allowed) {
+            if (key in promotionLedgerDetails) out[key] = promotionLedgerDetails[key];
+          }
+          return Object.keys(out).length ? out : undefined;
+        })()
       : undefined;
     await this.events.enqueue(client, {
       workspaceId: row.workspace_id,
       type: 'billing.settled',
       dedupeKey: row.id,
       data: {
+        ...(customerExtras ?? {}),
+        ...(customerPromotion ? { promotion: customerPromotion } : {}),
         jobId: row.id,
         chargedMicros: charge,
         billing: row.input.billing ?? 'managed',
-        ...(customerExtras ?? {}),
         ...(customerRelief ? { customerRelief } : {}),
         ...(feeSettlement ? { billingFee: feeSettlement } : {}),
       },
