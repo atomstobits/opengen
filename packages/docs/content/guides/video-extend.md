@@ -3,7 +3,7 @@ slug: video-extend
 path: /docs/guides/video-extend
 section: guides
 order: 9
-title: Extend Video Clips and Continue Jobs via API | OpenGen
+title: Video Extension API — Continuation & Caps | OpenGen
 h1: Extend video clips and continue owned jobs
 description: Extend existing private videos using input.sourceVideo or stateful previousJobId continuation on FLUX 3 Video, Gemini Omni 1.2, and Seedance.
 summary: OpenGen video-extend continues an existing clip across eight video models using either an uploaded or reused input.sourceVideo asset or a stateful top-level previousJobId continuation pinned to the original model and deployment. Inspect route-specific duration caps via GET /v1/models/{provider}/{model}?operation=video-extend, verify spend with POST /v1/pricing/estimate, and submit once with a persisted Idempotency-Key while keeping all outputs workspace-private.
@@ -21,7 +21,7 @@ reviewedAt: 2026-12-08
 mcpTopic: generation
 ---
 
-OpenGen `video-extend` lengthens an existing shot using either a workspace-private source clip (`input.sourceVideo`) or a stateful top-level `previousJobId` continuation. Every model enforces its own extension duration window and parameter rules before billing admission.
+OpenGen `video-extend` lengthens an existing shot using either a workspace-private source clip (`input.sourceVideo`) or a stateful top-level `previousJobId` continuation. Every model enforces its own `generationProfiles` extension duration window and parameter rules before billing admission—inspect them via `GET /v1/models/{provider}/{model}?operation=video-extend` (or MCP `get_model`).
 
 ## 1. Choose an extension model and inspect route duration caps
 

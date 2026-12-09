@@ -3,10 +3,10 @@ slug: text-to-image
 path: /docs/guides/text-to-image
 section: guides
 order: 1
-title: Generate Images with the Text-to-Image API | OpenGen
+title: Text-to-Image API — Model Schemas & Pricing | OpenGen
 h1: Generate images from text prompts
-description: Generate private images across OpenAI, BFL, ByteDance, Google, and Qwen with one canonical API, dry-run cost estimates, and safe retries.
-summary: OpenGen routes text-to-image prompts across 25 exact model variants through one canonical request schema. Discover models with GET /v1/models?operation=text-to-image, inspect exact pricing and resolution tiers via GET /v1/models/{provider}/{model}, verify spend with POST /v1/pricing/estimate, and submit once with a persisted Idempotency-Key. All generated outputs stay private to your workspace and download through short-lived first-party capability URLs.
+description: Compare model-specific text-to-image schemas across GPT Image 2, Nano Banana 3, FLUX 3, and Seedream with dry-run cost estimates and safe retries.
+summary: OpenGen exposes per-model text-to-image generationProfiles across 25 exact variants inside a shared request envelope—resolution tiers, quality controls, transparency, and model-specific fields vary by model. Discover models with GET /v1/models?operation=text-to-image, inspect exact schemas and published pricing via GET /v1/models/{provider}/{model} (or MCP get_model), verify spend with POST /v1/pricing/estimate, and submit once with a persisted Idempotency-Key. All generated outputs stay private to your workspace and download through short-lived first-party capability URLs.
 agentPrompt: |
   Walk me through a text-to-image generation on OpenGen ({{ORIGIN}}):
   1. Discover image models with GET {{ORIGIN}}/v1/models?operation=text-to-image (or MCP find_models with operation="text-to-image").
@@ -22,7 +22,7 @@ reviewedAt: 2026-12-02
 mcpTopic: generation
 ---
 
-OpenGen lets you generate private images across official and partner routes using a single canonical payload (`modelId`, `operation: "text-to-image"`, and typed `input`). Rather than rewriting SDK calls for every vendor, you inspect one model schema, verify exact pricing with a stateless dry run, and submit once under a persisted `Idempotency-Key`.
+OpenGen lets you generate private images across official and partner routes using a shared request envelope (`modelId`, `operation: "text-to-image"`, and typed `input`) backed by **per-model `generationProfiles` schemas**. Rather than guessing which fields a vendor accepts, you inspect the exact model schema via `GET /v1/models/{provider}/{model}?operation=text-to-image` (or MCP `get_model`), verify exact pricing with a stateless dry run, and submit once under a persisted `Idempotency-Key`.
 
 ## Prerequisites
 
@@ -32,7 +32,7 @@ OpenGen lets you generate private images across official and partner routes usin
 
 ## 1. Choose an exact image model and inspect its schema
 
-Start by listing models registered for `text-to-image`, then inspect the exact variant you plan to call. Never merge derivatives by marketing name—each variant exposes its own resolutions, quality tiers, and output formats.
+Start by listing models registered for `text-to-image`, then inspect the exact variant's `generationProfiles` schema before building `input`. Never merge derivatives or assume identical fields across families—each variant exposes its own resolutions, quality tiers, and model-specific options (for example, `openai/gpt-image-2` exposes `quality` and `background`, `google/nano-banana-3` exposes `thinkingLevel`, `systemPrompt`, and `grounding`, `bytedance/seedream-5.0-pro` exposes `layers` and `watermark`, and `bfl/flux-3-klein` exposes `768sq`–`4K` tiers and `promptExpansion`).
 
 For a fast, live-verified baseline, this walkthrough uses [GPT Image 2](/openai/gpt-image-2) (`openai/gpt-image-2`, official route `openai-undisclosed/openai-gpt-image-2`, live-verified for `text-to-image` at `1K`). If you want low flat per-image pricing, compare [FLUX 3 Klein](/bfl/flux-3-image?variant=bfl%2Fflux-3-klein) (`bfl/flux-3-klein`, published `$0.008` at `768sq` and `$0.009` at `1K`; live-verified for `text-to-image` at `768sq`, with `1K` also exercised in hosted comparison smoke) or [Seedream 5.0 Flash](/bytedance/seedream-5.0-flash) (`bytedance/seedream-5.0-flash`, flat `$0.018` across `1K`–`2K` on BytePlus ModelArk Singapore; live-verified for `text-to-image` at `1K`).
 

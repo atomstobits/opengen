@@ -10,7 +10,7 @@ import { pageMetadata, siteOrigin } from '../seo';
 const DEFAULT_PLAYGROUND_MODEL_ID = 'openai/gpt-image-2';
 
 export const metadata = pageMetadata({
-  title: 'Image, video & audio playground | OpenGen',
+  title: 'Image, Video & Audio Playground | OpenGen',
   description:
     'Choose a model, describe your idea and create an image, video, or audio generation through your OpenGen workspace.',
   path: '/playground',

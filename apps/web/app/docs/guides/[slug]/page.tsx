@@ -17,7 +17,9 @@ export function generateStaticParams() {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
   const page = getGuideBySlug(slug);
-  if (!page) return {};
+  if (!page) {
+    return { title: 'Page Not Found | OpenGen', robots: { index: false, follow: false } };
+  }
   return pageMetadata({
     title: page.frontmatter.title,
     description: page.frontmatter.description,

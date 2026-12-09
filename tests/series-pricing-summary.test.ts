@@ -1,4 +1,6 @@
+import { build } from 'esbuild';
 import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -38,6 +40,10 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
       expect(description).toBe(buildSeriesSeoDescription(series, summary));
       expect(title).toContain(series.name);
       expect(title).toContain('OpenGen');
+      expect(title.length, `${series.id} title length`).toBeLessThanOrEqual(65);
+      expect(title, `${series.id} must not embed provider count`).not.toMatch(
+        /\b\d+\s+Providers?\b/i,
+      );
       expect(title).not.toMatch(/\$0(?:\/|$|\s)|\bfree\b/i);
 
       expect(summary.providerCount).toBe(detail.providers.length);
@@ -53,14 +59,34 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
       expect(summary.lowest?.unit ?? null).toBe(cardPricing.lowest?.unit ?? null);
       expect(summary.lowest?.approximate ?? false).toBe(cardPricing.lowest?.approximate ?? false);
 
-      if (summary.providerCount >= 2 && summary.lowest) {
-        expect(title).toBe(
-          `${series.name} API Pricing: ${summary.providerCount} Providers (from ${summary.lowest.compactUnitPrice}) | OpenGen`,
+      // Strict unit clarity in compact headline prices.
+      if (summary.lowest) {
+        const modality = detail.models[0]?.modality;
+        if (modality === 'image') {
+          expect(summary.lowest.compactUnitPrice, series.id).toMatch(/\/img$/);
+        } else if (modality === 'video') {
+          expect(summary.lowest.compactUnitPrice, series.id).toMatch(/\/s$/);
+        }
+        // Never emit noisy 5-6 decimal rates above $0.01 in titles or OG headlines.
+        if (summary.lowest.usdMicros >= 10_000) {
+          expect(summary.lowest.compactUnitPrice, series.id).not.toMatch(/\$\d+\.\d{4,}/);
+        }
+        expect(title).toContain(`From ${summary.lowest.compactUnitPrice}`);
+      }
+
+      // Single-provider series must never advertise cross-provider % off in titles or OG images.
+      const pricedProviderCount = summary.rows.filter((row) => row.usdMicros !== null).length;
+      if (pricedProviderCount < 2) {
+        expect(summary.multiProviderSavings, series.id).toBeNull();
+        expect(title, series.id).not.toMatch(/%\s*Off|Save\s+\d+%/i);
+      }
+
+      // Non-exact ranged savings must preserve the "Up to" upper-bound qualifier in titles.
+      if (summary.multiProviderSavings && !summary.multiProviderSavings.isExact) {
+        expect(title, `${series.id} must qualify ranged savings with Up to`).toContain(
+          `Up to ${summary.multiProviderSavings.maxPercentOff}% Off`,
         );
-      } else if (summary.lowest) {
-        expect(title).toBe(
-          `${series.name} API Pricing (from ${summary.lowest.compactUnitPrice}) | OpenGen`,
-        );
+        expect(title, `${series.id} must not use unqualified Save`).not.toMatch(/\bSave \d+%/);
       }
 
       // Every comparable priced row (matching summary.commonUnit) has exact 1,000-unit pricing and ascending sort order.
@@ -93,8 +119,13 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     const seedance = getSeries('bytedance/seedance-2.5')!;
     const seedanceSummary = buildSeriesPricingSummary(seedance);
     expect(seriesMetadata(seedance).title).toBe(
-      'Seedance 2.5 API Pricing: 5 Providers (from ≈$0.07/sec) | OpenGen',
+      'Seedance 2.5 API Pricing: From ≈$0.07/s, Up to 53% Off | OpenGen',
     );
+    expect(seedanceSummary.multiProviderSavings).toMatchObject({
+      maxPercentOff: 53,
+      isExact: false,
+      label: 'Up to 53% off',
+    });
     expect(seedanceSummary.costPer1kColumnHeader).toBe('Cost per 1,000 sec');
     expect(seedanceSummary.rows[0]).toMatchObject({
       providerId: 'byteplus',
@@ -107,12 +138,17 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     expect(seedanceSummary.proseSentences.join(' ')).toContain('up to 53%');
     expect(seedanceSummary.proseSentences.join(' ')).toContain('≈$70.00 per 1,000 sec');
 
-    // Single-variant image with 3-way tie at lowest rate.
+    // Single-variant image with 3-way tie at lowest rate and exact 16% savings.
     const nano = getSeries('google/nano-banana-2.1')!;
     const nanoSummary = buildSeriesPricingSummary(nano);
     expect(seriesMetadata(nano).title).toBe(
-      'Nano Banana 2.1 API Pricing: 5 Providers (from $0.0336/image) | OpenGen',
+      'Nano Banana 2.1 API Pricing: From $0.034/img, Save 16% | OpenGen',
     );
+    expect(nanoSummary.multiProviderSavings).toMatchObject({
+      maxPercentOff: 16,
+      isExact: true,
+      label: 'Save 16%',
+    });
     expect(nanoSummary.costPer1kColumnHeader).toBe('Cost per 1,000 images');
     const nanoLowest = nanoSummary.rows.filter((r) => r.isLowestForVariant);
     expect(nanoLowest.map((r) => r.providerId).sort()).toEqual(['google', 'pika', 'replicate']);
@@ -121,42 +157,82 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     // Multi-region Alibaba Cloud with higher Singapore rate explicitly disclosed.
     const wan = getSeries('alibaba/wan-3.0')!;
     const wanSummary = buildSeriesPricingSummary(wan);
+    expect(seriesMetadata(wan).title).toBe(
+      'Wan 3.0 API Pricing: From $0.033/s, Up to 35% Off | OpenGen',
+    );
     const alibabaRow = wanSummary.rows.find((r) => r.providerId === 'alibaba')!;
     expect(alibabaRow.regionLabel).toBe('CN, JP, DE, US, HK (+SG higher)');
     expect(alibabaRow.costPer1kLabel).toBe('$41.256');
     expect(wanSummary.rows[0]!.providerId).toBe('pika');
     expect(wanSummary.rows[0]!.isLowestForVariant).toBe(true);
 
+    // Noisy 6-decimal video rates trim cleanly to 3 decimals and preserve "Up to" on ranged savings.
+    expect(seriesMetadata(getSeries('alibaba/happy-horse-1.1')!).title).toBe(
+      'HappyHorse 1.1 Pricing: From $0.062/s, Up to 22% Off | OpenGen',
+    );
+    expect(seriesMetadata(getSeries('alibaba/happy-wan')!).title).toBe(
+      'HappyWan API Pricing: From $0.041/s, Up to 17% Off | OpenGen',
+    );
+    expect(seriesMetadata(getSeries('bfl/flux-3-image')!).title).toBe(
+      'FLUX 3 Image Pricing: From $0.008/img, Up to 76% Off | OpenGen',
+    );
+
     // Multi-variant MiniMax H3 must NOT falsely mark Pika H3 Flex as cheapest across different variants.
     const h3 = getSeries('minimax/h3')!;
     const h3Summary = buildSeriesPricingSummary(h3);
     expect(h3Summary.rows.some((r) => r.isLowestForVariant)).toBe(false);
+    expect(seriesMetadata(h3).title).toBe(
+      'MiniMax H3 API Pricing: From $0.01/s, Up to 50% Off | OpenGen',
+    );
 
     // Tied cheapest variant on Kling 4.0 Flash must NOT mark lowest against Kling 4.0.
     const kling = getSeries('kling/kling-4.0')!;
     const klingSummary = buildSeriesPricingSummary(kling);
     expect(klingSummary.rows.some((r) => r.isLowestForVariant)).toBe(false);
+    expect(seriesMetadata(kling).title).toBe('Kling 4.0 API Pricing: From $0.094/s | OpenGen');
 
-    // Single-provider multi-region image series avoids duplicate provider wording in prose.
+    // Single-provider multi-region image series avoids duplicate provider wording and omits % off.
     const qwen21 = getSeries('qwen/image-2.1')!;
     const qwen21Summary = buildSeriesPricingSummary(qwen21);
+    expect(qwen21Summary.multiProviderSavings).toBeNull();
     expect(seriesMetadata(qwen21).title).toBe(
-      'Qwen Image 2.1 API Pricing (from $0.014133/image) | OpenGen',
+      'Qwen Image 2.1 API Pricing: From $0.014/img | OpenGen',
     );
     expect(qwen21Summary.proseSentences[0]).not.toMatch(/via Alibaba Cloud.*on Alibaba Cloud/);
 
-    // Non-standard units: megapixel, audio output-second, and character-1k (1M chars per 1,000 units).
+    // Sub-5% spread (4.76%: $0.04 vs $0.042) omits % off cleanly.
+    const grokImg = getSeries('xai/grok-imagine-image-2.0')!;
+    const grokImgSummary = buildSeriesPricingSummary(grokImg);
+    expect(grokImgSummary.multiProviderSavings).toBeNull();
+    expect(seriesMetadata(grokImg).title).toBe(
+      'Grok Imagine Image 2.0 API Pricing: From $0.04/img | OpenGen',
+    );
+
+    // Non-standard units: megapixel (1 MP image equivalent in headline, / MP in tables),
+    // audio output-second, and character-1k (1M chars per 1,000 units).
+    const claritySeries = getSeries('clarity/clarity-upscaler')!;
     const clarity = buildSeries('clarity/clarity-upscaler');
     expect(clarity.costPer1kColumnHeader).toBe('Cost per 1,000 MP');
     expect(clarity.rows[0]!.costPer1kLabel).toBe('$30.00');
+    expect(clarity.lowest?.unitPriceLabel).toBe('$0.03 / MP');
+    expect(clarity.lowest?.compactUnitPrice).toBe('≈$0.03/img');
+    expect(seriesMetadata(claritySeries).title).toBe(
+      'Clarity Upscaler API Pricing: From ≈$0.03/img | OpenGen',
+    );
 
     const tts = buildSeries('openai/gpt-4o-mini-tts');
     expect(tts.costPer1kColumnHeader).toBe('Cost per 1,000 sec');
     expect(tts.rows[0]!.costPer1kLabel).toBe('≈$0.25');
+    expect(seriesMetadata(getSeries('openai/gpt-4o-mini-tts')!).title).toBe(
+      'GPT-4o mini TTS API Pricing: From ≈$0.00025/s | OpenGen',
+    );
 
     const speech = buildSeries('minimax/speech-02-hd');
     expect(speech.costPer1kColumnHeader).toBe('Cost per 1,000 (1M chars)');
     expect(speech.rows[0]!.costPer1kLabel).toBe('$100.00');
+    expect(seriesMetadata(getSeries('minimax/speech-02-hd')!).title).toBe(
+      'MiniMax Speech-02 HD API Pricing: From $0.10/1k chars | OpenGen',
+    );
   });
 
   it('keeps unknown prices as Unknown/null and omits (from $X) when no verified rate exists', () => {
@@ -182,8 +258,231 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
       summary.rows.every((r) => r.unitPriceLabel === 'Unknown' && r.costPer1kLabel === '—'),
     ).toBe(true);
     const title = buildSeriesSeoTitle(baseSeries, summary);
-    expect(title).toBe('Nano Banana 2.1 API Pricing: 5 Providers | OpenGen');
-    expect(title).not.toMatch(/from|\$0|free/i);
+    expect(title).toBe('Nano Banana 2.1 API Pricing & Routes | OpenGen');
+    expect(title).not.toMatch(/from|\$0|free|Providers/i);
+  });
+
+  it('computes multiProviderSavings strictly apples-to-apples and ignores cross-resolution or single-provider spreads', () => {
+    const wanSeries = getSeries('alibaba/wan-3.0')!;
+    const detail = getSeriesDetail(wanSeries.id)!;
+    const alibabaProvider = detail.providers.find((p) => p.id === 'alibaba')!;
+    const falProvider = detail.providers.find((p) => p.id === 'fal')!;
+    const sgDep = detail.deployments.find(
+      (d) => d.providerId === 'alibaba' && d.endpointRegion === 'ap-southeast-1',
+    )!;
+    const usDep = detail.deployments.find(
+      (d) => d.providerId === 'alibaba' && d.endpointRegion === 'us-east-1',
+    )!;
+    const falDep = detail.deployments.find((d) => d.providerId === 'fal')!;
+    const model = detail.models.find((m) => m.id === 'alibaba/wan-3.0')!;
+    const baseRoute = detail.routes.find(
+      (r) => r.modelId === model.id && r.deploymentId === sgDep.id,
+    )!;
+
+    // 1. Cross-resolution mismatch (480p on Alibaba vs 1080p on fal) must yield null savings.
+    const crossResolutionSummary = buildSeriesPricingSummary(wanSeries, {
+      providers: [alibabaProvider, falProvider],
+      deployments: [sgDep, falDep],
+      models: [model],
+      routes: [
+        {
+          ...baseRoute,
+          id: 'r-480',
+          deploymentId: sgDep.id,
+          operations: ['text-to-video'],
+          resolutions: ['480p'],
+          rates: [
+            {
+              operation: 'text-to-video',
+              resolution: '480p',
+              unit: 'output-second',
+              usdMicros: 50_000,
+            },
+          ],
+          publishedPricing: undefined,
+          operationCapabilities: undefined,
+        },
+        {
+          ...baseRoute,
+          id: 'r-1080',
+          deploymentId: falDep.id,
+          operations: ['text-to-video'],
+          resolutions: ['1080p'],
+          rates: [
+            {
+              operation: 'text-to-video',
+              resolution: '1080p',
+              unit: 'output-second',
+              usdMicros: 200_000,
+            },
+          ],
+          publishedPricing: undefined,
+          operationCapabilities: undefined,
+        },
+      ],
+    });
+    expect(crossResolutionSummary.multiProviderSavings).toBeNull();
+    expect(buildSeriesSeoTitle(wanSeries, crossResolutionSummary)).toBe(
+      'Wan 3.0 API Pricing: From $0.05/s | OpenGen',
+    );
+
+    // 2. Same provider across two regions (20% spread) must NOT count as multi-provider savings.
+    const singleProviderRegionalSummary = buildSeriesPricingSummary(wanSeries, {
+      providers: [alibabaProvider],
+      deployments: [sgDep, usDep],
+      models: [model],
+      routes: [
+        {
+          ...baseRoute,
+          id: 'r-us',
+          deploymentId: usDep.id,
+          operations: ['text-to-video'],
+          resolutions: ['480p'],
+          rates: [
+            {
+              operation: 'text-to-video',
+              resolution: '480p',
+              unit: 'output-second',
+              usdMicros: 40_000,
+            },
+          ],
+          publishedPricing: undefined,
+          operationCapabilities: undefined,
+        },
+        {
+          ...baseRoute,
+          id: 'r-sg',
+          deploymentId: sgDep.id,
+          operations: ['text-to-video'],
+          resolutions: ['480p'],
+          rates: [
+            {
+              operation: 'text-to-video',
+              resolution: '480p',
+              unit: 'output-second',
+              usdMicros: 50_000,
+            },
+          ],
+          publishedPricing: undefined,
+          operationCapabilities: undefined,
+        },
+      ],
+    });
+    expect(singleProviderRegionalSummary.multiProviderSavings).toBeNull();
+    expect(buildSeriesSeoTitle(wanSeries, singleProviderRegionalSummary)).toBe(
+      'Wan 3.0 API Pricing: From $0.04/s | OpenGen',
+    );
+
+    // 3. Cross-provider spread under 5% (4.76%: $0.040 vs $0.042) must omit % off.
+    const sub5PercentSummary = buildSeriesPricingSummary(wanSeries, {
+      providers: [alibabaProvider, falProvider],
+      deployments: [sgDep, falDep],
+      models: [model],
+      routes: [
+        {
+          ...baseRoute,
+          id: 'r-cheap',
+          deploymentId: sgDep.id,
+          operations: ['text-to-video'],
+          resolutions: ['480p'],
+          rates: [
+            {
+              operation: 'text-to-video',
+              resolution: '480p',
+              unit: 'output-second',
+              usdMicros: 40_000,
+            },
+          ],
+          publishedPricing: undefined,
+          operationCapabilities: undefined,
+        },
+        {
+          ...baseRoute,
+          id: 'r-exp',
+          deploymentId: falDep.id,
+          operations: ['text-to-video'],
+          resolutions: ['480p'],
+          rates: [
+            {
+              operation: 'text-to-video',
+              resolution: '480p',
+              unit: 'output-second',
+              usdMicros: 42_000,
+            },
+          ],
+          publishedPricing: undefined,
+          operationCapabilities: undefined,
+        },
+      ],
+    });
+    expect(sub5PercentSummary.multiProviderSavings).toBeNull();
+    expect(buildSeriesSeoTitle(wanSeries, sub5PercentSummary)).toBe(
+      'Wan 3.0 API Pricing: From $0.04/s | OpenGen',
+    );
+
+    // 4. A 0%-spread tied cohort alongside a 20%-spread cohort must stay ranged ("Up to 20% Off"), not exact.
+    const mixedTieAndSavingsSummary = buildSeriesPricingSummary(wanSeries, {
+      providers: [alibabaProvider, falProvider],
+      deployments: [sgDep, falDep],
+      models: [model],
+      routes: [
+        {
+          ...baseRoute,
+          id: 'r-tie-and-save-a',
+          deploymentId: sgDep.id,
+          operations: ['text-to-video'],
+          resolutions: ['480p', '720p'],
+          rates: [
+            {
+              operation: 'text-to-video',
+              resolution: '480p',
+              unit: 'output-second',
+              usdMicros: 50_000,
+            },
+            {
+              operation: 'text-to-video',
+              resolution: '720p',
+              unit: 'output-second',
+              usdMicros: 80_000,
+            },
+          ],
+          publishedPricing: undefined,
+          operationCapabilities: undefined,
+        },
+        {
+          ...baseRoute,
+          id: 'r-tie-and-save-b',
+          deploymentId: falDep.id,
+          operations: ['text-to-video'],
+          resolutions: ['480p', '720p'],
+          rates: [
+            {
+              operation: 'text-to-video',
+              resolution: '480p',
+              unit: 'output-second',
+              usdMicros: 50_000,
+            },
+            {
+              operation: 'text-to-video',
+              resolution: '720p',
+              unit: 'output-second',
+              usdMicros: 100_000,
+            },
+          ],
+          publishedPricing: undefined,
+          operationCapabilities: undefined,
+        },
+      ],
+    });
+    expect(mixedTieAndSavingsSummary.multiProviderSavings).toMatchObject({
+      maxPercentOff: 20,
+      minPercentOff: 0,
+      isExact: false,
+      label: 'Up to 20% off',
+    });
+    expect(buildSeriesSeoTitle(wanSeries, mixedTieAndSavingsSummary)).toBe(
+      'Wan 3.0 API Pricing: From $0.05/s, Up to 20% Off | OpenGen',
+    );
   });
 
   it('omits Cost per 1,000 when provider units differ within a series (mixed image + megapixel)', () => {
@@ -316,6 +615,51 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     const skillText = await readFile(resolve(repoRoot, 'docs/agent/SKILL.md'), 'utf8');
     expect(skillText).toContain('Pricing at a Glance');
     expect(skillText).toContain('/v1/pricing/estimate');
+  });
+
+  it('renders valid PNG Open Graph images via Satori with compact unit prices and multi-provider savings badges', async () => {
+    const compiled = await build({
+      stdin: {
+        contents: `export { default as SeriesOpenGraphImage } from './apps/web/app/[provider]/[series]/opengraph-image';`,
+        resolveDir: process.cwd(),
+        loader: 'tsx',
+      },
+      bundle: true,
+      platform: 'node',
+      format: 'cjs',
+      write: false,
+      jsx: 'automatic',
+      external: ['react', 'react-dom', 'react/jsx-runtime', 'next/*'],
+    });
+    const mod = {
+      exports: {} as {
+        SeriesOpenGraphImage: (args: {
+          params: Promise<{ provider: string; series: string }>;
+        }) => Promise<Response>;
+      },
+    };
+    new Function('require', 'module', 'exports', compiled.outputFiles[0]!.text)(
+      createRequire(import.meta.url),
+      mod,
+      mod.exports,
+    );
+
+    for (const [provider, series] of [
+      ['bytedance', 'seedance-2.5'],
+      ['google', 'nano-banana-2.1'],
+      ['clarity', 'clarity-upscaler'],
+      ['qwen', 'image-2.1'],
+    ] as const) {
+      const response = await mod.exports.SeriesOpenGraphImage({
+        params: Promise.resolve({ provider, series }),
+      });
+      expect(response.status, `${provider}/${series} OG status`).toBe(200);
+      expect(response.headers.get('content-type')).toContain('image/png');
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      expect(bytes.byteLength, `${provider}/${series} PNG bytes`).toBeGreaterThan(1000);
+      // Verify PNG magic signature: 89 50 4E 47
+      expect([...bytes.slice(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+    }
   });
 });
 

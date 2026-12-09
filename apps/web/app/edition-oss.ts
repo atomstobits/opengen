@@ -30,7 +30,7 @@ export const webEdition: WebEdition = {
   getHeroComparisonsSafe: () => [],
   get billingMetadata() {
     return pageMetadata({
-      title: 'Not found | OpenGen',
+      title: 'Page Not Found | OpenGen',
       description: 'This route is not available in the Apache-2.0 self-hosted edition.',
       path: '/billing',
       noindex: true,
@@ -38,7 +38,7 @@ export const webEdition: WebEdition = {
   },
   get membersMetadata() {
     return pageMetadata({
-      title: 'Not found | OpenGen',
+      title: 'Page Not Found | OpenGen',
       description: 'This route is not available in the Apache-2.0 self-hosted edition.',
       path: '/app/members',
       noindex: true,
@@ -46,7 +46,7 @@ export const webEdition: WebEdition = {
   },
   get pricingMetadata() {
     return pageMetadata({
-      title: 'Not found | OpenGen',
+      title: 'Page Not Found | OpenGen',
       description: 'This route is not available in the Apache-2.0 self-hosted edition.',
       path: '/pricing',
       noindex: true,
@@ -54,7 +54,7 @@ export const webEdition: WebEdition = {
   },
   get feedbackMetadata() {
     return pageMetadata({
-      title: 'Not found | OpenGen',
+      title: 'Page Not Found | OpenGen',
       description: 'This route is not available in the Apache-2.0 self-hosted edition.',
       path: '/feedback',
       noindex: true,
@@ -62,7 +62,7 @@ export const webEdition: WebEdition = {
   },
   legalPageMetadata: (slug) =>
     pageMetadata({
-      title: 'Not found | OpenGen',
+      title: 'Page Not Found | OpenGen',
       description: 'This route is not available in the Apache-2.0 self-hosted edition.',
       path: `/${slug}`,
       noindex: true,

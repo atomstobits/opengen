@@ -7,7 +7,12 @@ import { AgentPromptBox } from '../../agent-prompt-box';
 import { buildDocPageJsonLd } from '../../docs-jsonld';
 import { DocsShell } from '../../docs-shell';
 import { buildClientAgentPrompt, renderClientPageMarkdown } from '../client-markdown';
-import { AGENT_REVIEW_DATE, agentClients, findAgentClient } from '../clients';
+import {
+  AGENT_REVIEW_DATE,
+  agentClients,
+  buildClientSetupTitle,
+  findAgentClient,
+} from '../clients';
 import styles from '../setup.module.css';
 
 export function generateStaticParams() {
@@ -16,9 +21,11 @@ export function generateStaticParams() {
 
 export async function generateMetadata({ params }: { params: Promise<{ client: string }> }) {
   const client = findAgentClient((await params).client);
-  if (!client) return {};
+  if (!client) {
+    return { title: 'Page Not Found | OpenGen', robots: { index: false, follow: false } };
+  }
   return pageMetadata({
-    title: `Set up ${client.name} | OpenGen`,
+    title: buildClientSetupTitle(client),
     description: `${client.summary} Documentation-based setup, with explicit OpenGen verification status.`,
     path: `/docs/clients/${client.slug}`,
   });
@@ -50,7 +57,7 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
       <JsonLd
         data={buildDocPageJsonLd({
           schemaType: 'HowTo',
-          title: `Set up ${client.name} | OpenGen`,
+          title: buildClientSetupTitle(client),
           h1: `Create with ${client.name}`,
           description: `${client.summary} Documentation-based setup with explicit OpenGen verification status.`,
           path: `/docs/clients/${client.slug}`,

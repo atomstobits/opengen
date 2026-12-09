@@ -3,7 +3,7 @@ slug: image-to-video
 path: /docs/guides/image-to-video
 section: guides
 order: 6
-title: Animate Images into Video with Private Frames | OpenGen
+title: Image-to-Video API — Frame Controls & Schemas | OpenGen
 h1: Animate an owned image into video
 description: Upload a private first frame to OpenGen, inspect Seedance 2.5 or Wan 3.0 frame limits, cap spend, submit safely, and recover jobs read-only.
 summary: OpenGen image-to-video animates workspace-private start and optional end frames across 27 video models without publishing your source media. Upload your image through POST /v1/assets until state is ready, place its assetKey in input.firstFrame, run POST /v1/pricing/estimate to verify route capabilities and cost, submit once with a persisted Idempotency-Key, and resume or recover read-only until private video delivery is available.
@@ -30,7 +30,7 @@ OpenGen `image-to-video` animates an owned start frame (and optional end frame o
 
 ## 1. Inspect the exact model, frame roles, and routes
 
-Check which frame controls your exact variant supports before uploading:
+Frame controls, duration bounds, audio policies, and model-specific fields vary by model and route. Inspect `generationProfiles` via `GET /v1/models/{provider}/{model}?operation=image-to-video` (or MCP `get_model`) before uploading:
 
 - [Seedance 2.5](/bytedance/seedance-2.5) (`bytedance/seedance-2.5`): `firstFrame` and optional `lastFrame`, `480p`/`720p`/`1080p`, `4`–`30` seconds (or `"auto"`), `aspectRatio: "source"`. Native BytePlus prohibits mixing strict frames with `references`.
 - [HappyWan](/alibaba/happy-wan) (`alibaba/happy-wan` and `alibaba/happy-wan-prime`): supports `firstFrame`, `lastFrame`-only, or both (`2`–`45` seconds or `"auto"`, `480p`/`720p`/`1080p`) across Singapore and Virginia Alibaba Model Studio deployments plus fal (standard) and Pika (standard and Prime); `image-to-video` remains `documented` across all 7 routes (hosted live verification currently covers `480p` `2s` `text-to-video` on all 7 routes across Alibaba Singapore & Virginia, fal standard, and Pika standard & Prime).

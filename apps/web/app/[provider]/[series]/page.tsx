@@ -115,7 +115,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { provider, series: slug } = await params;
   const series = getSeries(`${provider}/${slug}`);
   if (!series)
-    return { title: 'Model series not found — OpenGen', robots: { index: false, follow: true } };
+    return { title: 'Page Not Found | OpenGen', robots: { index: false, follow: false } };
   return seriesMetadata(series);
 }
 
@@ -285,7 +285,13 @@ export default async function ModelSeriesPage({ params }: Props) {
             </div>
             {pricingSummary.lowest && (
               <div className="series-hero-price-foot" data-testid="series-hero-price">
-                <span>
+                <span
+                  title={
+                    pricingSummary.lowest.unit === 'megapixel'
+                      ? `1 MP standard image equivalent (${pricingSummary.lowest.unitPriceLabel})`
+                      : undefined
+                  }
+                >
                   From <strong>{pricingSummary.lowest.compactUnitPrice}</strong>
                 </span>
                 {pricingSummary.savings && pricingSummary.savings.maxPercentOff > 0 && (

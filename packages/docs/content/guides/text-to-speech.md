@@ -3,7 +3,7 @@ slug: text-to-speech
 path: /docs/guides/text-to-speech
 section: guides
 order: 10
-title: Synthesize Speech with Text-to-Speech API | OpenGen
+title: Text-to-Speech API — Voice & Audio Schemas | OpenGen
 h1: Synthesize speech from text prompts
 description: Synthesize private MP3 or WAV audio with MiniMax Speech-02 HD and GPT-4o mini TTS using canonical OpenGen schemas, pricing checks, and safe retries.
 summary: OpenGen models speech synthesis under the text-to-speech operation with typed voice, speed, audio outputFormat, and optional style systemPrompt controls. Inspect exact character limits and published character or token pricing for minimax/speech-02-hd and openai/gpt-4o-mini-tts via GET /v1/models/{provider}/{model}?operation=text-to-speech, run POST /v1/pricing/estimate to verify route eligibility, and submit once with a persisted Idempotency-Key when an executable route is configured.
@@ -20,7 +20,7 @@ reviewedAt: 2026-12-02
 mcpTopic: generation
 ---
 
-OpenGen `text-to-speech` uses the same canonical generation envelope (`modelId`, `operation: "text-to-speech"`, `input`) and workspace-private delivery pipeline as image and video models, returning short-lived first-party `/media/...` links for MP3 or WAV audio files.
+OpenGen `text-to-speech` uses the shared `{ modelId, operation: "text-to-speech", input }` request envelope and workspace-private `/media/...` delivery pipeline while enforcing each model's own `generationProfiles` schema (prompt length caps, `speed` bounds, `voice` options, and optional style `systemPrompt`). Inspect `GET /v1/models/{provider}/{model}?operation=text-to-speech` (or MCP `get_model`) before sending requests.
 
 > [!NOTE]
 > Verify route executability before promising live speech synthesis. In the current catalog snapshot, `minimax-undisclosed/minimax-speech-02-hd`, `fal-undisclosed/minimax-speech-02-hd`, and `openai-undisclosed/openai-gpt-4o-mini-tts` carry `status: "documented"` with no active execution adapter (comparison-only until enabled on your target gateway). Always check `workspaceEligibility` in `POST /v1/pricing/estimate`.

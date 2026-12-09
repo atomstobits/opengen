@@ -3,7 +3,7 @@ slug: video-edit
 path: /docs/guides/video-edit
 section: guides
 order: 8
-title: Edit Existing Videos with Prompts via API | OpenGen
+title: Video Editing API — Per-Model Override Rules | OpenGen
 h1: Edit videos with source clips and references
 description: Upload or reuse a private MP4 clip, edit scenes with FLUX 3 Video, Grok Imagine Video, or Kling 4.0, and respect per-model override rules.
 summary: OpenGen video-edit modifies an existing workspace-private clip via input.sourceVideo (uploaded up to 100 MiB or reused from an owned prior job output) or top-level previousJobId. Inspect each model's exact override restrictions with GET /v1/models/{provider}/{model}?operation=video-edit because models like FLUX 3 Video preserve source duration and dimensions, estimate cost with POST /v1/pricing/estimate, and submit once with a persisted Idempotency-Key.
@@ -21,7 +21,7 @@ reviewedAt: 2026-12-08
 mcpTopic: generation
 ---
 
-OpenGen `video-edit` transforms an existing private video clip (`input.sourceVideo`) or continues a prior owned generation (`previousJobId`) with prompt-guided lighting, weather, object, or style edits. Because providers enforce very different override rules on video editing, OpenGen validates every field before admission instead of silently discarding unsupported parameters.
+OpenGen `video-edit` transforms an existing private video clip (`input.sourceVideo`) or continues a prior owned generation (`previousJobId`) with prompt-guided lighting, weather, object, or style edits. Because models and providers enforce very different override rules on video editing, inspect each model's `generationProfiles` via `GET /v1/models/{provider}/{model}?operation=video-edit` (or MCP `get_model`)—OpenGen validates every field before admission instead of silently discarding unsupported parameters.
 
 ## 1. Check per-model `video-edit` constraints
 

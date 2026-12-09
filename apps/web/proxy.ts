@@ -64,11 +64,11 @@ function respondFromMarkdownRoute(
 
 function htmlNotFoundResponse(method: string): NextResponse {
   const body =
-    '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>404 — Not Found | OpenGen</title><meta name="robots" content="noindex, follow"></head><body><h1>404 — Not Found</h1><p><a href="/models">Browse the OpenGen model catalog</a></p></body></html>';
+    '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Page Not Found | OpenGen</title><meta name="robots" content="noindex, nofollow"></head><body><h1>Page not found</h1><p><a href="/">Home</a> · <a href="/models">Model catalog</a> · <a href="/providers">Providers</a> · <a href="/docs">Documentation</a></p></body></html>';
   const headers = new Headers({
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store',
-    'X-Robots-Tag': 'noindex, follow',
+    'X-Robots-Tag': 'noindex, nofollow',
   });
   if (method === 'HEAD') {
     headers.set('Content-Length', String(new TextEncoder().encode(body).byteLength));

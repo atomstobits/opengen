@@ -3,7 +3,7 @@ slug: background-remove
 path: /docs/guides/background-remove
 section: guides
 order: 4
-title: Remove Image Backgrounds with BRIA RMBG 2.0 | OpenGen
+title: Background Removal API — Cutout Schema | OpenGen
 h1: Remove image backgrounds into transparent cutouts
 description: Create transparent PNG or WebP cutouts using OpenGen background-remove schema, private asset uploads, cost estimation, and safe retries.
 summary: OpenGen exposes foreground segmentation and alpha cutout extraction under the dedicated background-remove operation. Upload a private source image via POST /v1/assets, inspect exact constraints for bria/remove-background (alpha-capable PNG or WebP output only, with no prompt field), verify route availability and published per-image rates via POST /v1/pricing/estimate, and submit with a persisted Idempotency-Key once an executable route is configured.
@@ -21,7 +21,7 @@ reviewedAt: 2026-12-02
 mcpTopic: generation
 ---
 
-OpenGen models transparent foreground segmentation under the dedicated `background-remove` operation. Because background removal does not use text prompts or opaque JPEG outputs, the canonical schema enforces those guardrails before any credit reservation or upstream call occurs.
+OpenGen models transparent foreground segmentation under the dedicated `background-remove` operation. Because background removal does not use text prompts or opaque JPEG outputs, each model's `generationProfiles` schema (inspectable via `GET /v1/models/{provider}/{model}?operation=background-remove` or MCP `get_model`) enforces those guardrails before any credit reservation or upstream call occurs.
 
 > [!NOTE]
 > Check route executability before promising live dispatch. In the current catalog snapshot, `fal-undisclosed/bria-remove-background` and `replicate-undisclosed/bria-remove-background` carry `status: "documented"` with no active execution adapter (comparison-only until enabled on your gateway). Also note the licensing distinction: BRIA RMBG 2.0 open weights carry a `CC BY-NC 4.0` non-commercial license, while partner API routes include commercial usage under each provider's terms.

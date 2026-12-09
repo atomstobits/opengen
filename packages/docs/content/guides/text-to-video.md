@@ -3,10 +3,10 @@ slug: text-to-video
 path: /docs/guides/text-to-video
 section: guides
 order: 5
-title: Generate Video from Text Prompts via API | OpenGen
+title: Text-to-Video API — Model Schemas & Pricing | OpenGen
 h1: Generate video from text prompts
-description: Generate private videos across Wan 3.0, Kling 4.0, Seedance 2.5, and FLUX 3 Video with regional route pinning, cost caps, and safe polling.
-summary: OpenGen routes text-to-video prompts across 27 exact video model variants using one canonical schema for resolution, duration, aspect ratio, and native audio. Inspect regional endpoints and published per-second or token pricing via GET /v1/models/{provider}/{model}, verify spend with POST /v1/pricing/estimate, submit once with a persisted Idempotency-Key, and stream or poll private delivery progress without risking duplicate charges.
+description: Compare model-specific text-to-video schemas across Seedance 2.5, Kling 4.0, Wan 3.0, and MiniMax H3 with regional routing, spend caps, and safe polling.
+summary: OpenGen exposes per-model text-to-video schemas across 27 exact video variants inside a shared request envelope—resolution tiers, duration rules, audio policies, and model-specific fields (Seedance draft/codec controls, Kling multi-shot shots, Wan promptExpansion/thinking, MiniMax targetAudio) differ by model and provider. Inspect each model's exact generationProfiles, regional endpoints, and published per-second or token pricing via GET /v1/models/{provider}/{model} (or MCP get_model), verify spend with POST /v1/pricing/estimate, submit once with a persisted Idempotency-Key, and stream or poll private delivery progress without risking duplicate charges.
 agentPrompt: |
   Walk me through a text-to-video generation on OpenGen ({{ORIGIN}}):
   1. Discover video models via GET {{ORIGIN}}/v1/models?operation=text-to-video (or MCP find_models with operation="text-to-video").
@@ -21,11 +21,24 @@ reviewedAt: 2026-12-08
 mcpTopic: generation
 ---
 
-OpenGen `text-to-video` turns a text prompt into a private MP4 clip across 27 exact video variants while keeping regional endpoints, native audio policies, and per-second or token pricing explicit before you spend.
+OpenGen `text-to-video` turns a text prompt into a private MP4 clip across 27 exact video variants while keeping each model's **distinct generation schema**, regional endpoints, native audio policy, and per-second or token pricing explicit before you spend.
 
-## 1. Compare exact video variants and regional routes
+While every job uses the same top-level `{ modelId, operation: "text-to-video", input }` envelope, **there is no single fixed `input` schema across video models**. Accepted resolutions, integer vs. fractional duration bounds, `"auto"` duration support, audio toggles, and model-specific controls vary by model and serving provider. Always inspect the target variant's live `generationProfiles` via `GET /v1/models/{provider}/{model}?operation=text-to-video` (or MCP `get_model`, or `GET /v1/models/schema?modelId=...&operation=text-to-video`) before constructing a payload—OpenGen rejects unsupported fields upfront instead of silently ignoring them.
 
-Video models differ sharply in resolution tiers, duration ranges, audio support (`switchable`, `always-on`, or `unsupported`), and regional endpoints:
+## 1. Compare per-model `text-to-video` schemas and regional routes
+
+Compare how flagship `text-to-video` schemas differ across models:
+
+| Model                                                                                   | Resolutions                                                      | Duration bounds                                              | Native audio                     | Model-specific `input` fields                                                            |
+| --------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------ | -------------------------------- | ---------------------------------------------------------------------------------------- |
+| [Seedance 2.5](/bytedance/seedance-2.5) (`bytedance/seedance-2.5`)                      | `480p`, `720p`, `1080p`                                          | `4`–`30`s integer or `"auto"`                                | Switchable (`audio: true/false`) | `draft`, `draftJobId`, `codec`, `bitrateMode`, `watermark` (plus `seed`)                 |
+| [Kling 4.0](/kling/kling-4.0) (`kling/kling-4.0`)                                       | `720p`, `1080p`, `4K`                                            | `3`–`30`s integer (no `"auto"`)                              | Always on                        | `shots` multi-shot array (no `seed`)                                                     |
+| [Wan 3.0](/alibaba/wan-3.0) (`alibaba/wan-3.0`)                                         | `480p`, `720p`, `1080p`                                          | `2`–`30`s integer or `"auto"`                                | Switchable (`audio: true/false`) | `watermark`, `promptExpansion`, `thinking` (plus `seed`)                                 |
+| [MiniMax H3](/minimax/h3) (`minimax/h3`, `minimax/h3-max`)                              | `480p`/`768p`/`2K`/`4K` (`h3`); `480p`/`768p`/`1080p` (`h3-max`) | `4`–`15`s integer (`h3`); `0.92`–`15`s fractional (`h3-max`) | Always on                        | `promptExpansion`, `targetAudio` (plus `seed`)                                           |
+| [FLUX 3 Video](/bfl/flux-3-video) (`bfl/flux-3-video`)                                  | `720p`, `1080p`, `1440p`, `2160p`                                | `5`–`20`s integer or `"auto"`                                | Switchable (`audio: true/false`) | Common fields only (`prompt`, `duration`, `resolution`, `aspectRatio`, `audio`, `count`) |
+| [Gemini Omni 1.2 Flash](/google/gemini-omni-1.2-flash) (`google/gemini-omni-1.2-flash`) | `360p`, `720p`, `1080p`, `4K`                                    | `3`–`15`s integer (no `"auto"`)                              | Always on                        | Common fields only (`prompt`, `duration`, `resolution`, `aspectRatio`, `audio`, `count`) |
+
+Verification scope and route highlights:
 
 - [HappyWan](/alibaba/happy-wan) (`alibaba/happy-wan` and `alibaba/happy-wan-prime`): hosted live-verified for `text-to-video` at `480p` / `2s` across all 7 routes — Alibaba Singapore & Virginia (standard and Prime), fal (standard), and Pika (standard and Prime) — while higher resolutions and longer durations remain `documented`; supports `480p`/`720p`/`1080p`, `2`–`45` seconds (or `"auto"`), switchable native audio, and published per-second tariffs (`$0.05`/`$0.10`/`$0.20` per second standard in Singapore, fal, and Pika; `$0.068`/`$0.14`/`$0.28` per second Prime in Singapore and Pika).
 - [Wan 3.0](/alibaba/wan-3.0) (`alibaba/wan-3.0`): official Singapore route `alibaba/ap-southeast-1/wan-3.0` is live-verified for `text-to-video` and `image-to-video` at `480p` / `2s` (higher resolutions and longer durations remain documented), supporting `480p`/`720p`/`1080p`, `2`–`30` seconds (or `"auto"`), switchable audio, and published per-second tariffs of `$0.05/s` at `480p`, `$0.10/s` at `720p`, and `$0.20/s` at `1080p`.

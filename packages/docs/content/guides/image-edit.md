@@ -3,10 +3,10 @@ slug: image-edit
 path: /docs/guides/image-edit
 section: guides
 order: 2
-title: Edit Images with References and Masks via API | OpenGen
+title: Image Editing API — Masks, Refs & Schemas | OpenGen
 h1: Edit images with private references and masks
-description: Upload private source images and optional masks to OpenGen, run dry-run cost checks, and edit images across 25 model variants safely.
-summary: OpenGen image editing pairs workspace-private uploaded assets with one canonical input schema across 25 image models. Upload your source image via POST /v1/assets to receive a ready assetKey, pass it inside input.references (plus optional input.mask on models such as GPT Image 2), check pricing with POST /v1/pricing/estimate, and submit once with a persisted Idempotency-Key so retries never double-bill.
+description: Upload private source images and optional masks to OpenGen, inspect per-model edit schemas and cost estimates, and edit images across 25 variants safely.
+summary: OpenGen image editing pairs workspace-private uploaded assets with per-model generationProfiles schemas across 25 image models. Upload your source image via POST /v1/assets to receive a ready assetKey, inspect each model's reference caps, mask support, and model-specific fields via GET /v1/models/{provider}/{model}?operation=image-edit (or MCP get_model), check pricing with POST /v1/pricing/estimate, and submit once with a persisted Idempotency-Key so retries never double-bill.
 agentPrompt: |
   Walk me through an image-edit generation on OpenGen ({{ORIGIN}}):
   1. Discover models supporting image-edit via GET {{ORIGIN}}/v1/models?operation=image-edit (or MCP find_models with operation="image-edit"; add inputRole="mask" if inpainting is needed).
@@ -30,7 +30,7 @@ OpenGen `image-edit` transforms one or more workspace-private reference images u
 
 ## 1. Inspect an image-edit model and its media limits
 
-Reference limits, mask support, and transparent-background rules vary by exact variant. Check them before uploading or building a payload:
+Reference limits, mask support, transparent-background rules, and model-specific fields vary by exact variant. Inspect `generationProfiles` via `GET /v1/models/{provider}/{model}?operation=image-edit` (or MCP `get_model`) before uploading or building a payload:
 
 - [GPT Image 2](/openai/gpt-image-2) (`openai/gpt-image-2`, official route `openai-undisclosed/openai-gpt-image-2` is live-verified for `text-to-image` at `1K`, while `image-edit` remains `documented` with an active OpenAI adapter): up to `16` image references, supports optional `mask`, `background: "transparent"` with `png`/`webp`, and `1K`–`4K` output.
 - [Seedream 5.0 Pro](/bytedance/seedream-5.0-pro) (`bytedance/seedream-5.0-pro`): up to `10` image references, supports constrained transparent PNG editing (`references.length === 1`, `background: "transparent"`, `outputFormat: "png"`).

@@ -10,7 +10,7 @@ import { AGENT_EVIDENCE_DATE, AGENT_REVIEW_DATE, agentClients } from './clients'
 import styles from './setup.module.css';
 
 export const metadata = pageMetadata({
-  title: 'Connect your agent, CLI & API | OpenGen',
+  title: 'Connect MCP, CLI & API to AI Agents | OpenGen',
   description:
     'Set up OpenGen with hosted assistants, local coding agents, the portable CLI or raw HTTP API. Inspect dated setup instructions and verification status.',
   path: '/docs/clients',
