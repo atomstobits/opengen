@@ -1,19 +1,20 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { catalog as defaultCatalog } from '@media-router/catalog/data';
 import { selectModelRoutes } from '@media-router/catalog/route-order';
 import type { Catalog, Operation } from '@media-router/contracts';
 import { Playground, type PlaygroundDraftTransfer } from './private-playground';
 
 export function PlaygroundApp({
-  catalog,
+  catalog = defaultCatalog,
   initialModelId,
   initialRouteId,
   initialOperation,
   initialRegion,
   gatewayOrigin,
 }: {
-  catalog: Catalog;
+  catalog?: Catalog;
   initialModelId?: string;
   initialRouteId?: string;
   initialOperation?: Operation;

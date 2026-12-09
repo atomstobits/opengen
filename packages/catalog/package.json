@@ -5,6 +5,8 @@
   "license": "Apache-2.0",
   "exports": {
     ".": "./src/index.ts",
+    "./data": "./src/data.ts",
+    "./series-meta": "./src/series-meta.ts",
     "./route-order": "./src/route-order.ts",
     "./rate-units": "./src/rate-units.ts"
   },

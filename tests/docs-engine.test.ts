@@ -604,6 +604,10 @@ Use \`purge_job_outputs\`, \`find_models\`, \`get_model\`, \`estimate_cost\`, an
         await readFile(resolve(process.cwd(), 'packages/contracts/src/route-features.ts'), 'utf8'),
       );
       await writeFile(
+        join(tempRoot, 'packages/catalog/src/series-meta.ts'),
+        await readFile(resolve(process.cwd(), 'packages/catalog/src/series-meta.ts'), 'utf8'),
+      );
+      await writeFile(
         join(tempRoot, 'packages/catalog/src/series.ts'),
         await readFile(resolve(process.cwd(), 'packages/catalog/src/series.ts'), 'utf8'),
       );

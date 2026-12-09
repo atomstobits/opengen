@@ -419,8 +419,12 @@ async function loadRepoMetadata(rootDir) {
   }
 
   const catalogRoutes = new Set();
-  const seriesPath = resolve(rootDir, 'packages/catalog/src/series.ts');
-  if (existsSync(seriesPath)) {
+  const seriesCandidates = [
+    resolve(rootDir, 'packages/catalog/src/series-meta.ts'),
+    resolve(rootDir, 'packages/catalog/src/series.ts'),
+  ];
+  for (const seriesPath of seriesCandidates) {
+    if (!existsSync(seriesPath)) continue;
     const source = await readFile(seriesPath, 'utf8');
     const providersBlock = /export const modelProviders[\s\S]*?=\s*\[([\s\S]*?)\n\];/.exec(source);
     if (providersBlock) {

@@ -1,4 +1,3 @@
-import { catalog } from '@media-router/catalog';
 import { AppLink, Footer, SiteHeader } from '../../ui';
 import { pageMetadata } from '../../seo';
 import studioStyles from '../../private-playground.module.css';
@@ -53,7 +52,7 @@ export default function ComparisonPage() {
               </div>
             </div>
             <div style={{ padding: '18px' }}>
-              <PrivateComparison catalog={catalog} />
+              <PrivateComparison />
             </div>
           </div>
         </section>

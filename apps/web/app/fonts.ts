@@ -18,6 +18,7 @@ export const inter = Inter({
 export const jetbrainsMono = JetBrains_Mono({
   subsets: ['latin'],
   display: 'swap',
+  preload: false,
   variable: '--font-mono',
   adjustFontFallback: true,
 });
