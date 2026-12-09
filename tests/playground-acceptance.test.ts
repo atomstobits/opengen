@@ -414,7 +414,7 @@ describe('Black-box acceptance: R1 smart-routing, schema parity, TTS, Wan 3.0 & 
         expect(field?.choices).not.toContain('source');
       }
     }
-    expect(textOnlyAspectPairs).toBe(52);
+    expect(textOnlyAspectPairs).toBe(53);
   });
 
   it('derives promptExpansion from effective schemas, renders Native audio included pill, and promotes TTS controls', () => {
@@ -1054,8 +1054,8 @@ describe('Black-box acceptance: R3 Cost/Savings Pill, Compare Cheapest vs. Faste
     );
   });
 
-  it('covers 56/56 models in starter examples with zero fabricated preview files and <= $25 budget cap', async () => {
-    expect(catalog.models).toHaveLength(56);
+  it('covers 57/57 models in starter examples with zero fabricated preview files and <= $25 budget cap', async () => {
+    expect(catalog.models).toHaveLength(57);
 
     // Every catalog model resolves via getPlaygroundExample and passes parseGenerationRequest
     for (const model of catalog.models) {

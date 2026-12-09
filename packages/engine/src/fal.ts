@@ -1250,6 +1250,7 @@ export function createFalAdapter(
     'video-extend',
     'text-to-image',
     'image-edit',
+    'image-upscale',
   ];
   return {
     id: 'fal',

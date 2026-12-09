@@ -647,6 +647,48 @@ image('openai/gpt-image-2', {
     'Input fidelity is not a portable client control on this exact model. The 2.0 name is a catalog alias, not a different execution checkpoint.',
   ],
 });
+image('google/nano-banana-3', {
+  sources: [
+    'https://ai.google.dev/gemini-api/docs/models/gemini-nano-banana-3',
+    'https://ai.google.dev/gemini-api/docs/image-generation',
+    'https://fal.ai/models/google/nano-banana-3/api',
+    'https://fal.ai/models/google/nano-banana-3/edit/api',
+    'https://fal.ai/models/google/nano-banana-3/upsample/api',
+    'https://dev.pika.art/models/google/gemini-nano-banana-3/text-to-image/api',
+    'https://replicate.com/google/nano-banana-3',
+  ],
+  checkedAt: '2026-12-09',
+  operations: ['text-to-image', 'image-edit', 'image-upscale'],
+  resolutions: ['1K', '2K', '4K', '8K'],
+  defaultResolution: '1K',
+  maxReferences: 14,
+  types: ['image', 'video', 'document'],
+  countMaximum: 4,
+  mask: true,
+  extra: ['background', 'thinkingLevel', 'systemPrompt', 'grounding'],
+  aspectRatios: [
+    'auto',
+    'source',
+    '21:9',
+    '16:9',
+    '3:2',
+    '4:3',
+    '5:4',
+    '1:1',
+    '4:5',
+    '3:4',
+    '2:3',
+    '9:16',
+    '4:1',
+    '1:4',
+    '8:1',
+    '1:8',
+  ],
+  promptMax: 50000,
+  notices: [
+    'Gemini Nano Banana 3 supports 1K–8K text-to-image and image editing with native RGBA PNG transparency (background="transparent" requires PNG) and hard binary PNG masks on Google and fal, plus 2K–8K direct upsampling (image-upscale) on Google and fal. Video/PDF context and mask editing are route-specific; Pika and Replicate expose subsets of controls.',
+  ],
+});
 image('google/nano-banana-2.1', {
   sources: [
     'https://aistudio.google.com/docs/image-generation',
@@ -1079,7 +1121,7 @@ for (const [id, model] of Object.entries(defs))
         : field === 'quality'
           ? gpt || grok
           : field === 'size'
-            ? id !== 'bfl/flux-3-image'
+            ? id !== 'bfl/flux-3-image' && id !== 'google/nano-banana-3'
             : field === 'seed'
               ? qwen ||
                 id.startsWith('google/nano-banana-') ||

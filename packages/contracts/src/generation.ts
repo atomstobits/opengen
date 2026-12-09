@@ -316,6 +316,13 @@ function operationDefinition(
     };
     capabilities.references.totalMaximum = 69;
   }
+  const isNanoBanana3Upscale = modelId === 'google/nano-banana-3' && operation === 'image-upscale';
+  if (isNanoBanana3Upscale) {
+    capabilities.resolutions = ['2K', '4K', '8K'];
+    capabilities.aspectRatios = [];
+    capabilities.references = { types: ['image'], maximum: { image: 1 }, totalMaximum: 1 };
+    capabilities.countMaximum = 1;
+  }
   const forbidden = new Set<string>(
     operation === 'text-to-image' || operation === 'text-to-video' || operation === 'text-to-speech'
       ? ['firstFrame', 'lastFrame', 'references', 'sourceVideo', 'mask']
@@ -348,22 +355,31 @@ function operationDefinition(
   }
   if (modelId === 'xai/grok-imagine-video' && operation === 'video-extend')
     forbidden.add('resolution');
+  if (isNanoBanana3Upscale) {
+    forbidden.add('prompt');
+    forbidden.add('size');
+    forbidden.add('aspectRatio');
+    forbidden.add('count');
+    forbidden.add('seed');
+  }
   const commonArguments = model.commonArguments.filter((field) => !forbidden.has(field));
-  const modelSpecificArguments = model.modelSpecificArguments.filter((field) =>
-    field === 'keyframes'
-      ? modelId === 'minimax/h3-max'
-        ? operation === 'reference-to-video' && capabilities.frames.keyframesMaximum > 0
-        : operation === 'image-to-video'
-      : field === 'elements'
-        ? operation === 'image-to-video' ||
-          operation === 'reference-to-video' ||
-          operation === 'video-edit'
-        : field === 'shots'
-          ? operation !== 'video-edit' && operation !== 'video-extend'
-          : field === 'promptExpansion' && modelId.startsWith('minimax/h3-image')
-            ? operation === 'text-to-image'
-            : true,
-  );
+  const modelSpecificArguments = isNanoBanana3Upscale
+    ? []
+    : model.modelSpecificArguments.filter((field) =>
+        field === 'keyframes'
+          ? modelId === 'minimax/h3-max'
+            ? operation === 'reference-to-video' && capabilities.frames.keyframesMaximum > 0
+            : operation === 'image-to-video'
+          : field === 'elements'
+            ? operation === 'image-to-video' ||
+              operation === 'reference-to-video' ||
+              operation === 'video-edit'
+            : field === 'shots'
+              ? operation !== 'video-edit' && operation !== 'video-extend'
+              : field === 'promptExpansion' && modelId.startsWith('minimax/h3-image')
+                ? operation === 'text-to-image'
+                : true,
+      );
   const omniVideoEdit = isGoogleOmni(modelId) && operation === 'video-edit';
   const xaiVideoEdit = modelId === 'xai/grok-imagine-video' && operation === 'video-edit';
   const specializedOp =
@@ -381,20 +397,22 @@ function operationDefinition(
       ['text-to-image', 'text-to-video', 'image-edit', 'text-to-speech'].includes(operation) ||
       (operation === 'video-edit' &&
         (modelId === 'bfl/flux-3-video' || modelId.startsWith('kling/kling-4.0'))),
-    defaults: specializedOp
-      ? structuredClone(model.defaults)
-      : {
-          ...(forbidden.has('resolution') || xaiVideoEdit
-            ? {}
-            : { resolution: model.defaults.resolution }),
-          ...(video && !forbidden.has('duration') && !omniVideoEdit ? { duration: 5 } : {}),
-          ...(operation === 'image-edit' || omniVideoEdit || forbidden.has('aspectRatio')
-            ? {}
-            : {
-                aspectRatio: sourceRatioQualified ? 'source' : video ? '16:9' : '1:1',
-              }),
-          ...(modelId.startsWith('openai/gpt-image-') ? { quality: 'medium' } : {}),
-        },
+    defaults: isNanoBanana3Upscale
+      ? { resolution: '2K' }
+      : specializedOp
+        ? structuredClone(model.defaults)
+        : {
+            ...(forbidden.has('resolution') || xaiVideoEdit
+              ? {}
+              : { resolution: model.defaults.resolution }),
+            ...(video && !forbidden.has('duration') && !omniVideoEdit ? { duration: 5 } : {}),
+            ...(operation === 'image-edit' || omniVideoEdit || forbidden.has('aspectRatio')
+              ? {}
+              : {
+                  aspectRatio: sourceRatioQualified ? 'source' : video ? '16:9' : '1:1',
+                }),
+            ...(modelId.startsWith('openai/gpt-image-') ? { quality: 'medium' } : {}),
+          },
   };
 }
 export const generationModelIds = Object.keys(modelDefinitions);
@@ -983,6 +1001,19 @@ function inputIssues(
       'Choose exact dimensions or a resolution tier, not both.',
     );
   if (
+    request.modelId === 'google/nano-banana-3' &&
+    args.background === 'transparent' &&
+    args.outputFormat &&
+    args.outputFormat !== 'png'
+  )
+    issue(
+      'incompatible_combination',
+      'outputFormat',
+      'Nano Banana 3 transparent background output requires PNG format.',
+      'png',
+      args.outputFormat,
+    );
+  if (
     args.background === 'transparent' &&
     args.outputFormat &&
     !['png', 'webp'].includes(args.outputFormat)
@@ -1448,5 +1479,185 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
       field: 'input.watermark',
       message: 'This fal Happy Wan endpoint does not support watermark.',
     });
+  if (request.modelId === 'google/nano-banana-3') {
+    const refs = args.references ?? [];
+    if (route.adapter === 'google') {
+      if (args.outputFormat === 'webp')
+        issues.push({
+          code: 'invalid_value',
+          field: 'input.outputFormat',
+          message: 'Google Nano Banana 3 supports PNG and JPEG output only.',
+          limit: 'png,jpeg',
+          received: args.outputFormat,
+        });
+      if (args.count !== undefined && args.count !== 1)
+        issues.push({
+          code: 'invalid_value',
+          field: 'input.count',
+          message: 'This Google adapter returns one output per job.',
+          limit: 1,
+          received: args.count,
+        });
+      if (args.aspectRatio === 'auto')
+        issues.push({
+          code: 'unsupported_aspect_ratio',
+          field: 'input.aspectRatio',
+          message:
+            'Google Nano Banana 3 does not accept auto aspectRatio; omit aspectRatio or choose an explicit ratio.',
+          received: args.aspectRatio,
+        });
+      if (args.aspectRatio === 'source' && refs.length !== 1)
+        issues.push({
+          code: 'incompatible_combination',
+          field: 'input.aspectRatio',
+          message: 'Source aspect ratio requires exactly one source image on this Google adapter.',
+        });
+      if (refs.some((ref) => ref.type !== 'image'))
+        issues.push({
+          code: 'unsupported_reference_type',
+          field: 'input.references',
+          message: 'This Google Nano Banana 3 adapter accepts image references only.',
+        });
+      if (args.mask && refs.length + 1 > 14)
+        issues.push({
+          code: 'too_many_references',
+          field: 'input.references',
+          message:
+            'Google Nano Banana 3 masked edits share the 14-image limit with the binary PNG mask (at most 13 reference images plus 1 mask).',
+          limit: 13,
+          received: refs.length,
+        });
+    } else if (route.adapter === 'fal') {
+      const imageRefs = refs.filter((ref) => ref.type === 'image').length;
+      const videoRefs = refs.filter((ref) => ref.type === 'video').length;
+      const docRefs = refs.filter((ref) => ref.type === 'document').length;
+      if (args.mask && imageRefs + 1 > 14)
+        issues.push({
+          code: 'too_many_references',
+          field: 'input.references',
+          message:
+            'fal Nano Banana 3 masked edits share the 14-image limit with the mask (at most 13 reference images plus 1 mask).',
+          limit: 13,
+          received: imageRefs,
+        });
+      if (videoRefs > 1)
+        issues.push({
+          code: 'too_many_references',
+          field: 'input.references',
+          message: 'fal Nano Banana 3 edit supports at most 1 video reference.',
+          limit: 1,
+          received: videoRefs,
+        });
+      if (docRefs > 1)
+        issues.push({
+          code: 'too_many_references',
+          field: 'input.references',
+          message: 'fal Nano Banana 3 edit supports at most 1 PDF document reference.',
+          limit: 1,
+          received: docRefs,
+        });
+    } else if (route.adapter === 'pika') {
+      if (args.outputFormat === 'webp')
+        issues.push({
+          code: 'invalid_value',
+          field: 'input.outputFormat',
+          message: 'Pika Nano Banana 3 supports PNG and JPEG output only.',
+          limit: 'png,jpeg',
+          received: args.outputFormat,
+        });
+      if (args.count !== undefined && args.count !== 1)
+        issues.push({
+          code: 'invalid_value',
+          field: 'input.count',
+          message: 'Pika Nano Banana 3 returns one output per job.',
+          limit: 1,
+          received: args.count,
+        });
+      for (const field of ['mask', 'seed', 'systemPrompt', 'grounding'] as const) {
+        if (args[field] !== undefined)
+          issues.push({
+            code: 'unsupported_argument',
+            field: `input.${field}`,
+            message: `Pika Nano Banana 3 does not support ${field}.`,
+          });
+      }
+      if (refs.some((ref) => ref.type !== 'image'))
+        issues.push({
+          code: 'unsupported_reference_type',
+          field: 'input.references',
+          message: 'Pika Nano Banana 3 accepts image references only.',
+        });
+    } else if (route.adapter === 'replicate') {
+      const replicateRatios = new Set([
+        'source',
+        '1:1',
+        '2:3',
+        '3:2',
+        '3:4',
+        '4:3',
+        '4:5',
+        '5:4',
+        '9:16',
+        '16:9',
+        '21:9',
+      ]);
+      if (args.outputFormat === 'webp')
+        issues.push({
+          code: 'invalid_value',
+          field: 'input.outputFormat',
+          message: 'Replicate Nano Banana 3 supports PNG and JPEG output only.',
+          limit: 'png,jpeg',
+          received: args.outputFormat,
+        });
+      if (args.count !== undefined && args.count !== 1)
+        issues.push({
+          code: 'invalid_value',
+          field: 'input.count',
+          message: 'Replicate Nano Banana 3 returns one output per job.',
+          limit: 1,
+          received: args.count,
+        });
+      if (args.thinkingLevel === 'medium')
+        issues.push({
+          code: 'invalid_value',
+          field: 'input.thinkingLevel',
+          message: 'Replicate Nano Banana 3 supports minimal or high thinkingLevel only.',
+          limit: 'minimal,high',
+          received: args.thinkingLevel,
+        });
+      if (args.background === 'opaque')
+        issues.push({
+          code: 'invalid_value',
+          field: 'input.background',
+          message:
+            'Replicate Nano Banana 3 exposes transparent_background (auto or transparent) and does not expose an explicit opaque override.',
+          limit: 'auto,transparent',
+          received: args.background,
+        });
+      if (args.aspectRatio && !replicateRatios.has(args.aspectRatio))
+        issues.push({
+          code: 'unsupported_aspect_ratio',
+          field: 'input.aspectRatio',
+          message:
+            'Replicate Nano Banana 3 supports 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, 21:9 (plus source on image-edit).',
+          limit: '1:1,2:3,3:2,3:4,4:3,4:5,5:4,9:16,16:9,21:9',
+          received: args.aspectRatio,
+        });
+      for (const field of ['mask', 'seed', 'systemPrompt', 'grounding'] as const) {
+        if (args[field] !== undefined)
+          issues.push({
+            code: 'unsupported_argument',
+            field: `input.${field}`,
+            message: `Replicate Nano Banana 3 does not support ${field}.`,
+          });
+      }
+      if (refs.some((ref) => ref.type !== 'image'))
+        issues.push({
+          code: 'unsupported_reference_type',
+          field: 'input.references',
+          message: 'Replicate Nano Banana 3 accepts image references only.',
+        });
+    }
+  }
   return issues;
 }

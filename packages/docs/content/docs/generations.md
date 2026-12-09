@@ -36,7 +36,7 @@ Every endpoint under the `generations` OpenAPI tag is strictly workspace-private
 
 ## Canonical request envelope
 
-Every generation request uses one consistent envelope across all 56 models and 10 operations:
+Every generation request uses one consistent envelope across all 57 models and 10 operations:
 
 ```json
 {

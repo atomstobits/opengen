@@ -9,6 +9,7 @@ const officialCheckedAt = '2026-11-26';
 const flashCheckedAt = '2026-11-27';
 const phase4CheckedAt = '2026-12-01';
 const happyWanCheckedAt = '2026-12-07';
+const nanoBanana3CheckedAt = '2026-12-09';
 const regionUnknown = 'No region-specific tariff or inference/storage residency was verified.';
 const tariff = (
   summary: string,
@@ -1096,6 +1097,24 @@ const published: Record<string, PublishedPricing> = {
       'Published video-output token equivalent (1,931 / 5,792 / 8,688 / 17,376 tokens/sec at $17.50 / 1M); input ($1.50/1M) and text/thinking ($9/1M) tokens add cost.',
     ),
   ),
+  'google-undisclosed|google/nano-banana-3': tariff(
+    'Per 1M tokens: $1.50 input; $7.50 text/thinking output; $30.00 image output.',
+    google + '#gemini-nano-banana-3',
+    [
+      'Standard image-output components: 1,120 tokens ($0.0336) at 1K, 1,680 ($0.0504) at 2K, 3,780 ($0.1134) at 4K, and 11,340 ($0.3402) at 8K. Input and thinking add cost; single-output text-to-image managed quotes reserve a conservative max-token bound.',
+      'Batch and search grounding have separate pricing. This adapter uses standard Interactions without grounding; image editing and 2K–8K direct upsampling remain unpriced for managed quotes.',
+    ],
+    nanoBanana3CheckedAt,
+    approxImageRates(
+      [
+        ['1K', 33_600],
+        ['2K', 50_400],
+        ['4K', 113_400],
+        ['8K', 340_200],
+      ],
+      'Published image-output token equivalent (1,120 / 1,680 / 3,780 / 11,340 tokens at $30/1M); prompt input and thinking tokens add cost.',
+    ),
+  ),
   'google-undisclosed|google/nano-banana-2.1': tariff(
     'Per 1M tokens: $1.50 input; $7.50 text/thinking output; $30 image output.',
     google + '#gemini-nano-banana-2.1',
@@ -1262,6 +1281,24 @@ const published: Record<string, PublishedPricing> = {
       ['2K', 30_000],
       ['4K', 30_000],
     ]),
+  ),
+  'fal-undisclosed|google/nano-banana-3': tariff(
+    'Per 1M tokens: $1.764 input; $8.823 text/thinking output; $35.294 image output.',
+    'https://fal.ai/models/google/nano-banana-3',
+    [
+      'Token-billed across text-to-image and image editing; output resolution, prompt length, reference media, and thinking consumption affect the final charge.',
+      'Image-output token equivalents at $35.294/1M tokens: 1,120 tokens (≈$0.03953) at 1K, 1,680 (≈$0.059294) at 2K, 3,780 (≈$0.133412) at 4K, and 11,340 (≈$0.400234) at 8K before input and thinking tokens.',
+    ],
+    nanoBanana3CheckedAt,
+    approxImageRates(
+      [
+        ['1K', 39_530],
+        ['2K', 59_294],
+        ['4K', 133_412],
+        ['8K', 400_234],
+      ],
+      'Published image-output token equivalent at $35.294/1M tokens; prompt input ($1.764/1M) and thinking ($8.823/1M) tokens add cost.',
+    ),
   ),
   'fal-undisclosed|google/nano-banana-2.1': tariff(
     'Per 1M tokens: $1.764 input; $8.823 text/thinking output; $35.294 image output.',
@@ -2003,6 +2040,23 @@ const published: Record<string, PublishedPricing> = {
       'Video-output token equivalent at $17.50 / 1M tokens (1,931 / 5,792 / 8,688 / 17,376 tokens/sec); input ($1.50/1M) and text/thinking ($9/1M) tokens add cost.',
     ),
   ),
+  'pika-undisclosed|google/nano-banana-3': tariff(
+    'Per 1M tokens: $1.50 input; $7.50 text/thinking output; $30.00 image output.',
+    'https://dev.pika.art/models/google/gemini-nano-banana-3/text-to-image',
+    [
+      'Token-based billing settled via Pika billing.charge_micro_usd; single-output text-to-image managed quotes reserve a conservative max-token bound while image editing remains unpriced.',
+    ],
+    nanoBanana3CheckedAt,
+    approxImageRates(
+      [
+        ['1K', 33_600],
+        ['2K', 50_400],
+        ['4K', 113_400],
+        ['8K', 340_200],
+      ],
+      'Image-output token equivalent at $30/1M tokens (1,120 / 1,680 / 3,780 / 11,340 tokens); prompt input ($1.50/1M) and text/thinking ($7.50/1M) tokens add cost.',
+    ),
+  ),
   'pika-undisclosed|google/nano-banana-2.1': tariff(
     'Per 1M tokens: $1.50 input; $7.50 text output; $30 image output.',
     'https://dev.pika.art/models/google/gemini-nano-banana-2.1/text-to-image',
@@ -2272,6 +2326,18 @@ const published: Record<string, PublishedPricing> = {
       ['720p', 150_000],
       ['1080p', 230_000],
       ['4K', 450_000],
+    ]),
+  ),
+  'replicate-undisclosed|google/nano-banana-3': tariff(
+    '$0.0336 / output image at 1K; $0.0504 at 2K; $0.1134 at 4K; $0.3402 at 8K.',
+    'https://replicate.com/google/nano-banana-3',
+    ['Billed per output image by target resolution on Replicate.'],
+    nanoBanana3CheckedAt,
+    outputRates('image', [
+      ['1K', 33_600],
+      ['2K', 50_400],
+      ['4K', 113_400],
+      ['8K', 340_200],
     ]),
   ),
   'replicate-undisclosed|google/nano-banana-2.1': tariff(
@@ -2919,6 +2985,22 @@ const publishedByRoute: Record<string, PublishedPricing> = {};
 
 /** Operation-scoped overrides (`deploymentId|modelId|operation`) take priority over deployment-wide tariffs. */
 const publishedByOperation: Record<string, PublishedPricing> = {
+  'fal-undisclosed|google/nano-banana-3|image-upscale': tariff(
+    'Per 1M tokens: $1.764 input; $8.823 text/thinking output; $35.294 image output (2K ≈$0.0593, 4K ≈$0.1334, 8K ≈$0.4002 image-output component).',
+    'https://fal.ai/models/google/nano-banana-3/upsample',
+    [
+      'Direct upsampling endpoint (google/nano-banana-3/upsample) supports 2K, 4K, and 8K target outputs; input image tokens ($1.764/1M) add cost and upsampling remains unpriced for managed quotes.',
+    ],
+    nanoBanana3CheckedAt,
+    approxImageRates(
+      [
+        ['2K', 59_294],
+        ['4K', 133_412],
+        ['8K', 400_234],
+      ],
+      'Published image-output token equivalent (1,680 / 3,780 / 11,340 tokens at $35.294/1M); input image tokens ($1.764/1M) add cost.',
+    ),
+  ),
   'bfl-undisclosed|bfl/flux-3-video|video-edit': tariff(
     'FLUX Video Edit [fast]: $0.03 / second of output video (source clip length preserved; sources above 720p are downscaled to 720p).',
     bflPricing,

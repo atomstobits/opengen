@@ -70,14 +70,28 @@ interface GoogleImagePricingSpec {
   inputNano: bigint;
   thoughtNano: bigint;
   imageNano: bigint;
-  imageTokens: Partial<Record<'0.5K' | '1K' | '2K' | '4K', number>>;
+  imageTokens: Partial<Record<'0.5K' | '1K' | '2K' | '4K' | '8K', number>>;
   allowedThinking: readonly ('minimal' | 'medium' | 'high')[];
   defaultThinking: 'minimal' | 'medium' | 'high';
   pricingAnchor: string;
   rateLabel: string;
+  checkedAt: string;
+  allowBackground?: boolean;
 }
 
 const googleImagePricingSpecs: Record<string, GoogleImagePricingSpec> = {
+  'gemini-nano-banana-3': {
+    inputNano: 1_500n,
+    thoughtNano: 7_500n,
+    imageNano: 30_000n,
+    imageTokens: { '1K': 1_120, '2K': 1_680, '4K': 3_780, '8K': 11_340 },
+    allowedThinking: ['minimal', 'medium', 'high'],
+    defaultThinking: 'medium',
+    pricingAnchor: 'gemini-nano-banana-3',
+    rateLabel: '$1.50/1M input, $7.50/1M thinking/text output, $30/1M image output',
+    checkedAt: '2026-12-09',
+    allowBackground: true,
+  },
   'gemini-nano-banana-2.1': {
     inputNano: 1_500n,
     thoughtNano: 7_500n,
@@ -87,6 +101,7 @@ const googleImagePricingSpecs: Record<string, GoogleImagePricingSpec> = {
     defaultThinking: 'medium',
     pricingAnchor: 'gemini-nano-banana-2.1',
     rateLabel: '$1.50/1M input, $7.50/1M thinking/text output, $30/1M image output',
+    checkedAt: '2026-11-02',
   },
   'gemini-3-pro-image': {
     inputNano: 2_000n,
@@ -97,6 +112,7 @@ const googleImagePricingSpecs: Record<string, GoogleImagePricingSpec> = {
     defaultThinking: 'high',
     pricingAnchor: 'gemini-3-pro-image',
     rateLabel: '$2.00/1M input, $12.00/1M thinking/text output, $120/1M image output',
+    checkedAt: '2026-11-14',
   },
   'gemini-3.1-flash-image': {
     inputNano: 500n,
@@ -107,6 +123,7 @@ const googleImagePricingSpecs: Record<string, GoogleImagePricingSpec> = {
     defaultThinking: 'high',
     pricingAnchor: 'gemini-3.1-flash-image',
     rateLabel: '$0.50/1M input, $3.00/1M thinking/text output, $60/1M image output',
+    checkedAt: '2026-11-14',
   },
   'gemini-3.1-flash-lite-image': {
     inputNano: 250n,
@@ -117,6 +134,7 @@ const googleImagePricingSpecs: Record<string, GoogleImagePricingSpec> = {
     defaultThinking: 'high',
     pricingAnchor: 'gemini-3.1-flash-lite-image',
     rateLabel: '$0.25/1M input, $1.50/1M thinking/text output, $30/1M image output',
+    checkedAt: '2026-11-14',
   },
 };
 
@@ -283,9 +301,13 @@ function googleNanoBananaBoundedQuote(
   const allowedOutputFormats =
     route.upstreamModelId === 'gemini-3.1-flash-lite-image' ? ['jpeg'] : ['png', 'jpeg'];
   if (args.outputFormat && !allowedOutputFormats.includes(args.outputFormat)) return null;
+  if (args.background !== undefined) {
+    if (!spec.allowBackground) return null;
+    if (args.background === 'transparent' && args.outputFormat === 'jpeg') return null;
+  }
   if (args.aspectRatio && !googleImageRatios.has(args.aspectRatio)) return null;
 
-  const tier = (args.resolution ?? '').toUpperCase() as '0.5K' | '1K' | '2K' | '4K';
+  const tier = (args.resolution ?? '').toUpperCase() as '0.5K' | '1K' | '2K' | '4K' | '8K';
   const imageTokens = spec.imageTokens[tier];
   if (!imageTokens) return null;
 
@@ -305,12 +327,74 @@ function googleNanoBananaBoundedQuote(
   return {
     estimatedCostMicros,
     source: {
-      url: `https://aistudio.google.com/docs/pricing#${spec.pricingAnchor}`,
-      checkedAt: route.upstreamModelId === 'gemini-nano-banana-2.1' ? '2026-11-02' : '2026-11-14',
+      url:
+        route.upstreamModelId === 'gemini-nano-banana-3'
+          ? `https://ai.google.dev/gemini-api/docs/pricing#${spec.pricingAnchor}`
+          : `https://aistudio.google.com/docs/pricing#${spec.pricingAnchor}`,
+      checkedAt: spec.checkedAt,
       note: `Conservative bounded max-token reservation for single-output text-to-image without grounding (${spec.rateLabel}). Reference/edit operations remain unpriced.`,
     },
     notices: [
       `Bounded max-token reservation (${inputTokens} input-byte ceiling + ${thoughtTokens} ${thinking}-thinking ceiling + ${imageTokens} ${tier} image-output tokens at standard Gemini Developer API rates); settled against reported modality token usage when unambiguous.`,
+    ],
+  };
+}
+
+function pikaNanoBanana3BoundedQuote(
+  route: Route,
+  input: GenerateInput,
+): BoundedTokenEstimate | null {
+  if (
+    route.adapter !== 'pika' ||
+    route.deploymentId !== 'pika-undisclosed' ||
+    resolveRouteUpstreamModelId(route, input.operation) !==
+      'google/gemini-nano-banana-3/text-to-image' ||
+    input.operation !== 'text-to-image'
+  )
+    return null;
+
+  const args = input.input;
+  if (
+    args.size ||
+    args.grounding !== undefined ||
+    args.seed !== undefined ||
+    args.systemPrompt !== undefined ||
+    args.mask
+  )
+    return null;
+  if ((args.count ?? 1) !== 1) return null;
+  if (args.outputFormat && !['png', 'jpeg'].includes(args.outputFormat)) return null;
+  if (args.background === 'transparent' && args.outputFormat === 'jpeg') return null;
+  if (args.aspectRatio && args.aspectRatio !== 'auto' && !googleImageRatios.has(args.aspectRatio))
+    return null;
+
+  const spec = googleImagePricingSpecs['gemini-nano-banana-3']!;
+  const tier = (args.resolution ?? '').toUpperCase() as '1K' | '2K' | '4K' | '8K';
+  const imageTokens = spec.imageTokens[tier];
+  if (!imageTokens) return null;
+
+  const thinking = (args.thinkingLevel ?? spec.defaultThinking) as 'minimal' | 'medium' | 'high';
+  if (!spec.allowedThinking.includes(thinking)) return null;
+  const thoughtTokens = nanoBananaThoughtCeiling[thinking];
+  if (!thoughtTokens) return null;
+
+  const inputTokens = maxTextTokens(args.prompt);
+  const nanoUsd =
+    BigInt(inputTokens) * spec.inputNano +
+    BigInt(thoughtTokens) * spec.thoughtNano +
+    BigInt(imageTokens) * spec.imageNano;
+  const estimatedCostMicros = nanoToMicrosCeil(nanoUsd);
+  if (estimatedCostMicros === null) return null;
+
+  return {
+    estimatedCostMicros,
+    source: {
+      url: 'https://dev.pika.art/models/google/gemini-nano-banana-3/text-to-image',
+      checkedAt: '2026-12-09',
+      note: `Conservative bounded max-token reservation for single-output Pika Nano Banana 3 text-to-image (${spec.rateLabel}). Image editing remains unpriced.`,
+    },
+    notices: [
+      `Bounded max-token reservation (${inputTokens} input-byte ceiling + ${thoughtTokens} ${thinking}-thinking ceiling + ${imageTokens} ${tier} image-output tokens at Pika published token rates); settled against authoritative Pika billing.charge_micro_usd on completion and unused reservation is released.`,
     ],
   };
 }
@@ -540,6 +624,7 @@ export function boundedTokenEstimate(
   return (
     openAIBoundedQuote(route, input) ??
     googleNanoBananaBoundedQuote(route, input) ??
+    pikaNanoBanana3BoundedQuote(route, input) ??
     googleOmniBoundedQuote(route, input) ??
     falGoogleOmni12BoundedQuote(route, input) ??
     minimaxImageBoundedQuote(route, input) ??

@@ -120,6 +120,7 @@ function parseGoogleInteractionTokens(
 }
 
 const googleImageTokenNanoUsd: Record<string, readonly [bigint, bigint, bigint]> = {
+  'gemini-nano-banana-3': [1_500n, 7_500n, 30_000n],
   'gemini-nano-banana-2.1': [1_500n, 7_500n, 30_000n],
   'gemini-3-pro-image': [2_000n, 12_000n, 120_000n],
   'gemini-3.1-flash-image': [500n, 3_000n, 60_000n],

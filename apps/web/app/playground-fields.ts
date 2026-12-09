@@ -248,6 +248,20 @@ function routeSupportsField(
         return false;
       }
     }
+    if (canonical === 'google/nano-banana-3') {
+      if (
+        (route.adapter === 'google' || route.adapter === 'pika' || route.adapter === 'replicate') &&
+        refs.some((ref) => ref.type !== 'image')
+      ) {
+        return false;
+      }
+      if (route.adapter === 'google' && args.mask && refs.length > 13) return false;
+      if (route.adapter === 'fal') {
+        if (args.mask && refs.filter((ref) => ref.type === 'image').length > 13) return false;
+        if (refs.filter((ref) => ref.type === 'video').length > 1) return false;
+        if (refs.filter((ref) => ref.type === 'document').length > 1) return false;
+      }
+    }
     if (
       (route.adapter === 'byteplus' || route.adapter === 'alibaba') &&
       refs.length > 0 &&
@@ -325,6 +339,21 @@ function routeSupportsField(
         return (args.references?.length ?? 0) === 1;
       }
     }
+    if (canonical === 'google/nano-banana-3' && route.adapter === 'replicate') {
+      return [
+        '1:1',
+        '2:3',
+        '3:2',
+        '3:4',
+        '4:3',
+        '4:5',
+        '5:4',
+        '9:16',
+        '16:9',
+        '21:9',
+        ...(operation === 'image-edit' ? ['source'] : []),
+      ].includes(args.aspectRatio);
+    }
     if (canonical === 'bytedance/seedream-5.0-pro' && route.adapter === 'replicate') {
       return ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9', '3:2', '2:3', 'source'].includes(
         args.aspectRatio,
@@ -375,7 +404,46 @@ function routeSupportsField(
   }
   if (field === 'size' || field === 'seed') {
     if (canonical === 'bytedance/seedream-5.0-pro' && route.adapter === 'replicate') return false;
+    if (
+      canonical === 'google/nano-banana-3' &&
+      field === 'seed' &&
+      (route.adapter === 'pika' || route.adapter === 'replicate')
+    ) {
+      return false;
+    }
     return true;
+  }
+  if (canonical === 'google/nano-banana-3') {
+    if (
+      (field === 'mask' || field === 'systemPrompt' || field === 'grounding') &&
+      (route.adapter === 'pika' || route.adapter === 'replicate')
+    ) {
+      return false;
+    }
+    if (
+      field === 'thinkingLevel' &&
+      route.adapter === 'replicate' &&
+      args.thinkingLevel === 'medium'
+    ) {
+      return false;
+    }
+    if (field === 'background' && route.adapter === 'replicate' && args.background === 'opaque') {
+      return false;
+    }
+    if (
+      field === 'outputFormat' &&
+      args.outputFormat === 'webp' &&
+      (route.adapter === 'google' || route.adapter === 'pika' || route.adapter === 'replicate')
+    ) {
+      return false;
+    }
+    if (
+      field === 'count' &&
+      (args.count ?? 1) !== 1 &&
+      (route.adapter === 'google' || route.adapter === 'pika' || route.adapter === 'replicate')
+    ) {
+      return false;
+    }
   }
   if (field === 'watermark') {
     if (
@@ -488,20 +556,65 @@ export function getPlaygroundFields(
         (value) => !routeResolutions || routeResolutions.includes(value),
       );
     if (name === 'aspectRatio') {
-      field.choices =
+      let aspectChoices =
         operation === 'text-to-image' || operation === 'text-to-video'
           ? caps.aspectRatios.filter((ratio) => ratio !== 'source')
           : caps.aspectRatios;
+      if (canonical === 'google/nano-banana-3' && route?.adapter === 'google') {
+        aspectChoices = aspectChoices.filter((ratio) => ratio !== 'auto');
+      } else if (canonical === 'google/nano-banana-3' && route?.adapter === 'replicate') {
+        const repAllowed = new Set([
+          '1:1',
+          '2:3',
+          '3:2',
+          '3:4',
+          '4:3',
+          '4:5',
+          '5:4',
+          '9:16',
+          '16:9',
+          '21:9',
+          ...(operation === 'image-edit' ? ['source'] : []),
+        ]);
+        aspectChoices = aspectChoices.filter((ratio) => repAllowed.has(ratio));
+      }
+      field.choices = aspectChoices;
     }
     if (name === 'quality' && caps.quality) field.choices = caps.quality;
     if (name === 'complexity' && canonical === 'fal/flux-3-max-video')
       field.choices = ['low', 'high'];
     if (name === 'thinkingLevel') {
       if (canonical === 'google/nano-banana-pro') field.choices = ['high'];
-      else if (canonical === 'google/nano-banana-2' || canonical === 'google/nano-banana-2-lite')
+      else if (
+        canonical === 'google/nano-banana-2' ||
+        canonical === 'google/nano-banana-2-lite' ||
+        (canonical === 'google/nano-banana-3' && route?.adapter === 'replicate')
+      )
         field.choices = ['minimal', 'high'];
     }
-    if (name === 'count') field.maximum = caps.countMaximum;
+    if (
+      name === 'background' &&
+      canonical === 'google/nano-banana-3' &&
+      route?.adapter === 'replicate'
+    ) {
+      field.choices = ['auto', 'transparent'];
+    }
+    if (
+      name === 'outputFormat' &&
+      canonical === 'google/nano-banana-3' &&
+      route &&
+      (route.adapter === 'google' || route.adapter === 'pika' || route.adapter === 'replicate')
+    ) {
+      field.choices = ['png', 'jpeg'];
+    }
+    if (name === 'count') {
+      field.maximum =
+        canonical === 'google/nano-banana-3' &&
+        route &&
+        (route.adapter === 'google' || route.adapter === 'pika' || route.adapter === 'replicate')
+          ? 1
+          : caps.countMaximum;
+    }
     if (name === 'prompt' && definition.promptMaximum !== null)
       field.schema = { ...propSchema, maxLength: definition.promptMaximum };
     if (
@@ -812,14 +925,22 @@ export function getAssetOperationShortcuts(
     if (available.has('video-extend')) {
       shortcuts.push({ operation: 'video-extend', label: 'Extend video' });
     }
-  } else if (available.has('image-edit')) {
-    const edit = getGenerationDefinition(modelId, 'image-edit');
-    const types = edit?.capabilities.references.types ?? [];
-    const extraTypes = types.filter((type) => type !== 'image');
-    shortcuts.push({
-      operation: 'image-edit',
-      label: extraTypes.length > 0 ? `Edit · ${types.join('/')}` : 'Edit / reference image',
-    });
+  } else {
+    if (available.has('image-edit')) {
+      const edit = getGenerationDefinition(modelId, 'image-edit');
+      const types = edit?.capabilities.references.types ?? [];
+      const extraTypes = types.filter((type) => type !== 'image');
+      shortcuts.push({
+        operation: 'image-edit',
+        label: extraTypes.length > 0 ? `Edit · ${types.join('/')}` : 'Edit / reference image',
+      });
+    }
+    if (available.has('image-upscale')) {
+      shortcuts.push({
+        operation: 'image-upscale',
+        label: 'Upscale image',
+      });
+    }
   }
   return shortcuts;
 }
