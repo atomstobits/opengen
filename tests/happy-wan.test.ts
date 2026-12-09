@@ -56,11 +56,10 @@ function adapterCtx(
 describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (synthetic fixtures, no network)', () => {
   const supportedRegions = [
     ['ap-southeast-1', 'AP_SOUTHEAST_1'],
-    ['ap-northeast-1', 'AP_NORTHEAST_1'],
     ['us-east-1', 'US_EAST_1'],
   ] as const;
 
-  it('registers HappyWan and HappyWan Prime across Alibaba (3 supported regions), fal (standard only), and Pika (both), with zero unverified Replicate/Runway routes', () => {
+  it('registers HappyWan and HappyWan Prime across Alibaba (2 supported regions), fal (standard only), and Pika (both), with zero unverified Replicate/Runway routes', () => {
     expect(validateCatalog()).toEqual([]);
     expect(validateCatalogPricing()).toEqual([]);
 
@@ -86,27 +85,30 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
     expect(seriesDetail.providers[0]?.id).toBe('alibaba');
 
     const stdRoutes = getModelRoutes('alibaba/happy-wan');
-    expect(stdRoutes).toHaveLength(5);
-    expect(stdRoutes.slice(0, 3).every((r) => r.adapter === 'alibaba')).toBe(true);
+    expect(stdRoutes).toHaveLength(4);
+    expect(stdRoutes.slice(0, 2).every((r) => r.adapter === 'alibaba')).toBe(true);
     expect(stdRoutes.map((r) => r.deploymentId)).toEqual([
       'alibaba-model-studio-ap-southeast-1',
-      'alibaba-model-studio-ap-northeast-1',
       'alibaba-model-studio-us-east-1',
       'fal-undisclosed',
       'pika-undisclosed',
     ]);
 
     const primeRoutes = getModelRoutes('alibaba/happy-wan-prime');
-    expect(primeRoutes).toHaveLength(4);
-    expect(primeRoutes.slice(0, 3).every((r) => r.adapter === 'alibaba')).toBe(true);
+    expect(primeRoutes).toHaveLength(3);
+    expect(primeRoutes.slice(0, 2).every((r) => r.adapter === 'alibaba')).toBe(true);
     expect(primeRoutes.map((r) => r.deploymentId)).toEqual([
       'alibaba-model-studio-ap-southeast-1',
-      'alibaba-model-studio-ap-northeast-1',
       'alibaba-model-studio-us-east-1',
       'pika-undisclosed',
     ]);
-    // Confirm unsupported Alibaba regions, fal Prime, and Replicate/Runway routes are absent.
-    for (const unsupportedRegion of ['cn-beijing', 'eu-central-1', 'cn-hongkong']) {
+    // Confirm unsupported Alibaba regions (including Tokyo), fal Prime, and Replicate/Runway routes are absent.
+    for (const unsupportedRegion of [
+      'ap-northeast-1',
+      'cn-beijing',
+      'eu-central-1',
+      'cn-hongkong',
+    ]) {
       expect(
         getRoute(`alibaba-model-studio-${unsupportedRegion}/alibaba-happy-wan`),
       ).toBeUndefined();
@@ -337,10 +339,10 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
     );
     expect(sgStdQuote.reservationMicros).toBe(1_000_000);
 
-    const tokyoPrimeQuote = quote(
+    const virginiaPrimeQuote = quote(
       {
         modelId: 'alibaba/happy-wan-prime',
-        routeId: 'alibaba-model-studio-ap-northeast-1/alibaba-happy-wan-prime',
+        routeId: 'alibaba-model-studio-us-east-1/alibaba-happy-wan-prime',
         operation: 'image-to-video',
         input: {
           prompt: 'Gentle breeze.',
@@ -349,9 +351,9 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
           duration: 5,
         },
       },
-      { executableRouteIds: ['alibaba-model-studio-ap-northeast-1/alibaba-happy-wan-prime'] },
+      { executableRouteIds: ['alibaba-model-studio-us-east-1/alibaba-happy-wan-prime'] },
     );
-    expect(tokyoPrimeQuote.reservationMicros).toBe(318_000);
+    expect(virginiaPrimeQuote.reservationMicros).toBe(318_000);
 
     const falQuote = quote(
       {
@@ -392,12 +394,41 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
     expect(r2vManaged.selectedRouteId).toBeNull();
     expect(r2vManaged.reservationMicros).toBeNull();
 
-    // Pricing API projection matches catalog single-source for all 9 routes.
-    expect(listRoutePricing({ modelId: 'alibaba/happy-wan' })).toHaveLength(5);
-    expect(listRoutePricing({ modelId: 'alibaba/happy-wan-prime' })).toHaveLength(4);
+    // Unpinned managed cost routing selects live-verified Virginia (never removed Tokyo).
+    const unpinnedStd = quote(
+      {
+        modelId: 'alibaba/happy-wan',
+        operation: 'text-to-video',
+        input: { prompt: 'Harbor dusk.', resolution: '480p', duration: 2 },
+      },
+      {
+        executableRouteIds: getModelRoutes('alibaba/happy-wan').map((r) => r.id),
+      },
+    );
+    expect(unpinnedStd.selectedRouteId).toBe('alibaba-model-studio-us-east-1/alibaba-happy-wan');
+    expect(unpinnedStd.reservationMicros).toBe(82_512);
+
+    const unpinnedPrime = quote(
+      {
+        modelId: 'alibaba/happy-wan-prime',
+        operation: 'text-to-video',
+        input: { prompt: 'Kyoto tram.', resolution: '480p', duration: 2 },
+      },
+      {
+        executableRouteIds: getModelRoutes('alibaba/happy-wan-prime').map((r) => r.id),
+      },
+    );
+    expect(unpinnedPrime.selectedRouteId).toBe(
+      'alibaba-model-studio-us-east-1/alibaba-happy-wan-prime',
+    );
+    expect(unpinnedPrime.reservationMicros).toBe(127_200);
+
+    // Pricing API projection matches catalog single-source for all 7 routes.
+    expect(listRoutePricing({ modelId: 'alibaba/happy-wan' })).toHaveLength(4);
+    expect(listRoutePricing({ modelId: 'alibaba/happy-wan-prime' })).toHaveLength(3);
   });
 
-  it('executes official Alibaba HappyWan & HappyWan Prime across the 3 supported regions and settles strictly from route.rates', async () => {
+  it('executes official Alibaba HappyWan & HappyWan Prime across the 2 supported regions and settles strictly from route.rates', async () => {
     const calls: Array<{ url: string; body: Record<string, unknown> | null }> = [];
     const env: NodeJS.ProcessEnv = Object.fromEntries(
       supportedRegions.flatMap(([region, suffix]) => [
@@ -473,7 +504,7 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
       },
     });
 
-    // Verify all 3 supported regions are configured for both happywan and happywan-prime.
+    // Verify all 2 supported regions are configured for both happywan and happywan-prime.
     for (const [region] of supportedRegions) {
       for (const suffix of ['alibaba-happy-wan', 'alibaba-happy-wan-prime']) {
         const { route, deployment } = routeAndDeployment(
@@ -483,29 +514,34 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
       }
     }
 
-    // Unsupported Alibaba regions (e.g., Frankfurt) are rejected by preflight and isConfigured.
+    // Unsupported Alibaba regions (e.g., Tokyo and Frankfurt) are rejected by preflight and isConfigured.
     const sgRoute = routeAndDeployment(
       'alibaba-model-studio-ap-southeast-1/alibaba-happy-wan',
     ).route;
-    const frankfurtDep = catalog.deployments.find(
-      (entry) => entry.id === 'alibaba-model-studio-eu-central-1',
-    )!;
-    expect(adapter.isConfigured(sgRoute, frankfurtDep)).toBe(false);
-    expect(
-      adapter.preflight!({
-        route: sgRoute,
-        deployment: frankfurtDep,
-        input: parseGenerationRequest({
-          modelId: 'alibaba/happy-wan',
-          operation: 'text-to-video',
-          input: { prompt: 'Test', resolution: '720p', duration: 5 },
+    for (const unsupportedDeploymentId of [
+      'alibaba-model-studio-ap-northeast-1',
+      'alibaba-model-studio-eu-central-1',
+    ]) {
+      const unsupportedDep = catalog.deployments.find(
+        (entry) => entry.id === unsupportedDeploymentId,
+      )!;
+      expect(adapter.isConfigured(sgRoute, unsupportedDep)).toBe(false);
+      expect(
+        adapter.preflight!({
+          route: sgRoute,
+          deployment: unsupportedDep,
+          input: parseGenerationRequest({
+            modelId: 'alibaba/happy-wan',
+            operation: 'text-to-video',
+            input: { prompt: 'Test', resolution: '720p', duration: 5 },
+          }),
         }),
-      }),
-    ).toContain('Singapore, Tokyo, and Virginia');
+      ).toContain('Singapore and Virginia');
+    }
 
-    // 1. Last-frame-only image-to-video on Tokyo (happywan)
-    const tokyoI2v = adapterCtx(
-      'alibaba-model-studio-ap-northeast-1/alibaba-happy-wan',
+    // 1. Last-frame-only image-to-video on Virginia (happywan)
+    const virginiaI2v = adapterCtx(
+      'alibaba-model-studio-us-east-1/alibaba-happy-wan',
       'image-to-video',
       {
         prompt: 'Rabbit appears inside pumpkin.',
@@ -516,9 +552,9 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
         watermark: false,
       },
     );
-    expect(await adapter.submit(tokyoI2v)).toEqual({ upstreamId: 'hw-task-1' });
+    expect(await adapter.submit(virginiaI2v)).toEqual({ upstreamId: 'hw-task-1' });
     expect(calls[0]).toEqual({
-      url: 'https://ws-ap-northeast-1.example.com/api/v1/services/aigc/video-generation/video-synthesis',
+      url: 'https://ws-us-east-1.example.com/api/v1/services/aigc/video-generation/video-synthesis',
       body: {
         model: 'happywan',
         input: {
@@ -535,8 +571,8 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
         },
       },
     });
-    // Tokyo 720p happywan output = $0.082513/s * 5s = 412_565 micro-USD (derived from route.rates; supplier cost stays null)
-    expect(await adapter.poll({ ...tokyoI2v, upstreamId: 'hw-task-1' })).toEqual({
+    // Virginia 720p happywan output = $0.082513/s * 5s = 412_565 micro-USD (derived from route.rates; supplier cost stays null)
+    expect(await adapter.poll({ ...virginiaI2v, upstreamId: 'hw-task-1' })).toEqual({
       status: 'succeeded',
       billedCostMicros: 412_565,
       supplierCostMicros: null,
@@ -550,19 +586,19 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
     });
     // Fail-closed if an unexpected non-zero input_video_duration is reported on an image-to-video run
     expect(
-      await adapter.poll({ ...tokyoI2v, upstreamId: 'hw-task-unexpected-in-dur' }),
+      await adapter.poll({ ...virginiaI2v, upstreamId: 'hw-task-unexpected-in-dur' }),
     ).toMatchObject({
       status: 'succeeded',
       billedCostMicros: null,
       supplierCostMicros: null,
     });
     // Distinguish missing/invalid output video_url on SUCCEEDED from unrecognized task status
-    await expect(adapter.poll({ ...tokyoI2v, upstreamId: 'hw-task-missing-url' })).rejects.toThrow(
-      /without a valid public HTTPS video URL/i,
-    );
-    await expect(adapter.poll({ ...tokyoI2v, upstreamId: 'hw-task-weird-status' })).rejects.toThrow(
-      /unrecognized task status/i,
-    );
+    await expect(
+      adapter.poll({ ...virginiaI2v, upstreamId: 'hw-task-missing-url' }),
+    ).rejects.toThrow(/without a valid public HTTPS video URL/i);
+    await expect(
+      adapter.poll({ ...virginiaI2v, upstreamId: 'hw-task-weird-status' }),
+    ).rejects.toThrow(/unrecognized task status/i);
 
     // 2. Video edit on Singapore (happywan-prime): sourceVideo becomes first reference_video, duration=-1, ratio=adaptive
     const sgEdit = adapterCtx(

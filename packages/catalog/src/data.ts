@@ -308,7 +308,7 @@ const models: Model[] = [
     'happy-wan',
     'video',
     happyWanStandard,
-    'All-in-one 2–45s video generation, editing, and extension with up to 70 multimodal references across Singapore, Tokyo, and Virginia Model Studio deployments.',
+    'All-in-one 2–45s video generation, editing, and extension with up to 70 multimodal references across Singapore and Virginia Model Studio deployments.',
     {
       aliases: ['happywan', 'HappyWan', 'Happy Wan', 'alibaba/happywan'],
       source: source(happyWanStandard, undefined, happyWanCheckedAt),
@@ -321,7 +321,7 @@ const models: Model[] = [
     'happy-wan',
     'video',
     happyWanPrime,
-    'Fast HappyWan sibling with identical 2–45s generation, editing, extension, and 70-reference capabilities across Singapore, Tokyo, and Virginia Model Studio deployments.',
+    'Fast HappyWan sibling with identical 2–45s generation, editing, extension, and 70-reference capabilities across Singapore and Virginia Model Studio deployments.',
     {
       aliases: ['happywan-prime', 'HappyWan Prime', 'Happy Wan Prime', 'alibaba/happywan-prime'],
       source: source(happyWanPrime, undefined, happyWanCheckedAt),
@@ -1339,8 +1339,8 @@ for (const operation of ['text-to-video', 'image-to-video', 'reference-to-video'
   });
 }
 
-// Official Alibaba Cloud Model Studio HappyWan and HappyWan Prime routes across OpenGen's currently supported Model Studio regions.
-const supportedAlibabaHappyWanRegions = new Set(['ap-southeast-1', 'ap-northeast-1', 'us-east-1']);
+// Official Alibaba Cloud Model Studio HappyWan and HappyWan Prime routes across Singapore and Virginia Model Studio deployments.
+const supportedAlibabaHappyWanRegions = new Set(['ap-southeast-1', 'us-east-1']);
 const liveVerifiedAlibabaHappyWanRegions = new Set(['ap-southeast-1', 'us-east-1']);
 const happyWanVerifiedAt = '2026-12-08';
 for (const region of regionalDefinitions.filter((item) =>

@@ -142,7 +142,7 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'alibaba',
     name: 'HappyWan',
     description:
-      'Alibaba’s HappyWan and HappyWan Prime all-in-one video generation, editing, and extension series across Singapore, Tokyo, and Virginia Model Studio deployments and documented third-party routes.',
+      'Alibaba’s HappyWan and HappyWan Prime all-in-one video generation, editing, and extension series across Singapore and Virginia Model Studio deployments and documented third-party routes.',
     modelIds: ['alibaba/happy-wan', 'alibaba/happy-wan-prime'],
   },
   {

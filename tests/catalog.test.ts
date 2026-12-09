@@ -63,7 +63,7 @@ describe('source-backed catalog', () => {
       ]),
     );
     expect(catalog.models).toHaveLength(57);
-    expect(catalog.routes).toHaveLength(197);
+    expect(catalog.routes).toHaveLength(195);
   });
   it('resolves Omni Flash as a search alias without creating duplicate live releases', () => {
     expect(searchCatalog('Gemini Omni Flash').map((model) => model.id)).toEqual([
@@ -624,8 +624,6 @@ describe('regional quote selection', () => {
       'byteplus-modelark-ap-southeast-1/bytedance-seedream-5.5',
       'replicate-undisclosed/bytedance-seedance-2.5',
       'fal-undisclosed/fal-flux-3-max-video',
-      'alibaba-model-studio-ap-northeast-1/alibaba-happy-wan',
-      'alibaba-model-studio-ap-northeast-1/alibaba-happy-wan-prime',
       'pika-undisclosed/alibaba-happy-wan-prime',
     ]) {
       const route = catalog.routes.find((entry) => entry.id === unverifiedSibling)!;
