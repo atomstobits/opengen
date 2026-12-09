@@ -61,6 +61,8 @@ await build({
     ),
     '@media-router/contracts/zod-browser': resolve(ossDir, 'packages/contracts/src/zod-browser.ts'),
     '@media-router/catalog': resolve(ossDir, 'packages/catalog/src/index.ts'),
+    '@media-router/catalog/data': resolve(ossDir, 'packages/catalog/src/data.ts'),
+    '@media-router/catalog/series-meta': resolve(ossDir, 'packages/catalog/src/series-meta.ts'),
     '@media-router/catalog/route-order': resolve(ossDir, 'packages/catalog/src/route-order.ts'),
     '@media-router/catalog/rate-units': resolve(ossDir, 'packages/catalog/src/rate-units.ts'),
     '@opengen/web-edition': resolve(ossDir, 'apps/web/app/edition-oss.ts'),

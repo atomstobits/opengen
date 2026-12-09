@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { catalog as defaultCatalog } from '@media-router/catalog/data';
 import { getGenerationDefinition } from '@media-router/contracts/generation';
 import {
   resolveCatalogRoute,
@@ -190,10 +191,10 @@ export function areComparisonRoutesDistinct(
 }
 
 export function PrivateComparison({
-  catalog,
+  catalog = defaultCatalog,
   initialSearch,
 }: {
-  catalog: Catalog;
+  catalog?: Catalog;
   initialSearch?: string;
 }) {
   const [session, setSession] = useState<BrowserSession>(

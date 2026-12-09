@@ -77,7 +77,6 @@ export default async function PlaygroundPage({
       <SiteHeader active="playground" />
       <main className="playground-page page-width">
         <PlaygroundApp
-          catalog={catalog}
           initialModelId={modelId ?? DEFAULT_PLAYGROUND_MODEL_ID}
           initialRouteId={route?.id}
           initialOperation={effectiveOperation}
