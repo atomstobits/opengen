@@ -380,6 +380,58 @@ export interface EngineAgedCostReliefHook {
   ) => Promise<Record<string, unknown> | null>;
 }
 
+export interface EnginePromotionHooks {
+  /** Read-only dry-run promotion evaluation for pricing estimates (performs zero DB writes). */
+  applyEstimatePromotions(
+    db: Pick<PoolClient, 'query'>,
+    context: {
+      catalog: Catalog;
+      input: GenerateInput;
+      plan: GenerationPlan;
+      executableRouteIds: readonly string[];
+      workspaceId?: string;
+    },
+  ): Promise<GenerationPlan>;
+  /**
+   * Transaction-scoped admission promotion evaluation under the workspace lock.
+   * Returns the adjusted plan (reservation/selection) and an optional callback invoked right after
+   * `INSERT INTO mr_jobs` to atomically record/reserve the promotion redemption.
+   */
+  prepareAdmissionInTransaction(
+    client: PoolClient,
+    context: {
+      catalog: Catalog;
+      workspaceId: string;
+      input: GenerateInput;
+      plan: GenerationPlan;
+      executableRouteIds: readonly string[];
+      hasFeeAdmission: boolean;
+    },
+  ): Promise<{
+    plan: GenerationPlan;
+    recordInTransaction?: (client: PoolClient, jobId: string) => Promise<void>;
+  }>;
+  /**
+   * Transaction-scoped settlement promotion hook under the workspace lock.
+   * Consumes or releases persisted promotion redemptions and returns the customer-facing charge
+   * while leaving supplier cost accounting untouched.
+   */
+  settleInTransaction(
+    client: PoolClient,
+    context: {
+      workspaceId: string;
+      jobId: string;
+      finalRouteId: string;
+      outcome: 'succeeded' | 'failed' | 'cancelled';
+      baseChargedMicros: number;
+      reservedMicros: number;
+    },
+  ): Promise<{
+    chargedMicros: number;
+    ledgerDetails?: Record<string, unknown>;
+  }>;
+}
+
 export interface EngineCommercialHooks {
   hasActiveBillingHold: (db: Pick<PoolClient, 'query'>, workspaceId: string) => Promise<boolean>;
   applyPlanFee?: (
@@ -392,6 +444,7 @@ export interface EngineCommercialHooks {
   ) => { plan: GenerationPlan; snapshot: EngineFeeAdmissionSnapshot | null };
   feePolicy?: EngineFeePolicyHook;
   agedCostRelief?: EngineAgedCostReliefHook;
+  promotions?: EnginePromotionHooks;
 }
 
 export interface EngineOptions {
@@ -2121,11 +2174,19 @@ export class Engine {
         parsed.routing?.preference && parsed.routing.preference !== 'cost'
           ? await this.routeMetrics(parsed)
           : undefined;
-      const plan = this.planGeneration(parsed, {
+      let plan = this.planGeneration(parsed, {
         executableRouteIds,
         ...(metrics ? { metrics } : {}),
         scopeInput: parsed,
       });
+      if (this.commercialHooks?.promotions && billingMode !== 'byok' && !parsed.feeAcceptance) {
+        plan = await this.commercialHooks.promotions.applyEstimatePromotions(this.pool, {
+          catalog: this.catalog,
+          input: parsed,
+          plan,
+          executableRouteIds,
+        });
+      }
       return buildPricingEstimate(plan, parsed);
     }
 
@@ -2162,11 +2223,25 @@ export class Engine {
       effectiveInput.routing?.preference && effectiveInput.routing.preference !== 'cost'
         ? await this.routeMetrics(effectiveInput)
         : undefined;
-    const plan = this.planGeneration(effectiveInput, {
+    let plan = this.planGeneration(effectiveInput, {
       executableRouteIds,
       ...(metrics ? { metrics } : {}),
       scopeInput: effectiveInput,
     });
+    if (
+      policyAllowed &&
+      this.commercialHooks?.promotions &&
+      billingMode !== 'byok' &&
+      !effectiveInput.feeAcceptance
+    ) {
+      plan = await this.commercialHooks.promotions.applyEstimatePromotions(this.pool, {
+        catalog: this.catalog,
+        input: effectiveInput,
+        plan,
+        executableRouteIds,
+        workspaceId: principal.workspaceId,
+      });
+    }
     if (!policyAllowed) {
       plan.selectedRouteId = null;
       plan.reservationMicros = null;
@@ -2484,12 +2559,24 @@ export class Engine {
     if (await (this.commercialHooks?.hasActiveBillingHold(client, workspaceId) ?? false))
       throw new EngineError('billing_hold', 'Billing needs review before new generation.', 409);
     const inputMedia = this.inputMediaHintsFromManifest(frozenPreparation.manifest);
-    const { plan, snapshot } = this.generationPlan(prepared, {
+    const { plan: basePlan, snapshot } = this.generationPlan(prepared, {
       executableRouteIds,
       metrics,
       scopeInput: storedInput,
       ...(inputMedia ? { inputMedia } : {}),
     });
+    const promotionAdmission =
+      this.commercialHooks?.promotions && input.billing !== 'byok' && !snapshot
+        ? await this.commercialHooks.promotions.prepareAdmissionInTransaction(client, {
+            catalog: this.catalog,
+            workspaceId,
+            input: prepared,
+            plan: basePlan,
+            executableRouteIds,
+            hasFeeAdmission: false,
+          })
+        : { plan: basePlan };
+    const plan = promotionAdmission.plan;
     const candidate = plan.candidates.find(
       (value) =>
         value.routeId === plan.selectedRouteId && value.executable && value.reason === null,
@@ -2517,6 +2604,20 @@ export class Engine {
             .slice(0, 3)
         : []),
     ];
+    const effectiveCandidateCost = (value: (typeof selectedCandidates)[number]) => {
+      if (value.promotion) {
+        const listCost = micros(value.promotion.listCostMicros);
+        const effectiveCost = micros(value.promotion.effectiveCostMicros);
+        if (effectiveCost > listCost)
+          throw new EngineError(
+            'invalid_promotion_quote',
+            'A promotional candidate estimate cannot exceed its list price.',
+            409,
+          );
+        return effectiveCost;
+      }
+      return micros(value.estimatedCostMicros!);
+    };
     const amount = snapshot
       ? micros(
           Math.max(
@@ -2534,7 +2635,28 @@ export class Engine {
         )
       : input.billing === 'byok'
         ? 0
-        : micros(Math.max(...selectedCandidates.map((value) => value.estimatedCostMicros!)));
+        : (() => {
+            const candidateCeiling = Math.max(...selectedCandidates.map(effectiveCandidateCost));
+            if (
+              this.commercialHooks?.promotions &&
+              plan.reservationMicros !== undefined &&
+              plan.reservationMicros !== null
+            ) {
+              const adjusted = micros(plan.reservationMicros);
+              const fallbackFloor =
+                selectedCandidates.length > 1
+                  ? Math.max(...selectedCandidates.slice(1).map(effectiveCandidateCost))
+                  : 0;
+              if (adjusted > candidateCeiling || adjusted < fallbackFloor)
+                throw new EngineError(
+                  'invalid_promotion_quote',
+                  'The promotion reservation is outside the valid candidate cost bounds.',
+                  409,
+                );
+              return adjusted;
+            }
+            return candidateCeiling;
+          })();
     if (snapshot && plan.reservationMicros !== amount)
       throw new EngineError('invalid_fee_quote', 'The gross estimate and reservation differ.', 409);
     const feeAdmission: EngineFeeAdmission | null = snapshot
@@ -2677,6 +2799,7 @@ export class Engine {
       id,
       hash,
     );
+    await promotionAdmission.recordInTransaction?.(client, id);
     await new KeyBudgetStore().reserveInTransaction(client, {
       workspaceId,
       jobId: id,
@@ -3375,7 +3498,7 @@ export class Engine {
         const closed = pendingDispatch
           ? await cancelQueuedDispatchInTransaction(client, pendingDispatch)
           : false;
-        await this.settleNeverDispatched(client, row, closed);
+        await this.settleNeverDispatched(client, row, closed, 'cancelled');
         const updated = await client.query<JobRow>(
           `UPDATE mr_jobs
               SET status='cancelled',
@@ -3676,6 +3799,7 @@ export class Engine {
     feeSettlement?: GenerationFeeSettlement,
     costEvidence?: EngineCostEvidence,
     extraDetails?: Record<string, unknown>,
+    outcome: 'succeeded' | 'failed' | 'cancelled' = 'succeeded',
   ): Promise<void> {
     if (row.settled_micros !== null) return;
     if (Boolean(row.fee_admission) !== Boolean(feeSettlement))
@@ -3685,7 +3809,36 @@ export class Engine {
         409,
       );
     const reservation = Number(row.reserved_micros);
-    const charge = Math.min(micros(chargedMicros), reservation);
+    let effectiveChargedMicros = micros(chargedMicros);
+    let promotionLedgerDetails: Record<string, unknown> | undefined;
+    if (
+      !row.fee_admission &&
+      (row.input.billing ?? 'managed') === 'managed' &&
+      this.commercialHooks?.promotions
+    ) {
+      const promoResult = await this.commercialHooks.promotions.settleInTransaction(client, {
+        workspaceId: row.workspace_id,
+        jobId: row.id,
+        finalRouteId: row.route_snapshot.id,
+        outcome,
+        baseChargedMicros: effectiveChargedMicros,
+        reservedMicros: reservation,
+      });
+      effectiveChargedMicros = micros(promoResult.chargedMicros);
+      if (promoResult.ledgerDetails && typeof promoResult.ledgerDetails === 'object') {
+        const keys = Object.keys(promoResult.ledgerDetails);
+        const unwrapped =
+          keys.length === 1 &&
+          keys[0] === 'promotion' &&
+          promoResult.ledgerDetails.promotion &&
+          typeof promoResult.ledgerDetails.promotion === 'object' &&
+          !Array.isArray(promoResult.ledgerDetails.promotion)
+            ? (promoResult.ledgerDetails.promotion as Record<string, unknown>)
+            : promoResult.ledgerDetails;
+        promotionLedgerDetails = { ...unwrapped };
+      }
+    }
+    const charge = Math.min(effectiveChargedMicros, reservation);
     const release = reservation - charge;
     if (
       feeSettlement &&
@@ -3733,6 +3886,8 @@ export class Engine {
         row.id,
         charge,
         JSON.stringify({
+          ...(extraDetails ?? {}),
+          ...(promotionLedgerDetails ? { promotion: promotionLedgerDetails } : {}),
           upstreamCostMicros,
           billing: row.input.billing ?? 'managed',
           operatorOverrunMicros:
@@ -3742,7 +3897,6 @@ export class Engine {
               : upstreamCostMicros === null
                 ? null
                 : Math.max(0, upstreamCostMicros - charge)),
-          ...(extraDetails ?? {}),
           ...(feeSettlement ? { billingFee: feeSettlement } : {}),
         }),
       ],
@@ -3767,15 +3921,35 @@ export class Engine {
     const customerExtras = extraDetails
       ? sanitizeCustomerSettlementDetails(extraDetails)
       : undefined;
+    const customerPromotion = promotionLedgerDetails
+      ? (() => {
+          const allowed = [
+            'id',
+            'kind',
+            'units',
+            'discountBps',
+            'listCostMicros',
+            'customerCostMicros',
+            'discountMicros',
+            'status',
+          ] as const;
+          const out: Record<string, unknown> = {};
+          for (const key of allowed) {
+            if (key in promotionLedgerDetails) out[key] = promotionLedgerDetails[key];
+          }
+          return Object.keys(out).length ? out : undefined;
+        })()
+      : undefined;
     await this.events.enqueue(client, {
       workspaceId: row.workspace_id,
       type: 'billing.settled',
       dedupeKey: row.id,
       data: {
+        ...(customerExtras ?? {}),
+        ...(customerPromotion ? { promotion: customerPromotion } : {}),
         jobId: row.id,
         chargedMicros: charge,
         billing: row.input.billing ?? 'managed',
-        ...(customerExtras ?? {}),
         ...(customerRelief ? { customerRelief } : {}),
         ...(feeSettlement ? { billingFee: feeSettlement } : {}),
       },
@@ -3998,7 +4172,12 @@ export class Engine {
     });
   }
 
-  private async settleNeverDispatched(client: PoolClient, row: JobRow, slotClosed: boolean) {
+  private async settleNeverDispatched(
+    client: PoolClient,
+    row: JobRow,
+    slotClosed: boolean,
+    outcome: 'failed' | 'cancelled' = 'failed',
+  ) {
     // Closing a queued fallback says nothing about its earlier supplier bill.
     // The same durable-intent checks apply to legacy and fee-bearing jobs.
     if (row.attempt_count !== 0 || row.upstream_id) return;
@@ -4007,19 +4186,29 @@ export class Engine {
       [row.id],
     );
     if (prior.rowCount) return;
-    if (!row.fee_admission) return this.settle(client, row, 0, 0);
+    if (!row.fee_admission)
+      return this.settle(client, row, 0, 0, undefined, undefined, undefined, outcome);
     if (!slotClosed) return;
-    await this.settle(client, row, 0, 0, {
-      ...engineFeeTerms(row.fee_admission.snapshot),
-      costStatus: 'no-upstream-charge',
-      providerCostMicros: 0,
-      customerProviderDebitMicros: 0,
-      nominalFeeMicros: 0,
-      collectedFeeMicros: 0,
-      waivedFeeMicros: 0,
-      operatorOverrunMicros: 0,
-      customerTotalMicros: 0,
-    });
+    await this.settle(
+      client,
+      row,
+      0,
+      0,
+      {
+        ...engineFeeTerms(row.fee_admission.snapshot),
+        costStatus: 'no-upstream-charge',
+        providerCostMicros: 0,
+        customerProviderDebitMicros: 0,
+        nominalFeeMicros: 0,
+        collectedFeeMicros: 0,
+        waivedFeeMicros: 0,
+        operatorOverrunMicros: 0,
+        customerTotalMicros: 0,
+      },
+      undefined,
+      undefined,
+      outcome,
+    );
   }
 
   private async generationCostScope(
@@ -4409,7 +4598,16 @@ export class Engine {
             result.supplierCostMicros !== undefined
               ? result.supplierCostMicros
               : result.billedCostMicros;
-          await this.settle(client, row, result.billedCostMicros, supplierCost);
+          await this.settle(
+            client,
+            row,
+            result.billedCostMicros,
+            supplierCost,
+            undefined,
+            undefined,
+            undefined,
+            row.status as 'succeeded' | 'failed' | 'cancelled',
+          );
           const refreshed = await client.query<JobRow>('SELECT * FROM mr_jobs WHERE id=$1', [id]);
           return job(refreshed.rows[0]!);
         }
@@ -4580,7 +4778,16 @@ export class Engine {
           result.supplierCostMicros !== undefined
             ? result.supplierCostMicros
             : (result.billedCostMicros ?? null);
-        await this.settle(client, row, 0, supplierCost);
+        await this.settle(
+          client,
+          row,
+          0,
+          supplierCost,
+          undefined,
+          undefined,
+          undefined,
+          status as 'succeeded' | 'failed' | 'cancelled',
+        );
       } else if (
         result.billedCostMicros !== undefined &&
         result.billedCostMicros !== null &&
@@ -4590,7 +4797,16 @@ export class Engine {
           result.supplierCostMicros !== undefined
             ? result.supplierCostMicros
             : result.billedCostMicros;
-        await this.settle(client, row, result.billedCostMicros, supplierCost);
+        await this.settle(
+          client,
+          row,
+          result.billedCostMicros,
+          supplierCost,
+          undefined,
+          undefined,
+          undefined,
+          status as 'succeeded' | 'failed' | 'cancelled',
+        );
       } else if (
         isTerminal &&
         status === 'succeeded' &&

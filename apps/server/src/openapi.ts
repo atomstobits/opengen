@@ -1604,6 +1604,29 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
         DeploymentScope: {
           enum: ['regional', 'mainland-china', 'international', 'global', 'undisclosed'],
         },
+        AppliedRoutePromotion: object(
+          {
+            id: string,
+            kind: { enum: ['free-generations', 'percent-discount'] },
+            label: string,
+            discountPercent: { type: 'number', minimum: 0, maximum: 100 },
+            listCostMicros: money,
+            effectiveCostMicros: money,
+            discountMicros: money,
+            freeUnits: { ...integer, minimum: 1 },
+            remainingFreeUnits: { ...integer, minimum: 0 },
+            quotaLimit: { ...integer, minimum: 1 },
+          },
+          [
+            'id',
+            'kind',
+            'label',
+            'discountPercent',
+            'listCostMicros',
+            'effectiveCostMicros',
+            'discountMicros',
+          ],
+        ),
         PricingEstimate: object(
           {
             modelId: string,
@@ -1612,6 +1635,7 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
             reservationMicros: nullableMoney,
             lowestEstimatedCostMicros: nullableMoney,
             recommendedMaxCostMicros: nullableMoney,
+            appliedPromotion: ref('AppliedRoutePromotion'),
             estimateOnly: { const: true },
             notices: array(string),
             candidates: array(
@@ -1625,6 +1649,7 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
                   operations: array(z.toJSONSchema(generationSchema.shape.operation)),
                   feature: ref('RouteFeature'),
                   estimatedCostMicros: nullableMoney,
+                  promotion: ref('AppliedRoutePromotion'),
                   currency: { const: 'USD' },
                   executable: { type: 'boolean' },
                   reason: { type: ['string', 'null'] },

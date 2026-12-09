@@ -99,12 +99,61 @@ export interface WebPrivateWorkspaceAuthority {
 export type WebAnalyticsValue = string | number | boolean | null | undefined;
 export type WebAnalyticsProperties = Readonly<Record<string, WebAnalyticsValue>>;
 
+export interface WebRoutePromotionTarget {
+  readonly routeId: string;
+  readonly modelId: string;
+  readonly deploymentId: string;
+  readonly providerId: string;
+  readonly modality: Model['modality'];
+  readonly operation?: Operation;
+  readonly official: boolean;
+  readonly count?: number;
+}
+
+export interface WebRoutePromotionPreview {
+  readonly promotionId: string;
+  readonly kind: 'free-generations' | 'percent-discount';
+  readonly badgeLabel: string;
+  readonly detailLabel: string;
+  readonly discountPercent: number;
+  readonly discountBps: number;
+  readonly coversFullCost: boolean;
+  readonly remainingFreeUnits?: number;
+  readonly quotaLimit?: number;
+  readonly secondaryBadgeLabel?: string;
+}
+
+/**
+ * Safely applies a route promotion preview to an integer micro-USD list price.
+ * Clamps and truncates `discountBps` into `0..10000` so malformed values never throw during render.
+ */
+export function applyWebPromotionDiscountMicros(
+  listMicros: number,
+  promotion: Pick<WebRoutePromotionPreview, 'coversFullCost' | 'discountBps'>,
+): number {
+  if (!Number.isFinite(listMicros) || listMicros <= 0) return listMicros;
+  if (promotion.coversFullCost) return 0;
+  if (!Number.isFinite(promotion.discountBps)) return listMicros;
+  const clampedBps = Math.min(10_000, Math.max(0, Math.trunc(promotion.discountBps)));
+  if (clampedBps <= 0) return listMicros;
+  if (clampedBps >= 10_000) return 0;
+  return Number((BigInt(Math.trunc(listMicros)) * BigInt(10_000 - clampedBps)) / 10_000n);
+}
+
 export interface WebEditionClient {
   readonly edition: 'oss' | 'ee';
   readonly features: WebEditionFeatures;
   readonly AnalyticsProvider: ComponentType<{ children: ReactNode }> | null;
   readonly AnalyticsFooterControl: ComponentType | null;
   readonly trackEvent: (name: string, properties?: WebAnalyticsProperties) => void;
+  readonly TopPromotionBanner: ComponentType<{ overlay?: boolean }> | null;
+  readonly RoutePromotionBadge: ComponentType<{
+    target: WebRoutePromotionTarget;
+    compact?: boolean;
+  }> | null;
+  readonly useRoutePromotionMatcher?: () => (
+    target: WebRoutePromotionTarget,
+  ) => WebRoutePromotionPreview | null;
   readonly WorkspaceAdministration: ComponentType<{
     section?: 'all' | 'account' | 'members';
     includeSettings?: boolean;

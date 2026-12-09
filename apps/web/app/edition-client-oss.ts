@@ -18,6 +18,8 @@ export const webEditionClient: WebEditionClient = {
   AnalyticsProvider: null,
   AnalyticsFooterControl: null,
   trackEvent: () => {},
+  TopPromotionBanner: null,
+  RoutePromotionBadge: null,
   WorkspaceAdministration: null,
   HeroMedia: null,
   HeroSplitMedia: null,
