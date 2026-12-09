@@ -1,9 +1,13 @@
 import type { MetadataRoute } from 'next';
+import { webEdition } from '@opengen/web-edition';
 import { canonicalUrl, publicIndexingEnabled, siteOrigin } from './seo';
 
 export default function robots(): MetadataRoute.Robots {
   const indexable = publicIndexingEnabled();
   const origin = siteOrigin();
+  const sitemaps = [...new Set(['/sitemap.xml', ...(webEdition.extraSitemapPaths ?? [])])].map(
+    (path) => canonicalUrl(path),
+  );
 
   return {
     rules: indexable
@@ -22,7 +26,7 @@ export default function robots(): MetadataRoute.Robots {
           ],
         }
       : { userAgent: '*', disallow: '/' },
-    sitemap: canonicalUrl('/sitemap.xml'),
+    sitemap: sitemaps.length === 1 ? sitemaps[0] : sitemaps,
     host: origin,
   };
 }

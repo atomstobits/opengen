@@ -188,6 +188,7 @@ export interface WebEdition {
   readonly extraProtocolTargets: readonly WebProtocolTarget[];
   readonly extraOperationTargets: Readonly<Record<string, WebProtocolTarget>>;
   readonly hiddenOperationIds: readonly string[];
+  readonly extraSitemapPaths?: readonly string[];
   readonly paymentWebhookPath?: string;
   readonly isExactRegisteredPath?: (
     matchedPath: string,
