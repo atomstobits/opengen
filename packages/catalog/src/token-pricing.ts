@@ -149,6 +149,8 @@ const GOOGLE_AUDIO_INPUT_TOKENS_PER_SECOND = 1_000;
 const GOOGLE_AUDIO_INPUT_TOKENS_PER_SECOND_TYPICAL = 32;
 const GOOGLE_GROUNDING_FEE_NANO_USD = 35_000_000n; // $0.035 per grounded request
 
+const PRICING_AUDIT_DATE = '2026-12-09';
+
 interface GoogleImagePricingSpec {
   inputNano: bigint;
   thoughtNano: bigint;
@@ -173,7 +175,7 @@ const googleImagePricingSpecs: Record<string, GoogleImagePricingSpec> = {
     defaultThinking: 'medium',
     pricingAnchor: 'gemini-nano-banana-3',
     rateLabel: '$1.50/1M input, $7.50/1M thinking/text output, $30/1M image output',
-    checkedAt: '2026-12-09',
+    checkedAt: PRICING_AUDIT_DATE,
     allowBackground: true,
     allowUpscale: true,
   },
@@ -186,7 +188,7 @@ const googleImagePricingSpecs: Record<string, GoogleImagePricingSpec> = {
     defaultThinking: 'medium',
     pricingAnchor: 'gemini-nano-banana-2.1',
     rateLabel: '$1.50/1M input, $7.50/1M thinking/text output, $30/1M image output',
-    checkedAt: '2026-11-02',
+    checkedAt: PRICING_AUDIT_DATE,
   },
   'gemini-3-pro-image': {
     inputNano: 2_000n,
@@ -197,7 +199,7 @@ const googleImagePricingSpecs: Record<string, GoogleImagePricingSpec> = {
     defaultThinking: 'high',
     pricingAnchor: 'gemini-3-pro-image',
     rateLabel: '$2.00/1M input, $12.00/1M thinking/text output, $120/1M image output',
-    checkedAt: '2026-11-14',
+    checkedAt: PRICING_AUDIT_DATE,
   },
   'gemini-3.1-flash-image': {
     inputNano: 500n,
@@ -208,7 +210,7 @@ const googleImagePricingSpecs: Record<string, GoogleImagePricingSpec> = {
     defaultThinking: 'high',
     pricingAnchor: 'gemini-3.1-flash-image',
     rateLabel: '$0.50/1M input, $3.00/1M thinking/text output, $60/1M image output',
-    checkedAt: '2026-11-14',
+    checkedAt: PRICING_AUDIT_DATE,
   },
   'gemini-3.1-flash-lite-image': {
     inputNano: 250n,
@@ -219,7 +221,7 @@ const googleImagePricingSpecs: Record<string, GoogleImagePricingSpec> = {
     defaultThinking: 'high',
     pricingAnchor: 'gemini-3.1-flash-lite-image',
     rateLabel: '$0.25/1M input, $1.50/1M thinking/text output, $30/1M image output',
-    checkedAt: '2026-11-14',
+    checkedAt: PRICING_AUDIT_DATE,
   },
 };
 
@@ -243,7 +245,7 @@ const falNanoBananaTokenSpecs: Record<string, FalNanoBananaTokenSpec> = {
     allowedThinking: ['minimal', 'medium', 'high'],
     defaultThinking: 'medium',
     rateLabel: '$1.764/1M input, $8.823/1M thinking/text output, $35.294/1M image output',
-    checkedAt: '2026-12-09',
+    checkedAt: PRICING_AUDIT_DATE,
   },
   'google/nano-banana-2.1': {
     inputNano: 1_764n,
@@ -253,7 +255,7 @@ const falNanoBananaTokenSpecs: Record<string, FalNanoBananaTokenSpec> = {
     allowedThinking: ['minimal', 'medium', 'high'],
     defaultThinking: 'medium',
     rateLabel: '$1.764/1M input, $8.823/1M thinking/text output, $35.294/1M image output',
-    checkedAt: '2026-11-02',
+    checkedAt: PRICING_AUDIT_DATE,
   },
   'google/nano-banana-2-lite': {
     inputNano: 313n, // ceil($0.3125 / 1M in nano-USD)
@@ -263,7 +265,7 @@ const falNanoBananaTokenSpecs: Record<string, FalNanoBananaTokenSpec> = {
     allowedThinking: ['minimal', 'high'],
     defaultThinking: 'high',
     rateLabel: '$0.3125/1M input, $1.875/1M thinking/text output, $37.50/1M image output',
-    checkedAt: '2026-11-14',
+    checkedAt: PRICING_AUDIT_DATE,
   },
 };
 
@@ -788,11 +790,7 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
     reservationMicros,
     source: {
       url,
-      checkedAt: isPika
-        ? '2026-11-14'
-        : route.modelId.includes('2.6')
-          ? '2026-11-14'
-          : '2026-11-06',
+      checkedAt: PRICING_AUDIT_DATE,
       note: isPika
         ? `Token-billed Pika ${input.operation} ($${(Number(textInNano) / 1000).toFixed(2)}/1M text input, $${(Number(imageInNano) / 1000).toFixed(2)}/1M image input, $${(Number(imageOutNano) / 1000).toFixed(2)}/1M image output).`
         : `Token-billed ${input.operation} ($5/1M text input, $8/1M image input, $30/1M image output${isFal ? ', $10/1M text output' : ''}).`,
@@ -1200,8 +1198,10 @@ function googleOmniBoundedQuote(
   const mediaInput = googleInputMediaTokenCeiling(input, options?.inputMedia, maxDuration);
   const inputTokens = textTokens + mediaInput.tokens;
   const videoTokens = outputDuration * perSecondTokens;
-  const videoOutputNano = is12 ? 12_000n : 17_500n;
-  const videoRateLabel = is12 ? '$12/1M' : '$17.50/1M';
+  // Effective December 3, 2026, Google automatically routes gemini-omni-1.1-flash to gemini-omni-1.2-flash and bills at $12/1M video output.
+  // Pika's gemini-omni-1.1-flash route bills at Pika's published $17.50/1M video output rate.
+  const videoOutputNano = isPikaOmni11 ? 17_500n : 12_000n;
+  const videoRateLabel = isPikaOmni11 ? '$17.50/1M' : '$12/1M';
   const reserveNanoUsd =
     BigInt(inputTokens) * 1_500n +
     BigInt(OMNI_THOUGHT_TOKEN_CEILING) * 9_000n +
@@ -1238,8 +1238,8 @@ function googleOmniBoundedQuote(
       url: isPikaOmni11
         ? `https://dev.pika.art/models/${resolveRouteUpstreamModelId(route, input.operation)}`
         : `https://aistudio.google.com/docs/pricing#${route.upstreamModelId}`,
-      checkedAt: isPikaOmni11 ? '2026-11-14' : is12 ? '2026-11-14' : '2026-11-02',
-      note: `Token-billed ${input.operation} ($1.50/1M input, $9/1M thinking/text output, ${videoRateLabel} video output).`,
+      checkedAt: PRICING_AUDIT_DATE,
+      note: `Token-billed ${input.operation} ($1.50/1M input, $9/1M thinking/text output, ${videoRateLabel} video output${!isPikaOmni11 && !is12 ? '; gemini-omni-1.1-flash auto-routes to gemini-omni-1.2-flash rates effective Dec 3, 2026' : ''}).`,
     },
     notices: [
       `Estimated token cost (~${normalInputTokens} input + ~${OMNI_THOUGHT_TOKEN_TYPICAL} thinking/text + ~${normalVideoTokens} ${normalizedRes} video-output tokens for ${normalOutputDuration}s${durationFromSource ? ' source-derived' : ''} at ${isPikaOmni11 ? 'Pika' : 'standard Gemini Developer API'} rates); settled against ${isPikaOmni11 ? 'authoritative Pika billing.charge_micro_usd' : 'reported modality token usage'} on completion.`,
@@ -1327,7 +1327,7 @@ function falGoogleOmni12BoundedQuote(
     reservationMicros,
     source: {
       url: `https://fal.ai/models/${upstream}`,
-      checkedAt: '2026-11-14',
+      checkedAt: PRICING_AUDIT_DATE,
       note: 'fal Gemini Omni Flash v1.2 output-second list rates ($0.0273/$0.0819/$0.1229/$0.2457 per second at 360p/720p/1080p/4K) plus $1.50/1M input tokens.',
     },
     notices: [
@@ -1458,7 +1458,7 @@ function minimaxImageBoundedQuote(route: Route, input: GenerateInput): BoundedTo
       url: isFal
         ? `https://fal.ai/models/${upstream}`
         : 'https://platform.minimax.io/docs/pricing/overview#image',
-      checkedAt: '2026-11-14',
+      checkedAt: PRICING_AUDIT_DATE,
       note: `Token-billed ${input.operation} ($2.30/1M text input including prompt enhancement, ${isHighspeed ? '$3.00/1M' : '$1.50/1M'} image input, ${outRateLabel} image output; excluding temporary 4K promotional discounts).`,
     },
     notices: [
@@ -1666,21 +1666,18 @@ function seedanceVideoBoundedQuote(
     source: isFal
       ? {
           url: `https://fal.ai/models/${upstream}`,
-          checkedAt: '2026-11-14',
+          checkedAt: PRICING_AUDIT_DATE,
           note: `Token-billed fal Seedance ${input.operation} ($${perMillionUsd}/1M tokens at ${normalizedRes}${hasVideoInput ? ', video-input rate on combined input+output video tokens' : ''}).`,
         }
       : isPika
         ? {
             url: `https://dev.pika.art/models/${upstream}`,
-            checkedAt: '2026-12-14',
+            checkedAt: PRICING_AUDIT_DATE,
             note: `Token-billed Pika Seedance ${input.operation} ($${perMillionUsd}/1M tokens at ${normalizedRes}${hasVideoInput ? ', video-input rate on combined input+output video tokens' : ''}); settled against authoritative Pika billing.charge_micro_usd.`,
           }
         : {
             url: 'https://docs.byteplus.com/en/docs/modelark/model-pricing',
-            checkedAt:
-              route.upstreamModelId === 'dreamina-seedance-2-5-flash-261115'
-                ? '2026-11-27'
-                : '2026-11-06',
+            checkedAt: PRICING_AUDIT_DATE,
             note: `Token-billed ModelArk Seedance ${input.operation} ($${perMillionUsd}/1M tokens at ${normalizedRes}${hasVideoInput ? ', video-input rate on combined input+output video tokens' : ''}).`,
           },
     notices: [
