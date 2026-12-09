@@ -18,7 +18,12 @@ import {
   useHeaderSession,
 } from './header-session';
 import { useLegalPresentation } from './legal/presentation';
-import type { HeroComparisonItem, HeroModelPricing } from './edition-contract';
+import type {
+  HeroComparisonItem,
+  HeroModelPricing,
+  WebRoutePromotionPreview,
+  WebRoutePromotionTarget,
+} from './edition-contract';
 import { buildProviderRouteRows } from './provider-order';
 import { formatDisclosedRegion, isDisclosedRegion, regionNames } from './route-identity';
 import {
@@ -513,9 +518,9 @@ export function SiteHeader({
     };
   }, [accountOpen, signedIn]);
 
-  return (
-    <>
-      <header className={`site-header ${overlay ? 'site-header-overlay' : ''}`}>
+  const TopPromotionBanner = webEditionClient.TopPromotionBanner;
+  const headerElement = (
+    <header className={`site-header ${overlay ? 'site-header-overlay' : ''}`}>
         <div className="header-inner">
           <AppLink href="/" className="brand">
             <img src="/brand/opengen-wordmark-on-dark.svg" width="142" height="34" alt="OpenGen" />
@@ -868,6 +873,25 @@ export function SiteHeader({
           </nav>
         </div>
       </header>
+  );
+
+  return (
+    <>
+      {overlay ? (
+        TopPromotionBanner ? (
+          <div className="site-header-overlay-shell">
+            <TopPromotionBanner overlay />
+            {headerElement}
+          </div>
+        ) : (
+          headerElement
+        )
+      ) : (
+        <>
+          {TopPromotionBanner && <TopPromotionBanner />}
+          {headerElement}
+        </>
+      )}
       {setup && (
         <div
           className="modal-backdrop"
@@ -1297,12 +1321,14 @@ function ProviderPrice({
   modality,
   selectedOperation,
   cheapestHighlight,
+  promotionPreview,
 }: {
   route: Route;
   resolution: string;
   modality: Model['modality'];
   selectedOperation?: Operation;
   cheapestHighlight?: CheapestRouteHighlight;
+  promotionPreview?: WebRoutePromotionPreview | null;
 }) {
   const effectiveOperation =
     selectedOperation ?? (route.operations.length === 1 ? route.operations[0] : undefined);
@@ -1368,13 +1394,35 @@ function ProviderPrice({
       >
         {resolution && <span className="price-resolution">{resolution}</span>}
         {rate ? (
-          <>
-            <strong>
-              {resolved?.approximate && '≈'}
-              {usd(rate.usdMicros)}
-            </strong>
-            <small>/ {unitLabel}</small>
-          </>
+          promotionPreview && promotionPreview.discountBps > 0 ? (
+            <>
+              <s className="price-list-strike">
+                {resolved?.approximate && '≈'}
+                {usd(rate.usdMicros)}
+              </s>
+              <strong className="price-promo-effective">
+                {promotionPreview.coversFullCost
+                  ? '$0.00'
+                  : `${resolved?.approximate ? '≈' : ''}${usd(
+                      Math.floor(
+                        Number(
+                          (BigInt(rate.usdMicros) * BigInt(10_000 - promotionPreview.discountBps)) /
+                            10_000n,
+                        ),
+                      ),
+                    )}`}
+              </strong>
+              <small>/ {unitLabel}</small>
+            </>
+          ) : (
+            <>
+              <strong>
+                {resolved?.approximate && '≈'}
+                {usd(rate.usdMicros)}
+              </strong>
+              <small>/ {unitLabel}</small>
+            </>
+          )
         ) : (
           <span className="unknown-price">—</span>
         )}
@@ -1563,6 +1611,8 @@ export function ProviderTable({
     return () => document.removeEventListener('keydown', dismiss);
   }, [activeProviderTooltip, activeCheapestTooltip]);
   const [localPercentile, setLocalPercentile] = useState<LatencyPercentile>('p50');
+  const matchRoutePromotion = webEditionClient.useRoutePromotionMatcher?.();
+  const RoutePromotionBadge = webEditionClient.RoutePromotionBadge;
   const localMetrics = useRouteMetrics(metrics === undefined);
   const observations = metrics ?? localMetrics;
   const selectedPercentile = percentile ?? localPercentile;
@@ -1894,56 +1944,74 @@ export function ProviderTable({
                     )}
                   </td>
                   <td className="price-cell">
-                    {cheapest && (
-                      <CheapestBadge
-                        highlight={cheapest}
-                        tooltipId={cheapestTooltipId}
-                        open={activeCheapestTooltip?.id === cheapestTooltipId}
-                        pinned={
-                          activeCheapestTooltip?.id === cheapestTooltipId &&
-                          activeCheapestTooltip.pinned
-                        }
-                        placement={cheapestPlacement}
-                        selectedOperation={activeOperation}
-                        onOpen={() =>
-                          setActiveCheapestTooltip((current) =>
-                            current?.id === cheapestTooltipId
-                              ? current
-                              : { id: cheapestTooltipId, pinned: false },
-                          )
-                        }
-                        onClose={() => setActiveCheapestTooltip(null)}
-                        onUnpin={() =>
-                          setActiveCheapestTooltip((current) =>
-                            current?.id === cheapestTooltipId
-                              ? { id: cheapestTooltipId, pinned: false }
-                              : current,
-                          )
-                        }
-                        onToggle={() =>
-                          setActiveCheapestTooltip((current) =>
-                            current?.id === cheapestTooltipId && current.pinned
-                              ? null
-                              : { id: cheapestTooltipId, pinned: true },
-                          )
-                        }
-                      />
-                    )}
-                    {!hasResolutionRate &&
-                    routePublishedPricingForOperation(route, activeOperation) ? (
-                      <ProviderTariff route={route} selectedOperation={activeOperation} />
-                    ) : (
-                      resolutions.map((resolution) => (
-                        <ProviderPrice
-                          key={resolution}
-                          route={route}
-                          resolution={resolution}
-                          modality={model.modality}
-                          selectedOperation={activeOperation}
-                          cheapestHighlight={cheapest}
-                        />
-                      ))
-                    )}
+                    {(() => {
+                      const promoTarget: WebRoutePromotionTarget = {
+                        routeId: route.id,
+                        modelId: model.id,
+                        deploymentId: deployment.id,
+                        providerId: provider.id,
+                        modality: model.modality,
+                        operation: activeOperation ?? route.operations[0],
+                        official: model.authorProviderIds.includes(provider.id),
+                      };
+                      const routePromo = matchRoutePromotion?.(promoTarget) ?? null;
+                      return (
+                        <>
+                          {RoutePromotionBadge && <RoutePromotionBadge target={promoTarget} />}
+                          {cheapest && (
+                            <CheapestBadge
+                              highlight={cheapest}
+                              tooltipId={cheapestTooltipId}
+                              open={activeCheapestTooltip?.id === cheapestTooltipId}
+                              pinned={
+                                activeCheapestTooltip?.id === cheapestTooltipId &&
+                                activeCheapestTooltip.pinned
+                              }
+                              placement={cheapestPlacement}
+                              selectedOperation={activeOperation}
+                              onOpen={() =>
+                                setActiveCheapestTooltip((current) =>
+                                  current?.id === cheapestTooltipId
+                                    ? current
+                                    : { id: cheapestTooltipId, pinned: false },
+                                )
+                              }
+                              onClose={() => setActiveCheapestTooltip(null)}
+                              onUnpin={() =>
+                                setActiveCheapestTooltip((current) =>
+                                  current?.id === cheapestTooltipId
+                                    ? { id: cheapestTooltipId, pinned: false }
+                                    : current,
+                                )
+                              }
+                              onToggle={() =>
+                                setActiveCheapestTooltip((current) =>
+                                  current?.id === cheapestTooltipId && current.pinned
+                                    ? null
+                                    : { id: cheapestTooltipId, pinned: true },
+                                )
+                              }
+                            />
+                          )}
+                          {!hasResolutionRate &&
+                          routePublishedPricingForOperation(route, activeOperation) ? (
+                            <ProviderTariff route={route} selectedOperation={activeOperation} />
+                          ) : (
+                            resolutions.map((resolution) => (
+                              <ProviderPrice
+                                key={resolution}
+                                route={route}
+                                resolution={resolution}
+                                modality={model.modality}
+                                selectedOperation={activeOperation}
+                                cheapestHighlight={cheapest}
+                                promotionPreview={routePromo}
+                              />
+                            ))
+                          )}
+                        </>
+                      );
+                    })()}
                   </td>
                   {showCompletion && (
                     <td className="metric-cell">

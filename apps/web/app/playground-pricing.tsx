@@ -20,6 +20,8 @@ import {
   type RouteMetrics,
 } from '@media-router/contracts';
 import { getGenerationDefinition } from '@media-router/contracts/generation';
+import { webEditionClient } from '@opengen/web-edition/client';
+import type { WebRoutePromotionTarget } from './edition-contract';
 import { hasCompletionSamples, Icon } from './ui';
 import { formatRouteLabel, routeIdentity } from './route-identity';
 export { routeIdentity };
@@ -858,6 +860,8 @@ export function PlaygroundPricing({
       )
     : null;
 
+  const matchRoutePromotion = webEditionClient.useRoutePromotionMatcher?.();
+  const RoutePromotionBadge = webEditionClient.RoutePromotionBadge;
   const costSummary = computePlaygroundCostSummary({
     modelId: model.id,
     operation: draft.operation,
@@ -870,6 +874,47 @@ export function PlaygroundPricing({
     maxCostMicros: draft.maxCostMicros,
     metrics,
   });
+
+  const resolvedTargetRoute =
+    active ??
+    (costSummary.selectedRouteId
+      ? routes.find((entry) => entry.id === costSummary.selectedRouteId)
+      : undefined) ??
+    displayRoute;
+  const resolvedTargetDeployment = resolvedTargetRoute
+    ? catalog.deployments.find((entry) => entry.id === resolvedTargetRoute.deploymentId)
+    : undefined;
+  const requestedCount =
+    typeof draft.input.count === 'number' && Number.isInteger(draft.input.count) && draft.input.count > 0
+      ? draft.input.count
+      : 1;
+  const activePromoTarget: WebRoutePromotionTarget | null =
+    !direct && resolvedTargetRoute && resolvedTargetDeployment
+      ? {
+          routeId: resolvedTargetRoute.id,
+          modelId: model.id,
+          deploymentId: resolvedTargetDeployment.id,
+          providerId: resolvedTargetDeployment.providerId,
+          modality: model.modality,
+          operation: draft.operation,
+          official: model.authorProviderIds.includes(resolvedTargetDeployment.providerId),
+          count: requestedCount,
+        }
+      : null;
+  const activePromotion = activePromoTarget ? (matchRoutePromotion?.(activePromoTarget) ?? null) : null;
+  const discountedEstimatedCostMicros =
+    costSummary.estimatedCostMicros !== null && activePromotion
+      ? activePromotion.coversFullCost
+        ? 0
+        : Number(
+            (BigInt(costSummary.estimatedCostMicros) * BigInt(10_000 - activePromotion.discountBps)) /
+              10_000n,
+          )
+      : costSummary.estimatedCostMicros;
+  const effectiveCreditNotice =
+    creditNotice?.kind === 'zero-balance' && activePromotion?.coversFullCost
+      ? undefined
+      : creditNotice;
 
   const compareInfo = resolveCompareCheapestVsFastest({
     modelId: model.id,
@@ -992,7 +1037,7 @@ export function PlaygroundPricing({
           {error}
         </p>
       )}
-      {creditNotice && (
+      {effectiveCreditNotice && (
         <div
           className={styles.creditCallout}
           data-testid="playground-credit-callout"
@@ -1000,19 +1045,19 @@ export function PlaygroundPricing({
         >
           <p>
             <strong>
-              {creditNotice.kind === 'insufficient-balance'
+              {effectiveCreditNotice.kind === 'insufficient-balance'
                 ? 'Insufficient workspace credit.'
                 : '$0.00 available credit.'}
             </strong>{' '}
-            {creditNotice.kind === 'insufficient-balance'
+            {effectiveCreditNotice.kind === 'insufficient-balance'
               ? resolvedBillingHref
                 ? 'Top up your workspace credit, then try generating again.'
                 : 'Add workspace credit on your gateway or switch Pay with to BYOK, then try generating again.'
               : resolvedBillingHref
-                ? creditNotice.showByokOption
+                ? effectiveCreditNotice.showByokOption
                   ? 'Add prepaid credit or switch Pay with to your provider account.'
                   : 'Add prepaid credit to generate with OpenGen.'
-                : creditNotice.showByokOption
+                : effectiveCreditNotice.showByokOption
                   ? 'Switch Pay with to your provider account (BYOK) or fund workspace credit on your gateway.'
                   : 'Connect a provider key (BYOK) or fund workspace credit on your gateway.'}
           </p>
@@ -1063,16 +1108,37 @@ export function PlaygroundPricing({
           {costSummary.estimatedCostMicros !== null ? (
             <>
               <span className={styles.costPill}>
-                Est. {formatEstimatedCostUsd(costSummary.estimatedCostMicros)}
+                {activePromotion && discountedEstimatedCostMicros !== null ? (
+                  <>
+                    <s className={styles.costPillStrike}>
+                      {formatEstimatedCostUsd(costSummary.estimatedCostMicros)}
+                    </s>{' '}
+                    {activePromotion.coversFullCost
+                      ? 'Free ($0.00)'
+                      : `Est. ${formatEstimatedCostUsd(discountedEstimatedCostMicros)}`}
+                  </>
+                ) : (
+                  `Est. ${formatEstimatedCostUsd(costSummary.estimatedCostMicros)}`
+                )}
               </span>
-              {costSummary.savingsPercent !== null && costSummary.highestProviderName && (
-                <span className={styles.savingsPill}>
-                  Save {costSummary.savingsPercent}% vs. {costSummary.highestProviderName}
-                </span>
+              {RoutePromotionBadge && activePromoTarget && (
+                <RoutePromotionBadge target={activePromoTarget} compact />
               )}
+              {!activePromotion &&
+                costSummary.savingsPercent !== null &&
+                costSummary.highestProviderName && (
+                  <span className={styles.savingsPill}>
+                    Save {costSummary.savingsPercent}% vs. {costSummary.highestProviderName}
+                  </span>
+                )}
             </>
           ) : (
-            <span className={styles.costPillUnpriced}>Unpriced mode — inspect route table</span>
+            <>
+              <span className={styles.costPillUnpriced}>Unpriced mode — inspect route table</span>
+              {RoutePromotionBadge && activePromoTarget && (
+                <RoutePromotionBadge target={activePromoTarget} compact />
+              )}
+            </>
           )}
         </div>
 

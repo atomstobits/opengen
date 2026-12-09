@@ -240,8 +240,21 @@ export interface GenerationFeeSettlement extends GenerationFeeTerms {
 }
 export type GenerationFeeView =
   (GenerationFeeTerms & { costStatus: 'pending' }) | GenerationFeeSettlement;
+export interface AppliedRoutePromotion {
+  id: string;
+  kind: 'free-generations' | 'percent-discount';
+  label: string;
+  discountPercent: number;
+  listCostMicros: number;
+  effectiveCostMicros: number;
+  discountMicros: number;
+  freeUnits?: number;
+  remainingFreeUnits?: number;
+  quotaLimit?: number;
+}
 export interface RouteCandidate {
   billing?: GenerationFeeEstimate;
+  promotion?: AppliedRoutePromotion;
   issues?: import('./generation-types').GenerationIssue[];
   routeId: string;
   deploymentId: string;
@@ -261,6 +274,7 @@ export interface RouteCandidate {
 }
 export interface GenerationPlan {
   billing?: GenerationFeeTerms;
+  appliedPromotion?: AppliedRoutePromotion;
   reservationMicros?: number | null;
   modelId: string;
   operation: Operation;

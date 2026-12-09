@@ -99,12 +99,44 @@ export interface WebPrivateWorkspaceAuthority {
 export type WebAnalyticsValue = string | number | boolean | null | undefined;
 export type WebAnalyticsProperties = Readonly<Record<string, WebAnalyticsValue>>;
 
+export interface WebRoutePromotionTarget {
+  readonly routeId: string;
+  readonly modelId: string;
+  readonly deploymentId: string;
+  readonly providerId: string;
+  readonly modality: Model['modality'];
+  readonly operation?: Operation;
+  readonly official: boolean;
+  readonly count?: number;
+}
+
+export interface WebRoutePromotionPreview {
+  readonly promotionId: string;
+  readonly kind: 'free-generations' | 'percent-discount';
+  readonly badgeLabel: string;
+  readonly detailLabel: string;
+  readonly discountPercent: number;
+  readonly discountBps: number;
+  readonly coversFullCost: boolean;
+  readonly remainingFreeUnits?: number;
+  readonly quotaLimit?: number;
+  readonly secondaryBadgeLabel?: string;
+}
+
 export interface WebEditionClient {
   readonly edition: 'oss' | 'ee';
   readonly features: WebEditionFeatures;
   readonly AnalyticsProvider: ComponentType<{ children: ReactNode }> | null;
   readonly AnalyticsFooterControl: ComponentType | null;
   readonly trackEvent: (name: string, properties?: WebAnalyticsProperties) => void;
+  readonly TopPromotionBanner: ComponentType<{ overlay?: boolean }> | null;
+  readonly RoutePromotionBadge: ComponentType<{
+    target: WebRoutePromotionTarget;
+    compact?: boolean;
+  }> | null;
+  readonly useRoutePromotionMatcher?: () => (
+    target: WebRoutePromotionTarget,
+  ) => WebRoutePromotionPreview | null;
   readonly WorkspaceAdministration: ComponentType<{
     section?: 'all' | 'account' | 'members';
     includeSettings?: boolean;
