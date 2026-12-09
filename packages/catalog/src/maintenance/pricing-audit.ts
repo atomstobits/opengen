@@ -184,16 +184,24 @@ export function normalizeTierKey(raw: string): string {
   return cleaned;
 }
 
+const HTML_ENTITY_MAP: Record<string, string> = {
+  '&#36;': '$',
+  '&#47;': '/',
+  '&#x27;': "'",
+  '&#39;': "'",
+  '&quot;': '"',
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&nbsp;': ' ',
+};
+
 function decodeHtmlEntities(text: string): string {
   return text
-    .replace(/&#36;/g, '$')
-    .replace(/&#47;/g, '/')
-    .replace(/&#x27;|&#39;/g, "'")
-    .replace(/&quot;/g, '"')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&nbsp;/g, ' ')
+    .replace(
+      /&#36;|&#47;|&#x27;|&#39;|&quot;|&amp;|&lt;|&gt;|&nbsp;/g,
+      (entity) => HTML_ENTITY_MAP[entity] ?? entity,
+    )
     .replace(/\\(\$)/g, '$1');
 }
 
