@@ -521,358 +521,352 @@ export function SiteHeader({
   const TopPromotionBanner = webEditionClient.TopPromotionBanner;
   const headerElement = (
     <header className={`site-header ${overlay ? 'site-header-overlay' : ''}`}>
-        <div className="header-inner">
-          <AppLink href="/" className="brand">
-            <img src="/brand/opengen-wordmark-on-dark.svg" width="142" height="34" alt="OpenGen" />
-          </AppLink>
-          <nav aria-label="Main navigation">
-            <div className="header-links">
-              <AppLink
-                className={
-                  active === 'catalog' || active === 'providers' || active === 'companies'
-                    ? 'nav-active'
-                    : ''
-                }
-                href="/models"
-              >
-                Models
-              </AppLink>
-              <AppLink
-                className={active === 'playground' ? 'nav-playground nav-active' : 'nav-playground'}
-                href="/playground"
-              >
-                Playground
-              </AppLink>
-              <AppLink
-                className={active === 'docs' ? 'nav-docs nav-active' : 'nav-docs'}
-                href="/docs"
-              >
-                Docs
-              </AppLink>
-            </div>
-            <div className="header-actions">
-              <button
-                type="button"
-                className={`header-action header-connect ${signedIn ? 'header-connect-compact' : ''}`}
-                aria-label="Connect an agent"
-                title="Connect an agent"
-                onClick={(event) => openSetup(event.currentTarget)}
-              >
-                <span className="header-connect-icon" aria-hidden="true">
-                  <Icon name="spark" size={14} />
-                </span>
-                <span className="header-connect-full">Connect an agent</span>
-                <span className="header-connect-short" aria-hidden="true">
-                  Agent
-                </span>
-              </button>
-              {signedIn ? (
-                <>
-                  {showBilling && (
-                    <AppLink
-                      href={billingHref}
-                      className={`header-action header-balance ${balanceTone}`}
-                      data-testid="header-balance"
-                      title={balanceTitle}
-                      aria-label={balanceAriaLabel}
-                    >
-                      <span className="header-balance-readout">
-                        <span className="header-balance-icon" aria-hidden="true">
-                          <Icon name="wallet" size={14} />
-                        </span>
-                        <span className="header-balance-amount">{balanceText}</span>
+      <div className="header-inner">
+        <AppLink href="/" className="brand">
+          <img src="/brand/opengen-wordmark-on-dark.svg" width="142" height="34" alt="OpenGen" />
+        </AppLink>
+        <nav aria-label="Main navigation">
+          <div className="header-links">
+            <AppLink
+              className={
+                active === 'catalog' || active === 'providers' || active === 'companies'
+                  ? 'nav-active'
+                  : ''
+              }
+              href="/models"
+            >
+              Models
+            </AppLink>
+            <AppLink
+              className={active === 'playground' ? 'nav-playground nav-active' : 'nav-playground'}
+              href="/playground"
+            >
+              Playground
+            </AppLink>
+            <AppLink
+              className={active === 'docs' ? 'nav-docs nav-active' : 'nav-docs'}
+              href="/docs"
+            >
+              Docs
+            </AppLink>
+          </div>
+          <div className="header-actions">
+            <button
+              type="button"
+              className={`header-action header-connect ${signedIn ? 'header-connect-compact' : ''}`}
+              aria-label="Connect an agent"
+              title="Connect an agent"
+              onClick={(event) => openSetup(event.currentTarget)}
+            >
+              <span className="header-connect-icon" aria-hidden="true">
+                <Icon name="spark" size={14} />
+              </span>
+              <span className="header-connect-full">Connect an agent</span>
+              <span className="header-connect-short" aria-hidden="true">
+                Agent
+              </span>
+            </button>
+            {signedIn ? (
+              <>
+                {showBilling && (
+                  <AppLink
+                    href={billingHref}
+                    className={`header-action header-balance ${balanceTone}`}
+                    data-testid="header-balance"
+                    title={balanceTitle}
+                    aria-label={balanceAriaLabel}
+                  >
+                    <span className="header-balance-readout">
+                      <span className="header-balance-icon" aria-hidden="true">
+                        <Icon name="wallet" size={14} />
                       </span>
-                      <span className="header-balance-add" aria-hidden="true">
-                        <Icon name="plus" size={12} />
-                      </span>
-                    </AppLink>
-                  )}
-                  <div className="header-account" ref={accountRef}>
-                    <button
-                      ref={accountTriggerRef}
-                      type="button"
-                      className="header-action header-account-trigger"
-                      aria-haspopup="menu"
-                      aria-expanded={accountOpen}
-                      aria-label={`Account menu for ${workspaceLabel}`}
-                      onClick={(event) => {
+                      <span className="header-balance-amount">{balanceText}</span>
+                    </span>
+                    <span className="header-balance-add" aria-hidden="true">
+                      <Icon name="plus" size={12} />
+                    </span>
+                  </AppLink>
+                )}
+                <div className="header-account" ref={accountRef}>
+                  <button
+                    ref={accountTriggerRef}
+                    type="button"
+                    className="header-action header-account-trigger"
+                    aria-haspopup="menu"
+                    aria-expanded={accountOpen}
+                    aria-label={`Account menu for ${workspaceLabel}`}
+                    onClick={(event) => {
+                      closeMobileNav();
+                      if (!accountOpen) {
+                        if (event.detail === 0) menuFocusRef.current = 'first';
+                        headerSession.refreshBalance();
+                      }
+                      setAccountOpen((open) => !open);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                        event.preventDefault();
                         closeMobileNav();
                         if (!accountOpen) {
-                          if (event.detail === 0) menuFocusRef.current = 'first';
                           headerSession.refreshBalance();
+                          menuFocusRef.current = event.key === 'ArrowUp' ? 'last' : 'first';
+                          setAccountOpen(true);
                         }
-                        setAccountOpen((open) => !open);
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                          event.preventDefault();
-                          closeMobileNav();
-                          if (!accountOpen) {
-                            headerSession.refreshBalance();
-                            menuFocusRef.current = event.key === 'ArrowUp' ? 'last' : 'first';
-                            setAccountOpen(true);
-                          }
-                        }
-                      }}
+                      }
+                    }}
+                  >
+                    <UserAvatar
+                      avatarUrl={accountDisplay.avatarUrl}
+                      monogram={workspaceMonogram}
+                      size={24}
+                      className="header-account-mark"
+                    />
+                    <span className="header-account-name og-private-text">{workspaceLabel}</span>
+                    <span className="header-account-chevron" aria-hidden="true">
+                      <Icon name="chevron" size={11} />
+                    </span>
+                  </button>
+                  {accountOpen && (
+                    <div
+                      ref={accountMenuRef}
+                      className="header-account-menu"
+                      role="menu"
+                      aria-label="Workspace account"
                     >
-                      <UserAvatar
-                        avatarUrl={accountDisplay.avatarUrl}
-                        monogram={workspaceMonogram}
-                        size={24}
-                        className="header-account-mark"
-                      />
-                      <span className="header-account-name og-private-text">{workspaceLabel}</span>
-                      <span className="header-account-chevron" aria-hidden="true">
-                        <Icon name="chevron" size={11} />
-                      </span>
-                    </button>
-                    {accountOpen && (
-                      <div
-                        ref={accountMenuRef}
-                        className="header-account-menu"
-                        role="menu"
-                        aria-label="Workspace account"
-                      >
-                        <div className="header-menu-section header-menu-identity">
-                          <div className="header-menu-kicker">
-                            <span className="eyebrow">{accountDisplay.menuKicker}</span>
-                            {session?.role && (
-                              <span className="header-role-pill">{session.role}</span>
+                      <div className="header-menu-section header-menu-identity">
+                        <div className="header-menu-kicker">
+                          <span className="eyebrow">{accountDisplay.menuKicker}</span>
+                          {session?.role && (
+                            <span className="header-role-pill">{session.role}</span>
+                          )}
+                        </div>
+                        <div className="header-menu-identity-row">
+                          <UserAvatar
+                            avatarUrl={accountDisplay.avatarUrl}
+                            monogram={workspaceMonogram}
+                            size={30}
+                            className="header-menu-avatar"
+                          />
+                          <div className="header-menu-identity-text">
+                            <strong className="header-menu-workspace og-private-text">
+                              {accountDisplay.menuPrimary}
+                            </strong>
+                            {accountDisplay.menuSecondary && (
+                              <span className="header-menu-sub og-private-text">
+                                {accountDisplay.menuSecondary}
+                              </span>
                             )}
                           </div>
-                          <div className="header-menu-identity-row">
-                            <UserAvatar
-                              avatarUrl={accountDisplay.avatarUrl}
-                              monogram={workspaceMonogram}
-                              size={30}
-                              className="header-menu-avatar"
-                            />
-                            <div className="header-menu-identity-text">
-                              <strong className="header-menu-workspace og-private-text">
-                                {accountDisplay.menuPrimary}
-                              </strong>
-                              {accountDisplay.menuSecondary && (
-                                <span className="header-menu-sub og-private-text">
-                                  {accountDisplay.menuSecondary}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                        <div className="header-menu-section header-menu-balance">
-                          <div className="header-menu-row">
-                            <span>Remaining credit</span>
-                            <strong className={balanceTone}>{balanceText}</strong>
-                          </div>
-                          {balance && balance.reservedMicros > 0 && (
-                            <div className="header-menu-row header-menu-row-sub">
-                              <span>Reserved for jobs</span>
-                              <span>{formatRemainingUsd(balance.reservedMicros)}</span>
-                            </div>
-                          )}
-                          {showBilling && (
-                            <AppLink
-                              className="button button-dark button-sm header-menu-topup"
-                              href={billingHref}
-                              role="menuitem"
-                              onClick={() => setAccountOpen(false)}
-                            >
-                              <Icon name="plus" size={13} />
-                              <span>Add credit</span>
-                            </AppLink>
-                          )}
-                        </div>
-                        <div className="header-menu-section header-menu-links">
-                          <AppLink
-                            href="/app"
-                            role="menuitem"
-                            onClick={() => setAccountOpen(false)}
-                          >
-                            <Icon name="grid" size={14} />
-                            <span>Dashboard</span>
-                          </AppLink>
-                          <AppLink
-                            href="/app/activity"
-                            role="menuitem"
-                            onClick={() => setAccountOpen(false)}
-                          >
-                            <Icon name="activity" size={14} />
-                            <span>Activity</span>
-                          </AppLink>
-                          <AppLink
-                            href="/app/keys"
-                            role="menuitem"
-                            onClick={() => setAccountOpen(false)}
-                          >
-                            <Icon name="key" size={14} />
-                            <span>API keys</span>
-                          </AppLink>
-                          <AppLink
-                            href="/app/providers"
-                            role="menuitem"
-                            onClick={() => setAccountOpen(false)}
-                          >
-                            <Icon name="plug" size={14} />
-                            <span>Provider keys</span>
-                          </AppLink>
-                          <AppLink
-                            href="/app/apps"
-                            role="menuitem"
-                            onClick={() => setAccountOpen(false)}
-                          >
-                            <Icon name="link" size={14} />
-                            <span>Agents &amp; AI Tools</span>
-                          </AppLink>
-                          <AppLink
-                            href="/app/workspaces"
-                            role="menuitem"
-                            onClick={() => setAccountOpen(false)}
-                          >
-                            <Icon name="layers" size={14} />
-                            <span>Workspaces</span>
-                          </AppLink>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            onClick={() => openSetup(accountTriggerRef.current)}
-                          >
-                            <Icon name="spark" size={14} />
-                            <span>Agent setup</span>
-                          </button>
-                        </div>
-                        <div className="header-menu-section header-menu-footer">
-                          {headerSession?.signOutError && (
-                            <p className="header-menu-error" role="alert">
-                              {headerSession.signOutError}
-                            </p>
-                          )}
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className="header-menu-signout"
-                            disabled={headerSession?.signingOut}
-                            onClick={async () => {
-                              const ok = await headerSession?.signOut();
-                              if (ok) setAccountOpen(false);
-                            }}
-                          >
-                            <Icon name="logout" size={14} />
-                            <span>{headerSession?.signingOut ? 'Signing out…' : 'Sign out'}</span>
-                          </button>
                         </div>
                       </div>
-                    )}
-                  </div>
-                </>
-              ) : checkingAuthority ? (
-                <span
-                  className="header-action header-checking"
-                  role="status"
-                  aria-live="polite"
-                  data-testid="header-checking"
+                      <div className="header-menu-section header-menu-balance">
+                        <div className="header-menu-row">
+                          <span>Remaining credit</span>
+                          <strong className={balanceTone}>{balanceText}</strong>
+                        </div>
+                        {balance && balance.reservedMicros > 0 && (
+                          <div className="header-menu-row header-menu-row-sub">
+                            <span>Reserved for jobs</span>
+                            <span>{formatRemainingUsd(balance.reservedMicros)}</span>
+                          </div>
+                        )}
+                        {showBilling && (
+                          <AppLink
+                            className="button button-dark button-sm header-menu-topup"
+                            href={billingHref}
+                            role="menuitem"
+                            onClick={() => setAccountOpen(false)}
+                          >
+                            <Icon name="plus" size={13} />
+                            <span>Add credit</span>
+                          </AppLink>
+                        )}
+                      </div>
+                      <div className="header-menu-section header-menu-links">
+                        <AppLink href="/app" role="menuitem" onClick={() => setAccountOpen(false)}>
+                          <Icon name="grid" size={14} />
+                          <span>Dashboard</span>
+                        </AppLink>
+                        <AppLink
+                          href="/app/activity"
+                          role="menuitem"
+                          onClick={() => setAccountOpen(false)}
+                        >
+                          <Icon name="activity" size={14} />
+                          <span>Activity</span>
+                        </AppLink>
+                        <AppLink
+                          href="/app/keys"
+                          role="menuitem"
+                          onClick={() => setAccountOpen(false)}
+                        >
+                          <Icon name="key" size={14} />
+                          <span>API keys</span>
+                        </AppLink>
+                        <AppLink
+                          href="/app/providers"
+                          role="menuitem"
+                          onClick={() => setAccountOpen(false)}
+                        >
+                          <Icon name="plug" size={14} />
+                          <span>Provider keys</span>
+                        </AppLink>
+                        <AppLink
+                          href="/app/apps"
+                          role="menuitem"
+                          onClick={() => setAccountOpen(false)}
+                        >
+                          <Icon name="link" size={14} />
+                          <span>Agents &amp; AI Tools</span>
+                        </AppLink>
+                        <AppLink
+                          href="/app/workspaces"
+                          role="menuitem"
+                          onClick={() => setAccountOpen(false)}
+                        >
+                          <Icon name="layers" size={14} />
+                          <span>Workspaces</span>
+                        </AppLink>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => openSetup(accountTriggerRef.current)}
+                        >
+                          <Icon name="spark" size={14} />
+                          <span>Agent setup</span>
+                        </button>
+                      </div>
+                      <div className="header-menu-section header-menu-footer">
+                        {headerSession?.signOutError && (
+                          <p className="header-menu-error" role="alert">
+                            {headerSession.signOutError}
+                          </p>
+                        )}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="header-menu-signout"
+                          disabled={headerSession?.signingOut}
+                          onClick={async () => {
+                            const ok = await headerSession?.signOut();
+                            if (ok) setAccountOpen(false);
+                          }}
+                        >
+                          <Icon name="logout" size={14} />
+                          <span>{headerSession?.signingOut ? 'Signing out…' : 'Sign out'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : checkingAuthority ? (
+              <span
+                className="header-action header-checking"
+                role="status"
+                aria-live="polite"
+                data-testid="header-checking"
+              >
+                Checking…
+              </span>
+            ) : (
+              <div className="header-auth-capsule" data-testid="header-auth-capsule">
+                <a
+                  className="header-auth-signup"
+                  href={getApiKeyHref}
+                  aria-label="Get free API key — Sign up"
+                  rel={getApiKeyHref.startsWith('/auth/login') ? 'nofollow' : undefined}
                 >
-                  Checking…
+                  <span className="header-auth-perk" aria-hidden="true">
+                    <Icon name="key" size={12} />
+                    <span className="header-auth-perk-full">Get free API key</span>
+                    <span className="header-auth-perk-short">Free API key</span>
+                  </span>
+                  <span className="header-auth-signup-pill">Sign up</span>
+                </a>
+                <span className="header-auth-divider" aria-hidden="true" />
+                <a
+                  className="header-auth-signin"
+                  href={signInHref}
+                  rel={signInHref.startsWith('/auth/login') ? 'nofollow' : undefined}
+                >
+                  Sign in
+                </a>
+              </div>
+            )}
+            <details className="mobile-nav" ref={mobileNavRef}>
+              <summary aria-label="Navigation menu">
+                <span className="mobile-nav-label">More</span>
+                <span className="mobile-nav-chevron" aria-hidden="true">
+                  <Icon name="chevron" size={11} />
                 </span>
-              ) : (
-                <div className="header-auth-capsule" data-testid="header-auth-capsule">
-                  <a
-                    className="header-auth-signup"
-                    href={getApiKeyHref}
-                    aria-label="Get free API key — Sign up"
-                    rel={getApiKeyHref.startsWith('/auth/login') ? 'nofollow' : undefined}
-                  >
-                    <span className="header-auth-perk" aria-hidden="true">
-                      <Icon name="key" size={12} />
-                      <span className="header-auth-perk-full">Get free API key</span>
-                      <span className="header-auth-perk-short">Free API key</span>
-                    </span>
-                    <span className="header-auth-signup-pill">Sign up</span>
-                  </a>
-                  <span className="header-auth-divider" aria-hidden="true" />
-                  <a
-                    className="header-auth-signin"
-                    href={signInHref}
-                    rel={signInHref.startsWith('/auth/login') ? 'nofollow' : undefined}
-                  >
-                    Sign in
-                  </a>
-                </div>
-              )}
-              <details className="mobile-nav" ref={mobileNavRef}>
-                <summary aria-label="Navigation menu">
-                  <span className="mobile-nav-label">More</span>
-                  <span className="mobile-nav-chevron" aria-hidden="true">
-                    <Icon name="chevron" size={11} />
-                  </span>
-                  <span className="mobile-nav-burger" aria-hidden="true">
-                    <Icon name="menu" size={15} />
-                  </span>
-                </summary>
-                <div>
-                  <AppLink href="/models" onClick={closeMobileNav}>
-                    Models
+                <span className="mobile-nav-burger" aria-hidden="true">
+                  <Icon name="menu" size={15} />
+                </span>
+              </summary>
+              <div>
+                <AppLink href="/models" onClick={closeMobileNav}>
+                  Models
+                </AppLink>
+                <AppLink href="/playground" onClick={closeMobileNav}>
+                  Playground
+                </AppLink>
+                {showPricing && (
+                  <AppLink href="/pricing" onClick={closeMobileNav}>
+                    Pricing
                   </AppLink>
-                  <AppLink href="/playground" onClick={closeMobileNav}>
-                    Playground
+                )}
+                {signedIn && (
+                  <AppLink href="/app" onClick={closeMobileNav}>
+                    Dashboard
                   </AppLink>
-                  {showPricing && (
-                    <AppLink href="/pricing" onClick={closeMobileNav}>
-                      Pricing
-                    </AppLink>
-                  )}
-                  {signedIn && (
-                    <AppLink href="/app" onClick={closeMobileNav}>
-                      Dashboard
-                    </AppLink>
-                  )}
-                  {showBilling && (
-                    <AppLink href={billingHref} onClick={closeMobileNav}>
-                      Credit &amp; billing
-                    </AppLink>
-                  )}
-                  <AppLink href="/docs" onClick={closeMobileNav}>
-                    Documentation
+                )}
+                {showBilling && (
+                  <AppLink href={billingHref} onClick={closeMobileNav}>
+                    Credit &amp; billing
                   </AppLink>
-                  <AppLink href="/docs/clients" onClick={closeMobileNav}>
-                    Agent clients
+                )}
+                <AppLink href="/docs" onClick={closeMobileNav}>
+                  Documentation
+                </AppLink>
+                <AppLink href="/docs/clients" onClick={closeMobileNav}>
+                  Agent clients
+                </AppLink>
+                {showFeedback && (
+                  <AppLink href="/feedback" onClick={closeMobileNav}>
+                    Private feedback
                   </AppLink>
-                  {showFeedback && (
-                    <AppLink href="/feedback" onClick={closeMobileNav}>
-                      Private feedback
-                    </AppLink>
-                  )}
-                  {!signedIn && !checkingAuthority && (
-                    <>
-                      <a
-                        href={getApiKeyHref}
-                        rel={getApiKeyHref.startsWith('/auth/login') ? 'nofollow' : undefined}
-                        onClick={closeMobileNav}
-                      >
-                        Get free API key
-                      </a>
-                      <a
-                        href={signInHref}
-                        rel={signInHref.startsWith('/auth/login') ? 'nofollow' : undefined}
-                        onClick={closeMobileNav}
-                      >
-                        Sign in
-                      </a>
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openSetup(mobileNavRef.current?.querySelector('summary') ?? null)
-                    }
-                  >
-                    Connect an agent
-                  </button>
-                </div>
-              </details>
-            </div>
-          </nav>
-        </div>
-      </header>
+                )}
+                {!signedIn && !checkingAuthority && (
+                  <>
+                    <a
+                      href={getApiKeyHref}
+                      rel={getApiKeyHref.startsWith('/auth/login') ? 'nofollow' : undefined}
+                      onClick={closeMobileNav}
+                    >
+                      Get free API key
+                    </a>
+                    <a
+                      href={signInHref}
+                      rel={signInHref.startsWith('/auth/login') ? 'nofollow' : undefined}
+                      onClick={closeMobileNav}
+                    >
+                      Sign in
+                    </a>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => openSetup(mobileNavRef.current?.querySelector('summary') ?? null)}
+                >
+                  Connect an agent
+                </button>
+              </div>
+            </details>
+          </div>
+        </nav>
+      </div>
+    </header>
   );
 
   return (

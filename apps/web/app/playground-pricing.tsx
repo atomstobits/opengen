@@ -885,7 +885,9 @@ export function PlaygroundPricing({
     ? catalog.deployments.find((entry) => entry.id === resolvedTargetRoute.deploymentId)
     : undefined;
   const requestedCount =
-    typeof draft.input.count === 'number' && Number.isInteger(draft.input.count) && draft.input.count > 0
+    typeof draft.input.count === 'number' &&
+    Number.isInteger(draft.input.count) &&
+    draft.input.count > 0
       ? draft.input.count
       : 1;
   const activePromoTarget: WebRoutePromotionTarget | null =
@@ -901,13 +903,16 @@ export function PlaygroundPricing({
           count: requestedCount,
         }
       : null;
-  const activePromotion = activePromoTarget ? (matchRoutePromotion?.(activePromoTarget) ?? null) : null;
+  const activePromotion = activePromoTarget
+    ? (matchRoutePromotion?.(activePromoTarget) ?? null)
+    : null;
   const discountedEstimatedCostMicros =
     costSummary.estimatedCostMicros !== null && activePromotion
       ? activePromotion.coversFullCost
         ? 0
         : Number(
-            (BigInt(costSummary.estimatedCostMicros) * BigInt(10_000 - activePromotion.discountBps)) /
+            (BigInt(costSummary.estimatedCostMicros) *
+              BigInt(10_000 - activePromotion.discountBps)) /
               10_000n,
           )
       : costSummary.estimatedCostMicros;

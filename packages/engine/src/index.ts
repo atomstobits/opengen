@@ -2599,6 +2599,20 @@ export class Engine {
             .slice(0, 3)
         : []),
     ];
+    const effectiveCandidateCost = (value: (typeof selectedCandidates)[number]) => {
+      if (value.promotion) {
+        const listCost = micros(value.promotion.listCostMicros);
+        const effectiveCost = micros(value.promotion.effectiveCostMicros);
+        if (effectiveCost > listCost)
+          throw new EngineError(
+            'invalid_promotion_quote',
+            'A promotional candidate estimate cannot exceed its list price.',
+            409,
+          );
+        return effectiveCost;
+      }
+      return micros(value.estimatedCostMicros!);
+    };
     const amount = snapshot
       ? micros(
           Math.max(
@@ -2616,7 +2630,28 @@ export class Engine {
         )
       : input.billing === 'byok'
         ? 0
-        : micros(Math.max(...selectedCandidates.map((value) => value.estimatedCostMicros!)));
+        : (() => {
+            const candidateCeiling = Math.max(...selectedCandidates.map(effectiveCandidateCost));
+            if (
+              this.commercialHooks?.promotions &&
+              plan.reservationMicros !== undefined &&
+              plan.reservationMicros !== null
+            ) {
+              const adjusted = micros(plan.reservationMicros);
+              const fallbackFloor =
+                selectedCandidates.length > 1
+                  ? Math.max(...selectedCandidates.slice(1).map(effectiveCandidateCost))
+                  : 0;
+              if (adjusted > candidateCeiling || adjusted < fallbackFloor)
+                throw new EngineError(
+                  'invalid_promotion_quote',
+                  'The promotion reservation is outside the valid candidate cost bounds.',
+                  409,
+                );
+              return adjusted;
+            }
+            return candidateCeiling;
+          })();
     if (snapshot && plan.reservationMicros !== amount)
       throw new EngineError('invalid_fee_quote', 'The gross estimate and reservation differ.', 409);
     const feeAdmission: EngineFeeAdmission | null = snapshot
