@@ -33,14 +33,19 @@ describe('xAI Image 2.0 single-output low-quality tariff', () => {
     }
   });
 
-  it('does not price auto/medium quality, edits, extra outputs, 1.5K or video as low-quality images', () => {
-    const requests: GenerateInput[] = [
-      ...(['auto', 'medium'] as const).map((quality) => ({
-        ...input,
-        input: { ...input.input, quality },
-      })),
-      { ...input, input: { ...input.input, count: 2 } },
-      { ...input, input: { ...input.input, resolution: '1.5K' } },
+  it('prices medium/auto quality, edits (+$0.01/input), and multi-output accurately while rejecting unsupported direct 1.5K', () => {
+    for (const quality of ['auto', 'medium'] as const) {
+      const result = quote({ ...input, input: { ...input.input, quality } }, options);
+      expect(result.selectedRouteId).toBe(route.id);
+      // Medium / auto 1K bills at $0.06, never under-quoted as low $0.04
+      expect(result.reservationMicros).toBe(60_000);
+    }
+
+    const multi = quote({ ...input, input: { ...input.input, count: 2 } }, options);
+    expect(multi.selectedRouteId).toBe(route.id);
+    expect(multi.reservationMicros).toBe(80_000);
+
+    const edit = quote(
       {
         ...input,
         operation: 'image-edit',
@@ -51,12 +56,20 @@ describe('xAI Image 2.0 single-output low-quality tariff', () => {
           ],
         },
       },
-    ];
-    for (const request of requests) {
-      const result = quote(request, options);
-      expect(result.selectedRouteId).toBeNull();
-      expect(result.candidates[0]!.estimatedCostMicros).toBeNull();
-    }
+      options,
+    );
+    expect(edit.selectedRouteId).toBe(route.id);
+    // Edit defaults to medium ($0.06) + $0.01 input image = $0.07
+    expect(edit.reservationMicros).toBe(70_000);
+
+    // Unsupported direct 1.5K remains rejected / unpriced on xAI direct
+    const unsupported15k = quote(
+      { ...input, input: { ...input.input, resolution: '1.5K' } },
+      options,
+    );
+    expect(unsupported15k.selectedRouteId).toBeNull();
+    expect(unsupported15k.candidates[0]!.estimatedCostMicros).toBeNull();
+
     expect(
       catalog.routes.find((entry) => entry.modelId === 'xai/grok-imagine-video')!.rates,
     ).toEqual([]);

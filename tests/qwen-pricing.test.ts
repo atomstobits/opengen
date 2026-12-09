@@ -67,13 +67,17 @@ describe('Alibaba Model Studio regional Qwen text-only public list estimates', (
   );
 
   it.each(regionalModels)(
-    'keeps %s edits, thinking and exact-size estimates unqualified across all 6 regions',
-    (modelId) => {
+    'quotes %s managed bounds for edits (+3.0 Pro input-image surcharge), thinking, and exact-size across all 6 regions',
+    (modelId, singaporePrices, otherRegionPrices) => {
       const routes = catalog.routes.filter(
         (entry) => entry.modelId === modelId && entry.adapter === 'alibaba',
       );
       expect(routes).toHaveLength(6);
       for (const route of routes) {
+        const isSingapore = route.deploymentId === 'alibaba-model-studio-ap-southeast-1';
+        const base1k = isSingapore ? singaporePrices[0] : otherRegionPrices[0];
+        const expectedEditSurcharge =
+          modelId === 'alibaba/qwen-image-3.0-pro' ? (isSingapore ? 3_000 : 2_750) : 0;
         const request: GenerateInput = {
           modelId,
           routeId: route.id,
@@ -81,7 +85,7 @@ describe('Alibaba Model Studio regional Qwen text-only public list estimates', (
           input: { prompt: 'A ceramic cup beside a folded blue cloth.', resolution: '1K' },
           billing: 'managed',
         };
-        const requests: GenerateInput[] = [
+        const editResult = quote(
           {
             ...request,
             operation: 'image-edit',
@@ -92,16 +96,21 @@ describe('Alibaba Model Studio regional Qwen text-only public list estimates', (
               ],
             },
           },
+          { executableRouteIds: [route.id] },
+        );
+        expect(editResult.selectedRouteId).toBe(route.id);
+        expect(editResult.reservationMicros).toBe(base1k + expectedEditSurcharge);
+
+        for (const extra of [
           { ...request, input: { ...request.input, thinking: true, promptExtend: true } },
           {
             ...request,
             input: { ...request.input, resolution: undefined, size: { width: 1024, height: 1024 } },
           },
-        ];
-        for (const input of requests) {
-          const result = quote(input, { executableRouteIds: [route.id] });
-          expect(result.selectedRouteId).toBeNull();
-          expect(result.candidates[0]!.estimatedCostMicros).toBeNull();
+        ]) {
+          const result = quote(extra, { executableRouteIds: [route.id] });
+          expect(result.selectedRouteId).toBe(route.id);
+          expect(result.reservationMicros).toBe(base1k);
         }
         expect(route.rates.every((rate) => rate.operation === 'text-to-image')).toBe(true);
       }

@@ -1668,5 +1668,34 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
         });
     }
   }
+  if (
+    route.modelId.startsWith('openai/gpt-image-') &&
+    (route.adapter === 'openai' || route.adapter === 'fal') &&
+    args.resolution?.toUpperCase() === '4K' &&
+    args.aspectRatio !== '16:9' &&
+    args.aspectRatio !== '9:16'
+  ) {
+    issues.push({
+      code: 'incompatible_combination',
+      field: 'input.aspectRatio',
+      message: 'GPT Image 4K requires 16:9 (3840x2160) or 9:16 (2160x3840) aspectRatio.',
+      limit: '16:9,9:16',
+      received: args.aspectRatio ?? '1:1',
+    });
+  }
+  if (
+    route.modelId === 'xai/grok-imagine-image-2.0' &&
+    route.adapter === 'xai' &&
+    args.resolution?.toUpperCase() === '1.5K'
+  ) {
+    issues.push({
+      code: 'unsupported_resolution',
+      field: 'input.resolution',
+      message:
+        'xAI direct images support 1K and 2K resolution only (1.5K is unsupported by this adapter).',
+      limit: '1K,2K',
+      received: args.resolution,
+    });
+  }
   return issues;
 }

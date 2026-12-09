@@ -106,9 +106,12 @@ describe('informational provider tariffs', () => {
       },
       { executableRouteIds: [route.id] },
     );
-    expect(edit.candidates[0]).toMatchObject({ estimatedCostMicros: null, executable: false });
-    expect(edit.selectedRouteId).toBeNull();
-    expect(edit.candidates[0]?.reason).toContain('not qualified');
+    expect(edit.selectedRouteId).toBe(route.id);
+    expect(edit.candidates[0]?.executable).toBe(true);
+    // Edit reservation adds the 4,096 image-input token ceiling ($0.032768) above text-to-image
+    expect(edit.candidates[0]?.estimatedCostMicros).toBeGreaterThan(
+      bounded.candidates[0]!.estimatedCostMicros!,
+    );
   });
 
   it('uses a dedicated primary-sourced US tariff rather than copying the global reseller tariff', () => {

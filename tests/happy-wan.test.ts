@@ -375,7 +375,8 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
     );
     expect(pikaPrimeQuote.reservationMicros).toBe(700_000);
 
-    // Reference-to-video / video-edit / video-extend stay comparison-only for managed billing.
+    // Reference-to-video / video-edit / video-extend produce bounded managed quotes
+    // (tightened when container-probed inputMedia duration is provided).
     const r2vManaged = quote(
       {
         modelId: 'alibaba/happy-wan',
@@ -389,8 +390,28 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
       },
       { executableRouteIds: ['fal-undisclosed/alibaba-happy-wan'] },
     );
-    expect(r2vManaged.selectedRouteId).toBeNull();
-    expect(r2vManaged.reservationMicros).toBeNull();
+    expect(r2vManaged.selectedRouteId).toBe('fal-undisclosed/alibaba-happy-wan');
+    // Unmeasured 720p video-edit bounds conservatively by 45s output + 45s input = $9.00
+    expect(r2vManaged.reservationMicros).toBe(9_000_000);
+    // Container-probed 5s source clip tightens reservation to (5+1)s output + (5+1)s input = $1.20
+    const r2vMeasured = quote(
+      {
+        modelId: 'alibaba/happy-wan',
+        routeId: 'fal-undisclosed/alibaba-happy-wan',
+        operation: 'video-edit',
+        input: {
+          prompt: 'Turn scene into watercolor.',
+          sourceVideo: { url: 'https://assets.example/src.mp4' },
+          resolution: '720p',
+        },
+      },
+      {
+        executableRouteIds: ['fal-undisclosed/alibaba-happy-wan'],
+        inputMedia: { sourceVideoDurationSeconds: 5 },
+      },
+    );
+    expect(r2vMeasured.selectedRouteId).toBe('fal-undisclosed/alibaba-happy-wan');
+    expect(r2vMeasured.reservationMicros).toBe(1_200_000);
 
     // Unpinned managed cost routing selects live-verified Virginia (never removed Tokyo).
     const unpinnedStd = quote(
@@ -627,10 +648,11 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
         audio: true,
       },
     });
-    // Video-input operations are not priced in route.rates and stay null for reconciliation
+    // Video-input operations settle exact output_video_duration * outputRate + input_video_duration * inputRate:
+    // SG HappyWan Prime 720p: 9.8s * $0.14 + 10.0s * $0.084 = $1.372 + $0.840 = $2.212 (2_212_000 micros)
     expect(await adapter.poll({ ...sgEdit, upstreamId: 'hw-task-prime-edit' })).toMatchObject({
       status: 'succeeded',
-      billedCostMicros: null,
+      billedCostMicros: 2_212_000,
     });
   });
 

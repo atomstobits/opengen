@@ -5,10 +5,23 @@ import {
   type Source,
 } from '@media-router/contracts';
 
+export interface InputMediaHints {
+  /** Container-probed duration of `input.sourceVideo` in seconds (rounded up conservatively). */
+  sourceVideoDurationSeconds?: number | null;
+  /** Container-probed durations of video entries in `input.references` in reference order. */
+  referenceVideoDurationsSeconds?: Array<number | null>;
+  /** Container-probed durations of video entries in `input.elements` in element order. */
+  elementVideoDurationsSeconds?: Array<number | null>;
+}
+
 export interface BoundedTokenEstimate {
   estimatedCostMicros: number;
   source: Source;
   notices: string[];
+}
+
+export interface ManagedQuoteOptions {
+  inputMedia?: InputMediaHints;
 }
 
 const NANO_PER_MICRO = 1_000n;
@@ -49,6 +62,11 @@ const gptImage26OutputCeiling: Record<string, Record<'1K' | '2K' | '4K', number>
   auto: { '1K': 16_000, '2K': 32_000, '4K': 64_000 },
 };
 
+// High-detail tiled image input ceiling (65 base + 16 tiles * 129 = 2,129; 4,096 provides >1.9x margin).
+const OPENAI_IMAGE_INPUT_TOKEN_CEILING = 4_096;
+// fal GPT Image endpoints document $10/1M text output tokens in addition to image output tokens.
+const FAL_GPT_TEXT_OUTPUT_TOKEN_CEILING = 1_024;
+
 const googleImageRatios = new Set([
   '1:1',
   '1:4',
@@ -66,6 +84,15 @@ const googleImageRatios = new Set([
   '21:9',
 ]);
 
+// Gemini tiled image/document/video input token ceilings.
+// Gemini PDFs support up to 1,000 pages within a 1,048,576-token context window; reserve
+// against the full context ceiling because input preparation bounds bytes rather than page count.
+const GOOGLE_IMAGE_INPUT_TOKEN_CEILING = 3_000;
+const GOOGLE_DOCUMENT_INPUT_TOKEN_CEILING = 1_048_576;
+const GOOGLE_VIDEO_INPUT_TOKENS_PER_SECOND = 6_000;
+const GOOGLE_AUDIO_INPUT_TOKENS_PER_SECOND = 1_000;
+const GOOGLE_GROUNDING_FEE_NANO_USD = 35_000_000n; // $0.035 per grounded request
+
 interface GoogleImagePricingSpec {
   inputNano: bigint;
   thoughtNano: bigint;
@@ -77,6 +104,7 @@ interface GoogleImagePricingSpec {
   rateLabel: string;
   checkedAt: string;
   allowBackground?: boolean;
+  allowUpscale?: boolean;
 }
 
 const googleImagePricingSpecs: Record<string, GoogleImagePricingSpec> = {
@@ -91,6 +119,7 @@ const googleImagePricingSpecs: Record<string, GoogleImagePricingSpec> = {
     rateLabel: '$1.50/1M input, $7.50/1M thinking/text output, $30/1M image output',
     checkedAt: '2026-12-09',
     allowBackground: true,
+    allowUpscale: true,
   },
   'gemini-nano-banana-2.1': {
     inputNano: 1_500n,
@@ -138,6 +167,50 @@ const googleImagePricingSpecs: Record<string, GoogleImagePricingSpec> = {
   },
 };
 
+interface FalNanoBananaTokenSpec {
+  inputNano: bigint;
+  thoughtNano: bigint;
+  imageNano: bigint;
+  imageTokens: Partial<Record<'1K' | '2K' | '4K' | '8K', number>>;
+  allowedThinking: readonly ('minimal' | 'medium' | 'high')[];
+  defaultThinking: 'minimal' | 'medium' | 'high';
+  rateLabel: string;
+  checkedAt: string;
+}
+
+const falNanoBananaTokenSpecs: Record<string, FalNanoBananaTokenSpec> = {
+  'google/nano-banana-3': {
+    inputNano: 1_764n,
+    thoughtNano: 8_823n,
+    imageNano: 35_294n,
+    imageTokens: { '1K': 1_120, '2K': 1_680, '4K': 3_780, '8K': 11_340 },
+    allowedThinking: ['minimal', 'medium', 'high'],
+    defaultThinking: 'medium',
+    rateLabel: '$1.764/1M input, $8.823/1M thinking/text output, $35.294/1M image output',
+    checkedAt: '2026-12-09',
+  },
+  'google/nano-banana-2.1': {
+    inputNano: 1_764n,
+    thoughtNano: 8_823n,
+    imageNano: 35_294n,
+    imageTokens: { '1K': 1_120, '2K': 1_680, '4K': 3_840 },
+    allowedThinking: ['minimal', 'medium', 'high'],
+    defaultThinking: 'medium',
+    rateLabel: '$1.764/1M input, $8.823/1M thinking/text output, $35.294/1M image output',
+    checkedAt: '2026-11-02',
+  },
+  'google/nano-banana-2-lite': {
+    inputNano: 313n, // ceil($0.3125 / 1M in nano-USD)
+    thoughtNano: 1_875n,
+    imageNano: 37_500n,
+    imageTokens: { '1K': 1_120 },
+    allowedThinking: ['minimal', 'high'],
+    defaultThinking: 'high',
+    rateLabel: '$0.3125/1M input, $1.875/1M thinking/text output, $37.50/1M image output',
+    checkedAt: '2026-11-14',
+  },
+};
+
 const nanoBananaThoughtCeiling: Record<'minimal' | 'medium' | 'high', number> = {
   minimal: 2_048,
   medium: 8_192,
@@ -165,6 +238,7 @@ const minimaxImageOutputCeiling: Record<'1K' | '2K' | '4K', number> = {
   '4K': 20_000,
 };
 const MINIMAX_PROMPT_ENHANCE_CEILING = 16_384;
+const MINIMAX_IMAGE_INPUT_TOKEN_CEILING = 20_000;
 
 const byteplusSeedanceMaxPixels2x: Record<'480p' | '720p' | '1080p' | '4k', number> = {
   '480p': 428_544,
@@ -178,38 +252,118 @@ const byteplusSeedanceMaxPixels1x: Record<'480p' | '720p' | '1080p', number> = {
   '1080p': 2_088_960,
 };
 
-function byteplusNonVideoNanoPerToken(
+function byteplusNanoPerToken(
   upstreamModelId: string,
   resolution: '480p' | '720p' | '1080p' | '4k',
+  hasVideoInput: boolean,
 ): bigint | null {
   switch (upstreamModelId) {
     case 'dreamina-seedance-2-5-260628':
-      return resolution === '4k' ? null : resolution === '1080p' ? 11_700n : 10_700n;
+      if (resolution === '4k') return null;
+      return resolution === '1080p'
+        ? hasVideoInput
+          ? 7_000n
+          : 11_700n
+        : hasVideoInput
+          ? 6_400n
+          : 10_700n;
     case 'dreamina-seedance-2-5-flash-261115':
-      return resolution === '480p' || resolution === '720p' ? 7_000n : null;
+      return resolution === '480p' || resolution === '720p'
+        ? hasVideoInput
+          ? 4_300n
+          : 7_000n
+        : null;
     case 'dreamina-seedance-2-0-260128':
-      return resolution === '4k' ? 4_000n : resolution === '1080p' ? 7_700n : 7_000n;
+      return resolution === '4k'
+        ? hasVideoInput
+          ? 2_400n
+          : 4_000n
+        : resolution === '1080p'
+          ? hasVideoInput
+            ? 4_700n
+            : 7_700n
+          : hasVideoInput
+            ? 4_300n
+            : 7_000n;
     case 'dreamina-seedance-2-0-fast-260128':
-      return resolution === '480p' || resolution === '720p' ? 5_600n : null;
+      return resolution === '480p' || resolution === '720p'
+        ? hasVideoInput
+          ? 3_300n
+          : 5_600n
+        : null;
     case 'dreamina-seedance-2-0-mini-260615':
-      return resolution === '480p' || resolution === '720p' ? 3_500n : null;
+      return resolution === '480p' || resolution === '720p'
+        ? hasVideoInput
+          ? 2_100n
+          : 3_500n
+        : null;
     case 'seedance-1-0-pro-250528':
-      return resolution === '4k' ? null : 2_500n;
+      return resolution === '4k' || hasVideoInput ? null : 2_500n;
     case 'seedance-1-0-pro-fast-251015':
-      return resolution === '4k' ? null : 1_000n;
+      return resolution === '4k' || hasVideoInput ? null : 1_000n;
     default:
       return null;
   }
 }
 
-function nanoToMicrosCeil(nanoUsd: bigint): number | null {
+function falSeedanceSpec(
+  modelId: string,
+  resolution: '480p' | '720p' | '1080p' | '4k',
+  hasVideoInput: boolean,
+): { nanoPerToken: bigint; maxDuration: number; minDuration: number; is1x: boolean } | null {
+  switch (modelId) {
+    case 'bytedance/seedance-2.5': {
+      if (resolution === '4k') return null;
+      // $0.0214/1k at 480p/720p, $0.0234/1k at 1080p; 0.6x with video input.
+      const base = resolution === '1080p' ? 23_400n : 21_400n;
+      const nano = hasVideoInput ? (base * 600n + 999n) / 1_000n : base;
+      return { nanoPerToken: nano, maxDuration: 30, minDuration: 4, is1x: false };
+    }
+    case 'bytedance/seedance-2.5-flash': {
+      if (resolution !== '480p' && resolution !== '720p') return null;
+      // $0.014/1k; 0.614x with video input.
+      const nano = hasVideoInput ? 8_596n : 14_000n;
+      return { nanoPerToken: nano, maxDuration: 30, minDuration: 4, is1x: false };
+    }
+    case 'bytedance/seedance-2.0': {
+      // $0.014/1k at 480p/720p/1080p, $0.008/1k at 4K; with video: $0.0086016/1k or $0.0048/1k.
+      const nano =
+        resolution === '4k' ? (hasVideoInput ? 4_800n : 8_000n) : hasVideoInput ? 8_602n : 14_000n;
+      return { nanoPerToken: nano, maxDuration: 15, minDuration: 4, is1x: false };
+    }
+    case 'bytedance/seedance-2.0-fast': {
+      if (resolution !== '480p' && resolution !== '720p') return null;
+      // Conservatively reserve against the higher editorial-table $0.014/1k (0.6x = $0.0084/1k with video)
+      // so reservations never under-reserve even if fal bills at $0.014 rather than $0.0112; FAL_BILLING_KEY settles exact.
+      const nano = hasVideoInput ? 8_400n : 14_000n;
+      return { nanoPerToken: nano, maxDuration: 15, minDuration: 4, is1x: false };
+    }
+    case 'bytedance/seedance-2.0-mini': {
+      if (resolution !== '480p' && resolution !== '720p') return null;
+      const nano = hasVideoInput ? 4_200n : 7_000n;
+      return { nanoPerToken: nano, maxDuration: 15, minDuration: 4, is1x: false };
+    }
+    case 'bytedance/seedance-1.0-pro': {
+      if (resolution === '4k' || hasVideoInput) return null;
+      return { nanoPerToken: 2_500n, maxDuration: 12, minDuration: 2, is1x: true };
+    }
+    case 'bytedance/seedance-1.0-pro-fast': {
+      if (resolution === '4k' || hasVideoInput) return null;
+      return { nanoPerToken: 1_000n, maxDuration: 12, minDuration: 2, is1x: true };
+    }
+    default:
+      return null;
+  }
+}
+
+export function nanoToMicrosCeil(nanoUsd: bigint): number | null {
   if (nanoUsd < 0n) return null;
   const micros = (nanoUsd + NANO_PER_MICRO - 1n) / NANO_PER_MICRO;
   return micros <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(micros) : null;
 }
 
 /** Conservative UTF-8 byte upper bound for byte-fallback BPE / SentencePiece text inputs. */
-function maxTextTokens(...texts: (string | undefined)[]): number {
+export function maxTextTokens(...texts: (string | undefined)[]): number {
   let bytes = PROTOCOL_FRAMING_TOKENS;
   for (const text of texts) {
     if (text) bytes += Buffer.byteLength(text, 'utf8');
@@ -217,21 +371,93 @@ function maxTextTokens(...texts: (string | undefined)[]): number {
   return bytes;
 }
 
-function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEstimate | null {
+/**
+ * Conservatively bounds an input video's duration in integer seconds.
+ * When a container-probed duration is available, adds 1s ceiling headroom to cover provider
+ * rounding; otherwise falls back to `maxClipSeconds`.
+ */
+export function boundedVideoInputSeconds(
+  measuredSeconds: number | null | undefined,
+  maxClipSeconds: number,
+): { seconds: number; measured: boolean } {
   if (
-    route.adapter !== 'openai' ||
-    route.deploymentId !== 'openai-undisclosed' ||
-    !openAIModels.has(route.upstreamModelId) ||
-    input.operation !== 'text-to-image'
-  )
-    return null;
+    typeof measuredSeconds === 'number' &&
+    Number.isFinite(measuredSeconds) &&
+    measuredSeconds > 0
+  ) {
+    return { seconds: Math.ceil(measuredSeconds) + 1, measured: true };
+  }
+  return { seconds: maxClipSeconds, measured: false };
+}
 
-  const args = input.input;
-  if (args.size) return null;
+function sumReferenceVideoSeconds(
+  videoRefCount: number,
+  inputMedia: InputMediaHints | undefined,
+  maxPerClipSeconds: number,
+  maxTotalSeconds?: number,
+): { seconds: number; allMeasured: boolean } {
+  if (videoRefCount <= 0) return { seconds: 0, allMeasured: true };
+  let total = 0;
+  let allMeasured = true;
+  for (let i = 0; i < videoRefCount; i++) {
+    const probed = inputMedia?.referenceVideoDurationsSeconds?.[i];
+    const bound = boundedVideoInputSeconds(probed, maxPerClipSeconds);
+    if (!bound.measured) allMeasured = false;
+    total += bound.seconds;
+  }
+  if (!allMeasured && maxTotalSeconds !== undefined) {
+    total = Math.min(total, maxTotalSeconds);
+  }
+  return { seconds: total, allMeasured };
+}
+
+function openAITierFromArgs(args: GenerateInput['input']): '1K' | '2K' | '4K' | null {
+  if (args.size) {
+    const { width, height } = args.size;
+    if (
+      !Number.isInteger(width) ||
+      !Number.isInteger(height) ||
+      width % 16 !== 0 ||
+      height % 16 !== 0 ||
+      Math.max(width, height) > 3840 ||
+      width * height < 655_360 ||
+      width * height > 8_294_400 ||
+      width / height < 1 / 3 ||
+      width / height > 3
+    ) {
+      return null;
+    }
+    const area = width * height;
+    return area <= 1_048_576 ? '1K' : area <= 4_194_304 ? '2K' : '4K';
+  }
   const tier = (args.resolution ?? '').toUpperCase();
   if (tier !== '1K' && tier !== '2K' && tier !== '4K') return null;
   const ratio = args.aspectRatio ?? '1:1';
   if (tier === '4K' ? !openAI4KRatios.has(ratio) : !openAI1K2KRatios.has(ratio)) return null;
+  return tier;
+}
+
+function openAICeilingTable(modelId: string) {
+  if (modelId === 'gpt-image-2' || modelId === 'openai/gpt-image-2') return gptImage2OutputCeiling;
+  if (modelId.includes('2.6')) return gptImage26OutputCeiling;
+  return gptImage25OutputCeiling;
+}
+
+function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEstimate | null {
+  const isDirect =
+    route.adapter === 'openai' &&
+    route.deploymentId === 'openai-undisclosed' &&
+    openAIModels.has(route.upstreamModelId);
+  const isFal =
+    route.adapter === 'fal' &&
+    route.deploymentId === 'fal-undisclosed' &&
+    route.modelId.startsWith('openai/gpt-image-');
+  if (!isDirect && !isFal) return null;
+  if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
+
+  const args = input.input;
+  const tier = openAITierFromArgs(args);
+  if (!tier) return null;
 
   const count = args.count ?? 1;
   if (!Number.isInteger(count) || count < 1 || count > 10) return null;
@@ -243,29 +469,39 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
     return null;
   if (args.background === 'transparent' && args.outputFormat === 'jpeg') return null;
   if (args.complexity !== undefined) {
-    if (!route.upstreamModelId.startsWith('gpt-image-2.6-')) return null;
+    if (!route.modelId.includes('2.6')) return null;
     if (!['low', 'medium', 'high'].includes(args.complexity)) return null;
   }
 
   const quality = args.quality ?? 'medium';
-  const ceilings =
-    route.upstreamModelId === 'gpt-image-2'
-      ? gptImage2OutputCeiling
-      : route.upstreamModelId.startsWith('gpt-image-2.6-')
-        ? gptImage26OutputCeiling
-        : gptImage25OutputCeiling;
+  const ceilings = openAICeilingTable(route.modelId);
   const perImageOutputTokens = ceilings[quality]?.[tier];
   if (!perImageOutputTokens) return null;
 
-  const promptTokens = maxTextTokens(args.prompt);
-  const outputTokens = count * perImageOutputTokens;
-  // Standard rates per 1M tokens: $5 text input (5,000 nano-USD/tok), $30 image output (30,000 nano-USD/tok).
-  const nanoUsd = BigInt(promptTokens) * 5_000n + BigInt(outputTokens) * 30_000n;
-  const estimatedCostMicros = nanoToMicrosCeil(nanoUsd);
-  if (estimatedCostMicros === null) return null;
+  const imageInputs = (args.references?.length ?? 0) + (args.mask ? 1 : 0);
+  if (input.operation === 'image-edit' && (args.references?.length ?? 0) < 1) return null;
 
-  const url =
-    route.upstreamModelId === 'gpt-image-2'
+  const promptTokens = maxTextTokens(args.prompt);
+  const inputImageTokens = imageInputs * OPENAI_IMAGE_INPUT_TOKEN_CEILING;
+  const outputTokens = count * perImageOutputTokens;
+  const falTextOutNano = isFal ? BigInt(FAL_GPT_TEXT_OUTPUT_TOKEN_CEILING) * 10_000n : 0n;
+  // Standard rates per 1M tokens: $5 text input, $8 image input, $30 image output (+ $10 text out on fal).
+  const nanoUsd =
+    BigInt(promptTokens) * 5_000n +
+    BigInt(inputImageTokens) * 8_000n +
+    BigInt(outputTokens) * 30_000n +
+    falTextOutNano;
+  let estimatedCostMicros = nanoToMicrosCeil(nanoUsd);
+  if (estimatedCostMicros === null) return null;
+  if (isFal) {
+    // fal GPT Image totals round up to $0.0001 (100 micros).
+    estimatedCostMicros = Math.ceil(estimatedCostMicros / 100) * 100;
+  }
+
+  const upstream = resolveRouteUpstreamModelId(route, input.operation);
+  const url = isFal
+    ? `https://fal.ai/models/${upstream}`
+    : route.upstreamModelId === 'gpt-image-2'
       ? 'https://developers.openai.com/api/docs/pricing#image-generation-models'
       : `https://developers.openai.com/api/docs/models/${route.upstreamModelId}`;
 
@@ -273,30 +509,71 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
     estimatedCostMicros,
     source: {
       url,
-      checkedAt: route.upstreamModelId.startsWith('gpt-image-2.6-') ? '2026-11-14' : '2026-11-06',
-      note: 'Conservative bounded max-token reservation for text-only standard generation ($5/1M text input, $30/1M image output). Image edits and custom pixel dimensions remain unpriced.',
+      checkedAt: route.modelId.includes('2.6') ? '2026-11-14' : '2026-11-06',
+      note: `Conservative bounded max-token reservation for ${input.operation} ($5/1M text input, $8/1M image input, $30/1M image output${isFal ? ', $10/1M text output' : ''}).`,
     },
     notices: [
-      `Bounded max-token reservation (${promptTokens} prompt-byte ceiling + ${outputTokens} ${tier} ${quality} image-output token ceiling at standard OpenAI token rates); settled against reported token usage on completion and unused reservation is released.`,
+      `Bounded max-token reservation (${promptTokens} prompt-byte ceiling${inputImageTokens > 0 ? ` + ${inputImageTokens} image-input token ceiling` : ''} + ${outputTokens} ${tier} ${quality} image-output token ceiling at standard ${isFal ? 'fal GPT Image' : 'OpenAI'} token rates); settled against reported usage on completion and unused reservation is released.`,
     ],
   };
+}
+
+function googleInputMediaTokenCeiling(
+  input: GenerateInput,
+  inputMedia: InputMediaHints | undefined,
+  maxVideoClipSec: number,
+): { tokens: number; unmeasuredVideo: boolean } {
+  const args = input.input;
+  let tokens = 0;
+  let unmeasuredVideo = false;
+  if (args.firstFrame) tokens += GOOGLE_IMAGE_INPUT_TOKEN_CEILING;
+  if (args.lastFrame) tokens += GOOGLE_IMAGE_INPUT_TOKEN_CEILING;
+  if (args.mask) tokens += GOOGLE_IMAGE_INPUT_TOKEN_CEILING;
+  if (args.keyframes?.length) tokens += args.keyframes.length * GOOGLE_IMAGE_INPUT_TOKEN_CEILING;
+  if (args.sourceVideo) {
+    const bound = boundedVideoInputSeconds(inputMedia?.sourceVideoDurationSeconds, maxVideoClipSec);
+    if (!bound.measured) unmeasuredVideo = true;
+    tokens += bound.seconds * GOOGLE_VIDEO_INPUT_TOKENS_PER_SECOND;
+  } else if (input.previousJobId) {
+    unmeasuredVideo = true;
+    tokens += maxVideoClipSec * GOOGLE_VIDEO_INPUT_TOKENS_PER_SECOND;
+  }
+  let videoIndex = 0;
+  for (const ref of args.references ?? []) {
+    if (ref.type === 'image') {
+      tokens += GOOGLE_IMAGE_INPUT_TOKEN_CEILING;
+    } else if (ref.type === 'document') {
+      tokens += GOOGLE_DOCUMENT_INPUT_TOKEN_CEILING;
+    } else if (ref.type === 'video') {
+      const bound = boundedVideoInputSeconds(
+        inputMedia?.referenceVideoDurationsSeconds?.[videoIndex],
+        maxVideoClipSec,
+      );
+      if (!bound.measured) unmeasuredVideo = true;
+      tokens += bound.seconds * GOOGLE_VIDEO_INPUT_TOKENS_PER_SECOND;
+      videoIndex += 1;
+    } else if (ref.type === 'audio') {
+      tokens += maxVideoClipSec * GOOGLE_AUDIO_INPUT_TOKENS_PER_SECOND;
+    }
+  }
+  return { tokens, unmeasuredVideo };
 }
 
 function googleNanoBananaBoundedQuote(
   route: Route,
   input: GenerateInput,
+  options?: ManagedQuoteOptions,
 ): BoundedTokenEstimate | null {
   const spec = googleImagePricingSpecs[route.upstreamModelId];
-  if (
-    route.adapter !== 'google' ||
-    route.deploymentId !== 'google-undisclosed' ||
-    !spec ||
-    input.operation !== 'text-to-image'
-  )
+  if (route.adapter !== 'google' || route.deploymentId !== 'google-undisclosed' || !spec) {
     return null;
+  }
+  const allowedOps: readonly string[] = spec.allowUpscale
+    ? ['text-to-image', 'image-edit', 'image-upscale']
+    : ['text-to-image', 'image-edit'];
+  if (!allowedOps.includes(input.operation)) return null;
 
   const args = input.input;
-  if (args.size || args.grounding) return null;
   if ((args.count ?? 1) !== 1) return null;
   const allowedOutputFormats =
     route.upstreamModelId === 'gemini-3.1-flash-lite-image' ? ['jpeg'] : ['png', 'jpeg'];
@@ -305,22 +582,32 @@ function googleNanoBananaBoundedQuote(
     if (!spec.allowBackground) return null;
     if (args.background === 'transparent' && args.outputFormat === 'jpeg') return null;
   }
-  if (args.aspectRatio && !googleImageRatios.has(args.aspectRatio)) return null;
+  if (args.aspectRatio && args.aspectRatio !== 'source' && !googleImageRatios.has(args.aspectRatio))
+    return null;
 
-  const tier = (args.resolution ?? '').toUpperCase() as '0.5K' | '1K' | '2K' | '4K' | '8K';
+  const tier = (
+    args.resolution ?? (input.operation === 'image-upscale' ? '2K' : '')
+  ).toUpperCase() as '0.5K' | '1K' | '2K' | '4K' | '8K';
+  if (input.operation === 'image-upscale' && !['2K', '4K', '8K'].includes(tier)) return null;
   const imageTokens = spec.imageTokens[tier];
   if (!imageTokens) return null;
 
-  const thinking = (args.thinkingLevel ?? spec.defaultThinking) as 'minimal' | 'medium' | 'high';
+  const thinking = (
+    input.operation === 'image-upscale' ? 'minimal' : (args.thinkingLevel ?? spec.defaultThinking)
+  ) as 'minimal' | 'medium' | 'high';
   if (!spec.allowedThinking.includes(thinking)) return null;
   const thoughtTokens = nanoBananaThoughtCeiling[thinking];
   if (!thoughtTokens) return null;
 
-  const inputTokens = maxTextTokens(args.prompt, args.systemPrompt);
+  const textTokens = maxTextTokens(args.prompt, args.systemPrompt);
+  const mediaInput = googleInputMediaTokenCeiling(input, options?.inputMedia, 60);
+  const inputTokens = textTokens + mediaInput.tokens;
+  const groundingNano = args.grounding ? GOOGLE_GROUNDING_FEE_NANO_USD : 0n;
   const nanoUsd =
     BigInt(inputTokens) * spec.inputNano +
     BigInt(thoughtTokens) * spec.thoughtNano +
-    BigInt(imageTokens) * spec.imageNano;
+    BigInt(imageTokens) * spec.imageNano +
+    groundingNano;
   const estimatedCostMicros = nanoToMicrosCeil(nanoUsd);
   if (estimatedCostMicros === null) return null;
 
@@ -332,10 +619,73 @@ function googleNanoBananaBoundedQuote(
           ? `https://ai.google.dev/gemini-api/docs/pricing#${spec.pricingAnchor}`
           : `https://aistudio.google.com/docs/pricing#${spec.pricingAnchor}`,
       checkedAt: spec.checkedAt,
-      note: `Conservative bounded max-token reservation for single-output text-to-image without grounding (${spec.rateLabel}). Reference/edit operations remain unpriced.`,
+      note: `Conservative bounded max-token reservation for ${input.operation} (${spec.rateLabel}).`,
     },
     notices: [
-      `Bounded max-token reservation (${inputTokens} input-byte ceiling + ${thoughtTokens} ${thinking}-thinking ceiling + ${imageTokens} ${tier} image-output tokens at standard Gemini Developer API rates); settled against reported modality token usage when unambiguous.`,
+      `Bounded max-token reservation (${inputTokens} input-token ceiling + ${thoughtTokens} ${thinking}-thinking ceiling + ${imageTokens} ${tier} image-output tokens${args.grounding ? ' + grounding fee' : ''} at standard Gemini Developer API rates); settled against reported modality token usage when unambiguous.`,
+    ],
+  };
+}
+
+function falNanoBananaTokenBoundedQuote(
+  route: Route,
+  input: GenerateInput,
+  options?: ManagedQuoteOptions,
+): BoundedTokenEstimate | null {
+  if (route.adapter !== 'fal' || route.deploymentId !== 'fal-undisclosed') return null;
+  const spec = falNanoBananaTokenSpecs[route.modelId];
+  if (!spec) return null;
+  if (!['text-to-image', 'image-edit', 'image-upscale'].includes(input.operation)) return null;
+
+  const args = input.input;
+  const count = args.count ?? 1;
+  const maxCount = input.operation === 'image-upscale' ? 1 : 4;
+  if (!Number.isInteger(count) || count < 1 || count > maxCount) return null;
+  if (args.outputFormat && !['png', 'jpeg', 'webp'].includes(args.outputFormat)) return null;
+  if (args.background === 'transparent' && args.outputFormat === 'jpeg') return null;
+  if (
+    args.aspectRatio &&
+    args.aspectRatio !== 'auto' &&
+    args.aspectRatio !== 'source' &&
+    !googleImageRatios.has(args.aspectRatio)
+  )
+    return null;
+
+  const tier = (
+    args.resolution ?? (input.operation === 'image-upscale' ? '2K' : '1K')
+  ).toUpperCase() as '1K' | '2K' | '4K' | '8K';
+  if (input.operation === 'image-upscale' && !['2K', '4K', '8K'].includes(tier)) return null;
+  const perImageTokens = spec.imageTokens[tier];
+  if (!perImageTokens) return null;
+
+  const thinking = (
+    input.operation === 'image-upscale' ? 'minimal' : (args.thinkingLevel ?? spec.defaultThinking)
+  ) as 'minimal' | 'medium' | 'high';
+  if (!spec.allowedThinking.includes(thinking)) return null;
+  const thoughtTokens = nanoBananaThoughtCeiling[thinking];
+
+  const textTokens = maxTextTokens(args.prompt, args.systemPrompt);
+  const mediaInput = googleInputMediaTokenCeiling(input, options?.inputMedia, 60);
+  const inputTokens = textTokens + mediaInput.tokens;
+  const groundingNano = args.grounding ? GOOGLE_GROUNDING_FEE_NANO_USD : 0n;
+  const nanoUsd =
+    BigInt(inputTokens) * spec.inputNano +
+    BigInt(thoughtTokens) * spec.thoughtNano * BigInt(count) +
+    BigInt(perImageTokens) * spec.imageNano * BigInt(count) +
+    groundingNano;
+  const estimatedCostMicros = nanoToMicrosCeil(nanoUsd);
+  if (estimatedCostMicros === null) return null;
+
+  const upstream = resolveRouteUpstreamModelId(route, input.operation);
+  return {
+    estimatedCostMicros,
+    source: {
+      url: `https://fal.ai/models/${upstream}`,
+      checkedAt: spec.checkedAt,
+      note: `Conservative bounded max-token reservation for fal ${input.operation} (${spec.rateLabel}).`,
+    },
+    notices: [
+      `Bounded max-token reservation (${inputTokens} input-token ceiling + ${thoughtTokens * count} ${thinking}-thinking ceiling + ${perImageTokens * count} ${tier} image-output tokens at fal token rates); settled against fal billing events when configured.`,
     ],
   };
 }
@@ -343,15 +693,16 @@ function googleNanoBananaBoundedQuote(
 function pikaNanoBanana3BoundedQuote(
   route: Route,
   input: GenerateInput,
+  options?: ManagedQuoteOptions,
 ): BoundedTokenEstimate | null {
+  if (route.adapter !== 'pika' || route.deploymentId !== 'pika-undisclosed') return null;
+  const upstream = resolveRouteUpstreamModelId(route, input.operation);
   if (
-    route.adapter !== 'pika' ||
-    route.deploymentId !== 'pika-undisclosed' ||
-    resolveRouteUpstreamModelId(route, input.operation) !==
-      'google/gemini-nano-banana-3/text-to-image' ||
-    input.operation !== 'text-to-image'
+    upstream !== 'google/gemini-nano-banana-3/text-to-image' &&
+    upstream !== 'google/gemini-nano-banana-3/image-to-image'
   )
     return null;
+  if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
 
   const args = input.input;
   if (
@@ -365,7 +716,12 @@ function pikaNanoBanana3BoundedQuote(
   if ((args.count ?? 1) !== 1) return null;
   if (args.outputFormat && !['png', 'jpeg'].includes(args.outputFormat)) return null;
   if (args.background === 'transparent' && args.outputFormat === 'jpeg') return null;
-  if (args.aspectRatio && args.aspectRatio !== 'auto' && !googleImageRatios.has(args.aspectRatio))
+  if (
+    args.aspectRatio &&
+    args.aspectRatio !== 'auto' &&
+    args.aspectRatio !== 'source' &&
+    !googleImageRatios.has(args.aspectRatio)
+  )
     return null;
 
   const spec = googleImagePricingSpecs['gemini-nano-banana-3']!;
@@ -378,7 +734,9 @@ function pikaNanoBanana3BoundedQuote(
   const thoughtTokens = nanoBananaThoughtCeiling[thinking];
   if (!thoughtTokens) return null;
 
-  const inputTokens = maxTextTokens(args.prompt);
+  const textTokens = maxTextTokens(args.prompt);
+  const mediaInput = googleInputMediaTokenCeiling(input, options?.inputMedia, 60);
+  const inputTokens = textTokens + mediaInput.tokens;
   const nanoUsd =
     BigInt(inputTokens) * spec.inputNano +
     BigInt(thoughtTokens) * spec.thoughtNano +
@@ -389,24 +747,34 @@ function pikaNanoBanana3BoundedQuote(
   return {
     estimatedCostMicros,
     source: {
-      url: 'https://dev.pika.art/models/google/gemini-nano-banana-3/text-to-image',
+      url: `https://dev.pika.art/models/${upstream}`,
       checkedAt: '2026-12-09',
-      note: `Conservative bounded max-token reservation for single-output Pika Nano Banana 3 text-to-image (${spec.rateLabel}). Image editing remains unpriced.`,
+      note: `Conservative bounded max-token reservation for single-output Pika Nano Banana 3 ${input.operation} (${spec.rateLabel}).`,
     },
     notices: [
-      `Bounded max-token reservation (${inputTokens} input-byte ceiling + ${thoughtTokens} ${thinking}-thinking ceiling + ${imageTokens} ${tier} image-output tokens at Pika published token rates); settled against authoritative Pika billing.charge_micro_usd on completion and unused reservation is released.`,
+      `Bounded max-token reservation (${inputTokens} input-token ceiling + ${thoughtTokens} ${thinking}-thinking ceiling + ${imageTokens} ${tier} image-output tokens at Pika published token rates); settled against authoritative Pika billing.charge_micro_usd on completion and unused reservation is released.`,
     ],
   };
 }
 
-function googleOmniBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEstimate | null {
+function googleOmniBoundedQuote(
+  route: Route,
+  input: GenerateInput,
+  options?: ManagedQuoteOptions,
+): BoundedTokenEstimate | null {
   const is12 = route.upstreamModelId === 'gemini-omni-1.2-flash';
   const is11 = route.upstreamModelId === 'gemini-omni-1.1-flash';
   if (
     route.adapter !== 'google' ||
     route.deploymentId !== 'google-undisclosed' ||
     (!is11 && !is12) ||
-    input.operation !== 'text-to-video'
+    ![
+      'text-to-video',
+      'image-to-video',
+      'reference-to-video',
+      'video-edit',
+      'video-extend',
+    ].includes(input.operation)
   )
     return null;
 
@@ -414,20 +782,42 @@ function googleOmniBoundedQuote(route: Route, input: GenerateInput): BoundedToke
   if ((args.count ?? 1) !== 1) return null;
   if (args.audio === false) return null;
   if (args.outputFormat && args.outputFormat !== 'mp4') return null;
-  if (args.aspectRatio && !['16:9', '9:16'].includes(args.aspectRatio)) return null;
-  if (typeof args.duration !== 'number' || !Number.isInteger(args.duration)) return null;
+  if (
+    args.aspectRatio &&
+    args.aspectRatio !== 'source' &&
+    !['16:9', '9:16'].includes(args.aspectRatio)
+  )
+    return null;
+
   const maxDuration = is12 ? 15 : 10;
-  if (args.duration < 3 || args.duration > maxDuration) return null;
+  let outputDuration: number;
+  let durationFromSource = false;
+  if (typeof args.duration === 'number') {
+    if (!Number.isInteger(args.duration) || args.duration < 3 || args.duration > maxDuration)
+      return null;
+    outputDuration = args.duration;
+  } else if (args.duration === undefined && input.operation === 'video-edit') {
+    const bound = boundedVideoInputSeconds(
+      options?.inputMedia?.sourceVideoDurationSeconds,
+      maxDuration,
+    );
+    outputDuration = Math.min(maxDuration, Math.max(3, bound.seconds));
+    durationFromSource = true;
+  } else {
+    return null;
+  }
 
   const normalizedRes =
-    (args.resolution ?? '').toUpperCase() === '4K'
+    (args.resolution ?? '720p').toUpperCase() === '4K'
       ? '4K'
-      : ((args.resolution ?? '').toLowerCase() as '360p' | '720p' | '1080p');
+      : ((args.resolution ?? '720p').toLowerCase() as '360p' | '720p' | '1080p');
   const perSecondTokens = omniVideoTokensPerSecond[normalizedRes];
   if (!perSecondTokens) return null;
 
-  const inputTokens = maxTextTokens(args.prompt);
-  const videoTokens = args.duration * perSecondTokens;
+  const textTokens = maxTextTokens(args.prompt);
+  const mediaInput = googleInputMediaTokenCeiling(input, options?.inputMedia, maxDuration);
+  const inputTokens = textTokens + mediaInput.tokens;
+  const videoTokens = outputDuration * perSecondTokens;
   const videoOutputNano = is12 ? 12_000n : 17_500n;
   const videoRateLabel = is12 ? '$12/1M' : '$17.50/1M';
   const nanoUsd =
@@ -442,10 +832,10 @@ function googleOmniBoundedQuote(route: Route, input: GenerateInput): BoundedToke
     source: {
       url: `https://aistudio.google.com/docs/pricing#${route.upstreamModelId}`,
       checkedAt: is12 ? '2026-11-14' : '2026-11-02',
-      note: `Conservative bounded max-token reservation for single-output text-to-video ($1.50/1M input, $9/1M thinking/text output, ${videoRateLabel} video output). Frame, reference, edit and continuation operations remain unpriced.`,
+      note: `Conservative bounded max-token reservation for ${input.operation} ($1.50/1M input, $9/1M thinking/text output, ${videoRateLabel} video output).`,
     },
     notices: [
-      `Bounded max-token reservation (${inputTokens} input-byte ceiling + ${OMNI_THOUGHT_TOKEN_CEILING} thinking/text ceiling + ${videoTokens} ${normalizedRes} video-output token ceiling for ${args.duration}s at standard Gemini Developer API rates); settled against reported modality token usage when unambiguous.`,
+      `Bounded max-token reservation (${inputTokens} input-token ceiling + ${OMNI_THOUGHT_TOKEN_CEILING} thinking/text ceiling + ${videoTokens} ${normalizedRes} video-output token ceiling for ${outputDuration}s${durationFromSource ? ' source-derived ceiling' : ''} at standard Gemini Developer API rates); settled against reported modality token usage when unambiguous.`,
     ],
   };
 }
@@ -453,64 +843,120 @@ function googleOmniBoundedQuote(route: Route, input: GenerateInput): BoundedToke
 function falGoogleOmni12BoundedQuote(
   route: Route,
   input: GenerateInput,
+  options?: ManagedQuoteOptions,
 ): BoundedTokenEstimate | null {
+  if (route.adapter !== 'fal' || route.deploymentId !== 'fal-undisclosed') return null;
+  if (route.modelId !== 'google/gemini-omni-1.2-flash') return null;
   if (
-    route.adapter !== 'fal' ||
-    route.deploymentId !== 'fal-undisclosed' ||
-    resolveRouteUpstreamModelId(route, input.operation) !==
-      'google/gemini-omni-flash/v1.2/text-to-video' ||
-    input.operation !== 'text-to-video'
+    ![
+      'text-to-video',
+      'image-to-video',
+      'reference-to-video',
+      'video-edit',
+      'video-extend',
+    ].includes(input.operation)
   )
     return null;
 
   const args = input.input;
   if ((args.count ?? 1) !== 1) return null;
   if (args.audio === false) return null;
-  if (args.aspectRatio && !['16:9', '9:16'].includes(args.aspectRatio)) return null;
-  if (typeof args.duration !== 'number' || !Number.isInteger(args.duration)) return null;
-  if (args.duration < 3 || args.duration > 15) return null;
+  if (
+    args.aspectRatio &&
+    args.aspectRatio !== 'source' &&
+    args.aspectRatio !== 'auto' &&
+    !['16:9', '9:16'].includes(args.aspectRatio)
+  )
+    return null;
+
+  let outputDuration: number;
+  if (typeof args.duration === 'number') {
+    if (!Number.isInteger(args.duration) || args.duration < 3 || args.duration > 15) return null;
+    outputDuration = args.duration;
+  } else if (args.duration === undefined && input.operation === 'video-edit') {
+    const bound = boundedVideoInputSeconds(options?.inputMedia?.sourceVideoDurationSeconds, 15);
+    outputDuration = Math.min(15, Math.max(3, bound.seconds));
+  } else {
+    return null;
+  }
 
   const normalizedRes =
-    (args.resolution ?? '').toUpperCase() === '4K'
+    (args.resolution ?? '720p').toUpperCase() === '4K'
       ? '4K'
-      : ((args.resolution ?? '').toLowerCase() as '360p' | '720p' | '1080p');
+      : ((args.resolution ?? '720p').toLowerCase() as '360p' | '720p' | '1080p');
   const perSecondNano = falOmni12PerSecondNanoUsd[normalizedRes];
   if (!perSecondNano) return null;
 
-  const inputTokens = maxTextTokens(args.prompt);
-  const nanoUsd = BigInt(inputTokens) * 1_500n + BigInt(args.duration) * perSecondNano;
+  const textTokens = maxTextTokens(args.prompt);
+  const mediaInput = googleInputMediaTokenCeiling(input, options?.inputMedia, 15);
+  const inputTokens = textTokens + mediaInput.tokens;
+  const nanoUsd = BigInt(inputTokens) * 1_500n + BigInt(outputDuration) * perSecondNano;
   const estimatedCostMicros = nanoToMicrosCeil(nanoUsd);
   if (estimatedCostMicros === null) return null;
 
+  const upstream = resolveRouteUpstreamModelId(route, input.operation);
   return {
     estimatedCostMicros,
     source: {
-      url: 'https://fal.ai/models/google/gemini-omni-flash/v1.2/text-to-video',
+      url: `https://fal.ai/models/${upstream}`,
       checkedAt: '2026-11-14',
       note: 'Conservative bounded reservation combining fal Gemini Omni Flash v1.2 output-second list rates ($0.0273/$0.0819/$0.1229/$0.2457 per second at 360p/720p/1080p/4K) with $1.50/1M input-token ceiling.',
     },
     notices: [
-      `Bounded reservation (${inputTokens} input-byte ceiling at $1.50/1M tokens + ${args.duration}s ${normalizedRes} output video at fal list rates).`,
+      `Bounded reservation (${inputTokens} input-token ceiling at $1.50/1M tokens + ${outputDuration}s ${normalizedRes} output video at fal list rates).`,
     ],
   };
 }
 
-function minimaxImageBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEstimate | null {
-  const isStandard = route.upstreamModelId === 'MiniMax-H3-Image';
-  const isHighspeed = route.upstreamModelId === 'MiniMax-H3-Image-Highspeed';
-  if (
-    route.adapter !== 'minimax' ||
-    route.deploymentId !== 'minimax-undisclosed' ||
-    (!isStandard && !isHighspeed) ||
-    input.operation !== 'text-to-image'
-  )
-    return null;
-
-  const args = input.input;
-  if (args.size) return null;
-  const tier = (args.resolution ?? '').toUpperCase() as '1K' | '2K' | '4K';
+function minimaxImageTierCeiling(args: GenerateInput['input']): {
+  tierLabel: string;
+  perImageOutputTokens: number;
+} | null {
+  if (args.size) {
+    const { width, height } = args.size;
+    if (
+      !Number.isInteger(width) ||
+      !Number.isInteger(height) ||
+      width <= 0 ||
+      height <= 0 ||
+      width * height < 655_360 ||
+      width * height > 20_000_000 ||
+      width / height < 1 / 3 ||
+      width / height > 3
+    )
+      return null;
+    const area = width * height;
+    const tokens =
+      area <= 1_100_000
+        ? minimaxImageOutputCeiling['1K']
+        : area <= 4_500_000
+          ? minimaxImageOutputCeiling['2K']
+          : Math.max(minimaxImageOutputCeiling['4K'], Math.ceil(area / 800));
+    return { tierLabel: `${width}x${height}`, perImageOutputTokens: tokens };
+  }
+  const tier = (args.resolution ?? '2K').toUpperCase() as '1K' | '2K' | '4K';
   const perImageOutputTokens = minimaxImageOutputCeiling[tier];
   if (!perImageOutputTokens) return null;
+  return { tierLabel: tier, perImageOutputTokens };
+}
+
+function minimaxImageBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEstimate | null {
+  const isDirect =
+    route.adapter === 'minimax' &&
+    route.deploymentId === 'minimax-undisclosed' &&
+    (route.upstreamModelId === 'MiniMax-H3-Image' ||
+      route.upstreamModelId === 'MiniMax-H3-Image-Highspeed');
+  const isFal =
+    route.adapter === 'fal' &&
+    route.deploymentId === 'fal-undisclosed' &&
+    (route.modelId === 'minimax/h3-image' || route.modelId === 'minimax/h3-image-highspeed');
+  if (!isDirect && !isFal) return null;
+  if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
+
+  const isHighspeed = route.modelId === 'minimax/h3-image-highspeed';
+  const args = input.input;
+  const resolved = minimaxImageTierCeiling(args);
+  if (!resolved) return null;
 
   const count = args.count ?? 1;
   if (!Number.isInteger(count) || count < 1 || count > 10) return null;
@@ -526,108 +972,204 @@ function minimaxImageBoundedQuote(route: Route, input: GenerateInput): BoundedTo
     args.promptExpansion === 'none' ||
     args.promptExpansion === 'disabled';
   if (
+    isDirect &&
+    input.operation === 'text-to-image' &&
     expansionDisabled &&
+    !args.size &&
     (!args.aspectRatio || args.aspectRatio === 'auto' || args.aspectRatio === 'source')
   )
     return null;
-  if (args.aspectRatio === 'source') return null;
+  if (input.operation === 'text-to-image' && args.aspectRatio === 'source') return null;
+
+  const refImageCount = args.references?.length ?? 0;
+  if (input.operation === 'image-edit' && refImageCount < 1) return null;
 
   const textTokens =
     maxTextTokens(args.prompt) + (expansionDisabled ? 0 : MINIMAX_PROMPT_ENHANCE_CEILING);
-  const outputTokens = count * perImageOutputTokens;
+  const inputImageTokens = refImageCount * MINIMAX_IMAGE_INPUT_TOKEN_CEILING;
+  const outputTokens = count * resolved.perImageOutputTokens;
+  const imageInNano = isHighspeed ? 3_000n : 1_500n;
   const imageOutNano = isHighspeed ? 7_600n : 3_800n;
   const outRateLabel = isHighspeed ? '$7.60/1M' : '$3.80/1M';
-  const nanoUsd = BigInt(textTokens) * 2_300n + BigInt(outputTokens) * imageOutNano;
+  const nanoUsd =
+    BigInt(textTokens) * 2_300n +
+    BigInt(inputImageTokens) * imageInNano +
+    BigInt(outputTokens) * imageOutNano;
   const estimatedCostMicros = nanoToMicrosCeil(nanoUsd);
   if (estimatedCostMicros === null) return null;
 
+  const upstream = resolveRouteUpstreamModelId(route, input.operation);
   return {
     estimatedCostMicros,
     source: {
-      url: 'https://platform.minimax.io/docs/pricing/overview#image',
+      url: isFal
+        ? `https://fal.ai/models/${upstream}`
+        : 'https://platform.minimax.io/docs/pricing/overview#image',
       checkedAt: '2026-11-14',
-      note: `Conservative bounded max-token reservation for text-to-image ($2.30/1M text input including prompt enhancement, ${outRateLabel} image output; excluding temporary 4K promotional discounts). Image edits and custom pixel dimensions remain unpriced.`,
+      note: `Conservative bounded max-token reservation for ${input.operation} ($2.30/1M text input including prompt enhancement, ${isHighspeed ? '$3.00/1M' : '$1.50/1M'} image input, ${outRateLabel} image output; excluding temporary 4K promotional discounts).`,
     },
     notices: [
-      `Bounded max-token reservation (${textTokens} text/enhancement token ceiling + ${outputTokens} ${tier} image-output token ceiling at standard MiniMax token rates); settled against reported usage on completion and unused reservation is released.`,
+      `Bounded max-token reservation (${textTokens} text/enhancement ceiling${inputImageTokens > 0 ? ` + ${inputImageTokens} image-input token ceiling` : ''} + ${outputTokens} ${resolved.tierLabel} image-output token ceiling at standard ${isFal ? 'fal MiniMax' : 'MiniMax'} token rates); settled against reported usage on completion and unused reservation is released.`,
     ],
   };
 }
 
-function byteplusVideoBoundedQuote(
+function seedanceVideoBoundedQuote(
   route: Route,
   input: GenerateInput,
+  options?: ManagedQuoteOptions,
 ): BoundedTokenEstimate | null {
-  if (
-    route.adapter !== 'byteplus' ||
-    route.deploymentId !== 'byteplus-modelark-ap-southeast-1' ||
-    !['text-to-video', 'image-to-video', 'reference-to-video'].includes(input.operation)
-  )
+  const isBytePlus =
+    route.adapter === 'byteplus' && route.deploymentId === 'byteplus-modelark-ap-southeast-1';
+  const isFal =
+    route.adapter === 'fal' &&
+    route.deploymentId === 'fal-undisclosed' &&
+    route.modelId.startsWith('bytedance/seedance-');
+  if (!isBytePlus && !isFal) return null;
+  if (!['text-to-video', 'image-to-video', 'reference-to-video'].includes(input.operation)) {
     return null;
+  }
 
   const args = input.input;
-  if ((args.count ?? 1) !== 1 || args.draft) return null;
+  if ((args.count ?? 1) !== 1) return null;
   if (args.outputFormat && args.outputFormat !== 'mp4') return null;
   if (args.sourceVideo) return null;
-  if (args.references?.some((ref) => ref.type === 'video' || ref.type === 'document')) return null;
-  if (typeof args.duration !== 'number' || !Number.isInteger(args.duration)) return null;
+  if (args.references?.some((ref) => ref.type === 'document')) return null;
 
-  const is1x = route.upstreamModelId.startsWith('seedance-1-0-pro');
-  if (is1x && input.operation === 'reference-to-video') return null;
-  const maxDuration = route.upstreamModelId.includes('2-5-') ? 30 : is1x ? 12 : 15;
-  const minDuration = is1x ? 2 : 4;
-  if (args.duration < minDuration || args.duration > maxDuration) return null;
-
+  const videoRefCount = (args.references ?? []).filter((ref) => ref.type === 'video').length;
+  const isDraftFinalization = Boolean(args.draftJobId);
+  const hasVideoInput = videoRefCount > 0;
   const normalizedRes = (args.resolution ?? '').toLowerCase() as '480p' | '720p' | '1080p' | '4k';
+
+  let nanoPerToken: bigint | null;
+  let withVideoNanoPerToken: bigint | null = null;
+  let maxDuration: number;
+  let minDuration: number;
+  let is1x: boolean;
+
+  if (isBytePlus) {
+    is1x = route.upstreamModelId.startsWith('seedance-1-0-pro');
+    if (is1x && input.operation === 'reference-to-video') return null;
+    maxDuration = route.upstreamModelId.includes('2-5-') ? 30 : is1x ? 12 : 15;
+    minDuration = is1x ? 2 : 4;
+    nanoPerToken = byteplusNanoPerToken(route.upstreamModelId, normalizedRes, hasVideoInput);
+    if (isDraftFinalization) {
+      withVideoNanoPerToken = byteplusNanoPerToken(route.upstreamModelId, normalizedRes, true);
+    }
+  } else {
+    const spec = falSeedanceSpec(route.modelId, normalizedRes, hasVideoInput);
+    if (!spec) return null;
+    nanoPerToken = spec.nanoPerToken;
+    maxDuration = spec.maxDuration;
+    minDuration = spec.minDuration;
+    is1x = spec.is1x;
+    if (isDraftFinalization) {
+      withVideoNanoPerToken =
+        falSeedanceSpec(route.modelId, normalizedRes, true)?.nanoPerToken ?? null;
+    }
+  }
+
+  if (nanoPerToken === null) return null;
+
+  let outputDuration: number;
+  if (typeof args.duration === 'number') {
+    if (
+      !Number.isInteger(args.duration) ||
+      args.duration < minDuration ||
+      args.duration > maxDuration
+    )
+      return null;
+    outputDuration = args.duration;
+  } else if (args.duration === 'auto' || args.duration === undefined) {
+    if (is1x) return null;
+    outputDuration = maxDuration;
+  } else {
+    return null;
+  }
+
   const maxPixels = is1x
     ? normalizedRes === '4k'
       ? undefined
       : byteplusSeedanceMaxPixels1x[normalizedRes]
     : byteplusSeedanceMaxPixels2x[normalizedRes];
-  const nanoPerToken = byteplusNonVideoNanoPerToken(route.upstreamModelId, normalizedRes);
-  if (!maxPixels || nanoPerToken === null) return null;
+  if (!maxPixels) return null;
 
+  // Input videos are capped by Seedance's documented combined reference video ceiling (maxDuration total).
+  const videoInput = sumReferenceVideoSeconds(
+    videoRefCount,
+    options?.inputMedia,
+    maxDuration,
+    maxDuration,
+  );
   // Seedance VAE latent frame counts follow 25 + 4n (e.g. 5s @ 24fps = 121 frames, not 120);
-  // include one 4-frame latent block ceiling so completion_tokens never exceeds reservation.
-  const maxFrames = 24 * args.duration + 4;
-  const maxTokens = Math.ceil((maxPixels * maxFrames) / 1024);
-  const nanoUsd = BigInt(maxTokens) * nanoPerToken;
+  // include one 4-frame latent block ceiling per video stream so completion_tokens never exceeds reservation.
+  let totalSeconds = outputDuration + videoInput.seconds;
+  let maxFrames = 24 * totalSeconds + 4 * (1 + videoRefCount);
+  let maxTokens = Math.ceil((maxPixels * maxFrames) / 1024);
+  let effectiveNanoPerToken = nanoPerToken;
+  let nanoUsd = BigInt(maxTokens) * nanoPerToken;
+
+  // Draft finalization inherits any video references from the source draft without resending them.
+  // Reserve the larger of no-video output vs max combined input+output video tokens at the with-video rate.
+  if (isDraftFinalization && withVideoNanoPerToken !== null) {
+    const draftCombinedSeconds = outputDuration + maxDuration;
+    // Allow up to 10 inherited reference video streams (+ 1 output stream) for 4-frame latent headroom.
+    const draftCombinedFrames = 24 * draftCombinedSeconds + 4 * 11;
+    const draftCombinedTokens = Math.ceil((maxPixels * draftCombinedFrames) / 1024);
+    const draftWithVideoNano = BigInt(draftCombinedTokens) * withVideoNanoPerToken;
+    if (draftWithVideoNano > nanoUsd) {
+      totalSeconds = draftCombinedSeconds;
+      maxFrames = draftCombinedFrames;
+      maxTokens = draftCombinedTokens;
+      effectiveNanoPerToken = withVideoNanoPerToken;
+      nanoUsd = draftWithVideoNano;
+    }
+  }
   const estimatedCostMicros = nanoToMicrosCeil(nanoUsd);
   if (estimatedCostMicros === null) return null;
 
-  const perMillionUsd = (Number(nanoPerToken) / 1_000).toFixed(2);
+  const perMillionUsd = (Number(effectiveNanoPerToken) / 1_000).toFixed(2);
+  const upstream = resolveRouteUpstreamModelId(route, input.operation);
   return {
     estimatedCostMicros,
-    source: {
-      url: 'https://docs.byteplus.com/en/docs/modelark/model-pricing',
-      checkedAt:
-        route.upstreamModelId === 'dreamina-seedance-2-5-flash-261115'
-          ? '2026-11-27'
-          : '2026-11-06',
-      note: `Conservative bounded max-token reservation for non-video-input ModelArk Seedance generation ($${perMillionUsd}/1M tokens at ${normalizedRes}). Video-reference tasks incur variable input-video token charges and remain unpriced.`,
-    },
+    source: isFal
+      ? {
+          url: `https://fal.ai/models/${upstream}`,
+          checkedAt: '2026-11-14',
+          note: `Conservative bounded max-token reservation for fal Seedance ${input.operation} ($${perMillionUsd}/1M tokens at ${normalizedRes}${hasVideoInput ? ', video-input rate on combined input+output video tokens' : ''}).`,
+        }
+      : {
+          url: 'https://docs.byteplus.com/en/docs/modelark/model-pricing',
+          checkedAt:
+            route.upstreamModelId === 'dreamina-seedance-2-5-flash-261115'
+              ? '2026-11-27'
+              : '2026-11-06',
+          note: `Conservative bounded max-token reservation for ModelArk Seedance ${input.operation} ($${perMillionUsd}/1M tokens at ${normalizedRes}${hasVideoInput ? ', video-input rate on combined input+output video tokens' : ''}).`,
+        },
     notices: [
-      `Bounded max-token reservation (${maxTokens} ${normalizedRes} 24fps video-token ceiling for ${args.duration}s at $${perMillionUsd}/1M ModelArk tokens); settled against reported completion_tokens on completion and unused reservation is released.`,
+      `Bounded max-token reservation (${maxTokens} ${normalizedRes} 24fps video-token ceiling for ${totalSeconds}s${hasVideoInput ? ` combined output (${outputDuration}s) + reference video (${videoInput.seconds}s)` : ''} at $${perMillionUsd}/1M ${isFal ? 'fal' : 'ModelArk'} tokens); settled against reported usage on completion and unused reservation is released.`,
     ],
   };
 }
 
 /**
- * Deterministic conservative token ceilings for first-party token-priced routes.
+ * Deterministic conservative token ceilings for token-priced routes.
  * Flat per-output `route.rates` remain empty on token-billed routes so public tables never
  * misrepresent variable token billing as a fixed per-image or per-second list fee.
  */
 export function boundedTokenEstimate(
   route: Route,
   input: GenerateInput,
+  options?: ManagedQuoteOptions,
 ): BoundedTokenEstimate | null {
   return (
     openAIBoundedQuote(route, input) ??
-    googleNanoBananaBoundedQuote(route, input) ??
-    pikaNanoBanana3BoundedQuote(route, input) ??
-    googleOmniBoundedQuote(route, input) ??
-    falGoogleOmni12BoundedQuote(route, input) ??
+    googleNanoBananaBoundedQuote(route, input, options) ??
+    falNanoBananaTokenBoundedQuote(route, input, options) ??
+    pikaNanoBanana3BoundedQuote(route, input, options) ??
+    googleOmniBoundedQuote(route, input, options) ??
+    falGoogleOmni12BoundedQuote(route, input, options) ??
     minimaxImageBoundedQuote(route, input) ??
-    byteplusVideoBoundedQuote(route, input)
+    seedanceVideoBoundedQuote(route, input, options)
   );
 }

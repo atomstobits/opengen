@@ -179,7 +179,7 @@ const openai = (model: string) => {
       : `https://developers.openai.com/api/docs/models/${model}`,
     [
       'Cached text and image inputs cost $1.25 and $2 per 1M tokens. Batch has separate rates.',
-      'Size, quality and actual token consumption determine the total. Text-to-image managed quotes reserve a conservative max-token bound and settle exact reported token usage on completion; image edits remain unpriced.',
+      'Size, quality and actual token consumption determine the total. Text-to-image and image-edit managed quotes reserve a conservative max-token bound and settle exact reported token usage on completion.',
     ],
     '2026-11-30',
     gptImageFamilyApproxRates(
@@ -417,7 +417,7 @@ const published: Record<string, PublishedPricing> = {
     'https://docs.byteplus.com/en/docs/modelark/model-pricing#dreamina-seedance-2-5-price-examples',
     [
       'The per-second figures are published examples for five seconds of 16:9 output without video input.',
-      'Non-video-input managed quotes reserve a conservative max-token bound and settle exact reported completion_tokens; video-reference tasks remain unpriced.',
+      'Managed quotes reserve a conservative max-token bound (covering both non-video and video-reference tasks, tightened when uploaded video references expose container duration) and settle exact reported completion_tokens.',
       'Singapore API endpoint; processing and storage residency commitments remain unqualified.',
     ],
     '2026-11-06',
@@ -432,7 +432,7 @@ const published: Record<string, PublishedPricing> = {
     byteplusPricingDocs,
     [
       'Per-second figures are ModelArk 16:9 5-second worked examples without video input ($0.34 at 480p; $0.76 at 720p; $0.07 and $0.15 per second).',
-      'Non-video-input managed quotes reserve a conservative max-token bound and settle exact reported completion_tokens; video-reference tasks ($0.37–$1.45 at 480p; $0.84–$3.25 at 720p for 5s output with 2–30s input) remain unpriced.',
+      'Managed quotes reserve a conservative max-token bound across non-video and video-reference tasks ($0.37–$1.45 at 480p; $0.84–$3.25 at 720p for 5s output with 2–30s input) and settle exact reported completion_tokens.',
       'Singapore API endpoint; processing and storage residency commitments remain unqualified.',
     ],
     flashCheckedAt,
@@ -446,7 +446,7 @@ const published: Record<string, PublishedPricing> = {
     byteplusPricingDocs,
     [
       'Per-second figures are ModelArk 16:9 5-second worked examples without video input ($0.35 / $0.75 / $1.85 / $3.90 divided by 5s).',
-      'Non-video-input managed quotes reserve a conservative max-token bound and settle exact reported completion_tokens; video-reference tasks remain unpriced.',
+      'Managed quotes reserve a conservative max-token bound (covering both non-video and video-reference tasks, tightened when uploaded video references expose container duration) and settle exact reported completion_tokens.',
       'Singapore API endpoint; processing and storage residency commitments remain unqualified.',
     ],
     recheckedAt,
@@ -462,7 +462,7 @@ const published: Record<string, PublishedPricing> = {
     byteplusPricingDocs,
     [
       'Per-second figures are ModelArk 16:9 5-second worked examples without video input ($0.30 at 480p; $0.60 at 720p).',
-      'Non-video-input managed quotes reserve a conservative max-token bound and settle exact reported completion_tokens; video-reference tasks remain unpriced.',
+      'Managed quotes reserve a conservative max-token bound (covering both non-video and video-reference tasks, tightened when uploaded video references expose container duration) and settle exact reported completion_tokens.',
       'Singapore API endpoint; processing and storage residency commitments remain unqualified.',
     ],
     recheckedAt,
@@ -476,7 +476,7 @@ const published: Record<string, PublishedPricing> = {
     byteplusPricingDocs,
     [
       'Per-second figures are ModelArk 16:9 5-second worked examples without video input ($0.20 at 480p; $0.40 at 720p).',
-      'Non-video-input managed quotes reserve a conservative max-token bound and settle exact reported completion_tokens; video-reference tasks remain unpriced.',
+      'Managed quotes reserve a conservative max-token bound (covering both non-video and video-reference tasks, tightened when uploaded video references expose container duration) and settle exact reported completion_tokens.',
       'Singapore API endpoint; processing and storage residency commitments remain unqualified.',
     ],
     recheckedAt,
@@ -541,7 +541,7 @@ const published: Record<string, PublishedPricing> = {
     '$0.045 / output image at 1K and 1.5K; $0.09 at 2K (+$0.003 / input image when editing).',
     byteplusPricing,
     [
-      'Text-to-image single-output rates are qualified; multi-image editing (+$0.003 / input image) and layer decomposition ($0.0225 / $0.045 per layer) require separate pricing.',
+      'Text-to-image single-output rates are fixed; multi-image editing (+$0.003 / input image) and layer decomposition ($0.0225 / $0.045 per layer) use bounded managed reservations.',
       'Singapore API endpoint; processing and storage residency commitments remain unqualified.',
     ],
     recheckedAt,
@@ -559,7 +559,7 @@ const published: Record<string, PublishedPricing> = {
     'Flat $0.018 / output image across 1K, 1.5K and 2K.',
     byteplusPricing,
     [
-      'Text-to-image single-output list rate is qualified; image editing input charges remain unqualified.',
+      'Text-to-image single-output list rate is fixed; image editing input charges are covered by bounded managed quotes.',
       'Singapore API endpoint; processing and storage residency commitments remain unqualified.',
     ],
     '2026-11-13',
@@ -573,7 +573,7 @@ const published: Record<string, PublishedPricing> = {
     'Flat $0.035 / output image across 2K, 3K and 4K.',
     byteplusPricing,
     [
-      'Text-to-image single-output list rate is qualified; image editing input charges remain unqualified.',
+      'Text-to-image single-output list rate is fixed; image editing input charges are covered by bounded managed quotes.',
       'Singapore API endpoint; processing and storage residency commitments remain unqualified.',
     ],
     '2026-11-13',
@@ -587,7 +587,7 @@ const published: Record<string, PublishedPricing> = {
     'Flat $0.04 / output image across 2K and 4K.',
     byteplusPricing,
     [
-      'Text-to-image single-output list rate is qualified; image editing input charges remain unqualified.',
+      'Text-to-image single-output list rate is fixed; image editing input charges are covered by bounded managed quotes.',
       'Singapore API endpoint; processing and storage residency commitments remain unqualified.',
     ],
     '2026-11-13',
@@ -600,7 +600,7 @@ const published: Record<string, PublishedPricing> = {
     'Flat $0.03 / output image across 1K, 2K and 4K.',
     byteplusPricing,
     [
-      'Text-to-image single-output list rate is qualified; image editing input charges remain unqualified.',
+      'Text-to-image single-output list rate is fixed; image editing input charges are covered by bounded managed quotes.',
       'Singapore API endpoint; processing and storage residency commitments remain unqualified.',
     ],
     '2026-11-13',
@@ -673,7 +673,7 @@ const published: Record<string, PublishedPricing> = {
               : 'Model Studio regional tariff: $0.014133 / output image at 1K and 2K.',
             alibabaPricing,
             [
-              'Text-to-image single-output list rate is qualified; image edits, thinking modes and custom dimensions remain unqualified.',
+              'Text-to-image single-output list rate is fixed; image edits, thinking modes and custom dimensions use bounded managed quotes.',
             ],
             '2026-11-13',
             outputRates('image', [
@@ -690,7 +690,7 @@ const published: Record<string, PublishedPricing> = {
               : 'Model Studio regional tariff: $0.035333 / output image at 1K and 2K.',
             alibabaPricing,
             [
-              'Text-to-image single-output list rate is qualified; image edits, thinking modes and custom dimensions remain unqualified.',
+              'Text-to-image single-output list rate is fixed; image edits, thinking modes and custom dimensions use bounded managed quotes.',
             ],
             '2026-11-13',
             outputRates('image', [
@@ -707,7 +707,7 @@ const published: Record<string, PublishedPricing> = {
               : 'Model Studio regional tariff: $0.03438 / output image at 1K; $0.068761 at 2K (+$0.00275 / input image).',
             alibabaPricing,
             [
-              `Text-to-image single-output list rate is qualified; image edits add ${qwen3InputAddon} per input image and remain unqualified.`,
+              `Text-to-image single-output list rate is fixed; image edits add ${qwen3InputAddon} per input image in bounded managed quotes.`,
             ],
             '2026-11-13',
             outputRates('image', [
@@ -901,7 +901,7 @@ const published: Record<string, PublishedPricing> = {
     minimax,
     [
       'Input video adds the matching per-second rate. Five input images are free, then $0.04 / image; audio input is free.',
-      'Only text-to-video without input media has a qualified output-second estimate. Media inputs and special modes require separate pricing; list estimates are not settled charges or provider ceilings.',
+      'Text-to-video without input media uses the exact output-second list rate; media inputs and special modes use bounded managed reservations. List estimates are not settled charges or provider ceilings.',
     ],
     '2026-11-03',
     outputRates('output-second', [
@@ -914,7 +914,7 @@ const published: Record<string, PublishedPricing> = {
     minimax,
     [
       'Input video adds the matching per-second rate. Five input images are free, then $0.03 / image; audio input is free.',
-      'Only text-to-video without input media has a qualified output-second estimate. Media inputs and special modes require separate pricing; list estimates are not settled charges or provider ceilings.',
+      'Text-to-video without input media uses the exact output-second list rate; media inputs and special modes use bounded managed reservations. List estimates are not settled charges or provider ceilings.',
     ],
     '2026-11-03',
     outputRates('output-second', [
@@ -927,7 +927,7 @@ const published: Record<string, PublishedPricing> = {
     minimax,
     [
       'Input video adds the matching per-second rate. Five input images are free, then $0.02 / image; audio input is free.',
-      'Only text-to-video without input media has a qualified output-second estimate. Media inputs and special modes require separate pricing; list estimates are not settled charges or provider ceilings.',
+      'Text-to-video without input media uses the exact output-second list rate; media inputs and special modes use bounded managed reservations. List estimates are not settled charges or provider ceilings.',
     ],
     '2026-11-03',
     outputRates('output-second', [
@@ -940,7 +940,7 @@ const published: Record<string, PublishedPricing> = {
     minimax,
     [
       'Input video adds $0.0553 / second at 480P or $0.143 at 768P. Two images are free, then $0.074 / image; audio input is free.',
-      'Only text-to-video without input media and with prompt expansion disabled has a qualified output-second estimate. Media inputs and other expansion modes require separate pricing; list estimates are not settled charges or provider ceilings.',
+      'Text-to-video without input media and with prompt expansion disabled uses the exact output-second list rate; media inputs and other expansion modes use bounded managed reservations. List estimates are not settled charges or provider ceilings.',
     ],
     '2026-11-03',
     outputRates('output-second', [
@@ -953,7 +953,7 @@ const published: Record<string, PublishedPricing> = {
     minimaxImage,
     [
       'Limited-time 50% promotional discount on 4K outputs through November 17, 2026 UTC is excluded from managed reservations.',
-      'Text-to-image managed quotes reserve a conservative max-token bound and settle exact reported token usage on completion; image edits and custom pixel dimensions remain unpriced.',
+      'Text-to-image, image-edit, and custom pixel dimension managed quotes reserve a conservative max-token bound and settle exact reported token usage on completion.',
     ],
     recheckedAt,
     approxImageRates(
@@ -970,7 +970,7 @@ const published: Record<string, PublishedPricing> = {
     minimaxImage,
     [
       'Limited-time 50% promotional discount on 4K outputs through November 17, 2026 UTC is excluded from managed reservations.',
-      'Text-to-image managed quotes reserve a conservative max-token bound and settle exact reported token usage on completion; image edits and custom pixel dimensions remain unpriced.',
+      'Text-to-image, image-edit, and custom pixel dimension managed quotes reserve a conservative max-token bound and settle exact reported token usage on completion.',
     ],
     recheckedAt,
     approxImageRates(
@@ -988,7 +988,7 @@ const published: Record<string, PublishedPricing> = {
     'Output video: $0.08 / second at 480p; $0.14 at 720p; $0.25 at 1080p.',
     xai,
     [
-      'Input images add $0.01 each. Only text-to-video without input media has a qualified output-second estimate; image-to-video and reference-to-video remain unpriced.',
+      'Input images add $0.01 each. Text-to-video uses the exact output-second tariff, while image-to-video and reference-to-video include per-image input surcharges in bounded managed quotes.',
       'The US regional endpoint does not serve image/video APIs; these prices describe the global media API.',
     ],
     '2026-11-03',
@@ -1002,7 +1002,7 @@ const published: Record<string, PublishedPricing> = {
     'Output video: $0.02 / second at 480p; $0.03 at 720p; $0.14 at 1080p.',
     xai,
     [
-      'Input images add $0.01 each. Only text-to-video without input media has a qualified output-second estimate; Lite 1080p is upscaled, not a native-resolution guarantee.',
+      'Input images add $0.01 each. Text-to-video without input media uses the exact output-second tariff, while image-to-video includes the input-image surcharge in bounded managed quotes; Lite 1080p is upscaled, not a native-resolution guarantee.',
       'The US regional endpoint does not serve image/video APIs; these prices describe the global media API.',
     ],
     '2026-11-03',
@@ -1016,7 +1016,7 @@ const published: Record<string, PublishedPricing> = {
     'Output video: $0.05 / second at 480p and 720p.',
     'https://docs.x.ai/developers/models/grok-imagine-video',
     [
-      'Video edit and extension requests may incur input-video charges in addition to output video duration; complete request quotes remain unqualified.',
+      'Video edit and extension requests incur input-video charges in addition to output video duration; managed quotes reserve a conservative bound tightened when sourceVideo container duration is known.',
       'The US regional endpoint does not serve image/video APIs; these prices describe the global media API.',
     ],
     recheckedAt,
@@ -1035,7 +1035,7 @@ const published: Record<string, PublishedPricing> = {
     [
       'Input images add $0.01 each. The adapter selects low for text generation and medium for edits.',
       '1.5K has a published tariff ($0.05 low / $0.07 medium) but is not supported by this adapter. The US regional endpoint does not serve media APIs.',
-      'Only one text-generated image at absent/low quality and 1K/2K has a qualified estimate. Auto/medium quality, edits and input media remain unpriced by the execution quote.',
+      'Single text-generated images at absent/low quality and 1K/2K use fixed output-tier tariffs; medium/auto quality and image edits (+$0.01 per input image) use bounded managed reservations settled against authoritative xAI billing.',
     ],
     '2026-11-03',
     [
@@ -1066,7 +1066,7 @@ const published: Record<string, PublishedPricing> = {
     google + '#gemini-omni-1.2-flash',
     [
       'Standard processing converts video output at 1,931 / 5,792 / 8,688 / 17,376 tokens per second across 360p / 720p / 1080p / 4K (~$0.023 / $0.070 / $0.104 / $0.209 per video second before input and thinking tokens).',
-      'Single-output text-to-video managed quotes reserve a conservative max-token bound and settle exact reported modality usage; frame, reference, edit and continuation operations remain unpriced.',
+      'Managed quotes across text-to-video, image-to-video, reference-to-video, video-edit, and video-extend reserve a conservative max-token bound and settle exact reported modality usage.',
     ],
     recheckedAt,
     approxVideoRates(
@@ -1084,7 +1084,7 @@ const published: Record<string, PublishedPricing> = {
     google + '#gemini-omni-1.1-flash',
     [
       'Standard processing. Published video-output token conversions are 1,931 / 5,792 / 8,688 / 17,376 tokens per second at 360p / 720p / 1080p / 4K; input and text/thinking costs are additional.',
-      'The approximate per-second figures are video-output components, not complete generation prices. Single-output text-to-video managed quotes reserve a conservative max-token bound; frame, reference, edit and continuation operations remain unpriced.',
+      'The approximate per-second figures are video-output components, not complete generation prices. Managed quotes across text-to-video, frame, reference, edit, and continuation operations reserve a conservative max-token bound.',
     ],
     recheckedAt,
     approxVideoRates(
@@ -1102,7 +1102,7 @@ const published: Record<string, PublishedPricing> = {
     google + '#gemini-nano-banana-3',
     [
       'Standard image-output components: 1,120 tokens ($0.0336) at 1K, 1,680 ($0.0504) at 2K, 3,780 ($0.1134) at 4K, and 11,340 ($0.3402) at 8K. Input and thinking add cost; single-output text-to-image managed quotes reserve a conservative max-token bound.',
-      'Batch and search grounding have separate pricing. This adapter uses standard Interactions without grounding; image editing and 2K–8K direct upsampling remain unpriced for managed quotes.',
+      'Batch and search grounding have separate pricing. This adapter uses standard Interactions without grounding; text-to-image, image editing, and 2K–8K direct upsampling use bounded max-token managed reservations.',
     ],
     nanoBanana3CheckedAt,
     approxImageRates(
@@ -1120,7 +1120,7 @@ const published: Record<string, PublishedPricing> = {
     google + '#gemini-nano-banana-2.1',
     [
       'Standard image-output components: $0.0336 at 1K, $0.0504 at 2K, approximately $0.113 at 4K. Input and thinking add cost; single-output text-to-image managed quotes reserve a conservative max-token bound.',
-      'Batch and search grounding have separate pricing. This adapter uses standard Interactions without grounding; reference/edit operations remain unpriced.',
+      'Batch and search grounding have separate pricing. This adapter uses standard Interactions without grounding; text-to-image and reference/edit operations use bounded max-token managed reservations.',
     ],
     checkedAt,
     approxImageRates(
@@ -1137,7 +1137,7 @@ const published: Record<string, PublishedPricing> = {
     google + '#gemini-3-pro-image',
     [
       'Standard image-output components: 1,120 tokens ($0.1344) at 1K and 2K; 2,000 tokens ($0.24) at 4K. Input and thinking add cost; single-output text-to-image managed quotes reserve a conservative max-token bound.',
-      'Search grounding and reference/edit operations carry separate charges and remain unpriced.',
+      'Search grounding and reference/edit operations carry separate charges included in bounded max-token managed reservations.',
     ],
     recheckedAt,
     approxImageRates(
@@ -1154,7 +1154,7 @@ const published: Record<string, PublishedPricing> = {
     google + '#gemini-3.1-flash-image',
     [
       'Standard image-output components: 747 tokens ($0.0448) at 0.5K, 1,120 ($0.0672) at 1K, 1,680 ($0.1008) at 2K and 2,520 ($0.1512) at 4K. Single-output text-to-image managed quotes reserve a conservative max-token bound.',
-      'Search grounding and reference/edit operations carry separate charges and remain unpriced.',
+      'Search grounding and reference/edit operations carry separate charges included in bounded max-token managed reservations.',
     ],
     recheckedAt,
     approxImageRates(
@@ -1172,7 +1172,7 @@ const published: Record<string, PublishedPricing> = {
     google + '#gemini-3.1-flash-lite-image',
     [
       'Standard 1K image-output component is 1,120 tokens ($0.0336). Input and thinking add cost; single-output text-to-image managed quotes reserve a conservative max-token bound.',
-      'Reference/edit operations remain unpriced.',
+      'Reference/edit operations use bounded max-token managed reservations.',
     ],
     recheckedAt,
     approxImageRates(
@@ -1217,7 +1217,7 @@ const published: Record<string, PublishedPricing> = {
     'Output image: $0.03 at 1K / 1.5K (up to 2.61MP); $0.0405 at 2K. Editing adds $0.012 per input image per output.',
     'https://fal.ai/models/bytedance/seedream/v5.5/text-to-image',
     [
-      'Text-to-image uses fixed output-tier list estimates; image editing incurs per-input-image charges per generated output and remains unpriced.',
+      'Text-to-image uses fixed output-tier list estimates; image editing includes per-input-image charges per generated output in bounded managed quotes.',
     ],
     '2026-11-13',
     outputRates(
@@ -1235,7 +1235,7 @@ const published: Record<string, PublishedPricing> = {
     '$0.027 / output image across 1K, 1.5K and 2K.',
     'https://fal.ai/models/bytedance/seedream/v5/flash/text-to-image',
     [
-      'Published fal endpoint billing unit price is $0.027 per generated image; multi-reference editing surcharges remain unqualified for managed quotes.',
+      'Published fal endpoint billing unit price is $0.027 per generated image across text-to-image and image editing.',
     ],
     recheckedAt,
     outputRates('image', [
@@ -1248,7 +1248,7 @@ const published: Record<string, PublishedPricing> = {
     '$0.035 / output image across 2K, 3K and 4K.',
     'https://fal.ai/models/bytedance/seedream/v5/lite/text-to-image',
     [
-      'Text-to-image uses the $0.035 per-image list tariff; image editing remains unpriced for managed quotes.',
+      'Text-to-image uses the $0.035 per-image list tariff; image editing uses bounded managed reservations.',
     ],
     '2026-11-13',
     outputRates('image', [
@@ -1261,7 +1261,7 @@ const published: Record<string, PublishedPricing> = {
     '$0.04 / output image across 2K and 4K.',
     'https://fal.ai/models/fal-ai/bytedance/seedream/v4.5/text-to-image',
     [
-      'Text-to-image uses the $0.04 per-image list tariff; image editing remains unpriced for managed quotes.',
+      'Text-to-image uses the $0.04 per-image list tariff; image editing uses bounded managed reservations.',
     ],
     '2026-11-13',
     outputRates('image', [
@@ -1320,7 +1320,7 @@ const published: Record<string, PublishedPricing> = {
     'Output image: $0.15 at 1K and 2K; $0.30 at 4K (+$0.015 with web search grounding).',
     'https://fal.ai/models/fal-ai/nano-banana-pro',
     [
-      'Single-output 1K text-to-image without grounding uses the $0.15 list estimate; 4K outputs bill at 2× the standard rate ($0.30), web search adds $0.015, and edits remain unpriced for managed quotes.',
+      'Single-output 1K text-to-image without grounding uses the $0.15 list estimate; 4K outputs bill at 2× the standard rate ($0.30), web search adds $0.015, and edits use bounded managed reservations.',
     ],
     recheckedAt,
     outputRates(
@@ -1337,7 +1337,7 @@ const published: Record<string, PublishedPricing> = {
     'Output image: $0.06 at 0.5K; $0.08 at 1K; $0.12 at 2K; $0.16 at 4K (+$0.015 web search; +$0.002 high thinking).',
     'https://fal.ai/models/fal-ai/nano-banana-2',
     [
-      '0.5K, 2K and 4K bill at 0.75×, 1.5× and 2× the $0.08 1K base rate; single-output 1K text-to-image without grounding uses the $0.08 list estimate while other tiers, grounding, high thinking and edits remain unpriced for managed quotes.',
+      '0.5K, 2K and 4K bill at 0.75×, 1.5× and 2× the $0.08 1K base rate; single-output 1K text-to-image without grounding uses the $0.08 list estimate while other tiers, grounding, high thinking and edits use bounded managed reservations.',
     ],
     recheckedAt,
     outputRates(
@@ -1367,7 +1367,7 @@ const published: Record<string, PublishedPricing> = {
     'Output video: $0.0273 / second at 360p; $0.0819 at 720p; $0.1229 at 1080p; $0.2457 at 4K, plus $1.50 / 1M input tokens.',
     'https://fal.ai/models/google/gemini-omni-flash/v1.2/text-to-video',
     [
-      'Text-to-video managed quotes combine the output-second list rate with a conservative $1.50 / 1M prompt-token bound; frame, reference, edit and extend operations incur media input token charges and remain unpriced.',
+      'Managed quotes combine the output-second list rate with a conservative prompt and media input token bound across text-to-video, frame, reference, edit, and extend operations.',
     ],
     recheckedAt,
     approxVideoRates(
@@ -1384,7 +1384,7 @@ const published: Record<string, PublishedPricing> = {
     'Output video: $0.03 / second at 360p; $0.10 at 720p; $0.15 at 1080p; $0.30 at 4K.',
     'https://fal.ai/models/google/gemini-omni-flash/v1.1/text-to-video',
     [
-      'Text-to-video and image-to-video have fixed output-second list estimates; reference-to-video and source-derived video editing remain comparison-only.',
+      'Text-to-video and image-to-video have fixed output-second list estimates; reference-to-video and source-derived video editing use bounded managed reservations.',
     ],
     '2026-11-13',
     outputRates('output-second', [
@@ -1422,7 +1422,7 @@ const published: Record<string, PublishedPricing> = {
     'https://fal.ai/models/minimax/h3-max/text-to-video',
     [
       'November 1–15, 2026 promotional rates are $0.035/$0.056/$0.112 per second at 480p/768p/1080p; standard rates resume November 16. Quotes conservatively use standard list rates without promotional discounts.',
-      'Reference tokens beyond the included quota have additional charges; only text-to-video without input media and with prompt expansion disabled has a qualified estimate.',
+      'Reference tokens beyond the included quota have additional charges; text-to-video without input media and with prompt expansion disabled uses the exact output-second tariff while media inputs, excess reference tokens, and prompt expansion use bounded managed reservations.',
       'Billing follows generated video seconds; output can run about 0.7 seconds longer than requested. Requested-duration estimates are not settled charges or guaranteed ceilings.',
     ],
     recheckedAt,
@@ -1441,7 +1441,7 @@ const published: Record<string, PublishedPricing> = {
     'https://fal.ai/models/minimax/h3-max/image-to-video',
     [
       'Active November 1–15, 2026 promotional rates are $0.035/$0.056/$0.112 per second at 480p/768p/1080p; standard rates resume November 16.',
-      'Actual generated clip duration determines billing; image-to-video execution quotes remain unqualified.',
+      'Actual generated clip duration determines billing; image-to-video execution quotes use conservative bounded managed reservations.',
     ],
     recheckedAt,
     outputRates(
@@ -1477,7 +1477,7 @@ const published: Record<string, PublishedPricing> = {
     'https://fal.ai/models/minimax/h3-max-turbo/text-to-video',
     [
       'November 1–15, 2026 promotional rates are $0.0175/$0.028/$0.056 per second at 480p/768p/1080p; standard rates resume November 16. Quotes conservatively use standard rates without promotional discounts.',
-      'Only text-to-video without input media and with prompt expansion disabled has a qualified estimate. Reference/edit inputs and other expansion modes remain unpriced.',
+      'Text-to-video without input media and with prompt expansion disabled uses the exact output-second tariff; reference/edit inputs and prompt expansion use bounded managed reservations.',
       'Billing follows generated video seconds; output can run about 0.7 seconds longer than requested. Requested-duration estimates are not settled charges or guaranteed ceilings.',
     ],
     '2026-11-03',
@@ -1492,7 +1492,7 @@ const published: Record<string, PublishedPricing> = {
     'https://fal.ai/models/minimax/h3-max-turbo/image-to-video',
     [
       'November 1–15, 2026 promotional rates are $0.0175/$0.028/$0.056 per second at 480p/768p/1080p; standard rates resume November 16.',
-      'Billing follows generated video seconds; image-to-video execution quotes remain unqualified.',
+      'Billing follows generated video seconds; image-to-video execution quotes use conservative bounded managed reservations.',
     ],
     recheckedAt,
     outputRates(
@@ -1572,7 +1572,7 @@ const published: Record<string, PublishedPricing> = {
     'Output video without video input: $0.157 / second at 720p; $0.235 at 1080p. With video input: $0.094 / second at 720p; $0.141 at 1080p across active input and output seconds.',
     'https://fal.ai/models/kling/v4/text-to-video',
     [
-      'Text-to-video and image-to-video use output-second list estimates; reference-to-video and video-edit remain unpriced because video references/source duration alter total billing.',
+      'Text-to-video and image-to-video use output-second list estimates; reference-to-video and video-edit use bounded managed reservations accounting for video-input duration billing.',
     ],
     recheckedAt,
     outputRates(
@@ -1588,7 +1588,7 @@ const published: Record<string, PublishedPricing> = {
     'Output video without video input: $0.094 / second at 720p. With video input: $0.063 / second billed on output duration plus max(input video duration, output duration).',
     'https://fal.ai/models/kling/v4/flash/text-to-video',
     [
-      'Text-to-video and image-to-video use the $0.094 / second list estimate; reference-to-video and video-edit remain unpriced.',
+      'Text-to-video and image-to-video use the $0.094 / second list estimate; reference-to-video and video-edit use bounded managed reservations accounting for video-input duration billing.',
     ],
     recheckedAt,
     outputRates(
@@ -1601,7 +1601,7 @@ const published: Record<string, PublishedPricing> = {
     'Output video: $0.05 / second at 480p; $0.10 at 720p; $0.20 at 1080p.',
     'https://fal.ai/models/alibaba/wan-3.0/text-to-video',
     [
-      'Provider states pricing is subject to change. Reference-to-video has separate input considerations and remains unpriced.',
+      'Provider states pricing is subject to change. Reference-to-video uses bounded managed reservations accounting for input surcharges.',
     ],
     '2026-11-13',
     outputRates('output-second', [
@@ -1613,7 +1613,9 @@ const published: Record<string, PublishedPricing> = {
   'fal-undisclosed|alibaba/wan-3.0-prime': tariff(
     'Output video: $0.068 / second at 480p; $0.14 at 720p; $0.28 at 1080p.',
     'https://fal.ai/models/alibaba/wan-3.0-prime/text-to-video',
-    ['Provider states pricing is subject to change. Reference-to-video remains unpriced.'],
+    [
+      'Provider states pricing is subject to change. Reference-to-video uses bounded managed reservations.',
+    ],
     '2026-11-13',
     outputRates('output-second', [
       ['480p', 68_000],
@@ -1639,7 +1641,7 @@ const published: Record<string, PublishedPricing> = {
     'Output video: $0.14 / second across 720p and 1080p.',
     'https://fal.ai/models/alibaba/happy-horse/v1.1/text-to-video',
     [
-      'Text-to-video and image-to-video use the $0.14 / second list estimate; reference-to-video remains unpriced for managed quotes.',
+      'Text-to-video and image-to-video use the $0.14 / second list estimate; reference-to-video uses bounded managed reservations.',
     ],
     recheckedAt,
     outputRates('output-second', [
@@ -1651,7 +1653,7 @@ const published: Record<string, PublishedPricing> = {
     'Output image: $0.04 at 1K; $0.075 at 2K.',
     'https://fal.ai/models/alibaba/qwen-image-3/text-to-image',
     [
-      'Text-to-image has fixed output-tier list estimates; image-edit reference billing remains unpriced.',
+      'Text-to-image uses fixed output-tier list estimates; image-edit reference billing uses bounded managed reservations.',
     ],
     '2026-11-13',
     outputRates('image', [
@@ -1695,7 +1697,7 @@ const published: Record<string, PublishedPricing> = {
     'Output video: $0.17 / second at 720p; $0.29 at 1080p; $0.32 at 1440p; $0.47 at 2160p.',
     'https://fal.ai/models/blackforestlabs/flux-3/text-to-video',
     [
-      'Text-to-video and image-to-video with fixed numeric duration use regular output-second list rates; auto duration and video-extend remain unpriced.',
+      'Text-to-video and image-to-video with fixed numeric duration use regular output-second list rates; auto duration and video-extend use bounded managed reservations.',
     ],
     recheckedAt,
     outputRates('output-second', [
@@ -1708,7 +1710,9 @@ const published: Record<string, PublishedPricing> = {
   'fal-undisclosed|blackforestlabs/flux-3/edit-video': tariff(
     'Video editing output: $0.03 / second of generated video (720p).',
     'https://fal.ai/models/blackforestlabs/flux-3/edit-video',
-    ['Source-derived video editing duration remains unpriced for managed reservations.'],
+    [
+      'Source-derived video editing duration uses bounded managed reservations tightened when sourceVideo container duration is known.',
+    ],
     recheckedAt,
     outputRates('output-second', [['', 30_000]]),
   ),
@@ -1717,7 +1721,7 @@ const published: Record<string, PublishedPricing> = {
     'https://fal.ai/models/blackforestlabs/flux-3-max/text-to-video',
     [
       'Temporary 50% promotional rates ($0.085/$0.145 through November 22, 2026 UTC; resuming regular list rates November 23) are excluded so managed reservations never under-reserve.',
-      '2K and 4K list rates are not explicitly itemized in prose and remain unpriced.',
+      '2K and 4K list rates are not explicitly itemized in prose and use conservative bounded managed reservations.',
     ],
     recheckedAt,
     outputRates('output-second', [
@@ -1777,7 +1781,7 @@ const published: Record<string, PublishedPricing> = {
     'Per output image: low 1K $0.04 / 1.5K $0.05 / 2K $0.06; medium 1K $0.06 / 1.5K $0.07 / 2K $0.08 (+$0.01 / input image on edit).',
     'https://fal.ai/models/xai/grok-imagine-image/v2.0/text-to-image',
     [
-      'Single text-generated images at low/default quality have fixed output-tier estimates; medium/auto quality and image edits (+$0.01 per input image) remain unpriced.',
+      'Single text-generated images at low/default quality have fixed output-tier estimates; medium/auto quality and image edits (+$0.01 per input image) use bounded managed reservations.',
     ],
     '2026-11-13',
     [
@@ -2044,7 +2048,7 @@ const published: Record<string, PublishedPricing> = {
     'Per 1M tokens: $1.50 input; $7.50 text/thinking output; $30.00 image output.',
     'https://dev.pika.art/models/google/gemini-nano-banana-3/text-to-image',
     [
-      'Token-based billing settled via Pika billing.charge_micro_usd; single-output text-to-image managed quotes reserve a conservative max-token bound while image editing remains unpriced.',
+      'Token-based billing settled via Pika billing.charge_micro_usd; managed quotes reserve a conservative max-token bound for both text-to-image and image editing.',
     ],
     nanoBanana3CheckedAt,
     approxImageRates(
@@ -2637,7 +2641,7 @@ const published: Record<string, PublishedPricing> = {
     runwayPricing,
     [
       'With input video, Runway charges 6.3 credits/s of output plus 6.3 credits/s of max(input video duration, output duration).',
-      'Whole-credit rounding and the 29-credit minimum make linear per-second multiplication non-exact at short durations; managed quotes remain unpriced.',
+      'Whole-credit rounding and the 29-credit minimum are applied directly in bounded managed quotes (max(29, ceil(9.4 × d)) credits without video input, $0.01/credit).',
     ],
     recheckedAt,
     outputRates('output-second', [['720p', 94_000]]),
@@ -2989,7 +2993,7 @@ const publishedByOperation: Record<string, PublishedPricing> = {
     'Per 1M tokens: $1.764 input; $8.823 text/thinking output; $35.294 image output (2K ≈$0.0593, 4K ≈$0.1334, 8K ≈$0.4002 image-output component).',
     'https://fal.ai/models/google/nano-banana-3/upsample',
     [
-      'Direct upsampling endpoint (google/nano-banana-3/upsample) supports 2K, 4K, and 8K target outputs; input image tokens ($1.764/1M) add cost and upsampling remains unpriced for managed quotes.',
+      'Direct upsampling endpoint (google/nano-banana-3/upsample) supports 2K, 4K, and 8K target outputs; input image tokens ($1.764/1M) are included in bounded max-token managed reservations.',
     ],
     nanoBanana3CheckedAt,
     approxImageRates(

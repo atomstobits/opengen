@@ -90,22 +90,56 @@ describe('evidence-based routing and reservation bounds', () => {
     expect(pinned.reservationMicros).toBe(412_565);
   });
 
-  it('allows unpriced BYOK only without a gateway spending-cap promise', () => {
-    const route = catalog.routes.find(
+  it('allows unpriced BYOK only without a gateway spending-cap promise and enforces maxCostMicros on priced BYOK routes', () => {
+    const pricedRoute = catalog.routes.find(
       (route) => route.id === 'fal-undisclosed/openai-gpt-image-2.5-flare',
     )!;
-    const request: GenerateInput = {
-      modelId: route.modelId,
-      routeId: route.id,
+    const pricedRequest: GenerateInput = {
+      modelId: pricedRoute.modelId,
+      routeId: pricedRoute.id,
       operation: 'text-to-image',
       input: { prompt: 'A synthetic test scene.', resolution: '1K' },
       billing: 'byok',
     };
-    const options = { executableRouteIds: [route.id] };
-    expect(quote(request, options)).toMatchObject({
-      selectedRouteId: route.id,
+    expect(quote(pricedRequest, { executableRouteIds: [pricedRoute.id] })).toMatchObject({
+      selectedRouteId: pricedRoute.id,
       reservationMicros: 0,
     });
-    expect(quote({ ...request, maxCostMicros: 1_000_000 }, options).selectedRouteId).toBeNull();
+    expect(
+      quote(
+        { ...pricedRequest, maxCostMicros: 1_000_000 },
+        { executableRouteIds: [pricedRoute.id] },
+      ).selectedRouteId,
+    ).toBe(pricedRoute.id);
+    expect(
+      quote({ ...pricedRequest, maxCostMicros: 1_000 }, { executableRouteIds: [pricedRoute.id] })
+        .selectedRouteId,
+    ).toBeNull();
+
+    // Verify unpriced BYOK fail-closed spending-cap guard when a route genuinely lacks any quote
+    const unpricedRoute = catalog.routes.find(
+      (route) => route.id === 'pika-undisclosed/bytedance-seedance-2.5',
+    )!;
+    const origAdapter = unpricedRoute.adapter;
+    try {
+      unpricedRoute.adapter = 'pika';
+      const unpricedReq: GenerateInput = {
+        modelId: unpricedRoute.modelId,
+        routeId: unpricedRoute.id,
+        operation: 'text-to-video',
+        input: { prompt: 'A synthetic test scene.', resolution: '720p', duration: 5 },
+        billing: 'byok',
+      };
+      const options = { executableRouteIds: [unpricedRoute.id] };
+      expect(quote(unpricedReq, options)).toMatchObject({
+        selectedRouteId: unpricedRoute.id,
+        reservationMicros: 0,
+      });
+      expect(
+        quote({ ...unpricedReq, maxCostMicros: 1_000_000 }, options).selectedRouteId,
+      ).toBeNull();
+    } finally {
+      unpricedRoute.adapter = origAdapter;
+    }
   });
 });

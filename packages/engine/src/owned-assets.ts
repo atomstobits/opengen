@@ -15,7 +15,11 @@ import type { Pool, PoolClient } from 'pg';
 import type { GenerateInput, ReferenceType } from '@media-router/contracts';
 import { collectGenerationAssets, mapGenerationAssets } from '@media-router/contracts/generation';
 import { AssetStore, type MultipartUploadSession } from './storage.js';
-import { createInputKey, inspectInputBytes } from './input-media.js';
+import {
+  createInputKey,
+  inspectInputBytes,
+  inspectInputVideoDurationSeconds,
+} from './input-media.js';
 import { downloadInput } from './input-download.js';
 import { originalOutputSlot, projectOutputEvidence } from './output-evidence.js';
 
@@ -82,6 +86,7 @@ export interface InputManifestEntry {
   sha256: string;
   byteLength: number;
   mediaType: string;
+  durationSeconds?: number;
 }
 export interface PreparedInputs {
   id: string;
@@ -1049,11 +1054,32 @@ export class OwnedAssetService {
       const manifest: InputManifestEntry[] = [];
       // Sequential imports bound memory and preserve role/order. No transaction surrounds external I/O.
       const byPath = new Map<string, string>();
+      const durationByAssetKey = new Map<string, number | null>();
+      const probeReadyVideoDuration = async (
+        assetKey: string,
+        mediaType: string | null | undefined,
+      ): Promise<number | null> => {
+        if (!mediaType) return null;
+        if (durationByAssetKey.has(assetKey)) return durationByAssetKey.get(assetKey) ?? null;
+        const existing = await this.storage.readInputIfExists(workspaceId, assetKey);
+        const duration = existing
+          ? inspectInputVideoDurationSeconds(existing.bytes, existing.mediaType)
+          : null;
+        durationByAssetKey.set(assetKey, duration);
+        return duration;
+      };
       for (const { asset, path, type } of assets) {
         await this.refreshLease(workspaceId, preparationId, owner);
         let ready: OwnedAssetView;
+        let probedVideoDurationSeconds: number | null = null;
         if ('assetKey' in asset && asset.assetKey) {
           ready = await this.requireReady(workspaceId, asset.assetKey, type);
+          if (type === 'video') {
+            probedVideoDurationSeconds = await probeReadyVideoDuration(
+              ready.assetKey,
+              ready.mediaType,
+            );
+          }
         } else if ('url' in asset && asset.url) {
           const candidateKey = createInputKey(workspaceId);
           const urlHash = createHash('sha256').update(asset.url).digest('hex');
@@ -1069,9 +1095,15 @@ export class OwnedAssetService {
               [workspaceId, preparationId, urlHash],
             )
           ).rows[0]!;
-          if (row.state === 'ready')
+          if (row.state === 'ready') {
             ready = await this.requireReady(workspaceId, row.asset_key, type);
-          else {
+            if (type === 'video') {
+              probedVideoDurationSeconds = await probeReadyVideoDuration(
+                ready.assetKey,
+                ready.mediaType,
+              );
+            }
+          } else {
             const writeOwner = await this.claimWrite(workspaceId, row.asset_key);
             try {
               let frozen = await this.storage.readInputIfExists(workspaceId, row.asset_key);
@@ -1101,11 +1133,22 @@ export class OwnedAssetService {
                     'Imported content does not match its requested media role.',
                     400,
                   );
+                if (type === 'video') {
+                  probedVideoDurationSeconds = inspectInputVideoDurationSeconds(
+                    source.bytes,
+                    source.mediaType,
+                  );
+                }
                 frozen = await this.storage.writeInput(
                   workspaceId,
                   row.asset_key,
                   source.bytes,
                   source.mediaType,
+                );
+              } else if (type === 'video') {
+                probedVideoDurationSeconds = inspectInputVideoDurationSeconds(
+                  frozen.bytes,
+                  frozen.mediaType,
                 );
               }
               if (!matchesRole(frozen.mediaType, type))
@@ -1148,6 +1191,9 @@ export class OwnedAssetService {
           sha256: ready.sha256!,
           byteLength: ready.byteLength!,
           mediaType: ready.mediaType!,
+          ...(probedVideoDurationSeconds !== null
+            ? { durationSeconds: probedVideoDurationSeconds }
+            : {}),
         });
       }
       const frozenInput = {

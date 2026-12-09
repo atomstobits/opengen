@@ -5,7 +5,11 @@ import {
   type Rate,
   type Route,
 } from '@media-router/contracts';
-import { boundedTokenEstimate } from '@media-router/catalog';
+import {
+  boundedManagedRouteQuote,
+  boundedTokenEstimate,
+  type InputMediaHints,
+} from '@media-router/catalog';
 import { isMiniMaxImageModel } from './minimax-image.js';
 
 /**
@@ -119,7 +123,10 @@ function hasUnpricedModelExtras(route: Route, input: GenerateInput): boolean {
       upstream === 'minimax/h3-max-turbo/text-to-video' ||
       upstream === 'minimax/h3/text-to-video' ||
       upstream === 'minimax/h3/image-to-video') &&
-      ![undefined, false, 'none', 'disabled'].includes(args.promptExpansion)),
+      ![undefined, false, 'none', 'disabled'].includes(args.promptExpansion)) ||
+    (route.adapter === 'fal' &&
+      route.modelId === 'google/nano-banana-2' &&
+      args.thinkingLevel === 'high'),
   );
 }
 
@@ -246,13 +253,15 @@ export function opaquePublishedTariffChargeMicros(
  * any real catalog provider adapter when exact provider billing/usage is missing, ambiguous,
  * malformed, or timed out in deferred billing polling.
  *
- * Uses the fixed published tariff (`route.rates`) when available, or mirrors `planGeneration()`'s bounded
- * token estimate (`boundedTokenEstimate`) for token-billed routes with empty `route.rates`.
+ * Uses the fixed published tariff (`route.rates`) when available, or mirrors `planGeneration()`'s
+ * bounded token/managed quote (`boundedTokenEstimate` / `boundedManagedRouteQuote`) so every
+ * managed-admitted job can settle deterministically on verified output delivery.
  */
 export function listedPriceFallbackQuote(
   route: Route,
   input: GenerateInput,
   deployment?: Pick<Deployment, 'providerId'> | null,
+  options?: { inputMedia?: InputMediaHints },
 ): ListedPriceFallbackQuote | null {
   if ((input.billing ?? 'managed') !== 'managed' || !isListedPriceFallbackRoute(route, deployment))
     return null;
@@ -264,29 +273,17 @@ export function listedPriceFallbackQuote(
       amountMicros: tariff.amountMicros,
     };
   }
-  const args = input.input;
+  const bounded =
+    boundedTokenEstimate(route, input, options) ?? boundedManagedRouteQuote(route, input, options);
   if (
-    publishedRateForRoute(route, input.operation, args.resolution) ||
-    hasUnpricedModelExtras(route, input) ||
-    args.size ||
-    args.sourceVideo ||
-    args.mask ||
-    args.elements?.length ||
-    args.keyframes?.length ||
-    input.previousJobId
-  ) {
-    return null;
-  }
-  const tokenEstimate = boundedTokenEstimate(route, input);
-  if (
-    !tokenEstimate ||
-    !Number.isSafeInteger(tokenEstimate.estimatedCostMicros) ||
-    tokenEstimate.estimatedCostMicros < 0
+    !bounded ||
+    !Number.isSafeInteger(bounded.estimatedCostMicros) ||
+    bounded.estimatedCostMicros < 0
   ) {
     return null;
   }
   return {
     kind: 'listed-quote',
-    amountMicros: tokenEstimate.estimatedCostMicros,
+    amountMicros: bounded.estimatedCostMicros,
   };
 }

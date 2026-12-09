@@ -743,7 +743,7 @@ describe('regional quote selection', () => {
       }),
     ).toThrow('No route satisfies');
   });
-  it('does not quote a partial output-only price for reference-video operations', () => {
+  it('quotes a conservative combined input+output reservation for reference-video operations rather than a partial output-only price', () => {
     const result = quote({
       ...input,
       operation: 'reference-to-video',
@@ -752,28 +752,48 @@ describe('regional quote selection', () => {
         references: [{ type: 'video', asset: { url: 'https://example.com/input.mp4' } }],
       },
     });
-    expect(result.candidates.every((candidate) => candidate.estimatedCostMicros === null)).toBe(
-      true,
+    const sg = result.candidates.find(
+      (candidate) => candidate.routeId === 'alibaba/ap-southeast-1/wan-3.0',
     );
+    // 10s output + up to 30s unmeasured reference video at $0.10/s = $4.00 (strictly above 10s output-only $1.00)
+    expect(sg?.estimatedCostMicros).toBe(4_000_000);
+    // Still not selected without configured executableRouteIds
     expect(result.selectedRouteId).toBeNull();
   });
-  it('never selects an unknown-priced route as free', () => {
+  it('never selects an unknown-priced route as free even when configured with an active adapter', () => {
+    const baseRoute = catalog.routes.find(
+      (route) => route.id === 'pika-undisclosed/bytedance-seedance-2.5',
+    )!;
+    const configuredUnpricedRoute = {
+      ...baseRoute,
+      id: 'pika-undisclosed/synthetic-unpriced-seedance-2.5',
+      upstreamModelId: 'synthetic-unpriced-seedance-2.5',
+      adapter: 'pika' as const,
+      rates: [],
+    };
+    const isolatedCatalog = {
+      ...catalog,
+      routes: [
+        ...catalog.routes.filter((route) => route.modelId !== 'bytedance/seedance-2.5'),
+        configuredUnpricedRoute,
+      ],
+    };
     const result = quote(
       {
         modelId: 'bytedance/seedance-2.5',
         operation: 'text-to-video',
+        routeId: configuredUnpricedRoute.id,
         input: { prompt: 'A red kite', resolution: '720p', duration: 5 },
-        routing: { deploymentIds: ['fal-undisclosed', 'pika-undisclosed', 'runway-undisclosed'] },
       },
-      { executableRouteIds: catalog.routes.map((route) => route.id) },
+      { executableRouteIds: [configuredUnpricedRoute.id], sourceCatalog: isolatedCatalog },
     );
-    expect(result.candidates.every((candidate) => candidate.estimatedCostMicros === null)).toBe(
-      true,
-    );
-    expect(result.candidates.every((candidate) => candidate.executable === false)).toBe(true);
+    expect(result.candidates).toHaveLength(1);
+    expect(result.candidates[0]!.estimatedCostMicros).toBeNull();
+    expect(result.candidates[0]!.executable).toBe(false);
+    expect(result.candidates[0]!.reason).toBe('Request price is not qualified; comparison only.');
     expect(result.selectedRouteId).toBeNull();
   });
-  it('quotes the real Singapore image tariff without applying it to edit/input-image costs', () => {
+  it('quotes the Singapore Seedream 5.0 Pro tariff for both text-to-image and image-edit (+input-image surcharge)', () => {
     const image: GenerateInput = {
       modelId: 'bytedance/seedream-5.0-pro',
       operation: 'text-to-image',
@@ -800,10 +820,13 @@ describe('regional quote selection', () => {
     expect(() => quote({ ...image, input: { ...image.input, references } }, options)).toThrow(
       'references is not a supported argument',
     );
-    expect(
-      quote({ ...image, operation: 'image-edit', input: { ...image.input, references } }, options)
-        .selectedRouteId,
-    ).toBeNull();
+    const editQuote = quote(
+      { ...image, operation: 'image-edit', input: { ...image.input, references } },
+      options,
+    );
+    expect(editQuote.selectedRouteId).toBe(route.id);
+    // $0.045 output + $0.003 per input image = $0.048 (never under-quoted as $0.045)
+    expect(editQuote.reservationMicros).toBe(48_000);
   });
   it('rejects unsupported duration, model substitution and regional broadening', () => {
     expect(() => quote({ ...input, input: { ...input.input, duration: 31 } })).toThrow(

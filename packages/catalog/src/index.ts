@@ -11,7 +11,9 @@ import {
   canonicalModelId,
   resolveCatalogRoute,
   resolveRouteUpstreamModelId,
+  routeDurationsForOperation,
   routePricingSourceForOperation,
+  routeResolutionsForOperation,
 } from '@media-router/contracts';
 import type {
   Catalog,
@@ -34,7 +36,13 @@ import { catalog } from './data';
 import { groupRoutesByProvider, selectModelRoutes } from './route-order';
 import { getSeriesForModel, validateSeriesCatalog } from './series';
 import { generationExamples } from './examples';
-import { boundedTokenEstimate } from './token-pricing';
+import {
+  boundedTokenEstimate,
+  type BoundedTokenEstimate,
+  type InputMediaHints,
+  type ManagedQuoteOptions,
+} from './token-pricing';
+import { boundedManagedRouteQuote } from './managed-pricing';
 import { expectedRateUnitsForModality, listRoutePricing, validateCatalogPricing } from './pricing';
 import {
   getCollection,
@@ -53,7 +61,13 @@ export { groupRoutesByProvider } from './route-order';
 export { expectedRateUnitsForModality, listRoutePricing, validateCatalogPricing };
 export { listCollections, getCollection, getCollectionDetail, validateCollectionsCatalog };
 export { getRoutePrivacyDisclosure, withRoutePrivacyDisclosure, validatePrivacyDisclosures };
-export { boundedTokenEstimate } from './token-pricing';
+export {
+  boundedTokenEstimate,
+  type BoundedTokenEstimate,
+  type InputMediaHints,
+  type ManagedQuoteOptions,
+} from './token-pricing';
+export { boundedManagedRouteQuote } from './managed-pricing';
 export {
   modelProviders,
   companies,
@@ -387,13 +401,335 @@ export function validateCatalog(): string[] {
       );
   }
   errors.push(...validateCatalogPricing(catalog));
+  errors.push(...validateManagedBillingCoverage(catalog));
   errors.push(...validateCollectionsCatalog(catalog));
   errors.push(...validatePrivacyDisclosures(catalog));
   return errors;
 }
 
-function validateInput(input: GenerateInput): Model {
-  const model = getModel(input.modelId);
+const MANAGED_CHECK_IMAGE_ASSET = {
+  assetKey: 'inputs/catalog-check/00000000-0000-4000-8000-000000000001.png',
+} as const;
+const MANAGED_CHECK_VIDEO_ASSET = {
+  assetKey: 'inputs/catalog-check/00000000-0000-4000-8000-000000000002.mp4',
+} as const;
+const MANAGED_CHECK_AUDIO_ASSET = {
+  assetKey: 'inputs/catalog-check/00000000-0000-4000-8000-000000000003.mp3',
+} as const;
+
+function buildCanonicalManagedCheckRequest(
+  route: Route,
+  operation: Operation,
+  definition: GenerationDefinition,
+  options: {
+    resolution?: string;
+    aspectRatioOverride?: string;
+    useVideoReference?: boolean;
+    useAutoDuration?: boolean;
+    includeMask?: boolean;
+  } = {},
+): GenerateInput {
+  const allowed = new Set<string>([
+    ...definition.commonArguments,
+    ...definition.modelSpecificArguments,
+  ]);
+  const input: Record<string, unknown> = {};
+
+  if (allowed.has('prompt') && (definition.promptRequired || operation !== 'image-upscale')) {
+    input.prompt = 'Canonical managed billing coverage check prompt';
+  }
+  if (operation === 'image-to-video') {
+    if (definition.capabilities.frames.first && allowed.has('firstFrame')) {
+      input.firstFrame = MANAGED_CHECK_IMAGE_ASSET;
+    } else if (allowed.has('references') && definition.capabilities.references.types.length > 0) {
+      input.references = [{ type: 'image', asset: MANAGED_CHECK_IMAGE_ASSET }];
+    }
+  } else if (
+    operation === 'image-edit' ||
+    operation === 'image-upscale' ||
+    operation === 'reference-to-video'
+  ) {
+    if (allowed.has('references') && definition.capabilities.references.types.length > 0) {
+      const refType =
+        options.useVideoReference && definition.capabilities.references.types.includes('video')
+          ? 'video'
+          : definition.capabilities.references.types.includes('image')
+            ? 'image'
+            : definition.capabilities.references.types[0]!;
+      const asset =
+        refType === 'video'
+          ? MANAGED_CHECK_VIDEO_ASSET
+          : refType === 'audio'
+            ? MANAGED_CHECK_AUDIO_ASSET
+            : MANAGED_CHECK_IMAGE_ASSET;
+      input.references = [{ type: refType, asset }];
+    }
+    if (options.includeMask && allowed.has('mask')) {
+      input.mask = MANAGED_CHECK_IMAGE_ASSET;
+    }
+  } else if (operation === 'video-edit' || operation === 'video-extend') {
+    if (allowed.has('sourceVideo')) {
+      input.sourceVideo = MANAGED_CHECK_VIDEO_ASSET;
+    }
+  }
+
+  if (options.resolution && allowed.has('resolution')) {
+    input.resolution = options.resolution;
+  }
+  if (allowed.has('duration')) {
+    const opDurations = routeDurationsForOperation(route, operation);
+    const defaultDur = definition.defaults.duration;
+    if (options.useAutoDuration && definition.capabilities.duration?.auto) {
+      input.duration = 'auto';
+    } else if (
+      typeof defaultDur === 'number' &&
+      (!opDurations.length || opDurations.includes(defaultDur))
+    ) {
+      input.duration = defaultDur;
+    } else if (opDurations.length > 0) {
+      input.duration = opDurations[0];
+    } else if (defaultDur !== undefined) {
+      input.duration = defaultDur;
+    }
+  }
+  if (allowed.has('aspectRatio') && options.aspectRatioOverride) {
+    input.aspectRatio = options.aspectRatioOverride;
+  }
+  if (allowed.has('audio') && definition.defaults.audio !== undefined) {
+    input.audio = definition.defaults.audio;
+  }
+
+  return {
+    modelId: route.modelId,
+    operation,
+    routeId: route.id,
+    billing: 'managed',
+    input,
+  } as GenerateInput;
+}
+
+/**
+ * Enforces the platform invariant that EVERY active catalog route backed by an execution
+ * adapter supports `billing: "managed"` across every registered generation operation,
+ * supported resolution, and key variable-billing modes (video references, auto duration,
+ * inpainting masks) — never silently degrading an executable API/MCP operation to BYOK-only.
+ */
+export function validateManagedBillingCoverage(sourceCatalog: Catalog = catalog): string[] {
+  const errors: string[] = [];
+
+  const checkManagedVariant = (
+    route: Route,
+    operation: Operation,
+    definition: GenerationDefinition,
+    label: string,
+    opts: {
+      resolution?: string;
+      aspectRatioOverride?: string;
+      useVideoReference?: boolean;
+      useAutoDuration?: boolean;
+      includeMask?: boolean;
+    },
+  ): { status: 'valid' | 'invalid-input' | 'failed'; issues?: RouteCandidate['issues'] } => {
+    const rawRequest = buildCanonicalManagedCheckRequest(route, operation, definition, opts);
+    let parsed: GenerateInput;
+    try {
+      parsed = parseGenerationRequest(rawRequest);
+    } catch {
+      return { status: 'invalid-input' };
+    }
+    let plan: GenerationPlan;
+    try {
+      plan = planGeneration(parsed, { executableRouteIds: [route.id], sourceCatalog });
+    } catch (error) {
+      errors.push(
+        `Managed billing invariant violated: ${route.id} (${label}) threw during planGeneration (${error instanceof Error ? error.message : String(error)}).`,
+      );
+      return { status: 'failed' };
+    }
+    const candidate = plan.candidates.find((item) => item.routeId === route.id);
+    if (!candidate) {
+      errors.push(
+        `Managed billing invariant violated: ${route.id} (${label}) missing from planGeneration candidates.`,
+      );
+      return { status: 'failed' };
+    }
+    if ((candidate.issues?.length ?? 0) > 0) {
+      return { status: 'invalid-input', issues: candidate.issues };
+    }
+    if (
+      candidate.estimatedCostMicros === null ||
+      !Number.isSafeInteger(candidate.estimatedCostMicros) ||
+      candidate.estimatedCostMicros <= 0 ||
+      !candidate.executable ||
+      plan.selectedRouteId !== route.id ||
+      plan.reservationMicros !== candidate.estimatedCostMicros
+    ) {
+      errors.push(
+        `Managed billing invariant violated: ${route.id} (${label}) has active adapter "${route.adapter}" but failed managed quoting (${candidate.reason ?? 'estimatedCostMicros is null'}). Add a fixed tariff in route.rates or an explicit conservative upper bound in boundedTokenEstimate/boundedManagedRouteQuote.`,
+      );
+      return { status: 'failed' };
+    }
+    return { status: 'valid' };
+  };
+
+  const isDocumentedAdapterUnsupportedResolution = (
+    route: Route,
+    operation: Operation,
+    resolution: string | undefined,
+  ): boolean => {
+    const res = resolution?.toUpperCase();
+    // Explicitly documented comparison-only resolutions rejected by their adapter/profile:
+    // 1. xAI direct grok-imagine-image-2.0 publishes 1.5K in pricing comparisons while xai.ts supports 1K/2K only.
+    if (
+      route.modelId === 'xai/grok-imagine-image-2.0' &&
+      route.adapter === 'xai' &&
+      res === '1.5K'
+    ) {
+      return true;
+    }
+    // 2. xAI grok-imagine-video-1.5 caps reference-to-video at 720p (1080p is t2v/i2v only).
+    if (
+      route.modelId === 'xai/grok-imagine-video-1.5' &&
+      operation === 'reference-to-video' &&
+      res === '1080P'
+    ) {
+      return true;
+    }
+    return false;
+  };
+
+  for (const route of sourceCatalog.routes) {
+    if (route.status === 'retired' || route.adapter === null) continue;
+    const model = sourceCatalog.models.find(
+      (item) => item.id === canonicalModelId(route.modelId) || item.aliases.includes(route.modelId),
+    );
+    if (!model || canonicalModelId(route.modelId) !== route.modelId) continue;
+
+    for (const operation of route.operations) {
+      const definition = getGenerationDefinition(route.modelId, operation);
+      if (!definition) continue;
+
+      const allowed = new Set<string>([
+        ...definition.commonArguments,
+        ...definition.modelSpecificArguments,
+      ]);
+      const opResolutions = routeResolutionsForOperation(route, operation);
+      const allowsResolution = allowed.has('resolution');
+      const resolutionTargets: Array<string | undefined> =
+        allowsResolution && opResolutions.length > 0 ? opResolutions : [undefined];
+
+      const validTargets: Array<{ resolution?: string; aspectRatioOverride?: string }> = [];
+      for (const resolution of resolutionTargets) {
+        if (isDocumentedAdapterUnsupportedResolution(route, operation, resolution)) continue;
+        const aspectRatioCandidates: Array<string | undefined> =
+          resolution && (resolution.toLowerCase() === '4k' || resolution.toLowerCase() === '2k')
+            ? [undefined, '16:9']
+            : [undefined];
+
+        let outcome: 'valid' | 'invalid-input' | 'failed' = 'invalid-input';
+        let matchedAspectRatio: string | undefined;
+        for (const aspectRatioOverride of aspectRatioCandidates) {
+          const result = checkManagedVariant(
+            route,
+            operation,
+            definition,
+            `${operation}${resolution ? `, ${resolution}` : ''}`,
+            { resolution, aspectRatioOverride },
+          );
+          outcome = result.status;
+          if (outcome !== 'invalid-input') {
+            matchedAspectRatio = aspectRatioOverride;
+            break;
+          }
+        }
+        if (outcome === 'valid') {
+          validTargets.push({ resolution, aspectRatioOverride: matchedAspectRatio });
+        } else if (outcome === 'invalid-input') {
+          errors.push(
+            `Managed billing invariant violated: advertised target ${route.id} (${operation}${resolution ? `, ${resolution}` : ''}) was rejected instead of producing a managed quote.`,
+          );
+        }
+      }
+
+      if (validTargets.length === 0) {
+        errors.push(
+          `Managed billing invariant violated: no valid canonical managed target executed for ${route.id} (${operation}).`,
+        );
+        continue;
+      }
+
+      const firstValid = validTargets[0]!;
+      // Also verify high-risk variable-billing modes supported by the operation profile.
+      if (
+        operation === 'reference-to-video' &&
+        definition.capabilities.references.types.includes('video')
+      ) {
+        const res = checkManagedVariant(route, operation, definition, `${operation}, video-ref`, {
+          resolution: firstValid.resolution,
+          aspectRatioOverride: firstValid.aspectRatioOverride,
+          useVideoReference: true,
+        });
+        if (
+          res.status === 'invalid-input' &&
+          !res.issues?.every((i) => i.code === 'unsupported_reference_type')
+        ) {
+          errors.push(
+            `Managed billing invariant violated: ${route.id} (${operation}, video-ref) was rejected instead of producing a managed quote.`,
+          );
+        }
+      }
+      if (allowed.has('duration') && definition.capabilities.duration?.auto) {
+        const res = checkManagedVariant(
+          route,
+          operation,
+          definition,
+          `${operation}, duration=auto`,
+          {
+            resolution: firstValid.resolution,
+            aspectRatioOverride: firstValid.aspectRatioOverride,
+            useAutoDuration: true,
+          },
+        );
+        if (res.status === 'invalid-input') {
+          errors.push(
+            `Managed billing invariant violated: ${route.id} (${operation}, duration=auto) was rejected instead of producing a managed quote.`,
+          );
+        }
+      }
+      if (operation === 'image-edit' && allowed.has('mask')) {
+        for (const target of validTargets) {
+          const res = checkManagedVariant(
+            route,
+            operation,
+            definition,
+            `${operation}${target.resolution ? `, ${target.resolution}` : ''}, mask`,
+            {
+              resolution: target.resolution,
+              aspectRatioOverride: target.aspectRatioOverride,
+              includeMask: true,
+            },
+          );
+          if (
+            res.status === 'invalid-input' &&
+            !res.issues?.every((i) => i.code === 'unsupported_argument' && i.field === 'input.mask')
+          ) {
+            errors.push(
+              `Managed billing invariant violated: ${route.id} (${operation}${target.resolution ? `, ${target.resolution}` : ''}, mask) was rejected instead of producing a managed quote.`,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  return errors;
+}
+
+function validateInput(input: GenerateInput, sourceCatalog: Catalog = catalog): Model {
+  const canonicalId = canonicalModelId(input.modelId);
+  const model = sourceCatalog.models.find(
+    (item) => item.id === canonicalId || item.aliases.includes(input.modelId),
+  );
   if (!model)
     throw new CatalogError('model_not_found', 'The requested exact model is not in the catalog.');
   return model;
@@ -424,13 +760,19 @@ export function getPublishedRate(route: Route, operation: Operation, resolution?
 
 export function planGeneration(
   input: GenerateInput,
-  options: { executableRouteIds?: string[]; metrics?: RouteMetrics[] } = {},
+  options: {
+    executableRouteIds?: string[];
+    metrics?: RouteMetrics[];
+    inputMedia?: InputMediaHints;
+    sourceCatalog?: Catalog;
+  } = {},
 ): GenerationPlan {
+  const activeCatalog = options.sourceCatalog ?? catalog;
   input = parseGenerationRequest(input);
   const args = input.input;
-  const model = validateInput(input);
+  const model = validateInput(input, activeCatalog);
   const policy = input.routing ?? {};
-  const resolvedPin = input.routeId ? resolveRoute(input.routeId) : undefined;
+  const resolvedPin = input.routeId ? resolveRoute(input.routeId, activeCatalog) : undefined;
   const pinnedRouteId = resolvedPin?.route.id ?? input.routeId;
   const pinnedAlias = resolvedPin?.alias;
   if (input.routeId && resolvedPin?.route.modelId !== model.id)
@@ -438,14 +780,14 @@ export function planGeneration(
       'route_model_mismatch',
       'The pinned route does not serve this exact model.',
     );
-  const eligible = catalog.routes.filter((route) => {
+  const eligible = activeCatalog.routes.filter((route) => {
     if (
       route.modelId !== model.id ||
       route.status === 'retired' ||
       (pinnedRouteId && route.id !== pinnedRouteId)
     )
       return false;
-    const deployment = catalog.deployments.find((item) => item.id === route.deploymentId)!;
+    const deployment = activeCatalog.deployments.find((item) => item.id === route.deploymentId)!;
     if (policy.providerIds && !policy.providerIds.includes(deployment.providerId)) return false;
     if (policy.deploymentIds && !policy.deploymentIds.includes(deployment.id)) return false;
     if (policy.endpointRegions && !policy.endpointRegions.includes(deployment.endpointRegion))
@@ -481,14 +823,14 @@ export function planGeneration(
       );
   const executableIds = new Set(
     (options.executableRouteIds ?? []).flatMap((id) => {
-      const resolved = resolveRoute(id);
+      const resolved = resolveRoute(id, activeCatalog);
       if (resolved?.alias?.operation && resolved.alias.operation !== input.operation) return [];
       return [resolved?.route.id ?? id];
     }),
   );
   const candidates: RouteCandidate[] = evaluated
     .map((route) => {
-      const deployment = catalog.deployments.find((item) => item.id === route.deploymentId)!;
+      const deployment = activeCatalog.deployments.find((item) => item.id === route.deploymentId)!;
       const inputIssues = validateRouteInput(input, route);
       if (pinnedAlias?.operation && pinnedAlias.operation !== input.operation) {
         inputIssues.push({
@@ -536,7 +878,10 @@ export function planGeneration(
           upstream === 'minimax/h3-max-turbo/text-to-video' ||
           upstream === 'minimax/h3/text-to-video' ||
           upstream === 'minimax/h3/image-to-video') &&
-          ![undefined, false, 'none', 'disabled'].includes(args.promptExpansion)),
+          ![undefined, false, 'none', 'disabled'].includes(args.promptExpansion)) ||
+        (route.adapter === 'fal' &&
+          route.modelId === 'google/nano-banana-2' &&
+          args.thinkingLevel === 'high'),
       );
       const quantity =
         rate?.unit === 'output-second'
@@ -559,20 +904,15 @@ export function planGeneration(
         quantity !== null;
       const value = canPrice ? rate.usdMicros * quantity! : null;
       const rateEstimate = value !== null && Number.isSafeInteger(value) ? value : null;
-      const tokenEstimate =
-        rateEstimate === null &&
-        !rate &&
-        !inputIssues.length &&
-        !modelExtras &&
-        !args.size &&
-        !args.sourceVideo &&
-        !args.mask &&
-        !args.elements?.length &&
-        !args.keyframes?.length &&
-        !input.previousJobId
-          ? boundedTokenEstimate(route, input)
+      const quoteOptions: ManagedQuoteOptions | undefined = options.inputMedia
+        ? { inputMedia: options.inputMedia }
+        : undefined;
+      const boundedQuote =
+        rateEstimate === null && !inputIssues.length
+          ? (boundedTokenEstimate(route, input, quoteOptions) ??
+            boundedManagedRouteQuote(route, input, quoteOptions))
           : null;
-      const estimate = rateEstimate ?? tokenEstimate?.estimatedCostMicros ?? null;
+      const estimate = rateEstimate ?? boundedQuote?.estimatedCostMicros ?? null;
       const withinBudget =
         estimate === null || input.maxCostMicros === undefined || estimate <= input.maxCostMicros;
       const configured = executableIds.has(route.id) && route.adapter !== null;
@@ -604,7 +944,7 @@ export function planGeneration(
         currency: 'USD' as const,
         executable,
         reason,
-        source: tokenEstimate?.source ?? routePricingSourceForOperation(route, input.operation),
+        source: boundedQuote?.source ?? routePricingSourceForOperation(route, input.operation),
         issues: inputIssues,
         notices: [
           ...(directBilling
@@ -612,8 +952,8 @@ export function planGeneration(
                 'Your provider account is billed directly. OpenGen does not debit managed credit. Unknown provider charges cannot be capped by the gateway.',
               ]
             : []),
-          ...(tokenEstimate
-            ? tokenEstimate.notices
+          ...(boundedQuote
+            ? boundedQuote.notices
             : ['Published list-price estimate; not a guaranteed settled provider charge.']),
           ...(route.liveVerification
             ? [
@@ -754,7 +1094,11 @@ export function buildPricingEstimate(
  */
 export function estimateGenerationPricing(
   input: GenerateInput,
-  options: { executableRouteIds?: string[]; metrics?: RouteMetrics[] } = {},
+  options: {
+    executableRouteIds?: string[];
+    metrics?: RouteMetrics[];
+    inputMedia?: InputMediaHints;
+  } = {},
 ): PricingEstimateResponse {
   const parsed = parseGenerationRequest(input);
   const plan = planGeneration(parsed, options);

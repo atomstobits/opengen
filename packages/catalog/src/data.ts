@@ -1033,7 +1033,7 @@ route(
     ]),
     pricingSource: source(
       'https://kling.ai/document-api/pricing/base/video',
-      'Official Kling 4.0 SDR output-second Balance USD list tariff ($0.157/$0.235/$0.549 per sec across 720p/1080p/4K without video input). Video-input omni/edit operations carry separate input billing and remain unpriced for managed quotes.',
+      'Official Kling 4.0 SDR output-second Balance USD list tariff ($0.157/$0.235/$0.549 per sec across 720p/1080p/4K without video input). Video-input omni/edit operations use bounded managed reservations and settle against authoritative Kling billing.',
       officialCheckedAt,
     ),
     source: source(
@@ -1120,7 +1120,7 @@ for (const [operation, suffix] of [
       checkedAt: '2026-11-14',
       note: priced
         ? 'Exact fal Kling v4 output-second list estimate without video input ($0.157/s at 720p, $0.235/s at 1080p).'
-        : 'Video-reference and source-video edit operations bill across active input and output seconds and remain unpriced.',
+        : 'Video-reference and source-video edit operations bill across active input and output seconds and use bounded managed reservations.',
     },
     source: source(
       `https://fal.ai/models/${upstream}/api`,
@@ -1160,7 +1160,7 @@ route(
     })),
     pricingSource: source(
       'https://kling.ai/document-api/pricing/base/video',
-      'Official Kling 4.0 Flash 720p SDR output-second Balance USD list tariff ($0.094/sec without video input). Video-input omni/edit operations carry separate input billing and remain unpriced for managed quotes.',
+      'Official Kling 4.0 Flash 720p SDR output-second Balance USD list tariff ($0.094/sec without video input). Video-input omni/edit operations use bounded managed reservations and settle against authoritative Kling billing.',
       officialCheckedAt,
     ),
     source: source(
@@ -1222,7 +1222,7 @@ for (const [operation, suffix] of [
       checkedAt: '2026-11-14',
       note: priced
         ? 'Exact fal Kling v4 Flash 720p output-second list estimate ($0.094/s) without video input.'
-        : 'Video-reference and video-to-video operations carry input-duration billing and remain unpriced.',
+        : 'Video-reference and video-to-video operations carry input-duration billing and use bounded managed reservations.',
     },
     source: source(
       `https://fal.ai/models/${upstream}/api`,
@@ -1330,7 +1330,7 @@ for (const operation of ['text-to-video', 'image-to-video', 'reference-to-video'
       checkedAt: '2026-11-14',
       note: priced
         ? 'Exact fal HappyHorse 1.1 output-second list estimate ($0.14/s across 720p and 1080p).'
-        : 'Reference-to-video remains unpriced for managed quotes.',
+        : 'Reference-to-video uses bounded managed reservations based on published output-second rates.',
     },
     source: source(
       `https://fal.ai/models/${upstream}/api`,
@@ -1910,7 +1910,7 @@ for (const [modelId, prefix, providerModelName] of [
       pricingSource: {
         url: `https://fal.ai/models/${upstream}`,
         checkedAt: '2026-11-13',
-        note: 'Includes 4,096 shared reference tokens per request; excess reference tokens carry separate per-thousand-token charges and remain unpriced for managed quotes.',
+        note: 'Includes 4,096 shared reference tokens per request; excess reference tokens carry separate per-thousand-token charges covered by bounded managed reservations.',
       },
       source: source(
         `https://fal.ai/models/${upstream}/api`,
@@ -1947,7 +1947,7 @@ for (const operation of ['text-to-video', 'image-to-video', 'reference-to-video'
       checkedAt: '2026-11-13',
       note: priced
         ? 'Exact fal MiniMax H3 output-second list estimate with prompt expansion disabled.'
-        : 'Reference-to-video adds per-image charges beyond five reference images and remains unpriced.',
+        : 'Reference-to-video adds per-image charges beyond five reference images, included in bounded managed reservations.',
     },
     source: source(
       `https://fal.ai/models/${upstream}/api`,
@@ -2078,7 +2078,7 @@ for (const [operation, suffix, allowedDurations] of [
       note:
         operation === 'text-to-video'
           ? 'Output-second rates ($0.0273/$0.0819/$0.1229/$0.2457 per second across 360p/720p/1080p/4K) plus $1.50/1M input tokens; quoted via bounded token reservation.'
-          : 'Media input token charges and source-derived duration billing remain unpriced for managed quotes.',
+          : 'Media input token charges and source-derived duration billing use bounded managed reservations and settle against authoritative usage.',
     },
     source: source(
       `https://fal.ai/models/${upstream}/api`,
@@ -2161,7 +2161,7 @@ route(
     },
     pricingSource: source(
       'https://docs.bfl.ai/quick_start/pricing',
-      'Official BFL FLUX 3 Video regular t2v/i2v output-second tariff ($0.15/$0.24/$0.28/$0.41 per sec across 720p/1080p/1440p/2160p; 1 credit = $0.01). Draft, video-edit, and video-extend remain unpriced for managed quotes.',
+      'Official BFL FLUX 3 Video regular t2v/i2v output-second tariff ($0.15/$0.24/$0.28/$0.41 per sec across 720p/1080p/1440p/2160p; 1 credit = $0.01). Draft, video-edit, and video-extend use bounded managed reservations and settle against reported BFL credits.',
       officialCheckedAt,
     ),
     source: source(
@@ -2204,7 +2204,9 @@ for (const [operation, suffix, allowedResolutions, allowedDurations] of [
       checkedAt: '2026-11-14',
       note: priced
         ? 'Regular fal FLUX 3 Video output-second list estimate ($0.17/$0.29/$0.32/$0.47 per second across 720p/1080p/1440p/2160p) for fixed integer durations.'
-        : 'Source-derived video-edit and video-extend billing remains unpriced for managed quotes.',
+        : operation === 'video-edit'
+          ? 'Source-derived video-edit billing uses bounded managed reservations (tightened when uploaded clips expose verified container duration).'
+          : 'Video-extend billing uses bounded managed reservations based on the requested output duration or duration cap (not reduced by source clip duration).',
     },
     source: source(
       `https://fal.ai/models/${upstream}/api`,
@@ -2235,7 +2237,7 @@ for (const operation of ['text-to-video', 'image-to-video'] as const) {
     pricingSource: {
       url: `https://fal.ai/models/${upstream}`,
       checkedAt: '2026-11-14',
-      note: 'Regular fal FLUX 3 Max Video output-second list rates at 720p and 1080p, excluding temporary promotional discounts; 2K and 4K remain unpriced.',
+      note: 'Regular fal FLUX 3 Max Video output-second list rates at 720p and 1080p, excluding temporary promotional discounts; 2K and 4K use conservative bounded managed reservations.',
     },
     source: source(
       `https://fal.ai/models/${upstream}/api`,
@@ -2286,7 +2288,7 @@ for (const [operation, suffix] of [
       checkedAt: '2026-11-13',
       note: priced
         ? 'Exact fal Gemini Omni Flash v1.1 output-second list estimate without reference or source-video inputs.'
-        : 'Reference and source-derived edit duration billing remains unpriced for managed quotes.',
+        : 'Reference and source-derived edit duration billing uses bounded managed reservations.',
     },
     source: source(
       `https://fal.ai/models/${upstream}/api`,
@@ -2309,12 +2311,12 @@ route(
       resolution,
       unit: 'output-second' as const,
       usdMicros: [80_000, 140_000, 250_000][index]!,
-      note: 'Text-only Grok Imagine Video 1.5 output list estimate. Input frames and reference images add $0.01 each and remain outside this output-only rate. Settled billing uses valid provider-reported usage ticks when present.',
+      note: 'Text-only Grok Imagine Video 1.5 output list estimate. Input frames and reference images add $0.01 each in bounded managed quotes. Settled billing uses valid provider-reported usage ticks when present.',
     })),
     pricingSource: {
       url: 'https://docs.x.ai/developers/pricing#imagine-api',
       checkedAt: '2026-11-03',
-      note: 'Exact Video 1.5 text-to-video output-second tariff without input media. Image-to-video and reference-to-video incur additional per-image input charges and remain unpriced. The global media endpoint does not establish an inference/storage region.',
+      note: 'Exact Video 1.5 text-to-video output-second tariff without input media. Image-to-video and reference-to-video add $0.01 per input image in bounded managed quotes. The global media endpoint does not establish an inference/storage region.',
     },
   },
 );
@@ -2348,7 +2350,7 @@ for (const operation of ['text-to-video', 'image-to-video', 'reference-to-video'
       checkedAt: '2026-11-13',
       note: priced
         ? 'Exact fal Grok Imagine Video 1.5 text-to-video output-second tariff without input media.'
-        : 'Input frames and reference images add $0.01 each and remain outside flat output-second quoting.',
+        : 'Input frames and reference images add $0.01 each, included in bounded managed quotes.',
     },
     source: source(
       `https://fal.ai/models/${upstream}/api`,
@@ -2371,12 +2373,12 @@ route(
       resolution,
       unit: 'output-second' as const,
       usdMicros: [20_000, 30_000, 140_000][index]!,
-      note: 'Text-only Grok Imagine Video 1.5 Lite output list estimate (1080p is upscaled). Input frames add $0.01 each and remain outside this output-only rate. Settled billing uses valid provider-reported usage ticks when present.',
+      note: 'Text-only Grok Imagine Video 1.5 Lite output list estimate (1080p is upscaled). Input frames add $0.01 each in bounded managed quotes. Settled billing uses valid provider-reported usage ticks when present.',
     })),
     pricingSource: {
       url: 'https://docs.x.ai/developers/pricing#imagine-api',
       checkedAt: '2026-11-03',
-      note: 'Exact Video 1.5 Lite text-to-video output-second tariff without input media. Image-to-video incurs an additional input-image charge and remains unpriced. The global media endpoint does not establish an inference/storage region.',
+      note: 'Exact Video 1.5 Lite text-to-video output-second tariff without input media. Image-to-video adds $0.01 per input image in bounded managed quotes. The global media endpoint does not establish an inference/storage region.',
     },
   },
 );
@@ -2408,7 +2410,7 @@ for (const operation of ['text-to-video', 'image-to-video'] as const) {
       checkedAt: '2026-11-13',
       note: priced
         ? 'Exact fal Grok Imagine Video 1.5 Lite text-to-video output-second tariff without input media.'
-        : 'Image-to-video adds $0.01 per input image and remains unpriced.',
+        : 'Image-to-video adds $0.01 per input image, included in bounded managed quotes.',
     },
     source: source(
       `https://fal.ai/models/${upstream}/api`,
@@ -2435,7 +2437,7 @@ route(
     },
     source: source(
       'https://docs.x.ai/developers/model-capabilities/video/overview',
-      'Official xAI Grok Imagine Video edit/extend API (/v1/videos/edits, /v1/videos/extensions). Hosted BYOK live-verified on 2026-11-27 for 720p 3s source-video video-edit; video-extend and managed quoting remain unverified/unpriced.',
+      'Official xAI Grok Imagine Video edit/extend API (/v1/videos/edits, /v1/videos/extensions). Hosted BYOK live-verified on 2026-11-27 for 720p 3s source-video video-edit; video-extend remains documented and managed quotes use bounded duration reservations.',
       '2026-11-27',
     ),
   },
@@ -2460,7 +2462,7 @@ for (const [operation, suffix, minDuration, maxDuration] of [
     pricingSource: {
       url: `https://fal.ai/models/${upstream}`,
       checkedAt: '2026-11-13',
-      note: 'Source-video duration incurs $0.01 per input second in addition to output-second rates; remains unpriced for managed quotes.',
+      note: 'Source-video duration incurs $0.01 per input second in addition to output-second rates; managed quotes reserve a conservative bound tightened when sourceVideo duration is known.',
     },
     source: source(
       `https://fal.ai/models/${upstream}/api`,
@@ -2527,7 +2529,7 @@ route(
         ),
         pricingSource: source(
           'https://ai.google.dev/gemini-api/docs/pricing#gemini-nano-banana-3',
-          'Standard Gemini Developer API token pricing ($1.50/1M input, $7.50/1M text/thinking output, $30/1M image output: 2K $0.0504, 4K $0.1134, 8K $0.3402 image-output component). Direct upsampling remains unpriced for managed quotes.',
+          'Standard Gemini Developer API token pricing ($1.50/1M input, $7.50/1M text/thinking output, $30/1M image output: 2K $0.0504, 4K $0.1134, 8K $0.3402 image-output component). Direct upsampling uses bounded max-token managed reservations.',
           nanoBanana3CheckedAt,
         ),
         publishedPricing: {
@@ -2538,7 +2540,7 @@ route(
             checkedAt: nanoBanana3CheckedAt,
           },
           conditions: [
-            'Direct upsampling supports 2K (1,680 tokens / $0.0504), 4K (3,780 tokens / $0.1134), and 8K (11,340 tokens / $0.3402) image-output components; input image tokens add cost and upsampling remains unpriced for managed quotes.',
+            'Direct upsampling supports 2K (1,680 tokens / $0.0504), 4K (3,780 tokens / $0.1134), and 8K (11,340 tokens / $0.3402) image-output components; input image tokens add cost and upsampling uses bounded max-token managed reservations.',
             'No region-specific tariff or inference/storage residency was verified.',
           ],
           outputRates: [
@@ -2572,7 +2574,7 @@ route(
     },
     pricingSource: source(
       'https://ai.google.dev/gemini-api/docs/pricing#gemini-nano-banana-3',
-      'Standard Gemini Developer API token pricing ($1.50/1M input, $7.50/1M text/thinking output, $30/1M image output: 1K 1,120 / $0.0336, 2K 1,680 / $0.0504, 4K 3,780 / $0.1134, 8K 11,340 / $0.3402). Single-output text-to-image without grounding uses a bounded max-token reservation; edits and upsampling remain unpriced.',
+      'Standard Gemini Developer API token pricing ($1.50/1M input, $7.50/1M text/thinking output, $30/1M image output: 1K 1,120 / $0.0336, 2K 1,680 / $0.0504, 4K 3,780 / $0.1134, 8K 11,340 / $0.3402). Managed quotes reserve a bounded max-token ceiling across text-to-image, edits, and upsampling and settle exact usage.',
       nanoBanana3CheckedAt,
     ),
     source: source(
@@ -2683,12 +2685,12 @@ route(
       resolution,
       unit: 'image' as const,
       usdMicros: [40_000, 60_000][index]!,
-      note: 'One text-generated Grok Imagine Image 2.0 output at low quality (the adapter default). Auto/medium quality, 1.5K, editing and input media require separate qualified pricing. This list estimate is not a settled charge or provider charge ceiling.',
+      note: 'One text-generated Grok Imagine Image 2.0 output at low quality (the adapter default). Auto/medium quality and image editing (+$0.01 per input image) use bounded managed reservations (1.5K is unsupported by the direct xAI adapter). This list estimate is not a settled charge or provider charge ceiling.',
     })),
     pricingSource: {
       url: 'https://docs.x.ai/developers/pricing#imagine-api',
       checkedAt: '2026-11-03',
-      note: 'Exact Image 2.0 low-quality 1K/2K text-to-image output tariff, one image without media input. The global media endpoint does not establish an inference/storage region. No edit or medium/auto-quality image price is qualified here.',
+      note: 'Exact Image 2.0 low-quality 1K/2K text-to-image output tariff, one image without media input; auto/medium quality and image edits (+$0.01/input) use bounded managed quotes settled against xAI usage ticks. The global media endpoint does not establish an inference/storage region.',
     },
   },
 );
@@ -2699,7 +2701,7 @@ for (const [modelId, upstream, docUrl, resolutions, prices, pricingNote] of [
     'https://docs.byteplus.com/en/docs/modelark/image-generation-api',
     ['1K', '1.5K', '2K'],
     [20_000, 20_000, 35_000],
-    'Single-image text-to-image list tariff: up to 2.60MP $0.02; 2K tier $0.035. Image editing adds $0.008 per input image and remains outside flat output-only quoting.',
+    'Single-image text-to-image list tariff: up to 2.60MP $0.02; 2K tier $0.035. Image editing adds $0.008 per input image in bounded managed quotes.',
   ],
   [
     'bytedance/seedream-5.0-pro',
@@ -2707,7 +2709,7 @@ for (const [modelId, upstream, docUrl, resolutions, prices, pricingNote] of [
     'https://docs.byteplus.com/en/docs/modelark/seedream-5-0-pro',
     ['1K', '1.5K', '2K'],
     [45_000, 45_000, 90_000],
-    'Single-image text-to-image list tariff: up to 2.61MP $0.045; higher-resolution 2K tier $0.09. Multi-image inputs and layer decomposition require separate pricing.',
+    'Single-image text-to-image list tariff: up to 2.61MP $0.045; higher-resolution 2K tier $0.09. Multi-image inputs (+$0.003/input) and layer decomposition use bounded managed quotes.',
   ],
   [
     'bytedance/seedream-5.0-flash',
@@ -2799,7 +2801,7 @@ route(
     },
     source: source(
       'https://replicate.com/bytedance/seedream-5-pro/readme',
-      'Replicate API (bytedance/seedream-5-pro); hosted BYOK live-verified on 2026-11-27 for 1K 1:1 PNG text-to-image; image editing, 2K and managed pricing remain documented/unpriced.',
+      'Replicate API (bytedance/seedream-5-pro); hosted BYOK live-verified on 2026-11-27 for 1K 1:1 PNG text-to-image; image editing and 2K remain documented with bounded managed reservations.',
       '2026-11-27',
     ),
   },
@@ -2812,7 +2814,7 @@ for (const [modelId, prefix, resolutions, t2iPrices, priceNote] of [
     'bytedance/seedream/v5.5',
     ['1K', '1.5K', '2K'],
     [30_000, 30_000, 40_500],
-    'Exact fal Seedream v5.5 text-to-image list tariff ($0.03 up to 2.61MP, $0.0405 at 2K). Image editing adds $0.012 per input image per output and remains unpriced.',
+    'Exact fal Seedream v5.5 text-to-image list tariff ($0.03 up to 2.61MP, $0.0405 at 2K). Image editing adds $0.012 per input image per output in bounded managed quotes.',
   ],
   ['bytedance/seedream-5.0-flash', 'bytedance/seedream/v5/flash', ['1K', '1.5K', '2K'], null, null],
   [
@@ -2855,7 +2857,7 @@ for (const [modelId, prefix, resolutions, t2iPrices, priceNote] of [
     'xai/grok-imagine-image/v2.0',
     ['1K', '1.5K', '2K'],
     [40_000, 50_000, 60_000],
-    'Exact fal Grok Imagine Image 2.0 single-output low-quality text-to-image tariff. Medium/auto quality and image edits carry additional charges and remain unpriced.',
+    'Exact fal Grok Imagine Image 2.0 single-output low-quality text-to-image tariff. Medium/auto quality and image edits use bounded managed reservations.',
   ],
   [
     'fal/qwen-image-3',
@@ -2949,7 +2951,7 @@ for (const [modelId, prefix, resolutions, oneKPrice] of [
         ? {
             url: `https://fal.ai/models/${upstream}`,
             checkedAt: '2026-11-14',
-            note: `Exact fal 1K text-to-image list tariff ($${(oneKPrice / 1_000_000).toFixed(2)} per image without search grounding); other resolution tiers and edits remain unpriced.`,
+            note: `Exact fal 1K text-to-image list tariff ($${(oneKPrice / 1_000_000).toFixed(2)} per image without search grounding); other resolution tiers, grounding, high thinking, and edits use bounded managed reservations.`,
           }
         : unknownPrice(`https://fal.ai/models/${upstream}`),
       source: source(
@@ -3056,7 +3058,7 @@ route(
     })),
     pricingSource: source(
       'https://docs.bfl.ai/quick_start/pricing',
-      'Official BFL FLUX 3 Image text-to-image list tariff ($0.041/$0.048/$0.07/$0.10/$0.607 across 768sq–4K; 1 credit = $0.01). Multi-reference edits and custom dimensions remain unpriced for managed quotes.',
+      'Official BFL FLUX 3 Image text-to-image list tariff ($0.041/$0.048/$0.07/$0.10/$0.607 across 768sq–4K; 1 credit = $0.01). Multi-reference edits and custom dimensions use bounded managed reservations.',
       officialCheckedAt,
     ),
     source: source(
@@ -3099,7 +3101,7 @@ route(
     })),
     pricingSource: source(
       'https://docs.bfl.ai/quick_start/pricing',
-      'Official BFL FLUX 3 Image Klein text-to-image list tariff ($0.008/$0.009/$0.011/$0.014/$0.036 across 768sq–4K; 1 credit = $0.01). Multi-reference edits and custom dimensions remain unpriced for managed quotes.',
+      'Official BFL FLUX 3 Image Klein text-to-image list tariff ($0.008/$0.009/$0.011/$0.014/$0.036 across 768sq–4K; 1 credit = $0.01). Multi-reference edits and custom dimensions use bounded managed reservations.',
       officialCheckedAt,
     ),
     source: source(
@@ -3264,7 +3266,7 @@ for (const [operation, slug, note] of [
     rates: [],
     pricingSource: source(
       `https://dev.pika.art/models/${upstream}`,
-      'Token-billed at $1.50/1M input, $7.50/1M text/thinking output, and $30/1M image output (settled against authoritative Pika billing.charge_micro_usd). Single-output text-to-image uses a bounded max-token reservation; image editing remains unpriced.',
+      'Token-billed at $1.50/1M input, $7.50/1M text/thinking output, and $30/1M image output (settled against authoritative Pika billing.charge_micro_usd). Managed quotes reserve a bounded max-token ceiling for both text-to-image and image editing.',
       nanoBanana3CheckedAt,
     ),
     source: source(`https://dev.pika.art/models/${upstream}/api`, note, nanoBanana3CheckedAt),
@@ -3300,7 +3302,7 @@ route(
     },
     pricingSource: source(
       'https://replicate.com/google/nano-banana-3',
-      'Published Replicate flat per-output-image rates ($0.0336 at 1K, $0.0504 at 2K, $0.1134 at 4K, $0.3402 at 8K); managed billing remains unpriced because Replicate predictions do not expose authoritative settlement cost, while BYOK execution is live-verified.',
+      'Published Replicate flat per-output-image rates ($0.0336 at 1K, $0.0504 at 2K, $0.1134 at 4K, $0.3402 at 8K); managed billing uses these published per-image list rates with verified-delivery fallback settlement alongside live-verified BYOK support.',
       nanoBanana3CheckedAt,
     ),
     source: source(
@@ -3553,7 +3555,7 @@ for (const region of regionalDefinitions) {
           operation: 'text-to-image',
           unit: 'image',
           usdMicros: prices[index]!,
-          note: `${region.name} Model Studio standard output price for text-only generation. Image inputs, edits, exact sizes and thinking modes remain unqualified.`,
+          note: `${region.name} Model Studio standard output price for text-only generation. Image inputs, edits, exact sizes and thinking modes use bounded managed quotes.`,
         })),
         pricingSource: {
           url: 'https://www.alibabacloud.com/help/en/model-studio/billing-for-model-studio',

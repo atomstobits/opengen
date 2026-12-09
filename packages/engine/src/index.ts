@@ -69,6 +69,7 @@ import {
   buildPricingEstimate,
   catalog as defaultCatalog,
   planGeneration as defaultPlanGeneration,
+  type InputMediaHints,
 } from '@media-router/catalog';
 import {
   defaultGenerationWebhookEvents,
@@ -151,6 +152,7 @@ export * from './activity.js';
 export * from './notifications.js';
 export * from './owned-output-access.js';
 export * from './owned-assets.js';
+export { inspectInputVideoDurationSeconds } from './input-media.js';
 export * from './vault.js';
 export * from './public-network.js';
 export * from './webhook-jwks.js';
@@ -416,7 +418,11 @@ export interface EngineOptions {
   notificationEmailPort?: NotificationEmailPort | ((pool: Pool) => NotificationEmailPort);
   planGeneration?: (
     input: GenerateInput,
-    options: { executableRouteIds: string[]; metrics?: RouteMetrics[] },
+    options: {
+      executableRouteIds: string[];
+      metrics?: RouteMetrics[];
+      inputMedia?: InputMediaHints;
+    },
   ) => GenerationPlan;
   pollIntervalMs?: number;
   leaseMs?: number;
@@ -1969,9 +1975,51 @@ export class Engine {
     return { ...input, input: args };
   }
 
+  private inputMediaHintsFromManifest(
+    manifest: readonly import('./owned-assets.js').InputManifestEntry[] | null | undefined,
+  ): InputMediaHints | undefined {
+    if (!manifest?.length) return undefined;
+    let sourceVideoDurationSeconds: number | null | undefined;
+    const referenceVideoDurationsSeconds: Array<number | null> = [];
+    const elementVideoDurationsSeconds: Array<number | null> = [];
+    for (const entry of manifest) {
+      if (entry.type !== 'video') continue;
+      const duration =
+        typeof entry.durationSeconds === 'number' &&
+        Number.isFinite(entry.durationSeconds) &&
+        entry.durationSeconds > 0
+          ? entry.durationSeconds
+          : null;
+      if (entry.path === 'sourceVideo') {
+        sourceVideoDurationSeconds = duration;
+      } else if (/^references\[\d+\]\.asset$/.test(entry.path)) {
+        referenceVideoDurationsSeconds.push(duration);
+      } else if (/^elements\[\d+\]\.video$/.test(entry.path)) {
+        elementVideoDurationsSeconds.push(duration);
+      }
+    }
+    if (
+      sourceVideoDurationSeconds === undefined &&
+      referenceVideoDurationsSeconds.length === 0 &&
+      elementVideoDurationsSeconds.length === 0
+    ) {
+      return undefined;
+    }
+    return {
+      ...(sourceVideoDurationSeconds !== undefined ? { sourceVideoDurationSeconds } : {}),
+      ...(referenceVideoDurationsSeconds.length > 0 ? { referenceVideoDurationsSeconds } : {}),
+      ...(elementVideoDurationsSeconds.length > 0 ? { elementVideoDurationsSeconds } : {}),
+    };
+  }
+
   private generationPlan(
     input: GenerateInput,
-    options: { executableRouteIds: string[]; metrics?: RouteMetrics[]; scopeInput?: GenerateInput },
+    options: {
+      executableRouteIds: string[];
+      metrics?: RouteMetrics[];
+      scopeInput?: GenerateInput;
+      inputMedia?: InputMediaHints;
+    },
   ) {
     const scopeInput =
       this.executionScope.profile === 'unrestricted'
@@ -1986,12 +2034,19 @@ export class Engine {
           });
     const planFn = (
       request: GenerateInput,
-      planOptions?: { executableRouteIds?: string[]; metrics?: RouteMetrics[] },
-    ) =>
-      this.planRequest(request, {
+      planOptions?: {
+        executableRouteIds?: string[];
+        metrics?: RouteMetrics[];
+        inputMedia?: InputMediaHints;
+      },
+    ) => {
+      const inputMedia = planOptions?.inputMedia ?? options.inputMedia;
+      return this.planRequest(request, {
         ...planOptions,
         executableRouteIds: planOptions?.executableRouteIds ?? [],
+        ...(inputMedia ? { inputMedia } : {}),
       });
+    };
     const result = this.commercialHooks?.applyPlanFee
       ? this.commercialHooks.applyPlanFee(input, { ...options, executableRouteIds: ids }, planFn)
       : (() => {
@@ -2029,6 +2084,7 @@ export class Engine {
       executableRouteIds?: string[];
       metrics?: RouteMetrics[];
       scopeInput?: GenerateInput;
+      inputMedia?: InputMediaHints;
     } = {},
   ): GenerationPlan {
     return this.generationPlan(input, {
@@ -2427,10 +2483,12 @@ export class Engine {
     await this.assertLegacyCapacityReconciled(client);
     if (await (this.commercialHooks?.hasActiveBillingHold(client, workspaceId) ?? false))
       throw new EngineError('billing_hold', 'Billing needs review before new generation.', 409);
+    const inputMedia = this.inputMediaHintsFromManifest(frozenPreparation.manifest);
     const { plan, snapshot } = this.generationPlan(prepared, {
       executableRouteIds,
       metrics,
       scopeInput: storedInput,
+      ...(inputMedia ? { inputMedia } : {}),
     });
     const candidate = plan.candidates.find(
       (value) =>
@@ -3862,10 +3920,27 @@ export class Engine {
       return true;
     }
     if (!isListedPriceFallbackRoute(row.route_snapshot, row.deployment_snapshot)) return false;
+    let fallbackInputMedia: InputMediaHints | undefined;
+    try {
+      await client.query('SAVEPOINT fallback_input_media');
+      const prep = await client.query<{
+        manifest: import('./owned-assets.js').InputManifestEntry[] | null;
+      }>('SELECT manifest FROM mr_input_preparations WHERE workspace_id=$1 AND job_id=$2 LIMIT 1', [
+        row.workspace_id,
+        row.id,
+      ]);
+      await client.query('RELEASE SAVEPOINT fallback_input_media');
+      fallbackInputMedia = this.inputMediaHintsFromManifest(prep.rows[0]?.manifest);
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT fallback_input_media').catch(() => {});
+      await client.query('RELEASE SAVEPOINT fallback_input_media').catch(() => {});
+      fallbackInputMedia = undefined;
+    }
     const fallback = listedPriceFallbackQuote(
       row.route_snapshot,
       row.input,
       row.deployment_snapshot,
+      fallbackInputMedia ? { inputMedia: fallbackInputMedia } : undefined,
     );
     if (!fallback) return false;
     // Never bypass aged-cost-relief's verified-upstream-cost settlement guard.

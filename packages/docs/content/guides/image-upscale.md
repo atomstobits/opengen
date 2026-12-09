@@ -17,14 +17,14 @@ agentPrompt: |
 keywords: [image-upscale API, Clarity Upscaler API, AI image upscaling, megapixel pricing, OpenGen]
 schemaType: HowTo
 supportedOperation: image-upscale
-reviewedAt: 2026-12-02
+reviewedAt: 2026-12-08
 mcpTopic: generation
 ---
 
 OpenGen separates detail-preserving upscaling into its own `image-upscale` operation so clients can specify numeric `scale` factors and optional creativity `strength` without overloading general image-edit schemas.
 
 > [!NOTE]
-> Verify route executability before promising a live run. In the current catalog snapshot, `fal-undisclosed/clarity-clarity-upscaler` is registered with `status: "documented"` and no active execution adapter (comparison-only), while [Nano Banana 3](/google/nano-banana-3) (`google/nano-banana-3`) supports resolution-tier direct upsampling (`2K`, `4K`, or `8K`) on Google and fal (both routes are live-verified for `1K` `text-to-image`, while `image-upscale` remains documented and unpriced for managed quotes). Always inspect `GET /v1/models/{provider}/{model}?operation=image-upscale` and `workspaceEligibility` from `POST /v1/pricing/estimate`.
+> Verify route executability before promising a live run. In the current catalog snapshot, `fal-undisclosed/clarity-clarity-upscaler` is registered with `status: "documented"` and no active execution adapter (comparison-only), whereas [Nano Banana 3](/google/nano-banana-3) (`google/nano-banana-3`) supports executable resolution-tier direct upsampling (`2K`, `4K`, or `8K`) on Google and fal (both routes are live-verified for `1K` `text-to-image`, while `image-upscale` remains `documented` with both `"billing": "managed"` bounded max-token reservations — settled against authoritative provider usage when reported, or the bounded listed quote on verified delivery when provider billing is unavailable — and `"billing": "byok"`). Always inspect `GET /v1/models/{provider}/{model}?operation=image-upscale` and `workspaceEligibility` from `POST /v1/pricing/estimate`.
 
 ## 1. Inspect the upscaler schema and pricing
 
@@ -160,7 +160,7 @@ opengen upload /absolute/path/product-shot.png --media-type image/png
 
 ## 3. Estimate route eligibility before submitting
 
-Run `POST /v1/pricing/estimate` first to validate the canonical request and check `workspaceEligibility`. Because megapixel billing scales with the source image's actual pixel area (`width * height * scale^2`), managed `image-upscale` quotes are currently comparison-only (`selectedRouteId: null`); once an execution adapter is enabled on your gateway, use `"billing": "byok"` with your connected provider credential (omitting `maxCostMicros`, since OpenGen cannot cap direct BYOK provider charges).
+Run `POST /v1/pricing/estimate` first to validate the canonical request and check `workspaceEligibility`. `clarity/clarity-upscaler` is currently comparison-only because no execution adapter is registered for megapixel-scaled upscaling yet (for live managed or BYOK upsampling today, use `google/nano-banana-3` with `operation: "image-upscale"` and `resolution: "2K" | "4K" | "8K"`).
 
 ```bash tab="cURL"
 set -eu

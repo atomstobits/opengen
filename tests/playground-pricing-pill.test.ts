@@ -145,10 +145,11 @@ describe('Live Cost & Savings Pill (catalog-derived only)', () => {
   });
 
   it('reports unpriced mode cleanly when planGeneration returns null estimate', () => {
+    // Auto-duration Wan 3.0 now returns a bounded managed quote rather than null
     const wanRoutes = catalog.routes.filter(
       (route) => route.modelId === 'alibaba/wan-3.0' && route.status !== 'retired',
     );
-    const summary = computePlaygroundCostSummary({
+    const wanAutoSummary = computePlaygroundCostSummary({
       modelId: 'alibaba/wan-3.0',
       operation: 'text-to-video',
       routes: wanRoutes,
@@ -160,18 +161,41 @@ describe('Live Cost & Savings Pill (catalog-derived only)', () => {
       },
       catalog,
     });
+    expect(wanAutoSummary.estimatedCostMicros).toBeGreaterThan(0);
+
+    // A genuinely unpriced comparison-only route (e.g. Runway Seedance 2.5 with unknown rates) renders Unpriced mode cleanly
+    const unpricedRoutes = catalog.routes.filter(
+      (route) => route.id === 'runway-undisclosed/bytedance-seedance-2.5',
+    );
+    const summary = computePlaygroundCostSummary({
+      modelId: 'bytedance/seedance-2.5',
+      operation: 'text-to-video',
+      routes: unpricedRoutes,
+      route: unpricedRoutes[0],
+      input: {
+        prompt: 'Unpriced comparison route test',
+        resolution: '720p',
+        duration: 5,
+        aspectRatio: '16:9',
+      },
+      catalog,
+    });
     expect(summary.estimatedCostMicros).toBeNull();
     expect(summary.savingsPercent).toBeNull();
 
-    const model = catalog.models.find((m) => m.id === 'alibaba/wan-3.0')!;
-    const draft = initialPlaygroundRequest(model, wanRoutes, undefined, 'text-to-video');
-    draft.input.prompt = 'Thinking mode test';
-    draft.input.duration = 'auto';
+    const model = catalog.models.find((m) => m.id === 'bytedance/seedance-2.5')!;
+    const draft = initialPlaygroundRequest(
+      model,
+      unpricedRoutes,
+      'runway-undisclosed/bytedance-seedance-2.5',
+      'text-to-video',
+    );
+    draft.input.prompt = 'Unpriced comparison route test';
     const html = renderToStaticMarkup(
       createElement(PlaygroundPricing, {
         catalog,
         model,
-        routes: wanRoutes,
+        routes: unpricedRoutes,
         draft,
         job: null,
         readiness: 'Ready',
@@ -368,16 +392,17 @@ describe('Compare Cheapest vs. Fastest route resolution', () => {
 
   it('pairs single-route T2I model with fastest catalog text-to-image route when telemetry exists', () => {
     const routes = catalog.routes.filter(
-      (route) => route.modelId === 'bfl/flux-3-klein' && route.status !== 'retired',
+      (route) => route.modelId === 'fal/qwen-image-3' && route.status !== 'retired',
     );
+    expect(routes).toHaveLength(1);
     const metrics: RouteMetrics[] = [
-      makeMetric('bfl-undisclosed/bfl-flux-3-klein', 3200, 9),
+      makeMetric('fal-undisclosed/fal-qwen-image-3', 3200, 9),
       makeMetric('byteplus-modelark-ap-southeast-1/bytedance-seedream-5.0-flash', 950, 20),
       makeMetric('fal-undisclosed/bytedance-seedream-5.5', 1500, 15),
     ];
 
     const resolved = resolveCompareCheapestVsFastest({
-      modelId: 'bfl/flux-3-klein',
+      modelId: 'fal/qwen-image-3',
       operation: 'text-to-image',
       routes,
       metrics,
@@ -386,7 +411,7 @@ describe('Compare Cheapest vs. Fastest route resolution', () => {
     });
     expect(resolved.available).toBe(true);
     expect(resolved.mode).toBe('fastest');
-    expect(resolved.cheapestRouteId).toBe('bfl-undisclosed/bfl-flux-3-klein');
+    expect(resolved.cheapestRouteId).toBe('fal-undisclosed/fal-qwen-image-3');
     expect(resolved.fastestRouteId).toBe(
       'byteplus-modelark-ap-southeast-1/bytedance-seedream-5.0-flash',
     );
