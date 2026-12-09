@@ -28,6 +28,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "catalog:check": "tsx scripts/check-catalog.ts",
+    "pricing:audit": "tsx scripts/audit-provider-pricing.ts",
     "docs:build": "node scripts/build-docs.mjs",
     "docs:check": "node scripts/build-docs.mjs --check",
     "cli": "tsx apps/cli/src/index.ts",

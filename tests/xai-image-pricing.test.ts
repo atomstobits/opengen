@@ -28,7 +28,7 @@ describe('xAI Image 2.0 single-output low-quality tariff', () => {
       expect(result.reservationMicros).toBe(cost);
       expect(result.candidates[0]!.source).toMatchObject({
         url: 'https://docs.x.ai/developers/pricing#imagine-api',
-        checkedAt: '2026-11-03',
+        checkedAt: '2026-12-09',
       });
     }
   });

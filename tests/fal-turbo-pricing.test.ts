@@ -26,9 +26,9 @@ describe('fal H3 Max Turbo scoped standard tariff', () => {
       expect(result.reservationMicros).toBe(cost);
       expect(result.candidates[0]).toMatchObject({
         estimatedCostMicros: cost,
-        source: { checkedAt: '2026-11-03' },
+        source: { checkedAt: '2026-12-09' },
       });
-      expect(result.candidates[0]!.notices.join(' ')).toContain('November 1–15, 2026');
+      expect(result.candidates[0]!.notices.join(' ')).toContain('Standard list estimate');
       expect(result.candidates[0]!.notices.join(' ')).toContain('0.7 seconds longer');
     },
   );
