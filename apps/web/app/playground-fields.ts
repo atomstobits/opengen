@@ -438,6 +438,14 @@ function routeSupportsField(
       return false;
     }
     if (
+      field === 'outputFormat' &&
+      route.adapter === 'replicate' &&
+      args.outputFormat === 'png' &&
+      args.background !== 'transparent'
+    ) {
+      return false;
+    }
+    if (
       field === 'count' &&
       (args.count ?? 1) !== 1 &&
       (route.adapter === 'google' || route.adapter === 'pika' || route.adapter === 'replicate')

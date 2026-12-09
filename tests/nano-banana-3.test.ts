@@ -91,7 +91,14 @@ describe('Google Nano Banana 3 onboarding (catalog, contracts, pricing, adapters
       'pika-undisclosed/google-nano-banana-3',
       'replicate-undisclosed/google-nano-banana-3',
     ]);
-    expect(routes.every((r) => r.status === 'documented')).toBe(true);
+    for (const r of routes) {
+      expect(r.status).toBe('live-verified');
+      expect(r.liveVerification).toEqual({
+        checkedAt: '2026-12-09',
+        operation: 'text-to-image',
+        resolution: '1K',
+      });
+    }
 
     const googleRoute = getRoute('google-undisclosed/google-nano-banana-3')!;
     expect(googleRoute.operations).toEqual(['text-to-image', 'image-edit', 'image-upscale']);
@@ -761,7 +768,7 @@ describe('Google Nano Banana 3 onboarding (catalog, contracts, pricing, adapters
     const deployment = catalog.deployments.find((d) => d.id === route.deploymentId)!;
     expect(adapter.isConfigured(route, deployment)).toBe(true);
 
-    // Reject medium thinking, opaque background, extreme 1:4 ratio, and webp
+    // Reject medium thinking, opaque background, extreme 1:4 ratio, webp, and non-transparent PNG
     expect(
       adapter.preflight(
         adapterContext('replicate-undisclosed/google-nano-banana-3', 'text-to-image', {
@@ -786,6 +793,52 @@ describe('Google Nano Banana 3 onboarding (catalog, contracts, pricing, adapters
         }),
       ),
     ).toMatch(/aspect ratio/i);
+    expect(
+      adapter.preflight(
+        adapterContext('replicate-undisclosed/google-nano-banana-3', 'text-to-image', {
+          prompt: 'Test',
+          outputFormat: 'png',
+        }),
+      ),
+    ).toMatch(/JPEG bytes for non-transparent PNG/i);
+    expect(
+      validateRouteInput(
+        parseGenerationRequest({
+          modelId: 'google/nano-banana-3',
+          operation: 'text-to-image',
+          input: { prompt: 'Test', outputFormat: 'png' },
+        }),
+        route,
+      ).map((i) => i.field),
+    ).toContain('input.outputFormat');
+
+    // Omitted outputFormat without transparent background defaults to Replicate's jpg / image/jpeg
+    const defaultJpgCtx = adapterContext(
+      'replicate-undisclosed/google-nano-banana-3',
+      'text-to-image',
+      {
+        prompt: 'Notebook study',
+        resolution: '1K',
+        thinkingLevel: 'minimal',
+      },
+    );
+    await adapter.submit(defaultJpgCtx);
+    expect(calls[0]).toEqual({
+      url: 'https://api.replicate.com/v1/models/google/nano-banana-3/predictions',
+      body: {
+        input: {
+          prompt: 'Notebook study',
+          resolution: '1K',
+          aspect_ratio: '1:1',
+          output_format: 'jpg',
+          thinking_level: 'minimal',
+          transparent_background: false,
+        },
+      },
+    });
+    const polledDefaultJpg = await adapter.poll({ ...defaultJpgCtx, upstreamId: 'pred_nb3_jpg' });
+    expect(polledDefaultJpg.status).toBe('succeeded');
+    expect(polledDefaultJpg.outputs?.[0]?.mediaType).toBe('image/jpeg');
 
     // Valid 8K transparent PNG text-to-image
     const t2iCtx = adapterContext('replicate-undisclosed/google-nano-banana-3', 'text-to-image', {
@@ -798,7 +851,7 @@ describe('Google Nano Banana 3 onboarding (catalog, contracts, pricing, adapters
     });
     const sub = await adapter.submit(t2iCtx);
     expect(sub.upstreamId).toBe('pred_nb3_1');
-    expect(calls[0]).toEqual({
+    expect(calls[2]).toEqual({
       url: 'https://api.replicate.com/v1/models/google/nano-banana-3/predictions',
       body: {
         input: {
@@ -826,7 +879,7 @@ describe('Google Nano Banana 3 onboarding (catalog, contracts, pricing, adapters
       thinkingLevel: 'minimal',
     });
     await adapter.submit(editCtx);
-    expect(calls[2]).toEqual({
+    expect(calls[4]).toEqual({
       url: 'https://api.replicate.com/v1/models/google/nano-banana-3/predictions',
       body: {
         input: {
@@ -869,10 +922,15 @@ describe('Google Nano Banana 3 onboarding (catalog, contracts, pricing, adapters
       modelId: 'google/nano-banana-3',
       operation: 'text-to-image',
       routes: catalog.routes,
-      args: { thinkingLevel: 'medium' },
+      args: { thinkingLevel: 'medium', outputFormat: 'png' },
     });
     expect(compat.totalEligible).toBe(4);
     expect(compat.byField.thinkingLevel?.supportedRouteIds).toEqual([
+      'google-undisclosed/google-nano-banana-3',
+      'fal-undisclosed/google-nano-banana-3',
+      'pika-undisclosed/google-nano-banana-3',
+    ]);
+    expect(compat.byField.outputFormat?.supportedRouteIds).toEqual([
       'google-undisclosed/google-nano-banana-3',
       'fal-undisclosed/google-nano-banana-3',
       'pika-undisclosed/google-nano-banana-3',

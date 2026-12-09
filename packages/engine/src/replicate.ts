@@ -43,6 +43,11 @@ const nanoBanana3Ratios = new Set([
   '21:9',
 ]);
 
+function nanoBanana3OutputFormat(args: GenerationArguments): 'jpeg' | 'png' {
+  if (args.outputFormat === 'jpeg' || args.outputFormat === 'png') return args.outputFormat;
+  return args.background === 'transparent' ? 'png' : 'jpeg';
+}
+
 /** Exact public model schemas, never an arbitrary Replicate model/input proxy. */
 export function createReplicateAdapter(
   options: {
@@ -180,6 +185,8 @@ export function createReplicateAdapter(
         return 'Replicate Nano Banana 3 supports 1K, 2K, 4K, and 8K resolution.';
       if (args.outputFormat !== undefined && !['png', 'jpeg'].includes(args.outputFormat))
         return 'Replicate Nano Banana 3 supports PNG and JPEG output only.';
+      if (args.outputFormat === 'png' && args.background !== 'transparent')
+        return 'Replicate Nano Banana 3 currently delivers JPEG bytes for non-transparent PNG requests; use outputFormat "jpeg" or route opaque PNG through Google, fal, or Pika.';
       if (args.thinkingLevel !== undefined && !['minimal', 'high'].includes(args.thinkingLevel))
         return 'Replicate Nano Banana 3 supports minimal or high thinkingLevel only.';
       if (args.background !== undefined && !['auto', 'transparent'].includes(args.background))
@@ -274,7 +281,7 @@ export function createReplicateAdapter(
                       ? 'match_input_image'
                       : (args.aspectRatio ??
                         (input.operation === 'image-edit' ? 'match_input_image' : '1:1')),
-                  output_format: (args.outputFormat ?? 'png') === 'jpeg' ? 'jpg' : 'png',
+                  output_format: nanoBanana3OutputFormat(args) === 'jpeg' ? 'jpg' : 'png',
                   thinking_level: args.thinkingLevel ?? 'high',
                   transparent_background: args.background === 'transparent',
                   ...(input.operation === 'image-edit' ? { image_input: references } : {}),
@@ -341,7 +348,7 @@ export function createReplicateAdapter(
         throw new Error('Unrecognized Replicate output host. Credentials were not sent.');
       const mediaType = video
         ? 'video/mp4'
-        : isNanoBanana3 && context.input.input.outputFormat === 'jpeg'
+        : isNanoBanana3 && nanoBanana3OutputFormat(context.input.input) === 'jpeg'
           ? 'image/jpeg'
           : 'image/png';
       // Persist this private host-checked descriptor before authenticated download. Recovery
