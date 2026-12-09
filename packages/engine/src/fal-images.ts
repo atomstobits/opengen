@@ -19,7 +19,7 @@ interface FalImageEndpointSpec {
     | 'minimax-image'
     | 'flux3-image'
     | 'flux3-klein';
-  operation: 'text-to-image' | 'image-edit';
+  operation: 'text-to-image' | 'image-edit' | 'image-upscale';
   maxReferences: number;
   tiers?: readonly string[];
   minPixels?: number;
@@ -146,6 +146,15 @@ const endpoints = new Map<string, FalImageEndpointSpec>([
   ['openai/gpt-image-2/edit', { kind: 'gpt', operation: 'image-edit', maxReferences: 16 }],
   ['fal-ai/gpt-image-2', { kind: 'gpt', operation: 'text-to-image', maxReferences: 0 }],
   ['fal-ai/gpt-image-2/edit', { kind: 'gpt', operation: 'image-edit', maxReferences: 16 }],
+  ['google/nano-banana-3', { kind: 'nano-banana', operation: 'text-to-image', maxReferences: 0 }],
+  [
+    'google/nano-banana-3/edit',
+    { kind: 'nano-banana', operation: 'image-edit', maxReferences: 14 },
+  ],
+  [
+    'google/nano-banana-3/upsample',
+    { kind: 'nano-banana', operation: 'image-upscale', maxReferences: 1 },
+  ],
   ['google/nano-banana-2.1', { kind: 'nano-banana', operation: 'text-to-image', maxReferences: 0 }],
   [
     'google/nano-banana-2.1/edit',
@@ -432,14 +441,21 @@ export function falImageFields(id: string): readonly (keyof GenerationArguments)
       'outputCompression',
       ...(id.includes('gpt-image-2.6') ? ['complexity' as const] : []),
     ];
-  if (endpoint.kind === 'nano-banana')
+  if (endpoint.kind === 'nano-banana') {
+    if (endpoint.operation === 'image-upscale') {
+      return ['references', 'resolution', 'outputFormat'];
+    }
+    const isNb3 = id === 'google/nano-banana-3' || id === 'google/nano-banana-3/edit';
     return [
       ...base,
+      ...(isNb3 ? ['background' as const] : []),
+      ...(id === 'google/nano-banana-3/edit' ? ['mask' as const] : []),
       'thinkingLevel',
       ...(id === 'google/nano-banana-2-lite' ? [] : ['grounding' as const]),
       'systemPrompt',
       'seed',
     ];
+  }
   if (endpoint.kind === 'xai') return [...base, 'quality'];
   if (endpoint.kind === 'qwen') return [...base, 'negativePrompt', 'size', 'seed', 'promptExtend'];
   if (endpoint.kind === 'minimax-image')
@@ -473,20 +489,50 @@ export function falImageInput(
   const fields = falImageFields(modelId);
   const issue = adapterInputIssue(context, fields);
   if (issue) return { error: issue };
-  const allowDoc = modelId === 'google/nano-banana-2.1/edit';
-  const typeIssue = referenceTypeIssue(input, allowDoc ? ['image', 'document'] : ['image']);
+  const allowDoc =
+    modelId === 'google/nano-banana-2.1/edit' || modelId === 'google/nano-banana-3/edit';
+  const allowVideo = modelId === 'google/nano-banana-3/edit';
+  const allowedRefTypes: ('image' | 'video' | 'document')[] = [
+    'image',
+    ...(allowVideo ? (['video'] as const) : []),
+    ...(allowDoc ? (['document'] as const) : []),
+  ];
+  const typeIssue = referenceTypeIssue(input, allowedRefTypes);
   if (typeIssue) return { error: typeIssue };
   const references = referenceUrls(input, 'image');
+  const videoRefs = allowVideo ? referenceUrls(input, 'video') : [];
   const docRefs = allowDoc ? referenceUrls(input, 'document') : [];
+  if (videoRefs.length > 1)
+    return { error: 'Nano Banana 3 edit supports at most 1 video reference.' };
   if (docRefs.length > 1)
-    return { error: 'Nano Banana 2.1 edit supports at most 1 PDF document reference.' };
-  const totalReferences = references.length + docRefs.length;
+    return {
+      error: `${modelId === 'google/nano-banana-3/edit' ? 'Nano Banana 3' : 'Nano Banana 2.1'} edit supports at most 1 PDF document reference.`,
+    };
+  const totalReferences = references.length + videoRefs.length + docRefs.length;
+  if (input.operation === 'image-upscale') {
+    if (references.length !== 1)
+      return { error: 'This fal upscale endpoint requires exactly one source image reference.' };
+    if (args.outputFormat && !['png', 'jpeg', 'webp'].includes(args.outputFormat))
+      return { error: 'Unsupported image format.' };
+    const res = (args.resolution ?? '2K').toUpperCase();
+    if (!['2K', '4K', '8K'].includes(res))
+      return { error: 'Nano Banana 3 direct upsampling supports 2K, 4K, and 8K resolution.' };
+    return {
+      body: {
+        image_urls: references,
+        resolution: res,
+        output_format: args.outputFormat ?? 'png',
+        sync_mode: false,
+      },
+    };
+  }
   if (
-    totalReferences > endpoint.maxReferences ||
+    references.length > endpoint.maxReferences ||
+    (!allowVideo && totalReferences > endpoint.maxReferences) ||
     (input.operation === 'image-edit' && totalReferences < 1)
   )
     return {
-      error: `This endpoint requires ${input.operation === 'image-edit' ? '1–' : ''}${endpoint.maxReferences} ${allowDoc ? 'image or document' : 'image'} references; none are dropped.`,
+      error: `This endpoint requires ${input.operation === 'image-edit' ? '1–' : ''}${endpoint.maxReferences} ${allowDoc || allowVideo ? 'image or context' : 'image'} references; none are dropped.`,
     };
   const maxCount =
     endpoint.kind === 'gpt' || endpoint.kind === 'minimax-image'
@@ -567,10 +613,32 @@ export function falImageInput(
     const isLite = modelId === 'google/nano-banana-2-lite';
     const isPro = modelId.startsWith('fal-ai/nano-banana-pro');
     const isNb2 = modelId.startsWith('fal-ai/nano-banana-2');
+    const isNb3 = modelId === 'google/nano-banana-3' || modelId === 'google/nano-banana-3/edit';
     const res = (args.resolution ?? '1K').toUpperCase();
-    const allowedRes = isLite ? ['1K'] : isPro ? ['1K', '2K', '4K'] : ['0.5K', '1K', '2K', '4K'];
+    const allowedRes = isLite
+      ? ['1K']
+      : isNb3
+        ? ['1K', '2K', '4K', '8K']
+        : isPro
+          ? ['1K', '2K', '4K']
+          : ['0.5K', '1K', '2K', '4K'];
     if (!allowedRes.includes(res))
       return { error: 'Unsupported Nano Banana image size or aspect ratio.' };
+
+    if (
+      isNb3 &&
+      args.background === 'transparent' &&
+      args.outputFormat !== undefined &&
+      args.outputFormat !== 'png'
+    )
+      return { error: 'Nano Banana 3 transparent background requires PNG output on fal.' };
+    if (args.mask && (modelId !== 'google/nano-banana-3/edit' || references.length < 1))
+      return { error: 'Nano Banana 3 mask editing requires at least one base image reference.' };
+    if (args.mask && references.length + 1 > 14)
+      return {
+        error:
+          'Nano Banana 3 mask editing shares the 14-image limit with the mask (at most 13 reference images plus 1 mask).',
+      };
 
     const allowedThinking = isPro
       ? ['high']
@@ -587,10 +655,13 @@ export function falImageInput(
         ...body,
         ...(isLite ? {} : { resolution: res }),
         aspect_ratio: ratio,
+        ...(isNb3 && args.background !== undefined ? { background: args.background } : {}),
+        ...(args.mask ? { mask_url: assetReferenceUrl(args.mask) } : {}),
         ...(thinkingLevel === undefined ? {} : { thinking_level: thinkingLevel }),
         ...(isLite ? {} : { enable_web_search: args.grounding ?? false }),
         ...(args.seed === undefined ? {} : { seed: args.seed }),
         ...(args.systemPrompt === undefined ? {} : { system_prompt: args.systemPrompt }),
+        ...(videoRefs[0] ? { video_url: videoRefs[0] } : {}),
         ...(docRefs[0] ? { pdf_url: docRefs[0] } : {}),
         limit_generations: true,
       },

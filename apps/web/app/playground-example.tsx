@@ -707,6 +707,59 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       notes:
         'This edit uses the original cookbook prompt and reference. The images shown are resized previews.',
     },
+    'google/nano-banana-3:text-to-image': {
+      title: 'Architectural brass astrolabe editorial study',
+      settings: '1K · 3:2 · PNG · 1 image',
+      input: {
+        prompt:
+          "Studio macro photograph of an engraved solid brass pocket astrolabe resting on dark honed slate, crisp etched markings reading 'SOLSTICE III', soft north-window key light with razor-sharp metallic bevels.",
+        resolution: '1K',
+        aspectRatio: '3:2',
+        outputFormat: 'png',
+        count: 1,
+      },
+      notes:
+        'An original OpenGen starter prompt for Nano Banana 3 (supports 1K–8K, native RGBA PNG transparency via background="transparent", and configurable visual reasoning). No preview image is fabricated.',
+    },
+    'google/nano-banana-3:image-edit': {
+      title: 'Billboard winter twilight edit',
+      settings: '1K · Reference image · PNG · 1 image',
+      input: {
+        prompt:
+          'Transform the roadside billboard scene into a crisp winter twilight with soft snowfall dusting the pines while preserving every letter on the signage.',
+        references: [{ type: 'image', asset: { url: billboardInput } }],
+        resolution: '1K',
+        outputFormat: 'png',
+        count: 1,
+      },
+      reference: {
+        src: '/playground-examples/billboard-sunset.webp',
+        alt: 'A roadside shampoo billboard in warm sunset light',
+        role: 'Input image',
+        kind: 'image',
+      },
+      source: { label: 'OpenAI Cookbook reference image', url: gptSource },
+      notes:
+        'Nano Banana 3 image-edit supports up to 14 reference images, native RGBA PNG transparency, and hard binary PNG masks (Google and fal routes).',
+    },
+    'google/nano-banana-3:image-upscale': {
+      title: 'Direct 2K upsampling of roadside billboard',
+      settings: '2K · Reference image · PNG',
+      input: {
+        references: [{ type: 'image', asset: { url: billboardInput } }],
+        resolution: '2K',
+        outputFormat: 'png',
+      },
+      reference: {
+        src: '/playground-examples/billboard-sunset.webp',
+        alt: 'A roadside shampoo billboard in warm sunset light',
+        role: 'Source image',
+        kind: 'image',
+      },
+      source: { label: 'OpenAI Cookbook reference image', url: gptSource },
+      notes:
+        'Direct upsampling via Nano Banana 3 (2K, 4K, or 8K on Google and fal) preserves composition and source aspect ratio without requiring a text prompt.',
+    },
     'google/nano-banana-2.1:text-to-image': {
       title: '35mm neon rain street corner editorial',
       settings: '1K · 3:2 · 1 image',

@@ -28,7 +28,20 @@ import { providerExecutionTimings, providerProgress } from './execution-telemetr
 
 const videoModel = 'bytedance/seedance-2.5';
 const imageModel = 'bytedance/seedream-5-pro';
+const nanoBanana3Model = 'google/nano-banana-3';
 const ratios = new Set(['16:9', '4:3', '1:1', '3:4', '9:16', '21:9']);
+const nanoBanana3Ratios = new Set([
+  '1:1',
+  '2:3',
+  '3:2',
+  '3:4',
+  '4:3',
+  '4:5',
+  '5:4',
+  '9:16',
+  '16:9',
+  '21:9',
+]);
 
 /** Exact public model schemas, never an arbitrary Replicate model/input proxy. */
 export function createReplicateAdapter(
@@ -43,23 +56,36 @@ export function createReplicateAdapter(
   const env = options.env ?? process.env;
   const request = options.fetch ?? fetch;
   const readAsset = options.readAsset ?? readPublicAsset;
-  const fields = (context: Omit<AdapterContext, 'jobId'>): (keyof GenerationArguments)[] =>
-    resolveRouteUpstreamModelId(context.route, context.input.operation) === videoModel
-      ? [
-          'prompt',
-          'resolution',
-          'duration',
-          'aspectRatio',
-          'firstFrame',
-          'lastFrame',
-          'references',
-          'audio',
-          'outputFormat',
-          'watermark',
-          'seed',
-          'count',
-        ]
-      : ['prompt', 'resolution', 'aspectRatio', 'references', 'outputFormat', 'count'];
+  const fields = (context: Omit<AdapterContext, 'jobId'>): (keyof GenerationArguments)[] => {
+    const upstream = resolveRouteUpstreamModelId(context.route, context.input.operation);
+    if (upstream === videoModel)
+      return [
+        'prompt',
+        'resolution',
+        'duration',
+        'aspectRatio',
+        'firstFrame',
+        'lastFrame',
+        'references',
+        'audio',
+        'outputFormat',
+        'watermark',
+        'seed',
+        'count',
+      ];
+    if (upstream === nanoBanana3Model)
+      return [
+        'prompt',
+        'resolution',
+        'aspectRatio',
+        'references',
+        'outputFormat',
+        'thinkingLevel',
+        'background',
+        'count',
+      ];
+    return ['prompt', 'resolution', 'aspectRatio', 'references', 'outputFormat', 'count'];
+  };
   function preflight(context: Omit<AdapterContext, 'jobId'>): string | null {
     const { route, deployment, input } = context;
     if (deployment.id !== 'replicate-undisclosed') return 'Unsupported Replicate deployment.';
@@ -147,6 +173,33 @@ export function createReplicateAdapter(
         return 'Unsupported Seedream aspect ratio.';
       if (input.operation === 'text-to-image' && input.input.aspectRatio === 'source')
         return 'No input image is available for aspect-ratio matching.';
+    } else if (upstream === nanoBanana3Model) {
+      if (!['text-to-image', 'image-edit'].includes(input.operation))
+        return 'This Replicate Nano Banana 3 adapter supports text-to-image and image editing only.';
+      if (!['1K', '2K', '4K', '8K'].includes((args.resolution ?? '1K').toUpperCase()))
+        return 'Replicate Nano Banana 3 supports 1K, 2K, 4K, and 8K resolution.';
+      if (args.outputFormat !== undefined && !['png', 'jpeg'].includes(args.outputFormat))
+        return 'Replicate Nano Banana 3 supports PNG and JPEG output only.';
+      if (args.thinkingLevel !== undefined && !['minimal', 'high'].includes(args.thinkingLevel))
+        return 'Replicate Nano Banana 3 supports minimal or high thinkingLevel only.';
+      if (args.background !== undefined && !['auto', 'transparent'].includes(args.background))
+        return 'Replicate Nano Banana 3 supports auto or transparent background only.';
+      if (args.background === 'transparent' && args.outputFormat === 'jpeg')
+        return 'Replicate Nano Banana 3 transparent background requires PNG output.';
+      if ((args.prompt ?? '').length > 50_000)
+        return 'Replicate Nano Banana 3 prompts must not exceed 50,000 characters.';
+      if (input.operation === 'text-to-image' && references.length)
+        return 'Text-to-image does not accept reference images.';
+      if (input.operation === 'image-edit' && (references.length < 1 || references.length > 14))
+        return 'Replicate Nano Banana 3 edits require 1–14 reference images.';
+      if (input.operation === 'text-to-image' && args.aspectRatio === 'source')
+        return 'No input image is available for aspect-ratio matching.';
+      if (
+        args.aspectRatio &&
+        !(input.operation === 'image-edit' && args.aspectRatio === 'source') &&
+        !nanoBanana3Ratios.has(args.aspectRatio)
+      )
+        return 'Unsupported Replicate Nano Banana 3 aspect ratio.';
     } else return 'Unsupported Replicate model.';
     return null;
   }
@@ -170,7 +223,7 @@ export function createReplicateAdapter(
       route.adapter === 'replicate' &&
       deployment.id === 'replicate-undisclosed' &&
       routeUpstreamModelIds(route).some((upstream) =>
-        [videoModel, imageModel].includes(upstream),
+        [videoModel, imageModel, nanoBanana3Model].includes(upstream),
       ) &&
       Boolean(env.REPLICATE_API_TOKEN && (options.captureOutputs || options.storeOutput)),
     async submit(context) {
@@ -181,6 +234,7 @@ export function createReplicateAdapter(
       const references = referenceUrls(input);
       const args = input.input;
       const video = upstream === videoModel;
+      const isNanoBanana3 = upstream === nanoBanana3Model;
       const body = await submitProviderJson(
         request,
         'Replicate',
@@ -211,15 +265,31 @@ export function createReplicateAdapter(
                       }
                     : {}),
               }
-            : {
-                prompt: input.input.prompt,
-                size: (input.input.resolution ?? '').toUpperCase(),
-                aspect_ratio:
-                  args.aspectRatio === 'source' ? 'match_input_image' : (args.aspectRatio ?? '1:1'),
-                output_format: 'png',
-                layer_decomposition: false,
-                ...(input.operation === 'image-edit' ? { image_input: references } : {}),
-              },
+            : isNanoBanana3
+              ? {
+                  prompt: args.prompt,
+                  resolution: (args.resolution ?? '1K').toUpperCase(),
+                  aspect_ratio:
+                    args.aspectRatio === 'source'
+                      ? 'match_input_image'
+                      : (args.aspectRatio ??
+                        (input.operation === 'image-edit' ? 'match_input_image' : '1:1')),
+                  output_format: (args.outputFormat ?? 'png') === 'jpeg' ? 'jpg' : 'png',
+                  thinking_level: args.thinkingLevel ?? 'high',
+                  transparent_background: args.background === 'transparent',
+                  ...(input.operation === 'image-edit' ? { image_input: references } : {}),
+                }
+              : {
+                  prompt: input.input.prompt,
+                  size: (input.input.resolution ?? '').toUpperCase(),
+                  aspect_ratio:
+                    args.aspectRatio === 'source'
+                      ? 'match_input_image'
+                      : (args.aspectRatio ?? '1:1'),
+                  output_format: 'png',
+                  layer_decomposition: false,
+                  ...(input.operation === 'image-edit' ? { image_input: references } : {}),
+                },
         },
       );
       if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
@@ -249,13 +319,15 @@ export function createReplicateAdapter(
           billedCostMicros: null,
           ...(timings ? { timings } : {}),
         };
-      const video =
-        resolveRouteUpstreamModelId(context.route, context.input.operation) === videoModel;
-      const url = video
-        ? body.output
-        : Array.isArray(body.output) && body.output.length === 1
-          ? body.output[0]
-          : undefined;
+      const upstream = resolveRouteUpstreamModelId(context.route, context.input.operation);
+      const video = upstream === videoModel;
+      const isNanoBanana3 = upstream === nanoBanana3Model;
+      const url =
+        video || isNanoBanana3
+          ? body.output
+          : Array.isArray(body.output) && body.output.length === 1
+            ? body.output[0]
+            : undefined;
       if (body.status !== 'succeeded' || typeof url !== 'string' || !isPublicHttpsAssetUrl(url))
         throw new Error('Replicate has not returned the expected single media output.');
       const target = new URL(url);
@@ -267,7 +339,11 @@ export function createReplicateAdapter(
         (target.port && target.port !== '443')
       )
         throw new Error('Unrecognized Replicate output host. Credentials were not sent.');
-      const mediaType = video ? 'video/mp4' : 'image/png';
+      const mediaType = video
+        ? 'video/mp4'
+        : isNanoBanana3 && context.input.input.outputFormat === 'jpeg'
+          ? 'image/jpeg'
+          : 'image/png';
       // Persist this private host-checked descriptor before authenticated download. Recovery
       // uses the same prediction ID and attempt credential identity, never another submission.
       if (options.captureOutputs) {

@@ -235,6 +235,14 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     modelIds: ['openai/gpt-image-2'],
   },
   {
+    id: 'google/nano-banana-3',
+    providerId: 'google',
+    name: 'Nano Banana 3',
+    description:
+      'Google’s Gemini Nano Banana 3 1K–8K image generation, masked editing, native alpha transparency, and 2K–8K direct upsampling release across Google AI Studio, fal, Pika, and Replicate.',
+    modelIds: ['google/nano-banana-3'],
+  },
+  {
     id: 'google/nano-banana-2.1',
     providerId: 'google',
     name: 'Nano Banana 2.1',

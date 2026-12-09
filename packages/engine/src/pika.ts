@@ -39,6 +39,28 @@ const happyWanEndpoints = new Map<string, Operation>(
     ).map(([slug, operation]) => [`${prefix}/${slug}`, operation] as const),
   ),
 );
+const nanoBanana3Endpoints = new Map<string, Operation>([
+  ['google/gemini-nano-banana-3/text-to-image', 'text-to-image'],
+  ['google/gemini-nano-banana-3/image-to-image', 'image-edit'],
+]);
+const nanoBanana3Resolutions = new Set(['1K', '2K', '4K', '8K']);
+const nanoBanana3Ratios = new Set([
+  '1:1',
+  '2:3',
+  '3:2',
+  '3:4',
+  '4:3',
+  '4:5',
+  '5:4',
+  '9:16',
+  '16:9',
+  '21:9',
+  '1:4',
+  '4:1',
+  '1:8',
+  '8:1',
+  'auto',
+]);
 const resolutions = new Set(['480p', '768p', '1080p', '2k', '4k']);
 const happyWanResolutions = new Set(['480p', '720p', '1080p']);
 const happyWanRatios = new Set(['21:9', '16:9', '4:3', '1:1', '3:4', '9:16']);
@@ -79,6 +101,19 @@ export function createPikaAdapter(
   ];
   function fieldsFor(context: Omit<AdapterContext, 'jobId'>): (keyof GenerationArguments)[] {
     const upstream = resolveRouteUpstreamModelId(context.route, context.input.operation);
+    const nb3Op = nanoBanana3Endpoints.get(upstream);
+    if (nb3Op) {
+      return [
+        'prompt',
+        'resolution',
+        'aspectRatio',
+        'outputFormat',
+        'thinkingLevel',
+        'background',
+        'count',
+        ...(nb3Op === 'image-edit' ? ['references' as const] : []),
+      ];
+    }
     const happyWanOp = happyWanEndpoints.get(upstream);
     if (!happyWanOp) return fields;
     return [
@@ -99,6 +134,46 @@ export function createPikaAdapter(
   }
   function preflight({ input, route, deployment }: Omit<AdapterContext, 'jobId'>): string | null {
     const upstream = resolveRouteUpstreamModelId(route, input.operation);
+    const nb3Op = nanoBanana3Endpoints.get(upstream);
+    if (nb3Op) {
+      if (deployment.providerId !== 'pika' || nb3Op !== input.operation)
+        return 'Unsupported Pika Nano Banana 3 route or operation.';
+      const args = input.input;
+      const issue =
+        adapterInputIssue({ input, route, deployment }, fieldsFor({ input, route, deployment })) ??
+        referenceTypeIssue(input, ['image']);
+      if (issue) return issue;
+      if (!(args.prompt ?? '').trim()) return 'Pika Nano Banana 3 requires a prompt.';
+      if ((args.prompt ?? '').length > 50_000)
+        return 'Pika Nano Banana 3 prompt exceeds 50,000 characters; it will not be truncated.';
+      if (!nanoBanana3Resolutions.has((args.resolution ?? '1K').toUpperCase()))
+        return 'Pika Nano Banana 3 supports 1K, 2K, 4K, and 8K resolution.';
+      if (args.count !== undefined && args.count !== 1)
+        return 'Pika Nano Banana 3 returns one image per job.';
+      if (args.outputFormat !== undefined && !['png', 'jpeg'].includes(args.outputFormat))
+        return 'Pika Nano Banana 3 supports PNG and JPEG output only.';
+      if (args.background === 'transparent' && args.outputFormat === 'jpeg')
+        return 'Pika Nano Banana 3 transparent background requires PNG output.';
+      if (
+        args.thinkingLevel !== undefined &&
+        !['minimal', 'medium', 'high'].includes(args.thinkingLevel)
+      )
+        return 'Pika Nano Banana 3 supports minimal, medium, or high thinkingLevel.';
+      const imageRefs = referenceUrls(input, 'image');
+      if (input.operation === 'text-to-image') {
+        if (imageRefs.length) return 'Text-to-image does not accept reference images.';
+        if (args.aspectRatio === 'source') return 'Source aspect ratio requires input media.';
+      } else if (imageRefs.length < 1 || imageRefs.length > 14) {
+        return 'Pika Nano Banana 3 image editing requires 1–14 image references.';
+      }
+      if (
+        args.aspectRatio &&
+        !(input.operation === 'image-edit' && args.aspectRatio === 'source') &&
+        !nanoBanana3Ratios.has(args.aspectRatio)
+      )
+        return 'Unsupported Pika Nano Banana 3 aspect ratio.';
+      return null;
+    }
     const happyWanOp = happyWanEndpoints.get(upstream);
     if (happyWanOp) {
       if (deployment.providerId !== 'pika' || happyWanOp !== input.operation)
@@ -237,6 +312,8 @@ export function createPikaAdapter(
   return {
     id: 'pika',
     supportedOperations: [
+      'text-to-image',
+      'image-edit',
       'text-to-video',
       'image-to-video',
       'reference-to-video',
@@ -249,7 +326,10 @@ export function createPikaAdapter(
       route.adapter === 'pika' &&
       deployment.providerId === 'pika' &&
       routeUpstreamModelIds(route).some(
-        (upstream) => endpoints.has(upstream) || happyWanEndpoints.has(upstream),
+        (upstream) =>
+          endpoints.has(upstream) ||
+          happyWanEndpoints.has(upstream) ||
+          nanoBanana3Endpoints.has(upstream),
       ) &&
       Boolean(env.PIKA_API_KEY),
     async submit(context) {
@@ -259,7 +339,23 @@ export function createPikaAdapter(
       const upstream = resolveRouteUpstreamModelId(route, input.operation);
       const args = input.input;
       let payload: Record<string, unknown>;
-      if (happyWanEndpoints.has(upstream)) {
+      if (nanoBanana3Endpoints.has(upstream)) {
+        payload = {
+          prompt: args.prompt,
+          num_images: 1,
+          aspect_ratio:
+            args.aspectRatio === 'source'
+              ? 'auto'
+              : (args.aspectRatio ?? (input.operation === 'image-edit' ? 'auto' : '1:1')),
+          output_format: args.outputFormat ?? 'png',
+          resolution: (args.resolution ?? '1K').toUpperCase(),
+          thinking_level: args.thinkingLevel ?? 'medium',
+          background: args.background ?? 'auto',
+          ...(input.operation === 'image-edit'
+            ? { image_urls: referenceUrls(input, 'image') }
+            : {}),
+        };
+      } else if (happyWanEndpoints.has(upstream)) {
         const imageRefs = referenceUrls(input, 'image');
         const videoRefs = referenceUrls(input, 'video');
         const audioRefs = referenceUrls(input, 'audio');
@@ -371,6 +467,32 @@ export function createPikaAdapter(
           ...retry,
         };
       const output = providerObject(body.output);
+      const upstream = resolveRouteUpstreamModelId(context.route, context.input.operation);
+      if (nanoBanana3Endpoints.has(upstream)) {
+        const images = Array.isArray(output.images) ? output.images.map(providerObject) : [];
+        const first = images[0];
+        if (
+          body.status !== 'completed' ||
+          images.length !== 1 ||
+          typeof first?.url !== 'string' ||
+          !isPublicHttpsAssetUrl(first.url)
+        )
+          throw new Error('Pika has not returned a supported image asset.');
+        const expectedType =
+          (context.input.input.outputFormat ?? 'png') === 'jpeg' ? 'image/jpeg' : 'image/png';
+        if (typeof first.content_type === 'string') {
+          const normalized = first.content_type.toLowerCase().split(';')[0]?.trim();
+          const canonical = normalized === 'image/jpg' ? 'image/jpeg' : normalized;
+          if (canonical !== expectedType)
+            throw new Error('Pika image output did not match the requested format.');
+        }
+        return {
+          status: 'succeeded',
+          ...settleCost(true),
+          ...retry,
+          outputs: [{ url: first.url, mediaType: expectedType, fidelity: 'unverified' }],
+        };
+      }
       const video = providerObject(output.video);
       if (
         body.status !== 'completed' ||

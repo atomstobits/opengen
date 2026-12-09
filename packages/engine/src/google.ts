@@ -1,5 +1,6 @@
 import {
   adapterInputIssue,
+  assetReferenceUrl,
   referenceTypeIssue,
   referenceUrls,
   SubmissionRejected,
@@ -18,12 +19,27 @@ const googleImageModels: Record<
   string,
   {
     resolutions: readonly string[];
+    upscaleResolutions?: readonly string[];
     thinkingLevels: readonly string[];
     allowGrounding: boolean;
+    allowBackground?: boolean;
+    allowMask?: boolean;
+    allowUpscale?: boolean;
     outputFormats: readonly ('png' | 'jpeg')[];
     defaultOutputFormat: 'png' | 'jpeg';
   }
 > = {
+  'gemini-nano-banana-3': {
+    resolutions: ['1K', '2K', '4K', '8K'],
+    upscaleResolutions: ['2K', '4K', '8K'],
+    thinkingLevels: ['minimal', 'medium', 'high'],
+    allowGrounding: true,
+    allowBackground: true,
+    allowMask: true,
+    allowUpscale: true,
+    outputFormats: ['png', 'jpeg'],
+    defaultOutputFormat: 'png',
+  },
   'gemini-nano-banana-2.1': {
     resolutions: ['1K', '2K', '4K'],
     thinkingLevels: ['minimal', 'medium', 'high'],
@@ -82,32 +98,52 @@ export function createGoogleImageAdapter(
 ): ProviderAdapter {
   const env = options.env ?? process.env;
   const request = options.fetch ?? fetch;
-  const fields = (context: Omit<AdapterContext, 'jobId'>): (keyof GenerationArguments)[] => [
-    'prompt',
-    'references',
-    'resolution',
-    'aspectRatio',
-    'count',
-    'outputFormat',
-    'seed',
-    'thinkingLevel',
-    'systemPrompt',
-    ...(googleImageModels[context.route.upstreamModelId]?.allowGrounding
-      ? ['grounding' as const]
-      : []),
-  ];
+  const fields = (context: Omit<AdapterContext, 'jobId'>): (keyof GenerationArguments)[] => {
+    const spec = googleImageModels[context.route.upstreamModelId];
+    if (context.input.operation === 'image-upscale' && spec?.allowUpscale) {
+      return ['references', 'resolution', 'outputFormat'];
+    }
+    return [
+      'prompt',
+      'references',
+      'resolution',
+      'aspectRatio',
+      'count',
+      'outputFormat',
+      'seed',
+      'thinkingLevel',
+      'systemPrompt',
+      ...(spec?.allowGrounding ? ['grounding' as const] : []),
+      ...(spec?.allowBackground ? ['background' as const] : []),
+      ...(spec?.allowMask && context.input.operation === 'image-edit' ? ['mask' as const] : []),
+    ];
+  };
   function preflight(context: Omit<AdapterContext, 'jobId'>): string | null {
     const spec = googleImageModels[context.route.upstreamModelId];
     if (context.deployment.providerId !== 'google' || !spec)
       return 'Unsupported Google Nano Banana model or deployment.';
-    if (!['text-to-image', 'image-edit'].includes(context.input.operation))
-      return 'This Google adapter supports text-to-image and image editing only.';
+    const allowedOps = spec.allowUpscale
+      ? ['text-to-image', 'image-edit', 'image-upscale']
+      : ['text-to-image', 'image-edit'];
+    if (!allowedOps.includes(context.input.operation))
+      return spec.allowUpscale
+        ? 'This Google adapter supports text-to-image, image editing, and image upscaling only.'
+        : 'This Google adapter supports text-to-image and image editing only.';
     const issue = adapterInputIssue(context, fields(context)) ?? referenceTypeIssue(context.input);
     if (issue) return issue;
     const args = context.input.input;
     const references = referenceUrls(context.input);
     if (context.input.previousJobId || context.previousUpstreamId)
       return 'Owned Nano Banana multi-turn continuation is not implemented by this adapter.';
+    if (context.input.operation === 'image-upscale') {
+      if (references.length !== 1)
+        return 'This Google upscale adapter requires exactly one source image reference.';
+      if (!spec.upscaleResolutions?.includes((args.resolution ?? '2K').toUpperCase()))
+        return 'Google Nano Banana 3 direct upsampling supports 2K, 4K, and 8K output sizes.';
+      if (args.outputFormat && !spec.outputFormats.includes(args.outputFormat as 'png' | 'jpeg'))
+        return 'This Google adapter supports documented PNG and JPEG output only.';
+      return null;
+    }
     if (context.input.operation === 'text-to-image' && references.length)
       return 'Text-to-image does not accept references.';
     if (
@@ -115,6 +151,12 @@ export function createGoogleImageAdapter(
       (references.length < 1 || references.length > 14)
     )
       return 'Nano Banana edits require 1–14 reference images.';
+    if (args.mask) {
+      if (!spec.allowMask || context.input.operation !== 'image-edit')
+        return 'Hard mask editing is supported only on Google Nano Banana 3 image-edit.';
+      if (references.length < 1 || references.length + 1 > 14)
+        return 'Google Nano Banana 3 masked edits support 1–13 reference images plus 1 binary PNG mask.';
+    }
     if (!spec.resolutions.includes((args.resolution ?? '').toUpperCase()))
       return 'Unsupported Nano Banana output size.';
     if (args.thinkingLevel && !spec.thinkingLevels.includes(args.thinkingLevel))
@@ -129,6 +171,8 @@ export function createGoogleImageAdapter(
       return spec.outputFormats.length === 1 && spec.outputFormats[0] === 'jpeg'
         ? 'Google Nano Banana 2 Lite supports JPEG output only.'
         : 'This Google adapter supports documented PNG and JPEG output only.';
+    if (args.background === 'transparent' && args.outputFormat === 'jpeg')
+      return 'Nano Banana 3 transparent background requires PNG output.';
     if (args.grounding)
       return 'Google Search grounding requires downstream citation delivery, which is not implemented by this adapter.';
     return null;
@@ -141,7 +185,7 @@ export function createGoogleImageAdapter(
   }
   return {
     id: 'google',
-    supportedOperations: ['text-to-image', 'image-edit'],
+    supportedOperations: ['text-to-image', 'image-edit', 'image-upscale'],
     preflight,
     inputFields: fields,
     isConfigured: (route, deployment) =>
@@ -155,7 +199,10 @@ export function createGoogleImageAdapter(
     async submit(context) {
       const issue = preflight(context);
       if (issue) throw new SubmissionRejected(issue);
-      const references: Record<string, string>[] = [];
+      const args = context.input.input;
+      const spec = googleImageModels[context.route.upstreamModelId]!;
+      const isUpscale = context.input.operation === 'image-upscale';
+      const references: Record<string, unknown>[] = [];
       let total = 0;
       for (const url of referenceUrls(context.input)) {
         try {
@@ -179,9 +226,58 @@ export function createGoogleImageAdapter(
           );
         }
       }
-      const args = context.input.input;
-      const spec = googleImageModels[context.route.upstreamModelId]!;
+      let maskPart: Record<string, unknown> | undefined;
+      if (args.mask) {
+        const maskUrl = assetReferenceUrl(args.mask);
+        if (!maskUrl) {
+          throw new SubmissionRejected(
+            'A Nano Banana mask requires a resolved public HTTPS URL. No provider generation was submitted.',
+          );
+        }
+        try {
+          const maskAsset = await (options.readAsset ?? readPublicAsset)(maskUrl, {
+            maxBytes: 20 * 1024 * 1024,
+          });
+          total += maskAsset.bytes.length;
+          if (total > 20 * 1024 * 1024 || maskAsset.mediaType !== 'image/png')
+            throw new Error('Mask must be a binary PNG within the 20 MiB total limit.');
+          references[0] = {
+            ...references[0],
+            annotations: [{ type: 'image_metadata', reference_type: 'base_image' }],
+          };
+          maskPart = {
+            type: 'image',
+            mime_type: 'image/png',
+            data: maskAsset.bytes.toString('base64'),
+            annotations: [{ type: 'image_metadata', reference_type: 'mask' }],
+          };
+        } catch {
+          throw new SubmissionRejected(
+            'A Nano Banana mask must be a valid PNG readable within the 20 MiB total input limit. No provider generation was submitted.',
+          );
+        }
+      }
       const outputFormat = args.outputFormat ?? spec.defaultOutputFormat;
+      const targetSize = (args.resolution ?? (isUpscale ? '2K' : '1K')).toUpperCase();
+      const maxResponseBytes = targetSize === '8K' ? 140_000_000 : 32_000_000;
+      const inputParts: Record<string, unknown>[] = isUpscale
+        ? references
+        : maskPart
+          ? [
+              references[0]!,
+              maskPart,
+              ...references.slice(1),
+              { type: 'text', text: args.prompt ?? '' },
+            ]
+          : [{ type: 'text', text: args.prompt ?? '' }, ...references];
+      const generationConfig = isUpscale
+        ? { image_config: { task: 'upscale' } }
+        : args.seed !== undefined || args.thinkingLevel !== undefined
+          ? {
+              ...(args.seed !== undefined ? { seed: args.seed } : {}),
+              ...(args.thinkingLevel !== undefined ? { thinking_level: args.thinkingLevel } : {}),
+            }
+          : undefined;
       const body = await submitProviderJson(
         request,
         'Google',
@@ -189,41 +285,37 @@ export function createGoogleImageAdapter(
         auth(),
         {
           model: context.route.upstreamModelId,
-          input: [{ type: 'text', text: args.prompt ?? '' }, ...references],
-          ...(args.systemPrompt !== undefined ? { system_instruction: args.systemPrompt } : {}),
-          ...(args.seed !== undefined || args.thinkingLevel !== undefined
-            ? {
-                generation_config: {
-                  ...(args.seed !== undefined ? { seed: args.seed } : {}),
-                  ...(args.thinkingLevel !== undefined
-                    ? { thinking_level: args.thinkingLevel }
-                    : {}),
-                },
-              }
+          input: inputParts,
+          ...(!isUpscale && args.systemPrompt !== undefined
+            ? { system_instruction: args.systemPrompt }
             : {}),
-          ...(args.grounding === false ? { tools: [] } : {}),
+          ...(generationConfig ? { generation_config: generationConfig } : {}),
+          ...(!isUpscale && args.grounding === false ? { tools: [] } : {}),
           store: true,
           response_format: {
             type: 'image',
             mime_type: outputFormat === 'jpeg' ? 'image/jpeg' : 'image/png',
-            image_size: (args.resolution ?? '').toUpperCase(),
-            ...(args.aspectRatio && args.aspectRatio !== 'source'
+            image_size: targetSize,
+            ...(!isUpscale && args.aspectRatio && args.aspectRatio !== 'source'
               ? { aspect_ratio: args.aspectRatio }
               : {}),
+            ...(!isUpscale && args.background !== undefined ? { background: args.background } : {}),
           },
         },
-        { timeoutMs: 90_000, maxBytes: 32_000_000 },
+        { timeoutMs: 90_000, maxBytes: maxResponseBytes },
       );
       if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
       return { upstreamId: body.id };
     },
     async poll(context) {
+      const targetSize = (context.input.input.resolution ?? '').toUpperCase();
+      const maxResponseBytes = targetSize === '8K' ? 140_000_000 : 32_000_000;
       const body = await pollProviderJson(
         request,
         'Google',
         `https://generativelanguage.googleapis.com/v1beta/interactions/${encodeURIComponent(context.upstreamId)}`,
         auth(),
-        32_000_000,
+        maxResponseBytes,
       );
       if (body.status === 'in_progress') return { status: 'running' };
       const billedCostMicros = observedGoogleImageCostMicros(body, context.route.upstreamModelId);

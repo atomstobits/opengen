@@ -18,6 +18,7 @@ const officialCheckedAt = '2026-11-26';
 const flashCheckedAt = '2026-11-27';
 const phase4CheckedAt = '2026-12-01';
 const happyWanCheckedAt = '2026-12-07';
+const nanoBanana3CheckedAt = '2026-12-09';
 const source = (url: string, note?: string, checkedOn = checkedAt): Source => ({
   url,
   checkedAt: checkedOn,
@@ -518,6 +519,23 @@ const models: Model[] = [
     'https://developers.openai.com/api/docs/models/gpt-image-2',
     'Official model name GPT Image 2; 2.0 remains a discoverable alias.',
     { aliases: ['GPT Image 2.0', 'gpt-image-2'] },
+  ),
+  model(
+    'google/nano-banana-3',
+    'Nano Banana 3',
+    'Google',
+    'nano-banana',
+    'image',
+    'https://ai.google.dev/gemini-api/docs/models/gemini-nano-banana-3',
+    'Native Gemini 1K–8K image generation, masked editing, alpha transparency, and 2K–8K direct upsampling.',
+    {
+      aliases: ['gemini-nano-banana-3'],
+      source: source(
+        'https://ai.google.dev/gemini-api/docs/models/gemini-nano-banana-3',
+        undefined,
+        nanoBanana3CheckedAt,
+      ),
+    },
   ),
   model(
     'google/nano-banana-2.1',
@@ -2481,6 +2499,81 @@ for (const suffix of ['2.6-sunburst', '2.6-flare', '2.5-sunburst', '2.5-flare', 
   );
 }
 route(
+  'google/nano-banana-3',
+  'google-undisclosed',
+  'gemini-nano-banana-3',
+  'https://ai.google.dev/gemini-api/docs/models/gemini-nano-banana-3',
+  ['text-to-image', 'image-edit', 'image-upscale'],
+  ['1K', '2K', '4K', '8K'],
+  [],
+  {
+    adapter: 'google',
+    operationCapabilities: {
+      'image-upscale': {
+        resolutions: ['2K', '4K', '8K'],
+        source: source(
+          'https://ai.google.dev/gemini-api/docs/image-generation#direct-upsampling',
+          'Direct upsampling via generation_config.image_config.task="upscale" supporting 2K, 4K, and 8K output sizes (1 source image per single-output OpenGen request).',
+          nanoBanana3CheckedAt,
+        ),
+        pricingSource: source(
+          'https://ai.google.dev/gemini-api/docs/pricing#gemini-nano-banana-3',
+          'Standard Gemini Developer API token pricing ($1.50/1M input, $7.50/1M text/thinking output, $30/1M image output: 2K $0.0504, 4K $0.1134, 8K $0.3402 image-output component). Direct upsampling remains unpriced for managed quotes.',
+          nanoBanana3CheckedAt,
+        ),
+        publishedPricing: {
+          summary:
+            'Per 1M tokens: $1.50 input; $7.50 text/thinking output; $30.00 image output (2K $0.0504, 4K $0.1134, 8K $0.3402 image-output component).',
+          source: {
+            url: 'https://ai.google.dev/gemini-api/docs/pricing#gemini-nano-banana-3',
+            checkedAt: nanoBanana3CheckedAt,
+          },
+          conditions: [
+            'Direct upsampling supports 2K (1,680 tokens / $0.0504), 4K (3,780 tokens / $0.1134), and 8K (11,340 tokens / $0.3402) image-output components; input image tokens add cost and upsampling remains unpriced for managed quotes.',
+            'No region-specific tariff or inference/storage residency was verified.',
+          ],
+          outputRates: [
+            {
+              operation: 'image-upscale',
+              resolution: '2K',
+              unit: 'image',
+              usdMicros: 50_400,
+              approximate: true,
+              note: 'Published 2K image-output token equivalent (1,680 tokens at $30/1M); input image tokens add cost.',
+            },
+            {
+              operation: 'image-upscale',
+              resolution: '4K',
+              unit: 'image',
+              usdMicros: 113_400,
+              approximate: true,
+              note: 'Published 4K image-output token equivalent (3,780 tokens at $30/1M); input image tokens add cost.',
+            },
+            {
+              operation: 'image-upscale',
+              resolution: '8K',
+              unit: 'image',
+              usdMicros: 340_200,
+              approximate: true,
+              note: 'Published 8K image-output token equivalent (11,340 tokens at $30/1M); input image tokens add cost.',
+            },
+          ],
+        },
+      },
+    },
+    pricingSource: source(
+      'https://ai.google.dev/gemini-api/docs/pricing#gemini-nano-banana-3',
+      'Standard Gemini Developer API token pricing ($1.50/1M input, $7.50/1M text/thinking output, $30/1M image output: 1K 1,120 / $0.0336, 2K 1,680 / $0.0504, 4K 3,780 / $0.1134, 8K 11,340 / $0.3402). Single-output text-to-image without grounding uses a bounded max-token reservation; edits and upsampling remain unpriced.',
+      nanoBanana3CheckedAt,
+    ),
+    source: source(
+      'https://ai.google.dev/gemini-api/docs/models/gemini-nano-banana-3',
+      'Official Gemini Interactions API (gemini-nano-banana-3) supporting 1K–8K text-to-image and image editing (native alpha transparency and binary PNG masks) plus 2K–8K direct upsampling; not yet live-verified.',
+      nanoBanana3CheckedAt,
+    ),
+  },
+);
+route(
   'google/nano-banana-2.1',
   'google-undisclosed',
   'gemini-nano-banana-2.1',
@@ -2857,6 +2950,42 @@ for (const [modelId, prefix, resolutions, oneKPrice] of [
     });
   }
 }
+for (const [operation, upstream, resolutions, note] of [
+  [
+    'text-to-image',
+    'google/nano-banana-3',
+    ['1K', '2K', '4K', '8K'],
+    'Official fal Nano Banana 3 text-to-image queue endpoint (1K–8K, native RGBA PNG transparency, minimal/medium/high thinking); not yet live-verified.',
+  ],
+  [
+    'image-edit',
+    'google/nano-banana-3/edit',
+    ['1K', '2K', '4K', '8K'],
+    'Official fal Nano Banana 3 edit queue endpoint (1K–8K, up to 14 image references plus optional video/PDF context and binary PNG mask); not yet live-verified.',
+  ],
+  [
+    'image-upscale',
+    'google/nano-banana-3/upsample',
+    ['2K', '4K', '8K'],
+    'Official fal Nano Banana 3 direct upsampling queue endpoint (2K/4K/8K, 1 source image per single-output OpenGen request); not yet live-verified.',
+  ],
+] as const) {
+  routes.push({
+    id: `fal-undisclosed/${upstream}`,
+    modelId: 'google/nano-banana-3',
+    deploymentId: 'fal-undisclosed',
+    upstreamModelId: upstream,
+    operations: [operation],
+    resolutions: [...resolutions],
+    durations: [],
+    fidelity: 'unknown',
+    adapter: 'fal',
+    status: 'documented',
+    rates: [],
+    pricingSource: unknownPrice(`https://fal.ai/models/${upstream}`, nanoBanana3CheckedAt),
+    source: source(`https://fal.ai/models/${upstream}/api`, note, nanoBanana3CheckedAt),
+  });
+}
 routes.push({
   id: 'fal-undisclosed/google/nano-banana-2-lite',
   modelId: 'google/nano-banana-2-lite',
@@ -3079,6 +3208,39 @@ pikaDocRoute(
   ['480p', '720p'],
   durations(1, 15),
 );
+for (const [operation, slug, note] of [
+  [
+    'text-to-image',
+    'text-to-image',
+    'Pika Nano Banana 3 text-to-image endpoint (1K–8K, PNG/JPEG, minimal/medium/high thinking, native alpha transparency); not yet live-verified.',
+  ],
+  [
+    'image-edit',
+    'image-to-image',
+    'Pika Nano Banana 3 image-to-image endpoint (1K–8K, 1–14 image references, PNG/JPEG, minimal/medium/high thinking, native alpha transparency); not yet live-verified.',
+  ],
+] as const) {
+  const upstream = `google/gemini-nano-banana-3/${slug}`;
+  routes.push({
+    id: `pika-undisclosed/${upstream}`,
+    modelId: 'google/nano-banana-3',
+    deploymentId: 'pika-undisclosed',
+    upstreamModelId: upstream,
+    operations: [operation],
+    resolutions: ['1K', '2K', '4K', '8K'],
+    durations: [],
+    fidelity: 'unknown',
+    adapter: 'pika',
+    status: 'documented',
+    rates: [],
+    pricingSource: source(
+      `https://dev.pika.art/models/${upstream}`,
+      'Token-billed at $1.50/1M input, $7.50/1M text/thinking output, and $30/1M image output (settled against authoritative Pika billing.charge_micro_usd). Single-output text-to-image uses a bounded max-token reservation; image editing remains unpriced.',
+      nanoBanana3CheckedAt,
+    ),
+    source: source(`https://dev.pika.art/models/${upstream}/api`, note, nanoBanana3CheckedAt),
+  });
+}
 for (const [modelId, prefix, resolutions] of [
   ['bytedance/seedream-5.0-pro', 'bytedance/seedream-5.0-pro', ['1K', '1.5K', '2K']],
   ['google/nano-banana-2.1', 'google/gemini-nano-banana-2.1', ['1K', '2K', '4K']],
@@ -3091,6 +3253,28 @@ for (const [modelId, prefix, resolutions] of [
   pikaDocRoute(modelId, `${prefix}/image-to-image`, ['image-edit'], [...resolutions]);
 }
 
+route(
+  'google/nano-banana-3',
+  'replicate-undisclosed',
+  'google/nano-banana-3',
+  'https://replicate.com/google/nano-banana-3',
+  imageOps,
+  ['1K', '2K', '4K', '8K'],
+  [],
+  {
+    adapter: 'replicate',
+    pricingSource: source(
+      'https://replicate.com/google/nano-banana-3',
+      'Published Replicate flat per-output-image rates ($0.0336 at 1K, $0.0504 at 2K, $0.1134 at 4K, $0.3402 at 8K); managed billing remains unpriced pending live verification while BYOK execution is supported.',
+      nanoBanana3CheckedAt,
+    ),
+    source: source(
+      'https://replicate.com/google/nano-banana-3',
+      'Official Replicate google/nano-banana-3 endpoint supporting 1K–8K text-to-image and image editing (minimal/high thinking, optional transparent PNG, 10 standard aspect ratios plus match_input_image); not yet live-verified.',
+      nanoBanana3CheckedAt,
+    ),
+  },
+);
 // Documented official Replicate aggregator models.
 for (const [modelId, upstream, ops, resolutions, allowedDurations] of [
   [
