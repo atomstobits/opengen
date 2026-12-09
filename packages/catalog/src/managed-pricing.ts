@@ -52,10 +52,6 @@ function countImageReferences(input: GenerateInput): number {
   return count;
 }
 
-function hasVideoElements(input: GenerateInput): boolean {
-  return Boolean(input.input.elements?.some((el) => el.video !== undefined));
-}
-
 function computeInputVideoSeconds(
   input: GenerateInput,
   inputMedia: InputMediaHints | undefined,
@@ -98,10 +94,18 @@ function computeInputVideoSeconds(
     }
   }
 
-  if (hasVideoElements(input)) {
-    hasVideoInput = true;
-    allMeasured = false;
-    refSeconds += maxPerClipSeconds;
+  let elementVideoIdx = 0;
+  for (const el of args.elements ?? []) {
+    if (el.video !== undefined) {
+      hasVideoInput = true;
+      const bound = boundedVideoInputSeconds(
+        inputMedia?.elementVideoDurationsSeconds?.[elementVideoIdx],
+        maxPerClipSeconds,
+      );
+      refSeconds += bound.seconds;
+      if (!bound.measured) allMeasured = false;
+      elementVideoIdx += 1;
+    }
   }
 
   let totalSeconds = sourceSeconds + refSeconds;
@@ -241,7 +245,7 @@ function alibabaManagedQuote(
           ] ?? Math.ceil(rate.usdMicros * 0.6))
         : Math.ceil(rate.usdMicros * 0.6)
       : rate.usdMicros;
-    const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 45, 45);
+    const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 45);
     const total = safeIntegerMicros(
       (dur.seconds * rate.usdMicros + videoIn.totalSeconds * inputVideoRate) * count,
     );
@@ -260,7 +264,7 @@ function alibabaManagedQuote(
     const rate = findRate(route, args.resolution, 'output-second', 'text-to-video');
     const dur = resolveOutputDuration(input, options?.inputMedia, 2, 30, true);
     if (!rate || !dur) return null;
-    const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 30, 30);
+    const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 30);
     const total = safeIntegerMicros((dur.seconds + videoIn.totalSeconds) * rate.usdMicros * count);
     return makeEstimate(
       route,
@@ -441,7 +445,9 @@ function klingManagedQuote(
   const dur = resolveOutputDuration(input, options?.inputMedia, 3, maxDuration, false);
   if (!dur) return null;
 
-  const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 10, maxDuration);
+  // Kling bills across every active input video clip (sourceVideo, reference videos, and up to
+  // 3 video elements, each up to 10s); never clamp multi-clip totals to a single output cap.
+  const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 10);
 
   // Runway Kling 4.0 Flash has whole-credit rounding + 29-credit ($0.29) minimum.
   if (route.adapter === 'runway' && isFlash) {
@@ -510,7 +516,7 @@ function minimaxVideoManagedQuote(
   if (!dur) return null;
 
   const imageCount = countImageReferences(input);
-  const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 15, 15);
+  const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 15);
 
   if (isDirect) {
     const rate = findRate(route, res, 'output-second');
@@ -603,7 +609,7 @@ function pikaManagedQuote(
     const rate = findRate(route, args.resolution, 'output-second', input.operation);
     const dur = resolveOutputDuration(input, options?.inputMedia, 5, 15, false);
     if (!rate || !dur) return null;
-    const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 15, 15);
+    const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 15);
     const rewriteMicros =
       args.promptExpansion !== undefined &&
       args.promptExpansion !== false &&
@@ -644,7 +650,7 @@ function pikaManagedQuote(
       ? ({ '480p': 40_800, '720p': 84_000, '1080p': 168_000 }[res] ??
         Math.ceil(rate.usdMicros * 0.6))
       : rate.usdMicros;
-    const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 45, 45);
+    const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 45);
     const total = (dur.seconds * rate.usdMicros + videoIn.totalSeconds * inputVideoRate) * count;
     return makeEstimate(
       route,
@@ -800,7 +806,7 @@ function xaiManagedQuote(
     const minOut = input.operation === 'video-extend' ? 2 : 1;
     const dur = resolveOutputDuration(input, options?.inputMedia, minOut, maxOut, true);
     if (!dur) return null;
-    const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 15, 15);
+    const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 15);
     const res = (args.resolution ?? '720p').toLowerCase();
     const outRate = isFal ? (res === '480p' ? 50_000 : 70_000) : 50_000;
     // fal documents +$0.01/s input video; direct xAI omits an explicit input-video rate so
@@ -997,7 +1003,7 @@ function falNonTokenManagedQuote(
       ? ({ '480p': 68_000, '720p': 140_000, '1080p': 280_000 }[res] ?? null)
       : ({ '480p': 50_000, '720p': 100_000, '1080p': 200_000 }[res] ?? null);
     if (!rate) return null;
-    const videoIn = computeInputVideoSeconds(input, options?.inputMedia, maxDur, maxDur);
+    const videoIn = computeInputVideoSeconds(input, options?.inputMedia, maxDur);
     return makeEstimate(
       route,
       input,

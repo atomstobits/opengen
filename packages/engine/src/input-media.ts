@@ -330,6 +330,7 @@ function inspectMp4DurationSeconds(bytes: Buffer): number | null {
   let boxes = 0;
   let ambiguous = false;
   let maxDurationSeconds = 0;
+  let trackCount = 0;
 
   function record(duration: number) {
     if (!Number.isFinite(duration) || duration <= 0 || duration > 3600) {
@@ -339,9 +340,13 @@ function inspectMp4DurationSeconds(bytes: Buffer): number | null {
     if (duration > maxDurationSeconds) maxDurationSeconds = duration;
   }
 
-  function walk(start: number, end: number, depth: number, trackTimescale: number): boolean {
+  function walk(
+    start: number,
+    end: number,
+    depth: number,
+    trackState: { timescale: number; sawStts: boolean } | null,
+  ): boolean {
     let offset = start;
-    let currentTimescale = trackTimescale;
     while (offset < end) {
       if (++boxes > 100_000 || offset + 8 > end) return false;
       let size = bytes.readUInt32BE(offset);
@@ -360,9 +365,9 @@ function inspectMp4DurationSeconds(bytes: Buffer): number | null {
       const bodyStart = offset + header;
       const bodyEnd = offset + size;
 
-      // Fragmented MP4s may omit or under-report total duration in mvhd/stts; fail closed to null
-      // so managed quoting conservatively reserves up to the model's documented maximum clip length.
-      if (type === 'mvex' || type === 'moof') {
+      // Fragmented MP4s (mvex/moof) and edit-list timelines (edts/elst) may extend or loop
+      // playback beyond mvhd/stts; fail closed to null so managed quoting uses the route cap.
+      if (type === 'mvex' || type === 'moof' || type === 'edts' || type === 'elst') {
         ambiguous = true;
         return true;
       }
@@ -398,7 +403,7 @@ function inspectMp4DurationSeconds(bytes: Buffer): number | null {
           if (duration === 0xffffffff) {
             ambiguous = true;
           } else if (timescale > 0) {
-            currentTimescale = timescale;
+            if (trackState) trackState.timescale = timescale;
             if (duration > 0) record(duration / timescale);
           }
         } else if (version === 1 && bodyEnd - bodyStart >= 32) {
@@ -407,16 +412,16 @@ function inspectMp4DurationSeconds(bytes: Buffer): number | null {
           if (rawDur === 0xffffffffffffffffn) {
             ambiguous = true;
           } else if (timescale > 0) {
-            currentTimescale = timescale;
+            if (trackState) trackState.timescale = timescale;
             if (rawDur > 0n) record(Number(rawDur) / timescale);
           }
         } else {
           ambiguous = true;
         }
-      } else if (type === 'stts' && currentTimescale > 0) {
+      } else if (type === 'stts' && trackState && trackState.timescale > 0) {
         if (bodyEnd - bodyStart < 8) return false;
         const entryCount = bytes.readUInt32BE(bodyStart + 4);
-        if (entryCount > 100_000 || bodyStart + 8 + entryCount * 8 > bodyEnd) {
+        if (entryCount === 0 || entryCount > 100_000 || bodyStart + 8 + entryCount * 8 > bodyEnd) {
           ambiguous = true;
         } else {
           let totalTicks = 0;
@@ -425,30 +430,46 @@ function inspectMp4DurationSeconds(bytes: Buffer): number | null {
             const sampleDelta = bytes.readUInt32BE(bodyStart + 12 + i * 8);
             totalTicks += sampleCount * sampleDelta;
           }
-          if (totalTicks > 0) record(totalTicks / currentTimescale);
+          if (totalTicks > 0) {
+            trackState.sawStts = true;
+            record(totalTicks / trackState.timescale);
+          } else {
+            ambiguous = true;
+          }
         }
-      } else if (['moov', 'trak', 'mdia', 'minf', 'stbl'].includes(type)) {
+      } else if (type === 'trak') {
         if (depth >= 6) {
           ambiguous = true;
           return true;
         }
-        if (!walk(bodyStart, bodyEnd, depth + 1, type === 'trak' ? 0 : currentTimescale))
-          return false;
+        trackCount += 1;
+        const childState = { timescale: 0, sawStts: false };
+        if (!walk(bodyStart, bodyEnd, depth + 1, childState)) return false;
+        if (!childState.sawStts) ambiguous = true;
+      } else if (['moov', 'mdia', 'minf', 'stbl'].includes(type)) {
+        if (depth >= 6) {
+          ambiguous = true;
+          return true;
+        }
+        if (!walk(bodyStart, bodyEnd, depth + 1, trackState)) return false;
       }
       offset = bodyEnd;
     }
     return offset === end;
   }
 
-  if (!walk(0, bytes.length, 0, 0) || ambiguous || maxDurationSeconds <= 0) return null;
+  if (!walk(0, bytes.length, 0, null) || ambiguous || trackCount === 0 || maxDurationSeconds <= 0)
+    return null;
   return maxDurationSeconds;
 }
 
 function inspectWebmDurationSeconds(bytes: Buffer): number | null {
   function vint(
     offset: number,
+    end: number,
     id: boolean,
   ): { value: number; length: number; unknown: boolean } | null {
+    if (offset >= end) return null;
     const first = bytes[offset];
     if (!first) return null;
     let length = 1;
@@ -457,19 +478,13 @@ function inspectWebmDurationSeconds(bytes: Buffer): number | null {
       length++;
       mask >>= 1;
     }
-    if (length > (id ? 4 : 8) || offset + length > bytes.length) return null;
+    if (length > (id ? 4 : 8) || offset + length > end) return null;
     let value = BigInt(id ? first : first & (mask - 1));
     for (let i = 1; i < length; i++) value = (value << 8n) | BigInt(bytes[offset + i]!);
     const unknown = !id && value === (1n << BigInt(7 * length)) - 1n;
     if (!unknown && value > BigInt(Number.MAX_SAFE_INTEGER)) return null;
     return { value: unknown ? 0 : Number(value), length, unknown };
   }
-
-  let timestampScaleNs = 1_000_000;
-  let rawDuration: number | null = null;
-  let maxClusterTimestamp = 0;
-  let segmentCount = 0;
-  let count = 0;
 
   function readUintBE(start: number, end: number): number | null {
     const len = end - start;
@@ -479,51 +494,251 @@ function inspectWebmDurationSeconds(bytes: Buffer): number | null {
     return value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : null;
   }
 
-  function walk(start: number, end: number, depth: number): boolean {
+  function parseBlockHeader(
+    start: number,
+    end: number,
+  ): { trackNumber: number; relativeTimestamp: number; laced: boolean } | null {
+    const track = vint(start, end, false);
+    if (!track || track.unknown || track.value <= 0) return null;
+    const afterTrack = start + track.length;
+    if (afterTrack + 3 > end) return null;
+    const relativeTimestamp = bytes.readInt16BE(afterTrack);
+    const flags = bytes[afterTrack + 2]!;
+    const laced = (flags & 0x06) !== 0;
+    return { trackNumber: track.value, relativeTimestamp, laced };
+  }
+
+  let timestampScaleNs = 1_000_000;
+  let rawDuration: number | null = null;
+  let segmentCount = 0;
+  let clusterCount = 0;
+  let blockCount = 0;
+  let count = 0;
+  const trackDefaultDurationNs = new Map<number, number>();
+  const observedBlocks: Array<{
+    trackNumber: number;
+    startTicks: number;
+    explicitDurationTicks: number;
+  }> = [];
+
+  function walkTrackEntry(start: number, end: number): boolean {
+    let offset = start;
+    let trackNumber: number | null = null;
+    let defaultDurationNs: number | null = null;
+    while (offset < end) {
+      if (++count > 100_000) return false;
+      const id = vint(offset, end, true);
+      if (!id) return false;
+      const size = vint(offset + id.length, end, false);
+      if (!size || size.unknown) return false;
+      const content = offset + id.length + size.length;
+      const next = content + size.value;
+      if (next > end) return false;
+
+      if (id.value === 0xd7) {
+        trackNumber = readUintBE(content, next);
+        if (trackNumber === null || trackNumber <= 0) return false;
+      } else if (id.value === 0x23e383) {
+        defaultDurationNs = readUintBE(content, next);
+        if (defaultDurationNs === null || defaultDurationNs <= 0) return false;
+      } else if (id.value === 0x6d80 || id.value === 0x23314f) {
+        // ContentEncodings or TrackTimestampScale can alter block parsing/timing; fail closed.
+        return false;
+      }
+      offset = next;
+    }
+    if (offset !== end) return false;
+    if (trackNumber !== null && defaultDurationNs !== null) {
+      trackDefaultDurationNs.set(trackNumber, defaultDurationNs);
+    }
+    return true;
+  }
+
+  function walkTracks(start: number, end: number): boolean {
     let offset = start;
     while (offset < end) {
       if (++count > 100_000) return false;
-      const id = vint(offset, true);
+      const id = vint(offset, end, true);
       if (!id) return false;
-      const size = vint(offset + id.length, false);
-      if (!size) return false;
+      const size = vint(offset + id.length, end, false);
+      if (!size || size.unknown) return false;
       const content = offset + id.length + size.length;
-      const next = size.unknown ? end : content + size.value;
+      const next = content + size.value;
+      if (next > end) return false;
+      if (id.value === 0xae && !walkTrackEntry(content, next)) return false;
+      offset = next;
+    }
+    return offset === end;
+  }
+
+  function walkBlockGroup(start: number, end: number, clusterTimestamp: number): boolean {
+    let offset = start;
+    let blockHeader: { trackNumber: number; relativeTimestamp: number; laced: boolean } | null =
+      null;
+    let blockDurationTicks = 0;
+    while (offset < end) {
+      if (++count > 100_000) return false;
+      const id = vint(offset, end, true);
+      if (!id) return false;
+      const size = vint(offset + id.length, end, false);
+      if (!size || size.unknown) return false;
+      const content = offset + id.length + size.length;
+      const next = content + size.value;
       if (next > end) return false;
 
-      if (id.value === 0x18538067 && depth === 0) {
-        segmentCount++;
-        if (segmentCount > 1 || !walk(content, next, depth + 1)) return false;
-      } else if (id.value === 0x1549a966 && depth === 1) {
-        if (!walk(content, next, depth + 1)) return false;
-      } else if (id.value === 0x1f43b675 && depth === 1) {
-        if (!walk(content, next, depth + 1)) return false;
-      } else if (id.value === 0x2ad7b1 && depth === 2) {
+      if (id.value === 0xa1) {
+        blockHeader = parseBlockHeader(content, next);
+        if (!blockHeader || blockHeader.laced) return false;
+      } else if (id.value === 0x9b) {
+        const dur = readUintBE(content, next);
+        if (dur === null) return false;
+        blockDurationTicks = dur;
+      }
+      offset = next;
+    }
+    if (offset !== end || !blockHeader) return false;
+    const startTicks = clusterTimestamp + blockHeader.relativeTimestamp;
+    if (startTicks < 0) return false;
+    observedBlocks.push({
+      trackNumber: blockHeader.trackNumber,
+      startTicks,
+      explicitDurationTicks: blockDurationTicks,
+    });
+    blockCount += 1;
+    return true;
+  }
+
+  function walkCluster(start: number, end: number): boolean {
+    let offset = start;
+    let clusterTimestamp: number | null = null;
+    while (offset < end) {
+      if (++count > 100_000) return false;
+      const id = vint(offset, end, true);
+      if (!id) return false;
+      const size = vint(offset + id.length, end, false);
+      if (!size || size.unknown) return false;
+      const content = offset + id.length + size.length;
+      const next = content + size.value;
+      if (next > end) return false;
+
+      if (id.value === 0xe7) {
+        const ts = readUintBE(content, next);
+        if (ts === null) return false;
+        clusterTimestamp = ts;
+      } else if (id.value === 0xa3) {
+        if (clusterTimestamp === null) return false;
+        const header = parseBlockHeader(content, next);
+        if (!header || header.laced) return false;
+        const startTicks = clusterTimestamp + header.relativeTimestamp;
+        if (startTicks < 0) return false;
+        observedBlocks.push({
+          trackNumber: header.trackNumber,
+          startTicks,
+          explicitDurationTicks: 0,
+        });
+        blockCount += 1;
+      } else if (id.value === 0xa0) {
+        if (clusterTimestamp === null) return false;
+        if (!walkBlockGroup(content, next, clusterTimestamp)) return false;
+      }
+      offset = next;
+    }
+    return offset === end && clusterTimestamp !== null;
+  }
+
+  function walkInfo(start: number, end: number): boolean {
+    let offset = start;
+    while (offset < end) {
+      if (++count > 100_000) return false;
+      const id = vint(offset, end, true);
+      if (!id) return false;
+      const size = vint(offset + id.length, end, false);
+      if (!size || size.unknown) return false;
+      const content = offset + id.length + size.length;
+      const next = content + size.value;
+      if (next > end) return false;
+
+      if (id.value === 0x2ad7b1) {
         const scale = readUintBE(content, next);
         if (scale === null || scale <= 0) return false;
         timestampScaleNs = scale;
-      } else if (id.value === 0x4489 && depth === 2) {
+      } else if (id.value === 0x4489) {
         const len = next - content;
         if (len === 4) rawDuration = bytes.readFloatBE(content);
         else if (len === 8) rawDuration = bytes.readDoubleBE(content);
         else return false;
-      } else if (id.value === 0xe7 && depth === 2) {
-        const ts = readUintBE(content, next);
-        if (ts === null) return false;
-        if (ts > maxClusterTimestamp) maxClusterTimestamp = ts;
       }
       offset = next;
     }
     return offset === end;
   }
 
-  if (bytes.length < 16 || bytes.readUInt32BE(0) !== 0x1a45dfa3 || !walk(0, bytes.length, 0))
+  function walkSegment(start: number, end: number): boolean {
+    let offset = start;
+    while (offset < end) {
+      if (++count > 100_000) return false;
+      const id = vint(offset, end, true);
+      if (!id) return false;
+      const size = vint(offset + id.length, end, false);
+      if (!size || size.unknown) return false;
+      const content = offset + id.length + size.length;
+      const next = content + size.value;
+      if (next > end) return false;
+
+      if (id.value === 0x1549a966) {
+        if (!walkInfo(content, next)) return false;
+      } else if (id.value === 0x1654ae6b) {
+        if (!walkTracks(content, next)) return false;
+      } else if (id.value === 0x1f43b675) {
+        clusterCount += 1;
+        if (!walkCluster(content, next)) return false;
+      }
+      offset = next;
+    }
+    return offset === end;
+  }
+
+  if (bytes.length < 16 || bytes.readUInt32BE(0) !== 0x1a45dfa3) return null;
+  let offset = 0;
+  while (offset < bytes.length) {
+    if (++count > 100_000) return null;
+    const id = vint(offset, bytes.length, true);
+    if (!id) return null;
+    const size = vint(offset + id.length, bytes.length, false);
+    if (!size || size.unknown) return null;
+    const content = offset + id.length + size.length;
+    const next = content + size.value;
+    if (next > bytes.length) return null;
+    if (id.value === 0x18538067) {
+      segmentCount += 1;
+      if (segmentCount > 1 || !walkSegment(content, next)) return null;
+    }
+    offset = next;
+  }
+  if (offset !== bytes.length || segmentCount !== 1 || clusterCount === 0 || blockCount === 0)
     return null;
   if (rawDuration === null || !Number.isFinite(rawDuration) || rawDuration <= 0) return null;
-  // Fail closed if any Cluster timestamp meets or exceeds Info.Duration (spoofed/truncated header).
-  if (maxClusterTimestamp > 0 && maxClusterTimestamp >= rawDuration) return null;
-  const seconds = (rawDuration * timestampScaleNs) / 1_000_000_000;
-  return Number.isFinite(seconds) && seconds > 0 && seconds <= 3600 ? seconds : null;
+
+  const infoDurationSeconds = (rawDuration * timestampScaleNs) / 1_000_000_000;
+  if (
+    !Number.isFinite(infoDurationSeconds) ||
+    infoDurationSeconds <= 0 ||
+    infoDurationSeconds > 3600
+  )
+    return null;
+
+  // Validate complete block timeline: fail closed if any SimpleBlock/Block start meets or exceeds
+  // Info.Duration, or if any block end (with explicit BlockDuration or track DefaultDuration) exceeds it.
+  for (const block of observedBlocks) {
+    if (block.startTicks >= rawDuration) return null;
+    const defaultDurNs = trackDefaultDurationNs.get(block.trackNumber) ?? 0;
+    const explicitDurNs = block.explicitDurationTicks * timestampScaleNs;
+    const blockEndSeconds =
+      (block.startTicks * timestampScaleNs + Math.max(explicitDurNs, defaultDurNs)) / 1_000_000_000;
+    if (!Number.isFinite(blockEndSeconds) || blockEndSeconds > infoDurationSeconds) return null;
+  }
+
+  return infoDurationSeconds;
 }
 
 /**

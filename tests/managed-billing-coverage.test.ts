@@ -147,40 +147,50 @@ function buildSyntheticMp4(opts: {
   mdhdTimescale?: number;
   mdhdDuration?: number;
   sttsEntries?: Array<[number, number]>;
+  includeEditList?: boolean;
+  omitStts?: boolean;
   fragmented?: 'mvex' | 'moof';
 }): Buffer {
   const ftyp = mp4Box('ftyp', Buffer.from('isom\x00\x00\x02\x00isommp41', 'latin1'));
   const mvhdVersion = opts.mvhdVersion ?? 0;
   let mvhdBody: Buffer;
+  const defaultTimescale = opts.mvhdTimescale ?? 1000;
+  const defaultDuration = Number(opts.mvhdDuration ?? (mvhdVersion === 0 ? 5000 : 12400));
   if (mvhdVersion === 0) {
     mvhdBody = Buffer.alloc(20);
     mvhdBody[0] = 0;
-    mvhdBody.writeUInt32BE(opts.mvhdTimescale ?? 1000, 12);
-    mvhdBody.writeUInt32BE(Number(opts.mvhdDuration ?? 5000), 16);
+    mvhdBody.writeUInt32BE(defaultTimescale, 12);
+    mvhdBody.writeUInt32BE(defaultDuration, 16);
   } else {
     mvhdBody = Buffer.alloc(32);
     mvhdBody[0] = 1;
-    mvhdBody.writeUInt32BE(opts.mvhdTimescale ?? 1000, 20);
+    mvhdBody.writeUInt32BE(defaultTimescale, 20);
     mvhdBody.writeBigUInt64BE(BigInt(opts.mvhdDuration ?? 12400n), 24);
   }
   const moovChildren: Buffer[] = [mp4Box('mvhd', mvhdBody)];
-  if (opts.mdhdTimescale !== undefined || opts.sttsEntries) {
-    const mdhdBody = Buffer.alloc(20);
-    mdhdBody[0] = 0;
-    mdhdBody.writeUInt32BE(opts.mdhdTimescale ?? 1000, 12);
-    mdhdBody.writeUInt32BE(opts.mdhdDuration ?? 2000, 16);
-    const mdiaChildren: Buffer[] = [mp4Box('mdhd', mdhdBody)];
-    if (opts.sttsEntries) {
-      const sttsBody = Buffer.alloc(8 + opts.sttsEntries.length * 8);
-      sttsBody.writeUInt32BE(opts.sttsEntries.length, 4);
-      opts.sttsEntries.forEach(([count, delta], index) => {
-        sttsBody.writeUInt32BE(count, 8 + index * 8);
-        sttsBody.writeUInt32BE(delta, 12 + index * 8);
-      });
-      mdiaChildren.push(mp4Box('minf', mp4Box('stbl', mp4Box('stts', sttsBody))));
-    }
-    moovChildren.push(mp4Box('trak', mp4Box('mdia', Buffer.concat(mdiaChildren))));
+  const mdhdBody = Buffer.alloc(20);
+  mdhdBody[0] = 0;
+  const trackTimescale = opts.mdhdTimescale ?? defaultTimescale;
+  const trackDuration =
+    opts.mdhdDuration ?? (defaultDuration === 0xffffffff ? 5000 : defaultDuration);
+  mdhdBody.writeUInt32BE(trackTimescale, 12);
+  mdhdBody.writeUInt32BE(trackDuration, 16);
+  const mdiaChildren: Buffer[] = [mp4Box('mdhd', mdhdBody)];
+  if (!opts.omitStts) {
+    const entries = opts.sttsEntries ?? [[1, trackDuration]];
+    const sttsBody = Buffer.alloc(8 + entries.length * 8);
+    sttsBody.writeUInt32BE(entries.length, 4);
+    entries.forEach(([count, delta], index) => {
+      sttsBody.writeUInt32BE(count, 8 + index * 8);
+      sttsBody.writeUInt32BE(delta, 12 + index * 8);
+    });
+    mdiaChildren.push(mp4Box('minf', mp4Box('stbl', mp4Box('stts', sttsBody))));
   }
+  const trakChildren: Buffer[] = [mp4Box('mdia', Buffer.concat(mdiaChildren))];
+  if (opts.includeEditList) {
+    trakChildren.push(mp4Box('edts', mp4Box('elst', Buffer.alloc(16))));
+  }
+  moovChildren.push(mp4Box('trak', Buffer.concat(trakChildren)));
   if (opts.fragmented === 'mvex') {
     moovChildren.push(mp4Box('mvex', Buffer.alloc(8)));
   }
@@ -209,6 +219,11 @@ function buildSyntheticWebm(opts: {
   timestampScaleNs?: number;
   durationTicks: number;
   clusterTimestampTicks?: number;
+  simpleBlockRelativeTicks?: number;
+  simpleBlockFlags?: number;
+  blockGroupDurationTicks?: number;
+  trackDefaultDurationNs?: number;
+  omitBlocks?: boolean;
 }): Buffer {
   const ebmlHeader = ebmlEl(
     [0x1a, 0x45, 0xdf, 0xa3],
@@ -224,10 +239,34 @@ function buildSyntheticWebm(opts: {
     Buffer.concat([ebmlEl([0x2a, 0xd7, 0xb1], scaleBuf), ebmlEl([0x44, 0x89], durBuf)]),
   );
   const segmentChildren = [info];
-  if (opts.clusterTimestampTicks !== undefined) {
+  if (opts.trackDefaultDurationNs !== undefined) {
+    const defBuf = Buffer.alloc(8);
+    defBuf.writeBigUInt64BE(BigInt(opts.trackDefaultDurationNs), 0);
+    const trackEntry = ebmlEl(
+      [0xae],
+      Buffer.concat([ebmlEl([0xd7], Buffer.from([1])), ebmlEl([0x23, 0xe3, 0x83], defBuf)]),
+    );
+    segmentChildren.push(ebmlEl([0x16, 0x54, 0xae, 0x6b], trackEntry));
+  }
+  if (!opts.omitBlocks) {
     const tsBuf = Buffer.alloc(4);
-    tsBuf.writeUInt32BE(opts.clusterTimestampTicks, 0);
-    segmentChildren.push(ebmlEl([0x1f, 0x43, 0xb6, 0x75], ebmlEl([0xe7], tsBuf)));
+    tsBuf.writeUInt32BE(opts.clusterTimestampTicks ?? 0, 0);
+    const clusterChildren = [ebmlEl([0xe7], tsBuf)];
+    const blockHeader = Buffer.alloc(5);
+    blockHeader[0] = 0x81; // trackNumber = 1 (VINT)
+    blockHeader.writeInt16BE(opts.simpleBlockRelativeTicks ?? 0, 1);
+    blockHeader[3] = opts.simpleBlockFlags ?? 0x80; // keyframe, no lacing
+    blockHeader[4] = 0xaa; // 1 payload byte
+    if (opts.blockGroupDurationTicks !== undefined) {
+      const bdBuf = Buffer.alloc(4);
+      bdBuf.writeUInt32BE(opts.blockGroupDurationTicks, 0);
+      clusterChildren.push(
+        ebmlEl([0xa0], Buffer.concat([ebmlEl([0xa1], blockHeader), ebmlEl([0x9b], bdBuf)])),
+      );
+    } else {
+      clusterChildren.push(ebmlEl([0xa3], blockHeader));
+    }
+    segmentChildren.push(ebmlEl([0x1f, 0x43, 0xb6, 0x75], Buffer.concat(clusterChildren)));
   }
   const segment = ebmlEl([0x18, 0x53, 0x80, 0x67], Buffer.concat(segmentChildren));
   return Buffer.concat([ebmlHeader, segment]);
@@ -558,12 +597,18 @@ describe('managed billing platform invariant across all executable routes, REST,
     });
     expect(inspectInputVideoDurationSeconds(spoofStts, 'video/mp4')).toBeCloseTo(11.0, 5);
 
-    // Fragmented MP4s (mvex / moof) fail closed to null
+    // Fragmented MP4s (mvex / moof), edit lists (edts/elst), or tracks missing stts fail closed to null
     expect(
       inspectInputVideoDurationSeconds(buildSyntheticMp4({ fragmented: 'mvex' }), 'video/mp4'),
     ).toBeNull();
     expect(
       inspectInputVideoDurationSeconds(buildSyntheticMp4({ fragmented: 'moof' }), 'video/mp4'),
+    ).toBeNull();
+    expect(
+      inspectInputVideoDurationSeconds(buildSyntheticMp4({ includeEditList: true }), 'video/mp4'),
+    ).toBeNull();
+    expect(
+      inspectInputVideoDurationSeconds(buildSyntheticMp4({ omitStts: true }), 'video/mp4'),
     ).toBeNull();
 
     // Unknown duration sentinel (0xffffffff) or out-of-range duration (> 3600s) fails closed to null
@@ -580,17 +625,125 @@ describe('managed billing platform invariant across all executable routes, REST,
       ),
     ).toBeNull();
 
-    // Valid WebM Segment -> Info -> Duration = 6.2s
-    const webm = buildSyntheticWebm({ timestampScaleNs: 1_000_000, durationTicks: 6200 });
+    // Valid WebM Segment -> Info -> Duration = 6.2s with verified SimpleBlock inside Info.Duration
+    const webm = buildSyntheticWebm({
+      timestampScaleNs: 1_000_000,
+      durationTicks: 6200,
+      clusterTimestampTicks: 0,
+      simpleBlockRelativeTicks: 6000,
+    });
     expect(inspectInputVideoDurationSeconds(webm, 'video/webm')).toBeCloseTo(6.2, 5);
 
     // Anti-spoof WebM: Cluster timestamp >= Info.Duration fails closed to null
-    const spoofWebm = buildSyntheticWebm({
+    const spoofWebmCluster = buildSyntheticWebm({
       timestampScaleNs: 1_000_000,
       durationTicks: 5000,
       clusterTimestampTicks: 8000,
     });
-    expect(inspectInputVideoDurationSeconds(spoofWebm, 'video/webm')).toBeNull();
+    expect(inspectInputVideoDurationSeconds(spoofWebmCluster, 'video/webm')).toBeNull();
+
+    // Anti-spoof WebM: Cluster at t=0 with SimpleBlock relativeTimestamp=9s while Info.Duration=1s fails closed
+    const spoofWebmBlock = buildSyntheticWebm({
+      timestampScaleNs: 1_000_000,
+      durationTicks: 1000,
+      clusterTimestampTicks: 0,
+      simpleBlockRelativeTicks: 9000,
+    });
+    expect(inspectInputVideoDurationSeconds(spoofWebmBlock, 'video/webm')).toBeNull();
+
+    // Anti-spoof WebM: BlockGroup BlockDuration exceeding Info.Duration fails closed
+    const spoofWebmBlockDuration = buildSyntheticWebm({
+      timestampScaleNs: 1_000_000,
+      durationTicks: 1000,
+      clusterTimestampTicks: 0,
+      simpleBlockRelativeTicks: 0,
+      blockGroupDurationTicks: 9000,
+    });
+    expect(inspectInputVideoDurationSeconds(spoofWebmBlockDuration, 'video/webm')).toBeNull();
+
+    // Anti-spoof WebM: Track DefaultDuration exceeding Info.Duration fails closed
+    const spoofWebmDefaultDuration = buildSyntheticWebm({
+      timestampScaleNs: 1_000_000,
+      durationTicks: 1000,
+      clusterTimestampTicks: 0,
+      simpleBlockRelativeTicks: 0,
+      trackDefaultDurationNs: 9_000_000_000,
+    });
+    expect(inspectInputVideoDurationSeconds(spoofWebmDefaultDuration, 'video/webm')).toBeNull();
+
+    // Anti-spoof WebM: laced SimpleBlock (multiple frames without explicit durations) or header-only WebM fails closed
+    expect(
+      inspectInputVideoDurationSeconds(
+        buildSyntheticWebm({
+          durationTicks: 5000,
+          simpleBlockFlags: 0x82, // Xiph lacing
+        }),
+        'video/webm',
+      ),
+    ).toBeNull();
+    expect(
+      inspectInputVideoDurationSeconds(
+        buildSyntheticWebm({ durationTicks: 5000, omitBlocks: true }),
+        'video/webm',
+      ),
+    ).toBeNull();
+
+    // Multi-video elements reserve duration for EVERY video element (never collapsed to 1 clip)
+    const kling40 = catalog.routes.find((r) => r.id === 'kling-ap-southeast-1/kling-kling-4.0')!;
+    const threeVideoElementsReq = parseGenerationRequest({
+      modelId: 'kling/kling-4.0',
+      operation: 'reference-to-video',
+      routeId: kling40.id,
+      billing: 'managed',
+      input: {
+        prompt: 'Three subjects interact in a sunlit studio.',
+        resolution: '720p',
+        duration: 3,
+        elements: [
+          { id: 'CharA', video: VIDEO_ASSET },
+          { id: 'CharB', video: VIDEO_ASSET },
+          { id: 'CharC', video: VIDEO_ASSET },
+        ],
+      },
+    });
+    const klingMultiEl = planGeneration(threeVideoElementsReq, {
+      executableRouteIds: [kling40.id],
+    });
+    expect(klingMultiEl.selectedRouteId).toBe(kling40.id);
+    // 3 video elements * 10s = 30s input; 720p with-video rate $0.094/s * (3 + max(30, 3)) = 3,102,000 micros
+    expect(klingMultiEl.reservationMicros).toBe(3_102_000);
+
+    // Measured element video durations tighten safely (+1s headroom per clip: 3 * (4 + 1) = 15s input)
+    const klingMultiElMeasured = planGeneration(threeVideoElementsReq, {
+      executableRouteIds: [kling40.id],
+      inputMedia: { elementVideoDurationsSeconds: [4, 4, 4] },
+    });
+    expect(klingMultiElMeasured.reservationMicros).toBe(94_000 * (3 + 15));
+
+    // Kling 4.0 Flash with 3 video elements is never clamped to its 20s output cap (30s input -> 2,079,000 micros)
+    const klingFlash = catalog.routes.find(
+      (r) => r.id === 'kling-ap-southeast-1/kling-kling-4.0-flash',
+    )!;
+    const klingFlashMultiEl = planGeneration(
+      parseGenerationRequest({
+        modelId: 'kling/kling-4.0-flash',
+        operation: 'reference-to-video',
+        routeId: klingFlash.id,
+        billing: 'managed',
+        input: {
+          prompt: 'Three subjects interact.',
+          resolution: '720p',
+          duration: 3,
+          elements: [
+            { id: 'CharA', video: VIDEO_ASSET },
+            { id: 'CharB', video: VIDEO_ASSET },
+            { id: 'CharC', video: VIDEO_ASSET },
+          ],
+        },
+      }),
+      { executableRouteIds: [klingFlash.id] },
+    );
+    expect(klingFlashMultiEl.reservationMicros).toBe(63_000 * (3 + 30));
 
     // Corrupt / non-video bytes fail closed cleanly
     expect(inspectInputVideoDurationSeconds(Buffer.from([0, 1, 2, 3]), 'video/mp4')).toBeNull();

@@ -10,6 +10,8 @@ export interface InputMediaHints {
   sourceVideoDurationSeconds?: number | null;
   /** Container-probed durations of video entries in `input.references` in reference order. */
   referenceVideoDurationsSeconds?: Array<number | null>;
+  /** Container-probed durations of video entries in `input.elements` in element order. */
+  elementVideoDurationsSeconds?: Array<number | null>;
 }
 
 export interface BoundedTokenEstimate {

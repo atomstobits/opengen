@@ -1981,6 +1981,7 @@ export class Engine {
     if (!manifest?.length) return undefined;
     let sourceVideoDurationSeconds: number | null | undefined;
     const referenceVideoDurationsSeconds: Array<number | null> = [];
+    const elementVideoDurationsSeconds: Array<number | null> = [];
     for (const entry of manifest) {
       if (entry.type !== 'video') continue;
       const duration =
@@ -1993,14 +1994,21 @@ export class Engine {
         sourceVideoDurationSeconds = duration;
       } else if (/^references\[\d+\]\.asset$/.test(entry.path)) {
         referenceVideoDurationsSeconds.push(duration);
+      } else if (/^elements\[\d+\]\.video$/.test(entry.path)) {
+        elementVideoDurationsSeconds.push(duration);
       }
     }
-    if (sourceVideoDurationSeconds === undefined && referenceVideoDurationsSeconds.length === 0) {
+    if (
+      sourceVideoDurationSeconds === undefined &&
+      referenceVideoDurationsSeconds.length === 0 &&
+      elementVideoDurationsSeconds.length === 0
+    ) {
       return undefined;
     }
     return {
       ...(sourceVideoDurationSeconds !== undefined ? { sourceVideoDurationSeconds } : {}),
       ...(referenceVideoDurationsSeconds.length > 0 ? { referenceVideoDurationsSeconds } : {}),
+      ...(elementVideoDurationsSeconds.length > 0 ? { elementVideoDurationsSeconds } : {}),
     };
   }
 
