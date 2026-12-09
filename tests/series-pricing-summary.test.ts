@@ -39,11 +39,14 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
       expect(title).toBe(buildSeriesSeoTitle(series, summary));
       expect(description).toBe(buildSeriesSeoDescription(series, summary));
       expect(title).toContain(series.name);
-      expect(title).toContain('OpenGen');
+      expect(title, `${series.id} must include MCP`).toContain('MCP');
+      expect(title, `${series.id} must include API & MCP`).toContain('API & MCP');
+      expect(title, `${series.id} must end with | OpenGen`).toMatch(/\| OpenGen$/);
       expect(title.length, `${series.id} title length`).toBeLessThanOrEqual(65);
       expect(title, `${series.id} must not embed provider count`).not.toMatch(
         /\b\d+\s+Providers?\b/i,
       );
+      expect(title, `${series.id} must not use verbose units`).not.toMatch(/\/image\b|\/sec\b/i);
       expect(title).not.toMatch(/\$0(?:\/|$|\s)|\bfree\b/i);
 
       expect(summary.providerCount).toBe(detail.providers.length);
@@ -66,12 +69,16 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
           expect(summary.lowest.compactUnitPrice, series.id).toMatch(/\/img$/);
         } else if (modality === 'video') {
           expect(summary.lowest.compactUnitPrice, series.id).toMatch(/\/s$/);
+        } else if (modality === 'audio') {
+          expect(summary.lowest.compactUnitPrice, series.id).toMatch(/(?:\/s|\/1k chars)$/);
         }
         // Never emit noisy 5-6 decimal rates above $0.01 in titles or OG headlines.
         if (summary.lowest.usdMicros >= 10_000) {
           expect(summary.lowest.compactUnitPrice, series.id).not.toMatch(/\$\d+\.\d{4,}/);
         }
-        expect(title).toContain(`From ${summary.lowest.compactUnitPrice}`);
+        expect(title, `${series.id} must include compact starting price`).toContain(
+          summary.lowest.compactUnitPrice,
+        );
       }
 
       // Single-provider series must never advertise cross-provider % off in titles or OG images.
@@ -81,12 +88,18 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
         expect(title, series.id).not.toMatch(/%\s*Off|Save\s+\d+%/i);
       }
 
-      // Non-exact ranged savings must preserve the "Up to" upper-bound qualifier in titles.
+      // Non-exact ranged savings must preserve the "Up to" upper-bound qualifier in titles,
+      // while exact savings across all cohorts use "Save X%".
       if (summary.multiProviderSavings && !summary.multiProviderSavings.isExact) {
         expect(title, `${series.id} must qualify ranged savings with Up to`).toContain(
           `Up to ${summary.multiProviderSavings.maxPercentOff}% Off`,
         );
         expect(title, `${series.id} must not use unqualified Save`).not.toMatch(/\bSave \d+%/);
+      } else if (summary.multiProviderSavings?.isExact) {
+        expect(title, `${series.id} exact savings`).toContain(
+          `Save ${summary.multiProviderSavings.maxPercentOff}%`,
+        );
+        expect(title, `${series.id} exact savings omits Up to`).not.toMatch(/Up to \d+% Off/i);
       }
 
       // Every comparable priced row (matching summary.commonUnit) has exact 1,000-unit pricing and ascending sort order.
@@ -119,7 +132,7 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     const seedance = getSeries('bytedance/seedance-2.5')!;
     const seedanceSummary = buildSeriesPricingSummary(seedance);
     expect(seriesMetadata(seedance).title).toBe(
-      'Seedance 2.5 API Pricing: From ≈$0.07/s, Up to 53% Off | OpenGen',
+      'Seedance 2.5 API & MCP: From ≈$0.07/s, Up to 53% Off | OpenGen',
     );
     expect(seedanceSummary.multiProviderSavings).toMatchObject({
       maxPercentOff: 53,
@@ -142,7 +155,7 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     const nano = getSeries('google/nano-banana-2.1')!;
     const nanoSummary = buildSeriesPricingSummary(nano);
     expect(seriesMetadata(nano).title).toBe(
-      'Nano Banana 2.1 API Pricing: From $0.034/img, Save 16% | OpenGen',
+      'Nano Banana 2.1 API & MCP: From $0.034/img, Save 16% | OpenGen',
     );
     expect(nanoSummary.multiProviderSavings).toMatchObject({
       maxPercentOff: 16,
@@ -158,7 +171,7 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     const wan = getSeries('alibaba/wan-3.0')!;
     const wanSummary = buildSeriesPricingSummary(wan);
     expect(seriesMetadata(wan).title).toBe(
-      'Wan 3.0 API Pricing: From $0.033/s, Up to 35% Off | OpenGen',
+      'Wan 3.0 API & MCP Pricing: From $0.033/s, Up to 35% Off | OpenGen',
     );
     const alibabaRow = wanSummary.rows.find((r) => r.providerId === 'alibaba')!;
     expect(alibabaRow.regionLabel).toBe('CN, JP, DE, US, HK (+SG higher)');
@@ -168,13 +181,21 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
 
     // Noisy 6-decimal video rates trim cleanly to 3 decimals and preserve "Up to" on ranged savings.
     expect(seriesMetadata(getSeries('alibaba/happy-horse-1.1')!).title).toBe(
-      'HappyHorse 1.1 Pricing: From $0.062/s, Up to 22% Off | OpenGen',
+      'HappyHorse 1.1 API & MCP: From $0.062/s, Up to 22% Off | OpenGen',
     );
     expect(seriesMetadata(getSeries('alibaba/happy-wan')!).title).toBe(
-      'HappyWan API Pricing: From $0.041/s, Up to 17% Off | OpenGen',
+      'HappyWan API & MCP: From $0.041/s, Up to 17% Off | OpenGen',
     );
     expect(seriesMetadata(getSeries('bfl/flux-3-image')!).title).toBe(
-      'FLUX 3 Image Pricing: From $0.008/img, Up to 76% Off | OpenGen',
+      'FLUX 3 Image API & MCP: From $0.008/img, Up to 76% Off | OpenGen',
+    );
+
+    // Long series with savings compact cleanly to <= 65 chars without dropping API & MCP or Up to.
+    expect(seriesMetadata(getSeries('google/gemini-omni-1.2-flash')!).title).toBe(
+      'Gemini Omni 1.2 Flash API & MCP: $0.02/s, Up to 27% Off | OpenGen',
+    );
+    expect(seriesMetadata(getSeries('qwen/image-3.0-pro')!).title).toBe(
+      'Qwen Image 3.0 Pro API & MCP: $0.034/img, Up to 47% Off | OpenGen',
     );
 
     // Multi-variant MiniMax H3 must NOT falsely mark Pika H3 Flex as cheapest across different variants.
@@ -182,21 +203,23 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     const h3Summary = buildSeriesPricingSummary(h3);
     expect(h3Summary.rows.some((r) => r.isLowestForVariant)).toBe(false);
     expect(seriesMetadata(h3).title).toBe(
-      'MiniMax H3 API Pricing: From $0.01/s, Up to 50% Off | OpenGen',
+      'MiniMax H3 API & MCP: From $0.01/s, Up to 50% Off | OpenGen',
     );
 
     // Tied cheapest variant on Kling 4.0 Flash must NOT mark lowest against Kling 4.0.
     const kling = getSeries('kling/kling-4.0')!;
     const klingSummary = buildSeriesPricingSummary(kling);
     expect(klingSummary.rows.some((r) => r.isLowestForVariant)).toBe(false);
-    expect(seriesMetadata(kling).title).toBe('Kling 4.0 API Pricing: From $0.094/s | OpenGen');
+    expect(seriesMetadata(kling).title).toBe(
+      'Kling 4.0 API & MCP Pricing: From $0.094/s | OpenGen',
+    );
 
     // Single-provider multi-region image series avoids duplicate provider wording and omits % off.
     const qwen21 = getSeries('qwen/image-2.1')!;
     const qwen21Summary = buildSeriesPricingSummary(qwen21);
     expect(qwen21Summary.multiProviderSavings).toBeNull();
     expect(seriesMetadata(qwen21).title).toBe(
-      'Qwen Image 2.1 API Pricing: From $0.014/img | OpenGen',
+      'Qwen Image 2.1 API & MCP Pricing: From $0.014/img | OpenGen',
     );
     expect(qwen21Summary.proseSentences[0]).not.toMatch(/via Alibaba Cloud.*on Alibaba Cloud/);
 
@@ -205,7 +228,7 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     const grokImgSummary = buildSeriesPricingSummary(grokImg);
     expect(grokImgSummary.multiProviderSavings).toBeNull();
     expect(seriesMetadata(grokImg).title).toBe(
-      'Grok Imagine Image 2.0 API Pricing: From $0.04/img | OpenGen',
+      'Grok Imagine Image 2.0 API & MCP: From $0.04/img | OpenGen',
     );
 
     // Non-standard units: megapixel (1 MP image equivalent in headline, / MP in tables),
@@ -217,21 +240,21 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     expect(clarity.lowest?.unitPriceLabel).toBe('$0.03 / MP');
     expect(clarity.lowest?.compactUnitPrice).toBe('≈$0.03/img');
     expect(seriesMetadata(claritySeries).title).toBe(
-      'Clarity Upscaler API Pricing: From ≈$0.03/img | OpenGen',
+      'Clarity Upscaler API & MCP Pricing: From ≈$0.03/img | OpenGen',
     );
 
     const tts = buildSeries('openai/gpt-4o-mini-tts');
     expect(tts.costPer1kColumnHeader).toBe('Cost per 1,000 sec');
     expect(tts.rows[0]!.costPer1kLabel).toBe('≈$0.25');
     expect(seriesMetadata(getSeries('openai/gpt-4o-mini-tts')!).title).toBe(
-      'GPT-4o mini TTS API Pricing: From ≈$0.00025/s | OpenGen',
+      'GPT-4o mini TTS API & MCP Pricing: From ≈$0.00025/s | OpenGen',
     );
 
     const speech = buildSeries('minimax/speech-02-hd');
     expect(speech.costPer1kColumnHeader).toBe('Cost per 1,000 (1M chars)');
     expect(speech.rows[0]!.costPer1kLabel).toBe('$100.00');
     expect(seriesMetadata(getSeries('minimax/speech-02-hd')!).title).toBe(
-      'MiniMax Speech-02 HD API Pricing: From $0.10/1k chars | OpenGen',
+      'MiniMax Speech-02 HD API & MCP: From $0.10/1k chars | OpenGen',
     );
   });
 
@@ -258,8 +281,16 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
       summary.rows.every((r) => r.unitPriceLabel === 'Unknown' && r.costPer1kLabel === '—'),
     ).toBe(true);
     const title = buildSeriesSeoTitle(baseSeries, summary);
-    expect(title).toBe('Nano Banana 2.1 API Pricing & Routes | OpenGen');
+    expect(title).toBe('Nano Banana 2.1 API & MCP Pricing | OpenGen');
     expect(title).not.toMatch(/from|\$0|free|Providers/i);
+    const longUnpricedTitle = buildSeriesSeoTitle(
+      { ...baseSeries, name: 'Ultra Long Multimodal Generation Model Pro' },
+      summary,
+    );
+    expect(longUnpricedTitle).toBe(
+      'Ultra Long Multimodal Generation Model Pro API & MCP | OpenGen',
+    );
+    expect(longUnpricedTitle.length).toBeLessThanOrEqual(65);
   });
 
   it('computes multiProviderSavings strictly apples-to-apples and ignores cross-resolution or single-provider spreads', () => {
@@ -323,7 +354,7 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     });
     expect(crossResolutionSummary.multiProviderSavings).toBeNull();
     expect(buildSeriesSeoTitle(wanSeries, crossResolutionSummary)).toBe(
-      'Wan 3.0 API Pricing: From $0.05/s | OpenGen',
+      'Wan 3.0 API & MCP Pricing: From $0.05/s | OpenGen',
     );
 
     // 2. Same provider across two regions (20% spread) must NOT count as multi-provider savings.
@@ -370,7 +401,7 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     });
     expect(singleProviderRegionalSummary.multiProviderSavings).toBeNull();
     expect(buildSeriesSeoTitle(wanSeries, singleProviderRegionalSummary)).toBe(
-      'Wan 3.0 API Pricing: From $0.04/s | OpenGen',
+      'Wan 3.0 API & MCP Pricing: From $0.04/s | OpenGen',
     );
 
     // 3. Cross-provider spread under 5% (4.76%: $0.040 vs $0.042) must omit % off.
@@ -417,7 +448,7 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     });
     expect(sub5PercentSummary.multiProviderSavings).toBeNull();
     expect(buildSeriesSeoTitle(wanSeries, sub5PercentSummary)).toBe(
-      'Wan 3.0 API Pricing: From $0.04/s | OpenGen',
+      'Wan 3.0 API & MCP Pricing: From $0.04/s | OpenGen',
     );
 
     // 4. A 0%-spread tied cohort alongside a 20%-spread cohort must stay ranged ("Up to 20% Off"), not exact.
@@ -481,8 +512,18 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
       label: 'Up to 20% off',
     });
     expect(buildSeriesSeoTitle(wanSeries, mixedTieAndSavingsSummary)).toBe(
-      'Wan 3.0 API Pricing: From $0.05/s, Up to 20% Off | OpenGen',
+      'Wan 3.0 API & MCP Pricing: From $0.05/s, Up to 20% Off | OpenGen',
     );
+
+    // 5. Overflowing long series name drops savings cleanly instead of dropping MCP or misrepresenting ranged savings.
+    const longFallbackTitle = buildSeriesSeoTitle(
+      { ...wanSeries, name: 'Super Long Video Model 2.5' },
+      mixedTieAndSavingsSummary,
+    );
+    expect(longFallbackTitle).toBe('Super Long Video Model 2.5 API & MCP: From $0.05/s | OpenGen');
+    expect(longFallbackTitle.length).toBeLessThanOrEqual(65);
+    expect(longFallbackTitle).toContain('MCP');
+    expect(longFallbackTitle).not.toMatch(/\bSave \d+%/);
   });
 
   it('omits Cost per 1,000 when provider units differ within a series (mixed image + megapixel)', () => {

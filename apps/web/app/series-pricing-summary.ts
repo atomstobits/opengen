@@ -928,16 +928,17 @@ function buildProseSentences({
 
 /**
  * Formats a concise search- and answer-engine-optimized title strictly from verified catalog rates:
+ * - Always includes `API & MCP` and `| OpenGen`.
  * - Never embeds static provider counts (`: N Providers`).
- * - Shows clear starting price (`/img` for image, `/s` for video) plus honest apples-to-apples
- *   cross-provider savings when >= 2 priced providers have >= 5% real spread.
+ * - Shows clear starting price (`/img` for image, `/s` for video, `/1k chars` for audio) plus honest
+ *   apples-to-apples cross-provider savings when >= 2 priced providers have >= 5% real spread.
  * - Keeps every series title within 65 characters.
  */
 export function buildSeriesSeoTitle(series: ModelSeries, summary: SeriesPricingSummary): string {
   if (!summary.lowest) {
     const candidates = [
-      `${series.name} API Pricing & Routes | OpenGen`,
-      `${series.name} Pricing & Routes | OpenGen`,
+      `${series.name} API & MCP Pricing | OpenGen`,
+      `${series.name} API & MCP | OpenGen`,
     ];
     return (
       candidates.find((candidate) => candidate.length <= SERIES_TITLE_MAX_CHARS) ??
@@ -951,30 +952,33 @@ export function buildSeriesSeoTitle(series: ModelSeries, summary: SeriesPricingS
 
   if (savings) {
     const pct = savings.maxPercentOff;
-    const candidates = savings.isExact
-      ? [
-          `${series.name} API Pricing: From ${price}, Save ${pct}% | OpenGen`,
-          `${series.name} Pricing: From ${price}, Save ${pct}% | OpenGen`,
-          `${series.name} API: From ${price}, Save ${pct}% | OpenGen`,
-          `${series.name}: From ${price}, Save ${pct}% | OpenGen`,
-        ]
-      : [
-          `${series.name} API Pricing: From ${price}, Up to ${pct}% Off | OpenGen`,
-          `${series.name} Pricing: From ${price}, Up to ${pct}% Off | OpenGen`,
-          `${series.name} API: From ${price}, Up to ${pct}% Off | OpenGen`,
-          `${series.name}: From ${price}, Up to ${pct}% Off | OpenGen`,
-        ];
+    const savingsClause = savings.isExact ? `Save ${pct}%` : `Up to ${pct}% Off`;
+    const candidates = [
+      `${series.name} API & MCP Pricing: From ${price}, ${savingsClause} | OpenGen`,
+      `${series.name} API & MCP: From ${price}, ${savingsClause} | OpenGen`,
+      `${series.name} API & MCP: ${price}, ${savingsClause} | OpenGen`,
+      ...(compactPrice !== price
+        ? [
+            `${series.name} API & MCP: From ${compactPrice}, ${savingsClause} | OpenGen`,
+            `${series.name} API & MCP: ${compactPrice}, ${savingsClause} | OpenGen`,
+          ]
+        : []),
+    ];
     const match = candidates.find((candidate) => candidate.length <= SERIES_TITLE_MAX_CHARS);
     if (match) return match;
   }
 
   const baseCandidates = [
-    `${series.name} API Pricing: From ${price} | OpenGen`,
+    `${series.name} API & MCP Pricing: From ${price} | OpenGen`,
+    `${series.name} API & MCP: From ${price} | OpenGen`,
+    `${series.name} API & MCP: ${price} | OpenGen`,
     ...(compactPrice !== price
-      ? [`${series.name} API Pricing: From ${compactPrice} | OpenGen`]
+      ? [
+          `${series.name} API & MCP Pricing: From ${compactPrice} | OpenGen`,
+          `${series.name} API & MCP: From ${compactPrice} | OpenGen`,
+          `${series.name} API & MCP: ${compactPrice} | OpenGen`,
+        ]
       : []),
-    `${series.name} Pricing: From ${price} | OpenGen`,
-    ...(compactPrice !== price ? [`${series.name} Pricing: From ${compactPrice} | OpenGen`] : []),
   ];
   return (
     baseCandidates.find((candidate) => candidate.length <= SERIES_TITLE_MAX_CHARS) ??

@@ -153,11 +153,14 @@ describe('public canonical identity', () => {
       expect(title).toBe(seriesPageTitle(series));
       expect(title).toMatch(
         new RegExp(
-          `^${series.name.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')}(?: API Pricing| Pricing| API)?(?:\\:| & Routes)`,
+          `^${series.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} API & MCP(?: Pricing)?(?:: | \\| OpenGen$)`,
         ),
       );
+      expect(title, `${series.id} includes MCP`).toContain('MCP');
+      expect(title, `${series.id} ends with | OpenGen`).toMatch(/\| OpenGen$/);
       expect(title.length, `${series.id} title <= 65c`).toBeLessThanOrEqual(65);
       expect(title, `${series.id} no provider count`).not.toMatch(/\b\d+\s+Providers?\b/i);
+      expect(title, `${series.id} compact units`).not.toMatch(/\/image\b|\/sec\b/i);
       const ogImages = meta.openGraph?.images;
       const firstOg = Array.isArray(ogImages) ? ogImages[0] : ogImages;
       const ogUrl =
