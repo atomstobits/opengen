@@ -1609,6 +1609,15 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
           limit: 'png,jpeg',
           received: args.outputFormat,
         });
+      if (args.outputFormat === 'png' && args.background !== 'transparent')
+        issues.push({
+          code: 'incompatible_combination',
+          field: 'input.outputFormat',
+          message:
+            'Replicate Nano Banana 3 currently delivers JPEG bytes for non-transparent PNG requests; use outputFormat "jpeg" or route opaque PNG through Google, fal, or Pika.',
+          limit: 'jpeg',
+          received: args.outputFormat,
+        });
       if (args.count !== undefined && args.count !== 1)
         issues.push({
           code: 'invalid_value',

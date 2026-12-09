@@ -541,7 +541,7 @@ const published: Record<string, PublishedPricing> = {
     '$0.045 / output image at 1K and 1.5K; $0.09 at 2K (+$0.003 / input image when editing).',
     byteplusPricing,
     [
-      'Text-to-image single-output rates are qualified; multi-image editing (+$0.003 / input image) and layer decomposition ($0.0225 / $0.045 per layer) require separate pricing.',
+      'Text-to-image single-output rates are fixed; multi-image editing (+$0.003 / input image) and layer decomposition ($0.0225 / $0.045 per layer) use bounded managed reservations.',
       'Singapore API endpoint; processing and storage residency commitments remain unqualified.',
     ],
     recheckedAt,
@@ -901,7 +901,7 @@ const published: Record<string, PublishedPricing> = {
     minimax,
     [
       'Input video adds the matching per-second rate. Five input images are free, then $0.04 / image; audio input is free.',
-      'Only text-to-video without input media has a qualified output-second estimate. Media inputs and special modes require separate pricing; list estimates are not settled charges or provider ceilings.',
+      'Text-to-video without input media uses the exact output-second list rate; media inputs and special modes use bounded managed reservations. List estimates are not settled charges or provider ceilings.',
     ],
     '2026-11-03',
     outputRates('output-second', [
@@ -914,7 +914,7 @@ const published: Record<string, PublishedPricing> = {
     minimax,
     [
       'Input video adds the matching per-second rate. Five input images are free, then $0.03 / image; audio input is free.',
-      'Only text-to-video without input media has a qualified output-second estimate. Media inputs and special modes require separate pricing; list estimates are not settled charges or provider ceilings.',
+      'Text-to-video without input media uses the exact output-second list rate; media inputs and special modes use bounded managed reservations. List estimates are not settled charges or provider ceilings.',
     ],
     '2026-11-03',
     outputRates('output-second', [
@@ -927,7 +927,7 @@ const published: Record<string, PublishedPricing> = {
     minimax,
     [
       'Input video adds the matching per-second rate. Five input images are free, then $0.02 / image; audio input is free.',
-      'Only text-to-video without input media has a qualified output-second estimate. Media inputs and special modes require separate pricing; list estimates are not settled charges or provider ceilings.',
+      'Text-to-video without input media uses the exact output-second list rate; media inputs and special modes use bounded managed reservations. List estimates are not settled charges or provider ceilings.',
     ],
     '2026-11-03',
     outputRates('output-second', [
@@ -940,7 +940,7 @@ const published: Record<string, PublishedPricing> = {
     minimax,
     [
       'Input video adds $0.0553 / second at 480P or $0.143 at 768P. Two images are free, then $0.074 / image; audio input is free.',
-      'Only text-to-video without input media and with prompt expansion disabled has a qualified output-second estimate. Media inputs and other expansion modes require separate pricing; list estimates are not settled charges or provider ceilings.',
+      'Text-to-video without input media and with prompt expansion disabled uses the exact output-second list rate; media inputs and other expansion modes use bounded managed reservations. List estimates are not settled charges or provider ceilings.',
     ],
     '2026-11-03',
     outputRates('output-second', [
@@ -1002,7 +1002,7 @@ const published: Record<string, PublishedPricing> = {
     'Output video: $0.02 / second at 480p; $0.03 at 720p; $0.14 at 1080p.',
     xai,
     [
-      'Input images add $0.01 each. Only text-to-video without input media has a qualified output-second estimate; Lite 1080p is upscaled, not a native-resolution guarantee.',
+      'Input images add $0.01 each. Text-to-video without input media uses the exact output-second tariff, while image-to-video includes the input-image surcharge in bounded managed quotes; Lite 1080p is upscaled, not a native-resolution guarantee.',
       'The US regional endpoint does not serve image/video APIs; these prices describe the global media API.',
     ],
     '2026-11-03',
@@ -1384,7 +1384,7 @@ const published: Record<string, PublishedPricing> = {
     'Output video: $0.03 / second at 360p; $0.10 at 720p; $0.15 at 1080p; $0.30 at 4K.',
     'https://fal.ai/models/google/gemini-omni-flash/v1.1/text-to-video',
     [
-      'Text-to-video and image-to-video have fixed output-second list estimates; reference-to-video and source-derived video editing remain comparison-only.',
+      'Text-to-video and image-to-video have fixed output-second list estimates; reference-to-video and source-derived video editing use bounded managed reservations.',
     ],
     '2026-11-13',
     outputRates('output-second', [
@@ -1422,7 +1422,7 @@ const published: Record<string, PublishedPricing> = {
     'https://fal.ai/models/minimax/h3-max/text-to-video',
     [
       'November 1–15, 2026 promotional rates are $0.035/$0.056/$0.112 per second at 480p/768p/1080p; standard rates resume November 16. Quotes conservatively use standard list rates without promotional discounts.',
-      'Reference tokens beyond the included quota have additional charges; only text-to-video without input media and with prompt expansion disabled has a qualified estimate.',
+      'Reference tokens beyond the included quota have additional charges; text-to-video without input media and with prompt expansion disabled uses the exact output-second tariff while media inputs, excess reference tokens, and prompt expansion use bounded managed reservations.',
       'Billing follows generated video seconds; output can run about 0.7 seconds longer than requested. Requested-duration estimates are not settled charges or guaranteed ceilings.',
     ],
     recheckedAt,

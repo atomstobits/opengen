@@ -340,11 +340,17 @@ function inspectMp4DurationSeconds(bytes: Buffer): number | null {
     if (duration > maxDurationSeconds) maxDurationSeconds = duration;
   }
 
+  interface Mp4TrackState {
+    timescale: number;
+    sttsRuns: Array<[number, number]> | null;
+    cttsRuns: Array<[number, number]> | null;
+  }
+
   function walk(
     start: number,
     end: number,
     depth: number,
-    trackState: { timescale: number; sawStts: boolean } | null,
+    trackState: Mp4TrackState | null,
   ): boolean {
     let offset = start;
     while (offset < end) {
@@ -418,24 +424,48 @@ function inspectMp4DurationSeconds(bytes: Buffer): number | null {
         } else {
           ambiguous = true;
         }
-      } else if (type === 'stts' && trackState && trackState.timescale > 0) {
+      } else if (type === 'stts' && trackState) {
         if (bodyEnd - bodyStart < 8) return false;
         const entryCount = bytes.readUInt32BE(bodyStart + 4);
-        if (entryCount === 0 || entryCount > 100_000 || bodyStart + 8 + entryCount * 8 > bodyEnd) {
+        if (
+          trackState.sttsRuns !== null ||
+          entryCount === 0 ||
+          entryCount > 100_000 ||
+          bodyStart + 8 + entryCount * 8 > bodyEnd
+        ) {
           ambiguous = true;
         } else {
-          let totalTicks = 0;
+          const runs: Array<[number, number]> = [];
           for (let i = 0; i < entryCount; i++) {
             const sampleCount = bytes.readUInt32BE(bodyStart + 8 + i * 8);
             const sampleDelta = bytes.readUInt32BE(bodyStart + 12 + i * 8);
-            totalTicks += sampleCount * sampleDelta;
+            runs.push([sampleCount, sampleDelta]);
           }
-          if (totalTicks > 0) {
-            trackState.sawStts = true;
-            record(totalTicks / trackState.timescale);
-          } else {
-            ambiguous = true;
+          trackState.sttsRuns = runs;
+        }
+      } else if (type === 'ctts' && trackState) {
+        if (bodyEnd - bodyStart < 8) return false;
+        const version = bytes[bodyStart]!;
+        const entryCount = bytes.readUInt32BE(bodyStart + 4);
+        if (
+          trackState.cttsRuns !== null ||
+          (version !== 0 && version !== 1) ||
+          entryCount === 0 ||
+          entryCount > 100_000 ||
+          bodyStart + 8 + entryCount * 8 > bodyEnd
+        ) {
+          ambiguous = true;
+        } else {
+          const runs: Array<[number, number]> = [];
+          for (let i = 0; i < entryCount; i++) {
+            const sampleCount = bytes.readUInt32BE(bodyStart + 8 + i * 8);
+            const sampleOffset =
+              version === 1
+                ? bytes.readInt32BE(bodyStart + 12 + i * 8)
+                : bytes.readUInt32BE(bodyStart + 12 + i * 8);
+            runs.push([sampleCount, sampleOffset]);
           }
+          trackState.cttsRuns = runs;
         }
       } else if (type === 'trak') {
         if (depth >= 6) {
@@ -443,9 +473,77 @@ function inspectMp4DurationSeconds(bytes: Buffer): number | null {
           return true;
         }
         trackCount += 1;
-        const childState = { timescale: 0, sawStts: false };
+        const childState: Mp4TrackState = { timescale: 0, sttsRuns: null, cttsRuns: null };
         if (!walk(bodyStart, bodyEnd, depth + 1, childState)) return false;
-        if (!childState.sawStts) ambiguous = true;
+        if (!childState.sttsRuns || childState.timescale <= 0) {
+          ambiguous = true;
+        } else if (childState.cttsRuns) {
+          // Walk decoding timeline (stts) aligned with composition offsets (ctts) so large
+          // presentation offsets cannot extend actual clip playback beyond the probed bound.
+          let sttsIdx = 0;
+          let sttsRem = childState.sttsRuns[0]?.[0] ?? 0;
+          let cttsIdx = 0;
+          let cttsRem = childState.cttsRuns[0]?.[0] ?? 0;
+          let dts = 0;
+          let maxPtsEnd = 0;
+          while (sttsIdx < childState.sttsRuns.length && cttsIdx < childState.cttsRuns.length) {
+            if (sttsRem === 0) {
+              sttsIdx += 1;
+              sttsRem = childState.sttsRuns[sttsIdx]?.[0] ?? 0;
+              continue;
+            }
+            if (cttsRem === 0) {
+              cttsIdx += 1;
+              cttsRem = childState.cttsRuns[cttsIdx]?.[0] ?? 0;
+              continue;
+            }
+            const step = Math.min(sttsRem, cttsRem);
+            const sampleDelta = childState.sttsRuns[sttsIdx]![1];
+            const sampleOffset = childState.cttsRuns[cttsIdx]![1];
+            const nextDts = dts + step * sampleDelta;
+            const ptsEnd = nextDts + sampleOffset;
+            if (!Number.isSafeInteger(nextDts) || !Number.isSafeInteger(ptsEnd)) {
+              ambiguous = true;
+              break;
+            }
+            if (ptsEnd > maxPtsEnd) maxPtsEnd = ptsEnd;
+            dts = nextDts;
+            sttsRem -= step;
+            cttsRem -= step;
+          }
+          while (sttsIdx < childState.sttsRuns.length && sttsRem === 0) {
+            sttsIdx += 1;
+            sttsRem = childState.sttsRuns[sttsIdx]?.[0] ?? 0;
+          }
+          while (cttsIdx < childState.cttsRuns.length && cttsRem === 0) {
+            cttsIdx += 1;
+            cttsRem = childState.cttsRuns[cttsIdx]?.[0] ?? 0;
+          }
+          // Fail closed if stts and ctts cover different sample counts or yield non-positive duration.
+          if (
+            sttsIdx < childState.sttsRuns.length ||
+            cttsIdx < childState.cttsRuns.length ||
+            dts <= 0 ||
+            maxPtsEnd <= 0
+          ) {
+            ambiguous = true;
+          } else {
+            record(Math.max(dts, maxPtsEnd) / childState.timescale);
+          }
+        } else {
+          let totalTicks = 0;
+          for (const [sampleCount, sampleDelta] of childState.sttsRuns) {
+            totalTicks += sampleCount * sampleDelta;
+            if (!Number.isSafeInteger(totalTicks)) {
+              ambiguous = true;
+              break;
+            }
+          }
+          if (!ambiguous) {
+            if (totalTicks > 0) record(totalTicks / childState.timescale);
+            else ambiguous = true;
+          }
+        }
       } else if (['moov', 'mdia', 'minf', 'stbl'].includes(type)) {
         if (depth >= 6) {
           ambiguous = true;

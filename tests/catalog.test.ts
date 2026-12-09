@@ -456,7 +456,7 @@ describe('regional quote selection', () => {
       catalog.deployments.map((deployment) => [deployment.id, deployment]),
     );
     const liveRoutes = catalog.routes.filter((route) => route.status === 'live-verified');
-    expect(liveRoutes).toHaveLength(25);
+    expect(liveRoutes).toHaveLength(30);
     const verifiedProviders = new Set(
       liveRoutes.map((route) => deployments.get(route.deploymentId)?.providerId),
     );
@@ -581,6 +581,45 @@ describe('regional quote selection', () => {
         duration: 2,
         expectedNotice: 'Live verification covered text-to-video at 480p for 2s.',
       },
+      {
+        id: 'pika-undisclosed/alibaba-happy-wan-prime',
+        checkedAt: '2026-12-09',
+        operation: 'text-to-video',
+        resolution: '480p',
+        duration: 2,
+        expectedNotice: 'Live verification covered text-to-video at 480p for 2s.',
+      },
+      {
+        id: 'google-undisclosed/google-nano-banana-3',
+        checkedAt: '2026-12-09',
+        operation: 'text-to-image',
+        resolution: '1K',
+        expectedNotice: 'Live verification covered text-to-image at 1K.',
+      },
+      {
+        id: 'fal-undisclosed/google-nano-banana-3',
+        checkedAt: '2026-12-09',
+        operation: 'text-to-image',
+        resolution: '1K',
+        billing: 'byok',
+        expectedNotice: 'Live verification covered text-to-image at 1K.',
+      },
+      {
+        id: 'pika-undisclosed/google-nano-banana-3',
+        checkedAt: '2026-12-09',
+        operation: 'text-to-image',
+        resolution: '1K',
+        expectedNotice: 'Live verification covered text-to-image at 1K.',
+      },
+      {
+        id: 'replicate-undisclosed/google-nano-banana-3',
+        checkedAt: '2026-12-09',
+        operation: 'text-to-image',
+        resolution: '1K',
+        billing: 'byok',
+        outputFormat: 'jpeg',
+        expectedNotice: 'Live verification covered text-to-image at 1K.',
+      },
     ];
 
     for (const item of providerCoverage) {
@@ -624,7 +663,7 @@ describe('regional quote selection', () => {
       'byteplus-modelark-ap-southeast-1/bytedance-seedream-5.5',
       'replicate-undisclosed/bytedance-seedance-2.5',
       'fal-undisclosed/fal-flux-3-max-video',
-      'pika-undisclosed/alibaba-happy-wan-prime',
+      'pika-undisclosed/google-nano-banana-2.1',
     ]) {
       const route = catalog.routes.find((entry) => entry.id === unverifiedSibling)!;
       expect(route.status).toBe('documented');

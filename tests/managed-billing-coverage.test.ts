@@ -4,6 +4,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import {
   catalog,
   estimateGenerationPricing,
+  listRoutePricing,
   planGeneration,
   validateCatalog,
   validateManagedBillingCoverage,
@@ -147,6 +148,8 @@ function buildSyntheticMp4(opts: {
   mdhdTimescale?: number;
   mdhdDuration?: number;
   sttsEntries?: Array<[number, number]>;
+  cttsVersion?: 0 | 1;
+  cttsEntries?: Array<[number, number]>;
   includeEditList?: boolean;
   omitStts?: boolean;
   fragmented?: 'mvex' | 'moof';
@@ -184,7 +187,20 @@ function buildSyntheticMp4(opts: {
       sttsBody.writeUInt32BE(count, 8 + index * 8);
       sttsBody.writeUInt32BE(delta, 12 + index * 8);
     });
-    mdiaChildren.push(mp4Box('minf', mp4Box('stbl', mp4Box('stts', sttsBody))));
+    const stblChildren = [mp4Box('stts', sttsBody)];
+    if (opts.cttsEntries) {
+      const cttsVersion = opts.cttsVersion ?? 0;
+      const cttsBody = Buffer.alloc(8 + opts.cttsEntries.length * 8);
+      cttsBody[0] = cttsVersion;
+      cttsBody.writeUInt32BE(opts.cttsEntries.length, 4);
+      opts.cttsEntries.forEach(([count, offset], index) => {
+        cttsBody.writeUInt32BE(count, 8 + index * 8);
+        if (cttsVersion === 1) cttsBody.writeInt32BE(offset, 12 + index * 8);
+        else cttsBody.writeUInt32BE(offset, 12 + index * 8);
+      });
+      stblChildren.push(mp4Box('ctts', cttsBody));
+    }
+    mdiaChildren.push(mp4Box('minf', mp4Box('stbl', Buffer.concat(stblChildren))));
   }
   const trakChildren: Buffer[] = [mp4Box('mdia', Buffer.concat(mdiaChildren))];
   if (opts.includeEditList) {
@@ -281,9 +297,31 @@ describe('managed billing platform invariant across all executable routes, REST,
     await Promise.all(apps.splice(0).map((app) => app.close().catch(() => {})));
   });
 
-  it('passes catalog-wide managed-billing validation with zero gaps', () => {
+  it('passes catalog-wide managed-billing validation with zero gaps and zero stale comparison-only disclosures on active adapter routes', () => {
     expect(validateCatalog()).toEqual([]);
     expect(validateManagedBillingCoverage()).toEqual([]);
+
+    const staleDisclosurePattern =
+      /remain(?:s)? (?:comparison-only|unpriced|outside flat)|only text-to-(?:video|image)[^.]*has a qualified|require separate(?: qualified)? pricing/i;
+    const routesById = new Map(catalog.routes.map((route) => [route.id, route]));
+    for (const pricing of listRoutePricing()) {
+      const route = routesById.get(pricing.routeId);
+      if (!route || route.status === 'retired' || route.adapter === null) continue;
+      const texts: string[] = [
+        pricing.pricingSource.note ?? '',
+        ...(pricing.publishedPricing?.conditions ?? []),
+        ...Object.values(pricing.operationPricing ?? {}).flatMap((override) => [
+          override?.pricingSource?.note ?? '',
+          ...(override?.publishedPricing?.conditions ?? []),
+        ]),
+      ];
+      for (const text of texts) {
+        expect(
+          text,
+          `Stale non-managed disclosure on active adapter route ${pricing.routeId}: "${text}"`,
+        ).not.toMatch(staleDisclosurePattern);
+      }
+    }
   });
 
   it('quotes every active adapter route × operation × resolution with managed billing and listed-price fallback parity', () => {
@@ -596,6 +634,46 @@ describe('managed billing platform invariant across all executable routes, REST,
       ],
     });
     expect(inspectInputVideoDurationSeconds(spoofStts, 'video/mp4')).toBeCloseTo(11.0, 5);
+
+    // Anti-spoof: ctts composition offset extending presentation timeline past 1s mvhd/mdhd/stts -> returns 9.5s
+    const spoofCtts = buildSyntheticMp4({
+      mvhdTimescale: 1000,
+      mvhdDuration: 1000,
+      mdhdTimescale: 1000,
+      mdhdDuration: 1000,
+      sttsEntries: [[2, 500]],
+      cttsEntries: [
+        [1, 0],
+        [1, 8500],
+      ],
+    });
+    expect(inspectInputVideoDurationSeconds(spoofCtts, 'video/mp4')).toBeCloseTo(9.5, 5);
+
+    // Valid B-frame MP4 with ctts v1 small reorder offset returns exact presentation end (1.033s)
+    const validBFrameCtts = buildSyntheticMp4({
+      mvhdTimescale: 1000,
+      mvhdDuration: 1000,
+      mdhdTimescale: 1000,
+      mdhdDuration: 1000,
+      sttsEntries: [[2, 500]],
+      cttsVersion: 1,
+      cttsEntries: [
+        [1, -33],
+        [1, 33],
+      ],
+    });
+    expect(inspectInputVideoDurationSeconds(validBFrameCtts, 'video/mp4')).toBeCloseTo(1.033, 5);
+
+    // Malformed ctts with sample-count mismatch against stts fails closed to null
+    const mismatchedCtts = buildSyntheticMp4({
+      mvhdTimescale: 1000,
+      mvhdDuration: 1000,
+      mdhdTimescale: 1000,
+      mdhdDuration: 1000,
+      sttsEntries: [[2, 500]],
+      cttsEntries: [[1, 0]],
+    });
+    expect(inspectInputVideoDurationSeconds(mismatchedCtts, 'video/mp4')).toBeNull();
 
     // Fragmented MP4s (mvex / moof), edit lists (edts/elst), or tracks missing stts fail closed to null
     expect(
