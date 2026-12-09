@@ -1501,7 +1501,10 @@ for (const [modelId, prefix, prices, inputPrices] of [
   ] as const) {
     const upstream = `${prefix}/${suffix}`;
     const priced = operation === 'text-to-video' || operation === 'image-to-video';
-    const isVerifiedPikaHappyWan = modelId === 'alibaba/happy-wan' && operation === 'text-to-video';
+    const isVerifiedPikaHappyWan = operation === 'text-to-video';
+    const isPrime = modelId === 'alibaba/happy-wan-prime';
+    const pikaVerifiedAt = isPrime ? nanoBanana3CheckedAt : happyWanVerifiedAt;
+    const pikaSettledExample = isPrime ? '$0.136' : '$0.10';
     routes.push({
       id: `pika-undisclosed/${upstream}`,
       modelId,
@@ -1516,7 +1519,7 @@ for (const [modelId, prefix, prices, inputPrices] of [
       ...(isVerifiedPikaHappyWan
         ? {
             liveVerification: {
-              checkedAt: happyWanVerifiedAt,
+              checkedAt: pikaVerifiedAt,
               operation: 'text-to-video' as const,
               resolution: '480p',
               duration: 2,
@@ -1534,9 +1537,9 @@ for (const [modelId, prefix, prices, inputPrices] of [
         : [],
       pricingSource: {
         url: `https://dev.pika.art/models/${upstream}`,
-        checkedAt: isVerifiedPikaHappyWan ? happyWanVerifiedAt : happyWanCheckedAt,
+        checkedAt: isVerifiedPikaHappyWan ? pikaVerifiedAt : happyWanCheckedAt,
         note: isVerifiedPikaHappyWan
-          ? `Published Pika output-second list tariff; hosted 480p 2s text-to-video auto-settled at $0.10 via Pika provider billing on ${happyWanVerifiedAt}.`
+          ? `Published Pika output-second list tariff; hosted 480p 2s text-to-video auto-settled at ${pikaSettledExample} via Pika provider billing on ${pikaVerifiedAt}.`
           : priced
             ? 'Published Pika output-second list tariff verified from live model documentation.'
             : `Input/source/reference video seconds incur additional per-second billing (${inputPrices} at 480p/720p/1080p) and are not quoted by a flat output-second formula.`,
@@ -1544,9 +1547,9 @@ for (const [modelId, prefix, prices, inputPrices] of [
       source: source(
         `https://dev.pika.art/models/${upstream}/api`,
         isVerifiedPikaHappyWan
-          ? `Explicit Pika HappyWan endpoint; hosted live-verified on ${happyWanVerifiedAt} for 480p 2s 16:9 native-audio text-to-video (auto-settled at $0.10 via Pika billing); image-to-video, reference-to-video, video-edit, video-extend, and other resolutions/durations remain documented.`
+          ? `Explicit Pika HappyWan endpoint; hosted live-verified on ${pikaVerifiedAt} for 480p 2s 16:9 native-audio text-to-video (auto-settled at ${pikaSettledExample} via Pika billing); image-to-video, reference-to-video, video-edit, video-extend, and other resolutions/durations remain documented.`
           : 'Explicit Pika HappyWan endpoint schema and published tariff checked; requires a non-empty prompt (up to 20,000 chars); not live-verified.',
-        isVerifiedPikaHappyWan ? happyWanVerifiedAt : happyWanCheckedAt,
+        isVerifiedPikaHappyWan ? pikaVerifiedAt : happyWanCheckedAt,
       ),
     });
   }
@@ -2508,6 +2511,12 @@ route(
   [],
   {
     adapter: 'google',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: nanoBanana3CheckedAt,
+      operation: 'text-to-image',
+      resolution: '1K',
+    },
     operationCapabilities: {
       'image-upscale': {
         resolutions: ['2K', '4K', '8K'],
@@ -2568,7 +2577,7 @@ route(
     ),
     source: source(
       'https://ai.google.dev/gemini-api/docs/models/gemini-nano-banana-3',
-      'Official Gemini Interactions API (gemini-nano-banana-3) supporting 1K–8K text-to-image and image editing (native alpha transparency and binary PNG masks) plus 2K–8K direct upsampling; not yet live-verified.',
+      'Official Gemini Interactions API (gemini-nano-banana-3); hosted live-verified on 2026-12-09 for managed 1K 3:2 PNG text-to-image (minimal thinking, token-usage settled); image-edit, direct 2K–8K upsampling, and higher resolutions remain documented.',
       nanoBanana3CheckedAt,
     ),
   },
@@ -2955,7 +2964,7 @@ for (const [operation, upstream, resolutions, note] of [
     'text-to-image',
     'google/nano-banana-3',
     ['1K', '2K', '4K', '8K'],
-    'Official fal Nano Banana 3 text-to-image queue endpoint (1K–8K, native RGBA PNG transparency, minimal/medium/high thinking); not yet live-verified.',
+    'Official fal Nano Banana 3 text-to-image queue endpoint; hosted live-verified on 2026-12-09 via BYOK for 1K 1:1 PNG text-to-image (minimal thinking); image-edit, direct upsampling, and higher resolutions remain documented.',
   ],
   [
     'image-edit',
@@ -2970,6 +2979,7 @@ for (const [operation, upstream, resolutions, note] of [
     'Official fal Nano Banana 3 direct upsampling queue endpoint (2K/4K/8K, 1 source image per single-output OpenGen request); not yet live-verified.',
   ],
 ] as const) {
+  const isVerifiedFalNb3 = operation === 'text-to-image';
   routes.push({
     id: `fal-undisclosed/${upstream}`,
     modelId: 'google/nano-banana-3',
@@ -2980,7 +2990,16 @@ for (const [operation, upstream, resolutions, note] of [
     durations: [],
     fidelity: 'unknown',
     adapter: 'fal',
-    status: 'documented',
+    status: isVerifiedFalNb3 ? 'live-verified' : 'documented',
+    ...(isVerifiedFalNb3
+      ? {
+          liveVerification: {
+            checkedAt: nanoBanana3CheckedAt,
+            operation: 'text-to-image' as const,
+            resolution: '1K',
+          },
+        }
+      : {}),
     rates: [],
     pricingSource: unknownPrice(`https://fal.ai/models/${upstream}`, nanoBanana3CheckedAt),
     source: source(`https://fal.ai/models/${upstream}/api`, note, nanoBanana3CheckedAt),
@@ -3212,7 +3231,7 @@ for (const [operation, slug, note] of [
   [
     'text-to-image',
     'text-to-image',
-    'Pika Nano Banana 3 text-to-image endpoint (1K–8K, PNG/JPEG, minimal/medium/high thinking, native alpha transparency); not yet live-verified.',
+    'Pika Nano Banana 3 text-to-image endpoint; hosted live-verified on 2026-12-09 for managed 1K 1:1 PNG text-to-image (minimal thinking, settled via Pika billing); image-edit and higher resolutions remain documented.',
   ],
   [
     'image-edit',
@@ -3221,6 +3240,7 @@ for (const [operation, slug, note] of [
   ],
 ] as const) {
   const upstream = `google/gemini-nano-banana-3/${slug}`;
+  const isVerifiedPikaNb3 = operation === 'text-to-image';
   routes.push({
     id: `pika-undisclosed/${upstream}`,
     modelId: 'google/nano-banana-3',
@@ -3231,7 +3251,16 @@ for (const [operation, slug, note] of [
     durations: [],
     fidelity: 'unknown',
     adapter: 'pika',
-    status: 'documented',
+    status: isVerifiedPikaNb3 ? 'live-verified' : 'documented',
+    ...(isVerifiedPikaNb3
+      ? {
+          liveVerification: {
+            checkedAt: nanoBanana3CheckedAt,
+            operation: 'text-to-image' as const,
+            resolution: '1K',
+          },
+        }
+      : {}),
     rates: [],
     pricingSource: source(
       `https://dev.pika.art/models/${upstream}`,
@@ -3263,14 +3292,20 @@ route(
   [],
   {
     adapter: 'replicate',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: nanoBanana3CheckedAt,
+      operation: 'text-to-image',
+      resolution: '1K',
+    },
     pricingSource: source(
       'https://replicate.com/google/nano-banana-3',
-      'Published Replicate flat per-output-image rates ($0.0336 at 1K, $0.0504 at 2K, $0.1134 at 4K, $0.3402 at 8K); managed billing remains unpriced pending live verification while BYOK execution is supported.',
+      'Published Replicate flat per-output-image rates ($0.0336 at 1K, $0.0504 at 2K, $0.1134 at 4K, $0.3402 at 8K); managed billing remains unpriced because Replicate predictions do not expose authoritative settlement cost, while BYOK execution is live-verified.',
       nanoBanana3CheckedAt,
     ),
     source: source(
       'https://replicate.com/google/nano-banana-3',
-      'Official Replicate google/nano-banana-3 endpoint supporting 1K–8K text-to-image and image editing (minimal/high thinking, optional transparent PNG, 10 standard aspect ratios plus match_input_image); not yet live-verified.',
+      'Official Replicate google/nano-banana-3 endpoint; hosted live-verified on 2026-12-09 via BYOK for 1K 1:1 JPEG text-to-image (minimal thinking); opaque PNG requests currently return JPEG bytes upstream on Replicate and are guarded in preflight; image-edit and higher resolutions remain documented.',
       nanoBanana3CheckedAt,
     ),
   },

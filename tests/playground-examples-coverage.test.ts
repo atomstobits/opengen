@@ -94,6 +94,9 @@ describe('57-model starter examples coverage & asset verification', () => {
     for (const op of ['text-to-image', 'image-edit', 'image-upscale'] as const) {
       expect(getPlaygroundExample('google/nano-banana-3', op)).toBeDefined();
     }
+    expect(getPlaygroundExample('google/nano-banana-3', 'text-to-image')?.result?.src).toBe(
+      '/playground-examples/nano-banana-3-astrolabe.webp',
+    );
   });
 
   it('passes parseGenerationRequest for every starter entry in playgroundExamples', () => {

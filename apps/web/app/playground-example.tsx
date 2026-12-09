@@ -718,8 +718,15 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
         outputFormat: 'png',
         count: 1,
       },
+      result: {
+        src: '/playground-examples/nano-banana-3-astrolabe.webp',
+        description:
+          "Verified Nano Banana 3 1K 3:2 studio macro photograph of an engraved solid brass pocket astrolabe reading 'SOLSTICE III' resting on dark honed slate",
+        kind: 'image',
+      },
+      badgeLabel: 'Verified preview',
       notes:
-        'An original OpenGen starter prompt for Nano Banana 3 (supports 1K–8K, native RGBA PNG transparency via background="transparent", and configurable visual reasoning). No preview image is fabricated.',
+        'Verified OpenGen preview generated via google-undisclosed/google-nano-banana-3 (2026-12-09) at 1K (3:2, PNG, minimal thinking).',
     },
     'google/nano-banana-3:image-edit': {
       title: 'Billboard winter twilight edit',
