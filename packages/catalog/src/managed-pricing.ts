@@ -243,7 +243,9 @@ function alibabaManagedQuote(
         ? ({ '480p': 40_800, '720p': 84_000, '1080p': 168_000 }[
             (args.resolution ?? '').toLowerCase()
           ] ?? Math.ceil(rate.usdMicros * 0.6))
-        : Math.ceil(rate.usdMicros * 0.6)
+        : ({ '480p': 38_160, '720p': 76_319, '1080p': 152_639 }[
+            (args.resolution ?? '').toLowerCase()
+          ] ?? Math.ceil(rate.usdMicros * 0.6))
       : rate.usdMicros;
     const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 45);
     const total = safeIntegerMicros(
@@ -873,6 +875,16 @@ function falNonTokenManagedQuote(
       if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0)
         return null;
       megapixels = Math.max(1, Math.ceil((width * height) / 1_000_000));
+    } else if (
+      route.modelId === 'bfl/flux-3-klein' &&
+      input.operation === 'image-edit' &&
+      (args.aspectRatio === undefined ||
+        args.aspectRatio === 'auto' ||
+        args.aspectRatio === 'source') &&
+      (args.resolution === undefined || args.resolution.toUpperCase() === '1K')
+    ) {
+      // Adapter omits image_size for this shape; fal derives output from the reference image up to 4 MP.
+      megapixels = 4;
     } else {
       const tier = (args.resolution ?? '1K').toUpperCase();
       // Conservative ceil(maxPixels / 1_000_000) per resolution tier (fal rounds up per megapixel).

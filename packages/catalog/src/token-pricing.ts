@@ -85,8 +85,10 @@ const googleImageRatios = new Set([
 ]);
 
 // Gemini tiled image/document/video input token ceilings.
+// Gemini PDFs support up to 1,000 pages within a 1,048,576-token context window; reserve
+// against the full context ceiling because input preparation bounds bytes rather than page count.
 const GOOGLE_IMAGE_INPUT_TOKEN_CEILING = 3_000;
-const GOOGLE_DOCUMENT_INPUT_TOKEN_CEILING = 26_000;
+const GOOGLE_DOCUMENT_INPUT_TOKEN_CEILING = 1_048_576;
 const GOOGLE_VIDEO_INPUT_TOKENS_PER_SECOND = 6_000;
 const GOOGLE_AUDIO_INPUT_TOKENS_PER_SECOND = 1_000;
 const GOOGLE_GROUNDING_FEE_NANO_USD = 35_000_000n; // $0.035 per grounded request
@@ -973,6 +975,7 @@ function minimaxImageBoundedQuote(route: Route, input: GenerateInput): BoundedTo
     isDirect &&
     input.operation === 'text-to-image' &&
     expansionDisabled &&
+    !args.size &&
     (!args.aspectRatio || args.aspectRatio === 'auto' || args.aspectRatio === 'source')
   )
     return null;
@@ -1034,10 +1037,12 @@ function seedanceVideoBoundedQuote(
   if (args.references?.some((ref) => ref.type === 'document')) return null;
 
   const videoRefCount = (args.references ?? []).filter((ref) => ref.type === 'video').length;
+  const isDraftFinalization = Boolean(args.draftJobId);
   const hasVideoInput = videoRefCount > 0;
   const normalizedRes = (args.resolution ?? '').toLowerCase() as '480p' | '720p' | '1080p' | '4k';
 
   let nanoPerToken: bigint | null;
+  let withVideoNanoPerToken: bigint | null = null;
   let maxDuration: number;
   let minDuration: number;
   let is1x: boolean;
@@ -1048,6 +1053,9 @@ function seedanceVideoBoundedQuote(
     maxDuration = route.upstreamModelId.includes('2-5-') ? 30 : is1x ? 12 : 15;
     minDuration = is1x ? 2 : 4;
     nanoPerToken = byteplusNanoPerToken(route.upstreamModelId, normalizedRes, hasVideoInput);
+    if (isDraftFinalization) {
+      withVideoNanoPerToken = byteplusNanoPerToken(route.upstreamModelId, normalizedRes, true);
+    }
   } else {
     const spec = falSeedanceSpec(route.modelId, normalizedRes, hasVideoInput);
     if (!spec) return null;
@@ -1055,6 +1063,10 @@ function seedanceVideoBoundedQuote(
     maxDuration = spec.maxDuration;
     minDuration = spec.minDuration;
     is1x = spec.is1x;
+    if (isDraftFinalization) {
+      withVideoNanoPerToken =
+        falSeedanceSpec(route.modelId, normalizedRes, true)?.nanoPerToken ?? null;
+    }
   }
 
   if (nanoPerToken === null) return null;
@@ -1091,14 +1103,32 @@ function seedanceVideoBoundedQuote(
   );
   // Seedance VAE latent frame counts follow 25 + 4n (e.g. 5s @ 24fps = 121 frames, not 120);
   // include one 4-frame latent block ceiling per video stream so completion_tokens never exceeds reservation.
-  const totalSeconds = outputDuration + videoInput.seconds;
-  const maxFrames = 24 * totalSeconds + 4 * (1 + videoRefCount);
-  const maxTokens = Math.ceil((maxPixels * maxFrames) / 1024);
-  const nanoUsd = BigInt(maxTokens) * nanoPerToken;
+  let totalSeconds = outputDuration + videoInput.seconds;
+  let maxFrames = 24 * totalSeconds + 4 * (1 + videoRefCount);
+  let maxTokens = Math.ceil((maxPixels * maxFrames) / 1024);
+  let effectiveNanoPerToken = nanoPerToken;
+  let nanoUsd = BigInt(maxTokens) * nanoPerToken;
+
+  // Draft finalization inherits any video references from the source draft without resending them.
+  // Reserve the larger of no-video output vs max combined input+output video tokens at the with-video rate.
+  if (isDraftFinalization && withVideoNanoPerToken !== null) {
+    const draftCombinedSeconds = outputDuration + maxDuration;
+    // Allow up to 10 inherited reference video streams (+ 1 output stream) for 4-frame latent headroom.
+    const draftCombinedFrames = 24 * draftCombinedSeconds + 4 * 11;
+    const draftCombinedTokens = Math.ceil((maxPixels * draftCombinedFrames) / 1024);
+    const draftWithVideoNano = BigInt(draftCombinedTokens) * withVideoNanoPerToken;
+    if (draftWithVideoNano > nanoUsd) {
+      totalSeconds = draftCombinedSeconds;
+      maxFrames = draftCombinedFrames;
+      maxTokens = draftCombinedTokens;
+      effectiveNanoPerToken = withVideoNanoPerToken;
+      nanoUsd = draftWithVideoNano;
+    }
+  }
   const estimatedCostMicros = nanoToMicrosCeil(nanoUsd);
   if (estimatedCostMicros === null) return null;
 
-  const perMillionUsd = (Number(nanoPerToken) / 1_000).toFixed(2);
+  const perMillionUsd = (Number(effectiveNanoPerToken) / 1_000).toFixed(2);
   const upstream = resolveRouteUpstreamModelId(route, input.operation);
   return {
     estimatedCostMicros,

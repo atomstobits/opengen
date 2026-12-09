@@ -160,7 +160,7 @@ opengen upload /absolute/path/source-clip.mp4 --media-type video/mp4
 Notice that `bfl/flux-3-video` on `video-edit` accepts only `prompt` and `sourceVideo` (plus optional `count`).
 
 > [!NOTE]
-> Managed `video-edit` requests reserve a conservative upper bound based on the route's duration cap and tighten the hold automatically at submission when the uploaded MP4/WebM `sourceVideo` exposes a valid container duration, then settle against authoritative provider billing and release any unused hold. Switch `"billing"` to `"byok"` to bill your connected provider account directly.
+> Managed `video-edit` requests reserve a conservative upper bound based on the route's duration cap and tighten the hold automatically at submission when the uploaded MP4/WebM `sourceVideo` exposes a verified container duration, then settle against authoritative provider billing when available (for example, DashScope durations, xAI ticks, or fal billing events when `FAL_BILLING_KEY` is configured — releasing any unused hold) or against the bounded listed quote on verified delivery when per-job provider billing is unavailable. Switch `"billing"` to `"byok"` to bill your connected provider account directly.
 
 ```bash tab="cURL"
 set -eu

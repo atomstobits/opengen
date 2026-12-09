@@ -2204,7 +2204,9 @@ for (const [operation, suffix, allowedResolutions, allowedDurations] of [
       checkedAt: '2026-11-14',
       note: priced
         ? 'Regular fal FLUX 3 Video output-second list estimate ($0.17/$0.29/$0.32/$0.47 per second across 720p/1080p/1440p/2160p) for fixed integer durations.'
-        : 'Source-derived video-edit and video-extend billing uses bounded managed reservations (tightened when uploaded clips expose container duration).',
+        : operation === 'video-edit'
+          ? 'Source-derived video-edit billing uses bounded managed reservations (tightened when uploaded clips expose verified container duration).'
+          : 'Video-extend billing uses bounded managed reservations based on the requested output duration or duration cap (not reduced by source clip duration).',
     },
     source: source(
       `https://fal.ai/models/${upstream}/api`,

@@ -1054,20 +1054,31 @@ export class OwnedAssetService {
       const manifest: InputManifestEntry[] = [];
       // Sequential imports bound memory and preserve role/order. No transaction surrounds external I/O.
       const byPath = new Map<string, string>();
+      const durationByAssetKey = new Map<string, number | null>();
+      const probeReadyVideoDuration = async (
+        assetKey: string,
+        mediaType: string | null | undefined,
+      ): Promise<number | null> => {
+        if (!mediaType) return null;
+        if (durationByAssetKey.has(assetKey)) return durationByAssetKey.get(assetKey) ?? null;
+        const existing = await this.storage.readInputIfExists(workspaceId, assetKey);
+        const duration = existing
+          ? inspectInputVideoDurationSeconds(existing.bytes, existing.mediaType)
+          : null;
+        durationByAssetKey.set(assetKey, duration);
+        return duration;
+      };
       for (const { asset, path, type } of assets) {
         await this.refreshLease(workspaceId, preparationId, owner);
         let ready: OwnedAssetView;
         let probedVideoDurationSeconds: number | null = null;
         if ('assetKey' in asset && asset.assetKey) {
           ready = await this.requireReady(workspaceId, asset.assetKey, type);
-          if (type === 'video' && ready.mediaType) {
-            const existing = await this.storage.readInputIfExists(workspaceId, ready.assetKey);
-            if (existing) {
-              probedVideoDurationSeconds = inspectInputVideoDurationSeconds(
-                existing.bytes,
-                existing.mediaType,
-              );
-            }
+          if (type === 'video') {
+            probedVideoDurationSeconds = await probeReadyVideoDuration(
+              ready.assetKey,
+              ready.mediaType,
+            );
           }
         } else if ('url' in asset && asset.url) {
           const candidateKey = createInputKey(workspaceId);
@@ -1086,14 +1097,11 @@ export class OwnedAssetService {
           ).rows[0]!;
           if (row.state === 'ready') {
             ready = await this.requireReady(workspaceId, row.asset_key, type);
-            if (type === 'video' && ready.mediaType) {
-              const existing = await this.storage.readInputIfExists(workspaceId, ready.assetKey);
-              if (existing) {
-                probedVideoDurationSeconds = inspectInputVideoDurationSeconds(
-                  existing.bytes,
-                  existing.mediaType,
-                );
-              }
+            if (type === 'video') {
+              probedVideoDurationSeconds = await probeReadyVideoDuration(
+                ready.assetKey,
+                ready.mediaType,
+              );
             }
           } else {
             const writeOwner = await this.claimWrite(workspaceId, row.asset_key);

@@ -346,6 +346,14 @@ describe('managed billing platform invariant across all executable routes, REST,
 
         let routeOpValidCount = 0;
         for (const resolution of targets) {
+          const isDocumentedUnsupported =
+            (route.modelId === 'xai/grok-imagine-image-2.0' &&
+              route.adapter === 'xai' &&
+              resolution?.toUpperCase() === '1.5K') ||
+            (route.modelId === 'xai/grok-imagine-video-1.5' &&
+              operation === 'reference-to-video' &&
+              resolution?.toUpperCase() === '1080P');
+          if (isDocumentedUnsupported) continue;
           const aspectRatio =
             route.modelId.startsWith('openai/gpt-image-') && resolution?.toUpperCase() === '4K'
               ? '16:9'
@@ -354,19 +362,14 @@ describe('managed billing platform invariant across all executable routes, REST,
             resolution,
             aspectRatio,
           });
-          let parsed: GenerateInput;
-          try {
-            parsed = parseGenerationRequest(req);
-          } catch {
-            continue;
-          }
+          const parsed = parseGenerationRequest(req);
           const plan = planGeneration(parsed, { executableRouteIds: [route.id] });
           const candidate = plan.candidates.find((c) => c.routeId === route.id)!;
           expect(candidate, `${route.id} (${operation}, ${resolution})`).toBeDefined();
-
-          if ((candidate.issues?.length ?? 0) > 0) {
-            continue;
-          }
+          expect(
+            candidate.issues ?? [],
+            `Advertised resolution ${resolution ?? 'default'} unexpectedly rejected on ${route.id} (${operation})`,
+          ).toEqual([]);
           routeOpValidCount++;
           checked++;
 
@@ -703,14 +706,24 @@ describe('managed billing platform invariant across all executable routes, REST,
       ),
     ).toBeNull();
 
-    // Valid WebM Segment -> Info -> Duration = 6.2s with verified SimpleBlock inside Info.Duration
+    // Valid WebM Segment -> Info -> Duration = 6.2s with verified SimpleBlock + Track DefaultDuration
     const webm = buildSyntheticWebm({
       timestampScaleNs: 1_000_000,
       durationTicks: 6200,
       clusterTimestampTicks: 0,
       simpleBlockRelativeTicks: 6000,
+      trackDefaultDurationNs: 200_000_000, // 0.2s -> ends at 6.2s <= Info.Duration
     });
     expect(inspectInputVideoDurationSeconds(webm, 'video/webm')).toBeCloseTo(6.2, 5);
+
+    // Anti-spoof WebM: SimpleBlock with neither BlockDuration nor Track DefaultDuration fails closed
+    const unverifiedWebmEnd = buildSyntheticWebm({
+      timestampScaleNs: 1_000_000,
+      durationTicks: 6200,
+      clusterTimestampTicks: 0,
+      simpleBlockRelativeTicks: 6000,
+    });
+    expect(inspectInputVideoDurationSeconds(unverifiedWebmEnd, 'video/webm')).toBeNull();
 
     // Anti-spoof WebM: Cluster timestamp >= Info.Duration fails closed to null
     const spoofWebmCluster = buildSyntheticWebm({
@@ -823,21 +836,171 @@ describe('managed billing platform invariant across all executable routes, REST,
     );
     expect(klingFlashMultiEl.reservationMicros).toBe(63_000 * (3 + 30));
 
+    // Long PDF document edit reserves against Gemini's full 1,048,576-token context ceiling (1,000-page PDF safety)
+    const nb3Fal = catalog.routes.find((r) => r.id === 'fal-undisclosed/google-nano-banana-3')!;
+    const nb3Google = catalog.routes.find(
+      (r) => r.id === 'google-undisclosed/google-nano-banana-3',
+    )!;
+    const pdfAsset = { assetKey: 'inputs/ws-managed/00000000-0000-4000-8000-000000000009.pdf' };
+    const falPdfQuote = planGeneration(
+      parseGenerationRequest({
+        modelId: 'google/nano-banana-3',
+        operation: 'image-edit',
+        routeId: nb3Fal.id,
+        billing: 'managed',
+        input: {
+          prompt: 'Render the architectural floorplan from the PDF.',
+          resolution: '1K',
+          thinkingLevel: 'minimal',
+          references: [{ type: 'document', asset: pdfAsset }],
+        },
+      }),
+      { executableRouteIds: [nb3Fal.id] },
+    );
+    expect(falPdfQuote.selectedRouteId).toBe(nb3Fal.id);
+    // 1,048,576 document input tokens * $1.764/1M = 1,849,689+ micros (plus prompt/thought/image output)
+    expect(falPdfQuote.reservationMicros!).toBeGreaterThanOrEqual(1_890_000);
+
+    const unpinnedPdfQuote = planGeneration(
+      parseGenerationRequest({
+        modelId: 'google/nano-banana-3',
+        operation: 'image-edit',
+        billing: 'managed',
+        input: {
+          prompt: 'Render the architectural floorplan from the PDF.',
+          resolution: '1K',
+          thinkingLevel: 'minimal',
+          references: [{ type: 'document', asset: pdfAsset }],
+        },
+      }),
+      { executableRouteIds: [nb3Google.id, nb3Fal.id] },
+    );
+    // Direct Google rejects non-image references; unpinned routing selects fal with full 1M-token PDF ceiling
+    expect(unpinnedPdfQuote.selectedRouteId).toBe(nb3Fal.id);
+    expect(unpinnedPdfQuote.reservationMicros).toBe(falPdfQuote.reservationMicros);
+
+    // Seedance 2.5 draft finalization reserves enough for drafts that originally used up to 30s of video references
+    const falSeedance25 = catalog.routes.find(
+      (r) => r.id === 'fal-undisclosed/bytedance-seedance-2.5',
+    )!;
+    const draftFinalization = planGeneration(
+      parseGenerationRequest({
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'text-to-video',
+        routeId: falSeedance25.id,
+        billing: 'managed',
+        input: {
+          prompt: 'Finalize draft.',
+          draftJobId: '550e8400-e29b-41d4-a716-446655440000',
+          resolution: '1080p',
+        },
+      }),
+      { executableRouteIds: [falSeedance25.id] },
+    );
+    expect(draftFinalization.selectedRouteId).toBe(falSeedance25.id);
+    // Must exceed 30s no-video 1080p bound (because 30s in + 30s out at with-video rate is ~1.2x higher)
+    const noVideo30s = planGeneration(
+      parseGenerationRequest({
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'text-to-video',
+        routeId: falSeedance25.id,
+        billing: 'managed',
+        input: { prompt: 'Test.', resolution: '1080p', duration: 30 },
+      }),
+      { executableRouteIds: [falSeedance25.id] },
+    );
+    expect(draftFinalization.reservationMicros!).toBeGreaterThan(noVideo30s.reservationMicros!);
+
+    // Single-reference fal FLUX 3 Klein edit without size/aspectRatio reserves 4 MP ($0.036)
+    const falKlein = catalog.routes.find((r) => r.id === 'fal-undisclosed/bfl-flux-3-klein')!;
+    const kleinEdit = planGeneration(
+      parseGenerationRequest({
+        modelId: 'bfl/flux-3-klein',
+        operation: 'image-edit',
+        routeId: falKlein.id,
+        billing: 'managed',
+        input: {
+          prompt: 'Warm studio lighting',
+          references: [{ type: 'image', asset: IMAGE_ASSET }],
+        },
+      }),
+      { executableRouteIds: [falKlein.id] },
+    );
+    expect(kleinEdit.reservationMicros).toBe(36_000);
+
+    // Direct MiniMax H3 Image with exact size and promptExpansion: false still quotes cleanly
+    const mmImg = catalog.routes.find((r) => r.id === 'minimax-undisclosed/minimax-h3-image')!;
+    const mmSizeNoExp = planGeneration(
+      parseGenerationRequest({
+        modelId: 'minimax/h3-image',
+        operation: 'text-to-image',
+        routeId: mmImg.id,
+        billing: 'managed',
+        input: {
+          prompt: 'Minimal ceramic vase',
+          size: { width: 1024, height: 1024 },
+          promptExpansion: false,
+        },
+      }),
+      { executableRouteIds: [mmImg.id] },
+    );
+    expect(mmSizeNoExp.selectedRouteId).toBe(mmImg.id);
+    expect(mmSizeNoExp.reservationMicros!).toBeGreaterThan(0);
+
+    // Virginia HappyWan Prime uses exact published regional input tariff (76,319 micros/s at 720p, not 76,320)
+    const usPrime = catalog.routes.find(
+      (r) =>
+        r.modelId === 'alibaba/happy-wan-prime' &&
+        r.deploymentId === 'alibaba-model-studio-us-east-1',
+    )!;
+    const usPrimeEdit = planGeneration(
+      parseGenerationRequest({
+        modelId: 'alibaba/happy-wan-prime',
+        operation: 'video-edit',
+        routeId: usPrime.id,
+        billing: 'managed',
+        input: {
+          prompt: 'Shift sky to dusk',
+          resolution: '720p',
+          sourceVideo: VIDEO_ASSET,
+        },
+      }),
+      { executableRouteIds: [usPrime.id], inputMedia: { sourceVideoDurationSeconds: 5 } },
+    );
+    // 6s output * 127,199 + 6s input * 76,319 = 1,221,108 micros
+    expect(usPrimeEdit.reservationMicros).toBe(6 * 127_199 + 6 * 76_319);
+
+    // validateManagedBillingCoverage validates the passed sourceCatalog clone rather than module catalog
+    const mutatedCatalog = {
+      ...catalog,
+      routes: catalog.routes.map((r) =>
+        r.id === 'alibaba-model-studio-ap-southeast-1/alibaba-happy-horse-1.1'
+          ? { ...r, rates: [] }
+          : r,
+      ),
+    };
+    expect(validateManagedBillingCoverage(mutatedCatalog).length).toBeGreaterThan(0);
+
     // Corrupt / non-video bytes fail closed cleanly
     expect(inspectInputVideoDurationSeconds(Buffer.from([0, 1, 2, 3]), 'video/mp4')).toBeNull();
     expect(inspectInputVideoDurationSeconds(Buffer.from([0, 1, 2, 3]), 'video/webm')).toBeNull();
     expect(inspectInputVideoDurationSeconds(mp4v0, 'image/png')).toBeNull();
   });
 
-  it('executes managed billing over REST (/v1/pricing/estimate, /v1/generations) and MCP (estimate_cost, generate) for every executable (modelId, operation)', async () => {
+  it('executes managed billing over REST (/v1/pricing/estimate, /v1/generations) and MCP (estimate_cost, generate) for every executable (modelId, operation, resolution)', async () => {
     const activeRouteIds = catalog.routes
       .filter((r) => r.status !== 'retired' && r.adapter !== null)
       .map((r) => r.id);
 
-    // Collect every unique executable (modelId, operation) pair across the entire catalog.
+    // Collect every unique executable (modelId, operation) pair and every advertised resolution across active routes.
     const seenPairs = new Map<
       string,
-      { route: Route; operation: Operation; definition: GenerationDefinition }
+      {
+        route: Route;
+        operation: Operation;
+        definition: GenerationDefinition;
+        resolutions: Map<string, Route>;
+      }
     >();
     for (const route of catalog.routes) {
       if (route.status === 'retired' || route.adapter === null) continue;
@@ -845,8 +1008,15 @@ describe('managed billing platform invariant across all executable routes, REST,
         const definition = getGenerationDefinition(route.modelId, operation);
         if (!definition) continue;
         const key = `${route.modelId}|${operation}`;
-        if (!seenPairs.has(key)) {
-          seenPairs.set(key, { route, operation, definition });
+        let entry = seenPairs.get(key);
+        if (!entry) {
+          entry = { route, operation, definition, resolutions: new Map() };
+          seenPairs.set(key, entry);
+        }
+        for (const resolution of routeResolutionsForOperation(route, operation)) {
+          if (!entry.resolutions.has(resolution)) {
+            entry.resolutions.set(resolution, route);
+          }
         }
       }
     }
@@ -918,83 +1088,106 @@ describe('managed billing platform invariant across all executable routes, REST,
 
     const coveredOps = new Set<Operation>();
     let pairCount = 0;
+    let targetCount = 0;
 
-    for (const { route, operation, definition } of seenPairs.values()) {
-      const opResolutions = routeResolutionsForOperation(route, operation);
+    for (const { route, operation, definition, resolutions } of seenPairs.values()) {
       const allowed = new Set<string>([
         ...definition.commonArguments,
         ...definition.modelSpecificArguments,
       ]);
-      const resolution = allowed.has('resolution') ? opResolutions[0] : undefined;
-      const req = buildCanonicalRequest(route, operation, definition, { resolution });
-      // Drop routeId to also verify automatic cheapest managed route selection across REST & MCP.
-      const { routeId: _omitted, ...unpinnedReq } = req;
+      const targets: Array<{ resolution: string | undefined; sourceRoute: Route }> =
+        allowed.has('resolution') && resolutions.size > 0
+          ? [...resolutions.entries()].map(([resolution, sourceRoute]) => ({
+              resolution,
+              sourceRoute,
+            }))
+          : [{ resolution: undefined, sourceRoute: route }];
 
-      // 1. REST POST /v1/pricing/estimate
-      const estRes = await app.inject({
-        method: 'POST',
-        url: '/v1/pricing/estimate',
-        headers: { Authorization: 'Bearer managed-test-token' },
-        payload: unpinnedReq,
-      });
-      expect(
-        estRes.statusCode,
-        `REST estimate failed for ${route.modelId} (${operation}): ${estRes.body}`,
-      ).toBe(200);
-      const estBody = estRes.json() as PricingEstimateResponse;
-      expect(
-        estBody.selectedRouteId,
-        `REST estimate unpriced for ${route.modelId} (${operation})`,
-      ).toBeTruthy();
-      expect(estBody.reservationMicros!).toBeGreaterThan(0);
-      expect(estBody.recommendedMaxCostMicros!).toBeGreaterThan(0);
-      expect(estBody.lowestEstimatedCostMicros!).toBeGreaterThan(0);
+      let validTargets = 0;
+      for (const { resolution, sourceRoute } of targets) {
+        if (
+          route.modelId === 'xai/grok-imagine-video-1.5' &&
+          operation === 'reference-to-video' &&
+          resolution?.toUpperCase() === '1080P'
+        ) {
+          continue;
+        }
+        const aspectRatio =
+          route.modelId.startsWith('openai/gpt-image-') && resolution?.toUpperCase() === '4K'
+            ? '16:9'
+            : undefined;
+        const req = buildCanonicalRequest(sourceRoute, operation, definition, {
+          resolution,
+          aspectRatio,
+        });
+        // Drop routeId to also verify automatic cheapest managed route selection across REST & MCP.
+        const { routeId: _omitted, ...unpinnedReq } = req;
+        const label = `${route.modelId} (${operation}, ${resolution ?? 'default'})`;
 
-      // 2. REST POST /v1/generations
-      const genRes = await app.inject({
-        method: 'POST',
-        url: '/v1/generations',
-        headers: {
-          Authorization: 'Bearer managed-test-token',
-          'Idempotency-Key': `rest-managed-${pairCount}-${route.modelId.replace(/\//g, '-')}-${operation}`,
-        },
-        payload: unpinnedReq,
-      });
-      expect(
-        genRes.statusCode,
-        `REST generate failed for ${route.modelId} (${operation}): ${genRes.body}`,
-      ).toBe(202);
-      const genJob = genRes.json() as Job;
-      expect(genJob.reservedMicros).toBe(estBody.reservationMicros);
+        // 1. REST POST /v1/pricing/estimate
+        const estRes = await app.inject({
+          method: 'POST',
+          url: '/v1/pricing/estimate',
+          headers: { Authorization: 'Bearer managed-test-token' },
+          payload: unpinnedReq,
+        });
+        expect(estRes.statusCode, `REST estimate failed for ${label}: ${estRes.body}`).toBe(200);
+        const estBody = estRes.json() as PricingEstimateResponse;
+        expect(estBody.selectedRouteId, `REST estimate unpriced for ${label}`).toBeTruthy();
+        expect(estBody.reservationMicros!).toBeGreaterThan(0);
+        expect(estBody.recommendedMaxCostMicros!).toBeGreaterThan(0);
+        expect(estBody.lowestEstimatedCostMicros!).toBeGreaterThan(0);
 
-      // 3. MCP estimate_cost
-      const mcpEst = await mcpClient.callTool({
-        name: 'estimate_cost',
-        arguments: unpinnedReq as unknown as Record<string, unknown>,
-      });
-      expect(
-        mcpEst.isError,
-        `MCP estimate_cost errored for ${route.modelId} (${operation}): ${JSON.stringify(mcpEst)}`,
-      ).not.toBe(true);
-      const mcpEstBody = mcpEst.structuredContent as PricingEstimateResponse;
-      expect(mcpEstBody.selectedRouteId).toBe(estBody.selectedRouteId);
-      expect(mcpEstBody.reservationMicros).toBe(estBody.reservationMicros);
+        // 2. REST POST /v1/generations
+        const genRes = await app.inject({
+          method: 'POST',
+          url: '/v1/generations',
+          headers: {
+            Authorization: 'Bearer managed-test-token',
+            'Idempotency-Key': `rest-managed-${targetCount}-${route.modelId.replace(/\//g, '-')}-${operation}`,
+          },
+          payload: unpinnedReq,
+        });
+        expect(genRes.statusCode, `REST generate failed for ${label}: ${genRes.body}`).toBe(202);
+        const genJob = genRes.json() as Job;
+        expect(genJob.reservedMicros).toBe(estBody.reservationMicros);
 
-      // 4. MCP generate
-      const mcpGen = await mcpClient.callTool({
-        name: 'generate',
-        arguments: {
-          ...(unpinnedReq as unknown as Record<string, unknown>),
-          idempotencyKey: `mcp-managed-${pairCount}-${route.modelId.replace(/\//g, '-')}-${operation}`,
-        },
-      });
-      expect(
-        mcpGen.isError,
-        `MCP generate errored for ${route.modelId} (${operation}): ${JSON.stringify(mcpGen)}`,
-      ).not.toBe(true);
-      const mcpGenJob = mcpGen.structuredContent as Job;
-      expect(mcpGenJob.reservedMicros).toBe(estBody.reservationMicros);
+        // 3. MCP estimate_cost
+        const mcpEst = await mcpClient.callTool({
+          name: 'estimate_cost',
+          arguments: unpinnedReq as unknown as Record<string, unknown>,
+        });
+        expect(
+          mcpEst.isError,
+          `MCP estimate_cost errored for ${label}: ${JSON.stringify(mcpEst)}`,
+        ).not.toBe(true);
+        const mcpEstBody = mcpEst.structuredContent as PricingEstimateResponse;
+        expect(mcpEstBody.selectedRouteId).toBe(estBody.selectedRouteId);
+        expect(mcpEstBody.reservationMicros).toBe(estBody.reservationMicros);
 
+        // 4. MCP generate
+        const mcpGen = await mcpClient.callTool({
+          name: 'generate',
+          arguments: {
+            ...(unpinnedReq as unknown as Record<string, unknown>),
+            idempotencyKey: `mcp-managed-${targetCount}-${route.modelId.replace(/\//g, '-')}-${operation}`,
+          },
+        });
+        expect(
+          mcpGen.isError,
+          `MCP generate errored for ${label}: ${JSON.stringify(mcpGen)}`,
+        ).not.toBe(true);
+        const mcpGenJob = mcpGen.structuredContent as Job;
+        expect(mcpGenJob.reservedMicros).toBe(estBody.reservationMicros);
+
+        validTargets++;
+        targetCount++;
+      }
+
+      expect(
+        validTargets,
+        `No valid resolutions tested for ${route.modelId} (${operation})`,
+      ).toBeGreaterThan(0);
       coveredOps.add(operation);
       pairCount++;
     }
@@ -1011,5 +1204,6 @@ describe('managed billing platform invariant across all executable routes, REST,
       'video-extend',
     ]);
     expect(pairCount).toBeGreaterThanOrEqual(90);
-  }, 60_000);
+    expect(targetCount).toBeGreaterThanOrEqual(200);
+  }, 120_000);
 });

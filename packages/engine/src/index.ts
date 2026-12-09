@@ -3922,14 +3922,18 @@ export class Engine {
     if (!isListedPriceFallbackRoute(row.route_snapshot, row.deployment_snapshot)) return false;
     let fallbackInputMedia: InputMediaHints | undefined;
     try {
+      await client.query('SAVEPOINT fallback_input_media');
       const prep = await client.query<{
         manifest: import('./owned-assets.js').InputManifestEntry[] | null;
       }>('SELECT manifest FROM mr_input_preparations WHERE workspace_id=$1 AND job_id=$2 LIMIT 1', [
         row.workspace_id,
         row.id,
       ]);
+      await client.query('RELEASE SAVEPOINT fallback_input_media');
       fallbackInputMedia = this.inputMediaHintsFromManifest(prep.rows[0]?.manifest);
     } catch {
+      await client.query('ROLLBACK TO SAVEPOINT fallback_input_media').catch(() => {});
+      await client.query('RELEASE SAVEPOINT fallback_input_media').catch(() => {});
       fallbackInputMedia = undefined;
     }
     const fallback = listedPriceFallbackQuote(

@@ -825,14 +825,16 @@ function inspectWebmDurationSeconds(bytes: Buffer): number | null {
   )
     return null;
 
-  // Validate complete block timeline: fail closed if any SimpleBlock/Block start meets or exceeds
-  // Info.Duration, or if any block end (with explicit BlockDuration or track DefaultDuration) exceeds it.
+  // Validate complete block timeline: fail closed if any SimpleBlock/Block lacks a verified
+  // positive block duration (explicit BlockDuration or track DefaultDuration), starts at or
+  // beyond Info.Duration, or ends beyond Info.Duration.
   for (const block of observedBlocks) {
     if (block.startTicks >= rawDuration) return null;
     const defaultDurNs = trackDefaultDurationNs.get(block.trackNumber) ?? 0;
     const explicitDurNs = block.explicitDurationTicks * timestampScaleNs;
-    const blockEndSeconds =
-      (block.startTicks * timestampScaleNs + Math.max(explicitDurNs, defaultDurNs)) / 1_000_000_000;
+    const blockDurationNs = Math.max(explicitDurNs, defaultDurNs);
+    if (!Number.isFinite(blockDurationNs) || blockDurationNs <= 0) return null;
+    const blockEndSeconds = (block.startTicks * timestampScaleNs + blockDurationNs) / 1_000_000_000;
     if (!Number.isFinite(blockEndSeconds) || blockEndSeconds > infoDurationSeconds) return null;
   }
 

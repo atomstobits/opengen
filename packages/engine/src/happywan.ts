@@ -351,7 +351,8 @@ export function createHappyWanAdapter(
             ? isSingapore
               ? ({ '480p': 40_800, '720p': 84_000, '1080p': 168_000 }[observedResolution] ??
                 Math.ceil(rate.usdMicros * 0.6))
-              : Math.ceil(rate.usdMicros * 0.6)
+              : ({ '480p': 38_160, '720p': 76_319, '1080p': 152_639 }[observedResolution] ??
+                Math.ceil(rate.usdMicros * 0.6))
             : rate.usdMicros;
           billedCostMicros = ceilMicros(
             outputDuration * rate.usdMicros + inputDuration * inputRate,

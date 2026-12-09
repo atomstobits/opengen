@@ -158,7 +158,7 @@ opengen upload /absolute/path/clip-to-extend.mp4 --media-type video/mp4
 Run `POST /v1/pricing/estimate` first to confirm route and duration eligibility before submitting.
 
 > [!NOTE]
-> Managed `video-extend` requests reserve a conservative upper bound covering the requested extension duration (and any source-video input billing, tightened automatically when uploaded clips expose container duration), then settle against authoritative provider billing and release any unused hold. Switch `"billing"` to `"byok"` to bill your connected provider account directly.
+> Managed `video-extend` requests reserve a conservative upper bound covering the requested extension duration (and any source-video input billing, tightened automatically on input-duration-billed routes when uploaded clips expose verified container duration), then settle against authoritative provider billing when available (releasing any unused hold) or against the bounded listed quote on verified delivery when per-job provider billing is unavailable. Switch `"billing"` to `"byok"` to bill your connected provider account directly.
 
 ```bash tab="cURL"
 set -eu

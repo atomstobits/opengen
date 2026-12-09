@@ -529,32 +529,32 @@ export function validateManagedBillingCoverage(sourceCatalog: Catalog = catalog)
       useAutoDuration?: boolean;
       includeMask?: boolean;
     },
-  ): 'valid' | 'invalid-input' | 'failed' => {
+  ): { status: 'valid' | 'invalid-input' | 'failed'; issues?: RouteCandidate['issues'] } => {
     const rawRequest = buildCanonicalManagedCheckRequest(route, operation, definition, opts);
     let parsed: GenerateInput;
     try {
       parsed = parseGenerationRequest(rawRequest);
     } catch {
-      return 'invalid-input';
+      return { status: 'invalid-input' };
     }
     let plan: GenerationPlan;
     try {
-      plan = planGeneration(parsed, { executableRouteIds: [route.id] });
+      plan = planGeneration(parsed, { executableRouteIds: [route.id], sourceCatalog });
     } catch (error) {
       errors.push(
         `Managed billing invariant violated: ${route.id} (${label}) threw during planGeneration (${error instanceof Error ? error.message : String(error)}).`,
       );
-      return 'failed';
+      return { status: 'failed' };
     }
     const candidate = plan.candidates.find((item) => item.routeId === route.id);
     if (!candidate) {
       errors.push(
         `Managed billing invariant violated: ${route.id} (${label}) missing from planGeneration candidates.`,
       );
-      return 'failed';
+      return { status: 'failed' };
     }
     if ((candidate.issues?.length ?? 0) > 0) {
-      return 'invalid-input';
+      return { status: 'invalid-input', issues: candidate.issues };
     }
     if (
       candidate.estimatedCostMicros === null ||
@@ -567,14 +567,43 @@ export function validateManagedBillingCoverage(sourceCatalog: Catalog = catalog)
       errors.push(
         `Managed billing invariant violated: ${route.id} (${label}) has active adapter "${route.adapter}" but failed managed quoting (${candidate.reason ?? 'estimatedCostMicros is null'}). Add a fixed tariff in route.rates or an explicit conservative upper bound in boundedTokenEstimate/boundedManagedRouteQuote.`,
       );
-      return 'failed';
+      return { status: 'failed' };
     }
-    return 'valid';
+    return { status: 'valid' };
+  };
+
+  const isDocumentedAdapterUnsupportedResolution = (
+    route: Route,
+    operation: Operation,
+    resolution: string | undefined,
+  ): boolean => {
+    const res = resolution?.toUpperCase();
+    // Explicitly documented comparison-only resolutions rejected by their adapter/profile:
+    // 1. xAI direct grok-imagine-image-2.0 publishes 1.5K in pricing comparisons while xai.ts supports 1K/2K only.
+    if (
+      route.modelId === 'xai/grok-imagine-image-2.0' &&
+      route.adapter === 'xai' &&
+      res === '1.5K'
+    ) {
+      return true;
+    }
+    // 2. xAI grok-imagine-video-1.5 caps reference-to-video at 720p (1080p is t2v/i2v only).
+    if (
+      route.modelId === 'xai/grok-imagine-video-1.5' &&
+      operation === 'reference-to-video' &&
+      res === '1080P'
+    ) {
+      return true;
+    }
+    return false;
   };
 
   for (const route of sourceCatalog.routes) {
     if (route.status === 'retired' || route.adapter === null) continue;
-    if (!getModel(route.modelId) || canonicalModelId(route.modelId) !== route.modelId) continue;
+    const model = sourceCatalog.models.find(
+      (item) => item.id === canonicalModelId(route.modelId) || item.aliases.includes(route.modelId),
+    );
+    if (!model || canonicalModelId(route.modelId) !== route.modelId) continue;
 
     for (const operation of route.operations) {
       const definition = getGenerationDefinition(route.modelId, operation);
@@ -589,63 +618,106 @@ export function validateManagedBillingCoverage(sourceCatalog: Catalog = catalog)
       const resolutionTargets: Array<string | undefined> =
         allowsResolution && opResolutions.length > 0 ? opResolutions : [undefined];
 
-      let checkedValidTarget = false;
-      let firstValidResolution: string | undefined;
+      const validTargets: Array<{ resolution?: string; aspectRatioOverride?: string }> = [];
       for (const resolution of resolutionTargets) {
+        if (isDocumentedAdapterUnsupportedResolution(route, operation, resolution)) continue;
         const aspectRatioCandidates: Array<string | undefined> =
           resolution && (resolution.toLowerCase() === '4k' || resolution.toLowerCase() === '2k')
             ? [undefined, '16:9']
             : [undefined];
 
         let outcome: 'valid' | 'invalid-input' | 'failed' = 'invalid-input';
+        let matchedAspectRatio: string | undefined;
         for (const aspectRatioOverride of aspectRatioCandidates) {
-          outcome = checkManagedVariant(
+          const result = checkManagedVariant(
             route,
             operation,
             definition,
             `${operation}${resolution ? `, ${resolution}` : ''}`,
             { resolution, aspectRatioOverride },
           );
-          if (outcome !== 'invalid-input') break;
+          outcome = result.status;
+          if (outcome !== 'invalid-input') {
+            matchedAspectRatio = aspectRatioOverride;
+            break;
+          }
         }
         if (outcome === 'valid') {
-          checkedValidTarget = true;
-          if (firstValidResolution === undefined) firstValidResolution = resolution;
-        } else if (outcome === 'invalid-input' && resolution === undefined) {
+          validTargets.push({ resolution, aspectRatioOverride: matchedAspectRatio });
+        } else if (outcome === 'invalid-input') {
           errors.push(
-            `Managed billing invariant violated: could not construct a valid canonical managed request for ${route.id} (${operation}).`,
+            `Managed billing invariant violated: advertised target ${route.id} (${operation}${resolution ? `, ${resolution}` : ''}) was rejected instead of producing a managed quote.`,
           );
         }
       }
 
-      if (!checkedValidTarget) {
+      if (validTargets.length === 0) {
         errors.push(
           `Managed billing invariant violated: no valid canonical managed target executed for ${route.id} (${operation}).`,
         );
         continue;
       }
 
+      const firstValid = validTargets[0]!;
       // Also verify high-risk variable-billing modes supported by the operation profile.
       if (
         operation === 'reference-to-video' &&
         definition.capabilities.references.types.includes('video')
       ) {
-        checkManagedVariant(route, operation, definition, `${operation}, video-ref`, {
-          resolution: firstValidResolution,
+        const res = checkManagedVariant(route, operation, definition, `${operation}, video-ref`, {
+          resolution: firstValid.resolution,
+          aspectRatioOverride: firstValid.aspectRatioOverride,
           useVideoReference: true,
         });
+        if (
+          res.status === 'invalid-input' &&
+          !res.issues?.every((i) => i.code === 'unsupported_reference_type')
+        ) {
+          errors.push(
+            `Managed billing invariant violated: ${route.id} (${operation}, video-ref) was rejected instead of producing a managed quote.`,
+          );
+        }
       }
       if (allowed.has('duration') && definition.capabilities.duration?.auto) {
-        checkManagedVariant(route, operation, definition, `${operation}, duration=auto`, {
-          resolution: firstValidResolution,
-          useAutoDuration: true,
-        });
+        const res = checkManagedVariant(
+          route,
+          operation,
+          definition,
+          `${operation}, duration=auto`,
+          {
+            resolution: firstValid.resolution,
+            aspectRatioOverride: firstValid.aspectRatioOverride,
+            useAutoDuration: true,
+          },
+        );
+        if (res.status === 'invalid-input') {
+          errors.push(
+            `Managed billing invariant violated: ${route.id} (${operation}, duration=auto) was rejected instead of producing a managed quote.`,
+          );
+        }
       }
       if (operation === 'image-edit' && allowed.has('mask')) {
-        checkManagedVariant(route, operation, definition, `${operation}, mask`, {
-          resolution: firstValidResolution,
-          includeMask: true,
-        });
+        for (const target of validTargets) {
+          const res = checkManagedVariant(
+            route,
+            operation,
+            definition,
+            `${operation}${target.resolution ? `, ${target.resolution}` : ''}, mask`,
+            {
+              resolution: target.resolution,
+              aspectRatioOverride: target.aspectRatioOverride,
+              includeMask: true,
+            },
+          );
+          if (
+            res.status === 'invalid-input' &&
+            !res.issues?.every((i) => i.code === 'unsupported_argument' && i.field === 'input.mask')
+          ) {
+            errors.push(
+              `Managed billing invariant violated: ${route.id} (${operation}${target.resolution ? `, ${target.resolution}` : ''}, mask) was rejected instead of producing a managed quote.`,
+            );
+          }
+        }
       }
     }
   }
@@ -653,8 +725,11 @@ export function validateManagedBillingCoverage(sourceCatalog: Catalog = catalog)
   return errors;
 }
 
-function validateInput(input: GenerateInput): Model {
-  const model = getModel(input.modelId);
+function validateInput(input: GenerateInput, sourceCatalog: Catalog = catalog): Model {
+  const canonicalId = canonicalModelId(input.modelId);
+  const model = sourceCatalog.models.find(
+    (item) => item.id === canonicalId || item.aliases.includes(input.modelId),
+  );
   if (!model)
     throw new CatalogError('model_not_found', 'The requested exact model is not in the catalog.');
   return model;
@@ -689,13 +764,15 @@ export function planGeneration(
     executableRouteIds?: string[];
     metrics?: RouteMetrics[];
     inputMedia?: InputMediaHints;
+    sourceCatalog?: Catalog;
   } = {},
 ): GenerationPlan {
+  const activeCatalog = options.sourceCatalog ?? catalog;
   input = parseGenerationRequest(input);
   const args = input.input;
-  const model = validateInput(input);
+  const model = validateInput(input, activeCatalog);
   const policy = input.routing ?? {};
-  const resolvedPin = input.routeId ? resolveRoute(input.routeId) : undefined;
+  const resolvedPin = input.routeId ? resolveRoute(input.routeId, activeCatalog) : undefined;
   const pinnedRouteId = resolvedPin?.route.id ?? input.routeId;
   const pinnedAlias = resolvedPin?.alias;
   if (input.routeId && resolvedPin?.route.modelId !== model.id)
@@ -703,14 +780,14 @@ export function planGeneration(
       'route_model_mismatch',
       'The pinned route does not serve this exact model.',
     );
-  const eligible = catalog.routes.filter((route) => {
+  const eligible = activeCatalog.routes.filter((route) => {
     if (
       route.modelId !== model.id ||
       route.status === 'retired' ||
       (pinnedRouteId && route.id !== pinnedRouteId)
     )
       return false;
-    const deployment = catalog.deployments.find((item) => item.id === route.deploymentId)!;
+    const deployment = activeCatalog.deployments.find((item) => item.id === route.deploymentId)!;
     if (policy.providerIds && !policy.providerIds.includes(deployment.providerId)) return false;
     if (policy.deploymentIds && !policy.deploymentIds.includes(deployment.id)) return false;
     if (policy.endpointRegions && !policy.endpointRegions.includes(deployment.endpointRegion))
@@ -746,14 +823,14 @@ export function planGeneration(
       );
   const executableIds = new Set(
     (options.executableRouteIds ?? []).flatMap((id) => {
-      const resolved = resolveRoute(id);
+      const resolved = resolveRoute(id, activeCatalog);
       if (resolved?.alias?.operation && resolved.alias.operation !== input.operation) return [];
       return [resolved?.route.id ?? id];
     }),
   );
   const candidates: RouteCandidate[] = evaluated
     .map((route) => {
-      const deployment = catalog.deployments.find((item) => item.id === route.deploymentId)!;
+      const deployment = activeCatalog.deployments.find((item) => item.id === route.deploymentId)!;
       const inputIssues = validateRouteInput(input, route);
       if (pinnedAlias?.operation && pinnedAlias.operation !== input.operation) {
         inputIssues.push({

@@ -170,7 +170,7 @@ opengen upload /absolute/path/character-side.png --media-type image/png
 Order your uploaded references inside `input.references`, run `POST /v1/pricing/estimate`, and review route eligibility before submitting.
 
 > [!NOTE]
-> Managed `reference-to-video` requests work across all executable routes (including [HappyHorse 1.1](/alibaba/happy-horse-1.1), [HappyWan](/alibaba/happy-wan), [Seedance 2.5](/bytedance/seedance-2.5), [Kling 4.0](/kling/kling-4.0), and [Wan 3.0](/alibaba/wan-3.0)). OpenGen reserves a conservative upper bound (tightened automatically when uploaded video references expose container duration), settles against authoritative provider billing, and releases any unused hold. Switch `"billing"` to `"byok"` if you prefer to bill your connected provider account directly.
+> Managed `reference-to-video` requests work across all executable routes (including [HappyHorse 1.1](/alibaba/happy-horse-1.1), [HappyWan](/alibaba/happy-wan), [Seedance 2.5](/bytedance/seedance-2.5), [Kling 4.0](/kling/kling-4.0), and [Wan 3.0](/alibaba/wan-3.0)). OpenGen reserves a conservative upper bound (tightened automatically when uploaded video references expose verified container duration), then settles against authoritative provider billing when available (releasing any unused hold) or against the bounded listed quote on verified delivery when a provider does not expose per-job billing. Switch `"billing"` to `"byok"` if you prefer to bill your connected provider account directly.
 
 ```bash tab="cURL"
 set -eu

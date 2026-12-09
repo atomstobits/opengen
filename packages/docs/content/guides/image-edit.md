@@ -158,7 +158,7 @@ opengen upload /absolute/path/ceramic-mug.png --media-type image/png
 Pass uploaded images in `input.references` as `{ "type": "image", "asset": { "assetKey": "..." } }`. Image operations never use video-frame fields (`firstFrame` or `lastFrame`).
 
 > [!NOTE]
-> Managed `image-edit` requests reserve a conservative upper bound covering prompt, input-image, optional mask, and output tokens (or per-reference surcharges on flat-rate providers), then settle against actual provider billing and release any unused credit hold automatically. Run `POST /v1/pricing/estimate` first to review `recommendedMaxCostMicros` (or pass `"billing": "byok"` to bill your connected provider account directly).
+> Managed `image-edit` requests reserve a conservative upper bound covering prompt, input-image, optional mask, and output tokens (or per-reference surcharges on flat-rate providers), then settle against authoritative provider billing when reported (releasing any unused credit hold) or against the bounded catalog listed quote on verified delivery when a provider does not expose per-job billing. Run `POST /v1/pricing/estimate` first to review `recommendedMaxCostMicros` (or pass `"billing": "byok"` to bill your connected provider account directly).
 
 ```bash tab="cURL"
 set -eu

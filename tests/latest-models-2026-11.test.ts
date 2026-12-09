@@ -784,8 +784,9 @@ describe('November 2026 frontier models & provider routes', () => {
       }),
     ).toThrow(GenerationValidationError);
 
-    // BytePlus ModelArk: bounded quote for non-video-input (720p & 480p), null for video-input,
-    // exact $7.00/1M (no video input) & $4.30/1M (with video input) settlement, and strict preflight.
+    // BytePlus ModelArk: bounded quote for both non-video-input (720p & 480p) and video-input
+    // (including 4-frame latent block headroom per video stream), exact $7.00/1M (no video input)
+    // & $4.30/1M (with video input) settlement, and strict preflight.
     const bpRoute = findRoute('byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5-flash');
     expect(bpRoute.upstreamModelId).toBe('dreamina-seedance-2-5-flash-261115');
     expect(bpRoute.status).toBe('documented');
@@ -808,8 +809,8 @@ describe('November 2026 frontier models & provider routes', () => {
         references: [{ type: 'video', asset: { url: 'https://example.com/in.mp4' } }],
       },
     });
-    // Conservative video-input token bound (>= published 5s output + 30s input max of $3.25)
-    expect(bpQuoteVideoIn).toBeGreaterThanOrEqual(3_250_000);
+    // Exact 720p video-input token bound: (5s out + 30s in) * 24fps + 4*2 latent frames -> 3,354,688 micros
+    expect(bpQuoteVideoIn).toBe(3_354_688);
 
     const bpBodies: Record<string, unknown>[] = [];
     const byteplus = createBytePlusAdapter({

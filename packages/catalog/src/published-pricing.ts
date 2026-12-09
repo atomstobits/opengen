@@ -1235,7 +1235,7 @@ const published: Record<string, PublishedPricing> = {
     '$0.027 / output image across 1K, 1.5K and 2K.',
     'https://fal.ai/models/bytedance/seedream/v5/flash/text-to-image',
     [
-      'Published fal endpoint billing unit price is $0.027 per generated image; multi-reference editing surcharges are included in bounded managed quotes.',
+      'Published fal endpoint billing unit price is $0.027 per generated image across text-to-image and image editing.',
     ],
     recheckedAt,
     outputRates('image', [
