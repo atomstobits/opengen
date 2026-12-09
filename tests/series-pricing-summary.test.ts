@@ -81,6 +81,14 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
         expect(title, series.id).not.toMatch(/%\s*Off|Save\s+\d+%/i);
       }
 
+      // Non-exact ranged savings must preserve the "Up to" upper-bound qualifier in titles.
+      if (summary.multiProviderSavings && !summary.multiProviderSavings.isExact) {
+        expect(title, `${series.id} must qualify ranged savings with Up to`).toContain(
+          `Up to ${summary.multiProviderSavings.maxPercentOff}% Off`,
+        );
+        expect(title, `${series.id} must not use unqualified Save`).not.toMatch(/\bSave \d+%/);
+      }
+
       // Every comparable priced row (matching summary.commonUnit) has exact 1,000-unit pricing and ascending sort order.
       let prevMicros = -1;
       for (const row of summary.rows) {
@@ -158,12 +166,15 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     expect(wanSummary.rows[0]!.providerId).toBe('pika');
     expect(wanSummary.rows[0]!.isLowestForVariant).toBe(true);
 
-    // Noisy 6-decimal video rates trim cleanly to 3 decimals in compact headlines.
+    // Noisy 6-decimal video rates trim cleanly to 3 decimals and preserve "Up to" on ranged savings.
     expect(seriesMetadata(getSeries('alibaba/happy-horse-1.1')!).title).toBe(
-      'HappyHorse 1.1 API Pricing: From $0.062/s, Save 22% | OpenGen',
+      'HappyHorse 1.1 Pricing: From $0.062/s, Up to 22% Off | OpenGen',
     );
     expect(seriesMetadata(getSeries('alibaba/happy-wan')!).title).toBe(
       'HappyWan API Pricing: From $0.041/s, Up to 17% Off | OpenGen',
+    );
+    expect(seriesMetadata(getSeries('bfl/flux-3-image')!).title).toBe(
+      'FLUX 3 Image Pricing: From $0.008/img, Up to 76% Off | OpenGen',
     );
 
     // Multi-variant MiniMax H3 must NOT falsely mark Pika H3 Flex as cheapest across different variants.
@@ -407,6 +418,70 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     expect(sub5PercentSummary.multiProviderSavings).toBeNull();
     expect(buildSeriesSeoTitle(wanSeries, sub5PercentSummary)).toBe(
       'Wan 3.0 API Pricing: From $0.04/s | OpenGen',
+    );
+
+    // 4. A 0%-spread tied cohort alongside a 20%-spread cohort must stay ranged ("Up to 20% Off"), not exact.
+    const mixedTieAndSavingsSummary = buildSeriesPricingSummary(wanSeries, {
+      providers: [alibabaProvider, falProvider],
+      deployments: [sgDep, falDep],
+      models: [model],
+      routes: [
+        {
+          ...baseRoute,
+          id: 'r-tie-and-save-a',
+          deploymentId: sgDep.id,
+          operations: ['text-to-video'],
+          resolutions: ['480p', '720p'],
+          rates: [
+            {
+              operation: 'text-to-video',
+              resolution: '480p',
+              unit: 'output-second',
+              usdMicros: 50_000,
+            },
+            {
+              operation: 'text-to-video',
+              resolution: '720p',
+              unit: 'output-second',
+              usdMicros: 80_000,
+            },
+          ],
+          publishedPricing: undefined,
+          operationCapabilities: undefined,
+        },
+        {
+          ...baseRoute,
+          id: 'r-tie-and-save-b',
+          deploymentId: falDep.id,
+          operations: ['text-to-video'],
+          resolutions: ['480p', '720p'],
+          rates: [
+            {
+              operation: 'text-to-video',
+              resolution: '480p',
+              unit: 'output-second',
+              usdMicros: 50_000,
+            },
+            {
+              operation: 'text-to-video',
+              resolution: '720p',
+              unit: 'output-second',
+              usdMicros: 100_000,
+            },
+          ],
+          publishedPricing: undefined,
+          operationCapabilities: undefined,
+        },
+      ],
+    });
+    expect(mixedTieAndSavingsSummary.multiProviderSavings).toMatchObject({
+      maxPercentOff: 20,
+      minPercentOff: 0,
+      isExact: false,
+      label: 'Up to 20% off',
+    });
+    expect(buildSeriesSeoTitle(wanSeries, mixedTieAndSavingsSummary)).toBe(
+      'Wan 3.0 API Pricing: From $0.05/s, Up to 20% Off | OpenGen',
     );
   });
 

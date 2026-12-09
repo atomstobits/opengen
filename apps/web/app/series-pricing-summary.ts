@@ -353,6 +353,9 @@ function computeMultiProviderSavings(
 
         for (const { unit, quality, entries } of cohortsByUnitQuality.values()) {
           if (entries.length < 2) continue;
+          const distinctProviders = new Set(entries.map((entry) => entry.providerId));
+          if (distinctProviders.size < 2) continue;
+
           // Compare strictly across distinct serving providers within the exact same
           // (variant, operation, resolution, unit, quality) cohort.
           let cohortBestCheapest = 0;
@@ -376,12 +379,15 @@ function computeMultiProviderSavings(
             }
           }
 
-          if (cohortBestRatio <= 0 || cohortBestExpensive <= 0) continue;
+          if (cohortBestRatio <= 0 || cohortBestExpensive <= 0) {
+            minAllCrossProviderPercent = 0;
+            continue;
+          }
           const roundedPct = Math.min(99, Math.round(cohortBestRatio * 100));
-          if (roundedPct < 1) continue;
           if (roundedPct < minAllCrossProviderPercent) {
             minAllCrossProviderPercent = roundedPct;
           }
+          if (roundedPct < 1) continue;
 
           // Require real unrounded spread >= 5% using exact integer math.
           if (
@@ -948,16 +954,15 @@ export function buildSeriesSeoTitle(series: ModelSeries, summary: SeriesPricingS
     const candidates = savings.isExact
       ? [
           `${series.name} API Pricing: From ${price}, Save ${pct}% | OpenGen`,
-          `${series.name} API Pricing: From ${price} (${pct}% Off) | OpenGen`,
           `${series.name} Pricing: From ${price}, Save ${pct}% | OpenGen`,
-          `${series.name} Pricing: From ${price} (${pct}% Off) | OpenGen`,
+          `${series.name} API: From ${price}, Save ${pct}% | OpenGen`,
+          `${series.name}: From ${price}, Save ${pct}% | OpenGen`,
         ]
       : [
           `${series.name} API Pricing: From ${price}, Up to ${pct}% Off | OpenGen`,
-          `${series.name} API Pricing: From ${price}, Save ${pct}% | OpenGen`,
           `${series.name} Pricing: From ${price}, Up to ${pct}% Off | OpenGen`,
-          `${series.name} Pricing: From ${price}, Save ${pct}% | OpenGen`,
-          `${series.name} Pricing: From ${price} (${pct}% Off) | OpenGen`,
+          `${series.name} API: From ${price}, Up to ${pct}% Off | OpenGen`,
+          `${series.name}: From ${price}, Up to ${pct}% Off | OpenGen`,
         ];
     const match = candidates.find((candidate) => candidate.length <= SERIES_TITLE_MAX_CHARS);
     if (match) return match;

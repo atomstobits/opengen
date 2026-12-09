@@ -152,7 +152,9 @@ describe('public canonical identity', () => {
       const title = String(meta.title);
       expect(title).toBe(seriesPageTitle(series));
       expect(title).toMatch(
-        new RegExp(`^${series.name.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')} (?:API )?Pricing`),
+        new RegExp(
+          `^${series.name.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')}(?: API Pricing| Pricing| API)?(?:\\:| & Routes)`,
+        ),
       );
       expect(title.length, `${series.id} title <= 65c`).toBeLessThanOrEqual(65);
       expect(title, `${series.id} no provider count`).not.toMatch(/\b\d+\s+Providers?\b/i);
