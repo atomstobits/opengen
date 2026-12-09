@@ -5,7 +5,7 @@ import { buildStaticEntityPageJsonLd } from '../docs/docs-jsonld';
 import styles from './company-page.module.css';
 
 export const metadata = pageMetadata({
-  title: 'About OpenGen | Open-Source AI Media Generation Gateway',
+  title: 'About — Open-Source AI Media API & MCP Gateway | OpenGen',
   description:
     'Compare published prices to find the cheapest provider for Seedance, Nano Banana, GPT Image, MiniMax, Kling, Wan & more. Purely pay-as-you-go, no subscription.',
   path: '/about',

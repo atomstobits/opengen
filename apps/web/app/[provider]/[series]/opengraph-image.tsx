@@ -1,14 +1,7 @@
 import { ImageResponse } from 'next/og';
 import { notFound } from 'next/navigation';
-import {
-  catalog,
-  getSeries,
-  getSeriesDetail,
-  listRoutePricing,
-  modelSeries,
-} from '@media-router/catalog';
-import type { Rate } from '@media-router/contracts';
-import { formatRouteUnitPrice } from '../../route-pricing-comparison';
+import { getSeries, getSeriesDetail, modelSeries } from '@media-router/catalog';
+import { buildSeriesPricingSummary } from '../../series-pricing-summary';
 
 export const revalidate = 3600;
 export const alt = 'OpenGen model series — providers, variants & source-linked API pricing';
@@ -20,48 +13,6 @@ export function generateStaticParams() {
     const [provider, slug] = series.id.split('/');
     return { provider, series: slug };
   });
-}
-
-function resolveSeriesLowestPriceLabel(modelIds: readonly string[]): string | null {
-  const candidates: Array<{
-    usdMicros: number;
-    unit: Rate['unit'];
-    approximate: boolean;
-  }> = [];
-
-  for (const modelId of modelIds) {
-    for (const pricing of listRoutePricing({ modelId }, catalog)) {
-      for (const rate of pricing.rates) {
-        if (Number.isSafeInteger(rate.usdMicros) && rate.usdMicros > 0) {
-          candidates.push({ usdMicros: rate.usdMicros, unit: rate.unit, approximate: false });
-        }
-      }
-      for (const rate of pricing.publishedPricing?.outputRates ?? []) {
-        if (Number.isSafeInteger(rate.usdMicros) && rate.usdMicros > 0) {
-          candidates.push({
-            usdMicros: rate.usdMicros,
-            unit: rate.unit,
-            approximate: Boolean(rate.approximate),
-          });
-        }
-      }
-    }
-  }
-
-  if (candidates.length === 0) return null;
-  const units = new Set(candidates.map((item) => item.unit));
-  if (units.size !== 1) return null;
-
-  let best = candidates[0]!;
-  for (const candidate of candidates.slice(1)) {
-    if (
-      candidate.usdMicros < best.usdMicros ||
-      (candidate.usdMicros === best.usdMicros && !candidate.approximate && best.approximate)
-    ) {
-      best = candidate;
-    }
-  }
-  return `From ${formatRouteUnitPrice(best.usdMicros, best.unit, best.approximate)}`;
 }
 
 function modalityTheme(modality: 'image' | 'video' | 'audio'): {
@@ -97,7 +48,15 @@ export default async function SeriesOpenGraphImage({
 
   const primaryModality = detail.models[0]?.modality ?? 'image';
   const theme = modalityTheme(primaryModality);
-  const lowestPrice = resolveSeriesLowestPriceLabel(series.modelIds);
+  const pricingSummary = buildSeriesPricingSummary(series);
+  const lowestPrice = pricingSummary.lowest
+    ? `From ${pricingSummary.lowest.compactUnitPrice}`
+    : null;
+  const savingsBadge = pricingSummary.multiProviderSavings?.label ?? null;
+  const priceSubtitle =
+    pricingSummary.lowest?.unit === 'megapixel'
+      ? `1 MP equiv. (${pricingSummary.lowest.unitPriceLabel}) · 0% markup`
+      : 'Lowest documented rate · 0% markup';
   const servingProviders = detail.providers.map((provider) => provider.name);
   const visibleProviders = servingProviders.slice(0, 5);
   const extraProviders = Math.max(0, servingProviders.length - visibleProviders.length);
@@ -288,9 +247,41 @@ export default async function SeriesOpenGraphImage({
                 flexGrow: 1,
               }}
             >
-              <span style={{ fontSize: '30px', fontWeight: 700 }}>{lowestPrice}</span>
-              <span style={{ fontSize: '16px', color: '#193c30', marginTop: '2px' }}>
-                Lowest documented rate · 0% markup
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '12px',
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: savingsBadge && lowestPrice.length > 15 ? '26px' : '30px',
+                    fontWeight: 700,
+                  }}
+                >
+                  {lowestPrice}
+                </span>
+                {savingsBadge && (
+                  <span
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      padding: '4px 12px',
+                      borderRadius: '999px',
+                      backgroundColor: '#071e16',
+                      color: '#e6f598',
+                      fontSize: '16px',
+                      fontWeight: 700,
+                    }}
+                  >
+                    {savingsBadge}
+                  </span>
+                )}
+              </div>
+              <span style={{ fontSize: '16px', color: '#193c30', marginTop: '4px' }}>
+                {priceSubtitle}
               </span>
             </div>
           )}

@@ -8,7 +8,7 @@ import { OpenApiExplorer } from './openapi-explorer';
 import styles from './explorer.module.css';
 
 export const metadata = pageMetadata({
-  title: 'Interactive OpenAPI reference | OpenGen',
+  title: 'Interactive OpenAPI Reference | OpenGen',
   description:
     'Browse OpenGen’s 24 public REST API endpoints directly from the gateway’s OpenAPI 3.1 specification with cURL, TypeScript, and Python examples.',
   path: '/docs/api',
@@ -66,7 +66,7 @@ export default function OpenApiDocsPage() {
       <JsonLd
         data={buildDocPageJsonLd({
           schemaType: 'TechArticle',
-          title: 'Interactive OpenAPI reference | OpenGen',
+          title: 'Interactive OpenAPI Reference | OpenGen',
           h1: 'Interactive API reference',
           description:
             'Explore OpenGen’s 24 public REST API endpoints across models, pricing, generations, assets, webhooks, and account status directly from OpenAPI 3.1.',

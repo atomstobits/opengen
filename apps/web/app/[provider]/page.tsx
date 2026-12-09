@@ -19,7 +19,7 @@ export function generateStaticParams() {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const provider = getModelProvider((await params).provider);
   if (!provider)
-    return { title: 'Provider not found — OpenGen', robots: { index: false, follow: true } };
+    return { title: 'Page Not Found | OpenGen', robots: { index: false, follow: false } };
   return providerMetadata(provider);
 }
 export default async function ProviderPage({ params }: Props) {

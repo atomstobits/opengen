@@ -99,10 +99,16 @@ export function pageMetadata({
   };
 }
 
+export function providerPageTitle(provider: ModelProvider): string {
+  return /ai$/i.test(provider.name)
+    ? `${provider.name} Models & Regional APIs | OpenGen`
+    : `${provider.name} AI Models & Regional APIs | OpenGen`;
+}
+
 export function providerMetadata(provider: ModelProvider): Metadata {
   const seriesCount = getModelProviderSeries(provider.id).length;
   return pageMetadata({
-    title: `${provider.name} AI models & regional APIs | OpenGen`,
+    title: providerPageTitle(provider),
     description: `Explore ${seriesCount} ${provider.name} model series on OpenGen. Compare exact variants, regional API routes, documented prices and original sources.`,
     path: `/${provider.id}`,
   });
@@ -397,7 +403,9 @@ export function providerStructuredData(provider: ModelProvider): JsonLdValue {
       {
         '@type': 'CollectionPage',
         '@id': `${canonicalUrl(`/${provider.id}`)}#page`,
-        name: `${provider.name} AI model series`,
+        name: /ai$/i.test(provider.name)
+          ? `${provider.name} model series`
+          : `${provider.name} AI model series`,
         description: provider.description,
         url: canonicalUrl(`/${provider.id}`),
         about: { '@id': providerEntityId(provider.id) },

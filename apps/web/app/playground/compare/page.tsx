@@ -5,7 +5,7 @@ import studioStyles from '../../private-playground.module.css';
 import { PrivateComparison } from './private-comparison';
 
 export const metadata = pageMetadata({
-  title: 'Private model comparison | OpenGen',
+  title: 'Private Model Comparison | OpenGen',
   description: 'Compare two image models on the same prompt in your OpenGen workspace.',
   path: '/playground/compare',
   noindex: true,

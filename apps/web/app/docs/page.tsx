@@ -9,7 +9,7 @@ import { DocsShell } from './docs-shell';
 import styles from './page.module.css';
 
 export const metadata = pageMetadata({
-  title: 'OpenGen API, MCP & self-hosting documentation',
+  title: 'OpenGen API, MCP & Self-Hosting Documentation',
   description:
     'Inspect exact image, video, and audio models, browse 24 REST endpoints, connect MCP agents or CLI, and run durable generation jobs.',
   path: '/docs',

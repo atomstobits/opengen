@@ -3,7 +3,7 @@ slug: webhooks-nextjs
 path: /docs/guides/webhooks-nextjs
 section: guides
 order: 11
-title: Verify OpenGen Ed25519 Webhooks in Next.js | OpenGen
+title: Verify Ed25519 Webhooks in Next.js | OpenGen
 h1: Verify OpenGen webhooks in Next.js App Router
 description: Build a production Next.js App Router webhook handler verifying OpenGen Ed25519 JWKS signatures, replay windows, and idempotent delivery deduplication.
 summary: OpenGen delivers per-request generation lifecycle webhooks signed with Ed25519 keys published at GET /.well-known/webhook-jwks.json. Read the exact raw UTF-8 request body in a Next.js App Router Route Handler, validate all five X-OpenGen-Webhook headers and a 300-second replay window, verify the 128-character hex Ed25519 signature via node crypto, deduplicate by envelope id, and fetch private outputs separately via GET /v1/generations/{jobId}.

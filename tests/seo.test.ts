@@ -1,6 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { build } from 'esbuild';
+import { createRequire } from 'node:module';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { createElement } from 'react';
+import { createElement, type ComponentType } from 'react';
+import type { Metadata } from 'next';
 import {
   catalog,
   modelProviders,
@@ -20,6 +23,7 @@ import {
   JsonLd,
   canonicalUrl,
   providerMetadata,
+  providerPageTitle,
   providerStructuredData,
   homeStructuredData,
   modelsDatasetStructuredData,
@@ -38,8 +42,69 @@ import sitemap from '../apps/web/app/sitemap';
 import robots from '../apps/web/app/robots';
 import { GET as llms } from '../apps/web/app/llms.txt/route';
 import { groupRoutesByProvider } from '../apps/web/app/provider-order';
-import { DOC_PAGES } from '@media-router/docs';
-import { agentClients } from '../apps/web/app/docs/clients/clients';
+import { DOC_PAGES, getGuideBySlug } from '@media-router/docs';
+import { agentClients, buildClientSetupTitle } from '../apps/web/app/docs/clients/clients';
+
+type PageMetaBundle = {
+  NotFound: ComponentType;
+  notFoundMetadata: Metadata;
+  aboutMetadata: Metadata;
+  contactMetadata: Metadata;
+  modelsMetadata: Metadata;
+  providersMetadata: Metadata;
+  docsMetadata: Metadata;
+  docsApiMetadata: Metadata;
+  docsClientsMetadata: Metadata;
+  playgroundMetadata: Metadata;
+  compareMetadata: Metadata;
+};
+
+let pages: PageMetaBundle;
+
+beforeAll(async () => {
+  const result = await build({
+    stdin: {
+      contents: `
+        export { default as NotFound, metadata as notFoundMetadata } from './apps/web/app/not-found';
+        export { metadata as aboutMetadata } from './apps/web/app/about/page';
+        export { metadata as contactMetadata } from './apps/web/app/contact/page';
+        export { metadata as modelsMetadata } from './apps/web/app/models/page';
+        export { metadata as providersMetadata } from './apps/web/app/providers/page';
+        export { metadata as docsMetadata } from './apps/web/app/docs/page';
+        export { metadata as docsApiMetadata } from './apps/web/app/docs/api/page';
+        export { metadata as docsClientsMetadata } from './apps/web/app/docs/clients/page';
+        export { metadata as playgroundMetadata } from './apps/web/app/playground/page';
+        export { metadata as compareMetadata } from './apps/web/app/playground/compare/page';
+      `,
+      resolveDir: process.cwd(),
+      loader: 'tsx',
+    },
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    write: false,
+    jsx: 'automatic',
+    external: ['react', 'react-dom', 'react/jsx-runtime', 'next/*'],
+    plugins: [
+      {
+        name: 'css-fixture',
+        setup(builder) {
+          builder.onLoad({ filter: /\.css$/ }, () => ({
+            contents: 'export default {};',
+            loader: 'js',
+          }));
+        },
+      },
+    ],
+  });
+  const mod = { exports: {} as PageMetaBundle };
+  new Function('require', 'module', 'exports', result.outputFiles[0]!.text)(
+    createRequire(import.meta.url),
+    mod,
+    mod.exports,
+  );
+  pages = mod.exports;
+});
 
 beforeEach(() => vi.stubEnv('OPENGEN_PUBLIC_URL', 'https://opengen.dev'));
 afterEach(() => vi.unstubAllEnvs());
@@ -68,17 +133,122 @@ describe('public canonical identity', () => {
     expect(titles.every((title) => title.includes('OpenGen'))).toBe(true);
     expect(metadata.every((item) => item.alternates?.canonical)).toBe(true);
 
+    for (let i = 0; i < modelProviders.length; i += 1) {
+      const provider = modelProviders[i]!;
+      const meta = providerMeta[i]!;
+      const title = String(meta.title);
+      expect(title).toBe(providerPageTitle(provider));
+      expect(title, `${provider.id} must not stutter AI AI`).not.toMatch(/\bAI\s+AI\b/i);
+      if (/ai$/i.test(provider.name)) {
+        expect(title).toBe(`${provider.name} Models & Regional APIs | OpenGen`);
+      } else {
+        expect(title).toBe(`${provider.name} AI Models & Regional APIs | OpenGen`);
+      }
+    }
+
     for (let i = 0; i < modelSeries.length; i += 1) {
       const series = modelSeries[i]!;
       const meta = seriesMeta[i]!;
-      expect(String(meta.title)).toBe(seriesPageTitle(series));
-      expect(String(meta.title)).toContain(`${series.name} API Pricing`);
+      const title = String(meta.title);
+      expect(title).toBe(seriesPageTitle(series));
+      expect(title).toMatch(
+        new RegExp(`^${series.name.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')} (?:API )?Pricing`),
+      );
+      expect(title.length, `${series.id} title <= 65c`).toBeLessThanOrEqual(65);
+      expect(title, `${series.id} no provider count`).not.toMatch(/\b\d+\s+Providers?\b/i);
       const ogImages = meta.openGraph?.images;
       const firstOg = Array.isArray(ogImages) ? ogImages[0] : ogImages;
       const ogUrl =
         typeof firstOg === 'object' && firstOg && 'url' in firstOg ? String(firstOg.url) : '';
       expect(ogUrl).toBe(`https://opengen.dev/${series.id}/opengraph-image`);
     }
+  });
+
+  it('maintains unique, brand-deduped, Title-Case titles across clients, guides, static pages, and 404', () => {
+    expect(String(pages.aboutMetadata.title)).toBe(
+      'About — Open-Source AI Media API & MCP Gateway | OpenGen',
+    );
+    expect(String(pages.contactMetadata.title)).toBe('Contact Support, Legal & Security | OpenGen');
+    expect(String(pages.modelsMetadata.title)).toBe(
+      'Image, Video & Audio AI Model Catalog | OpenGen',
+    );
+    expect(String(pages.providersMetadata.title)).toBe(
+      'AI Model Providers & Generation API Directory | OpenGen',
+    );
+    expect(String(pages.docsMetadata.title)).toBe('OpenGen API, MCP & Self-Hosting Documentation');
+    expect(String(pages.docsApiMetadata.title)).toBe('Interactive OpenAPI Reference | OpenGen');
+    expect(String(pages.docsClientsMetadata.title)).toBe(
+      'Connect MCP, CLI & API to AI Agents | OpenGen',
+    );
+    expect(String(pages.playgroundMetadata.title)).toBe(
+      'Image, Video & Audio Playground | OpenGen',
+    );
+    expect(String(pages.compareMetadata.title)).toBe('Private Model Comparison | OpenGen');
+    expect(pages.notFoundMetadata).toMatchObject({
+      title: 'Page Not Found | OpenGen',
+      robots: { index: false, follow: false },
+    });
+    const notFoundHtml = renderToStaticMarkup(createElement(pages.NotFound));
+    expect(notFoundHtml).toContain('<h1>Page not found</h1>');
+    for (const href of ['/', '/models', '/providers', '/docs']) {
+      expect(notFoundHtml).toContain(`href="${href}"`);
+    }
+
+    const clientTitles = agentClients.map((client) => buildClientSetupTitle(client));
+    expect(new Set(clientTitles).size).toBe(agentClients.length);
+    for (let i = 0; i < agentClients.length; i += 1) {
+      const client = agentClients[i]!;
+      const title = clientTitles[i]!;
+      expect(title.length, `${client.slug} title length`).toBeGreaterThanOrEqual(38);
+      expect(title.length, `${client.slug} title length`).toBeLessThanOrEqual(60);
+      expect(title.match(/OpenGen/g)?.length, `${client.slug} single OpenGen`).toBe(1);
+      if (client.slug === 'cli') {
+        expect(title).toBe('CLI & REST API Setup — Image, Video & Audio | OpenGen');
+      } else if (client.slug === 'pi') {
+        expect(title).toContain('CLI');
+      } else {
+        expect(title, `${client.slug} includes MCP`).toContain('MCP');
+      }
+    }
+
+    const guidePages = DOC_PAGES.filter((page) => page.frontmatter.section === 'guides');
+    expect(guidePages).toHaveLength(12);
+    for (const guide of guidePages) {
+      const title = guide.frontmatter.title;
+      expect(title.length, `${guide.frontmatter.slug} title <= 60c`).toBeLessThanOrEqual(60);
+      expect(title.match(/OpenGen/g)?.length, `${guide.frontmatter.slug} single OpenGen`).toBe(1);
+    }
+    expect(getGuideBySlug('self-hosting')?.frontmatter.title).toBe(
+      'Self-Host with Docker Compose & PostgreSQL | OpenGen',
+    );
+    expect(getGuideBySlug('webhooks-nextjs')?.frontmatter.title).toBe(
+      'Verify Ed25519 Webhooks in Next.js | OpenGen',
+    );
+    const t2vGuide = getGuideBySlug('text-to-video')!;
+    expect(t2vGuide.frontmatter.title).toBe(
+      'Text-to-Video API — Model Schemas & Pricing | OpenGen',
+    );
+    expect(t2vGuide.bodyMarkdown).toContain('generationProfiles');
+    expect(t2vGuide.bodyMarkdown).toContain('Seedance 2.5');
+    expect(t2vGuide.bodyMarkdown).toContain('Kling 4.0');
+    expect(t2vGuide.bodyMarkdown).toContain('Wan 3.0');
+    expect(t2vGuide.bodyMarkdown).toContain('MiniMax H3');
+
+    // Every indexed public title across static, provider, series, docs, and client pages is unique.
+    const allIndexedTitles = [
+      String(pages.modelsMetadata.title),
+      String(pages.providersMetadata.title),
+      String(pages.aboutMetadata.title),
+      String(pages.contactMetadata.title),
+      String(pages.docsMetadata.title),
+      String(pages.docsApiMetadata.title),
+      String(pages.docsClientsMetadata.title),
+      ...modelProviders.map((provider) => providerPageTitle(provider)),
+      ...modelSeries.map((series) => seriesPageTitle(series)),
+      ...DOC_PAGES.map((page) => page.frontmatter.title),
+      ...clientTitles,
+    ];
+    expect(new Set(allIndexedTitles).size).toBe(allIndexedTitles.length);
   });
 
   it('keeps preview and operational pages non-indexable without blocking the canonical home', () => {

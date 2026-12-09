@@ -374,6 +374,22 @@ export function findAgentClient(slug: string): AgentClient | undefined {
 }
 
 /**
+ * Formats an intent-rich SEO `<title>` for `/docs/clients/[client]` pages (38–58 chars).
+ * Keeps native MCP vs CLI-first (`pi`, `cli`) setup paths accurate without duplicating `OpenGen`.
+ */
+export function buildClientSetupTitle(client: Pick<AgentClient, 'slug' | 'name'>): string {
+  if (client.slug === 'cli') {
+    return 'CLI & REST API Setup — Image, Video & Audio | OpenGen';
+  }
+  if (client.slug === 'pi') {
+    return 'pi CLI Setup — Image, Video & Audio API | OpenGen';
+  }
+  const full = `${client.name} MCP Setup — Image, Video & Audio | OpenGen`;
+  if (full.length <= 60) return full;
+  return `${client.name} MCP & CLI Setup | OpenGen`;
+}
+
+/**
  * Returns the universal copy-paste setup prompt shown at the top of Agents & AI Tools.
  */
 export function universalAgentSetupPrompt(origin: string): string {

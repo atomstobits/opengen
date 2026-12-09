@@ -3,9 +3,9 @@ slug: image-upscale
 path: /docs/guides/image-upscale
 section: guides
 order: 3
-title: Upscale Images with Clarity Upscaler via API | OpenGen
+title: Image Upscaling API — Scale & Tier Schemas | OpenGen
 h1: Upscale images with megapixel-aware controls
-description: Upload a private source image, configure scale factor and strength for Clarity Upscaler, estimate megapixel pricing, and submit safely.
+description: Upscale private images using Clarity Upscaler scale/strength megapixel pricing or Nano Banana 3 resolution-tier schemas, dry-run estimates, and safe retries.
 summary: OpenGen models image upscaling as a dedicated image-upscale operation with scale-factor controls and megapixel-aware pricing inspection. Upload one workspace-private source image through POST /v1/assets, inspect exact schema limits for clarity/clarity-upscaler via GET /v1/models/clarity/clarity-upscaler?operation=image-upscale, check route readiness and pricing with POST /v1/pricing/estimate, and submit once with a persisted Idempotency-Key when an executable route is configured.
 agentPrompt: |
   Walk me through an image-upscale request on OpenGen ({{ORIGIN}}):
@@ -21,7 +21,7 @@ reviewedAt: 2026-12-08
 mcpTopic: generation
 ---
 
-OpenGen separates detail-preserving upscaling into its own `image-upscale` operation so clients can specify numeric `scale` factors and optional creativity `strength` without overloading general image-edit schemas.
+OpenGen separates detail-preserving upscaling into its own `image-upscale` operation backed by **model-specific `generationProfiles` schemas**: [Clarity Upscaler](/clarity/clarity-upscaler) (`clarity/clarity-upscaler`) uses numeric `scale` (`1`–`4`), optional creativity `strength` (`0`–`1`), and megapixel billing, whereas [Nano Banana 3](/google/nano-banana-3) (`google/nano-banana-3`) uses resolution-tier direct upsampling (`2K`/`4K`/`8K` `resolution` without `scale` or `strength`). Always inspect `GET /v1/models/{provider}/{model}?operation=image-upscale` (or MCP `get_model`) for the target model's exact schema.
 
 > [!NOTE]
 > Verify route executability before promising a live run. In the current catalog snapshot, `fal-undisclosed/clarity-clarity-upscaler` is registered with `status: "documented"` and no active execution adapter (comparison-only), whereas [Nano Banana 3](/google/nano-banana-3) (`google/nano-banana-3`) supports executable resolution-tier direct upsampling (`2K`, `4K`, or `8K`) on Google and fal (both routes are live-verified for `1K` `text-to-image`, while `image-upscale` remains `documented` with both `"billing": "managed"` bounded max-token reservations — settled against authoritative provider usage when reported, or the bounded listed quote on verified delivery when provider billing is unavailable — and `"billing": "byok"`). Always inspect `GET /v1/models/{provider}/{model}?operation=image-upscale` and `workspaceEligibility` from `POST /v1/pricing/estimate`.

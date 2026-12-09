@@ -10,7 +10,7 @@ import styles from './page.module.css';
 export const revalidate = 3600;
 
 export const metadata: Metadata = pageMetadata({
-  title: 'Image, video & audio AI model catalog | OpenGen',
+  title: 'Image, Video & Audio AI Model Catalog | OpenGen',
   description:
     'Explore image, video, and audio generation models. Compare exact variants, regional API providers, and source-linked pricing on OpenGen.',
   path: '/models',

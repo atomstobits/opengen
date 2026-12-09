@@ -12,9 +12,7 @@ import {
 } from '@media-router/contracts';
 import { formatDisclosedRegion } from './route-identity';
 import {
-  formatRateUnitShort,
   formatRouteUnitPrice,
-  formatUsdMicros,
   resolveDisplayedRouteRate,
   summarizeSeriesCardPricing,
   type CardPricingSummary,
@@ -25,6 +23,24 @@ const per1kFormatter = new Intl.NumberFormat('en-US', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 3,
 });
+
+const compactUsdFormatter = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 3,
+});
+
+const compactSubCentUsdFormatter = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 3,
+  maximumFractionDigits: 4,
+});
+
+const compactTinyUsdFormatter = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 6,
+});
+
+const SERIES_TITLE_MAX_CHARS = 65;
+const MIN_TITLE_SAVINGS_PERCENT = 5;
 
 export interface SeriesProviderPricingRow {
   providerId: string;
@@ -66,6 +82,25 @@ export interface SeriesLowestSummary {
   providerNames: string[];
 }
 
+export interface SeriesMultiProviderSavings {
+  modelId: string;
+  modelName: string;
+  resolution: string;
+  quality?: PublishedQuality;
+  operation: Operation;
+  unit: Rate['unit'];
+  cheapestMicros: number;
+  mostExpensiveMicros: number;
+  /** Maximum rounded apples-to-apples cross-provider savings percentage (5–99). */
+  maxPercentOff: number;
+  /** Minimum rounded cross-provider savings percentage across all positive cross-provider cohorts (1–99). */
+  minPercentOff: number;
+  /** True when every positive cross-provider comparison cohort in the series shares one rounded percentage. */
+  isExact: boolean;
+  /** Concise badge label for OG images and UI chips (e.g. "Up to 53% off" or "Save 15%"). */
+  label: string;
+}
+
 export interface SeriesPricingSummary {
   seriesId: string;
   seriesName: string;
@@ -78,6 +113,12 @@ export interface SeriesPricingSummary {
   costPer1kProseUnit: string;
   lowest: SeriesLowestSummary | null;
   savings: CardPricingSummary['savings'];
+  /**
+   * Honest apples-to-apples savings strictly across >= 2 distinct serving providers in the same
+   * (variant, operation, resolution, unit, quality) cohort with >= 5% real spread.
+   * Used by series `<title>` tags and OG images.
+   */
+  multiProviderSavings: SeriesMultiProviderSavings | null;
   rows: SeriesProviderPricingRow[];
   proseSentences: string[];
   hasApproximateRates: boolean;
@@ -89,12 +130,46 @@ export function formatCostPer1kMicros(usdMicros: number, approximate = false): s
   return `${approximate ? '≈' : ''}$${per1kFormatter.format(usdMicros / 1_000)}`;
 }
 
+/**
+ * Formats USD micros cleanly for compact headlines (`<title>`, hero summary, OG images),
+ * trimming noisy 5–6 decimal rates (e.g. `$0.03438` -> `$0.034`, `$0.061885` -> `$0.062`)
+ * while preserving precision on sub-cent rates so positive prices never round to `$0.00`.
+ */
+export function formatCompactUsdMicros(usdMicros: number, approximate = false): string {
+  const prefix = `${approximate ? '≈' : ''}$`;
+  if (usdMicros >= 10_000) {
+    return `${prefix}${compactUsdFormatter.format(Math.round(usdMicros / 1_000) / 1_000)}`;
+  }
+  if (usdMicros >= 1_000) {
+    return `${prefix}${compactSubCentUsdFormatter.format(Math.round(usdMicros / 100) / 10_000)}`;
+  }
+  return `${prefix}${compactTinyUsdFormatter.format(usdMicros / 1_000_000)}`;
+}
+
+/**
+ * Formats a compact, unambiguous headline unit price shared by series `<title>`, hero footers,
+ * and Open Graph images:
+ * - Image models (`image`): `price/img`
+ * - Megapixel-billed image models (`megapixel`): 1 MP standard image equivalent (`≈price/img`),
+ *   marked approximate because actual billing scales with output pixel area
+ * - Video / per-second audio models (`output-second`): `price/s`
+ * - Character-billed TTS models (`character-1k`): `price/1k chars`
+ */
 export function formatCompactUnitPrice(
   usdMicros: number,
   unit: Rate['unit'],
   approximate = false,
 ): string {
-  return `${formatUsdMicros(usdMicros, approximate)}/${formatRateUnitShort(unit)}`;
+  if (unit === 'image') {
+    return `${formatCompactUsdMicros(usdMicros, approximate)}/img`;
+  }
+  if (unit === 'megapixel') {
+    return `${formatCompactUsdMicros(usdMicros, true)}/img`;
+  }
+  if (unit === 'output-second') {
+    return `${formatCompactUsdMicros(usdMicros, approximate)}/s`;
+  }
+  return `${formatCompactUsdMicros(usdMicros, approximate)}/1k chars`;
 }
 
 function costPer1kHeaderForUnit(unit: Rate['unit'] | null): string {
@@ -211,6 +286,149 @@ function sortRegions(regions: Iterable<string>): string[] {
     if (ib !== -1) return 1;
     return a.localeCompare(b);
   });
+}
+
+function computeMultiProviderSavings(
+  models: readonly Model[],
+  routesByModelId: ReadonlyMap<string, readonly Route[]>,
+  deploymentsById: ReadonlyMap<string, Catalog['deployments'][number]>,
+): SeriesMultiProviderSavings | null {
+  let maxPercentOff = 0;
+  let minAllCrossProviderPercent = Number.POSITIVE_INFINITY;
+  let best: Omit<SeriesMultiProviderSavings, 'minPercentOff' | 'isExact' | 'label'> | null = null;
+  let bestRawRatio = 0;
+
+  for (const model of models) {
+    const activeRoutes = (routesByModelId.get(model.id) ?? []).filter(
+      (route) => route.status !== 'retired',
+    );
+    if (activeRoutes.length < 2) continue;
+
+    const allowedUnits = expectedRateUnitsForModality(model.modality);
+    const operations = [...new Set(activeRoutes.flatMap((route) => route.operations))];
+
+    for (const operation of operations) {
+      const resolutions = new Map<string, string>();
+      for (const route of activeRoutes) {
+        if (!route.operations.includes(operation)) continue;
+        for (const resolution of collectOperationResolutions(route, operation, allowedUnits)) {
+          const key = resolution.toLowerCase();
+          if (!resolutions.has(key)) resolutions.set(key, resolution);
+        }
+      }
+
+      for (const [, resolution] of resolutions) {
+        const cohortsByUnitQuality = new Map<
+          string,
+          {
+            unit: Rate['unit'];
+            quality?: PublishedQuality;
+            entries: Array<{ providerId: string; usdMicros: number }>;
+          }
+        >();
+
+        for (const route of activeRoutes) {
+          const deployment = deploymentsById.get(route.deploymentId);
+          if (!deployment) continue;
+          const resolved = resolveDisplayedRouteRate(route, resolution, model.modality, operation);
+          if (
+            !resolved ||
+            !Number.isSafeInteger(resolved.rate.usdMicros) ||
+            resolved.rate.usdMicros <= 0
+          ) {
+            continue;
+          }
+          const cohortKey = `${resolved.rate.unit}:${resolved.quality ?? ''}`;
+          const bucket = cohortsByUnitQuality.get(cohortKey);
+          const entry = { providerId: deployment.providerId, usdMicros: resolved.rate.usdMicros };
+          if (bucket) bucket.entries.push(entry);
+          else {
+            cohortsByUnitQuality.set(cohortKey, {
+              unit: resolved.rate.unit,
+              ...(resolved.quality ? { quality: resolved.quality } : {}),
+              entries: [entry],
+            });
+          }
+        }
+
+        for (const { unit, quality, entries } of cohortsByUnitQuality.values()) {
+          if (entries.length < 2) continue;
+          // Compare strictly across distinct serving providers within the exact same
+          // (variant, operation, resolution, unit, quality) cohort.
+          let cohortBestCheapest = 0;
+          let cohortBestExpensive = 0;
+          let cohortBestRatio = 0;
+
+          for (const cheap of entries) {
+            for (const expensive of entries) {
+              if (cheap.providerId === expensive.providerId) continue;
+              if (expensive.usdMicros <= cheap.usdMicros) continue;
+              const ratio = (expensive.usdMicros - cheap.usdMicros) / expensive.usdMicros;
+              if (
+                ratio > cohortBestRatio ||
+                (ratio === cohortBestRatio &&
+                  (cohortBestCheapest === 0 || cheap.usdMicros < cohortBestCheapest))
+              ) {
+                cohortBestRatio = ratio;
+                cohortBestCheapest = cheap.usdMicros;
+                cohortBestExpensive = expensive.usdMicros;
+              }
+            }
+          }
+
+          if (cohortBestRatio <= 0 || cohortBestExpensive <= 0) continue;
+          const roundedPct = Math.min(99, Math.round(cohortBestRatio * 100));
+          if (roundedPct < 1) continue;
+          if (roundedPct < minAllCrossProviderPercent) {
+            minAllCrossProviderPercent = roundedPct;
+          }
+
+          // Require real unrounded spread >= 5% using exact integer math.
+          if (
+            (cohortBestExpensive - cohortBestCheapest) * 100 <
+            cohortBestExpensive * MIN_TITLE_SAVINGS_PERCENT
+          ) {
+            continue;
+          }
+
+          if (
+            roundedPct > maxPercentOff ||
+            (roundedPct === maxPercentOff &&
+              (cohortBestRatio > bestRawRatio ||
+                (cohortBestRatio === bestRawRatio &&
+                  best !== null &&
+                  cohortBestCheapest < best.cheapestMicros)))
+          ) {
+            maxPercentOff = roundedPct;
+            bestRawRatio = cohortBestRatio;
+            best = {
+              modelId: model.id,
+              modelName: model.name,
+              resolution,
+              ...(quality ? { quality } : {}),
+              operation,
+              unit,
+              cheapestMicros: cohortBestCheapest,
+              mostExpensiveMicros: cohortBestExpensive,
+              maxPercentOff: roundedPct,
+            };
+          }
+        }
+      }
+    }
+  }
+
+  if (!best || maxPercentOff < MIN_TITLE_SAVINGS_PERCENT) return null;
+  const minPercentOff = Number.isFinite(minAllCrossProviderPercent)
+    ? minAllCrossProviderPercent
+    : maxPercentOff;
+  const isExact = minPercentOff === maxPercentOff;
+  return {
+    ...best,
+    minPercentOff,
+    isExact,
+    label: isExact ? `Save ${maxPercentOff}%` : `Up to ${maxPercentOff}% off`,
+  };
 }
 
 /**
@@ -533,6 +751,12 @@ export function buildSeriesPricingSummary(
       })()
     : null;
 
+  const pricedProviderCount = rawRows.filter((row) => row.usdMicros !== null).length;
+  const multiProviderSavings =
+    pricedProviderCount >= 2
+      ? computeMultiProviderSavings(models, routesByModelId, deploymentsById)
+      : null;
+
   const providerCount = rawRows.length;
   const routeCount = routes.length;
   const variantCount = models.length;
@@ -567,6 +791,7 @@ export function buildSeriesPricingSummary(
     costPer1kProseUnit,
     lowest,
     savings: cardPricing.savings,
+    multiProviderSavings,
     rows: rawRows,
     proseSentences,
     hasApproximateRates,
@@ -697,17 +922,59 @@ function buildProseSentences({
 
 /**
  * Formats a concise search- and answer-engine-optimized title strictly from verified catalog rates:
- * `[Model] API Pricing: N Providers (from $X) | OpenGen`.
+ * - Never embeds static provider counts (`: N Providers`).
+ * - Shows clear starting price (`/img` for image, `/s` for video) plus honest apples-to-apples
+ *   cross-provider savings when >= 2 priced providers have >= 5% real spread.
+ * - Keeps every series title within 65 characters.
  */
 export function buildSeriesSeoTitle(series: ModelSeries, summary: SeriesPricingSummary): string {
-  const fromClause = summary.lowest ? ` (from ${summary.lowest.compactUnitPrice})` : '';
-  if (summary.providerCount >= 2) {
-    return `${series.name} API Pricing: ${summary.providerCount} Providers${fromClause} | OpenGen`;
+  if (!summary.lowest) {
+    const candidates = [
+      `${series.name} API Pricing & Routes | OpenGen`,
+      `${series.name} Pricing & Routes | OpenGen`,
+    ];
+    return (
+      candidates.find((candidate) => candidate.length <= SERIES_TITLE_MAX_CHARS) ??
+      candidates[candidates.length - 1]!
+    );
   }
-  if (summary.lowest) {
-    return `${series.name} API Pricing${fromClause} | OpenGen`;
+
+  const price = summary.lowest.compactUnitPrice;
+  const compactPrice = price.endsWith('/1k chars') ? `${price.slice(0, -5)}ch` : price;
+  const savings = summary.multiProviderSavings;
+
+  if (savings) {
+    const pct = savings.maxPercentOff;
+    const candidates = savings.isExact
+      ? [
+          `${series.name} API Pricing: From ${price}, Save ${pct}% | OpenGen`,
+          `${series.name} API Pricing: From ${price} (${pct}% Off) | OpenGen`,
+          `${series.name} Pricing: From ${price}, Save ${pct}% | OpenGen`,
+          `${series.name} Pricing: From ${price} (${pct}% Off) | OpenGen`,
+        ]
+      : [
+          `${series.name} API Pricing: From ${price}, Up to ${pct}% Off | OpenGen`,
+          `${series.name} API Pricing: From ${price}, Save ${pct}% | OpenGen`,
+          `${series.name} Pricing: From ${price}, Up to ${pct}% Off | OpenGen`,
+          `${series.name} Pricing: From ${price}, Save ${pct}% | OpenGen`,
+          `${series.name} Pricing: From ${price} (${pct}% Off) | OpenGen`,
+        ];
+    const match = candidates.find((candidate) => candidate.length <= SERIES_TITLE_MAX_CHARS);
+    if (match) return match;
   }
-  return `${series.name} API Pricing & Routes | OpenGen`;
+
+  const baseCandidates = [
+    `${series.name} API Pricing: From ${price} | OpenGen`,
+    ...(compactPrice !== price
+      ? [`${series.name} API Pricing: From ${compactPrice} | OpenGen`]
+      : []),
+    `${series.name} Pricing: From ${price} | OpenGen`,
+    ...(compactPrice !== price ? [`${series.name} Pricing: From ${compactPrice} | OpenGen`] : []),
+  ];
+  return (
+    baseCandidates.find((candidate) => candidate.length <= SERIES_TITLE_MAX_CHARS) ??
+    baseCandidates[baseCandidates.length - 1]!
+  );
 }
 
 /**

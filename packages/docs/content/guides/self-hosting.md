@@ -3,7 +3,7 @@ slug: self-hosting
 path: /docs/guides/self-hosting
 section: guides
 order: 12
-title: Self-Host OpenGen with Docker Compose & PostgreSQL | OpenGen
+title: Self-Host with Docker Compose & PostgreSQL | OpenGen
 h1: Self-host OpenGen with Docker Compose and PostgreSQL
 description: Deploy Apache-2.0 OpenGen with Docker Compose or containers using PostgreSQL 17, private S3 or R2 storage, AES-256-GCM vault encryption, OIDC auth, and Ed25519 webhooks.
 summary: OpenGen Core is Apache-2.0 open source and self-hosts with three Node.js 22 processes (web, api, and worker), PostgreSQL 17 with automatic transactional migrations, and private S3 or R2 object storage—with no Redis or Kubernetes required. Configure AES-256-GCM provider vault encryption, standard OIDC sign-in, operator workspace credits or BYOK, and Ed25519 webhook signing keys.

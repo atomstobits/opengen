@@ -5,7 +5,7 @@ import { buildStaticEntityPageJsonLd } from '../docs/docs-jsonld';
 import styles from '../about/company-page.module.css';
 
 export const metadata = pageMetadata({
-  title: 'Contact OpenGen | Support, Legal & Security',
+  title: 'Contact Support, Legal & Security | OpenGen',
   description:
     'Contact OpenGen for hosted workspace support, billing and job recovery assistance, legal and privacy requests, or self-hosting documentation.',
   path: '/contact',

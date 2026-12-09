@@ -3,7 +3,7 @@ slug: reference-to-video
 path: /docs/guides/reference-to-video
 section: guides
 order: 7
-title: Generate Reference-Consistent Video via API | OpenGen
+title: Reference-to-Video API — Subject Refs & Schemas | OpenGen
 h1: Keep subjects consistent with reference-to-video
 description: Combine typed image, video, audio, or element references on HappyHorse 1.1, Seedance 2.5, and Kling 4.0 with private uploads and spend caps.
 summary: OpenGen reference-to-video preserves characters, products, and style across 22 video models using typed input.references entries and structured Kling elements. Upload private reference media via POST /v1/assets, inspect per-type reference limits via GET /v1/models/{provider}/{model}?operation=reference-to-video, confirm pricing with POST /v1/pricing/estimate, and submit once with a persisted Idempotency-Key without mixing incompatible frame modes.
@@ -25,7 +25,7 @@ OpenGen `reference-to-video` conditions video generation on one or more workspac
 
 ## 1. Pick a model for your reference types and caps
 
-Every model enforces exact reference media types, counts, and resolution limits:
+Every model exposes its own `generationProfiles` schema with distinct reference media types, per-type caps, structured `elements`/`shots` support, and resolution limits. Inspect `GET /v1/models/{provider}/{model}?operation=reference-to-video` (or MCP `get_model`) before uploading:
 
 - [HappyWan](/alibaba/happy-wan) (`alibaba/happy-wan` and `alibaba/happy-wan-prime`): documented across Singapore and Virginia Alibaba Model Studio deployments plus fal (standard) and Pika (standard and Prime), supporting up to `70` multimodal references (`50` images, `10` videos, `10` audio clips), `2`–`45` seconds (or `"auto"`), `480p`/`720p`/`1080p`, and switchable native audio.
 - [HappyHorse 1.1](/alibaba/happy-horse-1.1) (`alibaba/happy-horse-1.1`): active official routes across Alibaba Model Studio Singapore (`alibaba-model-studio-ap-southeast-1/alibaba-happy-horse-1.1`), Tokyo (`ap-northeast-1`), and Virginia (`us-east-1`)—each live-verified for `text-to-video` at `480p` / `3s`, while `reference-to-video` remains `documented`. Supports up to `9` image references, `3`–`15` seconds, `480p`/`720p`/`1080p`, and always-on synchronized audio.

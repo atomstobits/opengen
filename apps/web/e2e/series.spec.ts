@@ -324,8 +324,18 @@ test('provider Try handoff preserves the exact model variant and regional route'
 test('unknown company and series URLs return a real 404', async ({ page }) => {
   const company = await page.goto('/not-a-company');
   expect(company?.status()).toBe(404);
+  await expect(page).toHaveTitle('Page Not Found | OpenGen');
+  await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
+
   const series = await page.goto('/minimax/not-a-series');
   expect(series?.status()).toBe(404);
+  await expect(page).toHaveTitle('Page Not Found | OpenGen');
+  await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
+
+  const nested = await page.goto('/nonexistent/nested/404');
+  expect(nested?.status()).toBe(404);
+  await expect(page).toHaveTitle('Page Not Found | OpenGen');
+  await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
 });
 
 test('a new route choice overrides a legacy handoff and stays selected while editing inputs', async ({
@@ -809,7 +819,7 @@ test('model detail hero, variant banner, and ProviderTable Agent prompt CTAs mat
 
   const heroPrice = page.getByTestId('series-hero-price');
   await expect(heroPrice).toBeVisible();
-  await expect(heroPrice).toContainText('From ≈$0.07/sec');
+  await expect(heroPrice).toContainText('From ≈$0.07/s');
   await expect(heroPrice).toContainText('Up to 53% spread');
   const heroStatItems = page.locator('.series-hero-stats-grid > div');
   await expect(heroStatItems).toHaveCount(3);
@@ -1140,12 +1150,12 @@ test('series pages surface headline price in hero, lead straight into variant ta
 }) => {
   await page.goto('/bytedance/seedance-2.5');
   await expect(page).toHaveTitle(
-    'Seedance 2.5 API Pricing: 5 Providers (from ≈$0.07/sec) | OpenGen',
+    'Seedance 2.5 API Pricing: From ≈$0.07/s, Up to 53% Off | OpenGen',
   );
   await expect(page.getByTestId('series-pricing-summary')).toHaveCount(0);
   const heroPrice = page.getByTestId('series-hero-price');
   await expect(heroPrice).toBeVisible();
-  await expect(heroPrice).toContainText('From ≈$0.07/sec');
+  await expect(heroPrice).toContainText('From ≈$0.07/s');
   await expect(heroPrice).toContainText('Up to 53% spread');
 
   // Verify the main column leads directly with Providers & variants (no duplicate summary block above it).
@@ -1162,9 +1172,9 @@ test('series pages surface headline price in hero, lead straight into variant ta
   // Verify zero horizontal page overflow at 390px mobile width on multi-region Alibaba Wan 3.0.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/alibaba/wan-3.0');
-  await expect(page).toHaveTitle('Wan 3.0 API Pricing: 5 Providers (from $0.0325/sec) | OpenGen');
+  await expect(page).toHaveTitle('Wan 3.0 API Pricing: From $0.033/s, Up to 35% Off | OpenGen');
   await expect(page.getByTestId('series-pricing-summary')).toHaveCount(0);
-  await expect(page.getByTestId('series-hero-price')).toContainText('From $0.0325/sec');
+  await expect(page.getByTestId('series-hero-price')).toContainText('From $0.033/s');
   await expect(page.getByTestId('series-about-pricing-summary')).toContainText(
     'CN, SG, JP, DE, US, HK',
   );
