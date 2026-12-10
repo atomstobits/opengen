@@ -44,20 +44,32 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
     const ttsCollection = getCollectionDetail('text-to-speech', catalog);
     expect(ttsCollection).toBeDefined();
     expect(ttsCollection!.models).toHaveLength(15);
+    const deploymentsById = new Map(catalog.deployments.map((d) => [d.id, d]));
     for (const modelId of NEW_TTS_MODELS) {
       expect(ttsCollection!.models.map((m) => m.id)).toContain(modelId);
       const detail = getModelDetail(modelId, 'text-to-speech');
       expect(detail).toBeDefined();
       expect(detail!.routes.length).toBeGreaterThanOrEqual(1);
       for (const route of detail!.routes) {
+        const deployment = deploymentsById.get(route.deploymentId)!;
         expect(route.status).toBe('documented');
-        expect(route.adapter).toBeNull();
+        expect(route.adapter).toBe(deployment.providerId);
         expect(route.rates).toHaveLength(1);
         expect(route.rates[0]!.unit).toBe('character-1k');
         expect(route.publishedPricing?.outputRates?.[0]?.unit).toBe('character-1k');
         expect(route.publishedPricing?.outputRates?.[0]?.usdMicros).toBe(route.rates[0]!.usdMicros);
       }
     }
+
+    const speech02 = getModelDetail('minimax/speech-02-hd', 'text-to-speech')!;
+    expect(speech02.routes.map((r) => [r.deploymentId, r.adapter])).toEqual([
+      ['minimax-undisclosed', 'minimax'],
+      ['fal-undisclosed', 'fal'],
+    ]);
+
+    const gptTts = getModelDetail('openai/gpt-4o-mini-tts', 'text-to-speech')!;
+    expect(gptTts.routes).toHaveLength(1);
+    expect(gptTts.routes[0]!.adapter).toBeNull();
   });
 
   it('keeps regional Alibaba CosyVoice v3 and Qwen3-TTS Flash routes distinct from open-weights Replicate Qwen3-TTS', () => {

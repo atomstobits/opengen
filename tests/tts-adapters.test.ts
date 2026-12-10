@@ -1,0 +1,836 @@
+import { describe, expect, it } from 'vitest';
+import { catalog, planGeneration } from '@media-router/catalog';
+import { parseGenerationRequest } from '@media-router/contracts/generation';
+import type { GenerateInput, OutputAsset, Route } from '@media-router/contracts';
+import {
+  createAlibabaMediaAdapter,
+  createBytePlusAdapter,
+  createDefaultAdapters,
+  createFalAdapter,
+  createMiniMaxMediaAdapter,
+  createPikaAdapter,
+  createReplicateAdapter,
+  createRunwayAdapter,
+  createXaiAdapter,
+  isOpaqueBillingRoute,
+  listedPriceFallbackQuote,
+  opaquePublishedTariffQuote,
+  publishedTariffQuote,
+  SubmissionRejected,
+  SubmissionUnknown,
+  type AdapterContext,
+  type StoreProviderOutput,
+} from '@media-router/engine';
+
+// Minimal valid MP3 (ID3v2 header + frame sync) and WAV (RIFF/WAVE header) payloads for byte-sniff checks.
+const VALID_MP3_BYTES = Buffer.concat([
+  Buffer.from('ID3\x03\x00\x00\x00\x00\x00\x00', 'binary'),
+  Buffer.from([0xff, 0xfb, 0x90, 0x00, 0x00, 0x00, 0x00, 0x00]),
+]);
+const VALID_WAV_BYTES = Buffer.concat([
+  Buffer.from('RIFF', 'ascii'),
+  Buffer.from([0x24, 0x00, 0x00, 0x00]),
+  Buffer.from('WAVEfmt ', 'ascii'),
+  Buffer.from([
+    0x10, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0xc0, 0x5d, 0x00, 0x00, 0x80, 0xbb, 0x00, 0x00,
+    0x02, 0x00, 0x10, 0x00,
+  ]),
+  Buffer.from('data', 'ascii'),
+  Buffer.from([0x00, 0x00, 0x00, 0x00]),
+]);
+
+const FULL_TTS_ENV: NodeJS.ProcessEnv = {
+  ALIBABA_AP_SOUTHEAST_1_API_KEY: 'ali-sg-key',
+  ALIBABA_AP_SOUTHEAST_1_ENDPOINT: 'https://ws-sg.ap-southeast-1.maas.aliyuncs.com',
+  ALIBABA_CN_BEIJING_API_KEY: 'ali-bj-key',
+  ALIBABA_CN_BEIJING_ENDPOINT: 'https://ws-bj.cn-beijing.maas.aliyuncs.com',
+  BYTEPLUS_API_KEY: 'bp-ark-key',
+  BYTEPLUS_VOICE_API_KEY: 'bp-voice-key',
+  FAL_KEY: 'fal-key',
+  MINIMAX_API_KEY: 'mm-key',
+  PIKA_API_KEY: 'pika-key',
+  REPLICATE_API_TOKEN: 'rep-token',
+  RUNWAYML_API_SECRET: 'runway-secret',
+  XAI_API_KEY: 'xai-key',
+};
+
+function makeStoreOutput(): {
+  stored: Array<{ jobId: string; mediaType: string; byteLength: number }>;
+  storeOutput: StoreProviderOutput;
+} {
+  const stored: Array<{ jobId: string; mediaType: string; byteLength: number }> = [];
+  const storeOutput: StoreProviderOutput = async ({ jobId, bytes, mediaType }) => {
+    stored.push({ jobId, mediaType, byteLength: bytes.byteLength });
+    const asset: OutputAsset = {
+      url: `https://outputs.opengen.test/${jobId}.${mediaType === 'audio/wav' ? 'wav' : 'mp3'}`,
+      mediaType,
+      fidelity: 'unverified',
+      byteLength: bytes.byteLength,
+    };
+    return asset;
+  };
+  return { stored, storeOutput };
+}
+
+function routeAndDeployment(routeId: string) {
+  const route = catalog.routes.find((r) => r.id === routeId);
+  if (!route) throw new Error(`Route not found: ${routeId}`);
+  const deployment = catalog.deployments.find((d) => d.id === route.deploymentId);
+  if (!deployment) throw new Error(`Deployment not found: ${route.deploymentId}`);
+  return { route, deployment };
+}
+
+function makeContext(
+  routeId: string,
+  input: Partial<GenerateInput['input']> = {},
+  jobId = '00000000-0000-4000-8000-000000000001',
+): AdapterContext {
+  const { route, deployment } = routeAndDeployment(routeId);
+  const request: GenerateInput = {
+    modelId: route.modelId,
+    operation: 'text-to-speech',
+    routeId: route.id,
+    billing: 'managed',
+    input: {
+      prompt: 'Hello from OpenGen text-to-speech.',
+      ...input,
+    },
+  };
+  return { jobId, route, deployment, input: request };
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+describe('All 35 flat character-1k TTS routes — catalog, configuration, and tariff parity', () => {
+  const ttsRoutes = catalog.routes.filter(
+    (r) => r.operations.includes('text-to-speech') && r.status !== 'retired',
+  );
+  const executableTtsRoutes = ttsRoutes.filter((r) => r.adapter !== null);
+  const comparisonOnlyTtsRoutes = ttsRoutes.filter((r) => r.adapter === null);
+
+  it('wires adapters for all 35 flat character-1k routes while keeping openai/gpt-4o-mini-tts comparison-only', () => {
+    expect(ttsRoutes).toHaveLength(36);
+    expect(executableTtsRoutes).toHaveLength(35);
+    expect(comparisonOnlyTtsRoutes.map((r) => r.modelId)).toEqual(['openai/gpt-4o-mini-tts']);
+  });
+
+  it('configures, preflights, quotes, and matches listed-price fallback identically on all 35 executable TTS routes', () => {
+    const { storeOutput } = makeStoreOutput();
+    const configuredAdapters = createDefaultAdapters({ env: FULL_TTS_ENV, storeOutput });
+    const unconfiguredAdapters = createDefaultAdapters({ env: {}, storeOutput });
+    const noStoreAdapters = createDefaultAdapters({ env: FULL_TTS_ENV });
+
+    const deploymentsById = new Map(catalog.deployments.map((d) => [d.id, d]));
+
+    for (const route of executableTtsRoutes) {
+      const deployment = deploymentsById.get(route.deploymentId)!;
+      const adapter = configuredAdapters.find((a) => a.id === route.adapter)!;
+      expect(adapter, `missing adapter ${route.adapter} for ${route.id}`).toBeDefined();
+      expect(adapter.supportedOperations).toContain('text-to-speech');
+      expect(adapter.isConfigured(route, deployment), `expected configured: ${route.id}`).toBe(
+        true,
+      );
+
+      const unconfigured = unconfiguredAdapters.find((a) => a.id === route.adapter)!;
+      expect(
+        unconfigured.isConfigured(route, deployment),
+        `expected unconfigured without keys: ${route.id}`,
+      ).toBe(false);
+
+      if (
+        route.adapter === 'byteplus' ||
+        route.adapter === 'xai' ||
+        route.adapter === 'replicate'
+      ) {
+        const noStore = noStoreAdapters.find((a) => a.id === route.adapter)!;
+        expect(
+          noStore.isConfigured(route, deployment),
+          `inline/auth-download TTS route ${route.id} must require private output storage`,
+        ).toBe(false);
+      }
+
+      const parsed = parseGenerationRequest({
+        modelId: route.modelId,
+        operation: 'text-to-speech',
+        routeId: route.id,
+        billing: 'managed',
+        input: { prompt: 'A quick brown fox jumps over the lazy dog.' },
+      });
+      expect(
+        adapter.preflight!({ route, deployment, input: parsed }),
+        `preflight failed for ${route.id}`,
+      ).toBeNull();
+
+      const plan = planGeneration(parsed, { executableRouteIds: [route.id] });
+      const candidate = plan.candidates.find((c) => c.routeId === route.id)!;
+      expect(candidate.executable, `${route.id} should be executable`).toBe(true);
+      expect(candidate.estimatedCostMicros).toBeGreaterThan(0);
+
+      const tariff = publishedTariffQuote(route, parsed);
+      expect(tariff?.unit).toBe('character-1k');
+      expect(tariff?.amountMicros).toBe(candidate.estimatedCostMicros);
+
+      const fallback = listedPriceFallbackQuote(route, parsed, deployment);
+      expect(fallback?.amountMicros).toBe(candidate.estimatedCostMicros);
+
+      const expectOpaque = ['byteplus', 'xai', 'minimax', 'fal', 'runway', 'replicate'].includes(
+        route.adapter!,
+      );
+      expect(isOpaqueBillingRoute(route), `opaque billing check for ${route.id}`).toBe(
+        expectOpaque,
+      );
+      if (expectOpaque) {
+        expect(opaquePublishedTariffQuote(route, parsed)?.amountMicros).toBe(
+          candidate.estimatedCostMicros,
+        );
+      }
+    }
+  });
+});
+
+describe('Official TTS provider adapters', () => {
+  it('BytePlus Voice Seed TTS 3.0 streams JSONL MP3 across SG and EU deployments and rejects invalid inputs', async () => {
+    for (const [routeId, expectedHost] of [
+      [
+        'byteplus-voice-ap-southeast-1/bytedance-seed-tts-3.0',
+        'voice.ap-southeast-1.bytepluses.com',
+      ],
+      ['byteplus-voice-eu-west/bytedance-seed-tts-3.0', 'voice.eu-west.bytepluses.com'],
+    ] as const) {
+      const requests: Array<{ url: string; headers: Headers; body: Record<string, unknown> }> = [];
+      const { stored, storeOutput } = makeStoreOutput();
+      const adapter = createBytePlusAdapter({
+        env: FULL_TTS_ENV,
+        storeOutput,
+        fetch: async (input, init) => {
+          requests.push({
+            url: String(input),
+            headers: new Headers(init?.headers),
+            body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+          });
+          const part1 = VALID_MP3_BYTES.subarray(0, 10).toString('base64');
+          const part2 = VALID_MP3_BYTES.subarray(10).toString('base64');
+          const jsonl = [
+            JSON.stringify({ event: 'ready', session_id: 'sess-1' }),
+            JSON.stringify({ event: 'audio', audio: part1 }),
+            JSON.stringify({ event: 'audio', audio: part2 }),
+            JSON.stringify({
+              event: 'final',
+              is_final: true,
+              reason: 'TTS_STREAM_FINAL_REASON_CLOSED',
+            }),
+          ].join('\n');
+          return new Response(jsonl, { status: 200, headers: { 'Content-Type': 'text/plain' } });
+        },
+      });
+
+      const ctx = makeContext(routeId, {
+        prompt: 'Welcome to Seed TTS 3.0!',
+        voice: 'en_female_jane_uranus_bigtts',
+        speed: 1.25,
+        systemPrompt: 'Warm and energetic',
+        outputFormat: 'mp3',
+      });
+      const res = await adapter.submit(ctx);
+      expect(requests).toHaveLength(1);
+      expect(requests[0]!.url).toBe(
+        `https://${expectedHost}/api/v3/text-to-speech/en_female_jane_uranus_bigtts/streaming`,
+      );
+      expect(requests[0]!.headers.get('X-Api-Key')).toBe('bp-voice-key');
+      expect(requests[0]!.headers.get('X-Request-Id')).toBe(ctx.jobId);
+      expect(requests[0]!.body).toEqual({
+        text: 'Welcome to Seed TTS 3.0!',
+        model_id: 'dola-seed-tts-3.0',
+        output_format: { format: 'mp3', sample_rate: 24_000, bit_rate: 160_000 },
+        enable_subtitle: false,
+        voice_settings: { speed: 1.25, instructions: ['Warm and energetic'] },
+      });
+      expect(res.immediateResult?.status).toBe('succeeded');
+      expect(res.immediateResult?.billedCostMicros).toBeNull();
+      expect(res.immediateResult?.outputs?.[0]?.mediaType).toBe('audio/mpeg');
+      expect(stored).toHaveLength(1);
+    }
+
+    const { storeOutput } = makeStoreOutput();
+    const adapter = createBytePlusAdapter({ env: FULL_TTS_ENV, storeOutput });
+    // Path traversal voice ID rejected in preflight
+    expect(
+      adapter.preflight!(
+        makeContext('byteplus-voice-ap-southeast-1/bytedance-seed-tts-3.0', {
+          voice: '../admin',
+        }),
+      ),
+    ).toMatch(/voice ID/i);
+    // WAV rejected in preflight
+    expect(
+      adapter.preflight!(
+        makeContext('byteplus-voice-ap-southeast-1/bytedance-seed-tts-3.0', {
+          outputFormat: 'wav',
+        }),
+      ),
+    ).toMatch(/MP3/i);
+
+    // Incomplete JSONL stream fails closed as SubmissionUnknown
+    const incompleteAdapter = createBytePlusAdapter({
+      env: FULL_TTS_ENV,
+      storeOutput,
+      fetch: async () =>
+        new Response(
+          JSON.stringify({ event: 'audio', audio: VALID_MP3_BYTES.toString('base64') }) + '\n',
+          { status: 200 },
+        ),
+    });
+    await expect(
+      incompleteAdapter.submit(makeContext('byteplus-voice-ap-southeast-1/bytedance-seed-tts-3.0')),
+    ).rejects.toBeInstanceOf(SubmissionUnknown);
+  });
+
+  it('Alibaba Model Studio executes CosyVoice v3 (SpeechSynthesizer) and Qwen3-TTS Flash (multimodal-generation) with usage settlement', async () => {
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const adapter = createAlibabaMediaAdapter({
+      env: FULL_TTS_ENV,
+      fetch: async (input, init) => {
+        const url = String(input);
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        calls.push({ url, body });
+        if (url.endsWith('/SpeechSynthesizer')) {
+          return jsonResponse({
+            output: {
+              finish_reason: 'stop',
+              audio: { url: 'https://dashscope.oss-ap-southeast-1.aliyuncs.com/cosy.wav' },
+            },
+            usage: { characters: 1_500 },
+            request_id: 'ali-req-1',
+          });
+        }
+        return jsonResponse({
+          output: {
+            finish_reason: 'stop',
+            audio: { url: 'https://dashscope.oss-cn-beijing.aliyuncs.com/qwen.wav' },
+          },
+          usage: { characters: 50 },
+          request_id: 'ali-req-2',
+        });
+      },
+    });
+
+    // CosyVoice v3 Flash SG (WAV, speed, seed)
+    const cosyCtx = makeContext('alibaba-model-studio-ap-southeast-1/alibaba-cosyvoice-v3-flash', {
+      prompt: 'a'.repeat(1_000),
+      voice: 'longanyang',
+      outputFormat: 'wav',
+      speed: 1.1,
+      seed: 42,
+    });
+    const cosyRes = await adapter.submit(cosyCtx);
+    expect(calls[0]!.url).toBe(
+      'https://ws-sg.ap-southeast-1.maas.aliyuncs.com/api/v1/services/audio/tts/SpeechSynthesizer',
+    );
+    expect(calls[0]!.body).toEqual({
+      model: 'cosyvoice-v3-flash',
+      input: {
+        text: 'a'.repeat(1_000),
+        voice: 'longanyang',
+        format: 'wav',
+        sample_rate: 24_000,
+        rate: 1.1,
+        seed: 42,
+      },
+    });
+    expect(cosyRes.immediateResult?.status).toBe('succeeded');
+    // 1,500 reported chars * $0.013/1k = 19,500 micros (higher than 1,000-char floor of 13,000)
+    expect(cosyRes.immediateResult?.billedCostMicros).toBe(19_500);
+    expect(cosyRes.immediateResult?.outputs?.[0]).toMatchObject({
+      url: 'https://dashscope.oss-ap-southeast-1.aliyuncs.com/cosy.wav',
+      mediaType: 'audio/wav',
+    });
+
+    // Qwen3-TTS Flash Beijing (WAV, 100 chars prompt vs 50 reported chars -> floored to published tariff 1,147 micros)
+    const qwenCtx = makeContext('alibaba-model-studio-cn-beijing/qwen-qwen3-tts-flash', {
+      prompt: 'a'.repeat(100),
+      voice: 'Cherry',
+    });
+    const qwenRes = await adapter.submit(qwenCtx);
+    expect(calls[1]!.url).toBe(
+      'https://ws-bj.cn-beijing.maas.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation',
+    );
+    expect(calls[1]!.body).toEqual({
+      model: 'qwen3-tts-flash',
+      input: { text: 'a'.repeat(100), voice: 'Cherry' },
+    });
+    expect(qwenRes.immediateResult?.status).toBe('succeeded');
+    // Floor at 100 chars * 11,469 / 1,000 = ceil(1146.9) = 1,147; supplierCostMicros = ceil(50 * 11,469 / 1,000) = 574
+    expect(qwenRes.immediateResult?.billedCostMicros).toBe(1_147);
+    expect(qwenRes.immediateResult?.supplierCostMicros).toBe(574);
+    expect(qwenRes.immediateResult?.outputs?.[0]?.mediaType).toBe('audio/wav');
+
+    // Preflight caps
+    expect(
+      adapter.preflight!(
+        makeContext('alibaba-model-studio-ap-southeast-1/qwen-qwen3-tts-flash', {
+          prompt: 'x'.repeat(601),
+        }),
+      ),
+    ).toMatch(/600/);
+    expect(
+      adapter.preflight!(
+        makeContext('alibaba-model-studio-ap-southeast-1/alibaba-cosyvoice-v3-plus', {
+          seed: 70_000,
+        }),
+      ),
+    ).toMatch(/65535/);
+  });
+
+  it('MiniMax official T2A v2 submits URL mode for speech-02-hd, speech-2.8-hd, and speech-2.8-turbo', async () => {
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const adapter = createMiniMaxMediaAdapter({
+      env: FULL_TTS_ENV,
+      fetch: async (input, init) => {
+        calls.push({
+          url: String(input),
+          body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+        });
+        return jsonResponse({
+          data: { audio: 'https://cdn.minimax.io/t2a/out.wav', status: 2 },
+          extra_info: { usage_characters: 500 },
+          base_resp: { status_code: 0, status_msg: 'success' },
+        });
+      },
+    });
+
+    const ctx = makeContext('minimax-undisclosed/minimax-speech-2.8-hd', {
+      prompt: 'a'.repeat(500),
+      voice: 'Wise_Woman',
+      speed: 1.2,
+      outputFormat: 'wav',
+    });
+    const res = await adapter.submit(ctx);
+    expect(calls[0]!.url).toBe('https://api.minimax.io/v1/t2a_v2');
+    expect(calls[0]!.body).toEqual({
+      model: 'speech-2.8-hd',
+      text: 'a'.repeat(500),
+      stream: false,
+      output_format: 'url',
+      voice_setting: { voice_id: 'Wise_Woman', speed: 1.2, vol: 1, pitch: 0 },
+      audio_setting: { sample_rate: 32_000, format: 'wav', channel: 1 },
+    });
+    expect(res.immediateResult?.status).toBe('succeeded');
+    expect(res.immediateResult?.billedCostMicros).toBe(50_000);
+    expect(res.immediateResult?.outputs?.[0]).toMatchObject({
+      url: 'https://cdn.minimax.io/t2a/out.wav',
+      mediaType: 'audio/wav',
+    });
+
+    // Non-zero base_resp.status_code returns failed
+    const failingAdapter = createMiniMaxMediaAdapter({
+      env: FULL_TTS_ENV,
+      fetch: async () =>
+        jsonResponse({ base_resp: { status_code: 2013, status_msg: 'invalid params' } }),
+    });
+    const failed = await failingAdapter.submit(
+      makeContext('minimax-undisclosed/minimax-speech-02-hd'),
+    );
+    expect(failed.immediateResult?.status).toBe('failed');
+  });
+
+  it('xAI official Grok TTS stores verified binary MP3/WAV audio and rejects byte/format mismatch', async () => {
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const { stored, storeOutput } = makeStoreOutput();
+    const adapter = createXaiAdapter({
+      env: FULL_TTS_ENV,
+      storeOutput,
+      fetch: async (input, init) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        calls.push({ url: String(input), body });
+        const fmt = (body.output_format as Record<string, unknown>).codec;
+        return new Response(fmt === 'wav' ? VALID_WAV_BYTES : VALID_MP3_BYTES, {
+          status: 200,
+          headers: { 'Content-Type': fmt === 'wav' ? 'audio/wav' : 'audio/mpeg' },
+        });
+      },
+    });
+
+    const wavRes = await adapter.submit(
+      makeContext('xai-undisclosed/xai-grok-tts', {
+        prompt: 'Hello from Grok TTS.',
+        voice: 'rex',
+        speed: 1.2,
+        outputFormat: 'wav',
+      }),
+    );
+    expect(calls[0]!.url).toBe('https://api.x.ai/v1/tts');
+    expect(calls[0]!.body).toEqual({
+      text: 'Hello from Grok TTS.',
+      voice_id: 'rex',
+      language: 'auto',
+      output_format: { codec: 'wav', sample_rate: 24_000 },
+      speed: 1.2,
+    });
+    expect(wavRes.immediateResult?.status).toBe('succeeded');
+    expect(wavRes.immediateResult?.outputs?.[0]?.mediaType).toBe('audio/wav');
+    expect(stored).toHaveLength(1);
+
+    // Mismatched audio bytes fail closed as SubmissionUnknown
+    const badBytesAdapter = createXaiAdapter({
+      env: FULL_TTS_ENV,
+      storeOutput,
+      fetch: async () => new Response(VALID_WAV_BYTES, { status: 200 }),
+    });
+    await expect(
+      badBytesAdapter.submit(makeContext('xai-undisclosed/xai-grok-tts', { outputFormat: 'mp3' })),
+    ).rejects.toBeInstanceOf(SubmissionUnknown);
+
+    expect(adapter.preflight!(makeContext('xai-undisclosed/xai-grok-tts', { speed: 1.8 }))).toMatch(
+      /0\.7.*1\.5/,
+    );
+  });
+});
+
+describe('Aggregator TTS provider adapters (fal, Pika, Runway, Replicate)', () => {
+  it('fal handles all 10 TTS endpoints with exact field mappings, queue polling, and route-specific preflight rejections', async () => {
+    const submits: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const polls: string[] = [];
+    const adapter = createFalAdapter({
+      env: FULL_TTS_ENV,
+      fetch: async (input, init) => {
+        const url = String(input);
+        if (init?.method === 'POST') {
+          submits.push({ url, body: JSON.parse(String(init.body)) as Record<string, unknown> });
+          return jsonResponse({ request_id: `fal-req-${submits.length}` });
+        }
+        polls.push(url);
+        if (url.endsWith('/status')) return jsonResponse({ status: 'COMPLETED' });
+        return jsonResponse({
+          audio: {
+            url: 'https://v3.fal.media/files/audio/result.mp3',
+            content_type: 'audio/mpeg',
+          },
+        });
+      },
+    });
+
+    // 1. Seed TTS 3.0 on fal
+    const seedCtx = makeContext('fal-undisclosed/bytedance-seed-tts-3.0', {
+      prompt: 'Hi Seed!',
+      voice: 'stokie_en',
+      speed: 1.1,
+      systemPrompt: 'Calm narrator',
+      outputFormat: 'mp3',
+    });
+    const seedSubmit = await adapter.submit(seedCtx);
+    expect(submits[0]!.url).toBe('https://queue.fal.run/bytedance/seed-tts/v3');
+    expect(submits[0]!.body).toEqual({
+      text: 'Hi Seed!',
+      voice: 'stokie_en',
+      output_format: 'mp3',
+      speed: 1.1,
+      voice_instruction: 'Calm narrator',
+    });
+    const seedPoll = await adapter.poll({ ...seedCtx, upstreamId: seedSubmit.upstreamId! });
+    expect(polls[0]).toBe(
+      `https://queue.fal.run/bytedance/seed-tts/requests/${seedSubmit.upstreamId}/status`,
+    );
+    expect(seedPoll.status).toBe('succeeded');
+    expect(seedPoll.outputs?.[0]?.mediaType).toBe('audio/mpeg');
+
+    // 2. MiniMax Speech 02 HD uses `text`, while Speech 2.8 HD/Turbo use `prompt`
+    await adapter.submit(
+      makeContext('fal-undisclosed/minimax-speech-02-hd', { prompt: 'Zero two' }),
+    );
+    expect(submits[1]!.body.text).toBe('Zero two');
+    expect(submits[1]!.body.prompt).toBeUndefined();
+
+    await adapter.submit(
+      makeContext('fal-undisclosed/minimax-speech-2.8-hd', { prompt: 'Two eight' }),
+    );
+    expect(submits[2]!.body.prompt).toBe('Two eight');
+    expect(submits[2]!.body.text).toBeUndefined();
+
+    // 3. xAI TTS on fal supports WAV and rejects `speed`
+    const xaiWavCtx = makeContext('fal-undisclosed/xai-grok-tts', {
+      prompt: 'Grok wav',
+      outputFormat: 'wav',
+    });
+    const xaiSub = await adapter.submit(xaiWavCtx);
+    expect(submits[3]!.body.output_format).toEqual({ codec: 'wav', sample_rate: 24_000 });
+    const xaiPoll = await adapter.poll({ ...xaiWavCtx, upstreamId: xaiSub.upstreamId! });
+    expect(xaiPoll.outputs?.[0]?.mediaType).toBe('audio/wav');
+    expect(
+      adapter.preflight!(makeContext('fal-undisclosed/xai-grok-tts', { speed: 1.1 })),
+    ).not.toBeNull();
+
+    // 4. MiniMax on fal rejects WAV (AudioSetting enum is mp3|pcm|flac)
+    expect(
+      adapter.preflight!(
+        makeContext('fal-undisclosed/minimax-speech-2.8-turbo', { outputFormat: 'wav' }),
+      ),
+    ).toMatch(/MP3/i);
+
+    // 5. ElevenLabs v4 sends mp3_44100_128 and rejects > 5,000 chars; Multilingual v2 sends speed (0.7..1.2)
+    await adapter.submit(
+      makeContext('fal-undisclosed/elevenlabs-eleven-v4', { prompt: 'Hello v4' }),
+    );
+    expect(submits[4]!.body).toMatchObject({
+      text: 'Hello v4',
+      voice: 'Rachel',
+      output_format: 'mp3_44100_128',
+    });
+    expect(
+      adapter.preflight!(
+        makeContext('fal-undisclosed/elevenlabs-eleven-v4', { prompt: 'a'.repeat(5_001) }),
+      ),
+    ).toMatch(/5,000/);
+
+    await adapter.submit(
+      makeContext('fal-undisclosed/elevenlabs-multilingual-v2', { prompt: 'Hello v2', speed: 1.1 }),
+    );
+    expect(submits[5]!.body).toMatchObject({ text: 'Hello v2', speed: 1.1 });
+    expect(
+      adapter.preflight!(makeContext('fal-undisclosed/elevenlabs-multilingual-v2', { speed: 1.5 })),
+    ).toMatch(/0\.7.*1\.2/);
+  });
+
+  it('Pika handles all 6 TTS endpoints, validates audio content_type, and settles authoritative billing', async () => {
+    const submits: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const adapter = createPikaAdapter({
+      env: FULL_TTS_ENV,
+      fetch: async (input, init) => {
+        const url = String(input);
+        if (init?.method === 'POST') {
+          submits.push({ url, body: JSON.parse(String(init.body)) as Record<string, unknown> });
+          return jsonResponse({ id: `pika-job-${submits.length}`, status: 'queued' });
+        }
+        const isWav = url.endsWith('pika-job-1');
+        return jsonResponse({
+          id: isWav ? 'pika-job-1' : 'pika-job-2',
+          status: 'completed',
+          output: {
+            media_type: 'audio',
+            audio: {
+              url: isWav
+                ? 'https://api.dev.pika.art/v1/files/audio.wav'
+                : 'https://api.dev.pika.art/v1/files/audio.mp3',
+              content_type: isWav ? 'audio/wav' : 'audio/mpeg',
+            },
+          },
+          billing: { state: 'settled', charge_micro_usd: 42_500 },
+        });
+      },
+    });
+
+    // MiniMax 2.8 HD on Pika with WAV + speed
+    const mmCtx = makeContext('pika-undisclosed/minimax-speech-2.8-hd', {
+      prompt: 'a'.repeat(500),
+      voice: 'Wise_Woman',
+      speed: 1.2,
+      outputFormat: 'wav',
+    });
+    const mmSub = await adapter.submit(mmCtx);
+    expect(submits[0]!.url).toBe(
+      'https://api.dev.pika.art/v1/media/minimax/minimax-speech-2.8-hd/text-to-speech',
+    );
+    expect(submits[0]!.body).toEqual({
+      text: 'a'.repeat(500),
+      voice_id: 'Wise_Woman',
+      format: 'wav',
+      speed: 1.2,
+    });
+    const mmPoll = await adapter.poll({ ...mmCtx, upstreamId: mmSub.upstreamId! });
+    expect(mmPoll.status).toBe('succeeded');
+    expect(mmPoll.billedCostMicros).toBe(42_500);
+    expect(mmPoll.outputs?.[0]?.mediaType).toBe('audio/wav');
+
+    // ElevenLabs v4 uses `voice`, Multilingual v2 uses `voice_id` and rejects `speed`
+    const v4Ctx = makeContext('pika-undisclosed/elevenlabs-eleven-v4', {
+      prompt: 'a'.repeat(500),
+      voice: 'talia',
+    });
+    const v4Sub = await adapter.submit(v4Ctx);
+    expect(submits[1]!.body).toEqual({ text: 'a'.repeat(500), voice: 'talia' });
+    const v4Poll = await adapter.poll({ ...v4Ctx, upstreamId: v4Sub.upstreamId! });
+    expect(v4Poll.status).toBe('succeeded');
+    expect(v4Poll.outputs?.[0]?.mediaType).toBe('audio/mpeg');
+
+    await adapter.submit(
+      makeContext('pika-undisclosed/elevenlabs-multilingual-v2', { prompt: 'Hi' }),
+    );
+    expect(submits[2]!.body).toEqual({ text: 'Hi', voice_id: '21m00Tcm4TlvDq8ikWAM' });
+    expect(
+      adapter.preflight!(
+        makeContext('pika-undisclosed/elevenlabs-multilingual-v2', { speed: 1.0 }),
+      ),
+    ).not.toBeNull();
+  });
+
+  it('Runway executes all 4 ElevenLabs TTS models with preset/custom UUID voices and prompt caps', async () => {
+    const submits: Array<{ url: string; headers: Headers; body: Record<string, unknown> }> = [];
+    const adapter = createRunwayAdapter({
+      env: FULL_TTS_ENV,
+      fetch: async (input, init) => {
+        const url = String(input);
+        if (init?.method === 'POST') {
+          submits.push({
+            url,
+            headers: new Headers(init.headers),
+            body: JSON.parse(String(init.body)) as Record<string, unknown>,
+          });
+          return jsonResponse({ id: `rw-task-${submits.length}` });
+        }
+        return jsonResponse({
+          id: 'rw-task-1',
+          status: 'SUCCEEDED',
+          output: ['https://dnznrvs05pmza.cloudfront.net/audio/sample.mp3'],
+        });
+      },
+    });
+
+    // Preset voice
+    const v4Ctx = makeContext('runway-undisclosed/elevenlabs-eleven-v4', {
+      prompt: 'Hello Runway Eleven v4.',
+      voice: 'Rachel',
+    });
+    const v4Sub = await adapter.submit(v4Ctx);
+    expect(submits[0]!.url).toBe('https://api.dev.runwayml.com/v1/text_to_speech');
+    expect(submits[0]!.headers.get('X-Runway-Version')).toBe('2024-11-06');
+    expect(submits[0]!.body).toEqual({
+      model: 'eleven_v4',
+      promptText: 'Hello Runway Eleven v4.',
+      voice: { type: 'runway-preset', presetId: 'Rachel' },
+    });
+    const v4Poll = await adapter.poll({ ...v4Ctx, upstreamId: v4Sub.upstreamId! });
+    expect(v4Poll.status).toBe('succeeded');
+    expect(v4Poll.outputs?.[0]?.mediaType).toBe('audio/mpeg');
+
+    // Custom UUID v4 voice
+    const customUuid = '12345678-1234-4123-8123-123456789abc';
+    await adapter.submit(
+      makeContext('runway-undisclosed/elevenlabs-eleven-v3', {
+        prompt: 'Custom voice test',
+        voice: customUuid,
+      }),
+    );
+    expect(submits[1]!.body.voice).toEqual({ type: 'custom', id: customUuid });
+
+    // Unknown voice, speed, and prompt cap rejected
+    expect(
+      adapter.preflight!(
+        makeContext('runway-undisclosed/elevenlabs-eleven-v4', { voice: 'NotARunwayPreset' }),
+      ),
+    ).toMatch(/preset voice/i);
+    expect(
+      adapter.preflight!(
+        makeContext('runway-undisclosed/elevenlabs-multilingual-v2', { speed: 1.0 }),
+      ),
+    ).not.toBeNull();
+    expect(
+      adapter.preflight!(
+        makeContext('runway-undisclosed/elevenlabs-multilingual-v2', { prompt: 'x'.repeat(1_001) }),
+      ),
+    ).toMatch(/1,000/);
+  });
+
+  it('Replicate executes Qwen3-TTS and MiniMax Speech 2.8 HD/Turbo and enforces replicate.delivery host check', async () => {
+    const submits: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const { stored, storeOutput } = makeStoreOutput();
+    const adapter = createReplicateAdapter({
+      env: FULL_TTS_ENV,
+      storeOutput,
+      readAsset: async (url) => ({
+        bytes: url.endsWith('.wav') ? VALID_WAV_BYTES : VALID_MP3_BYTES,
+        mediaType: url.endsWith('.wav') ? 'audio/wav' : 'audio/mpeg',
+      }),
+      fetch: async (input, init) => {
+        const url = String(input);
+        if (init?.method === 'POST') {
+          submits.push({ url, body: JSON.parse(String(init.body)) as Record<string, unknown> });
+          return jsonResponse({ id: `rep-pred-${submits.length}` });
+        }
+        const isQwen = url.endsWith('rep-pred-1');
+        return jsonResponse({
+          id: isQwen ? 'rep-pred-1' : 'rep-pred-2',
+          status: 'succeeded',
+          output: isQwen
+            ? 'https://replicate.delivery/xezq/qwen-out.wav'
+            : 'https://replicate.delivery/xezq/mm-out.mp3',
+        });
+      },
+    });
+
+    // Qwen3-TTS
+    const qwenCtx = makeContext('replicate-undisclosed/qwen-qwen3-tts', {
+      prompt: 'Hello Qwen3-TTS!',
+      voice: 'Ryan',
+      systemPrompt: 'Calm and clear',
+    });
+    const qwenSub = await adapter.submit(qwenCtx);
+    expect(submits[0]!.url).toBe('https://api.replicate.com/v1/models/qwen/qwen3-tts/predictions');
+    expect(submits[0]!.body).toEqual({
+      input: {
+        mode: 'custom_voice',
+        text: 'Hello Qwen3-TTS!',
+        speaker: 'Ryan',
+        language: 'auto',
+        style_instruction: 'Calm and clear',
+      },
+    });
+    const qwenPoll = await adapter.poll({ ...qwenCtx, upstreamId: qwenSub.upstreamId! });
+    expect(qwenPoll.status).toBe('succeeded');
+    expect(qwenPoll.outputs?.[0]?.mediaType).toBe('audio/wav');
+
+    // MiniMax Speech 2.8 Turbo
+    const mmCtx = makeContext('replicate-undisclosed/minimax-speech-2.8-turbo', {
+      prompt: 'Hello MiniMax on Replicate!',
+      voice: 'English_Wiselady',
+      speed: 1.2,
+      outputFormat: 'mp3',
+    });
+    const mmSub = await adapter.submit(mmCtx);
+    expect(submits[1]!.url).toBe(
+      'https://api.replicate.com/v1/models/minimax/speech-2.8-turbo/predictions',
+    );
+    expect(submits[1]!.body).toEqual({
+      input: {
+        text: 'Hello MiniMax on Replicate!',
+        voice_id: 'English_Wiselady',
+        audio_format: 'mp3',
+        speed: 1.2,
+      },
+    });
+    const mmPoll = await adapter.poll({ ...mmCtx, upstreamId: mmSub.upstreamId! });
+    expect(mmPoll.status).toBe('succeeded');
+    expect(mmPoll.outputs?.[0]?.mediaType).toBe('audio/mpeg');
+    expect(stored).toHaveLength(2);
+
+    // Reject unknown Qwen3 speaker
+    expect(
+      adapter.preflight!(makeContext('replicate-undisclosed/qwen-qwen3-tts', { voice: 'Unknown' })),
+    ).toMatch(/Serena/);
+
+    // Reject spoofed output host
+    const spoofAdapter = createReplicateAdapter({
+      env: FULL_TTS_ENV,
+      storeOutput,
+      fetch: async () =>
+        jsonResponse({
+          id: 'rep-spoof',
+          status: 'succeeded',
+          output: 'https://evil.example.com/out.wav',
+        }),
+    });
+    await expect(spoofAdapter.poll({ ...qwenCtx, upstreamId: 'rep-spoof' })).rejects.toThrow(
+      /Unrecognized Replicate output host/,
+    );
+  });
+
+  it('rejects synchronous submit cleanly when API key is missing', async () => {
+    const adapter = createMiniMaxMediaAdapter({ env: {} });
+    await expect(
+      adapter.submit(makeContext('minimax-undisclosed/minimax-speech-02-hd')),
+    ).rejects.toBeInstanceOf(SubmissionRejected);
+  });
+});

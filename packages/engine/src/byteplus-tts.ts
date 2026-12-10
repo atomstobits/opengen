@@ -1,0 +1,184 @@
+import type { GenerationArguments } from '@media-router/contracts';
+import {
+  adapterInputIssue,
+  SubmissionRejected,
+  SubmissionUnknown,
+  type AdapterContext,
+  type ProviderAdapter,
+} from './adapters.js';
+import { persistInlineOutput, type CaptureProviderOutputs } from './adapter-output.js';
+import type { StoreProviderOutput } from './openai.js';
+import { detectedMediaType } from './output.js';
+import { providerObject, submitProviderBytes } from './provider-http.js';
+
+const BYTEPLUS_TTS_MODEL = 'dola-seed-tts-3.0';
+const BYTEPLUS_DEFAULT_VOICE = 'en_female_jane_uranus_bigtts';
+const BYTEPLUS_VOICE_BASE_URLS: Record<string, string> = {
+  'byteplus-voice-ap-southeast-1': 'https://voice.ap-southeast-1.bytepluses.com',
+  'byteplus-voice-eu-west': 'https://voice.eu-west.bytepluses.com',
+};
+const SAFE_VOICE_SEGMENT = /^[A-Za-z0-9._-]{1,120}$/;
+
+export function isBytePlusTtsModel(upstreamModelId: string): boolean {
+  return upstreamModelId === BYTEPLUS_TTS_MODEL;
+}
+
+const ttsFields: readonly (keyof GenerationArguments)[] = [
+  'prompt',
+  'outputFormat',
+  'voice',
+  'speed',
+  'systemPrompt',
+];
+
+export function createBytePlusTtsAdapter(
+  options: {
+    env?: NodeJS.ProcessEnv;
+    fetch?: typeof fetch;
+    storeOutput?: StoreProviderOutput;
+    captureOutputs?: CaptureProviderOutputs;
+  } = {},
+): ProviderAdapter {
+  const env = options.env ?? process.env;
+  const request = options.fetch ?? fetch;
+
+  function preflight(context: Omit<AdapterContext, 'jobId'>): string | null {
+    const { input, route, deployment } = context;
+    if (
+      deployment.providerId !== 'byteplus' ||
+      !BYTEPLUS_VOICE_BASE_URLS[deployment.id] ||
+      !isBytePlusTtsModel(route.upstreamModelId)
+    )
+      return 'Unsupported BytePlus Voice deployment or model.';
+    if (input.operation !== 'text-to-speech')
+      return 'BytePlus Voice Seed TTS 3.0 supports text-to-speech only.';
+    const issue = adapterInputIssue(context, ttsFields);
+    if (issue) return issue;
+    const args = input.input;
+    if (!args.prompt || args.prompt.trim().length === 0)
+      return 'BytePlus Voice Seed TTS 3.0 requires non-empty text.';
+    if (args.prompt.length > 10_000)
+      return 'BytePlus Voice Seed TTS 3.0 accepts at most 10,000 characters.';
+    if (args.outputFormat !== undefined && args.outputFormat !== 'mp3')
+      return 'BytePlus Voice Seed TTS 3.0 outputs MP3.';
+    if (
+      args.speed !== undefined &&
+      (!Number.isFinite(args.speed) || args.speed < 0.5 || args.speed > 2)
+    )
+      return 'BytePlus Voice Seed TTS 3.0 speed must be between 0.5 and 2.0.';
+    if (args.voice !== undefined) {
+      const trimmed = args.voice.trim();
+      if (!SAFE_VOICE_SEGMENT.test(trimmed) || trimmed === '.' || trimmed === '..')
+        return 'BytePlus Voice voice ID must contain only letters, digits, dots, hyphens, or underscores.';
+    }
+    return null;
+  }
+
+  return {
+    id: 'byteplus',
+    supportedOperations: ['text-to-speech'],
+    inputFields: () => ttsFields,
+    preflight,
+    isConfigured: (route, deployment) =>
+      route.adapter === 'byteplus' &&
+      deployment.providerId === 'byteplus' &&
+      Boolean(BYTEPLUS_VOICE_BASE_URLS[deployment.id]) &&
+      isBytePlusTtsModel(route.upstreamModelId) &&
+      Boolean(env.BYTEPLUS_VOICE_API_KEY && (options.captureOutputs || options.storeOutput)),
+    async submit(context) {
+      const issue = preflight(context);
+      if (issue) throw new SubmissionRejected(issue);
+      const apiKey = env.BYTEPLUS_VOICE_API_KEY;
+      const baseUrl = BYTEPLUS_VOICE_BASE_URLS[context.deployment.id];
+      if (!apiKey || !baseUrl || !(options.captureOutputs || options.storeOutput))
+        throw new SubmissionRejected(
+          'Configure BYTEPLUS_VOICE_API_KEY and a private output store for BytePlus Voice.',
+        );
+      const args = context.input.input;
+      const voiceId = args.voice?.trim() || BYTEPLUS_DEFAULT_VOICE;
+      const voiceSettings: Record<string, unknown> = {};
+      if (args.speed !== undefined) voiceSettings.speed = args.speed;
+      if (args.systemPrompt !== undefined) voiceSettings.instructions = [args.systemPrompt];
+
+      const raw = await submitProviderBytes(
+        request,
+        'BytePlus Voice',
+        `${baseUrl}/api/v3/text-to-speech/${encodeURIComponent(voiceId)}/streaming`,
+        {
+          'X-Api-Key': apiKey,
+          'X-Request-Id': context.jobId,
+        },
+        {
+          text: args.prompt,
+          model_id: BYTEPLUS_TTS_MODEL,
+          output_format: {
+            format: 'mp3',
+            sample_rate: 24_000,
+            bit_rate: 160_000,
+          },
+          enable_subtitle: false,
+          ...(Object.keys(voiceSettings).length > 0 ? { voice_settings: voiceSettings } : {}),
+        },
+        { timeoutMs: 90_000, maxBytes: 48_000_000 },
+      );
+
+      const audioChunks: Buffer[] = [];
+      let finished = false;
+      for (const line of raw.toString('utf8').split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        let parsed: Record<string, unknown>;
+        try {
+          parsed = providerObject(JSON.parse(trimmed));
+        } catch {
+          throw new SubmissionUnknown(
+            'BytePlus Voice returned an unreadable audio stream event. Billing requires reconciliation.',
+          );
+        }
+        if (parsed.event === 'audio') {
+          if (
+            typeof parsed.audio !== 'string' ||
+            !parsed.audio ||
+            !/^[A-Za-z0-9+/]+={0,2}$/.test(parsed.audio) ||
+            parsed.audio.length % 4 !== 0
+          ) {
+            throw new SubmissionUnknown(
+              'BytePlus Voice returned a malformed audio chunk. Billing requires reconciliation.',
+            );
+          }
+          audioChunks.push(Buffer.from(parsed.audio, 'base64'));
+        } else if (parsed.event === 'error') {
+          return {
+            immediateResult: {
+              status: 'failed',
+              failureCategory: 'unknown',
+              error: 'BytePlus Voice generation failed. Billing requires provider reconciliation.',
+              billedCostMicros: null,
+            },
+          };
+        } else if (parsed.event === 'final') {
+          finished = parsed.is_final === true && parsed.reason === 'TTS_STREAM_FINAL_REASON_CLOSED';
+        }
+      }
+
+      if (!finished || audioChunks.length === 0) {
+        throw new SubmissionUnknown(
+          'BytePlus Voice returned an incomplete audio stream. Billing requires reconciliation.',
+        );
+      }
+      const bytes = Buffer.concat(audioChunks);
+      if (bytes.byteLength === 0 || detectedMediaType(bytes) !== 'audio/mpeg') {
+        throw new SubmissionUnknown('Generated audio did not match the requested MP3 format.');
+      }
+
+      return {
+        immediateResult: await persistInlineOutput(options, context, bytes, 'audio/mpeg', null),
+      };
+    },
+    async poll() {
+      throw new Error(
+        'BytePlus Voice HTTP streaming returns a synchronous result, not a pollable task.',
+      );
+    },
+  };
+}

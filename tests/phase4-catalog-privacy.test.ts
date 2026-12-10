@@ -731,19 +731,19 @@ describe('WS 4.3 — Modality & Operation Expansion + Audio Delivery', () => {
   });
 
   it('keeps all 6 newly onboarded routes documented and estimates single-source pricing honestly', async () => {
-    const newRouteIds = [
-      'fal-undisclosed/clarity-clarity-upscaler',
-      'fal-undisclosed/bria-remove-background',
-      'replicate-undisclosed/bria-remove-background',
-      'openai-undisclosed/openai-gpt-4o-mini-tts',
-      'minimax-undisclosed/minimax-speech-02-hd',
-      'fal-undisclosed/minimax-speech-02-hd',
-    ];
-    for (const id of newRouteIds) {
+    const expectedAdapters: Record<string, string | null> = {
+      'fal-undisclosed/clarity-clarity-upscaler': null,
+      'fal-undisclosed/bria-remove-background': null,
+      'replicate-undisclosed/bria-remove-background': null,
+      'openai-undisclosed/openai-gpt-4o-mini-tts': null,
+      'minimax-undisclosed/minimax-speech-02-hd': 'minimax',
+      'fal-undisclosed/minimax-speech-02-hd': 'fal',
+    };
+    for (const [id, expectedAdapter] of Object.entries(expectedAdapters)) {
       const route = getRoute(id);
       expect(route).toBeDefined();
       expect(route!.status).toBe('documented');
-      expect(route!.adapter).toBeNull();
+      expect(route!.adapter).toBe(expectedAdapter);
       expect(route!.source.checkedAt).toBe('2026-12-01');
       expect(route!.pricingSource.checkedAt).toBe('2026-12-01');
     }

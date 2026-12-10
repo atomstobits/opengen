@@ -6,8 +6,10 @@ import {
   type Route,
 } from '@media-router/contracts';
 import {
+  billableCharacterCount,
   boundedManagedRouteQuote,
   boundedTokenEstimate,
+  estimateCharacterCostMicros,
   type InputMediaHints,
 } from '@media-router/catalog';
 import { isMiniMaxImageModel } from './minimax-image.js';
@@ -41,12 +43,14 @@ export const LISTED_PRICE_FALLBACK_ADAPTERS = new Set([
 ]);
 
 const BFL_OPAQUE_IMAGE_MODELS = new Set(['flux-3-image', 'flux-3-image-klein']);
+const BYTEPLUS_OPAQUE_TTS_MODELS = new Set(['dola-seed-tts-3.0']);
+const XAI_OPAQUE_TTS_MODELS = new Set(['grok-tts']);
 
 export interface OpaquePublishedTariffQuote {
   readonly routeId: string;
   readonly operation: GenerateInput['operation'];
   readonly resolution: string | null;
-  readonly unit: 'output-second' | 'image';
+  readonly unit: 'output-second' | 'image' | 'character-1k';
   readonly unitRateMicros: number;
   readonly quantity: number;
   readonly amountMicros: number;
@@ -73,7 +77,13 @@ export function isListedPriceFallbackRoute(
 }
 
 export function isOpaqueBillingRoute(route: Pick<Route, 'adapter' | 'upstreamModelId'>): boolean {
-  if (!route.adapter || !OPAQUE_TARIFF_ADAPTERS.has(route.adapter)) return false;
+  if (!route.adapter) return false;
+  // BytePlus Voice Seed TTS 3.0 HTTP streaming and xAI POST /v1/tts return audio without per-request
+  // usage/billing fields, so verified audio delivery settles at the agreed published character tariff.
+  if (route.adapter === 'byteplus' && BYTEPLUS_OPAQUE_TTS_MODELS.has(route.upstreamModelId))
+    return true;
+  if (route.adapter === 'xai' && XAI_OPAQUE_TTS_MODELS.has(route.upstreamModelId)) return true;
+  if (!OPAQUE_TARIFF_ADAPTERS.has(route.adapter)) return false;
   // First-party MiniMax H3 Image auto-settles from conserved token usage.
   if (route.adapter === 'minimax' && isMiniMaxImageModel(route.upstreamModelId)) return false;
   // First-party BFL FLUX 3 Video returns exact settled credits in get_result.cost; only BFL
@@ -132,9 +142,9 @@ function hasUnpricedModelExtras(route: Route, input: GenerateInput): boolean {
 
 /**
  * Computes the deterministic public list-tariff breakdown for any route with a qualified fixed
- * `image` or `output-second` rate. Mirrors `quote()` exclusions so only complete, fixed-tariff
- * managed configurations qualify; returns null for BYOK, token-billed routes, variable-input
- * edits/references, custom sizes, or special unpriced modes.
+ * `image`, `output-second`, or `character-1k` rate. Mirrors `quote()` exclusions so only complete,
+ * fixed-tariff managed configurations qualify; returns null for BYOK, token-billed routes,
+ * variable-input edits/references, custom sizes, or special unpriced modes.
  */
 export function publishedTariffQuote(
   route: Route,
@@ -158,6 +168,22 @@ export function publishedTariffQuote(
 
   const count = args.count ?? 1;
   if (hasUnpricedModelExtras(route, input)) return null;
+
+  if (rate.unit === 'character-1k') {
+    if (typeof args.prompt !== 'string' || args.prompt.trim().length === 0) return null;
+    const total = estimateCharacterCostMicros(route, rate.usdMicros, args.prompt);
+    const quantity = billableCharacterCount(route, args.prompt);
+    if (total === null || !Number.isSafeInteger(total) || total < 0 || quantity <= 0) return null;
+    return {
+      routeId: route.id,
+      operation: input.operation,
+      resolution: rate.resolution ?? args.resolution ?? null,
+      unit: 'character-1k',
+      unitRateMicros: rate.usdMicros,
+      quantity,
+      amountMicros: total,
+    };
+  }
 
   let quantity: number | null;
   let unit: 'output-second' | 'image';

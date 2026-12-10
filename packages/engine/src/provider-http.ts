@@ -67,6 +67,60 @@ export async function submitProviderJson(
   }
 }
 
+/** Bounded raw-byte POST for synchronous binary/stream providers (e.g. audio synthesis). */
+export async function submitProviderBytes(
+  request: typeof fetch,
+  provider: string,
+  url: string,
+  headers: Record<string, string>,
+  body: Record<string, unknown>,
+  options: { timeoutMs?: number; maxBytes?: number } = {},
+): Promise<Buffer> {
+  const maxBytes = options.maxBytes ?? 32_000_000;
+  let response: Response;
+  try {
+    response = await request(url, {
+      method: 'POST',
+      redirect: 'error',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(options.timeoutMs ?? 90_000),
+    });
+  } catch (error) {
+    if (error instanceof PublicTargetRejectedError) throw new SubmissionRejected(error.message);
+    throw new SubmissionUnknown();
+  }
+  if (response.status >= 400 && response.status < 500 && response.status !== 408) {
+    await response.body?.cancel();
+    throw new SubmissionRejected(`${provider} rejected submission (HTTP ${response.status}).`);
+  }
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new SubmissionUnknown(`${provider} submission acceptance could not be confirmed.`);
+  }
+  if (!response.body) throw new SubmissionUnknown(`${provider} returned an empty response.`);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > maxBytes)
+        throw new SubmissionUnknown(`${provider} response exceeded the supported limit.`);
+      chunks.push(value);
+    }
+  } catch (error) {
+    if (error instanceof SubmissionUnknown) throw error;
+    throw new SubmissionUnknown(`${provider} response stream was interrupted.`);
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, length);
+}
+
 export async function pollProviderJson(
   request: typeof fetch,
   provider: string,

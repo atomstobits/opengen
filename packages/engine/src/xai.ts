@@ -13,11 +13,21 @@ import {
   type ProviderAdapter,
   type ProviderResult,
 } from './adapters.js';
-import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
+import {
+  pollProviderJson,
+  providerObject,
+  submitProviderBytes,
+  submitProviderJson,
+} from './provider-http.js';
+import { persistInlineOutput, type CaptureProviderOutputs } from './adapter-output.js';
+import type { StoreProviderOutput } from './openai.js';
+import { detectedMediaType } from './output.js';
 import { customerTariffFloorMicros } from './opaque-tariff.js';
 import { providerProgress } from './execution-telemetry.js';
 
 const imageModel = 'grok-imagine-image-2.0';
+const ttsModel = 'grok-tts';
+const ttsFields: (keyof GenerationArguments)[] = ['prompt', 'outputFormat', 'voice', 'speed'];
 const videoModels = new Set([
   'grok-imagine-video-1.5',
   'grok-imagine-video-1.5-lite',
@@ -47,38 +57,63 @@ function observedCostMicros(body: Record<string, unknown>): number | null {
 
 /** Image and video jobs both use the provider's documented asynchronous request IDs. */
 export function createXaiAdapter(
-  options: { env?: NodeJS.ProcessEnv; fetch?: typeof fetch } = {},
+  options: {
+    env?: NodeJS.ProcessEnv;
+    fetch?: typeof fetch;
+    storeOutput?: StoreProviderOutput;
+    captureOutputs?: CaptureProviderOutputs;
+  } = {},
 ): ProviderAdapter {
   const env = options.env ?? process.env;
   const request = options.fetch ?? fetch;
   const fields = (context: Omit<AdapterContext, 'jobId'>): (keyof GenerationArguments)[] =>
-    isImage(context.input.operation)
-      ? ['prompt', 'resolution', 'aspectRatio', 'references', 'quality', 'count']
-      : context.input.operation === 'video-edit' || context.input.operation === 'video-extend'
-        ? [
-            'prompt',
-            'sourceVideo',
-            ...(context.input.operation === 'video-extend' ? (['duration'] as const) : []),
-            'aspectRatio',
-            'audio',
-            'count',
-            'outputFormat',
-          ]
-        : [
-            'prompt',
-            'resolution',
-            'duration',
-            'aspectRatio',
-            'references',
-            'firstFrame',
-            'audio',
-            'count',
-            'outputFormat',
-          ];
+    context.input.operation === 'text-to-speech' || context.route.upstreamModelId === ttsModel
+      ? ttsFields
+      : isImage(context.input.operation)
+        ? ['prompt', 'resolution', 'aspectRatio', 'references', 'quality', 'count']
+        : context.input.operation === 'video-edit' || context.input.operation === 'video-extend'
+          ? [
+              'prompt',
+              'sourceVideo',
+              ...(context.input.operation === 'video-extend' ? (['duration'] as const) : []),
+              'aspectRatio',
+              'audio',
+              'count',
+              'outputFormat',
+            ]
+          : [
+              'prompt',
+              'resolution',
+              'duration',
+              'aspectRatio',
+              'references',
+              'firstFrame',
+              'audio',
+              'count',
+              'outputFormat',
+            ];
   function preflight(context: Omit<AdapterContext, 'jobId'>): string | null {
     const { input, route, deployment } = context;
     if (deployment.providerId !== 'xai') return 'Unsupported xAI deployment.';
     const args = input.input;
+    if (input.operation === 'text-to-speech' || route.upstreamModelId === ttsModel) {
+      if (route.upstreamModelId !== ttsModel) return 'Unsupported xAI text-to-speech model.';
+      if (input.operation !== 'text-to-speech') return 'xAI Grok TTS supports text-to-speech only.';
+      const ttsIssue = adapterInputIssue(context, ttsFields);
+      if (ttsIssue) return ttsIssue;
+      if (!args.prompt || args.prompt.trim().length === 0)
+        return 'xAI Grok TTS requires non-empty text.';
+      if (args.prompt.length > 60_000)
+        return 'xAI Grok TTS accepts at most 60,000 characters per request.';
+      if (args.outputFormat !== undefined && !['mp3', 'wav'].includes(args.outputFormat))
+        return 'xAI Grok TTS supports MP3 or WAV output.';
+      if (
+        args.speed !== undefined &&
+        (!Number.isFinite(args.speed) || args.speed < 0.7 || args.speed > 1.5)
+      )
+        return 'xAI Grok TTS speed must be between 0.7 and 1.5.';
+      return null;
+    }
     if (
       (input.operation === 'video-edit' || input.operation === 'video-extend') &&
       args.resolution !== undefined
@@ -187,20 +222,59 @@ export function createXaiAdapter(
       'reference-to-video',
       'video-edit',
       'video-extend',
+      'text-to-speech',
     ],
     inputFields: fields,
     preflight,
     isConfigured: (route, deployment) =>
       route.adapter === 'xai' &&
       deployment.providerId === 'xai' &&
-      (route.upstreamModelId === imageModel || videoModels.has(route.upstreamModelId)) &&
-      Boolean(env.XAI_API_KEY),
+      Boolean(env.XAI_API_KEY) &&
+      (route.upstreamModelId === ttsModel
+        ? Boolean(options.captureOutputs || options.storeOutput)
+        : route.upstreamModelId === imageModel || videoModels.has(route.upstreamModelId)),
     async submit(context) {
       const issue = preflight(context);
       if (issue) throw new SubmissionRejected(issue);
       const { input, route } = context;
-      const references = referenceUrls(input);
       const args = input.input;
+      if (input.operation === 'text-to-speech') {
+        if (!(options.captureOutputs || options.storeOutput))
+          throw new SubmissionRejected('Configure a private output store for xAI text-to-speech.');
+        const format = args.outputFormat ?? 'mp3';
+        const expectedMediaType = format === 'wav' ? 'audio/wav' : 'audio/mpeg';
+        const bytes = await submitProviderBytes(
+          request,
+          'xAI',
+          'https://api.x.ai/v1/tts',
+          auth(),
+          {
+            text: args.prompt,
+            voice_id: args.voice ?? 'eve',
+            language: 'auto',
+            output_format: {
+              codec: format,
+              sample_rate: 24_000,
+              ...(format === 'mp3' ? { bit_rate: 128_000 } : {}),
+            },
+            ...(args.speed !== undefined ? { speed: args.speed } : {}),
+          },
+          { timeoutMs: 90_000, maxBytes: 48_000_000 },
+        );
+        if (bytes.byteLength === 0 || detectedMediaType(bytes) !== expectedMediaType) {
+          throw new SubmissionUnknown('Generated audio did not match the requested format.');
+        }
+        return {
+          immediateResult: await persistInlineOutput(
+            options,
+            context,
+            bytes,
+            expectedMediaType,
+            null,
+          ),
+        };
+      }
+      const references = referenceUrls(input);
       const image = isImage(input.operation);
       if (input.operation === 'video-edit' || input.operation === 'video-extend') {
         const videoEndpoint =
@@ -263,6 +337,9 @@ export function createXaiAdapter(
       return { upstreamId: body.request_id };
     },
     async poll(context) {
+      if (context.input.operation === 'text-to-speech') {
+        throw new Error('xAI text-to-speech returns a synchronous result, not a pollable task.');
+      }
       const image = isImage(context.input.operation);
       const body = await pollProviderJson(
         request,
