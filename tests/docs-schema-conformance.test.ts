@@ -363,7 +363,7 @@ describe('API, MCP, catalog, and single-source docs conformance', () => {
     }
   });
 
-  it('documents 100% of live /mcp (15) and /mcp/readonly (4 public unauth / 9 read-auth) tools in /docs/mcp and docs/agent/SKILL.md', async () => {
+  it('documents 100% of live /mcp (16) and /mcp/readonly (4 public unauth / 10 read-auth) tools in /docs/mcp and docs/agent/SKILL.md', async () => {
     const app = await buildApp({
       publicUrl: canonicalOrigin,
       apiToken: 'conformance-read-token',
@@ -430,14 +430,14 @@ describe('API, MCP, catalog, and single-source docs conformance', () => {
       const fullTools = await listTools('/mcp');
       const unauthReadonlyTools = await listTools('/mcp/readonly');
       const authReadonlyTools = await listTools('/mcp/readonly', 'Bearer conformance-read-token');
-      expect(fullTools).toHaveLength(15);
+      expect(fullTools).toHaveLength(16);
       expect(unauthReadonlyTools.sort()).toEqual([
         'estimate_cost',
         'find_models',
         'get_model',
         'search_docs',
       ]);
-      expect(authReadonlyTools).toHaveLength(9);
+      expect(authReadonlyTools).toHaveLength(10);
       for (const roTool of authReadonlyTools) {
         expect(fullTools).toContain(roTool);
       }

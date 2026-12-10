@@ -336,16 +336,25 @@ export class JobStatusStore {
     try {
       while (performance.now() < deadline) {
         await delay(Math.min(this.pollIntervalMs, deadline - performance.now()), options.signal);
-        if (performance.now() >= deadline) break;
-        job = (
-          await this.read(
-            id,
-            reauthorize,
-            initial.workspaceId,
-            options.signal,
-            Math.min(this.readTimeoutMs, deadline - performance.now()),
-          )
-        ).job;
+        const remaining = deadline - performance.now();
+        if (remaining <= 0) break;
+        const readBudgetMs = Math.min(this.readTimeoutMs, remaining);
+        try {
+          job = (
+            await this.read(id, reauthorize, initial.workspaceId, options.signal, readBudgetMs)
+          ).job;
+        } catch (error) {
+          // A poll read clamped below readTimeoutMs expired with the caller's wait deadline,
+          // not because the database stalled past readTimeoutMs.
+          if (
+            readBudgetMs < this.readTimeoutMs &&
+            error instanceof JobStatusError &&
+            error.code === 'status_read_timeout'
+          ) {
+            break;
+          }
+          throw error;
+        }
         if (job.revision !== options.afterRevision) return { job, changed: true, timedOut: false };
       }
       // A timeout response also requires fresh authority; it cannot return a cached pre-revocation view.

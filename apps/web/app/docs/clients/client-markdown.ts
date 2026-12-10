@@ -41,7 +41,7 @@ export function renderClientsHubMarkdown(origin: string): string {
         `| ${client.name} | ${client.kind} | ${client.approach} | ${client.verification?.cardLabel ?? 'Client verification pending'} | ${cleanOrigin}/docs/clients/${client.slug}.md |`,
     ),
     '',
-    `Remote MCP endpoint: ${cleanOrigin}/mcp (full 15 tools, OAuth) · ${cleanOrigin}/mcp/readonly (4 public zero-auth tools when unauthenticated; all 9 read-only tools with read auth).`,
+    `Remote MCP endpoint: ${cleanOrigin}/mcp (full 16 tools, OAuth) · ${cleanOrigin}/mcp/readonly (4 public zero-auth tools when unauthenticated; all 10 read-only tools with read auth).`,
   ];
   return lines.join('\n');
 }

@@ -61,8 +61,15 @@ const MCP_TOOLS: readonly {
   {
     name: 'job_get',
     summary:
-      'Check, long-poll (waitMs), recover by idempotencyKey, or refresh signed output download URLs for an existing generation job.',
+      'Headless status check, long-poll (waitMs), idempotencyKey recovery, or signed output URL refresh for an existing generation job.',
     keywords: ['mcp', 'job', 'status', 'poll', 'recover', 'idempotency', 'outputs', 'readonly'],
+    access: 'MCP Tool · Read-Only',
+  },
+  {
+    name: 'job_preview',
+    summary:
+      'Render or refresh the interactive inline MCP App preview card once for an existing generation job ID.',
+    keywords: ['mcp', 'job', 'preview', 'card', 'video', 'image', 'audio', 'play', 'readonly'],
     access: 'MCP Tool · Read-Only',
   },
   {

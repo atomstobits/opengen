@@ -472,6 +472,7 @@ describe('Phase 1: Filtered GET /v1/generations, comparisons parity, typed MCP t
         'balance',
         'analytics',
         'job_get',
+        'job_preview',
         'jobs_list',
         'assets_list',
       ];
@@ -553,7 +554,7 @@ describe('Phase 1: Filtered GET /v1/generations, comparisons parity, typed MCP t
         expect.arrayContaining(['generate-image', 'image-to-video', 'troubleshoot-job']),
       );
 
-      // Read-only /mcp/readonly endpoint exposes ONLY the 9 read-only tools and zero write tools!
+      // Read-only /mcp/readonly endpoint exposes ONLY the 10 read-only tools and zero write tools!
       expect(registeredBackendPath('/mcp/readonly', 'POST')).toBe(true);
       expect((await app.inject({ method: 'GET', url: '/mcp/readonly' })).statusCode).toBe(405);
       await readonlyClient.connect(

@@ -277,6 +277,7 @@ describe('MCP shares the catalog contract', () => {
         'get_model',
         'job_cancel',
         'job_get',
+        'job_preview',
         'jobs_list',
         'purge_job_outputs',
         'search_docs',

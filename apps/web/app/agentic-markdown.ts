@@ -802,8 +802,8 @@ Full OpenAPI 3.1 specification: [${base}/openapi.json](${base}/openapi.json) · 
 
 ## MCP Servers & CLI
 
-- **Zero-auth Read-Only MCP:** [${base}/mcp/readonly](${base}/mcp/readonly) — try read-only model/pricing discovery with zero login (4 public tools when unauthenticated: \`find_models\`, \`get_model\`, \`estimate_cost\`, \`search_docs\`, plus public \`opengen://\` resources); supply a \`read\` token or OAuth grant to unlock all 9 read-only tools (\`balance\`, \`analytics\`, \`job_get\`, \`jobs_list\`, \`assets_list\`; unauthenticated calls to workspace-private tools return HTTP \`401\` with RFC 9728 \`WWW-Authenticate\` metadata).
-- **Full MCP (OAuth 2.1 DCR + PKCE or Bearer key):** [${base}/mcp](${base}/mcp) — 15 focused typed tools adding \`generate\`, \`job_cancel\`, \`purge_job_outputs\`, \`upload_asset\`, \`upload_attachment\`, and \`delete_asset\`.
+- **Zero-auth Read-Only MCP:** [${base}/mcp/readonly](${base}/mcp/readonly) — try read-only model/pricing discovery with zero login (4 public tools when unauthenticated: \`find_models\`, \`get_model\`, \`estimate_cost\`, \`search_docs\`, plus public \`opengen://\` resources); supply a \`read\` token or OAuth grant to unlock all 10 read-only tools (\`balance\`, \`analytics\`, \`job_get\`, \`job_preview\`, \`jobs_list\`, \`assets_list\`; unauthenticated calls to workspace-private tools return HTTP \`401\` with RFC 9728 \`WWW-Authenticate\` metadata).
+- **Full MCP (OAuth 2.1 DCR + PKCE or Bearer key):** [${base}/mcp](${base}/mcp) — 16 focused typed tools adding \`generate\`, \`job_cancel\`, \`purge_job_outputs\`, \`upload_asset\`, \`upload_attachment\`, and \`delete_asset\`.
 - **Portable CLI (npm):** [@opengen-dev/cli](${CLI_NPM_PACKAGE_URL}) — Node 22.12+ CLI with browser PKCE login and offline bundle support.
 
 ## Key Links

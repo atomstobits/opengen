@@ -391,4 +391,51 @@ describe('bounded same-job status waiting', () => {
     await promise;
     expect(f.query.mock.calls.every(([sql]) => sql.startsWith('SELECT '))).toBe(true);
   });
+
+  it('returns timedOut:true instead of 503 status_read_timeout when a near-deadline poll read is clamped below readTimeoutMs', async () => {
+    clock();
+    let callCount = 0;
+    const current = row();
+    const query = vi.fn<StatusDatabase['query']>(async () => {
+      callCount += 1;
+      // Initial reads are fast; the final near-deadline read takes 30ms when only 20ms remains.
+      if (callCount === 3) {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      }
+      return { rows: [current] };
+    });
+    const store = new JobStatusStore({ query }, { pollIntervalMs: 50, readTimeoutMs: 500 });
+    const before = await store.get(authorize, jobId); // callCount = 1
+    const promise = store.wait(authorize, jobId, { waitMs: 70, afterRevision: before.revision });
+    await startWaiting(); // initial wait read (callCount = 2), then sleeps 50ms -> 20ms remaining
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await promise).toEqual({ job: before, changed: false, timedOut: true });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('still re-authorizes after a clamped near-deadline poll cutoff and rejects revoked credentials', async () => {
+    clock();
+    let active = true;
+    let callCount = 0;
+    const current = row();
+    const query = vi.fn<StatusDatabase['query']>(async () => {
+      callCount += 1;
+      if (callCount === 3) {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      }
+      return { rows: [current] };
+    });
+    const auth = async () => (active ? authorize() : null);
+    const store = new JobStatusStore({ query }, { pollIntervalMs: 50, readTimeoutMs: 500 });
+    const before = await store.get(auth, jobId); // callCount = 1
+    const promise = store.wait(auth, jobId, { waitMs: 70, afterRevision: before.revision });
+    const rejected = expect(promise).rejects.toMatchObject({ statusCode: 401 });
+    await startWaiting();
+    // Advance past the 50ms delay so the 3rd query starts with a 20ms clamped budget, then revoke before cutoff completes.
+    await vi.advanceTimersByTimeAsync(55);
+    active = false;
+    await vi.advanceTimersByTimeAsync(50);
+    await rejected;
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
