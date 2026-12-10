@@ -72,14 +72,24 @@ describe('Kling Image 4.0 onboarding across official Kling AI Singapore and fal'
     expect(official).toMatchObject({
       adapter: 'kling',
       deploymentId: 'kling-ap-southeast-1',
-      status: 'documented',
+      status: 'live-verified',
+      liveVerification: {
+        checkedAt: '2026-12-10',
+        operation: 'text-to-image',
+        resolution: '2K',
+      },
       operations: ['text-to-image', 'image-edit'],
       resolutions: ['2K', '4K', '8K'],
     });
     expect(fal).toMatchObject({
       adapter: 'fal',
       deploymentId: 'fal-undisclosed',
-      status: 'documented',
+      status: 'live-verified',
+      liveVerification: {
+        checkedAt: '2026-12-10',
+        operation: 'text-to-image',
+        resolution: '2K',
+      },
       operations: ['text-to-image', 'image-edit'],
       resolutions: ['2K', '4K', '8K'],
     });

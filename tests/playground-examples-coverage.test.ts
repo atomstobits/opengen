@@ -100,6 +100,9 @@ describe('71-model starter examples coverage & asset verification', () => {
     expect(getPlaygroundExample('google/nano-banana-3', 'text-to-image')?.result?.src).toBe(
       '/playground-examples/nano-banana-3-astrolabe.webp',
     );
+    expect(getPlaygroundExample('kling/kling-image-4.0', 'text-to-image')?.result?.src).toBe(
+      '/playground-examples/kling-image-4-coffee-pour.webp',
+    );
   });
 
   it('passes parseGenerationRequest for every starter entry in playgroundExamples', () => {

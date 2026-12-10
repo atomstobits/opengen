@@ -20,6 +20,7 @@ const phase4CheckedAt = '2026-12-01';
 const happyWanCheckedAt = '2026-12-07';
 const nanoBanana3CheckedAt = '2026-12-09';
 const ttsCatalogCheckedAt = '2026-12-09';
+const klingImage4VerifiedAt = '2026-12-10';
 const source = (url: string, note?: string, checkedOn = checkedAt): Source => ({
   url,
   checkedAt: checkedOn,
@@ -3243,7 +3244,12 @@ route(
   [],
   {
     adapter: 'kling',
-    status: 'documented',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: klingImage4VerifiedAt,
+      operation: 'text-to-image',
+      resolution: '2K',
+    },
     upstreamEndpoints: {
       'text-to-image': '/image-generation/kling-4.0',
       'image-edit': '/image-generation/kling-4.0',
@@ -3273,13 +3279,13 @@ route(
     ],
     pricingSource: source(
       'https://kling.ai/document-api/pricing/base/image',
-      'Official Kling Image 4.0 Balance USD list tariff: $0.063 (2K, 16 Units), $0.094 (4K, 24 Units), and $0.157 (8K, 40 Units) per output image, plus $0.003 (0.8 Units) per input reference image on image-edit.',
-      nanoBanana3CheckedAt,
+      'Official Kling Image 4.0 Balance USD list tariff: $0.063 (2K, 16 Units), $0.094 (4K, 24 Units), and $0.157 (8K, 40 Units) per output image, plus $0.003 (0.8 Units) per input reference image on image-edit; hosted 2K text-to-image auto-settled at exact $0.063 on 2026-12-10.',
+      klingImage4VerifiedAt,
     ),
     source: source(
       'https://kling.ai/document-api/api/image/4-0/image-generation',
-      'Official Kling AI Singapore API (POST /image-generation/kling-4.0, GET /tasks?task_ids=...); 2K/4K/8K text-to-image and multi-reference image-edit (1–10 image references, 1–9 outputs in single mode); not yet live-verified.',
-      nanoBanana3CheckedAt,
+      'Official Kling AI Singapore API (POST /image-generation/kling-4.0, GET /tasks?task_ids=...); hosted live-verified on 2026-12-10 for managed 2K 3:2 PNG text-to-image (watermark: false, auto-settled at $0.063); image-edit, 4K/8K, and multi-image batches remain documented.',
+      klingImage4VerifiedAt,
     ),
   },
 );
@@ -3287,7 +3293,7 @@ for (const [operation, upstream, note] of [
   [
     'text-to-image',
     'kling/v4/text-to-image',
-    'Official fal Kling Image 4.0 text-to-image queue endpoint (2K/4K/8K, 1–9 outputs in single mode); not yet live-verified.',
+    'Official fal Kling Image 4.0 text-to-image queue endpoint; hosted live-verified on 2026-12-10 for managed 2K 1:1 PNG text-to-image (auto-settled at $0.063 via fal billing); image-edit, 4K/8K, and multi-image batches remain documented.',
   ],
   [
     'image-edit',
@@ -3296,6 +3302,7 @@ for (const [operation, upstream, note] of [
   ],
 ] as const) {
   const priced = operation === 'text-to-image';
+  const isVerifiedFalKlingImage4 = operation === 'text-to-image';
   routes.push({
     id: `fal-undisclosed/${upstream}`,
     modelId: 'kling/kling-image-4.0',
@@ -3306,7 +3313,16 @@ for (const [operation, upstream, note] of [
     durations: [],
     fidelity: 'unknown',
     adapter: 'fal',
-    status: 'documented',
+    status: isVerifiedFalKlingImage4 ? 'live-verified' : 'documented',
+    ...(isVerifiedFalKlingImage4
+      ? {
+          liveVerification: {
+            checkedAt: klingImage4VerifiedAt,
+            operation: 'text-to-image' as const,
+            resolution: '2K',
+          },
+        }
+      : {}),
     rates: priced
       ? [
           {
@@ -3334,12 +3350,16 @@ for (const [operation, upstream, note] of [
       : [],
     pricingSource: {
       url: `https://fal.ai/models/${upstream}`,
-      checkedAt: nanoBanana3CheckedAt,
+      checkedAt: isVerifiedFalKlingImage4 ? klingImage4VerifiedAt : nanoBanana3CheckedAt,
       note: priced
-        ? 'Exact fal Kling Image 4.0 text-to-image list tariff: $0.063 (2K), $0.094 (4K), and $0.157 (8K) per output image.'
+        ? 'Exact fal Kling Image 4.0 text-to-image list tariff: $0.063 (2K), $0.094 (4K), and $0.157 (8K) per output image; hosted 2K text-to-image auto-settled at exact $0.063 via fal billing on 2026-12-10.'
         : 'fal Kling Image 4.0 image-to-image bills $0.063 (2K), $0.094 (4K), or $0.157 (8K) per output image plus $0.003 per reference image.',
     },
-    source: source(`https://fal.ai/models/${upstream}/api`, note, nanoBanana3CheckedAt),
+    source: source(
+      `https://fal.ai/models/${upstream}/api`,
+      note,
+      isVerifiedFalKlingImage4 ? klingImage4VerifiedAt : nanoBanana3CheckedAt,
+    ),
   });
 }
 for (const [operation, upstream, resolutions, note] of [
