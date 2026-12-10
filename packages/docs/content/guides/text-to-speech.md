@@ -5,7 +5,7 @@ section: guides
 order: 10
 title: Text-to-Speech API — Voice & Audio Schemas | OpenGen
 h1: Synthesize speech from text prompts
-description: Synthesize private audio across 15 TTS models including ElevenLabs, MiniMax Speech 2.8, Seed TTS 3.0, CosyVoice v3, Qwen3-TTS, and Grok TTS.
+description: Compare documented, comparison-only schemas and pricing across 15 TTS models (ElevenLabs, MiniMax Speech 2.8, Seed TTS 3.0, CosyVoice v3, Qwen3-TTS, Grok TTS).
 summary: OpenGen models speech synthesis under the text-to-speech operation with typed voice, speed, audio outputFormat, and optional style systemPrompt controls across 15 audio models (Alibaba CosyVoice v3, Qwen3-TTS, xAI Grok TTS, MiniMax Speech 2.8 & 02, ByteDance Seed TTS 3.0, ElevenLabs v4/v3/v2, and OpenAI GPT-4o mini TTS). Inspect exact character limits and published per-1,000-character or token pricing via GET /v1/models/{provider}/{model}?operation=text-to-speech, run POST /v1/pricing/estimate to compare routes and verify eligibility, and submit once with a persisted Idempotency-Key when an executable route is configured.
 agentPrompt: |
   Walk me through a text-to-speech synthesis request on OpenGen ({{ORIGIN}}):

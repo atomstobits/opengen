@@ -155,8 +155,8 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
     expect(getSeries('elevenlabs/turbo-v2.5')?.modelIds).toEqual(['elevenlabs/turbo-v2.5']);
   });
 
-  it('computes exact upfront character-1k dry-run quotes and ranks cheapest routes first', () => {
-    const prompt1500 = 'a'.repeat(1500); // ceil(1500 / 1000) = 2 units
+  it('computes exact proportional character-1k dry-run quotes including sub-1,000-character prompts and Runway minimums', () => {
+    const prompt1500 = 'a'.repeat(1500);
 
     const elevenPlan = planGeneration({
       modelId: 'elevenlabs/eleven-v4',
@@ -164,9 +164,9 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
       input: { prompt: prompt1500, voice: 'Aria', outputFormat: 'mp3' },
     });
     expect(elevenPlan.candidates.map((c) => [c.routeId, c.estimatedCostMicros])).toEqual([
-      ['runway-undisclosed/elevenlabs-eleven-v4', 100_000],
-      ['fal-undisclosed/elevenlabs-eleven-v4', 160_000],
-      ['pika-undisclosed/elevenlabs-eleven-v4', 168_000],
+      ['runway-undisclosed/elevenlabs-eleven-v4', 75_000],
+      ['fal-undisclosed/elevenlabs-eleven-v4', 120_000],
+      ['pika-undisclosed/elevenlabs-eleven-v4', 126_000],
     ]);
     expect(elevenPlan.candidates.every((c) => c.executable === false)).toBe(true);
 
@@ -177,10 +177,62 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
     });
     expect(minimaxPlan.candidates[0]).toMatchObject({
       routeId: 'pika-undisclosed/minimax-speech-2.8-turbo',
-      estimatedCostMicros: 102_000,
+      estimatedCostMicros: 76_500,
     });
     expect(minimaxPlan.candidates.map((c) => c.estimatedCostMicros)).toEqual([
-      102_000, 120_000, 120_000, 120_000,
+      76_500, 90_000, 90_000, 90_000,
+    ]);
+
+    // Sub-1,000-character Qwen3-TTS Flash prompt (100 chars): SG = 1,000 micros ($0.001), Beijing = 1,147 micros
+    const qwenShortEstimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'qwen/qwen3-tts-flash',
+        operation: 'text-to-speech',
+        input: { prompt: 'a'.repeat(100), voice: 'Cherry' },
+      }),
+      {},
+    );
+    expect(
+      qwenShortEstimate.candidates.map((c) => [c.deploymentId, c.estimatedCostMicros]),
+    ).toEqual([
+      ['alibaba-model-studio-ap-southeast-1', 1_000],
+      ['alibaba-model-studio-cn-beijing', 1_147],
+    ]);
+    expect(qwenShortEstimate.lowestEstimatedCostMicros).toBe(1_000);
+    expect(qwenShortEstimate.recommendedMaxCostMicros).toBe(1_000);
+
+    // Sub-1,000-character Eleven v4 prompt (100 chars): fal ($0.008) & Pika ($0.0084) beat Runway's 1-credit ($0.01) minimum
+    const elevenShortEstimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'elevenlabs/eleven-v4',
+        operation: 'text-to-speech',
+        input: { prompt: 'a'.repeat(100), voice: 'Aria', outputFormat: 'mp3' },
+      }),
+      {},
+    );
+    expect(
+      elevenShortEstimate.candidates.map((c) => [c.deploymentId, c.estimatedCostMicros]),
+    ).toEqual([
+      ['fal-undisclosed', 8_000],
+      ['pika-undisclosed', 8_400],
+      ['runway-undisclosed', 10_000],
+    ]);
+    expect(elevenShortEstimate.lowestEstimatedCostMicros).toBe(8_000);
+
+    // Runway 50-character credit block on Eleven v3 (51 chars => 2 credits = $0.02 vs fal $0.0051)
+    const elevenV3ShortEstimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'elevenlabs/eleven-v3',
+        operation: 'text-to-speech',
+        input: { prompt: 'a'.repeat(51), voice: 'Aria', outputFormat: 'mp3' },
+      }),
+      {},
+    );
+    expect(
+      elevenV3ShortEstimate.candidates.map((c) => [c.deploymentId, c.estimatedCostMicros]),
+    ).toEqual([
+      ['fal-undisclosed', 5_100],
+      ['runway-undisclosed', 20_000],
     ]);
   });
 
@@ -304,11 +356,11 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
         c.issues.length,
       ]),
     ).toEqual([
-      ['fal-undisclosed', 200_000, 0],
-      ['pika-undisclosed', 210_000, 0],
+      ['fal-undisclosed', 150_000, 0],
+      ['pika-undisclosed', 157_500, 0],
       ['runway-undisclosed', null, 1],
     ]);
-    expect(multi2Estimate.lowestEstimatedCostMicros).toBe(200_000);
+    expect(multi2Estimate.lowestEstimatedCostMicros).toBe(150_000);
 
     // 20,000-char Grok TTS prompt exceeds fal's 15,000-character limit while official xAI (60,000) stays valid
     const grokEstimate = buildPricingEstimate(
@@ -367,7 +419,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
     ]);
     expect(chineseEstimate.lowestEstimatedCostMicros).toBe(20_000);
 
-    // Mixed prompt: 600 ASCII + 300 Chinese = 900 raw chars (fal: 1 unit = $0.02), 1,200 BytePlus chars (2 units = $0.04)
+    // Mixed prompt: 600 ASCII + 300 Chinese = 900 raw chars (fal: $0.018), 1,200 BytePlus chars ($0.024)
     const mixedPrompt = `[happy] ${'a'.repeat(592)}${'中'.repeat(300)}`;
     const mixedEstimate = buildPricingEstimate(
       planGeneration({
@@ -378,9 +430,9 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
       {},
     );
     expect(mixedEstimate.candidates.map((c) => [c.deploymentId, c.estimatedCostMicros])).toEqual([
-      ['fal-undisclosed', 20_000],
-      ['byteplus-voice-ap-southeast-1', 40_000],
-      ['byteplus-voice-eu-west', 40_000],
+      ['fal-undisclosed', 18_000],
+      ['byteplus-voice-ap-southeast-1', 24_000],
+      ['byteplus-voice-eu-west', 24_000],
     ]);
 
     // Pure English 1,000 chars => equal $0.02 across BytePlus SG, BytePlus EU, and fal

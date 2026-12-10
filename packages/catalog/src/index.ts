@@ -88,6 +88,7 @@ export {
 } from './series';
 
 const HAN_CHAR = /\p{Script=Han}/u;
+const RUNWAY_CREDIT_MICROS = 10_000;
 
 /**
  * Counts billable TTS characters for a route according to its published provider tariff rules.
@@ -108,6 +109,31 @@ export function billableCharacterCount(
     return total;
   }
   return prompt.length;
+}
+
+/**
+ * Computes integer micro-USD cost for a character-billed TTS route from its published per-1,000-char tariff.
+ * Bills proportionally per character (rounding upward only on the resulting micro-USD), while honoring
+ * Runway's published 1-credit ($0.01) minimum and 50-character block increments.
+ */
+export function estimateCharacterCostMicros(
+  route: Pick<Route, 'deploymentId' | 'modelId'>,
+  usdMicrosPer1k: number,
+  prompt: string,
+): number | null {
+  if (prompt.trim().length === 0) return null;
+  const chars = billableCharacterCount(route, prompt);
+  if (chars <= 0) return null;
+  const modelId = canonicalModelId(route.modelId);
+  if (route.deploymentId === 'runway-undisclosed') {
+    if (modelId === 'elevenlabs/eleven-v3' || modelId === 'elevenlabs/multilingual-v2') {
+      return Math.ceil(chars / 50) * RUNWAY_CREDIT_MICROS;
+    }
+    if (modelId === 'elevenlabs/eleven-v4' || modelId === 'elevenlabs/eleven-v4-turbo') {
+      return Math.max(RUNWAY_CREDIT_MICROS, Math.ceil((chars * usdMicrosPer1k) / 1000));
+    }
+  }
+  return Math.ceil((chars * usdMicrosPer1k) / 1000);
 }
 
 export class CatalogError extends Error {
@@ -906,14 +932,18 @@ export function planGeneration(
           route.modelId === 'google/nano-banana-2' &&
           args.thinkingLevel === 'high'),
       );
+      const characterEstimate =
+        rate?.unit === 'character-1k' && typeof args.prompt === 'string'
+          ? estimateCharacterCostMicros(route, rate.usdMicros, args.prompt)
+          : null;
       const quantity =
         rate?.unit === 'output-second'
           ? typeof args.duration === 'number'
             ? args.duration
             : null
           : rate?.unit === 'character-1k'
-            ? typeof args.prompt === 'string' && args.prompt.trim().length > 0
-              ? Math.ceil(billableCharacterCount(route, args.prompt) / 1000)
+            ? characterEstimate !== null
+              ? 1
               : null
             : rate?.unit === 'megapixel'
               ? null
@@ -925,7 +955,11 @@ export function planGeneration(
         !modelExtras &&
         !args.size &&
         quantity !== null;
-      const value = canPrice ? rate.usdMicros * quantity! : null;
+      const value = canPrice
+        ? rate.unit === 'character-1k'
+          ? characterEstimate
+          : rate.usdMicros * quantity!
+        : null;
       const rateEstimate = value !== null && Number.isSafeInteger(value) ? value : null;
       const quoteOptions: ManagedQuoteOptions | undefined = options.inputMedia
         ? { inputMedia: options.inputMedia }
