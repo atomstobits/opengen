@@ -439,7 +439,40 @@ it('always attaches _meta.openGenPreview on generate (waitMs:0 and wait fallback
       },
     });
 
-    // 2. generate with waitMs whose post-submit wait fails MUST still attach _meta.openGenPreview.
+    // 2. generate with waitMs whose compact status wait times out returns accepted job with latest status without calling getJob().
+    let getJobCalls = 0;
+    const originalGetJob = engine.getJob;
+    engine.getJob = async (ws, requestedId) => {
+      getJobCalls += 1;
+      return originalGetJob(ws, requestedId);
+    };
+    const timedOutGen = await client.callTool({
+      name: 'generate',
+      arguments: {
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'text-to-video',
+        input: { prompt: 'A glowing studio montage', duration: 4, resolution: '1080p' },
+        idempotencyKey: 'preview-wait-timeout-1',
+        waitMs: 80,
+      },
+    });
+    engine.getJob = originalGetJob;
+    expect(timedOutGen.isError).not.toBe(true);
+    expect(getJobCalls).toBe(0);
+    expect(timedOutGen._meta).toMatchObject({
+      ui: { resourceUri: uri, preferredModelDisplayMode: 'inline' },
+      openGenPreview: {
+        jobId: id,
+        modelId: 'bytedance/seedance-2.5',
+        routeId,
+        status: 'running',
+        providerPhase: 'processing',
+        percent: 42,
+        media: [],
+      },
+    });
+
+    // 2b. generate with waitMs whose post-submit wait fails MUST still attach _meta.openGenPreview.
     failStatusOnce = true;
     const fallbackGen = await client.callTool({
       name: 'generate',
@@ -708,6 +741,27 @@ it('executes the real jobResultHtml MCP App script end-to-end: tool-input, runni
     const pollCountAfterDone = posted.filter((p) => p.message.method === 'tools/call').length;
     vi.advanceTimersByTime(30_000);
     expect(posted.filter((p) => p.message.method === 'tools/call').length).toBe(pollCountAfterDone);
+
+    // 4b. When the delivered link expires and Refresh returns insufficient_scope (generate-only token),
+    // preserve the Expired badge instead of saying the job is still processing.
+    vi.advanceTimersByTime(300_000);
+    expect(elements.badge.textContent).toBe('Expired');
+    expect(elements.refresh.hidden).toBe(false);
+    (elements.refresh.click as () => void)();
+    const refreshCall = posted.filter((p) => p.message.method === 'tools/call').at(-1);
+    expect(refreshCall?.message.params).toEqual({ name: 'job_get', arguments: { id: jobId } });
+    dispatchMessage({
+      jsonrpc: '2.0',
+      id: refreshCall!.message.id,
+      result: {
+        isError: true,
+        structuredContent: { error: { code: 'insufficient_scope', message: 'Missing read scope' } },
+      },
+    });
+    expect(elements.badge.textContent).toBe('Expired');
+    expect(elements.status.textContent).toContain('read permission');
+    expect(elements.status.textContent).not.toContain('still processing');
+    expect(elements.refresh.hidden).toBe(true);
 
     // 5. Security: fallback status when _meta is absent never promotes raw structuredContent.outputs URLs.
     dispatchMessage({

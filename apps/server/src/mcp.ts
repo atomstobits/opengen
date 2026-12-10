@@ -132,7 +132,7 @@ const previewToolMeta = {
 };
 
 const fullInstructions =
-  'Before generating, check balance, discover models with find_models, inspect the exact model (schema, routes, privacy disclosures, and published pricing) in one call with get_model, verify cost and route eligibility with estimate_cost, and consult search_docs when you need workflow or signature details; confirm the route and spend cap before submitting. Submit generations with generate (passing a persisted idempotencyKey, modelId, operation, input, billing, maxCostMicros, optional webhookUrl/webhookEvents, and optional waitMs up to 25000 for fast image models; for slower 1–4 min video models omit waitMs or keep it short). Each generate call renders one live-updating inline preview card. For input media use upload_asset (source="url" for public HTTPS import, source="job_output" to reuse a prior output, source="presign_prepare"+"presign_complete" for local files up to 100 MiB, or source="base64" <= 64 KiB last resort) or upload_attachment for hosted chat file attachments. Browse uploaded workspace files with assets_list, remove unneeded inputs with delete_asset, purge terminal job output bytes with purge_job_outputs, and inspect workspace spend/latency rollups with analytics. To check, wait for, or recover a generation without spawning extra preview cards, call job_get with id (plus optional waitMs up to 25000 and afterRevision to long-poll with live progress until delivered; for multi-minute video models avoid tight-looping job_get back-to-back and space checks between polls) or with idempotencyKey to recover a lost submission response without resubmitting. When the user asks to view, play, or refresh the inline preview card for an existing job ID, call job_preview once with id. When private delivery is available or partial, ALWAYS include clickable Open or Download links for each returned output URL (with its expiresAt and job ID) directly in your chat reply alongside any preview card so the user can still view or save the file if a host hides or fails to render the card. To refresh an expired link, call job_get (or job_preview for the card) with the same ID. Never submit a second generation to resume or recover an existing job.';
+  'Before generating, check balance, discover models with find_models, inspect the exact model (schema, routes, privacy disclosures, and published pricing) in one call with get_model, verify cost and route eligibility with estimate_cost, and consult search_docs when you need workflow or signature details; confirm the route and spend cap before submitting. Submit generations with generate (passing a persisted idempotencyKey, modelId, operation, input, billing, maxCostMicros, optional webhookUrl/webhookEvents, and optional waitMs up to 25000 for fast image models; for slower 1–4 min video models omit waitMs or keep it short). Each generate call renders one inline preview card (auto-updating in place while running in MCP Apps hosts with serverTools; otherwise check progress with job_get). For input media use upload_asset (source="url" for public HTTPS import, source="job_output" to reuse a prior output, source="presign_prepare"+"presign_complete" for local files up to 100 MiB, or source="base64" <= 64 KiB last resort) or upload_attachment for hosted chat file attachments. Browse uploaded workspace files with assets_list, remove unneeded inputs with delete_asset, purge terminal job output bytes with purge_job_outputs, and inspect workspace spend/latency rollups with analytics. To check, wait for, or recover a generation without spawning extra preview cards, call job_get with id (plus optional waitMs up to 25000 and afterRevision to long-poll with live progress until delivered; for multi-minute video models avoid tight-looping job_get back-to-back and space checks between polls) or with idempotencyKey to recover a lost submission response without resubmitting. When the user asks to view, play, or refresh the inline preview card for an existing job ID, call job_preview once with id. When private delivery is available or partial, ALWAYS include clickable Open or Download links for each returned output URL (with its expiresAt and job ID) directly in your chat reply alongside any preview card so the user can still view or save the file if a host hides or fails to render the card. To refresh an expired link, call job_get (or job_preview for the card) with the same ID. Never submit a second generation to resume or recover an existing job.';
 
 function buildReadOnlyInstructions(publicUrl?: string, signInEnabled = false): string {
   const cleanOrigin = publicUrl?.replace(/\/$/, '');
@@ -972,7 +972,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                   `${imageUrl ? `Reference image URL: ${imageUrl} (import privately via upload_asset with source="url" first, or ask me to upload via Playground if private).\n` : 'Ask for a public HTTPS image URL (upload_asset source="url"), prior job output (upload_asset source="job_output"), chat attachment (upload_attachment), or local upload before submitting.\n'}` +
                   `1. ${modelId ? `Inspect "${modelId}" via get_model(id="${modelId}", operation="image-to-video").` : 'Use find_models(modality="video", operation="image-to-video", inputRole="firstFrame") and inspect with get_model.'}\n` +
                   `2. Call estimate_cost and confirm the estimated cost and route with me.\n` +
-                  `3. Submit once via generate with a saved idempotencyKey (the inline preview card updates in place while rendering; video models typically take 1–4 minutes), then follow progress via headless job_get(id=..., afterRevision=..., waitMs=25000) without tight-looping until delivered.`,
+                  `3. Submit once via generate with a saved idempotencyKey (the inline preview card auto-updates in place in MCP Apps hosts with serverTools; video models typically take 1–4 minutes), then follow progress via headless job_get(id=..., afterRevision=..., waitMs=25000) without tight-looping until delivered.`,
               },
             },
           ],
@@ -1572,7 +1572,19 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             const progressToken = useSseProgress
               ? validProgressToken(extra._meta?.progressToken)
               : undefined;
-            const reauthorize = () => context.authenticate(request.headers.authorization, null);
+            let pinnedWorkspaceId: string | undefined;
+            const reauthorize = async () => {
+              const current = await context.authenticate(request.headers.authorization, null);
+              if (pinnedWorkspaceId === undefined) {
+                pinnedWorkspaceId = current.workspaceId;
+              } else if (current.workspaceId !== pinnedWorkspaceId) {
+                throw Object.assign(new Error('Workspace authorization changed during wait.'), {
+                  statusCode: 403,
+                  code: 'policy_denied',
+                });
+              }
+              return current;
+            };
             try {
               const totalWaitMs = parsed.data.waitMs ?? 0;
               const deadline = Date.now() + totalWaitMs;
@@ -1596,6 +1608,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                       ? Math.min(remaining, 25_000)
                       : Math.min(totalWaitMs, 25_000),
                   },
+                  lastResult ? { baseline: lastResult.job } : undefined,
                 );
                 if (initialRevision === undefined) {
                   initialRevision = snapshot.job.revision;
@@ -1696,7 +1709,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           {
             ...readOnlyTool('Preview Generation Job'),
             description:
-              'Render the interactive inline MCP App preview card for an existing generation job ID (auto-updates in place while running and refreshes temporary signed download URLs when delivered). Call job_preview once when the user asks to view, play, or refresh the preview for an existing job; use headless job_get instead for status polling or idempotencyKey recovery. Always include clickable Open/Download output URLs (with expiresAt and job ID) in your reply text alongside any preview card. Read-only.',
+              'Render the interactive inline MCP App preview card for an existing generation job ID (auto-updates in place while running in hosts with serverTools and refreshes temporary signed download URLs when delivered; otherwise check progress with job_get). Call job_preview once when the user asks to view, play, or refresh the preview for an existing job; use headless job_get instead for status polling or idempotencyKey recovery. Always include clickable Open/Download output URLs (with expiresAt and job ID) in your reply text alongside any preview card. Read-only.',
             inputSchema: {
               id: z.string().describe('Existing generation job UUID.'),
             },

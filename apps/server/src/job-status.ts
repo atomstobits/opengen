@@ -138,16 +138,25 @@ export async function waitForGenerationReady(options: {
   const deadline = Date.now() + Math.min(options.waitMs, MAX_PREFER_WAIT_SECONDS * 1000);
   if (statusStore) {
     let afterRevision: string | undefined;
+    let lastSnapshot: ExecutionStatusView | undefined;
     while (true) {
       const remaining = Math.floor(deadline - Date.now());
       if (remaining <= 0) break;
-      const snapshot = await readJobStatus(request, reply, statusStore, reauthorize, {
-        id: current.id,
-        ...(afterRevision ? { afterRevision } : {}),
-        waitMs: Math.max(1, Math.min(remaining, MAX_PREFER_WAIT_SECONDS * 1000)),
-      });
+      const snapshot = await readJobStatus(
+        request,
+        reply,
+        statusStore,
+        reauthorize,
+        {
+          id: current.id,
+          ...(afterRevision ? { afterRevision } : {}),
+          waitMs: Math.max(1, Math.min(remaining, MAX_PREFER_WAIT_SECONDS * 1000)),
+        },
+        lastSnapshot ? { baseline: lastSnapshot } : undefined,
+      );
       const advanced = afterRevision === undefined || snapshot.job.revision !== afterRevision;
       afterRevision = snapshot.job.revision;
+      lastSnapshot = snapshot.job;
       if (advanced && onStatus) {
         await onStatus(snapshot.job);
       }
@@ -160,10 +169,23 @@ export async function waitForGenerationReady(options: {
       }
       if (snapshot.timedOut) break;
     }
+    // Keep the timed-out path within the post-submit budget: never run an unbounded full
+    // getJob() query when the compact status wait expired without observing a ready job.
     await reauthorize();
-    const latest = await getJob();
-    await reauthorize();
-    if (latest) current = latest;
+    if (lastSnapshot) {
+      current = {
+        ...current,
+        status: lastSnapshot.status,
+        deliveryStatus: lastSnapshot.deliveryStatus,
+        cancellationState: lastSnapshot.cancellationState,
+        cancellationRequestedAt: lastSnapshot.cancellationRequestedAt,
+        updatedAt: lastSnapshot.updatedAt,
+        reservedMicros: lastSnapshot.reservedMicros,
+        settledMicros: lastSnapshot.settledMicros,
+        progress: lastSnapshot.progress,
+        structuredError: lastSnapshot.structuredError,
+      };
+    }
     return { job: current, ready: isJobReadyForSyncReturn(current) };
   }
 
@@ -240,6 +262,7 @@ export async function readJobStatus(
   store: Pick<JobStatusStore, 'wait'> | undefined,
   reauthorize: () => Promise<Principal>,
   input: z.infer<typeof jobStatusQuerySchema>,
+  options?: { baseline?: ExecutionStatusView },
 ) {
   if (!reply.raw.headersSent) {
     reply.header('Cache-Control', 'private, no-store').header('Vary', 'Authorization, Cookie');
@@ -268,7 +291,12 @@ export async function readJobStatus(
         }
       },
       input.id,
-      { afterRevision: input.afterRevision, waitMs: input.waitMs, signal: controller.signal },
+      {
+        afterRevision: input.afterRevision,
+        waitMs: input.waitMs,
+        ...(options?.baseline ? { baseline: options.baseline } : {}),
+        signal: controller.signal,
+      },
     );
   } finally {
     request.raw.removeListener('aborted', aborted);

@@ -554,7 +554,8 @@ export const jobResultHtml = String.raw`<!doctype html>
           if (errCode === 'insufficient_scope') {
             stopClock();
             updateMetaRow(currentModelLabel, currentJobId, false);
-            status.textContent = 'The job is still processing. Check this job again when it finishes.';
+            status.textContent =
+              'Automatic refresh requires read permission. Check this job in OpenGen.';
             reportSize();
             return;
           }

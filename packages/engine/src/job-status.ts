@@ -130,6 +130,12 @@ export interface JobStatusWaitOptions {
   afterRevision?: string;
   /** Client wait only; does not alter a queue deadline, runtime, job, hold or lease. */
   waitMs?: number;
+  /**
+   * Optional already-authorized baseline from an earlier read on this same request.
+   * When set and waitMs < readTimeoutMs, the initial continuation read is bounded to waitMs
+   * so hitting the remaining wait deadline returns timedOut: true after fresh re-authorization.
+   */
+  baseline?: ExecutionStatusView;
   signal?: AbortSignal;
 }
 export interface JobStatusWaitResult {
@@ -322,7 +328,23 @@ export class JobStatusStore {
       );
     checkSignal(options.signal);
     const deadline = performance.now() + waitMs;
-    const initial = await this.read(id, reauthorize, undefined, options.signal);
+    const initialReadBudgetMs =
+      options.baseline && waitMs > 0 ? Math.min(this.readTimeoutMs, waitMs) : this.readTimeoutMs;
+    let initial: { job: ExecutionStatusView; workspaceId: string };
+    try {
+      initial = await this.read(id, reauthorize, undefined, options.signal, initialReadBudgetMs);
+    } catch (error) {
+      if (
+        options.baseline &&
+        initialReadBudgetMs < this.readTimeoutMs &&
+        error instanceof JobStatusError &&
+        error.code === 'status_read_timeout'
+      ) {
+        await observe(() => this.authorize(reauthorize), this.readTimeoutMs, options.signal);
+        return { job: options.baseline, changed: false, timedOut: true };
+      }
+      throw error;
+    }
     let job = initial.job;
     const changed = options.afterRevision !== job.revision;
     if (changed || waitMs === 0) return { job, changed, timedOut: false };

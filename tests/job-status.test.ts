@@ -438,4 +438,30 @@ describe('bounded same-job status waiting', () => {
     await rejected;
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('bounds continuation initial reads to waitMs when baseline is supplied and re-authorizes on cutoff', async () => {
+    clock();
+    const current = row();
+    const baseline = projectJobStatus(current);
+    let resolveQuery!: (result: { rows: JobStatusRow[] }) => void;
+    const query = vi.fn<StatusDatabase['query']>(
+      () =>
+        new Promise((resolve) => {
+          resolveQuery = resolve;
+        }),
+    );
+    const store = new JobStatusStore({ query }, { pollIntervalMs: 50, readTimeoutMs: 500 });
+    const promise = store.wait(authorize, jobId, {
+      waitMs: 80,
+      afterRevision: baseline.revision,
+      baseline,
+    });
+    await startWaiting();
+    // 80ms expires well before readTimeoutMs (500ms) and returns timedOut: true with the baseline.
+    await vi.advanceTimersByTimeAsync(80);
+    expect(await promise).toEqual({ job: baseline, changed: false, timedOut: true });
+    resolveQuery({ rows: [current] });
+    await startWaiting();
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
