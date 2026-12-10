@@ -1212,7 +1212,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
         outputFormat: 'mp3',
       },
       notes:
-        'Documented route (`adapter: null`). Load this MiniMax Speech-02 HD preset to test voice and speed controls.',
+        'Documented route. Load this MiniMax Speech-02 HD preset to test voice and speed controls.',
     },
     'alibaba/cosyvoice-v3-flash:text-to-speech': {
       title: 'Low-latency multilingual product narration',
@@ -1225,7 +1225,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
         outputFormat: 'mp3',
       },
       notes:
-        'Documented Alibaba Cloud Model Studio CosyVoice v3 Flash preset (`adapter: null`) comparing Singapore ($0.013/1k) and Beijing ($0.014335/1k).',
+        'Documented Alibaba Cloud Model Studio CosyVoice v3 Flash preset comparing Singapore ($0.013/1k) and Beijing ($0.014335/1k).',
     },
     'alibaba/cosyvoice-v3-plus:text-to-speech': {
       title: 'High-expressiveness brand storytelling',
@@ -1238,7 +1238,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
         outputFormat: 'mp3',
       },
       notes:
-        'Documented Alibaba Cloud Model Studio CosyVoice v3 Plus preset (`adapter: null`) comparing Singapore ($0.026/1k) and Beijing ($0.028671/1k).',
+        'Documented Alibaba Cloud Model Studio CosyVoice v3 Plus preset comparing Singapore ($0.026/1k) and Beijing ($0.028671/1k).',
     },
     'qwen/qwen3-tts-flash:text-to-speech': {
       title: 'Fast short-form Qwen3-TTS Flash read',
@@ -1249,7 +1249,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
         voice: 'Cherry',
       },
       notes:
-        'Documented Alibaba Cloud Model Studio Qwen3-TTS Flash preset (`adapter: null`, 600-character limit) comparing Singapore ($0.01/1k) and Beijing ($0.011469/1k).',
+        'Documented Alibaba Cloud Model Studio Qwen3-TTS Flash preset (600-character limit) comparing Singapore ($0.01/1k) and Beijing ($0.011469/1k).',
     },
     'qwen/qwen3-tts:text-to-speech': {
       title: 'Open-weights Qwen3-TTS style-directed narration',
@@ -1260,8 +1260,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
         voice: 'Serena',
         systemPrompt: 'Speak warmly and clearly with calm conversational pacing.',
       },
-      notes:
-        'Documented Replicate open-weights Qwen3-TTS preset (`adapter: null`, $0.02/1k input characters).',
+      notes: 'Documented Replicate open-weights Qwen3-TTS preset ($0.02/1k input characters).',
     },
     'xai/grok-tts:text-to-speech': {
       title: 'Expressive xAI Grok TTS announcement',
@@ -1274,7 +1273,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
         outputFormat: 'mp3',
       },
       notes:
-        'Documented xAI Grok TTS preset (`adapter: null`) comparing official xAI and fal ($0.015/1k characters on both).',
+        'Documented xAI Grok TTS preset comparing official xAI and fal ($0.015/1k characters on both).',
     },
     'minimax/speech-2.8-hd:text-to-speech': {
       title: 'MiniMax Speech 2.8 HD studio voiceover',
@@ -1287,7 +1286,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
         outputFormat: 'mp3',
       },
       notes:
-        'Documented MiniMax Speech 2.8 HD preset (`adapter: null`) comparing Pika ($0.085/1k) against MiniMax, fal, and Replicate ($0.10/1k).',
+        'Documented MiniMax Speech 2.8 HD preset comparing Pika ($0.085/1k) against MiniMax, fal, and Replicate ($0.10/1k).',
     },
     'minimax/speech-2.8-turbo:text-to-speech': {
       title: 'MiniMax Speech 2.8 Turbo fast narration',
@@ -1300,7 +1299,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
         outputFormat: 'mp3',
       },
       notes:
-        'Documented MiniMax Speech 2.8 Turbo preset (`adapter: null`) comparing Pika ($0.051/1k) against MiniMax, fal, and Replicate ($0.06/1k).',
+        'Documented MiniMax Speech 2.8 Turbo preset comparing Pika ($0.051/1k) against MiniMax, fal, and Replicate ($0.06/1k).',
     },
     'bytedance/seed-tts-3.0:text-to-speech': {
       title: 'ByteDance Seed TTS 3.0 tagged voiceover',
@@ -1314,7 +1313,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
         systemPrompt: 'Warm, clear studio narration.',
       },
       notes:
-        'Documented ByteDance Seed TTS 3.0 preset (`adapter: null`) across BytePlus Voice Singapore, BytePlus Voice Europe, and fal ($0.02/1k characters).',
+        'Documented ByteDance Seed TTS 3.0 preset across BytePlus Voice Singapore, BytePlus Voice Europe, and fal ($0.02/1k characters).',
     },
     'elevenlabs/eleven-v4:text-to-speech': {
       title: 'Eleven v4 expressive launch voiceover',
@@ -1326,7 +1325,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
         outputFormat: 'mp3',
       },
       notes:
-        'Documented Eleven v4 preset (`adapter: null`) comparing Runway ($0.05/1k), fal ($0.08/1k), and Pika ($0.084/1k).',
+        'Documented Eleven v4 preset comparing Runway ($0.05/1k), fal ($0.08/1k), and Pika ($0.084/1k).',
     },
     'elevenlabs/eleven-v4-turbo:text-to-speech': {
       title: 'Eleven v4 Turbo low-latency narration',
@@ -1338,7 +1337,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
         outputFormat: 'mp3',
       },
       notes:
-        'Documented Eleven v4 Turbo preset (`adapter: null`) comparing Runway ($0.03/1k), fal ($0.04/1k), and Pika ($0.042/1k).',
+        'Documented Eleven v4 Turbo preset comparing Runway ($0.03/1k), fal ($0.04/1k), and Pika ($0.042/1k).',
     },
     'elevenlabs/eleven-v3:text-to-speech': {
       title: 'Eleven v3 expressive tag narration',
@@ -1349,8 +1348,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
         voice: 'Aria',
         outputFormat: 'mp3',
       },
-      notes:
-        'Documented Eleven v3 preset (`adapter: null`) comparing fal ($0.10/1k) and Runway ($0.20/1k).',
+      notes: 'Documented Eleven v3 preset comparing fal ($0.10/1k) and Runway ($0.20/1k).',
     },
     'elevenlabs/multilingual-v2:text-to-speech': {
       title: 'Eleven Multilingual v2 global narrator',
@@ -1363,7 +1361,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
         outputFormat: 'mp3',
       },
       notes:
-        'Documented Eleven Multilingual v2 preset (`adapter: null`) comparing fal ($0.10/1k), Pika ($0.105/1k), and Runway ($0.20/1k).',
+        'Documented Eleven Multilingual v2 preset comparing fal ($0.10/1k), Pika ($0.105/1k), and Runway ($0.20/1k).',
     },
     'elevenlabs/turbo-v2.5:text-to-speech': {
       title: 'Eleven Turbo v2.5 rapid voice read',
@@ -1375,8 +1373,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
         speed: 1,
         outputFormat: 'mp3',
       },
-      notes:
-        'Documented Eleven Turbo v2.5 preset (`adapter: null`) comparing fal ($0.05/1k) and Pika ($0.053/1k).',
+      notes: 'Documented Eleven Turbo v2.5 preset comparing fal ($0.05/1k) and Pika ($0.053/1k).',
     },
   };
 

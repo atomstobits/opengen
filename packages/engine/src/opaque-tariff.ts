@@ -13,6 +13,7 @@ import {
   type InputMediaHints,
 } from '@media-router/catalog';
 import { isMiniMaxImageModel } from './minimax-image.js';
+import { isMiniMaxTtsModel } from './minimax-tts.js';
 
 /**
  * Providers whose task/prediction APIs do not return authoritative per-request USD charges
@@ -84,8 +85,13 @@ export function isOpaqueBillingRoute(route: Pick<Route, 'adapter' | 'upstreamMod
     return true;
   if (route.adapter === 'xai' && XAI_OPAQUE_TTS_MODELS.has(route.upstreamModelId)) return true;
   if (!OPAQUE_TARIFF_ADAPTERS.has(route.adapter)) return false;
-  // First-party MiniMax H3 Image auto-settles from conserved token usage.
-  if (route.adapter === 'minimax' && isMiniMaxImageModel(route.upstreamModelId)) return false;
+  // First-party MiniMax H3 Image auto-settles from conserved token usage; first-party MiniMax T2A v2
+  // auto-settles from returned extra_info.usage_characters.
+  if (
+    route.adapter === 'minimax' &&
+    (isMiniMaxImageModel(route.upstreamModelId) || isMiniMaxTtsModel(route.upstreamModelId))
+  )
+    return false;
   // First-party BFL FLUX 3 Video returns exact settled credits in get_result.cost; only BFL
   // image endpoints (flux-3-image, flux-3-image-klein) omit cost on poll responses.
   if (route.adapter === 'bfl' && !BFL_OPAQUE_IMAGE_MODELS.has(route.upstreamModelId)) return false;

@@ -8,9 +8,8 @@ import {
   type AdapterContext,
   type ProviderAdapter,
 } from './adapters.js';
-import { customerTariffFloorMicros } from './opaque-tariff.js';
 import { providerObject, submitProviderJson } from './provider-http.js';
-import type { PublicResolver } from './public-network.js';
+import { createPublicPinnedFetch, type PublicResolver } from './public-network.js';
 
 const COSYVOICE_MODELS = new Set(['cosyvoice-v3-flash', 'cosyvoice-v3-plus']);
 const QWEN_TTS_MODEL = 'qwen3-tts-flash';
@@ -30,7 +29,7 @@ export function createAlibabaTtsAdapter(
   options: { env?: NodeJS.ProcessEnv; fetch?: typeof fetch; resolve?: PublicResolver } = {},
 ): ProviderAdapter {
   const env = options.env ?? process.env;
-  const request = options.fetch ?? fetch;
+  const request = options.fetch ?? createPublicPinnedFetch({ resolve: options.resolve });
 
   function preflight(context: Omit<AdapterContext, 'jobId'>): string | null {
     const { input, route, deployment } = context;
@@ -97,8 +96,8 @@ export function createAlibabaTtsAdapter(
       const format = isQwen ? 'wav' : (args.outputFormat ?? 'mp3');
       const mediaType = format === 'wav' ? 'audio/wav' : 'audio/mpeg';
       const url = isQwen
-        ? `${creds.endpoint}/api/v1/services/aigc/multimodal-generation/generation`
-        : `${creds.endpoint}/api/v1/services/audio/tts/SpeechSynthesizer`;
+        ? `${creds.endpoint}/services/aigc/multimodal-generation/generation`
+        : `${creds.endpoint}/services/audio/tts/SpeechSynthesizer`;
       const payload = isQwen
         ? {
             model: QWEN_TTS_MODEL,
@@ -157,23 +156,18 @@ export function createAlibabaTtsAdapter(
       const usage = providerObject(body.usage);
       const reportedChars = usage.characters;
       const rate = route.rates.find((r) => r.unit === 'character-1k');
-      const rawObserved =
+      const billedCostMicros =
         typeof reportedChars === 'number' &&
         Number.isSafeInteger(reportedChars) &&
         reportedChars > 0 &&
         rate
           ? Math.ceil((reportedChars * rate.usdMicros) / 1000)
           : null;
-      const settled = customerTariffFloorMicros(route, input, rawObserved, { succeeded: true });
 
       return {
         immediateResult: {
           status: 'succeeded',
-          billedCostMicros: settled.billedCostMicros,
-          ...(settled.supplierCostMicros !== null &&
-          settled.supplierCostMicros !== settled.billedCostMicros
-            ? { supplierCostMicros: settled.supplierCostMicros }
-            : {}),
+          billedCostMicros,
           outputs: [{ url: audioUrl, mediaType, fidelity: 'unverified' }],
         },
       };

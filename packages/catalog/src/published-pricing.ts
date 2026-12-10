@@ -2995,7 +2995,9 @@ const published: Record<string, PublishedPricing> = {
   'minimax-undisclosed|minimax/speech-02-hd': tariff(
     '$0.10 / 1,000 characters ($100.00 / 1M characters).',
     'https://platform.minimax.io/docs/pricing/overview',
-    ['Published MiniMax Speech-02 HD character-based list tariff ($100 per 1M characters).'],
+    [
+      'Published MiniMax Speech-02 HD character-based list tariff ($100 per 1M characters; each Chinese/Han character counts as 2 characters).',
+    ],
     phase4CheckedAt,
     [
       {
@@ -3148,7 +3150,7 @@ const published: Record<string, PublishedPricing> = {
     '$0.10 / 1,000 characters ($100.00 / 1M characters).',
     'https://platform.minimax.io/docs/pricing/overview',
     [
-      'Published MiniMax Speech 2.8 HD list tariff ($100 per 1M characters across sync and async T2A).',
+      'Published MiniMax Speech 2.8 HD list tariff ($100 per 1M characters across sync and async T2A; each Chinese/Han character counts as 2 characters).',
     ],
     ttsCatalogCheckedAt,
     [
@@ -3194,7 +3196,7 @@ const published: Record<string, PublishedPricing> = {
     '$0.10 / 1,000 input characters ($100.00 / 1M characters).',
     'https://replicate.com/minimax/speech-2.8-hd',
     [
-      'Published Replicate MiniMax Speech 2.8 HD per-unit tariff ($0.10 per 1,000 units; metered on MiniMax character usage and displayed as input tokens on Replicate).',
+      'Published Replicate MiniMax Speech 2.8 HD per-unit tariff ($0.10 per 1,000 units; metered on MiniMax character usage where each Chinese/Han character counts as 2, displayed as input tokens on Replicate).',
     ],
     ttsCatalogCheckedAt,
     [
@@ -3210,7 +3212,7 @@ const published: Record<string, PublishedPricing> = {
     '$0.06 / 1,000 characters ($60.00 / 1M characters).',
     'https://platform.minimax.io/docs/pricing/overview',
     [
-      'Published MiniMax Speech 2.8 Turbo list tariff ($60 per 1M characters across sync and async T2A).',
+      'Published MiniMax Speech 2.8 Turbo list tariff ($60 per 1M characters across sync and async T2A; each Chinese/Han character counts as 2 characters).',
     ],
     ttsCatalogCheckedAt,
     [
@@ -3256,7 +3258,7 @@ const published: Record<string, PublishedPricing> = {
     '$0.06 / 1,000 input characters ($60.00 / 1M characters).',
     'https://replicate.com/minimax/speech-2.8-turbo',
     [
-      'Published Replicate MiniMax Speech 2.8 Turbo per-unit tariff ($0.06 per 1,000 units; metered on MiniMax character usage and displayed as input tokens on Replicate).',
+      'Published Replicate MiniMax Speech 2.8 Turbo per-unit tariff ($0.06 per 1,000 units; metered on MiniMax character usage where each Chinese/Han character counts as 2, displayed as input tokens on Replicate).',
     ],
     ttsCatalogCheckedAt,
     [

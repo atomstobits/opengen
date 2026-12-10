@@ -4036,7 +4036,7 @@ export class Engine {
         settlementBasis: 'verified-delivery-published-tariff',
         supplierReconciliationPending: true,
       };
-      const scope = await this.generationCostScope(row, client);
+      const scope = await this.generationCostScope(row, client, { allowMissingUpstreamId: true });
       if (!scope) return false;
       const evidence = {
         attemptId: scope.attemptId,

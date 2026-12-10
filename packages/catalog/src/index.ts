@@ -92,21 +92,29 @@ const RUNWAY_CREDIT_MICROS = 10_000;
 
 /**
  * Counts billable TTS characters for a route according to its published provider tariff rules.
- * BytePlus Voice TTS 3.0 and Alibaba Cloud Model Studio speech synthesis (CosyVoice v3,
- * Qwen3-TTS Flash) count each Han character (Simplified/Traditional Chinese, Japanese kanji,
- * Korean hanja) as 2 characters and other characters as 1.
+ * BytePlus Voice TTS 3.0, Alibaba Cloud Model Studio speech synthesis (CosyVoice v3,
+ * Qwen3-TTS Flash), and MiniMax Speech (official MiniMax T2A v2 and Replicate, which meters
+ * MiniMax `usage_characters`) count each Han character (Simplified/Traditional Chinese,
+ * Japanese kanji, Korean hanja) as 2 characters and other characters as 1.
  */
 export function billableCharacterCount(
   route: Pick<Route, 'deploymentId' | 'modelId'>,
   prompt: string,
 ): number {
   const modelId = canonicalModelId(route.modelId);
+  const isMiniMaxSpeech =
+    modelId === 'minimax/speech-02-hd' ||
+    modelId === 'minimax/speech-2.8-hd' ||
+    modelId === 'minimax/speech-2.8-turbo';
   const doublesHan =
     (modelId === 'bytedance/seed-tts-3.0' && route.deploymentId.startsWith('byteplus-voice-')) ||
     ((modelId === 'alibaba/cosyvoice-v3-flash' ||
       modelId === 'alibaba/cosyvoice-v3-plus' ||
       modelId === 'qwen/qwen3-tts-flash') &&
-      route.deploymentId.startsWith('alibaba-model-studio-'));
+      route.deploymentId.startsWith('alibaba-model-studio-')) ||
+    (isMiniMaxSpeech &&
+      (route.deploymentId === 'minimax-undisclosed' ||
+        route.deploymentId === 'replicate-undisclosed'));
   if (doublesHan) {
     let total = 0;
     for (const char of prompt) {

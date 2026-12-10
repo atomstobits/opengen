@@ -53,11 +53,11 @@ export async function submitProviderJson(
     throw new SubmissionUnknown();
   }
   if (response.status >= 400 && response.status < 500 && response.status !== 408) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => {});
     throw new SubmissionRejected(`${provider} rejected submission (HTTP ${response.status}).`);
   }
   if (!response.ok) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => {});
     throw new SubmissionUnknown(`${provider} submission acceptance could not be confirmed.`);
   }
   try {
@@ -91,11 +91,11 @@ export async function submitProviderBytes(
     throw new SubmissionUnknown();
   }
   if (response.status >= 400 && response.status < 500 && response.status !== 408) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => {});
     throw new SubmissionRejected(`${provider} rejected submission (HTTP ${response.status}).`);
   }
   if (!response.ok) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => {});
     throw new SubmissionUnknown(`${provider} submission acceptance could not be confirmed.`);
   }
   if (!response.body) throw new SubmissionUnknown(`${provider} returned an empty response.`);

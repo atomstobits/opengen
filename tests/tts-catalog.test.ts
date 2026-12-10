@@ -516,4 +516,62 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
       ['alibaba-model-studio-cn-beijing', 11_469],
     ]);
   });
+
+  it('applies MiniMax 2x Han character weighting on official MiniMax and Replicate Speech routes while keeping fal and Pika 1x', () => {
+    const mmOfficial = {
+      deploymentId: 'minimax-undisclosed',
+      modelId: 'minimax/speech-2.8-hd',
+    };
+    const mmReplicate = {
+      deploymentId: 'replicate-undisclosed',
+      modelId: 'minimax/speech-2.8-turbo',
+    };
+    const mmFal = {
+      deploymentId: 'fal-undisclosed',
+      modelId: 'minimax/speech-2.8-hd',
+    };
+    const mmPika = {
+      deploymentId: 'pika-undisclosed',
+      modelId: 'minimax/speech-2.8-hd',
+    };
+
+    expect(billableCharacterCount(mmOfficial, '你好世界')).toBe(8);
+    expect(billableCharacterCount(mmOfficial, '中a文123')).toBe(8);
+    expect(billableCharacterCount(mmOfficial, '\u{20000}')).toBe(2);
+    expect(billableCharacterCount(mmReplicate, '你好世界')).toBe(8);
+    expect(billableCharacterCount(mmFal, '你好世界')).toBe(4);
+    expect(billableCharacterCount(mmPika, '你好世界')).toBe(4);
+
+    // 1,000 Chinese chars on Speech 2.8 HD => Pika $0.085, fal $0.10, MiniMax & Replicate $0.20 (2,000 weighted chars)
+    const hdEstimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'minimax/speech-2.8-hd',
+        operation: 'text-to-speech',
+        input: { prompt: '中'.repeat(1_000), voice: 'English_CalmWoman', outputFormat: 'mp3' },
+      }),
+      {},
+    );
+    expect(hdEstimate.candidates.map((c) => [c.deploymentId, c.estimatedCostMicros])).toEqual([
+      ['pika-undisclosed', 85_000],
+      ['fal-undisclosed', 100_000],
+      ['minimax-undisclosed', 200_000],
+      ['replicate-undisclosed', 200_000],
+    ]);
+
+    // 1,000 Chinese chars on Speech 2.8 Turbo => Pika $0.051, fal $0.06, MiniMax & Replicate $0.12 (2,000 weighted chars)
+    const turboEstimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'minimax/speech-2.8-turbo',
+        operation: 'text-to-speech',
+        input: { prompt: '中'.repeat(1_000), voice: 'English_CalmWoman', outputFormat: 'mp3' },
+      }),
+      {},
+    );
+    expect(turboEstimate.candidates.map((c) => [c.deploymentId, c.estimatedCostMicros])).toEqual([
+      ['pika-undisclosed', 51_000],
+      ['fal-undisclosed', 60_000],
+      ['minimax-undisclosed', 120_000],
+      ['replicate-undisclosed', 120_000],
+    ]);
+  });
 });

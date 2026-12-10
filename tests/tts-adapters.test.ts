@@ -41,9 +41,9 @@ const VALID_WAV_BYTES = Buffer.concat([
 
 const FULL_TTS_ENV: NodeJS.ProcessEnv = {
   ALIBABA_AP_SOUTHEAST_1_API_KEY: 'ali-sg-key',
-  ALIBABA_AP_SOUTHEAST_1_ENDPOINT: 'https://ws-sg.ap-southeast-1.maas.aliyuncs.com',
+  ALIBABA_AP_SOUTHEAST_1_ENDPOINT: 'https://ws-sg.ap-southeast-1.maas.aliyuncs.com/api/v1',
   ALIBABA_CN_BEIJING_API_KEY: 'ali-bj-key',
-  ALIBABA_CN_BEIJING_ENDPOINT: 'https://ws-bj.cn-beijing.maas.aliyuncs.com',
+  ALIBABA_CN_BEIJING_ENDPOINT: 'https://ws-bj.cn-beijing.maas.aliyuncs.com/api/v1',
   BYTEPLUS_API_KEY: 'bp-ark-key',
   BYTEPLUS_VOICE_API_KEY: 'bp-voice-key',
   FAL_KEY: 'fal-key',
@@ -178,7 +178,7 @@ describe('All 35 flat character-1k TTS routes — catalog, configuration, and ta
       const fallback = listedPriceFallbackQuote(route, parsed, deployment);
       expect(fallback?.amountMicros).toBe(candidate.estimatedCostMicros);
 
-      const expectOpaque = ['byteplus', 'xai', 'minimax', 'fal', 'runway', 'replicate'].includes(
+      const expectOpaque = ['byteplus', 'xai', 'fal', 'runway', 'replicate'].includes(
         route.adapter!,
       );
       expect(isOpaqueBillingRoute(route), `opaque billing check for ${route.id}`).toBe(
@@ -350,7 +350,7 @@ describe('Official TTS provider adapters', () => {
       mediaType: 'audio/wav',
     });
 
-    // Qwen3-TTS Flash Beijing (WAV, 100 chars prompt vs 50 reported chars -> floored to published tariff 1,147 micros)
+    // Qwen3-TTS Flash Beijing (WAV, 100 chars prompt vs 50 reported chars -> settles exact usage 574 micros without over-flooring)
     const qwenCtx = makeContext('alibaba-model-studio-cn-beijing/qwen-qwen3-tts-flash', {
       prompt: 'a'.repeat(100),
       voice: 'Cherry',
@@ -364,10 +364,21 @@ describe('Official TTS provider adapters', () => {
       input: { text: 'a'.repeat(100), voice: 'Cherry' },
     });
     expect(qwenRes.immediateResult?.status).toBe('succeeded');
-    // Floor at 100 chars * 11,469 / 1,000 = ceil(1146.9) = 1,147; supplierCostMicros = ceil(50 * 11,469 / 1,000) = 574
-    expect(qwenRes.immediateResult?.billedCostMicros).toBe(1_147);
-    expect(qwenRes.immediateResult?.supplierCostMicros).toBe(574);
+    // Authoritative usage.characters = 50 => ceil(50 * 11,469 / 1,000) = 574 micros (no synthetic floor to 100 chars)
+    expect(qwenRes.immediateResult?.billedCostMicros).toBe(574);
+    expect(qwenRes.immediateResult?.supplierCostMicros).toBeUndefined();
     expect(qwenRes.immediateResult?.outputs?.[0]?.mediaType).toBe('audio/wav');
+
+    // Default pinned fetch blocks private-IP resolution on workspace endpoints (DNS rebinding guard)
+    const pinnedAdapter = createAlibabaMediaAdapter({
+      env: FULL_TTS_ENV,
+      resolve: async () => ['127.0.0.1'],
+    });
+    await expect(
+      pinnedAdapter.submit(
+        makeContext('alibaba-model-studio-ap-southeast-1/alibaba-cosyvoice-v3-flash'),
+      ),
+    ).rejects.toBeInstanceOf(SubmissionRejected);
 
     // Preflight caps
     expect(
@@ -474,7 +485,7 @@ describe('Official TTS provider adapters', () => {
     expect(listedPriceFallbackQuote(qwenRoute, parsedQwen, bjDeployment)?.amountMicros).toBe(6_882);
   });
 
-  it('MiniMax official T2A v2 submits URL mode for speech-02-hd, speech-2.8-hd, and speech-2.8-turbo', async () => {
+  it('MiniMax official T2A v2 submits URL mode, enforces system voices on managed, handles 2x Han and voice fees', async () => {
     const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
     const adapter = createMiniMaxMediaAdapter({
       env: FULL_TTS_ENV,
@@ -485,7 +496,7 @@ describe('Official TTS provider adapters', () => {
         });
         return jsonResponse({
           data: { audio: 'https://cdn.minimax.io/t2a/out.wav', status: 2 },
-          extra_info: { usage_characters: 500 },
+          extra_info: { usage_characters: 300, usage_voice_count: 0 },
           base_resp: { status_code: 0, status_msg: 'success' },
         });
       },
@@ -493,7 +504,7 @@ describe('Official TTS provider adapters', () => {
 
     const ctx = makeContext('minimax-undisclosed/minimax-speech-2.8-hd', {
       prompt: 'a'.repeat(500),
-      voice: 'Wise_Woman',
+      voice: 'English_CalmWoman',
       speed: 1.2,
       outputFormat: 'wav',
     });
@@ -504,15 +515,96 @@ describe('Official TTS provider adapters', () => {
       text: 'a'.repeat(500),
       stream: false,
       output_format: 'url',
-      voice_setting: { voice_id: 'Wise_Woman', speed: 1.2, vol: 1, pitch: 0 },
+      voice_setting: { voice_id: 'English_CalmWoman', speed: 1.2, vol: 1, pitch: 0 },
       audio_setting: { sample_rate: 32_000, format: 'wav', channel: 1 },
     });
     expect(res.immediateResult?.status).toBe('succeeded');
-    expect(res.immediateResult?.billedCostMicros).toBe(50_000);
+    // Authoritative usage_characters = 300 settles at 30,000 micros without over-flooring to 500-char prompt estimate
+    expect(res.immediateResult?.billedCostMicros).toBe(30_000);
+    expect(res.immediateResult?.supplierCostMicros).toBeUndefined();
     expect(res.immediateResult?.outputs?.[0]).toMatchObject({
       url: 'https://cdn.minimax.io/t2a/out.wav',
       mediaType: 'audio/wav',
     });
+
+    // Managed billing rejects custom/unknown voice IDs (first-use voice clone/design fees are unreserved)
+    expect(
+      adapter.preflight!(
+        makeContext('minimax-undisclosed/minimax-speech-2.8-hd', {
+          voice: 'custom_cloned_voice_01',
+        }),
+      ),
+    ).toMatch(/system voice/i);
+
+    // BYOK billing permits custom voice IDs on the caller's own MiniMax account
+    const byokCtx = makeContext('minimax-undisclosed/minimax-speech-2.8-hd', {
+      prompt: 'Custom BYOK voice',
+      voice: 'custom_cloned_voice_01',
+    });
+    byokCtx.input = { ...byokCtx.input, billing: 'byok' };
+    expect(adapter.preflight!(byokCtx)).toBeNull();
+    const byokRes = await adapter.submit(byokCtx);
+    expect(byokRes.immediateResult?.status).toBe('succeeded');
+    expect(calls[1]!.body.voice_setting).toMatchObject({ voice_id: 'custom_cloned_voice_01' });
+
+    // Non-zero usage_voice_count fails closed to billedCostMicros: null for reconciliation
+    const voiceFeeAdapter = createMiniMaxMediaAdapter({
+      env: FULL_TTS_ENV,
+      fetch: async () =>
+        jsonResponse({
+          data: { audio: 'https://cdn.minimax.io/t2a/out.mp3', status: 2 },
+          extra_info: { usage_characters: 500, usage_voice_count: 1 },
+          base_resp: { status_code: 0, status_msg: 'success' },
+        }),
+    });
+    const voiceFeeRes = await voiceFeeAdapter.submit(
+      makeContext('minimax-undisclosed/minimax-speech-2.8-hd', {
+        prompt: 'First use fee',
+        voice: 'English_CalmWoman',
+      }),
+    );
+    expect(voiceFeeRes.immediateResult?.status).toBe('succeeded');
+    expect(voiceFeeRes.immediateResult?.billedCostMicros).toBeNull();
+
+    // 2x Han character reservation, usage settlement, and missing-usage fallback parity on MiniMax and Replicate
+    const chinese500 = '中'.repeat(500);
+    const { route: mmRoute, deployment: mmDep } = routeAndDeployment(
+      'minimax-undisclosed/minimax-speech-2.8-hd',
+    );
+    const parsedMmZh = parseGenerationRequest({
+      modelId: 'minimax/speech-2.8-hd',
+      operation: 'text-to-speech',
+      routeId: mmRoute.id,
+      billing: 'managed',
+      input: { prompt: chinese500, voice: 'English_CalmWoman', outputFormat: 'mp3' },
+    });
+    const mmPlan = planGeneration(parsedMmZh, { executableRouteIds: [mmRoute.id] });
+    expect(mmPlan.reservationMicros).toBe(100_000);
+    expect(publishedTariffQuote(mmRoute, parsedMmZh)).toMatchObject({
+      unit: 'character-1k',
+      quantity: 1_000,
+      amountMicros: 100_000,
+    });
+    expect(listedPriceFallbackQuote(mmRoute, parsedMmZh, mmDep)?.amountMicros).toBe(100_000);
+
+    const { route: repRoute, deployment: repDep } = routeAndDeployment(
+      'replicate-undisclosed/minimax-speech-2.8-turbo',
+    );
+    const parsedRepZh = parseGenerationRequest({
+      modelId: 'minimax/speech-2.8-turbo',
+      operation: 'text-to-speech',
+      routeId: repRoute.id,
+      billing: 'managed',
+      input: { prompt: chinese500, voice: 'English_CalmWoman', outputFormat: 'mp3' },
+    });
+    const repPlan = planGeneration(parsedRepZh, { executableRouteIds: [repRoute.id] });
+    expect(repPlan.reservationMicros).toBe(60_000);
+    expect(opaquePublishedTariffQuote(repRoute, parsedRepZh)).toMatchObject({
+      unit: 'character-1k',
+      quantity: 1_000,
+      amountMicros: 60_000,
+    });
+    expect(listedPriceFallbackQuote(repRoute, parsedRepZh, repDep)?.amountMicros).toBe(60_000);
 
     // Non-zero base_resp.status_code returns failed
     const failingAdapter = createMiniMaxMediaAdapter({
@@ -576,6 +668,24 @@ describe('Official TTS provider adapters', () => {
     expect(adapter.preflight!(makeContext('xai-undisclosed/xai-grok-tts', { speed: 1.8 }))).toMatch(
       /0\.7.*1\.5/,
     );
+
+    // A failing body.cancel() on a 4xx response must not override SubmissionRejected
+    const cancelErrorAdapter = createXaiAdapter({
+      env: FULL_TTS_ENV,
+      storeOutput,
+      fetch: async () =>
+        new Response(
+          new ReadableStream({
+            cancel() {
+              return Promise.reject(new Error('stream cancel failed'));
+            },
+          }),
+          { status: 400 },
+        ),
+    });
+    await expect(
+      cancelErrorAdapter.submit(makeContext('xai-undisclosed/xai-grok-tts')),
+    ).rejects.toBeInstanceOf(SubmissionRejected);
   });
 });
 

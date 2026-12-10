@@ -7,7 +7,7 @@ import {
   type AdapterContext,
   type ProviderAdapter,
 } from './adapters.js';
-import { customerTariffFloorMicros } from './opaque-tariff.js';
+import { MINIMAX_SYSTEM_VOICES } from './minimax-system-voices.js';
 import { providerObject, submitProviderJson } from './provider-http.js';
 
 const MINIMAX_TTS_MODELS = new Set(['speech-02-hd', 'speech-2.8-hd', 'speech-2.8-turbo']);
@@ -49,6 +49,12 @@ export function createMiniMaxTtsAdapter(
       (!Number.isFinite(args.speed) || args.speed < 0.5 || args.speed > 2)
     )
       return 'MiniMax TTS speed must be between 0.5 and 2.0.';
+    if (
+      args.voice !== undefined &&
+      (input.billing ?? 'managed') !== 'byok' &&
+      !MINIMAX_SYSTEM_VOICES.has(args.voice)
+    )
+      return 'Managed MiniMax TTS accepts documented MiniMax system voice IDs only; custom cloned or designed voices carry separate first-use fees and require billing: "byok".';
     return null;
   }
 
@@ -121,21 +127,27 @@ export function createMiniMaxTtsAdapter(
 
       const extraInfo = providerObject(body.extra_info);
       const usageChars = extraInfo.usage_characters;
+      const usageVoiceCount = extraInfo.usage_voice_count;
+      const hasVoiceFee =
+        usageVoiceCount !== undefined &&
+        usageVoiceCount !== null &&
+        (typeof usageVoiceCount !== 'number' ||
+          !Number.isSafeInteger(usageVoiceCount) ||
+          usageVoiceCount !== 0);
       const rate = route.rates.find((r) => r.unit === 'character-1k');
-      const rawObserved =
-        typeof usageChars === 'number' && Number.isSafeInteger(usageChars) && usageChars > 0 && rate
+      const billedCostMicros =
+        !hasVoiceFee &&
+        typeof usageChars === 'number' &&
+        Number.isSafeInteger(usageChars) &&
+        usageChars > 0 &&
+        rate
           ? Math.ceil((usageChars * rate.usdMicros) / 1000)
           : null;
-      const settled = customerTariffFloorMicros(route, input, rawObserved, { succeeded: true });
 
       return {
         immediateResult: {
           status: 'succeeded',
-          billedCostMicros: settled.billedCostMicros,
-          ...(settled.supplierCostMicros !== null &&
-          settled.supplierCostMicros !== settled.billedCostMicros
-            ? { supplierCostMicros: settled.supplierCostMicros }
-            : {}),
+          billedCostMicros,
           outputs: [{ url: audioUrl, mediaType, fidelity: 'unverified' }],
         },
       };
