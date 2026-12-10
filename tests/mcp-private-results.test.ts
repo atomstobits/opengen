@@ -498,9 +498,13 @@ it('always attaches _meta.openGenPreview on generate (waitMs:0 and wait fallback
 it('executes the real jobResultHtml MCP App script end-to-end: tool-input, running self-poll via job_get, live swap to video, and teardown', () => {
   vi.useFakeTimers();
   try {
-    const match = jobResultHtml.match(/<script>([\s\S]*?)<\/script>/);
-    expect(match?.[1]).toBeTruthy();
-    const scriptSource = match![1]!;
+    const openTag = '<script>';
+    const closeTag = '</script>';
+    const scriptStart = jobResultHtml.indexOf(openTag);
+    const scriptEnd = jobResultHtml.lastIndexOf(closeTag);
+    expect(scriptStart).toBeGreaterThan(-1);
+    expect(scriptEnd).toBeGreaterThan(scriptStart);
+    const scriptSource = jobResultHtml.slice(scriptStart + openTag.length, scriptEnd);
 
     type Listener = (event: Record<string, unknown>) => void;
     const makeEl = (tag: string, id?: string) => {
