@@ -21,7 +21,7 @@ test('company pages expose every owned variant through its canonical series', as
   await expect(
     page.locator('.provider-hero-mark img[src="/provider-icons/bytedance.svg"]'),
   ).toHaveCount(1);
-  await expect(page.getByTestId('series-card')).toHaveCount(9);
+  await expect(page.getByTestId('series-card')).toHaveCount(10);
   const seedance25Card = page.locator('[data-series-id="bytedance/seedance-2.5"]');
   await expect(
     seedance25Card.locator('.provider-icon-tile img[src="/provider-icons/bytedance.svg"]'),
@@ -423,7 +423,7 @@ test.describe('phone series pages', () => {
     await mkdir(evidenceDir, { recursive: true });
     await page.screenshot({ path: path.join(evidenceDir, 'series-h3-mobile.png'), fullPage: true });
     await page.goto('/bytedance');
-    await expect(page.getByTestId('series-card')).toHaveCount(9);
+    await expect(page.getByTestId('series-card')).toHaveCount(10);
     const seedance25Card = page.locator('[data-series-id="bytedance/seedance-2.5"]');
     await expect(seedance25Card.getByTestId('card-price')).toHaveText(/From\s*≈\$0\.07\s*\/ sec/);
     await expect(seedance25Card.getByTestId('card-savings')).toHaveText('Up to 53% off');

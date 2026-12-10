@@ -1,0 +1,451 @@
+import { describe, expect, it } from 'vitest';
+import {
+  billableCharacterCount,
+  buildPricingEstimate,
+  catalog,
+  getCollectionDetail,
+  getModel,
+  getModelDetail,
+  getSeries,
+  getSeriesDetail,
+  planGeneration,
+  validateCatalog,
+  validateCatalogPricing,
+  validateSeriesCatalog,
+} from '@media-router/catalog';
+import {
+  GenerationValidationError,
+  getGenerationSchema,
+  parseGenerationRequest,
+} from '@media-router/contracts/generation';
+
+const NEW_TTS_MODELS = [
+  'alibaba/cosyvoice-v3-flash',
+  'alibaba/cosyvoice-v3-plus',
+  'qwen/qwen3-tts-flash',
+  'qwen/qwen3-tts',
+  'xai/grok-tts',
+  'minimax/speech-2.8-hd',
+  'minimax/speech-2.8-turbo',
+  'bytedance/seed-tts-3.0',
+  'elevenlabs/eleven-v4',
+  'elevenlabs/eleven-v4-turbo',
+  'elevenlabs/eleven-v3',
+  'elevenlabs/multilingual-v2',
+  'elevenlabs/turbo-v2.5',
+] as const;
+
+describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.8, ByteDance Seed TTS 3.0, ElevenLabs)', () => {
+  it('passes full catalog, series, and single-source pricing validation with 15 audio models', () => {
+    expect(validateCatalog(catalog)).toEqual([]);
+    expect(validateSeriesCatalog()).toEqual([]);
+    expect(validateCatalogPricing(catalog)).toEqual([]);
+
+    const ttsCollection = getCollectionDetail('text-to-speech', catalog);
+    expect(ttsCollection).toBeDefined();
+    expect(ttsCollection!.models).toHaveLength(15);
+    for (const modelId of NEW_TTS_MODELS) {
+      expect(ttsCollection!.models.map((m) => m.id)).toContain(modelId);
+      const detail = getModelDetail(modelId, 'text-to-speech');
+      expect(detail).toBeDefined();
+      expect(detail!.routes.length).toBeGreaterThanOrEqual(1);
+      for (const route of detail!.routes) {
+        expect(route.status).toBe('documented');
+        expect(route.adapter).toBeNull();
+        expect(route.rates).toHaveLength(1);
+        expect(route.rates[0]!.unit).toBe('character-1k');
+        expect(route.publishedPricing?.outputRates?.[0]?.unit).toBe('character-1k');
+        expect(route.publishedPricing?.outputRates?.[0]?.usdMicros).toBe(route.rates[0]!.usdMicros);
+      }
+    }
+  });
+
+  it('keeps regional Alibaba CosyVoice v3 and Qwen3-TTS Flash routes distinct from open-weights Replicate Qwen3-TTS', () => {
+    const cosyFlash = getModelDetail('alibaba/cosyvoice-v3-flash')!;
+    expect(cosyFlash.routes.map((r) => [r.deploymentId, r.rates[0]!.usdMicros])).toEqual([
+      ['alibaba-model-studio-cn-beijing', 14_335],
+      ['alibaba-model-studio-ap-southeast-1', 13_000],
+    ]);
+
+    const cosyPlus = getModelDetail('alibaba/cosyvoice-v3-plus')!;
+    expect(cosyPlus.routes.map((r) => [r.deploymentId, r.rates[0]!.usdMicros])).toEqual([
+      ['alibaba-model-studio-cn-beijing', 28_671],
+      ['alibaba-model-studio-ap-southeast-1', 26_000],
+    ]);
+
+    const qwenFlash = getModelDetail('qwen/qwen3-tts-flash')!;
+    expect(qwenFlash.routes.map((r) => [r.deploymentId, r.rates[0]!.usdMicros])).toEqual([
+      ['alibaba-model-studio-cn-beijing', 11_469],
+      ['alibaba-model-studio-ap-southeast-1', 10_000],
+    ]);
+
+    const qwenOpen = getModel('qwen/qwen3-tts')!;
+    expect(qwenOpen.openness).toBe('open-weights');
+    expect(qwenOpen.license).toContain('Apache-2.0');
+    const qwenOpenDetail = getModelDetail('qwen/qwen3-tts')!;
+    expect(
+      qwenOpenDetail.routes.map((r) => [r.deploymentId, r.upstreamModelId, r.rates[0]!.usdMicros]),
+    ).toEqual([['replicate-undisclosed', 'qwen/qwen3-tts', 20_000]]);
+
+    const qwenSeries = getSeriesDetail('qwen/qwen3-tts')!;
+    expect(qwenSeries.models.map((m) => m.id)).toEqual(['qwen/qwen3-tts-flash', 'qwen/qwen3-tts']);
+  });
+
+  it('exposes exact multi-provider price comparisons for xAI Grok TTS, MiniMax Speech 2.8, ByteDance Seed TTS 3.0, and ElevenLabs', () => {
+    const grok = getModelDetail('xai/grok-tts')!;
+    expect(
+      grok.routes.map((r) => [r.deploymentId, r.upstreamModelId, r.rates[0]!.usdMicros]),
+    ).toEqual([
+      ['xai-undisclosed', 'grok-tts', 15_000],
+      ['fal-undisclosed', 'xai/tts/v1', 15_000],
+    ]);
+
+    const mmHd = getModelDetail('minimax/speech-2.8-hd')!;
+    expect(mmHd.routes.map((r) => [r.deploymentId, r.rates[0]!.usdMicros])).toEqual([
+      ['minimax-undisclosed', 100_000],
+      ['fal-undisclosed', 100_000],
+      ['pika-undisclosed', 85_000],
+      ['replicate-undisclosed', 100_000],
+    ]);
+
+    const mmTurbo = getModelDetail('minimax/speech-2.8-turbo')!;
+    expect(mmTurbo.routes.map((r) => [r.deploymentId, r.rates[0]!.usdMicros])).toEqual([
+      ['minimax-undisclosed', 60_000],
+      ['fal-undisclosed', 60_000],
+      ['pika-undisclosed', 51_000],
+      ['replicate-undisclosed', 60_000],
+    ]);
+
+    const seedTts = getModelDetail('bytedance/seed-tts-3.0')!;
+    expect(
+      seedTts.routes.map((r) => [r.deploymentId, r.upstreamModelId, r.rates[0]!.usdMicros]),
+    ).toEqual([
+      ['byteplus-voice-ap-southeast-1', 'dola-seed-tts-3.0', 20_000],
+      ['byteplus-voice-eu-west', 'dola-seed-tts-3.0', 20_000],
+      ['fal-undisclosed', 'bytedance/seed-tts/v3', 20_000],
+    ]);
+
+    const elevenV4 = getModelDetail('elevenlabs/eleven-v4')!;
+    expect(
+      elevenV4.routes.map((r) => [r.deploymentId, r.upstreamModelId, r.rates[0]!.usdMicros]),
+    ).toEqual([
+      ['runway-undisclosed', 'eleven_v4', 50_000],
+      ['fal-undisclosed', 'elevenlabs/tts/eleven-v4', 80_000],
+      ['pika-undisclosed', 'elevenlabs/eleven-v4/text-to-speech', 84_000],
+    ]);
+
+    const elevenV4Turbo = getModelDetail('elevenlabs/eleven-v4-turbo')!;
+    expect(
+      elevenV4Turbo.routes.map((r) => [r.deploymentId, r.upstreamModelId, r.rates[0]!.usdMicros]),
+    ).toEqual([
+      ['runway-undisclosed', 'eleven_v4_turbo', 30_000],
+      ['fal-undisclosed', 'elevenlabs/tts/eleven-v4-turbo', 40_000],
+      ['pika-undisclosed', 'elevenlabs/eleven-v4-turbo/text-to-speech', 42_000],
+    ]);
+
+    const elevenMulti2 = getModelDetail('elevenlabs/multilingual-v2')!;
+    expect(elevenMulti2.routes.map((r) => [r.deploymentId, r.rates[0]!.usdMicros])).toEqual([
+      ['fal-undisclosed', 100_000],
+      ['pika-undisclosed', 105_000],
+      ['runway-undisclosed', 200_000],
+    ]);
+
+    expect(getSeries('elevenlabs/eleven-v4')?.providerId).toBe('elevenlabs');
+    expect(getSeries('elevenlabs/eleven-v3')?.modelIds).toEqual(['elevenlabs/eleven-v3']);
+    expect(getSeries('elevenlabs/turbo-v2.5')?.modelIds).toEqual(['elevenlabs/turbo-v2.5']);
+  });
+
+  it('computes exact proportional character-1k dry-run quotes including sub-1,000-character prompts and Runway minimums', () => {
+    const prompt1500 = 'a'.repeat(1500);
+
+    const elevenPlan = planGeneration({
+      modelId: 'elevenlabs/eleven-v4',
+      operation: 'text-to-speech',
+      input: { prompt: prompt1500, voice: 'Aria', outputFormat: 'mp3' },
+    });
+    expect(elevenPlan.candidates.map((c) => [c.routeId, c.estimatedCostMicros])).toEqual([
+      ['runway-undisclosed/elevenlabs-eleven-v4', 75_000],
+      ['fal-undisclosed/elevenlabs-eleven-v4', 120_000],
+      ['pika-undisclosed/elevenlabs-eleven-v4', 126_000],
+    ]);
+    expect(elevenPlan.candidates.every((c) => c.executable === false)).toBe(true);
+
+    const minimaxPlan = planGeneration({
+      modelId: 'minimax/speech-2.8-turbo',
+      operation: 'text-to-speech',
+      input: { prompt: prompt1500, voice: 'English_CalmWoman', speed: 1, outputFormat: 'mp3' },
+    });
+    expect(minimaxPlan.candidates[0]).toMatchObject({
+      routeId: 'pika-undisclosed/minimax-speech-2.8-turbo',
+      estimatedCostMicros: 76_500,
+    });
+    expect(minimaxPlan.candidates.map((c) => c.estimatedCostMicros)).toEqual([
+      76_500, 90_000, 90_000, 90_000,
+    ]);
+
+    // Sub-1,000-character Qwen3-TTS Flash prompt (100 chars): SG = 1,000 micros ($0.001), Beijing = 1,147 micros
+    const qwenShortEstimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'qwen/qwen3-tts-flash',
+        operation: 'text-to-speech',
+        input: { prompt: 'a'.repeat(100), voice: 'Cherry' },
+      }),
+      {},
+    );
+    expect(
+      qwenShortEstimate.candidates.map((c) => [c.deploymentId, c.estimatedCostMicros]),
+    ).toEqual([
+      ['alibaba-model-studio-ap-southeast-1', 1_000],
+      ['alibaba-model-studio-cn-beijing', 1_147],
+    ]);
+    expect(qwenShortEstimate.lowestEstimatedCostMicros).toBe(1_000);
+    expect(qwenShortEstimate.recommendedMaxCostMicros).toBe(1_000);
+
+    // Sub-1,000-character Eleven v4 prompt (100 chars): fal ($0.008) & Pika ($0.0084) beat Runway's 1-credit ($0.01) minimum
+    const elevenShortEstimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'elevenlabs/eleven-v4',
+        operation: 'text-to-speech',
+        input: { prompt: 'a'.repeat(100), voice: 'Aria', outputFormat: 'mp3' },
+      }),
+      {},
+    );
+    expect(
+      elevenShortEstimate.candidates.map((c) => [c.deploymentId, c.estimatedCostMicros]),
+    ).toEqual([
+      ['fal-undisclosed', 8_000],
+      ['pika-undisclosed', 8_400],
+      ['runway-undisclosed', 10_000],
+    ]);
+    expect(elevenShortEstimate.lowestEstimatedCostMicros).toBe(8_000);
+
+    // Runway 50-character credit block on Eleven v3 (51 chars => 2 credits = $0.02 vs fal $0.0051)
+    const elevenV3ShortEstimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'elevenlabs/eleven-v3',
+        operation: 'text-to-speech',
+        input: { prompt: 'a'.repeat(51), voice: 'Aria', outputFormat: 'mp3' },
+      }),
+      {},
+    );
+    expect(
+      elevenV3ShortEstimate.candidates.map((c) => [c.deploymentId, c.estimatedCostMicros]),
+    ).toEqual([
+      ['fal-undisclosed', 5_100],
+      ['runway-undisclosed', 20_000],
+    ]);
+  });
+
+  it('enforces model-specific prompt limits, speed bounds, and audio outputFormat rules', () => {
+    expect(() =>
+      parseGenerationRequest({
+        modelId: 'qwen/qwen3-tts-flash',
+        operation: 'text-to-speech',
+        input: { prompt: 'x'.repeat(601), voice: 'Cherry' },
+      }),
+    ).toThrow(GenerationValidationError);
+
+    expect(() =>
+      parseGenerationRequest({
+        modelId: 'xai/grok-tts',
+        operation: 'text-to-speech',
+        input: { prompt: 'Hello world', voice: 'eve', speed: 1.8 },
+      }),
+    ).toThrow(GenerationValidationError);
+
+    expect(() =>
+      parseGenerationRequest({
+        modelId: 'elevenlabs/multilingual-v2',
+        operation: 'text-to-speech',
+        input: { prompt: 'Hello world', voice: 'Aria', speed: 1.5 },
+      }),
+    ).toThrow(GenerationValidationError);
+
+    expect(() =>
+      parseGenerationRequest({
+        modelId: 'elevenlabs/eleven-v4',
+        operation: 'text-to-speech',
+        input: { prompt: 'Hello world', voice: 'Aria', outputFormat: 'wav' },
+      }),
+    ).toThrow(GenerationValidationError);
+
+    const grokSchema = getGenerationSchema('xai/grok-tts', 'text-to-speech')!;
+    const grokProps = grokSchema.properties as Record<string, Record<string, unknown>>;
+    expect(grokProps.speed).toMatchObject({ minimum: 0.7, maximum: 1.5 });
+    expect(grokProps.outputFormat).toMatchObject({ enum: ['mp3', 'wav'] });
+
+    const elevenV4Schema = getGenerationSchema('elevenlabs/eleven-v4', 'text-to-speech')!;
+    const elevenProps = elevenV4Schema.properties as Record<string, Record<string, unknown>>;
+    expect(elevenProps.outputFormat).toMatchObject({ enum: ['mp3'] });
+    expect(elevenProps.speed).toBeUndefined();
+  });
+
+  it('enforces provider-specific TTS prompt caps during route comparison and pricing estimates', () => {
+    // 3,000-char Eleven v4 prompt exceeds Runway (2,500) while fal (5,000) and Pika (10,000) remain valid
+    const v4MidEstimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'elevenlabs/eleven-v4',
+        operation: 'text-to-speech',
+        input: { prompt: 'a'.repeat(3_000), voice: 'Aria', outputFormat: 'mp3' },
+      }),
+      {},
+    );
+    expect(
+      v4MidEstimate.candidates.map((c) => [c.routeId, c.estimatedCostMicros, c.issues.length]),
+    ).toEqual([
+      ['fal-undisclosed/elevenlabs-eleven-v4', 240_000, 0],
+      ['pika-undisclosed/elevenlabs-eleven-v4', 252_000, 0],
+      ['runway-undisclosed/elevenlabs-eleven-v4', null, 1],
+    ]);
+    expect(v4MidEstimate.lowestEstimatedCostMicros).toBe(240_000);
+
+    // 6,000-char Eleven v4 & v4 Turbo prompts exceed both Runway (2,500) and fal (5,000); only Pika (10,000) is priced
+    for (const [modelId, expectedPikaMicros] of [
+      ['elevenlabs/eleven-v4', 504_000],
+      ['elevenlabs/eleven-v4-turbo', 252_000],
+    ] as const) {
+      const estimate = buildPricingEstimate(
+        planGeneration({
+          modelId,
+          operation: 'text-to-speech',
+          input: { prompt: 'a'.repeat(6_000), voice: 'Aria', outputFormat: 'mp3' },
+        }),
+        {},
+      );
+      const priced = estimate.candidates.filter((c) => c.estimatedCostMicros !== null);
+      expect(priced).toHaveLength(1);
+      expect(priced[0]!.deploymentId).toBe('pika-undisclosed');
+      expect(priced[0]!.estimatedCostMicros).toBe(expectedPikaMicros);
+      expect(estimate.lowestEstimatedCostMicros).toBe(expectedPikaMicros);
+      expect(estimate.recommendedMaxCostMicros).toBe(expectedPikaMicros);
+
+      const runwayCandidate = estimate.candidates.find(
+        (c) => c.deploymentId === 'runway-undisclosed',
+      )!;
+      expect(runwayCandidate.estimatedCostMicros).toBeNull();
+      expect(runwayCandidate.issues[0]).toMatchObject({
+        code: 'invalid_value',
+        field: 'input.prompt',
+        limit: 2_500,
+        received: 6_000,
+      });
+
+      const falCandidate = estimate.candidates.find((c) => c.deploymentId === 'fal-undisclosed')!;
+      expect(falCandidate.estimatedCostMicros).toBeNull();
+      expect(falCandidate.issues[0]).toMatchObject({
+        code: 'invalid_value',
+        field: 'input.prompt',
+        limit: 5_000,
+        received: 6_000,
+      });
+    }
+
+    // 1,500-char Multilingual v2 prompt exceeds Runway's 1,000-character limit while fal and Pika stay valid
+    const multi2Estimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'elevenlabs/multilingual-v2',
+        operation: 'text-to-speech',
+        input: { prompt: 'a'.repeat(1_500), voice: 'Aria', outputFormat: 'mp3' },
+      }),
+      {},
+    );
+    expect(
+      multi2Estimate.candidates.map((c) => [
+        c.deploymentId,
+        c.estimatedCostMicros,
+        c.issues.length,
+      ]),
+    ).toEqual([
+      ['fal-undisclosed', 150_000, 0],
+      ['pika-undisclosed', 157_500, 0],
+      ['runway-undisclosed', null, 1],
+    ]);
+    expect(multi2Estimate.lowestEstimatedCostMicros).toBe(150_000);
+
+    // 20,000-char Grok TTS prompt exceeds fal's 15,000-character limit while official xAI (60,000) stays valid
+    const grokEstimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'xai/grok-tts',
+        operation: 'text-to-speech',
+        input: { prompt: 'a'.repeat(20_000), voice: 'eve', outputFormat: 'mp3' },
+      }),
+      {},
+    );
+    expect(
+      grokEstimate.candidates.map((c) => [c.deploymentId, c.estimatedCostMicros, c.issues.length]),
+    ).toEqual([
+      ['xai-undisclosed', 300_000, 0],
+      ['fal-undisclosed', null, 1],
+    ]);
+    expect(grokEstimate.lowestEstimatedCostMicros).toBe(300_000);
+    expect(grokEstimate.candidates[1]!.issues[0]).toMatchObject({
+      code: 'invalid_value',
+      field: 'input.prompt',
+      limit: 15_000,
+      received: 20_000,
+    });
+  });
+
+  it('applies BytePlus Voice 2x Chinese character weighting when quoting Seed TTS 3.0', () => {
+    const bpRoute = {
+      deploymentId: 'byteplus-voice-ap-southeast-1',
+      modelId: 'bytedance/seed-tts-3.0',
+    };
+    const falRoute = {
+      deploymentId: 'fal-undisclosed',
+      modelId: 'bytedance/seed-tts-3.0',
+    };
+
+    expect(billableCharacterCount(bpRoute, 'Hello!')).toBe(6);
+    expect(billableCharacterCount(bpRoute, '你好世界')).toBe(8);
+    expect(billableCharacterCount(bpRoute, '[happy] 你好，world!')).toBe(19);
+    // Supplementary CJK ideograph counts as 2 characters (one Han code point, not split UTF-16 surrogates)
+    expect(billableCharacterCount(bpRoute, '\u{20000}')).toBe(2);
+    expect(billableCharacterCount(falRoute, '你好世界')).toBe(4);
+
+    // 1,000 Chinese BMP characters => 2,000 BytePlus billable chars ($0.04) vs 1,000 fal chars ($0.02)
+    const chineseEstimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'bytedance/seed-tts-3.0',
+        operation: 'text-to-speech',
+        input: { prompt: '中'.repeat(1_000), voice: 'stokie_en', outputFormat: 'mp3' },
+      }),
+      {},
+    );
+    expect(chineseEstimate.candidates.map((c) => [c.deploymentId, c.estimatedCostMicros])).toEqual([
+      ['fal-undisclosed', 20_000],
+      ['byteplus-voice-ap-southeast-1', 40_000],
+      ['byteplus-voice-eu-west', 40_000],
+    ]);
+    expect(chineseEstimate.lowestEstimatedCostMicros).toBe(20_000);
+
+    // Mixed prompt: 600 ASCII + 300 Chinese = 900 raw chars (fal: $0.018), 1,200 BytePlus chars ($0.024)
+    const mixedPrompt = `[happy] ${'a'.repeat(592)}${'中'.repeat(300)}`;
+    const mixedEstimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'bytedance/seed-tts-3.0',
+        operation: 'text-to-speech',
+        input: { prompt: mixedPrompt, voice: 'stokie_en', outputFormat: 'mp3' },
+      }),
+      {},
+    );
+    expect(mixedEstimate.candidates.map((c) => [c.deploymentId, c.estimatedCostMicros])).toEqual([
+      ['fal-undisclosed', 18_000],
+      ['byteplus-voice-ap-southeast-1', 24_000],
+      ['byteplus-voice-eu-west', 24_000],
+    ]);
+
+    // Pure English 1,000 chars => equal $0.02 across BytePlus SG, BytePlus EU, and fal
+    const englishEstimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'bytedance/seed-tts-3.0',
+        operation: 'text-to-speech',
+        input: { prompt: 'a'.repeat(1_000), voice: 'stokie_en', outputFormat: 'mp3' },
+      }),
+      {},
+    );
+    expect(englishEstimate.candidates.map((c) => c.estimatedCostMicros)).toEqual([
+      20_000, 20_000, 20_000,
+    ]);
+  });
+});

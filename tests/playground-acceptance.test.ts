@@ -1056,8 +1056,8 @@ describe('Black-box acceptance: R3 Cost/Savings Pill, Compare Cheapest vs. Faste
     );
   });
 
-  it('covers 58/58 models in starter examples with zero fabricated preview files and <= $25 budget cap', async () => {
-    expect(catalog.models).toHaveLength(58);
+  it('covers 71/71 models in starter examples with zero fabricated preview files and <= $25 budget cap', async () => {
+    expect(catalog.models).toHaveLength(71);
 
     // Every catalog model resolves via getPlaygroundExample and passes parseGenerationRequest
     for (const model of catalog.models) {

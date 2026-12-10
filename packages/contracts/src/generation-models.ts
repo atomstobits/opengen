@@ -1266,4 +1266,283 @@ defs['minimax/speech-02-hd'] = {
   ],
 };
 
+const audioCapabilities = {
+  resolutions: [] as string[],
+  aspectRatios: [] as string[],
+  references: { types: [] as ('image' | 'video' | 'audio' | 'document')[], maximum: {} },
+  frames: { first: false, last: false, lastOnly: false, keyframesMaximum: 0, timed: false },
+  frameReferenceMix: false,
+  audio: 'always-on' as const,
+  countMaximum: 1,
+};
+
+defs['alibaba/cosyvoice-v3-flash'] = {
+  modality: 'audio',
+  operations: ['text-to-speech'],
+  commonArguments: ['prompt', 'outputFormat'],
+  modelSpecificArguments: ['voice', 'speed', 'seed'],
+  defaults: { outputFormat: 'mp3' },
+  capabilities: structuredClone(audioCapabilities),
+  promptRequired: true,
+  promptMaximum: 10_000,
+  verification: 'documented',
+  sources: [
+    source('https://www.alibabacloud.com/help/en/model-studio/cosyvoice-v3-flash', '2026-12-09'),
+    source(
+      'https://www.alibabacloud.com/help/en/model-studio/cosyvoice-tts-http-api',
+      '2026-12-09',
+    ),
+  ],
+  notices: [
+    'Documented Alibaba Cloud Model Studio CosyVoice-v3-Flash HTTP TTS schema across Singapore International ($0.013 / 1k chars) and China Beijing ($0.014335 / 1k chars). Live execution and settled billing remain unverified.',
+  ],
+};
+
+defs['alibaba/cosyvoice-v3-plus'] = {
+  modality: 'audio',
+  operations: ['text-to-speech'],
+  commonArguments: ['prompt', 'outputFormat'],
+  modelSpecificArguments: ['voice', 'speed', 'seed'],
+  defaults: { outputFormat: 'mp3' },
+  capabilities: structuredClone(audioCapabilities),
+  promptRequired: true,
+  promptMaximum: 10_000,
+  verification: 'documented',
+  sources: [
+    source('https://www.alibabacloud.com/help/en/model-studio/cosyvoice-v3-plus', '2026-12-09'),
+    source(
+      'https://www.alibabacloud.com/help/en/model-studio/cosyvoice-tts-http-api',
+      '2026-12-09',
+    ),
+  ],
+  notices: [
+    'Documented Alibaba Cloud Model Studio CosyVoice-v3-Plus HTTP TTS schema across Singapore International ($0.026 / 1k chars) and China Beijing ($0.028671 / 1k chars rounded upward). Live execution and settled billing remain unverified.',
+  ],
+};
+
+defs['qwen/qwen3-tts-flash'] = {
+  modality: 'audio',
+  operations: ['text-to-speech'],
+  commonArguments: ['prompt'],
+  modelSpecificArguments: ['voice'],
+  defaults: {},
+  capabilities: structuredClone(audioCapabilities),
+  promptRequired: true,
+  promptMaximum: 600,
+  verification: 'documented',
+  sources: [
+    source('https://www.alibabacloud.com/help/en/model-studio/qwen-tts-api', '2026-12-09'),
+    source('https://www.alibabacloud.com/help/en/model-studio/model-pricing', '2026-12-09'),
+  ],
+  notices: [
+    'Documented Alibaba Cloud Model Studio Qwen3-TTS-Flash non-realtime HTTP schema (max 600 characters per request; WAV audio URL output) across Singapore ($0.01 / 1k chars) and Beijing ($0.011469 / 1k chars rounded upward). Live execution and settled billing remain unverified.',
+  ],
+};
+
+defs['qwen/qwen3-tts'] = {
+  modality: 'audio',
+  operations: ['text-to-speech'],
+  commonArguments: ['prompt'],
+  modelSpecificArguments: ['voice', 'systemPrompt'],
+  defaults: {},
+  capabilities: structuredClone(audioCapabilities),
+  promptRequired: true,
+  promptMaximum: 10_000,
+  verification: 'documented',
+  sources: [source('https://replicate.com/qwen/qwen3-tts', '2026-12-09')],
+  notices: [
+    'Documented Replicate open-weights Qwen3-TTS schema (Apache-2.0 weights; $0.02 / 1,000 input characters). Kept distinct from hosted Qwen3-TTS Flash; live execution and settled billing remain unverified.',
+  ],
+};
+
+defs['xai/grok-tts'] = {
+  modality: 'audio',
+  operations: ['text-to-speech'],
+  commonArguments: ['prompt', 'outputFormat'],
+  modelSpecificArguments: ['voice', 'speed'],
+  defaults: { outputFormat: 'mp3' },
+  capabilities: structuredClone(audioCapabilities),
+  promptRequired: true,
+  promptMaximum: 60_000,
+  verification: 'documented',
+  sources: [
+    source('https://docs.x.ai/developers/model-capabilities/audio/text-to-speech', '2026-12-09'),
+    source('https://fal.ai/models/xai/tts/v1', '2026-12-09'),
+  ],
+  notices: [
+    'Documented xAI Grok TTS schema across xAI (/v1/tts, up to 60,000 characters) and fal (xai/tts/v1, up to 15,000 characters), both published at $0.015 / 1,000 characters. Live execution and settled billing remain unverified.',
+  ],
+};
+
+defs['minimax/speech-2.8-hd'] = {
+  modality: 'audio',
+  operations: ['text-to-speech'],
+  commonArguments: ['prompt', 'outputFormat'],
+  modelSpecificArguments: ['voice', 'speed'],
+  defaults: { outputFormat: 'mp3' },
+  capabilities: structuredClone(audioCapabilities),
+  promptRequired: true,
+  promptMaximum: 10_000,
+  verification: 'documented',
+  sources: [
+    source('https://platform.minimax.io/docs/api-reference/speech-t2a-http', '2026-12-09'),
+    source('https://fal.ai/models/fal-ai/minimax/speech-2.8-hd', '2026-12-09'),
+    source(
+      'https://dev.pika.art/models/minimax/minimax-speech-2.8-hd/text-to-speech',
+      '2026-12-09',
+    ),
+    source('https://replicate.com/minimax/speech-2.8-hd', '2026-12-09'),
+  ],
+  notices: [
+    'Documented MiniMax Speech 2.8 HD schema across MiniMax ($0.10/1k), fal ($0.10/1k), Pika ($0.085/1k), and Replicate ($0.10/1k). Live execution and settled billing remain unverified.',
+  ],
+};
+
+defs['minimax/speech-2.8-turbo'] = {
+  modality: 'audio',
+  operations: ['text-to-speech'],
+  commonArguments: ['prompt', 'outputFormat'],
+  modelSpecificArguments: ['voice', 'speed'],
+  defaults: { outputFormat: 'mp3' },
+  capabilities: structuredClone(audioCapabilities),
+  promptRequired: true,
+  promptMaximum: 10_000,
+  verification: 'documented',
+  sources: [
+    source('https://platform.minimax.io/docs/api-reference/speech-t2a-http', '2026-12-09'),
+    source('https://fal.ai/models/fal-ai/minimax/speech-2.8-turbo', '2026-12-09'),
+    source(
+      'https://dev.pika.art/models/minimax/minimax-speech-2.8-turbo/text-to-speech',
+      '2026-12-09',
+    ),
+    source('https://replicate.com/minimax/speech-2.8-turbo', '2026-12-09'),
+  ],
+  notices: [
+    'Documented MiniMax Speech 2.8 Turbo schema across MiniMax ($0.06/1k), fal ($0.06/1k), Pika ($0.051/1k), and Replicate ($0.06/1k). Live execution and settled billing remain unverified.',
+  ],
+};
+
+defs['bytedance/seed-tts-3.0'] = {
+  modality: 'audio',
+  operations: ['text-to-speech'],
+  commonArguments: ['prompt', 'outputFormat'],
+  modelSpecificArguments: ['voice', 'speed', 'systemPrompt'],
+  defaults: { outputFormat: 'mp3' },
+  capabilities: structuredClone(audioCapabilities),
+  promptRequired: true,
+  promptMaximum: 10_000,
+  verification: 'documented',
+  sources: [
+    source(
+      'https://docs.byteplus.com/en/docs/byteplusvoice/seed-tts-3-0-http-streaming',
+      '2026-12-09',
+    ),
+    source('https://fal.ai/models/bytedance/seed-tts/v3', '2026-12-09'),
+  ],
+  notices: [
+    'Documented ByteDance Seed TTS 3.0 schema across BytePlus Voice (Singapore and Europe) and fal ($0.02 / 1,000 characters). Supports inline audio tags and delivery instructions; Chinese characters count as 2 characters on BytePlus. Live execution and settled billing remain unverified.',
+  ],
+};
+
+defs['elevenlabs/eleven-v4'] = {
+  modality: 'audio',
+  operations: ['text-to-speech'],
+  commonArguments: ['prompt', 'outputFormat'],
+  modelSpecificArguments: ['voice'],
+  defaults: { outputFormat: 'mp3' },
+  capabilities: structuredClone(audioCapabilities),
+  promptRequired: true,
+  promptMaximum: 10_000,
+  verification: 'documented',
+  sources: [
+    source('https://docs.dev.runwayml.com/guides/models/', '2026-12-09'),
+    source('https://fal.ai/models/elevenlabs/tts/eleven-v4', '2026-12-09'),
+    source('https://dev.pika.art/models/elevenlabs/eleven-v4/text-to-speech', '2026-12-09'),
+  ],
+  notices: [
+    'Documented Eleven v4 schema across Runway ($0.05/1k; max 2,500 chars), fal ($0.08/1k; max 5,000 chars), and Pika ($0.084/1k; max 10,000 chars). Live execution and settled billing remain unverified.',
+  ],
+};
+
+defs['elevenlabs/eleven-v4-turbo'] = {
+  modality: 'audio',
+  operations: ['text-to-speech'],
+  commonArguments: ['prompt', 'outputFormat'],
+  modelSpecificArguments: ['voice'],
+  defaults: { outputFormat: 'mp3' },
+  capabilities: structuredClone(audioCapabilities),
+  promptRequired: true,
+  promptMaximum: 10_000,
+  verification: 'documented',
+  sources: [
+    source('https://docs.dev.runwayml.com/guides/models/', '2026-12-09'),
+    source('https://fal.ai/models/elevenlabs/tts/eleven-v4-turbo', '2026-12-09'),
+    source('https://dev.pika.art/models/elevenlabs/eleven-v4-turbo/text-to-speech', '2026-12-09'),
+  ],
+  notices: [
+    'Documented Eleven v4 Turbo schema across Runway ($0.03/1k; max 2,500 chars), fal ($0.04/1k; max 5,000 chars), and Pika ($0.042/1k; max 10,000 chars). Live execution and settled billing remain unverified.',
+  ],
+};
+
+defs['elevenlabs/eleven-v3'] = {
+  modality: 'audio',
+  operations: ['text-to-speech'],
+  commonArguments: ['prompt', 'outputFormat'],
+  modelSpecificArguments: ['voice'],
+  defaults: { outputFormat: 'mp3' },
+  capabilities: structuredClone(audioCapabilities),
+  promptRequired: true,
+  promptMaximum: 5_000,
+  verification: 'documented',
+  sources: [
+    source('https://fal.ai/models/fal-ai/elevenlabs/tts/eleven-v3', '2026-12-09'),
+    source('https://docs.dev.runwayml.com/guides/models/', '2026-12-09'),
+  ],
+  notices: [
+    'Documented Eleven v3 schema across fal ($0.10/1k) and Runway ($0.20/1k). Live execution and settled billing remain unverified.',
+  ],
+};
+
+defs['elevenlabs/multilingual-v2'] = {
+  modality: 'audio',
+  operations: ['text-to-speech'],
+  commonArguments: ['prompt', 'outputFormat'],
+  modelSpecificArguments: ['voice', 'speed'],
+  defaults: { outputFormat: 'mp3' },
+  capabilities: structuredClone(audioCapabilities),
+  promptRequired: true,
+  promptMaximum: 5_000,
+  verification: 'documented',
+  sources: [
+    source('https://fal.ai/models/fal-ai/elevenlabs/tts/multilingual-v2', '2026-12-09'),
+    source(
+      'https://dev.pika.art/models/elevenlabs/eleven-multilingual-v2/text-to-speech',
+      '2026-12-09',
+    ),
+    source('https://docs.dev.runwayml.com/guides/models/', '2026-12-09'),
+  ],
+  notices: [
+    'Documented Eleven Multilingual v2 schema across fal ($0.10/1k), Pika ($0.105/1k), and Runway ($0.20/1k; max 1,000 chars). Live execution and settled billing remain unverified.',
+  ],
+};
+
+defs['elevenlabs/turbo-v2.5'] = {
+  modality: 'audio',
+  operations: ['text-to-speech'],
+  commonArguments: ['prompt', 'outputFormat'],
+  modelSpecificArguments: ['voice', 'speed'],
+  defaults: { outputFormat: 'mp3' },
+  capabilities: structuredClone(audioCapabilities),
+  promptRequired: true,
+  promptMaximum: 5_000,
+  verification: 'documented',
+  sources: [
+    source('https://fal.ai/models/fal-ai/elevenlabs/tts/turbo-v2.5', '2026-12-09'),
+    source('https://dev.pika.art/models/elevenlabs/eleven-turbo-v2-5/text-to-speech', '2026-12-09'),
+  ],
+  notices: [
+    'Documented Eleven Turbo v2.5 schema across fal ($0.05/1k) and Pika ($0.053/1k). Live execution and settled billing remain unverified.',
+  ],
+};
+
 export const modelDefinitions: Readonly<Record<string, ModelDefinition>> = defs;

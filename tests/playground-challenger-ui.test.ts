@@ -751,7 +751,7 @@ describe('3. Challenger UI probes: Result Studio, History, Pricing, Compare & Ex
       vidPlan.candidates.find((c) => c.routeId === vidPlan.selectedRouteId)?.estimatedCostMicros,
     );
 
-    // 3. TTS character-1k parity (500 chars -> 100k micros, 1001 chars -> 200k micros)
+    // 3. TTS character-1k proportional parity (500 chars -> 50k micros, 1001 chars -> 100.1k micros)
     const speechRoutes = catalog.routes.filter(
       (r) => r.modelId === 'minimax/speech-02-hd' && r.status !== 'retired',
     );
@@ -784,9 +784,9 @@ describe('3. Challenger UI probes: Result Studio, History, Pricing, Compare & Ex
     expect(ttsSummaryShort.estimatedCostMicros).toBe(
       ttsPlanShort.candidates[0]?.estimatedCostMicros,
     );
-    expect(ttsSummaryShort.estimatedCostMicros).toBe(100_000);
+    expect(ttsSummaryShort.estimatedCostMicros).toBe(50_000);
     expect(ttsSummaryLong.estimatedCostMicros).toBe(ttsPlanLong.candidates[0]?.estimatedCostMicros);
-    expect(ttsSummaryLong.estimatedCostMicros).toBe(200_000);
+    expect(ttsSummaryLong.estimatedCostMicros).toBe(100_100);
 
     // 4. Unpriced mode when estimatedCostMicros === null (openai/gpt-4o-mini-tts)
     const gptTtsModel = catalog.models.find((m) => m.id === 'openai/gpt-4o-mini-tts')!;

@@ -786,8 +786,8 @@ describe('WS 4.3 — Modality & Operation Expansion + Audio Delivery', () => {
     expect(ttsLongEstimate.statusCode).toBe(200);
     const ttsLongBody = ttsLongEstimate.json() as PricingEstimateResponse;
     expect(ttsLongBody.candidates).toHaveLength(2);
-    expect(ttsLongBody.candidates.every((c) => c.estimatedCostMicros === 200_000)).toBe(true);
-    expect(ttsLongBody.lowestEstimatedCostMicros).toBe(200_000);
+    expect(ttsLongBody.candidates.every((c) => c.estimatedCostMicros === 150_000)).toBe(true);
+    expect(ttsLongBody.lowestEstimatedCostMicros).toBe(150_000);
 
     // Per-megapixel pricing: clarity/clarity-upscaler advertises explicit unit='megapixel' (never flat /image)
     const clarityRoute = getRoute('fal-undisclosed/clarity-clarity-upscaler')!;

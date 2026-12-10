@@ -76,6 +76,7 @@ test('the model catalog filters discovery while model pages preserve every regio
     'All regions',
     'CN',
     'DE',
+    'EU',
     'HK',
     'JP',
     'SG',
