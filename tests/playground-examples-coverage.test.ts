@@ -80,9 +80,9 @@ function primaryOperationForModel(modelId: string): Operation {
   return 'text-to-image';
 }
 
-describe('57-model starter examples coverage & asset verification', () => {
-  it('covers 100% of all 57 catalog models via getPlaygroundExample', () => {
-    expect(catalog.models).toHaveLength(57);
+describe('70-model starter examples coverage & asset verification', () => {
+  it('covers 100% of all 70 catalog models via getPlaygroundExample', () => {
+    expect(catalog.models).toHaveLength(70);
     for (const model of catalog.models) {
       const op = primaryOperationForModel(model.id);
       const example = getPlaygroundExample(model.id, op);
@@ -101,7 +101,7 @@ describe('57-model starter examples coverage & asset verification', () => {
 
   it('passes parseGenerationRequest for every starter entry in playgroundExamples', () => {
     const entries = Object.entries(playgroundExamples);
-    expect(entries.length).toBeGreaterThanOrEqual(57);
+    expect(entries.length).toBeGreaterThanOrEqual(70);
 
     for (const [key, example] of entries) {
       expect(example).toBeDefined();

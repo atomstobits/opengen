@@ -71,6 +71,45 @@ export type AssetOperationShortcut = {
   label: string;
 };
 
+const MINIMAX_TTS_VOICES = [
+  'English_CalmWoman',
+  'English_expressive_narrator',
+  'English_Graceful_Lady',
+  'English_Gentleman',
+  'English_Friendly_Person',
+  'English_Deep_Voice_Man',
+  'English_Bright_Girl',
+  'English_Trustworthy_Man',
+] as const;
+
+const ALIBABA_COSYVOICE_V3_VOICES = [
+  'longanyang',
+  'longanhuan_v3',
+  'longxiaochun_v3',
+  'longxiaoxia_v3',
+  'longhuhu_v3',
+  'longjielidou_v3',
+] as const;
+
+const ELEVENLABS_TTS_VOICES = [
+  'Aria',
+  'Roger',
+  'Sarah',
+  'Laura',
+  'Charlie',
+  'George',
+  'Callum',
+  'River',
+  'Liam',
+  'Charlotte',
+  'Alice',
+  'Matilda',
+  'Will',
+  'Brian',
+  'Daniel',
+  'Lily',
+] as const;
+
 export const TTS_VOICE_PRESETS: Readonly<Record<string, readonly string[]>> = {
   'openai/gpt-4o-mini-tts': [
     'alloy',
@@ -85,16 +124,50 @@ export const TTS_VOICE_PRESETS: Readonly<Record<string, readonly string[]>> = {
     'shimmer',
     'verse',
   ],
-  'minimax/speech-02-hd': [
-    'English_CalmWoman',
-    'English_expressive_narrator',
-    'English_Graceful_Lady',
-    'English_Gentleman',
-    'English_Friendly_Person',
-    'English_Deep_Voice_Man',
-    'English_Bright_Girl',
-    'English_Trustworthy_Man',
+  'minimax/speech-02-hd': MINIMAX_TTS_VOICES,
+  'minimax/speech-2.8-hd': MINIMAX_TTS_VOICES,
+  'minimax/speech-2.8-turbo': MINIMAX_TTS_VOICES,
+  'alibaba/cosyvoice-v3-flash': ALIBABA_COSYVOICE_V3_VOICES,
+  'alibaba/cosyvoice-v3-plus': ALIBABA_COSYVOICE_V3_VOICES,
+  'qwen/qwen3-tts-flash': ['Cherry', 'Serena', 'Ethan', 'Chelsie', 'Momo'],
+  'qwen/qwen3-tts': [
+    'Serena',
+    'Aiden',
+    'Dylan',
+    'Eric',
+    'Ono_anna',
+    'Ryan',
+    'Sohee',
+    'Uncle_fu',
+    'Vivian',
   ],
+  'xai/grok-tts': [
+    'eve',
+    'ara',
+    'rex',
+    'sal',
+    'leo',
+    'atlas',
+    'aurora',
+    'liora',
+    'castor',
+    'naksh',
+  ],
+  'bytedance/seed-tts-3.0': [
+    'stokie_en',
+    'owen_en',
+    'mason_en',
+    'skye_en',
+    'rachel_en',
+    'marcus_en',
+    'nora_en',
+    'ryan_en',
+  ],
+  'elevenlabs/eleven-v4': ELEVENLABS_TTS_VOICES,
+  'elevenlabs/eleven-v4-turbo': ELEVENLABS_TTS_VOICES,
+  'elevenlabs/eleven-v3': ELEVENLABS_TTS_VOICES,
+  'elevenlabs/multilingual-v2': ELEVENLABS_TTS_VOICES,
+  'elevenlabs/turbo-v2.5': ELEVENLABS_TTS_VOICES,
 };
 
 const primary = new Set<ArgumentName>([

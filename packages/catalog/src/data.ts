@@ -19,6 +19,7 @@ const flashCheckedAt = '2026-11-27';
 const phase4CheckedAt = '2026-12-01';
 const happyWanCheckedAt = '2026-12-07';
 const nanoBanana3CheckedAt = '2026-12-09';
+const ttsCatalogCheckedAt = '2026-12-09';
 const source = (url: string, note?: string, checkedOn = checkedAt): Source => ({
   url,
   checkedAt: checkedOn,
@@ -61,6 +62,7 @@ const modelAuthors = {
   'Black Forest Labs': ['bfl'],
   'Clarity AI': [],
   'BRIA AI': [],
+  ElevenLabs: [],
 } as const;
 
 const wanGuide = 'https://help.aliyun.com/en/model-studio/wan3-video-generation-api-reference';
@@ -111,6 +113,40 @@ deployments.push({
     'Singapore API offering. Processing and storage commitments have not been qualified; the API region is not a residency assertion.',
   ),
 });
+deployments.push(
+  {
+    id: 'byteplus-voice-ap-southeast-1',
+    providerId: 'byteplus',
+    name: 'Voice · Singapore',
+    endpointRegion: 'ap-southeast-1',
+    scope: 'undisclosed',
+    processingRegions: null,
+    storageRegions: null,
+    endpointTemplate: 'https://voice.ap-southeast-1.bytepluses.com',
+    credentialEnv: 'BYTEPLUS_VOICE_API_KEY',
+    source: source(
+      'https://docs.byteplus.com/en/docs/byteplusvoice/seed-tts-3-0-http-streaming',
+      'Official Asia Pacific BytePlus Voice API endpoint (voice.ap-southeast-1.bytepluses.com) for Seed TTS 3.0. Processing and storage commitments have not been qualified; the API region is not a residency assertion.',
+      ttsCatalogCheckedAt,
+    ),
+  },
+  {
+    id: 'byteplus-voice-eu-west',
+    providerId: 'byteplus',
+    name: 'Voice · Europe',
+    endpointRegion: 'eu-west',
+    scope: 'undisclosed',
+    processingRegions: null,
+    storageRegions: null,
+    endpointTemplate: 'https://voice.eu-west.bytepluses.com',
+    credentialEnv: 'BYTEPLUS_VOICE_API_KEY',
+    source: source(
+      'https://docs.byteplus.com/en/docs/byteplusvoice/seed-tts-3-0-http-streaming',
+      'Official Europe (EU) BytePlus Voice API endpoint (voice.eu-west.bytepluses.com) for Seed TTS 3.0; subtitle timestamps are unsupported in EU. Processing and storage commitments have not been qualified; the API region is not a residency assertion.',
+      ttsCatalogCheckedAt,
+    ),
+  },
+);
 deployments.push({
   id: 'kling-ap-southeast-1',
   providerId: 'kling',
@@ -803,6 +839,225 @@ const models: Model[] = [
         'https://platform.minimax.io/docs/pricing/overview',
         undefined,
         phase4CheckedAt,
+      ),
+    },
+  ),
+  model(
+    'alibaba/cosyvoice-v3-flash',
+    'Alibaba CosyVoice v3 Flash',
+    'Alibaba',
+    'alibaba-cosyvoice-v3',
+    'audio',
+    'https://www.alibabacloud.com/help/en/model-studio/cosyvoice-v3-flash',
+    'Low-latency multilingual speech synthesis and voice cloning model from Alibaba Tongyi Lab across Singapore and Beijing Model Studio deployments.',
+    {
+      aliases: ['CosyVoice-v3-Flash', 'cosyvoice-v3-flash'],
+      source: source(
+        'https://www.alibabacloud.com/help/en/model-studio/cosyvoice-v3-flash',
+        undefined,
+        ttsCatalogCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'alibaba/cosyvoice-v3-plus',
+    'Alibaba CosyVoice v3 Plus',
+    'Alibaba',
+    'alibaba-cosyvoice-v3',
+    'audio',
+    'https://www.alibabacloud.com/help/en/model-studio/cosyvoice-v3-plus',
+    'Higher-expressiveness multilingual speech synthesis and voice cloning model from Alibaba Tongyi Lab across Singapore and Beijing Model Studio deployments.',
+    {
+      aliases: ['CosyVoice-v3-Plus', 'cosyvoice-v3-plus'],
+      source: source(
+        'https://www.alibabacloud.com/help/en/model-studio/cosyvoice-v3-plus',
+        undefined,
+        ttsCatalogCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'qwen/qwen3-tts-flash',
+    'Qwen3-TTS Flash',
+    'Qwen',
+    'qwen3-tts',
+    'audio',
+    'https://www.alibabacloud.com/help/en/model-studio/qwen-tts-api',
+    'Alibaba Cloud Model Studio hosted Qwen3-TTS Flash non-realtime multilingual text-to-speech model across Singapore and Beijing deployments.',
+    {
+      aliases: ['alibaba/qwen3-tts-flash', 'Qwen3-TTS-Flash'],
+      source: source(
+        'https://www.alibabacloud.com/help/en/model-studio/qwen-tts-api',
+        undefined,
+        ttsCatalogCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'qwen/qwen3-tts',
+    'Qwen3-TTS',
+    'Qwen',
+    'qwen3-tts',
+    'audio',
+    'https://replicate.com/qwen/qwen3-tts',
+    'Open-weights Qwen3-TTS multilingual speech synthesis, voice design, and voice cloning release hosted on Replicate; kept distinct from hosted Qwen3-TTS Flash.',
+    {
+      aliases: ['Qwen3 TTS'],
+      openness: 'open-weights',
+      license: 'Apache-2.0 open-weights; hosted API usage governed by serving provider terms',
+      source: source('https://replicate.com/qwen/qwen3-tts', undefined, ttsCatalogCheckedAt),
+    },
+  ),
+  model(
+    'xai/grok-tts',
+    'Grok TTS',
+    'xAI',
+    'grok-tts',
+    'audio',
+    'https://docs.x.ai/developers/model-capabilities/audio/text-to-speech',
+    'Expressive multilingual text-to-speech synthesis from xAI with inline speech tags and character-based billing across xAI and fal.',
+    {
+      aliases: ['xAI Text to Speech', 'Grok Text to Speech'],
+      source: source(
+        'https://docs.x.ai/developers/model-capabilities/audio/text-to-speech',
+        undefined,
+        ttsCatalogCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'minimax/speech-2.8-hd',
+    'MiniMax Speech 2.8 HD',
+    'MiniMax',
+    'minimax-speech-2.8',
+    'audio',
+    'https://platform.minimax.io/docs/api-reference/speech-t2a-http',
+    'Studio-grade multilingual text-to-speech with native interjection tags across MiniMax, fal, Pika, and Replicate.',
+    {
+      aliases: ['Speech 2.8 HD', 'speech-2.8-hd'],
+      source: source(
+        'https://platform.minimax.io/docs/api-reference/speech-t2a-http',
+        undefined,
+        ttsCatalogCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'minimax/speech-2.8-turbo',
+    'MiniMax Speech 2.8 Turbo',
+    'MiniMax',
+    'minimax-speech-2.8',
+    'audio',
+    'https://platform.minimax.io/docs/api-reference/speech-t2a-http',
+    'Lower-latency, lower-cost Speech 2.8 text-to-speech variant with native interjection tags across MiniMax, fal, Pika, and Replicate.',
+    {
+      aliases: ['Speech 2.8 Turbo', 'speech-2.8-turbo'],
+      source: source(
+        'https://platform.minimax.io/docs/api-reference/speech-t2a-http',
+        undefined,
+        ttsCatalogCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'bytedance/seed-tts-3.0',
+    'Seed TTS 3.0',
+    'ByteDance',
+    'seed-tts-3',
+    'audio',
+    'https://docs.byteplus.com/en/docs/byteplusvoice/seed-tts-3',
+    'Expressive multilingual text-to-speech with 80+ inline audio tags and delivery instructions across BytePlus Voice (Singapore and Europe) and fal.',
+    {
+      aliases: ['dola-seed-tts-3.0', 'BytePlus Seed TTS 3.0'],
+      source: source(
+        'https://docs.byteplus.com/en/docs/byteplusvoice/seed-tts-3',
+        undefined,
+        ttsCatalogCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'elevenlabs/eleven-v4',
+    'Eleven v4',
+    'ElevenLabs',
+    'eleven-v4',
+    'audio',
+    'https://fal.ai/models/elevenlabs/tts/eleven-v4',
+    'ElevenLabs expressive multilingual speech model with inline audio tags, served across Runway, fal, and Pika.',
+    {
+      aliases: ['eleven_v4', 'ElevenLabs v4'],
+      source: source(
+        'https://fal.ai/models/elevenlabs/tts/eleven-v4',
+        undefined,
+        ttsCatalogCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'elevenlabs/eleven-v4-turbo',
+    'Eleven v4 Turbo',
+    'ElevenLabs',
+    'eleven-v4',
+    'audio',
+    'https://fal.ai/models/elevenlabs/tts/eleven-v4-turbo',
+    'Low-latency ElevenLabs Eleven v4 Turbo speech model with inline audio tags, served across Runway, fal, and Pika.',
+    {
+      aliases: ['eleven_v4_turbo', 'ElevenLabs v4 Turbo'],
+      source: source(
+        'https://fal.ai/models/elevenlabs/tts/eleven-v4-turbo',
+        undefined,
+        ttsCatalogCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'elevenlabs/eleven-v3',
+    'Eleven v3',
+    'ElevenLabs',
+    'eleven-v3',
+    'audio',
+    'https://fal.ai/models/fal-ai/elevenlabs/tts/eleven-v3',
+    'ElevenLabs Eleven v3 expressive speech synthesis model with inline audio tags, served across fal and Runway.',
+    {
+      aliases: ['eleven_v3', 'ElevenLabs v3'],
+      source: source(
+        'https://fal.ai/models/fal-ai/elevenlabs/tts/eleven-v3',
+        undefined,
+        ttsCatalogCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'elevenlabs/multilingual-v2',
+    'Eleven Multilingual v2',
+    'ElevenLabs',
+    'eleven-v2',
+    'audio',
+    'https://fal.ai/models/fal-ai/elevenlabs/tts/multilingual-v2',
+    'ElevenLabs Multilingual v2 lifelike multilingual text-to-speech model, served across fal, Pika, and Runway.',
+    {
+      aliases: ['eleven_multilingual_v2', 'ElevenLabs Multilingual v2'],
+      source: source(
+        'https://fal.ai/models/fal-ai/elevenlabs/tts/multilingual-v2',
+        undefined,
+        ttsCatalogCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'elevenlabs/turbo-v2.5',
+    'Eleven Turbo v2.5',
+    'ElevenLabs',
+    'eleven-v2',
+    'audio',
+    'https://fal.ai/models/fal-ai/elevenlabs/tts/turbo-v2.5',
+    'ElevenLabs Turbo v2.5 fast multilingual text-to-speech model, served across fal and Pika.',
+    {
+      aliases: ['eleven_turbo_v2_5', 'ElevenLabs Turbo v2.5'],
+      source: source(
+        'https://fal.ai/models/fal-ai/elevenlabs/tts/turbo-v2.5',
+        undefined,
+        ttsCatalogCheckedAt,
       ),
     },
   ),
@@ -3746,6 +4001,870 @@ route(
       'https://fal.ai/models/fal-ai/minimax/speech-02-hd',
       'Published fal list tariff: $0.10 per 1,000 characters. Live billing reconciliation remains unverified.',
       phase4CheckedAt,
+    ),
+  },
+);
+
+// === Alibaba CosyVoice v3 (Singapore International vs China Beijing) ===
+const alibabaModelPricingUrl = 'https://www.alibabacloud.com/help/en/model-studio/model-pricing';
+const alibabaCosyVoiceHttpUrl =
+  'https://www.alibabacloud.com/help/en/model-studio/cosyvoice-tts-http-api';
+const alibabaQwenTtsApiUrl = 'https://www.alibabacloud.com/help/en/model-studio/qwen-tts-api';
+
+for (const region of regionalDefinitions.filter(
+  (entry) => entry.code === 'ap-southeast-1' || entry.code === 'cn-beijing',
+)) {
+  const sg = region.code === 'ap-southeast-1';
+  route(
+    'alibaba/cosyvoice-v3-flash',
+    `alibaba-model-studio-${region.code}`,
+    'cosyvoice-v3-flash',
+    alibabaCosyVoiceHttpUrl,
+    ['text-to-speech'],
+    [],
+    [],
+    {
+      status: 'documented',
+      providerModelName: 'CosyVoice-v3-Flash',
+      rates: [
+        {
+          resolution: '',
+          operation: 'text-to-speech',
+          unit: 'character-1k',
+          usdMicros: sg ? 13_000 : 14_335,
+          note: sg
+            ? 'Published Alibaba Cloud Model Studio Singapore International tariff ($0.13 / 10,000 characters = $0.013 / 1,000 characters).'
+            : 'Published Alibaba Cloud Model Studio China (Beijing) tariff ($0.14335 / 10,000 characters = $0.014335 / 1,000 characters).',
+        },
+      ],
+      source: source(
+        'https://www.alibabacloud.com/help/en/model-studio/cosyvoice-v3-flash',
+        `Documented Alibaba Cloud Model Studio ${region.name} CosyVoice-v3-Flash endpoint. Live execution remains unverified.`,
+        ttsCatalogCheckedAt,
+      ),
+      pricingSource: source(
+        alibabaModelPricingUrl,
+        sg
+          ? 'Published Model Studio Singapore International tariff: $0.13 per 10,000 input characters ($0.013 / 1,000 characters). Live billing reconciliation remains unverified.'
+          : 'Published Model Studio China (Beijing) tariff: $0.14335 per 10,000 input characters ($0.014335 / 1,000 characters). Live billing reconciliation remains unverified.',
+        ttsCatalogCheckedAt,
+      ),
+    },
+  );
+  route(
+    'alibaba/cosyvoice-v3-plus',
+    `alibaba-model-studio-${region.code}`,
+    'cosyvoice-v3-plus',
+    alibabaCosyVoiceHttpUrl,
+    ['text-to-speech'],
+    [],
+    [],
+    {
+      status: 'documented',
+      providerModelName: 'CosyVoice-v3-Plus',
+      rates: [
+        {
+          resolution: '',
+          operation: 'text-to-speech',
+          unit: 'character-1k',
+          usdMicros: sg ? 26_000 : 28_671,
+          note: sg
+            ? 'Published Alibaba Cloud Model Studio Singapore International tariff ($0.26 / 10,000 characters = $0.026 / 1,000 characters).'
+            : 'Published Alibaba Cloud Model Studio China (Beijing) tariff ($0.286706 / 10,000 characters = $0.0286706 / 1,000 characters; rounded upward to 28,671 micro-USD).',
+        },
+      ],
+      source: source(
+        'https://www.alibabacloud.com/help/en/model-studio/cosyvoice-v3-plus',
+        `Documented Alibaba Cloud Model Studio ${region.name} CosyVoice-v3-Plus endpoint. Live execution remains unverified.`,
+        ttsCatalogCheckedAt,
+      ),
+      pricingSource: source(
+        alibabaModelPricingUrl,
+        sg
+          ? 'Published Model Studio Singapore International tariff: $0.26 per 10,000 input characters ($0.026 / 1,000 characters). Live billing reconciliation remains unverified.'
+          : 'Published Model Studio China (Beijing) tariff: $0.286706 per 10,000 input characters ($0.0286706 / 1,000 characters, rounded upward to integer micro-USD $0.028671). Live billing reconciliation remains unverified.',
+        ttsCatalogCheckedAt,
+      ),
+    },
+  );
+  route(
+    'qwen/qwen3-tts-flash',
+    `alibaba-model-studio-${region.code}`,
+    'qwen3-tts-flash',
+    alibabaQwenTtsApiUrl,
+    ['text-to-speech'],
+    [],
+    [],
+    {
+      status: 'documented',
+      providerModelName: 'Qwen3-TTS-Flash',
+      rates: [
+        {
+          resolution: '',
+          operation: 'text-to-speech',
+          unit: 'character-1k',
+          usdMicros: sg ? 10_000 : 11_469,
+          note: sg
+            ? 'Published Alibaba Cloud Model Studio Singapore International tariff ($0.10 / 10,000 characters = $0.01 / 1,000 characters).'
+            : 'Published Alibaba Cloud Model Studio China (Beijing) tariff ($0.114682 / 10,000 characters = $0.0114682 / 1,000 characters; rounded upward to 11,469 micro-USD).',
+        },
+      ],
+      source: source(
+        alibabaQwenTtsApiUrl,
+        `Documented Alibaba Cloud Model Studio ${region.name} Qwen3-TTS-Flash HTTP API. Live execution remains unverified.`,
+        ttsCatalogCheckedAt,
+      ),
+      pricingSource: source(
+        alibabaModelPricingUrl,
+        sg
+          ? 'Published Model Studio Singapore International tariff: $0.10 per 10,000 input characters ($0.01 / 1,000 characters). Live billing reconciliation remains unverified.'
+          : 'Published Model Studio China (Beijing) tariff: $0.114682 per 10,000 input characters ($0.0114682 / 1,000 characters, rounded upward to integer micro-USD $0.011469). Live billing reconciliation remains unverified.',
+        ttsCatalogCheckedAt,
+      ),
+    },
+  );
+}
+
+// === Qwen3-TTS open-weights on Replicate ===
+route(
+  'qwen/qwen3-tts',
+  'replicate-undisclosed',
+  'qwen/qwen3-tts',
+  'https://replicate.com/qwen/qwen3-tts',
+  ['text-to-speech'],
+  [],
+  [],
+  {
+    status: 'documented',
+    providerModelName: 'Qwen3-TTS',
+    rates: [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 20_000,
+        note: 'Published Replicate Qwen3-TTS tariff ($0.02 / 1,000 input characters).',
+      },
+    ],
+    source: source(
+      'https://replicate.com/qwen/qwen3-tts',
+      'Documented Replicate open-weights Qwen3-TTS deployment (custom_voice, voice_clone, voice_design). Live execution remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+    pricingSource: source(
+      'https://replicate.com/qwen/qwen3-tts',
+      'Published Replicate per-unit tariff: $0.02 per 1,000 input characters. Live billing reconciliation remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+  },
+);
+
+// === xAI Grok TTS (Official xAI vs fal) ===
+route(
+  'xai/grok-tts',
+  'xai-undisclosed',
+  'grok-tts',
+  'https://docs.x.ai/developers/model-capabilities/audio/text-to-speech',
+  ['text-to-speech'],
+  [],
+  [],
+  {
+    status: 'documented',
+    providerModelName: 'Grok TTS',
+    rates: [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 15_000,
+        note: 'Published xAI Text to Speech tariff ($15.00 / 1M characters = $0.015 / 1,000 characters).',
+      },
+    ],
+    source: source(
+      'https://docs.x.ai/developers/model-capabilities/audio/text-to-speech',
+      'Documented xAI POST /v1/tts endpoint (up to 60,000 characters per request). Live execution remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+    pricingSource: source(
+      'https://docs.x.ai/developers/pricing',
+      'Published xAI Voice API Text to Speech tariff: $15.00 per 1M characters ($0.015 / 1,000 characters). Live billing reconciliation remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+  },
+);
+
+route(
+  'xai/grok-tts',
+  'fal-undisclosed',
+  'xai/tts/v1',
+  'https://fal.ai/models/xai/tts/v1',
+  ['text-to-speech'],
+  [],
+  [],
+  {
+    status: 'documented',
+    providerModelName: 'xAI TTS v1',
+    rates: [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 15_000,
+        note: 'Published fal xAI TTS tariff ($0.015 / 1,000 characters).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/xai/tts/v1',
+      'Documented fal partner xAI TTS v1 endpoint (up to 15,000 characters per request). Live execution remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/xai/tts/v1',
+      'Published fal list tariff: $0.015 per 1,000 characters. Live billing reconciliation remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+  },
+);
+
+// === MiniMax Speech 2.8 HD & Turbo (MiniMax, fal, Pika, Replicate) ===
+const minimaxT2aDocsUrl = 'https://platform.minimax.io/docs/api-reference/speech-t2a-http';
+const minimaxPricingUrl = 'https://platform.minimax.io/docs/pricing/overview';
+
+for (const [modelId, label, upstream, officialMicros, pikaMicros] of [
+  ['minimax/speech-2.8-hd', 'MiniMax Speech 2.8 HD', 'speech-2.8-hd', 100_000, 85_000],
+  ['minimax/speech-2.8-turbo', 'MiniMax Speech 2.8 Turbo', 'speech-2.8-turbo', 60_000, 51_000],
+] as const) {
+  const officialPer1k = officialMicros === 100_000 ? '$0.10' : '$0.06';
+  const officialPer1M = officialMicros === 100_000 ? '$100' : '$60';
+  const pikaPer1k = pikaMicros === 85_000 ? '$0.085' : '$0.051';
+  const pikaSlug = `minimax/minimax-${upstream}/text-to-speech`;
+
+  route(modelId, 'minimax-undisclosed', upstream, minimaxT2aDocsUrl, ['text-to-speech'], [], [], {
+    status: 'documented',
+    providerModelName: label,
+    rates: [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: officialMicros,
+        note: `Published MiniMax ${label} tariff (${officialPer1M} / 1M characters = ${officialPer1k} / 1,000 characters).`,
+      },
+    ],
+    source: source(
+      minimaxT2aDocsUrl,
+      `Documented MiniMax ${label} HTTP T2A (/v1/t2a_v2) endpoint. Live execution remains unverified.`,
+      ttsCatalogCheckedAt,
+    ),
+    pricingSource: source(
+      minimaxPricingUrl,
+      `Published MiniMax ${label} list tariff: ${officialPer1M} / 1M characters (${officialPer1k} / 1,000 characters). Live billing reconciliation remains unverified.`,
+      ttsCatalogCheckedAt,
+    ),
+  });
+
+  route(
+    modelId,
+    'fal-undisclosed',
+    `fal-ai/minimax/${upstream}`,
+    `https://fal.ai/models/fal-ai/minimax/${upstream}`,
+    ['text-to-speech'],
+    [],
+    [],
+    {
+      status: 'documented',
+      providerModelName: label,
+      rates: [
+        {
+          resolution: '',
+          operation: 'text-to-speech',
+          unit: 'character-1k',
+          usdMicros: officialMicros,
+          note: `Published fal ${label} tariff (${officialPer1k} / 1,000 characters).`,
+        },
+      ],
+      source: source(
+        `https://fal.ai/models/fal-ai/minimax/${upstream}`,
+        `Documented fal partner ${label} endpoint. Live execution remains unverified.`,
+        ttsCatalogCheckedAt,
+      ),
+      pricingSource: source(
+        `https://fal.ai/models/fal-ai/minimax/${upstream}`,
+        `Published fal list tariff: ${officialPer1k} per 1,000 characters. Live billing reconciliation remains unverified.`,
+        ttsCatalogCheckedAt,
+      ),
+    },
+  );
+
+  route(
+    modelId,
+    'pika-undisclosed',
+    pikaSlug,
+    `https://dev.pika.art/models/${pikaSlug}`,
+    ['text-to-speech'],
+    [],
+    [],
+    {
+      status: 'documented',
+      providerModelName: label,
+      rates: [
+        {
+          resolution: '',
+          operation: 'text-to-speech',
+          unit: 'character-1k',
+          usdMicros: pikaMicros,
+          note: `Published Pika ${label} tariff (${pikaPer1k} / 1,000 characters).`,
+        },
+      ],
+      source: source(
+        `https://dev.pika.art/models/${pikaSlug}`,
+        `Documented Pika async ${label} endpoint. Live execution remains unverified.`,
+        ttsCatalogCheckedAt,
+      ),
+      pricingSource: source(
+        `https://dev.pika.art/models/${pikaSlug}/pricing`,
+        `Published Pika list tariff: ${pikaPer1k} per 1,000 characters. Live billing reconciliation remains unverified.`,
+        ttsCatalogCheckedAt,
+      ),
+    },
+  );
+
+  route(
+    modelId,
+    'replicate-undisclosed',
+    `minimax/${upstream}`,
+    `https://replicate.com/minimax/${upstream}`,
+    ['text-to-speech'],
+    [],
+    [],
+    {
+      status: 'documented',
+      providerModelName: label,
+      rates: [
+        {
+          resolution: '',
+          operation: 'text-to-speech',
+          unit: 'character-1k',
+          usdMicros: officialMicros,
+          note: `Published Replicate ${label} tariff (${officialPer1k} / 1,000 input characters; labeled input tokens in Replicate billing metadata).`,
+        },
+      ],
+      source: source(
+        `https://replicate.com/minimax/${upstream}`,
+        `Documented Replicate ${label} partner endpoint. Live execution remains unverified.`,
+        ttsCatalogCheckedAt,
+      ),
+      pricingSource: source(
+        `https://replicate.com/minimax/${upstream}`,
+        `Published Replicate list tariff: ${officialPer1k} per 1,000 input characters (metered via MiniMax character units, displayed as input tokens on Replicate). Live billing reconciliation remains unverified.`,
+        ttsCatalogCheckedAt,
+      ),
+    },
+  );
+}
+
+// === ByteDance Seed TTS 3.0 (BytePlus Voice SG & EU + fal) ===
+const byteplusSeedTtsHttpUrl =
+  'https://docs.byteplus.com/en/docs/byteplusvoice/seed-tts-3-0-http-streaming';
+const byteplusTtsBillingUrl = 'https://docs.byteplus.com/en/docs/byteplusvoice/TTS_Billing';
+
+for (const [deploymentId, regionName] of [
+  ['byteplus-voice-ap-southeast-1', 'Asia Pacific (Singapore)'],
+  ['byteplus-voice-eu-west', 'Europe (EU)'],
+] as const) {
+  route(
+    'bytedance/seed-tts-3.0',
+    deploymentId,
+    'dola-seed-tts-3.0',
+    byteplusSeedTtsHttpUrl,
+    ['text-to-speech'],
+    [],
+    [],
+    {
+      status: 'documented',
+      providerModelName: 'Seed TTS 3.0',
+      rates: [
+        {
+          resolution: '',
+          operation: 'text-to-speech',
+          unit: 'character-1k',
+          usdMicros: 20_000,
+          note: 'Published BytePlus Voice TTS 3.0 pay-as-you-go tariff ($20 / 1M characters = $0.02 / 1,000 characters; Chinese characters count as 2 characters).',
+        },
+      ],
+      source: source(
+        byteplusSeedTtsHttpUrl,
+        `Documented BytePlus Voice ${regionName} Seed TTS 3.0 HTTP streaming endpoint (POST /api/v3/text-to-speech/{voice_id}/streaming). Live execution remains unverified.`,
+        ttsCatalogCheckedAt,
+      ),
+      pricingSource: source(
+        byteplusTtsBillingUrl,
+        'Published BytePlus Voice TTS 3.0 pay-as-you-go tariff: $20 per 1M characters ($0.02 / 1,000 characters); Chinese characters count as 2 characters and inline audio tags are billed. Live billing reconciliation remains unverified.',
+        ttsCatalogCheckedAt,
+      ),
+    },
+  );
+}
+
+route(
+  'bytedance/seed-tts-3.0',
+  'fal-undisclosed',
+  'bytedance/seed-tts/v3',
+  'https://fal.ai/models/bytedance/seed-tts/v3',
+  ['text-to-speech'],
+  [],
+  [],
+  {
+    status: 'documented',
+    providerModelName: 'Seed TTS 3.0',
+    rates: [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 20_000,
+        note: 'Published fal Seed TTS 3.0 tariff ($0.02 / 1,000 input characters).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/bytedance/seed-tts/v3',
+      'Documented fal partner ByteDance Seed TTS 3.0 endpoint. Live execution remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/bytedance/seed-tts/v3',
+      'Published fal list tariff: $0.02 per 1,000 input text characters. Live billing reconciliation remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+  },
+);
+
+// === ElevenLabs across Runway, fal, and Pika ===
+route(
+  'elevenlabs/eleven-v4',
+  'runway-undisclosed',
+  'eleven_v4',
+  runwayModelsUrl,
+  ['text-to-speech'],
+  [],
+  [],
+  {
+    status: 'documented',
+    providerModelName: 'Eleven v4',
+    rates: [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 50_000,
+        note: 'Published Runway Dev tariff: 5 credits / 1,000 characters ($0.05 / 1,000 characters at $0.01/credit; 1-credit minimum per generation).',
+      },
+    ],
+    source: source(
+      runwayModelsUrl,
+      'Documented Runway Dev POST /v1/text_to_speech Eleven v4 route (up to 2,500 characters per request). Live execution remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+    pricingSource: source(
+      runwayPricingUrl,
+      'Published Runway Dev Audio Generation Pricing: 5 credits per 1,000 characters ($0.05 / 1,000 characters, minimum 1 credit; post-Oct 12, 2026 standard rate). Live billing reconciliation remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+  },
+);
+
+route(
+  'elevenlabs/eleven-v4',
+  'fal-undisclosed',
+  'elevenlabs/tts/eleven-v4',
+  'https://fal.ai/models/elevenlabs/tts/eleven-v4',
+  ['text-to-speech'],
+  [],
+  [],
+  {
+    status: 'documented',
+    providerModelName: 'Eleven v4',
+    rates: [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 80_000,
+        note: 'Published fal Eleven v4 tariff ($0.08 / 1,000 characters).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/elevenlabs/tts/eleven-v4',
+      'Documented fal partner Eleven v4 endpoint (up to 5,000 characters per request). Live execution remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/elevenlabs/tts/eleven-v4',
+      'Published fal list tariff: $0.08 per 1,000 characters. Live billing reconciliation remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+  },
+);
+
+route(
+  'elevenlabs/eleven-v4',
+  'pika-undisclosed',
+  'elevenlabs/eleven-v4/text-to-speech',
+  'https://dev.pika.art/models/elevenlabs/eleven-v4/text-to-speech',
+  ['text-to-speech'],
+  [],
+  [],
+  {
+    status: 'documented',
+    providerModelName: 'Eleven v4',
+    rates: [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 84_000,
+        note: 'Published Pika Eleven v4 tariff ($0.084 / 1,000 characters).',
+      },
+    ],
+    source: source(
+      'https://dev.pika.art/models/elevenlabs/eleven-v4/text-to-speech',
+      'Documented Pika async Eleven v4 endpoint (up to 10,000 characters per request). Live execution remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+    pricingSource: source(
+      'https://dev.pika.art/models/elevenlabs/eleven-v4/text-to-speech/pricing',
+      'Published Pika list tariff: $0.084 per 1,000 characters. Live billing reconciliation remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+  },
+);
+
+route(
+  'elevenlabs/eleven-v4-turbo',
+  'runway-undisclosed',
+  'eleven_v4_turbo',
+  runwayModelsUrl,
+  ['text-to-speech'],
+  [],
+  [],
+  {
+    status: 'documented',
+    providerModelName: 'Eleven v4 Turbo',
+    rates: [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 30_000,
+        note: 'Published Runway Dev tariff: 3 credits / 1,000 characters ($0.03 / 1,000 characters at $0.01/credit; 1-credit minimum per generation).',
+      },
+    ],
+    source: source(
+      runwayModelsUrl,
+      'Documented Runway Dev POST /v1/text_to_speech Eleven v4 Turbo route (up to 2,500 characters per request). Live execution remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+    pricingSource: source(
+      runwayPricingUrl,
+      'Published Runway Dev Audio Generation Pricing: 3 credits per 1,000 characters ($0.03 / 1,000 characters, minimum 1 credit). Live billing reconciliation remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+  },
+);
+
+route(
+  'elevenlabs/eleven-v4-turbo',
+  'fal-undisclosed',
+  'elevenlabs/tts/eleven-v4-turbo',
+  'https://fal.ai/models/elevenlabs/tts/eleven-v4-turbo',
+  ['text-to-speech'],
+  [],
+  [],
+  {
+    status: 'documented',
+    providerModelName: 'Eleven v4 Turbo',
+    rates: [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 40_000,
+        note: 'Published fal Eleven v4 Turbo tariff ($0.04 / 1,000 characters).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/elevenlabs/tts/eleven-v4-turbo',
+      'Documented fal partner Eleven v4 Turbo endpoint (up to 5,000 characters per request). Live execution remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/elevenlabs/tts/eleven-v4-turbo',
+      'Published fal list tariff: $0.04 per 1,000 characters. Live billing reconciliation remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+  },
+);
+
+route(
+  'elevenlabs/eleven-v4-turbo',
+  'pika-undisclosed',
+  'elevenlabs/eleven-v4-turbo/text-to-speech',
+  'https://dev.pika.art/models/elevenlabs/eleven-v4-turbo/text-to-speech',
+  ['text-to-speech'],
+  [],
+  [],
+  {
+    status: 'documented',
+    providerModelName: 'Eleven v4 Turbo',
+    rates: [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 42_000,
+        note: 'Published Pika Eleven v4 Turbo tariff ($0.042 / 1,000 characters).',
+      },
+    ],
+    source: source(
+      'https://dev.pika.art/models/elevenlabs/eleven-v4-turbo/text-to-speech',
+      'Documented Pika async Eleven v4 Turbo endpoint (up to 10,000 characters per request). Live execution remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+    pricingSource: source(
+      'https://dev.pika.art/models/elevenlabs/eleven-v4-turbo/text-to-speech/pricing',
+      'Published Pika list tariff: $0.042 per 1,000 characters. Live billing reconciliation remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+  },
+);
+
+route(
+  'elevenlabs/eleven-v3',
+  'fal-undisclosed',
+  'fal-ai/elevenlabs/tts/eleven-v3',
+  'https://fal.ai/models/fal-ai/elevenlabs/tts/eleven-v3',
+  ['text-to-speech'],
+  [],
+  [],
+  {
+    status: 'documented',
+    providerModelName: 'Eleven v3',
+    rates: [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 100_000,
+        note: 'Published fal Eleven v3 tariff ($0.10 / 1,000 characters).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/fal-ai/elevenlabs/tts/eleven-v3',
+      'Documented fal partner Eleven v3 endpoint (up to 5,000 characters per request). Live execution remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/fal-ai/elevenlabs/tts/eleven-v3',
+      'Published fal list tariff: $0.10 per 1,000 characters. Live billing reconciliation remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+  },
+);
+
+route(
+  'elevenlabs/eleven-v3',
+  'runway-undisclosed',
+  'eleven_v3',
+  runwayModelsUrl,
+  ['text-to-speech'],
+  [],
+  [],
+  {
+    status: 'documented',
+    providerModelName: 'Eleven v3',
+    rates: [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 200_000,
+        note: 'Published Runway Dev tariff: 1 credit / 50 characters ($0.20 / 1,000 characters at $0.01/credit; 1-credit minimum).',
+      },
+    ],
+    source: source(
+      runwayModelsUrl,
+      'Documented Runway Dev POST /v1/text_to_speech Eleven v3 route. Live execution remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+    pricingSource: source(
+      runwayPricingUrl,
+      'Published Runway Dev Audio Generation Pricing: 1 credit per 50 characters ($0.20 / 1,000 characters, minimum 1 credit). Live billing reconciliation remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+  },
+);
+
+route(
+  'elevenlabs/multilingual-v2',
+  'fal-undisclosed',
+  'fal-ai/elevenlabs/tts/multilingual-v2',
+  'https://fal.ai/models/fal-ai/elevenlabs/tts/multilingual-v2',
+  ['text-to-speech'],
+  [],
+  [],
+  {
+    status: 'documented',
+    providerModelName: 'Eleven Multilingual v2',
+    rates: [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 100_000,
+        note: 'Published fal Eleven Multilingual v2 tariff ($0.10 / 1,000 characters).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/fal-ai/elevenlabs/tts/multilingual-v2',
+      'Documented fal partner Eleven Multilingual v2 endpoint. Live execution remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/fal-ai/elevenlabs/tts/multilingual-v2',
+      'Published fal list tariff: $0.10 per 1,000 characters. Live billing reconciliation remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+  },
+);
+
+route(
+  'elevenlabs/multilingual-v2',
+  'pika-undisclosed',
+  'elevenlabs/eleven-multilingual-v2/text-to-speech',
+  'https://dev.pika.art/models/elevenlabs/eleven-multilingual-v2/text-to-speech',
+  ['text-to-speech'],
+  [],
+  [],
+  {
+    status: 'documented',
+    providerModelName: 'Eleven Multilingual v2',
+    rates: [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 105_000,
+        note: 'Published Pika Eleven Multilingual v2 tariff ($0.105 / 1,000 characters).',
+      },
+    ],
+    source: source(
+      'https://dev.pika.art/models/elevenlabs/eleven-multilingual-v2/text-to-speech',
+      'Documented Pika async Eleven Multilingual v2 endpoint. Live execution remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+    pricingSource: source(
+      'https://dev.pika.art/models/elevenlabs/eleven-multilingual-v2/text-to-speech/pricing',
+      'Published Pika list tariff: $0.105 per 1,000 characters. Live billing reconciliation remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+  },
+);
+
+route(
+  'elevenlabs/multilingual-v2',
+  'runway-undisclosed',
+  'eleven_multilingual_v2',
+  runwayModelsUrl,
+  ['text-to-speech'],
+  [],
+  [],
+  {
+    status: 'documented',
+    providerModelName: 'Eleven Multilingual v2',
+    rates: [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 200_000,
+        note: 'Published Runway Dev tariff: 1 credit / 50 characters ($0.20 / 1,000 characters at $0.01/credit).',
+      },
+    ],
+    source: source(
+      runwayModelsUrl,
+      'Documented Runway Dev POST /v1/text_to_speech Eleven Multilingual v2 route. Live execution remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+    pricingSource: source(
+      runwayPricingUrl,
+      'Published Runway Dev Audio Generation Pricing: 1 credit per 50 characters ($0.20 / 1,000 characters). Live billing reconciliation remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+  },
+);
+
+route(
+  'elevenlabs/turbo-v2.5',
+  'fal-undisclosed',
+  'fal-ai/elevenlabs/tts/turbo-v2.5',
+  'https://fal.ai/models/fal-ai/elevenlabs/tts/turbo-v2.5',
+  ['text-to-speech'],
+  [],
+  [],
+  {
+    status: 'documented',
+    providerModelName: 'Eleven Turbo v2.5',
+    rates: [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 50_000,
+        note: 'Published fal Eleven Turbo v2.5 tariff ($0.05 / 1,000 characters).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/fal-ai/elevenlabs/tts/turbo-v2.5',
+      'Documented fal partner Eleven Turbo v2.5 endpoint. Live execution remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/fal-ai/elevenlabs/tts/turbo-v2.5',
+      'Published fal list tariff: $0.05 per 1,000 characters. Live billing reconciliation remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+  },
+);
+
+route(
+  'elevenlabs/turbo-v2.5',
+  'pika-undisclosed',
+  'elevenlabs/eleven-turbo-v2-5/text-to-speech',
+  'https://dev.pika.art/models/elevenlabs/eleven-turbo-v2-5/text-to-speech',
+  ['text-to-speech'],
+  [],
+  [],
+  {
+    status: 'documented',
+    providerModelName: 'Eleven Turbo v2.5',
+    rates: [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 53_000,
+        note: 'Published Pika Eleven Turbo v2.5 tariff ($0.053 / 1,000 characters).',
+      },
+    ],
+    source: source(
+      'https://dev.pika.art/models/elevenlabs/eleven-turbo-v2-5/text-to-speech',
+      'Documented Pika async Eleven Turbo v2.5 endpoint. Live execution remains unverified.',
+      ttsCatalogCheckedAt,
+    ),
+    pricingSource: source(
+      'https://dev.pika.art/models/elevenlabs/eleven-turbo-v2-5/text-to-speech/pricing',
+      'Published Pika list tariff: $0.053 per 1,000 characters. Live billing reconciliation remains unverified.',
+      ttsCatalogCheckedAt,
     ),
   },
 );

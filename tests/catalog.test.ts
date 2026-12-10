@@ -62,8 +62,8 @@ describe('source-backed catalog', () => {
         }),
       ]),
     );
-    expect(catalog.models).toHaveLength(57);
-    expect(catalog.routes).toHaveLength(195);
+    expect(catalog.models).toHaveLength(70);
+    expect(catalog.routes).toHaveLength(228);
   });
   it('resolves Omni Flash as a search alias without creating duplicate live releases', () => {
     expect(searchCatalog('Gemini Omni Flash').map((model) => model.id)).toEqual([
@@ -163,12 +163,24 @@ describe('source-backed catalog', () => {
         model.authorProviderIds.includes(deployments.get(route.deploymentId)?.providerId ?? ''),
       );
     });
-    // Every closed model must carry at least one official route; only open-weights models without an onboarded author host lack one.
-    expect(missingOfficial.filter((model) => model.openness === 'closed')).toEqual([]);
+    // Every closed model whose author is an onboarded serving provider must carry at least one official route.
+    // Open-weights models without an author host (qwen/image-2.1, clarity, bria, qwen/qwen3-tts) and
+    // partner-only closed models whose author provider is not yet onboarded (elevenlabs/*) are listed explicitly.
+    expect(
+      missingOfficial.filter(
+        (model) => model.openness === 'closed' && model.authorProviderIds.length > 0,
+      ),
+    ).toEqual([]);
     expect(missingOfficial.map((model) => model.id)).toEqual([
       'qwen/image-2.1',
       'clarity/clarity-upscaler',
       'bria/remove-background',
+      'qwen/qwen3-tts',
+      'elevenlabs/eleven-v4',
+      'elevenlabs/eleven-v4-turbo',
+      'elevenlabs/eleven-v3',
+      'elevenlabs/multilingual-v2',
+      'elevenlabs/turbo-v2.5',
     ]);
 
     expect(getModelRoutes('kling/kling-4.0')[0]).toMatchObject({

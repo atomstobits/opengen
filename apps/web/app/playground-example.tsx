@@ -1173,6 +1173,170 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       notes:
         'Documented route (`adapter: null`). Load this MiniMax Speech-02 HD preset to test voice and speed controls.',
     },
+    'alibaba/cosyvoice-v3-flash:text-to-speech': {
+      title: 'Low-latency multilingual product narration',
+      settings: 'MP3 · Voice: longanyang · Speed 1.0× · Documented route',
+      input: {
+        prompt:
+          'Welcome to the daily product briefing. Compare Singapore and Beijing Model Studio routes before submitting your batch.',
+        voice: 'longanyang',
+        speed: 1,
+        outputFormat: 'mp3',
+      },
+      notes:
+        'Documented Alibaba Cloud Model Studio CosyVoice v3 Flash preset (`adapter: null`) comparing Singapore ($0.013/1k) and Beijing ($0.014335/1k).',
+    },
+    'alibaba/cosyvoice-v3-plus:text-to-speech': {
+      title: 'High-expressiveness brand storytelling',
+      settings: 'MP3 · Voice: longxiaochun_v3 · Speed 1.0× · Documented route',
+      input: {
+        prompt:
+          'Crafted for studio-grade narration and expressive prosody across English and Mandarin scripts.',
+        voice: 'longxiaochun_v3',
+        speed: 1,
+        outputFormat: 'mp3',
+      },
+      notes:
+        'Documented Alibaba Cloud Model Studio CosyVoice v3 Plus preset (`adapter: null`) comparing Singapore ($0.026/1k) and Beijing ($0.028671/1k).',
+    },
+    'qwen/qwen3-tts-flash:text-to-speech': {
+      title: 'Fast short-form Qwen3-TTS Flash read',
+      settings: 'WAV · Voice: Cherry · Documented route',
+      input: {
+        prompt:
+          'Quick status update: your synthesis job is queued on the lowest-cost regional endpoint.',
+        voice: 'Cherry',
+      },
+      notes:
+        'Documented Alibaba Cloud Model Studio Qwen3-TTS Flash preset (`adapter: null`, 600-character limit) comparing Singapore ($0.01/1k) and Beijing ($0.011469/1k).',
+    },
+    'qwen/qwen3-tts:text-to-speech': {
+      title: 'Open-weights Qwen3-TTS style-directed narration',
+      settings: 'Voice: Serena · Style instruction · Documented route',
+      input: {
+        prompt:
+          'Open-weights Qwen3-TTS brings customizable voice synthesis and style direction to transparent per-character pricing.',
+        voice: 'Serena',
+        systemPrompt: 'Speak warmly and clearly with calm conversational pacing.',
+      },
+      notes:
+        'Documented Replicate open-weights Qwen3-TTS preset (`adapter: null`, $0.02/1k input characters).',
+    },
+    'xai/grok-tts:text-to-speech': {
+      title: 'Expressive xAI Grok TTS announcement',
+      settings: 'MP3 · Voice: eve · Speed 1.0× · Documented route',
+      input: {
+        prompt:
+          'Good morning! Every speech route now reports exact per-character list pricing before you submit a single request.',
+        voice: 'eve',
+        speed: 1,
+        outputFormat: 'mp3',
+      },
+      notes:
+        'Documented xAI Grok TTS preset (`adapter: null`) comparing official xAI and fal ($0.015/1k characters on both).',
+    },
+    'minimax/speech-2.8-hd:text-to-speech': {
+      title: 'MiniMax Speech 2.8 HD studio voiceover',
+      settings: 'MP3 · Voice: English_expressive_narrator · Speed 1.0× · Documented route',
+      input: {
+        prompt:
+          'From concept to final cut, compare MiniMax, fal, Pika, and Replicate side by side on the exact same Speech 2.8 HD model.',
+        voice: 'English_expressive_narrator',
+        speed: 1,
+        outputFormat: 'mp3',
+      },
+      notes:
+        'Documented MiniMax Speech 2.8 HD preset (`adapter: null`) comparing Pika ($0.085/1k) against MiniMax, fal, and Replicate ($0.10/1k).',
+    },
+    'minimax/speech-2.8-turbo:text-to-speech': {
+      title: 'MiniMax Speech 2.8 Turbo fast narration',
+      settings: 'MP3 · Voice: English_CalmWoman · Speed 1.0× · Documented route',
+      input: {
+        prompt:
+          'High-throughput voice synthesis built for responsive interactive agents and rapid iteration.',
+        voice: 'English_CalmWoman',
+        speed: 1,
+        outputFormat: 'mp3',
+      },
+      notes:
+        'Documented MiniMax Speech 2.8 Turbo preset (`adapter: null`) comparing Pika ($0.051/1k) against MiniMax, fal, and Replicate ($0.06/1k).',
+    },
+    'bytedance/seed-tts-3.0:text-to-speech': {
+      title: 'ByteDance Seed TTS 3.0 tagged voiceover',
+      settings: 'MP3 · Voice: stokie_en · Speed 1.0× · Documented route',
+      input: {
+        prompt:
+          '[confident] Every route, region, and per-character tariff stays visible before your generation starts.',
+        voice: 'stokie_en',
+        speed: 1,
+        outputFormat: 'mp3',
+        systemPrompt: 'Warm, clear studio narration.',
+      },
+      notes:
+        'Documented ByteDance Seed TTS 3.0 preset (`adapter: null`) across BytePlus Voice Singapore, BytePlus Voice Europe, and fal ($0.02/1k characters).',
+    },
+    'elevenlabs/eleven-v4:text-to-speech': {
+      title: 'Eleven v4 expressive launch voiceover',
+      settings: 'MP3 · Voice: Aria · Documented route',
+      input: {
+        prompt:
+          '[excited] Compare Runway, fal, and Pika on the exact same Eleven v4 model before you synthesize your script.',
+        voice: 'Aria',
+        outputFormat: 'mp3',
+      },
+      notes:
+        'Documented Eleven v4 preset (`adapter: null`) comparing Runway ($0.05/1k), fal ($0.08/1k), and Pika ($0.084/1k).',
+    },
+    'elevenlabs/eleven-v4-turbo:text-to-speech': {
+      title: 'Eleven v4 Turbo low-latency narration',
+      settings: 'MP3 · Voice: Aria · Documented route',
+      input: {
+        prompt:
+          'Fast, expressive speech synthesis with transparent multi-aggregator pricing across Runway, fal, and Pika.',
+        voice: 'Aria',
+        outputFormat: 'mp3',
+      },
+      notes:
+        'Documented Eleven v4 Turbo preset (`adapter: null`) comparing Runway ($0.03/1k), fal ($0.04/1k), and Pika ($0.042/1k).',
+    },
+    'elevenlabs/eleven-v3:text-to-speech': {
+      title: 'Eleven v3 expressive tag narration',
+      settings: 'MP3 · Voice: Aria · Documented route',
+      input: {
+        prompt:
+          '[whispers] Pay close attention to the per-character spread across providers before launching your next campaign.',
+        voice: 'Aria',
+        outputFormat: 'mp3',
+      },
+      notes:
+        'Documented Eleven v3 preset (`adapter: null`) comparing fal ($0.10/1k) and Runway ($0.20/1k).',
+    },
+    'elevenlabs/multilingual-v2:text-to-speech': {
+      title: 'Eleven Multilingual v2 global narrator',
+      settings: 'MP3 · Voice: Aria · Speed 1.0× · Documented route',
+      input: {
+        prompt:
+          'Consistent, lifelike narration across global launches with clear published pricing from fal, Pika, and Runway.',
+        voice: 'Aria',
+        speed: 1,
+        outputFormat: 'mp3',
+      },
+      notes:
+        'Documented Eleven Multilingual v2 preset (`adapter: null`) comparing fal ($0.10/1k), Pika ($0.105/1k), and Runway ($0.20/1k).',
+    },
+    'elevenlabs/turbo-v2.5:text-to-speech': {
+      title: 'Eleven Turbo v2.5 rapid voice read',
+      settings: 'MP3 · Voice: Aria · Speed 1.0× · Documented route',
+      input: {
+        prompt:
+          'Low-latency speech synthesis ready for quick voice previews and real-time voice prompts.',
+        voice: 'Aria',
+        speed: 1,
+        outputFormat: 'mp3',
+      },
+      notes:
+        'Documented Eleven Turbo v2.5 preset (`adapter: null`) comparing fal ($0.05/1k) and Pika ($0.053/1k).',
+    },
   };
 
 export function adaptExampleInputForOperation(

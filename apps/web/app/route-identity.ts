@@ -6,6 +6,7 @@ export const regionNames: Record<string, string> = {
   'ap-southeast-1': 'SG',
   'ap-northeast-1': 'JP',
   'eu-central-1': 'DE',
+  'eu-west': 'EU',
   'us-east-1': 'US',
   'cn-hongkong': 'HK',
   global: 'Global endpoint',

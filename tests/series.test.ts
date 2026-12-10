@@ -30,7 +30,7 @@ describe('public provider and model-series identity', () => {
     const memberships = modelSeries.flatMap((series) => series.modelIds);
     expect(memberships).toHaveLength(catalog.models.length);
     expect(new Set(memberships)).toEqual(new Set(catalog.models.map((model) => model.id)));
-    expect(modelProviders).toHaveLength(11);
+    expect(modelProviders).toHaveLength(12);
   });
 
   it('groups complete versions without merging different Seedance releases', () => {
@@ -47,7 +47,7 @@ describe('public provider and model-series identity', () => {
       'bytedance/seedance-1.0-pro',
       'bytedance/seedance-1.0-pro-fast',
     ]);
-    expect(getModelProviderModels('bytedance')).toHaveLength(13);
+    expect(getModelProviderModels('bytedance')).toHaveLength(14);
   });
 
   it('combines the two H3 Max provider labels and preserves Turbo/Pika identities', () => {
@@ -73,10 +73,12 @@ describe('public provider and model-series identity', () => {
       expect(catalog.routes.some((route) => route.modelId === id)).toBe(true);
     const h3Image = getSeries('minimax/h3-image')!;
     const speech = getSeries('minimax/speech-02-hd')!;
+    const speech28 = getSeries('minimax/speech-2.8')!;
     expect(getModelProviderModels('minimax').map((model) => model.id)).toEqual([
       ...h3.modelIds,
       ...h3Image.modelIds,
       ...speech.modelIds,
+      ...speech28.modelIds,
     ]);
   });
 
@@ -95,6 +97,7 @@ describe('public provider and model-series identity', () => {
     expect(getModelProviderSeries('qwen').map((series) => series.id)).toEqual([
       'qwen/image-2.1',
       'qwen/image-3.0-pro',
+      'qwen/qwen3-tts',
     ]);
     expect(getModelProviderSeries('alibaba').map((series) => series.id)).toEqual([
       'alibaba/wan-3.0',
@@ -102,8 +105,10 @@ describe('public provider and model-series identity', () => {
       'alibaba/happy-wan',
       'qwen/image-2.1',
       'qwen/image-3.0-pro',
+      'alibaba/cosyvoice-v3',
+      'qwen/qwen3-tts',
     ]);
-    expect(getModelProviderModels('alibaba')).toHaveLength(10);
+    expect(getModelProviderModels('alibaba')).toHaveLength(14);
     expect(seriesHref('alibaba/qwen-image-3.0-pro')).toBe('/qwen/image-3.0-pro');
 
     const qwen = getModelProvider('qwen')!;

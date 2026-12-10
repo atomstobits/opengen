@@ -953,6 +953,18 @@ function inputIssues(
       args.outputFormat,
     );
   if (
+    (request.modelId === 'bytedance/seed-tts-3.0' || request.modelId.startsWith('elevenlabs/')) &&
+    args.outputFormat &&
+    args.outputFormat !== 'mp3'
+  )
+    issue(
+      'invalid_value',
+      'outputFormat',
+      'This text-to-speech model supports MP3 output across its documented routes.',
+      'mp3',
+      args.outputFormat,
+    );
+  if (
     request.operation === 'background-remove' &&
     args.outputFormat &&
     !['png', 'webp'].includes(args.outputFormat)
@@ -977,15 +989,45 @@ function inputIssues(
       args.scale,
     );
   if (
-    request.modelId === 'minimax/speech-02-hd' &&
+    (request.modelId === 'minimax/speech-02-hd' ||
+      request.modelId === 'minimax/speech-2.8-hd' ||
+      request.modelId === 'minimax/speech-2.8-turbo' ||
+      request.modelId === 'alibaba/cosyvoice-v3-flash' ||
+      request.modelId === 'alibaba/cosyvoice-v3-plus' ||
+      request.modelId === 'bytedance/seed-tts-3.0') &&
     args.speed !== undefined &&
     (args.speed < 0.5 || args.speed > 2)
   )
     issue(
       'invalid_value',
       'speed',
-      'MiniMax Speech-02 HD supports speaking speeds between 0.5 and 2.',
+      'This text-to-speech model supports speaking speeds between 0.5 and 2.',
       '0.5..2',
+      args.speed,
+    );
+  if (
+    request.modelId === 'xai/grok-tts' &&
+    args.speed !== undefined &&
+    (args.speed < 0.7 || args.speed > 1.5)
+  )
+    issue(
+      'invalid_value',
+      'speed',
+      'Grok TTS supports speaking speeds between 0.7 and 1.5.',
+      '0.7..1.5',
+      args.speed,
+    );
+  if (
+    (request.modelId === 'elevenlabs/multilingual-v2' ||
+      request.modelId === 'elevenlabs/turbo-v2.5') &&
+    args.speed !== undefined &&
+    (args.speed < 0.7 || args.speed > 1.2)
+  )
+    issue(
+      'invalid_value',
+      'speed',
+      'This ElevenLabs model supports speaking speeds between 0.7 and 1.2.',
+      '0.7..1.2',
       args.speed,
     );
   if (args.size && args.aspectRatio)
@@ -1241,11 +1283,28 @@ export function getGenerationSchema(
     properties.thinkingLevel = { ...properties.thinkingLevel, enum: ['minimal', 'high'] };
   if (properties.scale && modelId === 'clarity/clarity-upscaler')
     properties.scale = { ...properties.scale, minimum: 1, maximum: 4 };
-  if (properties.speed && modelId === 'minimax/speech-02-hd')
+  if (
+    properties.speed &&
+    (modelId === 'minimax/speech-02-hd' ||
+      modelId === 'minimax/speech-2.8-hd' ||
+      modelId === 'minimax/speech-2.8-turbo' ||
+      modelId === 'alibaba/cosyvoice-v3-flash' ||
+      modelId === 'alibaba/cosyvoice-v3-plus' ||
+      modelId === 'bytedance/seed-tts-3.0')
+  )
     properties.speed = { ...properties.speed, minimum: 0.5, maximum: 2 };
+  if (properties.speed && modelId === 'xai/grok-tts')
+    properties.speed = { ...properties.speed, minimum: 0.7, maximum: 1.5 };
+  if (
+    properties.speed &&
+    (modelId === 'elevenlabs/multilingual-v2' || modelId === 'elevenlabs/turbo-v2.5')
+  )
+    properties.speed = { ...properties.speed, minimum: 0.7, maximum: 1.2 };
   if (properties.outputFormat) {
     if (modelId === 'bfl/flux-3-image')
       properties.outputFormat = { ...properties.outputFormat, enum: ['png', 'jpeg'] };
+    else if (modelId === 'bytedance/seed-tts-3.0' || modelId.startsWith('elevenlabs/'))
+      properties.outputFormat = { ...properties.outputFormat, enum: ['mp3'] };
     else if (definition.modality === 'audio')
       properties.outputFormat = { ...properties.outputFormat, enum: ['mp3', 'wav'] };
     else if (operation === 'background-remove')

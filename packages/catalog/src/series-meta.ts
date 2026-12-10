@@ -5,7 +5,8 @@ export const modelProviders: ModelProvider[] = [
     id: 'bytedance',
     name: 'ByteDance',
     website: 'https://www.bytedance.com/',
-    description: 'The original provider of the Seedance video and Seedream image model series.',
+    description:
+      'The original provider of the Seedance video, Seedream image, and Seed TTS speech model series.',
   },
   {
     id: 'kling',
@@ -18,14 +19,14 @@ export const modelProviders: ModelProvider[] = [
     name: 'Alibaba',
     website: 'https://www.alibabacloud.com/',
     description:
-      'Wan, HappyWan and HappyHorse video models and the Qwen image model brand, with separately documented regional offerings.',
+      'Wan, HappyWan and HappyHorse video models, CosyVoice speech models, and the Qwen image and speech model brand, with separately documented regional offerings.',
   },
   {
     id: 'minimax',
     name: 'MiniMax',
     website: 'https://www.minimax.io/',
     description:
-      'The original provider of H3. Its model series also includes separately attributed derivatives from other teams.',
+      'The original provider of H3 video/image and Speech text-to-speech models. Its H3 series also includes separately attributed derivatives from other teams.',
   },
   {
     id: 'google',
@@ -37,13 +38,13 @@ export const modelProviders: ModelProvider[] = [
     id: 'xai',
     name: 'xAI',
     website: 'https://x.ai/',
-    description: 'Grok Imagine image and video model series.',
+    description: 'Grok Imagine image/video and Grok TTS speech model series.',
   },
   {
     id: 'openai',
     name: 'OpenAI',
     website: 'https://openai.com/',
-    description: 'GPT Image generation and editing model series.',
+    description: 'GPT Image generation/editing and GPT-4o mini TTS speech model series.',
   },
   {
     id: 'qwen',
@@ -52,7 +53,7 @@ export const modelProviders: ModelProvider[] = [
     parentProviderId: 'alibaba',
     parentCompanyId: 'alibaba',
     description:
-      'Alibaba’s Qwen model brand, including published image checkpoints and distinct hosted offerings.',
+      'Alibaba’s Qwen model brand, including published image and speech checkpoints and distinct hosted offerings.',
   },
   {
     id: 'bfl',
@@ -72,6 +73,13 @@ export const modelProviders: ModelProvider[] = [
     name: 'BRIA AI',
     website: 'https://bria.ai/',
     description: 'Licensed-dataset visual editing models including RMBG 2.0 background removal.',
+  },
+  {
+    id: 'elevenlabs',
+    name: 'ElevenLabs',
+    website: 'https://elevenlabs.io/',
+    description:
+      'Expressive multilingual text-to-speech synthesis models served through documented partner APIs.',
   },
 ];
 
@@ -365,6 +373,78 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     description:
       'MiniMax’s high-definition multilingual text-to-speech synthesis model across MiniMax and fal.',
     modelIds: ['minimax/speech-02-hd'],
+  },
+  {
+    id: 'alibaba/cosyvoice-v3',
+    providerId: 'alibaba',
+    name: 'Alibaba CosyVoice v3',
+    description:
+      'Alibaba Tongyi Lab’s CosyVoice v3 Flash and Plus speech synthesis variants across Singapore International and China (Beijing) Model Studio deployments.',
+    modelIds: ['alibaba/cosyvoice-v3-flash', 'alibaba/cosyvoice-v3-plus'],
+  },
+  {
+    id: 'qwen/qwen3-tts',
+    providerId: 'qwen',
+    name: 'Qwen3-TTS',
+    description:
+      'Alibaba Model Studio hosted Qwen3-TTS Flash across Singapore and Beijing alongside the distinct Apache-2.0 open-weights Qwen3-TTS deployment on Replicate.',
+    modelIds: ['qwen/qwen3-tts-flash', 'qwen/qwen3-tts'],
+  },
+  {
+    id: 'xai/grok-tts',
+    providerId: 'xai',
+    name: 'Grok TTS',
+    description:
+      'xAI’s expressive multilingual text-to-speech model with inline speech tags across xAI and fal.',
+    modelIds: ['xai/grok-tts'],
+  },
+  {
+    id: 'minimax/speech-2.8',
+    providerId: 'minimax',
+    name: 'MiniMax Speech 2.8',
+    description:
+      'MiniMax’s Speech 2.8 HD and Turbo multilingual text-to-speech variants with native interjection tags across MiniMax, fal, Pika, and Replicate.',
+    modelIds: ['minimax/speech-2.8-hd', 'minimax/speech-2.8-turbo'],
+  },
+  {
+    id: 'bytedance/seed-tts-3.0',
+    providerId: 'bytedance',
+    name: 'Seed TTS 3.0',
+    description:
+      'ByteDance’s expressive Seed TTS 3.0 model with 80+ inline audio tags across BytePlus Voice (Singapore and Europe) and fal.',
+    modelIds: ['bytedance/seed-tts-3.0'],
+  },
+  {
+    id: 'elevenlabs/eleven-v4',
+    providerId: 'elevenlabs',
+    name: 'Eleven v4',
+    description:
+      'ElevenLabs’ Eleven v4 and Eleven v4 Turbo expressive speech synthesis variants compared across Runway, fal, and Pika.',
+    modelIds: ['elevenlabs/eleven-v4', 'elevenlabs/eleven-v4-turbo'],
+  },
+  {
+    id: 'elevenlabs/eleven-v3',
+    providerId: 'elevenlabs',
+    name: 'Eleven v3',
+    description:
+      'ElevenLabs’ Eleven v3 expressive speech synthesis model with inline audio tags across fal and Runway.',
+    modelIds: ['elevenlabs/eleven-v3'],
+  },
+  {
+    id: 'elevenlabs/multilingual-v2',
+    providerId: 'elevenlabs',
+    name: 'Multilingual v2',
+    description:
+      'ElevenLabs’ Multilingual v2 lifelike multilingual text-to-speech model compared across fal, Pika, and Runway.',
+    modelIds: ['elevenlabs/multilingual-v2'],
+  },
+  {
+    id: 'elevenlabs/turbo-v2.5',
+    providerId: 'elevenlabs',
+    name: 'Eleven Turbo v2.5',
+    description:
+      'ElevenLabs’ Turbo v2.5 low-latency multilingual text-to-speech model compared across fal and Pika.',
+    modelIds: ['elevenlabs/turbo-v2.5'],
   },
 ];
 

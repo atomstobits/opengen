@@ -10,6 +10,7 @@ const flashCheckedAt = '2026-11-27';
 const phase4CheckedAt = '2026-12-01';
 const happyWanCheckedAt = '2026-12-07';
 const nanoBanana3CheckedAt = '2026-12-09';
+const ttsCatalogCheckedAt = '2026-12-09';
 const regionUnknown = 'No region-specific tariff or inference/storage residency was verified.';
 const tariff = (
   summary: string,
@@ -2979,6 +2980,506 @@ const published: Record<string, PublishedPricing> = {
         operation: 'text-to-speech',
         unit: 'character-1k',
         usdMicros: 100_000,
+      },
+    ],
+  ),
+  // Alibaba Cloud Model Studio regional TTS (Singapore International vs China Beijing)
+  ...Object.fromEntries(
+    (['ap-southeast-1', 'cn-beijing'] as const).flatMap((code) => {
+      const sg = code === 'ap-southeast-1';
+      return [
+        [
+          `alibaba-model-studio-${code}|alibaba/cosyvoice-v3-flash`,
+          regionalTariff(
+            sg
+              ? 'Singapore International: $0.013 / 1,000 characters ($0.13 / 10,000 input characters).'
+              : 'China (Beijing): $0.014335 / 1,000 characters ($0.14335 / 10,000 input characters).',
+            alibabaModelPricing,
+            [
+              sg
+                ? 'Billed on input text characters; output audio is not billed. Singapore includes a 10,000-character free quota for 90 days.'
+                : 'Billed on input text characters; output audio is not billed. No free quota in Beijing.',
+              'Regional list tariff excluding promotions; processing and storage residency commitments remain unqualified.',
+            ],
+            ttsCatalogCheckedAt,
+            [
+              {
+                resolution: '',
+                operation: 'text-to-speech',
+                unit: 'character-1k',
+                usdMicros: sg ? 13_000 : 14_335,
+              },
+            ],
+          ),
+        ],
+        [
+          `alibaba-model-studio-${code}|alibaba/cosyvoice-v3-plus`,
+          regionalTariff(
+            sg
+              ? 'Singapore International: $0.026 / 1,000 characters ($0.26 / 10,000 input characters).'
+              : 'China (Beijing): $0.028671 / 1,000 characters ($0.286706 / 10,000 input characters).',
+            alibabaModelPricing,
+            [
+              sg
+                ? 'Billed on input text characters; output audio is not billed. Singapore includes a 10,000-character free quota for 90 days.'
+                : 'Published list rate is $0.286706 per 10,000 input characters ($0.0286706 / 1,000 characters), rounded upward to integer micro-USD ($0.028671). Output audio is not billed.',
+              'Regional list tariff excluding promotions; processing and storage residency commitments remain unqualified.',
+            ],
+            ttsCatalogCheckedAt,
+            [
+              {
+                resolution: '',
+                operation: 'text-to-speech',
+                unit: 'character-1k',
+                usdMicros: sg ? 26_000 : 28_671,
+              },
+            ],
+          ),
+        ],
+        [
+          `alibaba-model-studio-${code}|qwen/qwen3-tts-flash`,
+          regionalTariff(
+            sg
+              ? 'Singapore International: $0.01 / 1,000 characters ($0.10 / 10,000 input characters).'
+              : 'China (Beijing): $0.011469 / 1,000 characters ($0.114682 / 10,000 input characters).',
+            alibabaModelPricing,
+            [
+              sg
+                ? 'Billed on input text characters; output audio is not billed. Singapore includes a 10,000-character free quota for 90 days.'
+                : 'Published list rate is $0.114682 per 10,000 input characters ($0.0114682 / 1,000 characters), rounded upward to integer micro-USD ($0.011469). Output audio is not billed.',
+              'Regional list tariff excluding promotions; processing and storage residency commitments remain unqualified.',
+            ],
+            ttsCatalogCheckedAt,
+            [
+              {
+                resolution: '',
+                operation: 'text-to-speech',
+                unit: 'character-1k',
+                usdMicros: sg ? 10_000 : 11_469,
+              },
+            ],
+          ),
+        ],
+      ];
+    }),
+  ),
+  'replicate-undisclosed|qwen/qwen3-tts': tariff(
+    '$0.02 / 1,000 input characters ($20.00 / 1M characters).',
+    'https://replicate.com/qwen/qwen3-tts',
+    [
+      'Published Replicate per-unit character billing ($0.02 per 1,000 input characters, or 50,000 characters for $1) for open-weights Qwen3-TTS.',
+    ],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 20_000,
+      },
+    ],
+  ),
+  'xai-undisclosed|xai/grok-tts': tariff(
+    '$0.015 / 1,000 characters ($15.00 / 1M characters).',
+    'https://docs.x.ai/developers/pricing',
+    ['Published xAI Voice API Text to Speech list tariff ($15.00 per 1M characters on /v1/tts).'],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 15_000,
+      },
+    ],
+  ),
+  'fal-undisclosed|xai/grok-tts': tariff(
+    '$0.015 / 1,000 characters ($15.00 / 1M characters).',
+    'https://fal.ai/models/xai/tts/v1',
+    ['Published fal partner xAI TTS v1 list tariff ($0.015 per 1,000 characters).'],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 15_000,
+      },
+    ],
+  ),
+  'minimax-undisclosed|minimax/speech-2.8-hd': tariff(
+    '$0.10 / 1,000 characters ($100.00 / 1M characters).',
+    'https://platform.minimax.io/docs/pricing/overview',
+    [
+      'Published MiniMax Speech 2.8 HD list tariff ($100 per 1M characters across sync and async T2A).',
+    ],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 100_000,
+      },
+    ],
+  ),
+  'fal-undisclosed|minimax/speech-2.8-hd': tariff(
+    '$0.10 / 1,000 characters ($100.00 / 1M characters).',
+    'https://fal.ai/models/fal-ai/minimax/speech-2.8-hd',
+    ['Published fal MiniMax Speech 2.8 HD list tariff ($0.10 per 1,000 characters).'],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 100_000,
+      },
+    ],
+  ),
+  'pika-undisclosed|minimax/speech-2.8-hd': tariff(
+    '$0.085 / 1,000 characters ($85.00 / 1M characters).',
+    'https://dev.pika.art/models/minimax/minimax-speech-2.8-hd/text-to-speech/pricing',
+    [
+      'Published Pika MiniMax Speech 2.8 HD list tariff ($0.085 per 1,000 characters; only successful generations are charged).',
+    ],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 85_000,
+      },
+    ],
+  ),
+  'replicate-undisclosed|minimax/speech-2.8-hd': tariff(
+    '$0.10 / 1,000 input characters ($100.00 / 1M characters).',
+    'https://replicate.com/minimax/speech-2.8-hd',
+    [
+      'Published Replicate MiniMax Speech 2.8 HD per-unit tariff ($0.10 per 1,000 units; metered on MiniMax character usage and displayed as input tokens on Replicate).',
+    ],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 100_000,
+      },
+    ],
+  ),
+  'minimax-undisclosed|minimax/speech-2.8-turbo': tariff(
+    '$0.06 / 1,000 characters ($60.00 / 1M characters).',
+    'https://platform.minimax.io/docs/pricing/overview',
+    [
+      'Published MiniMax Speech 2.8 Turbo list tariff ($60 per 1M characters across sync and async T2A).',
+    ],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 60_000,
+      },
+    ],
+  ),
+  'fal-undisclosed|minimax/speech-2.8-turbo': tariff(
+    '$0.06 / 1,000 characters ($60.00 / 1M characters).',
+    'https://fal.ai/models/fal-ai/minimax/speech-2.8-turbo',
+    ['Published fal MiniMax Speech 2.8 Turbo list tariff ($0.06 per 1,000 characters).'],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 60_000,
+      },
+    ],
+  ),
+  'pika-undisclosed|minimax/speech-2.8-turbo': tariff(
+    '$0.051 / 1,000 characters ($51.00 / 1M characters).',
+    'https://dev.pika.art/models/minimax/minimax-speech-2.8-turbo/text-to-speech/pricing',
+    [
+      'Published Pika MiniMax Speech 2.8 Turbo list tariff ($0.051 per 1,000 characters; only successful generations are charged).',
+    ],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 51_000,
+      },
+    ],
+  ),
+  'replicate-undisclosed|minimax/speech-2.8-turbo': tariff(
+    '$0.06 / 1,000 input characters ($60.00 / 1M characters).',
+    'https://replicate.com/minimax/speech-2.8-turbo',
+    [
+      'Published Replicate MiniMax Speech 2.8 Turbo per-unit tariff ($0.06 per 1,000 units; metered on MiniMax character usage and displayed as input tokens on Replicate).',
+    ],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 60_000,
+      },
+    ],
+  ),
+  'byteplus-voice-ap-southeast-1|bytedance/seed-tts-3.0': regionalTariff(
+    '$0.02 / 1,000 characters ($20.00 / 1M characters).',
+    'https://docs.byteplus.com/en/docs/byteplusvoice/TTS_Billing',
+    [
+      'Pay-as-you-go only on BytePlus Voice Asia Pacific (voice.ap-southeast-1.bytepluses.com).',
+      'Chinese characters count as 2 characters; English letters, spaces, punctuation, SSML, and inline audio tags count as 1 character each. Processing and storage residency commitments remain unqualified.',
+    ],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 20_000,
+      },
+    ],
+  ),
+  'byteplus-voice-eu-west|bytedance/seed-tts-3.0': regionalTariff(
+    '$0.02 / 1,000 characters ($20.00 / 1M characters).',
+    'https://docs.byteplus.com/en/docs/byteplusvoice/TTS_Billing',
+    [
+      'Pay-as-you-go only on BytePlus Voice Europe (voice.eu-west.bytepluses.com); subtitle timestamps are unsupported in the EU endpoint.',
+      'Chinese characters count as 2 characters; English letters, spaces, punctuation, SSML, and inline audio tags count as 1 character each. Processing and storage residency commitments remain unqualified.',
+    ],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 20_000,
+      },
+    ],
+  ),
+  'fal-undisclosed|bytedance/seed-tts-3.0': tariff(
+    '$0.02 / 1,000 characters ($20.00 / 1M characters).',
+    'https://fal.ai/models/bytedance/seed-tts/v3',
+    ['Published fal partner Seed TTS 3.0 list tariff ($0.02 per 1,000 input text characters).'],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 20_000,
+      },
+    ],
+  ),
+  'runway-undisclosed|elevenlabs/eleven-v4': tariff(
+    '$0.05 / 1,000 characters (5 Runway credits / 1,000 characters; 1-credit minimum).',
+    runwayPricing,
+    [
+      'Runway credits cost $0.01 each. Standard post-Oct 12, 2026 PT tariff is 5 credits per 1,000 characters with a 1-credit ($0.01) minimum per generation; scripts up to 2,500 characters.',
+    ],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 50_000,
+      },
+    ],
+  ),
+  'fal-undisclosed|elevenlabs/eleven-v4': tariff(
+    '$0.08 / 1,000 characters ($80.00 / 1M characters).',
+    'https://fal.ai/models/elevenlabs/tts/eleven-v4',
+    [
+      'Published fal partner Eleven v4 list tariff ($0.08 per 1,000 characters; up to 5,000 characters per request).',
+    ],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 80_000,
+      },
+    ],
+  ),
+  'pika-undisclosed|elevenlabs/eleven-v4': tariff(
+    '$0.084 / 1,000 characters ($84.00 / 1M characters).',
+    'https://dev.pika.art/models/elevenlabs/eleven-v4/text-to-speech/pricing',
+    [
+      'Published Pika Eleven v4 list tariff ($0.084 per 1,000 characters; up to 10,000 characters per request; only successful generations are charged).',
+    ],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 84_000,
+      },
+    ],
+  ),
+  'runway-undisclosed|elevenlabs/eleven-v4-turbo': tariff(
+    '$0.03 / 1,000 characters (3 Runway credits / 1,000 characters; 1-credit minimum).',
+    runwayPricing,
+    [
+      'Runway credits cost $0.01 each. 3 credits per 1,000 characters with a 1-credit ($0.01) minimum per generation; scripts up to 2,500 characters.',
+    ],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 30_000,
+      },
+    ],
+  ),
+  'fal-undisclosed|elevenlabs/eleven-v4-turbo': tariff(
+    '$0.04 / 1,000 characters ($40.00 / 1M characters).',
+    'https://fal.ai/models/elevenlabs/tts/eleven-v4-turbo',
+    [
+      'Published fal partner Eleven v4 Turbo list tariff ($0.04 per 1,000 characters; up to 5,000 characters per request).',
+    ],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 40_000,
+      },
+    ],
+  ),
+  'pika-undisclosed|elevenlabs/eleven-v4-turbo': tariff(
+    '$0.042 / 1,000 characters ($42.00 / 1M characters).',
+    'https://dev.pika.art/models/elevenlabs/eleven-v4-turbo/text-to-speech/pricing',
+    [
+      'Published Pika Eleven v4 Turbo list tariff ($0.042 per 1,000 characters; up to 10,000 characters per request; only successful generations are charged).',
+    ],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 42_000,
+      },
+    ],
+  ),
+  'fal-undisclosed|elevenlabs/eleven-v3': tariff(
+    '$0.10 / 1,000 characters ($100.00 / 1M characters).',
+    'https://fal.ai/models/fal-ai/elevenlabs/tts/eleven-v3',
+    [
+      'Published fal partner Eleven v3 list tariff ($0.10 per 1,000 characters; up to 5,000 characters per request).',
+    ],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 100_000,
+      },
+    ],
+  ),
+  'runway-undisclosed|elevenlabs/eleven-v3': tariff(
+    '$0.20 / 1,000 characters (1 Runway credit / 50 characters; 1-credit minimum).',
+    runwayPricing,
+    [
+      'Runway credits cost $0.01 each; 1 credit per 50 characters equals 20 credits ($0.20) per 1,000 characters with a 1-credit minimum.',
+    ],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 200_000,
+      },
+    ],
+  ),
+  'fal-undisclosed|elevenlabs/multilingual-v2': tariff(
+    '$0.10 / 1,000 characters ($100.00 / 1M characters).',
+    'https://fal.ai/models/fal-ai/elevenlabs/tts/multilingual-v2',
+    ['Published fal partner Eleven Multilingual v2 list tariff ($0.10 per 1,000 characters).'],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 100_000,
+      },
+    ],
+  ),
+  'pika-undisclosed|elevenlabs/multilingual-v2': tariff(
+    '$0.105 / 1,000 characters ($105.00 / 1M characters).',
+    'https://dev.pika.art/models/elevenlabs/eleven-multilingual-v2/text-to-speech/pricing',
+    [
+      'Published Pika Eleven Multilingual v2 list tariff ($0.105 per 1,000 characters; only successful generations are charged).',
+    ],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 105_000,
+      },
+    ],
+  ),
+  'runway-undisclosed|elevenlabs/multilingual-v2': tariff(
+    '$0.20 / 1,000 characters (1 Runway credit / 50 characters).',
+    runwayPricing,
+    [
+      'Runway credits cost $0.01 each; 1 credit per 50 characters equals 20 credits ($0.20) per 1,000 characters.',
+    ],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 200_000,
+      },
+    ],
+  ),
+  'fal-undisclosed|elevenlabs/turbo-v2.5': tariff(
+    '$0.05 / 1,000 characters ($50.00 / 1M characters).',
+    'https://fal.ai/models/fal-ai/elevenlabs/tts/turbo-v2.5',
+    ['Published fal partner Eleven Turbo v2.5 list tariff ($0.05 per 1,000 characters).'],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 50_000,
+      },
+    ],
+  ),
+  'pika-undisclosed|elevenlabs/turbo-v2.5': tariff(
+    '$0.053 / 1,000 characters ($53.00 / 1M characters).',
+    'https://dev.pika.art/models/elevenlabs/eleven-turbo-v2-5/text-to-speech/pricing',
+    [
+      'Published Pika Eleven Turbo v2.5 list tariff ($0.053 per 1,000 characters; only successful generations are charged).',
+    ],
+    ttsCatalogCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 53_000,
       },
     ],
   ),
