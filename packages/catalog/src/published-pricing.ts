@@ -84,6 +84,7 @@ const wanPrime = 'https://www.alibabacloud.com/help/en/model-studio/wan3-0-video
 const happyWanStandard = 'https://www.alibabacloud.com/help/en/model-studio/happywan';
 const happyWanPrime = 'https://www.alibabacloud.com/help/en/model-studio/happywan-prime';
 const klingPricing = 'https://kling.ai/document-api/pricing/base/video';
+const klingImagePricing = 'https://kling.ai/document-api/pricing/base/image';
 const bflPricing = 'https://docs.bfl.ai/quick_start/pricing';
 const runwayPricing = 'https://docs.dev.runwayml.com/guides/pricing/';
 
@@ -806,6 +807,24 @@ const published: Record<string, PublishedPricing> = {
     }),
   ),
 
+  'kling-ap-southeast-1|kling/kling-image-4.0': regionalTariff(
+    'Balance USD output image: $0.063 at 2K (16 Units); $0.094 at 4K (24 Units); $0.157 at 8K (40 Units), plus $0.003 (0.8 Units) per input reference image.',
+    klingImagePricing,
+    [
+      'Formula: Total cost = Reference images and elements × $0.003 + Output images × Output unit price (2K $0.063 / 4K $0.094 / 8K $0.157).',
+      'Prepaid Flagship resource packages discount unit cost; official Singapore API endpoint (api-singapore.klingai.com) with unqualified processing/storage residency.',
+    ],
+    nanoBanana3CheckedAt,
+    outputRates(
+      'image',
+      [
+        ['2K', 63_000],
+        ['4K', 94_000],
+        ['8K', 157_000],
+      ],
+      'Balance USD output-image rate without reference images (16 / 24 / 40 Units); reference images on image-edit add $0.003 (0.8 Units) per input image.',
+    ),
+  ),
   // Kling AI first-party Singapore API (api-singapore.klingai.com)
   'kling-ap-southeast-1|kling/kling-4.0': regionalTariff(
     'Balance USD without video input: $0.157 / second at 720p; $0.235 at 1080p; $0.549 at 4K (1.0 / 1.5 / 3.5 Units/s).',
@@ -1281,6 +1300,24 @@ const published: Record<string, PublishedPricing> = {
       ['2K', 30_000],
       ['4K', 30_000],
     ]),
+  ),
+  'fal-undisclosed|kling/kling-image-4.0': tariff(
+    'Output image: $0.063 at 2K; $0.094 at 4K; $0.157 at 8K, plus $0.003 per reference image or element on image-to-image.',
+    'https://fal.ai/models/kling/v4/text-to-image',
+    [
+      'Text-to-image bills $0.063 (2K), $0.094 (4K), or $0.157 (8K) per returned image; image-to-image adds $0.003 per reference image or element.',
+      'Failed requests are not charged.',
+    ],
+    nanoBanana3CheckedAt,
+    outputRates(
+      'image',
+      [
+        ['2K', 63_000],
+        ['4K', 94_000],
+        ['8K', 157_000],
+      ],
+      'Published fal Kling Image 4.0 per-image tariff; image-to-image adds $0.003 per reference image.',
+    ),
   ),
   'fal-undisclosed|google/nano-banana-3': tariff(
     'Per 1M tokens: $1.764 input; $8.823 text/thinking output; $35.294 image output.',

@@ -14,6 +14,7 @@ interface FalImageEndpointSpec {
     | 'seedream'
     | 'gpt'
     | 'nano-banana'
+    | 'kling-image'
     | 'xai'
     | 'qwen'
     | 'minimax-image'
@@ -213,6 +214,19 @@ const endpoints = new Map<string, FalImageEndpointSpec>([
     'blackforestlabs/flux-3/klein/edit-image',
     { kind: 'flux3-klein', operation: 'image-edit', maxReferences: 10 },
   ],
+  ['kling/v4/text-to-image', { kind: 'kling-image', operation: 'text-to-image', maxReferences: 0 }],
+  ['kling/v4/image-to-image', { kind: 'kling-image', operation: 'image-edit', maxReferences: 10 }],
+]);
+const klingImageRatios = new Set([
+  'auto',
+  '16:9',
+  '9:16',
+  '1:1',
+  '4:3',
+  '3:4',
+  '3:2',
+  '2:3',
+  '21:9',
 ]);
 const nanoRatios = new Set([
   '21:9',
@@ -431,6 +445,8 @@ export function falImageFields(id: string): readonly (keyof GenerationArguments)
     'count',
     ...(endpoint.legacyV4 ? [] : ['outputFormat' as const]),
   ] as const;
+  if (endpoint.kind === 'kling-image')
+    return ['prompt', 'resolution', 'aspectRatio', 'references', 'count'];
   if (endpoint.kind === 'gpt')
     return [
       ...base,
@@ -537,11 +553,13 @@ export function falImageInput(
   const maxCount =
     endpoint.kind === 'gpt' || endpoint.kind === 'minimax-image'
       ? 10
-      : endpoint.kind === 'seedream'
-        ? 6
-        : endpoint.kind === 'flux3-image'
-          ? 1
-          : 4;
+      : endpoint.kind === 'kling-image'
+        ? 9
+        : endpoint.kind === 'seedream'
+          ? 6
+          : endpoint.kind === 'flux3-image'
+            ? 1
+            : 4;
   if (
     args.count !== undefined &&
     (!Number.isInteger(args.count) || args.count < 1 || args.count > maxCount)
@@ -556,6 +574,42 @@ export function falImageInput(
     return { error: 'Compression requires JPEG or WebP.' };
   if (args.background === 'transparent' && args.outputFormat === 'jpeg')
     return { error: 'Transparent images require PNG or WebP.' };
+
+  if (endpoint.kind === 'kling-image') {
+    const prompt = args.prompt ?? '';
+    if (!prompt.trim()) return { error: 'Kling Image 4.0 requires a prompt.' };
+    let asciiCount = 0;
+    let nonAsciiCount = 0;
+    for (const ch of prompt) {
+      if (ch.codePointAt(0)! <= 0x7f) asciiCount += 1;
+      else nonAsciiCount += 1;
+    }
+    const [enMax, nonEnMax] = references.length >= 8 ? [10_000, 4_200] : [50_000, 21_000];
+    if (asciiCount / enMax + nonAsciiCount / nonEnMax > 1) {
+      return {
+        error:
+          references.length >= 8
+            ? 'Kling Image 4.0 prompts with 8–10 references must satisfy English/10,000 + non-English/4,200 <= 1.'
+            : 'Kling Image 4.0 prompts must satisfy English/50,000 + non-English/21,000 <= 1.',
+      };
+    }
+    const res = (args.resolution ?? '2K').toUpperCase();
+    if (!['2K', '4K', '8K'].includes(res))
+      return { error: 'Kling Image 4.0 supports 2K, 4K, and 8K resolution.' };
+    const ratio = args.aspectRatio ?? 'auto';
+    if (!klingImageRatios.has(ratio)) return { error: 'Unsupported Kling Image 4.0 aspect ratio.' };
+    return {
+      body: {
+        prompt,
+        result_type: 'single',
+        num_images: args.count ?? 1,
+        resolution: res,
+        aspect_ratio: ratio,
+        sync_mode: false,
+        ...(input.operation === 'image-edit' ? { image_urls: references } : {}),
+      },
+    };
+  }
 
   if (endpoint.kind === 'flux3-image') {
     if (args.outputFormat === 'webp')

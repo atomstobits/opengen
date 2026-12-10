@@ -455,7 +455,9 @@ function routeSupportsField(
   }
   if (field === 'watermark') {
     if (
-      (canonical === 'alibaba/happy-wan' || canonical === 'alibaba/happy-wan-prime') &&
+      (canonical === 'alibaba/happy-wan' ||
+        canonical === 'alibaba/happy-wan-prime' ||
+        canonical === 'kling/kling-image-4.0') &&
       route.adapter === 'fal'
     ) {
       return false;

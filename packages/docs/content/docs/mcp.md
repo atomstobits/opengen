@@ -206,7 +206,7 @@ Both `/mcp` and `/mcp/readonly` register five MCP Resources and three guided Pro
   - `opengen://skill` (`text/markdown`) — safe discovery, estimation, upload, submit, and recovery workflow instructions.
   - `opengen://llms` (`text/plain`) — compact endpoint and discovery index.
   - `opengen://pricing` (`application/json`) — full single-source published route pricing table from `@media-router/catalog`.
-  - `opengen://models/{provider}/{model}` (`application/json`) — resource template listing all 57 exact models with schemas, regional routes, privacy disclosures, and pricing.
+  - `opengen://models/{provider}/{model}` (`application/json`) — resource template listing all 58 exact models with schemas, regional routes, privacy disclosures, and pricing.
 - **Prompts**: `generate-image`, `image-to-video`, and `troubleshoot-job`.
 
 > [!TIP]

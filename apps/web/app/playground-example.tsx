@@ -707,6 +707,40 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       notes:
         'This edit uses the original cookbook prompt and reference. The images shown are resized previews.',
     },
+    'kling/kling-image-4.0:text-to-image': {
+      title: 'Ceramic studio coffee pour editorial still',
+      settings: '2K · 3:2 · 1 image',
+      input: {
+        prompt:
+          'Editorial daylight photograph inside a sunlit Kyoto ceramics workshop: handcrafted speckled stoneware pour-over dripper steaming into a ribbed glass carafe on pale hinoki wood, subtle morning dust motes, natural film grain, 50mm lens depth of field.',
+        resolution: '2K',
+        aspectRatio: '3:2',
+        count: 1,
+      },
+      notes:
+        'An original OpenGen starter prompt for Kling Image 4.0 (2K/4K/8K standalone generation across official Kling AI Singapore and fal). No preview image is fabricated.',
+    },
+    'kling/kling-image-4.0:image-edit': {
+      title: 'Billboard alpine dusk edit',
+      settings: '2K · Reference image · 1 image',
+      input: {
+        prompt:
+          'Using @Image1 as reference, re-stage the roadside billboard under a crisp alpine blue-hour dusk with warm headlamp glow along the asphalt while preserving every letter and graphic on the billboard.',
+        references: [{ type: 'image', asset: { url: billboardInput } }],
+        resolution: '2K',
+        aspectRatio: 'auto',
+        count: 1,
+      },
+      reference: {
+        src: '/playground-examples/billboard-sunset.webp',
+        alt: 'A roadside shampoo billboard in warm sunset light',
+        role: 'Reference image',
+        kind: 'image',
+      },
+      source: { label: 'OpenAI Cookbook reference image', url: gptSource },
+      notes:
+        'Kling Image 4.0 image-edit supports 1–10 image references (@Image1..@Image10) at 2K, 4K, or 8K resolution across official Kling AI Singapore and fal.',
+    },
     'google/nano-banana-3:text-to-image': {
       title: 'Architectural brass astrolabe editorial study',
       settings: '1K · 3:2 · PNG · 1 image',
