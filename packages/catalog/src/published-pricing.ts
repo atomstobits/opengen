@@ -3441,7 +3441,7 @@ const published: Record<string, PublishedPricing> = {
     '$0.20 / 1,000 characters (1 Runway credit / 50 characters).',
     runwayPricing,
     [
-      'Runway credits cost $0.01 each; 1 credit per 50 characters equals 20 credits ($0.20) per 1,000 characters.',
+      'Runway credits cost $0.01 each; 1 credit per 50 characters equals 20 credits ($0.20) per 1,000 characters; scripts up to 1,000 characters.',
     ],
     ttsCatalogCheckedAt,
     [

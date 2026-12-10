@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  billableCharacterCount,
+  buildPricingEstimate,
   catalog,
   getCollectionDetail,
   getModel,
@@ -224,5 +226,174 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
     const elevenProps = elevenV4Schema.properties as Record<string, Record<string, unknown>>;
     expect(elevenProps.outputFormat).toMatchObject({ enum: ['mp3'] });
     expect(elevenProps.speed).toBeUndefined();
+  });
+
+  it('enforces provider-specific TTS prompt caps during route comparison and pricing estimates', () => {
+    // 3,000-char Eleven v4 prompt exceeds Runway (2,500) while fal (5,000) and Pika (10,000) remain valid
+    const v4MidEstimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'elevenlabs/eleven-v4',
+        operation: 'text-to-speech',
+        input: { prompt: 'a'.repeat(3_000), voice: 'Aria', outputFormat: 'mp3' },
+      }),
+      {},
+    );
+    expect(
+      v4MidEstimate.candidates.map((c) => [c.routeId, c.estimatedCostMicros, c.issues.length]),
+    ).toEqual([
+      ['fal-undisclosed/elevenlabs-eleven-v4', 240_000, 0],
+      ['pika-undisclosed/elevenlabs-eleven-v4', 252_000, 0],
+      ['runway-undisclosed/elevenlabs-eleven-v4', null, 1],
+    ]);
+    expect(v4MidEstimate.lowestEstimatedCostMicros).toBe(240_000);
+
+    // 6,000-char Eleven v4 & v4 Turbo prompts exceed both Runway (2,500) and fal (5,000); only Pika (10,000) is priced
+    for (const [modelId, expectedPikaMicros] of [
+      ['elevenlabs/eleven-v4', 504_000],
+      ['elevenlabs/eleven-v4-turbo', 252_000],
+    ] as const) {
+      const estimate = buildPricingEstimate(
+        planGeneration({
+          modelId,
+          operation: 'text-to-speech',
+          input: { prompt: 'a'.repeat(6_000), voice: 'Aria', outputFormat: 'mp3' },
+        }),
+        {},
+      );
+      const priced = estimate.candidates.filter((c) => c.estimatedCostMicros !== null);
+      expect(priced).toHaveLength(1);
+      expect(priced[0]!.deploymentId).toBe('pika-undisclosed');
+      expect(priced[0]!.estimatedCostMicros).toBe(expectedPikaMicros);
+      expect(estimate.lowestEstimatedCostMicros).toBe(expectedPikaMicros);
+      expect(estimate.recommendedMaxCostMicros).toBe(expectedPikaMicros);
+
+      const runwayCandidate = estimate.candidates.find(
+        (c) => c.deploymentId === 'runway-undisclosed',
+      )!;
+      expect(runwayCandidate.estimatedCostMicros).toBeNull();
+      expect(runwayCandidate.issues[0]).toMatchObject({
+        code: 'invalid_value',
+        field: 'input.prompt',
+        limit: 2_500,
+        received: 6_000,
+      });
+
+      const falCandidate = estimate.candidates.find((c) => c.deploymentId === 'fal-undisclosed')!;
+      expect(falCandidate.estimatedCostMicros).toBeNull();
+      expect(falCandidate.issues[0]).toMatchObject({
+        code: 'invalid_value',
+        field: 'input.prompt',
+        limit: 5_000,
+        received: 6_000,
+      });
+    }
+
+    // 1,500-char Multilingual v2 prompt exceeds Runway's 1,000-character limit while fal and Pika stay valid
+    const multi2Estimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'elevenlabs/multilingual-v2',
+        operation: 'text-to-speech',
+        input: { prompt: 'a'.repeat(1_500), voice: 'Aria', outputFormat: 'mp3' },
+      }),
+      {},
+    );
+    expect(
+      multi2Estimate.candidates.map((c) => [
+        c.deploymentId,
+        c.estimatedCostMicros,
+        c.issues.length,
+      ]),
+    ).toEqual([
+      ['fal-undisclosed', 200_000, 0],
+      ['pika-undisclosed', 210_000, 0],
+      ['runway-undisclosed', null, 1],
+    ]);
+    expect(multi2Estimate.lowestEstimatedCostMicros).toBe(200_000);
+
+    // 20,000-char Grok TTS prompt exceeds fal's 15,000-character limit while official xAI (60,000) stays valid
+    const grokEstimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'xai/grok-tts',
+        operation: 'text-to-speech',
+        input: { prompt: 'a'.repeat(20_000), voice: 'eve', outputFormat: 'mp3' },
+      }),
+      {},
+    );
+    expect(
+      grokEstimate.candidates.map((c) => [c.deploymentId, c.estimatedCostMicros, c.issues.length]),
+    ).toEqual([
+      ['xai-undisclosed', 300_000, 0],
+      ['fal-undisclosed', null, 1],
+    ]);
+    expect(grokEstimate.lowestEstimatedCostMicros).toBe(300_000);
+    expect(grokEstimate.candidates[1]!.issues[0]).toMatchObject({
+      code: 'invalid_value',
+      field: 'input.prompt',
+      limit: 15_000,
+      received: 20_000,
+    });
+  });
+
+  it('applies BytePlus Voice 2x Chinese character weighting when quoting Seed TTS 3.0', () => {
+    const bpRoute = {
+      deploymentId: 'byteplus-voice-ap-southeast-1',
+      modelId: 'bytedance/seed-tts-3.0',
+    };
+    const falRoute = {
+      deploymentId: 'fal-undisclosed',
+      modelId: 'bytedance/seed-tts-3.0',
+    };
+
+    expect(billableCharacterCount(bpRoute, 'Hello!')).toBe(6);
+    expect(billableCharacterCount(bpRoute, '你好世界')).toBe(8);
+    expect(billableCharacterCount(bpRoute, '[happy] 你好，world!')).toBe(19);
+    // Supplementary CJK ideograph counts as 2 characters (one Han code point, not split UTF-16 surrogates)
+    expect(billableCharacterCount(bpRoute, '\u{20000}')).toBe(2);
+    expect(billableCharacterCount(falRoute, '你好世界')).toBe(4);
+
+    // 1,000 Chinese BMP characters => 2,000 BytePlus billable chars ($0.04) vs 1,000 fal chars ($0.02)
+    const chineseEstimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'bytedance/seed-tts-3.0',
+        operation: 'text-to-speech',
+        input: { prompt: '中'.repeat(1_000), voice: 'stokie_en', outputFormat: 'mp3' },
+      }),
+      {},
+    );
+    expect(chineseEstimate.candidates.map((c) => [c.deploymentId, c.estimatedCostMicros])).toEqual([
+      ['fal-undisclosed', 20_000],
+      ['byteplus-voice-ap-southeast-1', 40_000],
+      ['byteplus-voice-eu-west', 40_000],
+    ]);
+    expect(chineseEstimate.lowestEstimatedCostMicros).toBe(20_000);
+
+    // Mixed prompt: 600 ASCII + 300 Chinese = 900 raw chars (fal: 1 unit = $0.02), 1,200 BytePlus chars (2 units = $0.04)
+    const mixedPrompt = `[happy] ${'a'.repeat(592)}${'中'.repeat(300)}`;
+    const mixedEstimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'bytedance/seed-tts-3.0',
+        operation: 'text-to-speech',
+        input: { prompt: mixedPrompt, voice: 'stokie_en', outputFormat: 'mp3' },
+      }),
+      {},
+    );
+    expect(mixedEstimate.candidates.map((c) => [c.deploymentId, c.estimatedCostMicros])).toEqual([
+      ['fal-undisclosed', 20_000],
+      ['byteplus-voice-ap-southeast-1', 40_000],
+      ['byteplus-voice-eu-west', 40_000],
+    ]);
+
+    // Pure English 1,000 chars => equal $0.02 across BytePlus SG, BytePlus EU, and fal
+    const englishEstimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'bytedance/seed-tts-3.0',
+        operation: 'text-to-speech',
+        input: { prompt: 'a'.repeat(1_000), voice: 'stokie_en', outputFormat: 'mp3' },
+      }),
+      {},
+    );
+    expect(englishEstimate.candidates.map((c) => c.estimatedCostMicros)).toEqual([
+      20_000, 20_000, 20_000,
+    ]);
   });
 });

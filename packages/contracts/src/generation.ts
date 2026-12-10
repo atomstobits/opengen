@@ -1756,5 +1756,31 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
       received: args.resolution,
     });
   }
+  if (request.operation === 'text-to-speech' && typeof args.prompt === 'string') {
+    const routePromptLimit =
+      (request.modelId === 'elevenlabs/eleven-v4' ||
+        request.modelId === 'elevenlabs/eleven-v4-turbo') &&
+      route.deploymentId === 'runway-undisclosed'
+        ? { limit: 2_500, label: 'Runway Eleven v4' }
+        : (request.modelId === 'elevenlabs/eleven-v4' ||
+              request.modelId === 'elevenlabs/eleven-v4-turbo') &&
+            route.deploymentId === 'fal-undisclosed'
+          ? { limit: 5_000, label: 'fal Eleven v4' }
+          : request.modelId === 'elevenlabs/multilingual-v2' &&
+              route.deploymentId === 'runway-undisclosed'
+            ? { limit: 1_000, label: 'Runway Eleven Multilingual v2' }
+            : request.modelId === 'xai/grok-tts' && route.deploymentId === 'fal-undisclosed'
+              ? { limit: 15_000, label: 'fal xAI TTS v1' }
+              : null;
+    if (routePromptLimit && args.prompt.length > routePromptLimit.limit) {
+      issues.push({
+        code: 'invalid_value',
+        field: 'input.prompt',
+        message: `${routePromptLimit.label} supports prompts up to ${routePromptLimit.limit.toLocaleString('en-US')} characters.`,
+        limit: routePromptLimit.limit,
+        received: args.prompt.length,
+      });
+    }
+  }
   return issues;
 }

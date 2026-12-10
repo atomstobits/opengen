@@ -1367,7 +1367,7 @@ defs['minimax/speech-2.8-hd'] = {
     source('https://replicate.com/minimax/speech-2.8-hd', '2026-12-09'),
   ],
   notices: [
-    'Documented MiniMax Speech 2.8 HD schema across MiniMax ($0.10/1k), fal ($0.10/1k), Pika ($0.085/1k; MP3 output), and Replicate ($0.10/1k). Live execution and settled billing remain unverified.',
+    'Documented MiniMax Speech 2.8 HD schema across MiniMax ($0.10/1k), fal ($0.10/1k), Pika ($0.085/1k), and Replicate ($0.10/1k). Live execution and settled billing remain unverified.',
   ],
 };
 
@@ -1391,7 +1391,7 @@ defs['minimax/speech-2.8-turbo'] = {
     source('https://replicate.com/minimax/speech-2.8-turbo', '2026-12-09'),
   ],
   notices: [
-    'Documented MiniMax Speech 2.8 Turbo schema across MiniMax ($0.06/1k), fal ($0.06/1k), Pika ($0.051/1k; MP3 output), and Replicate ($0.06/1k). Live execution and settled billing remain unverified.',
+    'Documented MiniMax Speech 2.8 Turbo schema across MiniMax ($0.06/1k), fal ($0.06/1k), Pika ($0.051/1k), and Replicate ($0.06/1k). Live execution and settled billing remain unverified.',
   ],
 };
 
@@ -1495,7 +1495,7 @@ defs['elevenlabs/multilingual-v2'] = {
     source('https://docs.dev.runwayml.com/guides/models/', '2026-12-09'),
   ],
   notices: [
-    'Documented Eleven Multilingual v2 schema across fal ($0.10/1k), Pika ($0.105/1k), and Runway ($0.20/1k). Live execution and settled billing remain unverified.',
+    'Documented Eleven Multilingual v2 schema across fal ($0.10/1k), Pika ($0.105/1k), and Runway ($0.20/1k; max 1,000 chars). Live execution and settled billing remain unverified.',
   ],
 };
 

@@ -4792,7 +4792,7 @@ route(
     ],
     source: source(
       runwayModelsUrl,
-      'Documented Runway Dev POST /v1/text_to_speech Eleven Multilingual v2 route. Live execution remains unverified.',
+      'Documented Runway Dev POST /v1/text_to_speech Eleven Multilingual v2 route (up to 1,000 characters per request). Live execution remains unverified.',
       ttsCatalogCheckedAt,
     ),
     pricingSource: source(

@@ -87,6 +87,29 @@ export {
   validateSeriesCatalog,
 } from './series';
 
+const HAN_CHAR = /\p{Script=Han}/u;
+
+/**
+ * Counts billable TTS characters for a route according to its published provider tariff rules.
+ * BytePlus Voice TTS 3.0 counts each Chinese (Han) character as 2 characters and other characters as 1.
+ */
+export function billableCharacterCount(
+  route: Pick<Route, 'deploymentId' | 'modelId'>,
+  prompt: string,
+): number {
+  if (
+    canonicalModelId(route.modelId) === 'bytedance/seed-tts-3.0' &&
+    route.deploymentId.startsWith('byteplus-voice-')
+  ) {
+    let total = 0;
+    for (const char of prompt) {
+      total += HAN_CHAR.test(char) ? 2 : 1;
+    }
+    return total;
+  }
+  return prompt.length;
+}
+
 export class CatalogError extends Error {
   constructor(
     public readonly code: string,
@@ -890,7 +913,7 @@ export function planGeneration(
             : null
           : rate?.unit === 'character-1k'
             ? typeof args.prompt === 'string' && args.prompt.trim().length > 0
-              ? Math.ceil(args.prompt.length / 1000)
+              ? Math.ceil(billableCharacterCount(route, args.prompt) / 1000)
               : null
             : rate?.unit === 'megapixel'
               ? null
