@@ -557,6 +557,23 @@ const models: Model[] = [
     { aliases: ['GPT Image 2.0', 'gpt-image-2'] },
   ),
   model(
+    'kling/kling-image-4.0',
+    'Kling Image 4.0',
+    'Kling AI',
+    'kling-image',
+    'image',
+    'https://kling.ai/document-api/api/usage-guide/kling-image-4-0',
+    'Native 2K–8K image generation and multi-reference image editing with up to 10 image references across official Kling AI Singapore and fal.',
+    {
+      aliases: ['kling/kling-v4-image', 'kling/kling-4.0-image', 'kling-image-4.0'],
+      source: source(
+        'https://kling.ai/document-api/api/usage-guide/kling-image-4-0',
+        undefined,
+        nanoBanana3CheckedAt,
+      ),
+    },
+  ),
+  model(
     'google/nano-banana-3',
     'Nano Banana 3',
     'Google',
@@ -3215,6 +3232,115 @@ for (const [modelId, prefix, resolutions, oneKPrice] of [
       ),
     });
   }
+}
+route(
+  'kling/kling-image-4.0',
+  'kling-ap-southeast-1',
+  'kling-image-4.0',
+  'https://kling.ai/document-api/api/image/4-0/image-generation',
+  ['text-to-image', 'image-edit'],
+  ['2K', '4K', '8K'],
+  [],
+  {
+    adapter: 'kling',
+    status: 'documented',
+    upstreamEndpoints: {
+      'text-to-image': '/image-generation/kling-4.0',
+      'image-edit': '/image-generation/kling-4.0',
+    },
+    rates: [
+      {
+        operation: 'text-to-image',
+        resolution: '2K',
+        unit: 'image',
+        usdMicros: 63_000,
+        note: 'Official Kling Image 4.0 2K Balance USD list rate without reference images (16 Units = $0.063/image).',
+      },
+      {
+        operation: 'text-to-image',
+        resolution: '4K',
+        unit: 'image',
+        usdMicros: 94_000,
+        note: 'Official Kling Image 4.0 4K Balance USD list rate without reference images (24 Units = $0.094/image).',
+      },
+      {
+        operation: 'text-to-image',
+        resolution: '8K',
+        unit: 'image',
+        usdMicros: 157_000,
+        note: 'Official Kling Image 4.0 8K Balance USD list rate without reference images (40 Units = $0.157/image).',
+      },
+    ],
+    pricingSource: source(
+      'https://kling.ai/document-api/pricing/base/image',
+      'Official Kling Image 4.0 Balance USD list tariff: $0.063 (2K, 16 Units), $0.094 (4K, 24 Units), and $0.157 (8K, 40 Units) per output image, plus $0.003 (0.8 Units) per input reference image on image-edit.',
+      nanoBanana3CheckedAt,
+    ),
+    source: source(
+      'https://kling.ai/document-api/api/image/4-0/image-generation',
+      'Official Kling AI Singapore API (POST /image-generation/kling-4.0, GET /tasks?task_ids=...); 2K/4K/8K text-to-image and multi-reference image-edit (1–10 image references, 1–9 outputs in single mode); not yet live-verified.',
+      nanoBanana3CheckedAt,
+    ),
+  },
+);
+for (const [operation, upstream, note] of [
+  [
+    'text-to-image',
+    'kling/v4/text-to-image',
+    'Official fal Kling Image 4.0 text-to-image queue endpoint (2K/4K/8K, 1–9 outputs in single mode); not yet live-verified.',
+  ],
+  [
+    'image-edit',
+    'kling/v4/image-to-image',
+    'Official fal Kling Image 4.0 image-to-image queue endpoint (2K/4K/8K, 1–10 reference images, 1–9 outputs in single mode); not yet live-verified.',
+  ],
+] as const) {
+  const priced = operation === 'text-to-image';
+  routes.push({
+    id: `fal-undisclosed/${upstream}`,
+    modelId: 'kling/kling-image-4.0',
+    deploymentId: 'fal-undisclosed',
+    upstreamModelId: upstream,
+    operations: [operation],
+    resolutions: ['2K', '4K', '8K'],
+    durations: [],
+    fidelity: 'unknown',
+    adapter: 'fal',
+    status: 'documented',
+    rates: priced
+      ? [
+          {
+            operation,
+            resolution: '2K',
+            unit: 'image',
+            usdMicros: 63_000,
+            note: 'Published fal Kling Image 4.0 2K text-to-image rate ($0.063/image).',
+          },
+          {
+            operation,
+            resolution: '4K',
+            unit: 'image',
+            usdMicros: 94_000,
+            note: 'Published fal Kling Image 4.0 4K text-to-image rate ($0.094/image).',
+          },
+          {
+            operation,
+            resolution: '8K',
+            unit: 'image',
+            usdMicros: 157_000,
+            note: 'Published fal Kling Image 4.0 8K text-to-image rate ($0.157/image).',
+          },
+        ]
+      : [],
+    pricingSource: {
+      url: `https://fal.ai/models/${upstream}`,
+      checkedAt: nanoBanana3CheckedAt,
+      note: priced
+        ? 'Exact fal Kling Image 4.0 text-to-image list tariff: $0.063 (2K), $0.094 (4K), and $0.157 (8K) per output image.'
+        : 'fal Kling Image 4.0 image-to-image bills $0.063 (2K), $0.094 (4K), or $0.157 (8K) per output image plus $0.003 per reference image.',
+    },
+    source: source(`https://fal.ai/models/${upstream}/api`, note, nanoBanana3CheckedAt),
+  });
 }
 for (const [operation, upstream, resolutions, note] of [
   [

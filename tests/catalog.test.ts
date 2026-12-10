@@ -62,8 +62,8 @@ describe('source-backed catalog', () => {
         }),
       ]),
     );
-    expect(catalog.models).toHaveLength(70);
-    expect(catalog.routes).toHaveLength(228);
+    expect(catalog.models).toHaveLength(71);
+    expect(catalog.routes).toHaveLength(230);
   });
   it('resolves Omni Flash as a search alias without creating duplicate live releases', () => {
     expect(searchCatalog('Gemini Omni Flash').map((model) => model.id)).toEqual([

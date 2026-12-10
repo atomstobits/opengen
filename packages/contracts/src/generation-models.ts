@@ -647,6 +647,29 @@ image('openai/gpt-image-2', {
     'Input fidelity is not a portable client control on this exact model. The 2.0 name is a catalog alias, not a different execution checkpoint.',
   ],
 });
+image('kling/kling-image-4.0', {
+  sources: [
+    'https://kling.ai/document-api/api/usage-guide/kling-image-4-0',
+    'https://kling.ai/document-api/api/image/4-0/image-generation',
+    'https://kling.ai/document-api/pricing/base/image',
+    'https://fal.ai/models/kling/v4/text-to-image/api',
+    'https://fal.ai/models/kling/v4/image-to-image/api',
+  ],
+  checkedAt: '2026-12-09',
+  operations: ['text-to-image', 'image-edit'],
+  resolutions: ['2K', '4K', '8K'],
+  defaultResolution: '2K',
+  maxReferences: 10,
+  types: ['image'],
+  countMaximum: 9,
+  mask: false,
+  extra: ['watermark'],
+  aspectRatios: ['auto', '21:9', '16:9', '3:2', '4:3', '1:1', '3:4', '2:3', '9:16'],
+  promptMax: 50000,
+  notices: [
+    'Kling Image 4.0 supports 2K/4K/8K text-to-image and multi-reference image-edit (1–10 image references; 1–9 outputs in single mode) across official Kling AI Singapore and fal. Official Kling AI exposes optional watermark_info.enabled; fal omits watermark. With 8–10 references, prompt capacity narrows to 10,000 English (4,200 non-English) characters.',
+  ],
+});
 image('google/nano-banana-3', {
   sources: [
     'https://ai.google.dev/gemini-api/docs/models/gemini-nano-banana-3',
@@ -1121,16 +1144,20 @@ for (const [id, model] of Object.entries(defs))
         : field === 'quality'
           ? gpt || grok
           : field === 'size'
-            ? id !== 'bfl/flux-3-image' && id !== 'google/nano-banana-3'
-            : field === 'seed'
-              ? qwen ||
-                id.startsWith('google/nano-banana-') ||
-                id === 'bfl/flux-3-klein' ||
-                id === 'bytedance/seedream-4.5' ||
-                id === 'bytedance/seedream-4.0'
-              : field === 'outputCompression'
-                ? gpt || minimaxImage
-                : true,
+            ? id !== 'bfl/flux-3-image' &&
+              id !== 'google/nano-banana-3' &&
+              id !== 'kling/kling-image-4.0'
+            : field === 'outputFormat'
+              ? id !== 'kling/kling-image-4.0'
+              : field === 'seed'
+                ? qwen ||
+                  id.startsWith('google/nano-banana-') ||
+                  id === 'bfl/flux-3-klein' ||
+                  id === 'bytedance/seedream-4.5' ||
+                  id === 'bytedance/seedream-4.0'
+                : field === 'outputCompression'
+                  ? gpt || minimaxImage
+                  : true,
     );
   }
 

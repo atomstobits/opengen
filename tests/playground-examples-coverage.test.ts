@@ -80,9 +80,9 @@ function primaryOperationForModel(modelId: string): Operation {
   return 'text-to-image';
 }
 
-describe('70-model starter examples coverage & asset verification', () => {
-  it('covers 100% of all 70 catalog models via getPlaygroundExample', () => {
-    expect(catalog.models).toHaveLength(70);
+describe('71-model starter examples coverage & asset verification', () => {
+  it('covers 100% of all 71 catalog models via getPlaygroundExample', () => {
+    expect(catalog.models).toHaveLength(71);
     for (const model of catalog.models) {
       const op = primaryOperationForModel(model.id);
       const example = getPlaygroundExample(model.id, op);
@@ -94,6 +94,9 @@ describe('70-model starter examples coverage & asset verification', () => {
     for (const op of ['text-to-image', 'image-edit', 'image-upscale'] as const) {
       expect(getPlaygroundExample('google/nano-banana-3', op)).toBeDefined();
     }
+    for (const op of ['text-to-image', 'image-edit'] as const) {
+      expect(getPlaygroundExample('kling/kling-image-4.0', op)).toBeDefined();
+    }
     expect(getPlaygroundExample('google/nano-banana-3', 'text-to-image')?.result?.src).toBe(
       '/playground-examples/nano-banana-3-astrolabe.webp',
     );
@@ -101,7 +104,7 @@ describe('70-model starter examples coverage & asset verification', () => {
 
   it('passes parseGenerationRequest for every starter entry in playgroundExamples', () => {
     const entries = Object.entries(playgroundExamples);
-    expect(entries.length).toBeGreaterThanOrEqual(70);
+    expect(entries.length).toBeGreaterThanOrEqual(71);
 
     for (const [key, example] of entries) {
       expect(example).toBeDefined();

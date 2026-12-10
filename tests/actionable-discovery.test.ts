@@ -67,12 +67,12 @@ describe('actionable, compact catalog discovery', () => {
       searchCatalog('', { operation: 'reference-to-video', inputRole: 'references.audio' }).length,
     ).toBeGreaterThan(0);
   });
-  it('registers all 164 model-operation generation profiles across image, video, and audio catalogs', () => {
+  it('registers all 166 model-operation generation profiles across image, video, and audio catalogs', () => {
     const total = catalog.models.reduce(
       (sum, model) => sum + generationProfiles(model.id).length,
       0,
     );
-    expect(total).toBe(164);
+    expect(total).toBe(166);
   });
   it.each(['video', 'image', 'audio'] as const)(
     'derives valid request templates for every registered %s model operation',
