@@ -141,7 +141,7 @@ export function buildDocsBridgePresentation({
       title: 'Connect Full MCP or open API keys',
       leadCopy:
         variant === 'mcp'
-          ? `Connect ${mcpUrl} with a scoped workspace API key from /app/keys (15 tools; browser sign-in is disabled on this gateway — see Self-Hosting for OIDC or operator bootstrap).`
+          ? `Connect ${mcpUrl} with a scoped workspace API key from /app/keys (16 tools; browser sign-in is disabled on this gateway — see Self-Hosting for OIDC or operator bootstrap).`
           : `Connect ${mcpUrl} with a scoped workspace API key from /app/keys (free BYOK at 0% markup or funded workspace credit), paste the prompt into your agent, or see Self-Hosting for OIDC and operator bootstrap.`,
       promptTabHint:
         'Paste into your AI agent to follow this page, or pick a client tab above to connect with an existing scoped workspace API key (browser sign-in is disabled on this gateway).',
@@ -152,7 +152,7 @@ export function buildDocsBridgePresentation({
     title: signedIn ? 'Connect Full MCP or open API keys' : 'Connect Full MCP or get an API key',
     leadCopy:
       variant === 'mcp'
-        ? `Add ${mcpUrl} with OAuth 2.1 to create your free workspace automatically (15 tools), or create a scoped og_sk_ API key for REST and BYOK (0% markup).`
+        ? `Add ${mcpUrl} with OAuth 2.1 to create your free workspace automatically (16 tools), or create a scoped og_sk_ API key for REST and BYOK (0% markup).`
         : signedIn
           ? `Connect ${mcpUrl} with OAuth 2.1, paste the prompt into your agent, or mint a scoped og_sk_ key in /app/keys (0% BYOK or pay-as-you-go).`
           : `Connect ${mcpUrl} with OAuth 2.1 (creates a free workspace automatically), paste the prompt into your agent, or create a scoped og_sk_ API key — free BYOK (0% markup) or pay-as-you-go.`,

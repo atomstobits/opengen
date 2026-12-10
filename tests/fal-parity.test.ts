@@ -412,6 +412,7 @@ describe('fal/Replicate API & MCP parity upgrades', () => {
         ['jobs_list', {}],
         ['assets_list', {}],
         ['job_get', { id: '00000000-0000-4000-8000-000000000001' }],
+        ['job_preview', { id: '00000000-0000-4000-8000-000000000001' }],
       ] as const) {
         const res = await app.inject({
           method: 'POST',
@@ -434,7 +435,7 @@ describe('fal/Replicate API & MCP parity upgrades', () => {
       await anon.close();
     }
 
-    // Authenticated read-scoped caller on /mcp/readonly sees all 9 read-only tools!
+    // Authenticated read-scoped caller on /mcp/readonly sees all 10 read-only tools!
     const authedRo = new Client({ name: 'authed-readonly-agent', version: '1.0.0' });
     await authedRo.connect(
       new StreamableHTTPClientTransport(new URL('/mcp/readonly', app.listeningOrigin), {
@@ -451,6 +452,7 @@ describe('fal/Replicate API & MCP parity upgrades', () => {
         'find_models',
         'get_model',
         'job_get',
+        'job_preview',
         'jobs_list',
         'search_docs',
       ]);

@@ -1536,6 +1536,7 @@ describe('RFC 9728/8707 /mcp/readonly OAuth 2.1 end-to-end flow and audience/sco
       ['jobs_list', {}],
       ['assets_list', {}],
       ['job_get', { id: '00000000-0000-4000-8000-000000000001' }],
+      ['job_preview', { id: '00000000-0000-4000-8000-000000000001' }],
     ] as const) {
       const unauthPrivate = await fetch(`${app.listeningOrigin}/mcp/readonly`, {
         method: 'POST',
@@ -1573,7 +1574,7 @@ describe('RFC 9728/8707 /mcp/readonly OAuth 2.1 end-to-end flow and audience/sco
     );
     await unauthBatch.body?.cancel();
 
-    // Authenticated read OAuth token unlocks all 9 read-only tools on /mcp/readonly.
+    // Authenticated read OAuth token unlocks all 10 read-only tools on /mcp/readonly.
     const authRoList = await fetch(`${app.listeningOrigin}/mcp/readonly`, {
       method: 'POST',
       headers: {
@@ -1595,6 +1596,7 @@ describe('RFC 9728/8707 /mcp/readonly OAuth 2.1 end-to-end flow and audience/sco
       'find_models',
       'get_model',
       'job_get',
+      'job_preview',
       'jobs_list',
       'search_docs',
     ]);

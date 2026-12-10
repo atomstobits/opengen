@@ -132,7 +132,7 @@ const previewToolMeta = {
 };
 
 const fullInstructions =
-  'Before generating, check balance, discover models with find_models, inspect the exact model (schema, routes, privacy disclosures, and published pricing) in one call with get_model, verify cost and route eligibility with estimate_cost, and consult search_docs when you need workflow or signature details; confirm the route and spend cap before submitting. Submit generations with generate (passing a persisted idempotencyKey, modelId, operation, input, billing, maxCostMicros, optional webhookUrl/webhookEvents, and optional waitMs up to 25000 for fast image models). For input media use upload_asset (source="url" for public HTTPS import, source="job_output" to reuse a prior output, source="presign_prepare"+"presign_complete" for local files up to 100 MiB, or source="base64" <= 64 KiB last resort) or upload_attachment for hosted chat file attachments. Browse uploaded workspace files with assets_list, remove unneeded inputs with delete_asset, purge terminal job output bytes with purge_job_outputs, and inspect workspace spend/latency rollups with analytics. To check, wait for, recover, play, or download a generation, call job_get with id (plus optional waitMs up to 25000 and afterRevision to poll with live progress until delivered) or with idempotencyKey to recover a lost submission response without resubmitting. When private delivery is available or partial, ALWAYS include clickable Open or Download links for each returned output URL (with its expiresAt and job ID) directly in your chat reply alongside any preview card so the user can still view or save the file if a host hides or fails to render the card. To refresh an expired link, call job_get with the same ID. Never submit a second generation to resume or recover an existing job.';
+  'Before generating, check balance, discover models with find_models, inspect the exact model (schema, routes, privacy disclosures, and published pricing) in one call with get_model, verify cost and route eligibility with estimate_cost, and consult search_docs when you need workflow or signature details; confirm the route and spend cap before submitting. Submit generations with generate (passing a persisted idempotencyKey, modelId, operation, input, billing, maxCostMicros, optional webhookUrl/webhookEvents, and optional waitMs up to 25000 for fast image models; for slower 1–4 min video models omit waitMs or keep it short). Each generate call renders one inline preview card (auto-updating in place while running in MCP Apps hosts with serverTools; otherwise check progress with job_get). For input media use upload_asset (source="url" for public HTTPS import, source="job_output" to reuse a prior output, source="presign_prepare"+"presign_complete" for local files up to 100 MiB, or source="base64" <= 64 KiB last resort) or upload_attachment for hosted chat file attachments. Browse uploaded workspace files with assets_list, remove unneeded inputs with delete_asset, purge terminal job output bytes with purge_job_outputs, and inspect workspace spend/latency rollups with analytics. To check, wait for, or recover a generation without spawning extra preview cards, call job_get with id (plus optional waitMs up to 25000 and afterRevision to long-poll with live progress until delivered; for multi-minute video models avoid tight-looping job_get back-to-back and space checks between polls) or with idempotencyKey to recover a lost submission response without resubmitting. When the user asks to view, play, or refresh the inline preview card for an existing job ID, call job_preview once with id. When private delivery is available or partial, ALWAYS include clickable Open or Download links for each returned output URL (with its expiresAt and job ID) directly in your chat reply alongside any preview card so the user can still view or save the file if a host hides or fails to render the card. To refresh an expired link, call job_get (or job_preview for the card) with the same ID. Never submit a second generation to resume or recover an existing job.';
 
 function buildReadOnlyInstructions(publicUrl?: string, signInEnabled = false): string {
   const cleanOrigin = publicUrl?.replace(/\/$/, '');
@@ -143,7 +143,7 @@ function buildReadOnlyInstructions(publicUrl?: string, signInEnabled = false): s
     ? `Ready to generate media, upload files, or check workspace balance? Connect your client to ${mcpUrl} (supports automatic OAuth 2.1 DCR + PKCE browser sign-in — creates a free workspace with no manual API key; add prepaid credit or configure BYOK at 0% markup before generating; setup guides at ${clientsUrl}) or create a scoped workspace API key at ${keysUrl}.`
     : `Ready to generate media, upload files, or check workspace balance? Connect your client to ${mcpUrl} with a scoped workspace API key from ${keysUrl} (setup guides at ${clientsUrl}; configure BYOK at 0% markup or fund workspace credit before generating).`;
   return (
-    'Read-only OpenGen MCP server — helps you compare available published prices to find the cheapest provider for Seedance, Nano Banana, GPT Image, MiniMax, Kling, Wan, Seedream, FLUX, and other supported exact image, video, and audio models across official and partner providers (keeping unknown or usage-dependent rates explicit; purely pay-as-you-go, no subscription, 0% direct markup). Public catalog discovery (find_models, get_model, estimate_cost, search_docs, and opengen:// resources) works with zero authentication — unauthenticated tools/list advertises only those 4 public tools. Supply an OpenGen Bearer token or OAuth grant with read scope to unlock all 9 read-only tools (adding balance, analytics, job_get, jobs_list, and assets_list); unauthenticated calls to workspace-private tools return HTTP 401 with RFC 9728 WWW-Authenticate metadata. ' +
+    'Read-only OpenGen MCP server — helps you compare available published prices to find the cheapest provider for Seedance, Nano Banana, GPT Image, MiniMax, Kling, Wan, Seedream, FLUX, and other supported exact image, video, and audio models across official and partner providers (keeping unknown or usage-dependent rates explicit; purely pay-as-you-go, no subscription, 0% direct markup). Public catalog discovery (find_models, get_model, estimate_cost, search_docs, and opengen:// resources) works with zero authentication — unauthenticated tools/list advertises only those 4 public tools. Supply an OpenGen Bearer token or OAuth grant with read scope to unlock all 10 read-only tools (adding balance, analytics, job_get, job_preview, jobs_list, and assets_list); unauthenticated calls to workspace-private tools return HTTP 401 with RFC 9728 WWW-Authenticate metadata. ' +
     upgradeGuidance
   );
 }
@@ -152,6 +152,7 @@ const workspaceReadOnlyToolNames = new Set([
   'balance',
   'analytics',
   'job_get',
+  'job_preview',
   'jobs_list',
   'assets_list',
 ]);
@@ -262,31 +263,61 @@ function storagePreviewOrigins(env: Readonly<Record<string, string | undefined>>
   return [`https://${bucket}.${host}`, `https://${host}`];
 }
 
+type PreviewJobLike = Partial<
+  Pick<Job, 'id' | 'status' | 'deliveryStatus' | 'routeId' | 'input' | 'outputs' | 'progress'>
+> & {
+  modelId?: unknown;
+};
+
+function resolvePreviewModelId(job: PreviewJobLike): string | undefined {
+  const direct =
+    typeof job.input?.modelId === 'string' && job.input.modelId.trim()
+      ? job.input.modelId.trim()
+      : typeof job.modelId === 'string' && job.modelId.trim()
+        ? job.modelId.trim()
+        : undefined;
+  if (direct) return direct;
+  if (typeof job.routeId === 'string' && job.routeId.trim()) {
+    return resolveRoute(job.routeId.trim())?.route.modelId;
+  }
+  return undefined;
+}
+
 function jobResult(
   jobId: string,
   response: CallToolResult,
   storageOrigins: string[],
   firstParty?: { publicOrigin: string; secret: string },
+  options: { attachUi?: boolean } = {},
 ): CallToolResult {
   if (response.isError) return response;
-  const job = response.structuredContent as Partial<Job> | undefined;
-  if (
-    typeof job?.id !== 'string' ||
-    job.id.toLowerCase() !== jobId.toLowerCase() ||
-    !Array.isArray(job.outputs)
-  )
-    return response;
+  const job = response.structuredContent as PreviewJobLike | undefined;
+  if (typeof job?.id !== 'string' || job.id.toLowerCase() !== jobId.toLowerCase()) return response;
+  const attachUi = options.attachUi ?? true;
+  const rawOutputs = Array.isArray(job.outputs) ? job.outputs : [];
   const outputs = [];
   const delivered = job.deliveryStatus === 'available' || job.deliveryStatus === 'partial';
-  const status =
-    !delivered && (job.status === 'submission-unknown' || job.status === 'cancelled')
+  const status = delivered
+    ? job.deliveryStatus!
+    : job.status === 'queued' ||
+        job.status === 'submitting' ||
+        job.status === 'running' ||
+        job.status === 'submission-unknown' ||
+        job.status === 'cancelled' ||
+        job.status === 'failed'
       ? job.status
       : (job.deliveryStatus ?? job.status ?? 'unavailable');
-  for (const output of delivered ? job.outputs : []) {
+  for (const output of delivered ? rawOutputs : []) {
     if (
-      !['video/mp4', 'image/jpeg', 'image/png', 'image/webp', 'audio/mpeg', 'audio/wav'].includes(
-        output.mediaType,
-      ) ||
+      ![
+        'video/mp4',
+        'video/webm',
+        'image/jpeg',
+        'image/png',
+        'image/webp',
+        'audio/mpeg',
+        'audio/wav',
+      ].includes(output.mediaType) ||
       !output.expiresAt ||
       !(Date.parse(output.expiresAt) > Date.now())
     )
@@ -327,6 +358,22 @@ function jobResult(
       // An invalid capability is never promoted to a link or preview.
     }
   }
+  const modelId = resolvePreviewModelId(job);
+  const routeId =
+    typeof job.routeId === 'string' && job.routeId.trim().length > 0
+      ? job.routeId.trim()
+      : undefined;
+  const providerPhase =
+    typeof job.progress?.providerPhase === 'string' && job.progress.providerPhase.trim().length > 0
+      ? job.progress.providerPhase.trim()
+      : undefined;
+  const percent =
+    typeof job.progress?.percent === 'number' &&
+    Number.isFinite(job.progress.percent) &&
+    job.progress.percent >= 0 &&
+    job.progress.percent <= 100
+      ? Math.round(job.progress.percent)
+      : undefined;
   return {
     ...response,
     content: [
@@ -339,9 +386,14 @@ function jobResult(
       })),
     ],
     _meta: {
-      ...previewToolMeta,
+      ...(attachUi ? previewToolMeta : {}),
       openGenPreview: {
+        jobId: job.id,
+        ...(modelId ? { modelId } : {}),
+        ...(routeId ? { routeId } : {}),
         status,
+        ...(providerPhase ? { providerPhase } : {}),
+        ...(percent !== undefined ? { percent } : {}),
         media: outputs,
       },
     },
@@ -555,9 +607,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
       // Full /mcp always requires OAuth/Bearer when oauthEnabled is active (triggers OAuth DCR/PKCE discovery).
       // Read-only /mcp/readonly permits zero-auth public discovery (4 public tools: find_models, get_model,
       // estimate_cost, search_docs, plus public opengen:// resources), authenticates and fails closed whenever
-      // an Authorization header is sent, reveals the 5 workspace-private read tools (balance, analytics, job_get,
-      // jobs_list, assets_list) only when authenticated with read scope, and returns RFC 9728 HTTP 401 (or 403
-      // insufficient_scope) if an unauthenticated or under-scoped caller directly invokes a workspace-private tool.
+      // an Authorization header is sent, reveals the 6 workspace-private read tools (balance, analytics, job_get,
+      // job_preview, jobs_list, assets_list) only when authenticated with read scope, and returns RFC 9728 HTTP 401
+      // (or 403 insufficient_scope) if an unauthenticated or under-scoped caller directly invokes a workspace-private tool.
       if (
         (mode === 'full' && context.oauthEnabled) ||
         (mode === 'readonly' && request.headers.authorization !== undefined)
@@ -920,7 +972,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                   `${imageUrl ? `Reference image URL: ${imageUrl} (import privately via upload_asset with source="url" first, or ask me to upload via Playground if private).\n` : 'Ask for a public HTTPS image URL (upload_asset source="url"), prior job output (upload_asset source="job_output"), chat attachment (upload_attachment), or local upload before submitting.\n'}` +
                   `1. ${modelId ? `Inspect "${modelId}" via get_model(id="${modelId}", operation="image-to-video").` : 'Use find_models(modality="video", operation="image-to-video", inputRole="firstFrame") and inspect with get_model.'}\n` +
                   `2. Call estimate_cost and confirm the estimated cost and route with me.\n` +
-                  `3. Submit once via generate with a saved idempotencyKey, then follow progress via job_get(id=..., afterRevision=..., waitMs=25000) until delivered.`,
+                  `3. Submit once via generate with a saved idempotencyKey (the inline preview card auto-updates in place in MCP Apps hosts with serverTools; video models typically take 1–4 minutes), then follow progress via headless job_get(id=..., afterRevision=..., waitMs=25000) without tight-looping until delivered.`,
               },
             },
           ],
@@ -1387,7 +1439,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
       );
 
       // =========================================================================
-      // Workspace-private read-only tools (5 tools — registered on /mcp, and on
+      // Workspace-private read-only tools (6 tools — registered on /mcp, and on
       // /mcp/readonly only when authenticated with read scope)
       // =========================================================================
 
@@ -1445,7 +1497,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           {
             ...readOnlyTool('Get or Wait for Generation Job'),
             description:
-              'Check, wait for, recover, play, or download an existing generation job. Pass id to read immediately (refreshing temporary signed download URLs and attaching the inline preview card when delivered), optionally with waitMs (0–25000 ms) and afterRevision to long-poll with live progress updates until delivered or changed. Pass idempotencyKey instead of id to recover a job whose original generate response was lost without resubmitting. Always include clickable Open/Download output URLs (with expiresAt and job ID) in your reply text alongside any preview card. Read-only.',
+              'Headless status check, long-poll, and recovery for an existing generation job (does not spawn an inline preview card; use job_preview once when you want to display an existing job inline). Pass id to read immediately (refreshing temporary signed download URLs when delivered), optionally with waitMs (0–25000 ms) and afterRevision to long-poll with live progress updates until delivered or changed. For multi-minute video models (1–4 min), avoid tight-looping job_get back-to-back; space polls or do other work between checks. Pass idempotencyKey instead of id to recover a job whose original generate response was lost without resubmitting. Always include clickable Open/Download output URLs (with expiresAt and job ID) in your reply text alongside any preview card. Read-only.',
             inputSchema: {
               id: z.string().optional().describe('Existing generation job UUID.'),
               idempotencyKey: z
@@ -1471,7 +1523,6 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                   'Optional bounded wait window in milliseconds (0–25000) to follow job progress until delivered or changed.',
                 ),
             },
-            _meta: previewToolMeta,
           },
           async ({ id, idempotencyKey, afterRevision, waitMs }, extra) => {
             if (id && idempotencyKey) {
@@ -1494,7 +1545,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               );
               const found = lookup.structuredContent as Partial<Job> | undefined;
               if (!lookup.isError && typeof found?.id === 'string') {
-                return jobResult(found.id, lookup, storageOrigins, firstParty);
+                return jobResult(found.id, lookup, storageOrigins, firstParty, { attachUi: false });
               }
               return lookup;
             }
@@ -1505,6 +1556,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 await invoke('jobs.get', { id: id! }),
                 storageOrigins,
                 firstParty,
+                { attachUi: false },
               );
             }
             const parsed = jobStatusQuerySchema.safeParse({
@@ -1520,47 +1572,53 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             const progressToken = useSseProgress
               ? validProgressToken(extra._meta?.progressToken)
               : undefined;
-            const reauthorize = () => context.authenticate(request.headers.authorization, null);
+            let pinnedWorkspaceId: string | undefined;
+            const reauthorize = async () => {
+              const current = await context.authenticate(request.headers.authorization, null);
+              if (pinnedWorkspaceId === undefined) {
+                pinnedWorkspaceId = current.workspaceId;
+              } else if (current.workspaceId !== pinnedWorkspaceId) {
+                throw Object.assign(new Error('Workspace authorization changed during wait.'), {
+                  statusCode: 403,
+                  code: 'policy_denied',
+                });
+              }
+              return current;
+            };
             try {
-              let finalSnapshot: Awaited<ReturnType<typeof readJobStatus>>;
+              const totalWaitMs = parsed.data.waitMs ?? 0;
+              const deadline = Date.now() + totalWaitMs;
+              let currentAfterRevision = parsed.data.afterRevision;
+              let initialRevision: string | undefined;
+              let lastResult: Awaited<ReturnType<typeof readJobStatus>> | undefined;
               let anyChanged = false;
-              if (progressToken === undefined) {
-                finalSnapshot = await readJobStatus(
+              let step = 0;
+              while (true) {
+                const remaining = Math.max(0, Math.floor(deadline - Date.now()));
+                if (lastResult && remaining <= 0) break;
+                const snapshot = await readJobStatus(
                   request,
                   reply,
                   context.requireEngine().jobStatus,
                   reauthorize,
-                  parsed.data,
+                  {
+                    id: parsed.data.id,
+                    ...(currentAfterRevision ? { afterRevision: currentAfterRevision } : {}),
+                    waitMs: lastResult
+                      ? Math.min(remaining, 25_000)
+                      : Math.min(totalWaitMs, 25_000),
+                  },
+                  lastResult ? { baseline: lastResult.job } : undefined,
                 );
-                anyChanged = finalSnapshot.changed;
-              } else {
-                const totalWaitMs = parsed.data.waitMs ?? 0;
-                const deadline = Date.now() + totalWaitMs;
-                let currentAfterRevision = parsed.data.afterRevision;
-                let lastResult: Awaited<ReturnType<typeof readJobStatus>> | undefined;
-                let step = 0;
-                while (true) {
-                  const remaining = Math.max(0, Math.floor(deadline - Date.now()));
-                  if (lastResult && remaining <= 0) break;
-                  const snapshot = await readJobStatus(
-                    request,
-                    reply,
-                    context.requireEngine().jobStatus,
-                    reauthorize,
-                    {
-                      id: parsed.data.id,
-                      ...(currentAfterRevision ? { afterRevision: currentAfterRevision } : {}),
-                      waitMs: lastResult
-                        ? Math.min(remaining, 25_000)
-                        : Math.min(totalWaitMs, 25_000),
-                    },
-                  );
-                  const advanced =
-                    snapshot.changed && snapshot.job.revision !== currentAfterRevision;
-                  lastResult = snapshot;
-                  if (advanced) {
-                    anyChanged = true;
-                    currentAfterRevision = snapshot.job.revision;
+                if (initialRevision === undefined) {
+                  initialRevision = snapshot.job.revision;
+                }
+                const advanced = snapshot.changed && snapshot.job.revision !== currentAfterRevision;
+                lastResult = snapshot;
+                if (advanced) {
+                  anyChanged = true;
+                  currentAfterRevision = snapshot.job.revision;
+                  if (progressToken !== undefined) {
                     step += 1;
                     await extra
                       .sendNotification({
@@ -1573,22 +1631,36 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                       })
                       .catch(() => {});
                   }
-                  if (
-                    (parsed.data.afterRevision !== undefined && advanced) ||
-                    isJobReadyForSyncReturn(snapshot.job) ||
-                    totalWaitMs <= 0 ||
-                    Date.now() >= deadline ||
-                    snapshot.timedOut
-                  ) {
-                    break;
-                  }
                 }
-                finalSnapshot = {
-                  job: lastResult!.job,
-                  changed: anyChanged,
-                  timedOut: !anyChanged && lastResult!.timedOut,
-                };
+                if (
+                  (parsed.data.afterRevision !== undefined && advanced) ||
+                  isJobReadyForSyncReturn(snapshot.job) ||
+                  totalWaitMs <= 0 ||
+                  Date.now() >= deadline ||
+                  snapshot.timedOut
+                ) {
+                  break;
+                }
               }
+              const readyAfterLoop = isJobReadyForSyncReturn(lastResult!.job);
+              const finalSnapshot =
+                parsed.data.afterRevision !== undefined
+                  ? {
+                      job: lastResult!.job,
+                      changed: anyChanged,
+                      timedOut: !anyChanged && lastResult!.timedOut,
+                    }
+                  : {
+                      job: lastResult!.job,
+                      changed:
+                        totalWaitMs <= 0 ||
+                        readyAfterLoop ||
+                        lastResult!.job.revision !== initialRevision,
+                      timedOut:
+                        totalWaitMs > 0 &&
+                        !readyAfterLoop &&
+                        (lastResult!.timedOut || Date.now() >= deadline),
+                    };
               const readyForFullOutput =
                 (finalSnapshot.job.status === 'succeeded' &&
                   finalSnapshot.job.deliveryStatus !== 'pending') ||
@@ -1611,19 +1683,42 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                     changed: finalSnapshot.changed,
                     timedOut: finalSnapshot.timedOut,
                   });
-                  return jobResult(id!, enriched, storageOrigins, firstParty);
+                  return jobResult(id!, enriched, storageOrigins, firstParty, { attachUi: false });
                 }
               }
-              return result({
-                ...finalSnapshot.job,
-                job: finalSnapshot.job,
-                changed: finalSnapshot.changed,
-                timedOut: finalSnapshot.timedOut,
-              });
+              return jobResult(
+                id!,
+                result({
+                  ...finalSnapshot.job,
+                  job: finalSnapshot.job,
+                  changed: finalSnapshot.changed,
+                  timedOut: finalSnapshot.timedOut,
+                }),
+                storageOrigins,
+                firstParty,
+                { attachUi: false },
+              );
             } catch (error) {
               return formatStatusError(error);
             }
           },
+        );
+
+        server.registerTool(
+          'job_preview',
+          {
+            ...readOnlyTool('Preview Generation Job'),
+            description:
+              'Render the interactive inline MCP App preview card for an existing generation job ID (auto-updates in place while running in hosts with serverTools and refreshes temporary signed download URLs when delivered; otherwise check progress with job_get). Call job_preview once when the user asks to view, play, or refresh the preview for an existing job; use headless job_get instead for status polling or idempotencyKey recovery. Always include clickable Open/Download output URLs (with expiresAt and job ID) in your reply text alongside any preview card. Read-only.',
+            inputSchema: {
+              id: z.string().describe('Existing generation job UUID.'),
+            },
+            _meta: previewToolMeta,
+          },
+          async ({ id }) =>
+            jobResult(id, await invoke('jobs.get', { id }), storageOrigins, firstParty, {
+              attachUi: true,
+            }),
         );
 
         server.registerTool(
@@ -1759,7 +1854,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               openWorldHint: true,
             }),
             description:
-              'Submit one billable image, video, or audio generation with an explicit idempotencyKey after checking get_model and estimate_cost. Pass optional waitMs (0–25000, e.g. 20000 for fast images) to wait in the same call and return the inline preview card + signed download URLs immediately when complete. Never submit a second key to resume or recover an existing job.',
+              'Submit one billable image, video, or audio generation with an explicit idempotencyKey after checking get_model and estimate_cost. Attaches one live-updating inline MCP App preview card (which auto-refreshes in place while running in compatible hosts). Pass optional waitMs (0–25000, e.g. 20000 for fast images; omit or keep short for 1–4 min video models and follow with headless job_get) to wait in the same call and return signed download URLs immediately when complete. Never submit a second key to resume or recover an existing job.',
             inputSchema: {
               modelId: z.string().min(1).max(160).describe('Exact model ID.'),
               operation: generationSchema.shape.operation.describe('Exact generation operation.'),
@@ -1835,9 +1930,15 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             const created = submitted.structuredContent as Partial<Job> | undefined;
             if (!created || typeof created.id !== 'string') return submitted;
             if (isJobReadyForSyncReturn(created as Job)) {
-              return jobResult(created.id, submitted, storageOrigins, firstParty);
+              return jobResult(created.id, submitted, storageOrigins, firstParty, {
+                attachUi: true,
+              });
             }
-            if (!waitMs || waitMs <= 0) return submitted;
+            if (!waitMs || waitMs <= 0) {
+              return jobResult(created.id, submitted, storageOrigins, firstParty, {
+                attachUi: true,
+              });
+            }
             const progressToken = useSseProgress
               ? validProgressToken(extra._meta?.progressToken)
               : undefined;
@@ -1850,7 +1951,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               );
               const ownerWorkspaceId = created.workspaceId ?? initialPrincipal.workspaceId;
               if (initialPrincipal.workspaceId !== ownerWorkspaceId) {
-                return submitted;
+                return jobResult(created.id, submitted, storageOrigins, firstParty, {
+                  attachUi: true,
+                });
               }
               const canUseStatusStore = Boolean(
                 engine.jobStatus && initialPrincipal.scopes.includes('read'),
@@ -1914,7 +2017,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                     }
                   : {}),
               });
-              return jobResult(outcome.job.id, result(outcome.job), storageOrigins, firstParty);
+              return jobResult(outcome.job.id, result(outcome.job), storageOrigins, firstParty, {
+                attachUi: true,
+              });
             } catch (error) {
               if ((error as { code?: string }).code === 'status_wait_aborted') throw error;
               const statusCode = (error as { statusCode?: number }).statusCode;
@@ -1922,7 +2027,9 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 return formatStatusError(error);
               }
               // Never hide a committed generation behind a post-submit wait/backpressure error.
-              return submitted;
+              return jobResult(created.id, submitted, storageOrigins, firstParty, {
+                attachUi: true,
+              });
             }
           },
         );
