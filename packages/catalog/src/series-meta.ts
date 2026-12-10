@@ -115,6 +115,14 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     modelIds: ['kling/kling-4.0', 'kling/kling-4.0-flash'],
   },
   {
+    id: 'kling/kling-image-4',
+    providerId: 'kling',
+    name: 'Kling Image 4',
+    description:
+      'Kling AI’s Kling Image 4.0 2K–8K image generation and multi-reference editing release across official Kling AI Singapore and fal.',
+    modelIds: ['kling/kling-image-4.0'],
+  },
+  {
     id: 'alibaba/wan-3.0',
     providerId: 'alibaba',
     name: 'Wan 3.0',

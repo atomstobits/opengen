@@ -22,10 +22,49 @@ import { providerProgress } from './execution-telemetry.js';
 
 const baseUrl = 'https://api-singapore.klingai.com';
 const klingModels = new Set(['kling-4.0', 'kling-4.0-flash']);
+const klingImageModels = new Set(['kling-image-4.0']);
 const t2vRatios = new Set(['21:9', '16:9', '9:16', '1:1', '4:3', '3:4']);
 const omniRatios = new Set([...t2vRatios, 'auto']);
+const klingImageRatios = new Set([
+  'auto',
+  '16:9',
+  '9:16',
+  '1:1',
+  '4:3',
+  '3:4',
+  '3:2',
+  '2:3',
+  '21:9',
+]);
+
+function klingImagePromptExceedsLimit(prompt: string, refCount: number): boolean {
+  let asciiCount = 0;
+  let nonAsciiCount = 0;
+  for (const ch of prompt) {
+    if (ch.codePointAt(0)! <= 0x7f) asciiCount += 1;
+    else nonAsciiCount += 1;
+  }
+  const [enMax, nonEnMax] = refCount >= 8 ? [10_000, 4_200] : [50_000, 21_000];
+  return asciiCount / enMax + nonAsciiCount / nonEnMax > 1;
+}
+
+function inferImageMediaType(url: string): string {
+  try {
+    const pathname = new URL(url).pathname.toLowerCase();
+    if (pathname.endsWith('.jpg') || pathname.endsWith('.jpeg')) return 'image/jpeg';
+    if (pathname.endsWith('.webp')) return 'image/webp';
+  } catch {
+    // Fall back to PNG.
+  }
+  return 'image/png';
+}
 
 function expectedEndpointPath(upstreamModelId: string, operation: Operation): string | null {
+  if (klingImageModels.has(upstreamModelId)) {
+    if (operation === 'text-to-image' || operation === 'image-edit')
+      return '/image-generation/kling-4.0';
+    return null;
+  }
   if (!klingModels.has(upstreamModelId)) return null;
   if (operation === 'text-to-video') return `/text-to-video/${upstreamModelId}`;
   if (operation === 'image-to-video') return `/image-to-video/${upstreamModelId}`;
@@ -59,32 +98,37 @@ function observedKlingCostMicros(task: Record<string, unknown>): number | null {
   return total;
 }
 
-/** Official Kling AI Singapore API adapter for Kling 4.0 and Kling 4.0 Flash. */
+/** Official Kling AI Singapore API adapter for Kling 4.0, Kling 4.0 Flash, and Kling Image 4.0. */
 export function createKlingAdapter(
   options: { env?: NodeJS.ProcessEnv; fetch?: typeof fetch } = {},
 ): ProviderAdapter {
   const env = options.env ?? process.env;
   const request = options.fetch ?? fetch;
   const supportedOperations: Operation[] = [
+    'text-to-image',
+    'image-edit',
     'text-to-video',
     'image-to-video',
     'reference-to-video',
     'video-edit',
   ];
-  const fields = (context: Omit<AdapterContext, 'jobId'>): (keyof GenerationArguments)[] => [
-    'prompt',
-    'resolution',
-    'duration',
-    'aspectRatio',
-    'firstFrame',
-    ...(context.route.upstreamModelId === 'kling-4.0' ? (['lastFrame'] as const) : []),
-    'references',
-    'sourceVideo',
-    'audio',
-    'watermark',
-    'count',
-    'outputFormat',
-  ];
+  const fields = (context: Omit<AdapterContext, 'jobId'>): (keyof GenerationArguments)[] =>
+    klingImageModels.has(context.route.upstreamModelId)
+      ? ['prompt', 'resolution', 'aspectRatio', 'references', 'watermark', 'count']
+      : [
+          'prompt',
+          'resolution',
+          'duration',
+          'aspectRatio',
+          'firstFrame',
+          ...(context.route.upstreamModelId === 'kling-4.0' ? (['lastFrame'] as const) : []),
+          'references',
+          'sourceVideo',
+          'audio',
+          'watermark',
+          'count',
+          'outputFormat',
+        ];
 
   function preflight(context: Omit<AdapterContext, 'jobId'>): string | null {
     const { deployment, route, input } = context;
@@ -95,6 +139,35 @@ export function createKlingAdapter(
     if (!expectedPath || upstreamPath !== expectedPath)
       return 'Unsupported Kling AI route or operation.';
     const args = input.input;
+
+    if (klingImageModels.has(route.upstreamModelId)) {
+      const issue =
+        adapterInputIssue(context, fields(context)) ?? referenceTypeIssue(input, ['image']);
+      if (issue) return issue;
+      const res = (args.resolution ?? '2k').toLowerCase();
+      if (!['2k', '4k', '8k'].includes(res))
+        return 'Kling Image 4.0 supports 2K, 4K, and 8K resolution.';
+      if (
+        args.count !== undefined &&
+        (!Number.isInteger(args.count) || args.count < 1 || args.count > 9)
+      )
+        return 'Kling Image 4.0 supports 1–9 outputs per single-mode job.';
+      if (args.aspectRatio && !klingImageRatios.has(args.aspectRatio))
+        return 'Unsupported Kling Image 4.0 aspect ratio.';
+      const prompt = args.prompt ?? '';
+      if (!prompt.trim()) return 'Kling Image 4.0 requires a prompt.';
+      const imageRefs = referenceUrls(input, 'image');
+      if (input.operation === 'text-to-image' && imageRefs.length > 0)
+        return 'Text-to-image does not accept reference images.';
+      if (input.operation === 'image-edit' && (imageRefs.length < 1 || imageRefs.length > 10))
+        return 'Kling Image 4.0 image-edit requires 1–10 image references.';
+      if (klingImagePromptExceedsLimit(prompt, imageRefs.length))
+        return imageRefs.length >= 8
+          ? 'Kling Image 4.0 prompts with 8–10 references must satisfy English/10,000 + non-English/4,200 <= 1.'
+          : 'Kling Image 4.0 prompts must satisfy English/50,000 + non-English/21,000 <= 1.';
+      return null;
+    }
+
     const issue =
       adapterInputIssue(context, fields(context)) ?? referenceTypeIssue(input, ['image', 'video']);
     if (issue) return issue;
@@ -172,7 +245,7 @@ export function createKlingAdapter(
       route.adapter === 'kling' &&
       deployment.providerId === 'kling' &&
       deployment.id === 'kling-ap-southeast-1' &&
-      klingModels.has(route.upstreamModelId) &&
+      (klingModels.has(route.upstreamModelId) || klingImageModels.has(route.upstreamModelId)) &&
       Boolean(env.KLING_API_KEY),
     async submit(context) {
       const issue = preflight(context);
@@ -180,79 +253,101 @@ export function createKlingAdapter(
       const { input, route } = context;
       const args = input.input;
       const endpointPath = resolveRouteUpstreamModelId(route, input.operation);
-      const is40 = route.upstreamModelId === 'kling-4.0';
-      const resolution = (args.resolution ?? '').toLowerCase();
       const optionsPayload = {
         external_task_id: context.jobId,
         ...(args.watermark === undefined ? {} : { watermark_info: { enabled: args.watermark } }),
       };
 
       let payload: Record<string, unknown>;
-      if (input.operation === 'text-to-video') {
-        payload = {
-          prompt: args.prompt,
-          settings: {
-            resolution,
-            duration: args.duration,
-            ...(args.aspectRatio ? { aspect_ratio: args.aspectRatio } : {}),
-            ...(is40 ? { dynamic_range: 'sdr' } : {}),
-          },
-          options: optionsPayload,
-        };
-      } else if (input.operation === 'image-to-video') {
-        const first = frameUrl(input, 'first');
-        const last = frameUrl(input, 'last');
+      if (klingImageModels.has(route.upstreamModelId)) {
+        const imageRefs = referenceUrls(input, 'image');
         const contents: Record<string, unknown>[] = [
-          ...(args.prompt ? [{ type: 'prompt', text: args.prompt }] : []),
-          { type: 'first_frame', url: first, id: 'Image1' },
-          ...(last ? [{ type: 'last_frame', url: last, id: 'Image2' }] : []),
+          { type: 'prompt', text: args.prompt },
+          ...imageRefs.map((url, idx) => ({
+            type: 'refer_image',
+            url,
+            id: `Image${idx + 1}`,
+          })),
         ];
         payload = {
           contents,
           settings: {
-            resolution,
-            duration: args.duration,
-            ...(is40 ? { dynamic_range: 'sdr' } : {}),
+            result_type: 'single',
+            n: args.count ?? 1,
+            resolution: (args.resolution ?? '2k').toLowerCase(),
+            ...(args.aspectRatio ? { aspect_ratio: args.aspectRatio } : {}),
           },
           options: optionsPayload,
         };
       } else {
-        const first = frameUrl(input, 'first');
-        const last = frameUrl(input, 'last');
-        const baseVideo = sourceVideoUrl(input);
-        const imageRefs = referenceUrls(input, 'image');
-        const videoRefs = referenceUrls(input, 'video');
-        let imageIndex = 0;
-        let videoIndex = 0;
-        const contents: Record<string, unknown>[] = [
-          ...(args.prompt ? [{ type: 'prompt', text: args.prompt }] : []),
-          ...(first ? [{ type: 'first_frame', url: first, id: `Image${++imageIndex}` }] : []),
-          ...imageRefs.map((url) => ({
-            type: 'refer_image',
-            url,
-            id: `Image${++imageIndex}`,
-          })),
-          ...(last ? [{ type: 'last_frame', url: last, id: `Image${++imageIndex}` }] : []),
-          ...(baseVideo
-            ? [{ type: 'base_video', url: baseVideo, id: `Video${++videoIndex}` }]
-            : []),
-          ...videoRefs.map((url) => ({
-            type: 'feature_video',
-            url,
-            id: `Video${++videoIndex}`,
-          })),
-        ];
-        const ratio = args.aspectRatio === 'auto' ? 'adaptive' : args.aspectRatio;
-        payload = {
-          contents,
-          settings: {
-            resolution,
-            duration: args.duration,
-            ...(ratio ? { aspect_ratio: ratio } : {}),
-            ...(is40 ? { dynamic_range: 'sdr' } : {}),
-          },
-          options: optionsPayload,
-        };
+        const is40 = route.upstreamModelId === 'kling-4.0';
+        const resolution = (args.resolution ?? '').toLowerCase();
+        if (input.operation === 'text-to-video') {
+          payload = {
+            prompt: args.prompt,
+            settings: {
+              resolution,
+              duration: args.duration,
+              ...(args.aspectRatio ? { aspect_ratio: args.aspectRatio } : {}),
+              ...(is40 ? { dynamic_range: 'sdr' } : {}),
+            },
+            options: optionsPayload,
+          };
+        } else if (input.operation === 'image-to-video') {
+          const first = frameUrl(input, 'first');
+          const last = frameUrl(input, 'last');
+          const contents: Record<string, unknown>[] = [
+            ...(args.prompt ? [{ type: 'prompt', text: args.prompt }] : []),
+            { type: 'first_frame', url: first, id: 'Image1' },
+            ...(last ? [{ type: 'last_frame', url: last, id: 'Image2' }] : []),
+          ];
+          payload = {
+            contents,
+            settings: {
+              resolution,
+              duration: args.duration,
+              ...(is40 ? { dynamic_range: 'sdr' } : {}),
+            },
+            options: optionsPayload,
+          };
+        } else {
+          const first = frameUrl(input, 'first');
+          const last = frameUrl(input, 'last');
+          const baseVideo = sourceVideoUrl(input);
+          const imageRefs = referenceUrls(input, 'image');
+          const videoRefs = referenceUrls(input, 'video');
+          let imageIndex = 0;
+          let videoIndex = 0;
+          const contents: Record<string, unknown>[] = [
+            ...(args.prompt ? [{ type: 'prompt', text: args.prompt }] : []),
+            ...(first ? [{ type: 'first_frame', url: first, id: `Image${++imageIndex}` }] : []),
+            ...imageRefs.map((url) => ({
+              type: 'refer_image',
+              url,
+              id: `Image${++imageIndex}`,
+            })),
+            ...(last ? [{ type: 'last_frame', url: last, id: `Image${++imageIndex}` }] : []),
+            ...(baseVideo
+              ? [{ type: 'base_video', url: baseVideo, id: `Video${++videoIndex}` }]
+              : []),
+            ...videoRefs.map((url) => ({
+              type: 'feature_video',
+              url,
+              id: `Video${++videoIndex}`,
+            })),
+          ];
+          const ratio = args.aspectRatio === 'auto' ? 'adaptive' : args.aspectRatio;
+          payload = {
+            contents,
+            settings: {
+              resolution,
+              duration: args.duration,
+              ...(ratio ? { aspect_ratio: ratio } : {}),
+              ...(is40 ? { dynamic_range: 'sdr' } : {}),
+            },
+            options: optionsPayload,
+          };
+        }
       }
 
       const body = await submitProviderJson(
@@ -327,6 +422,24 @@ export function createKlingAdapter(
       if (task.status !== 'succeeded')
         throw new Error('Kling AI returned an unrecognized task status.');
       const outputs = Array.isArray(task.outputs) ? task.outputs.map(providerObject) : [];
+      if (klingImageModels.has(context.route.upstreamModelId)) {
+        const images = outputs.filter(
+          (item) =>
+            item.type === 'image' &&
+            typeof item.url === 'string' &&
+            isPublicHttpsAssetUrl(item.url),
+        );
+        if (!images.length) throw new Error('Kling AI has not returned a supported image output.');
+        return {
+          status: 'succeeded',
+          ...settleCost(true),
+          outputs: images.map((item) => ({
+            url: String(item.url),
+            mediaType: inferImageMediaType(String(item.url)),
+            fidelity: 'unverified' as const,
+          })),
+        };
+      }
       const video = outputs.find((item) => item.type === 'video' && typeof item.url === 'string');
       if (!video || typeof video.url !== 'string' || !isPublicHttpsAssetUrl(video.url))
         throw new Error('Kling AI has not returned a supported video output.');

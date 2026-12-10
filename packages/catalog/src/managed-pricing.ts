@@ -431,6 +431,31 @@ function klingManagedQuote(
   options?: ManagedQuoteOptions,
 ): BoundedTokenEstimate | null {
   if (
+    route.modelId === 'kling/kling-image-4.0' &&
+    (route.adapter === 'kling' || route.adapter === 'fal')
+  ) {
+    if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
+    const args = input.input;
+    const count = args.count ?? 1;
+    if (!Number.isInteger(count) || count < 1 || count > 9) return null;
+    const res = (args.resolution ?? '2K').toUpperCase();
+    const outputRate = ({ '2K': 63_000, '4K': 94_000, '8K': 157_000 } as Record<string, number>)[
+      res
+    ];
+    if (!outputRate) return null;
+    const refCount = countImageReferences(input);
+    const totalMicros = refCount * 3_000 + outputRate * count;
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(totalMicros),
+      refCount > 0
+        ? `Published ${route.adapter === 'fal' ? 'fal ' : ''}Kling Image 4.0 tariff (${count} × ${res} output + ${refCount} reference image${refCount === 1 ? '' : 's'} at $0.003 each).`
+        : `Published ${route.adapter === 'fal' ? 'fal ' : ''}Kling Image 4.0 tariff (${count} × ${res} output).`,
+    );
+  }
+
+  if (
     route.adapter !== 'kling' &&
     !(route.adapter === 'fal' && route.modelId.startsWith('kling/kling-4.0')) &&
     !(route.adapter === 'runway' && route.modelId.startsWith('kling/kling-4.0'))

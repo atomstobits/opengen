@@ -511,6 +511,27 @@ function inputIssues(
       'aspectRatio',
       'Source aspect ratio requires source media or an owned continuation.',
     );
+  if (request.modelId === 'kling/kling-image-4.0' && typeof args.prompt === 'string') {
+    const refCount = refs.filter((ref) => ref.type === 'image').length;
+    let asciiCount = 0;
+    let nonAsciiCount = 0;
+    for (const ch of args.prompt) {
+      if (ch.codePointAt(0)! <= 0x7f) asciiCount += 1;
+      else nonAsciiCount += 1;
+    }
+    const [enMax, nonEnMax] = refCount >= 8 ? [10_000, 4_200] : [50_000, 21_000];
+    if (asciiCount / enMax + nonAsciiCount / nonEnMax > 1) {
+      issue(
+        'invalid_value',
+        'prompt',
+        refCount >= 8
+          ? 'Kling Image 4.0 prompts with 8–10 references must satisfy English/10,000 + non-English/4,200 <= 1.'
+          : 'Kling Image 4.0 prompts must satisfy English/50,000 + non-English/21,000 <= 1.',
+        enMax,
+        args.prompt.length,
+      );
+    }
+  }
   if (request.modelId.startsWith('kling/kling-4.0')) {
     const images =
       (args.firstFrame ? 1 : 0) +
