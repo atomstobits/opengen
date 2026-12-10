@@ -717,8 +717,15 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
         aspectRatio: '3:2',
         count: 1,
       },
+      result: {
+        src: '/playground-examples/kling-image-4-coffee-pour.webp',
+        description:
+          'Verified Kling Image 4.0 2K 3:2 editorial photograph of a handcrafted speckled stoneware pour-over dripper steaming into a ribbed glass carafe on pale hinoki wood inside a sunlit Kyoto ceramics workshop',
+        kind: 'image',
+      },
+      badgeLabel: 'Verified preview',
       notes:
-        'An original OpenGen starter prompt for Kling Image 4.0 (2K/4K/8K standalone generation across official Kling AI Singapore and fal). No preview image is fabricated.',
+        'Verified OpenGen preview generated via kling-ap-southeast-1/kling-kling-image-4.0 (2026-12-10) at 2K (3:2, PNG, watermark: false).',
     },
     'kling/kling-image-4.0:image-edit': {
       title: 'Billboard alpine dusk edit',

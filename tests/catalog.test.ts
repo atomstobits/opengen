@@ -468,7 +468,7 @@ describe('regional quote selection', () => {
       catalog.deployments.map((deployment) => [deployment.id, deployment]),
     );
     const liveRoutes = catalog.routes.filter((route) => route.status === 'live-verified');
-    expect(liveRoutes).toHaveLength(30);
+    expect(liveRoutes).toHaveLength(32);
     const verifiedProviders = new Set(
       liveRoutes.map((route) => deployments.get(route.deploymentId)?.providerId),
     );
@@ -631,6 +631,20 @@ describe('regional quote selection', () => {
         billing: 'byok',
         outputFormat: 'jpeg',
         expectedNotice: 'Live verification covered text-to-image at 1K.',
+      },
+      {
+        id: 'kling-ap-southeast-1/kling-kling-image-4.0',
+        checkedAt: '2026-12-10',
+        operation: 'text-to-image',
+        resolution: '2K',
+        expectedNotice: 'Live verification covered text-to-image at 2K.',
+      },
+      {
+        id: 'fal-undisclosed/kling-kling-image-4.0',
+        checkedAt: '2026-12-10',
+        operation: 'text-to-image',
+        resolution: '2K',
+        expectedNotice: 'Live verification covered text-to-image at 2K.',
       },
     ];
 
