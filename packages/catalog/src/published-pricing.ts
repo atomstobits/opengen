@@ -3034,8 +3034,8 @@ const published: Record<string, PublishedPricing> = {
             alibabaModelPricing,
             [
               sg
-                ? 'Billed on input text characters; output audio is not billed. Singapore includes a 10,000-character free quota for 90 days.'
-                : 'Billed on input text characters; output audio is not billed. No free quota in Beijing.',
+                ? 'Billed on input text characters (Chinese/Han characters, Japanese kanji, and Korean hanja count as 2 characters; other characters count as 1); output audio is not billed. Singapore includes a 10,000-character free quota for 90 days.'
+                : 'Billed on input text characters (Chinese/Han characters, Japanese kanji, and Korean hanja count as 2 characters; other characters count as 1); output audio is not billed. No free quota in Beijing.',
               'Regional list tariff excluding promotions; processing and storage residency commitments remain unqualified.',
             ],
             ttsCatalogCheckedAt,
@@ -3058,8 +3058,8 @@ const published: Record<string, PublishedPricing> = {
             alibabaModelPricing,
             [
               sg
-                ? 'Billed on input text characters; output audio is not billed. Singapore includes a 10,000-character free quota for 90 days.'
-                : 'Published list rate is $0.286706 per 10,000 input characters ($0.0286706 / 1,000 characters), rounded upward to integer micro-USD ($0.028671). Output audio is not billed.',
+                ? 'Billed on input text characters (Chinese/Han characters, Japanese kanji, and Korean hanja count as 2 characters; other characters count as 1); output audio is not billed. Singapore includes a 10,000-character free quota for 90 days.'
+                : 'Published list rate is $0.286706 per 10,000 input characters ($0.0286706 / 1,000 characters), rounded upward to integer micro-USD ($0.028671). Chinese/Han characters count as 2 characters; output audio is not billed.',
               'Regional list tariff excluding promotions; processing and storage residency commitments remain unqualified.',
             ],
             ttsCatalogCheckedAt,
@@ -3082,8 +3082,8 @@ const published: Record<string, PublishedPricing> = {
             alibabaModelPricing,
             [
               sg
-                ? 'Billed on input text characters; output audio is not billed. Singapore includes a 10,000-character free quota for 90 days.'
-                : 'Published list rate is $0.114682 per 10,000 input characters ($0.0114682 / 1,000 characters), rounded upward to integer micro-USD ($0.011469). Output audio is not billed.',
+                ? 'Billed on input text characters (Chinese/Han characters, Japanese kanji, and Korean hanja count as 2 characters; other characters count as 1); output audio is not billed. Singapore includes a 10,000-character free quota for 90 days.'
+                : 'Published list rate is $0.114682 per 10,000 input characters ($0.0114682 / 1,000 characters), rounded upward to integer micro-USD ($0.011469). Chinese/Han characters count as 2 characters; output audio is not billed.',
               'Regional list tariff excluding promotions; processing and storage residency commitments remain unqualified.',
             ],
             ttsCatalogCheckedAt,

@@ -460,4 +460,60 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
       20_000, 20_000, 20_000,
     ]);
   });
+
+  it('applies Alibaba Model Studio 2x Han character weighting for CosyVoice v3 and Qwen3-TTS Flash while keeping Replicate Qwen3-TTS 1x', () => {
+    const cosyFlashSg = {
+      deploymentId: 'alibaba-model-studio-ap-southeast-1',
+      modelId: 'alibaba/cosyvoice-v3-flash',
+    };
+    const cosyPlusBj = {
+      deploymentId: 'alibaba-model-studio-cn-beijing',
+      modelId: 'alibaba/cosyvoice-v3-plus',
+    };
+    const qwenFlashSg = {
+      deploymentId: 'alibaba-model-studio-ap-southeast-1',
+      modelId: 'qwen/qwen3-tts-flash',
+    };
+    const qwenReplicate = {
+      deploymentId: 'replicate-undisclosed',
+      modelId: 'qwen/qwen3-tts',
+    };
+
+    // Alibaba documented examples: Han (Chinese/kanji/hanja) = 2, Latin/digits/kana/Hangul/punctuation = 1
+    expect(billableCharacterCount(cosyFlashSg, '你好')).toBe(4);
+    expect(billableCharacterCount(cosyFlashSg, '中a文123')).toBe(8);
+    expect(billableCharacterCount(cosyFlashSg, '你好。')).toBe(5);
+    expect(billableCharacterCount(cosyFlashSg, '東京ひらがな한글')).toBe(10); // 2 kanji (4) + 4 kana (4) + 2 Hangul (2)
+    expect(billableCharacterCount(cosyPlusBj, '\u{20000}')).toBe(2);
+    expect(billableCharacterCount(qwenFlashSg, '你好世界')).toBe(8);
+    expect(billableCharacterCount(qwenReplicate, '你好世界')).toBe(4);
+
+    // 1,000 Chinese chars on CosyVoice v3 Flash => 2,000 billable chars ($0.026 SG, $0.028670 Beijing)
+    const cosyEstimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'alibaba/cosyvoice-v3-flash',
+        operation: 'text-to-speech',
+        input: { prompt: '中'.repeat(1_000), voice: 'longanyang', outputFormat: 'mp3' },
+      }),
+      {},
+    );
+    expect(cosyEstimate.candidates.map((c) => [c.deploymentId, c.estimatedCostMicros])).toEqual([
+      ['alibaba-model-studio-ap-southeast-1', 26_000],
+      ['alibaba-model-studio-cn-beijing', 28_670],
+    ]);
+
+    // 500 Chinese chars on Qwen3-TTS Flash => 1,000 billable chars ($0.01 SG, $0.011469 Beijing)
+    const qwenEstimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'qwen/qwen3-tts-flash',
+        operation: 'text-to-speech',
+        input: { prompt: '中'.repeat(500), voice: 'Cherry' },
+      }),
+      {},
+    );
+    expect(qwenEstimate.candidates.map((c) => [c.deploymentId, c.estimatedCostMicros])).toEqual([
+      ['alibaba-model-studio-ap-southeast-1', 10_000],
+      ['alibaba-model-studio-cn-beijing', 11_469],
+    ]);
+  });
 });

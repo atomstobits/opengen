@@ -92,16 +92,22 @@ const RUNWAY_CREDIT_MICROS = 10_000;
 
 /**
  * Counts billable TTS characters for a route according to its published provider tariff rules.
- * BytePlus Voice TTS 3.0 counts each Chinese (Han) character as 2 characters and other characters as 1.
+ * BytePlus Voice TTS 3.0 and Alibaba Cloud Model Studio speech synthesis (CosyVoice v3,
+ * Qwen3-TTS Flash) count each Han character (Simplified/Traditional Chinese, Japanese kanji,
+ * Korean hanja) as 2 characters and other characters as 1.
  */
 export function billableCharacterCount(
   route: Pick<Route, 'deploymentId' | 'modelId'>,
   prompt: string,
 ): number {
-  if (
-    canonicalModelId(route.modelId) === 'bytedance/seed-tts-3.0' &&
-    route.deploymentId.startsWith('byteplus-voice-')
-  ) {
+  const modelId = canonicalModelId(route.modelId);
+  const doublesHan =
+    (modelId === 'bytedance/seed-tts-3.0' && route.deploymentId.startsWith('byteplus-voice-')) ||
+    ((modelId === 'alibaba/cosyvoice-v3-flash' ||
+      modelId === 'alibaba/cosyvoice-v3-plus' ||
+      modelId === 'qwen/qwen3-tts-flash') &&
+      route.deploymentId.startsWith('alibaba-model-studio-'));
+  if (doublesHan) {
     let total = 0;
     for (const char of prompt) {
       total += HAN_CHAR.test(char) ? 2 : 1;

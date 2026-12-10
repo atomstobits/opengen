@@ -386,6 +386,94 @@ describe('Official TTS provider adapters', () => {
     ).toMatch(/65535/);
   });
 
+  it('Alibaba Model Studio matches 2x Han character reservations, DashScope usage settlement, and missing-usage fallback', async () => {
+    const chinese1k = '中'.repeat(1_000);
+    const { route: cosyRoute, deployment: sgDeployment } = routeAndDeployment(
+      'alibaba-model-studio-ap-southeast-1/alibaba-cosyvoice-v3-flash',
+    );
+    const parsedCosy = parseGenerationRequest({
+      modelId: 'alibaba/cosyvoice-v3-flash',
+      operation: 'text-to-speech',
+      routeId: cosyRoute.id,
+      billing: 'managed',
+      input: { prompt: chinese1k, voice: 'longanyang', outputFormat: 'mp3' },
+    });
+
+    // Managed reservation, publishedTariffQuote, and listedPriceFallbackQuote all reserve 2,000 billable chars = 26,000 micros
+    const plan = planGeneration(parsedCosy, { executableRouteIds: [cosyRoute.id] });
+    expect(plan.reservationMicros).toBe(26_000);
+    expect(publishedTariffQuote(cosyRoute, parsedCosy)).toMatchObject({
+      unit: 'character-1k',
+      quantity: 2_000,
+      amountMicros: 26_000,
+    });
+    expect(listedPriceFallbackQuote(cosyRoute, parsedCosy, sgDeployment)?.amountMicros).toBe(
+      26_000,
+    );
+
+    // DashScope reports usage.characters = 2,000 => settled matches reservation exactly (no operator shortfall)
+    const adapterWithUsage = createAlibabaMediaAdapter({
+      env: FULL_TTS_ENV,
+      fetch: async () =>
+        jsonResponse({
+          output: {
+            finish_reason: 'stop',
+            audio: { url: 'https://dashscope.oss-ap-southeast-1.aliyuncs.com/cosy-zh.mp3' },
+          },
+          usage: { characters: 2_000 },
+          request_id: 'ali-zh-1',
+        }),
+    });
+    const resWithUsage = await adapterWithUsage.submit({
+      jobId: '00000000-0000-4000-8000-000000000099',
+      route: cosyRoute,
+      deployment: sgDeployment,
+      input: parsedCosy,
+    });
+    expect(resWithUsage.immediateResult?.billedCostMicros).toBe(26_000);
+    expect(resWithUsage.immediateResult?.billedCostMicros).toBeLessThanOrEqual(
+      plan.reservationMicros!,
+    );
+
+    // Missing usage.characters returns null for delivery fallback, which settles at the full 26,000-micro 2x Han tariff
+    const adapterNoUsage = createAlibabaMediaAdapter({
+      env: FULL_TTS_ENV,
+      fetch: async () =>
+        jsonResponse({
+          output: {
+            finish_reason: 'stop',
+            audio: { url: 'https://dashscope.oss-ap-southeast-1.aliyuncs.com/cosy-zh2.mp3' },
+          },
+          request_id: 'ali-zh-2',
+        }),
+    });
+    const resNoUsage = await adapterNoUsage.submit({
+      jobId: '00000000-0000-4000-8000-000000000098',
+      route: cosyRoute,
+      deployment: sgDeployment,
+      input: parsedCosy,
+    });
+    expect(resNoUsage.immediateResult?.billedCostMicros).toBeNull();
+    expect(listedPriceFallbackQuote(cosyRoute, parsedCosy, sgDeployment)?.amountMicros).toBe(
+      26_000,
+    );
+
+    // Qwen3-TTS Flash Beijing with 300 Chinese chars => 600 billable chars => ceil(600 * 11,469 / 1,000) = 6,882 micros
+    const { route: qwenRoute, deployment: bjDeployment } = routeAndDeployment(
+      'alibaba-model-studio-cn-beijing/qwen-qwen3-tts-flash',
+    );
+    const parsedQwen = parseGenerationRequest({
+      modelId: 'qwen/qwen3-tts-flash',
+      operation: 'text-to-speech',
+      routeId: qwenRoute.id,
+      billing: 'managed',
+      input: { prompt: '漢'.repeat(300), voice: 'Cherry' },
+    });
+    const qwenPlan = planGeneration(parsedQwen, { executableRouteIds: [qwenRoute.id] });
+    expect(qwenPlan.reservationMicros).toBe(6_882);
+    expect(listedPriceFallbackQuote(qwenRoute, parsedQwen, bjDeployment)?.amountMicros).toBe(6_882);
+  });
+
   it('MiniMax official T2A v2 submits URL mode for speech-02-hd, speech-2.8-hd, and speech-2.8-turbo', async () => {
     const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
     const adapter = createMiniMaxMediaAdapter({
