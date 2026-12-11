@@ -55,7 +55,7 @@ curl --fail-with-body http://127.0.0.1:4320/v1/models
 
 ### Automatic PostgreSQL 17 migrations
 
-`deploy/compose.yaml` runs `postgres:17-bookworm`. On startup, `engine.initialize()` acquires a PostgreSQL transaction advisory lock (`pg_advisory_xact_lock(hashtext('media-router-schema'))`), applies the OSS Core migration stream from `packages/engine/migrations/` (through `046.sql`, excluding commercial billing/terms tables), and records each migration's SHA-256 checksum in `mr_migrations`.
+`deploy/compose.yaml` runs `postgres:17-bookworm`. On startup, `engine.initialize()` acquires a PostgreSQL transaction advisory lock (`pg_advisory_xact_lock(hashtext('media-router-schema'))`), applies the OSS Core migration stream from `packages/engine/migrations/` (through `047.sql`, excluding commercial billing/terms tables), and records each migration's SHA-256 checksum in `mr_migrations`.
 
 > [!WARNING]
 > Historical migrations are immutable. Never edit an already-applied `.sql` file—checksum mismatches fail startup intentionally. Before upgrading a production database with new migrations, take a verified PostgreSQL backup and quiesce admissions and workers first.

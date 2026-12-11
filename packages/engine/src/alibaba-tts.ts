@@ -14,6 +14,29 @@ import { createPublicPinnedFetch, type PublicResolver } from './public-network.j
 const COSYVOICE_MODELS = new Set(['cosyvoice-v3-flash', 'cosyvoice-v3-plus']);
 const QWEN_TTS_MODEL = 'qwen3-tts-flash';
 const SUPPORTED_REGIONS = new Set(['ap-southeast-1', 'cn-beijing']);
+const ALIBABA_OSS_HOST = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.oss-[a-z0-9-]+\.aliyuncs\.com$/i;
+
+function normalizeAlibabaAudioUrl(raw: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (
+    parsed.protocol === 'http:' &&
+    !parsed.username &&
+    !parsed.password &&
+    (!parsed.port || parsed.port === '80') &&
+    ALIBABA_OSS_HOST.test(parsed.hostname)
+  ) {
+    parsed.protocol = 'https:';
+    parsed.port = '';
+    const upgraded = parsed.toString();
+    return isPublicHttpsAssetUrl(upgraded) ? upgraded : null;
+  }
+  return isPublicHttpsAssetUrl(raw) ? raw : null;
+}
 
 export function isAlibabaTtsModel(upstreamModelId: string): boolean {
   return COSYVOICE_MODELS.has(upstreamModelId) || upstreamModelId === QWEN_TTS_MODEL;
@@ -141,13 +164,14 @@ export function createAlibabaTtsAdapter(
 
       const output = providerObject(body.output);
       const audio = providerObject(output.audio);
-      const audioUrl =
+      const rawAudioUrl =
         typeof audio.url === 'string'
           ? audio.url
           : typeof output.audio_url === 'string'
             ? output.audio_url
             : null;
-      if (!audioUrl || !isPublicHttpsAssetUrl(audioUrl)) {
+      const audioUrl = rawAudioUrl ? normalizeAlibabaAudioUrl(rawAudioUrl) : null;
+      if (!audioUrl) {
         throw new SubmissionUnknown(
           'Alibaba Model Studio did not return a usable HTTPS audio URL. Billing requires reconciliation.',
         );

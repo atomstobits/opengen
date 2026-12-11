@@ -317,7 +317,9 @@ describe('Official TTS provider adapters', () => {
         return jsonResponse({
           output: {
             finish_reason: 'stop',
-            audio: { url: 'https://dashscope.oss-cn-beijing.aliyuncs.com/qwen.wav' },
+            audio: {
+              url: 'http://dashscope-result-bj.oss-cn-beijing.aliyuncs.com/1d/ea/qwen.wav?Expires=1757400000&OSSAccessKeyId=LTAI5t&Signature=abc%2B123%3D',
+            },
           },
           usage: { characters: 50 },
           request_id: 'ali-req-2',
@@ -373,7 +375,22 @@ describe('Official TTS provider adapters', () => {
     // Authoritative usage.characters = 50 => ceil(50 * 11,469 / 1,000) = 574 micros (no synthetic floor to 100 chars)
     expect(qwenRes.immediateResult?.billedCostMicros).toBe(574);
     expect(qwenRes.immediateResult?.supplierCostMicros).toBeUndefined();
-    expect(qwenRes.immediateResult?.outputs?.[0]?.mediaType).toBe('audio/wav');
+    // Documented HTTP Alibaba OSS URL is upgraded to HTTPS with signed query preserved verbatim
+    expect(qwenRes.immediateResult?.outputs?.[0]).toMatchObject({
+      url: 'https://dashscope-result-bj.oss-cn-beijing.aliyuncs.com/1d/ea/qwen.wav?Expires=1757400000&OSSAccessKeyId=LTAI5t&Signature=abc%2B123%3D',
+      mediaType: 'audio/wav',
+    });
+
+    // Non-OSS HTTP URLs are still rejected fail-closed as SubmissionUnknown
+    const badHttpAdapter = createAlibabaMediaAdapter({
+      env: FULL_TTS_ENV,
+      fetch: async () =>
+        jsonResponse({
+          output: { finish_reason: 'stop', audio: { url: 'http://evil.example.com/qwen.wav' } },
+          usage: { characters: 50 },
+        }),
+    });
+    await expect(badHttpAdapter.submit(qwenCtx)).rejects.toBeInstanceOf(SubmissionUnknown);
 
     // Default pinned fetch blocks private-IP resolution on workspace endpoints (DNS rebinding guard)
     const pinnedAdapter = createAlibabaMediaAdapter({
