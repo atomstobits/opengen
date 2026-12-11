@@ -5,13 +5,21 @@ import {
   adapterInputIssue,
   assetReferenceUrl,
   frameUrl,
-  referenceUrls,
   numericDuration,
   SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
   type ProviderAdapter,
 } from './adapters.js';
+import {
+  BytePlusAssetError,
+  deleteBytePlusAssets,
+  ingestBytePlusAsset,
+  resolveBytePlusAssetsConfig,
+  type BytePlusAssetsCallOptions,
+  type BytePlusAssetsConfig,
+  type BytePlusAssetType,
+} from './byteplus-assets.js';
 import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
 import { providerProgress } from './execution-telemetry.js';
 
@@ -101,12 +109,38 @@ function settledVideoCost(context: AdapterContext, body: Record<string, unknown>
   return settled <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(settled) : null;
 }
 
+export interface BytePlusVideoAdapterOptions {
+  env?: NodeJS.ProcessEnv;
+  fetch?: typeof fetch;
+  assetsPollIntervalMs?: number;
+  assetsDeadlineMs?: number;
+  assetsRequestTimeoutMs?: number;
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+}
+
+function bytePlusAssetType(type: 'image' | 'video' | 'audio'): BytePlusAssetType {
+  if (type === 'video') return 'Video';
+  if (type === 'audio') return 'Audio';
+  return 'Image';
+}
+
 /** Internal video branch of the BytePlus adapter; the image branch remains synchronous. */
 export function createBytePlusVideoAdapter(
-  options: { env?: NodeJS.ProcessEnv; fetch?: typeof fetch } = {},
+  options: BytePlusVideoAdapterOptions = {},
 ): ProviderAdapter {
   const env = options.env ?? process.env;
   const request = options.fetch ?? fetch;
+  const assetCallOptions: BytePlusAssetsCallOptions = {
+    fetch: request,
+    ...(options.assetsPollIntervalMs !== undefined
+      ? { pollIntervalMs: options.assetsPollIntervalMs }
+      : {}),
+    ...(options.assetsDeadlineMs !== undefined ? { deadlineMs: options.assetsDeadlineMs } : {}),
+    ...(options.assetsRequestTimeoutMs !== undefined
+      ? { requestTimeoutMs: options.assetsRequestTimeoutMs }
+      : {}),
+    ...(options.sleep ? { sleep: options.sleep } : {}),
+  };
   const fields: (keyof GenerationArguments)[] = [
     'prompt',
     'resolution',
@@ -254,60 +288,209 @@ export function createBytePlusVideoAdapter(
     async submit(context) {
       const issue = preflight(context);
       if (issue) throw new SubmissionRejected(issue);
+      const authHeaders = auth();
       const { route, input } = context;
       const latest = route.upstreamModelId.includes('2-5-');
       const isV1 = route.upstreamModelId.startsWith('seedance-1-0-');
-      const body = await submitProviderJson(request, 'BytePlus', endpoint, auth(), {
-        model: route.upstreamModelId,
-        content: [
-          ...(input.input.prompt === undefined ? [] : [{ type: 'text', text: input.input.prompt }]),
-          ...(input.input.firstFrame
-            ? [
-                {
-                  type: 'image_url',
-                  image_url: { url: frameUrl(input, 'first') },
-                  role: 'first_frame',
-                },
-              ]
-            : []),
-          ...(input.input.lastFrame
-            ? [
-                {
-                  type: 'image_url',
-                  image_url: { url: frameUrl(input, 'last') },
-                  role: 'last_frame',
-                },
-              ]
-            : []),
-          ...(input.input.references ?? []).map((reference) => ({
-            type: `${reference.type}_url`,
-            [`${reference.type}_url`]: { url: assetReferenceUrl(reference.asset) },
-            role: `reference_${reference.type}`,
-          })),
-        ],
-        resolution: input.input.resolution?.toLowerCase(),
-        duration: input.input.duration === 'auto' ? -1 : input.input.duration,
-        ratio:
-          input.input.aspectRatio === 'source' || input.input.aspectRatio === 'auto'
-            ? 'adaptive'
-            : input.input.aspectRatio,
-        ...(isV1 ? {} : { generate_audio: input.input.audio ?? true }),
-        watermark: input.input.watermark ?? true,
-        ...(input.input.seed === undefined ? {} : { seed: input.input.seed }),
-        ...(input.input.draft === undefined ? {} : { draft: input.input.draft }),
-        ...(latest && input.operation === 'reference-to-video'
-          ? { omni_reference_task_type: 'reference' }
-          : {}),
-        ...(context.workspaceId
-          ? {
-              safety_identifier: createHash('sha256')
-                .update(`opengen:${context.workspaceId}`)
-                .digest('hex'),
+      const firstFrameUrl = input.input.firstFrame ? frameUrl(input, 'first') : undefined;
+      const lastFrameUrl = input.input.lastFrame ? frameUrl(input, 'last') : undefined;
+      const refs = (input.input.references ?? []).map((reference) => ({
+        type: reference.type as 'image' | 'video' | 'audio',
+        url: assetReferenceUrl(reference.asset)!,
+      }));
+
+      const mediaSpecs = new Map<string, { assetType: BytePlusAssetType; url: string }>();
+      if (firstFrameUrl) {
+        mediaSpecs.set(`Image\0${firstFrameUrl}`, { assetType: 'Image', url: firstFrameUrl });
+      }
+      if (lastFrameUrl) {
+        mediaSpecs.set(`Image\0${lastFrameUrl}`, { assetType: 'Image', url: lastFrameUrl });
+      }
+      for (const ref of refs) {
+        const assetType = bytePlusAssetType(ref.type);
+        mediaSpecs.set(`${assetType}\0${ref.url}`, { assetType, url: ref.url });
+      }
+
+      const ingestedUriByKey = new Map<string, string>();
+      const createdAssetIds = new Set<string>();
+      let activeAssetsConfig: BytePlusAssetsConfig | null = null;
+
+      if (!isV1 && mediaSpecs.size > 0) {
+        const resolution = resolveBytePlusAssetsConfig(env);
+        if (!resolution.configured) {
+          if (resolution.partialError) throw new SubmissionRejected(resolution.partialError);
+        } else {
+          activeAssetsConfig = resolution.config;
+          const controller = new AbortController();
+          const entries = [...mediaSpecs.entries()];
+          let firstFailure: unknown = null;
+          // Bound per-request upload concurrency to avoid bursting CreateAsset RPM unnecessarily.
+          const maxConcurrency = Math.min(3, entries.length);
+          let nextIndex = 0;
+          const results: { key: string; assetId: string }[] = [];
+          let hasFailure = false;
+          let persistQueue: Promise<void> = Promise.resolve();
+          const persistCreatedAssetIds = (): Promise<void> => {
+            if (!context.recordProviderAssetIds || createdAssetIds.size === 0) {
+              return Promise.resolve();
             }
-          : {}),
-      });
+            const next = persistQueue.then(async () => {
+              try {
+                await context.recordProviderAssetIds!([...createdAssetIds]);
+              } catch {
+                throw new BytePlusAssetError(
+                  'request',
+                  'Could not persist temporary BytePlus media asset references before video submission.',
+                );
+              }
+            });
+            persistQueue = next.catch(() => {});
+            return next;
+          };
+
+          const workers = Array.from({ length: maxConcurrency }, async () => {
+            while (!controller.signal.aborted) {
+              const index = nextIndex;
+              nextIndex += 1;
+              if (index >= entries.length) return;
+              const [key, spec] = entries[index]!;
+              try {
+                const assetId = await ingestBytePlusAsset(
+                  spec.url,
+                  spec.assetType,
+                  resolution.config,
+                  {
+                    ...assetCallOptions,
+                    signal: controller.signal,
+                    onAssetCreated: async (id) => {
+                      createdAssetIds.add(id);
+                      await persistCreatedAssetIds();
+                    },
+                  },
+                );
+                results.push({ key, assetId });
+              } catch (error) {
+                hasFailure = true;
+                if (!firstFailure) firstFailure = error;
+                controller.abort();
+                return;
+              }
+            }
+          });
+          await Promise.allSettled(workers);
+          await persistQueue;
+
+          if (hasFailure || results.length !== entries.length) {
+            const { failed } = await deleteBytePlusAssets(
+              [...createdAssetIds],
+              resolution.config,
+              assetCallOptions,
+            );
+            const message =
+              firstFailure instanceof BytePlusAssetError
+                ? firstFailure.message
+                : 'BytePlus media asset ingestion failed before video submission.';
+            throw new SubmissionRejected(
+              message,
+              failed.length ? { remainingProviderAssetIds: failed } : undefined,
+            );
+          }
+
+          for (const item of results) {
+            ingestedUriByKey.set(item.key, `asset://${item.assetId}`);
+          }
+        }
+      }
+
+      const resolveMediaUri = (assetType: BytePlusAssetType, url: string) =>
+        ingestedUriByKey.get(`${assetType}\0${url}`) ?? url;
+
+      let body: Record<string, unknown>;
+      try {
+        body = await submitProviderJson(request, 'BytePlus', endpoint, authHeaders, {
+          model: route.upstreamModelId,
+          content: [
+            ...(input.input.prompt === undefined
+              ? []
+              : [{ type: 'text', text: input.input.prompt }]),
+            ...(firstFrameUrl
+              ? [
+                  {
+                    type: 'image_url',
+                    image_url: { url: resolveMediaUri('Image', firstFrameUrl) },
+                    role: 'first_frame',
+                  },
+                ]
+              : []),
+            ...(lastFrameUrl
+              ? [
+                  {
+                    type: 'image_url',
+                    image_url: { url: resolveMediaUri('Image', lastFrameUrl) },
+                    role: 'last_frame',
+                  },
+                ]
+              : []),
+            ...refs.map((reference) => ({
+              type: `${reference.type}_url`,
+              [`${reference.type}_url`]: {
+                url: resolveMediaUri(bytePlusAssetType(reference.type), reference.url),
+              },
+              role: `reference_${reference.type}`,
+            })),
+          ],
+          resolution: input.input.resolution?.toLowerCase(),
+          duration: input.input.duration === 'auto' ? -1 : input.input.duration,
+          ratio:
+            input.input.aspectRatio === 'source' || input.input.aspectRatio === 'auto'
+              ? 'adaptive'
+              : input.input.aspectRatio,
+          ...(isV1 ? {} : { generate_audio: input.input.audio ?? true }),
+          watermark: input.input.watermark ?? true,
+          ...(input.input.seed === undefined ? {} : { seed: input.input.seed }),
+          ...(input.input.draft === undefined ? {} : { draft: input.input.draft }),
+          ...(latest && input.operation === 'reference-to-video'
+            ? { omni_reference_task_type: 'reference' }
+            : {}),
+          ...(context.workspaceId
+            ? {
+                safety_identifier: createHash('sha256')
+                  .update(`opengen:${context.workspaceId}`)
+                  .digest('hex'),
+              }
+            : {}),
+        });
+      } catch (error) {
+        if (error instanceof SubmissionRejected && activeAssetsConfig && createdAssetIds.size > 0) {
+          const { failed } = await deleteBytePlusAssets(
+            [...createdAssetIds],
+            activeAssetsConfig,
+            assetCallOptions,
+          );
+          if (failed.length > 0) {
+            throw new SubmissionRejected(error.message, {
+              remainingProviderAssetIds: failed,
+            });
+          }
+        }
+        throw error;
+      }
       if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
-      return { upstreamId: body.id };
+      return {
+        upstreamId: body.id,
+        ...(createdAssetIds.size > 0 ? { providerAssetIds: [...createdAssetIds] } : {}),
+      };
+    },
+    async cleanupAssets(context) {
+      if (!context.assetIds.length) return [];
+      const resolution = resolveBytePlusAssetsConfig(env);
+      if (!resolution.configured) return [...context.assetIds];
+      const { failed } = await deleteBytePlusAssets(
+        context.assetIds,
+        resolution.config,
+        assetCallOptions,
+      );
+      return failed;
     },
     async poll(context) {
       const body = await pollProviderJson(

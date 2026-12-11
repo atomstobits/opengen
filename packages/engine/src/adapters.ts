@@ -53,6 +53,12 @@ export interface AdapterContext {
   workspaceId?: string;
   /** Engine-verified continuation ID from the same workspace and pinned regional route. */
   previousUpstreamId?: string;
+  /**
+   * Durably records private temporary provider asset IDs against the current attempt
+   * BEFORE a billable upstream submission request is sent, so cleanup still succeeds
+   * after SubmissionUnknown -> operator reconciliation -> terminal completion.
+   */
+  recordProviderAssetIds?(assetIds: readonly string[]): Promise<void>;
   input: GenerateInput;
   route: Route;
   deployment: Deployment;
@@ -99,6 +105,14 @@ export interface ProviderAdapter {
   poll(context: AdapterContext & { upstreamId: string }): Promise<ProviderResult>;
   /** Request upstream provider cancellation for a running attempt using frozen attempt credentials. */
   cancel?(context: AdapterContext & { upstreamId: string }): Promise<ProviderCancelResult>;
+  /**
+   * Best-effort cleanup of private temporary provider media assets after a terminal task outcome.
+   * Returns any asset IDs that failed deletion and should be retained for bounded retry
+   * (returning `void` or `[]` indicates all assets were deleted or already absent).
+   */
+  cleanupAssets?(
+    context: AdapterContext & { upstreamId: string; assetIds: readonly string[] },
+  ): Promise<readonly string[] | void>;
   /** Billing-only follow-up for durably terminal jobs whose provider results may expire before billing indexes. */
   pollBilling?(
     context: AdapterContext & {
@@ -157,16 +171,25 @@ export function numericDuration(input: GenerateInput): number {
 }
 
 export type ProviderSubmission =
-  | { upstreamId: string; immediateResult?: never }
+  | {
+      upstreamId: string;
+      immediateResult?: never;
+      /** Private provider-ingested temporary media asset IDs to clean up after terminal completion. */
+      providerAssetIds?: readonly string[];
+    }
   | {
       upstreamId?: never;
       immediateResult: ProviderResult & { status: 'succeeded' | 'failed' };
+      providerAssetIds?: never;
     };
 
 export class SubmissionRejected extends Error {
-  constructor(message: string) {
+  readonly remainingProviderAssetIds?: readonly string[];
+
+  constructor(message: string, options?: { remainingProviderAssetIds?: readonly string[] }) {
     super(message);
     this.name = 'SubmissionRejected';
+    this.remainingProviderAssetIds = options?.remainingProviderAssetIds;
   }
 }
 

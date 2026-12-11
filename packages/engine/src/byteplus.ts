@@ -9,7 +9,11 @@ import {
   type AdapterContext,
   type ProviderAdapter,
 } from './adapters.js';
-import { createBytePlusVideoAdapter, isBytePlusVideoModel } from './byteplus-video.js';
+import {
+  createBytePlusVideoAdapter,
+  isBytePlusVideoModel,
+  type BytePlusVideoAdapterOptions,
+} from './byteplus-video.js';
 import { providerJson } from './provider-http.js';
 
 type JsonObject = Record<string, unknown>;
@@ -203,9 +207,7 @@ export function seedreamImageSize(
 }
 
 /** Seedream's synchronous response is normalized into the same durable generation state as video. */
-export function createBytePlusAdapter(
-  options: { env?: NodeJS.ProcessEnv; fetch?: typeof fetch } = {},
-): ProviderAdapter {
+export function createBytePlusAdapter(options: BytePlusVideoAdapterOptions = {}): ProviderAdapter {
   const env = options.env ?? process.env;
   const request = options.fetch ?? fetch;
   const video = createBytePlusVideoAdapter(options);
@@ -408,6 +410,12 @@ export function createBytePlusAdapter(
     async poll(context) {
       if (isBytePlusVideoModel(context.route.upstreamModelId)) return video.poll(context);
       throw new Error('BytePlus synchronous image requests do not have a pollable task ID.');
+    },
+    async cleanupAssets(context) {
+      if (isBytePlusVideoModel(context.route.upstreamModelId)) {
+        return (await video.cleanupAssets?.(context)) ?? [];
+      }
+      return [];
     },
   };
 }

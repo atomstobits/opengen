@@ -99,6 +99,7 @@ import {
   createAlibabaAdapter,
   isPublicHttpsAssetUrl,
   SubmissionRejected,
+  type AdapterContext,
   type AdapterCostEvidence,
   type AdapterCostScope,
   type ProviderAdapter,
@@ -132,6 +133,7 @@ export * from './execution-telemetry.js';
 export * from './execution-scope.js';
 export * from './job-status.js';
 export * from './byteplus.js';
+export * from './byteplus-assets.js';
 import {
   isListedPriceFallbackRoute,
   isOpaqueBillingRoute,
@@ -284,6 +286,7 @@ export const CORE_LEGACY_MIGRATION_NAMES = [
   '044.sql',
   '045.sql',
   '046.sql',
+  '047.sql',
 ] as const;
 
 export async function readCoreMigrationFile(name: string): Promise<string> {
@@ -295,7 +298,7 @@ export async function listFutureCoreMigrationNames(): Promise<string[]> {
   return entries
     .filter((name) => {
       const match = /^(\d{3,})\.sql$/.exec(name);
-      return match !== null && Number(match[1]) >= 47;
+      return match !== null && Number(match[1]) >= 48;
     })
     .sort((a, b) => Number(a.slice(0, -4)) - Number(b.slice(0, -4)));
 }
@@ -515,6 +518,13 @@ export interface EngineOptions {
   };
 }
 
+type StoredProviderAssetEntry = string | { id: string; attempt: number };
+
+interface NormalizedProviderAssetEntry {
+  id: string;
+  attempt: number;
+}
+
 interface JobRow {
   fee_admission?: EngineFeeAdmission | null;
   fee_settlement?: GenerationFeeSettlement | null;
@@ -536,6 +546,7 @@ interface JobRow {
   status: JobStatus;
   upstream_id: string | null;
   provider_draft_id?: string | null;
+  provider_asset_ids?: StoredProviderAssetEntry[] | null;
   outputs: Job['outputs'];
   error: string | null;
   reserved_micros: string;
@@ -577,6 +588,80 @@ interface Submission {
   idempotencyKey: string;
   input: GenerateInput;
   principal?: Principal;
+}
+
+function normalizeProviderAssetIds(ids: unknown): string[] | null {
+  if (!Array.isArray(ids) || !ids.length) return null;
+  const normalized: string[] = [];
+  const seen = new Set<string>();
+  for (const item of ids) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || trimmed.length > 256 || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    normalized.push(trimmed);
+    if (normalized.length >= 64) break;
+  }
+  return normalized.length ? normalized : null;
+}
+
+function parseProviderAssetEntries(
+  raw: unknown,
+  defaultAttempt: number,
+): NormalizedProviderAssetEntry[] {
+  if (!Array.isArray(raw) || !raw.length) return [];
+  const entries: NormalizedProviderAssetEntry[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    let id = '';
+    let attempt = defaultAttempt;
+    if (typeof item === 'string') {
+      id = item.trim();
+    } else if (item && typeof item === 'object') {
+      const candidate = item as { id?: unknown; attempt?: unknown };
+      if (typeof candidate.id === 'string') id = candidate.id.trim();
+      if (
+        typeof candidate.attempt === 'number' &&
+        Number.isInteger(candidate.attempt) &&
+        candidate.attempt >= 1
+      ) {
+        attempt = candidate.attempt;
+      }
+    }
+    if (!id || id.length > 256) continue;
+    const key = `${attempt}\0${id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    entries.push({ id, attempt });
+    if (entries.length >= 64) break;
+  }
+  return entries;
+}
+
+function serializeProviderAssetEntries(
+  entries: readonly NormalizedProviderAssetEntry[],
+  currentAttempt: number,
+): StoredProviderAssetEntry[] | null {
+  if (!entries.length) return null;
+  return entries.slice(0, 64).map((entry) => (entry.attempt === currentAttempt ? entry.id : entry));
+}
+
+function mergeProviderAssetEntries(
+  existing: readonly NormalizedProviderAssetEntry[],
+  currentAttempt: number,
+  currentIds: readonly string[],
+): NormalizedProviderAssetEntry[] {
+  const retainedPrior = existing.filter((entry) => entry.attempt !== currentAttempt);
+  const combined: NormalizedProviderAssetEntry[] = [...retainedPrior];
+  const seen = new Set(combined.map((entry) => `${entry.attempt}\0${entry.id}`));
+  for (const id of currentIds) {
+    const key = `${currentAttempt}\0${id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    combined.push({ id, attempt: currentAttempt });
+    if (combined.length >= 64) break;
+  }
+  return combined;
 }
 
 const terminal = new Set<JobStatus>(['succeeded', 'failed', 'cancelled']);
@@ -3368,7 +3453,7 @@ export class Engine {
           : {}),
       };
     }
-    return this.applyProviderResult(
+    const reconciled = await this.applyProviderResult(
       workspaceId,
       id,
       result,
@@ -3381,6 +3466,10 @@ export class Engine {
       },
       authority,
     );
+    if (terminal.has(reconciled.status) && this.providerExecutionEnabled) {
+      await this.cleanupReconciledProviderAssets(workspaceId, id);
+    }
+    return reconciled;
   }
 
   async reconciliations(workspaceId: string, id: string) {
@@ -4928,7 +5017,184 @@ export class Engine {
     }).then((value) => this.withFreshAssets(value));
   }
 
-  private async safeFallback(row: JobRow): Promise<boolean> {
+  private async cleanupReconciledProviderAssets(workspaceId: string, id: string): Promise<void> {
+    try {
+      const row = await this.privateJobRow(workspaceId, id);
+      if (!row || !terminal.has(row.status)) return;
+      await this.cleanupJobProviderAssets(row);
+    } catch {
+      // Best-effort temporary provider asset cleanup must never break operator reconciliation.
+    }
+  }
+
+  private async resolveAttemptRouteAndDeployment(
+    row: JobRow,
+    attempt: number,
+  ): Promise<{ route: Route; deployment: Deployment } | null> {
+    const attemptRow = (
+      await this.pool.query<{ route_id: string; deployment_id: string }>(
+        'SELECT route_id, deployment_id FROM mr_attempts WHERE job_id=$1 AND number=$2',
+        [row.id, attempt],
+      )
+    ).rows[0];
+    if (attemptRow) {
+      if (
+        row.route_snapshot.id === attemptRow.route_id &&
+        row.deployment_snapshot.id === attemptRow.deployment_id
+      ) {
+        return { route: row.route_snapshot, deployment: row.deployment_snapshot };
+      }
+      const fromFallback = (row.fallback_routes ?? []).find(
+        (item) =>
+          item.route.id === attemptRow.route_id && item.deployment.id === attemptRow.deployment_id,
+      );
+      if (fromFallback) return fromFallback;
+      const resolved = resolveCatalogRoute(this.catalog, attemptRow.route_id);
+      const route =
+        resolved?.route ?? this.catalog.routes.find((r) => r.id === attemptRow.route_id);
+      const deployment = this.catalog.deployments.find((d) => d.id === attemptRow.deployment_id);
+      return route && deployment ? { route, deployment } : null;
+    }
+    return attempt === row.attempt_count
+      ? { route: row.route_snapshot, deployment: row.deployment_snapshot }
+      : null;
+  }
+
+  private async cleanupJobProviderAssets(row: JobRow): Promise<void> {
+    if (!this.providerExecutionEnabled) return;
+    const entries = parseProviderAssetEntries(row.provider_asset_ids, row.attempt_count);
+    if (!entries.length) {
+      await this.pool
+        .query(
+          'UPDATE mr_jobs SET provider_asset_ids=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND workspace_id=$2',
+          [row.id, row.workspace_id],
+        )
+        .catch(() => {});
+      return;
+    }
+
+    const retryDelayMs = this.pollIntervalMs > 0 ? Math.max(this.pollIntervalMs, 30_000) : 0;
+    const expiredRetention =
+      row.completed_at !== null &&
+      row.completed_at !== undefined &&
+      Date.now() - new Date(row.completed_at).getTime() >= 7 * 24 * 60 * 60 * 1000;
+
+    const byAttempt = new Map<number, string[]>();
+    for (const entry of entries) {
+      const list = byAttempt.get(entry.attempt) ?? [];
+      list.push(entry.id);
+      byAttempt.set(entry.attempt, list);
+    }
+
+    const remainingEntries: NormalizedProviderAssetEntry[] = [];
+    for (const [attempt, assetIds] of byAttempt.entries()) {
+      try {
+        const target = await this.resolveAttemptRouteAndDeployment(row, attempt);
+        if (!target) {
+          for (const id of assetIds) remainingEntries.push({ id, attempt });
+          continue;
+        }
+        const attemptScope: AttemptCredentialScope = {
+          workspaceId: row.workspace_id,
+          jobId: row.id,
+          attempt,
+          deployment: target.deployment,
+          billing: row.input.billing,
+        };
+        const credential = await this.attemptCredentials.read(attemptScope);
+        const adapters =
+          credential.kind === 'injected'
+            ? this.adapters
+            : createDefaultAdapters({
+                env: credential.env,
+                fetch: this.providerFetch,
+                captureOutputs: this.captureProviderOutputs,
+                storeOutput: this.storage ? (input) => this.storage!.putOutput(input) : undefined,
+              });
+        const adapter = adapters.find((value) => value.id === target.route.adapter);
+        if (!adapter?.cleanupAssets) continue;
+        const failedIds = normalizeProviderAssetIds(
+          (await adapter.cleanupAssets({
+            jobId: row.id,
+            workspaceId: row.workspace_id,
+            attempt,
+            providerConnectionId: credential.identity,
+            input: row.input,
+            route: target.route,
+            deployment: target.deployment,
+            upstreamId: attempt === row.attempt_count ? (row.upstream_id ?? '') : '',
+            assetIds,
+          })) ?? [],
+        );
+        if (failedIds) {
+          for (const id of failedIds) remainingEntries.push({ id, attempt });
+        }
+      } catch {
+        for (const id of assetIds) remainingEntries.push({ id, attempt });
+      }
+    }
+
+    try {
+      const serialized =
+        !remainingEntries.length || expiredRetention
+          ? null
+          : serializeProviderAssetEntries(remainingEntries, row.attempt_count);
+      if (!serialized) {
+        await this.pool.query(
+          'UPDATE mr_jobs SET provider_asset_ids=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND workspace_id=$2',
+          [row.id, row.workspace_id],
+        );
+      } else {
+        await this.pool.query(
+          "UPDATE mr_jobs SET provider_asset_ids=$3,lease_until=NULL,next_poll_at=now()+($4 * interval '1 millisecond'),updated_at=now() WHERE id=$1 AND workspace_id=$2",
+          [row.id, row.workspace_id, JSON.stringify(serialized), retryDelayMs],
+        );
+      }
+    } catch {
+      /* ignore follow-up lease release failure */
+    }
+  }
+
+  /**
+   * Bounded maintenance pass recovering temporary provider asset cleanup for terminal jobs
+   * whose prior DeleteAsset attempt failed transiently or was interrupted by worker exit.
+   */
+  private async cleanupPendingProviderAssets(limit = 5): Promise<boolean> {
+    if (!this.providerExecutionEnabled) return false;
+    const claimed = await this.transaction(async (client) => {
+      const rows = (
+        await client.query<JobRow>(
+          `SELECT * FROM mr_jobs
+            WHERE status IN ('succeeded', 'failed', 'cancelled')
+              AND provider_asset_ids IS NOT NULL
+              AND next_poll_at <= clock_timestamp()
+              AND (lease_until IS NULL OR lease_until < clock_timestamp())
+            ORDER BY next_poll_at, id
+            LIMIT $1
+            FOR UPDATE SKIP LOCKED`,
+          [limit],
+        )
+      ).rows;
+      if (!rows.length) return [];
+      const ids = rows.map((row) => row.id);
+      await client.query(
+        "UPDATE mr_jobs SET lease_until=now()+($2 * interval '1 millisecond') WHERE id=ANY($1::uuid[])",
+        [ids, this.leaseMs],
+      );
+      return rows;
+    });
+    if (!claimed.length) return false;
+
+    for (const row of claimed) {
+      await this.cleanupJobProviderAssets(row);
+    }
+    return true;
+  }
+
+  private async safeFallback(
+    row: JobRow,
+    providerAssetIds?: StoredProviderAssetEntry[] | null,
+  ): Promise<boolean> {
     if (!this.providerExecutionEnabled) return false;
     if (this.executionScope.profile !== 'unrestricted') return false;
     // The legacy rejection signal establishes acceptance, not a verified zero bill.
@@ -4992,9 +5258,16 @@ export class Engine {
         "UPDATE mr_attempts SET state='rejected',completed_at=now() WHERE job_id=$1 AND number=$2",
         [row.id, row.attempt_count],
       );
+      const updateProviderAssets = providerAssetIds !== undefined;
       await client.query(
-        "UPDATE mr_jobs SET status='queued',route_snapshot=$2,deployment_snapshot=$3,upstream_id=NULL,lease_until=NULL,next_poll_at=now(),error='Provider explicitly rejected submission; an eligible fallback is queued.',updated_at=now() WHERE id=$1",
-        [row.id, JSON.stringify(next.route), JSON.stringify(next.deployment)],
+        "UPDATE mr_jobs SET status='queued',route_snapshot=$2,deployment_snapshot=$3,provider_asset_ids=CASE WHEN $4 THEN $5::jsonb ELSE provider_asset_ids END,upstream_id=NULL,lease_until=NULL,next_poll_at=now(),error='Provider explicitly rejected submission; an eligible fallback is queued.',updated_at=now() WHERE id=$1",
+        [
+          row.id,
+          JSON.stringify(next.route),
+          JSON.stringify(next.deployment),
+          updateProviderAssets,
+          providerAssetIds ? JSON.stringify(providerAssetIds) : null,
+        ],
       );
       return true;
     });
@@ -5215,15 +5488,17 @@ export class Engine {
    * starting category prevents an endless captured/legacy backlog from starving
    * retained-byte delivery, and advances even when one category throws. */
   private async acceptedMaintenanceOnce(): Promise<boolean> {
-    for (let inspected = 0; inspected < 3; inspected++) {
+    for (let inspected = 0; inspected < 4; inspected++) {
       const phase = this.acceptedMaintenancePhase;
-      this.acceptedMaintenancePhase = (phase + 1) % 3;
+      this.acceptedMaintenancePhase = (phase + 1) % 4;
       const worked =
         phase === 0
           ? await this.reconcileCapturedCompletion()
           : phase === 1
             ? await this.checkpointLegacyOutputsOnce()
-            : await this.recoverDeliveryOnce();
+            : phase === 2
+              ? await this.recoverDeliveryOnce()
+              : await this.cleanupPendingProviderAssets();
       if (worked) return true;
     }
     return false;
@@ -5488,8 +5763,11 @@ export class Engine {
     if (!this.providerExecutionEnabled) return false;
     const claimed = await this.claimGenerationWork();
     if (!claimed) {
+      const cleanedAssets = await this.cleanupPendingProviderAssets();
       const cleanedLegacyComparison = await this.cleanupLegacyComparisonDrafts();
-      return Boolean((await this.ownedAssets?.cleanup(10)) || cleanedLegacyComparison);
+      return Boolean(
+        cleanedAssets || (await this.ownedAssets?.cleanup(10)) || cleanedLegacyComparison,
+      );
     }
     if ('expired' in claimed) return true;
     const { row, isSubmit } = claimed;
@@ -5541,10 +5819,34 @@ export class Engine {
       try {
         // Use exactly the ephemeral package prepared before intent. No storage,
         // continuation lookup or signing is repeated after the paid boundary.
+        const existingAssetEntries = parseProviderAssetEntries(
+          row.provider_asset_ids,
+          row.attempt_count,
+        );
         const prepared = {
           ...context,
           input: claimed.preparedInput,
           previousUpstreamId: claimed.previousUpstreamId,
+          recordProviderAssetIds: async (assetIds: readonly string[]) => {
+            const normalized = normalizeProviderAssetIds(assetIds);
+            if (!normalized) return;
+            const merged = serializeProviderAssetEntries(
+              mergeProviderAssetEntries(existingAssetEntries, row.attempt_count, normalized),
+              row.attempt_count,
+            );
+            const recorded = await this.pool.query(
+              `UPDATE mr_jobs
+                  SET provider_asset_ids=$2, updated_at=now()
+                WHERE id=$1 AND workspace_id=$3 AND attempt_count=$4
+                  AND status IN ('submitting', 'submission-unknown')`,
+              [row.id, JSON.stringify(merged), row.workspace_id, row.attempt_count],
+            );
+            if (!recorded.rowCount) {
+              throw new Error(
+                'Attempt is no longer eligible to persist temporary provider assets.',
+              );
+            }
+          },
         };
         this.assertProviderExecutionEnabled();
         const submitted = await adapter.submit(prepared);
@@ -5556,15 +5858,30 @@ export class Engine {
             undefined,
             this.resultAttempt(row),
           );
+          if (existingAssetEntries.length) {
+            const fresh = await this.privateJobRow(row.workspace_id, row.id);
+            if (fresh && terminal.has(fresh.status)) {
+              await this.cleanupJobProviderAssets(fresh);
+            }
+          }
           return true;
         }
         if (!submitted.upstreamId) throw new Error('Missing upstream task ID.');
+        const providerAssetIds = normalizeProviderAssetIds(submitted.providerAssetIds);
+        const mergedAcceptedAssets = serializeProviderAssetEntries(
+          mergeProviderAssetEntries(
+            existingAssetEntries,
+            row.attempt_count,
+            providerAssetIds ?? [],
+          ),
+          row.attempt_count,
+        );
         await this.transaction(async (client) => {
           await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [
             row.workspace_id,
           ]);
           const accepted = await client.query(
-            "UPDATE mr_jobs SET status='running',upstream_id=$2,lease_until=NULL,next_poll_at=now()+($3 * interval '1 millisecond'),execution_progress=$4,error=NULL,execution_error=NULL,updated_at=now() WHERE id=$1 AND attempt_count=$5 AND route_snapshot->>'id'=$6 AND deployment_snapshot->>'id'=$7 AND status IN ('submitting','submission-unknown','running') AND (upstream_id IS NULL OR upstream_id=$2) RETURNING id",
+            "UPDATE mr_jobs SET status='running',upstream_id=$2,provider_asset_ids=COALESCE($8,provider_asset_ids),lease_until=NULL,next_poll_at=now()+($3 * interval '1 millisecond'),execution_progress=$4,error=NULL,execution_error=NULL,updated_at=now() WHERE id=$1 AND attempt_count=$5 AND route_snapshot->>'id'=$6 AND deployment_snapshot->>'id'=$7 AND status IN ('submitting','submission-unknown','running') AND (upstream_id IS NULL OR upstream_id=$2) RETURNING id",
             [
               row.id,
               submitted.upstreamId,
@@ -5578,6 +5895,7 @@ export class Engine {
               row.attempt_count,
               row.route_snapshot.id,
               row.deployment_snapshot.id,
+              mergedAcceptedAssets ? JSON.stringify(mergedAcceptedAssets) : null,
             ],
           );
           if (accepted.rowCount) {
@@ -5593,7 +5911,32 @@ export class Engine {
           }
         });
       } catch (error) {
-        if (error instanceof SubmissionRejected && (await this.safeFallback(row))) return true;
+        if (error instanceof SubmissionRejected) {
+          const remainingForAttempt = normalizeProviderAssetIds(error.remainingProviderAssetIds);
+          const mergedOnReject = mergeProviderAssetEntries(
+            parseProviderAssetEntries(row.provider_asset_ids, row.attempt_count),
+            row.attempt_count,
+            remainingForAttempt ?? [],
+          );
+          const fellBack = await this.safeFallback(
+            row,
+            serializeProviderAssetEntries(mergedOnReject, row.attempt_count + 1),
+          );
+          if (fellBack) return true;
+          const serializedOnFailure = serializeProviderAssetEntries(
+            mergedOnReject,
+            row.attempt_count,
+          );
+          await this.pool.query(
+            "UPDATE mr_jobs SET provider_asset_ids=$3, updated_at=now() WHERE id=$1 AND workspace_id=$2 AND attempt_count=$4 AND status IN ('submitting', 'submission-unknown')",
+            [
+              row.id,
+              row.workspace_id,
+              serializedOnFailure ? JSON.stringify(serializedOnFailure) : null,
+              row.attempt_count,
+            ],
+          );
+        }
         await this.applyProviderResult(
           row.workspace_id,
           row.id,
@@ -5701,6 +6044,12 @@ export class Engine {
           ...this.resultAttempt(row),
           leaseUntil: row.lease_until,
         });
+        if (result.status !== 'unknown' && terminal.has(result.status)) {
+          const fresh = await this.privateJobRow(row.workspace_id, row.id);
+          if (fresh && fresh.provider_asset_ids?.length) {
+            await this.cleanupJobProviderAssets(fresh);
+          }
+        }
       } catch {
         // A status-read failure does not establish generation failure or refundability.
         // Only fall back to listed price when the provider read itself failed; a DB persistence
