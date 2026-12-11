@@ -135,19 +135,58 @@ export function createMiniMaxTtsAdapter(
           !Number.isSafeInteger(usageVoiceCount) ||
           usageVoiceCount !== 0);
       const rate = route.rates.find((r) => r.unit === 'character-1k');
-      const billedCostMicros =
+      const hasValidUsage =
         !hasVoiceFee &&
         typeof usageChars === 'number' &&
         Number.isSafeInteger(usageChars) &&
         usageChars > 0 &&
-        rate
-          ? Math.ceil((usageChars * rate.usdMicros) / 1000)
+        rate !== undefined;
+      const computedMicros = hasValidUsage
+        ? (BigInt(usageChars) * BigInt(rate.usdMicros) + 999n) / 1000n
+        : null;
+      const billedCostMicros =
+        computedMicros !== null && computedMicros <= BigInt(Number.MAX_SAFE_INTEGER)
+          ? Number(computedMicros)
           : null;
+      const traceId =
+        typeof body.trace_id === 'string' && /^[^\s\u0000-\u001f]{1,180}$/.test(body.trace_id)
+          ? body.trace_id
+          : null;
+      const costEvidence =
+        context.costEvidenceScope && billedCostMicros !== null && hasValidUsage
+          ? {
+              workspaceId: context.costEvidenceScope.workspaceId,
+              jobId: context.costEvidenceScope.jobId,
+              routeId: context.costEvidenceScope.routeId,
+              credentialIdentity: context.costEvidenceScope.credentialIdentity,
+              evidence: {
+                attemptId: context.costEvidenceScope.attemptId,
+                providerId: context.costEvidenceScope.providerId,
+                deploymentId: context.costEvidenceScope.deploymentId,
+                upstreamReference: context.costEvidenceScope.upstreamReference,
+                reference: `minimax-tts:${traceId ?? context.costEvidenceScope.attemptId}`,
+                basis: 'qualified-actual-usage',
+                complete: true,
+                currency: 'USD',
+                tariffId: route.id,
+                tariffVersion: 'catalog-character-1k',
+                qualifiedAccountReference: context.costEvidenceScope.credentialIdentity,
+                lines: [
+                  {
+                    quantity: usageChars,
+                    unitRateMicros: rate.usdMicros,
+                    ratePerUnits: 1000,
+                  },
+                ],
+              },
+            }
+          : undefined;
 
       return {
         immediateResult: {
           status: 'succeeded',
           billedCostMicros,
+          ...(costEvidence ? { costEvidence } : {}),
           outputs: [{ url: audioUrl, mediaType, fidelity: 'unverified' }],
         },
       };

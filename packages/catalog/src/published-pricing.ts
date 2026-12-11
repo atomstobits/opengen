@@ -3319,10 +3319,10 @@ const published: Record<string, PublishedPricing> = {
     ],
   ),
   'runway-undisclosed|elevenlabs/eleven-v4': tariff(
-    '$0.05 / 1,000 characters (5 Runway credits / 1,000 characters; 1-credit minimum).',
+    '$0.05 / 1,000 characters (5 Runway credits / 1,000 characters; rounded up to whole credits).',
     runwayPricing,
     [
-      'Runway credits cost $0.01 each. Standard post-Oct 12, 2026 PT tariff is 5 credits per 1,000 characters with a 1-credit ($0.01) minimum per generation; scripts up to 2,500 characters.',
+      'Runway credits cost $0.01 each. Standard post-Oct 12, 2026 PT tariff is 5 credits per 1,000 Unicode characters (counting each Unicode character, including emoji, once), rounded up to whole credits ($0.01 increments, 1-credit minimum); scripts up to 2,500 characters.',
     ],
     ttsCatalogCheckedAt,
     [
@@ -3367,10 +3367,10 @@ const published: Record<string, PublishedPricing> = {
     ],
   ),
   'runway-undisclosed|elevenlabs/eleven-v4-turbo': tariff(
-    '$0.03 / 1,000 characters (3 Runway credits / 1,000 characters; 1-credit minimum).',
+    '$0.03 / 1,000 characters (3 Runway credits / 1,000 characters; rounded up to whole credits).',
     runwayPricing,
     [
-      'Runway credits cost $0.01 each. 3 credits per 1,000 characters with a 1-credit ($0.01) minimum per generation; scripts up to 2,500 characters.',
+      'Runway credits cost $0.01 each. 3 credits per 1,000 Unicode characters (counting each Unicode character, including emoji, once), rounded up to whole credits ($0.01 increments, 1-credit minimum); scripts up to 2,500 characters.',
     ],
     ttsCatalogCheckedAt,
     [
@@ -3434,7 +3434,7 @@ const published: Record<string, PublishedPricing> = {
     '$0.20 / 1,000 characters (1 Runway credit / 50 characters; 1-credit minimum).',
     runwayPricing,
     [
-      'Runway credits cost $0.01 each; 1 credit per 50 characters equals 20 credits ($0.20) per 1,000 characters with a 1-credit minimum.',
+      'Runway credits cost $0.01 each; 1 credit per 50 Unicode characters (rounded up to whole credits, 1-credit minimum) equals 20 credits ($0.20) per 1,000 characters.',
     ],
     ttsCatalogCheckedAt,
     [
@@ -3480,7 +3480,7 @@ const published: Record<string, PublishedPricing> = {
     '$0.20 / 1,000 characters (1 Runway credit / 50 characters).',
     runwayPricing,
     [
-      'Runway credits cost $0.01 each; 1 credit per 50 characters equals 20 credits ($0.20) per 1,000 characters; scripts up to 1,000 characters.',
+      'Runway credits cost $0.01 each; 1 credit per 50 Unicode characters (rounded up to whole credits) equals 20 credits ($0.20) per 1,000 characters; scripts up to 1,000 characters.',
     ],
     ttsCatalogCheckedAt,
     [

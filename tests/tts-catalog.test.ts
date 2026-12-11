@@ -176,7 +176,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
       input: { prompt: prompt1500, voice: 'Aria', outputFormat: 'mp3' },
     });
     expect(elevenPlan.candidates.map((c) => [c.routeId, c.estimatedCostMicros])).toEqual([
-      ['runway-undisclosed/elevenlabs-eleven-v4', 75_000],
+      ['runway-undisclosed/elevenlabs-eleven-v4', 80_000],
       ['fal-undisclosed/elevenlabs-eleven-v4', 120_000],
       ['pika-undisclosed/elevenlabs-eleven-v4', 126_000],
     ]);
@@ -246,6 +246,71 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
       ['fal-undisclosed', 5_100],
       ['runway-undisclosed', 20_000],
     ]);
+
+    // Runway whole-credit ceiling rounding on Eleven v4 (5 credits/1k) and v4 Turbo (3 credits/1k)
+    for (const [modelId, length, expectedRunwayMicros] of [
+      ['elevenlabs/eleven-v4', 200, 10_000], // 1.00 credits -> 1 credit
+      ['elevenlabs/eleven-v4', 201, 20_000], // 1.005 credits -> 2 credits
+      ['elevenlabs/eleven-v4', 400, 20_000], // 2.00 credits -> 2 credits
+      ['elevenlabs/eleven-v4', 401, 30_000], // 2.005 credits -> 3 credits
+      ['elevenlabs/eleven-v4', 2_500, 130_000], // 12.50 credits -> 13 credits
+      ['elevenlabs/eleven-v4-turbo', 333, 10_000], // 0.999 credits -> 1 credit
+      ['elevenlabs/eleven-v4-turbo', 334, 20_000], // 1.002 credits -> 2 credits
+      ['elevenlabs/eleven-v4-turbo', 666, 20_000], // 1.998 credits -> 2 credits
+      ['elevenlabs/eleven-v4-turbo', 667, 30_000], // 2.001 credits -> 3 credits
+      ['elevenlabs/eleven-v4-turbo', 1_000, 30_000], // 3.000 credits -> 3 credits
+    ] as const) {
+      const plan = planGeneration({
+        modelId,
+        operation: 'text-to-speech',
+        routeId: `runway-undisclosed/${modelId.replace('/', '-')}`,
+        input: { prompt: 'a'.repeat(length), voice: 'Maya', outputFormat: 'mp3' },
+      });
+      expect(plan.candidates[0]!.estimatedCostMicros, `${modelId} @ ${length}`).toBe(
+        expectedRunwayMicros,
+      );
+    }
+
+    // Runway counts each Unicode character (including supplementary emoji) once, not UTF-16 code units
+    const runwayV4Route = {
+      deploymentId: 'runway-undisclosed',
+      modelId: 'elevenlabs/eleven-v4',
+    };
+    const runwayV3Route = {
+      deploymentId: 'runway-undisclosed',
+      modelId: 'elevenlabs/eleven-v3',
+    };
+    const mixedEmoji400 = `${'a'.repeat(200)}${'😀'.repeat(200)}`; // length = 600 UTF-16, 400 Unicode chars
+    expect(mixedEmoji400.length).toBe(600);
+    expect(billableCharacterCount(runwayV4Route, mixedEmoji400)).toBe(400);
+    const emoji400Plan = planGeneration({
+      modelId: 'elevenlabs/eleven-v4',
+      operation: 'text-to-speech',
+      routeId: 'runway-undisclosed/elevenlabs-eleven-v4',
+      input: { prompt: mixedEmoji400, voice: 'Maya', outputFormat: 'mp3' },
+    });
+    expect(emoji400Plan.candidates[0]!.estimatedCostMicros).toBe(20_000);
+
+    const mixedEmoji401 = `${'a'.repeat(200)}${'😀'.repeat(201)}`; // 401 Unicode chars -> 3 credits
+    expect(billableCharacterCount(runwayV4Route, mixedEmoji401)).toBe(401);
+    const emoji401Plan = planGeneration({
+      modelId: 'elevenlabs/eleven-v4',
+      operation: 'text-to-speech',
+      routeId: 'runway-undisclosed/elevenlabs-eleven-v4',
+      input: { prompt: mixedEmoji401, voice: 'Maya', outputFormat: 'mp3' },
+    });
+    expect(emoji401Plan.candidates[0]!.estimatedCostMicros).toBe(30_000);
+
+    const mixedEmoji50 = `${'a'.repeat(25)}${'😀'.repeat(25)}`; // 50 Unicode chars -> 1 credit on Eleven v3
+    expect(mixedEmoji50.length).toBe(75);
+    expect(billableCharacterCount(runwayV3Route, mixedEmoji50)).toBe(50);
+    const emoji50V3Plan = planGeneration({
+      modelId: 'elevenlabs/eleven-v3',
+      operation: 'text-to-speech',
+      routeId: 'runway-undisclosed/elevenlabs-eleven-v3',
+      input: { prompt: mixedEmoji50, voice: 'Maya', outputFormat: 'mp3' },
+    });
+    expect(emoji50V3Plan.candidates[0]!.estimatedCostMicros).toBe(10_000);
   });
 
   it('enforces model-specific prompt limits, speed bounds, and audio outputFormat rules', () => {

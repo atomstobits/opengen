@@ -1,11 +1,13 @@
+import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { catalog, planGeneration } from '@media-router/catalog';
 import { parseGenerationRequest } from '@media-router/contracts/generation';
-import type { GenerateInput, OutputAsset, Route } from '@media-router/contracts';
+import type { GenerateInput, OutputAsset } from '@media-router/contracts';
 import {
   createAlibabaMediaAdapter,
   createBytePlusAdapter,
   createDefaultAdapters,
+  createEngine,
   createFalAdapter,
   createMiniMaxMediaAdapter,
   createPikaAdapter,
@@ -14,13 +16,17 @@ import {
   createXaiAdapter,
   isOpaqueBillingRoute,
   listedPriceFallbackQuote,
+  loadCoreMigrations,
   opaquePublishedTariffQuote,
   publishedTariffQuote,
   SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
+  type EngineCommercialHooks,
   type StoreProviderOutput,
 } from '@media-router/engine';
+import { isolatedEngineDatabase, workUntilJob } from './helpers/isolated-engine.js';
+import { privateStorageFixture } from './helpers/private-storage.js';
 
 // Minimal valid MP3 (ID3v2 header + frame sync) and WAV (RIFF/WAVE header) payloads for byte-sniff checks.
 const VALID_MP3_BYTES = Buffer.concat([
@@ -1032,3 +1038,512 @@ describe('Aggregator TTS provider adapters (fal, Pika, Runway, Replicate)', () =
     ).rejects.toBeInstanceOf(SubmissionRejected);
   });
 });
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+
+function createTtsFeeCommercialHooks(): EngineCommercialHooks {
+  const policyId = 'tts-test-smart-fee';
+  const policyVersion = 1;
+  const basisPoints = 500;
+  return {
+    hasActiveBillingHold: async () => false,
+    applyPlanFee(input, options, basePlan) {
+      const plan = basePlan(input, options);
+      if (plan.reservationMicros === null || (input.billing ?? 'managed') !== 'managed') {
+        return { plan, snapshot: null };
+      }
+      const feeOf = (micros: number) =>
+        Number((BigInt(micros) * BigInt(basisPoints) + 9999n) / 10000n);
+      const feeMicros = feeOf(plan.reservationMicros);
+      const grossMicros = plan.reservationMicros + feeMicros;
+      const candidates = plan.candidates.map((candidate) => {
+        if (candidate.estimatedCostMicros === null) return candidate;
+        const nominalFeeEstimateMicros = feeOf(candidate.estimatedCostMicros);
+        return {
+          ...candidate,
+          billing: {
+            providerEstimateMicros: candidate.estimatedCostMicros,
+            nominalFeeEstimateMicros,
+            customerEstimateMicros: candidate.estimatedCostMicros + nominalFeeEstimateMicros,
+          },
+        };
+      });
+      return {
+        plan: { ...plan, candidates, reservationMicros: grossMicros },
+        snapshot: {
+          policy: { id: policyId, version: policyVersion },
+          service: 'smart',
+          appliedBasisPoints: basisPoints,
+        },
+      };
+    },
+    feePolicy: {
+      id: policyId,
+      version: policyVersion,
+      settleVerifiedCost(snapshot, { reservedMicros, customerCeilingMicros, evidence, expected }) {
+        for (const key of [
+          'attemptId',
+          'providerId',
+          'deploymentId',
+          'upstreamReference',
+        ] as const) {
+          if (evidence[key] !== expected[key]) return { status: 'pending' };
+        }
+        if (evidence.currency !== 'USD') return { status: 'pending' };
+        let providerCostMicros: number;
+        if (evidence.basis === 'qualified-actual-usage') {
+          const lines = evidence.lines as Array<{
+            quantity: number;
+            unitRateMicros: number;
+            ratePerUnits: number;
+          }>;
+          if (evidence.complete !== true || !Array.isArray(lines) || lines.length === 0)
+            return { status: 'pending' };
+          let num = 0n;
+          let den = 1n;
+          for (const line of lines) {
+            num =
+              num * BigInt(line.ratePerUnits) +
+              BigInt(line.quantity) * BigInt(line.unitRateMicros) * den;
+            den *= BigInt(line.ratePerUnits);
+          }
+          providerCostMicros = Number((num + den - 1n) / den);
+        } else if (evidence.basis === 'verified-delivery-published-tariff') {
+          if (evidence.deliveryVerified !== true || evidence.unit !== 'character-1k')
+            return { status: 'pending' };
+          providerCostMicros = Number(evidence.amountMicros);
+        } else if (evidence.basis === 'operator-audited') {
+          providerCostMicros = Number(evidence.amountMicros);
+        } else {
+          return { status: 'pending' };
+        }
+        const ceiling = Math.min(reservedMicros, customerCeilingMicros);
+        const nominalFeeMicros = Number(
+          (BigInt(providerCostMicros) * BigInt(snapshot.appliedBasisPoints) + 9999n) / 10000n,
+        );
+        const customerProviderDebitMicros = Math.min(providerCostMicros, ceiling);
+        const remainingForFee = Math.max(0, ceiling - customerProviderDebitMicros);
+        const collectedFeeMicros = Math.min(nominalFeeMicros, remainingForFee);
+        const waivedFeeMicros = nominalFeeMicros - collectedFeeMicros;
+        const operatorOverrunMicros = Math.max(0, providerCostMicros - customerProviderDebitMicros);
+        const customerTotalMicros = customerProviderDebitMicros + collectedFeeMicros;
+        return {
+          status: 'settled',
+          statement: {
+            providerCostMicros,
+            customerProviderDebitMicros,
+            nominalFeeMicros,
+            collectedFeeMicros,
+            waivedFeeMicros,
+            operatorOverrunMicros,
+            customerTotalMicros,
+            evidence: evidence as { readonly basis: string; readonly [key: string]: unknown },
+          },
+        };
+      },
+    },
+  };
+}
+
+describe.skipIf(!databaseUrl)(
+  'Engine end-to-end TTS settlement with fee_admission (synchronous usage, synchronous opaque, and Runway credits/Unicode)',
+  () => {
+    it(
+      'settles Alibaba & MiniMax synchronous TTS via attempt-bound qualified-actual-usage, holds missing usage/voice fees for operator audit, and settles BytePlus/xAI/Runway opaque tariffs',
+      { timeout: 60_000 },
+      async () => {
+        const isolated = await isolatedEngineDatabase(databaseUrl!, 'tts_fee_engine');
+        const storage = privateStorageFixture();
+        let aliCall = 0;
+        let mmCall = 0;
+        let rwCall = 0;
+
+        const alibaba = createAlibabaMediaAdapter({
+          env: FULL_TTS_ENV,
+          fetch: async () => {
+            aliCall += 1;
+            if (aliCall === 1) {
+              return jsonResponse({
+                output: {
+                  finish_reason: 'stop',
+                  audio: { url: 'https://dashscope.oss-ap-southeast-1.aliyuncs.com/cosy-1.mp3' },
+                },
+                usage: { characters: 750 },
+                request_id: 'ali-fee-req-1',
+              });
+            }
+            // Missing usage.characters -> fails closed under fee_admission
+            return jsonResponse({
+              output: {
+                finish_reason: 'stop',
+                audio: { url: 'https://dashscope.oss-ap-southeast-1.aliyuncs.com/cosy-2.mp3' },
+              },
+              request_id: 'ali-fee-req-2',
+            });
+          },
+        });
+
+        const minimax = createMiniMaxMediaAdapter({
+          env: FULL_TTS_ENV,
+          fetch: async () => {
+            mmCall += 1;
+            if (mmCall === 1) {
+              return jsonResponse({
+                data: { audio: 'https://cdn.minimax.io/t2a/fee-1.mp3', status: 2 },
+                extra_info: { usage_characters: 300, usage_voice_count: 0 },
+                trace_id: 'mm-fee-trace-1',
+                base_resp: { status_code: 0, status_msg: 'success' },
+              });
+            }
+            // Non-zero usage_voice_count -> fails closed under fee_admission
+            return jsonResponse({
+              data: { audio: 'https://cdn.minimax.io/t2a/fee-2.mp3', status: 2 },
+              extra_info: { usage_characters: 300, usage_voice_count: 1 },
+              trace_id: 'mm-fee-trace-2',
+              base_resp: { status_code: 0, status_msg: 'success' },
+            });
+          },
+        });
+
+        const byteplus = createBytePlusAdapter({
+          env: FULL_TTS_ENV,
+          storeOutput: (i) => storage.putOutput(i),
+          fetch: async () => {
+            const jsonl = [
+              JSON.stringify({ event: 'ready', session_id: 'bp-fee-sess' }),
+              JSON.stringify({ event: 'audio', audio: VALID_MP3_BYTES.toString('base64') }),
+              JSON.stringify({
+                event: 'final',
+                is_final: true,
+                reason: 'TTS_STREAM_FINAL_REASON_CLOSED',
+              }),
+            ].join('\n');
+            return new Response(jsonl, { status: 200 });
+          },
+        });
+
+        const xai = createXaiAdapter({
+          env: FULL_TTS_ENV,
+          storeOutput: (i) => storage.putOutput(i),
+          fetch: async () =>
+            new Response(VALID_WAV_BYTES, {
+              status: 200,
+              headers: { 'Content-Type': 'audio/wav' },
+            }),
+        });
+
+        const runway = createRunwayAdapter({
+          env: FULL_TTS_ENV,
+          fetch: async (_url, init) => {
+            if (init?.method === 'POST') {
+              rwCall += 1;
+              return jsonResponse({ id: `rw-fee-task-${rwCall}` });
+            }
+            return jsonResponse({
+              id: `rw-fee-task-${rwCall}`,
+              status: 'SUCCEEDED',
+              output: ['https://dnznrvs05pmza.cloudfront.net/audio/rw-fee.mp3'],
+            });
+          },
+        });
+
+        const engine = isolated.bind(
+          createEngine({
+            databaseUrl: isolated.databaseUrl,
+            storage,
+            pollIntervalMs: 0,
+            adapters: [alibaba, minimax, byteplus, xai, runway],
+            commercialHooks: createTtsFeeCommercialHooks(),
+            migrationProvider: async () => [
+              ...(await loadCoreMigrations()),
+              {
+                name: '999-test-fee-columns.sql',
+                sql: 'ALTER TABLE mr_jobs ADD COLUMN IF NOT EXISTS fee_admission jsonb, ADD COLUMN IF NOT EXISTS fee_settlement jsonb, ADD COLUMN IF NOT EXISTS fee_cost_evidence jsonb;',
+              },
+            ],
+            delivery: {
+              maxAttempts: 1,
+              download: async (source) =>
+                source.mediaType === 'audio/wav' ? VALID_WAV_BYTES : VALID_MP3_BYTES,
+            },
+          }),
+        );
+
+        try {
+          await engine.initialize();
+          const ws = `tts-fee-ws-${randomUUID()}`;
+          await engine.ensureWorkspace(ws, 1_000_000);
+
+          // 1. Alibaba CosyVoice v3 Flash (1,000-char prompt, 750 reported chars) settles immediately via qualified-actual-usage
+          const aliJob = await engine.submit({
+            workspaceId: ws,
+            idempotencyKey: 'tts-fee-ali-1',
+            input: {
+              modelId: 'alibaba/cosyvoice-v3-flash',
+              routeId: 'alibaba-model-studio-ap-southeast-1/alibaba-cosyvoice-v3-flash',
+              operation: 'text-to-speech',
+              routing: { fallback: false },
+              input: { prompt: 'a'.repeat(1_000), voice: 'longanyang', outputFormat: 'mp3' },
+            },
+          });
+          // Reserved = 13_000 + 5% (650) = 13_650
+          expect(aliJob.reservedMicros).toBe(13_650);
+          const aliDone = await workUntilJob(
+            engine,
+            ws,
+            aliJob.id,
+            (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+          );
+          // 750 chars * 13_000 / 1000 = 9_750; 5% fee = 488 -> customer total = 10_238
+          expect(aliDone).toMatchObject({
+            status: 'succeeded',
+            deliveryStatus: 'available',
+            settledMicros: 10_238,
+            billing: {
+              costStatus: 'verified',
+              providerCostMicros: 9_750,
+              collectedFeeMicros: 488,
+              customerTotalMicros: 10_238,
+            },
+          });
+          const aliEvidence = (
+            await engine.pool.query('SELECT fee_cost_evidence FROM mr_jobs WHERE id=$1', [
+              aliJob.id,
+            ])
+          ).rows[0].fee_cost_evidence;
+          expect(aliEvidence.evidence).toMatchObject({
+            basis: 'qualified-actual-usage',
+            reference: 'alibaba-tts:ali-fee-req-1',
+            lines: [{ quantity: 750, unitRateMicros: 13_000, ratePerUnits: 1000 }],
+          });
+          expect(aliEvidence.evidence.upstreamReference).toMatch(/^no-upstream-id:/);
+          expect(JSON.stringify(aliDone)).not.toContain(aliEvidence.evidence.upstreamReference);
+
+          // 2. Alibaba missing usage fails closed to pending under fee_admission, then settles via operator audit
+          const aliMissing = await engine.submit({
+            workspaceId: ws,
+            idempotencyKey: 'tts-fee-ali-2',
+            input: {
+              modelId: 'alibaba/cosyvoice-v3-flash',
+              routeId: 'alibaba-model-studio-ap-southeast-1/alibaba-cosyvoice-v3-flash',
+              operation: 'text-to-speech',
+              routing: { fallback: false },
+              input: { prompt: 'a'.repeat(1_000), voice: 'longanyang', outputFormat: 'mp3' },
+            },
+          });
+          const aliMissingDone = await workUntilJob(
+            engine,
+            ws,
+            aliMissing.id,
+            (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+          );
+          expect(aliMissingDone).toMatchObject({
+            settledMicros: null,
+            billing: { costStatus: 'pending' },
+          });
+          const aliAudited = await engine.reconcile(
+            ws,
+            aliMissing.id,
+            {
+              action: 'settle',
+              reference: 'ali-audit-1',
+              note: 'Audited Alibaba DashScope billing export.',
+              evidenceUrl: 'https://dashscope.console.aliyun.com/billing',
+              costBasis: 'operator-audited',
+              billedCostMicros: 13_000,
+            },
+            { operatorId: 'op-test' },
+          );
+          expect(aliAudited).toMatchObject({
+            settledMicros: 13_650,
+            billing: { costStatus: 'verified', providerCostMicros: 13_000 },
+          });
+
+          // 3. MiniMax Speech 2.8 HD settles exact metered usage (300 chars -> 30_000 + 1_500 = 31_500)
+          const mmJob = await engine.submit({
+            workspaceId: ws,
+            idempotencyKey: 'tts-fee-mm-1',
+            input: {
+              modelId: 'minimax/speech-2.8-hd',
+              routeId: 'minimax-undisclosed/minimax-speech-2.8-hd',
+              operation: 'text-to-speech',
+              routing: { fallback: false },
+              input: { prompt: 'a'.repeat(500), voice: 'English_CalmWoman', outputFormat: 'mp3' },
+            },
+          });
+          expect(mmJob.reservedMicros).toBe(52_500);
+          const mmDone = await workUntilJob(
+            engine,
+            ws,
+            mmJob.id,
+            (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+          );
+          expect(mmDone).toMatchObject({
+            settledMicros: 31_500,
+            billing: {
+              costStatus: 'verified',
+              providerCostMicros: 30_000,
+              collectedFeeMicros: 1_500,
+              customerTotalMicros: 31_500,
+            },
+          });
+
+          // 4. MiniMax non-zero usage_voice_count fails closed to pending under fee_admission
+          const mmVoiceFee = await engine.submit({
+            workspaceId: ws,
+            idempotencyKey: 'tts-fee-mm-2',
+            input: {
+              modelId: 'minimax/speech-2.8-hd',
+              routeId: 'minimax-undisclosed/minimax-speech-2.8-hd',
+              operation: 'text-to-speech',
+              routing: { fallback: false },
+              input: { prompt: 'a'.repeat(500), voice: 'English_CalmWoman', outputFormat: 'mp3' },
+            },
+          });
+          const mmVoiceFeeDone = await workUntilJob(
+            engine,
+            ws,
+            mmVoiceFee.id,
+            (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+          );
+          expect(mmVoiceFeeDone).toMatchObject({
+            settledMicros: null,
+            billing: { costStatus: 'pending' },
+          });
+
+          // 5. Synchronous opaque BytePlus Voice & xAI Grok TTS settle via verified-delivery-published-tariff
+          const bpJob = await engine.submit({
+            workspaceId: ws,
+            idempotencyKey: 'tts-fee-bp-1',
+            input: {
+              modelId: 'bytedance/seed-tts-3.0',
+              routeId: 'byteplus-voice-ap-southeast-1/bytedance-seed-tts-3.0',
+              operation: 'text-to-speech',
+              routing: { fallback: false },
+              input: { prompt: 'a'.repeat(1_000), voice: 'stokie_en', outputFormat: 'mp3' },
+            },
+          });
+          expect(bpJob.reservedMicros).toBe(21_000);
+          const bpDone = await workUntilJob(
+            engine,
+            ws,
+            bpJob.id,
+            (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+          );
+          expect(bpDone).toMatchObject({
+            settledMicros: 21_000,
+            billing: {
+              costStatus: 'published-tariff',
+              providerCostMicros: 20_000,
+              collectedFeeMicros: 1_000,
+              customerTotalMicros: 21_000,
+            },
+          });
+
+          const xaiJob = await engine.submit({
+            workspaceId: ws,
+            idempotencyKey: 'tts-fee-xai-1',
+            input: {
+              modelId: 'xai/grok-tts',
+              routeId: 'xai-undisclosed/xai-grok-tts',
+              operation: 'text-to-speech',
+              routing: { fallback: false },
+              input: { prompt: 'a'.repeat(1_000), voice: 'eve', outputFormat: 'wav' },
+            },
+          });
+          expect(xaiJob.reservedMicros).toBe(15_750);
+          const xaiDone = await workUntilJob(
+            engine,
+            ws,
+            xaiJob.id,
+            (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+          );
+          expect(xaiDone).toMatchObject({
+            settledMicros: 15_750,
+            billing: {
+              costStatus: 'published-tariff',
+              providerCostMicros: 15_000,
+              collectedFeeMicros: 750,
+              customerTotalMicros: 15_750,
+            },
+          });
+
+          // 6. Runway Eleven v4 whole-credit rounding (201 chars -> 2 credits = 20_000) & Unicode emoji counting (200 ASCII + 200 emoji = 400 chars -> 2 credits = 20_000)
+          const rw201 = await engine.submit({
+            workspaceId: ws,
+            idempotencyKey: 'tts-fee-rw-201',
+            input: {
+              modelId: 'elevenlabs/eleven-v4',
+              routeId: 'runway-undisclosed/elevenlabs-eleven-v4',
+              operation: 'text-to-speech',
+              routing: { fallback: false },
+              input: { prompt: 'a'.repeat(201), voice: 'Maya', outputFormat: 'mp3' },
+            },
+          });
+          expect(rw201.reservedMicros).toBe(21_000);
+          const rw201Done = await workUntilJob(
+            engine,
+            ws,
+            rw201.id,
+            (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+          );
+          expect(rw201Done).toMatchObject({
+            settledMicros: 21_000,
+            billing: {
+              costStatus: 'published-tariff',
+              providerCostMicros: 20_000,
+              collectedFeeMicros: 1_000,
+              customerTotalMicros: 21_000,
+            },
+          });
+
+          const rwEmoji = await engine.submit({
+            workspaceId: ws,
+            idempotencyKey: 'tts-fee-rw-emoji',
+            input: {
+              modelId: 'elevenlabs/eleven-v4',
+              routeId: 'runway-undisclosed/elevenlabs-eleven-v4',
+              operation: 'text-to-speech',
+              routing: { fallback: false },
+              input: {
+                prompt: `${'a'.repeat(200)}${'😀'.repeat(200)}`,
+                voice: 'Maya',
+                outputFormat: 'mp3',
+              },
+            },
+          });
+          expect(rwEmoji.reservedMicros).toBe(21_000);
+          const rwEmojiDone = await workUntilJob(
+            engine,
+            ws,
+            rwEmoji.id,
+            (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+          );
+          expect(rwEmojiDone).toMatchObject({
+            settledMicros: 21_000,
+            billing: {
+              costStatus: 'published-tariff',
+              providerCostMicros: 20_000,
+              collectedFeeMicros: 1_000,
+              customerTotalMicros: 21_000,
+            },
+          });
+          const rwEvidence = (
+            await engine.pool.query('SELECT fee_cost_evidence FROM mr_jobs WHERE id=$1', [
+              rwEmoji.id,
+            ])
+          ).rows[0].fee_cost_evidence;
+          expect(rwEvidence.evidence).toMatchObject({
+            basis: 'verified-delivery-published-tariff',
+            unit: 'character-1k',
+            quantity: 400,
+            amountMicros: 20_000,
+          });
+        } finally {
+          await engine.close();
+          await isolated.close();
+        }
+      },
+    );
+  },
+);
