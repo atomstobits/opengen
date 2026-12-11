@@ -1,3 +1,4 @@
+import { billableCharacterCount } from '@media-router/catalog';
 import type { GenerationArguments } from '@media-router/contracts';
 import {
   isPublicHttpsAssetUrl,
@@ -31,27 +32,123 @@ const ratios: Record<string, Record<string, string>> = {
   },
 };
 
-/** Explicit Kling 4.0 T2V and first-frame I2V protocol. Video edits have separate source-duration billing. */
+const RUNWAY_TTS_MODELS = new Map<string, { maxPrompt: number }>([
+  ['eleven_v4', { maxPrompt: 2_500 }],
+  ['eleven_v4_turbo', { maxPrompt: 2_500 }],
+  ['eleven_v3', { maxPrompt: 5_000 }],
+  ['eleven_multilingual_v2', { maxPrompt: 1_000 }],
+]);
+
+const RUNWAY_PRESET_VOICES = new Set([
+  'Maya',
+  'Arjun',
+  'Serene',
+  'Bernard',
+  'Billy',
+  'Mark',
+  'Clint',
+  'Mabel',
+  'Chad',
+  'Leslie',
+  'Eleanor',
+  'Elias',
+  'Elliot',
+  'Grungle',
+  'Brodie',
+  'Sandra',
+  'Kirk',
+  'Kylie',
+  'Lara',
+  'Lisa',
+  'Malachi',
+  'Marlene',
+  'Martin',
+  'Miriam',
+  'Monster',
+  'Paula',
+  'Pip',
+  'Rusty',
+  'Ragnar',
+  'Xylar',
+  'Maggie',
+  'Jack',
+  'Katie',
+  'Noah',
+  'James',
+  'Rina',
+  'Ella',
+  'Mariah',
+  'Frank',
+  'Claudia',
+  'Niki',
+  'Vincent',
+  'Kendrick',
+  'Myrna',
+  'Tom',
+  'Wanda',
+  'Benjamin',
+  'Kiana',
+  'Rachel',
+]);
+
+const RUNWAY_CUSTOM_VOICE_UUID =
+  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/;
+
+const ttsFields: (keyof GenerationArguments)[] = ['prompt', 'outputFormat', 'voice'];
+
+function runwayVoice(
+  voice: string | undefined,
+): { type: 'runway-preset'; presetId: string } | { type: 'custom'; id: string } | null {
+  if (voice === undefined) return { type: 'runway-preset', presetId: 'Maya' };
+  if (RUNWAY_PRESET_VOICES.has(voice)) return { type: 'runway-preset', presetId: voice };
+  if (RUNWAY_CUSTOM_VOICE_UUID.test(voice)) return { type: 'custom', id: voice };
+  return null;
+}
+
+/** Explicit Kling 4.0 T2V/I2V and ElevenLabs TTS protocols. Video edits have separate source-duration billing. */
 export function createRunwayAdapter(
   options: { env?: NodeJS.ProcessEnv; fetch?: typeof fetch } = {},
 ): ProviderAdapter {
   const env = options.env ?? process.env;
   const request = options.fetch ?? fetch;
-  const fields = (operation: string): (keyof GenerationArguments)[] => [
-    'prompt',
-    'resolution',
-    'duration',
-    'aspectRatio',
-    'references',
-    'audio',
-    'count',
-    'outputFormat',
-    ...(operation === 'image-to-video' ? ['firstFrame' as const] : []),
-  ];
+  const fields = (context: Omit<AdapterContext, 'jobId'>): (keyof GenerationArguments)[] =>
+    RUNWAY_TTS_MODELS.has(context.route.upstreamModelId) ||
+    context.input.operation === 'text-to-speech'
+      ? ttsFields
+      : [
+          'prompt',
+          'resolution',
+          'duration',
+          'aspectRatio',
+          'references',
+          'audio',
+          'count',
+          'outputFormat',
+          ...(context.input.operation === 'image-to-video' ? ['firstFrame' as const] : []),
+        ];
   function preflight({ input, route, deployment }: Omit<AdapterContext, 'jobId'>): string | null {
+    if (deployment.providerId !== 'runway') return 'Unsupported Runway deployment.';
+    const ttsSpec = RUNWAY_TTS_MODELS.get(route.upstreamModelId);
+    if (ttsSpec || input.operation === 'text-to-speech') {
+      if (!ttsSpec) return 'Unsupported Runway text-to-speech model.';
+      if (input.operation !== 'text-to-speech')
+        return 'Runway ElevenLabs routes support text-to-speech only.';
+      const unsupported = adapterInputIssue({ input, route, deployment }, ttsFields);
+      if (unsupported) return unsupported;
+      const args = input.input;
+      if (!args.prompt || args.prompt.trim().length === 0)
+        return 'Runway text-to-speech requires non-empty text.';
+      if (billableCharacterCount(route, args.prompt) > ttsSpec.maxPrompt)
+        return `Runway ${route.upstreamModelId} accepts at most ${ttsSpec.maxPrompt.toLocaleString('en-US')} characters.`;
+      if (args.outputFormat !== undefined && args.outputFormat !== 'mp3')
+        return 'Runway text-to-speech outputs MP3.';
+      if (!runwayVoice(args.voice))
+        return 'Runway voice must be a documented Runway preset voice name or a custom voice UUID v4.';
+      return null;
+    }
     const isFlash = route.upstreamModelId === 'kling_4_flash';
-    if (deployment.providerId !== 'runway' || (route.upstreamModelId !== 'kling_4' && !isFlash))
-      return 'This Runway adapter supports Kling 4.0 and Kling 4.0 Flash only.';
+    if (route.upstreamModelId !== 'kling_4' && !isFlash)
+      return 'This Runway adapter supports Kling 4.0, Kling 4.0 Flash, and ElevenLabs TTS models only.';
     if (!['text-to-video', 'image-to-video'].includes(input.operation))
       return 'Runway video editing requires source-derived duration and input billing; this adapter does not execute it.';
     const res = (input.input.resolution ?? '').toLowerCase();
@@ -65,7 +162,10 @@ export function createRunwayAdapter(
     )
       return `Kling requires an integer duration from 3 through ${maxDuration} seconds.`;
     const args = input.input;
-    const unsupported = adapterInputIssue({ input, route, deployment }, fields(input.operation));
+    const unsupported = adapterInputIssue(
+      { input, route, deployment },
+      fields({ input, route, deployment }),
+    );
     if (unsupported) return unsupported;
     if (args.count !== undefined && args.count !== 1) return 'Kling returns one video per job.';
     if (args.audio === false) return 'Kling4 native audio cannot be disabled.';
@@ -95,18 +195,35 @@ export function createRunwayAdapter(
   }
   return {
     id: 'runway',
-    supportedOperations: ['text-to-video', 'image-to-video'],
+    supportedOperations: ['text-to-video', 'image-to-video', 'text-to-speech'],
     preflight,
-    inputFields: (context) => fields(context.input.operation),
+    inputFields: fields,
     isConfigured: (route, deployment) =>
       route.adapter === 'runway' &&
-      (route.upstreamModelId === 'kling_4' || route.upstreamModelId === 'kling_4_flash') &&
+      (route.upstreamModelId === 'kling_4' ||
+        route.upstreamModelId === 'kling_4_flash' ||
+        RUNWAY_TTS_MODELS.has(route.upstreamModelId)) &&
       deployment.providerId === 'runway' &&
       Boolean(env.RUNWAYML_API_SECRET),
     async submit(context) {
       const issue = preflight(context);
       if (issue) throw new SubmissionRejected(issue);
-      const { input } = context;
+      const { input, route } = context;
+      if (RUNWAY_TTS_MODELS.has(route.upstreamModelId)) {
+        const body = await submitProviderJson(
+          request,
+          'Runway',
+          'https://api.dev.runwayml.com/v1/text_to_speech',
+          auth(),
+          {
+            model: route.upstreamModelId,
+            promptText: input.input.prompt,
+            voice: runwayVoice(input.input.voice)!,
+          },
+        );
+        if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
+        return { upstreamId: body.id };
+      }
       const image = input.operation === 'image-to-video';
       const body = await submitProviderJson(
         request,
@@ -161,9 +278,10 @@ export function createRunwayAdapter(
           status: body.status === 'FAILED' ? 'failed' : 'cancelled',
           failureCategory: 'unknown',
           error:
-            'Runway ended this task without a delivered video. Billing requires reconciliation.',
+            'Runway ended this task without a delivered asset. Billing requires reconciliation.',
           billedCostMicros: null,
         };
+      const isTts = RUNWAY_TTS_MODELS.has(context.route.upstreamModelId);
       if (
         body.status !== 'SUCCEEDED' ||
         !Array.isArray(body.output) ||
@@ -171,12 +289,22 @@ export function createRunwayAdapter(
         typeof body.output[0] !== 'string' ||
         !isPublicHttpsAssetUrl(body.output[0])
       )
-        throw new Error('Runway has not returned one supported video asset.');
+        throw new Error(
+          isTts
+            ? 'Runway has not returned one supported audio asset.'
+            : 'Runway has not returned one supported video asset.',
+        );
       // Task estimatedCost is an estimate, not an authoritative charge or refund.
       return {
         status: 'succeeded',
         billedCostMicros: null,
-        outputs: [{ url: body.output[0], mediaType: 'video/mp4', fidelity: 'unverified' }],
+        outputs: [
+          {
+            url: body.output[0],
+            mediaType: isTts ? 'audio/mpeg' : 'video/mp4',
+            fidelity: 'unverified',
+          },
+        ],
       };
     },
     // Runway DELETE /v1/tasks/{id} permanently deletes completed tasks as well as running ones

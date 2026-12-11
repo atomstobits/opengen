@@ -410,6 +410,7 @@ describe('managed billing platform invariant across all executable routes, REST,
         ALIBABA_API_KEY: 'test-key',
         ALIBABA_MODEL_STUDIO_US_API_KEY: 'test-key',
         BYTEPLUS_API_KEY: 'test-key',
+        BYTEPLUS_VOICE_API_KEY: 'test-key',
         BFL_API_KEY: 'test-key',
         FAL_KEY: 'test-key',
         GEMINI_API_KEY: 'test-key',
@@ -422,11 +423,31 @@ describe('managed billing platform invariant across all executable routes, REST,
         RUNWAYML_API_SECRET: 'test-key',
         XAI_API_KEY: 'test-key',
       },
+      storeOutput: async ({ jobId, mediaType }) => ({
+        url: `https://outputs.example/${jobId}`,
+        mediaType,
+        fidelity: 'unverified' as const,
+      }),
     });
 
     const googleAdapter = adapters.find((adapter) => adapter.id === 'google')!;
     expect(googleAdapter).toBeDefined();
     expect(googleAdapter.supportedOperations).toContain('image-upscale');
+
+    for (const ttsAdapterId of [
+      'alibaba',
+      'byteplus',
+      'fal',
+      'minimax',
+      'pika',
+      'replicate',
+      'runway',
+      'xai',
+    ]) {
+      const adapter = adapters.find((entry) => entry.id === ttsAdapterId)!;
+      expect(adapter, `missing adapter ${ttsAdapterId}`).toBeDefined();
+      expect(adapter.supportedOperations).toContain('text-to-speech');
+    }
 
     const nb3Google = catalog.routes.find(
       (r) => r.id === 'google-undisclosed/google-nano-banana-3',
@@ -1192,13 +1213,14 @@ describe('managed billing platform invariant across all executable routes, REST,
       pairCount++;
     }
 
-    // Confirm all 8 executable operations across the catalog were tested over both REST and MCP.
+    // Confirm all 9 executable operations across the catalog were tested over both REST and MCP.
     expect([...coveredOps].sort()).toEqual([
       'image-edit',
       'image-to-video',
       'image-upscale',
       'reference-to-video',
       'text-to-image',
+      'text-to-speech',
       'text-to-video',
       'video-edit',
       'video-extend',

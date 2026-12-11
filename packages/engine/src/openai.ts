@@ -94,7 +94,7 @@ export function observedOpenAICostMicros(body: Record<string, unknown>): number 
 export interface StoredProviderOutput {
   jobId: string;
   bytes: Uint8Array;
-  mediaType: 'image/png' | 'image/jpeg' | 'image/webp' | 'video/mp4';
+  mediaType: 'image/png' | 'image/jpeg' | 'image/webp' | 'video/mp4' | 'audio/mpeg' | 'audio/wav';
 }
 export type StoreProviderOutput = (asset: StoredProviderOutput) => Promise<OutputAsset>;
 export type StoreProviderImage = StoreProviderOutput;

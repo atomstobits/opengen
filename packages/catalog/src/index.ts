@@ -92,19 +92,42 @@ const RUNWAY_CREDIT_MICROS = 10_000;
 
 /**
  * Counts billable TTS characters for a route according to its published provider tariff rules.
- * BytePlus Voice TTS 3.0 counts each Chinese (Han) character as 2 characters and other characters as 1.
+ * - BytePlus Voice TTS 3.0, Alibaba Cloud Model Studio speech synthesis (CosyVoice v3,
+ *   Qwen3-TTS Flash), and MiniMax Speech (official MiniMax T2A v2 and Replicate, which meters
+ *   MiniMax `usage_characters`) count each Han character (Simplified/Traditional Chinese,
+ *   Japanese kanji, Korean hanja) as 2 characters and other Unicode code points as 1.
+ * - Runway (`runway-undisclosed`) counts each Unicode code point once, including supplementary
+ *   emoji characters, rather than UTF-16 code units.
  */
 export function billableCharacterCount(
   route: Pick<Route, 'deploymentId' | 'modelId'>,
   prompt: string,
 ): number {
-  if (
-    canonicalModelId(route.modelId) === 'bytedance/seed-tts-3.0' &&
-    route.deploymentId.startsWith('byteplus-voice-')
-  ) {
+  const modelId = canonicalModelId(route.modelId);
+  const isMiniMaxSpeech =
+    modelId === 'minimax/speech-02-hd' ||
+    modelId === 'minimax/speech-2.8-hd' ||
+    modelId === 'minimax/speech-2.8-turbo';
+  const doublesHan =
+    (modelId === 'bytedance/seed-tts-3.0' && route.deploymentId.startsWith('byteplus-voice-')) ||
+    ((modelId === 'alibaba/cosyvoice-v3-flash' ||
+      modelId === 'alibaba/cosyvoice-v3-plus' ||
+      modelId === 'qwen/qwen3-tts-flash') &&
+      route.deploymentId.startsWith('alibaba-model-studio-')) ||
+    (isMiniMaxSpeech &&
+      (route.deploymentId === 'minimax-undisclosed' ||
+        route.deploymentId === 'replicate-undisclosed'));
+  if (doublesHan) {
     let total = 0;
     for (const char of prompt) {
       total += HAN_CHAR.test(char) ? 2 : 1;
+    }
+    return total;
+  }
+  if (route.deploymentId === 'runway-undisclosed') {
+    let total = 0;
+    for (const _ of prompt) {
+      total += 1;
     }
     return total;
   }
@@ -114,7 +137,7 @@ export function billableCharacterCount(
 /**
  * Computes integer micro-USD cost for a character-billed TTS route from its published per-1,000-char tariff.
  * Bills proportionally per character (rounding upward only on the resulting micro-USD), while honoring
- * Runway's published 1-credit ($0.01) minimum and 50-character block increments.
+ * Runway's published whole-credit ($0.01) ceiling rounding (with 1-credit minimum) across all Runway TTS models.
  */
 export function estimateCharacterCostMicros(
   route: Pick<Route, 'deploymentId' | 'modelId'>,
@@ -123,17 +146,16 @@ export function estimateCharacterCostMicros(
 ): number | null {
   if (prompt.trim().length === 0) return null;
   const chars = billableCharacterCount(route, prompt);
-  if (chars <= 0) return null;
-  const modelId = canonicalModelId(route.modelId);
+  if (chars <= 0 || !Number.isSafeInteger(usdMicrosPer1k) || usdMicrosPer1k < 0) return null;
   if (route.deploymentId === 'runway-undisclosed') {
-    if (modelId === 'elevenlabs/eleven-v3' || modelId === 'elevenlabs/multilingual-v2') {
-      return Math.ceil(chars / 50) * RUNWAY_CREDIT_MICROS;
-    }
-    if (modelId === 'elevenlabs/eleven-v4' || modelId === 'elevenlabs/eleven-v4-turbo') {
-      return Math.max(RUNWAY_CREDIT_MICROS, Math.ceil((chars * usdMicrosPer1k) / 1000));
-    }
+    const denominator = BigInt(1000) * BigInt(RUNWAY_CREDIT_MICROS);
+    const numerator = BigInt(chars) * BigInt(usdMicrosPer1k);
+    const credits = (numerator + denominator - 1n) / denominator;
+    const total = credits * BigInt(RUNWAY_CREDIT_MICROS);
+    return total <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(total) : null;
   }
-  return Math.ceil((chars * usdMicrosPer1k) / 1000);
+  const total = (BigInt(chars) * BigInt(usdMicrosPer1k) + 999n) / 1000n;
+  return total <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(total) : null;
 }
 
 export class CatalogError extends Error {

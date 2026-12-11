@@ -14,6 +14,9 @@ import {
   isBytePlusVideoModel,
   type BytePlusVideoAdapterOptions,
 } from './byteplus-video.js';
+import { createBytePlusTtsAdapter, isBytePlusTtsModel } from './byteplus-tts.js';
+import type { CaptureProviderOutputs } from './adapter-output.js';
+import type { StoreProviderOutput } from './openai.js';
 import { providerJson } from './provider-http.js';
 
 type JsonObject = Record<string, unknown>;
@@ -207,10 +210,16 @@ export function seedreamImageSize(
 }
 
 /** Seedream's synchronous response is normalized into the same durable generation state as video. */
-export function createBytePlusAdapter(options: BytePlusVideoAdapterOptions = {}): ProviderAdapter {
+export type BytePlusAdapterOptions = BytePlusVideoAdapterOptions & {
+  storeOutput?: StoreProviderOutput;
+  captureOutputs?: CaptureProviderOutputs;
+};
+
+export function createBytePlusAdapter(options: BytePlusAdapterOptions = {}): ProviderAdapter {
   const env = options.env ?? process.env;
   const request = options.fetch ?? fetch;
   const video = createBytePlusVideoAdapter(options);
+  const tts = createBytePlusTtsAdapter(options);
   const baseFields: (keyof GenerationArguments)[] = [
     'prompt',
     'resolution',
@@ -226,6 +235,7 @@ export function createBytePlusAdapter(options: BytePlusVideoAdapterOptions = {})
     return config?.backgroundModes?.length ? [...baseFields, 'background'] : baseFields;
   }
   function preflight(context: Omit<AdapterContext, 'jobId'>): string | null {
+    if (isBytePlusTtsModel(context.route.upstreamModelId)) return tts.preflight!(context);
     if (isBytePlusVideoModel(context.route.upstreamModelId)) return video.preflight!(context);
     const config = seedreamModelConfigs.get(context.route.upstreamModelId);
     if (context.deployment.endpointRegion !== 'ap-southeast-1' || !config) {
@@ -279,19 +289,25 @@ export function createBytePlusAdapter(options: BytePlusVideoAdapterOptions = {})
       'text-to-video',
       'image-to-video',
       'reference-to-video',
+      'text-to-speech',
     ],
     inputFields: (context) =>
-      isBytePlusVideoModel(context.route.upstreamModelId)
-        ? video.inputFields!(context)
-        : imageFields(context.route.upstreamModelId),
+      isBytePlusTtsModel(context.route.upstreamModelId)
+        ? tts.inputFields!(context)
+        : isBytePlusVideoModel(context.route.upstreamModelId)
+          ? video.inputFields!(context)
+          : imageFields(context.route.upstreamModelId),
     preflight,
     isConfigured: (route, deployment) =>
-      route.adapter === 'byteplus' &&
-      deployment.endpointRegion === 'ap-southeast-1' &&
-      (isBytePlusVideoModel(route.upstreamModelId) ||
-        seedreamModelConfigs.has(route.upstreamModelId)) &&
-      Boolean(env.BYTEPLUS_API_KEY),
+      isBytePlusTtsModel(route.upstreamModelId)
+        ? tts.isConfigured(route, deployment)
+        : route.adapter === 'byteplus' &&
+          deployment.endpointRegion === 'ap-southeast-1' &&
+          (isBytePlusVideoModel(route.upstreamModelId) ||
+            seedreamModelConfigs.has(route.upstreamModelId)) &&
+          Boolean(env.BYTEPLUS_API_KEY),
     async submit(context) {
+      if (isBytePlusTtsModel(context.route.upstreamModelId)) return tts.submit(context);
       if (isBytePlusVideoModel(context.route.upstreamModelId)) return video.submit(context);
       const issue = preflight(context);
       if (issue) throw new SubmissionRejected(issue);
@@ -408,6 +424,7 @@ export function createBytePlusAdapter(options: BytePlusVideoAdapterOptions = {})
       };
     },
     async poll(context) {
+      if (isBytePlusTtsModel(context.route.upstreamModelId)) return tts.poll(context);
       if (isBytePlusVideoModel(context.route.upstreamModelId)) return video.poll(context);
       throw new Error('BytePlus synchronous image requests do not have a pollable task ID.');
     },

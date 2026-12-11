@@ -2995,7 +2995,9 @@ const published: Record<string, PublishedPricing> = {
   'minimax-undisclosed|minimax/speech-02-hd': tariff(
     '$0.10 / 1,000 characters ($100.00 / 1M characters).',
     'https://platform.minimax.io/docs/pricing/overview',
-    ['Published MiniMax Speech-02 HD character-based list tariff ($100 per 1M characters).'],
+    [
+      'Published MiniMax Speech-02 HD character-based list tariff ($100 per 1M characters; each Chinese/Han character counts as 2 characters).',
+    ],
     phase4CheckedAt,
     [
       {
@@ -3034,8 +3036,8 @@ const published: Record<string, PublishedPricing> = {
             alibabaModelPricing,
             [
               sg
-                ? 'Billed on input text characters; output audio is not billed. Singapore includes a 10,000-character free quota for 90 days.'
-                : 'Billed on input text characters; output audio is not billed. No free quota in Beijing.',
+                ? 'Billed on input text characters (Chinese/Han characters, Japanese kanji, and Korean hanja count as 2 characters; other characters count as 1); output audio is not billed. Singapore includes a 10,000-character free quota for 90 days.'
+                : 'Billed on input text characters (Chinese/Han characters, Japanese kanji, and Korean hanja count as 2 characters; other characters count as 1); output audio is not billed. No free quota in Beijing.',
               'Regional list tariff excluding promotions; processing and storage residency commitments remain unqualified.',
             ],
             ttsCatalogCheckedAt,
@@ -3058,8 +3060,8 @@ const published: Record<string, PublishedPricing> = {
             alibabaModelPricing,
             [
               sg
-                ? 'Billed on input text characters; output audio is not billed. Singapore includes a 10,000-character free quota for 90 days.'
-                : 'Published list rate is $0.286706 per 10,000 input characters ($0.0286706 / 1,000 characters), rounded upward to integer micro-USD ($0.028671). Output audio is not billed.',
+                ? 'Billed on input text characters (Chinese/Han characters, Japanese kanji, and Korean hanja count as 2 characters; other characters count as 1); output audio is not billed. Singapore includes a 10,000-character free quota for 90 days.'
+                : 'Published list rate is $0.286706 per 10,000 input characters ($0.0286706 / 1,000 characters), rounded upward to integer micro-USD ($0.028671). Chinese/Han characters count as 2 characters; output audio is not billed.',
               'Regional list tariff excluding promotions; processing and storage residency commitments remain unqualified.',
             ],
             ttsCatalogCheckedAt,
@@ -3082,8 +3084,8 @@ const published: Record<string, PublishedPricing> = {
             alibabaModelPricing,
             [
               sg
-                ? 'Billed on input text characters; output audio is not billed. Singapore includes a 10,000-character free quota for 90 days.'
-                : 'Published list rate is $0.114682 per 10,000 input characters ($0.0114682 / 1,000 characters), rounded upward to integer micro-USD ($0.011469). Output audio is not billed.',
+                ? 'Billed on input text characters (Chinese/Han characters, Japanese kanji, and Korean hanja count as 2 characters; other characters count as 1); output audio is not billed. Singapore includes a 10,000-character free quota for 90 days.'
+                : 'Published list rate is $0.114682 per 10,000 input characters ($0.0114682 / 1,000 characters), rounded upward to integer micro-USD ($0.011469). Chinese/Han characters count as 2 characters; output audio is not billed.',
               'Regional list tariff excluding promotions; processing and storage residency commitments remain unqualified.',
             ],
             ttsCatalogCheckedAt,
@@ -3148,7 +3150,7 @@ const published: Record<string, PublishedPricing> = {
     '$0.10 / 1,000 characters ($100.00 / 1M characters).',
     'https://platform.minimax.io/docs/pricing/overview',
     [
-      'Published MiniMax Speech 2.8 HD list tariff ($100 per 1M characters across sync and async T2A).',
+      'Published MiniMax Speech 2.8 HD list tariff ($100 per 1M characters across sync and async T2A; each Chinese/Han character counts as 2 characters).',
     ],
     ttsCatalogCheckedAt,
     [
@@ -3194,7 +3196,7 @@ const published: Record<string, PublishedPricing> = {
     '$0.10 / 1,000 input characters ($100.00 / 1M characters).',
     'https://replicate.com/minimax/speech-2.8-hd',
     [
-      'Published Replicate MiniMax Speech 2.8 HD per-unit tariff ($0.10 per 1,000 units; metered on MiniMax character usage and displayed as input tokens on Replicate).',
+      'Published Replicate MiniMax Speech 2.8 HD per-unit tariff ($0.10 per 1,000 units; metered on MiniMax character usage where each Chinese/Han character counts as 2, displayed as input tokens on Replicate).',
     ],
     ttsCatalogCheckedAt,
     [
@@ -3210,7 +3212,7 @@ const published: Record<string, PublishedPricing> = {
     '$0.06 / 1,000 characters ($60.00 / 1M characters).',
     'https://platform.minimax.io/docs/pricing/overview',
     [
-      'Published MiniMax Speech 2.8 Turbo list tariff ($60 per 1M characters across sync and async T2A).',
+      'Published MiniMax Speech 2.8 Turbo list tariff ($60 per 1M characters across sync and async T2A; each Chinese/Han character counts as 2 characters).',
     ],
     ttsCatalogCheckedAt,
     [
@@ -3256,7 +3258,7 @@ const published: Record<string, PublishedPricing> = {
     '$0.06 / 1,000 input characters ($60.00 / 1M characters).',
     'https://replicate.com/minimax/speech-2.8-turbo',
     [
-      'Published Replicate MiniMax Speech 2.8 Turbo per-unit tariff ($0.06 per 1,000 units; metered on MiniMax character usage and displayed as input tokens on Replicate).',
+      'Published Replicate MiniMax Speech 2.8 Turbo per-unit tariff ($0.06 per 1,000 units; metered on MiniMax character usage where each Chinese/Han character counts as 2, displayed as input tokens on Replicate).',
     ],
     ttsCatalogCheckedAt,
     [
@@ -3317,10 +3319,10 @@ const published: Record<string, PublishedPricing> = {
     ],
   ),
   'runway-undisclosed|elevenlabs/eleven-v4': tariff(
-    '$0.05 / 1,000 characters (5 Runway credits / 1,000 characters; 1-credit minimum).',
+    '$0.05 / 1,000 characters (5 Runway credits / 1,000 characters; rounded up to whole credits).',
     runwayPricing,
     [
-      'Runway credits cost $0.01 each. Standard post-Oct 12, 2026 PT tariff is 5 credits per 1,000 characters with a 1-credit ($0.01) minimum per generation; scripts up to 2,500 characters.',
+      'Runway credits cost $0.01 each. Standard post-Oct 12, 2026 PT tariff is 5 credits per 1,000 Unicode characters (counting each Unicode character, including emoji, once), rounded up to whole credits ($0.01 increments, 1-credit minimum); scripts up to 2,500 characters.',
     ],
     ttsCatalogCheckedAt,
     [
@@ -3365,10 +3367,10 @@ const published: Record<string, PublishedPricing> = {
     ],
   ),
   'runway-undisclosed|elevenlabs/eleven-v4-turbo': tariff(
-    '$0.03 / 1,000 characters (3 Runway credits / 1,000 characters; 1-credit minimum).',
+    '$0.03 / 1,000 characters (3 Runway credits / 1,000 characters; rounded up to whole credits).',
     runwayPricing,
     [
-      'Runway credits cost $0.01 each. 3 credits per 1,000 characters with a 1-credit ($0.01) minimum per generation; scripts up to 2,500 characters.',
+      'Runway credits cost $0.01 each. 3 credits per 1,000 Unicode characters (counting each Unicode character, including emoji, once), rounded up to whole credits ($0.01 increments, 1-credit minimum); scripts up to 2,500 characters.',
     ],
     ttsCatalogCheckedAt,
     [
@@ -3432,7 +3434,7 @@ const published: Record<string, PublishedPricing> = {
     '$0.20 / 1,000 characters (1 Runway credit / 50 characters; 1-credit minimum).',
     runwayPricing,
     [
-      'Runway credits cost $0.01 each; 1 credit per 50 characters equals 20 credits ($0.20) per 1,000 characters with a 1-credit minimum.',
+      'Runway credits cost $0.01 each; 1 credit per 50 Unicode characters (rounded up to whole credits, 1-credit minimum) equals 20 credits ($0.20) per 1,000 characters.',
     ],
     ttsCatalogCheckedAt,
     [
@@ -3478,7 +3480,7 @@ const published: Record<string, PublishedPricing> = {
     '$0.20 / 1,000 characters (1 Runway credit / 50 characters).',
     runwayPricing,
     [
-      'Runway credits cost $0.01 each; 1 credit per 50 characters equals 20 credits ($0.20) per 1,000 characters; scripts up to 1,000 characters.',
+      'Runway credits cost $0.01 each; 1 credit per 50 Unicode characters (rounded up to whole credits) equals 20 credits ($0.20) per 1,000 characters; scripts up to 1,000 characters.',
     ],
     ttsCatalogCheckedAt,
     [

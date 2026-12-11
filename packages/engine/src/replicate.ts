@@ -29,6 +29,19 @@ import { providerExecutionTimings, providerProgress } from './execution-telemetr
 const videoModel = 'bytedance/seedance-2.5';
 const imageModel = 'bytedance/seedream-5-pro';
 const nanoBanana3Model = 'google/nano-banana-3';
+const qwenTtsModel = 'qwen/qwen3-tts';
+const minimaxTtsModels = new Set(['minimax/speech-2.8-hd', 'minimax/speech-2.8-turbo']);
+const qwenTtsSpeakers = new Set([
+  'Aiden',
+  'Dylan',
+  'Eric',
+  'Ono_anna',
+  'Ryan',
+  'Serena',
+  'Sohee',
+  'Uncle_fu',
+  'Vivian',
+]);
 const ratios = new Set(['16:9', '4:3', '1:1', '3:4', '9:16', '21:9']);
 const nanoBanana3Ratios = new Set([
   '1:1',
@@ -89,6 +102,8 @@ export function createReplicateAdapter(
         'background',
         'count',
       ];
+    if (upstream === qwenTtsModel) return ['prompt', 'voice', 'systemPrompt'];
+    if (minimaxTtsModels.has(upstream)) return ['prompt', 'outputFormat', 'voice', 'speed'];
     return ['prompt', 'resolution', 'aspectRatio', 'references', 'outputFormat', 'count'];
   };
   function preflight(context: Omit<AdapterContext, 'jobId'>): string | null {
@@ -207,6 +222,29 @@ export function createReplicateAdapter(
         !nanoBanana3Ratios.has(args.aspectRatio)
       )
         return 'Unsupported Replicate Nano Banana 3 aspect ratio.';
+    } else if (upstream === qwenTtsModel) {
+      if (input.operation !== 'text-to-speech')
+        return 'Replicate Qwen3-TTS supports text-to-speech only.';
+      if (!args.prompt || args.prompt.trim().length === 0)
+        return 'Replicate Qwen3-TTS requires non-empty text.';
+      if (args.prompt.length > 10_000)
+        return 'Replicate Qwen3-TTS accepts at most 10,000 characters.';
+      if (args.voice !== undefined && !qwenTtsSpeakers.has(args.voice))
+        return 'Replicate Qwen3-TTS voice must be one of Aiden, Dylan, Eric, Ono_anna, Ryan, Serena, Sohee, Uncle_fu, or Vivian.';
+    } else if (minimaxTtsModels.has(upstream)) {
+      if (input.operation !== 'text-to-speech')
+        return 'Replicate MiniMax Speech supports text-to-speech only.';
+      if (!args.prompt || args.prompt.trim().length === 0)
+        return 'Replicate MiniMax Speech requires non-empty text.';
+      if (args.prompt.length > 10_000)
+        return 'Replicate MiniMax Speech accepts at most 10,000 characters.';
+      if (args.outputFormat !== undefined && !['mp3', 'wav'].includes(args.outputFormat))
+        return 'Replicate MiniMax Speech supports MP3 or WAV output.';
+      if (
+        args.speed !== undefined &&
+        (!Number.isFinite(args.speed) || args.speed < 0.5 || args.speed > 2)
+      )
+        return 'Replicate MiniMax Speech speed must be between 0.5 and 2.0.';
     } else return 'Unsupported Replicate model.';
     return null;
   }
@@ -223,14 +261,17 @@ export function createReplicateAdapter(
       'text-to-video',
       'image-to-video',
       'reference-to-video',
+      'text-to-speech',
     ],
     inputFields: fields,
     preflight,
     isConfigured: (route, deployment) =>
       route.adapter === 'replicate' &&
       deployment.id === 'replicate-undisclosed' &&
-      routeUpstreamModelIds(route).some((upstream) =>
-        [videoModel, imageModel, nanoBanana3Model].includes(upstream),
+      routeUpstreamModelIds(route).some(
+        (upstream) =>
+          [videoModel, imageModel, nanoBanana3Model, qwenTtsModel].includes(upstream) ||
+          minimaxTtsModels.has(upstream),
       ) &&
       Boolean(env.REPLICATE_API_TOKEN && (options.captureOutputs || options.storeOutput)),
     async submit(context) {
@@ -242,61 +283,80 @@ export function createReplicateAdapter(
       const args = input.input;
       const video = upstream === videoModel;
       const isNanoBanana3 = upstream === nanoBanana3Model;
+      const isQwenTts = upstream === qwenTtsModel;
+      const isMiniMaxTts = minimaxTtsModels.has(upstream);
       const body = await submitProviderJson(
         request,
         'Replicate',
         `https://api.replicate.com/v1/models/${upstream}/predictions`,
         auth(),
         {
-          input: video
+          input: isQwenTts
             ? {
-                prompt: input.input.prompt,
-                resolution: (input.input.resolution ?? '').toLowerCase(),
-                duration: input.input.duration === 'auto' ? -1 : input.input.duration,
-                aspect_ratio:
-                  args.aspectRatio === 'source' ? 'adaptive' : (args.aspectRatio ?? '16:9'),
-                generate_audio: args.audio ?? true,
-                output_format: 'mp4',
-                watermark: args.watermark ?? true,
-                ...(args.seed === undefined ? {} : { seed: args.seed }),
-                ...(input.operation === 'image-to-video'
-                  ? {
-                      image: frameUrl(input, 'first'),
-                      ...(args.lastFrame ? { last_frame_image: frameUrl(input, 'last') } : {}),
-                    }
-                  : input.operation === 'reference-to-video'
-                    ? {
-                        reference_images: references,
-                        reference_videos: referenceUrls(input, 'video'),
-                        reference_audios: referenceUrls(input, 'audio'),
-                      }
-                    : {}),
+                mode: 'custom_voice',
+                text: args.prompt,
+                speaker: args.voice ?? 'Serena',
+                language: 'auto',
+                ...(args.systemPrompt !== undefined
+                  ? { style_instruction: args.systemPrompt }
+                  : {}),
               }
-            : isNanoBanana3
+            : isMiniMaxTts
               ? {
-                  prompt: args.prompt,
-                  resolution: (args.resolution ?? '1K').toUpperCase(),
-                  aspect_ratio:
-                    args.aspectRatio === 'source'
-                      ? 'match_input_image'
-                      : (args.aspectRatio ??
-                        (input.operation === 'image-edit' ? 'match_input_image' : '1:1')),
-                  output_format: nanoBanana3OutputFormat(args) === 'jpeg' ? 'jpg' : 'png',
-                  thinking_level: args.thinkingLevel ?? 'high',
-                  transparent_background: args.background === 'transparent',
-                  ...(input.operation === 'image-edit' ? { image_input: references } : {}),
+                  text: args.prompt,
+                  voice_id: args.voice ?? 'English_Wiselady',
+                  audio_format: args.outputFormat ?? 'mp3',
+                  speed: args.speed ?? 1,
                 }
-              : {
-                  prompt: input.input.prompt,
-                  size: (input.input.resolution ?? '').toUpperCase(),
-                  aspect_ratio:
-                    args.aspectRatio === 'source'
-                      ? 'match_input_image'
-                      : (args.aspectRatio ?? '1:1'),
-                  output_format: 'png',
-                  layer_decomposition: false,
-                  ...(input.operation === 'image-edit' ? { image_input: references } : {}),
-                },
+              : video
+                ? {
+                    prompt: input.input.prompt,
+                    resolution: (input.input.resolution ?? '').toLowerCase(),
+                    duration: input.input.duration === 'auto' ? -1 : input.input.duration,
+                    aspect_ratio:
+                      args.aspectRatio === 'source' ? 'adaptive' : (args.aspectRatio ?? '16:9'),
+                    generate_audio: args.audio ?? true,
+                    output_format: 'mp4',
+                    watermark: args.watermark ?? true,
+                    ...(args.seed === undefined ? {} : { seed: args.seed }),
+                    ...(input.operation === 'image-to-video'
+                      ? {
+                          image: frameUrl(input, 'first'),
+                          ...(args.lastFrame ? { last_frame_image: frameUrl(input, 'last') } : {}),
+                        }
+                      : input.operation === 'reference-to-video'
+                        ? {
+                            reference_images: references,
+                            reference_videos: referenceUrls(input, 'video'),
+                            reference_audios: referenceUrls(input, 'audio'),
+                          }
+                        : {}),
+                  }
+                : isNanoBanana3
+                  ? {
+                      prompt: args.prompt,
+                      resolution: (args.resolution ?? '1K').toUpperCase(),
+                      aspect_ratio:
+                        args.aspectRatio === 'source'
+                          ? 'match_input_image'
+                          : (args.aspectRatio ??
+                            (input.operation === 'image-edit' ? 'match_input_image' : '1:1')),
+                      output_format: nanoBanana3OutputFormat(args) === 'jpeg' ? 'jpg' : 'png',
+                      thinking_level: args.thinkingLevel ?? 'high',
+                      transparent_background: args.background === 'transparent',
+                      ...(input.operation === 'image-edit' ? { image_input: references } : {}),
+                    }
+                  : {
+                      prompt: input.input.prompt,
+                      size: (input.input.resolution ?? '').toUpperCase(),
+                      aspect_ratio:
+                        args.aspectRatio === 'source'
+                          ? 'match_input_image'
+                          : (args.aspectRatio ?? '1:1'),
+                      output_format: 'png',
+                      layer_decomposition: false,
+                      ...(input.operation === 'image-edit' ? { image_input: references } : {}),
+                    },
         },
       );
       if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
@@ -329,8 +389,11 @@ export function createReplicateAdapter(
       const upstream = resolveRouteUpstreamModelId(context.route, context.input.operation);
       const video = upstream === videoModel;
       const isNanoBanana3 = upstream === nanoBanana3Model;
+      const isQwenTts = upstream === qwenTtsModel;
+      const isMiniMaxTts = minimaxTtsModels.has(upstream);
+      const isTts = isQwenTts || isMiniMaxTts;
       const url =
-        video || isNanoBanana3
+        video || isNanoBanana3 || isTts
           ? body.output
           : Array.isArray(body.output) && body.output.length === 1
             ? body.output[0]
@@ -348,9 +411,15 @@ export function createReplicateAdapter(
         throw new Error('Unrecognized Replicate output host. Credentials were not sent.');
       const mediaType = video
         ? 'video/mp4'
-        : isNanoBanana3 && nanoBanana3OutputFormat(context.input.input) === 'jpeg'
-          ? 'image/jpeg'
-          : 'image/png';
+        : isQwenTts
+          ? 'audio/wav'
+          : isMiniMaxTts
+            ? (context.input.input.outputFormat ?? 'mp3') === 'wav'
+              ? 'audio/wav'
+              : 'audio/mpeg'
+            : isNanoBanana3 && nanoBanana3OutputFormat(context.input.input) === 'jpeg'
+              ? 'image/jpeg'
+              : 'image/png';
       // Persist this private host-checked descriptor before authenticated download. Recovery
       // uses the same prediction ID and attempt credential identity, never another submission.
       if (options.captureOutputs) {

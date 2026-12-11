@@ -15,6 +15,7 @@ import {
   SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
+  type AdapterCostEvidence,
   type ProviderAdapter,
 } from './adapters.js';
 import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
@@ -42,6 +43,68 @@ const happyWanEndpoints = new Map<string, Operation>(
 const nanoBanana3Endpoints = new Map<string, Operation>([
   ['google/gemini-nano-banana-3/text-to-image', 'text-to-image'],
   ['google/gemini-nano-banana-3/image-to-image', 'image-edit'],
+]);
+interface PikaTtsSpec {
+  kind: 'minimax' | 'elevenlabs-v4' | 'elevenlabs-v2';
+  fields: readonly (keyof GenerationArguments)[];
+  maxPrompt: number;
+  formats: readonly ('mp3' | 'wav')[];
+}
+const pikaTtsEndpoints = new Map<string, PikaTtsSpec>([
+  [
+    'minimax/minimax-speech-2.8-hd/text-to-speech',
+    {
+      kind: 'minimax',
+      fields: ['prompt', 'outputFormat', 'voice', 'speed'],
+      maxPrompt: 50_000,
+      formats: ['mp3', 'wav'],
+    },
+  ],
+  [
+    'minimax/minimax-speech-2.8-turbo/text-to-speech',
+    {
+      kind: 'minimax',
+      fields: ['prompt', 'outputFormat', 'voice', 'speed'],
+      maxPrompt: 50_000,
+      formats: ['mp3', 'wav'],
+    },
+  ],
+  [
+    'elevenlabs/eleven-v4/text-to-speech',
+    {
+      kind: 'elevenlabs-v4',
+      fields: ['prompt', 'outputFormat', 'voice'],
+      maxPrompt: 10_000,
+      formats: ['mp3'],
+    },
+  ],
+  [
+    'elevenlabs/eleven-v4-turbo/text-to-speech',
+    {
+      kind: 'elevenlabs-v4',
+      fields: ['prompt', 'outputFormat', 'voice'],
+      maxPrompt: 10_000,
+      formats: ['mp3'],
+    },
+  ],
+  [
+    'elevenlabs/eleven-multilingual-v2/text-to-speech',
+    {
+      kind: 'elevenlabs-v2',
+      fields: ['prompt', 'outputFormat', 'voice'],
+      maxPrompt: 10_000,
+      formats: ['mp3'],
+    },
+  ],
+  [
+    'elevenlabs/eleven-turbo-v2-5/text-to-speech',
+    {
+      kind: 'elevenlabs-v2',
+      fields: ['prompt', 'outputFormat', 'voice'],
+      maxPrompt: 40_000,
+      formats: ['mp3'],
+    },
+  ],
 ]);
 const nanoBanana3Resolutions = new Set(['1K', '2K', '4K', '8K']);
 const nanoBanana3Ratios = new Set([
@@ -101,6 +164,8 @@ export function createPikaAdapter(
   ];
   function fieldsFor(context: Omit<AdapterContext, 'jobId'>): (keyof GenerationArguments)[] {
     const upstream = resolveRouteUpstreamModelId(context.route, context.input.operation);
+    const ttsSpec = pikaTtsEndpoints.get(upstream);
+    if (ttsSpec) return [...ttsSpec.fields];
     const nb3Op = nanoBanana3Endpoints.get(upstream);
     if (nb3Op) {
       return [
@@ -134,6 +199,30 @@ export function createPikaAdapter(
   }
   function preflight({ input, route, deployment }: Omit<AdapterContext, 'jobId'>): string | null {
     const upstream = resolveRouteUpstreamModelId(route, input.operation);
+    const ttsSpec = pikaTtsEndpoints.get(upstream);
+    if (ttsSpec) {
+      if (deployment.providerId !== 'pika' || input.operation !== 'text-to-speech')
+        return 'Unsupported Pika text-to-speech route or operation.';
+      const issue = adapterInputIssue({ input, route, deployment }, ttsSpec.fields);
+      if (issue) return issue;
+      const args = input.input;
+      if (!args.prompt || args.prompt.trim().length === 0)
+        return 'Pika text-to-speech requires non-empty text.';
+      if (args.prompt.length > ttsSpec.maxPrompt)
+        return `This Pika text-to-speech endpoint accepts at most ${ttsSpec.maxPrompt.toLocaleString('en-US')} characters.`;
+      const format = args.outputFormat ?? 'mp3';
+      if (!ttsSpec.formats.includes(format as 'mp3' | 'wav'))
+        return ttsSpec.formats.length === 1
+          ? `This Pika text-to-speech endpoint outputs ${ttsSpec.formats[0]!.toUpperCase()} only.`
+          : 'This Pika text-to-speech endpoint supports MP3 or WAV output.';
+      if (
+        ttsSpec.kind === 'minimax' &&
+        args.speed !== undefined &&
+        (!Number.isFinite(args.speed) || args.speed < 0.5 || args.speed > 2)
+      )
+        return 'Pika MiniMax Speech speed must be between 0.5 and 2.0.';
+      return null;
+    }
     const nb3Op = nanoBanana3Endpoints.get(upstream);
     if (nb3Op) {
       if (deployment.providerId !== 'pika' || nb3Op !== input.operation)
@@ -319,6 +408,7 @@ export function createPikaAdapter(
       'reference-to-video',
       'video-edit',
       'video-extend',
+      'text-to-speech',
     ],
     preflight,
     inputFields: fieldsFor,
@@ -329,7 +419,8 @@ export function createPikaAdapter(
         (upstream) =>
           endpoints.has(upstream) ||
           happyWanEndpoints.has(upstream) ||
-          nanoBanana3Endpoints.has(upstream),
+          nanoBanana3Endpoints.has(upstream) ||
+          pikaTtsEndpoints.has(upstream),
       ) &&
       Boolean(env.PIKA_API_KEY),
     async submit(context) {
@@ -339,7 +430,27 @@ export function createPikaAdapter(
       const upstream = resolveRouteUpstreamModelId(route, input.operation);
       const args = input.input;
       let payload: Record<string, unknown>;
-      if (nanoBanana3Endpoints.has(upstream)) {
+      const ttsSpec = pikaTtsEndpoints.get(upstream);
+      if (ttsSpec) {
+        if (ttsSpec.kind === 'minimax') {
+          payload = {
+            text: args.prompt,
+            voice_id: args.voice ?? 'Wise_Woman',
+            format: args.outputFormat ?? 'mp3',
+            ...(args.speed !== undefined ? { speed: args.speed } : {}),
+          };
+        } else if (ttsSpec.kind === 'elevenlabs-v4') {
+          payload = {
+            text: args.prompt,
+            voice: args.voice ?? 'darian',
+          };
+        } else {
+          payload = {
+            text: args.prompt,
+            voice_id: args.voice ?? '21m00Tcm4TlvDq8ikWAM',
+          };
+        }
+      } else if (nanoBanana3Endpoints.has(upstream)) {
         payload = {
           prompt: args.prompt,
           num_images: 1,
@@ -444,11 +555,35 @@ export function createPikaAdapter(
       const retry = charge === null ? { retryAfterMs: 30_000 } : {};
       const settleCost = (succeeded: boolean) => {
         const cost = customerTariffFloorMicros(context.route, context.input, charge, { succeeded });
+        const costEvidence: AdapterCostEvidence | undefined =
+          context.costEvidenceScope && cost.billedCostMicros !== null
+            ? {
+                workspaceId: context.costEvidenceScope.workspaceId,
+                jobId: context.costEvidenceScope.jobId,
+                routeId: context.costEvidenceScope.routeId,
+                credentialIdentity: context.costEvidenceScope.credentialIdentity,
+                evidence: {
+                  attemptId: context.costEvidenceScope.attemptId,
+                  providerId: context.costEvidenceScope.providerId,
+                  deploymentId: context.costEvidenceScope.deploymentId,
+                  upstreamReference: context.costEvidenceScope.upstreamReference,
+                  reference: `pika-billing:${
+                    /^[^\s\u0000-\u001f]{1,180}$/.test(context.upstreamId)
+                      ? context.upstreamId
+                      : context.costEvidenceScope.attemptId
+                  }`,
+                  basis: 'provider-billed-usd',
+                  currency: 'USD',
+                  amountMicros: cost.billedCostMicros,
+                },
+              }
+            : undefined;
         return {
           billedCostMicros: cost.billedCostMicros,
           ...(cost.supplierCostMicros !== null && cost.supplierCostMicros !== cost.billedCostMicros
             ? { supplierCostMicros: cost.supplierCostMicros }
             : {}),
+          ...(costEvidence ? { costEvidence } : {}),
         };
       };
       if (body.status === 'cancelled')
@@ -468,6 +603,34 @@ export function createPikaAdapter(
         };
       const output = providerObject(body.output);
       const upstream = resolveRouteUpstreamModelId(context.route, context.input.operation);
+      if (pikaTtsEndpoints.has(upstream)) {
+        const audio = providerObject(output.audio);
+        if (
+          body.status !== 'completed' ||
+          typeof audio.url !== 'string' ||
+          !isPublicHttpsAssetUrl(audio.url)
+        )
+          throw new Error('Pika has not returned a supported audio asset.');
+        const expectedType =
+          (context.input.input.outputFormat ?? 'mp3') === 'wav' ? 'audio/wav' : 'audio/mpeg';
+        if (typeof audio.content_type === 'string') {
+          const normalized = audio.content_type.toLowerCase().split(';')[0]?.trim();
+          const canonical =
+            normalized === 'audio/mp3'
+              ? 'audio/mpeg'
+              : normalized === 'audio/x-wav' || normalized === 'audio/wave'
+                ? 'audio/wav'
+                : normalized;
+          if (canonical !== expectedType)
+            throw new Error('Pika audio output did not match the requested format.');
+        }
+        return {
+          status: 'succeeded',
+          ...settleCost(true),
+          ...retry,
+          outputs: [{ url: audio.url, mediaType: expectedType, fidelity: 'unverified' }],
+        };
+      }
       if (nanoBanana3Endpoints.has(upstream)) {
         const images = Array.isArray(output.images) ? output.images.map(providerObject) : [];
         const first = images[0];

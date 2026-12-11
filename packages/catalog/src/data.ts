@@ -4094,6 +4094,7 @@ route(
   [],
   [],
   {
+    adapter: 'minimax',
     status: 'documented',
     providerModelName: 'MiniMax Speech-02 HD',
     rates: [
@@ -4127,6 +4128,7 @@ route(
   [],
   [],
   {
+    adapter: 'fal',
     status: 'documented',
     providerModelName: 'MiniMax Speech-02 HD',
     rates: [
@@ -4170,6 +4172,7 @@ for (const region of regionalDefinitions.filter(
     [],
     [],
     {
+      adapter: 'alibaba',
       status: 'documented',
       providerModelName: 'CosyVoice-v3-Flash',
       rates: [
@@ -4206,6 +4209,7 @@ for (const region of regionalDefinitions.filter(
     [],
     [],
     {
+      adapter: 'alibaba',
       status: 'documented',
       providerModelName: 'CosyVoice-v3-Plus',
       rates: [
@@ -4242,6 +4246,7 @@ for (const region of regionalDefinitions.filter(
     [],
     [],
     {
+      adapter: 'alibaba',
       status: 'documented',
       providerModelName: 'Qwen3-TTS-Flash',
       rates: [
@@ -4281,6 +4286,7 @@ route(
   [],
   [],
   {
+    adapter: 'replicate',
     status: 'documented',
     providerModelName: 'Qwen3-TTS',
     rates: [
@@ -4315,6 +4321,7 @@ route(
   [],
   [],
   {
+    adapter: 'xai',
     status: 'documented',
     providerModelName: 'Grok TTS',
     rates: [
@@ -4348,6 +4355,7 @@ route(
   [],
   [],
   {
+    adapter: 'fal',
     status: 'documented',
     providerModelName: 'xAI TTS v1',
     rates: [
@@ -4386,6 +4394,7 @@ for (const [modelId, label, upstream, officialMicros, pikaMicros] of [
   const pikaSlug = `minimax/minimax-${upstream}/text-to-speech`;
 
   route(modelId, 'minimax-undisclosed', upstream, minimaxT2aDocsUrl, ['text-to-speech'], [], [], {
+    adapter: 'minimax',
     status: 'documented',
     providerModelName: label,
     rates: [
@@ -4418,6 +4427,7 @@ for (const [modelId, label, upstream, officialMicros, pikaMicros] of [
     [],
     [],
     {
+      adapter: 'fal',
       status: 'documented',
       providerModelName: label,
       rates: [
@@ -4451,6 +4461,7 @@ for (const [modelId, label, upstream, officialMicros, pikaMicros] of [
     [],
     [],
     {
+      adapter: 'pika',
       status: 'documented',
       providerModelName: label,
       rates: [
@@ -4484,6 +4495,7 @@ for (const [modelId, label, upstream, officialMicros, pikaMicros] of [
     [],
     [],
     {
+      adapter: 'replicate',
       status: 'documented',
       providerModelName: label,
       rates: [
@@ -4527,6 +4539,7 @@ for (const [deploymentId, regionName] of [
     [],
     [],
     {
+      adapter: 'byteplus',
       status: 'documented',
       providerModelName: 'Seed TTS 3.0',
       rates: [
@@ -4561,6 +4574,7 @@ route(
   [],
   [],
   {
+    adapter: 'fal',
     status: 'documented',
     providerModelName: 'Seed TTS 3.0',
     rates: [
@@ -4595,6 +4609,7 @@ route(
   [],
   [],
   {
+    adapter: 'runway',
     status: 'documented',
     providerModelName: 'Eleven v4',
     rates: [
@@ -4628,6 +4643,7 @@ route(
   [],
   [],
   {
+    adapter: 'fal',
     status: 'documented',
     providerModelName: 'Eleven v4',
     rates: [
@@ -4661,6 +4677,7 @@ route(
   [],
   [],
   {
+    adapter: 'pika',
     status: 'documented',
     providerModelName: 'Eleven v4',
     rates: [
@@ -4694,6 +4711,7 @@ route(
   [],
   [],
   {
+    adapter: 'runway',
     status: 'documented',
     providerModelName: 'Eleven v4 Turbo',
     rates: [
@@ -4727,6 +4745,7 @@ route(
   [],
   [],
   {
+    adapter: 'fal',
     status: 'documented',
     providerModelName: 'Eleven v4 Turbo',
     rates: [
@@ -4760,6 +4779,7 @@ route(
   [],
   [],
   {
+    adapter: 'pika',
     status: 'documented',
     providerModelName: 'Eleven v4 Turbo',
     rates: [
@@ -4793,6 +4813,7 @@ route(
   [],
   [],
   {
+    adapter: 'fal',
     status: 'documented',
     providerModelName: 'Eleven v3',
     rates: [
@@ -4826,6 +4847,7 @@ route(
   [],
   [],
   {
+    adapter: 'runway',
     status: 'documented',
     providerModelName: 'Eleven v3',
     rates: [
@@ -4859,6 +4881,7 @@ route(
   [],
   [],
   {
+    adapter: 'fal',
     status: 'documented',
     providerModelName: 'Eleven Multilingual v2',
     rates: [
@@ -4892,6 +4915,7 @@ route(
   [],
   [],
   {
+    adapter: 'pika',
     status: 'documented',
     providerModelName: 'Eleven Multilingual v2',
     rates: [
@@ -4925,6 +4949,7 @@ route(
   [],
   [],
   {
+    adapter: 'runway',
     status: 'documented',
     providerModelName: 'Eleven Multilingual v2',
     rates: [
@@ -4958,6 +4983,7 @@ route(
   [],
   [],
   {
+    adapter: 'fal',
     status: 'documented',
     providerModelName: 'Eleven Turbo v2.5',
     rates: [
@@ -4991,6 +5017,7 @@ route(
   [],
   [],
   {
+    adapter: 'pika',
     status: 'documented',
     providerModelName: 'Eleven Turbo v2.5',
     rates: [

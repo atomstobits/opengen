@@ -4292,7 +4292,7 @@ export class Engine {
         settlementBasis: 'verified-delivery-published-tariff',
         supplierReconciliationPending: true,
       };
-      const scope = await this.generationCostScope(row, client);
+      const scope = await this.generationCostScope(row, client, { allowMissingUpstreamId: true });
       if (!scope) return false;
       const evidence = {
         attemptId: scope.attemptId,
@@ -4526,8 +4526,14 @@ export class Engine {
     if (!['succeeded', 'failed', 'cancelled'].includes(result.status)) return refuse();
     if (audit && (reconciliation.costBasis !== 'operator-audited' || !authority?.operatorId))
       return refuse();
-    if (!audit && (!result.costEvidence || !this.injectedAdapters)) return false;
-    const scope = await this.generationCostScope(row, client, { allowMissingUpstreamId: audit });
+    if (!audit && !result.costEvidence) return false;
+    const evidenceBasis = result.costEvidence?.evidence?.basis;
+    if (!audit && !this.injectedAdapters && evidenceBasis !== 'qualified-actual-usage')
+      return false;
+    const scope = await this.generationCostScope(row, client, {
+      allowMissingUpstreamId:
+        audit || (row.upstream_id === null && evidenceBasis === 'qualified-actual-usage'),
+    });
     if (!scope) return refuse();
     const observation: EngineCostEvidence = audit
       ? {
@@ -4554,7 +4560,9 @@ export class Engine {
       observation.jobId !== scope.jobId ||
       observation.routeId !== scope.routeId ||
       observation.credentialIdentity !== scope.credentialIdentity ||
-      (!audit && observation.evidence?.basis !== 'provider-billed-usd')
+      (!audit &&
+        observation.evidence?.basis !== 'provider-billed-usd' &&
+        observation.evidence?.basis !== 'qualified-actual-usage')
     )
       return refuse();
     const decision = feePolicy.settleVerifiedCost(admission.snapshot, {
@@ -6116,6 +6124,9 @@ export class Engine {
       try {
         // Use exactly the ephemeral package prepared before intent. No storage,
         // continuation lookup or signing is repeated after the paid boundary.
+        const costEvidenceScope = row.fee_admission
+          ? await this.generationCostScope(row, this.pool, { allowMissingUpstreamId: true })
+          : null;
         const existingAssetEntries = parseProviderAssetEntries(
           row.provider_asset_ids,
           row.attempt_count,
@@ -6224,6 +6235,7 @@ export class Engine {
           ...context,
           input: claimed.preparedInput,
           previousUpstreamId: claimed.previousUpstreamId,
+          ...(costEvidenceScope ? { costEvidenceScope } : {}),
           renewSubmissionLease,
           recordProviderAssetIds: async (assetIds: readonly string[]) => {
             const normalized = normalizeProviderAssetIds(assetIds);

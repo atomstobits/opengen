@@ -2,6 +2,9 @@ import type { CaptureProviderOutputs } from './adapter-output.js';
 import { createAlibabaAdapter, type ProviderAdapter } from './adapters.js';
 import type { PublicResolver } from './public-network.js';
 import { createBytePlusAdapter } from './byteplus.js';
+import { createBytePlusTtsAdapter, isBytePlusTtsModel } from './byteplus-tts.js';
+import { createAlibabaTtsAdapter, isAlibabaTtsModel } from './alibaba-tts.js';
+import { createMiniMaxTtsAdapter, isMiniMaxTtsModel } from './minimax-tts.js';
 import {
   createFalAdapter,
   observedFalBillingEventCostMicros,
@@ -31,6 +34,10 @@ import { createKlingAdapter } from './kling.js';
 import { createBflAdapter } from './bfl.js';
 
 export {
+  createAlibabaTtsAdapter,
+  isAlibabaTtsModel,
+  createBytePlusTtsAdapter,
+  isBytePlusTtsModel,
   createFalAdapter,
   observedFalBillingEventCostMicros,
   observedFalBillingEventCosts,
@@ -38,6 +45,8 @@ export {
   createXaiAdapter,
   createMiniMaxAdapter,
   createMiniMaxImageAdapter,
+  createMiniMaxTtsAdapter,
+  isMiniMaxTtsModel,
   observedMiniMaxImageCostMicros,
   createGoogleImageAdapter,
   createQwenImageAdapter,
@@ -53,7 +62,7 @@ export {
 };
 export { openAIImageSize, type StoreProviderImage, type StoreProviderOutput } from './openai.js';
 
-/** One public Alibaba adapter ID, with explicit Wan-video, HappyWan-video, HappyHorse-video, and Qwen-image protocol branches. */
+/** One public Alibaba adapter ID, with explicit Wan-video, HappyWan-video, HappyHorse-video, Qwen-image, and TTS protocol branches. */
 export function createAlibabaMediaAdapter(
   options: { env?: NodeJS.ProcessEnv; fetch?: typeof fetch; resolve?: PublicResolver } = {},
 ): ProviderAdapter {
@@ -61,14 +70,17 @@ export function createAlibabaMediaAdapter(
   const happyWan = createHappyWanAdapter(options);
   const happyHorse = createHappyHorseAdapter(options);
   const qwen = createQwenImageAdapter(options);
+  const tts = createAlibabaTtsAdapter(options);
   const forRoute = (route: Parameters<ProviderAdapter['isConfigured']>[0]) =>
-    isQwenImageModel(route.upstreamModelId)
-      ? qwen
-      : isHappyWanModel(route.upstreamModelId)
-        ? happyWan
-        : isHappyHorseModel(route.upstreamModelId)
-          ? happyHorse
-          : wan;
+    isAlibabaTtsModel(route.upstreamModelId)
+      ? tts
+      : isQwenImageModel(route.upstreamModelId)
+        ? qwen
+        : isHappyWanModel(route.upstreamModelId)
+          ? happyWan
+          : isHappyHorseModel(route.upstreamModelId)
+            ? happyHorse
+            : wan;
   return {
     id: 'alibaba',
     supportedOperations: [
@@ -79,6 +91,7 @@ export function createAlibabaMediaAdapter(
       'video-extend',
       'text-to-image',
       'image-edit',
+      'text-to-speech',
     ],
     isConfigured: (route, deployment) => forRoute(route).isConfigured(route, deployment),
     inputFields: (context) => forRoute(context.route).inputFields?.(context) ?? [],
@@ -132,8 +145,13 @@ export function createMiniMaxMediaAdapter(
 ): ProviderAdapter {
   const video = createMiniMaxAdapter(options);
   const image = createMiniMaxImageAdapter(options);
+  const tts = createMiniMaxTtsAdapter(options);
   const forRoute = (route: Parameters<ProviderAdapter['isConfigured']>[0]) =>
-    isMiniMaxImageModel(route.upstreamModelId) ? image : video;
+    isMiniMaxTtsModel(route.upstreamModelId)
+      ? tts
+      : isMiniMaxImageModel(route.upstreamModelId)
+        ? image
+        : video;
   return {
     id: 'minimax',
     supportedOperations: [
@@ -142,6 +160,7 @@ export function createMiniMaxMediaAdapter(
       'reference-to-video',
       'text-to-image',
       'image-edit',
+      'text-to-speech',
     ],
     isConfigured: (route, deployment) => forRoute(route).isConfigured(route, deployment),
     inputFields: (context) => forRoute(context.route).inputFields?.(context) ?? [],

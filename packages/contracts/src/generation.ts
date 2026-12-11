@@ -417,6 +417,19 @@ function operationDefinition(
 }
 export const generationModelIds = Object.keys(modelDefinitions);
 
+function unicodeCharacterCount(text: string): number {
+  let count = 0;
+  for (const _ of text) count += 1;
+  return count;
+}
+
+const UNICODE_COUNTED_TTS_MODELS = new Set([
+  'elevenlabs/eleven-v3',
+  'elevenlabs/eleven-v4',
+  'elevenlabs/eleven-v4-turbo',
+  'elevenlabs/multilingual-v2',
+]);
+
 function inputIssues(
   request: GenerationRequest,
   definition: GenerationDefinition,
@@ -452,18 +465,20 @@ function inputIssues(
   const refs = args.references ?? [];
   if (definition.promptRequired && !args.prompt?.trim())
     issue('required_argument', 'prompt', 'This model/operation requires a nonempty prompt.');
-  if (
-    args.prompt &&
-    definition.promptMaximum !== null &&
-    args.prompt.length > definition.promptMaximum
-  )
-    issue(
-      'invalid_value',
-      'prompt',
-      'Prompt exceeds the documented model ceiling.',
-      definition.promptMaximum,
-      args.prompt.length,
-    );
+  if (args.prompt && definition.promptMaximum !== null) {
+    const promptLength =
+      request.operation === 'text-to-speech' && UNICODE_COUNTED_TTS_MODELS.has(request.modelId)
+        ? unicodeCharacterCount(args.prompt)
+        : args.prompt.length;
+    if (promptLength > definition.promptMaximum)
+      issue(
+        'invalid_value',
+        'prompt',
+        'Prompt exceeds the documented model ceiling.',
+        definition.promptMaximum,
+        promptLength,
+      );
+  }
   if (args.resolution && !caps.resolutions.includes(args.resolution))
     issue(
       'unsupported_resolution',
@@ -1793,13 +1808,17 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
             : request.modelId === 'xai/grok-tts' && route.deploymentId === 'fal-undisclosed'
               ? { limit: 15_000, label: 'fal xAI TTS v1' }
               : null;
-    if (routePromptLimit && args.prompt.length > routePromptLimit.limit) {
+    const promptChars =
+      route.deploymentId === 'runway-undisclosed'
+        ? unicodeCharacterCount(args.prompt)
+        : args.prompt.length;
+    if (routePromptLimit && promptChars > routePromptLimit.limit) {
       issues.push({
         code: 'invalid_value',
         field: 'input.prompt',
         message: `${routePromptLimit.label} supports prompts up to ${routePromptLimit.limit.toLocaleString('en-US')} characters.`,
         limit: routePromptLimit.limit,
-        received: args.prompt.length,
+        received: promptChars,
       });
     }
   }

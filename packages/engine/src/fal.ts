@@ -18,6 +18,7 @@ import {
   SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
+  type AdapterCostEvidence,
   type ProviderAdapter,
 } from './adapters.js';
 import {
@@ -33,6 +34,7 @@ import {
   falImageInput,
   isFalImageEndpoint,
 } from './fal-images.js';
+import { falTtsFields, falTtsInput, falTtsMediaType, isFalTtsEndpoint } from './fal-tts.js';
 import { customerTariffFloorMicros } from './opaque-tariff.js';
 
 const NANO_PER_MICRO = 1_000n;
@@ -418,6 +420,7 @@ export function createFalAdapter(
   function fields(context: Omit<AdapterContext, 'jobId'>): (keyof GenerationArguments)[] {
     const model = resolveRouteUpstreamModelId(context.route, context.input.operation);
     if (isFalImageEndpoint(model)) return [...falImageFields(model)];
+    if (isFalTtsEndpoint(model)) return [...falTtsFields(model)];
     const seedance = seedanceEndpoints.get(model);
     if (seedance) {
       if (seedance.v1)
@@ -613,6 +616,8 @@ export function createFalAdapter(
     if (context.deployment.id !== 'fal-undisclosed')
       return 'This adapter does not establish account-specific fal region access.';
     const model = resolveRouteUpstreamModelId(context.route, context.input.operation);
+    const tts = falTtsInput(context);
+    if (tts) return 'error' in tts ? tts.error : null;
     const issue = isFalImageEndpoint(model) ? null : adapterInputIssue(context, fields(context));
     if (issue) return issue;
     const args = context.input.input,
@@ -1185,9 +1190,33 @@ export function createFalAdapter(
     billedCostMicros: number | null;
     supplierCostMicros?: number | null;
     retryAfterMs?: number;
+    costEvidence?: AdapterCostEvidence;
   }> {
     const billingKey = env.FAL_BILLING_KEY?.trim();
     if (!billingKey) return { billedCostMicros: null };
+    const makeEvidence = (amountMicros: number | null): AdapterCostEvidence | undefined =>
+      context.costEvidenceScope && amountMicros !== null
+        ? {
+            workspaceId: context.costEvidenceScope.workspaceId,
+            jobId: context.costEvidenceScope.jobId,
+            routeId: context.costEvidenceScope.routeId,
+            credentialIdentity: context.costEvidenceScope.credentialIdentity,
+            evidence: {
+              attemptId: context.costEvidenceScope.attemptId,
+              providerId: context.costEvidenceScope.providerId,
+              deploymentId: context.costEvidenceScope.deploymentId,
+              upstreamReference: context.costEvidenceScope.upstreamReference,
+              reference: `fal-billing:${
+                /^[^\s\u0000-\u001f]{1,180}$/.test(upstreamId)
+                  ? upstreamId
+                  : context.costEvidenceScope.attemptId
+              }`,
+              basis: 'provider-billed-usd',
+              currency: 'USD',
+              amountMicros,
+            },
+          }
+        : undefined;
     const params = new URLSearchParams({ request_id: upstreamId, limit: '50' });
     const anchorMs = attemptStartedAt ? Date.parse(attemptStartedAt) : NaN;
     if (Number.isFinite(anchorMs)) {
@@ -1208,7 +1237,12 @@ export function createFalAdapter(
       const parsed = observedFalBillingEventCosts(billing, upstreamId);
       if (parsed === null) return { billedCostMicros: null, retryAfterMs: 30_000 };
       if (!succeeded && parsed.netCostMicros === 0) {
-        return { billedCostMicros: 0, supplierCostMicros: 0 };
+        const costEvidence = makeEvidence(0);
+        return {
+          billedCostMicros: 0,
+          supplierCostMicros: 0,
+          ...(costEvidence ? { costEvidence } : {}),
+        };
       }
       const floored = customerTariffFloorMicros(
         context.route,
@@ -1216,11 +1250,13 @@ export function createFalAdapter(
         parsed.preDiscountMicros,
         { succeeded },
       );
+      const costEvidence = makeEvidence(floored.billedCostMicros);
       return {
         billedCostMicros: floored.billedCostMicros,
         ...(parsed.netCostMicros !== floored.billedCostMicros
           ? { supplierCostMicros: parsed.netCostMicros }
           : {}),
+        ...(costEvidence ? { costEvidence } : {}),
       };
     } catch {
       return { billedCostMicros: null, retryAfterMs: 30_000 };
@@ -1241,7 +1277,8 @@ export function createFalAdapter(
     fluxVideoEndpoints.has(endpoint) ||
     happyHorseEndpoints.has(endpoint) ||
     happyWanEndpoints.has(endpoint) ||
-    isFalImageEndpoint(endpoint);
+    isFalImageEndpoint(endpoint) ||
+    isFalTtsEndpoint(endpoint);
   const supportedOperations: Operation[] = [
     'text-to-video',
     'image-to-video',
@@ -1251,6 +1288,7 @@ export function createFalAdapter(
     'text-to-image',
     'image-edit',
     'image-upscale',
+    'text-to-speech',
   ];
   return {
     id: 'fal',
@@ -1275,7 +1313,8 @@ export function createFalAdapter(
       const fluxVideo = fluxVideoEndpoints.get(model);
       const happyHorseOp = happyHorseEndpoints.get(model);
       const happyWanOp = happyWanEndpoints.get(model);
-      const image = falImageInput(context),
+      const tts = falTtsInput(context),
+        image = falImageInput(context),
         args = context.input.input,
         operation = context.input.operation;
       const endUserId = context.workspaceId
@@ -1289,7 +1328,9 @@ export function createFalAdapter(
             : (args.promptExpansion ?? 'disabled');
 
       let payload: Record<string, unknown>;
-      if (image && 'body' in image) {
+      if (tts && 'body' in tts) {
+        payload = tts.body;
+      } else if (image && 'body' in image) {
         payload = image.body;
       } else if (seedance && args.draftJobId) {
         if (!context.previousUpstreamId)
@@ -1706,7 +1747,7 @@ export function createFalAdapter(
         throw new Error(`fal status request failed (HTTP ${resultResponse.status}).`);
       }
       const output = await providerJson(resultResponse);
-      if (!output.images && !output.video && isFalCancellationSignal(output)) {
+      if (!output.images && !output.video && !output.audio && isFalCancellationSignal(output)) {
         const billing = await lookupBillingCost(
           context,
           context.upstreamId,
@@ -1719,7 +1760,7 @@ export function createFalAdapter(
           ...billing,
         };
       }
-      if (!output.images && !output.video && (output.error || output.error_type)) {
+      if (!output.images && !output.video && !output.audio && (output.error || output.error_type)) {
         const billing = await lookupBillingCost(
           context,
           context.upstreamId,
@@ -1735,6 +1776,7 @@ export function createFalAdapter(
       }
       const upstreamModel = resolveRouteUpstreamModelId(context.route, context.input.operation);
       const image = isFalImageEndpoint(upstreamModel);
+      const tts = isFalTtsEndpoint(upstreamModel);
       if (Array.isArray(output.has_nsfw_concepts) && output.has_nsfw_concepts.some(Boolean)) {
         const billing = await lookupBillingCost(
           context,
@@ -1753,7 +1795,9 @@ export function createFalAdapter(
         ? Array.isArray(output.images)
           ? output.images.map(providerObject)
           : []
-        : [providerObject(output.video)];
+        : tts
+          ? [providerObject(output.audio)]
+          : [providerObject(output.video)];
       if (
         assets.length !== (image ? (context.input.input.count ?? 1) : 1) ||
         assets.some((asset) => typeof asset.url !== 'string' || !isPublicHttpsAssetUrl(asset.url))
@@ -1761,7 +1805,9 @@ export function createFalAdapter(
         throw new Error('Fal has not returned the requested output assets.');
       const defaultMediaType = image
         ? `image/${falImageDefaultFormat(upstreamModel, context.input.input.outputFormat)}`
-        : 'video/mp4';
+        : tts
+          ? falTtsMediaType(upstreamModel, context.input.input.outputFormat)
+          : 'video/mp4';
       const assetMediaType = (asset: Record<string, unknown>) =>
         image &&
         !context.input.input.outputFormat &&
@@ -1799,6 +1845,7 @@ export function createFalAdapter(
         );
         return {
           ...captured,
+          ...(billing.costEvidence ? { costEvidence: billing.costEvidence } : {}),
           ...(billing.retryAfterMs ? { retryAfterMs: billing.retryAfterMs } : {}),
           ...(providerDraftId ? { providerDraftId } : {}),
         };
