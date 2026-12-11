@@ -101,15 +101,39 @@ export function pageMetadata({
 
 export function providerPageTitle(provider: ModelProvider): string {
   return /ai$/i.test(provider.name)
-    ? `${provider.name} Models & Regional APIs | OpenGen`
-    : `${provider.name} AI Models & Regional APIs | OpenGen`;
+    ? `${provider.name} Models: API & MCP Pricing | OpenGen`
+    : `${provider.name} AI Models: API & MCP Pricing | OpenGen`;
+}
+
+function selectFeaturedProviderSeriesNames(seriesList: readonly ModelSeries[], max = 3): string[] {
+  const picked: string[] = [];
+  const seenFamily = new Set<string>();
+  for (const item of seriesList) {
+    const family = item.name.trim().split(/\s+/)[0]?.toLowerCase() ?? item.id;
+    if (seenFamily.has(family)) continue;
+    seenFamily.add(family);
+    picked.push(item.name);
+    if (picked.length >= max) return picked;
+  }
+  for (const item of seriesList) {
+    if (picked.includes(item.name)) continue;
+    picked.push(item.name);
+    if (picked.length >= max) break;
+  }
+  return picked;
 }
 
 export function providerMetadata(provider: ModelProvider): Metadata {
-  const seriesCount = getModelProviderSeries(provider.id).length;
+  const seriesList = getModelProviderSeries(provider.id);
+  const featured = selectFeaturedProviderSeriesNames(seriesList, 3);
+  const remaining = seriesList.length - featured.length;
+  const featuredClause =
+    featured.length > 0
+      ? ` (${remaining > 0 ? `${featured.join(', ')} & ${remaining} more` : featured.join(', ')})`
+      : '';
   return pageMetadata({
     title: providerPageTitle(provider),
-    description: `Explore ${seriesCount} ${provider.name} model series on OpenGen. Compare exact variants, regional API routes, documented prices and original sources.`,
+    description: `Compare ${seriesList.length} ${provider.name} model series${featuredClause}. Source-linked API & MCP pricing, variants & BYOK.`,
     path: `/${provider.id}`,
   });
 }
@@ -434,6 +458,7 @@ export const companyStructuredData = providerStructuredData;
 
 export function seriesStructuredData(series: ModelSeries): JsonLdValue {
   const detail = getSeriesDetail(series.id)!;
+  const summary = buildSeriesPricingSummary(series);
   const pageUrl = canonicalUrl(`/${series.id}`);
   const reviewed = seriesReviewDate(series);
   return {
@@ -451,9 +476,9 @@ export function seriesStructuredData(series: ModelSeries): JsonLdValue {
       {
         '@type': 'CollectionPage',
         '@id': `${pageUrl}#page`,
-        name: `${series.name} API providers and variants`,
+        name: `${series.name} API & MCP Pricing & Providers`,
         url: pageUrl,
-        description: series.description,
+        description: buildSeriesSeoDescription(series, summary),
         isPartOf: { '@id': websiteId() },
         about: { '@id': seriesId(series.id) },
         ...(reviewed ? { lastReviewed: reviewed } : {}),

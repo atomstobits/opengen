@@ -441,9 +441,9 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
   {
     id: 'elevenlabs/multilingual-v2',
     providerId: 'elevenlabs',
-    name: 'Multilingual v2',
+    name: 'Eleven Multilingual v2',
     description:
-      'ElevenLabs’ Multilingual v2 lifelike multilingual text-to-speech model compared across fal, Pika, and Runway.',
+      'ElevenLabs’ Eleven Multilingual v2 lifelike multilingual text-to-speech model compared across fal, Pika, and Runway.',
     modelIds: ['elevenlabs/multilingual-v2'],
   },
   {

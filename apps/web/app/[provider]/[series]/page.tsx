@@ -242,7 +242,10 @@ export default async function ModelSeriesPage({ params }: Props) {
                   size={28}
                 />
               </span>
-              <h1>{series.name}</h1>
+              <h1>
+                {series.name}{' '}
+                <span className="series-hero-title-suffix">API &amp; MCP Pricing</span>
+              </h1>
             </div>
             <div className="series-canonical-id">
               <code>{series.id}</code>

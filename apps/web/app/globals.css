@@ -2810,6 +2810,14 @@ select option {
 .series-hero .provider-hero-heading h1 {
   margin: 0;
 }
+.series-hero-title-suffix {
+  display: inline-block;
+  font-size: 0.56em;
+  font-weight: 500;
+  color: var(--muted);
+  letter-spacing: -0.01em;
+  vertical-align: baseline;
+}
 .provider-hero p,
 .series-hero p {
   color: var(--muted);
