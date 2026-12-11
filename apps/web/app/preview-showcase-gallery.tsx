@@ -225,7 +225,14 @@ export function PreviewShowcaseGallery({
 
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isModalOpen]);
 
+  useEffect(() => {
+    if (!isModalOpen) return;
+    const dialog = modalDialogRef.current;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -263,16 +270,22 @@ export function PreviewShowcaseGallery({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [isModalOpen, closeModal, stepModal]);
 
   const handleToggleVariant = (target: 'stage' | 'modal', slug: string, nextDraft: boolean) => {
     const videoEl = target === 'stage' ? stageVideoRef.current : modalVideoRef.current;
-    if (videoEl && Number.isFinite(videoEl.currentTime) && videoEl.currentTime > 0) {
-      pendingSeekRef.current = { target, slug, time: videoEl.currentTime };
-    } else {
+    if (videoEl && videoEl.readyState >= 1) {
+      if (Number.isFinite(videoEl.currentTime) && videoEl.currentTime > 0) {
+        pendingSeekRef.current = { target, slug, time: videoEl.currentTime };
+      } else {
+        pendingSeekRef.current = null;
+      }
+    } else if (
+      pendingSeekRef.current &&
+      (pendingSeekRef.current.target !== target || pendingSeekRef.current.slug !== slug)
+    ) {
       pendingSeekRef.current = null;
     }
     if (target === 'stage') {
