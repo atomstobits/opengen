@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isolatedEngineDatabase, workUntilJob } from './helpers/isolated-engine';
 import type { Catalog, GenerateInput, GenerationPlan } from '@media-router/contracts';
 import { privateOutputFixture, privateStorageFixture } from './helpers/private-storage';
@@ -1002,6 +1002,152 @@ describe.skipIf(!databaseUrl)('PostgreSQL engine invariants', () => {
       );
       expect(afterSlowMs).toBeGreaterThanOrEqual(9_500);
       expect(afterSlowMs).toBeLessThanOrEqual(11_000);
+    } finally {
+      await engine.close();
+    }
+  });
+
+  it('fences live worker leases during concurrent recovery so providerDraftId and authoritative cost are preserved', async () => {
+    const db = await fixtureDatabase();
+    const data = fixture();
+    const storage = privateStorageFixture();
+    const authoritativeCostMicros = 37; // Distinct from the fixture listed quote (60).
+    const expectedDraftId = 'draft_seedance_concurrent_1';
+    const pollingAdapter: ProviderAdapter = {
+      ...adapter,
+      submit: async () => ({ upstreamId: `up-${randomUUID()}` }),
+      poll: async (context) => ({
+        status: 'succeeded',
+        billedCostMicros: authoritativeCostMicros,
+        providerDraftId: expectedDraftId,
+        outputs: [await privateOutputFixture(storage, context.jobId)],
+      }),
+    };
+    const engine = fixtureEngine({
+      databaseUrl: db.databaseUrl,
+      ...data,
+      storage,
+      adapters: [pollingAdapter],
+      pollIntervalMs: 0,
+    });
+    await engine.initialize();
+    const workspaceId = `ws-${randomUUID()}`;
+    await engine.ensureWorkspace(workspaceId, 1_000);
+    try {
+      const job1 = await engine.submit({
+        workspaceId,
+        idempotencyKey: 'concurrent-capture-fence-1',
+        input,
+      });
+      // Turn 1: submit queued job -> running.
+      await engine.workOnce();
+      expect((await engine.getJob(workspaceId, job1.id))?.status).toBe('running');
+
+      // Interleave concurrent worker turns right after delivery.capture() commits
+      // mr_output_receipts, while Lane 1 still holds its active lease before
+      // applyProviderResult() commits the terminal transition.
+      const originalCapture = engine.delivery.capture.bind(engine.delivery);
+      let interleavedRan = false;
+      const captureSpy = vi
+        .spyOn(engine.delivery, 'capture')
+        .mockImplementation(async (...args) => {
+          const result = await originalCapture(...args);
+          if (!interleavedRan) {
+            interleavedRan = true;
+            const receiptCount = (
+              await engine.pool.query<{ n: number }>(
+                'SELECT count(*)::int AS n FROM mr_output_receipts WHERE job_id=$1',
+                [job1.id],
+              )
+            ).rows[0]!.n;
+            expect(receiptCount).toBe(1);
+
+            // Cycle through every acceptedMaintenancePhase (including reconcileCapturedCompletion
+            // and recoverDeliveryOnce) from a concurrent worker lane while Lane 1 holds the lease.
+            for (let turn = 0; turn < 8; turn++) {
+              await engine.workOnce();
+            }
+
+            // Active lease must fence recovery: job stays running and unsettled until Lane 1 commits.
+            const duringInterleave = (
+              await engine.pool.query<{
+                status: string;
+                settled_micros: string | null;
+                provider_draft_id: string | null;
+              }>('SELECT status, settled_micros, provider_draft_id FROM mr_jobs WHERE id=$1', [
+                job1.id,
+              ])
+            ).rows[0]!;
+            expect(duringInterleave).toEqual({
+              status: 'running',
+              settled_micros: null,
+              provider_draft_id: null,
+            });
+          }
+          return result;
+        });
+
+      // Lane 1 polls, captures output receipts, yields to interleaved lanes, then commits.
+      await engine.workOnce();
+      captureSpy.mockRestore();
+      expect(interleavedRan).toBe(true);
+
+      const persisted = (
+        await engine.pool.query<{
+          status: string;
+          delivery_status: string;
+          settled_micros: string;
+          provider_draft_id: string | null;
+        }>(
+          'SELECT status, delivery_status, settled_micros::text, provider_draft_id FROM mr_jobs WHERE id=$1',
+          [job1.id],
+        )
+      ).rows[0]!;
+      expect(persisted).toEqual({
+        status: 'succeeded',
+        delivery_status: 'available',
+        settled_micros: String(authoritativeCostMicros),
+        provider_draft_id: expectedDraftId,
+      });
+      expect((await engine.getBalance(workspaceId)).availableMicros).toBe(
+        1_000 - authoritativeCostMicros,
+      );
+
+      // Verify crash recovery STILL works once a worker crashes/releases its lease after capture,
+      // and that a subsequent replay still backfills provider_draft_id when null.
+      const job2 = await engine.submit({
+        workspaceId,
+        idempotencyKey: 'concurrent-capture-fence-crash-recovery',
+        input,
+      });
+      await engine.workOnce(); // submit -> running
+      const crashSpy = vi
+        .spyOn(engine.delivery, 'capture')
+        .mockImplementationOnce(async (...args) => {
+          await originalCapture(...args);
+          throw new Error('Simulated worker crash right after durable output capture.');
+        });
+      await engine.workOnce(); // captures receipt then fails and releases lease_until=NULL
+      crashSpy.mockRestore();
+
+      expect((await engine.getJob(workspaceId, job2.id))?.status).toBe('running');
+      await workUntilJob(
+        engine,
+        workspaceId,
+        job2.id,
+        (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+      );
+      await engine.applyProviderResult(workspaceId, job2.id, {
+        status: 'succeeded',
+        providerDraftId: 'draft_seedance_after_crash',
+      });
+      const recoveredDraftId = (
+        await engine.pool.query<{ provider_draft_id: string | null }>(
+          'SELECT provider_draft_id FROM mr_jobs WHERE id=$1',
+          [job2.id],
+        )
+      ).rows[0]!.provider_draft_id;
+      expect(recoveredDraftId).toBe('draft_seedance_after_crash');
     } finally {
       await engine.close();
     }

@@ -1235,6 +1235,8 @@ export class Engine {
       routeId: string;
       deploymentId: string;
       upstreamId?: string | null;
+      leaseUntil?: Date | null;
+      requireLeaseMatch?: boolean;
     },
   ) {
     if (
@@ -1247,6 +1249,17 @@ export class Engine {
       throw new EngineError(
         'result_attempt_mismatch',
         'The provider attempt changed; old output was not applied.',
+        409,
+      );
+    if (
+      expected?.requireLeaseMatch &&
+      (!(expected.leaseUntil instanceof Date) ||
+        !(row.lease_until instanceof Date) ||
+        expected.leaseUntil.getTime() !== row.lease_until.getTime())
+    )
+      throw new EngineError(
+        'result_lease_mismatch',
+        'The worker lease changed; recovery result was not applied.',
         409,
       );
   }
@@ -1630,29 +1643,65 @@ export class Engine {
     return true;
   }
   /** A durable terminal-output checkpoint proves this same render completed.
-   * Recover the lost result boundary once, with unknown cost still held. */
+   * Fence against live worker leases so concurrent lanes never preempt an in-flight
+   * attempt's authoritative cost or metadata before applyProviderResult commits. */
   private async reconcileCapturedCompletion(): Promise<boolean> {
-    const row = (
-      await this.pool
-        .query<JobRow>(`SELECT j.* FROM mr_jobs j WHERE j.status IN ('submitting','submission-unknown','running') AND EXISTS(
-      SELECT 1 FROM mr_output_receipts r WHERE r.job_id=j.id AND r.workspace_id=j.workspace_id AND r.attempt=j.attempt_count
-      AND r.route_id=j.route_snapshot->>'id' AND r.deployment_id=j.deployment_snapshot->>'id' AND r.upstream_id IS NOT DISTINCT FROM j.upstream_id)
-      ORDER BY j.created_at,j.id LIMIT 1`)
-    ).rows[0];
+    const row = await this.transaction(async (client) => {
+      const candidate = (
+        await client.query<JobRow>(
+          `SELECT j.* FROM mr_jobs j
+            WHERE j.status IN ('submitting','submission-unknown','running')
+              AND (j.lease_until IS NULL OR j.lease_until < clock_timestamp())
+              AND EXISTS(
+                SELECT 1 FROM mr_output_receipts r
+                WHERE r.job_id=j.id AND r.workspace_id=j.workspace_id AND r.attempt=j.attempt_count
+                  AND r.route_id=j.route_snapshot->>'id' AND r.deployment_id=j.deployment_snapshot->>'id'
+                  AND r.upstream_id IS NOT DISTINCT FROM j.upstream_id
+              )
+            ORDER BY j.created_at,j.id
+            LIMIT 1
+            FOR UPDATE OF j SKIP LOCKED`,
+        )
+      ).rows[0];
+      if (!candidate) return null;
+      return (
+        (
+          await client.query<JobRow>(
+            "UPDATE mr_jobs SET lease_until=clock_timestamp()+($2 * interval '1 millisecond') WHERE id=$1 RETURNING *",
+            [candidate.id, this.leaseMs],
+          )
+        ).rows[0] ?? null
+      );
+    });
     if (!row) return false;
-    const deferredBilling = await this.attemptDeferredBillingIntent(row);
-    await this.applyProviderResult(
-      row.workspace_id,
-      row.id,
-      {
-        status: 'succeeded',
-        billedCostMicros: null,
-        ...(deferredBilling === 'enabled' && row.upstream_id ? { retryAfterMs: 30_000 } : {}),
-      },
-      undefined,
-      this.resultAttempt(row),
-    );
-    return true;
+    try {
+      const deferredBilling = await this.attemptDeferredBillingIntent(row);
+      await this.applyProviderResult(
+        row.workspace_id,
+        row.id,
+        {
+          status: 'succeeded',
+          billedCostMicros: null,
+          ...(deferredBilling === 'enabled' && row.upstream_id ? { retryAfterMs: 30_000 } : {}),
+        },
+        undefined,
+        {
+          ...this.resultAttempt(row),
+          leaseUntil: row.lease_until,
+          requireLeaseMatch: true,
+        },
+      );
+      return true;
+    } catch (error) {
+      await this.pool
+        .query(
+          "UPDATE mr_jobs SET lease_until=NULL WHERE id=$1 AND workspace_id=$2 AND attempt_count=$3 AND date_trunc('milliseconds',lease_until)=$4::timestamptz AND status IN ('submitting','submission-unknown','running')",
+          [row.id, row.workspace_id, row.attempt_count, row.lease_until],
+        )
+        .catch(() => {});
+      if (error instanceof EngineError && error.code === 'result_lease_mismatch') return false;
+      throw error;
+    }
   }
 
   async ensureWorkspace(workspaceId: string, openingBalanceMicros = 0): Promise<Balance> {
@@ -4551,6 +4600,7 @@ export class Engine {
       deploymentId: string;
       upstreamId?: string | null;
       leaseUntil?: Date | null;
+      requireLeaseMatch?: boolean;
       attemptStartedAtMs?: number | null;
       /** Internal worker provenance, distinct from actual provider usage evidence. */
       unverifiedSubmissionRejection?: boolean;
@@ -4737,7 +4787,21 @@ export class Engine {
             reconciliation.upstreamId,
           ]);
       }
+      const normalizedDraftId =
+        result.status === 'succeeded' &&
+        typeof result.providerDraftId === 'string' &&
+        result.providerDraftId.trim().length > 0 &&
+        result.providerDraftId.trim().length <= 8192
+          ? result.providerDraftId.trim()
+          : null;
       if (terminal.has(row.status)) {
+        if (row.status === 'succeeded' && normalizedDraftId && !row.provider_draft_id) {
+          await client.query(
+            'UPDATE mr_jobs SET provider_draft_id=COALESCE(provider_draft_id,$2),updated_at=now() WHERE id=$1 AND provider_draft_id IS NULL',
+            [id, normalizedDraftId],
+          );
+          row.provider_draft_id = normalizedDraftId;
+        }
         // Providers may report usage after the generation result. Reconcile that hold exactly once.
         if (row.fee_admission && row.settled_micros === null) {
           if (
@@ -5054,13 +5118,7 @@ export class Engine {
             : this.resolvePollDelayMs(
                 expectedAttempt?.attemptStartedAtMs ?? row.created_at.getTime(),
               );
-      const persistedDraftId =
-        status === 'succeeded' &&
-        typeof result.providerDraftId === 'string' &&
-        result.providerDraftId.trim().length > 0 &&
-        result.providerDraftId.trim().length <= 8192
-          ? result.providerDraftId.trim()
-          : null;
+      const persistedDraftId = status === 'succeeded' ? normalizedDraftId : null;
       const updated = await client.query<JobRow>(
         `UPDATE mr_jobs SET status=$2,outputs=$3,error=$4,failure_category=$7,delivery_status=COALESCE($8,delivery_status),delivery_errors=COALESCE($9,delivery_errors),billing_poll_pending=$10,execution_progress=$11,execution_error=$12,execution_timings=COALESCE($13,execution_timings),cancellation_state=$14,provider_draft_id=COALESCE($15,provider_draft_id),lease_until=NULL,
          completed_at=CASE WHEN $5 THEN now() ELSE completed_at END,
@@ -6204,11 +6262,15 @@ export class Engine {
           );
         } else {
           await this.pool.query(
-            "UPDATE mr_jobs SET lease_until=NULL,next_poll_at=now()+($2 * interval '1 millisecond'),error='Provider status is temporarily unavailable. Resume reading the same job.',execution_error=$3,updated_at=now() WHERE id=$1 AND (status='running' OR billing_poll_pending=true)",
+            "UPDATE mr_jobs SET lease_until=NULL,next_poll_at=now()+($2 * interval '1 millisecond'),error='Provider status is temporarily unavailable. Resume reading the same job.',execution_error=$3,updated_at=now() WHERE id=$1 AND workspace_id=$4 AND attempt_count=$5 AND upstream_id IS NOT DISTINCT FROM $6 AND date_trunc('milliseconds',lease_until)=$7::timestamptz AND (status='running' OR billing_poll_pending=true)",
             [
               row.id,
               this.resolvePollDelayMs(attemptStartedAtMs ?? row.created_at.getTime()),
               JSON.stringify(jobError('status_unavailable')),
+              row.workspace_id,
+              row.attempt_count,
+              row.upstream_id,
+              row.lease_until,
             ],
           );
         }
