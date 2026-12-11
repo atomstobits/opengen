@@ -413,8 +413,9 @@ export function createBytePlusAdapter(options: BytePlusVideoAdapterOptions = {})
     },
     async cleanupAssets(context) {
       if (isBytePlusVideoModel(context.route.upstreamModelId)) {
-        await video.cleanupAssets?.(context);
+        return (await video.cleanupAssets?.(context)) ?? [];
       }
+      return [];
     },
   };
 }

@@ -13,6 +13,7 @@ import {
   connectionEnvironment,
   createBytePlusAdapter,
   createEngine,
+  deleteBytePlusAssets,
   deleteBytePlusAssetsBestEffort,
   ingestBytePlusAsset,
   resolveBytePlusAssetsConfig,
@@ -199,7 +200,7 @@ describe('BytePlus OpenAPI V4 HMAC-SHA256 signing and config resolution', () => 
     expect(
       resolveBytePlusAssetsConfig({
         ...fullAssetsEnv,
-        BYTEPLUS_ASSETS_PROJECT_NAME: ' custom-proj \n',
+        BYTEPLUS_ASSETS_PROJECT_NAME: ' custom-proj ',
       }),
     ).toEqual({
       configured: true,
@@ -221,6 +222,15 @@ describe('BytePlus OpenAPI V4 HMAC-SHA256 signing and config resolution', () => 
     });
     expect(controlChar.configured).toBe(false);
     expect(controlChar.configured === false ? controlChar.partialError : undefined).toContain(
+      'control characters',
+    );
+
+    const trailingCrlf = resolveBytePlusAssetsConfig({
+      ...fullAssetsEnv,
+      BYTEPLUS_ASSETS_ACCESS_KEY: `${fullAssetsEnv.BYTEPLUS_ASSETS_ACCESS_KEY}\r\n`,
+    });
+    expect(trailingCrlf.configured).toBe(false);
+    expect(trailingCrlf.configured === false ? trailingCrlf.partialError : undefined).toContain(
       'control characters',
     );
   });
@@ -331,6 +341,7 @@ describe('BytePlus Assets API client (CreateAsset / GetAsset / DeleteAsset)', ()
     });
 
     let clock = 0;
+    const sleeps: number[] = [];
     const timeoutFetch: typeof fetch = async (input) => {
       const action = new URL(String(input)).searchParams.get('Action');
       if (action === 'CreateAsset') return Response.json({ Result: { Id: 'asset-slow-1' } });
@@ -341,15 +352,62 @@ describe('BytePlus Assets API client (CreateAsset / GetAsset / DeleteAsset)', ()
         fetch: timeoutFetch,
         now: () => clock,
         pollIntervalMs: 3_000,
-        deadlineMs: 6_000,
+        deadlineMs: 5_000,
         sleep: async (ms) => {
+          sleeps.push(ms);
           clock += ms;
         },
       }),
     ).rejects.toMatchObject({ kind: 'timeout' });
+    // Second sleep must be capped to the remaining 2s instead of overshooting with 3s.
+    expect(sleeps).toEqual([3_000, 2_000]);
+
+    // Reject a late Active response that crosses the monotonic deadline while recording the ID.
+    let lateClock = 0;
+    const lateRecorded: string[] = [];
+    const lateActiveFetch: typeof fetch = async (input) => {
+      const action = new URL(String(input)).searchParams.get('Action');
+      if (action === 'CreateAsset') {
+        lateClock += 1_000;
+        return Response.json({ Result: { Id: 'asset-late-active' } });
+      }
+      lateClock += 6_000;
+      return Response.json({ Result: { Status: 'Active' } });
+    };
+    await expect(
+      ingestBytePlusAsset('https://media.example.com/p.png', 'Image', baseConfig, {
+        fetch: lateActiveFetch,
+        now: () => lateClock,
+        pollIntervalMs: 3_000,
+        deadlineMs: 6_000,
+        onAssetCreated: (id) => lateRecorded.push(id),
+      }),
+    ).rejects.toMatchObject({ kind: 'timeout' });
+    expect(lateRecorded).toEqual(['asset-late-active']);
+
+    // Preserve BytePlusAssetError with HTTP status even if response.body.cancel() throws.
+    const throwingCancelFetch: typeof fetch = async () =>
+      ({
+        ok: false,
+        status: 400,
+        headers: new Headers(),
+        body: {
+          cancel: async () => {
+            throw new Error('stream cancel failed');
+          },
+        },
+      }) as unknown as Response;
+    await expect(
+      ingestBytePlusAsset('https://media.example.com/p.png', 'Image', baseConfig, {
+        fetch: throwingCancelFetch,
+      }),
+    ).rejects.toMatchObject({
+      kind: 'rejected',
+      message: expect.stringContaining('HTTP 400'),
+    });
   });
 
-  it('deleteBytePlusAssetsBestEffort deduplicates IDs and swallows individual failures', async () => {
+  it('deleteBytePlusAssets treats 404 as idempotently deleted and returns transient 503 failures for retry', async () => {
     const deleted: string[] = [];
     const mockFetch: typeof fetch = async (_input, init) => {
       const body = JSON.parse(String(init?.body)) as { Id: string };
@@ -357,16 +415,27 @@ describe('BytePlus Assets API client (CreateAsset / GetAsset / DeleteAsset)', ()
       if (body.Id === 'asset-2') {
         return new Response('not found', { status: 404 });
       }
+      if (body.Id === 'asset-3') {
+        return new Response('service unavailable', { status: 503 });
+      }
       return Response.json({ Result: {} });
     };
 
-    const count = await deleteBytePlusAssetsBestEffort(
+    const result = await deleteBytePlusAssets(
       ['asset-1', 'asset-2', 'asset-1', '', 'asset-3'],
       baseConfig,
       { fetch: mockFetch },
     );
     expect(deleted.sort()).toEqual(['asset-1', 'asset-2', 'asset-3']);
-    expect(count).toBe(2);
+    expect(result.deleted.sort()).toEqual(['asset-1', 'asset-2']);
+    expect(result.failed).toEqual(['asset-3']);
+
+    const bestEffortCount = await deleteBytePlusAssetsBestEffort(
+      ['asset-1', 'asset-2', 'asset-3'],
+      baseConfig,
+      { fetch: mockFetch },
+    );
+    expect(bestEffortCount).toBe(2);
   });
 });
 
@@ -960,13 +1029,33 @@ describe('Engine deferred cleanup of private provider_asset_ids (047.sql + PGlit
       expect(await engine.workOnce()).toBe(true);
       expect(deleteCalls).toHaveLength(0);
 
-      // Rotate runtime env credentials to confirm cleanup uses the frozen attempt snapshot
-      runtimeEnv.BYTEPLUS_ASSETS_ACCESS_KEY = 'AKLT_ROTATED_AFTER_SUBMIT';
-      runtimeEnv.BYTEPLUS_ASSETS_SECRET_KEY = 'rotated-secret-after-submit';
-
-      // Work tick 3: poll -> succeeded (assets MUST be deleted with original AK, then cleared in DB)
-      pollPhase = 'succeeded';
-      expect(await engine.workOnce()).toBe(true);
+      // Start a fresh Engine with rotated startup credentials (same pool + vaultKey) to prove
+      // terminal cleanup uses the frozen attempt snapshot, not the restarted engine's startup env.
+      const rotatedEngine = createEngine({
+        pool,
+        vaultKey: 'ab'.repeat(32),
+        storage,
+        providerEnv: {
+          ...fullAssetsEnv,
+          BYTEPLUS_ASSETS_ACCESS_KEY: 'AKLT_ROTATED_AFTER_SUBMIT',
+          BYTEPLUS_ASSETS_SECRET_KEY: 'rotated-secret-after-submit',
+        },
+        providerFetch,
+        pollIntervalMs: 0,
+        delivery: {
+          download: async () => ({
+            bytes: mp4Bytes,
+            mediaType: 'video/mp4',
+          }),
+        },
+      });
+      try {
+        // Work tick 3: poll -> succeeded on rotatedEngine (assets MUST be deleted with original AK)
+        pollPhase = 'succeeded';
+        expect(await rotatedEngine.workOnce()).toBe(true);
+      } finally {
+        await rotatedEngine.close();
+      }
       expect(deleteCalls).toHaveLength(1);
       expect(deleteCalls[0]!.id).toBe('bp-e2e-asset-1');
       expect(deleteCalls[0]!.authHeader).toContain('Credential=AKLT_FIXTURE_ACCESS_KEY/');
@@ -1163,28 +1252,47 @@ describe('Engine deferred cleanup of private provider_asset_ids (047.sql + PGlit
       });
       expect(deleteCalls).toHaveLength(0);
 
-      // Rotate runtime credentials before operator reconciliation & polling
-      runtimeEnv.BYTEPLUS_ASSETS_ACCESS_KEY = 'AKLT_ROTATED_LATER';
-      runtimeEnv.BYTEPLUS_ASSETS_SECRET_KEY = 'rotated-secret-later';
-
-      await engine.reconcile(workspaceId, resumedJob.id, {
-        action: 'resume',
-        upstreamId: 'cgt-resumed-1',
-        reference: `reconcile-resume-${randomUUID()}`,
-        note: 'Verified accepted BytePlus task ID from provider console.',
-        evidenceUrl: 'https://console.byteplus.com/ark/tasks/cgt-resumed-1',
+      // Create a second engine with rotated startup credentials before reconciliation & polling
+      const rotatedEngine = createEngine({
+        pool,
+        vaultKey: 'cd'.repeat(32),
+        storage,
+        providerEnv: {
+          ...fullAssetsEnv,
+          BYTEPLUS_ASSETS_ACCESS_KEY: 'AKLT_ROTATED_LATER',
+          BYTEPLUS_ASSETS_SECRET_KEY: 'rotated-secret-later',
+        },
+        providerFetch,
+        pollIntervalMs: 0,
+        delivery: {
+          download: async () => ({
+            bytes: mp4Bytes,
+            mediaType: 'video/mp4',
+          }),
+        },
       });
-      // Still running after resume; assets remain until terminal completion
-      expect(deleteCalls).toHaveLength(0);
+      try {
+        await rotatedEngine.reconcile(workspaceId, resumedJob.id, {
+          action: 'resume',
+          upstreamId: 'cgt-resumed-1',
+          reference: `reconcile-resume-${randomUUID()}`,
+          note: 'Verified accepted BytePlus task ID from provider console.',
+          evidenceUrl: 'https://console.byteplus.com/ark/tasks/cgt-resumed-1',
+        });
+        // Still running after resume; assets remain until terminal completion
+        expect(deleteCalls).toHaveLength(0);
 
-      for (let i = 0; i < 10; i++) {
-        await engine.workOnce();
-        const state = (
-          await pool.query<{ status: string }>('SELECT status FROM mr_jobs WHERE id=$1', [
-            resumedJob.id,
-          ])
-        ).rows[0]!;
-        if (state.status === 'succeeded') break;
+        for (let i = 0; i < 10; i++) {
+          await rotatedEngine.workOnce();
+          const state = (
+            await pool.query<{ status: string }>('SELECT status FROM mr_jobs WHERE id=$1', [
+              resumedJob.id,
+            ])
+          ).rows[0]!;
+          if (state.status === 'succeeded') break;
+        }
+      } finally {
+        await rotatedEngine.close();
       }
 
       expect(deleteCalls).toHaveLength(1);
@@ -1245,6 +1353,179 @@ describe('Engine deferred cleanup of private provider_asset_ids (047.sql + PGlit
         )
       ).rows[0]!;
       expect(rowAfterReject).toEqual({ status: 'failed', provider_asset_ids: null });
+    } finally {
+      await engine.close();
+      await pg.close();
+    }
+  }, 60_000);
+
+  it('retains asset IDs that fail DeleteAsset transiently and recovers cleanup on a subsequent worker tick', async () => {
+    const pg = new PGlite();
+    const pool = createSerializedPglitePool(pg);
+    const storage = privateStorageFixture();
+    const mp4Bytes = Buffer.from([
+      0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02,
+      0x00, 0x69, 0x73, 0x6f, 0x6d, 0x69, 0x73, 0x6f, 0x32,
+    ]);
+    const pngBytes1 = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64',
+    );
+    const pngBytes2 = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    let assetSeq = 0;
+    let failSecondAssetDelete = true;
+    const deleteAttempts: { id: string; authHeader: string }[] = [];
+
+    const providerFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.origin === BYTEPLUS_ASSETS_ENDPOINT) {
+        const action = url.searchParams.get('Action');
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        if (action === 'CreateAsset') {
+          assetSeq += 1;
+          return Response.json({ Result: { Id: `bp-retry-asset-${assetSeq}` } });
+        }
+        if (action === 'GetAsset') {
+          return Response.json({ Result: { Status: 'Active' } });
+        }
+        if (action === 'DeleteAsset') {
+          const id = String(body.Id);
+          deleteAttempts.push({
+            id,
+            authHeader: new Headers(init?.headers).get('authorization') ?? '',
+          });
+          if (id === 'bp-retry-asset-2' && failSecondAssetDelete) {
+            return new Response('temporary 503', { status: 503 });
+          }
+          return Response.json({ Result: {} });
+        }
+      }
+      if (
+        url.href === 'https://ark.ap-southeast.bytepluses.com/api/v3/contents/generations/tasks' &&
+        (init?.method ?? 'GET') === 'POST'
+      ) {
+        return Response.json({ id: 'cgt-retry-cleanup' });
+      }
+      if (url.pathname === '/api/v3/contents/generations/tasks/cgt-retry-cleanup') {
+        return Response.json({
+          status: 'succeeded',
+          resolution: '720p',
+          usage: { completion_tokens: 100_000 },
+          content: { video_url: 'https://ark-output.example.com/retry.mp4' },
+        });
+      }
+      throw new Error(`Unexpected provider fetch: ${url.href}`);
+    };
+
+    const engine = createEngine({
+      pool,
+      vaultKey: 'ef'.repeat(32),
+      storage,
+      providerEnv: fullAssetsEnv,
+      providerFetch,
+      inputDownloader: async (sourceUrl) => {
+        const bytes = sourceUrl.includes('two') ? pngBytes2 : pngBytes1;
+        return {
+          bytes,
+          mediaType: 'image/png',
+          byteLength: bytes.length,
+          sha256: createHash('sha256').update(bytes).digest('hex'),
+        };
+      },
+      pollIntervalMs: 0,
+      delivery: {
+        download: async () => ({ bytes: mp4Bytes, mediaType: 'video/mp4' }),
+      },
+    });
+
+    try {
+      await engine.initialize();
+      const workspaceId = `ws-bp-retry-${randomUUID().slice(0, 8)}`;
+      await engine.ensureWorkspace(workspaceId, 50_000_000);
+
+      const job = await engine.submit({
+        workspaceId,
+        idempotencyKey: `bp-retry-${randomUUID()}`,
+        input: {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'reference-to-video',
+          routeId: seedance25Route.id,
+          input: {
+            prompt: 'Two distinct portraits.',
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: '16:9',
+            references: [
+              { type: 'image', asset: { url: 'https://media.example.com/one.png' } },
+              { type: 'image', asset: { url: 'https://media.example.com/two.png' } },
+            ],
+          },
+        },
+      });
+
+      // Tick 1: submit (ingests 2 assets)
+      expect(await engine.workOnce()).toBe(true);
+      // Tick 2: poll -> succeeded; asset 1 deletes OK, asset 2 fails 503 and MUST remain persisted
+      expect(await engine.workOnce()).toBe(true);
+
+      const afterPartialCleanup = (
+        await pool.query<{ status: string; provider_asset_ids: string[] | null }>(
+          'SELECT status, provider_asset_ids FROM mr_jobs WHERE id=$1',
+          [job.id],
+        )
+      ).rows[0]!;
+      expect(afterPartialCleanup).toEqual({
+        status: 'succeeded',
+        provider_asset_ids: ['bp-retry-asset-2'],
+      });
+
+      // Now BytePlus recovers; a fresh restarted engine with rotated startup credentials retries
+      // ONLY the remaining asset using the frozen attempt snapshot and clears provider_asset_ids.
+      failSecondAssetDelete = false;
+      const recoveryEngine = createEngine({
+        pool,
+        vaultKey: 'ef'.repeat(32),
+        storage,
+        providerEnv: {
+          ...fullAssetsEnv,
+          BYTEPLUS_ASSETS_ACCESS_KEY: 'AKLT_ROTATED_RECOVERY',
+          BYTEPLUS_ASSETS_SECRET_KEY: 'rotated-secret-recovery',
+        },
+        providerFetch,
+        pollIntervalMs: 0,
+      });
+      try {
+        for (let i = 0; i < 6; i++) {
+          await recoveryEngine.workOnce();
+          const state = (
+            await pool.query<{ provider_asset_ids: string[] | null }>(
+              'SELECT provider_asset_ids FROM mr_jobs WHERE id=$1',
+              [job.id],
+            )
+          ).rows[0]!;
+          if (state.provider_asset_ids === null) break;
+        }
+      } finally {
+        await recoveryEngine.close();
+      }
+
+      const afterRecovery = (
+        await pool.query<{ status: string; provider_asset_ids: string[] | null }>(
+          'SELECT status, provider_asset_ids FROM mr_jobs WHERE id=$1',
+          [job.id],
+        )
+      ).rows[0]!;
+      expect(afterRecovery).toEqual({
+        status: 'succeeded',
+        provider_asset_ids: null,
+      });
+      // Asset 1 attempted once, asset 2 attempted twice (initial 503 + recovery success), both with frozen AK
+      expect(deleteAttempts.filter((c) => c.id === 'bp-retry-asset-1')).toHaveLength(1);
+      expect(deleteAttempts.filter((c) => c.id === 'bp-retry-asset-2')).toHaveLength(2);
+      expect(deleteAttempts.at(-1)!.authHeader).toContain('Credential=AKLT_FIXTURE_ACCESS_KEY/');
     } finally {
       await engine.close();
       await pg.close();

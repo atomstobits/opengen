@@ -13,6 +13,7 @@ import {
 } from './adapters.js';
 import {
   BytePlusAssetError,
+  deleteBytePlusAssets,
   deleteBytePlusAssetsBestEffort,
   ingestBytePlusAsset,
   resolveBytePlusAssetsConfig,
@@ -324,8 +325,17 @@ export function createBytePlusVideoAdapter(
           const controller = new AbortController();
           const entries = [...mediaSpecs.entries()];
           let firstFailure: unknown = null;
-          const settled = await Promise.allSettled(
-            entries.map(async ([key, spec]) => {
+          // Bound per-request upload concurrency to avoid bursting CreateAsset RPM unnecessarily.
+          const maxConcurrency = Math.min(3, entries.length);
+          let nextIndex = 0;
+          const results: { key: string; assetId: string }[] = [];
+          let hasFailure = false;
+          const workers = Array.from({ length: maxConcurrency }, async () => {
+            while (!controller.signal.aborted) {
+              const index = nextIndex;
+              nextIndex += 1;
+              if (index >= entries.length) return;
+              const [key, spec] = entries[index]!;
               try {
                 const assetId = await ingestBytePlusAsset(
                   spec.url,
@@ -339,35 +349,33 @@ export function createBytePlusVideoAdapter(
                     },
                   },
                 );
-                return { key, assetId };
+                results.push({ key, assetId });
               } catch (error) {
+                hasFailure = true;
                 if (!firstFailure) firstFailure = error;
                 controller.abort();
-                throw error;
+                return;
               }
-            }),
-          );
+            }
+          });
+          await Promise.allSettled(workers);
 
-          const rejected = settled.find((item) => item.status === 'rejected');
-          if (rejected) {
+          if (hasFailure || results.length !== entries.length) {
             await deleteBytePlusAssetsBestEffort(
               [...createdAssetIds],
               resolution.config,
               assetCallOptions,
             );
-            const failure = firstFailure ?? rejected.reason;
-            if (failure instanceof BytePlusAssetError) {
-              throw new SubmissionRejected(failure.message);
+            if (firstFailure instanceof BytePlusAssetError) {
+              throw new SubmissionRejected(firstFailure.message);
             }
             throw new SubmissionRejected(
               'BytePlus media asset ingestion failed before video submission.',
             );
           }
 
-          for (const item of settled) {
-            if (item.status === 'fulfilled') {
-              ingestedUriByKey.set(item.value.key, `asset://${item.value.assetId}`);
-            }
+          for (const item of results) {
+            ingestedUriByKey.set(item.key, `asset://${item.assetId}`);
           }
 
           if (context.recordProviderAssetIds && createdAssetIds.size > 0) {
@@ -462,10 +470,15 @@ export function createBytePlusVideoAdapter(
       };
     },
     async cleanupAssets(context) {
-      if (!context.assetIds.length) return;
+      if (!context.assetIds.length) return [];
       const resolution = resolveBytePlusAssetsConfig(env);
-      if (!resolution.configured) return;
-      await deleteBytePlusAssetsBestEffort(context.assetIds, resolution.config, assetCallOptions);
+      if (!resolution.configured) return [...context.assetIds];
+      const { failed } = await deleteBytePlusAssets(
+        context.assetIds,
+        resolution.config,
+        assetCallOptions,
+      );
+      return failed;
     },
     async poll(context) {
       const body = await pollProviderJson(

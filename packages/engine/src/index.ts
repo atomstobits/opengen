@@ -4984,15 +4984,118 @@ export class Engine {
     context: AdapterContext & { upstreamId: string; assetIds: readonly string[] },
   ): Promise<void> {
     if (!adapter.cleanupAssets || !context.assetIds.length) return;
+    const retryDelayMs = this.pollIntervalMs > 0 ? Math.max(this.pollIntervalMs, 30_000) : 0;
+    const expiredRetention =
+      row.completed_at !== null &&
+      row.completed_at !== undefined &&
+      Date.now() - new Date(row.completed_at).getTime() >= 7 * 24 * 60 * 60 * 1000;
     try {
-      await adapter.cleanupAssets(context);
-      await this.pool.query(
-        'UPDATE mr_jobs SET provider_asset_ids=NULL WHERE id=$1 AND workspace_id=$2',
-        [row.id, row.workspace_id],
-      );
+      const remaining = normalizeProviderAssetIds((await adapter.cleanupAssets(context)) ?? []);
+      if (!remaining || expiredRetention) {
+        await this.pool.query(
+          'UPDATE mr_jobs SET provider_asset_ids=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND workspace_id=$2',
+          [row.id, row.workspace_id],
+        );
+      } else {
+        await this.pool.query(
+          "UPDATE mr_jobs SET provider_asset_ids=$3,lease_until=NULL,next_poll_at=now()+($4 * interval '1 millisecond'),updated_at=now() WHERE id=$1 AND workspace_id=$2",
+          [row.id, row.workspace_id, JSON.stringify(remaining), retryDelayMs],
+        );
+      }
     } catch {
       // Best-effort temporary provider asset cleanup must never break terminal job completion.
+      // Retain existing IDs for bounded retry (or clear after the 7-day retention window).
+      try {
+        if (expiredRetention) {
+          await this.pool.query(
+            'UPDATE mr_jobs SET provider_asset_ids=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND workspace_id=$2',
+            [row.id, row.workspace_id],
+          );
+        } else {
+          await this.pool.query(
+            "UPDATE mr_jobs SET lease_until=NULL,next_poll_at=now()+($3 * interval '1 millisecond'),updated_at=now() WHERE id=$1 AND workspace_id=$2",
+            [row.id, row.workspace_id, retryDelayMs],
+          );
+        }
+      } catch {
+        /* ignore follow-up lease release failure */
+      }
     }
+  }
+
+  /**
+   * Bounded maintenance pass recovering temporary provider asset cleanup for terminal jobs
+   * whose prior DeleteAsset attempt failed transiently or was interrupted by worker exit.
+   */
+  private async cleanupPendingProviderAssets(limit = 5): Promise<boolean> {
+    if (!this.providerExecutionEnabled) return false;
+    const claimed = await this.transaction(async (client) => {
+      const rows = (
+        await client.query<JobRow>(
+          `SELECT * FROM mr_jobs
+            WHERE status IN ('succeeded', 'failed', 'cancelled')
+              AND provider_asset_ids IS NOT NULL
+              AND next_poll_at <= clock_timestamp()
+              AND (lease_until IS NULL OR lease_until < clock_timestamp())
+            ORDER BY next_poll_at, id
+            LIMIT $1
+            FOR UPDATE SKIP LOCKED`,
+          [limit],
+        )
+      ).rows;
+      if (!rows.length) return [];
+      const ids = rows.map((row) => row.id);
+      await client.query(
+        "UPDATE mr_jobs SET lease_until=now()+($2 * interval '1 millisecond') WHERE id=ANY($1::uuid[])",
+        [ids, this.leaseMs],
+      );
+      return rows;
+    });
+    if (!claimed.length) return false;
+
+    for (const row of claimed) {
+      const assetIds = normalizeProviderAssetIds(row.provider_asset_ids);
+      if (!assetIds) {
+        await this.pool.query(
+          'UPDATE mr_jobs SET provider_asset_ids=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND workspace_id=$2',
+          [row.id, row.workspace_id],
+        );
+        continue;
+      }
+      try {
+        const adapters = await this.adaptersForAttempt(row);
+        const adapter = adapters.find((value) => value.id === row.route_snapshot.adapter);
+        if (!adapter?.cleanupAssets) {
+          await this.pool.query(
+            'UPDATE mr_jobs SET provider_asset_ids=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND workspace_id=$2',
+            [row.id, row.workspace_id],
+          );
+          continue;
+        }
+        const providerConnectionId = (await this.attemptCredentials.read(this.credentialScope(row)))
+          .identity;
+        await this.cleanupProviderAssets(row, adapter, {
+          jobId: row.id,
+          workspaceId: row.workspace_id,
+          attempt: row.attempt_count,
+          providerConnectionId,
+          input: row.input,
+          route: row.route_snapshot,
+          deployment: row.deployment_snapshot,
+          upstreamId: row.upstream_id ?? '',
+          assetIds,
+        });
+      } catch {
+        const retryDelayMs = this.pollIntervalMs > 0 ? Math.max(this.pollIntervalMs, 30_000) : 0;
+        await this.pool
+          .query(
+            "UPDATE mr_jobs SET lease_until=NULL,next_poll_at=now()+($3 * interval '1 millisecond'),updated_at=now() WHERE id=$1 AND workspace_id=$2",
+            [row.id, row.workspace_id, retryDelayMs],
+          )
+          .catch(() => {});
+      }
+    }
+    return true;
   }
 
   private async safeFallback(row: JobRow): Promise<boolean> {
@@ -5282,15 +5385,17 @@ export class Engine {
    * starting category prevents an endless captured/legacy backlog from starving
    * retained-byte delivery, and advances even when one category throws. */
   private async acceptedMaintenanceOnce(): Promise<boolean> {
-    for (let inspected = 0; inspected < 3; inspected++) {
+    for (let inspected = 0; inspected < 4; inspected++) {
       const phase = this.acceptedMaintenancePhase;
-      this.acceptedMaintenancePhase = (phase + 1) % 3;
+      this.acceptedMaintenancePhase = (phase + 1) % 4;
       const worked =
         phase === 0
           ? await this.reconcileCapturedCompletion()
           : phase === 1
             ? await this.checkpointLegacyOutputsOnce()
-            : await this.recoverDeliveryOnce();
+            : phase === 2
+              ? await this.recoverDeliveryOnce()
+              : await this.cleanupPendingProviderAssets();
       if (worked) return true;
     }
     return false;
@@ -5555,8 +5660,11 @@ export class Engine {
     if (!this.providerExecutionEnabled) return false;
     const claimed = await this.claimGenerationWork();
     if (!claimed) {
+      const cleanedAssets = await this.cleanupPendingProviderAssets();
       const cleanedLegacyComparison = await this.cleanupLegacyComparisonDrafts();
-      return Boolean((await this.ownedAssets?.cleanup(10)) || cleanedLegacyComparison);
+      return Boolean(
+        cleanedAssets || (await this.ownedAssets?.cleanup(10)) || cleanedLegacyComparison,
+      );
     }
     if ('expired' in claimed) return true;
     const { row, isSubmit } = claimed;

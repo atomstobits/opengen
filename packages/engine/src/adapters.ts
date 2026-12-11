@@ -105,10 +105,14 @@ export interface ProviderAdapter {
   poll(context: AdapterContext & { upstreamId: string }): Promise<ProviderResult>;
   /** Request upstream provider cancellation for a running attempt using frozen attempt credentials. */
   cancel?(context: AdapterContext & { upstreamId: string }): Promise<ProviderCancelResult>;
-  /** Best-effort cleanup of private temporary provider media assets after a terminal task outcome. */
+  /**
+   * Best-effort cleanup of private temporary provider media assets after a terminal task outcome.
+   * Returns any asset IDs that failed deletion and should be retained for bounded retry
+   * (returning `void` or `[]` indicates all assets were deleted or already absent).
+   */
   cleanupAssets?(
     context: AdapterContext & { upstreamId: string; assetIds: readonly string[] },
-  ): Promise<void>;
+  ): Promise<readonly string[] | void>;
   /** Billing-only follow-up for durably terminal jobs whose provider results may expire before billing indexes. */
   pollBilling?(
     context: AdapterContext & {

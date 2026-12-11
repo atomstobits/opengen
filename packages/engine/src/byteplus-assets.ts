@@ -16,12 +16,20 @@ export type BytePlusAssetsConfigResolution =
 export type BytePlusAssetErrorKind = 'rejected' | 'timeout' | 'request';
 
 export class BytePlusAssetError extends Error {
+  readonly notFound: boolean;
+  readonly retryableStatus: boolean;
+  readonly retryAfterMs?: number;
+
   constructor(
     readonly kind: BytePlusAssetErrorKind,
     message: string,
+    options: { notFound?: boolean; retryableStatus?: boolean; retryAfterMs?: number } = {},
   ) {
     super(message);
     this.name = 'BytePlusAssetError';
+    this.notFound = Boolean(options.notFound);
+    this.retryableStatus = Boolean(options.retryableStatus);
+    this.retryAfterMs = options.retryAfterMs;
   }
 }
 
@@ -52,27 +60,42 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 const DEFAULT_POLL_INTERVAL_MS = 3_000;
 const DEFAULT_DEADLINE_MS = 120_000;
 
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
 export function resolveBytePlusAssetsConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): BytePlusAssetsConfigResolution {
-  const accessKey = env.BYTEPLUS_ASSETS_ACCESS_KEY?.trim() ?? '';
-  const secretKey = env.BYTEPLUS_ASSETS_SECRET_KEY?.trim() ?? '';
-  const groupId = env.BYTEPLUS_ASSETS_GROUP_ID?.trim() ?? '';
-  const projectName = env.BYTEPLUS_ASSETS_PROJECT_NAME?.trim() || BYTEPLUS_ASSETS_DEFAULT_PROJECT;
+  const rawAccessKey = env.BYTEPLUS_ASSETS_ACCESS_KEY ?? '';
+  const rawSecretKey = env.BYTEPLUS_ASSETS_SECRET_KEY ?? '';
+  const rawGroupId = env.BYTEPLUS_ASSETS_GROUP_ID ?? '';
+  const rawProjectName = env.BYTEPLUS_ASSETS_PROJECT_NAME ?? '';
+
+  const accessKey = rawAccessKey.trim();
+  const secretKey = rawSecretKey.trim();
+  const groupId = rawGroupId.trim();
+  const projectName = rawProjectName.trim() || BYTEPLUS_ASSETS_DEFAULT_PROJECT;
 
   const present = [accessKey, secretKey, groupId].filter(Boolean).length;
-  if (present === 0) return { configured: false };
+  if (present === 0) {
+    if ([rawAccessKey, rawSecretKey, rawGroupId].some((v) => CONTROL_CHARS.test(v))) {
+      return {
+        configured: false,
+        partialError: 'BytePlus Assets configuration contains unsupported control characters.',
+      };
+    }
+    return { configured: false };
+  }
+  if ([rawAccessKey, rawSecretKey, rawGroupId, rawProjectName].some((v) => CONTROL_CHARS.test(v))) {
+    return {
+      configured: false,
+      partialError: 'BytePlus Assets configuration contains unsupported control characters.',
+    };
+  }
   if (present < 3) {
     return {
       configured: false,
       partialError:
         'BytePlus Assets configuration is incomplete; configure BYTEPLUS_ASSETS_ACCESS_KEY, BYTEPLUS_ASSETS_SECRET_KEY, and BYTEPLUS_ASSETS_GROUP_ID together.',
-    };
-  }
-  if ([accessKey, secretKey, groupId, projectName].some((v) => /[\u0000-\u001f\u007f]/.test(v))) {
-    return {
-      configured: false,
-      partialError: 'BytePlus Assets configuration contains unsupported control characters.',
     };
   }
   return {
@@ -214,6 +237,15 @@ function buildActionUrl(action: string): string {
   return url.toString();
 }
 
+function parseRetryAfterMs(headerValue: string | null): number | undefined {
+  if (!headerValue) return undefined;
+  const seconds = Number(headerValue.trim());
+  if (Number.isFinite(seconds) && seconds >= 0 && seconds <= 60) {
+    return Math.ceil(seconds * 1000);
+  }
+  return undefined;
+}
+
 async function invokeAssetsAction(
   action: 'CreateAsset' | 'GetAsset' | 'DeleteAsset',
   payload: Record<string, unknown>,
@@ -233,7 +265,8 @@ async function invokeAssetsAction(
     body,
   });
 
-  const timeoutSignal = AbortSignal.timeout(options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
+  const timeoutMs = Math.max(1, options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const signal = options.signal ? AbortSignal.any([timeoutSignal, options.signal]) : timeoutSignal;
 
   let response: Response;
@@ -253,10 +286,19 @@ async function invokeAssetsAction(
   }
 
   if (!response.ok) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => {});
+    const retryAfterMs =
+      response.status === 429 ? parseRetryAfterMs(response.headers.get('retry-after')) : undefined;
     throw new BytePlusAssetError(
-      response.status >= 400 && response.status < 500 ? 'rejected' : 'request',
+      response.status >= 400 && response.status < 500 && response.status !== 429
+        ? 'rejected'
+        : 'request',
       `BytePlus Assets ${action} failed (HTTP ${response.status}).`,
+      {
+        notFound: response.status === 404,
+        retryableStatus: response.status === 429,
+        retryAfterMs,
+      },
     );
   }
 
@@ -273,7 +315,10 @@ async function invokeAssetsAction(
   const metadata = providerObject(parsed.ResponseMetadata);
   const error = providerObject(metadata.Error);
   if (typeof error.Code === 'string' && error.Code.length > 0) {
-    throw new BytePlusAssetError('rejected', `BytePlus Assets ${action} rejected the request.`);
+    const code = error.Code.toLowerCase();
+    throw new BytePlusAssetError('rejected', `BytePlus Assets ${action} rejected the request.`, {
+      notFound: code.includes('notfound'),
+    });
   }
 
   return providerObject(parsed.Result);
@@ -331,41 +376,85 @@ export async function getBytePlusAssetStatus(
   return { status, ...(url ? { url } : {}) };
 }
 
-/** Creates an asset and polls GetAsset until Status is Active. */
+/** Creates an asset and polls GetAsset under one monotonic deadline until Status is Active. */
 export async function ingestBytePlusAsset(
   publicUrl: string,
   assetType: BytePlusAssetType,
   config: BytePlusAssetsConfig,
   options: BytePlusAssetsCallOptions = {},
 ): Promise<string> {
-  const assetId = await createBytePlusAsset(publicUrl, assetType, config, options);
-  options.onAssetCreated?.(assetId);
-
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? defaultSleep;
   const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   const deadlineMs = options.deadlineMs ?? DEFAULT_DEADLINE_MS;
-  const startedAt = now();
+  const requestTimeoutCap = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+  const deadlineAt = now() + deadlineMs;
+
+  const remainingOrTimeout = (): number => {
+    const remaining = deadlineAt - now();
+    if (remaining <= 0) {
+      throw new BytePlusAssetError(
+        'timeout',
+        'BytePlus media asset ingestion timed out before video submission.',
+      );
+    }
+    return remaining;
+  };
+
+  let assetId: string | null = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (options.signal?.aborted) {
+      throw new BytePlusAssetError('request', 'BytePlus media asset ingestion was aborted.');
+    }
+    const remaining = remainingOrTimeout();
+    try {
+      assetId = await createBytePlusAsset(publicUrl, assetType, config, {
+        ...options,
+        requestTimeoutMs: Math.min(requestTimeoutCap, remaining),
+      });
+      break;
+    } catch (error) {
+      if (error instanceof BytePlusAssetError && error.retryableStatus && attempt < 2) {
+        const retryRemaining = remainingOrTimeout();
+        const waitMs = Math.min(error.retryAfterMs ?? pollIntervalMs, retryRemaining);
+        if (waitMs <= 0) remainingOrTimeout();
+        await sleep(waitMs, options.signal);
+        continue;
+      }
+      throw error;
+    }
+  }
+  if (!assetId) {
+    throw new BytePlusAssetError('request', 'BytePlus Assets CreateAsset returned no asset ID.');
+  }
+  options.onAssetCreated?.(assetId);
 
   while (true) {
     if (options.signal?.aborted) {
       throw new BytePlusAssetError('request', 'BytePlus media asset ingestion was aborted.');
     }
-    const state = await getBytePlusAssetStatus(assetId, config, options);
-    if (state.status === 'Active') return assetId;
+    const remaining = remainingOrTimeout();
+    const state = await getBytePlusAssetStatus(assetId, config, {
+      ...options,
+      requestTimeoutMs: Math.min(requestTimeoutCap, remaining),
+    });
     if (state.status === 'Failed') {
       throw new BytePlusAssetError(
         'rejected',
         'BytePlus rejected media asset ingestion before video submission.',
       );
     }
-    if (now() - startedAt >= deadlineMs) {
-      throw new BytePlusAssetError(
-        'timeout',
-        'BytePlus media asset ingestion timed out before video submission.',
-      );
+    if (state.status === 'Active') {
+      if (now() >= deadlineAt) {
+        throw new BytePlusAssetError(
+          'timeout',
+          'BytePlus media asset ingestion timed out before video submission.',
+        );
+      }
+      return assetId;
     }
-    await sleep(pollIntervalMs, options.signal);
+    const sleepRemaining = remainingOrTimeout();
+    await sleep(Math.min(pollIntervalMs, sleepRemaining), options.signal);
   }
 }
 
@@ -385,16 +474,54 @@ export async function deleteBytePlusAsset(
   );
 }
 
+export interface BytePlusAssetsDeleteResult {
+  deleted: string[];
+  failed: string[];
+}
+
+/**
+ * Deletes BytePlus assets in parallel and reports both deleted (including idempotent 404/NotFound)
+ * and failed IDs so callers can retain failed IDs for bounded retry without throwing.
+ */
+export async function deleteBytePlusAssets(
+  assetIds: readonly string[],
+  config: BytePlusAssetsConfig,
+  options: BytePlusAssetsCallOptions = {},
+): Promise<BytePlusAssetsDeleteResult> {
+  const uniqueIds = [...new Set(assetIds.map((id) => id.trim()).filter(Boolean))];
+  if (!uniqueIds.length) return { deleted: [], failed: [] };
+  const deleted: string[] = [];
+  const failed: string[] = [];
+  const results = await Promise.allSettled(
+    uniqueIds.map(async (id) => {
+      try {
+        await deleteBytePlusAsset(id, config, options);
+        return { id, ok: true };
+      } catch (error) {
+        if (error instanceof BytePlusAssetError && error.notFound) {
+          return { id, ok: true };
+        }
+        return { id, ok: false };
+      }
+    }),
+  );
+  for (let i = 0; i < results.length; i++) {
+    const result = results[i]!;
+    if (result.status === 'fulfilled' && result.value.ok) {
+      deleted.push(result.value.id);
+    } else {
+      failed.push(uniqueIds[i]!);
+    }
+  }
+  return { deleted, failed };
+}
+
 /** Best-effort parallel cleanup; never throws and swallows individual DeleteAsset failures. */
 export async function deleteBytePlusAssetsBestEffort(
   assetIds: readonly string[],
   config: BytePlusAssetsConfig,
   options: BytePlusAssetsCallOptions = {},
 ): Promise<number> {
-  const uniqueIds = [...new Set(assetIds.map((id) => id.trim()).filter(Boolean))];
-  if (!uniqueIds.length) return 0;
-  const results = await Promise.allSettled(
-    uniqueIds.map((id) => deleteBytePlusAsset(id, config, options)),
-  );
-  return results.filter((result) => result.status === 'fulfilled').length;
+  const { deleted } = await deleteBytePlusAssets(assetIds, config, options);
+  return deleted.length;
 }
