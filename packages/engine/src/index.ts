@@ -5065,20 +5065,38 @@ export class Engine {
     if (!this.providerExecutionEnabled) return;
     const entries = parseProviderAssetEntries(row.provider_asset_ids, row.attempt_count);
     if (!entries.length) {
-      await this.pool
-        .query(
-          'UPDATE mr_jobs SET provider_asset_ids=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND workspace_id=$2',
-          [row.id, row.workspace_id],
-        )
-        .catch(() => {});
+      await this.transaction(async (client) => {
+        const current = (
+          await client.query<{
+            attempt_count: number;
+            provider_asset_ids: StoredProviderAssetEntry[] | null;
+          }>(
+            'SELECT attempt_count, provider_asset_ids FROM mr_jobs WHERE id=$1 AND workspace_id=$2 FOR UPDATE',
+            [row.id, row.workspace_id],
+          )
+        ).rows[0];
+        if (!current) return;
+        const currentEntries = parseProviderAssetEntries(
+          current.provider_asset_ids,
+          current.attempt_count,
+        );
+        if (!currentEntries.length) {
+          await client.query(
+            'UPDATE mr_jobs SET provider_asset_ids=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND workspace_id=$2',
+            [row.id, row.workspace_id],
+          );
+        } else {
+          await client.query(
+            'UPDATE mr_jobs SET lease_until=NULL,updated_at=now() WHERE id=$1 AND workspace_id=$2',
+            [row.id, row.workspace_id],
+          );
+        }
+      }).catch(() => {});
       return;
     }
 
     const retryDelayMs = this.pollIntervalMs > 0 ? Math.max(this.pollIntervalMs, 30_000) : 0;
-    const expiredRetention =
-      row.completed_at !== null &&
-      row.completed_at !== undefined &&
-      Date.now() - new Date(row.completed_at).getTime() >= 7 * 24 * 60 * 60 * 1000;
+    const snapshotKeys = new Set(entries.map((entry) => `${entry.attempt}\0${entry.id}`));
 
     const byAttempt = new Map<number, string[]>();
     for (const entry of entries) {
@@ -5087,14 +5105,11 @@ export class Engine {
       byAttempt.set(entry.attempt, list);
     }
 
-    const remainingEntries: NormalizedProviderAssetEntry[] = [];
+    const deletedKeys = new Set<string>();
     for (const [attempt, assetIds] of byAttempt.entries()) {
       try {
         const target = await this.resolveAttemptRouteAndDeployment(row, attempt);
-        if (!target) {
-          for (const id of assetIds) remainingEntries.push({ id, attempt });
-          continue;
-        }
+        if (!target) continue;
         const attemptScope: AttemptCredentialScope = {
           workspaceId: row.workspace_id,
           jobId: row.id,
@@ -5113,44 +5128,88 @@ export class Engine {
                 storeOutput: this.storage ? (input) => this.storage!.putOutput(input) : undefined,
               });
         const adapter = adapters.find((value) => value.id === target.route.adapter);
-        if (!adapter?.cleanupAssets) continue;
-        const failedIds = normalizeProviderAssetIds(
-          (await adapter.cleanupAssets({
-            jobId: row.id,
-            workspaceId: row.workspace_id,
-            attempt,
-            providerConnectionId: credential.identity,
-            input: row.input,
-            route: target.route,
-            deployment: target.deployment,
-            upstreamId: attempt === row.attempt_count ? (row.upstream_id ?? '') : '',
-            assetIds,
-          })) ?? [],
+        if (!adapter?.cleanupAssets) {
+          for (const id of assetIds) deletedKeys.add(`${attempt}\0${id}`);
+          continue;
+        }
+        const failedIds = new Set(
+          normalizeProviderAssetIds(
+            (await adapter.cleanupAssets({
+              jobId: row.id,
+              workspaceId: row.workspace_id,
+              attempt,
+              providerConnectionId: credential.identity,
+              input: row.input,
+              route: target.route,
+              deployment: target.deployment,
+              upstreamId: attempt === row.attempt_count ? (row.upstream_id ?? '') : '',
+              assetIds,
+            })) ?? [],
+          ) ?? [],
         );
-        if (failedIds) {
-          for (const id of failedIds) remainingEntries.push({ id, attempt });
+        for (const id of assetIds) {
+          if (!failedIds.has(id)) {
+            deletedKeys.add(`${attempt}\0${id}`);
+          }
         }
       } catch {
-        for (const id of assetIds) remainingEntries.push({ id, attempt });
+        // Leave all assetIds for this attempt out of deletedKeys so they remain retained for retry.
       }
     }
 
     try {
-      const serialized =
-        !remainingEntries.length || expiredRetention
-          ? null
-          : serializeProviderAssetEntries(remainingEntries, row.attempt_count);
-      if (!serialized) {
-        await this.pool.query(
-          'UPDATE mr_jobs SET provider_asset_ids=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND workspace_id=$2',
-          [row.id, row.workspace_id],
+      await this.transaction(async (client) => {
+        const current = (
+          await client.query<{
+            attempt_count: number;
+            completed_at: Date | null;
+            provider_asset_ids: StoredProviderAssetEntry[] | null;
+          }>(
+            'SELECT attempt_count, completed_at, provider_asset_ids FROM mr_jobs WHERE id=$1 AND workspace_id=$2 FOR UPDATE',
+            [row.id, row.workspace_id],
+          )
+        ).rows[0];
+        if (!current) return;
+        const completedAt = current.completed_at ?? row.completed_at;
+        const expiredRetention =
+          completedAt !== null &&
+          completedAt !== undefined &&
+          Date.now() - new Date(completedAt).getTime() >= 7 * 24 * 60 * 60 * 1000;
+        const currentEntries = parseProviderAssetEntries(
+          current.provider_asset_ids,
+          current.attempt_count,
         );
-      } else {
-        await this.pool.query(
-          "UPDATE mr_jobs SET provider_asset_ids=$3,lease_until=NULL,next_poll_at=now()+($4 * interval '1 millisecond'),updated_at=now() WHERE id=$1 AND workspace_id=$2",
-          [row.id, row.workspace_id, JSON.stringify(serialized), retryDelayMs],
-        );
-      }
+        // Subtract only attempt/ID pairs confirmed deleted in this pass so concurrent late-asset appends survive.
+        const remainingEntries = expiredRetention
+          ? []
+          : currentEntries.filter((entry) => !deletedKeys.has(`${entry.attempt}\0${entry.id}`));
+        const serialized = serializeProviderAssetEntries(remainingEntries, current.attempt_count);
+        if (!serialized) {
+          await client.query(
+            'UPDATE mr_jobs SET provider_asset_ids=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND workspace_id=$2',
+            [row.id, row.workspace_id],
+          );
+        } else {
+          const hasConcurrentAppend = remainingEntries.some(
+            (entry) => !snapshotKeys.has(`${entry.attempt}\0${entry.id}`),
+          );
+          await client.query(
+            `UPDATE mr_jobs
+                SET provider_asset_ids=$3::jsonb,
+                    lease_until=NULL,
+                    next_poll_at=CASE WHEN $4 THEN COALESCE(LEAST(next_poll_at, clock_timestamp()), clock_timestamp()) ELSE now()+($5 * interval '1 millisecond') END,
+                    updated_at=now()
+              WHERE id=$1 AND workspace_id=$2`,
+            [
+              row.id,
+              row.workspace_id,
+              JSON.stringify(serialized),
+              hasConcurrentAppend,
+              retryDelayMs,
+            ],
+          );
+        }
+      });
     } catch {
       /* ignore follow-up lease release failure */
     }

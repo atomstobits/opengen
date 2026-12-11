@@ -2874,4 +2874,311 @@ describe('Engine deferred cleanup of private provider_asset_ids (047.sql + PGlit
       await pg.close();
     }
   }, 60_000);
+
+  it('preserves concurrent late-asset appends made while reconcile(reject) is still deleting earlier assets', async () => {
+    const pg = new PGlite();
+    const pool = createSerializedPglitePool(pg);
+    const storage = privateStorageFixture();
+    const pngBase = (byte: number) =>
+      Buffer.from([
+        0x89,
+        0x50,
+        0x4e,
+        0x47,
+        0x0d,
+        0x0a,
+        0x1a,
+        0x0a,
+        0x00,
+        0x00,
+        0x00,
+        0x0d,
+        0x49,
+        0x48,
+        0x44,
+        0x52,
+        0x00,
+        0x00,
+        0x00,
+        0x01,
+        0x00,
+        0x00,
+        0x00,
+        0x01,
+        0x08,
+        0x06,
+        0x00,
+        0x00,
+        0x00,
+        0x1f,
+        0x15,
+        0xc4,
+        0x89,
+        0x00,
+        0x00,
+        0x00,
+        0x0a,
+        0x49,
+        0x44,
+        0x41,
+        0x54,
+        0x78,
+        0x9c,
+        0x63,
+        byte,
+        0x00,
+        0x00,
+        0x00,
+        0x02,
+        0x00,
+        0x01,
+        0xe2,
+        0x21,
+        0xbc,
+        0x33,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x49,
+        0x45,
+        0x4e,
+        0x44,
+        0xae,
+        0x42,
+        0x60,
+        0x82,
+      ]);
+
+    let signalAllStarted!: () => void;
+    let startedCount = 0;
+    const allStarted = new Promise<void>((resolve) => {
+      signalAllStarted = resolve;
+    });
+    const markStarted = () => {
+      startedCount += 1;
+      if (startedCount >= 3) signalAllStarted();
+    };
+    let releaseSlowCreate!: () => void;
+    const slowCreateGate = new Promise<void>((resolve) => {
+      releaseSlowCreate = resolve;
+    });
+    let releaseFastGetAsset!: () => void;
+    const fastGetAssetGate = new Promise<void>((resolve) => {
+      releaseFastGetAsset = resolve;
+    });
+    let signalReconcileDeleteStarted!: () => void;
+    const reconcileDeleteStarted = new Promise<void>((resolve) => {
+      signalReconcileDeleteStarted = resolve;
+    });
+    let releaseReconcileDelete!: () => void;
+    const reconcileDeleteGate = new Promise<void>((resolve) => {
+      releaseReconcileDelete = resolve;
+    });
+
+    let createSeq = 0;
+    let failLateDelete = true;
+    const deleteAttempts: { id: string; authHeader: string }[] = [];
+
+    const providerFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.origin === BYTEPLUS_ASSETS_ENDPOINT) {
+        const action = url.searchParams.get('Action');
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        if (action === 'CreateAsset') {
+          createSeq += 1;
+          const seq = createSeq;
+          if (seq === 1) return Response.json({ Result: { Id: 'bp-interleave-1' } });
+          if (seq === 2) return Response.json({ Result: { Id: 'bp-interleave-witness-2' } });
+          markStarted();
+          await slowCreateGate;
+          return Response.json({ Result: { Id: 'bp-interleave-late-3' } });
+        }
+        if (action === 'GetAsset') {
+          if (body.Id === 'bp-interleave-1') {
+            markStarted();
+            await fastGetAssetGate;
+            return Response.json({ Result: { Status: 'Processing' } });
+          }
+          if (body.Id === 'bp-interleave-witness-2') {
+            markStarted();
+            await new Promise<void>((_, reject) => {
+              const onAbort = () => {
+                releaseSlowCreate();
+                reject(new DOMException('Aborted', 'AbortError'));
+              };
+              if (init?.signal?.aborted) {
+                onAbort();
+                return;
+              }
+              init?.signal?.addEventListener('abort', onAbort, { once: true });
+            });
+          }
+          return Response.json({ Result: { Status: 'Active' } });
+        }
+        if (action === 'DeleteAsset') {
+          const id = String(body.Id);
+          deleteAttempts.push({
+            id,
+            authHeader: new Headers(init?.headers).get('authorization') ?? '',
+          });
+          if (id === 'bp-interleave-1') {
+            // Pause operator reconciliation mid-cleanup so stale worker appends bp-interleave-late-3 concurrently.
+            signalReconcileDeleteStarted();
+            await reconcileDeleteGate;
+            return Response.json({ Result: {} });
+          }
+          if (id === 'bp-interleave-late-3' && failLateDelete) {
+            return new Response('temporary 503', { status: 503 });
+          }
+          return Response.json({ Result: {} });
+        }
+      }
+      throw new Error(`Unexpected provider fetch: ${url.href}`);
+    };
+
+    const worker1 = createEngine({
+      pool,
+      vaultKey: '9a'.repeat(32),
+      storage,
+      providerEnv: fullAssetsEnv,
+      providerFetch,
+      inputDownloader: async (sourceUrl) => {
+        const idx = Number(sourceUrl.match(/(\d+)\.png$/)?.[1] ?? '1');
+        const bytes = pngBase(idx + 30);
+        return {
+          bytes,
+          mediaType: 'image/png',
+          byteLength: bytes.length,
+          sha256: createHash('sha256').update(bytes).digest('hex'),
+        };
+      },
+      pollIntervalMs: 0,
+    });
+    const worker2 = createEngine({
+      pool,
+      vaultKey: '9a'.repeat(32),
+      storage,
+      providerEnv: fullAssetsEnv,
+      providerFetch,
+      pollIntervalMs: 0,
+    });
+
+    let worker1Run: Promise<boolean> | null = null;
+    let reconcileRun: Promise<unknown> | null = null;
+    try {
+      await worker1.initialize();
+      const workspaceId = `ws-bp-interleave-${randomUUID().slice(0, 8)}`;
+      await worker1.ensureWorkspace(workspaceId, 50_000_000);
+
+      const job = await worker1.submit({
+        workspaceId,
+        idempotencyKey: `bp-interleave-${randomUUID()}`,
+        input: {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'reference-to-video',
+          routeId: seedance25Route.id,
+          input: {
+            prompt: 'Concurrent append while reconcile cleanup is mid-flight.',
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: '16:9',
+            references: [
+              { type: 'image', asset: { url: 'https://media.example.com/il-1.png' } },
+              { type: 'image', asset: { url: 'https://media.example.com/il-2.png' } },
+              { type: 'image', asset: { url: 'https://media.example.com/il-3.png' } },
+            ],
+          },
+        },
+      });
+
+      worker1Run = worker1.workOnce();
+      await allStarted;
+
+      await pool.query(
+        "UPDATE mr_jobs SET lease_until = clock_timestamp() - interval '1 second' WHERE id=$1",
+        [job.id],
+      );
+      await worker2.workOnce();
+
+      // Start reconcile(reject); it commits status='failed' and pauses mid-DeleteAsset('bp-interleave-1').
+      reconcileRun = worker2.reconcile(workspaceId, job.id, {
+        action: 'reject',
+        reference: `reconcile-interleave-${randomUUID()}`,
+        note: 'Rejected abandoned attempt while worker1 still has an in-flight CreateAsset.',
+        evidenceUrl: 'https://console.byteplus.com/ark/tasks/none',
+      });
+      await reconcileDeleteStarted;
+
+      // While reconcile's cleanup is still mid-flight with the old 2-ID snapshot, let worker1 detect
+      // SubmissionLeaseLost and append bp-interleave-late-3 after its immediate DeleteAsset returns 503.
+      releaseFastGetAsset();
+      expect(await worker1Run).toBe(true);
+
+      // Now let reconcile's cleanup finish deleting bp-interleave-1 & bp-interleave-witness-2.
+      // It MUST subtract only the 2 deleted IDs and preserve bp-interleave-late-3!
+      releaseReconcileDelete();
+      await reconcileRun;
+
+      const afterInterleavedCleanup = (
+        await pool.query<{ status: string; provider_asset_ids: unknown }>(
+          'SELECT status, provider_asset_ids FROM mr_jobs WHERE id=$1',
+          [job.id],
+        )
+      ).rows[0]!;
+      expect(afterInterleavedCleanup).toEqual({
+        status: 'failed',
+        provider_asset_ids: ['bp-interleave-late-3'],
+      });
+
+      // Deferred cleanup on a restarted worker with rotated startup env recovers bp-interleave-late-3.
+      failLateDelete = false;
+      const recoveryWorker = createEngine({
+        pool,
+        vaultKey: '9a'.repeat(32),
+        storage,
+        providerEnv: {
+          ...fullAssetsEnv,
+          BYTEPLUS_ASSETS_ACCESS_KEY: 'AKLT_ROTATED_INTERLEAVE',
+          BYTEPLUS_ASSETS_SECRET_KEY: 'rotated-secret-interleave',
+        },
+        providerFetch,
+        pollIntervalMs: 0,
+      });
+      try {
+        for (let i = 0; i < 6; i++) {
+          await recoveryWorker.workOnce();
+          const state = (
+            await pool.query<{ provider_asset_ids: unknown }>(
+              'SELECT provider_asset_ids FROM mr_jobs WHERE id=$1',
+              [job.id],
+            )
+          ).rows[0]!;
+          if (state.provider_asset_ids === null) break;
+        }
+      } finally {
+        await recoveryWorker.close();
+      }
+
+      const finalRow = (
+        await pool.query<{ status: string; provider_asset_ids: unknown }>(
+          'SELECT status, provider_asset_ids FROM mr_jobs WHERE id=$1',
+          [job.id],
+        )
+      ).rows[0]!;
+      expect(finalRow).toEqual({ status: 'failed', provider_asset_ids: null });
+      const lateDeletes = deleteAttempts.filter((c) => c.id === 'bp-interleave-late-3');
+      expect(lateDeletes).toHaveLength(2);
+      expect(lateDeletes.at(-1)!.authHeader).toContain('Credential=AKLT_FIXTURE_ACCESS_KEY/');
+    } finally {
+      releaseFastGetAsset();
+      releaseSlowCreate();
+      releaseReconcileDelete();
+      await worker1Run?.catch(() => false);
+      await reconcileRun?.catch(() => {});
+      await worker2.close();
+      await worker1.close();
+      await pg.close();
+    }
+  }, 60_000);
 });
