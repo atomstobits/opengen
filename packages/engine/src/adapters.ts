@@ -59,6 +59,13 @@ export interface AdapterContext {
    * after SubmissionUnknown -> operator reconciliation -> terminal completion.
    */
   recordProviderAssetIds?(assetIds: readonly string[]): Promise<void>;
+  /**
+   * Renews the active `submitting` lease and verifies this worker still owns the
+   * attempt before continuing slow pre-submission work or sending the billable
+   * upstream request. Throws `SubmissionLeaseLost` if ownership expired or was
+   * transitioned by another worker/operator.
+   */
+  renewSubmissionLease?(options?: { timeoutMs?: number }): Promise<void>;
   input: GenerateInput;
   route: Route;
   deployment: Deployment;
@@ -189,6 +196,25 @@ export class SubmissionRejected extends Error {
   constructor(message: string, options?: { remainingProviderAssetIds?: readonly string[] }) {
     super(message);
     this.name = 'SubmissionRejected';
+    this.remainingProviderAssetIds = options?.remainingProviderAssetIds;
+  }
+}
+
+/**
+ * Thrown when a worker loses its active `submitting` lease before sending the
+ * billable upstream request. The engine stops without sending or mutating
+ * execution state, while durably appending any `remainingProviderAssetIds`
+ * whose immediate reclamation failed transiently so deferred cleanup retries them.
+ */
+export class SubmissionLeaseLost extends Error {
+  readonly remainingProviderAssetIds?: readonly string[];
+
+  constructor(
+    message = 'Submission lease expired or attempt ownership was lost.',
+    options?: { remainingProviderAssetIds?: readonly string[] },
+  ) {
+    super(message);
+    this.name = 'SubmissionLeaseLost';
     this.remainingProviderAssetIds = options?.remainingProviderAssetIds;
   }
 }

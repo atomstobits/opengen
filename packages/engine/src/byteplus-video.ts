@@ -6,6 +6,7 @@ import {
   assetReferenceUrl,
   frameUrl,
   numericDuration,
+  SubmissionLeaseLost,
   SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
@@ -313,7 +314,22 @@ export function createBytePlusVideoAdapter(
 
       const ingestedUriByKey = new Map<string, string>();
       const createdAssetIds = new Set<string>();
+      const persistedAssetIds = new Set<string>();
       let activeAssetsConfig: BytePlusAssetsConfig | null = null;
+      const reclaimUnpersistedOnLeaseLoss = async (
+        error: SubmissionLeaseLost,
+      ): Promise<SubmissionLeaseLost> => {
+        const unpersistedIds = [...createdAssetIds].filter((id) => !persistedAssetIds.has(id));
+        if (!activeAssetsConfig || unpersistedIds.length === 0) return error;
+        const { failed } = await deleteBytePlusAssets(
+          unpersistedIds,
+          activeAssetsConfig,
+          assetCallOptions,
+        );
+        return failed.length > 0
+          ? new SubmissionLeaseLost(error.message, { remainingProviderAssetIds: failed })
+          : error;
+      };
 
       if (!isV1 && mediaSpecs.size > 0) {
         const resolution = resolveBytePlusAssetsConfig(env);
@@ -329,14 +345,17 @@ export function createBytePlusVideoAdapter(
           let nextIndex = 0;
           const results: { key: string; assetId: string }[] = [];
           let hasFailure = false;
+          let leaseLostError: SubmissionLeaseLost | null = null;
           let persistQueue: Promise<void> = Promise.resolve();
           const persistCreatedAssetIds = (): Promise<void> => {
             if (!context.recordProviderAssetIds || createdAssetIds.size === 0) {
               return Promise.resolve();
             }
             const next = persistQueue.then(async () => {
+              const snapshot = [...createdAssetIds];
               try {
-                await context.recordProviderAssetIds!([...createdAssetIds]);
+                await context.recordProviderAssetIds!(snapshot);
+                for (const id of snapshot) persistedAssetIds.add(id);
               } catch {
                 throw new BytePlusAssetError(
                   'request',
@@ -347,6 +366,10 @@ export function createBytePlusVideoAdapter(
             persistQueue = next.catch(() => {});
             return next;
           };
+
+          const renewWithinBudget = context.renewSubmissionLease
+            ? (remainingMs: number) => context.renewSubmissionLease!({ timeoutMs: remainingMs })
+            : undefined;
 
           const workers = Array.from({ length: maxConcurrency }, async () => {
             while (!controller.signal.aborted) {
@@ -362,16 +385,22 @@ export function createBytePlusVideoAdapter(
                   {
                     ...assetCallOptions,
                     signal: controller.signal,
+                    onBeforeCreate: renewWithinBudget,
                     onAssetCreated: async (id) => {
                       createdAssetIds.add(id);
                       await persistCreatedAssetIds();
                     },
+                    onPollTick: renewWithinBudget,
                   },
                 );
                 results.push({ key, assetId });
               } catch (error) {
                 hasFailure = true;
-                if (!firstFailure) firstFailure = error;
+                if (error instanceof SubmissionLeaseLost) {
+                  if (!leaseLostError) leaseLostError = error;
+                } else if (!firstFailure) {
+                  firstFailure = error;
+                }
                 controller.abort();
                 return;
               }
@@ -379,6 +408,10 @@ export function createBytePlusVideoAdapter(
           });
           await Promise.allSettled(workers);
           await persistQueue;
+
+          if (leaseLostError) {
+            throw await reclaimUnpersistedOnLeaseLoss(leaseLostError);
+          }
 
           if (hasFailure || results.length !== entries.length) {
             const { failed } = await deleteBytePlusAssets(
@@ -399,6 +432,30 @@ export function createBytePlusVideoAdapter(
           for (const item of results) {
             ingestedUriByKey.set(item.key, `asset://${item.assetId}`);
           }
+        }
+      }
+
+      if (context.renewSubmissionLease) {
+        try {
+          await context.renewSubmissionLease({ timeoutMs: 10_000 });
+        } catch (error) {
+          if (error instanceof SubmissionLeaseLost) {
+            throw await reclaimUnpersistedOnLeaseLoss(error);
+          }
+          if (activeAssetsConfig && createdAssetIds.size > 0) {
+            const { failed } = await deleteBytePlusAssets(
+              [...createdAssetIds],
+              activeAssetsConfig,
+              assetCallOptions,
+            );
+            throw new SubmissionRejected(
+              'Could not verify attempt lease ownership before video submission.',
+              failed.length ? { remainingProviderAssetIds: failed } : undefined,
+            );
+          }
+          throw new SubmissionRejected(
+            'Could not verify attempt lease ownership before video submission.',
+          );
         }
       }
 
