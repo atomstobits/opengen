@@ -282,7 +282,23 @@ function item(row: Record<string, any>): ActivityItem {
 
 /** Caller MUST first authorize read scope for workspaceId. No asset signer or provider is used. */
 export class ActivityStore {
+  private hasDeliveryUpdatedAt = false;
   constructor(readonly pool: Pool) {}
+  private async supportsDeliveryUpdatedAt(): Promise<boolean> {
+    if (this.hasDeliveryUpdatedAt) return true;
+    const { rows } = await this.pool.query<{ exists: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1
+           FROM information_schema.columns
+          WHERE table_schema = current_schema()
+            AND table_name = 'mr_jobs'
+            AND column_name = 'delivery_updated_at'
+       ) AS exists`,
+    );
+    const exists = Boolean(rows[0]?.exists);
+    if (exists) this.hasDeliveryUpdatedAt = true;
+    return exists;
+  }
   async list(
     workspaceId: string,
     input: ActivityFilters = {},
@@ -336,10 +352,15 @@ export class ActivityStore {
     if (Date.parse(until) - Date.parse(since) > 31 * 86_400_000 || since >= until)
       throw invalid('Analytics window must be positive and at most 31 days.');
     const { values, clauses } = predicate(workspaceId, { ...filters, since, until });
+    const withDeliveryUpdatedAt = await this.supportsDeliveryUpdatedAt();
+    const deliveryUpdatedAtSelect = withDeliveryUpdatedAt
+      ? 'j.delivery_updated_at'
+      : 'NULL::timestamptz AS delivery_updated_at';
     const { rows } = await this.pool.query(
       `WITH selected AS (
       SELECT j.id,j.workspace_id,j.status,j.delivery_status AS delivery_status,
-        j.created_at,j.completed_at,j.reserved_micros,j.settled_micros,
+        j.created_at,j.completed_at,${deliveryUpdatedAtSelect},j.reserved_micros,j.settled_micros,
+        att.first_started_at,att.final_started_at,att.final_completed_at,
         j.attribution->>'keyId' AS key_id,j.metadata->'tags' AS tags,
         j.input->>'modelId' AS model_id,j.input->>'operation' AS operation,
         j.route_snapshot->>'id' AS route_id,j.deployment_snapshot->>'id' AS deployment_id,
@@ -362,9 +383,29 @@ export class ActivityStore {
           'codec',j.input->'input'->'codec','bitrateMode',j.input->'input'->'bitrateMode',
           'layers',j.input->'input'->'layers','strength',j.input->'input'->'strength',
           'audio',j.input->'input'->'audio','billing',j.input->'billing')) AS configuration
-      FROM mr_jobs j WHERE ${clauses.join(' AND ')}
+      FROM mr_jobs j
+      LEFT JOIN LATERAL (
+        SELECT
+          min(a.started_at) AS first_started_at,
+          coalesce(max(a.started_at) FILTER (WHERE a.number = j.attempt_count), max(a.started_at)) AS final_started_at,
+          coalesce(max(a.completed_at) FILTER (WHERE a.number = j.attempt_count), j.completed_at) AS final_completed_at
+        FROM mr_attempts a
+        WHERE a.job_id = j.id
+      ) att ON true
+      WHERE ${clauses.join(' AND ')}
     ), accounted AS (
-      SELECT j.*,a.settled,a.held,${accountingState} AS accounting_state FROM selected j ${accountingJoin}
+      SELECT j.*,a.settled,a.held,${accountingState} AS accounting_state,
+        CASE WHEN j.first_started_at IS NOT NULL AND j.first_started_at >= j.created_at
+          THEN extract(epoch FROM j.first_started_at - j.created_at) * 1000 END AS queue_ms,
+        CASE WHEN j.final_started_at IS NOT NULL AND j.final_completed_at IS NOT NULL AND j.final_completed_at >= j.final_started_at
+          THEN extract(epoch FROM j.final_completed_at - j.final_started_at) * 1000 END AS execution_ms,
+        CASE WHEN j.status = 'succeeded' AND j.delivery_status = 'available' AND j.delivery_updated_at IS NOT NULL
+          AND j.completed_at IS NOT NULL AND j.delivery_updated_at >= j.completed_at
+          THEN extract(epoch FROM j.delivery_updated_at - j.completed_at) * 1000 END AS delivery_ms,
+        CASE WHEN j.status = 'succeeded' AND j.delivery_status = 'available' AND j.delivery_updated_at IS NOT NULL
+          AND j.delivery_updated_at >= j.created_at
+          THEN extract(epoch FROM j.delivery_updated_at - j.created_at) * 1000 END AS end_to_end_ms
+      FROM selected j ${accountingJoin}
     ), totals AS (
       SELECT count(*) AS samples,coalesce(sum(settled),0) AS settled,coalesce(sum(held) FILTER (WHERE accounting_state='reconciled'),0) AS held,
         count(*) FILTER (WHERE accounting_state<>'reconciled') AS unknown_accounting FROM accounted
@@ -390,7 +431,19 @@ export class ActivityStore {
         percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM completed_at-created_at)*1000)
           FILTER (WHERE completed_at>=created_at) AS p50,
         percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM completed_at-created_at)*1000)
-          FILTER (WHERE completed_at>=created_at) AS p95
+          FILTER (WHERE completed_at>=created_at) AS p95,
+        count(queue_ms) AS queue_samples,
+        percentile_cont(0.5) WITHIN GROUP (ORDER BY queue_ms) FILTER (WHERE queue_ms IS NOT NULL) AS queue_p50,
+        percentile_cont(0.95) WITHIN GROUP (ORDER BY queue_ms) FILTER (WHERE queue_ms IS NOT NULL) AS queue_p95,
+        count(execution_ms) AS execution_samples,
+        percentile_cont(0.5) WITHIN GROUP (ORDER BY execution_ms) FILTER (WHERE execution_ms IS NOT NULL) AS execution_p50,
+        percentile_cont(0.95) WITHIN GROUP (ORDER BY execution_ms) FILTER (WHERE execution_ms IS NOT NULL) AS execution_p95,
+        count(delivery_ms) AS delivery_samples,
+        percentile_cont(0.5) WITHIN GROUP (ORDER BY delivery_ms) FILTER (WHERE delivery_ms IS NOT NULL) AS delivery_p50,
+        percentile_cont(0.95) WITHIN GROUP (ORDER BY delivery_ms) FILTER (WHERE delivery_ms IS NOT NULL) AS delivery_p95,
+        count(end_to_end_ms) AS end_to_end_samples,
+        percentile_cont(0.5) WITHIN GROUP (ORDER BY end_to_end_ms) FILTER (WHERE end_to_end_ms IS NOT NULL) AS end_to_end_p50,
+        percentile_cont(0.95) WITHIN GROUP (ORDER BY end_to_end_ms) FILTER (WHERE end_to_end_ms IS NOT NULL) AS end_to_end_p95
       FROM accounted GROUP BY model_id,operation,route_id,deployment_id,provider_id,endpoint_region,configuration,configuration_fingerprint
       ORDER BY count(*) DESC,model_id,operation,route_id,deployment_id,configuration::text,configuration_fingerprint LIMIT 101
     ) SELECT row_to_json(totals) AS totals,(SELECT coalesce(jsonb_agg(cohorts),'[]') FROM cohorts) AS cohorts,
@@ -399,6 +452,15 @@ export class ActivityStore {
       values,
     );
     const row = rows[0];
+    const latencySummary = (samples: unknown, p50: unknown, p95: unknown) => {
+      const sampleCount = Number(samples ?? 0);
+      if (sampleCount <= 0) return null;
+      return {
+        sampleCount,
+        p50Ms: p50 === null || p50 === undefined ? null : Number(p50),
+        p95Ms: p95 === null || p95 === undefined ? null : Number(p95),
+      };
+    };
     return {
       since,
       until,
@@ -445,10 +507,10 @@ export class ActivityStore {
           p50Ms: c.p50 === null ? null : Number(c.p50),
           p95Ms: c.p95 === null ? null : Number(c.p95),
         },
-        queueLatency: null,
-        executionLatency: null,
-        deliveryLatency: null,
-        endToEndLatency: null,
+        queueLatency: latencySummary(c.queue_samples, c.queue_p50, c.queue_p95),
+        executionLatency: latencySummary(c.execution_samples, c.execution_p50, c.execution_p95),
+        deliveryLatency: latencySummary(c.delivery_samples, c.delivery_p50, c.delivery_p95),
+        endToEndLatency: latencySummary(c.end_to_end_samples, c.end_to_end_p50, c.end_to_end_p95),
       })),
     };
   }

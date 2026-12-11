@@ -346,6 +346,30 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
       limit: 2_500,
       received: 2_501,
     });
+
+    // Request-level validation for Eleven v3 counts Unicode code points:
+    // 3,000 emoji (6,000 UTF-16 code units) passes parseGenerationRequest and Runway planning (60 credits = 600,000 micros),
+    // while 5,001 emoji is rejected by parseGenerationRequest.
+    const emoji3000 = '😀'.repeat(3_000);
+    expect(emoji3000.length).toBe(6_000);
+    const parsedV3Emoji = parseGenerationRequest({
+      modelId: 'elevenlabs/eleven-v3',
+      operation: 'text-to-speech',
+      routeId: 'runway-undisclosed/elevenlabs-eleven-v3',
+      input: { prompt: emoji3000, voice: 'Maya', outputFormat: 'mp3' },
+    });
+    const v3EmojiPlan = planGeneration(parsedV3Emoji);
+    expect(v3EmojiPlan.candidates[0]!.issues).toEqual([]);
+    expect(v3EmojiPlan.candidates[0]!.estimatedCostMicros).toBe(600_000);
+
+    expect(() =>
+      parseGenerationRequest({
+        modelId: 'elevenlabs/eleven-v3',
+        operation: 'text-to-speech',
+        routeId: 'runway-undisclosed/elevenlabs-eleven-v3',
+        input: { prompt: '😀'.repeat(5_001), voice: 'Maya', outputFormat: 'mp3' },
+      }),
+    ).toThrow(GenerationValidationError);
   });
 
   it('enforces model-specific prompt limits, speed bounds, and audio outputFormat rules', () => {

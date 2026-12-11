@@ -98,6 +98,7 @@ import {
 import {
   createAlibabaAdapter,
   isPublicHttpsAssetUrl,
+  SubmissionLeaseLost,
   SubmissionRejected,
   type AdapterContext,
   type AdapterCostEvidence,
@@ -518,6 +519,44 @@ export interface EngineOptions {
   };
 }
 
+export const DEFAULT_WORKSPACE_MAX_ACTIVE = 32;
+export const DEFAULT_WORKSPACE_MAX_QUEUED = 100;
+export const DEFAULT_PROVIDER_MAX_ACTIVE = 8;
+export const DEFAULT_PROVIDER_MAX_QUEUED = 100;
+export const PROGRESSIVE_POLL_FAST_MS = 3_000;
+export const PROGRESSIVE_POLL_MEDIUM_MS = 5_000;
+export const PROGRESSIVE_POLL_SLOW_MS = 10_000;
+
+/**
+ * Progressive provider-status polling delay based on elapsed attempt runtime:
+ *  - 0–60s: 3s (catches image and fast 15–45s video models promptly)
+ *  - 60–180s: 5s (catches standard 1–3 min renders)
+ *  - >180s: 10s (reduces upstream status traffic for long 5–20 min renders)
+ */
+export function progressivePollDelayMs(elapsedMs: number): number {
+  if (!Number.isFinite(elapsedMs) || elapsedMs < 60_000) return PROGRESSIVE_POLL_FAST_MS;
+  if (elapsedMs < 180_000) return PROGRESSIVE_POLL_MEDIUM_MS;
+  return PROGRESSIVE_POLL_SLOW_MS;
+}
+
+function parseOptionalIntEnv(
+  env: Readonly<Record<string, string | undefined>>,
+  name: string,
+  min: number,
+  max: number,
+  code: string,
+  message: string,
+): number | undefined {
+  const raw = env[name];
+  if (raw === undefined || raw.trim() === '') return undefined;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) throw new EngineError(code, message, 503);
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max)
+    throw new EngineError(code, message, 503);
+  return parsed;
+}
+
 type StoredProviderAssetEntry = string | { id: string; attempt: number };
 
 interface NormalizedProviderAssetEntry {
@@ -809,7 +848,7 @@ export class Engine {
   private readonly commercialHooks?: EngineCommercialHooks;
   private readonly migrationProvider?: EngineMigrationProvider;
   private hasFeeColumns: boolean | null = null;
-  private readonly pollIntervalMs: number;
+  private readonly pollIntervalMs: number | null;
   private readonly leaseMs: number;
   private readonly deferredBillingFallbackMs: number;
   private readonly publicOrigin: string | null;
@@ -945,7 +984,26 @@ export class Engine {
       });
     this.planRequest = options.planGeneration ?? defaultPlanGeneration;
     this.customPlan = Boolean(options.planGeneration);
-    this.pollIntervalMs = options.pollIntervalMs ?? 15_000;
+    const configuredPollIntervalMs =
+      options.pollIntervalMs ??
+      parseOptionalIntEnv(
+        this.providerEnv,
+        'MR_POLL_INTERVAL_MS',
+        0,
+        60_000,
+        'invalid_poll_options',
+        'MR_POLL_INTERVAL_MS must be an integer between 0 and 60000.',
+      );
+    if (
+      configuredPollIntervalMs !== undefined &&
+      (!Number.isSafeInteger(configuredPollIntervalMs) || configuredPollIntervalMs < 0)
+    )
+      throw new EngineError(
+        'invalid_poll_options',
+        'Poll interval must be a non-negative integer in milliseconds.',
+        503,
+      );
+    this.pollIntervalMs = configuredPollIntervalMs ?? null;
     this.leaseMs = options.leaseMs ?? 120_000;
     this.deferredBillingFallbackMs = options.deferredBillingFallbackMs ?? 10 * 60_000;
     if (!Number.isSafeInteger(this.deferredBillingFallbackMs) || this.deferredBillingFallbackMs < 0)
@@ -954,12 +1012,63 @@ export class Engine {
         'Deferred billing fallback delay must be a non-negative integer in milliseconds.',
         503,
       );
-    this.execution = options.execution ?? {};
+    const executionInput = options.execution ?? {};
+    const workspaceMaxActive =
+      executionInput.workspaceMaxActive ??
+      parseOptionalIntEnv(
+        this.providerEnv,
+        'MR_WORKSPACE_MAX_ACTIVE',
+        1,
+        1_000_000,
+        'dispatch_configuration',
+        'Invalid dispatch capacity configuration.',
+      ) ??
+      DEFAULT_WORKSPACE_MAX_ACTIVE;
+    const workspaceMaxQueued =
+      executionInput.workspaceMaxQueued ??
+      parseOptionalIntEnv(
+        this.providerEnv,
+        'MR_WORKSPACE_MAX_QUEUED',
+        0,
+        1_000_000,
+        'dispatch_configuration',
+        'Invalid dispatch capacity configuration.',
+      ) ??
+      DEFAULT_WORKSPACE_MAX_QUEUED;
+    const providerMaxActive =
+      executionInput.providerMaxActive ??
+      parseOptionalIntEnv(
+        this.providerEnv,
+        'MR_PROVIDER_MAX_ACTIVE',
+        1,
+        1_000_000,
+        'dispatch_configuration',
+        'Invalid dispatch capacity configuration.',
+      ) ??
+      DEFAULT_PROVIDER_MAX_ACTIVE;
+    const providerMaxQueued =
+      executionInput.providerMaxQueued ??
+      parseOptionalIntEnv(
+        this.providerEnv,
+        'MR_PROVIDER_MAX_QUEUED',
+        0,
+        1_000_000,
+        'dispatch_configuration',
+        'Invalid dispatch capacity configuration.',
+      ) ??
+      DEFAULT_PROVIDER_MAX_QUEUED;
+    this.execution = {
+      ...executionInput,
+      workspaceMaxActive,
+      workspaceMaxQueued,
+      providerMaxActive,
+      providerMaxQueued,
+    };
     for (const [name, value] of Object.entries({
-      workspaceMaxActive: this.execution.workspaceMaxActive ?? 8,
-      workspaceMaxQueued: this.execution.workspaceMaxQueued ?? 100,
-      providerMaxActive: this.execution.providerMaxActive ?? 8,
-      providerMaxQueued: this.execution.providerMaxQueued ?? 100,
+      workspaceMaxActive,
+      workspaceMaxQueued,
+      providerMaxActive,
+      providerMaxQueued,
     }))
       if (
         !Number.isSafeInteger(value) ||
@@ -971,6 +1080,15 @@ export class Engine {
           'Invalid dispatch capacity configuration.',
           503,
         );
+  }
+
+  private resolvePollDelayMs(attemptStartedAtMs?: number | null): number {
+    if (this.pollIntervalMs !== null) return this.pollIntervalMs;
+    const elapsedMs =
+      typeof attemptStartedAtMs === 'number' && Number.isFinite(attemptStartedAtMs)
+        ? Math.max(0, Date.now() - attemptStartedAtMs)
+        : 0;
+    return progressivePollDelayMs(elapsedMs);
   }
 
   async initialize(): Promise<void> {
@@ -1118,6 +1236,8 @@ export class Engine {
       routeId: string;
       deploymentId: string;
       upstreamId?: string | null;
+      leaseUntil?: Date | null;
+      requireLeaseMatch?: boolean;
     },
   ) {
     if (
@@ -1130,6 +1250,17 @@ export class Engine {
       throw new EngineError(
         'result_attempt_mismatch',
         'The provider attempt changed; old output was not applied.',
+        409,
+      );
+    if (
+      expected?.requireLeaseMatch &&
+      (!(expected.leaseUntil instanceof Date) ||
+        !(row.lease_until instanceof Date) ||
+        expected.leaseUntil.getTime() !== row.lease_until.getTime())
+    )
+      throw new EngineError(
+        'result_lease_mismatch',
+        'The worker lease changed; recovery result was not applied.',
         409,
       );
   }
@@ -1513,29 +1644,65 @@ export class Engine {
     return true;
   }
   /** A durable terminal-output checkpoint proves this same render completed.
-   * Recover the lost result boundary once, with unknown cost still held. */
+   * Fence against live worker leases so concurrent lanes never preempt an in-flight
+   * attempt's authoritative cost or metadata before applyProviderResult commits. */
   private async reconcileCapturedCompletion(): Promise<boolean> {
-    const row = (
-      await this.pool
-        .query<JobRow>(`SELECT j.* FROM mr_jobs j WHERE j.status IN ('submitting','submission-unknown','running') AND EXISTS(
-      SELECT 1 FROM mr_output_receipts r WHERE r.job_id=j.id AND r.workspace_id=j.workspace_id AND r.attempt=j.attempt_count
-      AND r.route_id=j.route_snapshot->>'id' AND r.deployment_id=j.deployment_snapshot->>'id' AND r.upstream_id IS NOT DISTINCT FROM j.upstream_id)
-      ORDER BY j.created_at,j.id LIMIT 1`)
-    ).rows[0];
+    const row = await this.transaction(async (client) => {
+      const candidate = (
+        await client.query<JobRow>(
+          `SELECT j.* FROM mr_jobs j
+            WHERE j.status IN ('submitting','submission-unknown','running')
+              AND (j.lease_until IS NULL OR j.lease_until < clock_timestamp())
+              AND EXISTS(
+                SELECT 1 FROM mr_output_receipts r
+                WHERE r.job_id=j.id AND r.workspace_id=j.workspace_id AND r.attempt=j.attempt_count
+                  AND r.route_id=j.route_snapshot->>'id' AND r.deployment_id=j.deployment_snapshot->>'id'
+                  AND r.upstream_id IS NOT DISTINCT FROM j.upstream_id
+              )
+            ORDER BY j.created_at,j.id
+            LIMIT 1
+            FOR UPDATE OF j SKIP LOCKED`,
+        )
+      ).rows[0];
+      if (!candidate) return null;
+      return (
+        (
+          await client.query<JobRow>(
+            "UPDATE mr_jobs SET lease_until=clock_timestamp()+($2 * interval '1 millisecond') WHERE id=$1 RETURNING *",
+            [candidate.id, this.leaseMs],
+          )
+        ).rows[0] ?? null
+      );
+    });
     if (!row) return false;
-    const deferredBilling = await this.attemptDeferredBillingIntent(row);
-    await this.applyProviderResult(
-      row.workspace_id,
-      row.id,
-      {
-        status: 'succeeded',
-        billedCostMicros: null,
-        ...(deferredBilling === 'enabled' && row.upstream_id ? { retryAfterMs: 30_000 } : {}),
-      },
-      undefined,
-      this.resultAttempt(row),
-    );
-    return true;
+    try {
+      const deferredBilling = await this.attemptDeferredBillingIntent(row);
+      await this.applyProviderResult(
+        row.workspace_id,
+        row.id,
+        {
+          status: 'succeeded',
+          billedCostMicros: null,
+          ...(deferredBilling === 'enabled' && row.upstream_id ? { retryAfterMs: 30_000 } : {}),
+        },
+        undefined,
+        {
+          ...this.resultAttempt(row),
+          leaseUntil: row.lease_until,
+          requireLeaseMatch: true,
+        },
+      );
+      return true;
+    } catch (error) {
+      await this.pool
+        .query(
+          "UPDATE mr_jobs SET lease_until=NULL WHERE id=$1 AND workspace_id=$2 AND attempt_count=$3 AND date_trunc('milliseconds',lease_until)=$4::timestamptz AND status IN ('submitting','submission-unknown','running')",
+          [row.id, row.workspace_id, row.attempt_count, row.lease_until],
+        )
+        .catch(() => {});
+      if (error instanceof EngineError && error.code === 'result_lease_mismatch') return false;
+      throw error;
+    }
   }
 
   async ensureWorkspace(workspaceId: string, openingBalanceMicros = 0): Promise<Balance> {
@@ -4442,6 +4609,8 @@ export class Engine {
       deploymentId: string;
       upstreamId?: string | null;
       leaseUntil?: Date | null;
+      requireLeaseMatch?: boolean;
+      attemptStartedAtMs?: number | null;
       /** Internal worker provenance, distinct from actual provider usage evidence. */
       unverifiedSubmissionRejection?: boolean;
     },
@@ -4627,7 +4796,21 @@ export class Engine {
             reconciliation.upstreamId,
           ]);
       }
+      const normalizedDraftId =
+        result.status === 'succeeded' &&
+        typeof result.providerDraftId === 'string' &&
+        result.providerDraftId.trim().length > 0 &&
+        result.providerDraftId.trim().length <= 8192
+          ? result.providerDraftId.trim()
+          : null;
       if (terminal.has(row.status)) {
+        if (row.status === 'succeeded' && normalizedDraftId && !row.provider_draft_id) {
+          await client.query(
+            'UPDATE mr_jobs SET provider_draft_id=COALESCE(provider_draft_id,$2),updated_at=now() WHERE id=$1 AND provider_draft_id IS NULL',
+            [id, normalizedDraftId],
+          );
+          row.provider_draft_id = normalizedDraftId;
+        }
         // Providers may report usage after the generation result. Reconcile that hold exactly once.
         if (row.fee_admission && row.settled_micros === null) {
           if (
@@ -4680,7 +4863,7 @@ export class Engine {
                   ? Math.max(15000, Math.min(3600000, result.retryAfterMs))
                   : deferredBilling !== 'disabled'
                     ? 30_000
-                    : this.pollIntervalMs,
+                    : (this.pollIntervalMs ?? PROGRESSIVE_POLL_SLOW_MS),
               ],
             );
           return job(row);
@@ -4941,14 +5124,10 @@ export class Engine {
           ? 30_000
           : pendingCancelDispatch
             ? 0
-            : this.pollIntervalMs;
-      const persistedDraftId =
-        status === 'succeeded' &&
-        typeof result.providerDraftId === 'string' &&
-        result.providerDraftId.trim().length > 0 &&
-        result.providerDraftId.trim().length <= 8192
-          ? result.providerDraftId.trim()
-          : null;
+            : this.resolvePollDelayMs(
+                expectedAttempt?.attemptStartedAtMs ?? row.created_at.getTime(),
+              );
+      const persistedDraftId = status === 'succeeded' ? normalizedDraftId : null;
       const updated = await client.query<JobRow>(
         `UPDATE mr_jobs SET status=$2,outputs=$3,error=$4,failure_category=$7,delivery_status=COALESCE($8,delivery_status),delivery_errors=COALESCE($9,delivery_errors),billing_poll_pending=$10,execution_progress=$11,execution_error=$12,execution_timings=COALESCE($13,execution_timings),cancellation_state=$14,provider_draft_id=COALESCE($15,provider_draft_id),lease_until=NULL,
          completed_at=CASE WHEN $5 THEN now() ELSE completed_at END,
@@ -5072,20 +5251,38 @@ export class Engine {
     if (!this.providerExecutionEnabled) return;
     const entries = parseProviderAssetEntries(row.provider_asset_ids, row.attempt_count);
     if (!entries.length) {
-      await this.pool
-        .query(
-          'UPDATE mr_jobs SET provider_asset_ids=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND workspace_id=$2',
-          [row.id, row.workspace_id],
-        )
-        .catch(() => {});
+      await this.transaction(async (client) => {
+        const current = (
+          await client.query<{
+            attempt_count: number;
+            provider_asset_ids: StoredProviderAssetEntry[] | null;
+          }>(
+            'SELECT attempt_count, provider_asset_ids FROM mr_jobs WHERE id=$1 AND workspace_id=$2 FOR UPDATE',
+            [row.id, row.workspace_id],
+          )
+        ).rows[0];
+        if (!current) return;
+        const currentEntries = parseProviderAssetEntries(
+          current.provider_asset_ids,
+          current.attempt_count,
+        );
+        if (!currentEntries.length) {
+          await client.query(
+            'UPDATE mr_jobs SET provider_asset_ids=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND workspace_id=$2',
+            [row.id, row.workspace_id],
+          );
+        } else {
+          await client.query(
+            'UPDATE mr_jobs SET lease_until=NULL,updated_at=now() WHERE id=$1 AND workspace_id=$2',
+            [row.id, row.workspace_id],
+          );
+        }
+      }).catch(() => {});
       return;
     }
 
-    const retryDelayMs = this.pollIntervalMs > 0 ? Math.max(this.pollIntervalMs, 30_000) : 0;
-    const expiredRetention =
-      row.completed_at !== null &&
-      row.completed_at !== undefined &&
-      Date.now() - new Date(row.completed_at).getTime() >= 7 * 24 * 60 * 60 * 1000;
+    const retryDelayMs = this.pollIntervalMs === 0 ? 0 : Math.max(this.pollIntervalMs ?? 0, 30_000);
+    const snapshotKeys = new Set(entries.map((entry) => `${entry.attempt}\0${entry.id}`));
 
     const byAttempt = new Map<number, string[]>();
     for (const entry of entries) {
@@ -5094,14 +5291,11 @@ export class Engine {
       byAttempt.set(entry.attempt, list);
     }
 
-    const remainingEntries: NormalizedProviderAssetEntry[] = [];
+    const deletedKeys = new Set<string>();
     for (const [attempt, assetIds] of byAttempt.entries()) {
       try {
         const target = await this.resolveAttemptRouteAndDeployment(row, attempt);
-        if (!target) {
-          for (const id of assetIds) remainingEntries.push({ id, attempt });
-          continue;
-        }
+        if (!target) continue;
         const attemptScope: AttemptCredentialScope = {
           workspaceId: row.workspace_id,
           jobId: row.id,
@@ -5120,46 +5314,145 @@ export class Engine {
                 storeOutput: this.storage ? (input) => this.storage!.putOutput(input) : undefined,
               });
         const adapter = adapters.find((value) => value.id === target.route.adapter);
-        if (!adapter?.cleanupAssets) continue;
-        const failedIds = normalizeProviderAssetIds(
-          (await adapter.cleanupAssets({
-            jobId: row.id,
-            workspaceId: row.workspace_id,
-            attempt,
-            providerConnectionId: credential.identity,
-            input: row.input,
-            route: target.route,
-            deployment: target.deployment,
-            upstreamId: attempt === row.attempt_count ? (row.upstream_id ?? '') : '',
-            assetIds,
-          })) ?? [],
+        if (!adapter?.cleanupAssets) {
+          for (const id of assetIds) deletedKeys.add(`${attempt}\0${id}`);
+          continue;
+        }
+        const failedIds = new Set(
+          normalizeProviderAssetIds(
+            (await adapter.cleanupAssets({
+              jobId: row.id,
+              workspaceId: row.workspace_id,
+              attempt,
+              providerConnectionId: credential.identity,
+              input: row.input,
+              route: target.route,
+              deployment: target.deployment,
+              upstreamId: attempt === row.attempt_count ? (row.upstream_id ?? '') : '',
+              assetIds,
+            })) ?? [],
+          ) ?? [],
         );
-        if (failedIds) {
-          for (const id of failedIds) remainingEntries.push({ id, attempt });
+        for (const id of assetIds) {
+          if (!failedIds.has(id)) {
+            deletedKeys.add(`${attempt}\0${id}`);
+          }
         }
       } catch {
-        for (const id of assetIds) remainingEntries.push({ id, attempt });
+        // Leave all assetIds for this attempt out of deletedKeys so they remain retained for retry.
       }
     }
 
     try {
-      const serialized =
-        !remainingEntries.length || expiredRetention
-          ? null
-          : serializeProviderAssetEntries(remainingEntries, row.attempt_count);
-      if (!serialized) {
-        await this.pool.query(
-          'UPDATE mr_jobs SET provider_asset_ids=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND workspace_id=$2',
-          [row.id, row.workspace_id],
+      await this.transaction(async (client) => {
+        const current = (
+          await client.query<{
+            attempt_count: number;
+            completed_at: Date | null;
+            provider_asset_ids: StoredProviderAssetEntry[] | null;
+          }>(
+            'SELECT attempt_count, completed_at, provider_asset_ids FROM mr_jobs WHERE id=$1 AND workspace_id=$2 FOR UPDATE',
+            [row.id, row.workspace_id],
+          )
+        ).rows[0];
+        if (!current) return;
+        const completedAt = current.completed_at ?? row.completed_at;
+        const expiredRetention =
+          completedAt !== null &&
+          completedAt !== undefined &&
+          Date.now() - new Date(completedAt).getTime() >= 7 * 24 * 60 * 60 * 1000;
+        const currentEntries = parseProviderAssetEntries(
+          current.provider_asset_ids,
+          current.attempt_count,
         );
-      } else {
-        await this.pool.query(
-          "UPDATE mr_jobs SET provider_asset_ids=$3,lease_until=NULL,next_poll_at=now()+($4 * interval '1 millisecond'),updated_at=now() WHERE id=$1 AND workspace_id=$2",
-          [row.id, row.workspace_id, JSON.stringify(serialized), retryDelayMs],
-        );
-      }
+        // Subtract only attempt/ID pairs confirmed deleted in this pass so concurrent late-asset appends survive.
+        const remainingEntries = expiredRetention
+          ? []
+          : currentEntries.filter((entry) => !deletedKeys.has(`${entry.attempt}\0${entry.id}`));
+        const serialized = serializeProviderAssetEntries(remainingEntries, current.attempt_count);
+        if (!serialized) {
+          await client.query(
+            'UPDATE mr_jobs SET provider_asset_ids=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND workspace_id=$2',
+            [row.id, row.workspace_id],
+          );
+        } else {
+          const hasConcurrentAppend = remainingEntries.some(
+            (entry) => !snapshotKeys.has(`${entry.attempt}\0${entry.id}`),
+          );
+          await client.query(
+            `UPDATE mr_jobs
+                SET provider_asset_ids=$3::jsonb,
+                    lease_until=NULL,
+                    next_poll_at=CASE WHEN $4 THEN COALESCE(LEAST(next_poll_at, clock_timestamp()), clock_timestamp()) ELSE now()+($5 * interval '1 millisecond') END,
+                    updated_at=now()
+              WHERE id=$1 AND workspace_id=$2`,
+            [
+              row.id,
+              row.workspace_id,
+              JSON.stringify(serialized),
+              hasConcurrentAppend,
+              retryDelayMs,
+            ],
+          );
+        }
+      });
     } catch {
       /* ignore follow-up lease release failure */
+    }
+  }
+
+  /**
+   * Appends late unpersisted temporary provider asset IDs (e.g. from an in-flight CreateAsset
+   * that completed after lease loss and failed immediate DeleteAsset) into `mr_jobs.provider_asset_ids`
+   * scoped to `attempt` without altering reconciled execution state.
+   */
+  private async appendLateProviderAssetIds(
+    workspaceId: string,
+    id: string,
+    attempt: number,
+    lateIds: readonly string[],
+  ): Promise<void> {
+    if (!lateIds.length) return;
+    try {
+      await this.transaction(async (client) => {
+        const current = (
+          await client.query<{
+            attempt_count: number;
+            status: JobStatus;
+            provider_asset_ids: StoredProviderAssetEntry[] | null;
+          }>(
+            'SELECT attempt_count, status, provider_asset_ids FROM mr_jobs WHERE id=$1 AND workspace_id=$2 FOR UPDATE',
+            [id, workspaceId],
+          )
+        ).rows[0];
+        if (!current) return;
+        const existing = parseProviderAssetEntries(
+          current.provider_asset_ids,
+          current.attempt_count,
+        );
+        const seen = new Set(existing.map((entry) => `${entry.attempt}\0${entry.id}`));
+        const combined = [...existing];
+        for (const assetId of lateIds) {
+          const key = `${attempt}\0${assetId}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          combined.push({ id: assetId, attempt });
+          if (combined.length >= 64) break;
+        }
+        const serialized = serializeProviderAssetEntries(combined, current.attempt_count);
+        if (!serialized) return;
+        const isTerminal = terminal.has(current.status);
+        await client.query(
+          `UPDATE mr_jobs
+              SET provider_asset_ids = $3::jsonb,
+                  next_poll_at = CASE WHEN $4 THEN COALESCE(LEAST(next_poll_at, clock_timestamp()), clock_timestamp()) ELSE next_poll_at END,
+                  updated_at = now()
+            WHERE id = $1 AND workspace_id = $2`,
+          [id, workspaceId, JSON.stringify(serialized), isTerminal],
+        );
+      });
+    } catch {
+      // Best-effort late-asset tracking must never reopen or corrupt reconciled execution state.
     }
   }
 
@@ -5317,8 +5610,8 @@ export class Engine {
     await configurePoolInTransaction(client, {
       id: workspacePoolId(workspaceId),
       kind: 'workspace',
-      maxActive: this.execution.workspaceMaxActive ?? 8,
-      maxQueued: this.execution.workspaceMaxQueued ?? 100,
+      maxActive: this.execution.workspaceMaxActive ?? DEFAULT_WORKSPACE_MAX_ACTIVE,
+      maxQueued: this.execution.workspaceMaxQueued ?? DEFAULT_WORKSPACE_MAX_QUEUED,
     });
     // Fallback can cross supply pools. Lock every supply in one stable order to
     // prevent opposite fallback directions forming a workspace/pool deadlock.
@@ -5326,8 +5619,8 @@ export class Engine {
       await configurePoolInTransaction(client, {
         id,
         kind: 'provider',
-        maxActive: this.execution.providerMaxActive ?? 8,
-        maxQueued: this.execution.providerMaxQueued ?? 100,
+        maxActive: this.execution.providerMaxActive ?? DEFAULT_PROVIDER_MAX_ACTIVE,
+        maxQueued: this.execution.providerMaxQueued ?? DEFAULT_PROVIDER_MAX_QUEUED,
       });
     return values;
   }
@@ -5549,12 +5842,12 @@ export class Engine {
       ? await this.pool.query<JobRow>(
           `SELECT * FROM mr_jobs WHERE status='queued' AND next_poll_at<=clock_timestamp()
           AND ($1 OR fee_admission IS NULL)
-          AND (lease_until IS NULL OR lease_until<clock_timestamp()) ORDER BY next_poll_at,created_at,id LIMIT 16`,
+          AND (lease_until IS NULL OR lease_until<clock_timestamp()) ORDER BY next_poll_at,created_at,id LIMIT 32`,
           [Boolean(this.commercialHooks?.feePolicy)],
         )
       : await this.pool.query<JobRow>(
           `SELECT * FROM mr_jobs WHERE status='queued' AND next_poll_at<=clock_timestamp()
-          AND (lease_until IS NULL OR lease_until<clock_timestamp()) ORDER BY next_poll_at,created_at,id LIMIT 16`,
+          AND (lease_until IS NULL OR lease_until<clock_timestamp()) ORDER BY next_poll_at,created_at,id LIMIT 32`,
         );
     for (const candidate of candidates.rows) {
       if (!(await this.scopeAllowsQueued(this.pool, candidate)))
@@ -5809,7 +6102,11 @@ export class Engine {
       ))
         await this.pool.query(
           "UPDATE mr_jobs SET lease_until=NULL,next_poll_at=now()+($2 * interval '1 millisecond'),error='The original provider connection needs operator attention to resume this job.',execution_error=$3,updated_at=now() WHERE id=$1",
-          [row.id, this.pollIntervalMs, JSON.stringify(jobError('credentials_unavailable'))],
+          [
+            row.id,
+            this.resolvePollDelayMs(row.created_at.getTime()),
+            JSON.stringify(jobError('credentials_unavailable')),
+          ],
         );
       return true;
     }
@@ -5834,11 +6131,112 @@ export class Engine {
           row.provider_asset_ids,
           row.attempt_count,
         );
+        let activeLeaseUntil = row.lease_until;
+        let leaseRenewQueue: Promise<void> = Promise.resolve();
+        const renewSubmissionLease = (options?: { timeoutMs?: number }): Promise<void> => {
+          const boundMs = Math.max(1, Math.min(Math.floor(options?.timeoutMs ?? 10_000), 30_000));
+          const deadlineAt = Date.now() + boundMs;
+          let timedOut = false;
+          const runRenewal = async (): Promise<void> => {
+            if (timedOut || Date.now() >= deadlineAt) {
+              throw new Error('Submission lease renewal timed out.');
+            }
+            if (!activeLeaseUntil) throw new SubmissionLeaseLost();
+            const connectRemaining = deadlineAt - Date.now();
+            if (connectRemaining <= 0) throw new Error('Submission lease renewal timed out.');
+
+            let connectTimer: ReturnType<typeof setTimeout> | undefined;
+            const connectPromise = this.pool.connect();
+            let client: PoolClient;
+            try {
+              client = await Promise.race([
+                connectPromise,
+                new Promise<never>((_, reject) => {
+                  connectTimer = setTimeout(() => {
+                    timedOut = true;
+                    reject(new Error('Submission lease renewal timed out waiting for database.'));
+                  }, connectRemaining);
+                }),
+              ]);
+            } catch (error) {
+              void connectPromise.then((lateClient) => lateClient.release()).catch(() => {});
+              throw error;
+            } finally {
+              if (connectTimer !== undefined) clearTimeout(connectTimer);
+            }
+
+            let inTx = false;
+            try {
+              const sqlRemaining = deadlineAt - Date.now();
+              if (timedOut || sqlRemaining <= 0) {
+                throw new Error('Submission lease renewal timed out.');
+              }
+              await client.query('BEGIN');
+              inTx = true;
+              const timeoutSetting = `${Math.max(1, Math.floor(sqlRemaining))}ms`;
+              await client.query(
+                "SELECT set_config('lock_timeout', $1, true), set_config('statement_timeout', $1, true)",
+                [timeoutSetting],
+              );
+              const renewed = await client.query<{ lease_until: Date }>(
+                `UPDATE mr_jobs
+                    SET lease_until = clock_timestamp() + ($5 * interval '1 millisecond'),
+                        updated_at = now()
+                  WHERE id = $1
+                    AND workspace_id = $2
+                    AND attempt_count = $3
+                    AND status = 'submitting'
+                    AND date_trunc('milliseconds', lease_until) = date_trunc('milliseconds', $4::timestamptz)
+                    AND lease_until >= clock_timestamp()
+                  RETURNING lease_until`,
+                [row.id, row.workspace_id, row.attempt_count, activeLeaseUntil, this.leaseMs],
+              );
+              if (timedOut || Date.now() >= deadlineAt) {
+                await client.query('ROLLBACK');
+                inTx = false;
+                throw new Error('Submission lease renewal timed out.');
+              }
+              if (!renewed.rowCount || !renewed.rows[0]?.lease_until) {
+                await client.query('COMMIT');
+                inTx = false;
+                activeLeaseUntil = null;
+                throw new SubmissionLeaseLost();
+              }
+              await client.query('COMMIT');
+              inTx = false;
+              activeLeaseUntil = renewed.rows[0].lease_until;
+            } catch (error) {
+              if (inTx) {
+                await client.query('ROLLBACK').catch(() => {});
+              }
+              throw error;
+            } finally {
+              client.release();
+            }
+          };
+
+          const queued = leaseRenewQueue.then(runRenewal);
+          leaseRenewQueue = queued.catch(() => {});
+
+          let overallTimer: ReturnType<typeof setTimeout> | undefined;
+          return Promise.race([
+            queued,
+            new Promise<never>((_, reject) => {
+              overallTimer = setTimeout(() => {
+                timedOut = true;
+                reject(new Error('Submission lease renewal timed out.'));
+              }, boundMs);
+            }),
+          ]).finally(() => {
+            if (overallTimer !== undefined) clearTimeout(overallTimer);
+          });
+        };
         const prepared = {
           ...context,
           input: claimed.preparedInput,
           previousUpstreamId: claimed.previousUpstreamId,
           ...(costEvidenceScope ? { costEvidenceScope } : {}),
+          renewSubmissionLease,
           recordProviderAssetIds: async (assetIds: readonly string[]) => {
             const normalized = normalizeProviderAssetIds(assetIds);
             if (!normalized) return;
@@ -5897,7 +6295,7 @@ export class Engine {
             [
               row.id,
               submitted.upstreamId,
-              this.pollIntervalMs,
+              this.resolvePollDelayMs(Date.now()),
               JSON.stringify({
                 phase: 'running',
                 percent: null,
@@ -5923,6 +6321,18 @@ export class Engine {
           }
         });
       } catch (error) {
+        if (error instanceof SubmissionLeaseLost) {
+          const remainingLateIds = normalizeProviderAssetIds(error.remainingProviderAssetIds);
+          if (remainingLateIds) {
+            await this.appendLateProviderAssetIds(
+              row.workspace_id,
+              row.id,
+              row.attempt_count,
+              remainingLateIds,
+            );
+          }
+          return true;
+        }
         if (error instanceof SubmissionRejected) {
           const remainingForAttempt = normalizeProviderAssetIds(error.remainingProviderAssetIds);
           const mergedOnReject = mergeProviderAssetEntries(
@@ -5939,7 +6349,7 @@ export class Engine {
             mergedOnReject,
             row.attempt_count,
           );
-          await this.pool.query(
+          const updatedRejectedAssets = await this.pool.query(
             "UPDATE mr_jobs SET provider_asset_ids=$3, updated_at=now() WHERE id=$1 AND workspace_id=$2 AND attempt_count=$4 AND status IN ('submitting', 'submission-unknown')",
             [
               row.id,
@@ -5948,6 +6358,14 @@ export class Engine {
               row.attempt_count,
             ],
           );
+          if (!updatedRejectedAssets.rowCount && remainingForAttempt) {
+            await this.appendLateProviderAssetIds(
+              row.workspace_id,
+              row.id,
+              row.attempt_count,
+              remainingForAttempt,
+            );
+          }
         }
         await this.applyProviderResult(
           row.workspace_id,
@@ -5974,12 +6392,14 @@ export class Engine {
       }
     } else {
       let providerReadSucceeded = false;
+      let attemptStartedAtMs: number | null = null;
       try {
         if (!row.upstream_id) throw new Error('Missing upstream task ID.');
         const costEvidenceScope = row.fee_admission
           ? await this.generationCostScope(row, this.pool)
           : null;
         const attemptStartedAt = await this.attemptStartedAt(row);
+        attemptStartedAtMs = Date.parse(attemptStartedAt);
         this.assertProviderExecutionEnabled();
         const pollContext = {
           ...context,
@@ -6055,6 +6475,7 @@ export class Engine {
         await this.applyProviderResult(row.workspace_id, row.id, result, undefined, {
           ...this.resultAttempt(row),
           leaseUntil: row.lease_until,
+          attemptStartedAtMs,
         });
         if (result.status !== 'unknown' && terminal.has(result.status)) {
           const fresh = await this.privateJobRow(row.workspace_id, row.id);
@@ -6080,7 +6501,7 @@ export class Engine {
             "UPDATE mr_jobs SET lease_until=NULL,next_poll_at=now()+($2 * interval '1 millisecond') WHERE id=$1 AND workspace_id=$3 AND attempt_count=$4 AND upstream_id=$5 AND date_trunc('milliseconds',lease_until)=$6::timestamptz AND (status='running' OR billing_poll_pending=true)",
             [
               row.id,
-              this.pollIntervalMs,
+              this.resolvePollDelayMs(attemptStartedAtMs ?? row.created_at.getTime()),
               row.workspace_id,
               row.attempt_count,
               row.upstream_id,
@@ -6089,8 +6510,16 @@ export class Engine {
           );
         } else {
           await this.pool.query(
-            "UPDATE mr_jobs SET lease_until=NULL,next_poll_at=now()+($2 * interval '1 millisecond'),error='Provider status is temporarily unavailable. Resume reading the same job.',execution_error=$3,updated_at=now() WHERE id=$1 AND (status='running' OR billing_poll_pending=true)",
-            [row.id, this.pollIntervalMs, JSON.stringify(jobError('status_unavailable'))],
+            "UPDATE mr_jobs SET lease_until=NULL,next_poll_at=now()+($2 * interval '1 millisecond'),error='Provider status is temporarily unavailable. Resume reading the same job.',execution_error=$3,updated_at=now() WHERE id=$1 AND workspace_id=$4 AND attempt_count=$5 AND upstream_id IS NOT DISTINCT FROM $6 AND date_trunc('milliseconds',lease_until)=$7::timestamptz AND (status='running' OR billing_poll_pending=true)",
+            [
+              row.id,
+              this.resolvePollDelayMs(attemptStartedAtMs ?? row.created_at.getTime()),
+              JSON.stringify(jobError('status_unavailable')),
+              row.workspace_id,
+              row.attempt_count,
+              row.upstream_id,
+              row.lease_until,
+            ],
           );
         }
       }
