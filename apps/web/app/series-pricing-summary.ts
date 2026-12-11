@@ -938,6 +938,19 @@ function buildProseSentences({
   return sentences;
 }
 
+function meetsRealSavingsThreshold(
+  savings: SeriesMultiProviderSavings,
+  minPercent: number,
+): boolean {
+  if (savings.mostExpensiveMicros <= 0 || savings.cheapestMicros >= savings.mostExpensiveMicros) {
+    return false;
+  }
+  return (
+    (savings.mostExpensiveMicros - savings.cheapestMicros) * 100 >=
+    savings.mostExpensiveMicros * minPercent
+  );
+}
+
 /**
  * Formats a concise search- and answer-engine-optimized title strictly from verified catalog rates:
  * - Always includes `API & MCP Pricing` (falling back to `API & MCP` only for ultra-long names) and `| OpenGen`.
@@ -962,7 +975,7 @@ export function buildSeriesSeoTitle(series: ModelSeries, summary: SeriesPricingS
   const compactPrice = price.endsWith('/1k chars') ? `${price.slice(0, -5)}ch` : price;
   const savings =
     summary.multiProviderSavings &&
-    summary.multiProviderSavings.maxPercentOff >= MIN_TITLE_HEADLINE_SAVINGS_PERCENT
+    meetsRealSavingsThreshold(summary.multiProviderSavings, MIN_TITLE_HEADLINE_SAVINGS_PERCENT)
       ? summary.multiProviderSavings
       : null;
 

@@ -555,6 +555,73 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     expect(longFallbackTitle.length).toBeLessThanOrEqual(65);
     expect(longFallbackTitle).toContain('API & MCP Pricing');
     expect(longFallbackTitle).not.toMatch(/\bSave \d+%/);
+
+    // 6. Real unrounded 10% title-headline threshold: 9.6% ($0.0904 vs $0.10) rounds to 10% for
+    // OG/descriptions (>= 5% real spread) but is excluded from <title>, while exact 10% ($0.09 vs $0.10) is included.
+    const buildSingleTierPair = (cheapMicros: number, expensiveMicros: number) =>
+      buildSeriesPricingSummary(wanSeries, {
+        providers: [alibabaProvider, falProvider],
+        deployments: [sgDep, falDep],
+        models: [model],
+        routes: [
+          {
+            ...baseRoute,
+            id: `r-cheap-${cheapMicros}`,
+            deploymentId: sgDep.id,
+            operations: ['text-to-video'],
+            resolutions: ['480p'],
+            rates: [
+              {
+                operation: 'text-to-video',
+                resolution: '480p',
+                unit: 'output-second',
+                usdMicros: cheapMicros,
+              },
+            ],
+            publishedPricing: undefined,
+            operationCapabilities: undefined,
+          },
+          {
+            ...baseRoute,
+            id: `r-exp-${expensiveMicros}`,
+            deploymentId: falDep.id,
+            operations: ['text-to-video'],
+            resolutions: ['480p'],
+            rates: [
+              {
+                operation: 'text-to-video',
+                resolution: '480p',
+                unit: 'output-second',
+                usdMicros: expensiveMicros,
+              },
+            ],
+            publishedPricing: undefined,
+            operationCapabilities: undefined,
+          },
+        ],
+      });
+
+    const spread96Summary = buildSingleTierPair(90_400, 100_000);
+    expect(spread96Summary.multiProviderSavings).toMatchObject({
+      maxPercentOff: 10,
+      isExact: true,
+      label: 'Save 10%',
+    });
+    expect(buildSeriesSeoTitle(wanSeries, spread96Summary)).toBe(
+      'Wan 3.0 API & MCP Pricing: From $0.09/s | OpenGen',
+    );
+    expect(buildSeriesSeoDescription(wanSeries, spread96Summary)).toContain('save 10%');
+
+    const spread100Summary = buildSingleTierPair(90_000, 100_000);
+    expect(spread100Summary.multiProviderSavings).toMatchObject({
+      maxPercentOff: 10,
+      isExact: true,
+      label: 'Save 10%',
+    });
+    expect(buildSeriesSeoTitle(wanSeries, spread100Summary)).toBe(
+      'Wan 3.0 API & MCP Pricing: From $0.09/s, Save 10% | OpenGen',
+    );
+    expect(buildSeriesSeoDescription(wanSeries, spread100Summary)).toContain('save 10%');
   });
 
   it('omits Cost per 1,000 when provider units differ within a series (mixed image + megapixel)', () => {
