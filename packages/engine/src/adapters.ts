@@ -99,6 +99,10 @@ export interface ProviderAdapter {
   poll(context: AdapterContext & { upstreamId: string }): Promise<ProviderResult>;
   /** Request upstream provider cancellation for a running attempt using frozen attempt credentials. */
   cancel?(context: AdapterContext & { upstreamId: string }): Promise<ProviderCancelResult>;
+  /** Best-effort cleanup of private temporary provider media assets after a terminal task outcome. */
+  cleanupAssets?(
+    context: AdapterContext & { upstreamId: string; assetIds: readonly string[] },
+  ): Promise<void>;
   /** Billing-only follow-up for durably terminal jobs whose provider results may expire before billing indexes. */
   pollBilling?(
     context: AdapterContext & {
@@ -157,10 +161,16 @@ export function numericDuration(input: GenerateInput): number {
 }
 
 export type ProviderSubmission =
-  | { upstreamId: string; immediateResult?: never }
+  | {
+      upstreamId: string;
+      immediateResult?: never;
+      /** Private provider-ingested temporary media asset IDs to clean up after terminal completion. */
+      providerAssetIds?: readonly string[];
+    }
   | {
       upstreamId?: never;
       immediateResult: ProviderResult & { status: 'succeeded' | 'failed' };
+      providerAssetIds?: never;
     };
 
 export class SubmissionRejected extends Error {

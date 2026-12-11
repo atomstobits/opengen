@@ -25,7 +25,13 @@ const denied = () =>
   );
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const providerFields: Record<string, readonly string[]> = {
-  byteplus: ['BYTEPLUS_API_KEY'],
+  byteplus: [
+    'BYTEPLUS_API_KEY',
+    'BYTEPLUS_ASSETS_ACCESS_KEY',
+    'BYTEPLUS_ASSETS_SECRET_KEY',
+    'BYTEPLUS_ASSETS_GROUP_ID',
+    'BYTEPLUS_ASSETS_PROJECT_NAME',
+  ],
   fal: ['FAL_KEY', 'FAL_END_USER_ID', 'FAL_BILLING_KEY'],
   openai: ['OPENAI_API_KEY'],
   xai: ['XAI_API_KEY'],

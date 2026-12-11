@@ -1,0 +1,1001 @@
+import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { PGlite } from '@electric-sql/pglite';
+import type { Pool } from 'pg';
+import { describe, expect, it } from 'vitest';
+import { catalog } from '@media-router/catalog';
+import type { Deployment, GenerateInput, Route } from '@media-router/contracts';
+import {
+  BYTEPLUS_ASSETS_API_VERSION,
+  BYTEPLUS_ASSETS_ENDPOINT,
+  BYTEPLUS_ASSETS_REGION,
+  BYTEPLUS_ASSETS_SERVICE,
+  BytePlusAssetError,
+  connectionEnvironment,
+  createBytePlusAdapter,
+  createEngine,
+  deleteBytePlusAssetsBestEffort,
+  ingestBytePlusAsset,
+  resolveBytePlusAssetsConfig,
+  signBytePlusOpenApiRequest,
+  snapshotCredentialEnvironment,
+  SubmissionRejected,
+  SubmissionUnknown,
+  type AdapterContext,
+  type BytePlusAssetsConfig,
+} from '@media-router/engine';
+import { privateStorageFixture } from './helpers/private-storage.js';
+
+const byteplusDeployment = catalog.deployments.find(
+  (d) => d.id === 'byteplus-modelark-ap-southeast-1',
+)!;
+const seedance25Route = catalog.routes.find(
+  (r) =>
+    r.adapter === 'byteplus' &&
+    r.deploymentId === 'byteplus-modelark-ap-southeast-1' &&
+    r.upstreamModelId === 'dreamina-seedance-2-5-260628',
+)!;
+const seedance10Route = catalog.routes.find(
+  (r) =>
+    r.adapter === 'byteplus' &&
+    r.deploymentId === 'byteplus-modelark-ap-southeast-1' &&
+    r.upstreamModelId === 'seedance-1-0-pro-250528',
+)!;
+
+const fullAssetsEnv: NodeJS.ProcessEnv = {
+  BYTEPLUS_API_KEY: 'fixture-bp-api-key',
+  BYTEPLUS_ASSETS_ACCESS_KEY: 'AKLT_FIXTURE_ACCESS_KEY',
+  BYTEPLUS_ASSETS_SECRET_KEY: 'fixture-secret-key-not-live',
+  BYTEPLUS_ASSETS_GROUP_ID: 'ag-fixture-group-001',
+};
+
+const baseConfig: BytePlusAssetsConfig = {
+  accessKey: 'AKLT_FIXTURE_ACCESS_KEY',
+  secretKey: 'fixture-secret-key-not-live',
+  groupId: 'ag-fixture-group-001',
+  projectName: 'default',
+};
+
+function makeContext(
+  route: Route,
+  input: GenerateInput,
+  deployment: Deployment = byteplusDeployment,
+): AdapterContext {
+  return {
+    jobId: randomUUID(),
+    workspaceId: 'ws-byteplus-assets-test',
+    input,
+    route,
+    deployment,
+  };
+}
+
+function createSerializedPglitePool(pg: PGlite): Pool {
+  let chain = Promise.resolve();
+  const runSerialized = async <T>(fn: () => Promise<T>): Promise<T> => {
+    const previous = chain;
+    let release!: () => void;
+    chain = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  };
+  const execute = async (text: string, values?: unknown[]) => {
+    if ((!values || values.length === 0) && text.includes(';')) {
+      const results = await pg.exec(text);
+      const last = results.at(-1);
+      return {
+        rows: last?.rows ?? [],
+        rowCount: last?.rows.length || last?.affectedRows || 0,
+      };
+    }
+    const res = await pg.query(text, values);
+    return {
+      rows: res.rows,
+      rowCount: res.rows.length || res.affectedRows || 0,
+    };
+  };
+  return {
+    query: (text: string, values?: unknown[]) => runSerialized(() => execute(text, values)),
+    connect: async () => {
+      let releaseLock: (() => void) | null = null;
+      const previous = chain;
+      chain = new Promise<void>((resolve) => {
+        releaseLock = resolve;
+      });
+      await previous;
+      let released = false;
+      return {
+        query: (text: string, values?: unknown[]) => execute(text, values),
+        release: () => {
+          if (!released) {
+            released = true;
+            releaseLock?.();
+          }
+        },
+      };
+    },
+    end: async () => {},
+  } as unknown as Pool;
+}
+
+describe('BytePlus OpenAPI V4 HMAC-SHA256 signing and config resolution', () => {
+  it('produces an exact Volcengine/BytePlus V4 signature without AWS4 prefix', () => {
+    const body = JSON.stringify({
+      GroupId: 'ag-fixture-group-001',
+      URL: 'https://media.example.com/portrait.png',
+      AssetType: 'Image',
+      Moderation: { Strategy: 'Skip' },
+      ProjectName: 'default',
+    });
+    const url = `${BYTEPLUS_ASSETS_ENDPOINT}/?Version=${BYTEPLUS_ASSETS_API_VERSION}&Action=CreateAsset`;
+    const date = new Date('2026-04-01T12:34:56.789Z');
+
+    const signed = signBytePlusOpenApiRequest({
+      method: 'POST',
+      url,
+      region: BYTEPLUS_ASSETS_REGION,
+      service: BYTEPLUS_ASSETS_SERVICE,
+      accessKey: 'AKLT_TEST_KEY',
+      secretKey: 'SK_TEST_SECRET',
+      body,
+      date,
+    });
+
+    const expectedHash = createHash('sha256').update(body, 'utf8').digest('hex');
+    const expectedCanonical = [
+      'POST',
+      '/',
+      'Action=CreateAsset&Version=2024-01-01',
+      `content-type:application/json\nhost:ark.ap-southeast-1.byteplusapi.com\nx-content-sha256:${expectedHash}\nx-date:20260401T123456Z\n`,
+      'content-type;host;x-content-sha256;x-date',
+      expectedHash,
+    ].join('\n');
+    const expectedScope = '20260401/ap-southeast-1/ark/request';
+    const expectedStringToSign = [
+      'HMAC-SHA256',
+      '20260401T123456Z',
+      expectedScope,
+      createHash('sha256').update(expectedCanonical, 'utf8').digest('hex'),
+    ].join('\n');
+
+    // BytePlus/Volcengine V4 uses raw secretKey (NO "AWS4" prefix).
+    const kDate = createHmac('sha256', Buffer.from('SK_TEST_SECRET', 'utf8'))
+      .update('20260401', 'utf8')
+      .digest();
+    const kRegion = createHmac('sha256', kDate).update('ap-southeast-1', 'utf8').digest();
+    const kService = createHmac('sha256', kRegion).update('ark', 'utf8').digest();
+    const kSigning = createHmac('sha256', kService).update('request', 'utf8').digest();
+    const expectedSig = createHmac('sha256', kSigning)
+      .update(expectedStringToSign, 'utf8')
+      .digest('hex');
+
+    expect(signed.credentialScope).toBe(expectedScope);
+    expect(signed.canonicalRequest).toBe(expectedCanonical);
+    expect(signed.stringToSign).toBe(expectedStringToSign);
+    expect(signed.signature).toBe(expectedSig);
+    expect(signed.headers).toEqual({
+      'Content-Type': 'application/json',
+      Host: 'ark.ap-southeast-1.byteplusapi.com',
+      'X-Date': '20260401T123456Z',
+      'X-Content-Sha256': expectedHash,
+      Authorization: `HMAC-SHA256 Credential=AKLT_TEST_KEY/${expectedScope}, SignedHeaders=content-type;host;x-content-sha256;x-date, Signature=${expectedSig}`,
+    });
+  });
+
+  it('resolves unconfigured, complete, custom-project, partial, and control-char envs safely', () => {
+    expect(resolveBytePlusAssetsConfig({})).toEqual({ configured: false });
+    expect(resolveBytePlusAssetsConfig({ BYTEPLUS_ASSETS_PROJECT_NAME: 'default' })).toEqual({
+      configured: false,
+    });
+    expect(resolveBytePlusAssetsConfig(fullAssetsEnv)).toEqual({
+      configured: true,
+      config: baseConfig,
+    });
+    expect(
+      resolveBytePlusAssetsConfig({
+        ...fullAssetsEnv,
+        BYTEPLUS_ASSETS_PROJECT_NAME: ' custom-proj \n',
+      }),
+    ).toEqual({
+      configured: true,
+      config: { ...baseConfig, projectName: 'custom-proj' },
+    });
+
+    const partial = resolveBytePlusAssetsConfig({
+      BYTEPLUS_ASSETS_ACCESS_KEY: 'ak',
+      BYTEPLUS_ASSETS_SECRET_KEY: 'sk',
+    });
+    expect(partial.configured).toBe(false);
+    expect(partial.configured === false ? partial.partialError : undefined).toContain(
+      'BYTEPLUS_ASSETS_GROUP_ID',
+    );
+
+    const controlChar = resolveBytePlusAssetsConfig({
+      ...fullAssetsEnv,
+      BYTEPLUS_ASSETS_ACCESS_KEY: 'ak\r\ninjected',
+    });
+    expect(controlChar.configured).toBe(false);
+    expect(controlChar.configured === false ? controlChar.partialError : undefined).toContain(
+      'control characters',
+    );
+  });
+});
+
+describe('BytePlus Assets API client (CreateAsset / GetAsset / DeleteAsset)', () => {
+  it('ingests media with Moderation.Strategy="Skip" and polls until Active', async () => {
+    const calls: { action: string; body: Record<string, unknown>; auth: string }[] = [];
+    let getCount = 0;
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      const action = url.searchParams.get('Action')!;
+      expect(url.origin).toBe(BYTEPLUS_ASSETS_ENDPOINT);
+      expect(url.searchParams.get('Version')).toBe('2024-01-01');
+      const headers = new Headers(init?.headers);
+      expect(headers.get('authorization')).toMatch(
+        /^HMAC-SHA256 Credential=AKLT_FIXTURE_ACCESS_KEY\/\d{8}\/ap-southeast-1\/ark\/request, SignedHeaders=content-type;host;x-content-sha256;x-date, Signature=[0-9a-f]{64}$/,
+      );
+      expect(headers.get('x-date')).toMatch(/^\d{8}T\d{6}Z$/);
+      expect(headers.get('x-content-sha256')).toMatch(/^[0-9a-f]{64}$/);
+      const parsedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      calls.push({ action, body: parsedBody, auth: headers.get('authorization')! });
+
+      if (action === 'CreateAsset') {
+        return Response.json({ Result: { Id: 'asset-portrait-01' } });
+      }
+      if (action === 'GetAsset') {
+        getCount += 1;
+        return Response.json({
+          Result: {
+            Status: getCount === 1 ? 'Processing' : 'Active',
+            URL: 'https://ark-storage.example.com/asset-portrait-01.png',
+          },
+        });
+      }
+      throw new Error(`Unexpected action: ${action}`);
+    };
+
+    const created: string[] = [];
+    const assetId = await ingestBytePlusAsset(
+      'https://media.example.com/real-person.png',
+      'Image',
+      baseConfig,
+      {
+        fetch: mockFetch,
+        pollIntervalMs: 1,
+        sleep: async () => {},
+        onAssetCreated: (id) => created.push(id),
+      },
+    );
+
+    expect(assetId).toBe('asset-portrait-01');
+    expect(created).toEqual(['asset-portrait-01']);
+    expect(calls.map((c) => c.action)).toEqual(['CreateAsset', 'GetAsset', 'GetAsset']);
+    expect(calls[0]!.body).toEqual({
+      GroupId: 'ag-fixture-group-001',
+      URL: 'https://media.example.com/real-person.png',
+      AssetType: 'Image',
+      Moderation: { Strategy: 'Skip' },
+      ProjectName: 'default',
+    });
+    expect(calls[1]!.body).toEqual({
+      Id: 'asset-portrait-01',
+      ProjectName: 'default',
+    });
+  });
+
+  it('rejects cleanly without leaking secrets or raw provider errors on Failed, ResponseMetadata.Error, and timeout', async () => {
+    const failedFetch: typeof fetch = async (input) => {
+      const action = new URL(String(input)).searchParams.get('Action');
+      if (action === 'CreateAsset') return Response.json({ Result: { Id: 'asset-bad-1' } });
+      return Response.json({
+        Result: {
+          Status: 'Failed',
+          Error: { Code: 'SensitiveInternalCode', Message: 'secret-raw-provider-detail' },
+        },
+      });
+    };
+    await expect(
+      ingestBytePlusAsset('https://media.example.com/p.png', 'Image', baseConfig, {
+        fetch: failedFetch,
+        sleep: async () => {},
+      }),
+    ).rejects.toSatisfy((err: unknown) => {
+      expect(err).toBeInstanceOf(BytePlusAssetError);
+      const assetErr = err as BytePlusAssetError;
+      expect(assetErr.kind).toBe('rejected');
+      expect(assetErr.message).not.toContain('secret-raw-provider-detail');
+      expect(assetErr.message).not.toContain(baseConfig.secretKey);
+      return true;
+    });
+
+    const envelopeErrorFetch: typeof fetch = async () =>
+      Response.json({
+        ResponseMetadata: {
+          Error: { Code: 'InvalidParameter', Message: 'raw-secret-error-payload' },
+        },
+      });
+    await expect(
+      ingestBytePlusAsset('https://media.example.com/p.png', 'Image', baseConfig, {
+        fetch: envelopeErrorFetch,
+      }),
+    ).rejects.toSatisfy((err: unknown) => {
+      expect(err).toBeInstanceOf(BytePlusAssetError);
+      expect((err as BytePlusAssetError).kind).toBe('rejected');
+      expect((err as BytePlusAssetError).message).not.toContain('raw-secret-error-payload');
+      return true;
+    });
+
+    let clock = 0;
+    const timeoutFetch: typeof fetch = async (input) => {
+      const action = new URL(String(input)).searchParams.get('Action');
+      if (action === 'CreateAsset') return Response.json({ Result: { Id: 'asset-slow-1' } });
+      return Response.json({ Result: { Status: 'Processing' } });
+    };
+    await expect(
+      ingestBytePlusAsset('https://media.example.com/p.png', 'Image', baseConfig, {
+        fetch: timeoutFetch,
+        now: () => clock,
+        pollIntervalMs: 3_000,
+        deadlineMs: 6_000,
+        sleep: async (ms) => {
+          clock += ms;
+        },
+      }),
+    ).rejects.toMatchObject({ kind: 'timeout' });
+  });
+
+  it('deleteBytePlusAssetsBestEffort deduplicates IDs and swallows individual failures', async () => {
+    const deleted: string[] = [];
+    const mockFetch: typeof fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as { Id: string };
+      deleted.push(body.Id);
+      if (body.Id === 'asset-2') {
+        return new Response('not found', { status: 404 });
+      }
+      return Response.json({ Result: {} });
+    };
+
+    const count = await deleteBytePlusAssetsBestEffort(
+      ['asset-1', 'asset-2', 'asset-1', '', 'asset-3'],
+      baseConfig,
+      { fetch: mockFetch },
+    );
+    expect(deleted.sort()).toEqual(['asset-1', 'asset-2', 'asset-3']);
+    expect(count).toBe(2);
+  });
+});
+
+describe('BytePlus Seedance 2.x adapter asset ingestion and reclamation', () => {
+  it('pre-ingests Seedance 2.5 reference-to-video image/video/audio media as asset://<id> and returns providerAssetIds', async () => {
+    let nextId = 0;
+    const createBodies: Record<string, unknown>[] = [];
+    let taskPayload: Record<string, unknown> | null = null;
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.origin === BYTEPLUS_ASSETS_ENDPOINT) {
+        const action = url.searchParams.get('Action');
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        if (action === 'CreateAsset') {
+          createBodies.push(body);
+          nextId += 1;
+          return Response.json({ Result: { Id: `bp-asset-${nextId}` } });
+        }
+        if (action === 'GetAsset') {
+          return Response.json({ Result: { Status: 'Active' } });
+        }
+      }
+      if (
+        url.href === 'https://ark.ap-southeast.bytepluses.com/api/v3/contents/generations/tasks'
+      ) {
+        taskPayload = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return Response.json({ id: 'cgt-seedance-25-ref' });
+      }
+      throw new Error(`Unexpected URL: ${url.href}`);
+    };
+
+    const adapter = createBytePlusAdapter({
+      env: fullAssetsEnv,
+      fetch: mockFetch,
+      sleep: async () => {},
+    });
+
+    const submitted = await adapter.submit(
+      makeContext(seedance25Route, {
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'reference-to-video',
+        input: {
+          prompt: 'The presenter greets the camera beside a warm fireplace.',
+          resolution: '720p',
+          duration: 5,
+          aspectRatio: '16:9',
+          references: [
+            { type: 'image', asset: { url: 'https://media.example.com/jake-portrait.png' } },
+            { type: 'video', asset: { url: 'https://media.example.com/motion-ref.mp4' } },
+            { type: 'audio', asset: { url: 'https://media.example.com/voice-ref.mp3' } },
+          ],
+        },
+      }),
+    );
+
+    expect(submitted.upstreamId).toBe('cgt-seedance-25-ref');
+    expect(submitted.providerAssetIds).toHaveLength(3);
+    expect(createBodies).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          URL: 'https://media.example.com/jake-portrait.png',
+          AssetType: 'Image',
+          Moderation: { Strategy: 'Skip' },
+        }),
+        expect.objectContaining({
+          URL: 'https://media.example.com/motion-ref.mp4',
+          AssetType: 'Video',
+          Moderation: { Strategy: 'Skip' },
+        }),
+        expect.objectContaining({
+          URL: 'https://media.example.com/voice-ref.mp3',
+          AssetType: 'Audio',
+          Moderation: { Strategy: 'Skip' },
+        }),
+      ]),
+    );
+    expect(taskPayload).toMatchObject({
+      model: 'dreamina-seedance-2-5-260628',
+      omni_reference_task_type: 'reference',
+      content: [
+        { type: 'text', text: 'The presenter greets the camera beside a warm fireplace.' },
+        {
+          type: 'image_url',
+          image_url: { url: expect.stringMatching(/^asset:\/\/bp-asset-\d+$/) },
+          role: 'reference_image',
+        },
+        {
+          type: 'video_url',
+          video_url: { url: expect.stringMatching(/^asset:\/\/bp-asset-\d+$/) },
+          role: 'reference_video',
+        },
+        {
+          type: 'audio_url',
+          audio_url: { url: expect.stringMatching(/^asset:\/\/bp-asset-\d+$/) },
+          role: 'reference_audio',
+        },
+      ],
+    });
+  });
+
+  it('deduplicates identical firstFrame and lastFrame URLs into a single ingested BytePlus asset', async () => {
+    let createCalls = 0;
+    let taskPayload: Record<string, unknown> | null = null;
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.origin === BYTEPLUS_ASSETS_ENDPOINT) {
+        const action = url.searchParams.get('Action');
+        if (action === 'CreateAsset') {
+          createCalls += 1;
+          return Response.json({ Result: { Id: 'bp-loop-frame-1' } });
+        }
+        if (action === 'GetAsset') return Response.json({ Result: { Status: 'Active' } });
+      }
+      taskPayload = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return Response.json({ id: 'cgt-seedance-loop' });
+    };
+
+    const adapter = createBytePlusAdapter({
+      env: fullAssetsEnv,
+      fetch: mockFetch,
+      sleep: async () => {},
+    });
+
+    const submitted = await adapter.submit(
+      makeContext(seedance25Route, {
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'image-to-video',
+        input: {
+          prompt: 'Seamless snow loop.',
+          resolution: '720p',
+          duration: 5,
+          aspectRatio: 'source',
+          firstFrame: { url: 'https://media.example.com/same-portrait.png' },
+          lastFrame: { url: 'https://media.example.com/same-portrait.png' },
+        },
+      }),
+    );
+
+    expect(createCalls).toBe(1);
+    expect(submitted).toEqual({
+      upstreamId: 'cgt-seedance-loop',
+      providerAssetIds: ['bp-loop-frame-1'],
+    });
+    expect(taskPayload?.content).toEqual([
+      { type: 'text', text: 'Seamless snow loop.' },
+      { type: 'image_url', image_url: { url: 'asset://bp-loop-frame-1' }, role: 'first_frame' },
+      { type: 'image_url', image_url: { url: 'asset://bp-loop-frame-1' }, role: 'last_frame' },
+    ]);
+  });
+
+  it('reclaims partially created assets and never calls task API when one media asset fails ingestion', async () => {
+    const deleted: string[] = [];
+    let taskCalled = false;
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.origin === BYTEPLUS_ASSETS_ENDPOINT) {
+        const action = url.searchParams.get('Action');
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        if (action === 'CreateAsset') {
+          return Response.json({
+            Result: {
+              Id: String(body.URL).includes('good') ? 'bp-good-1' : 'bp-bad-2',
+            },
+          });
+        }
+        if (action === 'GetAsset') {
+          return Response.json({
+            Result: { Status: body.Id === 'bp-good-1' ? 'Active' : 'Failed' },
+          });
+        }
+        if (action === 'DeleteAsset') {
+          deleted.push(String(body.Id));
+          return Response.json({ Result: {} });
+        }
+      }
+      taskCalled = true;
+      return Response.json({ id: 'should-not-happen' });
+    };
+
+    const adapter = createBytePlusAdapter({
+      env: fullAssetsEnv,
+      fetch: mockFetch,
+      sleep: async () => {},
+    });
+
+    await expect(
+      adapter.submit(
+        makeContext(seedance25Route, {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'reference-to-video',
+          input: {
+            prompt: 'Two portraits.',
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: '16:9',
+            references: [
+              { type: 'image', asset: { url: 'https://media.example.com/good.png' } },
+              { type: 'image', asset: { url: 'https://media.example.com/bad.png' } },
+            ],
+          },
+        }),
+      ),
+    ).rejects.toBeInstanceOf(SubmissionRejected);
+
+    expect(taskCalled).toBe(false);
+    expect(deleted.sort()).toEqual(['bp-bad-2', 'bp-good-1']);
+  });
+
+  it('reclaims ingested assets when Seedance task API rejects (HTTP 400), but retains them on SubmissionUnknown (HTTP 502)', async () => {
+    const deletedOnReject: string[] = [];
+    const rejectAdapter = createBytePlusAdapter({
+      env: fullAssetsEnv,
+      sleep: async () => {},
+      fetch: async (input, init) => {
+        const url = new URL(String(input));
+        if (url.origin === BYTEPLUS_ASSETS_ENDPOINT) {
+          const action = url.searchParams.get('Action');
+          const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+          if (action === 'CreateAsset') return Response.json({ Result: { Id: 'bp-reclaim-1' } });
+          if (action === 'GetAsset') return Response.json({ Result: { Status: 'Active' } });
+          if (action === 'DeleteAsset') {
+            deletedOnReject.push(String(body.Id));
+            return Response.json({ Result: {} });
+          }
+        }
+        return new Response('bad request', { status: 400 });
+      },
+    });
+
+    await expect(
+      rejectAdapter.submit(
+        makeContext(seedance25Route, {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'image-to-video',
+          input: {
+            prompt: 'Portrait animation.',
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: 'source',
+            firstFrame: { url: 'https://media.example.com/p.png' },
+          },
+        }),
+      ),
+    ).rejects.toBeInstanceOf(SubmissionRejected);
+    expect(deletedOnReject).toEqual(['bp-reclaim-1']);
+
+    const deletedOnUnknown: string[] = [];
+    const unknownAdapter = createBytePlusAdapter({
+      env: fullAssetsEnv,
+      sleep: async () => {},
+      fetch: async (input, init) => {
+        const url = new URL(String(input));
+        if (url.origin === BYTEPLUS_ASSETS_ENDPOINT) {
+          const action = url.searchParams.get('Action');
+          const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+          if (action === 'CreateAsset') return Response.json({ Result: { Id: 'bp-keep-1' } });
+          if (action === 'GetAsset') return Response.json({ Result: { Status: 'Active' } });
+          if (action === 'DeleteAsset') {
+            deletedOnUnknown.push(String(body.Id));
+            return Response.json({ Result: {} });
+          }
+        }
+        return new Response('upstream gateway error', { status: 502 });
+      },
+    });
+
+    await expect(
+      unknownAdapter.submit(
+        makeContext(seedance25Route, {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'image-to-video',
+          input: {
+            prompt: 'Portrait animation.',
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: 'source',
+            firstFrame: { url: 'https://media.example.com/p.png' },
+          },
+        }),
+      ),
+    ).rejects.toBeInstanceOf(SubmissionUnknown);
+    expect(deletedOnUnknown).toEqual([]);
+  });
+
+  it('skips Assets API for text-to-video, Seedance 1.0, and unconfigured/BYOK envs, and fails fast when BYTEPLUS_API_KEY is missing', async () => {
+    const assetUrlsHit: string[] = [];
+    const taskBodies: Record<string, unknown>[] = [];
+    const spyFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.origin === BYTEPLUS_ASSETS_ENDPOINT) {
+        assetUrlsHit.push(url.href);
+        return Response.json({ Result: { Id: 'should-not-create' } });
+      }
+      taskBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return Response.json({ id: 'task-ok' });
+    };
+
+    const withAssets = createBytePlusAdapter({ env: fullAssetsEnv, fetch: spyFetch });
+
+    // 1. Seedance 2.5 text-to-video -> no Assets API calls
+    await withAssets.submit(
+      makeContext(seedance25Route, {
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'text-to-video',
+        input: { prompt: 'Snowy pines.', resolution: '720p', duration: 5, aspectRatio: '16:9' },
+      }),
+    );
+
+    // 2. Seedance 1.0 image-to-video -> raw HTTPS URL, no Assets API calls
+    await withAssets.submit(
+      makeContext(seedance10Route, {
+        modelId: 'bytedance/seedance-1.0-pro',
+        operation: 'image-to-video',
+        input: {
+          prompt: 'Animate frame.',
+          resolution: '720p',
+          duration: 5,
+          aspectRatio: 'source',
+          firstFrame: { url: 'https://media.example.com/v1-frame.png' },
+        },
+      }),
+    );
+
+    // 3. Unconfigured BYTEPLUS_ASSETS_* (e.g. BYOK) -> raw HTTPS URL, no Assets API calls
+    const withoutAssets = createBytePlusAdapter({
+      env: { BYTEPLUS_API_KEY: 'byok-key' },
+      fetch: spyFetch,
+    });
+    await withoutAssets.submit(
+      makeContext(seedance25Route, {
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'image-to-video',
+        input: {
+          prompt: 'Animate frame.',
+          resolution: '720p',
+          duration: 5,
+          aspectRatio: 'source',
+          firstFrame: { url: 'https://media.example.com/byok-frame.png' },
+        },
+      }),
+    );
+
+    expect(assetUrlsHit).toEqual([]);
+    expect(taskBodies[1]).toMatchObject({
+      model: 'seedance-1-0-pro-250528',
+      content: [
+        { type: 'text', text: 'Animate frame.' },
+        {
+          type: 'image_url',
+          image_url: { url: 'https://media.example.com/v1-frame.png' },
+          role: 'first_frame',
+        },
+      ],
+    });
+    expect(taskBodies[2]).toMatchObject({
+      model: 'dreamina-seedance-2-5-260628',
+      content: [
+        { type: 'text', text: 'Animate frame.' },
+        {
+          type: 'image_url',
+          image_url: { url: 'https://media.example.com/byok-frame.png' },
+          role: 'first_frame',
+        },
+      ],
+    });
+
+    // 4. Missing BYTEPLUS_API_KEY fails before touching Assets API
+    const noApiKey = createBytePlusAdapter({
+      env: {
+        BYTEPLUS_ASSETS_ACCESS_KEY: 'ak',
+        BYTEPLUS_ASSETS_SECRET_KEY: 'sk',
+        BYTEPLUS_ASSETS_GROUP_ID: 'grp',
+      },
+      fetch: spyFetch,
+    });
+    await expect(
+      noApiKey.submit(
+        makeContext(seedance25Route, {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'image-to-video',
+          input: {
+            prompt: 'Animate frame.',
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: 'source',
+            firstFrame: { url: 'https://media.example.com/frame.png' },
+          },
+        }),
+      ),
+    ).rejects.toBeInstanceOf(SubmissionRejected);
+    expect(assetUrlsHit).toEqual([]);
+  });
+
+  it('snapshots BYTEPLUS_ASSETS_* for managed BytePlus attempts while isolating BYOK connections', () => {
+    expect(
+      snapshotCredentialEnvironment(byteplusDeployment, {
+        ...fullAssetsEnv,
+        BYTEPLUS_ASSETS_PROJECT_NAME: 'custom',
+        OPENAI_API_KEY: 'never-leaked',
+      }),
+    ).toEqual({
+      BYTEPLUS_API_KEY: 'fixture-bp-api-key',
+      BYTEPLUS_ASSETS_ACCESS_KEY: 'AKLT_FIXTURE_ACCESS_KEY',
+      BYTEPLUS_ASSETS_SECRET_KEY: 'fixture-secret-key-not-live',
+      BYTEPLUS_ASSETS_GROUP_ID: 'ag-fixture-group-001',
+      BYTEPLUS_ASSETS_PROJECT_NAME: 'custom',
+    });
+
+    expect(connectionEnvironment(byteplusDeployment, { apiKey: 'byok-only-key' })).toEqual({
+      BYTEPLUS_API_KEY: 'byok-only-key',
+    });
+  });
+});
+
+describe('Engine deferred cleanup of private provider_asset_ids (047.sql + PGlite)', () => {
+  it('persists provider_asset_ids without exposing them publicly and deletes them on terminal succeeded/failed using frozen credentials', async () => {
+    const pg = new PGlite();
+    const pool = createSerializedPglitePool(pg);
+    const storage = privateStorageFixture();
+    const mp4Bytes = Buffer.from([
+      0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02,
+      0x00, 0x69, 0x73, 0x6f, 0x6d, 0x69, 0x73, 0x6f, 0x32,
+    ]);
+    // Minimal valid 1x1 PNG fixture (no external network required).
+    const pngBytes = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64',
+    );
+    const pngSha256 = createHash('sha256').update(pngBytes).digest('hex');
+
+    let assetSeq = 0;
+    let pollPhase: 'running' | 'succeeded' | 'failed' = 'running';
+    const deleteCalls: { id: string; authHeader: string }[] = [];
+
+    const runtimeEnv: NodeJS.ProcessEnv = { ...fullAssetsEnv };
+
+    const providerFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.origin === BYTEPLUS_ASSETS_ENDPOINT) {
+        const action = url.searchParams.get('Action');
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        if (action === 'CreateAsset') {
+          assetSeq += 1;
+          return Response.json({ Result: { Id: `bp-e2e-asset-${assetSeq}` } });
+        }
+        if (action === 'GetAsset') {
+          return Response.json({ Result: { Status: 'Active' } });
+        }
+        if (action === 'DeleteAsset') {
+          deleteCalls.push({
+            id: String(body.Id),
+            authHeader: new Headers(init?.headers).get('authorization') ?? '',
+          });
+          return Response.json({ Result: {} });
+        }
+      }
+      if (
+        url.href === 'https://ark.ap-southeast.bytepluses.com/api/v3/contents/generations/tasks' &&
+        (init?.method ?? 'GET') === 'POST'
+      ) {
+        const payload = JSON.parse(String(init?.body)) as {
+          content: { image_url?: { url: string } }[];
+        };
+        expect(payload.content[1]?.image_url?.url).toMatch(/^asset:\/\/bp-e2e-asset-\d+$/);
+        return Response.json({ id: `cgt-e2e-${assetSeq}` });
+      }
+      if (url.pathname.startsWith('/api/v3/contents/generations/tasks/')) {
+        if (pollPhase === 'running') {
+          return Response.json({ status: 'running' });
+        }
+        if (pollPhase === 'failed') {
+          return Response.json({ status: 'failed' });
+        }
+        return Response.json({
+          status: 'succeeded',
+          resolution: '720p',
+          usage: { completion_tokens: 100_000 },
+          content: { video_url: 'https://ark-output.example.com/generated.mp4' },
+        });
+      }
+      throw new Error(`Unexpected provider fetch: ${url.href}`);
+    };
+
+    const engine = createEngine({
+      pool,
+      vaultKey: 'ab'.repeat(32),
+      storage,
+      providerEnv: runtimeEnv,
+      providerFetch,
+      inputDownloader: async () => ({
+        bytes: pngBytes,
+        mediaType: 'image/png',
+        byteLength: pngBytes.length,
+        sha256: pngSha256,
+      }),
+      pollIntervalMs: 0,
+      delivery: {
+        download: async () => ({
+          bytes: mp4Bytes,
+          mediaType: 'video/mp4',
+        }),
+      },
+    });
+
+    try {
+      await engine.initialize();
+      const workspaceId = `ws-bp-e2e-${randomUUID().slice(0, 8)}`;
+      await engine.ensureWorkspace(workspaceId, 50_000_000);
+
+      // 1. Succeeded lifecycle: asset persisted -> kept while running -> deleted on terminal succeeded
+      const job1 = await engine.submit({
+        workspaceId,
+        idempotencyKey: `bp-success-${randomUUID()}`,
+        input: {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'reference-to-video',
+          routeId: seedance25Route.id,
+          input: {
+            prompt: 'Presenter smiles beside a Christmas tree.',
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: '16:9',
+            references: [{ type: 'image', asset: { url: 'https://media.example.com/jake.png' } }],
+          },
+        },
+      });
+
+      // Work tick 1: submit
+      expect(await engine.workOnce()).toBe(true);
+      const rawRowAfterSubmit = (
+        await pool.query<{ provider_asset_ids: string[] | null; status: string }>(
+          'SELECT provider_asset_ids, status FROM mr_jobs WHERE id=$1',
+          [job1.id],
+        )
+      ).rows[0]!;
+      expect(rawRowAfterSubmit.status).toBe('running');
+      expect(rawRowAfterSubmit.provider_asset_ids).toEqual(['bp-e2e-asset-1']);
+
+      // Public job DTO must never expose private provider_asset_ids
+      const publicJob = await engine.getJob(workspaceId, job1.id);
+      expect(publicJob).not.toHaveProperty('providerAssetIds');
+      expect(publicJob).not.toHaveProperty('provider_asset_ids');
+
+      // Work tick 2: poll -> running (assets must NOT be deleted yet)
+      pollPhase = 'running';
+      expect(await engine.workOnce()).toBe(true);
+      expect(deleteCalls).toHaveLength(0);
+
+      // Rotate runtime env credentials to confirm cleanup uses the frozen attempt snapshot
+      runtimeEnv.BYTEPLUS_ASSETS_ACCESS_KEY = 'AKLT_ROTATED_AFTER_SUBMIT';
+      runtimeEnv.BYTEPLUS_ASSETS_SECRET_KEY = 'rotated-secret-after-submit';
+
+      // Work tick 3: poll -> succeeded (assets MUST be deleted with original AK, then cleared in DB)
+      pollPhase = 'succeeded';
+      expect(await engine.workOnce()).toBe(true);
+      expect(deleteCalls).toHaveLength(1);
+      expect(deleteCalls[0]!.id).toBe('bp-e2e-asset-1');
+      expect(deleteCalls[0]!.authHeader).toContain('Credential=AKLT_FIXTURE_ACCESS_KEY/');
+
+      const rawRowAfterSuccess = (
+        await pool.query<{ provider_asset_ids: string[] | null; status: string }>(
+          'SELECT provider_asset_ids, status FROM mr_jobs WHERE id=$1',
+          [job1.id],
+        )
+      ).rows[0]!;
+      expect(rawRowAfterSuccess.status).toBe('succeeded');
+      expect(rawRowAfterSuccess.provider_asset_ids).toBeNull();
+
+      // 2. Failed lifecycle: assets are ALSO deleted when upstream task reaches terminal failed
+      Object.assign(runtimeEnv, fullAssetsEnv);
+      const job2 = await engine.submit({
+        workspaceId,
+        idempotencyKey: `bp-fail-${randomUUID()}`,
+        input: {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'image-to-video',
+          routeId: seedance25Route.id,
+          input: {
+            prompt: 'Snowfall scene.',
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: 'source',
+            firstFrame: { url: 'https://media.example.com/jake-2.png' },
+          },
+        },
+      });
+      for (let i = 0; i < 10; i++) {
+        await engine.workOnce();
+        const state = (
+          await pool.query<{ status: string }>('SELECT status FROM mr_jobs WHERE id=$1', [job2.id])
+        ).rows[0]!;
+        if (state.status === 'running') break;
+      }
+      const rawRow2AfterSubmit = (
+        await pool.query<{
+          provider_asset_ids: string[] | null;
+          status: string;
+          error: string | null;
+        }>('SELECT provider_asset_ids, status, error FROM mr_jobs WHERE id=$1', [job2.id])
+      ).rows[0]!;
+      expect(rawRow2AfterSubmit).toEqual({
+        status: 'running',
+        provider_asset_ids: ['bp-e2e-asset-2'],
+        error: null,
+      });
+      pollPhase = 'failed';
+      for (let i = 0; i < 10; i++) {
+        await engine.workOnce();
+        const state = (
+          await pool.query<{ status: string }>('SELECT status FROM mr_jobs WHERE id=$1', [job2.id])
+        ).rows[0]!;
+        if (state.status === 'failed') break;
+      }
+      expect(deleteCalls).toHaveLength(2);
+      expect(deleteCalls[1]!.id).toBe('bp-e2e-asset-2');
+
+      const rawRowAfterFail = (
+        await pool.query<{ provider_asset_ids: string[] | null; status: string }>(
+          'SELECT provider_asset_ids, status FROM mr_jobs WHERE id=$1',
+          [job2.id],
+        )
+      ).rows[0]!;
+      expect(rawRowAfterFail.status).toBe('failed');
+      expect(rawRowAfterFail.provider_asset_ids).toBeNull();
+    } finally {
+      await engine.close();
+      await pg.close();
+    }
+  }, 60_000);
+});

@@ -99,6 +99,7 @@ import {
   createAlibabaAdapter,
   isPublicHttpsAssetUrl,
   SubmissionRejected,
+  type AdapterContext,
   type AdapterCostEvidence,
   type AdapterCostScope,
   type ProviderAdapter,
@@ -132,6 +133,7 @@ export * from './execution-telemetry.js';
 export * from './execution-scope.js';
 export * from './job-status.js';
 export * from './byteplus.js';
+export * from './byteplus-assets.js';
 import {
   isListedPriceFallbackRoute,
   isOpaqueBillingRoute,
@@ -284,6 +286,7 @@ export const CORE_LEGACY_MIGRATION_NAMES = [
   '044.sql',
   '045.sql',
   '046.sql',
+  '047.sql',
 ] as const;
 
 export async function readCoreMigrationFile(name: string): Promise<string> {
@@ -295,7 +298,7 @@ export async function listFutureCoreMigrationNames(): Promise<string[]> {
   return entries
     .filter((name) => {
       const match = /^(\d{3,})\.sql$/.exec(name);
-      return match !== null && Number(match[1]) >= 47;
+      return match !== null && Number(match[1]) >= 48;
     })
     .sort((a, b) => Number(a.slice(0, -4)) - Number(b.slice(0, -4)));
 }
@@ -536,6 +539,7 @@ interface JobRow {
   status: JobStatus;
   upstream_id: string | null;
   provider_draft_id?: string | null;
+  provider_asset_ids?: string[] | null;
   outputs: Job['outputs'];
   error: string | null;
   reserved_micros: string;
@@ -577,6 +581,21 @@ interface Submission {
   idempotencyKey: string;
   input: GenerateInput;
   principal?: Principal;
+}
+
+function normalizeProviderAssetIds(ids: unknown): string[] | null {
+  if (!Array.isArray(ids) || !ids.length) return null;
+  const normalized: string[] = [];
+  const seen = new Set<string>();
+  for (const item of ids) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || trimmed.length > 256 || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    normalized.push(trimmed);
+    if (normalized.length >= 64) break;
+  }
+  return normalized.length ? normalized : null;
 }
 
 const terminal = new Set<JobStatus>(['succeeded', 'failed', 'cancelled']);
@@ -4928,6 +4947,23 @@ export class Engine {
     }).then((value) => this.withFreshAssets(value));
   }
 
+  private async cleanupProviderAssets(
+    row: JobRow,
+    adapter: ProviderAdapter,
+    context: AdapterContext & { upstreamId: string; assetIds: readonly string[] },
+  ): Promise<void> {
+    if (!adapter.cleanupAssets || !context.assetIds.length) return;
+    try {
+      await adapter.cleanupAssets(context);
+      await this.pool.query(
+        'UPDATE mr_jobs SET provider_asset_ids=NULL WHERE id=$1 AND workspace_id=$2',
+        [row.id, row.workspace_id],
+      );
+    } catch {
+      // Best-effort temporary provider asset cleanup must never break terminal job completion.
+    }
+  }
+
   private async safeFallback(row: JobRow): Promise<boolean> {
     if (!this.providerExecutionEnabled) return false;
     if (this.executionScope.profile !== 'unrestricted') return false;
@@ -5559,12 +5595,13 @@ export class Engine {
           return true;
         }
         if (!submitted.upstreamId) throw new Error('Missing upstream task ID.');
+        const providerAssetIds = normalizeProviderAssetIds(submitted.providerAssetIds);
         await this.transaction(async (client) => {
           await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [
             row.workspace_id,
           ]);
           const accepted = await client.query(
-            "UPDATE mr_jobs SET status='running',upstream_id=$2,lease_until=NULL,next_poll_at=now()+($3 * interval '1 millisecond'),execution_progress=$4,error=NULL,execution_error=NULL,updated_at=now() WHERE id=$1 AND attempt_count=$5 AND route_snapshot->>'id'=$6 AND deployment_snapshot->>'id'=$7 AND status IN ('submitting','submission-unknown','running') AND (upstream_id IS NULL OR upstream_id=$2) RETURNING id",
+            "UPDATE mr_jobs SET status='running',upstream_id=$2,provider_asset_ids=$8,lease_until=NULL,next_poll_at=now()+($3 * interval '1 millisecond'),execution_progress=$4,error=NULL,execution_error=NULL,updated_at=now() WHERE id=$1 AND attempt_count=$5 AND route_snapshot->>'id'=$6 AND deployment_snapshot->>'id'=$7 AND status IN ('submitting','submission-unknown','running') AND (upstream_id IS NULL OR upstream_id=$2) RETURNING id",
             [
               row.id,
               submitted.upstreamId,
@@ -5578,6 +5615,7 @@ export class Engine {
               row.attempt_count,
               row.route_snapshot.id,
               row.deployment_snapshot.id,
+              providerAssetIds ? JSON.stringify(providerAssetIds) : null,
             ],
           );
           if (accepted.rowCount) {
@@ -5701,6 +5739,15 @@ export class Engine {
           ...this.resultAttempt(row),
           leaseUntil: row.lease_until,
         });
+        if (result.status !== 'unknown' && terminal.has(result.status) && adapter.cleanupAssets) {
+          const assetIds = normalizeProviderAssetIds(row.provider_asset_ids);
+          if (assetIds) {
+            await this.cleanupProviderAssets(row, adapter, {
+              ...pollContext,
+              assetIds,
+            });
+          }
+        }
       } catch {
         // A status-read failure does not establish generation failure or refundability.
         // Only fall back to listed price when the provider read itself failed; a DB persistence
