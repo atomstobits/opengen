@@ -1,6 +1,21 @@
 import { describe, expect, it, vi } from 'vitest';
-import { EngineError } from '@media-router/engine';
-import { workServerOnce } from '../apps/server/src/worker-turn.js';
+import {
+  DEFAULT_PROVIDER_MAX_ACTIVE,
+  DEFAULT_WORKSPACE_MAX_ACTIVE,
+  EngineError,
+  PROGRESSIVE_POLL_FAST_MS,
+  PROGRESSIVE_POLL_MEDIUM_MS,
+  PROGRESSIVE_POLL_SLOW_MS,
+  progressivePollDelayMs,
+} from '@media-router/engine';
+import {
+  DEFAULT_WORKER_CONCURRENCY,
+  DEFAULT_WORKER_IDLE_MS,
+  DEFAULT_WORKER_MAINTENANCE_MS,
+  readWorkerLoopConfiguration,
+  runWorkerLoop,
+  workServerOnce,
+} from '../apps/server/src/worker-turn.js';
 
 function fixture(generation: () => Promise<unknown> = async () => false) {
   const calls: string[] = [];
@@ -98,5 +113,177 @@ describe('worker turn maintenance while generation is scope-gated', () => {
     });
     await expect(workServerOnce(f.engine, f.billing)).rejects.toBe(failure);
     expect(f.calls).toEqual(['generation', 'events']);
+  });
+});
+
+describe('concurrent drain-while-busy worker loop and polling defaults', () => {
+  it('reads worker loop configuration with safe defaults and rejects invalid values', () => {
+    expect(readWorkerLoopConfiguration({})).toEqual({
+      concurrency: DEFAULT_WORKER_CONCURRENCY,
+      idleDelayMs: DEFAULT_WORKER_IDLE_MS,
+      maintenanceIntervalMs: DEFAULT_WORKER_MAINTENANCE_MS,
+    });
+    expect(
+      readWorkerLoopConfiguration({
+        OPENGEN_WORKER_CONCURRENCY: '',
+        OPENGEN_WORKER_IDLE_MS: '   ',
+        OPENGEN_WORKER_MAINTENANCE_MS: '',
+      }),
+    ).toEqual({
+      concurrency: DEFAULT_WORKER_CONCURRENCY,
+      idleDelayMs: DEFAULT_WORKER_IDLE_MS,
+      maintenanceIntervalMs: DEFAULT_WORKER_MAINTENANCE_MS,
+    });
+    expect(
+      readWorkerLoopConfiguration({
+        OPENGEN_WORKER_CONCURRENCY: '6',
+        OPENGEN_WORKER_IDLE_MS: '250',
+        OPENGEN_WORKER_MAINTENANCE_MS: '1500',
+      }),
+    ).toEqual({ concurrency: 6, idleDelayMs: 250, maintenanceIntervalMs: 1500 });
+    for (const invalidEnv of [
+      { OPENGEN_WORKER_CONCURRENCY: '0' },
+      { OPENGEN_WORKER_CONCURRENCY: '17' },
+      { OPENGEN_WORKER_CONCURRENCY: 'fast' },
+      { OPENGEN_WORKER_IDLE_MS: '10' },
+      { OPENGEN_WORKER_MAINTENANCE_MS: '99' },
+    ]) {
+      expect(() => readWorkerLoopConfiguration(invalidEnv)).toThrow();
+    }
+  });
+
+  it('drains backlog concurrently without sleeping between items and stops promptly on abort', async () => {
+    let remaining = 8;
+    let active = 0;
+    let peakActive = 0;
+    let processed = 0;
+    const controller = new AbortController();
+
+    const engine = {
+      workOnce: vi.fn(async () => {
+        if (remaining <= 0) {
+          controller.abort();
+          return false;
+        }
+        remaining--;
+        active++;
+        peakActive = Math.max(peakActive, active);
+        await new Promise((r) => setTimeout(r, 15));
+        active--;
+        processed++;
+        return true;
+      }),
+      events: {
+        workOnce: vi.fn(async () => false),
+        scanAlerts: vi.fn(async () => undefined),
+      },
+    };
+
+    const started = performance.now();
+    await runWorkerLoop(engine as unknown as Parameters<typeof runWorkerLoop>[0], {
+      signal: controller.signal,
+      concurrency: 4,
+      idleDelayMs: 5_000,
+      maintenanceIntervalMs: 5_000,
+    });
+    const elapsedMs = performance.now() - started;
+
+    expect(processed).toBe(8);
+    expect(peakActive).toBeGreaterThanOrEqual(2);
+    expect(peakActive).toBeLessThanOrEqual(4);
+    // Without draining, 8 items with 5s sleep would take 40s; concurrent drain completes in <1s.
+    expect(elapsedMs).toBeLessThan(1_000);
+    expect(engine.events.scanAlerts).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps maintenance running while generation is scope-gated and reports unexpected errors', async () => {
+    const controller = new AbortController();
+    const errors: unknown[] = [];
+    let genCalls = 0;
+    let alertCalls = 0;
+
+    const engine = {
+      workOnce: vi.fn(async () => {
+        genCalls++;
+        if (genCalls === 1)
+          throw new EngineError('execution_scope_transition_required', 'Paused.', 503);
+        if (genCalls === 2) throw new Error('Transient DB hiccup');
+        return false;
+      }),
+      events: {
+        workOnce: vi.fn(async () => false),
+        scanAlerts: vi.fn(async () => {
+          alertCalls++;
+          if (alertCalls >= 2) controller.abort();
+        }),
+      },
+    };
+
+    await runWorkerLoop(engine as unknown as Parameters<typeof runWorkerLoop>[0], {
+      signal: controller.signal,
+      concurrency: 1,
+      idleDelayMs: 10,
+      maintenanceIntervalMs: 10,
+      onError: (err) => errors.push(err),
+    });
+
+    expect(alertCalls).toBeGreaterThanOrEqual(2);
+    expect(errors).toHaveLength(1);
+    expect((errors[0] as Error).message).toBe('Transient DB hiccup');
+  });
+
+  it('isolates maintenance step failures so webhook errors never starve alerts or billing', async () => {
+    const controller = new AbortController();
+    const errors: unknown[] = [];
+    const calls: string[] = [];
+
+    const engine = {
+      workOnce: vi.fn(async () => false),
+      events: {
+        workOnce: vi.fn(async () => {
+          calls.push('events');
+          throw new Error('Webhook transport timeout');
+        }),
+        scanAlerts: vi.fn(async () => {
+          calls.push('alerts');
+        }),
+      },
+      notificationEmail: {
+        workOnce: vi.fn(async () => {
+          calls.push('notifications');
+          return false;
+        }),
+      },
+    };
+    const billing = {
+      workOnce: vi.fn(async () => {
+        calls.push('billing');
+        controller.abort();
+      }),
+    };
+
+    await runWorkerLoop(engine as unknown as Parameters<typeof runWorkerLoop>[0], {
+      signal: controller.signal,
+      concurrency: 1,
+      idleDelayMs: 50,
+      maintenanceIntervalMs: 50,
+      billing,
+      onError: (err) => errors.push(err),
+    });
+
+    expect(calls).toEqual(['events', 'alerts', 'notifications', 'billing']);
+    expect(errors).toHaveLength(1);
+    expect((errors[0] as Error).message).toBe('Webhook transport timeout');
+  });
+
+  it('applies progressive polling backoff (3s -> 5s -> 10s) and raised workspace default capacity', () => {
+    expect(DEFAULT_WORKSPACE_MAX_ACTIVE).toBe(32);
+    expect(DEFAULT_PROVIDER_MAX_ACTIVE).toBe(8);
+    expect(progressivePollDelayMs(0)).toBe(PROGRESSIVE_POLL_FAST_MS);
+    expect(progressivePollDelayMs(59_999)).toBe(3_000);
+    expect(progressivePollDelayMs(60_000)).toBe(PROGRESSIVE_POLL_MEDIUM_MS);
+    expect(progressivePollDelayMs(179_999)).toBe(5_000);
+    expect(progressivePollDelayMs(180_000)).toBe(PROGRESSIVE_POLL_SLOW_MS);
+    expect(progressivePollDelayMs(600_000)).toBe(10_000);
   });
 });

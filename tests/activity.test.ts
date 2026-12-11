@@ -294,6 +294,94 @@ describe('private compact Activity', () => {
         ).sampleCount,
       ).toBe(0);
     }));
+  it('splits queueLatency, executionLatency, deliveryLatency, and endToEndLatency from mr_attempts and delivery_updated_at', async () =>
+    fixture(async (store, pool, ws) => {
+      await pool.query('ALTER TABLE mr_jobs ADD COLUMN delivery_updated_at timestamptz');
+      const freshStore = new ActivityStore(pool);
+
+      // Job 1: single attempt — queued 10s, executed 20s, delivered 2s after completion (32s E2E)
+      const job1 = await add(pool, ws, {
+        at: '2026-11-04T01:00:00.000Z',
+        status: 'succeeded',
+        settled: 100,
+      });
+      await pool.query(
+        `UPDATE mr_jobs
+            SET attempt_count = 1,
+                delivery_status = 'available',
+                completed_at = '2026-11-04T01:00:30.000Z'::timestamptz,
+                delivery_updated_at = '2026-11-04T01:00:32.000Z'::timestamptz
+          WHERE id = $1`,
+        [job1],
+      );
+      await pool.query(
+        `INSERT INTO mr_attempts(id, job_id, number, route_id, deployment_id, state, started_at, completed_at)
+         VALUES ($1::uuid, $2::uuid, 1, 'route', 'deployment', 'succeeded',
+                 '2026-11-04T01:00:10.000Z'::timestamptz, '2026-11-04T01:00:30.000Z'::timestamptz)`,
+        [randomUUID(), job1],
+      );
+
+      // Job 2: multi-attempt fallback — queued 50s before attempt 1, attempt 2 executed 40s, delivered 4s after completion (104s E2E)
+      const job2 = await add(pool, ws, {
+        at: '2026-11-04T02:00:00.000Z',
+        status: 'succeeded',
+        settled: 100,
+      });
+      await pool.query(
+        `UPDATE mr_jobs
+            SET attempt_count = 2,
+                delivery_status = 'available',
+                completed_at = '2026-11-04T02:01:40.000Z'::timestamptz,
+                delivery_updated_at = '2026-11-04T02:01:44.000Z'::timestamptz
+          WHERE id = $1`,
+        [job2],
+      );
+      await pool.query(
+        `INSERT INTO mr_attempts(id, job_id, number, route_id, deployment_id, state, started_at, completed_at)
+         VALUES ($1::uuid, $2::uuid, 1, 'route-a', 'deployment', 'rejected',
+                 '2026-11-04T02:00:50.000Z'::timestamptz, '2026-11-04T02:00:55.000Z'::timestamptz),
+                ($3::uuid, $2::uuid, 2, 'route', 'deployment', 'succeeded',
+                 '2026-11-04T02:01:00.000Z'::timestamptz, '2026-11-04T02:01:40.000Z'::timestamptz)`,
+        [randomUUID(), job2, randomUUID()],
+      );
+
+      const report = await freshStore.analytics(ws, {
+        since: '2026-11-04T00:00:00Z',
+        until: '2026-11-05T00:00:00Z',
+      });
+      expect(report.cohorts).toHaveLength(1);
+      const cohort = report.cohorts[0]!;
+      // queue: [10_000, 50_000] -> p50 = 30_000
+      expect(cohort.queueLatency).toEqual({
+        sampleCount: 2,
+        p50Ms: 30_000,
+        p95Ms: 48_000,
+      });
+      // execution (final attempt): [20_000, 40_000] -> p50 = 30_000
+      expect(cohort.executionLatency).toEqual({
+        sampleCount: 2,
+        p50Ms: 30_000,
+        p95Ms: 39_000,
+      });
+      // delivery: [2_000, 4_000] -> p50 = 3_000
+      expect(cohort.deliveryLatency).toEqual({
+        sampleCount: 2,
+        p50Ms: 3_000,
+        p95Ms: 3_900,
+      });
+      // endToEnd: [32_000, 104_000] -> p50 = 68_000
+      expect(cohort.endToEndLatency).toEqual({
+        sampleCount: 2,
+        p50Ms: 68_000,
+        p95Ms: 100_400,
+      });
+      // providerOutcomeLatency remains completed_at - created_at: [30_000, 100_000] -> p50 = 65_000
+      expect(cohort.providerOutcomeLatency).toEqual({
+        sampleCount: 2,
+        p50Ms: 65_000,
+        p95Ms: 96_500,
+      });
+    }));
   it('legacy rows remain unknown and until is exclusive', async () =>
     fixture(async (store, pool, ws) => {
       await add(pool, ws, { at: '2026-11-04T01:00:00Z' });

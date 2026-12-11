@@ -1917,10 +1917,22 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
                 p50Ms: { type: ['number', 'null'] },
                 p95Ms: { type: ['number', 'null'] },
               }),
-              queueLatency: { type: ['object', 'null'] },
-              executionLatency: { type: ['object', 'null'] },
-              deliveryLatency: { type: ['object', 'null'] },
-              endToEndLatency: { type: ['object', 'null'] },
+              ...Object.fromEntries(
+                ['queueLatency', 'executionLatency', 'deliveryLatency', 'endToEndLatency'].map(
+                  (name) => [
+                    name,
+                    {
+                      type: ['object', 'null'],
+                      properties: {
+                        sampleCount: { type: 'integer', minimum: 0 },
+                        p50Ms: { type: ['number', 'null'] },
+                        p95Ms: { type: ['number', 'null'] },
+                      },
+                      required: ['sampleCount', 'p50Ms', 'p95Ms'],
+                    },
+                  ],
+                ),
+              ),
             }),
           ),
         }),

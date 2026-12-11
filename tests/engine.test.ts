@@ -913,4 +913,97 @@ describe.skipIf(!databaseUrl)('PostgreSQL engine invariants', () => {
       await engine.close();
     }
   });
+  it('defaults workspace capacity to 32 (provider 8) and applies progressive polling (3s -> 5s -> 10s)', async () => {
+    const db = await fixtureDatabase();
+    const data = fixture();
+    const storage = privateStorageFixture();
+    const runningAdapter: ProviderAdapter = {
+      ...adapter,
+      submit: async () => ({ upstreamId: `up-${randomUUID()}` }),
+      poll: async () => ({ status: 'running' as const }),
+    };
+    const engine = fixtureEngine({
+      databaseUrl: db.databaseUrl,
+      ...data,
+      storage,
+      adapters: [runningAdapter],
+      // Intentionally omit pollIntervalMs and execution overrides to verify production defaults.
+    });
+    await engine.initialize();
+    const workspaceId = `ws-${randomUUID()}`;
+    await engine.ensureWorkspace(workspaceId, 1000);
+    try {
+      const queued = await engine.submit({
+        workspaceId,
+        idempotencyKey: 'progressive-poll-defaults',
+        input,
+      });
+      const pools = (
+        await engine.pool.query<{ kind: string; max_active: number }>(
+          'SELECT kind, max_active FROM mr_execution_pools ORDER BY kind',
+        )
+      ).rows;
+      expect(pools).toEqual([
+        { kind: 'provider', max_active: 8 },
+        { kind: 'workspace', max_active: 32 },
+      ]);
+
+      // Submit transition schedules initial poll at ~3s.
+      await engine.workOnce();
+      const afterSubmitMs = Number(
+        (
+          await engine.pool.query<{ delay_ms: string }>(
+            'SELECT extract(epoch FROM next_poll_at - updated_at) * 1000 AS delay_ms FROM mr_jobs WHERE id=$1',
+            [queued.id],
+          )
+        ).rows[0]!.delay_ms,
+      );
+      expect(afterSubmitMs).toBeGreaterThanOrEqual(2_500);
+      expect(afterSubmitMs).toBeLessThanOrEqual(4_000);
+
+      // Age attempt to 90s -> progressive medium tier (5s).
+      await engine.pool.query(
+        "UPDATE mr_attempts SET started_at = now() - interval '90 seconds' WHERE job_id = $1",
+        [queued.id],
+      );
+      await engine.pool.query(
+        "UPDATE mr_jobs SET next_poll_at = now() - interval '1 second' WHERE id = $1",
+        [queued.id],
+      );
+      await engine.workOnce();
+      const afterMediumMs = Number(
+        (
+          await engine.pool.query<{ delay_ms: string }>(
+            'SELECT extract(epoch FROM next_poll_at - updated_at) * 1000 AS delay_ms FROM mr_jobs WHERE id=$1',
+            [queued.id],
+          )
+        ).rows[0]!.delay_ms,
+      );
+      expect(afterMediumMs).toBeGreaterThanOrEqual(4_500);
+      expect(afterMediumMs).toBeLessThanOrEqual(6_000);
+
+      // Age attempt to 240s -> progressive slow tier (10s).
+      await engine.pool.query(
+        "UPDATE mr_attempts SET started_at = now() - interval '240 seconds' WHERE job_id = $1",
+        [queued.id],
+      );
+      await engine.pool.query(
+        "UPDATE mr_jobs SET next_poll_at = now() - interval '1 second' WHERE id = $1",
+        [queued.id],
+      );
+      await engine.workOnce();
+      const afterSlowMs = Number(
+        (
+          await engine.pool.query<{ delay_ms: string }>(
+            'SELECT extract(epoch FROM next_poll_at - updated_at) * 1000 AS delay_ms FROM mr_jobs WHERE id=$1',
+            [queued.id],
+          )
+        ).rows[0]!.delay_ms,
+      );
+      expect(afterSlowMs).toBeGreaterThanOrEqual(9_500);
+      expect(afterSlowMs).toBeLessThanOrEqual(11_000);
+    } finally {
+      await engine.close();
+    }
+  });
 });

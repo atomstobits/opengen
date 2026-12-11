@@ -518,6 +518,44 @@ export interface EngineOptions {
   };
 }
 
+export const DEFAULT_WORKSPACE_MAX_ACTIVE = 32;
+export const DEFAULT_WORKSPACE_MAX_QUEUED = 100;
+export const DEFAULT_PROVIDER_MAX_ACTIVE = 8;
+export const DEFAULT_PROVIDER_MAX_QUEUED = 100;
+export const PROGRESSIVE_POLL_FAST_MS = 3_000;
+export const PROGRESSIVE_POLL_MEDIUM_MS = 5_000;
+export const PROGRESSIVE_POLL_SLOW_MS = 10_000;
+
+/**
+ * Progressive provider-status polling delay based on elapsed attempt runtime:
+ *  - 0–60s: 3s (catches image and fast 15–45s video models promptly)
+ *  - 60–180s: 5s (catches standard 1–3 min renders)
+ *  - >180s: 10s (reduces upstream status traffic for long 5–20 min renders)
+ */
+export function progressivePollDelayMs(elapsedMs: number): number {
+  if (!Number.isFinite(elapsedMs) || elapsedMs < 60_000) return PROGRESSIVE_POLL_FAST_MS;
+  if (elapsedMs < 180_000) return PROGRESSIVE_POLL_MEDIUM_MS;
+  return PROGRESSIVE_POLL_SLOW_MS;
+}
+
+function parseOptionalIntEnv(
+  env: Readonly<Record<string, string | undefined>>,
+  name: string,
+  min: number,
+  max: number,
+  code: string,
+  message: string,
+): number | undefined {
+  const raw = env[name];
+  if (raw === undefined || raw.trim() === '') return undefined;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) throw new EngineError(code, message, 503);
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max)
+    throw new EngineError(code, message, 503);
+  return parsed;
+}
+
 type StoredProviderAssetEntry = string | { id: string; attempt: number };
 
 interface NormalizedProviderAssetEntry {
@@ -809,7 +847,7 @@ export class Engine {
   private readonly commercialHooks?: EngineCommercialHooks;
   private readonly migrationProvider?: EngineMigrationProvider;
   private hasFeeColumns: boolean | null = null;
-  private readonly pollIntervalMs: number;
+  private readonly pollIntervalMs: number | null;
   private readonly leaseMs: number;
   private readonly deferredBillingFallbackMs: number;
   private readonly publicOrigin: string | null;
@@ -945,7 +983,26 @@ export class Engine {
       });
     this.planRequest = options.planGeneration ?? defaultPlanGeneration;
     this.customPlan = Boolean(options.planGeneration);
-    this.pollIntervalMs = options.pollIntervalMs ?? 15_000;
+    const configuredPollIntervalMs =
+      options.pollIntervalMs ??
+      parseOptionalIntEnv(
+        this.providerEnv,
+        'MR_POLL_INTERVAL_MS',
+        0,
+        60_000,
+        'invalid_poll_options',
+        'MR_POLL_INTERVAL_MS must be an integer between 0 and 60000.',
+      );
+    if (
+      configuredPollIntervalMs !== undefined &&
+      (!Number.isSafeInteger(configuredPollIntervalMs) || configuredPollIntervalMs < 0)
+    )
+      throw new EngineError(
+        'invalid_poll_options',
+        'Poll interval must be a non-negative integer in milliseconds.',
+        503,
+      );
+    this.pollIntervalMs = configuredPollIntervalMs ?? null;
     this.leaseMs = options.leaseMs ?? 120_000;
     this.deferredBillingFallbackMs = options.deferredBillingFallbackMs ?? 10 * 60_000;
     if (!Number.isSafeInteger(this.deferredBillingFallbackMs) || this.deferredBillingFallbackMs < 0)
@@ -954,12 +1011,63 @@ export class Engine {
         'Deferred billing fallback delay must be a non-negative integer in milliseconds.',
         503,
       );
-    this.execution = options.execution ?? {};
+    const executionInput = options.execution ?? {};
+    const workspaceMaxActive =
+      executionInput.workspaceMaxActive ??
+      parseOptionalIntEnv(
+        this.providerEnv,
+        'MR_WORKSPACE_MAX_ACTIVE',
+        1,
+        1_000_000,
+        'dispatch_configuration',
+        'Invalid dispatch capacity configuration.',
+      ) ??
+      DEFAULT_WORKSPACE_MAX_ACTIVE;
+    const workspaceMaxQueued =
+      executionInput.workspaceMaxQueued ??
+      parseOptionalIntEnv(
+        this.providerEnv,
+        'MR_WORKSPACE_MAX_QUEUED',
+        0,
+        1_000_000,
+        'dispatch_configuration',
+        'Invalid dispatch capacity configuration.',
+      ) ??
+      DEFAULT_WORKSPACE_MAX_QUEUED;
+    const providerMaxActive =
+      executionInput.providerMaxActive ??
+      parseOptionalIntEnv(
+        this.providerEnv,
+        'MR_PROVIDER_MAX_ACTIVE',
+        1,
+        1_000_000,
+        'dispatch_configuration',
+        'Invalid dispatch capacity configuration.',
+      ) ??
+      DEFAULT_PROVIDER_MAX_ACTIVE;
+    const providerMaxQueued =
+      executionInput.providerMaxQueued ??
+      parseOptionalIntEnv(
+        this.providerEnv,
+        'MR_PROVIDER_MAX_QUEUED',
+        0,
+        1_000_000,
+        'dispatch_configuration',
+        'Invalid dispatch capacity configuration.',
+      ) ??
+      DEFAULT_PROVIDER_MAX_QUEUED;
+    this.execution = {
+      ...executionInput,
+      workspaceMaxActive,
+      workspaceMaxQueued,
+      providerMaxActive,
+      providerMaxQueued,
+    };
     for (const [name, value] of Object.entries({
-      workspaceMaxActive: this.execution.workspaceMaxActive ?? 8,
-      workspaceMaxQueued: this.execution.workspaceMaxQueued ?? 100,
-      providerMaxActive: this.execution.providerMaxActive ?? 8,
-      providerMaxQueued: this.execution.providerMaxQueued ?? 100,
+      workspaceMaxActive,
+      workspaceMaxQueued,
+      providerMaxActive,
+      providerMaxQueued,
     }))
       if (
         !Number.isSafeInteger(value) ||
@@ -971,6 +1079,15 @@ export class Engine {
           'Invalid dispatch capacity configuration.',
           503,
         );
+  }
+
+  private resolvePollDelayMs(attemptStartedAtMs?: number | null): number {
+    if (this.pollIntervalMs !== null) return this.pollIntervalMs;
+    const elapsedMs =
+      typeof attemptStartedAtMs === 'number' && Number.isFinite(attemptStartedAtMs)
+        ? Math.max(0, Date.now() - attemptStartedAtMs)
+        : 0;
+    return progressivePollDelayMs(elapsedMs);
   }
 
   async initialize(): Promise<void> {
@@ -4434,6 +4551,7 @@ export class Engine {
       deploymentId: string;
       upstreamId?: string | null;
       leaseUntil?: Date | null;
+      attemptStartedAtMs?: number | null;
       /** Internal worker provenance, distinct from actual provider usage evidence. */
       unverifiedSubmissionRejection?: boolean;
     },
@@ -4672,7 +4790,7 @@ export class Engine {
                   ? Math.max(15000, Math.min(3600000, result.retryAfterMs))
                   : deferredBilling !== 'disabled'
                     ? 30_000
-                    : this.pollIntervalMs,
+                    : (this.pollIntervalMs ?? PROGRESSIVE_POLL_SLOW_MS),
               ],
             );
           return job(row);
@@ -4933,7 +5051,9 @@ export class Engine {
           ? 30_000
           : pendingCancelDispatch
             ? 0
-            : this.pollIntervalMs;
+            : this.resolvePollDelayMs(
+                expectedAttempt?.attemptStartedAtMs ?? row.created_at.getTime(),
+              );
       const persistedDraftId =
         status === 'succeeded' &&
         typeof result.providerDraftId === 'string' &&
@@ -5073,7 +5193,7 @@ export class Engine {
       return;
     }
 
-    const retryDelayMs = this.pollIntervalMs > 0 ? Math.max(this.pollIntervalMs, 30_000) : 0;
+    const retryDelayMs = this.pollIntervalMs === 0 ? 0 : Math.max(this.pollIntervalMs ?? 0, 30_000);
     const expiredRetention =
       row.completed_at !== null &&
       row.completed_at !== undefined &&
@@ -5309,8 +5429,8 @@ export class Engine {
     await configurePoolInTransaction(client, {
       id: workspacePoolId(workspaceId),
       kind: 'workspace',
-      maxActive: this.execution.workspaceMaxActive ?? 8,
-      maxQueued: this.execution.workspaceMaxQueued ?? 100,
+      maxActive: this.execution.workspaceMaxActive ?? DEFAULT_WORKSPACE_MAX_ACTIVE,
+      maxQueued: this.execution.workspaceMaxQueued ?? DEFAULT_WORKSPACE_MAX_QUEUED,
     });
     // Fallback can cross supply pools. Lock every supply in one stable order to
     // prevent opposite fallback directions forming a workspace/pool deadlock.
@@ -5318,8 +5438,8 @@ export class Engine {
       await configurePoolInTransaction(client, {
         id,
         kind: 'provider',
-        maxActive: this.execution.providerMaxActive ?? 8,
-        maxQueued: this.execution.providerMaxQueued ?? 100,
+        maxActive: this.execution.providerMaxActive ?? DEFAULT_PROVIDER_MAX_ACTIVE,
+        maxQueued: this.execution.providerMaxQueued ?? DEFAULT_PROVIDER_MAX_QUEUED,
       });
     return values;
   }
@@ -5541,12 +5661,12 @@ export class Engine {
       ? await this.pool.query<JobRow>(
           `SELECT * FROM mr_jobs WHERE status='queued' AND next_poll_at<=clock_timestamp()
           AND ($1 OR fee_admission IS NULL)
-          AND (lease_until IS NULL OR lease_until<clock_timestamp()) ORDER BY next_poll_at,created_at,id LIMIT 16`,
+          AND (lease_until IS NULL OR lease_until<clock_timestamp()) ORDER BY next_poll_at,created_at,id LIMIT 32`,
           [Boolean(this.commercialHooks?.feePolicy)],
         )
       : await this.pool.query<JobRow>(
           `SELECT * FROM mr_jobs WHERE status='queued' AND next_poll_at<=clock_timestamp()
-          AND (lease_until IS NULL OR lease_until<clock_timestamp()) ORDER BY next_poll_at,created_at,id LIMIT 16`,
+          AND (lease_until IS NULL OR lease_until<clock_timestamp()) ORDER BY next_poll_at,created_at,id LIMIT 32`,
         );
     for (const candidate of candidates.rows) {
       if (!(await this.scopeAllowsQueued(this.pool, candidate)))
@@ -5801,7 +5921,11 @@ export class Engine {
       ))
         await this.pool.query(
           "UPDATE mr_jobs SET lease_until=NULL,next_poll_at=now()+($2 * interval '1 millisecond'),error='The original provider connection needs operator attention to resume this job.',execution_error=$3,updated_at=now() WHERE id=$1",
-          [row.id, this.pollIntervalMs, JSON.stringify(jobError('credentials_unavailable'))],
+          [
+            row.id,
+            this.resolvePollDelayMs(row.created_at.getTime()),
+            JSON.stringify(jobError('credentials_unavailable')),
+          ],
         );
       return true;
     }
@@ -5885,7 +6009,7 @@ export class Engine {
             [
               row.id,
               submitted.upstreamId,
-              this.pollIntervalMs,
+              this.resolvePollDelayMs(Date.now()),
               JSON.stringify({
                 phase: 'running',
                 percent: null,
@@ -5962,12 +6086,14 @@ export class Engine {
       }
     } else {
       let providerReadSucceeded = false;
+      let attemptStartedAtMs: number | null = null;
       try {
         if (!row.upstream_id) throw new Error('Missing upstream task ID.');
         const costEvidenceScope = row.fee_admission
           ? await this.generationCostScope(row, this.pool)
           : null;
         const attemptStartedAt = await this.attemptStartedAt(row);
+        attemptStartedAtMs = Date.parse(attemptStartedAt);
         this.assertProviderExecutionEnabled();
         const pollContext = {
           ...context,
@@ -6043,6 +6169,7 @@ export class Engine {
         await this.applyProviderResult(row.workspace_id, row.id, result, undefined, {
           ...this.resultAttempt(row),
           leaseUntil: row.lease_until,
+          attemptStartedAtMs,
         });
         if (result.status !== 'unknown' && terminal.has(result.status)) {
           const fresh = await this.privateJobRow(row.workspace_id, row.id);
@@ -6068,7 +6195,7 @@ export class Engine {
             "UPDATE mr_jobs SET lease_until=NULL,next_poll_at=now()+($2 * interval '1 millisecond') WHERE id=$1 AND workspace_id=$3 AND attempt_count=$4 AND upstream_id=$5 AND date_trunc('milliseconds',lease_until)=$6::timestamptz AND (status='running' OR billing_poll_pending=true)",
             [
               row.id,
-              this.pollIntervalMs,
+              this.resolvePollDelayMs(attemptStartedAtMs ?? row.created_at.getTime()),
               row.workspace_id,
               row.attempt_count,
               row.upstream_id,
@@ -6078,7 +6205,11 @@ export class Engine {
         } else {
           await this.pool.query(
             "UPDATE mr_jobs SET lease_until=NULL,next_poll_at=now()+($2 * interval '1 millisecond'),error='Provider status is temporarily unavailable. Resume reading the same job.',execution_error=$3,updated_at=now() WHERE id=$1 AND (status='running' OR billing_poll_pending=true)",
-            [row.id, this.pollIntervalMs, JSON.stringify(jobError('status_unavailable'))],
+            [
+              row.id,
+              this.resolvePollDelayMs(attemptStartedAtMs ?? row.created_at.getTime()),
+              JSON.stringify(jobError('status_unavailable')),
+            ],
           );
         }
       }
