@@ -1531,4 +1531,285 @@ describe('Engine deferred cleanup of private provider_asset_ids (047.sql + PGlit
       await pg.close();
     }
   }, 60_000);
+
+  it('retains failed DeleteAsset IDs across SubmissionRejected (direct failure and safeFallback) and cleans them up with attempt-1 frozen credentials', async () => {
+    const pg = new PGlite();
+    const pool = createSerializedPglitePool(pg);
+    const storage = privateStorageFixture();
+    const mp4Bytes = Buffer.from([
+      0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02,
+      0x00, 0x69, 0x73, 0x6f, 0x6d, 0x69, 0x73, 0x6f, 0x32,
+    ]);
+    const pngBytes1 = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64',
+    );
+    const pngBytes2 = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+
+    let assetSeq = 0;
+    let failDeleteIds = new Set<string>(['bp-rej-asset-2', 'bp-rej-asset-3']);
+    const deleteAttempts: { id: string; authHeader: string }[] = [];
+
+    const providerFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.origin === BYTEPLUS_ASSETS_ENDPOINT) {
+        const action = url.searchParams.get('Action');
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        if (action === 'CreateAsset') {
+          assetSeq += 1;
+          return Response.json({ Result: { Id: `bp-rej-asset-${assetSeq}` } });
+        }
+        if (action === 'GetAsset') {
+          return Response.json({ Result: { Status: 'Active' } });
+        }
+        if (action === 'DeleteAsset') {
+          const id = String(body.Id);
+          deleteAttempts.push({
+            id,
+            authHeader: new Headers(init?.headers).get('authorization') ?? '',
+          });
+          if (failDeleteIds.has(id)) {
+            return new Response('temporary 503', { status: 503 });
+          }
+          return Response.json({ Result: {} });
+        }
+      }
+      if (
+        url.href === 'https://ark.ap-southeast.bytepluses.com/api/v3/contents/generations/tasks' &&
+        (init?.method ?? 'GET') === 'POST'
+      ) {
+        return new Response('bad request from byteplus task api', { status: 400 });
+      }
+      if (
+        url.href === 'https://queue.fal.run/bytedance/seedance-2.5/reference-to-video' &&
+        (init?.method ?? 'GET') === 'POST'
+      ) {
+        return Response.json({ request_id: 'fal-fallback-req-1' });
+      }
+      if (
+        url.href ===
+        'https://queue.fal.run/bytedance/seedance-2.5/requests/fal-fallback-req-1/status'
+      ) {
+        return Response.json({ status: 'COMPLETED' });
+      }
+      if (url.href === 'https://queue.fal.run/bytedance/seedance-2.5/requests/fal-fallback-req-1') {
+        return Response.json({
+          video: {
+            url: 'https://fal-output.example.com/fallback-ok.mp4',
+            content_type: 'video/mp4',
+          },
+        });
+      }
+      if (url.origin === 'https://api.fal.ai') {
+        return Response.json({ events: [] });
+      }
+      throw new Error(`Unexpected provider fetch: ${url.href}`);
+    };
+
+    const engine = createEngine({
+      pool,
+      vaultKey: '12'.repeat(32),
+      storage,
+      providerEnv: {
+        ...fullAssetsEnv,
+        FAL_KEY: 'fixture-fal-key',
+      },
+      providerFetch,
+      inputDownloader: async (sourceUrl) => {
+        const bytes = sourceUrl.includes('two') ? pngBytes2 : pngBytes1;
+        return {
+          bytes,
+          mediaType: 'image/png',
+          byteLength: bytes.length,
+          sha256: createHash('sha256').update(bytes).digest('hex'),
+        };
+      },
+      pollIntervalMs: 0,
+      delivery: {
+        download: async () => ({ bytes: mp4Bytes, mediaType: 'video/mp4' }),
+      },
+    });
+
+    try {
+      await engine.initialize();
+      const workspaceId = `ws-bp-rej-${randomUUID().slice(0, 8)}`;
+      await engine.ensureWorkspace(workspaceId, 50_000_000);
+
+      // Case 1: Direct SubmissionRejected (pinned route, no fallback) with 1 of 2 DeleteAsset calls failing 503.
+      const directJob = await engine.submit({
+        workspaceId,
+        idempotencyKey: `bp-rej-direct-${randomUUID()}`,
+        input: {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'reference-to-video',
+          routeId: seedance25Route.id,
+          input: {
+            prompt: 'Two portraits on rejection path.',
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: '16:9',
+            references: [
+              { type: 'image', asset: { url: 'https://media.example.com/one.png' } },
+              { type: 'image', asset: { url: 'https://media.example.com/two.png' } },
+            ],
+          },
+        },
+      });
+
+      expect(await engine.workOnce()).toBe(true);
+      const directAfterReject = (
+        await pool.query<{ status: string; provider_asset_ids: unknown }>(
+          'SELECT status, provider_asset_ids FROM mr_jobs WHERE id=$1',
+          [directJob.id],
+        )
+      ).rows[0]!;
+      expect(directAfterReject).toEqual({
+        status: 'failed',
+        provider_asset_ids: ['bp-rej-asset-2'],
+      });
+
+      // Recover DeleteAsset for directJob on a fresh restarted engine with rotated startup env.
+      failDeleteIds = new Set(['bp-rej-asset-3']);
+      const directRecoveryEngine = createEngine({
+        pool,
+        vaultKey: '12'.repeat(32),
+        storage,
+        providerEnv: {
+          ...fullAssetsEnv,
+          BYTEPLUS_ASSETS_ACCESS_KEY: 'AKLT_ROTATED_DIRECT',
+          BYTEPLUS_ASSETS_SECRET_KEY: 'rotated-secret-direct',
+        },
+        providerFetch,
+        pollIntervalMs: 0,
+      });
+      try {
+        for (let i = 0; i < 6; i++) {
+          await directRecoveryEngine.workOnce();
+          const state = (
+            await pool.query<{ provider_asset_ids: unknown }>(
+              'SELECT provider_asset_ids FROM mr_jobs WHERE id=$1',
+              [directJob.id],
+            )
+          ).rows[0]!;
+          if (state.provider_asset_ids === null) break;
+        }
+      } finally {
+        await directRecoveryEngine.close();
+      }
+      const directAfterRecovery = (
+        await pool.query<{ status: string; provider_asset_ids: unknown }>(
+          'SELECT status, provider_asset_ids FROM mr_jobs WHERE id=$1',
+          [directJob.id],
+        )
+      ).rows[0]!;
+      expect(directAfterRecovery).toEqual({ status: 'failed', provider_asset_ids: null });
+      expect(deleteAttempts.filter((c) => c.id === 'bp-rej-asset-1')).toHaveLength(1);
+      expect(deleteAttempts.filter((c) => c.id === 'bp-rej-asset-2')).toHaveLength(2);
+      expect(deleteAttempts.filter((c) => c.id === 'bp-rej-asset-2').at(-1)!.authHeader).toContain(
+        'Credential=AKLT_FIXTURE_ACCESS_KEY/',
+      );
+
+      // Case 2: SubmissionRejected with safeFallback (BytePlus attempt 1 -> fal attempt 2) while DeleteAsset fails 503.
+      const fallbackJob = await engine.submit({
+        workspaceId,
+        idempotencyKey: `bp-rej-fallback-${randomUUID()}`,
+        input: {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'reference-to-video',
+          routing: { fallback: true },
+          input: {
+            prompt: 'Fallback portrait after BytePlus task rejection.',
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: '16:9',
+            references: [{ type: 'image', asset: { url: 'https://media.example.com/one.png' } }],
+          },
+        },
+      });
+      expect(fallbackJob.routeId).toBe(seedance25Route.id);
+
+      // Tick 1: BytePlus ingests bp-rej-asset-3, task API returns 400, DeleteAsset fails 503 -> safeFallback to fal
+      expect(await engine.workOnce()).toBe(true);
+      const afterFallback = (
+        await pool.query<{
+          status: string;
+          route_snapshot: { id: string; adapter: string };
+          provider_asset_ids: unknown;
+        }>('SELECT status, route_snapshot, provider_asset_ids FROM mr_jobs WHERE id=$1', [
+          fallbackJob.id,
+        ])
+      ).rows[0]!;
+      expect(afterFallback.status).toBe('queued');
+      expect(afterFallback.route_snapshot.adapter).toBe('fal');
+      expect(afterFallback.provider_asset_ids).toEqual([{ id: 'bp-rej-asset-3', attempt: 1 }]);
+
+      // Tick 2: Attempt 2 submits to fal -> running, and MUST still preserve attempt 1's BytePlus asset ID
+      expect(await engine.workOnce()).toBe(true);
+      const afterFalAccept = (
+        await pool.query<{ status: string; attempt_count: number; provider_asset_ids: unknown }>(
+          'SELECT status, attempt_count, provider_asset_ids FROM mr_jobs WHERE id=$1',
+          [fallbackJob.id],
+        )
+      ).rows[0]!;
+      expect(afterFalAccept).toEqual({
+        status: 'running',
+        attempt_count: 2,
+        provider_asset_ids: [{ id: 'bp-rej-asset-3', attempt: 1 }],
+      });
+
+      // Tick 3: BytePlus DeleteAsset recovers; restarted engine with rotated startup BytePlus env
+      // polls fal -> succeeded and cleans up attempt 1's BytePlus asset using attempt 1's frozen AK.
+      failDeleteIds = new Set();
+      const fallbackCompletionEngine = createEngine({
+        pool,
+        vaultKey: '12'.repeat(32),
+        storage,
+        providerEnv: {
+          ...fullAssetsEnv,
+          BYTEPLUS_ASSETS_ACCESS_KEY: 'AKLT_ROTATED_FALLBACK',
+          BYTEPLUS_ASSETS_SECRET_KEY: 'rotated-secret-fallback',
+          FAL_KEY: 'fixture-fal-key',
+        },
+        providerFetch,
+        pollIntervalMs: 0,
+        delivery: {
+          download: async () => ({ bytes: mp4Bytes, mediaType: 'video/mp4' }),
+        },
+      });
+      try {
+        for (let i = 0; i < 6; i++) {
+          await fallbackCompletionEngine.workOnce();
+          const state = (
+            await pool.query<{ status: string; provider_asset_ids: unknown }>(
+              'SELECT status, provider_asset_ids FROM mr_jobs WHERE id=$1',
+              [fallbackJob.id],
+            )
+          ).rows[0]!;
+          if (state.status === 'succeeded' && state.provider_asset_ids === null) break;
+        }
+      } finally {
+        await fallbackCompletionEngine.close();
+      }
+
+      const afterFalComplete = (
+        await pool.query<{ status: string; provider_asset_ids: unknown }>(
+          'SELECT status, provider_asset_ids FROM mr_jobs WHERE id=$1',
+          [fallbackJob.id],
+        )
+      ).rows[0]!;
+      expect(afterFalComplete).toEqual({
+        status: 'succeeded',
+        provider_asset_ids: null,
+      });
+      const asset3Deletes = deleteAttempts.filter((c) => c.id === 'bp-rej-asset-3');
+      expect(asset3Deletes).toHaveLength(2);
+      expect(asset3Deletes.at(-1)!.authHeader).toContain('Credential=AKLT_FIXTURE_ACCESS_KEY/');
+    } finally {
+      await engine.close();
+      await pg.close();
+    }
+  }, 60_000);
 });

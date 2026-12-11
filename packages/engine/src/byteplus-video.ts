@@ -14,7 +14,6 @@ import {
 import {
   BytePlusAssetError,
   deleteBytePlusAssets,
-  deleteBytePlusAssetsBestEffort,
   ingestBytePlusAsset,
   resolveBytePlusAssetsConfig,
   type BytePlusAssetsCallOptions,
@@ -361,16 +360,18 @@ export function createBytePlusVideoAdapter(
           await Promise.allSettled(workers);
 
           if (hasFailure || results.length !== entries.length) {
-            await deleteBytePlusAssetsBestEffort(
+            const { failed } = await deleteBytePlusAssets(
               [...createdAssetIds],
               resolution.config,
               assetCallOptions,
             );
-            if (firstFailure instanceof BytePlusAssetError) {
-              throw new SubmissionRejected(firstFailure.message);
-            }
+            const message =
+              firstFailure instanceof BytePlusAssetError
+                ? firstFailure.message
+                : 'BytePlus media asset ingestion failed before video submission.';
             throw new SubmissionRejected(
-              'BytePlus media asset ingestion failed before video submission.',
+              message,
+              failed.length ? { remainingProviderAssetIds: failed } : undefined,
             );
           }
 
@@ -382,13 +383,14 @@ export function createBytePlusVideoAdapter(
             try {
               await context.recordProviderAssetIds([...createdAssetIds]);
             } catch {
-              await deleteBytePlusAssetsBestEffort(
+              const { failed } = await deleteBytePlusAssets(
                 [...createdAssetIds],
                 resolution.config,
                 assetCallOptions,
               );
               throw new SubmissionRejected(
                 'Could not persist temporary BytePlus media asset references before video submission.',
+                failed.length ? { remainingProviderAssetIds: failed } : undefined,
               );
             }
           }
@@ -455,11 +457,16 @@ export function createBytePlusVideoAdapter(
         });
       } catch (error) {
         if (error instanceof SubmissionRejected && activeAssetsConfig && createdAssetIds.size > 0) {
-          await deleteBytePlusAssetsBestEffort(
+          const { failed } = await deleteBytePlusAssets(
             [...createdAssetIds],
             activeAssetsConfig,
             assetCallOptions,
           );
+          if (failed.length > 0) {
+            throw new SubmissionRejected(error.message, {
+              remainingProviderAssetIds: failed,
+            });
+          }
         }
         throw error;
       }

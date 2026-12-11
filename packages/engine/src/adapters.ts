@@ -184,9 +184,12 @@ export type ProviderSubmission =
     };
 
 export class SubmissionRejected extends Error {
-  constructor(message: string) {
+  readonly remainingProviderAssetIds?: readonly string[];
+
+  constructor(message: string, options?: { remainingProviderAssetIds?: readonly string[] }) {
     super(message);
     this.name = 'SubmissionRejected';
+    this.remainingProviderAssetIds = options?.remainingProviderAssetIds;
   }
 }
 
