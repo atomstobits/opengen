@@ -3387,7 +3387,7 @@ export class Engine {
           : {}),
       };
     }
-    return this.applyProviderResult(
+    const reconciled = await this.applyProviderResult(
       workspaceId,
       id,
       result,
@@ -3400,6 +3400,10 @@ export class Engine {
       },
       authority,
     );
+    if (terminal.has(reconciled.status) && this.providerExecutionEnabled) {
+      await this.cleanupReconciledProviderAssets(workspaceId, id);
+    }
+    return reconciled;
   }
 
   async reconciliations(workspaceId: string, id: string) {
@@ -4947,6 +4951,33 @@ export class Engine {
     }).then((value) => this.withFreshAssets(value));
   }
 
+  private async cleanupReconciledProviderAssets(workspaceId: string, id: string): Promise<void> {
+    try {
+      const row = await this.privateJobRow(workspaceId, id);
+      if (!row || !terminal.has(row.status)) return;
+      const assetIds = normalizeProviderAssetIds(row.provider_asset_ids);
+      if (!assetIds) return;
+      const adapters = await this.adaptersForAttempt(row);
+      const adapter = adapters.find((value) => value.id === row.route_snapshot.adapter);
+      if (!adapter?.cleanupAssets) return;
+      const providerConnectionId = (await this.attemptCredentials.read(this.credentialScope(row)))
+        .identity;
+      await this.cleanupProviderAssets(row, adapter, {
+        jobId: row.id,
+        workspaceId: row.workspace_id,
+        attempt: row.attempt_count,
+        providerConnectionId,
+        input: row.input,
+        route: row.route_snapshot,
+        deployment: row.deployment_snapshot,
+        upstreamId: row.upstream_id ?? '',
+        assetIds,
+      });
+    } catch {
+      // Best-effort temporary provider asset cleanup must never break operator reconciliation.
+    }
+  }
+
   private async cleanupProviderAssets(
     row: JobRow,
     adapter: ProviderAdapter,
@@ -5581,6 +5612,22 @@ export class Engine {
           ...context,
           input: claimed.preparedInput,
           previousUpstreamId: claimed.previousUpstreamId,
+          recordProviderAssetIds: async (assetIds: readonly string[]) => {
+            const normalized = normalizeProviderAssetIds(assetIds);
+            if (!normalized) return;
+            const recorded = await this.pool.query(
+              `UPDATE mr_jobs
+                  SET provider_asset_ids=$2, updated_at=now()
+                WHERE id=$1 AND workspace_id=$3 AND attempt_count=$4
+                  AND status IN ('submitting', 'submission-unknown')`,
+              [row.id, JSON.stringify(normalized), row.workspace_id, row.attempt_count],
+            );
+            if (!recorded.rowCount) {
+              throw new Error(
+                'Attempt is no longer eligible to persist temporary provider assets.',
+              );
+            }
+          },
         };
         this.assertProviderExecutionEnabled();
         const submitted = await adapter.submit(prepared);
@@ -5601,7 +5648,7 @@ export class Engine {
             row.workspace_id,
           ]);
           const accepted = await client.query(
-            "UPDATE mr_jobs SET status='running',upstream_id=$2,provider_asset_ids=$8,lease_until=NULL,next_poll_at=now()+($3 * interval '1 millisecond'),execution_progress=$4,error=NULL,execution_error=NULL,updated_at=now() WHERE id=$1 AND attempt_count=$5 AND route_snapshot->>'id'=$6 AND deployment_snapshot->>'id'=$7 AND status IN ('submitting','submission-unknown','running') AND (upstream_id IS NULL OR upstream_id=$2) RETURNING id",
+            "UPDATE mr_jobs SET status='running',upstream_id=$2,provider_asset_ids=COALESCE($8,provider_asset_ids),lease_until=NULL,next_poll_at=now()+($3 * interval '1 millisecond'),execution_progress=$4,error=NULL,execution_error=NULL,updated_at=now() WHERE id=$1 AND attempt_count=$5 AND route_snapshot->>'id'=$6 AND deployment_snapshot->>'id'=$7 AND status IN ('submitting','submission-unknown','running') AND (upstream_id IS NULL OR upstream_id=$2) RETURNING id",
             [
               row.id,
               submitted.upstreamId,
@@ -5631,7 +5678,13 @@ export class Engine {
           }
         });
       } catch (error) {
-        if (error instanceof SubmissionRejected && (await this.safeFallback(row))) return true;
+        if (error instanceof SubmissionRejected) {
+          await this.pool.query(
+            'UPDATE mr_jobs SET provider_asset_ids=NULL, updated_at=now() WHERE id=$1 AND workspace_id=$2 AND attempt_count=$3',
+            [row.id, row.workspace_id, row.attempt_count],
+          );
+          if (await this.safeFallback(row)) return true;
+        }
         await this.applyProviderResult(
           row.workspace_id,
           row.id,

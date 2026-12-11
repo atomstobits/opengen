@@ -369,6 +369,21 @@ export function createBytePlusVideoAdapter(
               ingestedUriByKey.set(item.value.key, `asset://${item.value.assetId}`);
             }
           }
+
+          if (context.recordProviderAssetIds && createdAssetIds.size > 0) {
+            try {
+              await context.recordProviderAssetIds([...createdAssetIds]);
+            } catch {
+              await deleteBytePlusAssetsBestEffort(
+                [...createdAssetIds],
+                resolution.config,
+                assetCallOptions,
+              );
+              throw new SubmissionRejected(
+                'Could not persist temporary BytePlus media asset references before video submission.',
+              );
+            }
+          }
         }
       }
 

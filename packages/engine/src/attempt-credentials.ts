@@ -69,18 +69,128 @@ export function snapshotCredentialEnvironment(
       .map((name) => [name, env[name]]),
   ) as NodeJS.ProcessEnv;
 }
+function assignKnownCredentialEnv(
+  env: NodeJS.ProcessEnv,
+  name: string | null | undefined,
+  apiKey: string,
+): void {
+  switch (name) {
+    case 'BYTEPLUS_API_KEY':
+      env.BYTEPLUS_API_KEY = apiKey;
+      return;
+    case 'BYTEPLUS_VOICE_API_KEY':
+      env.BYTEPLUS_VOICE_API_KEY = apiKey;
+      return;
+    case 'FAL_KEY':
+      env.FAL_KEY = apiKey;
+      return;
+    case 'OPENAI_API_KEY':
+      env.OPENAI_API_KEY = apiKey;
+      return;
+    case 'XAI_API_KEY':
+      env.XAI_API_KEY = apiKey;
+      return;
+    case 'MINIMAX_API_KEY':
+      env.MINIMAX_API_KEY = apiKey;
+      return;
+    case 'GEMINI_API_KEY':
+      env.GEMINI_API_KEY = apiKey;
+      return;
+    case 'GOOGLE_API_KEY':
+      env.GOOGLE_API_KEY = apiKey;
+      return;
+    case 'REPLICATE_API_TOKEN':
+      env.REPLICATE_API_TOKEN = apiKey;
+      return;
+    case 'RUNWAYML_API_SECRET':
+      env.RUNWAYML_API_SECRET = apiKey;
+      return;
+    case 'PIKA_API_KEY':
+      env.PIKA_API_KEY = apiKey;
+      return;
+    case 'KLING_API_KEY':
+      env.KLING_API_KEY = apiKey;
+      return;
+    case 'BFL_API_KEY':
+      env.BFL_API_KEY = apiKey;
+      return;
+    case 'ELEVENLABS_API_KEY':
+      env.ELEVENLABS_API_KEY = apiKey;
+      return;
+    case 'DASHSCOPE_API_KEY':
+      env.DASHSCOPE_API_KEY = apiKey;
+      return;
+    case 'ALIBABA_AP_SOUTHEAST_1_API_KEY':
+      env.ALIBABA_AP_SOUTHEAST_1_API_KEY = apiKey;
+      return;
+    case 'ALIBABA_US_EAST_1_API_KEY':
+      env.ALIBABA_US_EAST_1_API_KEY = apiKey;
+      return;
+    case 'ALIBABA_EU_CENTRAL_1_API_KEY':
+      env.ALIBABA_EU_CENTRAL_1_API_KEY = apiKey;
+      return;
+    case 'ALIBABA_CN_HONGKONG_API_KEY':
+      env.ALIBABA_CN_HONGKONG_API_KEY = apiKey;
+      return;
+    case 'ALIBABA_AP_NORTHEAST_1_API_KEY':
+      env.ALIBABA_AP_NORTHEAST_1_API_KEY = apiKey;
+      return;
+    case 'ALIBABA_CN_BEIJING_API_KEY':
+      env.ALIBABA_CN_BEIJING_API_KEY = apiKey;
+      return;
+    default:
+      return;
+  }
+}
+
+function assignKnownAlibabaEndpointEnv(
+  env: NodeJS.ProcessEnv,
+  name: string | null | undefined,
+  endpoint: string,
+): void {
+  switch (name) {
+    case 'ALIBABA_ENDPOINT':
+      env.ALIBABA_ENDPOINT = endpoint;
+      return;
+    case 'ALIBABA_AP_SOUTHEAST_1_ENDPOINT':
+      env.ALIBABA_AP_SOUTHEAST_1_ENDPOINT = endpoint;
+      return;
+    case 'ALIBABA_US_EAST_1_ENDPOINT':
+      env.ALIBABA_US_EAST_1_ENDPOINT = endpoint;
+      return;
+    case 'ALIBABA_EU_CENTRAL_1_ENDPOINT':
+      env.ALIBABA_EU_CENTRAL_1_ENDPOINT = endpoint;
+      return;
+    case 'ALIBABA_CN_HONGKONG_ENDPOINT':
+      env.ALIBABA_CN_HONGKONG_ENDPOINT = endpoint;
+      return;
+    case 'ALIBABA_AP_NORTHEAST_1_ENDPOINT':
+      env.ALIBABA_AP_NORTHEAST_1_ENDPOINT = endpoint;
+      return;
+    case 'ALIBABA_CN_BEIJING_ENDPOINT':
+      env.ALIBABA_CN_BEIJING_ENDPOINT = endpoint;
+      return;
+    default:
+      return;
+  }
+}
+
 export function connectionEnvironment(
   deployment: Deployment,
   values: Record<string, string>,
 ): NodeJS.ProcessEnv {
   const env = {} as NodeJS.ProcessEnv;
-  if (deployment.credentialEnv) env[deployment.credentialEnv] = values.apiKey;
+  if (values.apiKey !== undefined) {
+    assignKnownCredentialEnv(env, deployment.credentialEnv, values.apiKey);
+  }
   if (deployment.providerId === 'alibaba') {
     const prefix = `ALIBABA_${deployment.endpointRegion.toUpperCase().replaceAll('-', '_')}`;
-    env[`${prefix}_API_KEY`] = values.apiKey;
+    if (values.apiKey !== undefined) {
+      assignKnownCredentialEnv(env, `${prefix}_API_KEY`, values.apiKey);
+    }
     if (values.endpoint) {
-      if (deployment.endpointEnv) env[deployment.endpointEnv] = values.endpoint;
-      env[`${prefix}_ENDPOINT`] = values.endpoint;
+      assignKnownAlibabaEndpointEnv(env, deployment.endpointEnv, values.endpoint);
+      assignKnownAlibabaEndpointEnv(env, `${prefix}_ENDPOINT`, values.endpoint);
     }
   }
   return env;

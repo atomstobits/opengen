@@ -53,6 +53,12 @@ export interface AdapterContext {
   workspaceId?: string;
   /** Engine-verified continuation ID from the same workspace and pinned regional route. */
   previousUpstreamId?: string;
+  /**
+   * Durably records private temporary provider asset IDs against the current attempt
+   * BEFORE a billable upstream submission request is sent, so cleanup still succeeds
+   * after SubmissionUnknown -> operator reconciliation -> terminal completion.
+   */
+  recordProviderAssetIds?(assetIds: readonly string[]): Promise<void>;
   input: GenerateInput;
   route: Route;
   deployment: Deployment;

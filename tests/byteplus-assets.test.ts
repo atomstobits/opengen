@@ -651,6 +651,49 @@ describe('BytePlus Seedance 2.x adapter asset ingestion and reclamation', () => 
       ),
     ).rejects.toBeInstanceOf(SubmissionUnknown);
     expect(deletedOnUnknown).toEqual([]);
+
+    // If pre-submit persistence of asset IDs fails, reclaim assets immediately and do not call task API.
+    const deletedOnPersistFailure: string[] = [];
+    let taskCalledAfterPersistFailure = false;
+    const persistFailAdapter = createBytePlusAdapter({
+      env: fullAssetsEnv,
+      sleep: async () => {},
+      fetch: async (input, init) => {
+        const url = new URL(String(input));
+        if (url.origin === BYTEPLUS_ASSETS_ENDPOINT) {
+          const action = url.searchParams.get('Action');
+          const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+          if (action === 'CreateAsset') return Response.json({ Result: { Id: 'bp-persist-fail' } });
+          if (action === 'GetAsset') return Response.json({ Result: { Status: 'Active' } });
+          if (action === 'DeleteAsset') {
+            deletedOnPersistFailure.push(String(body.Id));
+            return Response.json({ Result: {} });
+          }
+        }
+        taskCalledAfterPersistFailure = true;
+        return Response.json({ id: 'should-not-submit' });
+      },
+    });
+    await expect(
+      persistFailAdapter.submit({
+        ...makeContext(seedance25Route, {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'image-to-video',
+          input: {
+            prompt: 'Portrait animation.',
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: 'source',
+            firstFrame: { url: 'https://media.example.com/p.png' },
+          },
+        }),
+        recordProviderAssetIds: async () => {
+          throw new Error('db write unavailable');
+        },
+      }),
+    ).rejects.toBeInstanceOf(SubmissionRejected);
+    expect(taskCalledAfterPersistFailure).toBe(false);
+    expect(deletedOnPersistFailure).toEqual(['bp-persist-fail']);
   });
 
   it('skips Assets API for text-to-video, Seedance 1.0, and unconfigured/BYOK envs, and fails fast when BYTEPLUS_API_KEY is missing', async () => {
@@ -993,6 +1036,215 @@ describe('Engine deferred cleanup of private provider_asset_ids (047.sql + PGlit
       ).rows[0]!;
       expect(rawRowAfterFail.status).toBe('failed');
       expect(rawRowAfterFail.provider_asset_ids).toBeNull();
+    } finally {
+      await engine.close();
+      await pg.close();
+    }
+  }, 60_000);
+
+  it('persists provider_asset_ids before task submission so SubmissionUnknown -> reconcile(resume|reject) cleans up assets', async () => {
+    const pg = new PGlite();
+    const pool = createSerializedPglitePool(pg);
+    const storage = privateStorageFixture();
+    const mp4Bytes = Buffer.from([
+      0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02,
+      0x00, 0x69, 0x73, 0x6f, 0x6d, 0x69, 0x73, 0x6f, 0x32,
+    ]);
+    const pngBytes = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64',
+    );
+    const pngSha256 = createHash('sha256').update(pngBytes).digest('hex');
+
+    let assetSeq = 0;
+    let submitMode: 'http502' | 'missingId' = 'http502';
+    const deleteCalls: { id: string; authHeader: string }[] = [];
+    const runtimeEnv: NodeJS.ProcessEnv = { ...fullAssetsEnv };
+
+    const providerFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.origin === BYTEPLUS_ASSETS_ENDPOINT) {
+        const action = url.searchParams.get('Action');
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        if (action === 'CreateAsset') {
+          assetSeq += 1;
+          return Response.json({ Result: { Id: `bp-unknown-asset-${assetSeq}` } });
+        }
+        if (action === 'GetAsset') {
+          return Response.json({ Result: { Status: 'Active' } });
+        }
+        if (action === 'DeleteAsset') {
+          deleteCalls.push({
+            id: String(body.Id),
+            authHeader: new Headers(init?.headers).get('authorization') ?? '',
+          });
+          return Response.json({ Result: {} });
+        }
+      }
+      if (
+        url.href === 'https://ark.ap-southeast.bytepluses.com/api/v3/contents/generations/tasks' &&
+        (init?.method ?? 'GET') === 'POST'
+      ) {
+        if (submitMode === 'http502') {
+          return new Response('upstream gateway timeout', { status: 502 });
+        }
+        return Response.json({});
+      }
+      if (url.pathname === '/api/v3/contents/generations/tasks/cgt-resumed-1') {
+        return Response.json({
+          status: 'succeeded',
+          resolution: '720p',
+          usage: { completion_tokens: 100_000 },
+          content: { video_url: 'https://ark-output.example.com/resumed.mp4' },
+        });
+      }
+      throw new Error(`Unexpected provider fetch: ${url.href}`);
+    };
+
+    const engine = createEngine({
+      pool,
+      vaultKey: 'cd'.repeat(32),
+      storage,
+      providerEnv: runtimeEnv,
+      providerFetch,
+      inputDownloader: async () => ({
+        bytes: pngBytes,
+        mediaType: 'image/png',
+        byteLength: pngBytes.length,
+        sha256: pngSha256,
+      }),
+      pollIntervalMs: 0,
+      delivery: {
+        download: async () => ({
+          bytes: mp4Bytes,
+          mediaType: 'video/mp4',
+        }),
+      },
+    });
+
+    try {
+      await engine.initialize();
+      const workspaceId = `ws-bp-reconcile-${randomUUID().slice(0, 8)}`;
+      await engine.ensureWorkspace(workspaceId, 50_000_000);
+
+      // Path A: SubmissionUnknown (HTTP 502) -> persisted before submit -> reconcile(resume) -> terminal poll deletes with frozen creds
+      submitMode = 'http502';
+      const resumedJob = await engine.submit({
+        workspaceId,
+        idempotencyKey: `bp-unknown-resume-${randomUUID()}`,
+        input: {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'reference-to-video',
+          routeId: seedance25Route.id,
+          input: {
+            prompt: 'Presenter beside fireplace.',
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: '16:9',
+            references: [{ type: 'image', asset: { url: 'https://media.example.com/jake.png' } }],
+          },
+        },
+      });
+
+      expect(await engine.workOnce()).toBe(true);
+      const unknownRow = (
+        await pool.query<{
+          status: string;
+          upstream_id: string | null;
+          provider_asset_ids: string[] | null;
+        }>('SELECT status, upstream_id, provider_asset_ids FROM mr_jobs WHERE id=$1', [
+          resumedJob.id,
+        ])
+      ).rows[0]!;
+      expect(unknownRow).toEqual({
+        status: 'submission-unknown',
+        upstream_id: null,
+        provider_asset_ids: ['bp-unknown-asset-1'],
+      });
+      expect(deleteCalls).toHaveLength(0);
+
+      // Rotate runtime credentials before operator reconciliation & polling
+      runtimeEnv.BYTEPLUS_ASSETS_ACCESS_KEY = 'AKLT_ROTATED_LATER';
+      runtimeEnv.BYTEPLUS_ASSETS_SECRET_KEY = 'rotated-secret-later';
+
+      await engine.reconcile(workspaceId, resumedJob.id, {
+        action: 'resume',
+        upstreamId: 'cgt-resumed-1',
+        reference: `reconcile-resume-${randomUUID()}`,
+        note: 'Verified accepted BytePlus task ID from provider console.',
+        evidenceUrl: 'https://console.byteplus.com/ark/tasks/cgt-resumed-1',
+      });
+      // Still running after resume; assets remain until terminal completion
+      expect(deleteCalls).toHaveLength(0);
+
+      for (let i = 0; i < 10; i++) {
+        await engine.workOnce();
+        const state = (
+          await pool.query<{ status: string }>('SELECT status FROM mr_jobs WHERE id=$1', [
+            resumedJob.id,
+          ])
+        ).rows[0]!;
+        if (state.status === 'succeeded') break;
+      }
+
+      expect(deleteCalls).toHaveLength(1);
+      expect(deleteCalls[0]!.id).toBe('bp-unknown-asset-1');
+      expect(deleteCalls[0]!.authHeader).toContain('Credential=AKLT_FIXTURE_ACCESS_KEY/');
+      const rowAfterResumedSuccess = (
+        await pool.query<{ status: string; provider_asset_ids: string[] | null }>(
+          'SELECT status, provider_asset_ids FROM mr_jobs WHERE id=$1',
+          [resumedJob.id],
+        )
+      ).rows[0]!;
+      expect(rowAfterResumedSuccess).toEqual({ status: 'succeeded', provider_asset_ids: null });
+
+      // Path B: SubmissionUnknown (missing task id) -> reconcile(reject) -> immediate cleanup with frozen creds
+      Object.assign(runtimeEnv, fullAssetsEnv);
+      submitMode = 'missingId';
+      const rejectedJob = await engine.submit({
+        workspaceId,
+        idempotencyKey: `bp-unknown-reject-${randomUUID()}`,
+        input: {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'image-to-video',
+          routeId: seedance25Route.id,
+          input: {
+            prompt: 'Snow scene.',
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: 'source',
+            firstFrame: { url: 'https://media.example.com/jake-2.png' },
+          },
+        },
+      });
+      for (let i = 0; i < 10; i++) {
+        await engine.workOnce();
+        const state = (
+          await pool.query<{ status: string }>('SELECT status FROM mr_jobs WHERE id=$1', [
+            rejectedJob.id,
+          ])
+        ).rows[0]!;
+        if (state.status === 'submission-unknown') break;
+      }
+      expect(deleteCalls).toHaveLength(1);
+
+      await engine.reconcile(workspaceId, rejectedJob.id, {
+        action: 'reject',
+        reference: `reconcile-reject-${randomUUID()}`,
+        note: 'Confirmed no upstream BytePlus task was created.',
+        evidenceUrl: 'https://console.byteplus.com/ark/tasks/none',
+      });
+
+      expect(deleteCalls).toHaveLength(2);
+      expect(deleteCalls[1]!.id).toBe('bp-unknown-asset-2');
+      expect(deleteCalls[1]!.authHeader).toContain('Credential=AKLT_FIXTURE_ACCESS_KEY/');
+      const rowAfterReject = (
+        await pool.query<{ status: string; provider_asset_ids: string[] | null }>(
+          'SELECT status, provider_asset_ids FROM mr_jobs WHERE id=$1',
+          [rejectedJob.id],
+        )
+      ).rows[0]!;
+      expect(rowAfterReject).toEqual({ status: 'failed', provider_asset_ids: null });
     } finally {
       await engine.close();
       await pg.close();
