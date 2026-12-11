@@ -6,6 +6,7 @@ import {
   assetReferenceUrl,
   frameUrl,
   numericDuration,
+  SubmissionLeaseLost,
   SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
@@ -328,15 +329,19 @@ export function createBytePlusVideoAdapter(
           const maxConcurrency = Math.min(3, entries.length);
           let nextIndex = 0;
           const results: { key: string; assetId: string }[] = [];
+          const persistedAssetIds = new Set<string>();
           let hasFailure = false;
+          let leaseLostError: SubmissionLeaseLost | null = null;
           let persistQueue: Promise<void> = Promise.resolve();
           const persistCreatedAssetIds = (): Promise<void> => {
             if (!context.recordProviderAssetIds || createdAssetIds.size === 0) {
               return Promise.resolve();
             }
             const next = persistQueue.then(async () => {
+              const snapshot = [...createdAssetIds];
               try {
-                await context.recordProviderAssetIds!([...createdAssetIds]);
+                await context.recordProviderAssetIds!(snapshot);
+                for (const id of snapshot) persistedAssetIds.add(id);
               } catch {
                 throw new BytePlusAssetError(
                   'request',
@@ -355,6 +360,7 @@ export function createBytePlusVideoAdapter(
               if (index >= entries.length) return;
               const [key, spec] = entries[index]!;
               try {
+                await context.renewSubmissionLease?.();
                 const assetId = await ingestBytePlusAsset(
                   spec.url,
                   spec.assetType,
@@ -366,12 +372,19 @@ export function createBytePlusVideoAdapter(
                       createdAssetIds.add(id);
                       await persistCreatedAssetIds();
                     },
+                    onPollTick: context.renewSubmissionLease
+                      ? () => context.renewSubmissionLease!()
+                      : undefined,
                   },
                 );
                 results.push({ key, assetId });
               } catch (error) {
                 hasFailure = true;
-                if (!firstFailure) firstFailure = error;
+                if (error instanceof SubmissionLeaseLost) {
+                  if (!leaseLostError) leaseLostError = error;
+                } else if (!firstFailure) {
+                  firstFailure = error;
+                }
                 controller.abort();
                 return;
               }
@@ -379,6 +392,16 @@ export function createBytePlusVideoAdapter(
           });
           await Promise.allSettled(workers);
           await persistQueue;
+
+          if (leaseLostError) {
+            const unpersistedIds = [...createdAssetIds].filter((id) => !persistedAssetIds.has(id));
+            if (unpersistedIds.length > 0) {
+              await deleteBytePlusAssets(unpersistedIds, resolution.config, assetCallOptions).catch(
+                () => {},
+              );
+            }
+            throw leaseLostError;
+          }
 
           if (hasFailure || results.length !== entries.length) {
             const { failed } = await deleteBytePlusAssets(
@@ -399,6 +422,30 @@ export function createBytePlusVideoAdapter(
           for (const item of results) {
             ingestedUriByKey.set(item.key, `asset://${item.assetId}`);
           }
+        }
+      }
+
+      if (context.renewSubmissionLease) {
+        try {
+          await context.renewSubmissionLease();
+        } catch (error) {
+          if (error instanceof SubmissionLeaseLost) {
+            throw error;
+          }
+          if (activeAssetsConfig && createdAssetIds.size > 0) {
+            const { failed } = await deleteBytePlusAssets(
+              [...createdAssetIds],
+              activeAssetsConfig,
+              assetCallOptions,
+            );
+            throw new SubmissionRejected(
+              'Could not verify attempt lease ownership before video submission.',
+              failed.length ? { remainingProviderAssetIds: failed } : undefined,
+            );
+          }
+          throw new SubmissionRejected(
+            'Could not verify attempt lease ownership before video submission.',
+          );
         }
       }
 

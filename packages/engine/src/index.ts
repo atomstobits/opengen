@@ -98,6 +98,7 @@ import {
 import {
   createAlibabaAdapter,
   isPublicHttpsAssetUrl,
+  SubmissionLeaseLost,
   SubmissionRejected,
   type AdapterContext,
   type AdapterCostEvidence,
@@ -5823,10 +5824,38 @@ export class Engine {
           row.provider_asset_ids,
           row.attempt_count,
         );
+        let activeLeaseUntil = row.lease_until;
+        let leaseRenewQueue: Promise<void> = Promise.resolve();
+        const renewSubmissionLease = (): Promise<void> => {
+          const next = leaseRenewQueue.then(async () => {
+            if (!activeLeaseUntil) throw new SubmissionLeaseLost();
+            const renewed = await this.pool.query<{ lease_until: Date }>(
+              `UPDATE mr_jobs
+                  SET lease_until = clock_timestamp() + ($5 * interval '1 millisecond'),
+                      updated_at = now()
+                WHERE id = $1
+                  AND workspace_id = $2
+                  AND attempt_count = $3
+                  AND status = 'submitting'
+                  AND date_trunc('milliseconds', lease_until) = date_trunc('milliseconds', $4::timestamptz)
+                  AND lease_until >= clock_timestamp()
+                RETURNING lease_until`,
+              [row.id, row.workspace_id, row.attempt_count, activeLeaseUntil, this.leaseMs],
+            );
+            if (!renewed.rowCount || !renewed.rows[0]?.lease_until) {
+              activeLeaseUntil = null;
+              throw new SubmissionLeaseLost();
+            }
+            activeLeaseUntil = renewed.rows[0].lease_until;
+          });
+          leaseRenewQueue = next.catch(() => {});
+          return next;
+        };
         const prepared = {
           ...context,
           input: claimed.preparedInput,
           previousUpstreamId: claimed.previousUpstreamId,
+          renewSubmissionLease,
           recordProviderAssetIds: async (assetIds: readonly string[]) => {
             const normalized = normalizeProviderAssetIds(assetIds);
             if (!normalized) return;
@@ -5911,6 +5940,9 @@ export class Engine {
           }
         });
       } catch (error) {
+        if (error instanceof SubmissionLeaseLost) {
+          return true;
+        }
         if (error instanceof SubmissionRejected) {
           const remainingForAttempt = normalizeProviderAssetIds(error.remainingProviderAssetIds);
           const mergedOnReject = mergeProviderAssetEntries(

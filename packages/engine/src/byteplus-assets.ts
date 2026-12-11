@@ -47,6 +47,8 @@ export interface BytePlusAssetsCallOptions {
   now?: () => number;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   onAssetCreated?: (assetId: string) => void | Promise<void>;
+  /** Optional hook invoked before each GetAsset poll iteration (e.g. to renew a worker lease). */
+  onPollTick?: () => void | Promise<void>;
 }
 
 export const BYTEPLUS_ASSETS_ENDPOINT = 'https://ark.ap-southeast-1.byteplusapi.com';
@@ -401,24 +403,32 @@ export async function ingestBytePlusAsset(
     return remaining;
   };
 
+  // CreateAsset is not wired to the shared sibling abort signal once sent: if a sibling
+  // asset fails while this CreateAsset request is already in flight, letting the bounded
+  // HTTP request finish ensures BytePlus's returned asset ID is captured, persisted, and
+  // deleted instead of orphaned. Only HTTP 429 (rejected before creation) is retried.
   let assetId: string | null = null;
+  const { signal: siblingAbortSignal, ...createOptions } = options;
   for (let attempt = 0; attempt < 3; attempt++) {
-    if (options.signal?.aborted) {
+    if (siblingAbortSignal?.aborted) {
       throw new BytePlusAssetError('request', 'BytePlus media asset ingestion was aborted.');
     }
     const remaining = remainingOrTimeout();
     try {
       assetId = await createBytePlusAsset(publicUrl, assetType, config, {
-        ...options,
+        ...createOptions,
         requestTimeoutMs: Math.min(requestTimeoutCap, remaining),
       });
       break;
     } catch (error) {
       if (error instanceof BytePlusAssetError && error.retryableStatus && attempt < 2) {
+        if (siblingAbortSignal?.aborted) {
+          throw new BytePlusAssetError('request', 'BytePlus media asset ingestion was aborted.');
+        }
         const retryRemaining = remainingOrTimeout();
         const waitMs = Math.min(error.retryAfterMs ?? pollIntervalMs, retryRemaining);
         if (waitMs <= 0) remainingOrTimeout();
-        await sleep(waitMs, options.signal);
+        await sleep(waitMs, siblingAbortSignal);
         continue;
       }
       throw error;
@@ -430,9 +440,10 @@ export async function ingestBytePlusAsset(
   await options.onAssetCreated?.(assetId);
 
   while (true) {
-    if (options.signal?.aborted) {
+    if (siblingAbortSignal?.aborted) {
       throw new BytePlusAssetError('request', 'BytePlus media asset ingestion was aborted.');
     }
+    await options.onPollTick?.();
     const remaining = remainingOrTimeout();
     const state = await getBytePlusAssetStatus(assetId, config, {
       ...options,
