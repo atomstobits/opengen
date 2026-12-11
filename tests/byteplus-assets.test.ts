@@ -19,6 +19,7 @@ import {
   resolveBytePlusAssetsConfig,
   signBytePlusOpenApiRequest,
   snapshotCredentialEnvironment,
+  SubmissionLeaseLost,
   SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
@@ -651,9 +652,13 @@ describe('BytePlus Seedance 2.x adapter asset ingestion and reclamation', () => 
     const slowCreateStarted = new Promise<void>((resolve) => {
       signalSlowCreateStarted = resolve;
     });
-    let releaseSlowCreate!: () => void;
-    const slowCreateGate = new Promise<void>((resolve) => {
-      releaseSlowCreate = resolve;
+    let signalPollingWitnessStarted!: () => void;
+    const pollingWitnessStarted = new Promise<void>((resolve) => {
+      signalPollingWitnessStarted = resolve;
+    });
+    let signalSiblingAbortObserved!: () => void;
+    const siblingAbortObserved = new Promise<void>((resolve) => {
+      signalSiblingAbortObserved = resolve;
     });
 
     const recorded: string[][] = [];
@@ -668,19 +673,48 @@ describe('BytePlus Seedance 2.x adapter asset ingestion and reclamation', () => 
         const action = url.searchParams.get('Action');
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         if (action === 'CreateAsset') {
-          if (String(body.URL).includes('slow')) {
+          const targetUrl = String(body.URL);
+          if (targetUrl.includes('slow')) {
             signalSlowCreateStarted();
-            await slowCreateGate;
+            // Reject like real fetch() if our own request signal aborts, and wait until the sibling
+            // abort controller has explicitly fired on the polling witness before resolving.
+            await new Promise<void>((resolve, reject) => {
+              const onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
+              if (init?.signal?.aborted) {
+                onAbort();
+                return;
+              }
+              init?.signal?.addEventListener('abort', onAbort, { once: true });
+              siblingAbortObserved.then(() => {
+                init?.signal?.removeEventListener('abort', onAbort);
+                resolve();
+              });
+            });
             slowCreateSignalAbortedAfterSiblingFailure = Boolean(init?.signal?.aborted);
             return Response.json({ Result: { Id: 'bp-inflight-preserved' } });
           }
-          await slowCreateStarted;
-          // Trigger sibling failure while slow CreateAsset is still in flight, then let slow CreateAsset return.
-          queueMicrotask(() => releaseSlowCreate());
+          if (targetUrl.includes('witness')) {
+            return Response.json({ Result: { Id: 'bp-witness-1' } });
+          }
+          await Promise.all([slowCreateStarted, pollingWitnessStarted]);
           return new Response('invalid media url', { status: 400 });
         }
         if (action === 'GetAsset') {
           if (body.Id === 'bp-inflight-preserved') getAssetCalledForSlow = true;
+          if (body.Id === 'bp-witness-1') {
+            signalPollingWitnessStarted();
+            await new Promise<void>((_, reject) => {
+              const onAbort = () => {
+                signalSiblingAbortObserved();
+                reject(new DOMException('Aborted', 'AbortError'));
+              };
+              if (init?.signal?.aborted) {
+                onAbort();
+                return;
+              }
+              init?.signal?.addEventListener('abort', onAbort, { once: true });
+            });
+          }
           return Response.json({ Result: { Status: 'Active' } });
         }
         if (action === 'DeleteAsset') {
@@ -704,12 +738,13 @@ describe('BytePlus Seedance 2.x adapter asset ingestion and reclamation', () => 
           modelId: 'bytedance/seedance-2.5',
           operation: 'reference-to-video',
           input: {
-            prompt: 'Two concurrent portraits.',
+            prompt: 'Three concurrent portraits.',
             resolution: '720p',
             duration: 5,
             aspectRatio: '16:9',
             references: [
               { type: 'image', asset: { url: 'https://media.example.com/slow.png' } },
+              { type: 'image', asset: { url: 'https://media.example.com/witness.png' } },
               { type: 'image', asset: { url: 'https://media.example.com/fast-fail.png' } },
             ],
           },
@@ -723,8 +758,120 @@ describe('BytePlus Seedance 2.x adapter asset ingestion and reclamation', () => 
     expect(slowCreateSignalAbortedAfterSiblingFailure).toBe(false);
     expect(getAssetCalledForSlow).toBe(false);
     expect(taskCalled).toBe(false);
-    expect(recorded).toEqual([['bp-inflight-preserved']]);
-    expect(deleted).toEqual(['bp-inflight-preserved']);
+    expect(recorded.at(-1)?.sort()).toEqual(['bp-inflight-preserved', 'bp-witness-1']);
+    expect(deleted.sort()).toEqual(['bp-inflight-preserved', 'bp-witness-1']);
+  });
+
+  it('re-checks lease ownership before retrying HTTP 429 CreateAsset and reclaims unrecorded assets on final lease loss', async () => {
+    // 1. CreateAsset 429 retry must verify lease ownership after backoff before sending retry #2.
+    let createCalls = 0;
+    let leaseCheckCount = 0;
+    const retryAdapter = createBytePlusAdapter({
+      env: fullAssetsEnv,
+      sleep: async () => {},
+      fetch: async (input) => {
+        const url = new URL(String(input));
+        if (
+          url.origin === BYTEPLUS_ASSETS_ENDPOINT &&
+          url.searchParams.get('Action') === 'CreateAsset'
+        ) {
+          createCalls += 1;
+          return new Response('rate limited', { status: 429, headers: { 'Retry-After': '0' } });
+        }
+        throw new Error(`Unexpected fetch: ${url.href}`);
+      },
+    });
+    await expect(
+      retryAdapter.submit({
+        ...makeContext(seedance25Route, {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'image-to-video',
+          input: {
+            prompt: 'Rate-limited upload.',
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: 'source',
+            firstFrame: { url: 'https://media.example.com/retry.png' },
+          },
+        }),
+        renewSubmissionLease: async () => {
+          leaseCheckCount += 1;
+          if (leaseCheckCount >= 2) throw new SubmissionLeaseLost();
+        },
+      }),
+    ).rejects.toBeInstanceOf(SubmissionLeaseLost);
+    expect(createCalls).toBe(1);
+
+    // 2. Final renewal loss without recordProviderAssetIds still reclaims the unrecorded asset
+    //    and reports any failed DeleteAsset ID on SubmissionLeaseLost.remainingProviderAssetIds.
+    const deletedUnrecorded: string[] = [];
+    let finalLeaseChecks = 0;
+    let failDeleteUnrecorded = false;
+    const finalLossAdapter = createBytePlusAdapter({
+      env: fullAssetsEnv,
+      sleep: async () => {},
+      fetch: async (input, init) => {
+        const url = new URL(String(input));
+        if (url.origin === BYTEPLUS_ASSETS_ENDPOINT) {
+          const action = url.searchParams.get('Action');
+          const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+          if (action === 'CreateAsset') return Response.json({ Result: { Id: 'bp-unrecorded-1' } });
+          if (action === 'GetAsset') return Response.json({ Result: { Status: 'Active' } });
+          if (action === 'DeleteAsset') {
+            deletedUnrecorded.push(String(body.Id));
+            if (failDeleteUnrecorded) return new Response('temporary 503', { status: 503 });
+            return Response.json({ Result: {} });
+          }
+        }
+        throw new Error(`Unexpected fetch: ${url.href}`);
+      },
+    });
+
+    await expect(
+      finalLossAdapter.submit({
+        ...makeContext(seedance25Route, {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'image-to-video',
+          input: {
+            prompt: 'Unrecorded final lease loss.',
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: 'source',
+            firstFrame: { url: 'https://media.example.com/unrecorded.png' },
+          },
+        }),
+        renewSubmissionLease: async () => {
+          finalLeaseChecks += 1;
+          // Checks 1 (before CreateAsset) and 2 (before GetAsset) succeed; check 3 (final pre-submit) loses lease.
+          if (finalLeaseChecks >= 3) throw new SubmissionLeaseLost();
+        },
+      }),
+    ).rejects.toBeInstanceOf(SubmissionLeaseLost);
+    expect(deletedUnrecorded).toEqual(['bp-unrecorded-1']);
+
+    finalLeaseChecks = 0;
+    failDeleteUnrecorded = true;
+    const err = await finalLossAdapter
+      .submit({
+        ...makeContext(seedance25Route, {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'image-to-video',
+          input: {
+            prompt: 'Unrecorded final lease loss with 503 DeleteAsset.',
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: 'source',
+            firstFrame: { url: 'https://media.example.com/unrecorded.png' },
+          },
+        }),
+        renewSubmissionLease: async () => {
+          finalLeaseChecks += 1;
+          if (finalLeaseChecks >= 3) throw new SubmissionLeaseLost();
+        },
+      })
+      .catch((caught: unknown) => caught);
+    expect(err).toBeInstanceOf(SubmissionLeaseLost);
+    expect((err as SubmissionLeaseLost).remainingProviderAssetIds).toEqual(['bp-unrecorded-1']);
   });
 
   it('reclaims ingested assets when Seedance task API rejects (HTTP 400), but retains them on SubmissionUnknown (HTTP 502)', async () => {
@@ -2358,6 +2505,7 @@ describe('Engine deferred cleanup of private provider_asset_ids (047.sql + PGlit
         pollIntervalMs: 0,
       });
 
+      let workerB1Run: Promise<boolean> | null = null;
       try {
         const jobB = await workerB1.submit({
           workspaceId,
@@ -2376,7 +2524,6 @@ describe('Engine deferred cleanup of private provider_asset_ids (047.sql + PGlit
           },
         });
 
-        let workerB1Run: Promise<boolean> | null = null;
         for (let i = 0; i < 4; i++) {
           const tick = workerB1.workOnce();
           const reached = await Promise.race([
@@ -2423,11 +2570,307 @@ describe('Engine deferred cleanup of private provider_asset_ids (047.sql + PGlit
         });
       } finally {
         releaseGetAssetB();
+        await workerB1Run?.catch(() => false);
         await workerB2.close();
         await workerB1.close();
       }
     } finally {
       await engineA.close();
+      await pg.close();
+    }
+  }, 60_000);
+
+  it('durably appends failed late-asset deletions on SubmissionLeaseLost without altering reconciled state and recovers them with frozen credentials', async () => {
+    const pg = new PGlite();
+    const pool = createSerializedPglitePool(pg);
+    const storage = privateStorageFixture();
+    const pngBase = (byte: number) =>
+      Buffer.from([
+        0x89,
+        0x50,
+        0x4e,
+        0x47,
+        0x0d,
+        0x0a,
+        0x1a,
+        0x0a,
+        0x00,
+        0x00,
+        0x00,
+        0x0d,
+        0x49,
+        0x48,
+        0x44,
+        0x52,
+        0x00,
+        0x00,
+        0x00,
+        0x01,
+        0x00,
+        0x00,
+        0x00,
+        0x01,
+        0x08,
+        0x06,
+        0x00,
+        0x00,
+        0x00,
+        0x1f,
+        0x15,
+        0xc4,
+        0x89,
+        0x00,
+        0x00,
+        0x00,
+        0x0a,
+        0x49,
+        0x44,
+        0x41,
+        0x54,
+        0x78,
+        0x9c,
+        0x63,
+        byte,
+        0x00,
+        0x00,
+        0x00,
+        0x02,
+        0x00,
+        0x01,
+        0xe2,
+        0x21,
+        0xbc,
+        0x33,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x49,
+        0x45,
+        0x4e,
+        0x44,
+        0xae,
+        0x42,
+        0x60,
+        0x82,
+      ]);
+
+    let signalAllStarted!: () => void;
+    let startedCount = 0;
+    const allStarted = new Promise<void>((resolve) => {
+      signalAllStarted = resolve;
+    });
+    const markStarted = () => {
+      startedCount += 1;
+      if (startedCount >= 3) signalAllStarted();
+    };
+    let releaseSlowCreate!: () => void;
+    const slowCreateGate = new Promise<void>((resolve) => {
+      releaseSlowCreate = resolve;
+    });
+    let releaseFastGetAsset!: () => void;
+    const fastGetAssetGate = new Promise<void>((resolve) => {
+      releaseFastGetAsset = resolve;
+    });
+
+    let createSeq = 0;
+    let failLateDelete = true;
+    let paidPostCalls = 0;
+    const deleteAttempts: { id: string; authHeader: string }[] = [];
+
+    const providerFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.origin === BYTEPLUS_ASSETS_ENDPOINT) {
+        const action = url.searchParams.get('Action');
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        if (action === 'CreateAsset') {
+          createSeq += 1;
+          const seq = createSeq;
+          if (seq === 1) return Response.json({ Result: { Id: 'bp-late-persisted-1' } });
+          if (seq === 2) return Response.json({ Result: { Id: 'bp-late-witness-2' } });
+          markStarted();
+          await slowCreateGate;
+          return Response.json({ Result: { Id: 'bp-late-unpersisted-3' } });
+        }
+        if (action === 'GetAsset') {
+          if (body.Id === 'bp-late-persisted-1') {
+            markStarted();
+            await fastGetAssetGate;
+            // Return Processing so the next onPollTick detects SubmissionLeaseLost and triggers sibling abort.
+            return Response.json({ Result: { Status: 'Processing' } });
+          }
+          if (body.Id === 'bp-late-witness-2') {
+            markStarted();
+            // Release the in-flight 3rd CreateAsset strictly AFTER SubmissionLeaseLost aborts sibling polling.
+            await new Promise<void>((_, reject) => {
+              const onAbort = () => {
+                releaseSlowCreate();
+                reject(new DOMException('Aborted', 'AbortError'));
+              };
+              if (init?.signal?.aborted) {
+                onAbort();
+                return;
+              }
+              init?.signal?.addEventListener('abort', onAbort, { once: true });
+            });
+          }
+          return Response.json({ Result: { Status: 'Active' } });
+        }
+        if (action === 'DeleteAsset') {
+          const id = String(body.Id);
+          deleteAttempts.push({
+            id,
+            authHeader: new Headers(init?.headers).get('authorization') ?? '',
+          });
+          if (id === 'bp-late-unpersisted-3' && failLateDelete) {
+            return new Response('temporary 503', { status: 503 });
+          }
+          return Response.json({ Result: {} });
+        }
+      }
+      if (
+        url.href === 'https://ark.ap-southeast.bytepluses.com/api/v3/contents/generations/tasks'
+      ) {
+        paidPostCalls += 1;
+        return Response.json({ id: 'cgt-must-never-be-sent' });
+      }
+      throw new Error(`Unexpected provider fetch: ${url.href}`);
+    };
+
+    const worker1 = createEngine({
+      pool,
+      vaultKey: '78'.repeat(32),
+      storage,
+      providerEnv: fullAssetsEnv,
+      providerFetch,
+      inputDownloader: async (sourceUrl) => {
+        const idx = Number(sourceUrl.match(/(\d+)\.png$/)?.[1] ?? '1');
+        const bytes = pngBase(idx + 10);
+        return {
+          bytes,
+          mediaType: 'image/png',
+          byteLength: bytes.length,
+          sha256: createHash('sha256').update(bytes).digest('hex'),
+        };
+      },
+      pollIntervalMs: 0,
+    });
+    const worker2 = createEngine({
+      pool,
+      vaultKey: '78'.repeat(32),
+      storage,
+      providerEnv: fullAssetsEnv,
+      providerFetch,
+      pollIntervalMs: 0,
+    });
+
+    let worker1Run: Promise<boolean> | null = null;
+    try {
+      await worker1.initialize();
+      const workspaceId = `ws-bp-late-${randomUUID().slice(0, 8)}`;
+      await worker1.ensureWorkspace(workspaceId, 50_000_000);
+
+      const job = await worker1.submit({
+        workspaceId,
+        idempotencyKey: `bp-late-${randomUUID()}`,
+        input: {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'reference-to-video',
+          routeId: seedance25Route.id,
+          input: {
+            prompt: 'Late in-flight CreateAsset after lease loss and reject.',
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: '16:9',
+            references: [
+              { type: 'image', asset: { url: 'https://media.example.com/late-1.png' } },
+              { type: 'image', asset: { url: 'https://media.example.com/late-2.png' } },
+              { type: 'image', asset: { url: 'https://media.example.com/late-3.png' } },
+            ],
+          },
+        },
+      });
+
+      worker1Run = worker1.workOnce();
+      await allStarted;
+
+      // Assets 1 & 2 are persisted and paused in GetAsset; Asset 3's CreateAsset is still in flight.
+      // Expire lease, recover on worker2, and operator-reject (deleting assets 1 & 2 and finalizing job as failed).
+      await pool.query(
+        "UPDATE mr_jobs SET lease_until = clock_timestamp() - interval '1 second' WHERE id=$1",
+        [job.id],
+      );
+      await worker2.workOnce();
+      await worker2.reconcile(workspaceId, job.id, {
+        action: 'reject',
+        reference: `reconcile-late-${randomUUID()}`,
+        note: 'Rejected abandoned attempt before ingestion completed.',
+        evidenceUrl: 'https://console.byteplus.com/ark/tasks/none',
+      });
+
+      // Unblock ref-1 -> hits SubmissionLeaseLost on next onPollTick -> aborts witness -> releases
+      // in-flight CreateAsset #3 (bp-late-unpersisted-3), whose immediate DeleteAsset returns 503.
+      releaseFastGetAsset();
+      expect(await worker1Run).toBe(true);
+
+      expect(paidPostCalls).toBe(0);
+      const afterLateLeaseLoss = (
+        await pool.query<{ status: string; provider_asset_ids: unknown }>(
+          'SELECT status, provider_asset_ids FROM mr_jobs WHERE id=$1',
+          [job.id],
+        )
+      ).rows[0]!;
+      expect(afterLateLeaseLoss).toEqual({
+        status: 'failed',
+        provider_asset_ids: ['bp-late-unpersisted-3'],
+      });
+
+      // Once BytePlus DeleteAsset recovers, a restarted engine with rotated startup credentials
+      // sweeps the durably appended late ID using attempt 1's frozen AK and clears provider_asset_ids.
+      failLateDelete = false;
+      const recoveryWorker = createEngine({
+        pool,
+        vaultKey: '78'.repeat(32),
+        storage,
+        providerEnv: {
+          ...fullAssetsEnv,
+          BYTEPLUS_ASSETS_ACCESS_KEY: 'AKLT_ROTATED_LATE_RECOVERY',
+          BYTEPLUS_ASSETS_SECRET_KEY: 'rotated-secret-late-recovery',
+        },
+        providerFetch,
+        pollIntervalMs: 0,
+      });
+      try {
+        for (let i = 0; i < 6; i++) {
+          await recoveryWorker.workOnce();
+          const state = (
+            await pool.query<{ provider_asset_ids: unknown }>(
+              'SELECT provider_asset_ids FROM mr_jobs WHERE id=$1',
+              [job.id],
+            )
+          ).rows[0]!;
+          if (state.provider_asset_ids === null) break;
+        }
+      } finally {
+        await recoveryWorker.close();
+      }
+
+      const afterRecovery = (
+        await pool.query<{ status: string; provider_asset_ids: unknown }>(
+          'SELECT status, provider_asset_ids FROM mr_jobs WHERE id=$1',
+          [job.id],
+        )
+      ).rows[0]!;
+      expect(afterRecovery).toEqual({ status: 'failed', provider_asset_ids: null });
+      const lateDeletes = deleteAttempts.filter((c) => c.id === 'bp-late-unpersisted-3');
+      expect(lateDeletes).toHaveLength(2);
+      expect(lateDeletes.at(-1)!.authHeader).toContain('Credential=AKLT_FIXTURE_ACCESS_KEY/');
+    } finally {
+      releaseFastGetAsset();
+      releaseSlowCreate();
+      await worker1Run?.catch(() => false);
+      await worker2.close();
+      await worker1.close();
       await pg.close();
     }
   }, 60_000);

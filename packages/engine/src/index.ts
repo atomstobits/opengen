@@ -5157,6 +5157,61 @@ export class Engine {
   }
 
   /**
+   * Appends late unpersisted temporary provider asset IDs (e.g. from an in-flight CreateAsset
+   * that completed after lease loss and failed immediate DeleteAsset) into `mr_jobs.provider_asset_ids`
+   * scoped to `attempt` without altering reconciled execution state.
+   */
+  private async appendLateProviderAssetIds(
+    workspaceId: string,
+    id: string,
+    attempt: number,
+    lateIds: readonly string[],
+  ): Promise<void> {
+    if (!lateIds.length) return;
+    try {
+      await this.transaction(async (client) => {
+        const current = (
+          await client.query<{
+            attempt_count: number;
+            status: JobStatus;
+            provider_asset_ids: StoredProviderAssetEntry[] | null;
+          }>(
+            'SELECT attempt_count, status, provider_asset_ids FROM mr_jobs WHERE id=$1 AND workspace_id=$2 FOR UPDATE',
+            [id, workspaceId],
+          )
+        ).rows[0];
+        if (!current) return;
+        const existing = parseProviderAssetEntries(
+          current.provider_asset_ids,
+          current.attempt_count,
+        );
+        const seen = new Set(existing.map((entry) => `${entry.attempt}\0${entry.id}`));
+        const combined = [...existing];
+        for (const assetId of lateIds) {
+          const key = `${attempt}\0${assetId}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          combined.push({ id: assetId, attempt });
+          if (combined.length >= 64) break;
+        }
+        const serialized = serializeProviderAssetEntries(combined, current.attempt_count);
+        if (!serialized) return;
+        const isTerminal = terminal.has(current.status);
+        await client.query(
+          `UPDATE mr_jobs
+              SET provider_asset_ids = $3::jsonb,
+                  next_poll_at = CASE WHEN $4 THEN COALESCE(LEAST(next_poll_at, clock_timestamp()), clock_timestamp()) ELSE next_poll_at END,
+                  updated_at = now()
+            WHERE id = $1 AND workspace_id = $2`,
+          [id, workspaceId, JSON.stringify(serialized), isTerminal],
+        );
+      });
+    } catch {
+      // Best-effort late-asset tracking must never reopen or corrupt reconciled execution state.
+    }
+  }
+
+  /**
    * Bounded maintenance pass recovering temporary provider asset cleanup for terminal jobs
    * whose prior DeleteAsset attempt failed transiently or was interrupted by worker exit.
    */
@@ -5826,30 +5881,103 @@ export class Engine {
         );
         let activeLeaseUntil = row.lease_until;
         let leaseRenewQueue: Promise<void> = Promise.resolve();
-        const renewSubmissionLease = (): Promise<void> => {
-          const next = leaseRenewQueue.then(async () => {
-            if (!activeLeaseUntil) throw new SubmissionLeaseLost();
-            const renewed = await this.pool.query<{ lease_until: Date }>(
-              `UPDATE mr_jobs
-                  SET lease_until = clock_timestamp() + ($5 * interval '1 millisecond'),
-                      updated_at = now()
-                WHERE id = $1
-                  AND workspace_id = $2
-                  AND attempt_count = $3
-                  AND status = 'submitting'
-                  AND date_trunc('milliseconds', lease_until) = date_trunc('milliseconds', $4::timestamptz)
-                  AND lease_until >= clock_timestamp()
-                RETURNING lease_until`,
-              [row.id, row.workspace_id, row.attempt_count, activeLeaseUntil, this.leaseMs],
-            );
-            if (!renewed.rowCount || !renewed.rows[0]?.lease_until) {
-              activeLeaseUntil = null;
-              throw new SubmissionLeaseLost();
+        const renewSubmissionLease = (options?: { timeoutMs?: number }): Promise<void> => {
+          const boundMs = Math.max(1, Math.min(Math.floor(options?.timeoutMs ?? 10_000), 30_000));
+          const deadlineAt = Date.now() + boundMs;
+          let timedOut = false;
+          const runRenewal = async (): Promise<void> => {
+            if (timedOut || Date.now() >= deadlineAt) {
+              throw new Error('Submission lease renewal timed out.');
             }
-            activeLeaseUntil = renewed.rows[0].lease_until;
+            if (!activeLeaseUntil) throw new SubmissionLeaseLost();
+            const connectRemaining = deadlineAt - Date.now();
+            if (connectRemaining <= 0) throw new Error('Submission lease renewal timed out.');
+
+            let connectTimer: ReturnType<typeof setTimeout> | undefined;
+            const connectPromise = this.pool.connect();
+            let client: PoolClient;
+            try {
+              client = await Promise.race([
+                connectPromise,
+                new Promise<never>((_, reject) => {
+                  connectTimer = setTimeout(() => {
+                    timedOut = true;
+                    reject(new Error('Submission lease renewal timed out waiting for database.'));
+                  }, connectRemaining);
+                }),
+              ]);
+            } catch (error) {
+              void connectPromise.then((lateClient) => lateClient.release()).catch(() => {});
+              throw error;
+            } finally {
+              if (connectTimer !== undefined) clearTimeout(connectTimer);
+            }
+
+            let inTx = false;
+            try {
+              const sqlRemaining = deadlineAt - Date.now();
+              if (timedOut || sqlRemaining <= 0) {
+                throw new Error('Submission lease renewal timed out.');
+              }
+              await client.query('BEGIN');
+              inTx = true;
+              const timeoutSetting = `${Math.max(1, Math.floor(sqlRemaining))}ms`;
+              await client.query(
+                "SELECT set_config('lock_timeout', $1, true), set_config('statement_timeout', $1, true)",
+                [timeoutSetting],
+              );
+              const renewed = await client.query<{ lease_until: Date }>(
+                `UPDATE mr_jobs
+                    SET lease_until = clock_timestamp() + ($5 * interval '1 millisecond'),
+                        updated_at = now()
+                  WHERE id = $1
+                    AND workspace_id = $2
+                    AND attempt_count = $3
+                    AND status = 'submitting'
+                    AND date_trunc('milliseconds', lease_until) = date_trunc('milliseconds', $4::timestamptz)
+                    AND lease_until >= clock_timestamp()
+                  RETURNING lease_until`,
+                [row.id, row.workspace_id, row.attempt_count, activeLeaseUntil, this.leaseMs],
+              );
+              if (timedOut || Date.now() >= deadlineAt) {
+                await client.query('ROLLBACK');
+                inTx = false;
+                throw new Error('Submission lease renewal timed out.');
+              }
+              if (!renewed.rowCount || !renewed.rows[0]?.lease_until) {
+                await client.query('COMMIT');
+                inTx = false;
+                activeLeaseUntil = null;
+                throw new SubmissionLeaseLost();
+              }
+              await client.query('COMMIT');
+              inTx = false;
+              activeLeaseUntil = renewed.rows[0].lease_until;
+            } catch (error) {
+              if (inTx) {
+                await client.query('ROLLBACK').catch(() => {});
+              }
+              throw error;
+            } finally {
+              client.release();
+            }
+          };
+
+          const queued = leaseRenewQueue.then(runRenewal);
+          leaseRenewQueue = queued.catch(() => {});
+
+          let overallTimer: ReturnType<typeof setTimeout> | undefined;
+          return Promise.race([
+            queued,
+            new Promise<never>((_, reject) => {
+              overallTimer = setTimeout(() => {
+                timedOut = true;
+                reject(new Error('Submission lease renewal timed out.'));
+              }, boundMs);
+            }),
+          ]).finally(() => {
+            if (overallTimer !== undefined) clearTimeout(overallTimer);
           });
-          leaseRenewQueue = next.catch(() => {});
-          return next;
         };
         const prepared = {
           ...context,
@@ -5941,6 +6069,15 @@ export class Engine {
         });
       } catch (error) {
         if (error instanceof SubmissionLeaseLost) {
+          const remainingLateIds = normalizeProviderAssetIds(error.remainingProviderAssetIds);
+          if (remainingLateIds) {
+            await this.appendLateProviderAssetIds(
+              row.workspace_id,
+              row.id,
+              row.attempt_count,
+              remainingLateIds,
+            );
+          }
           return true;
         }
         if (error instanceof SubmissionRejected) {
@@ -5959,7 +6096,7 @@ export class Engine {
             mergedOnReject,
             row.attempt_count,
           );
-          await this.pool.query(
+          const updatedRejectedAssets = await this.pool.query(
             "UPDATE mr_jobs SET provider_asset_ids=$3, updated_at=now() WHERE id=$1 AND workspace_id=$2 AND attempt_count=$4 AND status IN ('submitting', 'submission-unknown')",
             [
               row.id,
@@ -5968,6 +6105,14 @@ export class Engine {
               row.attempt_count,
             ],
           );
+          if (!updatedRejectedAssets.rowCount && remainingForAttempt) {
+            await this.appendLateProviderAssetIds(
+              row.workspace_id,
+              row.id,
+              row.attempt_count,
+              remainingForAttempt,
+            );
+          }
         }
         await this.applyProviderResult(
           row.workspace_id,

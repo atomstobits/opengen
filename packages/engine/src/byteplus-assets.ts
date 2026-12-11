@@ -47,8 +47,10 @@ export interface BytePlusAssetsCallOptions {
   now?: () => number;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   onAssetCreated?: (assetId: string) => void | Promise<void>;
-  /** Optional hook invoked before each GetAsset poll iteration (e.g. to renew a worker lease). */
-  onPollTick?: () => void | Promise<void>;
+  /** Optional hook invoked before each CreateAsset attempt (including retries) with remaining budget ms. */
+  onBeforeCreate?: (remainingMs: number) => void | Promise<void>;
+  /** Optional hook invoked before each GetAsset poll iteration with remaining budget ms. */
+  onPollTick?: (remainingMs: number) => void | Promise<void>;
 }
 
 export const BYTEPLUS_ASSETS_ENDPOINT = 'https://ark.ap-southeast-1.byteplusapi.com';
@@ -413,6 +415,11 @@ export async function ingestBytePlusAsset(
     if (siblingAbortSignal?.aborted) {
       throw new BytePlusAssetError('request', 'BytePlus media asset ingestion was aborted.');
     }
+    const preCreateRemaining = remainingOrTimeout();
+    await options.onBeforeCreate?.(preCreateRemaining);
+    if (siblingAbortSignal?.aborted) {
+      throw new BytePlusAssetError('request', 'BytePlus media asset ingestion was aborted.');
+    }
     const remaining = remainingOrTimeout();
     try {
       assetId = await createBytePlusAsset(publicUrl, assetType, config, {
@@ -443,7 +450,11 @@ export async function ingestBytePlusAsset(
     if (siblingAbortSignal?.aborted) {
       throw new BytePlusAssetError('request', 'BytePlus media asset ingestion was aborted.');
     }
-    await options.onPollTick?.();
+    const prePollRemaining = remainingOrTimeout();
+    await options.onPollTick?.(prePollRemaining);
+    if (siblingAbortSignal?.aborted) {
+      throw new BytePlusAssetError('request', 'BytePlus media asset ingestion was aborted.');
+    }
     const remaining = remainingOrTimeout();
     const state = await getBytePlusAssetStatus(assetId, config, {
       ...options,

@@ -65,7 +65,7 @@ export interface AdapterContext {
    * upstream request. Throws `SubmissionLeaseLost` if ownership expired or was
    * transitioned by another worker/operator.
    */
-  renewSubmissionLease?(): Promise<void>;
+  renewSubmissionLease?(options?: { timeoutMs?: number }): Promise<void>;
   input: GenerateInput;
   route: Route;
   deployment: Deployment;
@@ -202,12 +202,20 @@ export class SubmissionRejected extends Error {
 
 /**
  * Thrown when a worker loses its active `submitting` lease before sending the
- * billable upstream request. The engine stops without sending or mutating job state.
+ * billable upstream request. The engine stops without sending or mutating
+ * execution state, while durably appending any `remainingProviderAssetIds`
+ * whose immediate reclamation failed transiently so deferred cleanup retries them.
  */
 export class SubmissionLeaseLost extends Error {
-  constructor(message = 'Submission lease expired or attempt ownership was lost.') {
+  readonly remainingProviderAssetIds?: readonly string[];
+
+  constructor(
+    message = 'Submission lease expired or attempt ownership was lost.',
+    options?: { remainingProviderAssetIds?: readonly string[] },
+  ) {
     super(message);
     this.name = 'SubmissionLeaseLost';
+    this.remainingProviderAssetIds = options?.remainingProviderAssetIds;
   }
 }
 

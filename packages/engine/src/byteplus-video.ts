@@ -314,7 +314,22 @@ export function createBytePlusVideoAdapter(
 
       const ingestedUriByKey = new Map<string, string>();
       const createdAssetIds = new Set<string>();
+      const persistedAssetIds = new Set<string>();
       let activeAssetsConfig: BytePlusAssetsConfig | null = null;
+      const reclaimUnpersistedOnLeaseLoss = async (
+        error: SubmissionLeaseLost,
+      ): Promise<SubmissionLeaseLost> => {
+        const unpersistedIds = [...createdAssetIds].filter((id) => !persistedAssetIds.has(id));
+        if (!activeAssetsConfig || unpersistedIds.length === 0) return error;
+        const { failed } = await deleteBytePlusAssets(
+          unpersistedIds,
+          activeAssetsConfig,
+          assetCallOptions,
+        );
+        return failed.length > 0
+          ? new SubmissionLeaseLost(error.message, { remainingProviderAssetIds: failed })
+          : error;
+      };
 
       if (!isV1 && mediaSpecs.size > 0) {
         const resolution = resolveBytePlusAssetsConfig(env);
@@ -329,7 +344,6 @@ export function createBytePlusVideoAdapter(
           const maxConcurrency = Math.min(3, entries.length);
           let nextIndex = 0;
           const results: { key: string; assetId: string }[] = [];
-          const persistedAssetIds = new Set<string>();
           let hasFailure = false;
           let leaseLostError: SubmissionLeaseLost | null = null;
           let persistQueue: Promise<void> = Promise.resolve();
@@ -353,6 +367,10 @@ export function createBytePlusVideoAdapter(
             return next;
           };
 
+          const renewWithinBudget = context.renewSubmissionLease
+            ? (remainingMs: number) => context.renewSubmissionLease!({ timeoutMs: remainingMs })
+            : undefined;
+
           const workers = Array.from({ length: maxConcurrency }, async () => {
             while (!controller.signal.aborted) {
               const index = nextIndex;
@@ -360,7 +378,6 @@ export function createBytePlusVideoAdapter(
               if (index >= entries.length) return;
               const [key, spec] = entries[index]!;
               try {
-                await context.renewSubmissionLease?.();
                 const assetId = await ingestBytePlusAsset(
                   spec.url,
                   spec.assetType,
@@ -368,13 +385,12 @@ export function createBytePlusVideoAdapter(
                   {
                     ...assetCallOptions,
                     signal: controller.signal,
+                    onBeforeCreate: renewWithinBudget,
                     onAssetCreated: async (id) => {
                       createdAssetIds.add(id);
                       await persistCreatedAssetIds();
                     },
-                    onPollTick: context.renewSubmissionLease
-                      ? () => context.renewSubmissionLease!()
-                      : undefined,
+                    onPollTick: renewWithinBudget,
                   },
                 );
                 results.push({ key, assetId });
@@ -394,13 +410,7 @@ export function createBytePlusVideoAdapter(
           await persistQueue;
 
           if (leaseLostError) {
-            const unpersistedIds = [...createdAssetIds].filter((id) => !persistedAssetIds.has(id));
-            if (unpersistedIds.length > 0) {
-              await deleteBytePlusAssets(unpersistedIds, resolution.config, assetCallOptions).catch(
-                () => {},
-              );
-            }
-            throw leaseLostError;
+            throw await reclaimUnpersistedOnLeaseLoss(leaseLostError);
           }
 
           if (hasFailure || results.length !== entries.length) {
@@ -427,10 +437,10 @@ export function createBytePlusVideoAdapter(
 
       if (context.renewSubmissionLease) {
         try {
-          await context.renewSubmissionLease();
+          await context.renewSubmissionLease({ timeoutMs: 10_000 });
         } catch (error) {
           if (error instanceof SubmissionLeaseLost) {
-            throw error;
+            throw await reclaimUnpersistedOnLeaseLoss(error);
           }
           if (activeAssetsConfig && createdAssetIds.size > 0) {
             const { failed } = await deleteBytePlusAssets(
