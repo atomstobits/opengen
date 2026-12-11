@@ -1,3 +1,4 @@
+import { billableCharacterCount } from '@media-router/catalog';
 import type { GenerationArguments } from '@media-router/contracts';
 import {
   isPublicHttpsAssetUrl,
@@ -137,7 +138,7 @@ export function createRunwayAdapter(
       const args = input.input;
       if (!args.prompt || args.prompt.trim().length === 0)
         return 'Runway text-to-speech requires non-empty text.';
-      if (args.prompt.length > ttsSpec.maxPrompt)
+      if (billableCharacterCount(route, args.prompt) > ttsSpec.maxPrompt)
         return `Runway ${route.upstreamModelId} accepts at most ${ttsSpec.maxPrompt.toLocaleString('en-US')} characters.`;
       if (args.outputFormat !== undefined && args.outputFormat !== 'mp3')
         return 'Runway text-to-speech outputs MP3.';

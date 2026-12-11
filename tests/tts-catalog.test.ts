@@ -311,6 +311,41 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
       input: { prompt: mixedEmoji50, voice: 'Maya', outputFormat: 'mp3' },
     });
     expect(emoji50V3Plan.candidates[0]!.estimatedCostMicros).toBe(10_000);
+
+    // Runway 2,500-character limit counts Unicode characters, not UTF-16 code units:
+    // 1,500 ASCII + 600 emoji = 2,100 Unicode chars (length 2,700) is accepted (11 credits = 110,000 micros),
+    // while 1,500 ASCII + 1,001 emoji = 2,501 Unicode chars is rejected with received = 2,501.
+    const runwayEmoji2100 = `${'a'.repeat(1_500)}${'😀'.repeat(600)}`;
+    expect(runwayEmoji2100.length).toBe(2_700);
+    const emoji2100Estimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'elevenlabs/eleven-v4',
+        operation: 'text-to-speech',
+        routeId: 'runway-undisclosed/elevenlabs-eleven-v4',
+        input: { prompt: runwayEmoji2100, voice: 'Maya', outputFormat: 'mp3' },
+      }),
+      {},
+    );
+    expect(emoji2100Estimate.candidates[0]!.issues).toEqual([]);
+    expect(emoji2100Estimate.candidates[0]!.estimatedCostMicros).toBe(110_000);
+
+    const runwayEmoji2501 = `${'a'.repeat(1_500)}${'😀'.repeat(1_001)}`;
+    const emoji2501Estimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'elevenlabs/eleven-v4',
+        operation: 'text-to-speech',
+        routeId: 'runway-undisclosed/elevenlabs-eleven-v4',
+        input: { prompt: runwayEmoji2501, voice: 'Maya', outputFormat: 'mp3' },
+      }),
+      {},
+    );
+    expect(emoji2501Estimate.candidates[0]!.estimatedCostMicros).toBeNull();
+    expect(emoji2501Estimate.candidates[0]!.issues[0]).toMatchObject({
+      code: 'invalid_value',
+      field: 'input.prompt',
+      limit: 2_500,
+      received: 2_501,
+    });
   });
 
   it('enforces model-specific prompt limits, speed bounds, and audio outputFormat rules', () => {

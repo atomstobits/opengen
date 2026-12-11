@@ -18,6 +18,7 @@ import {
   SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
+  type AdapterCostEvidence,
   type ProviderAdapter,
 } from './adapters.js';
 import {
@@ -1189,9 +1190,33 @@ export function createFalAdapter(
     billedCostMicros: number | null;
     supplierCostMicros?: number | null;
     retryAfterMs?: number;
+    costEvidence?: AdapterCostEvidence;
   }> {
     const billingKey = env.FAL_BILLING_KEY?.trim();
     if (!billingKey) return { billedCostMicros: null };
+    const makeEvidence = (amountMicros: number | null): AdapterCostEvidence | undefined =>
+      context.costEvidenceScope && amountMicros !== null
+        ? {
+            workspaceId: context.costEvidenceScope.workspaceId,
+            jobId: context.costEvidenceScope.jobId,
+            routeId: context.costEvidenceScope.routeId,
+            credentialIdentity: context.costEvidenceScope.credentialIdentity,
+            evidence: {
+              attemptId: context.costEvidenceScope.attemptId,
+              providerId: context.costEvidenceScope.providerId,
+              deploymentId: context.costEvidenceScope.deploymentId,
+              upstreamReference: context.costEvidenceScope.upstreamReference,
+              reference: `fal-billing:${
+                /^[^\s\u0000-\u001f]{1,180}$/.test(upstreamId)
+                  ? upstreamId
+                  : context.costEvidenceScope.attemptId
+              }`,
+              basis: 'provider-billed-usd',
+              currency: 'USD',
+              amountMicros,
+            },
+          }
+        : undefined;
     const params = new URLSearchParams({ request_id: upstreamId, limit: '50' });
     const anchorMs = attemptStartedAt ? Date.parse(attemptStartedAt) : NaN;
     if (Number.isFinite(anchorMs)) {
@@ -1212,7 +1237,12 @@ export function createFalAdapter(
       const parsed = observedFalBillingEventCosts(billing, upstreamId);
       if (parsed === null) return { billedCostMicros: null, retryAfterMs: 30_000 };
       if (!succeeded && parsed.netCostMicros === 0) {
-        return { billedCostMicros: 0, supplierCostMicros: 0 };
+        const costEvidence = makeEvidence(0);
+        return {
+          billedCostMicros: 0,
+          supplierCostMicros: 0,
+          ...(costEvidence ? { costEvidence } : {}),
+        };
       }
       const floored = customerTariffFloorMicros(
         context.route,
@@ -1220,11 +1250,13 @@ export function createFalAdapter(
         parsed.preDiscountMicros,
         { succeeded },
       );
+      const costEvidence = makeEvidence(floored.billedCostMicros);
       return {
         billedCostMicros: floored.billedCostMicros,
         ...(parsed.netCostMicros !== floored.billedCostMicros
           ? { supplierCostMicros: parsed.netCostMicros }
           : {}),
+        ...(costEvidence ? { costEvidence } : {}),
       };
     } catch {
       return { billedCostMicros: null, retryAfterMs: 30_000 };
@@ -1813,6 +1845,7 @@ export function createFalAdapter(
         );
         return {
           ...captured,
+          ...(billing.costEvidence ? { costEvidence: billing.costEvidence } : {}),
           ...(billing.retryAfterMs ? { retryAfterMs: billing.retryAfterMs } : {}),
           ...(providerDraftId ? { providerDraftId } : {}),
         };

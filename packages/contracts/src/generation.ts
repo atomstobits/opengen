@@ -1793,13 +1793,21 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
             : request.modelId === 'xai/grok-tts' && route.deploymentId === 'fal-undisclosed'
               ? { limit: 15_000, label: 'fal xAI TTS v1' }
               : null;
-    if (routePromptLimit && args.prompt.length > routePromptLimit.limit) {
+    const promptChars =
+      route.deploymentId === 'runway-undisclosed'
+        ? (() => {
+            let count = 0;
+            for (const _ of args.prompt) count += 1;
+            return count;
+          })()
+        : args.prompt.length;
+    if (routePromptLimit && promptChars > routePromptLimit.limit) {
       issues.push({
         code: 'invalid_value',
         field: 'input.prompt',
         message: `${routePromptLimit.label} supports prompts up to ${routePromptLimit.limit.toLocaleString('en-US')} characters.`,
         limit: routePromptLimit.limit,
-        received: args.prompt.length,
+        received: promptChars,
       });
     }
   }

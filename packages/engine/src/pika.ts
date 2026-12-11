@@ -15,6 +15,7 @@ import {
   SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
+  type AdapterCostEvidence,
   type ProviderAdapter,
 } from './adapters.js';
 import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
@@ -554,11 +555,35 @@ export function createPikaAdapter(
       const retry = charge === null ? { retryAfterMs: 30_000 } : {};
       const settleCost = (succeeded: boolean) => {
         const cost = customerTariffFloorMicros(context.route, context.input, charge, { succeeded });
+        const costEvidence: AdapterCostEvidence | undefined =
+          context.costEvidenceScope && cost.billedCostMicros !== null
+            ? {
+                workspaceId: context.costEvidenceScope.workspaceId,
+                jobId: context.costEvidenceScope.jobId,
+                routeId: context.costEvidenceScope.routeId,
+                credentialIdentity: context.costEvidenceScope.credentialIdentity,
+                evidence: {
+                  attemptId: context.costEvidenceScope.attemptId,
+                  providerId: context.costEvidenceScope.providerId,
+                  deploymentId: context.costEvidenceScope.deploymentId,
+                  upstreamReference: context.costEvidenceScope.upstreamReference,
+                  reference: `pika-billing:${
+                    /^[^\s\u0000-\u001f]{1,180}$/.test(context.upstreamId)
+                      ? context.upstreamId
+                      : context.costEvidenceScope.attemptId
+                  }`,
+                  basis: 'provider-billed-usd',
+                  currency: 'USD',
+                  amountMicros: cost.billedCostMicros,
+                },
+              }
+            : undefined;
         return {
           billedCostMicros: cost.billedCostMicros,
           ...(cost.supplierCostMicros !== null && cost.supplierCostMicros !== cost.billedCostMicros
             ? { supplierCostMicros: cost.supplierCostMicros }
             : {}),
+          ...(costEvidence ? { costEvidence } : {}),
         };
       };
       if (body.status === 'cancelled')

@@ -936,6 +936,22 @@ describe('Aggregator TTS provider adapters (fal, Pika, Runway, Replicate)', () =
         makeContext('runway-undisclosed/elevenlabs-multilingual-v2', { prompt: 'x'.repeat(1_001) }),
       ),
     ).toMatch(/1,000/);
+
+    // Runway Unicode character cap: 1,500 ASCII + 600 emoji = 2,100 Unicode chars (length 2,700) accepted; 2,501 rejected
+    expect(
+      adapter.preflight!(
+        makeContext('runway-undisclosed/elevenlabs-eleven-v4', {
+          prompt: `${'a'.repeat(1_500)}${'😀'.repeat(600)}`,
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      adapter.preflight!(
+        makeContext('runway-undisclosed/elevenlabs-eleven-v4', {
+          prompt: `${'a'.repeat(1_500)}${'😀'.repeat(1_001)}`,
+        }),
+      ),
+    ).toMatch(/2,500/);
   });
 
   it('Replicate executes Qwen3-TTS and MiniMax Speech 2.8 HD/Turbo and enforces replicate.delivery host check', async () => {
@@ -1112,7 +1128,10 @@ function createTtsFeeCommercialHooks(): EngineCommercialHooks {
           if (evidence.deliveryVerified !== true || evidence.unit !== 'character-1k')
             return { status: 'pending' };
           providerCostMicros = Number(evidence.amountMicros);
-        } else if (evidence.basis === 'operator-audited') {
+        } else if (
+          evidence.basis === 'provider-billed-usd' ||
+          evidence.basis === 'operator-audited'
+        ) {
           providerCostMicros = Number(evidence.amountMicros);
         } else {
           return { status: 'pending' };
@@ -1157,6 +1176,7 @@ describe.skipIf(!databaseUrl)(
         let aliCall = 0;
         let mmCall = 0;
         let rwCall = 0;
+        let falBillingPolls = 0;
 
         const alibaba = createAlibabaMediaAdapter({
           env: FULL_TTS_ENV,
@@ -1247,12 +1267,68 @@ describe.skipIf(!databaseUrl)(
           },
         });
 
+        const pika = createPikaAdapter({
+          env: FULL_TTS_ENV,
+          fetch: async (_url, init) => {
+            if (init?.method === 'POST') {
+              return jsonResponse({ id: 'pika-fee-job-1', status: 'queued' });
+            }
+            return jsonResponse({
+              id: 'pika-fee-job-1',
+              status: 'completed',
+              output: {
+                media_type: 'audio',
+                audio: {
+                  url: 'https://api.dev.pika.art/v1/files/pika-fee.mp3',
+                  content_type: 'audio/mpeg',
+                },
+              },
+              billing: { state: 'settled', charge_micro_usd: 42_500 },
+            });
+          },
+        });
+
+        const fal = createFalAdapter({
+          env: { ...FULL_TTS_ENV, FAL_BILLING_KEY: 'fal-billing-key' },
+          fetch: async (input, init) => {
+            const url = String(input);
+            if (init?.method === 'POST') {
+              return jsonResponse({ request_id: 'fal-fee-req-1' });
+            }
+            if (url.includes('billing-events')) {
+              falBillingPolls += 1;
+              if (falBillingPolls === 1) {
+                // First billing lookup not indexed yet -> triggers deferred pollBilling
+                return jsonResponse({ billing_events: [], has_more: false, next_cursor: null });
+              }
+              return jsonResponse({
+                billing_events: [
+                  {
+                    request_id: 'fal-fee-req-1',
+                    endpoint: 'bytedance/seed-tts/v3',
+                    cost_estimate_nano_usd: 20_000_000,
+                  },
+                ],
+                has_more: false,
+                next_cursor: null,
+              });
+            }
+            if (url.endsWith('/status')) return jsonResponse({ status: 'COMPLETED' });
+            return jsonResponse({
+              audio: {
+                url: 'https://v3.fal.media/files/audio/fal-fee.mp3',
+                content_type: 'audio/mpeg',
+              },
+            });
+          },
+        });
+
         const engine = isolated.bind(
           createEngine({
             databaseUrl: isolated.databaseUrl,
             storage,
             pollIntervalMs: 0,
-            adapters: [alibaba, minimax, byteplus, xai, runway],
+            adapters: [alibaba, minimax, byteplus, xai, runway, pika, fal],
             commercialHooks: createTtsFeeCommercialHooks(),
             migrationProvider: async () => [
               ...(await loadCoreMigrations()),
@@ -1537,6 +1613,100 @@ describe.skipIf(!databaseUrl)(
             basis: 'verified-delivery-published-tariff',
             unit: 'character-1k',
             quantity: 400,
+            amountMicros: 20_000,
+          });
+
+          // 7. Pika TTS settles authoritative billing.charge_micro_usd via attempt-bound provider-billed-usd evidence
+          const pikaJob = await engine.submit({
+            workspaceId: ws,
+            idempotencyKey: 'tts-fee-pika-1',
+            input: {
+              modelId: 'minimax/speech-2.8-hd',
+              routeId: 'pika-undisclosed/minimax-speech-2.8-hd',
+              operation: 'text-to-speech',
+              routing: { fallback: false },
+              input: { prompt: 'a'.repeat(500), voice: 'English_CalmWoman', outputFormat: 'mp3' },
+            },
+          });
+          expect(pikaJob.reservedMicros).toBe(44_625);
+          const pikaDone = await workUntilJob(
+            engine,
+            ws,
+            pikaJob.id,
+            (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+          );
+          expect(pikaDone).toMatchObject({
+            settledMicros: 44_625,
+            billing: {
+              costStatus: 'verified',
+              providerCostMicros: 42_500,
+              collectedFeeMicros: 2_125,
+              customerTotalMicros: 44_625,
+            },
+          });
+          const pikaEvidence = (
+            await engine.pool.query('SELECT fee_cost_evidence FROM mr_jobs WHERE id=$1', [
+              pikaJob.id,
+            ])
+          ).rows[0].fee_cost_evidence;
+          expect(pikaEvidence.evidence).toMatchObject({
+            basis: 'provider-billed-usd',
+            reference: 'pika-billing:pika-fee-job-1',
+            upstreamReference: 'pika-fee-job-1',
+            amountMicros: 42_500,
+          });
+
+          // 8. fal TTS with FAL_BILLING_KEY settles via deferred pollBilling with attempt-bound provider-billed-usd evidence
+          const falJob = await engine.submit({
+            workspaceId: ws,
+            idempotencyKey: 'tts-fee-fal-1',
+            input: {
+              modelId: 'bytedance/seed-tts-3.0',
+              routeId: 'fal-undisclosed/bytedance-seed-tts-3.0',
+              operation: 'text-to-speech',
+              routing: { fallback: false },
+              input: { prompt: 'a'.repeat(1_000), voice: 'stokie_en', outputFormat: 'mp3' },
+            },
+          });
+          expect(falJob.reservedMicros).toBe(21_000);
+          const falDelivered = await workUntilJob(
+            engine,
+            ws,
+            falJob.id,
+            (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+          );
+          // Initial billing-events response was empty -> held pending until deferred pollBilling succeeds
+          expect(falDelivered).toMatchObject({
+            settledMicros: null,
+            billing: { costStatus: 'pending' },
+          });
+          await engine.pool.query('UPDATE mr_jobs SET next_poll_at=clock_timestamp() WHERE id=$1', [
+            falJob.id,
+          ]);
+          const falSettled = await workUntilJob(
+            engine,
+            ws,
+            falJob.id,
+            (j) => j.settledMicros !== null,
+          );
+          expect(falSettled).toMatchObject({
+            settledMicros: 21_000,
+            billing: {
+              costStatus: 'verified',
+              providerCostMicros: 20_000,
+              collectedFeeMicros: 1_000,
+              customerTotalMicros: 21_000,
+            },
+          });
+          const falEvidence = (
+            await engine.pool.query('SELECT fee_cost_evidence FROM mr_jobs WHERE id=$1', [
+              falJob.id,
+            ])
+          ).rows[0].fee_cost_evidence;
+          expect(falEvidence.evidence).toMatchObject({
+            basis: 'provider-billed-usd',
+            reference: 'fal-billing:fal-fee-req-1',
+            upstreamReference: 'fal-fee-req-1',
             amountMicros: 20_000,
           });
         } finally {
