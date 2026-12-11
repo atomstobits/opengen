@@ -65,9 +65,12 @@ export interface PreviewShowcaseCase {
   /** Concise verified highlights shown as structured metadata. */
   highlights: string[];
   durationSec: number;
+  /** Delivered web preview stream width in pixels. */
   width: number;
+  /** Delivered web preview stream height in pixels. */
   height: number;
   aspectRatioLabel: string;
+  /** Source preview generation tier label (e.g. '1080p', '480p'), separate from delivered web stream dimensions. */
   resolutionLabel: string;
   fps: number;
   hasAudio: boolean;

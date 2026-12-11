@@ -7,6 +7,18 @@ import type {
 
 export const DEFAULT_PREVIEW_MEDIA_BASE_URL = 'https://media.opengen.dev';
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;
+  return value.slice(0, end);
+}
+
+function stripLeadingSlashes(value: string): string {
+  let start = 0;
+  while (start < value.length && value.charCodeAt(start) === 47) start += 1;
+  return value.slice(start);
+}
+
 /**
  * Resolves a relative preview media path (e.g. `previews/kling-4.5/v1/...`) against a
  * configured public CDN or local preview base URL.
@@ -15,8 +27,8 @@ export function resolvePreviewMediaUrl(
   relativePath: string,
   baseUrl: string = DEFAULT_PREVIEW_MEDIA_BASE_URL,
 ): string {
-  const cleanBase = baseUrl.trim().replace(/\/+$/, '') || DEFAULT_PREVIEW_MEDIA_BASE_URL;
-  const cleanPath = relativePath.trim().replace(/^\/+/, '');
+  const cleanBase = stripTrailingSlashes(baseUrl.trim()) || DEFAULT_PREVIEW_MEDIA_BASE_URL;
+  const cleanPath = stripLeadingSlashes(relativePath.trim());
   return `${cleanBase}/${cleanPath}`;
 }
 

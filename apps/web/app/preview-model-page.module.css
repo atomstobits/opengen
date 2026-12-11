@@ -790,13 +790,24 @@
 .modalBackdrop {
   position: fixed;
   inset: 0;
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
   z-index: 80;
-  background: rgba(2, 10, 8, 0.86);
-  backdrop-filter: blur(8px);
+  background: transparent;
+  color: inherit;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 20px;
+}
+
+.modalBackdrop::backdrop {
+  background: rgba(2, 10, 8, 0.86);
+  backdrop-filter: blur(8px);
 }
 
 .modalDialog {

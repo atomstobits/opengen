@@ -23,7 +23,7 @@ export function buildPreviewModelAgentPrompt(
     'Status: PREVIEW ONLY — NOT EXECUTABLE YET.',
     `${preview.availabilityNote}`,
     '',
-    'Do not call `POST /v1/generate`, `POST /v1/pricing/estimate`, or MCP `generate` with `' +
+    'Do not call `POST /v1/generations`, `POST /v1/pricing/estimate`, or MCP `generate` with `' +
       preview.id +
       '` yet; it has no live API routes, endpoint schemas, or published pricing in the executable catalog.',
     '',

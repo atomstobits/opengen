@@ -108,9 +108,12 @@ describe('preview model system and Kling 4.5 Preview', () => {
 
     const md = renderPreviewSeriesMarkdown(preview, 'https://opengen.dev');
     const agentPrompt = buildPreviewModelAgentPrompt(preview, 'https://opengen.dev');
+    expect(agentPrompt).toContain('POST /v1/generations');
+    expect(agentPrompt).not.toContain('POST /v1/generate`');
     expect(md).toContain(agentPrompt);
     expect(md).toContain('Preview only — API coming soon');
     expect(md).toContain('TBA (not announced)');
+    expect(md).toContain('1440×614 (21:9, 1080p source)');
     expect(md).toContain('Stevie Mac');
     expect(md).toContain('@ironstrawinc');
     expect(md).toContain('kling/kling-4.0');

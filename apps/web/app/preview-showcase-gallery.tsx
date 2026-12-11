@@ -127,7 +127,14 @@ export function PreviewShowcaseGallery({
 
   const stageVideoRef = useRef<HTMLVideoElement | null>(null);
   const modalVideoRef = useRef<HTMLVideoElement | null>(null);
-  const pendingSeekRef = useRef<{ target: 'stage' | 'modal'; time: number } | null>(null);
+  const modalDialogRef = useRef<HTMLDialogElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const pendingSeekRef = useRef<{
+    target: 'stage' | 'modal';
+    slug: string;
+    time: number;
+  } | null>(null);
 
   const categoryById = useMemo(
     () => new Map(preview.categories.map((cat) => [cat.id, cat])),
@@ -170,14 +177,28 @@ export function PreviewShowcaseGallery({
         : null;
 
   const openModal = useCallback((slug: string) => {
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      openerRef.current = document.activeElement;
+    }
+    pendingSeekRef.current = null;
     setStagePlaying(false);
     setModalUseDraft(false);
     setModalSlug(slug);
   }, []);
 
   const closeModal = useCallback(() => {
+    pendingSeekRef.current = null;
+    const dialog = modalDialogRef.current;
+    if (dialog?.open) {
+      dialog.close();
+    }
     setModalSlug(null);
     setModalUseDraft(false);
+    const opener = openerRef.current;
+    openerRef.current = null;
+    if (opener && opener.isConnected) {
+      queueMicrotask(() => opener.focus());
+    }
   }, []);
 
   const stepModal = useCallback(
@@ -185,21 +206,54 @@ export function PreviewShowcaseGallery({
       if (!filteredClips.length || !modalSlug) return;
       const idx = filteredClips.findIndex((clip) => clip.slug === modalSlug);
       const nextIdx = idx === -1 ? 0 : (idx + delta + filteredClips.length) % filteredClips.length;
+      pendingSeekRef.current = null;
       setModalUseDraft(false);
       setModalSlug(filteredClips[nextIdx]!.slug);
     },
     [filteredClips, modalSlug],
   );
 
+  const isModalOpen = Boolean(modalClip);
+
   useEffect(() => {
-    if (!modalSlug) return;
+    if (!isModalOpen) return;
+    const dialog = modalDialogRef.current;
+    if (dialog && typeof dialog.showModal === 'function' && !dialog.open) {
+      dialog.showModal();
+    }
+    closeButtonRef.current?.focus();
+
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
         closeModal();
-      } else if (event.key === 'ArrowLeft') {
+        return;
+      }
+      if (event.key === 'Tab' && dialog) {
+        const focusable = Array.from(
+          dialog.querySelectorAll<HTMLElement>(
+            'a[href], button:not([disabled]), video[controls], [tabindex]:not([tabindex="-1"])',
+          ),
+        ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+        if (focusable.length > 0) {
+          const first = focusable[0]!;
+          const last = focusable[focusable.length - 1]!;
+          const active = document.activeElement as HTMLElement | null;
+          if (event.shiftKey && (!active || active === first || !dialog.contains(active))) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && (!active || active === last || !dialog.contains(active))) {
+            event.preventDefault();
+            first.focus();
+          }
+        }
+        return;
+      }
+      if (document.activeElement?.tagName === 'VIDEO') return;
+      if (event.key === 'ArrowLeft') {
         event.preventDefault();
         stepModal(-1);
       } else if (event.key === 'ArrowRight') {
@@ -212,12 +266,14 @@ export function PreviewShowcaseGallery({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [modalSlug, closeModal, stepModal]);
+  }, [isModalOpen, closeModal, stepModal]);
 
-  const handleToggleVariant = (target: 'stage' | 'modal', nextDraft: boolean) => {
+  const handleToggleVariant = (target: 'stage' | 'modal', slug: string, nextDraft: boolean) => {
     const videoEl = target === 'stage' ? stageVideoRef.current : modalVideoRef.current;
     if (videoEl && Number.isFinite(videoEl.currentTime) && videoEl.currentTime > 0) {
-      pendingSeekRef.current = { target, time: videoEl.currentTime };
+      pendingSeekRef.current = { target, slug, time: videoEl.currentTime };
+    } else {
+      pendingSeekRef.current = null;
     }
     if (target === 'stage') {
       setStageUseDraft(nextDraft);
@@ -226,17 +282,19 @@ export function PreviewShowcaseGallery({
     }
   };
 
-  const handleLoadedMetadata = (target: 'stage' | 'modal') => {
+  const handleLoadedMetadata = (target: 'stage' | 'modal', slug: string) => {
     const pending = pendingSeekRef.current;
     const videoEl = target === 'stage' ? stageVideoRef.current : modalVideoRef.current;
-    if (pending && pending.target === target && videoEl) {
-      try {
-        videoEl.currentTime = Math.min(
-          pending.time,
-          Math.max(0, (videoEl.duration || pending.time) - 0.1),
-        );
-      } catch {
-        // Ignore seek errors on unbuffered streams.
+    if (pending && pending.target === target) {
+      if (pending.slug === slug && videoEl) {
+        try {
+          videoEl.currentTime = Math.min(
+            pending.time,
+            Math.max(0, (videoEl.duration || pending.time) - 0.1),
+          );
+        } catch {
+          // Ignore seek errors on unbuffered streams.
+        }
       }
       pendingSeekRef.current = null;
     }
@@ -314,7 +372,7 @@ export function PreviewShowcaseGallery({
                 autoPlay
                 playsInline
                 preload="metadata"
-                onLoadedMetadata={() => handleLoadedMetadata('stage')}
+                onLoadedMetadata={() => handleLoadedMetadata('stage', featuredClip.slug)}
               />
             ) : (
               <>
@@ -373,7 +431,7 @@ export function PreviewShowcaseGallery({
                       className={`${styles.variantSwitchBtn} ${
                         !stageUseDraft ? styles.variantSwitchBtnActive : ''
                       }`}
-                      onClick={() => handleToggleVariant('stage', false)}
+                      onClick={() => handleToggleVariant('stage', featuredClip.slug, false)}
                       aria-pressed={!stageUseDraft}
                     >
                       1080p Upgraded
@@ -383,7 +441,7 @@ export function PreviewShowcaseGallery({
                       className={`${styles.variantSwitchBtn} ${
                         stageUseDraft ? styles.variantSwitchBtnActive : ''
                       }`}
-                      onClick={() => handleToggleVariant('stage', true)}
+                      onClick={() => handleToggleVariant('stage', featuredClip.slug, true)}
                       aria-pressed={stageUseDraft}
                     >
                       {featuredClip.draftVariant.label}
@@ -415,7 +473,8 @@ export function PreviewShowcaseGallery({
                 Duration <strong>{formatDuration(featuredClip.durationSec)}</strong>
               </span>
               <span className={styles.telemetryItem}>
-                Stream <strong>{activeStageMedia.resolutionLabel}</strong> ({activeStageMedia.dims})
+                Source <strong>{activeStageMedia.resolutionLabel}</strong> · Stream{' '}
+                <strong>{activeStageMedia.dims}</strong>
               </span>
               <span className={styles.telemetryItem}>
                 Ratio <strong>{featuredClip.aspectRatioLabel}</strong> · {featuredClip.fps} fps
@@ -557,6 +616,7 @@ export function PreviewShowcaseGallery({
                           type="button"
                           className={styles.clipTextBtn}
                           onClick={() => {
+                            pendingSeekRef.current = null;
                             setFeaturedSlug(clip.slug);
                             setStageUseDraft(false);
                             setStagePlaying(true);
@@ -590,12 +650,15 @@ export function PreviewShowcaseGallery({
 
       {/* Cinema Lightbox Modal */}
       {modalClip && activeModalMedia && (
-        <div
+        <dialog
+          ref={modalDialogRef}
           className={styles.modalBackdrop}
-          role="dialog"
-          aria-modal="true"
           aria-labelledby="preview-modal-title"
           data-testid="preview-cinema-modal"
+          onCancel={(event) => {
+            event.preventDefault();
+            closeModal();
+          }}
           onClick={(event) => {
             if (event.target === event.currentTarget) closeModal();
           }}
@@ -634,6 +697,7 @@ export function PreviewShowcaseGallery({
                   </>
                 )}
                 <button
+                  ref={closeButtonRef}
                   type="button"
                   className={styles.modalIconBtn}
                   onClick={closeModal}
@@ -656,7 +720,7 @@ export function PreviewShowcaseGallery({
                   autoPlay
                   playsInline
                   preload="metadata"
-                  onLoadedMetadata={() => handleLoadedMetadata('modal')}
+                  onLoadedMetadata={() => handleLoadedMetadata('modal', modalClip.slug)}
                 />
               </div>
 
@@ -674,7 +738,7 @@ export function PreviewShowcaseGallery({
                         className={`${styles.variantSwitchBtn} ${
                           !modalUseDraft ? styles.variantSwitchBtnActive : ''
                         }`}
-                        onClick={() => handleToggleVariant('modal', false)}
+                        onClick={() => handleToggleVariant('modal', modalClip.slug, false)}
                         aria-pressed={!modalUseDraft}
                       >
                         1080p Upgraded
@@ -684,7 +748,7 @@ export function PreviewShowcaseGallery({
                         className={`${styles.variantSwitchBtn} ${
                           modalUseDraft ? styles.variantSwitchBtnActive : ''
                         }`}
-                        onClick={() => handleToggleVariant('modal', true)}
+                        onClick={() => handleToggleVariant('modal', modalClip.slug, true)}
                         aria-pressed={modalUseDraft}
                       >
                         {modalClip.draftVariant.label}
@@ -698,8 +762,8 @@ export function PreviewShowcaseGallery({
                     Duration <strong>{formatDuration(modalClip.durationSec)}</strong>
                   </span>
                   <span className={styles.telemetryItem}>
-                    Stream <strong>{activeModalMedia.resolutionLabel}</strong> (
-                    {activeModalMedia.dims})
+                    Source <strong>{activeModalMedia.resolutionLabel}</strong> · Stream{' '}
+                    <strong>{activeModalMedia.dims}</strong>
                   </span>
                   <span className={styles.telemetryItem}>
                     Ratio <strong>{modalClip.aspectRatioLabel}</strong> · {modalClip.fps} fps
@@ -714,7 +778,7 @@ export function PreviewShowcaseGallery({
               </div>
             </div>
           </div>
-        </div>
+        </dialog>
       )}
     </>
   );

@@ -1633,7 +1633,7 @@ export function renderPreviewSeriesMarkdown(preview: PreviewModelSeries, origin?
         ? `${clip.creator.name} (${clip.creator.handles.map((h) => `${h.platform}: ${h.label}`).join(', ')})`
         : clip.creator.name;
       const mediaUrl = resolvePreviewMediaUrl(clip.videoPath, mediaBase);
-      return `| ${escapeMdCell(clip.title)} | ${escapeMdCell(category)} | ${escapeMdCell(operationLabel(clip.operation))} | ${clip.durationSec}s | ${escapeMdCell(`${clip.resolutionLabel} (${clip.aspectRatioLabel})`)} | ${escapeMdCell(credit)} | [MP4](${mediaUrl}) |`;
+      return `| ${escapeMdCell(clip.title)} | ${escapeMdCell(category)} | ${escapeMdCell(operationLabel(clip.operation))} | ${clip.durationSec}s | ${escapeMdCell(`${clip.width}×${clip.height} (${clip.aspectRatioLabel}, ${clip.resolutionLabel} source)`)} | ${escapeMdCell(credit)} | [MP4](${mediaUrl}) |`;
     })
     .join('\n');
 
