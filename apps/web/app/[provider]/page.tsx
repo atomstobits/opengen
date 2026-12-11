@@ -5,12 +5,16 @@ import {
   modelProviders,
   getModelProvider,
   getModelProviderModels,
+  getModelProviderPreviewSeries,
   getModelProviderSeries,
 } from '@media-router/catalog';
 import { ProviderIcon } from '../brand-icons';
+import { previewMediaBaseUrl } from '../preview-media-url';
+import { PreviewModelCards, toPreviewModelCardItem } from '../preview-model-cards';
 import { Footer, Icon, SiteHeader } from '../ui';
 import { SeriesCards } from '../provider-cards';
 import { JsonLd, providerMetadata, providerStructuredData } from '../seo';
+import previewStyles from '../preview-model-page.module.css';
 
 type Props = { params: Promise<{ provider: string }> };
 export function generateStaticParams() {
@@ -26,6 +30,8 @@ export default async function ProviderPage({ params }: Props) {
   const provider = getModelProvider((await params).provider);
   if (!provider) notFound();
   const series = getModelProviderSeries(provider.id);
+  const previewSeries = getModelProviderPreviewSeries(provider.id);
+  const previewCards = previewSeries.map((item) => toPreviewModelCardItem(item, provider.name));
   const models = getModelProviderModels(provider.id);
   const modelIds = new Set(models.map((model) => model.id));
   const routes = catalog.routes.filter((route) => modelIds.has(route.modelId));
@@ -102,6 +108,18 @@ export default async function ProviderPage({ params }: Props) {
           <p>Open a series to compare every variant and regional provider.</p>
         </div>
         <SeriesCards series={series} />
+        {previewCards.length > 0 && (
+          <section className={previewStyles.previewShelf} aria-labelledby="provider-previews-title">
+            <div className="directory-section-title">
+              <div>
+                <span className="eyebrow">UPCOMING PREVIEW</span>
+                <h2 id="provider-previews-title">Preview models by {provider.name}</h2>
+              </div>
+              <p>Curated pre-launch showcases. Public API endpoints and pricing coming soon.</p>
+            </div>
+            <PreviewModelCards items={previewCards} mediaBaseUrl={previewMediaBaseUrl()} />
+          </section>
+        )}
         <p className="collection-note">
           Provider attribution is separate from hosting. Derivatives stay in their original model
           series with the team that created each variant clearly named.

@@ -4,13 +4,17 @@ import {
   getModel,
   getModelProvider,
   getModelProviderModels,
+  getModelProviderPreviewSeries,
   getModelProviderSeries,
+  getPreviewModelSeries,
   getSeries,
   getSeriesDetail,
   getSeriesForModel,
   listRoutePricing,
   modelProviders,
   modelSeries,
+  previewModelSeries,
+  resolvePreviewMediaUrl,
   seriesHref,
   withRoutePrivacyDisclosure,
 } from '@media-router/catalog';
@@ -21,6 +25,7 @@ import {
   type ModelProvider,
   type ModelSeries,
   type Operation,
+  type PreviewModelSeries,
   type Rate,
   type Route,
   type RoutePricing,
@@ -30,6 +35,7 @@ import {
   DOC_PAGES,
   buildModelConnectGuide,
   buildOperationGuideLinks,
+  buildPreviewModelAgentPrompt,
   getDocBySlug,
   getGuideBySlug,
   listDocsBySection,
@@ -47,6 +53,7 @@ import {
 } from './docs/clients/clients';
 import { webEdition } from '@opengen/web-edition';
 import { canonicalUrl, siteOrigin } from './origin';
+import { previewMediaBaseUrl } from './preview-media-url';
 import { formatRouteUnitPrice } from './route-pricing-comparison';
 import { buildSeriesPricingSummary } from './series-pricing-summary';
 
@@ -548,6 +555,14 @@ export function resolveMarkdownRoute(
         canonicalPath: `/${series.id}`,
         render: () =>
           renderSeriesMarkdown(series, siteOrigin(), undefined, undefined, rawOperation),
+      };
+    }
+    const preview = getPreviewModelSeries(id);
+    if (preview && getModelProvider(preview.providerId)) {
+      return {
+        explicitMd,
+        canonicalPath: `/${preview.id}`,
+        render: () => renderPreviewSeriesMarkdown(preview, siteOrigin()),
       };
     }
     const exact = getModel(id);
@@ -1144,7 +1159,19 @@ ${seriesRows}
 | Exact Model ID | Name | Series | Modality | Operations | Routes | Published Pricing | Access |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 ${modelRows}
-
+${
+  previewModelSeries.length > 0
+    ? `\n## Preview Models (${previewModelSeries.length})\n\n| Preview Model | Provider | Modality | API Status | Showcase Clips | Summary |\n| --- | --- | --- | --- | --- | --- |\n${previewModelSeries
+        .map((preview) => {
+          const provider = getModelProvider(preview.providerId);
+          const providerLabel = provider
+            ? `[${escapeMdCell(provider.name)}](${base}/${provider.id}.md)`
+            : escapeMdCell(preview.providerId);
+          return `| [${escapeMdCell(preview.name)}](${base}/${preview.id}.md) ([HTML](${base}/${preview.id})) | ${providerLabel} | ${preview.modality} | Preview — API coming soon (Pricing TBA) | ${preview.showcase.length} | ${escapeMdCell(preview.tagline)} |`;
+        })
+        .join('\n')}\n`
+    : ''
+}
 ## Evidence & Pricing Boundaries
 
 Every variant retains its exact execution identity; OpenGen never merges derivatives by name or substitutes variants during routing. Documented routes are not claims of configured credentials or live verification; unknown prices and measurements stay \`Unknown\`, never \`$0\` or free. Endpoint region, inference scope, and data residency are distinct concepts.
@@ -1256,7 +1283,17 @@ ${seriesRows}
 | Exact Model ID | Name | Series | Modality | Operations | Routes | Published Pricing | Access |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 ${modelRows}
-
+${(() => {
+  const previews = getModelProviderPreviewSeries(provider.id);
+  if (!previews.length) return '';
+  const rows = previews
+    .map(
+      (preview) =>
+        `| [${escapeMdCell(preview.name)}](${base}/${preview.id}.md) ([HTML](${base}/${preview.id})) | ${preview.modality} | Preview — API coming soon (Pricing TBA) | ${preview.showcase.length} | ${escapeMdCell(preview.tagline)} |`,
+    )
+    .join('\n');
+  return `\n## Preview Models (${previews.length})\n\n| Preview Model | Modality | API Status | Showcase Clips | Summary |\n| --- | --- | --- | --- | --- |\n${rows}\n`;
+})()}
 ## Evidence & Pricing Boundaries
 
 Every variant retains its exact execution identity; OpenGen never merges derivatives by name or substitutes variants during routing. Documented routes are not claims of configured credentials or live verification. Unknown prices remain \`Unknown\`, never \`$0\` or free. Endpoint region, inference scope, and data residency are distinct concepts.
@@ -1572,6 +1609,84 @@ Give the user the exact official OpenGen contact channel from ${base}/contact.md
 - [Refund Policy](${base}/refunds) ([Markdown](${base}/refunds.md))
 - [Data Processing](${base}/data-processing) ([Markdown](${base}/data-processing.md))
 - [Subprocessors](${base}/subprocessors) ([Markdown](${base}/subprocessors.md))
+`;
+}
+
+export function renderPreviewSeriesMarkdown(preview: PreviewModelSeries, origin?: string): string {
+  const base = normalizeOrigin(origin);
+  const provider = getModelProvider(preview.providerId);
+  const mediaBase = previewMediaBaseUrl();
+  const categoryById = new Map(preview.categories.map((cat) => [cat.id, cat.label]));
+  const agentPrompt = buildPreviewModelAgentPrompt(preview, base);
+
+  const capabilityRows = preview.observedCapabilities
+    .map(
+      (spec) =>
+        `| ${escapeMdCell(spec.label)} | ${escapeMdCell(spec.value)} | ${escapeMdCell(spec.note ?? '—')} |`,
+    )
+    .join('\n');
+
+  const showcaseRows = preview.showcase
+    .map((clip) => {
+      const category = categoryById.get(clip.categoryId) ?? clip.categoryId;
+      const credit = clip.creator.handles?.length
+        ? `${clip.creator.name} (${clip.creator.handles.map((h) => `${h.platform}: ${h.label}`).join(', ')})`
+        : clip.creator.name;
+      const mediaUrl = resolvePreviewMediaUrl(clip.videoPath, mediaBase);
+      return `| ${escapeMdCell(clip.title)} | ${escapeMdCell(category)} | ${escapeMdCell(operationLabel(clip.operation))} | ${clip.durationSec}s | ${escapeMdCell(`${clip.resolutionLabel} (${clip.aspectRatioLabel})`)} | ${escapeMdCell(credit)} | [MP4](${mediaUrl}) |`;
+    })
+    .join('\n');
+
+  const relatedLines = preview.relatedSeriesIds
+    .map((relatedId) => {
+      const series = getSeries(relatedId);
+      if (!series) return `- \`${relatedId}\`: ${base}/${relatedId}.md`;
+      return `- [${series.name}](${base}/${series.id}.md) ([HTML](${base}/${series.id})): ${series.description}`;
+    })
+    .join('\n');
+
+  return `# ${preview.name} — Preview Model Showcase
+
+> ${preview.tagline}
+
+- **Preview ID:** \`${preview.id}\`
+- **Model Provider:** ${provider ? `[${provider.name}](${base}/${provider.id}.md)` : preview.providerId}
+- **Status:** Preview only — API coming soon (NOT executable via OpenGen REST/MCP yet)
+- **Published API Pricing:** TBA (not announced)
+- **Modality:** ${preview.modality}
+- **Source Checked:** ${preview.source.checkedAt} ([${preview.source.url}](${preview.source.url}))
+- **Canonical HTML:** ${base}/${preview.id}
+- **Markdown Twin:** ${base}/${preview.id}.md
+
+## Agent Prompt
+
+\`\`\`text
+${agentPrompt}
+\`\`\`
+
+## API Availability
+
+${preview.availabilityNote}
+
+## Observed Preview Capabilities
+
+| Capability | Observed Value | Notes |
+| --- | --- | --- |
+${capabilityRows}
+
+## Curated Showcase (${preview.showcase.length} clips)
+
+| Clip | Category | Observed Mode | Duration | Stream | Attribution | Media |
+| --- | --- | --- | --- | --- | --- | --- |
+${showcaseRows}
+${
+  preview.watermarkNotice
+    ? `\n## Watermark & Attribution Notice\n\n${preview.watermarkNotice}\n`
+    : ''
+}${relatedLines ? `\n## Live Executable Alternatives Today\n\n${relatedLines}\n` : ''}
+## Evidence Boundaries
+
+Preview pages document curated pre-launch showcase outputs only. They are excluded from \`GET /v1/models\`, MCP \`find_models\` / \`get_model\`, and Playground generation until official API endpoints, parameter schemas, and published pricing are released.
 `;
 }
 

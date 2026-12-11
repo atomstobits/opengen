@@ -404,3 +404,4 @@ export * from './mcp-accept';
 export type { DoctorReport, DoctorBlocker, WorkspaceReadiness } from './doctor';
 
 export type * from './comparison';
+export type * from './preview-models';

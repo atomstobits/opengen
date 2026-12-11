@@ -34,7 +34,15 @@ import type {
 } from '@media-router/contracts';
 import { catalog } from './data';
 import { groupRoutesByProvider, selectModelRoutes } from './route-order';
-import { getSeriesForModel, validateSeriesCatalog } from './series';
+import { getSeriesForModel, modelProviders, modelSeries, validateSeriesCatalog } from './series';
+import {
+  DEFAULT_PREVIEW_MEDIA_BASE_URL,
+  getModelProviderPreviewSeries,
+  getPreviewModelSeries,
+  previewModelSeries,
+  resolvePreviewMediaUrl,
+  validatePreviewModels,
+} from './preview-models';
 import { generationExamples } from './examples';
 import {
   boundedTokenEstimate,
@@ -68,6 +76,14 @@ export {
   type ManagedQuoteOptions,
 } from './token-pricing';
 export { boundedManagedRouteQuote } from './managed-pricing';
+export {
+  DEFAULT_PREVIEW_MEDIA_BASE_URL,
+  previewModelSeries,
+  getPreviewModelSeries,
+  getModelProviderPreviewSeries,
+  resolvePreviewMediaUrl,
+  validatePreviewModels,
+} from './preview-models';
 export {
   modelProviders,
   companies,
@@ -475,6 +491,7 @@ export function validateCatalog(): string[] {
   errors.push(...validateManagedBillingCoverage(catalog));
   errors.push(...validateCollectionsCatalog(catalog));
   errors.push(...validatePrivacyDisclosures(catalog));
+  errors.push(...validatePreviewModels(modelProviders, modelSeries, catalog.models));
   return errors;
 }
 

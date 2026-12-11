@@ -1,6 +1,13 @@
 import { ImageResponse } from 'next/og';
 import { notFound } from 'next/navigation';
-import { getSeries, getSeriesDetail, modelSeries } from '@media-router/catalog';
+import {
+  getModelProvider,
+  getPreviewModelSeries,
+  getSeries,
+  getSeriesDetail,
+  modelSeries,
+  previewModelSeries,
+} from '@media-router/catalog';
 import { buildSeriesPricingSummary } from '../../series-pricing-summary';
 
 export const revalidate = 3600;
@@ -9,7 +16,7 @@ export const size = { width: 1200, height: 630 };
 export const contentType = 'image/png';
 
 export function generateStaticParams() {
-  return modelSeries.map((series) => {
+  return [...modelSeries, ...previewModelSeries].map((series) => {
     const [provider, slug] = series.id.split('/');
     return { provider, series: slug };
   });
@@ -41,8 +48,210 @@ export default async function SeriesOpenGraphImage({
   params: Promise<{ provider: string; series: string }>;
 }) {
   const { provider: providerSlug, series: slug } = await params;
-  const series = getSeries(`${providerSlug}/${slug}`);
-  if (!series) notFound();
+  const id = `${providerSlug}/${slug}`;
+  const series = getSeries(id);
+  if (!series) {
+    const preview = getPreviewModelSeries(id);
+    if (!preview) notFound();
+    const previewProvider = getModelProvider(preview.providerId);
+    if (!previewProvider) notFound();
+    const theme = modalityTheme(preview.modality);
+    const maxDurationSec = Math.max(...preview.showcase.map((clip) => clip.durationSec));
+    return new ImageResponse(
+      <div
+        style={{
+          width: '100%',
+          height: '100%',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          backgroundColor: '#061c15',
+          color: '#faf8f2',
+          fontFamily: 'sans-serif',
+          borderTop: `10px solid ${theme.accent}`,
+          padding: '48px 56px 44px',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+            <svg width="38" height="38" viewBox="0 0 24 24" fill="none">
+              <path
+                d="M4 2h16v2h2v16h-2v2H4v-2H2V4h2V2zm0 2v16h16V4H4z"
+                fill="#faf8f2"
+                fillRule="evenodd"
+                clipRule="evenodd"
+              />
+              <path d="M8 6h10v10h-2v2H6V8h2V6z" fill="#d81757" />
+            </svg>
+            <span
+              style={{
+                fontSize: '26px',
+                fontWeight: 700,
+                letterSpacing: '-0.02em',
+                color: '#faf8f2',
+              }}
+            >
+              OpenGen
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                padding: '8px 16px',
+                borderRadius: '999px',
+                border: '1px solid rgba(246, 243, 236, 0.24)',
+                backgroundColor: '#0c271e',
+                color: '#e2dfd6',
+                fontSize: '18px',
+                fontWeight: 600,
+                letterSpacing: '0.06em',
+                textTransform: 'uppercase',
+              }}
+            >
+              {previewProvider.name}
+            </div>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                padding: '8px 16px',
+                borderRadius: '999px',
+                backgroundColor: '#e6f598',
+                color: '#071e16',
+                fontSize: '18px',
+                fontWeight: 700,
+                letterSpacing: '0.06em',
+              }}
+            >
+              PREVIEW
+            </div>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                padding: '8px 16px',
+                borderRadius: '999px',
+                backgroundColor: theme.accent,
+                color: theme.ink,
+                fontSize: '18px',
+                fontWeight: 700,
+                letterSpacing: '0.06em',
+              }}
+            >
+              API COMING SOON
+            </div>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+          <div
+            style={{
+              display: 'flex',
+              fontSize: preview.name.length > 26 ? '56px' : '68px',
+              fontWeight: 700,
+              letterSpacing: '-0.03em',
+              lineHeight: 1.05,
+              color: '#faf8f2',
+            }}
+          >
+            {preview.name}
+          </div>
+          <div
+            style={{
+              display: 'flex',
+              fontSize: '26px',
+              lineHeight: 1.4,
+              color: '#e2dfd6',
+              maxWidth: '980px',
+            }}
+          >
+            {truncateText(preview.tagline, 134)}
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '22px' }}>
+          <div style={{ display: 'flex', gap: '16px', alignItems: 'stretch' }}>
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'center',
+                padding: '16px 24px',
+                borderRadius: '14px',
+                backgroundColor: '#0c271e',
+                border: '1px solid rgba(246, 243, 236, 0.2)',
+                minWidth: '185px',
+              }}
+            >
+              <span style={{ fontSize: '30px', fontWeight: 700, color: '#faf8f2' }}>
+                {preview.showcase.length}
+              </span>
+              <span style={{ fontSize: '16px', color: '#b8c9bf', marginTop: '2px' }}>
+                Curated clips
+              </span>
+            </div>
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'center',
+                padding: '16px 24px',
+                borderRadius: '14px',
+                backgroundColor: '#0c271e',
+                border: '1px solid rgba(246, 243, 236, 0.2)',
+                minWidth: '195px',
+              }}
+            >
+              <span style={{ fontSize: '30px', fontWeight: 700, color: '#faf8f2' }}>
+                Up to {Math.round(maxDurationSec)}s
+              </span>
+              <span style={{ fontSize: '16px', color: '#b8c9bf', marginTop: '2px' }}>
+                Observed duration
+              </span>
+            </div>
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'center',
+                padding: '16px 26px',
+                borderRadius: '14px',
+                backgroundColor: '#8ee5ea',
+                color: '#071e16',
+                flexGrow: 1,
+              }}
+            >
+              <span style={{ fontSize: '28px', fontWeight: 700 }}>API Coming Soon</span>
+              <span style={{ fontSize: '16px', color: '#193c30', marginTop: '4px' }}>
+                Pricing TBA · Watch watermarked showcase on OpenGen
+              </span>
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              borderTop: '1px solid rgba(246, 243, 236, 0.16)',
+              paddingTop: '18px',
+            }}
+          >
+            <span style={{ fontSize: '18px', color: '#b8c9bf' }}>
+              Curated pre-launch showcase · Non-executable preview
+            </span>
+            <span style={{ fontSize: '20px', color: '#8ee5ea', fontWeight: 600 }}>
+              opengen.dev/{preview.id}
+            </span>
+          </div>
+        </div>
+      </div>,
+      { ...size },
+    );
+  }
   const detail = getSeriesDetail(series.id);
   if (!detail) notFound();
 

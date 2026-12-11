@@ -7,9 +7,11 @@ const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffec
 import { ProviderIcon } from './brand-icons';
 import { CardPricing } from './card-pricing';
 import type { PrecomputedCatalogModelEntry, PrecomputedCatalogRegionBucket } from './catalog-slice';
+import { PreviewModelCards, type PreviewModelCardItem } from './preview-model-cards';
 import { formatDisclosedRegion, isDisclosedRegion } from './route-identity';
 import { aggregateCardPricingSummaries } from './route-pricing-comparison';
 import { Icon } from './ui';
+import previewStyles from './preview-model-page.module.css';
 
 function routeCountLabel(count: number, region: string): string {
   if (region === 'all') return count === 1 ? 'provider route' : 'provider routes';
@@ -133,6 +135,8 @@ export function ModelsCatalogView({
   entries,
   collections,
   regions,
+  previewItems = [],
+  previewMediaBaseUrl,
   initialQuery = '',
   initialModality = 'all',
   initialRegion = 'all',
@@ -142,6 +146,8 @@ export function ModelsCatalogView({
   entries: readonly PrecomputedCatalogModelEntry[];
   collections: readonly CatalogCollectionSummary[];
   regions: readonly string[];
+  previewItems?: readonly PreviewModelCardItem[];
+  previewMediaBaseUrl?: string;
   initialQuery?: string;
   initialModality?: 'all' | 'image' | 'video' | 'audio';
   initialRegion?: string;
@@ -203,6 +209,17 @@ export function ModelsCatalogView({
     [entries, modality, collectionModelIds, region, query],
   );
   const groups = useMemo(() => groupPrecomputedEntries(entries, filtered), [entries, filtered]);
+  const matchingPreviews = useMemo(() => {
+    if (region !== 'all' || collection !== 'all') return [];
+    const term = query.trim().toLowerCase();
+    return previewItems.filter((item) => {
+      if (modality !== 'all' && item.modality !== modality) return false;
+      if (!term) return true;
+      const haystack =
+        `${item.id} ${item.name} ${item.providerName} ${item.modality} ${item.badgeLabel} ${item.tagline} preview coming soon`.toLowerCase();
+      return haystack.includes(term);
+    });
+  }, [previewItems, region, collection, modality, query]);
 
   return (
     <>
@@ -303,9 +320,21 @@ export function ModelsCatalogView({
         <p aria-live="polite">
           {groups.length} model series · {filtered.length}{' '}
           {filtered.length === 1 ? 'exact variant' : 'exact variants'}
+          {matchingPreviews.length > 0
+            ? ` · ${matchingPreviews.length} ${matchingPreviews.length === 1 ? 'preview' : 'previews'}`
+            : ''}
         </p>
         <span>Grouped by model series. Separate regional providers.</span>
       </div>
+      {matchingPreviews.length > 0 && (
+        <section
+          className={previewStyles.previewShelf}
+          style={{ marginTop: 0, marginBottom: '28px' }}
+          aria-label="Preview and upcoming models"
+        >
+          <PreviewModelCards items={matchingPreviews} mediaBaseUrl={previewMediaBaseUrl} />
+        </section>
+      )}
       <div className="model-directory-list">
         {groups.map((group) => {
           const variantItems = group.entries.map((entry) => {
@@ -539,7 +568,7 @@ export function ModelsCatalogView({
           );
         })}
       </div>
-      {!filtered.length && (
+      {!filtered.length && !matchingPreviews.length && (
         <div className="empty-state">
           <Icon name="search" size={30} />
           <h2>No matching models.</h2>

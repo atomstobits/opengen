@@ -1,8 +1,15 @@
 import type { Metadata } from 'next';
-import { catalog, listCollections } from '@media-router/catalog';
+import {
+  catalog,
+  getModelProvider,
+  listCollections,
+  previewModelSeries,
+} from '@media-router/catalog';
 import { CopyForAgentButton } from '../agent-copy-button';
 import { buildPrecomputedModelsCatalog } from '../catalog-slice';
 import { ModelsCatalogView } from '../models-catalog-view';
+import { previewMediaBaseUrl } from '../preview-media-url';
+import { toPreviewModelCardItem } from '../preview-model-cards';
 import { Footer, Icon, SiteHeader } from '../ui';
 import { JsonLd, modelsDatasetStructuredData, modelsStructuredData, pageMetadata } from '../seo';
 import styles from './page.module.css';
@@ -18,6 +25,9 @@ export const metadata: Metadata = pageMetadata({
 
 export default function ModelsPage() {
   const precomputed = buildPrecomputedModelsCatalog(catalog, listCollections(catalog));
+  const previewItems = previewModelSeries.map((item) =>
+    toPreviewModelCardItem(item, getModelProvider(item.providerId)?.name ?? item.providerId),
+  );
   return (
     <>
       <JsonLd data={modelsStructuredData()} />
@@ -44,6 +54,8 @@ export default function ModelsPage() {
           entries={precomputed.entries}
           collections={precomputed.collections}
           regions={precomputed.regions}
+          previewItems={previewItems}
+          previewMediaBaseUrl={previewMediaBaseUrl()}
           syncUrlParams
         />
         <p className="collection-note">
