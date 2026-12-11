@@ -5928,7 +5928,7 @@ export class Engine {
             row.attempt_count,
           );
           await this.pool.query(
-            'UPDATE mr_jobs SET provider_asset_ids=$3, updated_at=now() WHERE id=$1 AND workspace_id=$2 AND attempt_count=$4',
+            "UPDATE mr_jobs SET provider_asset_ids=$3, updated_at=now() WHERE id=$1 AND workspace_id=$2 AND attempt_count=$4 AND status IN ('submitting', 'submission-unknown')",
             [
               row.id,
               row.workspace_id,

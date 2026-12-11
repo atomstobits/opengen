@@ -329,6 +329,25 @@ export function createBytePlusVideoAdapter(
           let nextIndex = 0;
           const results: { key: string; assetId: string }[] = [];
           let hasFailure = false;
+          let persistQueue: Promise<void> = Promise.resolve();
+          const persistCreatedAssetIds = (): Promise<void> => {
+            if (!context.recordProviderAssetIds || createdAssetIds.size === 0) {
+              return Promise.resolve();
+            }
+            const next = persistQueue.then(async () => {
+              try {
+                await context.recordProviderAssetIds!([...createdAssetIds]);
+              } catch {
+                throw new BytePlusAssetError(
+                  'request',
+                  'Could not persist temporary BytePlus media asset references before video submission.',
+                );
+              }
+            });
+            persistQueue = next.catch(() => {});
+            return next;
+          };
+
           const workers = Array.from({ length: maxConcurrency }, async () => {
             while (!controller.signal.aborted) {
               const index = nextIndex;
@@ -343,8 +362,9 @@ export function createBytePlusVideoAdapter(
                   {
                     ...assetCallOptions,
                     signal: controller.signal,
-                    onAssetCreated: (id) => {
+                    onAssetCreated: async (id) => {
                       createdAssetIds.add(id);
+                      await persistCreatedAssetIds();
                     },
                   },
                 );
@@ -358,6 +378,7 @@ export function createBytePlusVideoAdapter(
             }
           });
           await Promise.allSettled(workers);
+          await persistQueue;
 
           if (hasFailure || results.length !== entries.length) {
             const { failed } = await deleteBytePlusAssets(
@@ -377,22 +398,6 @@ export function createBytePlusVideoAdapter(
 
           for (const item of results) {
             ingestedUriByKey.set(item.key, `asset://${item.assetId}`);
-          }
-
-          if (context.recordProviderAssetIds && createdAssetIds.size > 0) {
-            try {
-              await context.recordProviderAssetIds([...createdAssetIds]);
-            } catch {
-              const { failed } = await deleteBytePlusAssets(
-                [...createdAssetIds],
-                resolution.config,
-                assetCallOptions,
-              );
-              throw new SubmissionRejected(
-                'Could not persist temporary BytePlus media asset references before video submission.',
-                failed.length ? { remainingProviderAssetIds: failed } : undefined,
-              );
-            }
           }
         }
       }

@@ -46,7 +46,7 @@ export interface BytePlusAssetsCallOptions {
   signal?: AbortSignal;
   now?: () => number;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
-  onAssetCreated?: (assetId: string) => void;
+  onAssetCreated?: (assetId: string) => void | Promise<void>;
 }
 
 export const BYTEPLUS_ASSETS_ENDPOINT = 'https://ark.ap-southeast-1.byteplusapi.com';
@@ -427,7 +427,7 @@ export async function ingestBytePlusAsset(
   if (!assetId) {
     throw new BytePlusAssetError('request', 'BytePlus Assets CreateAsset returned no asset ID.');
   }
-  options.onAssetCreated?.(assetId);
+  await options.onAssetCreated?.(assetId);
 
   while (true) {
     if (options.signal?.aborted) {

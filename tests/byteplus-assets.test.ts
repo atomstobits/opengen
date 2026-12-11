@@ -721,8 +721,10 @@ describe('BytePlus Seedance 2.x adapter asset ingestion and reclamation', () => 
     ).rejects.toBeInstanceOf(SubmissionUnknown);
     expect(deletedOnUnknown).toEqual([]);
 
-    // If pre-submit persistence of asset IDs fails, reclaim assets immediately and do not call task API.
+    // If persistence of asset IDs fails immediately after CreateAsset, reclaim assets immediately
+    // without polling GetAsset or calling the task API.
     const deletedOnPersistFailure: string[] = [];
+    let getAssetCalledAfterPersistFailure = false;
     let taskCalledAfterPersistFailure = false;
     const persistFailAdapter = createBytePlusAdapter({
       env: fullAssetsEnv,
@@ -733,7 +735,10 @@ describe('BytePlus Seedance 2.x adapter asset ingestion and reclamation', () => 
           const action = url.searchParams.get('Action');
           const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
           if (action === 'CreateAsset') return Response.json({ Result: { Id: 'bp-persist-fail' } });
-          if (action === 'GetAsset') return Response.json({ Result: { Status: 'Active' } });
+          if (action === 'GetAsset') {
+            getAssetCalledAfterPersistFailure = true;
+            return Response.json({ Result: { Status: 'Active' } });
+          }
           if (action === 'DeleteAsset') {
             deletedOnPersistFailure.push(String(body.Id));
             return Response.json({ Result: {} });
@@ -761,6 +766,7 @@ describe('BytePlus Seedance 2.x adapter asset ingestion and reclamation', () => 
         },
       }),
     ).rejects.toBeInstanceOf(SubmissionRejected);
+    expect(getAssetCalledAfterPersistFailure).toBe(false);
     expect(taskCalledAfterPersistFailure).toBe(false);
     expect(deletedOnPersistFailure).toEqual(['bp-persist-fail']);
   });
@@ -1809,6 +1815,199 @@ describe('Engine deferred cleanup of private provider_asset_ids (047.sql + PGlit
       expect(asset3Deletes.at(-1)!.authHeader).toContain('Credential=AKLT_FIXTURE_ACCESS_KEY/');
     } finally {
       await engine.close();
+      await pg.close();
+    }
+  }, 60_000);
+
+  it('persists each CreateAsset ID before GetAsset polling so a worker restart during ingestion recovers and cleans up on reconcile(reject)', async () => {
+    const pg = new PGlite();
+    const pool = createSerializedPglitePool(pg);
+    const storage = privateStorageFixture();
+    const pngBytes = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64',
+    );
+    const pngSha256 = createHash('sha256').update(pngBytes).digest('hex');
+
+    let signalGetAssetReached!: () => void;
+    const getAssetReached = new Promise<void>((resolve) => {
+      signalGetAssetReached = resolve;
+    });
+    let releaseHungGetAsset!: () => void;
+    const hungGetAssetGate = new Promise<void>((resolve) => {
+      releaseHungGetAsset = resolve;
+    });
+
+    const deleteCalls: { id: string; authHeader: string }[] = [];
+    let taskCalled = false;
+
+    const crashingWorkerFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.origin === BYTEPLUS_ASSETS_ENDPOINT) {
+        const action = url.searchParams.get('Action');
+        if (action === 'CreateAsset') {
+          return Response.json({ Result: { Id: 'bp-crash-mid-ingest-1' } });
+        }
+        if (action === 'GetAsset') {
+          signalGetAssetReached();
+          await hungGetAssetGate;
+          return new Response('worker process terminated', { status: 503 });
+        }
+        if (action === 'DeleteAsset') {
+          const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+          deleteCalls.push({
+            id: String(body.Id),
+            authHeader: new Headers(init?.headers).get('authorization') ?? '',
+          });
+          return Response.json({ Result: {} });
+        }
+      }
+      taskCalled = true;
+      return Response.json({ id: 'should-not-submit' });
+    };
+
+    const restartedWorkerFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.origin === BYTEPLUS_ASSETS_ENDPOINT) {
+        const action = url.searchParams.get('Action');
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        if (action === 'DeleteAsset') {
+          deleteCalls.push({
+            id: String(body.Id),
+            authHeader: new Headers(init?.headers).get('authorization') ?? '',
+          });
+          return Response.json({ Result: {} });
+        }
+      }
+      throw new Error(`Unexpected fetch on restarted worker: ${url.href}`);
+    };
+
+    const worker1 = createEngine({
+      pool,
+      vaultKey: '34'.repeat(32),
+      storage,
+      providerEnv: fullAssetsEnv,
+      providerFetch: crashingWorkerFetch,
+      inputDownloader: async () => ({
+        bytes: pngBytes,
+        mediaType: 'image/png',
+        byteLength: pngBytes.length,
+        sha256: pngSha256,
+      }),
+      pollIntervalMs: 0,
+    });
+
+    try {
+      await worker1.initialize();
+      const workspaceId = `ws-bp-crash-${randomUUID().slice(0, 8)}`;
+      await worker1.ensureWorkspace(workspaceId, 50_000_000);
+
+      const job = await worker1.submit({
+        workspaceId,
+        idempotencyKey: `bp-crash-${randomUUID()}`,
+        input: {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'image-to-video',
+          routeId: seedance25Route.id,
+          input: {
+            prompt: 'Portrait during mid-ingestion crash.',
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: 'source',
+            firstFrame: { url: 'https://media.example.com/jake.png' },
+          },
+        },
+      });
+
+      // Start worker1 submission; it pauses inside GetAsset right after CreateAsset returns.
+      const worker1Work = worker1.workOnce();
+      await getAssetReached;
+
+      // Asset ID MUST already be persisted in mr_jobs BEFORE GetAsset completes!
+      const rowMidIngestion = (
+        await pool.query<{ status: string; provider_asset_ids: unknown }>(
+          'SELECT status, provider_asset_ids FROM mr_jobs WHERE id=$1',
+          [job.id],
+        )
+      ).rows[0]!;
+      expect(rowMidIngestion).toEqual({
+        status: 'submitting',
+        provider_asset_ids: ['bp-crash-mid-ingest-1'],
+      });
+      expect(taskCalled).toBe(false);
+
+      // Simulate worker1 lease expiring (crash) and a fresh restarted worker2 with rotated startup env
+      // recovering the abandoned submission into submission-unknown and reconciling(reject).
+      await pool.query(
+        "UPDATE mr_jobs SET lease_until = clock_timestamp() - interval '1 second' WHERE id=$1",
+        [job.id],
+      );
+
+      const worker2 = createEngine({
+        pool,
+        vaultKey: '34'.repeat(32),
+        storage,
+        providerEnv: {
+          ...fullAssetsEnv,
+          BYTEPLUS_ASSETS_ACCESS_KEY: 'AKLT_ROTATED_AFTER_CRASH',
+          BYTEPLUS_ASSETS_SECRET_KEY: 'rotated-secret-after-crash',
+        },
+        providerFetch: restartedWorkerFetch,
+        pollIntervalMs: 0,
+      });
+      try {
+        await worker2.workOnce();
+        const rowAfterRecover = (
+          await pool.query<{ status: string; provider_asset_ids: unknown }>(
+            'SELECT status, provider_asset_ids FROM mr_jobs WHERE id=$1',
+            [job.id],
+          )
+        ).rows[0]!;
+        expect(rowAfterRecover).toEqual({
+          status: 'submission-unknown',
+          provider_asset_ids: ['bp-crash-mid-ingest-1'],
+        });
+
+        await worker2.reconcile(workspaceId, job.id, {
+          action: 'reject',
+          reference: `reconcile-crash-${randomUUID()}`,
+          note: 'Worker crashed during BytePlus asset ingestion; confirmed no task created.',
+          evidenceUrl: 'https://console.byteplus.com/ark/tasks/none',
+        });
+
+        expect(deleteCalls).toHaveLength(1);
+        expect(deleteCalls[0]!.id).toBe('bp-crash-mid-ingest-1');
+        expect(deleteCalls[0]!.authHeader).toContain('Credential=AKLT_FIXTURE_ACCESS_KEY/');
+
+        const rowAfterReject = (
+          await pool.query<{ status: string; provider_asset_ids: unknown }>(
+            'SELECT status, provider_asset_ids FROM mr_jobs WHERE id=$1',
+            [job.id],
+          )
+        ).rows[0]!;
+        expect(rowAfterReject).toEqual({
+          status: 'failed',
+          provider_asset_ids: null,
+        });
+      } finally {
+        await worker2.close();
+      }
+
+      // Cleanly unblock worker1's hung promise so no open handles leak; terminal row must remain intact.
+      releaseHungGetAsset();
+      await worker1Work.catch(() => {});
+
+      const finalRow = (
+        await pool.query<{ status: string; provider_asset_ids: unknown }>(
+          'SELECT status, provider_asset_ids FROM mr_jobs WHERE id=$1',
+          [job.id],
+        )
+      ).rows[0]!;
+      expect(finalRow).toEqual({ status: 'failed', provider_asset_ids: null });
+      expect(taskCalled).toBe(false);
+    } finally {
+      releaseHungGetAsset();
+      await worker1.close();
       await pg.close();
     }
   }, 60_000);
