@@ -239,6 +239,11 @@ export function publishedTariffChargeMicros(
  * operator/account discounts are never disclosed in customer charges, while keeping the raw
  * provider-reported charge in `supplierCostMicros` for private operator accounting.
  * Confirmed zero-cost failures (`succeeded === false && providerCostMicros === 0`) still settle 0.
+ *
+ * Character-billed TTS routes (`unit === 'character-1k'`) are not floored to the raw input
+ * character estimate because providers may legitimately meter fewer characters after tag stripping
+ * or text normalization; authoritative pre-discount charges settle directly while
+ * `publishedTariffQuote()` remains the reservation and missing-billing fallback basis.
  */
 export function customerTariffFloorMicros(
   route: Route,
@@ -250,9 +255,10 @@ export function customerTariffFloorMicros(
   if (!options.succeeded && providerCostMicros === 0) {
     return { billedCostMicros: 0, supplierCostMicros: 0 };
   }
-  const tariff = publishedTariffChargeMicros(route, input, {
+  const quote = publishedTariffQuote(route, input, {
     observedQuantity: options.observedQuantity,
   });
+  const tariff = quote && quote.unit !== 'character-1k' ? quote.amountMicros : null;
   return {
     billedCostMicros: tariff !== null ? Math.max(tariff, providerCostMicros) : providerCostMicros,
     supplierCostMicros: providerCostMicros,

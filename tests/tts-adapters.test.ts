@@ -814,6 +814,45 @@ describe('Aggregator TTS provider adapters (fal, Pika, Runway, Replicate)', () =
     expect(
       adapter.preflight!(makeContext('fal-undisclosed/elevenlabs-multilingual-v2', { speed: 1.5 })),
     ).toMatch(/0\.7.*1\.2/);
+
+    // 6. Authoritative fal billing-events pre-discount TTS charge below raw input-character estimate is NOT over-floored
+    // (500-char MiniMax Speech 2.8 HD input estimates 50,000 micros, but authoritative pre-discount cost_subtotal = $0.03 = 30,000 micros)
+    const falBilledAdapter = createFalAdapter({
+      env: { ...FULL_TTS_ENV, FAL_BILLING_KEY: 'fal-billing-key' },
+      fetch: async (input, init) => {
+        const url = String(input);
+        if (init?.method === 'POST') return jsonResponse({ request_id: 'fal-tts-short-1' });
+        if (url.includes('billing-events')) {
+          return jsonResponse({
+            billing_events: [
+              {
+                request_id: 'fal-tts-short-1',
+                endpoint: 'fal-ai/minimax/speech-2.8-hd',
+                cost_estimate_nano_usd: 25_000_000,
+                cost_subtotal: '0.03',
+              },
+            ],
+            has_more: false,
+            next_cursor: null,
+          });
+        }
+        if (url.endsWith('/status')) return jsonResponse({ status: 'COMPLETED' });
+        return jsonResponse({
+          audio: { url: 'https://v3.fal.media/files/audio/short.mp3', content_type: 'audio/mpeg' },
+        });
+      },
+    });
+    const shortFalCtx = makeContext('fal-undisclosed/minimax-speech-2.8-hd', {
+      prompt: 'a'.repeat(500),
+    });
+    const shortFalSub = await falBilledAdapter.submit(shortFalCtx);
+    const shortFalPoll = await falBilledAdapter.poll({
+      ...shortFalCtx,
+      upstreamId: shortFalSub.upstreamId!,
+    });
+    expect(shortFalPoll.status).toBe('succeeded');
+    expect(shortFalPoll.billedCostMicros).toBe(30_000);
+    expect(shortFalPoll.supplierCostMicros).toBe(25_000);
   });
 
   it('Pika handles all 6 TTS endpoints, validates audio content_type, and settles authoritative billing', async () => {
@@ -886,6 +925,36 @@ describe('Aggregator TTS provider adapters (fal, Pika, Runway, Replicate)', () =
         makeContext('pika-undisclosed/elevenlabs-multilingual-v2', { speed: 1.0 }),
       ),
     ).not.toBeNull();
+
+    // Authoritative Pika TTS charge below raw input-character estimate settles directly without over-flooring
+    const pikaShortAdapter = createPikaAdapter({
+      env: FULL_TTS_ENV,
+      fetch: async (_input, init) => {
+        if (init?.method === 'POST') return jsonResponse({ id: 'pika-short-1', status: 'queued' });
+        return jsonResponse({
+          id: 'pika-short-1',
+          status: 'completed',
+          output: {
+            media_type: 'audio',
+            audio: {
+              url: 'https://api.dev.pika.art/v1/files/short.mp3',
+              content_type: 'audio/mpeg',
+            },
+          },
+          billing: { state: 'settled', charge_micro_usd: 25_500 },
+        });
+      },
+    });
+    const pikaShortCtx = makeContext('pika-undisclosed/minimax-speech-2.8-hd', {
+      prompt: 'a'.repeat(500),
+    });
+    const pikaShortSub = await pikaShortAdapter.submit(pikaShortCtx);
+    const pikaShortPoll = await pikaShortAdapter.poll({
+      ...pikaShortCtx,
+      upstreamId: pikaShortSub.upstreamId!,
+    });
+    expect(pikaShortPoll.billedCostMicros).toBe(25_500);
+    expect(pikaShortPoll.supplierCostMicros).toBeUndefined();
   });
 
   it('Runway executes all 4 ElevenLabs TTS models with preset/custom UUID voices and prompt caps', async () => {
