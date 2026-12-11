@@ -14,7 +14,7 @@ agentPrompt: |
   3. Never substitute a derivative or sibling variant by marketing name, and never assume a documented route is live-verified — inspect route.status and call POST {{ORIGIN}}/v1/pricing/estimate before asking the user to confirm spend and submitting with an Idempotency-Key.
 keywords: [models, catalog, collections, schemas, routes, variants, input roles, operations]
 schemaType: TechArticle
-reviewedAt: 2026-12-09
+reviewedAt: 2026-12-11
 mcpTopic: models
 ---
 
@@ -29,6 +29,9 @@ OpenGen separates four concepts so execution choices stay explicit and auditable
 
 > [!IMPORTANT]
 > A `documented` catalog listing is **not** a claim of live execution availability or live-verified behavior on `{{ORIGIN}}`. Check `route.status`, `route.liveVerification`, and `POST /v1/pricing/estimate` (`selectedRouteId`, `candidates[].executable`, and `workspaceEligibility`) before submitting.
+
+> [!NOTE]
+> **Preview models** (such as [Kling 4.5 Preview](/kling/kling-4.5)) are tracked separately from executable `modelSeries` and `catalog.models`. They publish curated pre-launch showcases, observed traits, `.md` twins, and `API Coming Soon` / `Pricing TBA` notices while staying excluded from `GET /v1/models`, MCP `find_models` / `get_model`, and Playground generation until official API routes and tariffs launch.
 
 ## Public catalog endpoints (6 routes)
 

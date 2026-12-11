@@ -42,6 +42,7 @@ import {
   type SupportedOperationModel,
 } from './schema';
 import { buildStaticSearchEntriesFromPages, searchDocPagesFromList } from './search';
+import { buildPreviewModelAgentPrompt } from './preview-models';
 
 const SECTION_ORDER: Record<DocSection, number> = {
   'getting-started': 0,
@@ -243,6 +244,7 @@ export {
   DOC_SECTIONS,
   DOC_TOPICS,
   RAW_DOC_SOURCES,
+  buildPreviewModelAgentPrompt,
   getSupportedModelsForOperation,
   parseFrontmatter,
   parseMarkdownBlocks,

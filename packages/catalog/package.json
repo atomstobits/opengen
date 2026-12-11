@@ -7,6 +7,7 @@
     ".": "./src/index.ts",
     "./data": "./src/data.ts",
     "./series-meta": "./src/series-meta.ts",
+    "./preview-models": "./src/preview-models.ts",
     "./route-order": "./src/route-order.ts",
     "./rate-units": "./src/rate-units.ts"
   },

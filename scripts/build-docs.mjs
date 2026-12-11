@@ -442,6 +442,18 @@ async function loadRepoMetadata(rootDir) {
       }
     }
   }
+  const previewSeriesPath = resolve(rootDir, 'packages/catalog/src/preview-models.ts');
+  if (existsSync(previewSeriesPath)) {
+    const previewSource = await readFile(previewSeriesPath, 'utf8');
+    const previewBlock = /const rawPreviewModelSeries[\s\S]*?=\s*\[([\s\S]*?)\n\];/.exec(
+      previewSource,
+    );
+    if (previewBlock) {
+      for (const match of previewBlock[1].matchAll(/\bid:\s*'([a-z0-9.-]+\/[a-z0-9.-]+)'/g)) {
+        catalogRoutes.add(`/${match[1]}`);
+      }
+    }
+  }
 
   const clientRoutes = new Set();
   const clientCandidates = [

@@ -18,19 +18,28 @@ import {
   getModel,
   getModelProvider,
   getModelRoutes,
+  getPreviewModelSeries,
   getSeries,
   modelSeries,
+  previewModelSeries,
   seriesHref,
 } from '@media-router/catalog';
 import { ProviderIcon } from '../../brand-icons';
 import { sliceCatalogForModels } from '../../catalog-slice';
+import { PreviewModelPage } from '../../preview-model-page';
 import { Footer, Icon, SiteHeader, CopyButton } from '../../ui';
 import { SeriesConnectSection, type SeriesConnectVariantOption } from '../../series-connect';
 import { SeriesProviders, type VariantCapabilitySummary } from '../../series-content';
 import { SeriesHeroActions, SeriesWalkthroughCallout } from '../../series-query-sync';
 import { buildSeriesPricingSummary } from '../../series-pricing-summary';
 import { SeriesSidebar } from '../../series-sidebar';
-import { JsonLd, seriesMetadata, seriesStructuredData, seriesReviewDate } from '../../seo';
+import {
+  JsonLd,
+  previewSeriesMetadata,
+  seriesMetadata,
+  seriesStructuredData,
+  seriesReviewDate,
+} from '../../seo';
 
 export const revalidate = 3600;
 
@@ -105,7 +114,7 @@ type Props = {
 };
 
 export function generateStaticParams() {
-  return modelSeries.map((series) => {
+  return [...modelSeries, ...previewModelSeries].map((series) => {
     const [provider, slug] = series.id.split('/');
     return { provider, series: slug };
   });
@@ -113,10 +122,15 @@ export function generateStaticParams() {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { provider, series: slug } = await params;
-  const series = getSeries(`${provider}/${slug}`);
-  if (!series)
-    return { title: 'Page Not Found | OpenGen', robots: { index: false, follow: false } };
-  return seriesMetadata(series);
+  const id = `${provider}/${slug}`;
+  const series = getSeries(id);
+  if (series) return seriesMetadata(series);
+  const preview = getPreviewModelSeries(id);
+  if (preview) {
+    const previewProvider = getModelProvider(preview.providerId);
+    if (previewProvider) return previewSeriesMetadata(preview, previewProvider);
+  }
+  return { title: 'Page Not Found | OpenGen', robots: { index: false, follow: false } };
 }
 
 export default async function ModelSeriesPage({ params }: Props) {
@@ -124,6 +138,13 @@ export default async function ModelSeriesPage({ params }: Props) {
   const id = `${providerSlug}/${slug}`;
   const series = getSeries(id);
   if (!series) {
+    const preview = getPreviewModelSeries(id);
+    if (preview) {
+      const previewProvider = getModelProvider(preview.providerId);
+      if (previewProvider) {
+        return <PreviewModelPage preview={preview} modelProvider={previewProvider} />;
+      }
+    }
     const exact = getModel(id);
     const canonical = exact ? seriesHref(exact.id) : undefined;
     if (canonical) {

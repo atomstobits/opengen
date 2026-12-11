@@ -1,4 +1,4 @@
-import { catalog, modelProviders, modelSeries } from '@media-router/catalog';
+import { catalog, modelProviders, modelSeries, previewModelSeries } from '@media-router/catalog';
 import { agentEntry } from '@media-router/contracts';
 import { listDocsBySection, renderWhenToUseOpenGenMarkdown } from '@media-router/docs';
 import { webEdition } from '@opengen/web-edition';
@@ -127,7 +127,16 @@ ${modelSeries
       `- [${series.name}](${canonicalUrl(`/${series.id}`)}) ([Markdown](${canonicalUrl(`/${series.id}.md`)})): ${series.description}`,
   )
   .join('\n')}
-
+${
+  previewModelSeries.length > 0
+    ? `\n## Preview models (API coming soon)\n\n${previewModelSeries
+        .map(
+          (preview) =>
+            `- [${preview.name}](${canonicalUrl(`/${preview.id}`)}) ([Markdown](${canonicalUrl(`/${preview.id}.md`)})): [Preview — API coming soon, pricing TBA] ${preview.tagline}`,
+        )
+        .join('\n')}\n`
+    : ''
+}
 ## Evidence and execution
 
 The catalog currently includes ${catalog.models.length} exact variants and ${catalog.routes.length} documented routes. A listing does not mean a route is configured or live-verified. Original model and provider links, license notes and source-check dates are published on the series pages. Unknown prices and measurements remain unknown. Endpoint region, processing scope and data residency are different concepts.

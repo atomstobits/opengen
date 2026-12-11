@@ -6,9 +6,10 @@ import {
   getModelProviderSeries,
   getSeriesDetail,
   modelSeries,
+  previewModelSeries,
   seriesHref,
 } from '@media-router/catalog';
-import type { ModelProvider, ModelSeries } from '@media-router/contracts';
+import type { ModelProvider, ModelSeries, PreviewModelSeries } from '@media-router/contracts';
 import { DOC_PAGES } from '@media-router/docs';
 import { webEdition } from '@opengen/web-edition';
 import { AGENT_EVIDENCE_DATE, AGENT_REVIEW_DATE, agentClients } from './docs/clients/clients';
@@ -155,6 +156,25 @@ export function seriesMetadata(series: ModelSeries): Metadata {
       width: 1200,
       height: 630,
       alt: `${series.name} API providers, variants & pricing — OpenGen`,
+    },
+  });
+}
+
+export function previewSeriesMetadata(
+  preview: PreviewModelSeries,
+  provider: ModelProvider,
+): Metadata {
+  const modalityWord =
+    preview.modality === 'video' ? 'Video' : preview.modality === 'audio' ? 'Audio' : 'Image';
+  return pageMetadata({
+    title: `${preview.name} — ${modalityWord} Showcase & API Status | OpenGen`,
+    description: `${preview.tagline} Watch ${preview.showcase.length} curated showcase clips from ${provider.name} and track OpenGen API launch status.`,
+    path: `/${preview.id}`,
+    image: {
+      url: canonicalUrl(`/${preview.id}/opengraph-image`),
+      width: 1200,
+      height: 630,
+      alt: `${preview.name} showcase & API status — OpenGen`,
     },
   });
 }
@@ -521,6 +541,44 @@ export function seriesStructuredData(series: ModelSeries): JsonLdValue {
   };
 }
 
+export function previewSeriesStructuredData(
+  preview: PreviewModelSeries,
+  provider: ModelProvider,
+): JsonLdValue {
+  const pageUrl = canonicalUrl(`/${preview.id}`);
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      providerOrganization(provider),
+      {
+        '@type': 'CollectionPage',
+        '@id': `${pageUrl}#page`,
+        name: `${preview.name} showcase and API status`,
+        url: pageUrl,
+        description: preview.description,
+        isPartOf: { '@id': websiteId() },
+        ...(preview.source.checkedAt ? { lastReviewed: preview.source.checkedAt } : {}),
+        breadcrumb: breadcrumbs([
+          { name: 'OpenGen', path: '/' },
+          { name: 'Models', path: '/models' },
+          { name: provider.name, path: `/${provider.id}` },
+          { name: preview.name, path: `/${preview.id}` },
+        ]),
+        mainEntity: {
+          '@type': 'ItemList',
+          numberOfItems: preview.showcase.length,
+          itemListElement: preview.showcase.map((clip, index) => ({
+            '@type': 'ListItem',
+            position: index + 1,
+            name: clip.title,
+            description: clip.summary,
+          })),
+        },
+      },
+    ],
+  };
+}
+
 export function seriesReviewDate(series: ModelSeries): string | undefined {
   const detail = getSeriesDetail(series.id)!;
   return latestSeriesSourceCheckDate(detail.models, detail.routes);
@@ -579,6 +637,10 @@ export function sitemapEntries(): SitemapEntry[] {
       const reviewed = seriesReviewDate(series);
       return { path: `/${series.id}`, ...(reviewed ? { lastModified: reviewed } : {}) };
     }),
+    ...previewModelSeries.map((preview) => ({
+      path: `/${preview.id}`,
+      ...(preview.source.checkedAt ? { lastModified: preview.source.checkedAt } : {}),
+    })),
     {
       path: '/docs',
       ...((latestDocsDate ?? AGENT_EVIDENCE_DATE)
