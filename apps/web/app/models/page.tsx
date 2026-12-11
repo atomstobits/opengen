@@ -10,9 +10,9 @@ import styles from './page.module.css';
 export const revalidate = 3600;
 
 export const metadata: Metadata = pageMetadata({
-  title: 'Image, Video & Audio AI Model Catalog | OpenGen',
+  title: 'AI Image, Video & Audio API & MCP Pricing | OpenGen',
   description:
-    'Explore image, video, and audio generation models. Compare exact variants, regional API providers, and source-linked pricing on OpenGen.',
+    'Browse AI image, video & audio model series — compare Seedance, Nano Banana, GPT Image, Kling, MiniMax & ElevenLabs API & MCP pricing across providers.',
   path: '/models',
 });
 

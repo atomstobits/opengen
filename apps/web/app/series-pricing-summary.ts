@@ -1,4 +1,4 @@
-import { catalog, getSeriesDetail } from '@media-router/catalog';
+import { catalog, getModelProvider, getSeriesDetail } from '@media-router/catalog';
 import { expectedRateUnitsForModality } from '@media-router/catalog/rate-units';
 import {
   routePublishedPricingForOperation,
@@ -40,7 +40,9 @@ const compactTinyUsdFormatter = new Intl.NumberFormat('en-US', {
 });
 
 const SERIES_TITLE_MAX_CHARS = 65;
+const SERIES_DESCRIPTION_MAX_CHARS = 165;
 const MIN_TITLE_SAVINGS_PERCENT = 5;
+const MIN_TITLE_HEADLINE_SAVINGS_PERCENT = 10;
 
 export interface SeriesProviderPricingRow {
   providerId: string;
@@ -104,6 +106,8 @@ export interface SeriesMultiProviderSavings {
 export interface SeriesPricingSummary {
   seriesId: string;
   seriesName: string;
+  creatorName?: string;
+  modality?: Model['modality'];
   variantCount: number;
   providerCount: number;
   routeCount: number;
@@ -785,9 +789,17 @@ export function buildSeriesPricingSummary(
     hasApproximateRates,
   });
 
+  const creatorName =
+    detail?.modelProvider.name ??
+    providersById.get(series.providerId)?.name ??
+    getModelProvider(series.providerId)?.name;
+  const modality = models[0]?.modality;
+
   return {
     seriesId: series.id,
     seriesName: series.name,
+    ...(creatorName ? { creatorName } : {}),
+    ...(modality ? { modality } : {}),
     variantCount,
     providerCount,
     routeCount,
@@ -926,12 +938,25 @@ function buildProseSentences({
   return sentences;
 }
 
+function meetsRealSavingsThreshold(
+  savings: SeriesMultiProviderSavings,
+  minPercent: number,
+): boolean {
+  if (savings.mostExpensiveMicros <= 0 || savings.cheapestMicros >= savings.mostExpensiveMicros) {
+    return false;
+  }
+  return (
+    (savings.mostExpensiveMicros - savings.cheapestMicros) * 100 >=
+    savings.mostExpensiveMicros * minPercent
+  );
+}
+
 /**
  * Formats a concise search- and answer-engine-optimized title strictly from verified catalog rates:
- * - Always includes `API & MCP` and `| OpenGen`.
+ * - Always includes `API & MCP Pricing` (falling back to `API & MCP` only for ultra-long names) and `| OpenGen`.
  * - Never embeds static provider counts (`: N Providers`).
- * - Shows clear starting price (`/img` for image, `/s` for video, `/1k chars` for audio) plus honest
- *   apples-to-apples cross-provider savings when >= 2 priced providers have >= 5% real spread.
+ * - Shows clear starting price (`/img` for image, `/s` for video, `/1k chars` or `/1k ch` for audio) plus honest
+ *   apples-to-apples cross-provider savings when >= 2 priced providers have >= 10% real spread and fit within budget.
  * - Keeps every series title within 65 characters.
  */
 export function buildSeriesSeoTitle(series: ModelSeries, summary: SeriesPricingSummary): string {
@@ -948,19 +973,22 @@ export function buildSeriesSeoTitle(series: ModelSeries, summary: SeriesPricingS
 
   const price = summary.lowest.compactUnitPrice;
   const compactPrice = price.endsWith('/1k chars') ? `${price.slice(0, -5)}ch` : price;
-  const savings = summary.multiProviderSavings;
+  const savings =
+    summary.multiProviderSavings &&
+    meetsRealSavingsThreshold(summary.multiProviderSavings, MIN_TITLE_HEADLINE_SAVINGS_PERCENT)
+      ? summary.multiProviderSavings
+      : null;
 
   if (savings) {
     const pct = savings.maxPercentOff;
     const savingsClause = savings.isExact ? `Save ${pct}%` : `Up to ${pct}% Off`;
     const candidates = [
       `${series.name} API & MCP Pricing: From ${price}, ${savingsClause} | OpenGen`,
-      `${series.name} API & MCP: From ${price}, ${savingsClause} | OpenGen`,
-      `${series.name} API & MCP: ${price}, ${savingsClause} | OpenGen`,
+      `${series.name} API & MCP Pricing: ${price}, ${savingsClause} | OpenGen`,
       ...(compactPrice !== price
         ? [
-            `${series.name} API & MCP: From ${compactPrice}, ${savingsClause} | OpenGen`,
-            `${series.name} API & MCP: ${compactPrice}, ${savingsClause} | OpenGen`,
+            `${series.name} API & MCP Pricing: From ${compactPrice}, ${savingsClause} | OpenGen`,
+            `${series.name} API & MCP Pricing: ${compactPrice}, ${savingsClause} | OpenGen`,
           ]
         : []),
     ];
@@ -970,15 +998,15 @@ export function buildSeriesSeoTitle(series: ModelSeries, summary: SeriesPricingS
 
   const baseCandidates = [
     `${series.name} API & MCP Pricing: From ${price} | OpenGen`,
-    `${series.name} API & MCP: From ${price} | OpenGen`,
-    `${series.name} API & MCP: ${price} | OpenGen`,
+    `${series.name} API & MCP Pricing: ${price} | OpenGen`,
     ...(compactPrice !== price
       ? [
           `${series.name} API & MCP Pricing: From ${compactPrice} | OpenGen`,
-          `${series.name} API & MCP: From ${compactPrice} | OpenGen`,
-          `${series.name} API & MCP: ${compactPrice} | OpenGen`,
+          `${series.name} API & MCP Pricing: ${compactPrice} | OpenGen`,
         ]
       : []),
+    `${series.name} API & MCP Pricing | OpenGen`,
+    `${series.name} API & MCP | OpenGen`,
   ];
   return (
     baseCandidates.find((candidate) => candidate.length <= SERIES_TITLE_MAX_CHARS) ??
@@ -986,20 +1014,80 @@ export function buildSeriesSeoTitle(series: ModelSeries, summary: SeriesPricingS
   );
 }
 
+function formatSeriesDescriptionSubject(
+  seriesName: string,
+  creatorName: string | undefined,
+  modality: Model['modality'] | undefined,
+): string {
+  const nameLower = seriesName.toLowerCase();
+  const creatorBase = (creatorName ?? '').replace(/\s+ai$/i, '').trim();
+  const isElevenPrefixed = creatorName === 'ElevenLabs' && /\beleven\b/.test(nameLower);
+  const hasCreator =
+    !creatorName ||
+    nameLower.includes(creatorName.toLowerCase()) ||
+    (creatorBase.length >= 3 && nameLower.includes(creatorBase.toLowerCase())) ||
+    isElevenPrefixed;
+
+  const hasModality =
+    (modality === 'video' && /\bvideo\b/.test(nameLower)) ||
+    (modality === 'image' && /\b(image|upscal|rmbg|background)\b/.test(nameLower)) ||
+    (modality === 'audio' && /\b(audio|tts|speech|voice)\b/.test(nameLower));
+  const modalityLabel = hasModality
+    ? ''
+    : modality === 'video'
+      ? ' video'
+      : modality === 'image'
+        ? ' image'
+        : modality === 'audio'
+          ? ' TTS'
+          : '';
+
+  const prefix = hasCreator ? '' : `${creatorName} `;
+  const parentheticalCreator = isElevenPrefixed ? ' (ElevenLabs)' : '';
+  return `${prefix}${seriesName}${parentheticalCreator}${modalityLabel}`;
+}
+
+function formatDescriptionProviderClause(providerNames: readonly string[]): string {
+  if (providerNames.length === 0) return '';
+  if (providerNames.length === 1) return `via ${providerNames[0]}`;
+  if (providerNames.length === 2) return `across ${providerNames[0]} & ${providerNames[1]}`;
+  if (providerNames.length === 3) {
+    return `across ${providerNames[0]}, ${providerNames[1]} & ${providerNames[2]}`;
+  }
+  return `across ${providerNames[0]}, ${providerNames[1]}, ${providerNames[2]} & ${providerNames.length - 3} more`;
+}
+
 /**
- * Formats a concise, unique meta description grounded in single-source catalog pricing.
+ * Formats a concise, unique meta description grounded in single-source catalog pricing,
+ * naming the model creator, modality, top serving providers, and verified cross-provider savings.
  */
 export function buildSeriesSeoDescription(
   series: ModelSeries,
   summary: SeriesPricingSummary,
 ): string {
-  const variantWord = summary.variantCount === 1 ? 'exact variant' : 'exact variants';
-  const routeWord = summary.routeCount === 1 ? 'route' : 'routes';
-  if (summary.lowest && summary.providerCount >= 2) {
-    return `Compare ${series.name} API pricing from ${summary.lowest.compactUnitPrice} across ${summary.providerCount} providers (${summary.variantCount} ${variantWord}, ${summary.routeCount} regional provider ${routeWord}).`;
-  }
+  const subject = formatSeriesDescriptionSubject(
+    series.name,
+    summary.creatorName,
+    summary.modality,
+  );
+  const providerClause = formatDescriptionProviderClause(
+    summary.rows.map((row) => row.providerName),
+  );
+  const savings = summary.multiProviderSavings;
+  const savingsClause = savings
+    ? savings.isExact
+      ? ` — save ${savings.maxPercentOff}%`
+      : ` — up to ${savings.maxPercentOff}% off`
+    : '';
+
   if (summary.lowest) {
-    return `Compare ${series.name} API pricing from ${summary.lowest.compactUnitPrice} across ${summary.variantCount} ${variantWord} and ${summary.routeCount} regional provider ${routeWord}.`;
+    const core = `Compare ${subject} API & MCP pricing from ${summary.lowest.compactUnitPrice}${providerClause ? ` ${providerClause}` : ''}${savingsClause}.`;
+    const withPayg = `${core} Pay-as-you-go & BYOK.`;
+    return withPayg.length <= SERIES_DESCRIPTION_MAX_CHARS ? withPayg : core;
   }
-  return `Compare ${series.name} API access: ${summary.variantCount} ${variantWord} and ${summary.routeCount} regional provider ${routeWord}. Check documented pricing and sources.`;
+
+  const variantWord = summary.variantCount === 1 ? 'exact variant' : 'exact variants';
+  const core = `Compare ${subject} API & MCP access${providerClause ? ` ${providerClause}` : ''} (${summary.variantCount} ${variantWord}).`;
+  const withClosing = `${core} Source-linked pricing & BYOK.`;
+  return withClosing.length <= SERIES_DESCRIPTION_MAX_CHARS ? withClosing : core;
 }

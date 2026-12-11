@@ -1400,7 +1400,7 @@ export function renderSeriesMarkdownShell(
 
   return {
     headerLines: [
-      `# ${series.name} (${detail.modelProvider.name})`,
+      `# ${series.name} API & MCP Pricing (${detail.modelProvider.name})`,
       '',
       `> ${series.description} Compare ${detail.models.length} exact ${detail.models.length === 1 ? 'variant' : 'variants'} across ${detail.routes.length} documented regional provider routes with source-linked micro-USD tariffs and privacy disclosures.`,
       '',

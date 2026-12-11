@@ -55,7 +55,7 @@ test('company pages expose every owned variant through its canonical series', as
   await page.locator('a[href="/bytedance/seedance-2.5"]').first().click();
   await expect(page).toHaveURL(/\/bytedance\/seedance-2\.5$/);
   await expect(
-    page.getByRole('heading', { level: 1, name: 'Seedance 2.5', exact: true }),
+    page.getByRole('heading', { level: 1, name: 'Seedance 2.5 API & MCP Pricing', exact: true }),
   ).toBeVisible();
   await expect(
     page.locator('.series-hero-mark img[src="/provider-icons/bytedance.svg"]'),
@@ -116,7 +116,7 @@ test('MiniMax H3 groups one Max variant across providers and retains the other v
 }) => {
   await page.goto('/minimax/h3');
   await expect(
-    page.getByRole('heading', { level: 1, name: 'MiniMax H3', exact: true }),
+    page.getByRole('heading', { level: 1, name: 'MiniMax H3 API & MCP Pricing', exact: true }),
   ).toBeVisible();
   await expect(page.getByRole('link', { name: 'MiniMax', exact: true }).first()).toHaveAttribute(
     'href',
@@ -164,7 +164,7 @@ test('MiniMax H3 groups one Max variant across providers and retains the other v
   await expect(max).toHaveClass(/variant-highlighted/);
   await expect(page.getByTestId('series-variant')).toHaveCount(6);
   await expect(
-    page.getByRole('heading', { level: 1, name: 'MiniMax H3', exact: true }),
+    page.getByRole('heading', { level: 1, name: 'MiniMax H3 API & MCP Pricing', exact: true }),
   ).toBeVisible();
   await mkdir(evidenceDir, { recursive: true });
   await page.screenshot({ path: path.join(evidenceDir, 'series-h3-desktop.png'), fullPage: true });
@@ -1149,7 +1149,9 @@ test('series pages surface headline price in hero, lead straight into variant ta
   page,
 }) => {
   await page.goto('/bytedance/seedance-2.5');
-  await expect(page).toHaveTitle('Seedance 2.5 API & MCP: From ≈$0.07/s, Up to 53% Off | OpenGen');
+  await expect(page).toHaveTitle(
+    'Seedance 2.5 API & MCP Pricing: ≈$0.07/s, Up to 53% Off | OpenGen',
+  );
   await expect(page.getByTestId('series-pricing-summary')).toHaveCount(0);
   const heroPrice = page.getByTestId('series-hero-price');
   await expect(heroPrice).toBeVisible();

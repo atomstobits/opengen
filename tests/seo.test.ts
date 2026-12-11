@@ -140,10 +140,18 @@ describe('public canonical identity', () => {
       expect(title).toBe(providerPageTitle(provider));
       expect(title, `${provider.id} must not stutter AI AI`).not.toMatch(/\bAI\s+AI\b/i);
       if (/ai$/i.test(provider.name)) {
-        expect(title).toBe(`${provider.name} Models & Regional APIs | OpenGen`);
+        expect(title).toBe(`${provider.name} Models: API & MCP Pricing | OpenGen`);
       } else {
-        expect(title).toBe(`${provider.name} AI Models & Regional APIs | OpenGen`);
+        expect(title).toBe(`${provider.name} AI Models: API & MCP Pricing | OpenGen`);
       }
+      expect(title.length, `${provider.id} provider title <= 60c`).toBeLessThanOrEqual(60);
+      expect(meta.description, `${provider.id} provider description mentions API & MCP`).toContain(
+        'API & MCP pricing',
+      );
+      expect(
+        String(meta.description).length,
+        `${provider.id} provider description <= 165c`,
+      ).toBeLessThanOrEqual(165);
     }
 
     for (let i = 0; i < modelSeries.length; i += 1) {
@@ -153,14 +161,21 @@ describe('public canonical identity', () => {
       expect(title).toBe(seriesPageTitle(series));
       expect(title).toMatch(
         new RegExp(
-          `^${series.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} API & MCP(?: Pricing)?(?:: | \\| OpenGen$)`,
+          `^${series.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} API & MCP Pricing(?:: | \\| OpenGen$)`,
         ),
       );
-      expect(title, `${series.id} includes MCP`).toContain('MCP');
+      expect(title, `${series.id} includes API & MCP Pricing`).toContain('API & MCP Pricing');
       expect(title, `${series.id} ends with | OpenGen`).toMatch(/\| OpenGen$/);
       expect(title.length, `${series.id} title <= 65c`).toBeLessThanOrEqual(65);
       expect(title, `${series.id} no provider count`).not.toMatch(/\b\d+\s+Providers?\b/i);
       expect(title, `${series.id} compact units`).not.toMatch(/\/image\b|\/sec\b/i);
+      expect(meta.description, `${series.id} description includes API & MCP`).toContain(
+        'API & MCP',
+      );
+      expect(
+        String(meta.description).length,
+        `${series.id} description <= 165c`,
+      ).toBeLessThanOrEqual(165);
       const ogImages = meta.openGraph?.images;
       const firstOg = Array.isArray(ogImages) ? ogImages[0] : ogImages;
       const ogUrl =
@@ -175,7 +190,7 @@ describe('public canonical identity', () => {
     );
     expect(String(pages.contactMetadata.title)).toBe('Contact Support, Legal & Security | OpenGen');
     expect(String(pages.modelsMetadata.title)).toBe(
-      'Image, Video & Audio AI Model Catalog | OpenGen',
+      'AI Image, Video & Audio API & MCP Pricing | OpenGen',
     );
     expect(String(pages.providersMetadata.title)).toBe(
       'AI Model Providers & Generation API Directory | OpenGen',
@@ -517,7 +532,8 @@ describe('crawler discovery', () => {
 
     const ttsSeries = getSeries('openai/gpt-4o-mini-tts');
     if (ttsSeries) {
-      expect(seriesMetadata(ttsSeries).description).toContain('1 regional provider route.');
+      expect(seriesMetadata(ttsSeries).description).toContain('via OpenAI.');
+      expect(seriesMetadata(ttsSeries).description).not.toContain('across ');
     }
 
     // A deployment region literally named "all" must never overwrite the full-model "all" bucket.
