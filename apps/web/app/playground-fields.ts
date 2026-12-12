@@ -530,6 +530,7 @@ function routeSupportsField(
     if (
       (canonical === 'alibaba/happy-wan' ||
         canonical === 'alibaba/happy-wan-prime' ||
+        canonical === 'bytedance/seed-audio-1.5' ||
         canonical === 'kling/kling-image-4.0') &&
       route.adapter === 'fal'
     ) {

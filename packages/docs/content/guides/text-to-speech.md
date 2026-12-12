@@ -5,47 +5,48 @@ section: guides
 order: 10
 title: Text-to-Speech API — Voice & Audio Schemas | OpenGen
 h1: Synthesize speech from text prompts
-description: Route and compare 15 TTS models (ElevenLabs, MiniMax Speech 2.8, Seed TTS 3.0, CosyVoice v3, Qwen3-TTS, Grok TTS) across official and aggregator APIs.
-summary: OpenGen models speech synthesis under the text-to-speech operation with typed voice, speed, audio outputFormat, and optional style systemPrompt controls across 15 audio models (Alibaba CosyVoice v3, Qwen3-TTS, xAI Grok TTS, MiniMax Speech 2.8 & 02, ByteDance Seed TTS 3.0, ElevenLabs v4/v3/v2, and OpenAI GPT-4o mini TTS). Inspect exact character limits and published per-1,000-character or token pricing via GET /v1/models/{provider}/{model}?operation=text-to-speech, run POST /v1/pricing/estimate to compare routes and verify eligibility, and submit once with a persisted Idempotency-Key when an executable route is configured.
+description: Route and compare 16 TTS & multimodal audio models (Seed Audio 1.5, CosyVoice v3, Qwen3-TTS, ElevenLabs, MiniMax) with reference-vocal cloning.
+summary: OpenGen models speech synthesis and zero-shot reference-vocal cloning under the text-to-speech operation with typed voice, speed, audio outputFormat, optional style systemPrompt, and references.audio controls across 16 audio models (ByteDance Seed Audio 1.5 & Seed TTS 3.0, Alibaba CosyVoice v3, Qwen3-TTS, xAI Grok TTS, MiniMax Speech 2.8 & 02, ElevenLabs v4/v3/v2, and OpenAI GPT-4o mini TTS). Inspect exact character limits, reference-audio support, and published pricing via GET /v1/models/{provider}/{model}?operation=text-to-speech, run POST /v1/pricing/estimate to compare routes and verify eligibility, and submit once with a persisted Idempotency-Key when an executable route is configured.
 agentPrompt: |
   Walk me through a text-to-speech synthesis request on OpenGen ({{ORIGIN}}):
-  1. Discover speech models via GET {{ORIGIN}}/v1/models?operation=text-to-speech (or MCP find_models with operation="text-to-speech").
-  2. Inspect any TTS model via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=text-to-speech (or MCP get_model) to verify prompt length limits, speed range, outputFormat, voice, and optional systemPrompt support.
+  1. Discover speech models via GET {{ORIGIN}}/v1/models?operation=text-to-speech (or add inputRole=references.audio to find models supporting zero-shot reference-vocal voice cloning).
+  2. Inspect any TTS model via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=text-to-speech (or MCP get_model) to verify prompt length limits, speed range, outputFormat, voice, references, and optional systemPrompt support.
   3. Run POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost) to compare published regional and multi-provider rates and inspect workspaceEligibility. Stop and report if routes are documented/comparison-only on the current gateway.
   4. Only when an executable route is eligible and I confirm the spend cap, submit once with a persisted Idempotency-Key via POST {{ORIGIN}}/v1/generations or MCP generate, then retrieve the private audio output via job_get.
-keywords: [text-to-speech API, TTS API, Eleven v4, MiniMax Speech 2.8, Seed TTS 3.0, CosyVoice v3]
+keywords: [text-to-speech API, voice cloning, Seed Audio 1.5, CosyVoice v3, Qwen3-TTS, Eleven v4]
 schemaType: HowTo
 supportedOperation: text-to-speech
-reviewedAt: 2026-12-10
+reviewedAt: 2026-12-11
 mcpTopic: generation
 ---
 
-OpenGen `text-to-speech` uses the shared `{ modelId, operation: "text-to-speech", input }` request envelope and workspace-private `/media/...` delivery pipeline while enforcing each model's own `generationProfiles` schema (prompt length caps, `speed` bounds, `voice` options, and optional style `systemPrompt`). Inspect `GET /v1/models/{provider}/{model}?operation=text-to-speech` (or MCP `get_model`) before sending requests.
+OpenGen `text-to-speech` uses the shared `{ modelId, operation: "text-to-speech", input }` request envelope and workspace-private `/media/...` delivery pipeline while enforcing each model's own `generationProfiles` schema (prompt length caps, `speed` bounds, `voice` options, optional style `systemPrompt`, and `references.audio` voice cloning on supported models). Inspect `GET /v1/models/{provider}/{model}?operation=text-to-speech` (or MCP `get_model`) before sending requests.
 
 > [!NOTE]
-> Verify route executability before promising live speech synthesis. Across the 36 `text-to-speech` routes covering 15 audio models, all 35 flat per-character (`character-1k`) routes carry official and aggregator execution adapters (`byteplus`, `alibaba`, `minimax`, `xai`, `fal`, `pika`, `runway`, and `replicate`) with `status: "documented"` (live execution remains unverified until configured and smoke-tested on your target gateway), while `openai/gpt-4o-mini-tts` remains comparison-only (token-billed, no execution adapter). Always check `workspaceEligibility` in `POST /v1/pricing/estimate`.
+> Verify route executability before promising live speech synthesis. Across the 38 `text-to-speech` routes covering 16 audio models, 37 routes (35 `character-1k` TTS routes plus 2 `output-second` routes for `bytedance/seed-audio-1.5` across official BytePlus ModelArk and fal) carry official and aggregator execution adapters (`byteplus`, `alibaba`, `minimax`, `xai`, `fal`, `pika`, `runway`, and `replicate`) with `status: "documented"` (live execution remains unverified until configured and smoke-tested on your target gateway), while `openai/gpt-4o-mini-tts` remains comparison-only (token-billed, no execution adapter). Always check `workspaceEligibility` in `POST /v1/pricing/estimate`.
 
 ## 1. Compare the catalog speech models
 
-| Model                                                                                                                | Prompt limit   | Speed bounds | Extra controls                                                                            | Published tariff (per `1,000` chars unless noted)                                                                                  |
-| -------------------------------------------------------------------------------------------------------------------- | -------------- | ------------ | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| [Qwen3-TTS Flash](/qwen/qwen3-tts) (`qwen/qwen3-tts-flash`)                                                          | `600` chars    | —            | `voice` (WAV output)                                                                      | Alibaba Model Studio: `$0.01` (Singapore) vs `$0.011469` (Beijing, rounded up from `$0.0114682`; Chinese/Han chars count as 2).    |
-| [Qwen3-TTS](/qwen/qwen3-tts?variant=qwen%2Fqwen3-tts) (`qwen/qwen3-tts`, open-weights)                               | `10,000` chars | —            | `voice`, `systemPrompt` (style instruction)                                               | Replicate: `$0.02` (`$20 / 1M` input characters; Apache-2.0 open weights).                                                         |
-| [Alibaba CosyVoice v3 Flash](/alibaba/cosyvoice-v3) (`alibaba/cosyvoice-v3-flash`)                                   | `10,000` chars | `0.5`–`2`    | `voice`, `speed`, `seed`, `outputFormat` (`mp3`/`wav`)                                    | Alibaba Model Studio: `$0.013` (Singapore) vs `$0.014335` (Beijing; Chinese/Han chars count as 2).                                 |
-| [Alibaba CosyVoice v3 Plus](/alibaba/cosyvoice-v3?variant=alibaba%2Fcosyvoice-v3-plus) (`alibaba/cosyvoice-v3-plus`) | `10,000` chars | `0.5`–`2`    | `voice`, `speed`, `seed`, `outputFormat` (`mp3`/`wav`)                                    | Alibaba Model Studio: `$0.026` (Singapore) vs `$0.028671` (Beijing, rounded up from `$0.0286706`; Chinese/Han chars count as 2).   |
-| [Grok TTS](/xai/grok-tts) (`xai/grok-tts`)                                                                           | `60,000` chars | `0.7`–`1.5`  | `voice`, `speed`, `outputFormat` (`mp3`/`wav`)                                            | xAI (`/v1/tts`, up to `60k` chars) & fal (`xai/tts/v1`, up to `15k` chars): `$0.015` (`$15 / 1M`).                                 |
-| [Seed TTS 3.0](/bytedance/seed-tts-3.0) (`bytedance/seed-tts-3.0`)                                                   | `10,000` chars | `0.5`–`2`    | `voice`, `speed`, `systemPrompt`, `outputFormat` (`mp3`)                                  | BytePlus Voice (Singapore & Europe) & fal: `$0.02` (`$20 / 1M`; Chinese chars count as 2 on BytePlus).                             |
-| [Eleven v4 Turbo](/elevenlabs/eleven-v4?variant=elevenlabs%2Feleven-v4-turbo) (`elevenlabs/eleven-v4-turbo`)         | `10,000` chars | —            | `voice`, `outputFormat` (`mp3`)                                                           | Runway `$0.03` (max `2.5k` Unicode chars, rounded up to whole `$0.01` credits), fal `$0.04` (max `5k`), Pika `$0.042` (max `10k`). |
-| [Eleven v4](/elevenlabs/eleven-v4) (`elevenlabs/eleven-v4`)                                                          | `10,000` chars | —            | `voice`, `outputFormat` (`mp3`)                                                           | Runway `$0.05` (max `2.5k` Unicode chars, rounded up to whole `$0.01` credits), fal `$0.08` (max `5k`), Pika `$0.084` (max `10k`). |
-| [Eleven Turbo v2.5](/elevenlabs/turbo-v2.5) (`elevenlabs/turbo-v2.5`)                                                | `5,000` chars  | `0.7`–`1.2`  | `voice`, `speed`, `outputFormat` (`mp3`)                                                  | fal `$0.05`, Pika `$0.053`.                                                                                                        |
-| [MiniMax Speech 2.8 Turbo](/minimax/speech-2.8?variant=minimax%2Fspeech-2.8-turbo) (`minimax/speech-2.8-turbo`)      | `10,000` chars | `0.5`–`2`    | `voice`, `speed`, `outputFormat` (`mp3`/`wav`)                                            | Pika `$0.051`; MiniMax, fal & Replicate `$0.06` (Chinese/Han chars count as 2 on MiniMax & Replicate).                             |
-| [MiniMax Speech 2.8 HD](/minimax/speech-2.8) (`minimax/speech-2.8-hd`)                                               | `10,000` chars | `0.5`–`2`    | `voice`, `speed`, `outputFormat` (`mp3`/`wav`)                                            | Pika `$0.085`; MiniMax, fal & Replicate `$0.10` (Chinese/Han chars count as 2 on MiniMax & Replicate).                             |
-| [MiniMax Speech-02 HD](/minimax/speech-02-hd) (`minimax/speech-02-hd`)                                               | `10,000` chars | `0.5`–`2`    | `voice`, `speed`, `outputFormat` (`mp3`/`wav`)                                            | MiniMax & fal: `$0.10` (`$100 / 1M` characters; Chinese/Han chars count as 2 on MiniMax).                                          |
-| [Eleven v3](/elevenlabs/eleven-v3) (`elevenlabs/eleven-v3`)                                                          | `5,000` chars  | —            | `voice`, `outputFormat` (`mp3`)                                                           | fal `$0.10`, Runway `$0.20` (`1` credit / `50` chars).                                                                             |
-| [Eleven Multilingual v2](/elevenlabs/multilingual-v2) (`elevenlabs/multilingual-v2`)                                 | `5,000` chars  | `0.7`–`1.2`  | `voice`, `speed`, `outputFormat` (`mp3`)                                                  | fal `$0.10`, Pika `$0.105`, Runway `$0.20` (`1` credit / `50` chars, max `1k` chars).                                              |
-| [GPT-4o mini TTS](/openai/gpt-4o-mini-tts) (`openai/gpt-4o-mini-tts`)                                                | `4,096` chars  | `0.25`–`4`   | `voice`, `speed`, `systemPrompt` (tone/pacing instructions), `outputFormat` (`mp3`/`wav`) | `$0.60 / 1M` text input tokens + `$12.00 / 1M` audio output tokens (estimated `~$0.015 / minute`).                                 |
+| Model                                                                                                                | Prompt limit   | Speed bounds | Extra controls                                                                                                                    | Published tariff (per `1,000` chars unless noted)                                                                                  |
+| -------------------------------------------------------------------------------------------------------------------- | -------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| [Seed Audio 1.5](/bytedance/seed-audio-1.5) (`bytedance/seed-audio-1.5`)                                             | `10,000` chars | `0.5`–`2`    | `references` (`1–6` audio refs for voice cloning or `1` image ref), `speed`, `outputFormat` (`mp3`/`wav`), `watermark` (BytePlus) | BytePlus ModelArk Singapore & fal: `$0.15 / output minute` (`$0.0025 / output-second`, max `6` min = `$0.90` conservative hold).   |
+| [Qwen3-TTS Flash](/qwen/qwen3-tts) (`qwen/qwen3-tts-flash`)                                                          | `600` chars    | —            | `voice` (WAV output)                                                                                                              | Alibaba Model Studio: `$0.01` (Singapore) vs `$0.011469` (Beijing, rounded up from `$0.0114682`; Chinese/Han chars count as 2).    |
+| [Qwen3-TTS](/qwen/qwen3-tts?variant=qwen%2Fqwen3-tts) (`qwen/qwen3-tts`, open-weights)                               | `10,000` chars | —            | `voice` or `references.audio` (`1` clip, `voice_clone`), `systemPrompt` (style instruction)                                       | Replicate: `$0.02` (`$20 / 1M` input characters; Apache-2.0 open weights; zero extra voice-clone fee).                             |
+| [Alibaba CosyVoice v3 Flash](/alibaba/cosyvoice-v3) (`alibaba/cosyvoice-v3-flash`)                                   | `10,000` chars | `0.5`–`2`    | `voice` or `references.audio` (`1` clip, free ephemeral enrollment), `speed`, `seed`, `outputFormat` (`mp3`/`wav`)                | Alibaba Model Studio: `$0.013` (Singapore) vs `$0.014335` (Beijing; Chinese/Han chars count as 2).                                 |
+| [Alibaba CosyVoice v3 Plus](/alibaba/cosyvoice-v3?variant=alibaba%2Fcosyvoice-v3-plus) (`alibaba/cosyvoice-v3-plus`) | `10,000` chars | `0.5`–`2`    | `voice` or `references.audio` (`1` clip, free ephemeral enrollment), `speed`, `seed`, `outputFormat` (`mp3`/`wav`)                | Alibaba Model Studio: `$0.026` (Singapore) vs `$0.028671` (Beijing, rounded up from `$0.0286706`; Chinese/Han chars count as 2).   |
+| [Grok TTS](/xai/grok-tts) (`xai/grok-tts`)                                                                           | `60,000` chars | `0.7`–`1.5`  | `voice`, `speed`, `outputFormat` (`mp3`/`wav`)                                                                                    | xAI (`/v1/tts`, up to `60k` chars) & fal (`xai/tts/v1`, up to `15k` chars): `$0.015` (`$15 / 1M`).                                 |
+| [Seed TTS 3.0](/bytedance/seed-tts-3.0) (`bytedance/seed-tts-3.0`)                                                   | `10,000` chars | `0.5`–`2`    | `voice`, `speed`, `systemPrompt`, `outputFormat` (`mp3`)                                                                          | BytePlus Voice (Singapore & Europe) & fal: `$0.02` (`$20 / 1M`; Chinese chars count as 2 on BytePlus).                             |
+| [Eleven v4 Turbo](/elevenlabs/eleven-v4?variant=elevenlabs%2Feleven-v4-turbo) (`elevenlabs/eleven-v4-turbo`)         | `10,000` chars | —            | `voice`, `outputFormat` (`mp3`)                                                                                                   | Runway `$0.03` (max `2.5k` Unicode chars, rounded up to whole `$0.01` credits), fal `$0.04` (max `5k`), Pika `$0.042` (max `10k`). |
+| [Eleven v4](/elevenlabs/eleven-v4) (`elevenlabs/eleven-v4`)                                                          | `10,000` chars | —            | `voice`, `outputFormat` (`mp3`)                                                                                                   | Runway `$0.05` (max `2.5k` Unicode chars, rounded up to whole `$0.01` credits), fal `$0.08` (max `5k`), Pika `$0.084` (max `10k`). |
+| [Eleven Turbo v2.5](/elevenlabs/turbo-v2.5) (`elevenlabs/turbo-v2.5`)                                                | `5,000` chars  | `0.7`–`1.2`  | `voice`, `speed`, `outputFormat` (`mp3`)                                                                                          | fal `$0.05`, Pika `$0.053`.                                                                                                        |
+| [MiniMax Speech 2.8 Turbo](/minimax/speech-2.8?variant=minimax%2Fspeech-2.8-turbo) (`minimax/speech-2.8-turbo`)      | `10,000` chars | `0.5`–`2`    | `voice`, `speed`, `outputFormat` (`mp3`/`wav`)                                                                                    | Pika `$0.051`; MiniMax, fal & Replicate `$0.06` (Chinese/Han chars count as 2 on MiniMax & Replicate).                             |
+| [MiniMax Speech 2.8 HD](/minimax/speech-2.8) (`minimax/speech-2.8-hd`)                                               | `10,000` chars | `0.5`–`2`    | `voice`, `speed`, `outputFormat` (`mp3`/`wav`)                                                                                    | Pika `$0.085`; MiniMax, fal & Replicate `$0.10` (Chinese/Han chars count as 2 on MiniMax & Replicate).                             |
+| [MiniMax Speech-02 HD](/minimax/speech-02-hd) (`minimax/speech-02-hd`)                                               | `10,000` chars | `0.5`–`2`    | `voice`, `speed`, `outputFormat` (`mp3`/`wav`)                                                                                    | MiniMax & fal: `$0.10` (`$100 / 1M` characters; Chinese/Han chars count as 2 on MiniMax).                                          |
+| [Eleven v3](/elevenlabs/eleven-v3) (`elevenlabs/eleven-v3`)                                                          | `5,000` chars  | —            | `voice`, `outputFormat` (`mp3`)                                                                                                   | fal `$0.10`, Runway `$0.20` (`1` credit / `50` chars).                                                                             |
+| [Eleven Multilingual v2](/elevenlabs/multilingual-v2) (`elevenlabs/multilingual-v2`)                                 | `5,000` chars  | `0.7`–`1.2`  | `voice`, `speed`, `outputFormat` (`mp3`)                                                                                          | fal `$0.10`, Pika `$0.105`, Runway `$0.20` (`1` credit / `50` chars, max `1k` chars).                                              |
+| [GPT-4o mini TTS](/openai/gpt-4o-mini-tts) (`openai/gpt-4o-mini-tts`)                                                | `4,096` chars  | `0.25`–`4`   | `voice`, `speed`, `systemPrompt` (tone/pacing instructions), `outputFormat` (`mp3`/`wav`)                                         | `$0.60 / 1M` text input tokens + `$12.00 / 1M` audio output tokens (estimated `~$0.015 / minute`).                                 |
 
-`text-to-speech` rejects image/video fields (`references`, `firstFrame`, `lastFrame`, `sourceVideo`, `mask`, `resolution`, `aspectRatio`) and rejects non-audio `outputFormat` values (`png`, `jpeg`, `webp`, `mp4`) with `400 invalid_generation`.
+`text-to-speech` rejects video-frame/mask fields (`firstFrame`, `lastFrame`, `sourceVideo`, `mask`, `resolution`, `aspectRatio`), rejects `references` on models that do not advertise reference capabilities, and rejects non-audio `outputFormat` values (`png`, `jpeg`, `webp`, `mp4`) with `400 invalid_generation`. Filter `GET /v1/models?operation=text-to-speech&inputRole=references.audio` (or MCP `find_models`) to discover voice-cloning models (`bytedance/seed-audio-1.5`, `alibaba/cosyvoice-v3-flash`, `alibaba/cosyvoice-v3-plus`, and `qwen/qwen3-tts`).
 
 ```bash tab="cURL"
 curl --fail-with-body \
@@ -324,7 +325,33 @@ IDEMPOTENCY_KEY="tts-$(printf '%s' "$RAW_UUID" | tr '[:upper:]' '[:lower:]')"
 opengen generate --input tts-request.json --idempotency-key "$IDEMPOTENCY_KEY" --wait 20 > tts-receipt.json
 ```
 
-## 3. Steerable delivery instructions with GPT-4o mini TTS
+## 3. Zero-shot reference-vocal cloning (`references.audio`)
+
+Four `text-to-speech` models accept private uploaded audio clips in `input.references` (`type: "audio"`) for zero-shot vocal cloning without separate voice-slot charges:
+
+- **[Seed Audio 1.5](/bytedance/seed-audio-1.5)** (`bytedance/seed-audio-1.5`) across official **BytePlus ModelArk Singapore** (`dola-seed-audio-1-5-261128`) and **fal** (`bytedance/seed-audio-1.5/text-to-audio`): accepts `1–6` reference audio clips (`2–30s` WAV/MP3 each, `<= 15 MB`) or `1` reference image (mutually exclusive with audio refs) at `$0.15 / output minute` (`$0.0025 / output-second`, `$0.90` conservative 6-minute hold, settled against actual generated duration).
+- **[Alibaba CosyVoice v3 Flash / Plus](/alibaba/cosyvoice-v3)** (`alibaba/cosyvoice-v3-flash`, `alibaba/cosyvoice-v3-plus`): accepts `1` reference audio clip (`10–20s` clean speech recommended, mutually exclusive with `voice`), enrolling an ephemeral voice on Alibaba Model Studio (`voice-enrollment`, `$0`) and deleting it automatically after synthesis.
+- **[Qwen3-TTS](/qwen/qwen3-tts?variant=qwen%2Fqwen3-tts)** (`qwen/qwen3-tts` on Replicate): accepts `1` reference audio clip (`mode: "voice_clone"`, mutually exclusive with `voice`) at the standard `$0.02 / 1,000` character rate.
+
+```json
+{
+  "modelId": "bytedance/seed-audio-1.5",
+  "operation": "text-to-speech",
+  "input": {
+    "prompt": "Speaking in the exact voice of @Audio 1 with a warm studio cadence: \"Welcome back to the launch update.\"",
+    "references": [
+      { "type": "audio", "asset": { "assetKey": "inputs/<workspace>/<voice-sample>.mp3" } }
+    ],
+    "outputFormat": "mp3",
+    "speed": 1
+  },
+  "routeId": "byteplus-modelark-ap-southeast-1/bytedance-seed-audio-1.5",
+  "billing": "managed",
+  "maxCostMicros": 900000
+}
+```
+
+## 4. Steerable delivery instructions with GPT-4o mini TTS
 
 [GPT-4o mini TTS](/openai/gpt-4o-mini-tts) (`openai/gpt-4o-mini-tts`) adds `input.systemPrompt` to steer speaking tone, pacing, and emphasis (up to `4,096` prompt characters and `speed` `0.25`–`4`). Because audio-token output length varies dynamically, managed quotes are currently comparison-only (`selectedRouteId: null`); once an execution adapter is enabled, use `"billing": "byok"` (omitting `maxCostMicros`):
 
@@ -344,7 +371,7 @@ opengen generate --input tts-request.json --idempotency-key "$IDEMPOTENCY_KEY" -
 }
 ```
 
-## 4. Download audio privately or feed it into video
+## 5. Download audio privately or feed it into video
 
 Delivered MP3 (`audio/mpeg`) and WAV (`audio/wav`) outputs download over short-lived first-party `/media/...` URLs and can also be promoted into private workspace inputs with `POST /v1/assets` (`{ "source": "job_output", "sourceJobId": "<audio-job-uuid>", "outputIndex": 0 }`) for audio-conditioned [Reference to Video](/docs/guides/reference-to-video) workflows.
 

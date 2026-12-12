@@ -1279,10 +1279,13 @@ const audioCapabilities = {
 defs['alibaba/cosyvoice-v3-flash'] = {
   modality: 'audio',
   operations: ['text-to-speech'],
-  commonArguments: ['prompt', 'outputFormat'],
+  commonArguments: ['prompt', 'outputFormat', 'references'],
   modelSpecificArguments: ['voice', 'speed', 'seed'],
   defaults: { outputFormat: 'mp3' },
-  capabilities: structuredClone(audioCapabilities),
+  capabilities: {
+    ...structuredClone(audioCapabilities),
+    references: { types: ['audio'], maximum: { audio: 1 }, totalMaximum: 1 },
+  },
   promptRequired: true,
   promptMaximum: 10_000,
   verification: 'documented',
@@ -1292,19 +1295,26 @@ defs['alibaba/cosyvoice-v3-flash'] = {
       'https://www.alibabacloud.com/help/en/model-studio/cosyvoice-tts-http-api',
       '2026-12-09',
     ),
+    source(
+      'https://www.alibabacloud.com/help/en/model-studio/voice-clone-design-http-api',
+      '2026-12-11',
+    ),
   ],
   notices: [
-    'Documented Alibaba Cloud Model Studio CosyVoice-v3-Flash HTTP TTS schema across Singapore International ($0.013 / 1k chars) and China Beijing ($0.014335 / 1k chars). Live execution and settled billing remain unverified.',
+    'Documented Alibaba Cloud Model Studio CosyVoice-v3-Flash HTTP TTS schema across Singapore International ($0.013 / 1k chars) and China Beijing ($0.014335 / 1k chars). Supports optional single-clip reference audio voice cloning via free ephemeral Model Studio voice-enrollment (mutually exclusive with voice). Live execution and settled billing remain unverified.',
   ],
 };
 
 defs['alibaba/cosyvoice-v3-plus'] = {
   modality: 'audio',
   operations: ['text-to-speech'],
-  commonArguments: ['prompt', 'outputFormat'],
+  commonArguments: ['prompt', 'outputFormat', 'references'],
   modelSpecificArguments: ['voice', 'speed', 'seed'],
   defaults: { outputFormat: 'mp3' },
-  capabilities: structuredClone(audioCapabilities),
+  capabilities: {
+    ...structuredClone(audioCapabilities),
+    references: { types: ['audio'], maximum: { audio: 1 }, totalMaximum: 1 },
+  },
   promptRequired: true,
   promptMaximum: 10_000,
   verification: 'documented',
@@ -1314,9 +1324,13 @@ defs['alibaba/cosyvoice-v3-plus'] = {
       'https://www.alibabacloud.com/help/en/model-studio/cosyvoice-tts-http-api',
       '2026-12-09',
     ),
+    source(
+      'https://www.alibabacloud.com/help/en/model-studio/voice-clone-design-http-api',
+      '2026-12-11',
+    ),
   ],
   notices: [
-    'Documented Alibaba Cloud Model Studio CosyVoice-v3-Plus HTTP TTS schema across Singapore International ($0.026 / 1k chars) and China Beijing ($0.028671 / 1k chars rounded upward). Live execution and settled billing remain unverified.',
+    'Documented Alibaba Cloud Model Studio CosyVoice-v3-Plus HTTP TTS schema across Singapore International ($0.026 / 1k chars) and China Beijing ($0.028671 / 1k chars rounded upward). Supports optional single-clip reference audio voice cloning via free ephemeral Model Studio voice-enrollment (mutually exclusive with voice). Live execution and settled billing remain unverified.',
   ],
 };
 
@@ -1342,16 +1356,19 @@ defs['qwen/qwen3-tts-flash'] = {
 defs['qwen/qwen3-tts'] = {
   modality: 'audio',
   operations: ['text-to-speech'],
-  commonArguments: ['prompt'],
+  commonArguments: ['prompt', 'references'],
   modelSpecificArguments: ['voice', 'systemPrompt'],
   defaults: {},
-  capabilities: structuredClone(audioCapabilities),
+  capabilities: {
+    ...structuredClone(audioCapabilities),
+    references: { types: ['audio'], maximum: { audio: 1 }, totalMaximum: 1 },
+  },
   promptRequired: true,
   promptMaximum: 10_000,
   verification: 'documented',
-  sources: [source('https://replicate.com/qwen/qwen3-tts', '2026-12-09')],
+  sources: [source('https://replicate.com/qwen/qwen3-tts', '2026-12-11')],
   notices: [
-    'Documented Replicate open-weights Qwen3-TTS schema (Apache-2.0 weights; $0.02 / 1,000 input characters). Kept distinct from hosted Qwen3-TTS Flash; live execution and settled billing remain unverified.',
+    'Documented Replicate open-weights Qwen3-TTS schema (Apache-2.0 weights; $0.02 / 1,000 input characters). Supports preset voice synthesis (custom_voice) and optional single-clip reference audio voice cloning (voice_clone, mutually exclusive with voice). Kept distinct from hosted Qwen3-TTS Flash; live execution and settled billing remain unverified.',
   ],
 };
 
@@ -1441,6 +1458,29 @@ defs['bytedance/seed-tts-3.0'] = {
   ],
   notices: [
     'Documented ByteDance Seed TTS 3.0 schema across BytePlus Voice (Singapore and Europe) and fal ($0.02 / 1,000 characters). Supports inline audio tags and delivery instructions; Chinese characters count as 2 characters on BytePlus. Live execution and settled billing remain unverified.',
+  ],
+};
+
+defs['bytedance/seed-audio-1.5'] = {
+  modality: 'audio',
+  operations: ['text-to-speech'],
+  commonArguments: ['prompt', 'outputFormat', 'references'],
+  modelSpecificArguments: ['speed', 'watermark'],
+  defaults: { outputFormat: 'mp3' },
+  capabilities: {
+    ...structuredClone(audioCapabilities),
+    references: { types: ['audio', 'image'], maximum: { audio: 6, image: 1 }, totalMaximum: 6 },
+  },
+  promptRequired: true,
+  promptMaximum: 10_000,
+  verification: 'documented',
+  sources: [
+    source('https://docs.byteplus.com/en/docs/ModelArk/seed-audio-1-5', '2026-12-11'),
+    source('https://docs.byteplus.com/en/docs/ModelArk/generate-audio-api', '2026-12-11'),
+    source('https://fal.ai/models/bytedance/seed-audio-1.5/text-to-audio', '2026-12-11'),
+  ],
+  notices: [
+    'Documented ByteDance Seed Audio 1.5 multimodal audio synthesis schema across official BytePlus ModelArk Singapore (dola-seed-audio-1-5-261128) and fal (bytedance/seed-audio-1.5/text-to-audio) at $0.15 / minute ($0.0025 / output-second), up to 6 minutes per request. Supports zero-shot voice cloning from 1–6 reference audio clips (2–30s WAV/MP3 each, <= 15 MB) or 1 reference image (mutually exclusive with audio references). Live execution and settled billing remain unverified.',
   ],
 };
 

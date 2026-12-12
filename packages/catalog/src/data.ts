@@ -21,6 +21,7 @@ const happyWanCheckedAt = '2026-12-07';
 const nanoBanana3CheckedAt = '2026-12-09';
 const ttsCatalogCheckedAt = '2026-12-09';
 const klingImage4VerifiedAt = '2026-12-10';
+const seedAudioCheckedAt = '2026-12-11';
 const source = (url: string, note?: string, checkedOn = checkedAt): Source => ({
   url,
   checkedAt: checkedOn,
@@ -991,6 +992,28 @@ const models: Model[] = [
         'https://docs.byteplus.com/en/docs/byteplusvoice/seed-tts-3',
         undefined,
         ttsCatalogCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'bytedance/seed-audio-1.5',
+    'Seed Audio 1.5',
+    'ByteDance',
+    'seed-audio-1.5',
+    'audio',
+    'https://docs.byteplus.com/en/docs/ModelArk/seed-audio-1-5',
+    'Multimodal audio and speech generation model with zero-shot reference vocal cloning (up to 6 reference audio clips or 1 image) up to 6 minutes per request across BytePlus ModelArk Singapore and fal.',
+    {
+      aliases: [
+        'dola-seed-audio-1-5',
+        'dola-seed-audio-1-5-261128',
+        'Seed-Audio-1.5',
+        'BytePlus Seed Audio 1.5',
+      ],
+      source: source(
+        'https://docs.byteplus.com/en/docs/ModelArk/seed-audio-1-5',
+        undefined,
+        seedAudioCheckedAt,
       ),
     },
   ),
@@ -4595,6 +4618,78 @@ route(
       'https://fal.ai/models/bytedance/seed-tts/v3',
       'Published fal list tariff: $0.02 per 1,000 input text characters. Live billing reconciliation remains unverified.',
       ttsCatalogCheckedAt,
+    ),
+  },
+);
+
+// === ByteDance Seed Audio 1.5 (BytePlus ModelArk Singapore + fal) ===
+const byteplusSeedAudioApiUrl = 'https://docs.byteplus.com/en/docs/ModelArk/generate-audio-api';
+const byteplusModelArkPricingUrl = 'https://docs.byteplus.com/en/docs/modelark/model-pricing';
+
+route(
+  'bytedance/seed-audio-1.5',
+  'byteplus-modelark-ap-southeast-1',
+  'dola-seed-audio-1-5-261128',
+  byteplusSeedAudioApiUrl,
+  ['text-to-speech'],
+  [],
+  [],
+  {
+    adapter: 'byteplus',
+    status: 'documented',
+    providerModelName: 'Seed Audio 1.5',
+    rates: [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'output-second',
+        usdMicros: 2_500,
+        note: 'Published BytePlus ModelArk Seed Audio 1.5 tariff ($0.15 / output minute = $0.0025 / output-second) for text-to-audio and audio/image reference-to-audio (up to 6 minutes per request).',
+      },
+    ],
+    source: source(
+      byteplusSeedAudioApiUrl,
+      'Documented official BytePlus ModelArk Singapore Seed Audio 1.5 synchronous Content Generation API (POST /api/v3/contents/generations) supporting text-to-audio and zero-shot reference vocal/image conditioning (up to 6 audio clips or 1 image). Live execution remains unverified.',
+      seedAudioCheckedAt,
+    ),
+    pricingSource: source(
+      byteplusModelArkPricingUrl,
+      'Published BytePlus ModelArk Seed Audio 1.5 list tariff: $0.15 per minute ($0.0025 per output-second) for text-to-audio and non-video multimodal reference-to-audio, settled from usage.duration_ms (pre-speech-rate original output duration, max 360s = $0.90 ceiling). Live billing reconciliation remains unverified.',
+      seedAudioCheckedAt,
+    ),
+  },
+);
+
+route(
+  'bytedance/seed-audio-1.5',
+  'fal-undisclosed',
+  'bytedance/seed-audio-1.5/text-to-audio',
+  'https://fal.ai/models/bytedance/seed-audio-1.5/text-to-audio',
+  ['text-to-speech'],
+  [],
+  [],
+  {
+    adapter: 'fal',
+    status: 'documented',
+    providerModelName: 'Seed Audio 1.5',
+    rates: [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'output-second',
+        usdMicros: 2_500,
+        note: 'Published fal Seed Audio 1.5 Text-to-Audio tariff ($0.15 / output minute = $0.0025 / output-second).',
+      },
+    ],
+    source: source(
+      'https://fal.ai/models/bytedance/seed-audio-1.5/text-to-audio',
+      'Documented fal partner ByteDance Seed Audio 1.5 Text-to-Audio endpoint supporting prompt plus up to 6 reference audio clips or 1 reference image. Live execution remains unverified.',
+      seedAudioCheckedAt,
+    ),
+    pricingSource: source(
+      'https://fal.ai/models/bytedance/seed-audio-1.5/text-to-audio',
+      'Published fal Seed Audio 1.5 list tariff: $0.15 per minute ($0.0025 per output-second; max 360s = $0.90 conservative reservation ceiling). Live billing reconciliation remains unverified.',
+      seedAudioCheckedAt,
     ),
   },
 );

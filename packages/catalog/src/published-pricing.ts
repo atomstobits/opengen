@@ -11,6 +11,7 @@ const phase4CheckedAt = '2026-12-01';
 const happyWanCheckedAt = '2026-12-07';
 const nanoBanana3CheckedAt = '2026-12-09';
 const ttsCatalogCheckedAt = '2026-12-09';
+const seedAudioCheckedAt = '2026-12-11';
 const regionUnknown = 'No region-specific tariff or inference/storage residency was verified.';
 const tariff = (
   summary: string,
@@ -3315,6 +3316,39 @@ const published: Record<string, PublishedPricing> = {
         operation: 'text-to-speech',
         unit: 'character-1k',
         usdMicros: 20_000,
+      },
+    ],
+  ),
+  'byteplus-modelark-ap-southeast-1|bytedance/seed-audio-1.5': regionalTariff(
+    '$0.15 / output minute ($0.0025 / output-second).',
+    'https://docs.byteplus.com/en/docs/modelark/model-pricing',
+    [
+      'Applies to text-to-audio and non-video multimodal reference-to-audio (up to 6 reference audio clips or 1 reference image) on BytePlus ModelArk Singapore.',
+      'Billed on returned usage.duration_ms (pre-speech-rate original output duration, up to 360 seconds / $0.90 conservative ceiling). Processing and storage residency commitments remain unqualified.',
+    ],
+    seedAudioCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'output-second',
+        usdMicros: 2_500,
+      },
+    ],
+  ),
+  'fal-undisclosed|bytedance/seed-audio-1.5': tariff(
+    '$0.15 / output minute ($0.0025 / output-second).',
+    'https://fal.ai/models/bytedance/seed-audio-1.5/text-to-audio',
+    [
+      'Published fal partner Seed Audio 1.5 Text-to-Audio list tariff ($0.15 per minute of generated audio; up to 6 reference audio clips or 1 image, max 360 seconds / $0.90 conservative reservation ceiling).',
+    ],
+    seedAudioCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'output-second',
+        usdMicros: 2_500,
       },
     ],
   ),
