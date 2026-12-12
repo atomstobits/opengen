@@ -6231,6 +6231,7 @@ export class Engine {
             if (overallTimer !== undefined) clearTimeout(overallTimer);
           });
         };
+        const recordedProviderAssetIdsDuringSubmit = new Set<string>();
         const prepared = {
           ...context,
           input: claimed.preparedInput,
@@ -6240,8 +6241,9 @@ export class Engine {
           recordProviderAssetIds: async (assetIds: readonly string[]) => {
             const normalized = normalizeProviderAssetIds(assetIds);
             if (!normalized) return;
+            const combined = [...new Set([...recordedProviderAssetIdsDuringSubmit, ...normalized])];
             const merged = serializeProviderAssetEntries(
-              mergeProviderAssetEntries(existingAssetEntries, row.attempt_count, normalized),
+              mergeProviderAssetEntries(existingAssetEntries, row.attempt_count, combined),
               row.attempt_count,
             );
             const recorded = await this.pool.query(
@@ -6256,11 +6258,38 @@ export class Engine {
                 'Attempt is no longer eligible to persist temporary provider assets.',
               );
             }
+            for (const id of normalized) recordedProviderAssetIdsDuringSubmit.add(id);
           },
         };
         this.assertProviderExecutionEnabled();
         const submitted = await adapter.submit(prepared);
         if (submitted.immediateResult) {
+          const submittedAssets = normalizeProviderAssetIds(submitted.providerAssetIds);
+          const hasNewSubmittedAssets = Boolean(
+            submittedAssets?.some((id) => !recordedProviderAssetIdsDuringSubmit.has(id)),
+          );
+          if (submittedAssets && hasNewSubmittedAssets) {
+            const mergedImmediateAssets = serializeProviderAssetEntries(
+              mergeProviderAssetEntries(existingAssetEntries, row.attempt_count, [
+                ...new Set([...recordedProviderAssetIdsDuringSubmit, ...submittedAssets]),
+              ]),
+              row.attempt_count,
+            );
+            if (mergedImmediateAssets) {
+              await this.pool.query(
+                `UPDATE mr_jobs
+                    SET provider_asset_ids=$2, updated_at=now()
+                  WHERE id=$1 AND workspace_id=$3 AND attempt_count=$4
+                    AND status IN ('submitting', 'submission-unknown')`,
+                [
+                  row.id,
+                  JSON.stringify(mergedImmediateAssets),
+                  row.workspace_id,
+                  row.attempt_count,
+                ],
+              );
+            }
+          }
           await this.applyProviderResult(
             row.workspace_id,
             row.id,
@@ -6268,9 +6297,13 @@ export class Engine {
             undefined,
             this.resultAttempt(row),
           );
-          if (existingAssetEntries.length) {
+          if (
+            existingAssetEntries.length ||
+            recordedProviderAssetIdsDuringSubmit.size ||
+            submittedAssets?.length
+          ) {
             const fresh = await this.privateJobRow(row.workspace_id, row.id);
-            if (fresh && terminal.has(fresh.status)) {
+            if (fresh && terminal.has(fresh.status) && fresh.provider_asset_ids?.length) {
               await this.cleanupJobProviderAssets(fresh);
             }
           }

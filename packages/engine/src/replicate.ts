@@ -102,7 +102,7 @@ export function createReplicateAdapter(
         'background',
         'count',
       ];
-    if (upstream === qwenTtsModel) return ['prompt', 'voice', 'systemPrompt'];
+    if (upstream === qwenTtsModel) return ['prompt', 'voice', 'systemPrompt', 'references'];
     if (minimaxTtsModels.has(upstream)) return ['prompt', 'outputFormat', 'voice', 'speed'];
     return ['prompt', 'resolution', 'aspectRatio', 'references', 'outputFormat', 'count'];
   };
@@ -113,12 +113,20 @@ export function createReplicateAdapter(
     const args = input.input;
     const issue =
       adapterInputIssue(context, fields(context)) ??
-      referenceTypeIssue(input, upstream === videoModel ? ['image', 'video', 'audio'] : ['image']);
+      referenceTypeIssue(
+        input,
+        upstream === videoModel
+          ? ['image', 'video', 'audio']
+          : upstream === qwenTtsModel
+            ? ['audio']
+            : ['image'],
+      );
     if (issue) return issue;
     const references = referenceUrls(input);
+    const audioReferences = referenceUrls(input, 'audio');
     if (args.count !== undefined && args.count !== 1)
       return 'This Replicate adapter returns one output per job.';
-    if (references.some((url) => !isPublicHttpsAssetUrl(url)))
+    if ([...references, ...audioReferences].some((url) => !isPublicHttpsAssetUrl(url)))
       return 'References must use public HTTPS URLs without embedded credentials.';
     if (upstream === videoModel) {
       if (!['text-to-video', 'image-to-video', 'reference-to-video'].includes(input.operation))
@@ -229,6 +237,10 @@ export function createReplicateAdapter(
         return 'Replicate Qwen3-TTS requires non-empty text.';
       if (args.prompt.length > 10_000)
         return 'Replicate Qwen3-TTS accepts at most 10,000 characters.';
+      if (audioReferences.length > 1)
+        return 'Replicate Qwen3-TTS supports at most 1 reference audio clip for voice cloning.';
+      if (audioReferences.length > 0 && args.voice !== undefined)
+        return 'Replicate Qwen3-TTS cannot combine a voice preset with reference audio voice cloning.';
       if (args.voice !== undefined && !qwenTtsSpeakers.has(args.voice))
         return 'Replicate Qwen3-TTS voice must be one of Aiden, Dylan, Eric, Ono_anna, Ryan, Serena, Sohee, Uncle_fu, or Vivian.';
     } else if (minimaxTtsModels.has(upstream)) {
@@ -292,15 +304,25 @@ export function createReplicateAdapter(
         auth(),
         {
           input: isQwenTts
-            ? {
-                mode: 'custom_voice',
-                text: args.prompt,
-                speaker: args.voice ?? 'Serena',
-                language: 'auto',
-                ...(args.systemPrompt !== undefined
-                  ? { style_instruction: args.systemPrompt }
-                  : {}),
-              }
+            ? referenceUrls(input, 'audio').length === 1
+              ? {
+                  mode: 'voice_clone',
+                  text: args.prompt,
+                  reference_audio: referenceUrls(input, 'audio')[0],
+                  language: 'auto',
+                  ...(args.systemPrompt !== undefined
+                    ? { style_instruction: args.systemPrompt }
+                    : {}),
+                }
+              : {
+                  mode: 'custom_voice',
+                  text: args.prompt,
+                  speaker: args.voice ?? 'Serena',
+                  language: 'auto',
+                  ...(args.systemPrompt !== undefined
+                    ? { style_instruction: args.systemPrompt }
+                    : {}),
+                }
             : isMiniMaxTts
               ? {
                   text: args.prompt,

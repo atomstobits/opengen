@@ -162,8 +162,15 @@ export function publishedTariffQuote(
   const rate = publishedRateForRoute(route, input.operation, args.resolution);
   if (!rate) return null;
 
+  const freeVoiceCloneAudioInput =
+    input.operation === 'text-to-speech' &&
+    (route.modelId === 'alibaba/cosyvoice-v3-flash' ||
+      route.modelId === 'alibaba/cosyvoice-v3-plus' ||
+      route.modelId === 'qwen/qwen3-tts') &&
+    args.references?.length === 1 &&
+    args.references[0]?.type === 'audio';
   const extraInputs = Boolean(
-    args.references?.length ||
+    (args.references?.length && !freeVoiceCloneAudioInput) ||
     args.sourceVideo ||
     args.mask ||
     args.elements?.length ||

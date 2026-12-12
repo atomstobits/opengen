@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { catalog, planGeneration } from '@media-router/catalog';
 import { parseGenerationRequest } from '@media-router/contracts/generation';
@@ -19,6 +19,7 @@ import {
   loadCoreMigrations,
   opaquePublishedTariffQuote,
   publishedTariffQuote,
+  SubmissionLeaseLost,
   SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
@@ -35,14 +36,14 @@ const VALID_MP3_BYTES = Buffer.concat([
 ]);
 const VALID_WAV_BYTES = Buffer.concat([
   Buffer.from('RIFF', 'ascii'),
-  Buffer.from([0x24, 0x00, 0x00, 0x00]),
+  Buffer.from([0x26, 0x00, 0x00, 0x00]),
   Buffer.from('WAVEfmt ', 'ascii'),
   Buffer.from([
     0x10, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0xc0, 0x5d, 0x00, 0x00, 0x80, 0xbb, 0x00, 0x00,
     0x02, 0x00, 0x10, 0x00,
   ]),
   Buffer.from('data', 'ascii'),
-  Buffer.from([0x00, 0x00, 0x00, 0x00]),
+  Buffer.from([0x02, 0x00, 0x00, 0x00, 0x00, 0x00]),
 ]);
 
 const FULL_TTS_ENV: NodeJS.ProcessEnv = {
@@ -112,20 +113,20 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-describe('All 35 flat character-1k TTS routes — catalog, configuration, and tariff parity', () => {
+describe('All 37 executable TTS routes — catalog, configuration, and tariff parity', () => {
   const ttsRoutes = catalog.routes.filter(
     (r) => r.operations.includes('text-to-speech') && r.status !== 'retired',
   );
   const executableTtsRoutes = ttsRoutes.filter((r) => r.adapter !== null);
   const comparisonOnlyTtsRoutes = ttsRoutes.filter((r) => r.adapter === null);
 
-  it('wires adapters for all 35 flat character-1k routes while keeping openai/gpt-4o-mini-tts comparison-only', () => {
-    expect(ttsRoutes).toHaveLength(36);
-    expect(executableTtsRoutes).toHaveLength(35);
+  it('wires adapters for all 37 executable TTS routes while keeping openai/gpt-4o-mini-tts comparison-only', () => {
+    expect(ttsRoutes).toHaveLength(38);
+    expect(executableTtsRoutes).toHaveLength(37);
     expect(comparisonOnlyTtsRoutes.map((r) => r.modelId)).toEqual(['openai/gpt-4o-mini-tts']);
   });
 
-  it('configures, preflights, quotes, and matches listed-price fallback identically on all 35 executable TTS routes', () => {
+  it('configures, preflights, quotes, and matches listed-price fallback identically on all 37 executable TTS routes', () => {
     const { storeOutput } = makeStoreOutput();
     const configuredAdapters = createDefaultAdapters({ env: FULL_TTS_ENV, storeOutput });
     const unconfiguredAdapters = createDefaultAdapters({ env: {}, storeOutput });
@@ -149,7 +150,7 @@ describe('All 35 flat character-1k TTS routes — catalog, configuration, and ta
       ).toBe(false);
 
       if (
-        route.adapter === 'byteplus' ||
+        (route.adapter === 'byteplus' && route.modelId === 'bytedance/seed-tts-3.0') ||
         route.adapter === 'xai' ||
         route.adapter === 'replicate'
       ) {
@@ -177,23 +178,32 @@ describe('All 35 flat character-1k TTS routes — catalog, configuration, and ta
       expect(candidate.executable, `${route.id} should be executable`).toBe(true);
       expect(candidate.estimatedCostMicros).toBeGreaterThan(0);
 
+      const isOutputSecondAudio = route.modelId === 'bytedance/seed-audio-1.5';
       const tariff = publishedTariffQuote(route, parsed);
-      expect(tariff?.unit).toBe('character-1k');
-      expect(tariff?.amountMicros).toBe(candidate.estimatedCostMicros);
+      if (isOutputSecondAudio) {
+        // Duration is output-determined (not an input argument), so fixed publishedTariffQuote stays null
+        // while listedPriceFallbackQuote uses the bounded 360s ($0.90) managed ceiling.
+        expect(tariff).toBeNull();
+      } else {
+        expect(tariff?.unit).toBe('character-1k');
+        expect(tariff?.amountMicros).toBe(candidate.estimatedCostMicros);
+      }
 
       const fallback = listedPriceFallbackQuote(route, parsed, deployment);
       expect(fallback?.amountMicros).toBe(candidate.estimatedCostMicros);
 
-      const expectOpaque = ['byteplus', 'xai', 'fal', 'runway', 'replicate'].includes(
-        route.adapter!,
-      );
+      const expectOpaque =
+        (route.adapter === 'byteplus' && route.modelId === 'bytedance/seed-tts-3.0') ||
+        ['xai', 'fal', 'runway', 'replicate'].includes(route.adapter!);
       expect(isOpaqueBillingRoute(route), `opaque billing check for ${route.id}`).toBe(
         expectOpaque,
       );
-      if (expectOpaque) {
+      if (expectOpaque && !isOutputSecondAudio) {
         expect(opaquePublishedTariffQuote(route, parsed)?.amountMicros).toBe(
           candidate.estimatedCostMicros,
         );
+      } else if (isOutputSecondAudio) {
+        expect(opaquePublishedTariffQuote(route, parsed)).toBeNull();
       }
     }
   });
@@ -293,6 +303,148 @@ describe('Official TTS provider adapters', () => {
     });
     await expect(
       incompleteAdapter.submit(makeContext('byteplus-voice-ap-southeast-1/bytedance-seed-tts-3.0')),
+    ).rejects.toBeInstanceOf(SubmissionUnknown);
+  });
+
+  it('BytePlus ModelArk executes Seed Audio 1.5 with reference audio/image, speech_rate conversion, and usage.duration_ms settlement', async () => {
+    const calls: Array<{ url: string; headers: Headers; body: Record<string, unknown> }> = [];
+    const adapter = createBytePlusAdapter({
+      env: FULL_TTS_ENV,
+      fetch: async (input, init) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        calls.push({ url: String(input), headers: new Headers(init?.headers), body });
+        if (calls.length === 1) {
+          return jsonResponse({
+            id: 'cga-audio-1',
+            model: 'dola-seed-audio-1-5-261128',
+            content: {
+              audios: [{ url: 'https://ark-content.tos-ap-southeast-1.volces.com/a1.wav' }],
+            },
+            usage: { duration_ms: 12_500 },
+          });
+        }
+        return jsonResponse({
+          id: 'cga-audio-2',
+          model: 'dola-seed-audio-1-5-261128',
+          content: [
+            {
+              audios: [{ url: 'https://ark-content.tos-ap-southeast-1.volces.com/a2.mp3' }],
+            },
+          ],
+          usage: {},
+        });
+      },
+    });
+
+    // 1. Reference-audio voice cloning with speed=1.5 (+50 speech_rate), WAV, watermark=true
+    const audioRefCtx: AdapterContext = {
+      ...makeContext('byteplus-modelark-ap-southeast-1/bytedance-seed-audio-1.5', {
+        prompt: 'Speak warmly in the reference voice.',
+        references: [
+          { type: 'audio', asset: { url: 'https://media.example.com/voice-a.wav' } },
+          { type: 'audio', asset: { url: 'https://media.example.com/voice-b.mp3' } },
+        ],
+        speed: 1.5,
+        outputFormat: 'wav',
+        watermark: true,
+      }),
+      costEvidenceScope: {
+        workspaceId: 'ws-test',
+        jobId: '00000000-0000-4000-8000-000000000001',
+        routeId: 'byteplus-modelark-ap-southeast-1/bytedance-seed-audio-1.5',
+        attemptId: 'att-1',
+        providerId: 'byteplus',
+        deploymentId: 'byteplus-modelark-ap-southeast-1',
+        upstreamReference: 'no-upstream-id:att-1',
+        credentialIdentity: 'env:byteplus',
+      },
+    };
+    const audioRefRes = await adapter.submit(audioRefCtx);
+    expect(calls[0]!.url).toBe(
+      'https://ark.ap-southeast.bytepluses.com/api/v3/contents/generations',
+    );
+    expect(calls[0]!.headers.get('Authorization')).toBe('Bearer bp-ark-key');
+    expect(calls[0]!.body).toEqual({
+      model: 'dola-seed-audio-1-5-261128',
+      content: [
+        { type: 'text', text: 'Speak warmly in the reference voice.' },
+        {
+          type: 'audio_url',
+          audio_url: { url: 'https://media.example.com/voice-a.wav' },
+          role: 'reference_audio',
+        },
+        {
+          type: 'audio_url',
+          audio_url: { url: 'https://media.example.com/voice-b.mp3' },
+          role: 'reference_audio',
+        },
+      ],
+      output_format: 'wav',
+      audio_config: { sample_rate: 44_100, speech_rate: 50 },
+      watermark: true,
+    });
+    expect(audioRefRes.immediateResult?.status).toBe('succeeded');
+    // 12,500 ms * 2,500 micros/s / 1,000 = 31,250 micros
+    expect(audioRefRes.immediateResult?.billedCostMicros).toBe(31_250);
+    expect(audioRefRes.immediateResult?.costEvidence?.evidence).toMatchObject({
+      basis: 'qualified-actual-usage',
+      reference: 'byteplus-audio:cga-audio-1',
+      lines: [{ quantity: 12_500, unitRateMicros: 2_500, ratePerUnits: 1_000 }],
+    });
+    expect(audioRefRes.immediateResult?.outputs?.[0]).toMatchObject({
+      url: 'https://ark-content.tos-ap-southeast-1.volces.com/a1.wav',
+      mediaType: 'audio/wav',
+    });
+
+    // 2. Single reference image + speed=0.5 (-50 speech_rate) + missing duration_ms => billedCostMicros: null
+    const imageRefRes = await adapter.submit(
+      makeContext('byteplus-modelark-ap-southeast-1/bytedance-seed-audio-1.5', {
+        prompt: 'Warm fireside holiday ambience.',
+        references: [{ type: 'image', asset: { url: 'https://media.example.com/tree.png' } }],
+        speed: 0.5,
+        outputFormat: 'mp3',
+      }),
+    );
+    expect(calls[1]!.body).toEqual({
+      model: 'dola-seed-audio-1-5-261128',
+      content: [
+        { type: 'text', text: 'Warm fireside holiday ambience.' },
+        {
+          type: 'image_url',
+          image_url: { url: 'https://media.example.com/tree.png' },
+          role: 'reference_image',
+        },
+      ],
+      output_format: 'mp3',
+      audio_config: { sample_rate: 44_100, speech_rate: -50 },
+      watermark: false,
+    });
+    expect(imageRefRes.immediateResult?.status).toBe('succeeded');
+    expect(imageRefRes.immediateResult?.billedCostMicros).toBeNull();
+    expect(imageRefRes.immediateResult?.costEvidence).toBeUndefined();
+    expect(imageRefRes.immediateResult?.outputs?.[0]?.mediaType).toBe('audio/mpeg');
+
+    // 3. Preflight rejects mixing audio + image references and >6 audio references
+    expect(
+      adapter.preflight!(
+        makeContext('byteplus-modelark-ap-southeast-1/bytedance-seed-audio-1.5', {
+          references: [
+            { type: 'audio', asset: { url: 'https://media.example.com/a.wav' } },
+            { type: 'image', asset: { url: 'https://media.example.com/i.png' } },
+          ],
+        }),
+      ),
+    ).toMatch(/cannot combine/i);
+
+    // 4. Missing output URL fails closed as SubmissionUnknown
+    const missingUrlAdapter = createBytePlusAdapter({
+      env: FULL_TTS_ENV,
+      fetch: async () => jsonResponse({ id: 'cga-empty', content: { audios: [] } }),
+    });
+    await expect(
+      missingUrlAdapter.submit(
+        makeContext('byteplus-modelark-ap-southeast-1/bytedance-seed-audio-1.5'),
+      ),
     ).rejects.toBeInstanceOf(SubmissionUnknown);
   });
 
@@ -506,6 +658,396 @@ describe('Official TTS provider adapters', () => {
     const qwenPlan = planGeneration(parsedQwen, { executableRouteIds: [qwenRoute.id] });
     expect(qwenPlan.reservationMicros).toBe(6_882);
     expect(listedPriceFallbackQuote(qwenRoute, parsedQwen, bjDeployment)?.amountMicros).toBe(6_882);
+  });
+
+  it('Alibaba Model Studio CosyVoice v3 zero-shot voice cloning enrolls, polls until OK, synthesizes, and always cleans up ephemeral voice', async () => {
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let queryCount = 0;
+    const adapter = createAlibabaMediaAdapter({
+      env: FULL_TTS_ENV,
+      fetch: async (input, init) => {
+        const url = String(input);
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        calls.push({ url, body });
+        if (url.endsWith('/services/audio/tts/customization')) {
+          const action = (body.input as Record<string, unknown>).action;
+          if (action === 'create_voice') {
+            return jsonResponse({
+              output: { voice_id: 'cosyvoice-v3-flash-ogtmp-12345' },
+              request_id: 'ali-enroll-1',
+            });
+          }
+          if (action === 'query_voice') {
+            queryCount += 1;
+            return jsonResponse({
+              output: { status: queryCount === 1 ? 'DEPLOYING' : 'OK' },
+              request_id: `ali-query-${queryCount}`,
+            });
+          }
+          if (action === 'delete_voice') {
+            return jsonResponse({ output: {}, request_id: 'ali-del-1' });
+          }
+        }
+        return jsonResponse({
+          output: {
+            finish_reason: 'stop',
+            audio: { url: 'https://dashscope.oss-ap-southeast-1.aliyuncs.com/cloned.mp3' },
+          },
+          usage: { characters: 200 },
+          request_id: 'ali-synth-clone-1',
+        });
+      },
+    });
+
+    const cloneCtx = makeContext('alibaba-model-studio-ap-southeast-1/alibaba-cosyvoice-v3-flash', {
+      prompt: 'Cloned narration test.',
+      references: [{ type: 'audio', asset: { url: 'https://media.example.com/host.wav' } }],
+      outputFormat: 'mp3',
+    });
+    expect(adapter.preflight!(cloneCtx)).toBeNull();
+    const cloneRes = await adapter.submit(cloneCtx);
+    expect(cloneRes.immediateResult?.status).toBe('succeeded');
+    expect(cloneRes.immediateResult?.billedCostMicros).toBe(2_600);
+    expect(cloneRes.immediateResult?.outputs?.[0]).toMatchObject({
+      url: 'https://dashscope.oss-ap-southeast-1.aliyuncs.com/cloned.mp3',
+      mediaType: 'audio/mpeg',
+    });
+    expect(
+      calls.map((c) => [
+        c.url.split('/').at(-1),
+        (c.body.input as Record<string, unknown>).action ?? 'synth',
+      ]),
+    ).toEqual([
+      ['customization', 'create_voice'],
+      ['customization', 'query_voice'],
+      ['customization', 'query_voice'],
+      ['SpeechSynthesizer', 'synth'],
+      ['customization', 'delete_voice'],
+    ]);
+    expect(calls[0]!.body).toEqual({
+      model: 'voice-enrollment',
+      input: {
+        action: 'create_voice',
+        target_model: 'cosyvoice-v3-flash',
+        prefix: 'ogtmp',
+        audio: 'https://media.example.com/host.wav',
+      },
+    });
+    expect((calls[3]!.body.input as Record<string, unknown>).voice).toBe(
+      'cosyvoice-v3-flash-ogtmp-12345',
+    );
+    expect(calls[4]!.body).toEqual({
+      model: 'voice-enrollment',
+      input: {
+        action: 'delete_voice',
+        voice_id: 'cosyvoice-v3-flash-ogtmp-12345',
+      },
+    });
+
+    // UNDEPLOYED enrollment rejects with SubmissionRejected before synthesis AND still deletes the ephemeral voice
+    const undeployedActions: string[] = [];
+    const undeployedAdapter = createAlibabaMediaAdapter({
+      env: FULL_TTS_ENV,
+      fetch: async (input, init) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        const action = String((body.input as Record<string, unknown>).action ?? 'synth');
+        undeployedActions.push(`${String(input).split('/').at(-1)}:${action}`);
+        if (action === 'create_voice') {
+          return jsonResponse({ output: { voice_id: 'cosyvoice-v3-plus-ogtmp-bad' } });
+        }
+        if (action === 'query_voice') {
+          return jsonResponse({ output: { status: 'UNDEPLOYED' } });
+        }
+        return jsonResponse({ output: {} });
+      },
+    });
+    await expect(
+      undeployedAdapter.submit(
+        makeContext('alibaba-model-studio-cn-beijing/alibaba-cosyvoice-v3-plus', {
+          prompt: 'Bad audio sample',
+          references: [{ type: 'audio', asset: { url: 'https://media.example.com/noise.wav' } }],
+        }),
+      ),
+    ).rejects.toBeInstanceOf(SubmissionRejected);
+    expect(undeployedActions).toEqual([
+      'customization:create_voice',
+      'customization:query_voice',
+      'customization:delete_voice',
+    ]);
+
+    // Synthesis failure still runs delete_voice cleanup in finally
+    const failCleanupActions: string[] = [];
+    const synthFailAdapter = createAlibabaMediaAdapter({
+      env: FULL_TTS_ENV,
+      fetch: async (input, init) => {
+        const url = String(input);
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        const action = String((body.input as Record<string, unknown>).action ?? 'synth');
+        failCleanupActions.push(`${url.split('/').at(-1)}:${action}`);
+        if (action === 'create_voice') return jsonResponse({ output: { voice_id: 'cosy-tmp-9' } });
+        if (action === 'query_voice') return jsonResponse({ output: { status: 'OK' } });
+        if (action === 'delete_voice') return jsonResponse({ output: {} });
+        return jsonResponse({ message: 'Invalid parameter' }, 400);
+      },
+    });
+    await expect(synthFailAdapter.submit(cloneCtx)).rejects.toBeInstanceOf(SubmissionRejected);
+    expect(failCleanupActions).toEqual([
+      'customization:create_voice',
+      'customization:query_voice',
+      'SpeechSynthesizer:synth',
+      'customization:delete_voice',
+    ]);
+
+    // Preflight rejects combining preset voice + references.audio, and rejects references on qwen3-tts-flash
+    expect(
+      adapter.preflight!(
+        makeContext('alibaba-model-studio-ap-southeast-1/alibaba-cosyvoice-v3-flash', {
+          voice: 'longanyang',
+          references: [{ type: 'audio', asset: { url: 'https://media.example.com/host.wav' } }],
+        }),
+      ),
+    ).toMatch(/cannot combine/i);
+    expect(
+      adapter.preflight!(
+        makeContext('alibaba-model-studio-ap-southeast-1/qwen-qwen3-tts-flash', {
+          references: [{ type: 'audio', asset: { url: 'https://media.example.com/host.wav' } }],
+        }),
+      ),
+    ).toMatch(/references/i);
+  });
+
+  it('Alibaba Model Studio CosyVoice v3 persists enrolled voices, renews submission lease across enrollment and before synthesis, and supports retryable cleanupAssets', async () => {
+    // 1. Happy path with engine hooks: renew -> create_voice -> persist -> renew+query -> renew -> synth (delegates delete to cleanupAssets)
+    const events: string[] = [];
+    let queryCount = 0;
+    const hookedAdapter = createAlibabaMediaAdapter({
+      env: FULL_TTS_ENV,
+      sleep: async () => {},
+      fetch: async (input, init) => {
+        const url = String(input);
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        const action = String((body.input as Record<string, unknown>).action ?? 'synth');
+        events.push(`${url.split('/').at(-1)}:${action}`);
+        if (action === 'create_voice') {
+          return jsonResponse({ output: { voice_id: 'cosy-v3-persisted-1' } });
+        }
+        if (action === 'query_voice') {
+          queryCount += 1;
+          return jsonResponse({ output: { status: queryCount === 1 ? 'DEPLOYING' : 'OK' } });
+        }
+        return jsonResponse({
+          output: {
+            finish_reason: 'stop',
+            audio: { url: 'https://dashscope.oss-ap-southeast-1.aliyuncs.com/persisted.mp3' },
+          },
+          usage: { characters: 100 },
+          request_id: 'ali-persisted-1',
+        });
+      },
+    });
+
+    const recorded: string[][] = [];
+    const baseCtx = makeContext('alibaba-model-studio-ap-southeast-1/alibaba-cosyvoice-v3-flash', {
+      prompt: 'Cloned with durable cleanup.',
+      references: [{ type: 'audio', asset: { url: 'https://media.example.com/host.wav' } }],
+      outputFormat: 'mp3',
+    });
+    const hookedRes = await hookedAdapter.submit({
+      ...baseCtx,
+      renewSubmissionLease: async () => {
+        events.push('renew');
+      },
+      recordProviderAssetIds: async (ids) => {
+        recorded.push([...ids]);
+        events.push(`persist:${ids.join(',')}`);
+      },
+    });
+    expect(recorded).toEqual([['cosy-v3-persisted-1']]);
+    expect(hookedRes.providerAssetIds).toEqual(['cosy-v3-persisted-1']);
+    expect(hookedRes.immediateResult?.status).toBe('succeeded');
+    expect(events).toEqual([
+      'renew',
+      'customization:create_voice',
+      'persist:cosy-v3-persisted-1',
+      'renew',
+      'customization:query_voice',
+      'renew',
+      'customization:query_voice',
+      'renew',
+      'SpeechSynthesizer:synth',
+    ]);
+
+    // 2. recordProviderAssetIds failure attempts delete_voice and attaches remainingProviderAssetIds when delete fails
+    const persistFailActions: string[] = [];
+    const persistFailAdapter = createAlibabaMediaAdapter({
+      env: FULL_TTS_ENV,
+      sleep: async () => {},
+      fetch: async (_input, init) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        const action = String((body.input as Record<string, unknown>).action ?? 'synth');
+        persistFailActions.push(action);
+        if (action === 'create_voice') {
+          return jsonResponse({ output: { voice_id: 'cosy-persist-fail-1' } });
+        }
+        if (action === 'delete_voice') {
+          return jsonResponse({ code: 'InternalError', message: 'busy' }, 503);
+        }
+        throw new Error(`Unexpected action ${action}`);
+      },
+    });
+    await expect(
+      persistFailAdapter.submit({
+        ...baseCtx,
+        recordProviderAssetIds: async () => {
+          throw new Error('DB unavailable');
+        },
+      }),
+    ).rejects.toSatisfy((err: unknown) => {
+      expect(err).toBeInstanceOf(SubmissionRejected);
+      expect((err as SubmissionRejected).remainingProviderAssetIds).toEqual([
+        'cosy-persist-fail-1',
+      ]);
+      return true;
+    });
+    expect(persistFailActions).toEqual(['create_voice', 'delete_voice']);
+
+    // 3. SubmissionLeaseLost right before synthesis aborts BEFORE billable SpeechSynthesizer
+    const leaseLostActions: string[] = [];
+    let renewCalls = 0;
+    const leaseLostAdapter = createAlibabaMediaAdapter({
+      env: FULL_TTS_ENV,
+      sleep: async () => {},
+      fetch: async (input, init) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        const action = String((body.input as Record<string, unknown>).action ?? 'synth');
+        leaseLostActions.push(`${String(input).split('/').at(-1)}:${action}`);
+        if (action === 'create_voice') {
+          return jsonResponse({ output: { voice_id: 'cosy-lease-lost-1' } });
+        }
+        if (action === 'query_voice') {
+          return jsonResponse({ output: { status: 'OK' } });
+        }
+        throw new Error('SpeechSynthesizer must not be called after lease loss');
+      },
+    });
+    await expect(
+      leaseLostAdapter.submit({
+        ...baseCtx,
+        recordProviderAssetIds: async () => {},
+        renewSubmissionLease: async () => {
+          renewCalls += 1;
+          if (renewCalls === 3) throw new SubmissionLeaseLost();
+        },
+      }),
+    ).rejects.toSatisfy((err: unknown) => {
+      expect(err).toBeInstanceOf(SubmissionLeaseLost);
+      expect((err as SubmissionLeaseLost).remainingProviderAssetIds).toBeUndefined();
+      return true;
+    });
+    expect(leaseLostActions).toEqual(['customization:create_voice', 'customization:query_voice']);
+
+    // 4. SubmissionLeaseLost without recordProviderAssetIds attempts direct delete and returns remainingProviderAssetIds on delete failure
+    const unpersistedLeaseActions: string[] = [];
+    let unpersistedRenews = 0;
+    const unpersistedLeaseAdapter = createAlibabaMediaAdapter({
+      env: FULL_TTS_ENV,
+      sleep: async () => {},
+      fetch: async (_input, init) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        const action = String((body.input as Record<string, unknown>).action ?? 'synth');
+        unpersistedLeaseActions.push(action);
+        if (action === 'create_voice') {
+          return jsonResponse({ output: { voice_id: 'cosy-unpersisted-lease-1' } });
+        }
+        if (action === 'delete_voice') {
+          return new Response('unavailable', { status: 503 });
+        }
+        throw new Error(`Unexpected action ${action}`);
+      },
+    });
+    await expect(
+      unpersistedLeaseAdapter.submit({
+        ...baseCtx,
+        renewSubmissionLease: async () => {
+          unpersistedRenews += 1;
+          if (unpersistedRenews === 2) throw new SubmissionLeaseLost();
+        },
+      }),
+    ).rejects.toSatisfy((err: unknown) => {
+      expect(err).toBeInstanceOf(SubmissionLeaseLost);
+      expect((err as SubmissionLeaseLost).remainingProviderAssetIds).toEqual([
+        'cosy-unpersisted-lease-1',
+      ]);
+      return true;
+    });
+    expect(unpersistedLeaseActions).toEqual(['create_voice', 'delete_voice']);
+
+    // 5. Rejection during query_voice attaches remainingProviderAssetIds if delete_voice fails
+    const rejectFailDeleteAdapter = createAlibabaMediaAdapter({
+      env: FULL_TTS_ENV,
+      sleep: async () => {},
+      fetch: async (_input, init) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        const action = String((body.input as Record<string, unknown>).action ?? 'synth');
+        if (action === 'create_voice') {
+          return jsonResponse({ output: { voice_id: 'cosy-reject-del-fail-1' } });
+        }
+        if (action === 'query_voice') {
+          return jsonResponse({ output: { status: 'UNDEPLOYED' } });
+        }
+        return jsonResponse({ code: 'Throttling' }, 429);
+      },
+    });
+    await expect(rejectFailDeleteAdapter.submit(baseCtx)).rejects.toSatisfy((err: unknown) => {
+      expect(err).toBeInstanceOf(SubmissionRejected);
+      expect((err as SubmissionRejected).remainingProviderAssetIds).toEqual([
+        'cosy-reject-del-fail-1',
+      ]);
+      return true;
+    });
+
+    // 6. cleanupAssets handles 200 OK, 404, VoiceNotFound, transient 503, network failure, and missing credentials
+    const cleanupVoices: string[] = [];
+    const cleanupAdapter = createAlibabaMediaAdapter({
+      env: FULL_TTS_ENV,
+      fetch: async (_input, init) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        const voiceId = String((body.input as Record<string, unknown>).voice_id);
+        cleanupVoices.push(voiceId);
+        if (voiceId === 'v-ok') return jsonResponse({ output: {} });
+        if (voiceId === 'v-404') return new Response('not found', { status: 404 });
+        if (voiceId === 'v-code-not-found') {
+          return jsonResponse({ code: 'VoiceNotFound', message: 'already gone' }, 400);
+        }
+        if (voiceId === 'v-503') return jsonResponse({ code: 'ServiceUnavailable' }, 503);
+        throw new Error('network reset');
+      },
+    });
+    const { route: cosyRoute, deployment: sgDeployment } = routeAndDeployment(
+      'alibaba-model-studio-ap-southeast-1/alibaba-cosyvoice-v3-flash',
+    );
+    const failedIds = await cleanupAdapter.cleanupAssets!({
+      jobId: baseCtx.jobId,
+      route: cosyRoute,
+      deployment: sgDeployment,
+      input: baseCtx.input,
+      upstreamId: '',
+      assetIds: ['v-ok', 'v-404', 'v-code-not-found', 'v-503', 'v-net'],
+    });
+    expect(cleanupVoices).toEqual(['v-ok', 'v-404', 'v-code-not-found', 'v-503', 'v-net']);
+    expect(failedIds).toEqual(['v-503', 'v-net']);
+
+    const unconfiguredCleanup = createAlibabaMediaAdapter({ env: {} });
+    expect(
+      await unconfiguredCleanup.cleanupAssets!({
+        jobId: baseCtx.jobId,
+        route: cosyRoute,
+        deployment: sgDeployment,
+        input: baseCtx.input,
+        upstreamId: '',
+        assetIds: ['v-keep-1'],
+      }),
+    ).toEqual(['v-keep-1']);
   });
 
   it('MiniMax official T2A v2 submits URL mode, enforces system voices on managed, handles 2x Han and voice fees', async () => {
@@ -853,6 +1395,107 @@ describe('Aggregator TTS provider adapters (fal, Pika, Runway, Replicate)', () =
     expect(shortFalPoll.status).toBe('succeeded');
     expect(shortFalPoll.billedCostMicros).toBe(30_000);
     expect(shortFalPoll.supplierCostMicros).toBe(25_000);
+
+    // 7. Seed Audio 1.5 on fal: audio_urls, image_url, 3-segment queue poll URL, preflight checks, and FAL_BILLING_KEY settlement without over-flooring to $0.90
+    const seedAudioCtx = makeContext('fal-undisclosed/bytedance-seed-audio-1.5', {
+      prompt: 'Narrate with cloned timbre.',
+      references: [
+        { type: 'audio', asset: { url: 'https://media.example.com/ref-1.wav' } },
+        { type: 'audio', asset: { url: 'https://media.example.com/ref-2.mp3' } },
+      ],
+      speed: 1.2,
+      outputFormat: 'wav',
+    });
+    const seedAudioSub = await adapter.submit(seedAudioCtx);
+    const seedAudioSubmit = submits.at(-1)!;
+    expect(seedAudioSubmit.url).toBe(
+      'https://queue.fal.run/bytedance/seed-audio-1.5/text-to-audio',
+    );
+    expect(seedAudioSubmit.body).toEqual({
+      prompt: 'Narrate with cloned timbre.',
+      audio_urls: ['https://media.example.com/ref-1.wav', 'https://media.example.com/ref-2.mp3'],
+      output_format: 'wav',
+      speed: 1.2,
+      enable_safety_checker: true,
+    });
+    const seedAudioPoll = await adapter.poll({
+      ...seedAudioCtx,
+      upstreamId: seedAudioSub.upstreamId!,
+    });
+    expect(polls.at(-2)).toBe(
+      `https://queue.fal.run/bytedance/seed-audio-1.5/requests/${seedAudioSub.upstreamId}/status`,
+    );
+    expect(seedAudioPoll.status).toBe('succeeded');
+    expect(seedAudioPoll.outputs?.[0]?.mediaType).toBe('audio/wav');
+
+    // Single image_url reference on Seed Audio 1.5 fal route
+    await adapter.submit(
+      makeContext('fal-undisclosed/bytedance-seed-audio-1.5', {
+        prompt: 'Score this winter room.',
+        references: [{ type: 'image', asset: { url: 'https://media.example.com/room.png' } }],
+      }),
+    );
+    expect(submits.at(-1)!.body).toEqual({
+      prompt: 'Score this winter room.',
+      image_url: 'https://media.example.com/room.png',
+      output_format: 'mp3',
+      enable_safety_checker: true,
+    });
+    expect(
+      adapter.preflight!(
+        makeContext('fal-undisclosed/bytedance-seed-audio-1.5', { watermark: true }),
+      ),
+    ).toMatch(/watermark/i);
+    expect(
+      adapter.preflight!(
+        makeContext('fal-undisclosed/bytedance-seed-audio-1.5', {
+          references: [
+            { type: 'audio', asset: { url: 'https://media.example.com/a.wav' } },
+            { type: 'image', asset: { url: 'https://media.example.com/i.png' } },
+          ],
+        }),
+      ),
+    ).toMatch(/cannot combine/i);
+
+    const falSeedAudioBilled = createFalAdapter({
+      env: { ...FULL_TTS_ENV, FAL_BILLING_KEY: 'fal-billing-key' },
+      fetch: async (input, init) => {
+        const url = String(input);
+        if (init?.method === 'POST') return jsonResponse({ request_id: 'fal-seed-audio-1' });
+        if (url.includes('billing-events')) {
+          return jsonResponse({
+            billing_events: [
+              {
+                request_id: 'fal-seed-audio-1',
+                endpoint: 'bytedance/seed-audio-1.5/text-to-audio',
+                cost_estimate_nano_usd: 20_000_000,
+                cost_subtotal: '0.025',
+              },
+            ],
+            has_more: false,
+            next_cursor: null,
+          });
+        }
+        if (url.endsWith('/status')) return jsonResponse({ status: 'COMPLETED' });
+        return jsonResponse({
+          audio: {
+            url: 'https://v3.fal.media/files/audio/seed-audio.mp3',
+            content_type: 'audio/mpeg',
+          },
+        });
+      },
+    });
+    const seedAudioBillCtx = makeContext('fal-undisclosed/bytedance-seed-audio-1.5', {
+      prompt: 'Ten second clip.',
+    });
+    const seedAudioBillSub = await falSeedAudioBilled.submit(seedAudioBillCtx);
+    const seedAudioBillPoll = await falSeedAudioBilled.poll({
+      ...seedAudioBillCtx,
+      upstreamId: seedAudioBillSub.upstreamId!,
+    });
+    expect(seedAudioBillPoll.status).toBe('succeeded');
+    expect(seedAudioBillPoll.billedCostMicros).toBe(25_000);
+    expect(seedAudioBillPoll.supplierCostMicros).toBe(20_000);
   });
 
   it('Pika handles all 6 TTS endpoints, validates audio content_type, and settles authoritative billing', async () => {
@@ -1117,6 +1760,40 @@ describe('Aggregator TTS provider adapters (fal, Pika, Runway, Replicate)', () =
       adapter.preflight!(makeContext('replicate-undisclosed/qwen-qwen3-tts', { voice: 'Unknown' })),
     ).toMatch(/Serena/);
 
+    // Qwen3-TTS zero-shot voice_clone via references.audio (omits speaker, preserves optional style_instruction)
+    const qwenCloneCtx = makeContext('replicate-undisclosed/qwen-qwen3-tts', {
+      prompt: 'Clone this speaker cleanly.',
+      references: [{ type: 'audio', asset: { url: 'https://media.example.com/speaker.wav' } }],
+      systemPrompt: 'Warm conversational tone',
+    });
+    expect(adapter.preflight!(qwenCloneCtx)).toBeNull();
+    await adapter.submit(qwenCloneCtx);
+    expect(submits[2]!.url).toBe('https://api.replicate.com/v1/models/qwen/qwen3-tts/predictions');
+    expect(submits[2]!.body).toEqual({
+      input: {
+        mode: 'voice_clone',
+        text: 'Clone this speaker cleanly.',
+        reference_audio: 'https://media.example.com/speaker.wav',
+        language: 'auto',
+        style_instruction: 'Warm conversational tone',
+      },
+    });
+    expect(
+      adapter.preflight!(
+        makeContext('replicate-undisclosed/qwen-qwen3-tts', {
+          voice: 'Ryan',
+          references: [{ type: 'audio', asset: { url: 'https://media.example.com/speaker.wav' } }],
+        }),
+      ),
+    ).toMatch(/cannot combine/i);
+    expect(
+      adapter.preflight!(
+        makeContext('replicate-undisclosed/qwen-qwen3-tts', {
+          references: [{ type: 'image', asset: { url: 'https://media.example.com/img.png' } }],
+        }),
+      ),
+    ).toMatch(/image|audio/i);
+
     // Reject spoofed output host
     const spoofAdapter = createReplicateAdapter({
       env: FULL_TTS_ENV,
@@ -1311,10 +1988,35 @@ describe.skipIf(!databaseUrl)(
           },
         });
 
+        let bpAudioCall = 0;
         const byteplus = createBytePlusAdapter({
           env: FULL_TTS_ENV,
           storeOutput: (i) => storage.putOutput(i),
-          fetch: async () => {
+          fetch: async (input) => {
+            const url = String(input);
+            if (url.includes('/api/v3/contents/generations')) {
+              bpAudioCall += 1;
+              if (bpAudioCall === 1) {
+                return jsonResponse({
+                  id: 'cga-fee-1',
+                  model: 'dola-seed-audio-1-5-261128',
+                  content: {
+                    audios: [
+                      { url: 'https://ark-content.tos-ap-southeast-1.volces.com/seed-1.mp3' },
+                    ],
+                  },
+                  usage: { duration_ms: 12_500 },
+                });
+              }
+              return jsonResponse({
+                id: 'cga-fee-2',
+                model: 'dola-seed-audio-1-5-261128',
+                content: {
+                  audios: [{ url: 'https://ark-content.tos-ap-southeast-1.volces.com/seed-2.mp3' }],
+                },
+                usage: {},
+              });
+            }
             const jsonl = [
               JSON.stringify({ event: 'ready', session_id: 'bp-fee-sess' }),
               JSON.stringify({ event: 'audio', audio: VALID_MP3_BYTES.toString('base64') }),
@@ -1428,13 +2130,19 @@ describe.skipIf(!databaseUrl)(
               download: async (source) =>
                 source.mediaType === 'audio/wav' ? VALID_WAV_BYTES : VALID_MP3_BYTES,
             },
+            inputDownloader: async () => ({
+              bytes: VALID_WAV_BYTES,
+              mediaType: 'audio/wav',
+              byteLength: VALID_WAV_BYTES.length,
+              sha256: createHash('sha256').update(VALID_WAV_BYTES).digest('hex'),
+            }),
           }),
         );
 
         try {
           await engine.initialize();
           const ws = `tts-fee-ws-${randomUUID()}`;
-          await engine.ensureWorkspace(ws, 1_000_000);
+          await engine.ensureWorkspace(ws, 3_000_000);
 
           // 1. Alibaba CosyVoice v3 Flash (1,000-char prompt, 750 reported chars) settles immediately via qualified-actual-usage
           const aliJob = await engine.submit({
@@ -1795,6 +2503,278 @@ describe.skipIf(!databaseUrl)(
             upstreamReference: 'fal-fee-req-1',
             amountMicros: 20_000,
           });
+
+          // 9. BytePlus ModelArk Seed Audio 1.5 settles exact usage.duration_ms (12,500 ms = 31,250 micros + 5% = 32,813)
+          // without over-flooring to the $0.90 reservation, and holds missing duration_ms pending under fee_admission
+          const seedAudioJob = await engine.submit({
+            workspaceId: ws,
+            idempotencyKey: 'tts-fee-seed-audio-1',
+            input: {
+              modelId: 'bytedance/seed-audio-1.5',
+              routeId: 'byteplus-modelark-ap-southeast-1/bytedance-seed-audio-1.5',
+              operation: 'text-to-speech',
+              routing: { fallback: false },
+              input: {
+                prompt: 'Welcome to OpenGen Seed Audio 1.5.',
+                references: [
+                  { type: 'audio', asset: { url: 'https://media.example.com/voice-ref.wav' } },
+                ],
+                outputFormat: 'mp3',
+              },
+            },
+          });
+          // Reserved = 900_000 + 5% (45_000) = 945_000
+          expect(seedAudioJob.reservedMicros).toBe(945_000);
+          const seedAudioDone = await workUntilJob(
+            engine,
+            ws,
+            seedAudioJob.id,
+            (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+          );
+          // 12,500 ms * 2,500 / 1,000 = 31,250; 5% fee = 1,563 -> customer total = 32,813
+          expect(seedAudioDone).toMatchObject({
+            status: 'succeeded',
+            deliveryStatus: 'available',
+            settledMicros: 32_813,
+            billing: {
+              costStatus: 'verified',
+              providerCostMicros: 31_250,
+              collectedFeeMicros: 1_563,
+              customerTotalMicros: 32_813,
+            },
+          });
+          const seedAudioEvidence = (
+            await engine.pool.query('SELECT fee_cost_evidence FROM mr_jobs WHERE id=$1', [
+              seedAudioJob.id,
+            ])
+          ).rows[0].fee_cost_evidence;
+          expect(seedAudioEvidence.evidence).toMatchObject({
+            basis: 'qualified-actual-usage',
+            reference: 'byteplus-audio:cga-fee-1',
+            lines: [{ quantity: 12_500, unitRateMicros: 2_500, ratePerUnits: 1_000 }],
+          });
+
+          const seedAudioMissing = await engine.submit({
+            workspaceId: ws,
+            idempotencyKey: 'tts-fee-seed-audio-2',
+            input: {
+              modelId: 'bytedance/seed-audio-1.5',
+              routeId: 'byteplus-modelark-ap-southeast-1/bytedance-seed-audio-1.5',
+              operation: 'text-to-speech',
+              routing: { fallback: false },
+              input: { prompt: 'Missing duration usage.', outputFormat: 'mp3' },
+            },
+          });
+          const seedAudioMissingDone = await workUntilJob(
+            engine,
+            ws,
+            seedAudioMissing.id,
+            (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+          );
+          expect(seedAudioMissingDone).toMatchObject({
+            settledMicros: null,
+            billing: { costStatus: 'pending' },
+          });
+        } finally {
+          await engine.close();
+          await isolated.close();
+        }
+      },
+    );
+
+    it(
+      'durably persists and retries Alibaba CosyVoice v3 ephemeral voice cleanup across synchronous completion and rejection',
+      { timeout: 60_000 },
+      async () => {
+        const isolated = await isolatedEngineDatabase(databaseUrl!, 'tts_ali_voice_cleanup');
+        const storage = privateStorageFixture();
+        let enrollCounter = 0;
+        let sawPersistedBeforeSynth = false;
+        const deleteAttempts = new Map<string, number>();
+        let engineRef: ReturnType<typeof createEngine> | null = null;
+        let activeJobId: string | null = null;
+
+        const alibaba = createAlibabaMediaAdapter({
+          env: FULL_TTS_ENV,
+          sleep: async () => {},
+          fetch: async (input, init) => {
+            const url = String(input);
+            const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+            const reqInput = body.input as Record<string, unknown>;
+            if (url.endsWith('/services/audio/tts/customization')) {
+              const action = String(reqInput.action);
+              if (action === 'create_voice') {
+                enrollCounter += 1;
+                return jsonResponse({
+                  output: { voice_id: `cosy-e2e-voice-${enrollCounter}` },
+                  request_id: `ali-e2e-create-${enrollCounter}`,
+                });
+              }
+              if (action === 'query_voice') {
+                const voiceId = String(reqInput.voice_id);
+                return jsonResponse({
+                  output: { status: voiceId === 'cosy-e2e-voice-2' ? 'UNDEPLOYED' : 'OK' },
+                  request_id: `ali-e2e-query-${voiceId}`,
+                });
+              }
+              if (action === 'delete_voice') {
+                const voiceId = String(reqInput.voice_id);
+                const attempt = (deleteAttempts.get(voiceId) ?? 0) + 1;
+                deleteAttempts.set(voiceId, attempt);
+                if (attempt === 1) {
+                  return jsonResponse({ code: 'ServiceUnavailable' }, 503);
+                }
+                return voiceId === 'cosy-e2e-voice-2'
+                  ? new Response('not found', { status: 404 })
+                  : jsonResponse({ output: {} });
+              }
+            }
+            if (engineRef && activeJobId) {
+              const row = (
+                await engineRef.pool.query<{ provider_asset_ids: unknown }>(
+                  'SELECT provider_asset_ids FROM mr_jobs WHERE id=$1',
+                  [activeJobId],
+                )
+              ).rows[0];
+              sawPersistedBeforeSynth =
+                Array.isArray(row?.provider_asset_ids) &&
+                row.provider_asset_ids.includes('cosy-e2e-voice-1');
+            }
+            return jsonResponse({
+              output: {
+                finish_reason: 'stop',
+                audio: { url: 'https://dashscope.oss-ap-southeast-1.aliyuncs.com/cloned-e2e.mp3' },
+              },
+              usage: { characters: 100 },
+              request_id: 'ali-e2e-synth-1',
+            });
+          },
+        });
+
+        const engine = isolated.bind(
+          createEngine({
+            databaseUrl: isolated.databaseUrl,
+            storage,
+            pollIntervalMs: 0,
+            adapters: [alibaba],
+            delivery: {
+              maxAttempts: 1,
+              download: async () => VALID_MP3_BYTES,
+            },
+            inputDownloader: async () => ({
+              bytes: VALID_WAV_BYTES,
+              mediaType: 'audio/wav',
+              byteLength: VALID_WAV_BYTES.length,
+              sha256: createHash('sha256').update(VALID_WAV_BYTES).digest('hex'),
+            }),
+          }),
+        );
+        engineRef = engine;
+
+        try {
+          await engine.initialize();
+          const ws = `tts-ali-cleanup-ws-${randomUUID()}`;
+          await engine.ensureWorkspace(ws, 1_000_000);
+
+          // 1. Synchronous completion persists voice before synthesis, retains ID when first delete fails (503), and clears it on retry
+          const okJob = await engine.submit({
+            workspaceId: ws,
+            idempotencyKey: 'ali-cleanup-ok-1',
+            input: {
+              modelId: 'alibaba/cosyvoice-v3-flash',
+              routeId: 'alibaba-model-studio-ap-southeast-1/alibaba-cosyvoice-v3-flash',
+              operation: 'text-to-speech',
+              routing: { fallback: false },
+              input: {
+                prompt: 'Retryable voice cleanup test.',
+                references: [
+                  { type: 'audio', asset: { url: 'https://media.example.com/host.wav' } },
+                ],
+                outputFormat: 'mp3',
+              },
+            },
+          });
+          activeJobId = okJob.id;
+          expect(await engine.workOnce()).toBe(true);
+          expect(sawPersistedBeforeSynth).toBe(true);
+          const okJobState = await engine.getJob(ws, okJob.id);
+          expect(okJobState?.status).toBe('succeeded');
+          expect(deleteAttempts.get('cosy-e2e-voice-1')).toBe(1);
+          const retainedAfterFirstDelete = (
+            await engine.pool.query<{ provider_asset_ids: unknown }>(
+              'SELECT provider_asset_ids FROM mr_jobs WHERE id=$1',
+              [okJob.id],
+            )
+          ).rows[0]?.provider_asset_ids;
+          expect(retainedAfterFirstDelete).toEqual(['cosy-e2e-voice-1']);
+
+          // Subsequent worker ticks deliver output and retry cleanupPendingProviderAssets -> delete_voice succeeds -> clears provider_asset_ids
+          const delivered = await workUntilJob(
+            engine,
+            ws,
+            okJob.id,
+            (j) => j.deliveryStatus === 'available',
+          );
+          expect(delivered.deliveryStatus).toBe('available');
+          for (
+            let tick = 0;
+            tick < 5 && (deleteAttempts.get('cosy-e2e-voice-1') ?? 0) < 2;
+            tick++
+          ) {
+            await engine.workOnce();
+          }
+          expect(deleteAttempts.get('cosy-e2e-voice-1')).toBe(2);
+          const clearedAfterRetry = (
+            await engine.pool.query<{ provider_asset_ids: unknown }>(
+              'SELECT provider_asset_ids FROM mr_jobs WHERE id=$1',
+              [okJob.id],
+            )
+          ).rows[0]?.provider_asset_ids;
+          expect(clearedAfterRetry).toBeNull();
+
+          // 2. Enrollment rejection retains voice ID when immediate delete fails (503), then clears it on retry (404 idempotent)
+          const rejectedJob = await engine.submit({
+            workspaceId: ws,
+            idempotencyKey: 'ali-cleanup-reject-2',
+            input: {
+              modelId: 'alibaba/cosyvoice-v3-flash',
+              routeId: 'alibaba-model-studio-ap-southeast-1/alibaba-cosyvoice-v3-flash',
+              operation: 'text-to-speech',
+              routing: { fallback: false },
+              input: {
+                prompt: 'Rejected enrollment cleanup test.',
+                references: [
+                  { type: 'audio', asset: { url: 'https://media.example.com/bad-host.wav' } },
+                ],
+                outputFormat: 'mp3',
+              },
+            },
+          });
+          activeJobId = rejectedJob.id;
+          expect(await engine.workOnce()).toBe(true);
+          const rejectedState = await engine.getJob(ws, rejectedJob.id);
+          expect(rejectedState?.status).toBe('failed');
+          expect(deleteAttempts.get('cosy-e2e-voice-2')).toBe(1);
+          const retainedOnReject = (
+            await engine.pool.query<{ provider_asset_ids: unknown }>(
+              'SELECT provider_asset_ids FROM mr_jobs WHERE id=$1',
+              [rejectedJob.id],
+            )
+          ).rows[0]?.provider_asset_ids;
+          expect(retainedOnReject).toEqual(['cosy-e2e-voice-2']);
+
+          await engine.pool.query('UPDATE mr_jobs SET next_poll_at=clock_timestamp() WHERE id=$1', [
+            rejectedJob.id,
+          ]);
+          expect(await engine.workOnce()).toBe(true);
+          expect(deleteAttempts.get('cosy-e2e-voice-2')).toBe(2);
+          const clearedOnRejectRetry = (
+            await engine.pool.query<{ provider_asset_ids: unknown }>(
+              'SELECT provider_asset_ids FROM mr_jobs WHERE id=$1',
+              [rejectedJob.id],
+            )
+          ).rows[0]?.provider_asset_ids;
+          expect(clearedOnRejectRetry).toBeNull();
         } finally {
           await engine.close();
           await isolated.close();

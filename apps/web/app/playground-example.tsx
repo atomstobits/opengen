@@ -1315,6 +1315,18 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       notes:
         'Documented ByteDance Seed TTS 3.0 preset across BytePlus Voice Singapore, BytePlus Voice Europe, and fal ($0.02/1k characters).',
     },
+    'bytedance/seed-audio-1.5:text-to-speech': {
+      title: 'Seed Audio 1.5 zero-shot voice & scene narration',
+      settings: 'MP3 · Speed 1.0× · Optional 1–6 vocal refs · Documented route',
+      input: {
+        prompt:
+          'A calm, confident studio host speaks clearly in American English: "Welcome to OpenGen. Upload a clean 2 to 30 second voice clip in references to clone vocal timbre across official BytePlus ModelArk and fal routes."',
+        speed: 1,
+        outputFormat: 'mp3',
+      },
+      notes:
+        'Documented ByteDance Seed Audio 1.5 preset across BytePlus ModelArk Singapore and fal ($0.15/output minute, up to 6 minutes). Attach 1–6 audio references for zero-shot vocal cloning or 1 image reference.',
+    },
     'elevenlabs/eleven-v4:text-to-speech': {
       title: 'Eleven v4 expressive launch voiceover',
       settings: 'MP3 · Voice: Aria · Documented route',

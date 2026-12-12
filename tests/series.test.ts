@@ -47,7 +47,7 @@ describe('public provider and model-series identity', () => {
       'bytedance/seedance-1.0-pro',
       'bytedance/seedance-1.0-pro-fast',
     ]);
-    expect(getModelProviderModels('bytedance')).toHaveLength(14);
+    expect(getModelProviderModels('bytedance')).toHaveLength(15);
   });
 
   it('combines the two H3 Max provider labels and preserves Turbo/Pika identities', () => {

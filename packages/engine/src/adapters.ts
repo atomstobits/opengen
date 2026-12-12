@@ -187,7 +187,8 @@ export type ProviderSubmission =
   | {
       upstreamId?: never;
       immediateResult: ProviderResult & { status: 'succeeded' | 'failed' };
-      providerAssetIds?: never;
+      /** Private provider-ingested temporary media asset IDs to clean up after terminal completion. */
+      providerAssetIds?: readonly string[];
     };
 
 export class SubmissionRejected extends Error {

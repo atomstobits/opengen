@@ -324,21 +324,23 @@ function operationDefinition(
     capabilities.countMaximum = 1;
   }
   const forbidden = new Set<string>(
-    operation === 'text-to-image' || operation === 'text-to-video' || operation === 'text-to-speech'
+    operation === 'text-to-image' || operation === 'text-to-video'
       ? ['firstFrame', 'lastFrame', 'references', 'sourceVideo', 'mask']
-      : operation === 'image-to-video'
-        ? ['sourceVideo', 'mask', ...(capabilities.frameReferenceMix ? [] : ['references'])]
-        : operation === 'reference-to-video'
-          ? [
-              'sourceVideo',
-              'mask',
-              ...(capabilities.frameReferenceMix ? [] : ['firstFrame', 'lastFrame']),
-            ]
-          : operation === 'image-edit'
-            ? ['firstFrame', 'lastFrame', 'sourceVideo']
-            : operation === 'image-upscale' || operation === 'background-remove'
-              ? ['firstFrame', 'lastFrame', 'sourceVideo', 'mask']
-              : ['firstFrame', 'lastFrame', 'mask'],
+      : operation === 'text-to-speech'
+        ? ['firstFrame', 'lastFrame', 'sourceVideo', 'mask']
+        : operation === 'image-to-video'
+          ? ['sourceVideo', 'mask', ...(capabilities.frameReferenceMix ? [] : ['references'])]
+          : operation === 'reference-to-video'
+            ? [
+                'sourceVideo',
+                'mask',
+                ...(capabilities.frameReferenceMix ? [] : ['firstFrame', 'lastFrame']),
+              ]
+            : operation === 'image-edit'
+              ? ['firstFrame', 'lastFrame', 'sourceVideo']
+              : operation === 'image-upscale' || operation === 'background-remove'
+                ? ['firstFrame', 'lastFrame', 'sourceVideo', 'mask']
+                : ['firstFrame', 'lastFrame', 'mask'],
   );
   if (!capabilities.references.types.length) forbidden.add('references');
   if (
@@ -714,16 +716,39 @@ function inputIssues(
   if (caps.audio === 'always-on' && args.audio === false)
     issue('invalid_value', 'audio', 'This model requires native audio enabled.');
   const hasFrames = Boolean(args.firstFrame || args.lastFrame || args.keyframes?.length);
-  if (
-    request.operation === 'text-to-image' ||
-    request.operation === 'text-to-video' ||
-    request.operation === 'text-to-speech'
-  ) {
+  if (request.operation === 'text-to-image' || request.operation === 'text-to-video') {
     if (refs.length || hasFrames || args.sourceVideo || args.mask)
       issue(
         'incompatible_combination',
         'references',
         'Text-only generation does not accept source media; select the corresponding media operation.',
+      );
+  } else if (request.operation === 'text-to-speech') {
+    if (hasFrames || args.sourceVideo || args.mask)
+      issue(
+        'incompatible_combination',
+        'references',
+        'Text-to-speech does not accept video-frame, sourceVideo, or mask inputs.',
+      );
+    if (refs.length && !caps.references.types.length)
+      issue(
+        'incompatible_combination',
+        'references',
+        'This text-to-speech model does not accept reference media.',
+      );
+    const hasAudioRef = refs.some((ref) => ref.type === 'audio');
+    const hasImageRef = refs.some((ref) => ref.type === 'image');
+    if (request.modelId === 'bytedance/seed-audio-1.5' && hasAudioRef && hasImageRef)
+      issue(
+        'incompatible_combination',
+        'references',
+        'Seed Audio 1.5 cannot combine image references with audio references in the same request.',
+      );
+    if (hasAudioRef && args.voice !== undefined)
+      issue(
+        'incompatible_combination',
+        'voice',
+        'Cannot combine a voice preset/ID with reference audio voice cloning in the same request.',
       );
   } else if (request.operation === 'image-to-video') {
     if (!hasFrames && !(request.modelId === 'bytedance/seedance-2.5' && args.draftJobId))
@@ -1030,7 +1055,8 @@ function inputIssues(
       request.modelId === 'minimax/speech-2.8-turbo' ||
       request.modelId === 'alibaba/cosyvoice-v3-flash' ||
       request.modelId === 'alibaba/cosyvoice-v3-plus' ||
-      request.modelId === 'bytedance/seed-tts-3.0') &&
+      request.modelId === 'bytedance/seed-tts-3.0' ||
+      request.modelId === 'bytedance/seed-audio-1.5') &&
     args.speed !== undefined &&
     (args.speed < 0.5 || args.speed > 2)
   )
@@ -1326,7 +1352,8 @@ export function getGenerationSchema(
       modelId === 'minimax/speech-2.8-turbo' ||
       modelId === 'alibaba/cosyvoice-v3-flash' ||
       modelId === 'alibaba/cosyvoice-v3-plus' ||
-      modelId === 'bytedance/seed-tts-3.0')
+      modelId === 'bytedance/seed-tts-3.0' ||
+      modelId === 'bytedance/seed-audio-1.5')
   )
     properties.speed = { ...properties.speed, minimum: 0.5, maximum: 2 };
   if (properties.speed && modelId === 'xai/grok-tts')
@@ -1790,6 +1817,17 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
         'xAI direct images support 1K and 2K resolution only (1.5K is unsupported by this adapter).',
       limit: '1K,2K',
       received: args.resolution,
+    });
+  }
+  if (
+    request.modelId === 'bytedance/seed-audio-1.5' &&
+    route.deploymentId === 'fal-undisclosed' &&
+    args.watermark !== undefined
+  ) {
+    issues.push({
+      code: 'unsupported_argument',
+      field: 'input.watermark',
+      message: 'fal Seed Audio 1.5 does not support watermark configuration.',
     });
   }
   if (request.operation === 'text-to-speech' && typeof args.prompt === 'string') {

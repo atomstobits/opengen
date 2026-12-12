@@ -423,6 +423,14 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     modelIds: ['bytedance/seed-tts-3.0'],
   },
   {
+    id: 'bytedance/seed-audio-1.5',
+    providerId: 'bytedance',
+    name: 'Seed Audio 1.5',
+    description:
+      'ByteDance’s multimodal Seed Audio 1.5 model for zero-shot reference vocal synthesis (up to 6 reference clips or 1 image) up to 6 minutes across BytePlus ModelArk Singapore and fal.',
+    modelIds: ['bytedance/seed-audio-1.5'],
+  },
+  {
     id: 'elevenlabs/eleven-v4',
     providerId: 'elevenlabs',
     name: 'Eleven v4',

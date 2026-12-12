@@ -9,6 +9,7 @@ import {
   getSeries,
   getSeriesDetail,
   planGeneration,
+  searchCatalog,
   validateCatalog,
   validateCatalogPricing,
   validateSeriesCatalog,
@@ -36,14 +37,14 @@ const NEW_TTS_MODELS = [
 ] as const;
 
 describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.8, ByteDance Seed TTS 3.0, ElevenLabs)', () => {
-  it('passes full catalog, series, and single-source pricing validation with 15 audio models', () => {
+  it('passes full catalog, series, and single-source pricing validation with 16 audio models', () => {
     expect(validateCatalog(catalog)).toEqual([]);
     expect(validateSeriesCatalog()).toEqual([]);
     expect(validateCatalogPricing(catalog)).toEqual([]);
 
     const ttsCollection = getCollectionDetail('text-to-speech', catalog);
     expect(ttsCollection).toBeDefined();
-    expect(ttsCollection!.models).toHaveLength(15);
+    expect(ttsCollection!.models).toHaveLength(16);
     const deploymentsById = new Map(catalog.deployments.map((d) => [d.id, d]));
     for (const modelId of NEW_TTS_MODELS) {
       expect(ttsCollection!.models.map((m) => m.id)).toContain(modelId);
@@ -697,5 +698,259 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
       ['minimax-undisclosed', 120_000],
       ['replicate-undisclosed', 120_000],
     ]);
+  });
+
+  it('onboards ByteDance Seed Audio 1.5 across official BytePlus ModelArk and fal with output-second pricing, bounded reservations, and multimodal reference rules', () => {
+    const detail = getModelDetail('bytedance/seed-audio-1.5', 'text-to-speech')!;
+    expect(detail).toBeDefined();
+    expect(detail.model.modality).toBe('audio');
+    expect(detail.model.authorProviderIds).toEqual(['byteplus']);
+    expect(
+      detail.routes.map((r) => [
+        r.id,
+        r.deploymentId,
+        r.adapter,
+        r.upstreamModelId,
+        r.rates[0]!.unit,
+        r.rates[0]!.usdMicros,
+      ]),
+    ).toEqual([
+      [
+        'byteplus-modelark-ap-southeast-1/bytedance-seed-audio-1.5',
+        'byteplus-modelark-ap-southeast-1',
+        'byteplus',
+        'dola-seed-audio-1-5-261128',
+        'output-second',
+        2_500,
+      ],
+      [
+        'fal-undisclosed/bytedance-seed-audio-1.5',
+        'fal-undisclosed',
+        'fal',
+        'bytedance/seed-audio-1.5/text-to-audio',
+        'output-second',
+        2_500,
+      ],
+    ]);
+    expect(getSeries('bytedance/seed-audio-1.5')?.modelIds).toEqual(['bytedance/seed-audio-1.5']);
+
+    const schema = getGenerationSchema('bytedance/seed-audio-1.5', 'text-to-speech')!;
+    const props = schema.properties as Record<string, Record<string, unknown>>;
+    expect(props.speed).toMatchObject({ minimum: 0.5, maximum: 2 });
+    expect(props.outputFormat).toMatchObject({ enum: ['mp3', 'wav'] });
+    expect(props.references).toBeDefined();
+    expect(props.watermark).toBeDefined();
+    expect(props.voice).toBeUndefined();
+
+    // Conservative managed ceiling ($0.90 = 360s * $0.0025/s) holds across plain, audio-ref, and image-ref modes on both routes
+    for (const input of [
+      { prompt: 'Warm narration over gentle snow ambience.', outputFormat: 'mp3' as const },
+      {
+        prompt: 'Speak in the narrator voice from the reference audio clip.',
+        references: [
+          { type: 'audio' as const, asset: { url: 'https://media.example.com/voice-1.wav' } },
+          { type: 'audio' as const, asset: { url: 'https://media.example.com/voice-2.mp3' } },
+        ],
+        speed: 1.15,
+        outputFormat: 'wav' as const,
+      },
+      {
+        prompt: 'Create matching holiday ambience for this cozy living room scene.',
+        references: [
+          { type: 'image' as const, asset: { url: 'https://media.example.com/scene.png' } },
+        ],
+      },
+    ]) {
+      const plan = planGeneration(
+        {
+          modelId: 'bytedance/seed-audio-1.5',
+          operation: 'text-to-speech',
+          input,
+        },
+        {
+          executableRouteIds: [
+            'byteplus-modelark-ap-southeast-1/bytedance-seed-audio-1.5',
+            'fal-undisclosed/bytedance-seed-audio-1.5',
+          ],
+        },
+      );
+      expect(
+        plan.candidates.map((c) => [c.routeId, c.estimatedCostMicros, c.issues.length]),
+      ).toEqual([
+        ['byteplus-modelark-ap-southeast-1/bytedance-seed-audio-1.5', 900_000, 0],
+        ['fal-undisclosed/bytedance-seed-audio-1.5', 900_000, 0],
+      ]);
+      expect(plan.reservationMicros).toBe(900_000);
+    }
+
+    // Watermark is supported on official BytePlus ModelArk and rejected on fal
+    const wmEstimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'bytedance/seed-audio-1.5',
+        operation: 'text-to-speech',
+        input: { prompt: 'Test watermark handling.', watermark: true },
+      }),
+      {},
+    );
+    expect(
+      wmEstimate.candidates.map((c) => [c.deploymentId, c.estimatedCostMicros, c.issues.length]),
+    ).toEqual([
+      ['byteplus-modelark-ap-southeast-1', 900_000, 0],
+      ['fal-undisclosed', null, 1],
+    ]);
+    expect(wmEstimate.candidates[1]!.issues[0]).toMatchObject({
+      code: 'unsupported_argument',
+      field: 'input.watermark',
+    });
+
+    // Reject mixing audio + image references, >6 audio references, >1 image reference, or out-of-range speed
+    expect(() =>
+      parseGenerationRequest({
+        modelId: 'bytedance/seed-audio-1.5',
+        operation: 'text-to-speech',
+        input: {
+          prompt: 'Mixed refs should fail.',
+          references: [
+            { type: 'audio', asset: { url: 'https://media.example.com/voice.wav' } },
+            { type: 'image', asset: { url: 'https://media.example.com/scene.png' } },
+          ],
+        },
+      }),
+    ).toThrow(GenerationValidationError);
+
+    expect(() =>
+      parseGenerationRequest({
+        modelId: 'bytedance/seed-audio-1.5',
+        operation: 'text-to-speech',
+        input: {
+          prompt: 'Too many audio refs.',
+          references: Array.from({ length: 7 }, (_, i) => ({
+            type: 'audio' as const,
+            asset: { url: `https://media.example.com/v${i}.wav` },
+          })),
+        },
+      }),
+    ).toThrow(GenerationValidationError);
+
+    expect(() =>
+      parseGenerationRequest({
+        modelId: 'bytedance/seed-audio-1.5',
+        operation: 'text-to-speech',
+        input: {
+          prompt: 'Too many image refs.',
+          references: [
+            { type: 'image', asset: { url: 'https://media.example.com/s1.png' } },
+            { type: 'image', asset: { url: 'https://media.example.com/s2.png' } },
+          ],
+        },
+      }),
+    ).toThrow(GenerationValidationError);
+
+    expect(() =>
+      parseGenerationRequest({
+        modelId: 'bytedance/seed-audio-1.5',
+        operation: 'text-to-speech',
+        input: { prompt: 'Too fast.', speed: 2.5 },
+      }),
+    ).toThrow(GenerationValidationError);
+  });
+
+  it('supports zero-shot reference-vocal voice cloning discovery, contract validation, and free-enrollment pricing on CosyVoice v3, Qwen3-TTS, and Seed Audio 1.5', () => {
+    const voiceCloneModels = searchCatalog('', {
+      operation: 'text-to-speech',
+      inputRole: 'references.audio',
+    });
+    expect(voiceCloneModels.map((m) => m.id).sort()).toEqual([
+      'alibaba/cosyvoice-v3-flash',
+      'alibaba/cosyvoice-v3-plus',
+      'bytedance/seed-audio-1.5',
+      'qwen/qwen3-tts',
+    ]);
+
+    const imageRefTtsModels = searchCatalog('', {
+      operation: 'text-to-speech',
+      inputRole: 'references.image',
+    });
+    expect(imageRefTtsModels.map((m) => m.id)).toEqual(['bytedance/seed-audio-1.5']);
+
+    // Zero-shot single audio reference preserves exact character-1k billing on CosyVoice v3 & Replicate Qwen3-TTS
+    for (const [modelId, expectedLowest] of [
+      ['alibaba/cosyvoice-v3-flash', 13_000],
+      ['alibaba/cosyvoice-v3-plus', 26_000],
+      ['qwen/qwen3-tts', 20_000],
+    ] as const) {
+      const estimate = buildPricingEstimate(
+        planGeneration({
+          modelId,
+          operation: 'text-to-speech',
+          input: {
+            prompt: 'a'.repeat(1_000),
+            references: [{ type: 'audio', asset: { url: 'https://media.example.com/ref.wav' } }],
+          },
+        }),
+        {},
+      );
+      expect(estimate.lowestEstimatedCostMicros).toBe(expectedLowest);
+      expect(estimate.candidates.every((c) => c.issues.length === 0)).toBe(true);
+
+      // Cannot combine explicit preset `voice` with `references.audio`
+      expect(() =>
+        parseGenerationRequest({
+          modelId,
+          operation: 'text-to-speech',
+          input: {
+            prompt: 'Conflict test',
+            voice: 'Serena',
+            references: [{ type: 'audio', asset: { url: 'https://media.example.com/ref.wav' } }],
+          },
+        }),
+      ).toThrow(GenerationValidationError);
+
+      // Reject >1 audio reference or image reference
+      expect(() =>
+        parseGenerationRequest({
+          modelId,
+          operation: 'text-to-speech',
+          input: {
+            prompt: 'Two clips',
+            references: [
+              { type: 'audio', asset: { url: 'https://media.example.com/ref1.wav' } },
+              { type: 'audio', asset: { url: 'https://media.example.com/ref2.wav' } },
+            ],
+          },
+        }),
+      ).toThrow(GenerationValidationError);
+
+      expect(() =>
+        parseGenerationRequest({
+          modelId,
+          operation: 'text-to-speech',
+          input: {
+            prompt: 'Image ref not supported',
+            references: [{ type: 'image', asset: { url: 'https://media.example.com/img.png' } }],
+          },
+        }),
+      ).toThrow(GenerationValidationError);
+    }
+
+    // Preset-only TTS models continue rejecting references
+    for (const presetOnlyModel of [
+      'qwen/qwen3-tts-flash',
+      'bytedance/seed-tts-3.0',
+      'xai/grok-tts',
+      'minimax/speech-2.8-hd',
+      'elevenlabs/eleven-v4',
+    ] as const) {
+      expect(() =>
+        parseGenerationRequest({
+          modelId: presetOnlyModel,
+          operation: 'text-to-speech',
+          input: {
+            prompt: 'Preset-only test',
+            references: [{ type: 'audio', asset: { url: 'https://media.example.com/ref.wav' } }],
+          },
+        }),
+      ).toThrow(GenerationValidationError);
+    }
   });
 });

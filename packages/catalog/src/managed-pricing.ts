@@ -1121,6 +1121,29 @@ function falNonTokenManagedQuote(
   return null;
 }
 
+function seedAudioManagedQuote(route: Route, input: GenerateInput): BoundedTokenEstimate | null {
+  if (route.modelId !== 'bytedance/seed-audio-1.5' || input.operation !== 'text-to-speech') {
+    return null;
+  }
+  if (route.adapter !== 'byteplus' && route.adapter !== 'fal') return null;
+  const rate = findRate(route, '', 'output-second', 'text-to-speech');
+  if (!rate) return null;
+  const maxOutputSeconds = 360;
+  const hasAudioRefs = (input.input.references ?? []).some((ref) => ref.type === 'audio');
+  const hasImageRef = (input.input.references ?? []).some((ref) => ref.type === 'image');
+  const modeLabel = hasAudioRefs
+    ? 'reference-audio'
+    : hasImageRef
+      ? 'reference-image'
+      : 'text-to-audio';
+  return makeEstimate(
+    route,
+    input,
+    safeIntegerMicros(rate.usdMicros * maxOutputSeconds),
+    `Bounded ${route.adapter === 'byteplus' ? 'BytePlus ModelArk' : 'fal'} Seed Audio 1.5 ${modeLabel} reservation ($0.15/min × max 6 min = $0.90 ceiling); settled against actual generated duration and unused credit is released.`,
+  );
+}
+
 /**
  * Deterministic conservative managed reservation quotes for executable non-token routes
  * whose charges depend on input media, quality/size tiers, reference surcharges, or
@@ -1135,6 +1158,7 @@ export function boundedManagedRouteQuote(
   options?: ManagedQuoteOptions,
 ): BoundedTokenEstimate | null {
   return (
+    seedAudioManagedQuote(route, input) ??
     alibabaManagedQuote(route, input, options) ??
     byteplusSeedreamManagedQuote(route, input) ??
     bflManagedQuote(route, input, options) ??

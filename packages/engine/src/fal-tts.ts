@@ -1,10 +1,16 @@
 import type { AdapterContext } from './adapters.js';
-import { adapterInputIssue } from './adapters.js';
+import {
+  adapterInputIssue,
+  isPublicHttpsAssetUrl,
+  referenceTypeIssue,
+  referenceUrls,
+} from './adapters.js';
 import { resolveRouteUpstreamModelId, type GenerationArguments } from '@media-router/contracts';
 
 interface FalTtsEndpointSpec {
   kind:
     | 'seed-tts-3'
+    | 'seed-audio-1-5'
     | 'xai-tts'
     | 'minimax-speech-02'
     | 'minimax-speech-28'
@@ -24,6 +30,16 @@ const FAL_TTS_ENDPOINTS = new Map<string, FalTtsEndpointSpec>([
       fields: ['prompt', 'outputFormat', 'voice', 'speed', 'systemPrompt'],
       maxPrompt: 10_000,
       formats: ['mp3'],
+      speedRange: [0.5, 2],
+    },
+  ],
+  [
+    'bytedance/seed-audio-1.5/text-to-audio',
+    {
+      kind: 'seed-audio-1-5',
+      fields: ['prompt', 'outputFormat', 'references', 'speed'],
+      maxPrompt: 10_000,
+      formats: ['mp3', 'wav'],
       speedRange: [0.5, 2],
     },
   ],
@@ -184,6 +200,36 @@ export function falTtsInput(
           ...(args.systemPrompt !== undefined ? { voice_instruction: args.systemPrompt } : {}),
         },
       };
+    case 'seed-audio-1-5': {
+      const refIssue = referenceTypeIssue(context.input, ['audio', 'image']);
+      if (refIssue) return { error: refIssue };
+      const audioRefs = referenceUrls(context.input, 'audio');
+      const imageRefs = referenceUrls(context.input, 'image');
+      if (audioRefs.length > 6) {
+        return { error: 'fal Seed Audio 1.5 supports at most 6 reference audio clips.' };
+      }
+      if (imageRefs.length > 1) {
+        return { error: 'fal Seed Audio 1.5 supports at most 1 reference image.' };
+      }
+      if (audioRefs.length > 0 && imageRefs.length > 0) {
+        return {
+          error: 'fal Seed Audio 1.5 cannot combine image references with audio references.',
+        };
+      }
+      if ([...audioRefs, ...imageRefs].some((url) => !isPublicHttpsAssetUrl(url))) {
+        return { error: 'References must use public HTTPS URLs without embedded credentials.' };
+      }
+      return {
+        body: {
+          prompt: args.prompt,
+          output_format: format,
+          ...(audioRefs.length > 0 ? { audio_urls: audioRefs } : {}),
+          ...(imageRefs[0] ? { image_url: imageRefs[0] } : {}),
+          ...(args.speed !== undefined ? { speed: args.speed } : {}),
+          enable_safety_checker: true,
+        },
+      };
+    }
     case 'xai-tts':
       return {
         body: {

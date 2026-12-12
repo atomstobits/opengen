@@ -513,6 +513,8 @@ function buildCanonicalManagedCheckRequest(
     resolution?: string;
     aspectRatioOverride?: string;
     useVideoReference?: boolean;
+    useAudioReference?: boolean;
+    useImageReference?: boolean;
     useAutoDuration?: boolean;
     includeMask?: boolean;
   } = {},
@@ -558,6 +560,15 @@ function buildCanonicalManagedCheckRequest(
   } else if (operation === 'video-edit' || operation === 'video-extend') {
     if (allowed.has('sourceVideo')) {
       input.sourceVideo = MANAGED_CHECK_VIDEO_ASSET;
+    }
+  } else if (operation === 'text-to-speech' && allowed.has('references')) {
+    if (options.useAudioReference && definition.capabilities.references.types.includes('audio')) {
+      input.references = [{ type: 'audio', asset: MANAGED_CHECK_AUDIO_ASSET }];
+    } else if (
+      options.useImageReference &&
+      definition.capabilities.references.types.includes('image')
+    ) {
+      input.references = [{ type: 'image', asset: MANAGED_CHECK_IMAGE_ASSET }];
     }
   }
 
@@ -614,6 +625,8 @@ export function validateManagedBillingCoverage(sourceCatalog: Catalog = catalog)
       resolution?: string;
       aspectRatioOverride?: string;
       useVideoReference?: boolean;
+      useAudioReference?: boolean;
+      useImageReference?: boolean;
       useAutoDuration?: boolean;
       includeMask?: boolean;
     },
@@ -763,6 +776,38 @@ export function validateManagedBillingCoverage(sourceCatalog: Catalog = catalog)
         ) {
           errors.push(
             `Managed billing invariant violated: ${route.id} (${operation}, video-ref) was rejected instead of producing a managed quote.`,
+          );
+        }
+      }
+      if (
+        operation === 'text-to-speech' &&
+        definition.capabilities.references.types.includes('audio')
+      ) {
+        const res = checkManagedVariant(route, operation, definition, `${operation}, audio-ref`, {
+          useAudioReference: true,
+        });
+        if (
+          res.status === 'invalid-input' &&
+          !res.issues?.every((i) => i.code === 'unsupported_reference_type')
+        ) {
+          errors.push(
+            `Managed billing invariant violated: ${route.id} (${operation}, audio-ref) was rejected instead of producing a managed quote.`,
+          );
+        }
+      }
+      if (
+        operation === 'text-to-speech' &&
+        definition.capabilities.references.types.includes('image')
+      ) {
+        const res = checkManagedVariant(route, operation, definition, `${operation}, image-ref`, {
+          useImageReference: true,
+        });
+        if (
+          res.status === 'invalid-input' &&
+          !res.issues?.every((i) => i.code === 'unsupported_reference_type')
+        ) {
+          errors.push(
+            `Managed billing invariant violated: ${route.id} (${operation}, image-ref) was rejected instead of producing a managed quote.`,
           );
         }
       }
@@ -933,9 +978,16 @@ export function planGeneration(
         (input.operation === 'background-remove' || input.operation === 'image-upscale') &&
         args.references?.length === 1 &&
         args.references[0]?.type === 'image';
+      const freeVoiceCloneAudioInput =
+        input.operation === 'text-to-speech' &&
+        (route.modelId === 'alibaba/cosyvoice-v3-flash' ||
+          route.modelId === 'alibaba/cosyvoice-v3-plus' ||
+          route.modelId === 'qwen/qwen3-tts') &&
+        args.references?.length === 1 &&
+        args.references[0]?.type === 'audio';
       // Reference media can incur additional input billing. No partial output-only estimate is used for admission.
       const extraInputs = Boolean(
-        (args.references?.length && !singleUtilityImageInput) ||
+        (args.references?.length && !singleUtilityImageInput && !freeVoiceCloneAudioInput) ||
         args.sourceVideo ||
         args.mask ||
         args.elements?.length ||
