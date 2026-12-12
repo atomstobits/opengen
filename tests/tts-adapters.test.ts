@@ -19,6 +19,7 @@ import {
   loadCoreMigrations,
   opaquePublishedTariffQuote,
   publishedTariffQuote,
+  SubmissionLeaseLost,
   SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
@@ -813,6 +814,240 @@ describe('Official TTS provider adapters', () => {
         }),
       ),
     ).toMatch(/references/i);
+  });
+
+  it('Alibaba Model Studio CosyVoice v3 persists enrolled voices, renews submission lease across enrollment and before synthesis, and supports retryable cleanupAssets', async () => {
+    // 1. Happy path with engine hooks: renew -> create_voice -> persist -> renew+query -> renew -> synth (delegates delete to cleanupAssets)
+    const events: string[] = [];
+    let queryCount = 0;
+    const hookedAdapter = createAlibabaMediaAdapter({
+      env: FULL_TTS_ENV,
+      sleep: async () => {},
+      fetch: async (input, init) => {
+        const url = String(input);
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        const action = String((body.input as Record<string, unknown>).action ?? 'synth');
+        events.push(`${url.split('/').at(-1)}:${action}`);
+        if (action === 'create_voice') {
+          return jsonResponse({ output: { voice_id: 'cosy-v3-persisted-1' } });
+        }
+        if (action === 'query_voice') {
+          queryCount += 1;
+          return jsonResponse({ output: { status: queryCount === 1 ? 'DEPLOYING' : 'OK' } });
+        }
+        return jsonResponse({
+          output: {
+            finish_reason: 'stop',
+            audio: { url: 'https://dashscope.oss-ap-southeast-1.aliyuncs.com/persisted.mp3' },
+          },
+          usage: { characters: 100 },
+          request_id: 'ali-persisted-1',
+        });
+      },
+    });
+
+    const recorded: string[][] = [];
+    const baseCtx = makeContext('alibaba-model-studio-ap-southeast-1/alibaba-cosyvoice-v3-flash', {
+      prompt: 'Cloned with durable cleanup.',
+      references: [{ type: 'audio', asset: { url: 'https://media.example.com/host.wav' } }],
+      outputFormat: 'mp3',
+    });
+    const hookedRes = await hookedAdapter.submit({
+      ...baseCtx,
+      renewSubmissionLease: async () => {
+        events.push('renew');
+      },
+      recordProviderAssetIds: async (ids) => {
+        recorded.push([...ids]);
+        events.push(`persist:${ids.join(',')}`);
+      },
+    });
+    expect(recorded).toEqual([['cosy-v3-persisted-1']]);
+    expect(hookedRes.providerAssetIds).toEqual(['cosy-v3-persisted-1']);
+    expect(hookedRes.immediateResult?.status).toBe('succeeded');
+    expect(events).toEqual([
+      'renew',
+      'customization:create_voice',
+      'persist:cosy-v3-persisted-1',
+      'renew',
+      'customization:query_voice',
+      'renew',
+      'customization:query_voice',
+      'renew',
+      'SpeechSynthesizer:synth',
+    ]);
+
+    // 2. recordProviderAssetIds failure attempts delete_voice and attaches remainingProviderAssetIds when delete fails
+    const persistFailActions: string[] = [];
+    const persistFailAdapter = createAlibabaMediaAdapter({
+      env: FULL_TTS_ENV,
+      sleep: async () => {},
+      fetch: async (_input, init) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        const action = String((body.input as Record<string, unknown>).action ?? 'synth');
+        persistFailActions.push(action);
+        if (action === 'create_voice') {
+          return jsonResponse({ output: { voice_id: 'cosy-persist-fail-1' } });
+        }
+        if (action === 'delete_voice') {
+          return jsonResponse({ code: 'InternalError', message: 'busy' }, 503);
+        }
+        throw new Error(`Unexpected action ${action}`);
+      },
+    });
+    await expect(
+      persistFailAdapter.submit({
+        ...baseCtx,
+        recordProviderAssetIds: async () => {
+          throw new Error('DB unavailable');
+        },
+      }),
+    ).rejects.toSatisfy((err: unknown) => {
+      expect(err).toBeInstanceOf(SubmissionRejected);
+      expect((err as SubmissionRejected).remainingProviderAssetIds).toEqual([
+        'cosy-persist-fail-1',
+      ]);
+      return true;
+    });
+    expect(persistFailActions).toEqual(['create_voice', 'delete_voice']);
+
+    // 3. SubmissionLeaseLost right before synthesis aborts BEFORE billable SpeechSynthesizer
+    const leaseLostActions: string[] = [];
+    let renewCalls = 0;
+    const leaseLostAdapter = createAlibabaMediaAdapter({
+      env: FULL_TTS_ENV,
+      sleep: async () => {},
+      fetch: async (input, init) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        const action = String((body.input as Record<string, unknown>).action ?? 'synth');
+        leaseLostActions.push(`${String(input).split('/').at(-1)}:${action}`);
+        if (action === 'create_voice') {
+          return jsonResponse({ output: { voice_id: 'cosy-lease-lost-1' } });
+        }
+        if (action === 'query_voice') {
+          return jsonResponse({ output: { status: 'OK' } });
+        }
+        throw new Error('SpeechSynthesizer must not be called after lease loss');
+      },
+    });
+    await expect(
+      leaseLostAdapter.submit({
+        ...baseCtx,
+        recordProviderAssetIds: async () => {},
+        renewSubmissionLease: async () => {
+          renewCalls += 1;
+          if (renewCalls === 3) throw new SubmissionLeaseLost();
+        },
+      }),
+    ).rejects.toSatisfy((err: unknown) => {
+      expect(err).toBeInstanceOf(SubmissionLeaseLost);
+      expect((err as SubmissionLeaseLost).remainingProviderAssetIds).toBeUndefined();
+      return true;
+    });
+    expect(leaseLostActions).toEqual(['customization:create_voice', 'customization:query_voice']);
+
+    // 4. SubmissionLeaseLost without recordProviderAssetIds attempts direct delete and returns remainingProviderAssetIds on delete failure
+    const unpersistedLeaseActions: string[] = [];
+    let unpersistedRenews = 0;
+    const unpersistedLeaseAdapter = createAlibabaMediaAdapter({
+      env: FULL_TTS_ENV,
+      sleep: async () => {},
+      fetch: async (_input, init) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        const action = String((body.input as Record<string, unknown>).action ?? 'synth');
+        unpersistedLeaseActions.push(action);
+        if (action === 'create_voice') {
+          return jsonResponse({ output: { voice_id: 'cosy-unpersisted-lease-1' } });
+        }
+        if (action === 'delete_voice') {
+          return new Response('unavailable', { status: 503 });
+        }
+        throw new Error(`Unexpected action ${action}`);
+      },
+    });
+    await expect(
+      unpersistedLeaseAdapter.submit({
+        ...baseCtx,
+        renewSubmissionLease: async () => {
+          unpersistedRenews += 1;
+          if (unpersistedRenews === 2) throw new SubmissionLeaseLost();
+        },
+      }),
+    ).rejects.toSatisfy((err: unknown) => {
+      expect(err).toBeInstanceOf(SubmissionLeaseLost);
+      expect((err as SubmissionLeaseLost).remainingProviderAssetIds).toEqual([
+        'cosy-unpersisted-lease-1',
+      ]);
+      return true;
+    });
+    expect(unpersistedLeaseActions).toEqual(['create_voice', 'delete_voice']);
+
+    // 5. Rejection during query_voice attaches remainingProviderAssetIds if delete_voice fails
+    const rejectFailDeleteAdapter = createAlibabaMediaAdapter({
+      env: FULL_TTS_ENV,
+      sleep: async () => {},
+      fetch: async (_input, init) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        const action = String((body.input as Record<string, unknown>).action ?? 'synth');
+        if (action === 'create_voice') {
+          return jsonResponse({ output: { voice_id: 'cosy-reject-del-fail-1' } });
+        }
+        if (action === 'query_voice') {
+          return jsonResponse({ output: { status: 'UNDEPLOYED' } });
+        }
+        return jsonResponse({ code: 'Throttling' }, 429);
+      },
+    });
+    await expect(rejectFailDeleteAdapter.submit(baseCtx)).rejects.toSatisfy((err: unknown) => {
+      expect(err).toBeInstanceOf(SubmissionRejected);
+      expect((err as SubmissionRejected).remainingProviderAssetIds).toEqual([
+        'cosy-reject-del-fail-1',
+      ]);
+      return true;
+    });
+
+    // 6. cleanupAssets handles 200 OK, 404, VoiceNotFound, transient 503, network failure, and missing credentials
+    const cleanupVoices: string[] = [];
+    const cleanupAdapter = createAlibabaMediaAdapter({
+      env: FULL_TTS_ENV,
+      fetch: async (_input, init) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        const voiceId = String((body.input as Record<string, unknown>).voice_id);
+        cleanupVoices.push(voiceId);
+        if (voiceId === 'v-ok') return jsonResponse({ output: {} });
+        if (voiceId === 'v-404') return new Response('not found', { status: 404 });
+        if (voiceId === 'v-code-not-found') {
+          return jsonResponse({ code: 'VoiceNotFound', message: 'already gone' }, 400);
+        }
+        if (voiceId === 'v-503') return jsonResponse({ code: 'ServiceUnavailable' }, 503);
+        throw new Error('network reset');
+      },
+    });
+    const { route: cosyRoute, deployment: sgDeployment } = routeAndDeployment(
+      'alibaba-model-studio-ap-southeast-1/alibaba-cosyvoice-v3-flash',
+    );
+    const failedIds = await cleanupAdapter.cleanupAssets!({
+      jobId: baseCtx.jobId,
+      route: cosyRoute,
+      deployment: sgDeployment,
+      input: baseCtx.input,
+      upstreamId: '',
+      assetIds: ['v-ok', 'v-404', 'v-code-not-found', 'v-503', 'v-net'],
+    });
+    expect(cleanupVoices).toEqual(['v-ok', 'v-404', 'v-code-not-found', 'v-503', 'v-net']);
+    expect(failedIds).toEqual(['v-503', 'v-net']);
+
+    const unconfiguredCleanup = createAlibabaMediaAdapter({ env: {} });
+    expect(
+      await unconfiguredCleanup.cleanupAssets!({
+        jobId: baseCtx.jobId,
+        route: cosyRoute,
+        deployment: sgDeployment,
+        input: baseCtx.input,
+        upstreamId: '',
+        assetIds: ['v-keep-1'],
+      }),
+    ).toEqual(['v-keep-1']);
   });
 
   it('MiniMax official T2A v2 submits URL mode, enforces system voices on managed, handles 2x Han and voice fees', async () => {
@@ -2340,6 +2575,206 @@ describe.skipIf(!databaseUrl)(
             settledMicros: null,
             billing: { costStatus: 'pending' },
           });
+        } finally {
+          await engine.close();
+          await isolated.close();
+        }
+      },
+    );
+
+    it(
+      'durably persists and retries Alibaba CosyVoice v3 ephemeral voice cleanup across synchronous completion and rejection',
+      { timeout: 60_000 },
+      async () => {
+        const isolated = await isolatedEngineDatabase(databaseUrl!, 'tts_ali_voice_cleanup');
+        const storage = privateStorageFixture();
+        let enrollCounter = 0;
+        let sawPersistedBeforeSynth = false;
+        const deleteAttempts = new Map<string, number>();
+        let engineRef: ReturnType<typeof createEngine> | null = null;
+        let activeJobId: string | null = null;
+
+        const alibaba = createAlibabaMediaAdapter({
+          env: FULL_TTS_ENV,
+          sleep: async () => {},
+          fetch: async (input, init) => {
+            const url = String(input);
+            const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+            const reqInput = body.input as Record<string, unknown>;
+            if (url.endsWith('/services/audio/tts/customization')) {
+              const action = String(reqInput.action);
+              if (action === 'create_voice') {
+                enrollCounter += 1;
+                return jsonResponse({
+                  output: { voice_id: `cosy-e2e-voice-${enrollCounter}` },
+                  request_id: `ali-e2e-create-${enrollCounter}`,
+                });
+              }
+              if (action === 'query_voice') {
+                const voiceId = String(reqInput.voice_id);
+                return jsonResponse({
+                  output: { status: voiceId === 'cosy-e2e-voice-2' ? 'UNDEPLOYED' : 'OK' },
+                  request_id: `ali-e2e-query-${voiceId}`,
+                });
+              }
+              if (action === 'delete_voice') {
+                const voiceId = String(reqInput.voice_id);
+                const attempt = (deleteAttempts.get(voiceId) ?? 0) + 1;
+                deleteAttempts.set(voiceId, attempt);
+                if (attempt === 1) {
+                  return jsonResponse({ code: 'ServiceUnavailable' }, 503);
+                }
+                return voiceId === 'cosy-e2e-voice-2'
+                  ? new Response('not found', { status: 404 })
+                  : jsonResponse({ output: {} });
+              }
+            }
+            if (engineRef && activeJobId) {
+              const row = (
+                await engineRef.pool.query<{ provider_asset_ids: unknown }>(
+                  'SELECT provider_asset_ids FROM mr_jobs WHERE id=$1',
+                  [activeJobId],
+                )
+              ).rows[0];
+              sawPersistedBeforeSynth =
+                Array.isArray(row?.provider_asset_ids) &&
+                row.provider_asset_ids.includes('cosy-e2e-voice-1');
+            }
+            return jsonResponse({
+              output: {
+                finish_reason: 'stop',
+                audio: { url: 'https://dashscope.oss-ap-southeast-1.aliyuncs.com/cloned-e2e.mp3' },
+              },
+              usage: { characters: 100 },
+              request_id: 'ali-e2e-synth-1',
+            });
+          },
+        });
+
+        const engine = isolated.bind(
+          createEngine({
+            databaseUrl: isolated.databaseUrl,
+            storage,
+            pollIntervalMs: 0,
+            adapters: [alibaba],
+            delivery: {
+              maxAttempts: 1,
+              download: async () => VALID_MP3_BYTES,
+            },
+            inputDownloader: async () => ({
+              bytes: VALID_WAV_BYTES,
+              mediaType: 'audio/wav',
+              byteLength: VALID_WAV_BYTES.length,
+              sha256: createHash('sha256').update(VALID_WAV_BYTES).digest('hex'),
+            }),
+          }),
+        );
+        engineRef = engine;
+
+        try {
+          await engine.initialize();
+          const ws = `tts-ali-cleanup-ws-${randomUUID()}`;
+          await engine.ensureWorkspace(ws, 1_000_000);
+
+          // 1. Synchronous completion persists voice before synthesis, retains ID when first delete fails (503), and clears it on retry
+          const okJob = await engine.submit({
+            workspaceId: ws,
+            idempotencyKey: 'ali-cleanup-ok-1',
+            input: {
+              modelId: 'alibaba/cosyvoice-v3-flash',
+              routeId: 'alibaba-model-studio-ap-southeast-1/alibaba-cosyvoice-v3-flash',
+              operation: 'text-to-speech',
+              routing: { fallback: false },
+              input: {
+                prompt: 'Retryable voice cleanup test.',
+                references: [
+                  { type: 'audio', asset: { url: 'https://media.example.com/host.wav' } },
+                ],
+                outputFormat: 'mp3',
+              },
+            },
+          });
+          activeJobId = okJob.id;
+          expect(await engine.workOnce()).toBe(true);
+          expect(sawPersistedBeforeSynth).toBe(true);
+          const okJobState = await engine.getJob(ws, okJob.id);
+          expect(okJobState?.status).toBe('succeeded');
+          expect(deleteAttempts.get('cosy-e2e-voice-1')).toBe(1);
+          const retainedAfterFirstDelete = (
+            await engine.pool.query<{ provider_asset_ids: unknown }>(
+              'SELECT provider_asset_ids FROM mr_jobs WHERE id=$1',
+              [okJob.id],
+            )
+          ).rows[0]?.provider_asset_ids;
+          expect(retainedAfterFirstDelete).toEqual(['cosy-e2e-voice-1']);
+
+          // Subsequent worker ticks deliver output and retry cleanupPendingProviderAssets -> delete_voice succeeds -> clears provider_asset_ids
+          const delivered = await workUntilJob(
+            engine,
+            ws,
+            okJob.id,
+            (j) => j.deliveryStatus === 'available',
+          );
+          expect(delivered.deliveryStatus).toBe('available');
+          for (
+            let tick = 0;
+            tick < 5 && (deleteAttempts.get('cosy-e2e-voice-1') ?? 0) < 2;
+            tick++
+          ) {
+            await engine.workOnce();
+          }
+          expect(deleteAttempts.get('cosy-e2e-voice-1')).toBe(2);
+          const clearedAfterRetry = (
+            await engine.pool.query<{ provider_asset_ids: unknown }>(
+              'SELECT provider_asset_ids FROM mr_jobs WHERE id=$1',
+              [okJob.id],
+            )
+          ).rows[0]?.provider_asset_ids;
+          expect(clearedAfterRetry).toBeNull();
+
+          // 2. Enrollment rejection retains voice ID when immediate delete fails (503), then clears it on retry (404 idempotent)
+          const rejectedJob = await engine.submit({
+            workspaceId: ws,
+            idempotencyKey: 'ali-cleanup-reject-2',
+            input: {
+              modelId: 'alibaba/cosyvoice-v3-flash',
+              routeId: 'alibaba-model-studio-ap-southeast-1/alibaba-cosyvoice-v3-flash',
+              operation: 'text-to-speech',
+              routing: { fallback: false },
+              input: {
+                prompt: 'Rejected enrollment cleanup test.',
+                references: [
+                  { type: 'audio', asset: { url: 'https://media.example.com/bad-host.wav' } },
+                ],
+                outputFormat: 'mp3',
+              },
+            },
+          });
+          activeJobId = rejectedJob.id;
+          expect(await engine.workOnce()).toBe(true);
+          const rejectedState = await engine.getJob(ws, rejectedJob.id);
+          expect(rejectedState?.status).toBe('failed');
+          expect(deleteAttempts.get('cosy-e2e-voice-2')).toBe(1);
+          const retainedOnReject = (
+            await engine.pool.query<{ provider_asset_ids: unknown }>(
+              'SELECT provider_asset_ids FROM mr_jobs WHERE id=$1',
+              [rejectedJob.id],
+            )
+          ).rows[0]?.provider_asset_ids;
+          expect(retainedOnReject).toEqual(['cosy-e2e-voice-2']);
+
+          await engine.pool.query('UPDATE mr_jobs SET next_poll_at=clock_timestamp() WHERE id=$1', [
+            rejectedJob.id,
+          ]);
+          expect(await engine.workOnce()).toBe(true);
+          expect(deleteAttempts.get('cosy-e2e-voice-2')).toBe(2);
+          const clearedOnRejectRetry = (
+            await engine.pool.query<{ provider_asset_ids: unknown }>(
+              'SELECT provider_asset_ids FROM mr_jobs WHERE id=$1',
+              [rejectedJob.id],
+            )
+          ).rows[0]?.provider_asset_ids;
+          expect(clearedOnRejectRetry).toBeNull();
         } finally {
           await engine.close();
           await isolated.close();

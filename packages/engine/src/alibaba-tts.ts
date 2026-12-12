@@ -5,6 +5,7 @@ import {
   isPublicHttpsAssetUrl,
   referenceTypeIssue,
   referenceUrls,
+  SubmissionLeaseLost,
   SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
@@ -108,6 +109,50 @@ async function callVoiceEnrollment(
   return body;
 }
 
+async function deleteEnrolledVoice(
+  request: typeof fetch,
+  endpoint: string,
+  apiKey: string,
+  voiceId: string,
+): Promise<boolean> {
+  let response: Response;
+  try {
+    response = await request(`${endpoint}/services/audio/tts/customization`, {
+      method: 'POST',
+      redirect: 'error',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'voice-enrollment',
+        input: { action: 'delete_voice', voice_id: voiceId },
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    return false;
+  }
+  if (response.status === 404) {
+    await response.body?.cancel().catch(() => {});
+    return true;
+  }
+  let body: Record<string, unknown>;
+  try {
+    body = await providerJson(response);
+  } catch {
+    return false;
+  }
+  const code = typeof body.code === 'string' ? body.code : '';
+  if (!response.ok) {
+    return /not.?found/i.test(code);
+  }
+  if (code.length > 0) {
+    return /not.?found/i.test(code);
+  }
+  return true;
+}
+
 export interface AlibabaTtsAdapterOptions {
   env?: NodeJS.ProcessEnv;
   fetch?: typeof fetch;
@@ -207,8 +252,60 @@ export function createAlibabaTtsAdapter(options: AlibabaTtsAdapterOptions = {}):
         : `${creds.endpoint}/services/audio/tts/SpeechSynthesizer`;
 
       let enrolledVoiceId: string | null = null;
+      let persistedVoiceId = false;
       const enrollmentDeadlineAt = audioRefs.length === 1 ? now() + enrollmentDeadlineMs : 0;
+
+      const reclaimOnReject = async (message: string): Promise<never> => {
+        if (enrolledVoiceId) {
+          const deleted = await deleteEnrolledVoice(
+            request,
+            creds.endpoint,
+            creds.apiKey,
+            enrolledVoiceId,
+          );
+          if (!deleted) {
+            throw new SubmissionRejected(message, {
+              remainingProviderAssetIds: [enrolledVoiceId],
+            });
+          }
+        }
+        throw new SubmissionRejected(message);
+      };
+
+      const reclaimOnLeaseLoss = async (
+        error: SubmissionLeaseLost,
+      ): Promise<SubmissionLeaseLost> => {
+        if (!enrolledVoiceId || persistedVoiceId) return error;
+        const deleted = await deleteEnrolledVoice(
+          request,
+          creds.endpoint,
+          creds.apiKey,
+          enrolledVoiceId,
+        );
+        return deleted
+          ? error
+          : new SubmissionLeaseLost(error.message, {
+              remainingProviderAssetIds: [enrolledVoiceId],
+            });
+      };
+
+      const verifyLease = async (timeoutMs: number, stageMessage: string): Promise<void> => {
+        if (!context.renewSubmissionLease) return;
+        try {
+          await context.renewSubmissionLease({ timeoutMs: Math.max(1, timeoutMs) });
+        } catch (error) {
+          if (error instanceof SubmissionLeaseLost) {
+            throw await reclaimOnLeaseLoss(error);
+          }
+          await reclaimOnReject(stageMessage);
+        }
+      };
+
       if (audioRefs.length === 1) {
+        await verifyLease(
+          Math.min(10_000, enrollmentDeadlineMs),
+          'Could not verify attempt lease ownership before voice enrollment.',
+        );
         const created = await callVoiceEnrollment(
           request,
           creds.endpoint,
@@ -228,62 +325,89 @@ export function createAlibabaTtsAdapter(options: AlibabaTtsAdapterOptions = {}):
           );
         }
         enrolledVoiceId = voiceId.trim();
-      }
 
-      try {
-        if (enrolledVoiceId) {
-          while (true) {
-            const remaining = enrollmentDeadlineAt - now();
-            if (remaining <= 0) {
-              throw new SubmissionRejected(
-                'Alibaba Model Studio voice enrollment timed out before speech synthesis.',
-              );
-            }
-            const queried = await callVoiceEnrollment(
+        if (context.recordProviderAssetIds) {
+          try {
+            await context.recordProviderAssetIds([enrolledVoiceId]);
+            persistedVoiceId = true;
+          } catch {
+            await reclaimOnReject(
+              'Could not persist temporary Alibaba voice enrollment reference before speech synthesis.',
+            );
+          }
+        }
+
+        while (true) {
+          const remaining = enrollmentDeadlineAt - now();
+          if (remaining <= 0) {
+            await reclaimOnReject(
+              'Alibaba Model Studio voice enrollment timed out before speech synthesis.',
+            );
+          }
+          await verifyLease(
+            Math.min(10_000, remaining),
+            'Could not verify attempt lease ownership during voice enrollment.',
+          );
+          let queried: Record<string, unknown>;
+          try {
+            queried = await callVoiceEnrollment(
               request,
               creds.endpoint,
               creds.apiKey,
               { action: 'query_voice', voice_id: enrolledVoiceId },
               Math.min(15_000, remaining),
             );
-            const status = providerObject(queried.output).status;
-            if (status === 'OK') break;
-            if (status !== 'DEPLOYING') {
-              throw new SubmissionRejected(
-                'Alibaba Model Studio rejected the reference audio during voice enrollment.',
-              );
+          } catch (error) {
+            if (error instanceof SubmissionRejected) {
+              await reclaimOnReject(error.message);
             }
-            const sleepMs = Math.min(enrollmentPollMs, Math.max(0, enrollmentDeadlineAt - now()));
-            if (sleepMs <= 0) {
-              throw new SubmissionRejected(
-                'Alibaba Model Studio voice enrollment timed out before speech synthesis.',
-              );
-            }
-            await sleep(sleepMs);
+            throw error;
           }
+          const status = providerObject(queried.output).status;
+          if (status === 'OK') break;
+          if (status !== 'DEPLOYING') {
+            await reclaimOnReject(
+              'Alibaba Model Studio rejected the reference audio during voice enrollment.',
+            );
+          }
+          const sleepMs = Math.min(enrollmentPollMs, Math.max(0, enrollmentDeadlineAt - now()));
+          if (sleepMs <= 0) {
+            await reclaimOnReject(
+              'Alibaba Model Studio voice enrollment timed out before speech synthesis.',
+            );
+          }
+          await sleep(sleepMs);
         }
 
-        const payload = isQwen
-          ? {
-              model: QWEN_TTS_MODEL,
-              input: {
-                text: args.prompt,
-                voice: args.voice ?? 'Cherry',
-              },
-            }
-          : {
-              model: route.upstreamModelId,
-              input: {
-                text: args.prompt,
-                voice: enrolledVoiceId ?? args.voice ?? 'longanyang',
-                format,
-                sample_rate: 24_000,
-                ...(args.speed !== undefined ? { rate: args.speed } : {}),
-                ...(args.seed !== undefined ? { seed: args.seed } : {}),
-              },
-            };
+        await verifyLease(
+          10_000,
+          'Could not verify attempt lease ownership before speech synthesis.',
+        );
+      }
 
-        const body = await submitProviderJson(
+      const payload = isQwen
+        ? {
+            model: QWEN_TTS_MODEL,
+            input: {
+              text: args.prompt,
+              voice: args.voice ?? 'Cherry',
+            },
+          }
+        : {
+            model: route.upstreamModelId,
+            input: {
+              text: args.prompt,
+              voice: enrolledVoiceId ?? args.voice ?? 'longanyang',
+              format,
+              sample_rate: 24_000,
+              ...(args.speed !== undefined ? { rate: args.speed } : {}),
+              ...(args.seed !== undefined ? { seed: args.seed } : {}),
+            },
+          };
+
+      let body: Record<string, unknown>;
+      try {
+        body = await submitProviderJson(
           request,
           'Alibaba Model Studio',
           url,
@@ -291,103 +415,123 @@ export function createAlibabaTtsAdapter(options: AlibabaTtsAdapterOptions = {}):
           payload,
           { timeoutMs: 90_000 },
         );
-
-        if (typeof body.code === 'string' && body.code.length > 0) {
-          return {
-            immediateResult: {
-              status: 'failed',
-              failureCategory: 'unknown',
-              error:
-                'Alibaba Model Studio TTS generation failed. Billing requires provider reconciliation.',
-              billedCostMicros: null,
-            },
-          };
+      } catch (error) {
+        if (error instanceof SubmissionRejected) {
+          await reclaimOnReject(error.message);
         }
-
-        const output = providerObject(body.output);
-        const audio = providerObject(output.audio);
-        const rawAudioUrl =
-          typeof audio.url === 'string'
-            ? audio.url
-            : typeof output.audio_url === 'string'
-              ? output.audio_url
-              : null;
-        const audioUrl = rawAudioUrl ? normalizeAlibabaAudioUrl(rawAudioUrl) : null;
-        if (!audioUrl) {
-          throw new SubmissionUnknown(
-            'Alibaba Model Studio did not return a usable HTTPS audio URL. Billing requires reconciliation.',
-          );
+        if (enrolledVoiceId && !persistedVoiceId) {
+          await deleteEnrolledVoice(request, creds.endpoint, creds.apiKey, enrolledVoiceId);
         }
+        throw error;
+      }
 
-        const usage = providerObject(body.usage);
-        const reportedChars = usage.characters;
-        const rate = route.rates.find((r) => r.unit === 'character-1k');
-        const hasValidUsage =
-          typeof reportedChars === 'number' &&
-          Number.isSafeInteger(reportedChars) &&
-          reportedChars > 0 &&
-          rate !== undefined;
-        const computedMicros = hasValidUsage
-          ? (BigInt(reportedChars) * BigInt(rate.usdMicros) + 999n) / 1000n
-          : null;
-        const billedCostMicros =
-          computedMicros !== null && computedMicros <= BigInt(Number.MAX_SAFE_INTEGER)
-            ? Number(computedMicros)
-            : null;
-        const requestId =
-          typeof body.request_id === 'string' && /^[^\s\u0000-\u001f]{1,180}$/.test(body.request_id)
-            ? body.request_id
-            : null;
-        const costEvidence =
-          context.costEvidenceScope && billedCostMicros !== null && hasValidUsage
-            ? {
-                workspaceId: context.costEvidenceScope.workspaceId,
-                jobId: context.costEvidenceScope.jobId,
-                routeId: context.costEvidenceScope.routeId,
-                credentialIdentity: context.costEvidenceScope.credentialIdentity,
-                evidence: {
-                  attemptId: context.costEvidenceScope.attemptId,
-                  providerId: context.costEvidenceScope.providerId,
-                  deploymentId: context.costEvidenceScope.deploymentId,
-                  upstreamReference: context.costEvidenceScope.upstreamReference,
-                  reference: `alibaba-tts:${requestId ?? context.costEvidenceScope.attemptId}`,
-                  basis: 'qualified-actual-usage' as const,
-                  complete: true,
-                  currency: 'USD' as const,
-                  tariffId: route.id,
-                  tariffVersion: 'catalog-character-1k',
-                  qualifiedAccountReference: context.costEvidenceScope.credentialIdentity,
-                  lines: [
-                    {
-                      quantity: reportedChars,
-                      unitRateMicros: rate.usdMicros,
-                      ratePerUnits: 1000,
-                    },
-                  ],
-                },
-              }
-            : undefined;
-
+      if (typeof body.code === 'string' && body.code.length > 0) {
+        if (enrolledVoiceId && !persistedVoiceId) {
+          await deleteEnrolledVoice(request, creds.endpoint, creds.apiKey, enrolledVoiceId);
+        }
         return {
+          ...(enrolledVoiceId && persistedVoiceId ? { providerAssetIds: [enrolledVoiceId] } : {}),
           immediateResult: {
-            status: 'succeeded',
-            billedCostMicros,
-            ...(costEvidence ? { costEvidence } : {}),
-            outputs: [{ url: audioUrl, mediaType, fidelity: 'unverified' }],
+            status: 'failed',
+            failureCategory: 'unknown',
+            error:
+              'Alibaba Model Studio TTS generation failed. Billing requires provider reconciliation.',
+            billedCostMicros: null,
           },
         };
-      } finally {
-        if (enrolledVoiceId) {
-          // Best-effort cleanup of the ephemeral voice so the 1,000-voice account quota is never leaked.
-          await callVoiceEnrollment(
-            request,
-            creds.endpoint,
-            creds.apiKey,
-            { action: 'delete_voice', voice_id: enrolledVoiceId },
-            10_000,
-          ).catch(() => {});
-        }
       }
+
+      const output = providerObject(body.output);
+      const audio = providerObject(output.audio);
+      const rawAudioUrl =
+        typeof audio.url === 'string'
+          ? audio.url
+          : typeof output.audio_url === 'string'
+            ? output.audio_url
+            : null;
+      const audioUrl = rawAudioUrl ? normalizeAlibabaAudioUrl(rawAudioUrl) : null;
+      if (!audioUrl) {
+        if (enrolledVoiceId && !persistedVoiceId) {
+          await deleteEnrolledVoice(request, creds.endpoint, creds.apiKey, enrolledVoiceId);
+        }
+        throw new SubmissionUnknown(
+          'Alibaba Model Studio did not return a usable HTTPS audio URL. Billing requires reconciliation.',
+        );
+      }
+
+      const usage = providerObject(body.usage);
+      const reportedChars = usage.characters;
+      const rate = route.rates.find((r) => r.unit === 'character-1k');
+      const hasValidUsage =
+        typeof reportedChars === 'number' &&
+        Number.isSafeInteger(reportedChars) &&
+        reportedChars > 0 &&
+        rate !== undefined;
+      const computedMicros = hasValidUsage
+        ? (BigInt(reportedChars) * BigInt(rate.usdMicros) + 999n) / 1000n
+        : null;
+      const billedCostMicros =
+        computedMicros !== null && computedMicros <= BigInt(Number.MAX_SAFE_INTEGER)
+          ? Number(computedMicros)
+          : null;
+      const requestId =
+        typeof body.request_id === 'string' && /^[^\s\u0000-\u001f]{1,180}$/.test(body.request_id)
+          ? body.request_id
+          : null;
+      const costEvidence =
+        context.costEvidenceScope && billedCostMicros !== null && hasValidUsage
+          ? {
+              workspaceId: context.costEvidenceScope.workspaceId,
+              jobId: context.costEvidenceScope.jobId,
+              routeId: context.costEvidenceScope.routeId,
+              credentialIdentity: context.costEvidenceScope.credentialIdentity,
+              evidence: {
+                attemptId: context.costEvidenceScope.attemptId,
+                providerId: context.costEvidenceScope.providerId,
+                deploymentId: context.costEvidenceScope.deploymentId,
+                upstreamReference: context.costEvidenceScope.upstreamReference,
+                reference: `alibaba-tts:${requestId ?? context.costEvidenceScope.attemptId}`,
+                basis: 'qualified-actual-usage' as const,
+                complete: true,
+                currency: 'USD' as const,
+                tariffId: route.id,
+                tariffVersion: 'catalog-character-1k',
+                qualifiedAccountReference: context.costEvidenceScope.credentialIdentity,
+                lines: [
+                  {
+                    quantity: reportedChars,
+                    unitRateMicros: rate.usdMicros,
+                    ratePerUnits: 1000,
+                  },
+                ],
+              },
+            }
+          : undefined;
+
+      if (enrolledVoiceId && !persistedVoiceId) {
+        await deleteEnrolledVoice(request, creds.endpoint, creds.apiKey, enrolledVoiceId);
+      }
+
+      return {
+        ...(enrolledVoiceId && persistedVoiceId ? { providerAssetIds: [enrolledVoiceId] } : {}),
+        immediateResult: {
+          status: 'succeeded',
+          billedCostMicros,
+          ...(costEvidence ? { costEvidence } : {}),
+          outputs: [{ url: audioUrl, mediaType, fidelity: 'unverified' }],
+        },
+      };
+    },
+    async cleanupAssets(context) {
+      if (!context.assetIds.length) return [];
+      const creds = alibabaCredentials(context.deployment, env);
+      if (!creds) return [...context.assetIds];
+      const failed: string[] = [];
+      for (const voiceId of context.assetIds) {
+        const deleted = await deleteEnrolledVoice(request, creds.endpoint, creds.apiKey, voiceId);
+        if (!deleted) failed.push(voiceId);
+      }
+      return failed;
     },
     async poll() {
       throw new Error(

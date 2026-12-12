@@ -67,7 +67,15 @@ export { openAIImageSize, type StoreProviderImage, type StoreProviderOutput } fr
 
 /** One public Alibaba adapter ID, with explicit Wan-video, HappyWan-video, HappyHorse-video, Qwen-image, and TTS protocol branches. */
 export function createAlibabaMediaAdapter(
-  options: { env?: NodeJS.ProcessEnv; fetch?: typeof fetch; resolve?: PublicResolver } = {},
+  options: {
+    env?: NodeJS.ProcessEnv;
+    fetch?: typeof fetch;
+    resolve?: PublicResolver;
+    voiceEnrollmentDeadlineMs?: number;
+    voiceEnrollmentPollIntervalMs?: number;
+    now?: () => number;
+    sleep?: (ms: number) => Promise<void>;
+  } = {},
 ): ProviderAdapter {
   const wan = createAlibabaAdapter(options);
   const happyWan = createHappyWanAdapter(options);
@@ -101,6 +109,8 @@ export function createAlibabaMediaAdapter(
     preflight: (context) => forRoute(context.route).preflight!(context),
     submit: (context) => forRoute(context.route).submit(context),
     poll: (context) => forRoute(context.route).poll(context),
+    cleanupAssets: async (context) =>
+      (await forRoute(context.route).cleanupAssets?.(context)) ?? [],
   };
 }
 
