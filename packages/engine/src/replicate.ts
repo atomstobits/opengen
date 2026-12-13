@@ -16,7 +16,7 @@ import {
   type ProviderAdapter,
 } from './adapters.js';
 import type { StoreProviderOutput } from './openai.js';
-import { readPublicAsset } from './output.js';
+import { outputLimitBytes, readPublicAsset } from './output.js';
 import {
   pollProviderJson,
   providerJson,
@@ -456,7 +456,7 @@ export function createReplicateAdapter(
       const asset = await readAsset(url, {
         headers: auth(),
         credentialHosts: ['.replicate.delivery'],
-        maxBytes: 100 * 1024 * 1024,
+        maxBytes: outputLimitBytes,
       });
       if (asset.mediaType !== mediaType)
         throw new Error('Replicate output did not match the requested media type.');

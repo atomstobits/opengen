@@ -1,5 +1,6 @@
 import type { Pool } from 'pg';
 import type { DeliveryStatus, JobStatus } from '@media-router/contracts';
+import { outputLimitBytes } from './output-limits.js';
 
 /** Private storage metadata. Never serialize this descriptor into a customer response. */
 export interface OwnedOutputDescriptor {
@@ -46,7 +47,7 @@ const extensions = {
   'audio/wav': 'wav',
 } as const;
 const maximumOutputs = 15;
-const maximumStoredBytes = 100 * 1024 * 1024;
+const maximumStoredBytes = outputLimitBytes;
 
 function descriptor(value: unknown, jobId: string): OwnedOutputDescriptor | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;

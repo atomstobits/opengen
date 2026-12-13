@@ -20,7 +20,12 @@ import {
   validateRouteInput,
 } from '@media-router/contracts/generation';
 import type { GenerateInput, GenerationArguments, Operation } from '@media-router/contracts';
-import { SubmissionRejected, type AdapterContext } from '../packages/engine/src/adapters.js';
+import {
+  createAlibabaAdapter,
+  SubmissionRejected,
+  type AdapterContext,
+} from '../packages/engine/src/adapters.js';
+import { createHappyHorseAdapter } from '../packages/engine/src/happyhorse.js';
 import { createAlibabaMediaAdapter } from '../packages/engine/src/providers.js';
 import { createFalAdapter } from '../packages/engine/src/fal.js';
 import { createPikaAdapter } from '../packages/engine/src/pika.js';
@@ -590,11 +595,12 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
         },
       },
     });
-    // Virginia 720p happywan output = $0.082513/s * 5s = 412_565 micro-USD (derived from route.rates; supplier cost stays null)
-    expect(await adapter.poll({ ...virginiaI2v, upstreamId: 'hw-task-1' })).toEqual({
+    // Virginia 720p happywan output = $0.082513/s * 5s = 412_565 micro-USD (derived from route.rates;
+    // supplierCostMicros stays omitted so engine preserves billedCostMicros before delivery completes)
+    const virginiaPoll = await adapter.poll({ ...virginiaI2v, upstreamId: 'hw-task-1' });
+    expect(virginiaPoll).toEqual({
       status: 'succeeded',
       billedCostMicros: 412_565,
-      supplierCostMicros: null,
       outputs: [
         {
           url: 'https://dashscope-result.example.com/out.mp4',
@@ -603,14 +609,17 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
         },
       ],
     });
+    expect(virginiaPoll.supplierCostMicros).toBeUndefined();
     // Fail-closed if an unexpected non-zero input_video_duration is reported on an image-to-video run
-    expect(
-      await adapter.poll({ ...virginiaI2v, upstreamId: 'hw-task-unexpected-in-dur' }),
-    ).toMatchObject({
+    const unexpectedInputPoll = await adapter.poll({
+      ...virginiaI2v,
+      upstreamId: 'hw-task-unexpected-in-dur',
+    });
+    expect(unexpectedInputPoll).toMatchObject({
       status: 'succeeded',
       billedCostMicros: null,
-      supplierCostMicros: null,
     });
+    expect(unexpectedInputPoll.supplierCostMicros).toBeUndefined();
     // Distinguish missing/invalid output video_url on SUCCEEDED from unrecognized task status
     await expect(
       adapter.poll({ ...virginiaI2v, upstreamId: 'hw-task-missing-url' }),
@@ -654,6 +663,159 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
       status: 'succeeded',
       billedCostMicros: 2_212_000,
     });
+  });
+
+  it('classifies documented Alibaba DashScope FAILED task codes as non-billable without leaking raw messages and supports string usage.resolution', async () => {
+    const responses: Record<string, Record<string, unknown>> = {
+      'hw-policy': {
+        output: {
+          task_status: 'FAILED',
+          code: 'DataInspectionFailed',
+          message:
+            '{"name":"DataInspectionFailed","code":400,"message":"Green net check rejected text (input)"}',
+        },
+      },
+      'hw-invalid': {
+        output: {
+          task_status: 'FAILED',
+          code: 'InvalidParameter.UnsupportedFormat',
+          message: 'secret internal detail',
+        },
+      },
+      'hw-technical': {
+        output: {
+          task_status: 'FAILED',
+          code: 'InternalError.Algo',
+          message: 'internal worker stacktrace',
+        },
+      },
+      'hw-policy-with-usage': {
+        output: { task_status: 'FAILED', code: 'DataInspectionFailed' },
+        usage: { output_video_duration: 4, input_video_duration: 0 },
+      },
+      'hw-policy-with-url': {
+        output: {
+          task_status: 'FAILED',
+          code: 'DataInspectionFailed',
+          video_url: 'https://dashscope-result.example.com/partial.mp4',
+        },
+      },
+      'hw-unknown': {
+        output: {
+          task_status: 'FAILED',
+          code: 'UnrecognizedVendorFailure',
+          message: 'opaque provider string',
+        },
+      },
+      'hw-res-string': {
+        output: {
+          task_status: 'SUCCEEDED',
+          video_url: 'https://dashscope-result.example.com/edit-1080p.mp4',
+        },
+        usage: {
+          resolution: '1080P',
+          output_video_duration: 4,
+          input_video_duration: 4.2,
+        },
+      },
+    };
+    const env = {
+      ALIBABA_US_EAST_1_API_KEY: 'va-key',
+      ALIBABA_US_EAST_1_ENDPOINT: 'https://ws-us-east-1.example.com/api/v1',
+      ALIBABA_AP_SOUTHEAST_1_API_KEY: 'sg-key',
+      ALIBABA_AP_SOUTHEAST_1_ENDPOINT: 'https://ws-sg.example.com/api/v1',
+    };
+    const mockFetch: typeof fetch = async (url) => {
+      const id = String(url).split('/').pop()!;
+      return Response.json(responses[id] ?? { output: { task_status: 'FAILED' } });
+    };
+    const hwAdapter = createAlibabaMediaAdapter({ env, fetch: mockFetch });
+    const wanAdapter = createAlibabaAdapter({ env, fetch: mockFetch });
+    const hhAdapter = createHappyHorseAdapter({ env, fetch: mockFetch });
+
+    const hwEdit = adapterCtx(
+      'alibaba-model-studio-us-east-1/alibaba-happy-wan-prime',
+      'video-edit',
+      {
+        prompt: 'Restyle Video 1.',
+        sourceVideo: { url: 'https://assets.example/src.mp4' },
+        resolution: '720p',
+      },
+    );
+    const wanT2v = adapterCtx('alibaba/ap-southeast-1/wan-3.0', 'text-to-video', {
+      prompt: 'Ocean waves.',
+      resolution: '720p',
+      duration: 5,
+    });
+    const hhT2v = adapterCtx(
+      'alibaba-model-studio-ap-southeast-1/alibaba-happy-horse-1.1',
+      'text-to-video',
+      {
+        prompt: 'Galloping horse.',
+        resolution: '720p',
+        duration: 5,
+      },
+    );
+
+    for (const [adapter, ctx] of [
+      [hwAdapter, hwEdit],
+      [wanAdapter, wanT2v],
+      [hhAdapter, hhT2v],
+    ] as const) {
+      const policy = await adapter.poll({ ...ctx, upstreamId: 'hw-policy' });
+      expect(policy).toMatchObject({
+        status: 'failed',
+        failureCategory: 'policy',
+        billedCostMicros: 0,
+      });
+      expect(policy.error).not.toMatch(/DataInspectionFailed|Green net/i);
+
+      const invalid = await adapter.poll({ ...ctx, upstreamId: 'hw-invalid' });
+      expect(invalid).toMatchObject({
+        status: 'failed',
+        failureCategory: 'invalid',
+        billedCostMicros: 0,
+      });
+      expect(invalid.error).not.toMatch(/UnsupportedFormat|secret/i);
+
+      const technical = await adapter.poll({ ...ctx, upstreamId: 'hw-technical' });
+      expect(technical).toMatchObject({
+        status: 'failed',
+        failureCategory: 'technical',
+        billedCostMicros: 0,
+      });
+      expect(technical.error).not.toMatch(/InternalError|stacktrace/i);
+
+      // Fail closed if provider reports billable usage or output URL alongside FAILED
+      expect(await adapter.poll({ ...ctx, upstreamId: 'hw-policy-with-usage' })).toMatchObject({
+        status: 'failed',
+        failureCategory: 'policy',
+        billedCostMicros: null,
+      });
+      expect(await adapter.poll({ ...ctx, upstreamId: 'hw-policy-with-url' })).toMatchObject({
+        status: 'failed',
+        failureCategory: 'policy',
+        billedCostMicros: null,
+      });
+
+      // Unknown codes fail closed with null cost and redacted error
+      const unknown = await adapter.poll({ ...ctx, upstreamId: 'hw-unknown' });
+      expect(unknown).toMatchObject({
+        status: 'failed',
+        failureCategory: 'unknown',
+        billedCostMicros: null,
+      });
+      expect(unknown.error).not.toMatch(/UnrecognizedVendorFailure|opaque/i);
+    }
+
+    // String usage.resolution='1080P' overrides requested 720p when usage.SR is omitted:
+    // VA HappyWan Prime 1080p: 4 * 254_399 + 4.2 * 152_639 = ceil(1_017_596 + 641_083.8) = 1_658_680
+    const resStringPoll = await hwAdapter.poll({ ...hwEdit, upstreamId: 'hw-res-string' });
+    expect(resStringPoll).toMatchObject({
+      status: 'succeeded',
+      billedCostMicros: 1_658_680,
+    });
+    expect(resStringPoll.supplierCostMicros).toBeUndefined();
   });
 
   it('executes fal Happy Wan across all 5 endpoints and rejects unsupported watermark / >20k prompts', async () => {

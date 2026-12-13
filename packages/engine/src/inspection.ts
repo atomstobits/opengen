@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
+import { outputLimitBytes } from './output-limits.js';
 
 /** Provider declarations are retained separately; neither a declaration nor a signature proves origin. */
 export interface MediaDeclaration {
@@ -86,7 +87,7 @@ export interface InspectionOptions {
   networkIsolated?: boolean;
   run?: InspectionRunner;
 }
-const maxBytes = 100 * 1024 * 1024;
+const maxBytes = outputLimitBytes;
 const maxReportBytes = 512 * 1024;
 const emptyMeasurements = (): MeasuredMedia => ({
   width: null,

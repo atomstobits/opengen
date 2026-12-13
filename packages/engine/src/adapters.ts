@@ -319,6 +319,117 @@ export function isPublicHttpsAssetUrl(value: string): boolean {
   }
 }
 
+const ALIBABA_BILLABLE_USAGE_FIELDS = [
+  'duration',
+  'output_video_duration',
+  'input_video_duration',
+  'video_duration',
+  'video_count',
+  'image_count',
+  'total_tokens',
+  'input_tokens',
+  'output_tokens',
+] as const;
+
+/**
+ * Classify documented Alibaba DashScope async task failures without echoing raw provider text.
+ * Alibaba Cloud Model Studio does not charge failed video synthesis tasks that produce no output;
+ * unrecognized codes or responses with any video URL or non-zero usage fail closed (`null`) for
+ * operator reconciliation.
+ */
+export function classifyAlibabaTaskFailure(
+  output: JsonObject,
+  body: JsonObject,
+): {
+  status: 'failed';
+  failureCategory: 'policy' | 'invalid' | 'technical' | 'unknown';
+  error: string;
+  billedCostMicros: 0 | null;
+} {
+  const rawCode =
+    typeof output.code === 'string' && output.code.trim()
+      ? output.code.trim()
+      : typeof body.code === 'string' && body.code.trim()
+        ? body.code.trim()
+        : '';
+
+  let failureCategory: 'policy' | 'invalid' | 'technical' | 'unknown' = 'unknown';
+  if (
+    rawCode === 'DataInspectionFailed' ||
+    rawCode.startsWith('DataInspectionFailed.') ||
+    rawCode.endsWith('.DataInspectionFailed') ||
+    rawCode === 'InvalidParameter.DataInspection' ||
+    rawCode === 'ContentInspectionFailed' ||
+    rawCode === 'ContentPolicyViolation'
+  ) {
+    failureCategory = 'policy';
+  } else if (
+    rawCode === 'InvalidParameter' ||
+    rawCode.startsWith('InvalidParameter.') ||
+    rawCode === 'InvalidInput' ||
+    rawCode.startsWith('InvalidInput.') ||
+    rawCode === 'InvalidURL' ||
+    rawCode === 'DownloadFailed' ||
+    rawCode === 'InvalidFile' ||
+    rawCode.startsWith('InvalidFile.') ||
+    rawCode === 'UnsupportedMediaType' ||
+    rawCode === 'BadRequest'
+  ) {
+    failureCategory = 'invalid';
+  } else if (
+    rawCode === 'InternalError' ||
+    rawCode.startsWith('InternalError.') ||
+    rawCode === 'SystemError' ||
+    rawCode === 'ServiceUnavailable' ||
+    rawCode === 'Timeout' ||
+    rawCode === 'TaskTimeout' ||
+    rawCode === 'Throttling' ||
+    rawCode.startsWith('Throttling.') ||
+    rawCode === 'ModelUnavailable'
+  ) {
+    failureCategory = 'technical';
+  }
+
+  const hasVideoUrl = typeof output.video_url === 'string' && output.video_url.trim().length > 0;
+  let hasBillableOrUnknownUsage = false;
+  if (body.usage !== undefined && body.usage !== null) {
+    if (typeof body.usage !== 'object' || Array.isArray(body.usage)) {
+      hasBillableOrUnknownUsage = true;
+    } else {
+      const usage = body.usage as JsonObject;
+      for (const field of ALIBABA_BILLABLE_USAGE_FIELDS) {
+        const value = usage[field];
+        if (value !== undefined && value !== null && value !== 0) {
+          hasBillableOrUnknownUsage = true;
+          break;
+        }
+      }
+    }
+  }
+
+  if (failureCategory !== 'unknown' && !hasVideoUrl && !hasBillableOrUnknownUsage) {
+    const error =
+      failureCategory === 'policy'
+        ? 'The provider rejected this request under its content policy.'
+        : failureCategory === 'invalid'
+          ? 'The provider rejected the request inputs.'
+          : 'Provider generation failed before producing output.';
+    return {
+      status: 'failed',
+      failureCategory,
+      error,
+      billedCostMicros: 0,
+    };
+  }
+
+  return {
+    status: 'failed',
+    failureCategory,
+    error: 'Provider generation failed; billing requires reconciliation.',
+    billedCostMicros: null,
+  };
+}
+
 export function createAlibabaAdapter(
   options: { env?: NodeJS.ProcessEnv; fetch?: typeof fetch; resolve?: PublicResolver } = {},
 ): ProviderAdapter {
@@ -530,13 +641,7 @@ export function createAlibabaAdapter(
           status: 'unknown',
           error: 'The provider cannot resolve this task. Keep its ID for reconciliation.',
         };
-      if (state === 'FAILED')
-        return {
-          status: 'failed',
-          failureCategory: 'unknown',
-          error: 'Provider generation failed; billing requires reconciliation.',
-          billedCostMicros: null,
-        };
+      if (state === 'FAILED') return classifyAlibabaTaskFailure(output, body);
       // A provider cancellation response does not itself establish refundability.
       if (state === 'CANCELED')
         return {

@@ -7,6 +7,7 @@ import { assetUrl } from '@media-router/contracts/generation';
 import {
   alibabaCredentials,
   adapterInputIssue,
+  classifyAlibabaTaskFailure,
   frameUrl,
   isPublicHttpsAssetUrl,
   numericDuration,
@@ -269,13 +270,7 @@ export function createHappyWanAdapter(
           status: 'unknown',
           error: 'The provider cannot resolve this task. Keep its ID for reconciliation.',
         };
-      if (state === 'FAILED')
-        return {
-          status: 'failed',
-          failureCategory: 'unknown',
-          error: 'Provider generation failed; billing requires reconciliation.',
-          billedCostMicros: null,
-        };
+      if (state === 'FAILED') return classifyAlibabaTaskFailure(output, body);
       if (state === 'CANCELED')
         return {
           status: 'cancelled',
@@ -289,10 +284,14 @@ export function createHappyWanAdapter(
       }
       const usage = providerObject(body.usage);
       const requestedResolution = (context.input.input.resolution ?? '').toLowerCase();
+      const usageResolution =
+        typeof usage.resolution === 'string' && /^(480|720|1080)p$/i.test(usage.resolution.trim())
+          ? usage.resolution.trim().toLowerCase()
+          : '';
       const observedResolution =
         usage.SR === 480 || usage.SR === 720 || usage.SR === 1080
           ? `${usage.SR}p`
-          : requestedResolution;
+          : usageResolution || requestedResolution;
       const rate =
         context.route.rates.find(
           (entry) =>
@@ -362,7 +361,6 @@ export function createHappyWanAdapter(
       return {
         status: 'succeeded',
         billedCostMicros,
-        supplierCostMicros: null,
         outputs: [
           {
             url: output.video_url,

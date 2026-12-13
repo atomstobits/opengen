@@ -38,9 +38,10 @@ describe('private delivery storage boundary', () => {
       return {};
     });
     const storage = adapter(send);
+    expect(outputLimitBytes).toBe(250 * 1024 * 1024);
     expect(await storage.read(key)).toBeNull();
-    await storage.putIfAbsent(key, original, 'image/png');
-    await storage.putIfAbsent(key, Buffer.from('replacement'), 'image/png');
+    expect(await storage.putIfAbsent(key, original, 'image/png')).toBe(true);
+    expect(await storage.putIfAbsent(key, Buffer.from('replacement'), 'image/png')).toBe(false);
     expect(await storage.read(key)).toEqual(original);
     expect(objects.size).toBe(1);
     expect(send).toHaveBeenCalledTimes(4);
@@ -57,8 +58,8 @@ describe('private delivery storage boundary', () => {
     vi.stubGlobal('fetch', fetch);
     try {
       const storage = deliveryStorage(store);
-      await storage.putIfAbsent(key, original, 'image/png');
-      await storage.putIfAbsent(key, Buffer.from('replacement'), 'image/png');
+      expect(await storage.putIfAbsent(key, original, 'image/png')).toBe(true);
+      expect(await storage.putIfAbsent(key, Buffer.from('replacement'), 'image/png')).toBe(false);
       expect(fetch).toHaveBeenCalledTimes(2);
       for (const [urlArg, request] of fetch.mock.calls) {
         const url = new URL(String(urlArg));

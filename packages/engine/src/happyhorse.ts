@@ -6,6 +6,7 @@ import {
 import {
   alibabaCredentials,
   adapterInputIssue,
+  classifyAlibabaTaskFailure,
   frameUrl,
   isPublicHttpsAssetUrl,
   numericDuration,
@@ -212,13 +213,7 @@ export function createHappyHorseAdapter(
           status: 'unknown',
           error: 'The provider cannot resolve this task. Keep its ID for reconciliation.',
         };
-      if (state === 'FAILED')
-        return {
-          status: 'failed',
-          failureCategory: 'unknown',
-          error: 'Provider generation failed; billing requires reconciliation.',
-          billedCostMicros: null,
-        };
+      if (state === 'FAILED') return classifyAlibabaTaskFailure(output, body);
       if (state === 'CANCELED')
         return {
           status: 'cancelled',

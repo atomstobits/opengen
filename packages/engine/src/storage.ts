@@ -198,7 +198,7 @@ export class AssetStore {
 
     // Use the same query-signing path as browser uploads for the conditional GCS XML PUT.
     const uploadUrl = await getSignedUrl(this.client, this.createOnlyPut(input, sha256), {
-      expiresIn: 60,
+      expiresIn: 180,
       signableHeaders: new Set(['cache-control', 'content-type']),
     });
     signal.throwIfAborted();

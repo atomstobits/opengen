@@ -331,6 +331,8 @@ function inspectMp4DurationSeconds(bytes: Buffer): number | null {
   let ambiguous = false;
   let maxDurationSeconds = 0;
   let trackCount = 0;
+  let mvhdTimescale = 0;
+  const elstMovieTicksList: number[] = [];
 
   function record(duration: number) {
     if (!Number.isFinite(duration) || duration <= 0 || duration > 3600) {
@@ -344,6 +346,8 @@ function inspectMp4DurationSeconds(bytes: Buffer): number | null {
     timescale: number;
     sttsRuns: Array<[number, number]> | null;
     cttsRuns: Array<[number, number]> | null;
+    sawEdts: boolean;
+    elstMovieTicks: number | null;
   }
 
   function walk(
@@ -371,9 +375,9 @@ function inspectMp4DurationSeconds(bytes: Buffer): number | null {
       const bodyStart = offset + header;
       const bodyEnd = offset + size;
 
-      // Fragmented MP4s (mvex/moof) and edit-list timelines (edts/elst) may extend or loop
-      // playback beyond mvhd/stts; fail closed to null so managed quoting uses the route cap.
-      if (type === 'mvex' || type === 'moof' || type === 'edts' || type === 'elst') {
+      // Fragmented MP4s (mvex/moof) and stray elst boxes outside edts fail closed to null so
+      // managed quoting falls back to the route cap.
+      if (type === 'mvex' || type === 'moof' || type === 'elst') {
         ambiguous = true;
         return true;
       }
@@ -386,18 +390,128 @@ function inspectMp4DurationSeconds(bytes: Buffer): number | null {
           const duration = bytes.readUInt32BE(bodyStart + 16);
           if (duration === 0xffffffff) {
             ambiguous = true;
-          } else if (timescale > 0 && duration > 0) {
-            record(duration / timescale);
+          } else if (timescale > 0) {
+            if (mvhdTimescale !== 0 && mvhdTimescale !== timescale) ambiguous = true;
+            mvhdTimescale = timescale;
+            if (duration > 0) record(duration / timescale);
           }
         } else if (version === 1 && bodyEnd - bodyStart >= 32) {
           const timescale = bytes.readUInt32BE(bodyStart + 20);
           const rawDur = bytes.readBigUInt64BE(bodyStart + 24);
           if (rawDur === 0xffffffffffffffffn) {
             ambiguous = true;
-          } else if (timescale > 0 && rawDur > 0n) {
-            record(Number(rawDur) / timescale);
+          } else if (timescale > 0) {
+            if (mvhdTimescale !== 0 && mvhdTimescale !== timescale) ambiguous = true;
+            mvhdTimescale = timescale;
+            if (rawDur > 0n) record(Number(rawDur) / timescale);
           }
         } else {
+          ambiguous = true;
+        }
+      } else if (type === 'edts') {
+        // Parse standard ISO/IEC 14496-12 edts -> elst edit lists so common ffmpeg/iOS B-frame
+        // and AAC priming offsets still resolve a conservative upper-bound duration. Fail closed
+        // on empty, malformed, indefinite, non-1x-rate, or duplicate edit lists.
+        if (!trackState || trackState.sawEdts) {
+          ambiguous = true;
+          return true;
+        }
+        trackState.sawEdts = true;
+        let edtsOffset = bodyStart;
+        while (edtsOffset < bodyEnd) {
+          if (++boxes > 100_000 || edtsOffset + 8 > bodyEnd) return false;
+          let childSize = bytes.readUInt32BE(edtsOffset);
+          let childHeader = 8;
+          if (childSize === 1) {
+            if (edtsOffset + 16 > bodyEnd) return false;
+            const extended = bytes.readBigUInt64BE(edtsOffset + 8);
+            if (extended > BigInt(maxInputBytes)) return false;
+            childSize = Number(extended);
+            childHeader = 16;
+          } else if (childSize === 0) {
+            childSize = bodyEnd - edtsOffset;
+          }
+          if (childSize < childHeader || edtsOffset + childSize > bodyEnd) return false;
+          const childType = ascii(bytes, edtsOffset + 4, 4);
+          const childStart = edtsOffset + childHeader;
+          const childEnd = edtsOffset + childSize;
+          if (
+            childType !== 'elst' ||
+            trackState.elstMovieTicks !== null ||
+            childEnd - childStart < 8
+          ) {
+            ambiguous = true;
+            break;
+          }
+          const version = bytes[childStart]!;
+          const entryCount = bytes.readUInt32BE(childStart + 4);
+          const entrySize = version === 0 ? 12 : version === 1 ? 20 : 0;
+          if (
+            entrySize === 0 ||
+            entryCount === 0 ||
+            entryCount > 64 ||
+            childStart + 8 + entryCount * entrySize > childEnd
+          ) {
+            ambiguous = true;
+            break;
+          }
+          let totalMovieTicks = 0;
+          for (let i = 0; i < entryCount; i++) {
+            const entryOffset = childStart + 8 + i * entrySize;
+            let segmentDuration: number;
+            let isEmptyEdit: boolean;
+            let mediaRateInteger: number;
+            let mediaRateFraction: number;
+            if (version === 0) {
+              segmentDuration = bytes.readUInt32BE(entryOffset);
+              const mediaTime = bytes.readInt32BE(entryOffset + 4);
+              mediaRateInteger = bytes.readInt16BE(entryOffset + 8);
+              mediaRateFraction = bytes.readInt16BE(entryOffset + 10);
+              if (segmentDuration === 0 || segmentDuration === 0xffffffff || mediaTime < -1) {
+                ambiguous = true;
+                break;
+              }
+              isEmptyEdit = mediaTime === -1;
+            } else {
+              const rawSegmentDuration = bytes.readBigUInt64BE(entryOffset);
+              const mediaTime = bytes.readBigInt64BE(entryOffset + 8);
+              mediaRateInteger = bytes.readInt16BE(entryOffset + 16);
+              mediaRateFraction = bytes.readInt16BE(entryOffset + 18);
+              if (
+                rawSegmentDuration === 0n ||
+                rawSegmentDuration === 0xffffffffffffffffn ||
+                rawSegmentDuration > BigInt(Number.MAX_SAFE_INTEGER) ||
+                mediaTime < -1n
+              ) {
+                ambiguous = true;
+                break;
+              }
+              segmentDuration = Number(rawSegmentDuration);
+              isEmptyEdit = mediaTime === -1n;
+            }
+            if (
+              mediaRateFraction !== 0 ||
+              (isEmptyEdit
+                ? mediaRateInteger !== 1 && mediaRateInteger !== 0
+                : mediaRateInteger !== 1)
+            ) {
+              ambiguous = true;
+              break;
+            }
+            totalMovieTicks += segmentDuration;
+            if (!Number.isSafeInteger(totalMovieTicks)) {
+              ambiguous = true;
+              break;
+            }
+          }
+          if (ambiguous || totalMovieTicks <= 0) {
+            ambiguous = true;
+            break;
+          }
+          trackState.elstMovieTicks = totalMovieTicks;
+          edtsOffset = childEnd;
+        }
+        if (trackState.elstMovieTicks === null) {
           ambiguous = true;
         }
       } else if (type === 'mdhd') {
@@ -473,8 +587,17 @@ function inspectMp4DurationSeconds(bytes: Buffer): number | null {
           return true;
         }
         trackCount += 1;
-        const childState: Mp4TrackState = { timescale: 0, sttsRuns: null, cttsRuns: null };
+        const childState: Mp4TrackState = {
+          timescale: 0,
+          sttsRuns: null,
+          cttsRuns: null,
+          sawEdts: false,
+          elstMovieTicks: null,
+        };
         if (!walk(bodyStart, bodyEnd, depth + 1, childState)) return false;
+        if (childState.elstMovieTicks !== null) {
+          elstMovieTicksList.push(childState.elstMovieTicks);
+        }
         if (!childState.sttsRuns || childState.timescale <= 0) {
           ambiguous = true;
         } else if (childState.cttsRuns) {
@@ -556,8 +679,17 @@ function inspectMp4DurationSeconds(bytes: Buffer): number | null {
     return offset === end;
   }
 
-  if (!walk(0, bytes.length, 0, null) || ambiguous || trackCount === 0 || maxDurationSeconds <= 0)
-    return null;
+  if (!walk(0, bytes.length, 0, null)) return null;
+  if (!ambiguous && elstMovieTicksList.length > 0) {
+    if (mvhdTimescale <= 0) {
+      ambiguous = true;
+    } else {
+      for (const ticks of elstMovieTicksList) {
+        record(ticks / mvhdTimescale);
+      }
+    }
+  }
+  if (ambiguous || trackCount === 0 || maxDurationSeconds <= 0) return null;
   return maxDurationSeconds;
 }
 

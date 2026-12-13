@@ -53,8 +53,12 @@ export function deliveryDatabase(pool: Pool): DeliveryDatabase {
 }
 export interface DeliveryStorage {
   read(key: string): Promise<Buffer | null>;
-  /** Must preserve existing bytes. A duplicate write may not replace retained output. */
-  putIfAbsent(key: string, bytes: Buffer, mediaType: string): Promise<void>;
+  /**
+   * Must preserve existing bytes. A duplicate write may not replace retained output.
+   * Returning `true` confirms this call created the object; `false` or `void` causes the
+   * worker to re-read the retained object so first-written bytes always win.
+   */
+  putIfAbsent(key: string, bytes: Buffer, mediaType: string): Promise<boolean | void>;
   /** Optional compensating delete used when a fenced delivery worker discovers its job was purged. */
   delete?(key: string): Promise<void>;
 }
@@ -64,7 +68,7 @@ export function deliveryStorage(storage: AssetStore): DeliveryStorage {
       try {
         const value = await storage.client.send(
           new GetObjectCommand({ Bucket: storage.bucket, Key: key }),
-          { abortSignal: AbortSignal.timeout(30_000) },
+          { abortSignal: AbortSignal.timeout(120_000) },
         );
         if (!value.Body || (value.ContentLength ?? 0) > outputLimitBytes)
           throw new Error('Invalid retained output.');
@@ -80,12 +84,14 @@ export function deliveryStorage(storage: AssetStore): DeliveryStorage {
     },
     async putIfAbsent(key, bytes, mediaType) {
       try {
-        await storage.writeCreateOnly(key, bytes, mediaType, AbortSignal.timeout(30_000));
+        await storage.writeCreateOnly(key, bytes, mediaType, AbortSignal.timeout(120_000));
+        return true;
       } catch (error) {
         if (
-          (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode !== 412
+          (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode === 412
         )
-          throw new Error('Private output storage unavailable.');
+          return false;
+        throw new Error('Private output storage unavailable.');
       }
     },
     async delete(key) {
@@ -218,7 +224,7 @@ export class DeliveryStore {
       throw new Error('Invalid delivery recovery configuration.');
     this.recoveryEnabled = options.recoveryEnabled ?? true;
     this.now = options.now ?? (() => new Date());
-    this.leaseMs = options.leaseMs ?? 120_000;
+    this.leaseMs = options.leaseMs ?? 300_000;
     this.maxAttempts = options.maxAttempts ?? 8;
     if (
       !Number.isSafeInteger(this.leaseMs) ||
@@ -554,11 +560,19 @@ export class DeliveryStore {
         // Fence before writing: never upload bytes if lease expired or outputs were purged while downloading.
         if (!(await this.isLeaseActiveAndUnpurged(receipt))) return true;
         uploadedByUs = true;
-        await this.options.storage.putIfAbsent(receipt.object_key, bytes, receipt.media_type);
-        // First retained bytes win if a lease expires while an earlier worker is uploading.
-        const retained = await this.options.storage.read(receipt.object_key);
-        if (!retained) throw safeError('storage_unavailable');
-        bytes = retained;
+        const created = await this.options.storage.putIfAbsent(
+          receipt.object_key,
+          bytes,
+          receipt.media_type,
+        );
+        if (created !== true) {
+          // First retained bytes win if a lease expires while an earlier worker is uploading.
+          // Drop the local buffer before reading retained bytes to avoid 2x peak memory usage.
+          bytes = Buffer.alloc(0);
+          const retained = await this.options.storage.read(receipt.object_key);
+          if (!retained) throw safeError('storage_unavailable');
+          bytes = retained;
+        }
       }
       this.validateBytes(bytes, receipt.media_type);
       const inspection = this.options.inspect
