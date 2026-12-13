@@ -789,12 +789,12 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
       // Fail closed if provider reports billable usage or output URL alongside FAILED
       expect(await adapter.poll({ ...ctx, upstreamId: 'hw-policy-with-usage' })).toMatchObject({
         status: 'failed',
-        failureCategory: 'policy',
+        failureCategory: 'unknown',
         billedCostMicros: null,
       });
       expect(await adapter.poll({ ...ctx, upstreamId: 'hw-policy-with-url' })).toMatchObject({
         status: 'failed',
-        failureCategory: 'policy',
+        failureCategory: 'unknown',
         billedCostMicros: null,
       });
 

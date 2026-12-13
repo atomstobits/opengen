@@ -115,7 +115,26 @@ export async function readPublicAsset(
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600_000)
     throw new Error('Invalid asset download timeout.');
   const signal = AbortSignal.timeout(timeoutMs);
-  const target = await resolvePublicTarget(url, options.resolve);
+  const target = await new Promise<Awaited<ReturnType<typeof resolvePublicTarget>>>(
+    (resolveTarget, rejectTarget) => {
+      if (signal.aborted) {
+        rejectTarget(signal.reason);
+        return;
+      }
+      const onAbort = () => rejectTarget(signal.reason);
+      signal.addEventListener('abort', onAbort, { once: true });
+      resolvePublicTarget(url, options.resolve).then(
+        (resolved) => {
+          signal.removeEventListener('abort', onAbort);
+          resolveTarget(resolved);
+        },
+        (error) => {
+          signal.removeEventListener('abort', onAbort);
+          rejectTarget(error);
+        },
+      );
+    },
+  );
   signal.throwIfAborted();
   const result = await new Promise<{ bytes: Buffer; declaredType?: string }>((resolve, reject) => {
     const incoming = request(

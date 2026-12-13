@@ -424,7 +424,7 @@ export function classifyAlibabaTaskFailure(
 
   return {
     status: 'failed',
-    failureCategory,
+    failureCategory: 'unknown',
     error: 'Provider generation failed; billing requires reconciliation.',
     billedCostMicros: null,
   };
