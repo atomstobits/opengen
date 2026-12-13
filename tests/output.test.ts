@@ -46,6 +46,16 @@ describe('bounded output delivery', () => {
       (await collectOutputBytes(Readable.from([Buffer.alloc(5), Buffer.alloc(5)]), 10)).length,
     ).toBe(10);
   });
+  it('enforces timeoutMs while DNS target resolution is pending', async () => {
+    const startedAt = Date.now();
+    await expect(
+      readPublicAsset('https://outputs.example.com/slow.mp4', {
+        timeoutMs: 50,
+        resolve: () => new Promise(() => {}),
+      }),
+    ).rejects.toThrow(/aborted|timeout/i);
+    expect(Date.now() - startedAt).toBeLessThan(1_000);
+  });
   it('binds download credentials to explicit hosts before any lookup or request', async () => {
     let lookedUp = false;
     const resolve = async () => {

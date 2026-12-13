@@ -4,8 +4,9 @@ import type { OutputAsset } from '@media-router/contracts';
 import type { AssetStore } from './storage.js';
 import { resolvePublicTarget, type PublicResolver } from './public-network.js';
 import { verifyC2pa, type C2paVerification, type ProvenanceOptions } from './provenance.js';
+import { outputLimitBytes } from './output-limits.js';
 
-export const outputLimitBytes = 100 * 1024 * 1024;
+export { outputLimitBytes };
 export interface ArchivedOutput extends OutputAsset {
   sha256: string;
   byteLength: number;
@@ -78,6 +79,7 @@ export interface ReadAssetOptions {
   headers?: Record<string, string>;
   credentialHosts?: string[];
   maxBytes?: number;
+  timeoutMs?: number;
   resolve?: PublicResolver;
 }
 
@@ -109,8 +111,30 @@ export async function readPublicAsset(
     })
   )
     throw new Error('Asset credentials are not permitted for this host.');
-  const signal = AbortSignal.timeout(30_000);
-  const target = await resolvePublicTarget(url, options.resolve);
+  const timeoutMs = options.timeoutMs ?? 120_000;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600_000)
+    throw new Error('Invalid asset download timeout.');
+  const signal = AbortSignal.timeout(timeoutMs);
+  const target = await new Promise<Awaited<ReturnType<typeof resolvePublicTarget>>>(
+    (resolveTarget, rejectTarget) => {
+      if (signal.aborted) {
+        rejectTarget(signal.reason);
+        return;
+      }
+      const onAbort = () => rejectTarget(signal.reason);
+      signal.addEventListener('abort', onAbort, { once: true });
+      resolvePublicTarget(url, options.resolve).then(
+        (resolved) => {
+          signal.removeEventListener('abort', onAbort);
+          resolveTarget(resolved);
+        },
+        (error) => {
+          signal.removeEventListener('abort', onAbort);
+          rejectTarget(error);
+        },
+      );
+    },
+  );
   signal.throwIfAborted();
   const result = await new Promise<{ bytes: Buffer; declaredType?: string }>((resolve, reject) => {
     const incoming = request(
@@ -217,7 +241,7 @@ export async function archiveOutputs(
           throw new Error('Output key does not belong to the job.');
         const object = await storage.client.send(
           new GetObjectCommand({ Bucket: storage.bucket, Key: output.storageKey }),
-          { abortSignal: AbortSignal.timeout(30_000) },
+          { abortSignal: AbortSignal.timeout(120_000) },
         );
         if (
           !object.Body ||

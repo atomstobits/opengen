@@ -151,6 +151,16 @@ function buildSyntheticMp4(opts: {
   cttsVersion?: 0 | 1;
   cttsEntries?: Array<[number, number]>;
   includeEditList?: boolean;
+  elstVersion?: 0 | 1;
+  elstEntries?: Array<{
+    segmentDuration: number | bigint;
+    mediaTime: number | bigint;
+    rateInt?: number;
+    rateFrac?: number;
+  }>;
+  rawEdts?: Buffer;
+  strayElst?: boolean;
+  mvhdAfterTrak?: boolean;
   omitStts?: boolean;
   fragmented?: 'mvex' | 'moof';
 }): Buffer {
@@ -170,7 +180,8 @@ function buildSyntheticMp4(opts: {
     mvhdBody.writeUInt32BE(defaultTimescale, 20);
     mvhdBody.writeBigUInt64BE(BigInt(opts.mvhdDuration ?? 12400n), 24);
   }
-  const moovChildren: Buffer[] = [mp4Box('mvhd', mvhdBody)];
+  const mvhdBox = mp4Box('mvhd', mvhdBody);
+  const moovChildren: Buffer[] = opts.mvhdAfterTrak ? [] : [mvhdBox];
   const mdhdBody = Buffer.alloc(20);
   mdhdBody[0] = 0;
   const trackTimescale = opts.mdhdTimescale ?? defaultTimescale;
@@ -206,7 +217,36 @@ function buildSyntheticMp4(opts: {
   if (opts.includeEditList) {
     trakChildren.push(mp4Box('edts', mp4Box('elst', Buffer.alloc(16))));
   }
+  if (opts.rawEdts) {
+    trakChildren.push(mp4Box('edts', opts.rawEdts));
+  }
+  if (opts.elstEntries) {
+    const version = opts.elstVersion ?? 0;
+    const entrySize = version === 1 ? 20 : 12;
+    const elstBody = Buffer.alloc(8 + opts.elstEntries.length * entrySize);
+    elstBody[0] = version;
+    elstBody.writeUInt32BE(opts.elstEntries.length, 4);
+    opts.elstEntries.forEach((entry, index) => {
+      const offset = 8 + index * entrySize;
+      if (version === 1) {
+        elstBody.writeBigUInt64BE(BigInt(entry.segmentDuration), offset);
+        elstBody.writeBigInt64BE(BigInt(entry.mediaTime), offset + 8);
+        elstBody.writeInt16BE(entry.rateInt ?? 1, offset + 16);
+        elstBody.writeUInt16BE(entry.rateFrac ?? 0, offset + 18);
+      } else {
+        elstBody.writeUInt32BE(Number(entry.segmentDuration), offset);
+        elstBody.writeInt32BE(Number(entry.mediaTime), offset + 4);
+        elstBody.writeInt16BE(entry.rateInt ?? 1, offset + 8);
+        elstBody.writeUInt16BE(entry.rateFrac ?? 0, offset + 10);
+      }
+    });
+    const elstBox = mp4Box('elst', elstBody);
+    trakChildren.push(opts.strayElst ? elstBox : mp4Box('edts', elstBox));
+  }
   moovChildren.push(mp4Box('trak', Buffer.concat(trakChildren)));
+  if (opts.mvhdAfterTrak) {
+    moovChildren.push(mvhdBox);
+  }
   if (opts.fragmented === 'mvex') {
     moovChildren.push(mp4Box('mvex', Buffer.alloc(8)));
   }
@@ -699,7 +739,7 @@ describe('managed billing platform invariant across all executable routes, REST,
     });
     expect(inspectInputVideoDurationSeconds(mismatchedCtts, 'video/mp4')).toBeNull();
 
-    // Fragmented MP4s (mvex / moof), edit lists (edts/elst), or tracks missing stts fail closed to null
+    // Fragmented MP4s (mvex / moof), empty/malformed edit lists (edts/elst), or tracks missing stts fail closed to null
     expect(
       inspectInputVideoDurationSeconds(buildSyntheticMp4({ fragmented: 'mvex' }), 'video/mp4'),
     ).toBeNull();
@@ -712,6 +752,80 @@ describe('managed billing platform invariant across all executable routes, REST,
     expect(
       inspectInputVideoDurationSeconds(buildSyntheticMp4({ omitStts: true }), 'video/mp4'),
     ).toBeNull();
+
+    // Standard ffmpeg/iOS edts/elst edit lists (B-frame media_time offset and empty-edit priming)
+    // resolve a conservative upper-bound duration instead of failing closed to the route cap.
+    const ffmpegBFrameMp4 = buildSyntheticMp4({
+      mvhdTimescale: 1000,
+      mvhdDuration: 4200,
+      mdhdTimescale: 30_000,
+      mdhdDuration: 126_000,
+      sttsEntries: [[126, 1000]],
+      elstEntries: [{ segmentDuration: 4200, mediaTime: 2000, rateInt: 1, rateFrac: 0 }],
+    });
+    expect(inspectInputVideoDurationSeconds(ffmpegBFrameMp4, 'video/mp4')).toBeCloseTo(4.2, 5);
+
+    // Two-entry elst (empty-edit audio priming delay + media segment) adds both segment durations
+    const ffmpegPrimingMp4 = buildSyntheticMp4({
+      mvhdTimescale: 1000,
+      mvhdDuration: 5000,
+      mdhdTimescale: 48_000,
+      mdhdDuration: 240_000,
+      sttsEntries: [[240, 1000]],
+      elstEntries: [
+        { segmentDuration: 100, mediaTime: -1, rateInt: 1, rateFrac: 0 },
+        { segmentDuration: 5000, mediaTime: 0, rateInt: 1, rateFrac: 0 },
+      ],
+    });
+    expect(inspectInputVideoDurationSeconds(ffmpegPrimingMp4, 'video/mp4')).toBeCloseTo(5.1, 5);
+
+    // Version 1 (64-bit) elst with mvhd appearing AFTER trak still resolves cleanly
+    const elstV1AfterTrak = buildSyntheticMp4({
+      mvhdVersion: 1,
+      mvhdTimescale: 1000,
+      mvhdDuration: 8400n,
+      mdhdTimescale: 1000,
+      mdhdDuration: 8400,
+      elstVersion: 1,
+      mvhdAfterTrak: true,
+      elstEntries: [{ segmentDuration: 8400n, mediaTime: 1000n, rateInt: 1, rateFrac: 0 }],
+    });
+    expect(inspectInputVideoDurationSeconds(elstV1AfterTrak, 'video/mp4')).toBeCloseTo(8.4, 5);
+
+    // Anti-spoof: repeating elst segments extend the returned conservative upper bound beyond mvhd/stts
+    const extendingElstMp4 = buildSyntheticMp4({
+      mvhdTimescale: 1000,
+      mvhdDuration: 1000,
+      mdhdTimescale: 1000,
+      mdhdDuration: 1000,
+      elstEntries: Array.from({ length: 10 }, () => ({
+        segmentDuration: 1000,
+        mediaTime: 0,
+        rateInt: 1,
+        rateFrac: 0,
+      })),
+    });
+    expect(inspectInputVideoDurationSeconds(extendingElstMp4, 'video/mp4')).toBeCloseTo(10.0, 5);
+
+    // Adversarial elst entries (zero/unknown segment duration, non-1x playback rate, invalid media_time,
+    // empty edts container, or stray elst outside edts) MUST fail closed to null.
+    for (const adversarial of [
+      buildSyntheticMp4({ elstEntries: [{ segmentDuration: 0, mediaTime: 0 }] }),
+      buildSyntheticMp4({ elstEntries: [{ segmentDuration: 0xffffffff, mediaTime: 0 }] }),
+      buildSyntheticMp4({ elstEntries: [{ segmentDuration: 5000, mediaTime: -2 }] }),
+      buildSyntheticMp4({ elstEntries: [{ segmentDuration: 5000, mediaTime: 0, rateInt: 0 }] }),
+      buildSyntheticMp4({ elstEntries: [{ segmentDuration: 5000, mediaTime: 0, rateInt: 2 }] }),
+      buildSyntheticMp4({
+        elstEntries: [{ segmentDuration: 5000, mediaTime: 0, rateInt: 1, rateFrac: 32768 }],
+      }),
+      buildSyntheticMp4({ rawEdts: Buffer.alloc(0) }),
+      buildSyntheticMp4({
+        elstEntries: [{ segmentDuration: 5000, mediaTime: 0 }],
+        strayElst: true,
+      }),
+    ]) {
+      expect(inspectInputVideoDurationSeconds(adversarial, 'video/mp4')).toBeNull();
+    }
 
     // Unknown duration sentinel (0xffffffff) or out-of-range duration (> 3600s) fails closed to null
     expect(

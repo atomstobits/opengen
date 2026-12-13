@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import type { Pool } from 'pg';
 import { OwnedOutputAccess } from '../packages/engine/src/owned-output-access';
+import { outputLimitBytes } from '../packages/engine/src/output.js';
 
 const id = '0171cd13-c992-4ac0-87d2-4f59092bca9d';
 const object = '0171cd13-c992-4ac0-87d2-4f59092bca9e';
@@ -40,13 +41,26 @@ describe('private owned-output metadata', () => {
     );
   });
 
-  it('accepts a deterministic owned JPEG descriptor without an optional byte count', async () => {
+  it('accepts a deterministic owned JPEG descriptor without an optional byte count and 1080p MP4s up to outputLimitBytes', async () => {
     const value = {
       ...row,
       outputs: [{ storageKey: key.replace('.png', '.jpg'), mediaType: 'image/jpeg' }],
     };
     expect((await mocked(value).access.getOwnedOutputJob('workspace-one', id))?.outputs).toEqual(
       value.outputs,
+    );
+    const largeMp4 = {
+      ...row,
+      outputs: [
+        {
+          storageKey: key.replace('.png', '.mp4'),
+          mediaType: 'video/mp4',
+          byteLength: 150 * 1024 * 1024,
+        },
+      ],
+    };
+    expect((await mocked(largeMp4).access.getOwnedOutputJob('workspace-one', id))?.outputs).toEqual(
+      largeMp4.outputs,
     );
   });
 
@@ -78,7 +92,7 @@ describe('private owned-output metadata', () => {
     { ...output, mediaType: 'video/mp4' },
     { ...output, mediaType: 'text/html' },
     { ...output, byteLength: -1 },
-    { ...output, byteLength: 100 * 1024 * 1024 + 1 },
+    { ...output, byteLength: outputLimitBytes + 1 },
     { ...output, byteLength: '100' },
     null,
   ])('fails closed for malformed metadata without shifting indexes %j', async (invalid) => {

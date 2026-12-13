@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join, dirname } from 'node:path';
 
 import type { C2paVerification } from '@media-router/contracts';
+import { outputLimitBytes } from './output-limits.js';
 export type { C2paVerification } from '@media-router/contracts';
 
 const object = (value: unknown): Record<string, unknown> =>
@@ -129,7 +130,7 @@ export async function verifyC2pa(
     ['image/webp', 'webp'],
     ['video/mp4', 'mp4'],
   ]).get(mediaType);
-  if (!extension || !bytes.byteLength || bytes.byteLength > 100 * 1024 * 1024)
+  if (!extension || !bytes.byteLength || bytes.byteLength > outputLimitBytes)
     return { ...base, status: 'unknown', reason: 'unsupported_asset' };
   let directory: string | undefined;
   try {

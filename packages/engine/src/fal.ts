@@ -1177,6 +1177,26 @@ export function createFalAdapter(
     }
     return false;
   }
+  function isFalPolicyText(value: unknown): boolean {
+    return (
+      typeof value === 'string' &&
+      /(?:content_policy_violation|policy_violation|safety_checker|nsfw|content_filter|flagged)/i.test(
+        value,
+      )
+    );
+  }
+  function isFalPolicySignal(payload: Record<string, unknown>): boolean {
+    for (const key of ['error_type', 'type', 'error', 'code', 'detail', 'message'] as const) {
+      if (isFalPolicyText(payload[key])) return true;
+    }
+    if (Array.isArray(payload.detail)) {
+      return payload.detail.some((item) => {
+        const obj = providerObject(item);
+        return isFalPolicyText(obj.type) || isFalPolicyText(obj.msg) || isFalPolicyText(obj.detail);
+      });
+    }
+    return false;
+  }
   function auth() {
     if (!env.FAL_KEY) throw new SubmissionRejected('Configure FAL_KEY for the fal deployment.');
     return { Authorization: `Key ${env.FAL_KEY}` };
@@ -1738,6 +1758,41 @@ export function createFalAdapter(
             return {
               status: 'cancelled',
               error: 'fal cancelled this request. Billing requires provider reconciliation.',
+              ...billing,
+            };
+          }
+          // Once fal's queue status is COMPLETED, a 400/422 result error or a 404 with no
+          // response_url is terminal (fal drops result payloads for failed/expired queue entries
+          // while status remains COMPLETED with response_url: null). Keep 401/403/408/429 and
+          // 404 with a concrete response_url transient.
+          const terminalMissingResult =
+            resultResponse.status === 404 &&
+            (typeof status.response_url !== 'string' || !status.response_url.trim());
+          if (
+            resultResponse.status === 400 ||
+            resultResponse.status === 422 ||
+            terminalMissingResult
+          ) {
+            const billing = await lookupBillingCost(
+              context,
+              context.upstreamId,
+              context.attemptStartedAt,
+              false,
+            );
+            const failureCategory = terminalMissingResult
+              ? 'technical'
+              : isFalPolicySignal(errorBody)
+                ? 'policy'
+                : 'invalid';
+            return {
+              status: 'failed',
+              failureCategory,
+              error:
+                failureCategory === 'policy'
+                  ? 'The provider rejected this request under its content policy.'
+                  : failureCategory === 'invalid'
+                    ? 'fal rejected this request input. Billing requires provider reconciliation.'
+                    : 'fal completed without a retrievable result. Billing requires provider reconciliation.',
               ...billing,
             };
           }

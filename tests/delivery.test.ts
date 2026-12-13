@@ -634,3 +634,37 @@ it('fences a late delivery worker against output purge: skips putIfAbsent after 
   });
   expect(await f3.store.expire()).toBe(0);
 });
+it('skips redundant post-PUT storage.read when putIfAbsent confirms creation, and re-reads winning bytes on 412 race', async () => {
+  const f1 = await fixture();
+  f1.storage.putIfAbsent = vi.fn(async (key, bytes) => {
+    if (f1.objects.has(key)) return false;
+    f1.objects.set(key, bytes);
+    return true;
+  });
+  await f1.store.capture(f1.scope, [source]);
+  await f1.store.recoverOne();
+  // Only the initial pre-download existence check reads storage; no redundant post-PUT download.
+  expect(f1.storage.read).toHaveBeenCalledTimes(1);
+  expect((await f1.store.receipts(f1.scope.workspaceId, f1.scope.jobId))[0]).toMatchObject({
+    state: 'available',
+    byte_length: png.length,
+    sha256: createHash('sha256').update(png).digest('hex'),
+  });
+
+  // On 412 race (putIfAbsent returns false), recoverOne re-reads retained bytes so first-writer wins.
+  const firstWinner = Buffer.concat([png, Buffer.from([1, 2, 3, 4])]);
+  const f2 = await fixture();
+  f2.storage.putIfAbsent = vi.fn(async (key) => {
+    // Simulate a competing worker winning the create-only PUT before us.
+    f2.objects.set(key, firstWinner);
+    return false;
+  });
+  await f2.store.capture(f2.scope, [source]);
+  await f2.store.recoverOne();
+  expect(f2.storage.read).toHaveBeenCalledTimes(2);
+  expect((await f2.store.receipts(f2.scope.workspaceId, f2.scope.jobId))[0]).toMatchObject({
+    state: 'available',
+    byte_length: firstWinner.length,
+    sha256: createHash('sha256').update(firstWinner).digest('hex'),
+  });
+});

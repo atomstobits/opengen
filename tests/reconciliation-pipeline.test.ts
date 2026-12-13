@@ -23,6 +23,7 @@ import {
   snapshotCredentialEnvironment,
 } from '@media-router/engine';
 import { buildApp } from '../apps/server/src/app.js';
+import { createAlibabaMediaAdapter } from '../packages/engine/src/providers.js';
 import { isolatedEngineDatabase, workUntilJob } from './helpers/isolated-engine.js';
 import { privateInputBytesFixture, privateStorageFixture } from './helpers/private-storage.js';
 
@@ -322,6 +323,103 @@ describe('fal billing-events settlement (unit & adapter fixtures)', () => {
       billedCostMicros: 400_000,
       supplierCostMicros: 0,
     });
+
+    // 4. COMPLETED with response_url: null + 404 "Request not found" on GET /requests/{id} is terminal failed
+    // (prevents infinite running status & permanent mr_dispatch_slots leak), while 404 with a concrete
+    // response_url or 429/500 remains transient.
+    const makeResultErrorAdapter = (
+      statusBody: Record<string, unknown>,
+      resultStatus: number,
+      resultBody: Record<string, unknown>,
+      billingEvents: unknown[] = [{ request_id: 'fal-req-42', cost_total: 0, quantity: 0 }],
+    ) =>
+      createFalAdapter({
+        env: { FAL_KEY: 'inference-key', FAL_BILLING_KEY: 'billing-readonly-key' },
+        fetch: async (url) => {
+          const u = String(url);
+          if (u.includes('billing-events')) {
+            return Response.json({
+              billing_events: billingEvents,
+              has_more: false,
+              next_cursor: null,
+            });
+          }
+          if (u.endsWith('/status')) return Response.json(statusBody);
+          return Response.json(resultBody, { status: resultStatus });
+        },
+      });
+
+    const missingResultZeroCost = await makeResultErrorAdapter(
+      { status: 'COMPLETED', request_id: 'fal-req-42', response_url: null },
+      404,
+      { detail: 'Request not found' },
+      [{ request_id: 'fal-req-42', cost_estimate_nano_usd: 0 }],
+    ).poll(context);
+    expect(missingResultZeroCost).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      billedCostMicros: 0,
+      supplierCostMicros: 0,
+    });
+    expect(missingResultZeroCost.error).not.toContain('Request not found');
+
+    const missingResultUnindexed = await makeResultErrorAdapter(
+      { status: 'COMPLETED', request_id: 'fal-req-42', response_url: null },
+      404,
+      { detail: 'Request not found' },
+      [],
+    ).poll(context);
+    expect(missingResultUnindexed).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      billedCostMicros: null,
+      retryAfterMs: 30_000,
+    });
+
+    const policy422 = await makeResultErrorAdapter(
+      { status: 'COMPLETED', request_id: 'fal-req-42', response_url: 'https://queue.fal.run/r' },
+      422,
+      { detail: [{ type: 'content_policy_violation', msg: 'raw secret detail' }] },
+      [{ request_id: 'fal-req-42', cost_estimate_nano_usd: 0 }],
+    ).poll(context);
+    expect(policy422).toMatchObject({
+      status: 'failed',
+      failureCategory: 'policy',
+      billedCostMicros: 0,
+    });
+    expect(policy422.error).not.toContain('raw secret detail');
+
+    const invalid400 = await makeResultErrorAdapter(
+      { status: 'COMPLETED', request_id: 'fal-req-42', response_url: 'https://queue.fal.run/r' },
+      400,
+      { detail: 'bad aspect ratio secret' },
+      [{ request_id: 'fal-req-42', cost_estimate_nano_usd: 0 }],
+    ).poll(context);
+    expect(invalid400).toMatchObject({
+      status: 'failed',
+      failureCategory: 'invalid',
+      billedCostMicros: 0,
+    });
+    expect(invalid400.error).not.toContain('bad aspect ratio secret');
+
+    // Transient cases must still throw so the worker retries polling without terminating the job.
+    await expect(
+      makeResultErrorAdapter(
+        { status: 'COMPLETED', request_id: 'fal-req-42', response_url: 'https://queue.fal.run/r' },
+        404,
+        { detail: 'Not ready yet' },
+      ).poll(context),
+    ).rejects.toThrow(/fal status request failed \(HTTP 404\)/);
+    await expect(
+      makeResultErrorAdapter({ status: 'COMPLETED', response_url: null }, 429, {
+        detail: 'Rate limited',
+      }).poll(context),
+    ).rejects.toThrow(/fal status request failed \(HTTP 429\)/);
+    await expect(
+      makeResultErrorAdapter({ status: 'COMPLETED', response_url: null }, 500, {
+        detail: 'Server error',
+      }).poll(context),
+    ).rejects.toThrow(/fal status request failed \(HTTP 500\)/);
   });
 
   it('preserves FAL_BILLING_KEY in managed frozen credentials, excludes it from BYOK, and anchors billing-events queries to attemptStartedAt', async () => {
@@ -2790,6 +2888,215 @@ describe.skipIf(!databaseUrl)('reconciliation pipeline, resolve action, and 1-ho
         } finally {
           await isolated.close();
         }
+      }
+    }
+  });
+
+  it('settles HappyWan Prime video-edit at exact DashScope usage (not 90s cap), releases DataInspectionFailed holds at $0, and frees dispatch slots on fal COMPLETED+404', async () => {
+    const isolated = await isolatedEngineDatabase(databaseUrl!, 'happywan_fal_fixes');
+    const storage = privateStorageFixture();
+    const hwRoute = catalog.routes.find(
+      (r) => r.id === 'alibaba-model-studio-us-east-1/alibaba-happy-wan-prime',
+    )!;
+    const falRoute = catalog.routes.find(
+      (r) =>
+        r.adapter === 'fal' &&
+        resolveRouteUpstreamModelId(r, 'text-to-video') === 'minimax/h3-max-turbo/text-to-video',
+    )!;
+
+    let hwSubmitCount = 0;
+    const alibaba = createAlibabaMediaAdapter({
+      env: {
+        ALIBABA_US_EAST_1_API_KEY: 'va-fixture-key',
+        ALIBABA_US_EAST_1_ENDPOINT: 'https://ws-us-east-1.example.com/api/v1',
+      },
+      fetch: async (url, init) => {
+        const u = String(url);
+        if (init?.method === 'POST') {
+          hwSubmitCount += 1;
+          return Response.json({ output: { task_id: `hw-live-${hwSubmitCount}` } });
+        }
+        if (u.endsWith('/hw-live-1')) {
+          return Response.json({
+            output: {
+              task_status: 'SUCCEEDED',
+              video_url: 'https://dashscope-result.example.com/edit-4s.mp4',
+            },
+            usage: {
+              duration: 8.2,
+              SR: 1080,
+              video_count: 1,
+              output_video_duration: 4,
+              input_video_duration: 4.2,
+            },
+          });
+        }
+        return Response.json({
+          output: {
+            task_status: 'FAILED',
+            code: 'DataInspectionFailed',
+            message:
+              '{"name":"DataInspectionFailed","code":400,"message":"Green net check rejected text (input)"}',
+          },
+        });
+      },
+    });
+    const fal = createFalAdapter({
+      env: { FAL_KEY: 'fal-fixture-key', FAL_BILLING_KEY: 'fal-billing-key' },
+      fetch: async (url, init) => {
+        const u = String(url);
+        if (init?.method === 'POST') return Response.json({ request_id: 'fal-missing-404' });
+        if (u.includes('billing-events')) {
+          return Response.json({
+            billing_events: [{ request_id: 'fal-missing-404', cost_estimate_nano_usd: 0 }],
+            has_more: false,
+            next_cursor: null,
+          });
+        }
+        if (u.endsWith('/status')) {
+          return Response.json({
+            status: 'COMPLETED',
+            request_id: 'fal-missing-404',
+            response_url: null,
+          });
+        }
+        return Response.json({ detail: 'Request not found' }, { status: 404 });
+      },
+    });
+
+    const engine = isolated.bind(
+      createEngine({
+        databaseUrl: isolated.databaseUrl,
+        storage,
+        pollIntervalMs: 0,
+        adapters: [alibaba, fal],
+        inputDownloader: async () => {
+          // Append a valid fragmented moof box so the MP4 passes container validation while
+          // leaving probed duration null (forcing the 90s upper-bound $18.316710 reservation).
+          const fixture = privateInputBytesFixture('video/mp4');
+          const moof = Buffer.from([0, 0, 0, 8, 0x6d, 0x6f, 0x6f, 0x66]);
+          return { bytes: Buffer.concat([fixture.bytes, moof]), mediaType: fixture.mediaType };
+        },
+        delivery: {
+          maxAttempts: 1,
+          download: async () => privateInputBytesFixture('video/mp4').bytes,
+        },
+      }),
+    );
+
+    try {
+      await engine.initialize();
+      const ws = 'ws_hw_fal_audit';
+      const initialBalance = 50_000_000;
+      await engine.ensureWorkspace(ws, initialBalance);
+
+      // 1. HappyWan Prime 1080p video-edit reserves the 90s cap ($18.316710) when input duration is
+      // unprobed, but settles at exact DashScope usage: 4*254_399 + 4.2*152_639 = 1_658_680 ($1.658680).
+      const hwEditJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'hw-prime-edit-exact-usage',
+        input: {
+          modelId: hwRoute.modelId,
+          routeId: hwRoute.id,
+          operation: 'video-edit',
+          input: {
+            prompt: 'Restyle Video 1.',
+            sourceVideo: { url: 'https://assets.example/source.mp4' },
+            resolution: '1080p',
+          },
+        },
+      });
+      await workUntilJob(
+        engine,
+        ws,
+        hwEditJob.id,
+        (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+      );
+      const settledHw = await engine.getJob(ws, hwEditJob.id);
+      expect(settledHw).toMatchObject({
+        status: 'succeeded',
+        deliveryStatus: 'available',
+        reservedMicros: 18_316_710,
+        settledMicros: 1_658_680,
+      });
+      expect(
+        (
+          await engine.pool.query(
+            'SELECT settled_micros::text, upstream_cost_micros::text FROM mr_jobs WHERE id=$1',
+            [hwEditJob.id],
+          )
+        ).rows[0],
+      ).toEqual({
+        settled_micros: '1658680',
+        upstream_cost_micros: '1658680',
+      });
+
+      // 2. HappyWan DataInspectionFailed settles at $0 with provider_policy_rejected and releases 100% hold.
+      const hwModJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'hw-prime-policy-fail',
+        input: {
+          modelId: hwRoute.modelId,
+          routeId: hwRoute.id,
+          operation: 'video-edit',
+          input: {
+            prompt: 'Blocked text prompt.',
+            sourceVideo: { url: 'https://assets.example/source.mp4' },
+            resolution: '1080p',
+          },
+        },
+      });
+      await workUntilJob(engine, ws, hwModJob.id, (j) => j.status === 'failed');
+      const failedHw = await engine.getJob(ws, hwModJob.id);
+      expect(failedHw).toMatchObject({
+        status: 'failed',
+        settledMicros: 0,
+        structuredError: { code: 'provider_policy_rejected' },
+      });
+
+      // 3. fal COMPLETED + response_url: null + 404 transitions to failed (not stuck running),
+      // releases mr_dispatch_slots, and settles $0 from billing-events.
+      const falJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'fal-completed-404-slot-release',
+        input: {
+          modelId: falRoute.modelId,
+          routeId: falRoute.id,
+          operation: 'text-to-video',
+          input: { prompt: 'Test clip.', resolution: '480p', duration: 5 },
+        },
+      });
+      await workUntilJob(engine, ws, falJob.id, (j) => j.status === 'failed');
+      const failedFal = await engine.getJob(ws, falJob.id);
+      expect(failedFal).toMatchObject({
+        status: 'failed',
+        settledMicros: 0,
+        structuredError: { code: 'provider_failed' },
+      });
+      const occupiedSlots = (
+        await engine.pool.query(
+          "SELECT count(*)::int AS c FROM mr_dispatch_slots WHERE job_id=$1 AND state='occupied'",
+          [falJob.id],
+        )
+      ).rows[0]?.c;
+      expect(occupiedSlots).toBe(0);
+
+      // Final workspace balance reflects ONLY the exact $1.658680 HappyWan edit charge!
+      const balance = (
+        await engine.pool.query(
+          'SELECT available_micros::text, reserved_micros::text FROM mr_workspaces WHERE id=$1',
+          [ws],
+        )
+      ).rows[0];
+      expect(balance).toEqual({
+        available_micros: String(initialBalance - 1_658_680),
+        reserved_micros: '0',
+      });
+    } finally {
+      try {
+        await engine.close();
+      } finally {
+        await isolated.close();
       }
     }
   });
