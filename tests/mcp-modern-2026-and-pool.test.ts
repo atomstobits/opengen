@@ -84,12 +84,21 @@ describe('MCP 2026-07-28 dual-era support and idle pg.Pool error resilience', ()
         result?: {
           supportedVersions?: string[];
           instructions?: string;
+          capabilities?: {
+            tools?: { listChanged?: boolean };
+            resources?: { listChanged?: boolean; subscribe?: boolean };
+            prompts?: { listChanged?: boolean };
+          };
           _meta?: Record<string, { name?: string; version?: string }>;
         };
       };
       expect(discoverJson.result?.supportedVersions).toContain(MODERN_VERSION);
       expect(discoverJson.result?._meta?.[SERVER_INFO_META_KEY]?.name).toBe('opengen-readonly');
       expect(discoverJson.result?.instructions).toContain('Read-only OpenGen MCP server');
+      expect(discoverJson.result?.capabilities?.tools?.listChanged).toBe(false);
+      expect(discoverJson.result?.capabilities?.resources?.listChanged).toBe(false);
+      expect(discoverJson.result?.capabilities?.resources?.subscribe).not.toBe(true);
+      expect(discoverJson.result?.capabilities?.prompts?.listChanged).toBe(false);
 
       // 2. Modern 2026-07-28 tools/list on zero-auth /mcp/readonly returns the 4 public tools.
       const listRes = await fetch(`${base}/mcp/readonly`, {
@@ -284,6 +293,43 @@ describe('MCP 2026-07-28 dual-era support and idle pg.Pool error resilience', ()
       };
       expect(legacyInitJson.result?.protocolVersion).toBe('2025-11-25');
       expect(legacyInitJson.result?.serverInfo?.name).toBe('opengen-readonly');
+      // 9. Modern 2026-07-28 subscriptions/listen on stateless /mcp and /mcp/readonly completes
+      //    immediately with empty honored notifications instead of opening an infinite SSE stream.
+      for (const target of [
+        { path: '/mcp/readonly', headers: {} as Record<string, string> },
+        { path: '/mcp', headers: { Authorization: 'Bearer valid-read-gen-token' } },
+      ]) {
+        const listenRes = await fetch(`${base}${target.path}`, {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json, text/event-stream',
+            'Content-Type': 'application/json',
+            'MCP-Protocol-Version': MODERN_VERSION,
+            'Mcp-Method': 'subscriptions/listen',
+            ...target.headers,
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 9,
+            method: 'subscriptions/listen',
+            params: {
+              notifications: {
+                toolsListChanged: true,
+                resourcesListChanged: true,
+                promptsListChanged: true,
+              },
+              _meta: modernMeta(),
+            },
+          }),
+          signal: AbortSignal.timeout(5_000),
+        });
+        expect(listenRes.status).toBe(200);
+        expect(listenRes.headers.get('content-type')).toContain('text/event-stream');
+        const sseText = await listenRes.text();
+        expect(sseText).toContain('notifications/subscriptions/acknowledged');
+        expect(sseText).toContain('"notifications":{}');
+        expect(sseText).toContain('"resultType":"complete"');
+      }
     } finally {
       await app.close();
     }
