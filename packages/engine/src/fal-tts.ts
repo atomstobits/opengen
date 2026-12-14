@@ -6,6 +6,7 @@ import {
   referenceUrls,
 } from './adapters.js';
 import { resolveRouteUpstreamModelId, type GenerationArguments } from '@media-router/contracts';
+import { resolveFalSeedTts3Voice } from './byteplus-tts.js';
 
 interface FalTtsEndpointSpec {
   kind:
@@ -194,7 +195,7 @@ export function falTtsInput(
       return {
         body: {
           text: args.prompt,
-          voice: args.voice ?? 'stokie_en',
+          voice: resolveFalSeedTts3Voice(args.voice),
           output_format: 'mp3',
           ...(args.speed !== undefined ? { speed: args.speed } : {}),
           ...(args.systemPrompt !== undefined ? { voice_instruction: args.systemPrompt } : {}),

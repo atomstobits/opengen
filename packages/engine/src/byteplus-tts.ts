@@ -12,7 +12,46 @@ import { detectedMediaType } from './output.js';
 import { providerObject, submitProviderBytes } from './provider-http.js';
 
 const BYTEPLUS_TTS_MODEL = 'dola-seed-tts-3.0';
-const BYTEPLUS_DEFAULT_VOICE = 'en_female_jane_uranus_bigtts';
+const BYTEPLUS_DEFAULT_VOICE = 'multi_female_stokie_v3_uranus_bigtts';
+/**
+ * Verified 1:1 mapping between fal short Seed TTS 3.0 voice names (`*_en` / `*_zh`) and
+ * official BytePlus Voice Seed TTS 3.0 `voice_id` values (`multi_*_v3_uranus_bigtts`).
+ * Keeps Playground presets and cross-provider fallback between BytePlus Voice and fal consistent.
+ */
+const SEED_TTS_3_VOICE_PAIRS = [
+  ['stokie_en', 'multi_female_stokie_v3_uranus_bigtts'],
+  ['elspeth_en', 'multi_female_stokieukaudiobook_v3_uranus_bigtts'],
+  ['dacey_en', 'multi_female_dacey_v3_uranus_bigtts'],
+  ['jane_en', 'multi_female_jane_v3_uranus_bigtts'],
+  ['dylan_en', 'multi_male_yangguangjieshuonan_v3_uranus_bigtts'],
+  ['tim_en', 'multi_male_tim_v3_uranus_bigtts'],
+  ['jamie_en', 'multi_male_jamie_v3_uranus_bigtts'],
+  ['natasha_en', 'multi_female_natasha_v3_uranus_bigtts'],
+  ['owen_en', 'multi_male_mpho_v3_uranus_bigtts'],
+  ['mason_en', 'multi_male_livesteve_v3_uranus_bigtts'],
+  ['blair_en', 'multi_female_nadia_v3_uranus_bigtts'],
+  ['sarah_en', 'multi_female_sarah_v3_uranus_bigtts'],
+  ['ryan_en', 'multi_male_ryan_v3_uranus_bigtts'],
+  ['russell_en', 'multi_male_russell_v3_uranus_bigtts'],
+  ['tuanzi_zh', 'multi_female_tuanzi_v3_uranus_bigtts'],
+] as const;
+
+const FAL_TO_BYTEPLUS_SEED_TTS_3_VOICE = new Map<string, string>(SEED_TTS_3_VOICE_PAIRS);
+const BYTEPLUS_TO_FAL_SEED_TTS_3_VOICE = new Map<string, string>(
+  SEED_TTS_3_VOICE_PAIRS.map(([falId, byteplusId]) => [byteplusId, falId]),
+);
+
+export function resolveBytePlusSeedTts3Voice(voice?: string): string {
+  const trimmed = voice?.trim();
+  if (!trimmed) return BYTEPLUS_DEFAULT_VOICE;
+  return FAL_TO_BYTEPLUS_SEED_TTS_3_VOICE.get(trimmed) ?? trimmed;
+}
+
+export function resolveFalSeedTts3Voice(voice?: string): string {
+  const trimmed = voice?.trim();
+  if (!trimmed) return 'stokie_en';
+  return BYTEPLUS_TO_FAL_SEED_TTS_3_VOICE.get(trimmed) ?? trimmed;
+}
 interface BytePlusVoiceDeploymentConfig {
   baseUrl: string;
   credentialEnv: 'BYTEPLUS_VOICE_AP_SOUTHEAST_1_API_KEY' | 'BYTEPLUS_VOICE_EU_WEST_API_KEY';
@@ -119,7 +158,7 @@ export function createBytePlusTtsAdapter(
         );
       const baseUrl = config.baseUrl;
       const args = context.input.input;
-      const voiceId = args.voice?.trim() || BYTEPLUS_DEFAULT_VOICE;
+      const voiceId = resolveBytePlusSeedTts3Voice(args.voice);
       const voiceSettings: Record<string, unknown> = {};
       if (args.speed !== undefined) voiceSettings.speed = args.speed;
       if (args.systemPrompt !== undefined) voiceSettings.instructions = [args.systemPrompt];
