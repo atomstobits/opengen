@@ -95,3 +95,20 @@ describe('playground prompt prefill handoff', () => {
     }
   });
 });
+
+it('matches a homepage preset only to the selected route and drops untrusted settings', () => {
+  const storage = new MemoryStorage();
+  const modelId = 'bytedance/seedance-2.5';
+  const operation = 'text-to-video';
+  const settings = { routeId: 'pinned', resolution: '720p', duration: 10, audio: true };
+  writePlaygroundPrefill({ modelId, operation, prompt: 'Sample', settings }, storage);
+  const record = JSON.parse(storage.getItem(PLAYGROUND_PREFILL_KEY)!);
+  record.settings.billing = 'byok';
+  record.settings.previousJobId = 'private';
+  storage.setItem(PLAYGROUND_PREFILL_KEY, JSON.stringify(record));
+  expect(consumePlaygroundPrefill(modelId, operation, storage, 'different')).toBeNull();
+  expect(consumePlaygroundPrefill(modelId, operation, storage, 'pinned')?.settings).toEqual(
+    settings,
+  );
+  expect(consumePlaygroundPrefill(modelId, operation, storage, 'pinned')).toBeNull();
+});

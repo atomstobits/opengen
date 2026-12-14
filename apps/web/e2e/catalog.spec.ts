@@ -228,11 +228,11 @@ test('home keeps the agent-first hero and curated discovery while provider pages
   const hero = page.locator('.hero');
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
   await expect(hero.getByRole('heading', { level: 1 })).toHaveText(
-    'Cheapest image, video & audio API & MCP. Pay as you go.',
+    'Cheapest image, video & audio MCP & API. Pay as you go.',
   );
   const canonical = await page.locator('link[rel=canonical]').getAttribute('href');
   const setup = hero.getByRole('region', { name: 'Give this to your agent' });
-  const prompt = `Set up OpenGen - ${new URL('/llms.txt', canonical ?? page.url()).href}`;
+  const prompt = `Set up OpenGen MCP - ${new URL('/llms.txt', canonical ?? page.url()).href}`;
   await expect(setup.locator('code')).toHaveText(prompt);
   await expect(setup.getByRole('link')).toHaveCount(6);
   await expect(setup.getByRole('link', { name: 'Codex setup guide' })).toHaveAttribute(
@@ -242,10 +242,7 @@ test('home keeps the agent-first hero and curated discovery while provider pages
   await setup.getByRole('button', { name: 'Copy', exact: true }).click();
   await expect(setup.getByRole('button', { name: 'Copied', exact: true })).toBeVisible();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(prompt);
-  await expect(hero.getByRole('link', { name: 'CLI setup' })).toHaveAttribute(
-    'href',
-    '/docs/clients/cli',
-  );
+  await expect(hero.getByRole('link', { name: 'MCP setup' })).toHaveAttribute('href', '/docs/mcp');
   await expect(hero.getByRole('link', { name: 'API docs' })).toHaveAttribute(
     'href',
     '/docs/quickstart',
@@ -314,7 +311,7 @@ test.describe('phone model discovery', () => {
   test('keeps the hero and dedicated model catalog inside the viewport', async ({ page }) => {
     await page.goto('/');
     await expect(page.locator('.hero').getByRole('heading', { level: 1 })).toHaveText(
-      'Cheapest image, video & audio API & MCP. Pay as you go.',
+      'Cheapest image, video & audio MCP & API. Pay as you go.',
     );
     const setup = page.getByRole('region', { name: 'Give this to your agent' });
     await expect(setup.getByRole('button', { name: 'Copy', exact: true })).toBeVisible();

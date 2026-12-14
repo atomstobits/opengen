@@ -53,7 +53,11 @@ import { formatDisclosedRegion, formatRouteLabel, isDisclosedRegion } from './ro
 import type { AssetPreviewMap } from './structured-inputs';
 import { CopyButton, Icon, useRouteMetrics } from './ui';
 import { playgroundHref } from './links';
-import { clearPlaygroundPrefill, consumePlaygroundPrefill } from './playground-prefill';
+import {
+  clearPlaygroundPrefill,
+  consumePlaygroundPrefill,
+  prefillInput,
+} from './playground-prefill';
 import {
   clearConflictingRoutingFilters,
   initialPlaygroundRequest,
@@ -745,13 +749,20 @@ export function Playground({
     if (context && !explicit) {
       try {
         const handoff = consumeSignInHandoff(model.id, activeDraft.operation);
-        const prefill = !handoff ? consumePlaygroundPrefill(model.id, activeDraft.operation) : null;
+        const prefill = !handoff
+          ? consumePlaygroundPrefill(
+              model.id,
+              activeDraft.operation,
+              undefined,
+              activeDraft.routeId,
+            )
+          : null;
         const rawSaved =
           handoff ??
           (prefill
             ? ({
                 ...activeDraft,
-                input: { ...activeDraft.input, prompt: prefill.prompt },
+                input: { ...activeDraft.input, ...prefillInput(prefill) },
               } as GenerateInput)
             : readRecovery(sessionStorage, context, 'draft', isPlaygroundDraft));
         if (
@@ -906,11 +917,16 @@ export function Playground({
     if (!sessionResolved || session.authenticated || authorityPending) return;
     const current = draftRef.current;
     if (current.modelId !== model.id) return;
-    const prefill = consumePlaygroundPrefill(model.id, current.operation);
+    const prefill = consumePlaygroundPrefill(
+      model.id,
+      current.operation,
+      undefined,
+      current.routeId,
+    );
     if (!prefill) return;
     const updated: GenerateInput = {
       ...current,
-      input: { ...current.input, prompt: prefill.prompt },
+      input: { ...current.input, ...prefillInput(prefill) },
     };
     signedOutEdited.current = true;
     draftRef.current = updated;
