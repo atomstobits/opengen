@@ -34,6 +34,7 @@ export interface PreviewPlanItem {
   outputSlug: string;
   routeId: string | null;
   estimatedCostMicros: number | null;
+  reservationMicros: number | null;
   status: 'planned' | 'skipped-unexecutable' | 'skipped-over-budget' | 'skipped-unpriced';
   reason: string | null;
   request: GenerateInput;
@@ -42,6 +43,7 @@ export interface PreviewPlanItem {
 export interface PreviewGenerationPlan {
   budgetMicros: number;
   totalEstimatedMicros: number;
+  totalReservationMicros: number;
   items: PreviewPlanItem[];
 }
 
@@ -58,6 +60,7 @@ export interface PreviewReceipt {
   status: PreviewReceiptStatus;
   outputFile: string | null;
   estimatedCostMicros: number | null;
+  reservationMicros?: number | null;
   settledMicros: number | null;
   updatedAt: string;
 }
@@ -307,6 +310,7 @@ export function buildPreviewGenerationPlan({
 } = {}): PreviewGenerationPlan {
   const cappedBudget = Math.min(Math.max(0, Math.round(budgetMicros)), MAX_PREVIEW_BUDGET_MICROS);
   let totalEstimatedMicros = 0;
+  let totalReservationMicros = 0;
   const items: PreviewPlanItem[] = [];
 
   for (const spec of FLAGSHIP_PREVIEW_REQUESTS) {
@@ -317,6 +321,7 @@ export function buildPreviewGenerationPlan({
         outputSlug: spec.outputSlug,
         routeId: null,
         estimatedCostMicros: null,
+        reservationMicros: null,
         status: 'skipped-unexecutable',
         reason: 'Model is documented/weights-only without an executable adapter.',
         request: {
@@ -350,6 +355,7 @@ export function buildPreviewGenerationPlan({
         outputSlug: spec.outputSlug,
         routeId: null,
         estimatedCostMicros: null,
+        reservationMicros: null,
         status: 'skipped-unexecutable',
         reason: 'No active executable route available.',
         request,
@@ -362,14 +368,20 @@ export function buildPreviewGenerationPlan({
     });
     const selected = plan.candidates.find((c) => c.routeId === plan.selectedRouteId);
     const cost = selected?.estimatedCostMicros ?? null;
+    const reserve =
+      plan.reservationMicros ??
+      (plan.selectedRouteId
+        ? (plan.candidateReservationMicros?.[plan.selectedRouteId] ?? cost)
+        : null);
 
-    if (!plan.selectedRouteId || cost === null) {
+    if (!plan.selectedRouteId || cost === null || reserve === null) {
       items.push({
         modelId: spec.modelId,
         operation: spec.operation,
         outputSlug: spec.outputSlug,
         routeId: plan.selectedRouteId,
         estimatedCostMicros: null,
+        reservationMicros: null,
         status: 'skipped-unpriced',
         reason: selected?.reason ?? 'No catalog-qualified price for preview configuration.',
         request,
@@ -377,13 +389,14 @@ export function buildPreviewGenerationPlan({
       continue;
     }
 
-    if (totalEstimatedMicros + cost > cappedBudget) {
+    if (totalReservationMicros + reserve > cappedBudget) {
       items.push({
         modelId: spec.modelId,
         operation: spec.operation,
         outputSlug: spec.outputSlug,
         routeId: plan.selectedRouteId,
         estimatedCostMicros: cost,
+        reservationMicros: reserve,
         status: 'skipped-over-budget',
         reason: `Exceeds confirmed budget cap ($${(cappedBudget / 1_000_000).toFixed(2)} USD).`,
         request: { ...request, routeId: plan.selectedRouteId },
@@ -392,12 +405,14 @@ export function buildPreviewGenerationPlan({
     }
 
     totalEstimatedMicros += cost;
+    totalReservationMicros += reserve;
     items.push({
       modelId: spec.modelId,
       operation: spec.operation,
       outputSlug: spec.outputSlug,
       routeId: plan.selectedRouteId,
       estimatedCostMicros: cost,
+      reservationMicros: reserve,
       status: 'planned',
       reason: null,
       request: { ...request, routeId: plan.selectedRouteId },
@@ -407,6 +422,7 @@ export function buildPreviewGenerationPlan({
   return {
     budgetMicros: cappedBudget,
     totalEstimatedMicros,
+    totalReservationMicros,
     items,
   };
 }
@@ -474,7 +490,7 @@ function committedReceiptMicros(state: PreviewStateFile): number {
   let total = 0;
   for (const receipt of Object.values(state.receipts)) {
     if (receipt.status === 'rejected') continue;
-    total += receipt.settledMicros ?? receipt.estimatedCostMicros ?? 0;
+    total += receipt.settledMicros ?? receipt.reservationMicros ?? receipt.estimatedCostMicros ?? 0;
   }
   return total;
 }
@@ -517,7 +533,9 @@ export async function runLivePreviewGeneration(
   const uncertainSlugs: string[] = [];
 
   for (const item of plan.items) {
-    if (item.status !== 'planned' || item.estimatedCostMicros === null) continue;
+    const itemCapMicros = item.reservationMicros ?? item.estimatedCostMicros;
+    if (item.status !== 'planned' || item.estimatedCostMicros === null || itemCapMicros === null)
+      continue;
     if (!/^[a-z0-9-]+$/i.test(item.outputSlug)) {
       throw new Error(`Invalid preview outputSlug: ${item.outputSlug}`);
     }
@@ -627,7 +645,7 @@ export async function runLivePreviewGeneration(
         }
       }
     } else {
-      if (committedReceiptMicros(state) + item.estimatedCostMicros > plan.budgetMicros) {
+      if (committedReceiptMicros(state) + itemCapMicros > plan.budgetMicros) {
         console.warn(`Stopping before ${item.modelId}: would exceed budget cap.`);
         break;
       }
@@ -642,6 +660,7 @@ export async function runLivePreviewGeneration(
         status: 'submitted_unknown',
         outputFile: null,
         estimatedCostMicros: item.estimatedCostMicros,
+        reservationMicros: itemCapMicros,
         settledMicros: null,
         updatedAt: new Date().toISOString(),
       };
@@ -659,7 +678,7 @@ export async function runLivePreviewGeneration(
           },
           body: JSON.stringify({
             ...item.request,
-            maxCostMicros: item.estimatedCostMicros,
+            maxCostMicros: itemCapMicros,
           }),
         });
         if (!submitRes.ok) {
@@ -793,6 +812,7 @@ async function main() {
           dryRun: true,
           budgetUsd: plan.budgetMicros / 1_000_000,
           totalEstimatedUsd: Number((plan.totalEstimatedMicros / 1_000_000).toFixed(6)),
+          totalReservationUsd: Number((plan.totalReservationMicros / 1_000_000).toFixed(6)),
           items: plan.items.map((item) => ({
             modelId: item.modelId,
             operation: item.operation,
@@ -800,6 +820,10 @@ async function main() {
             estimatedUsd:
               item.estimatedCostMicros !== null
                 ? Number((item.estimatedCostMicros / 1_000_000).toFixed(6))
+                : null,
+            maxCostUsd:
+              item.reservationMicros !== null
+                ? Number((item.reservationMicros / 1_000_000).toFixed(6))
                 : null,
             status: item.status,
             reason: item.reason,
