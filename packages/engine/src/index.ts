@@ -5117,7 +5117,7 @@ export class Engine {
         evidence,
         expected: scope,
         outcome: 'succeeded',
-        billableAttemptCount: row.attempt_count,
+        billableAttemptCount: await this.billableAttemptCount(client, row),
       });
       if (decision.status !== 'settled') return false;
       const amount = (decision as Extract<typeof decision, { status: 'settled' }>).statement;
@@ -5291,6 +5291,17 @@ export class Engine {
     };
   }
 
+  private async billableAttemptCount(client: PoolClient, row: JobRow): Promise<number> {
+    // On fee-bearing jobs, safeFallback() only marks a predecessor attempt 'rejected' when
+    // verifiedZeroBill === true, so non-rejected attempts are the exact potentially billable attempts.
+    const { rows } = await client.query<{ count: string }>(
+      "SELECT count(*)::text AS count FROM mr_attempts WHERE job_id=$1 AND state <> 'rejected'",
+      [row.id],
+    );
+    const parsed = Number(rows[0]?.count ?? row.attempt_count);
+    return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : Math.max(1, row.attempt_count);
+  }
+
   private async settleFeeObservation(
     client: PoolClient,
     row: JobRow,
@@ -5359,8 +5370,7 @@ export class Engine {
       evidence: observation.evidence,
       expected: scope,
       outcome: result.status as 'succeeded' | 'failed' | 'cancelled',
-      // The first fixture slice cannot establish unbilled predecessor attempts.
-      billableAttemptCount: row.attempt_count,
+      billableAttemptCount: await this.billableAttemptCount(client, row),
     });
     if (decision.status !== 'settled') return refuse();
     const amount = (decision as Extract<typeof decision, { status: 'settled' }>).statement;
@@ -6327,11 +6337,18 @@ export class Engine {
   private async safeFallback(
     row: JobRow,
     providerAssetIds?: StoredProviderAssetEntry[] | null,
+    options: { verifiedZeroBill?: boolean } = {},
   ): Promise<boolean> {
     if (!this.providerExecutionEnabled) return false;
     if (this.executionScope.profile !== 'unrestricted') return false;
-    // The legacy rejection signal establishes acceptance, not a verified zero bill.
-    if (row.fee_admission) return false;
+    // A fee-bearing job can fall back ONLY when the rejected attempt has a verified zero bill
+    // (no billable upstream task was accepted) and candidate ceilings are bounded by reserved_micros.
+    if (row.fee_admission && !options.verifiedZeroBill) return false;
+    if (
+      row.fee_admission &&
+      micros(row.fee_admission.customerCeilingMicros) > micros(row.reserved_micros)
+    )
+      return false;
     const next = row.fallback_routes?.[row.attempt_count];
     if (!next) return false;
     // Recheck adapter/credential capability, while preserving admission-time model/region/policy snapshots.
@@ -7300,6 +7317,7 @@ export class Engine {
           const fellBack = await this.safeFallback(
             row,
             serializeProviderAssetEntries(mergedOnReject, row.attempt_count + 1),
+            { verifiedZeroBill: error.verifiedZeroBill === true },
           );
           if (fellBack) return true;
           const serializedOnFailure = serializeProviderAssetEntries(
@@ -7324,15 +7342,24 @@ export class Engine {
             );
           }
         }
+        const rejectedStructuredError =
+          error instanceof SubmissionRejected
+            ? error.failureCategory
+              ? providerFailureError(error.failureCategory, error.providerCode, error.field)
+              : jobError('submission_rejected', {
+                  field: error.field,
+                  providerCode: error.providerCode,
+                })
+            : null;
         await this.applyProviderResult(
           row.workspace_id,
           row.id,
           error instanceof SubmissionRejected
             ? {
                 status: 'failed',
-                failureCategory: 'unknown',
-                structuredError: jobError('submission_rejected'),
-                error: error.message,
+                failureCategory: error.failureCategory ?? 'unknown',
+                structuredError: rejectedStructuredError,
+                error: rejectedStructuredError!.message,
                 billedCostMicros: 0,
               }
             : {
@@ -7343,7 +7370,8 @@ export class Engine {
           undefined,
           {
             ...this.resultAttempt(row),
-            unverifiedSubmissionRejection: error instanceof SubmissionRejected,
+            unverifiedSubmissionRejection:
+              error instanceof SubmissionRejected && error.verifiedZeroBill !== true,
           },
         );
       }

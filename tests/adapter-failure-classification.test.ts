@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import { PGlite } from '@electric-sql/pglite';
+import type { Pool } from 'pg';
 import { describe, expect, it } from 'vitest';
 import { catalog } from '@media-router/catalog';
 import {
@@ -6,11 +9,16 @@ import {
   type GenerationArguments,
 } from '@media-router/contracts';
 import {
+  createEngine,
+  loadCoreMigrations,
   SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
-} from '../packages/engine/src/adapters.js';
+  type EngineCommercialHooks,
+  type ProviderAdapter,
+} from '@media-router/engine';
 import { normalizeJobError } from '../packages/engine/src/execution-telemetry.js';
+import { privateStorageFixture } from './helpers/private-storage.js';
 import { createBytePlusAdapter } from '../packages/engine/src/byteplus.js';
 import { createBytePlusVideoAdapter } from '../packages/engine/src/byteplus-video.js';
 import { createBytePlusTtsAdapter } from '../packages/engine/src/byteplus-tts.js';
@@ -1131,4 +1139,471 @@ describe('Remaining adapters: failure classification and billing safety', () => 
       verifiedZeroBill: true,
     });
   });
+});
+
+function createSerializedPglitePool(pg: PGlite): Pool {
+  let chain = Promise.resolve();
+  const runSerialized = async <T>(fn: () => Promise<T>): Promise<T> => {
+    const previous = chain;
+    let release!: () => void;
+    chain = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  };
+  const execute = async (text: string, values?: unknown[]) => {
+    if ((!values || values.length === 0) && text.includes(';')) {
+      const results = await pg.exec(text);
+      const last = results.at(-1);
+      return {
+        rows: last?.rows ?? [],
+        rowCount: last?.rows.length || last?.affectedRows || 0,
+      };
+    }
+    const res = await pg.query(text, values);
+    return {
+      rows: res.rows,
+      rowCount: res.rows.length || res.affectedRows || 0,
+    };
+  };
+  return {
+    query: (text: string, values?: unknown[]) => runSerialized(() => execute(text, values)),
+    connect: async () => {
+      let releaseLock: (() => void) | null = null;
+      const previous = chain;
+      chain = new Promise<void>((resolve) => {
+        releaseLock = resolve;
+      });
+      await previous;
+      let released = false;
+      return {
+        query: (text: string, values?: unknown[]) => execute(text, values),
+        release: () => {
+          if (!released) {
+            released = true;
+            releaseLock?.();
+          }
+        },
+      };
+    },
+    end: async () => {},
+  } as unknown as Pool;
+}
+
+function createFeeHooks(basisPoints = 500): EngineCommercialHooks {
+  const policyId = 'test-fee-policy';
+  const policyVersion = 1;
+  return {
+    hasActiveBillingHold: async () => false,
+    applyPlanFee(input, options, basePlan) {
+      const plan = basePlan(input, options);
+      if (plan.reservationMicros === null || (input.billing ?? 'managed') !== 'managed') {
+        return { plan, snapshot: null };
+      }
+      const feeOf = (value: number) =>
+        Number((BigInt(value) * BigInt(basisPoints) + 9999n) / 10000n);
+      const candidates = plan.candidates.map((candidate) => {
+        if (candidate.estimatedCostMicros === null) return candidate;
+        const nominalFeeEstimateMicros = feeOf(candidate.estimatedCostMicros);
+        return {
+          ...candidate,
+          billing: {
+            providerEstimateMicros: candidate.estimatedCostMicros,
+            nominalFeeEstimateMicros,
+            customerEstimateMicros: candidate.estimatedCostMicros + nominalFeeEstimateMicros,
+          },
+        };
+      });
+      const selected = candidates.find((c) => c.routeId === plan.selectedRouteId);
+      const eligible = [
+        ...(selected ? [selected] : []),
+        ...(input.routing?.fallback
+          ? candidates
+              .filter(
+                (c) => c.routeId !== plan.selectedRouteId && c.executable && c.reason === null,
+              )
+              .slice(0, 3)
+          : []),
+      ];
+      const reservationMicros = Math.max(
+        ...eligible.map((c) => c.billing?.customerEstimateMicros ?? 0),
+      );
+      return {
+        plan: { ...plan, candidates, reservationMicros },
+        snapshot: {
+          policy: { id: policyId, version: policyVersion },
+          service: 'smart',
+          appliedBasisPoints: basisPoints,
+        },
+      };
+    },
+    feePolicy: {
+      id: policyId,
+      version: policyVersion,
+      settleVerifiedCost(
+        snap,
+        { reservedMicros, customerCeilingMicros, evidence, expected, billableAttemptCount },
+      ) {
+        if (billableAttemptCount !== 1) return { status: 'review' };
+        for (const key of [
+          'attemptId',
+          'providerId',
+          'deploymentId',
+          'upstreamReference',
+        ] as const) {
+          if (evidence[key] !== expected[key]) return { status: 'pending' };
+        }
+        if (evidence.basis !== 'provider-billed-usd' && evidence.basis !== 'operator-audited') {
+          return { status: 'review' };
+        }
+        const providerCostMicros = Number(evidence.amountMicros);
+        const ceiling = Math.min(reservedMicros, customerCeilingMicros);
+        const nominalFeeMicros = Number(
+          (BigInt(providerCostMicros) * BigInt(snap.appliedBasisPoints) + 9999n) / 10000n,
+        );
+        const customerProviderDebitMicros = Math.min(providerCostMicros, ceiling);
+        const collectedFeeMicros = Math.min(
+          nominalFeeMicros,
+          Math.max(0, ceiling - customerProviderDebitMicros),
+        );
+        return {
+          status: 'settled',
+          statement: {
+            providerCostMicros,
+            customerProviderDebitMicros,
+            nominalFeeMicros,
+            collectedFeeMicros,
+            waivedFeeMicros: nominalFeeMicros - collectedFeeMicros,
+            operatorOverrunMicros: Math.max(0, providerCostMicros - customerProviderDebitMicros),
+            customerTotalMicros: customerProviderDebitMicros + collectedFeeMicros,
+            evidence: evidence as { readonly basis: string; readonly [key: string]: unknown },
+          },
+        };
+      },
+    },
+  };
+}
+
+describe('Engine integration: SubmissionRejected structuredError, verifiedZeroBill auto-release, and fee_admission safeFallback', () => {
+  it('wires classified SubmissionRejected metadata into structuredError + failure_category and auto-releases reserved funds', async () => {
+    const pg = new PGlite();
+    const pool = createSerializedPglitePool(pg);
+    const storage = privateStorageFixture();
+    const engine = createEngine({
+      pool,
+      vaultKey: 'ab'.repeat(32),
+      storage,
+      providerEnv: { BYTEPLUS_API_KEY: 'fixture-bp' },
+      providerFetch: async () =>
+        jsonResponse(
+          {
+            error: {
+              code: 'InvalidParameter',
+              param: 'aspect_ratio',
+              message: `Bad ratio ${SECRET_SENTINEL}`,
+            },
+          },
+          400,
+        ),
+      pollIntervalMs: 0,
+    });
+    try {
+      await engine.initialize();
+      const ws = `ws-sub-rej-${randomUUID().slice(0, 8)}`;
+      await engine.ensureWorkspace(ws, 10_000_000);
+      const job = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'sub-rej-1',
+        input: {
+          modelId: 'bytedance/seedance-2.5',
+          routeId: 'byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5',
+          operation: 'text-to-video',
+          routing: { fallback: false },
+          input: {
+            prompt: 'Calm river.',
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: '16:9',
+          },
+        },
+      });
+      await engine.workOnce();
+      const finalJob = await engine.getJob(ws, job.id);
+      expect(finalJob).toMatchObject({
+        status: 'failed',
+        settledMicros: 0,
+        structuredError: {
+          code: 'provider_invalid_input',
+          category: 'invalid_input',
+          providerCode: 'unsupported_aspect_ratio',
+          field: 'input.aspectRatio',
+          recovery: 'edit_request',
+          retryable: false,
+        },
+      });
+      assertNoLeak(finalJob);
+      const dbRow = (
+        await pool.query<{ failure_category: string }>(
+          'SELECT failure_category FROM mr_jobs WHERE id=$1',
+          [job.id],
+        )
+      ).rows[0];
+      expect(dbRow?.failure_category).toBe('invalid');
+      const balance = await engine.getBalance(ws);
+      expect(balance.availableMicros).toBe(10_000_000);
+      expect(balance.reservedMicros).toBe(0);
+    } finally {
+      await engine.close();
+      await pg.close();
+    }
+  }, 30_000);
+
+  it('auto-releases reserved funds on confirmed $0 poll failure and keeps credits held on ambiguous Replicate compute failure', async () => {
+    const pg = new PGlite();
+    const pool = createSerializedPglitePool(pg);
+    const storage = privateStorageFixture();
+    const engine = createEngine({
+      pool,
+      vaultKey: 'cd'.repeat(32),
+      storage,
+      providerEnv: { BYTEPLUS_API_KEY: 'fixture-bp', REPLICATE_API_TOKEN: 'fixture-rep' },
+      providerFetch: async (input, init) => {
+        const url = String(input);
+        if (url.includes('bytepluses.com') && init?.method === 'POST') {
+          return jsonResponse({ id: 'cgt-zero-1' });
+        }
+        if (url.includes('cgt-zero-1')) {
+          return jsonResponse({
+            status: 'failed',
+            error: {
+              code: 'RealPersonNotSupported',
+              message: `Face blocked ${SECRET_SENTINEL}`,
+            },
+          });
+        }
+        if (url.includes('api.replicate.com') && init?.method === 'POST') {
+          return jsonResponse({ id: 'rep-ambig-1' });
+        }
+        if (url.includes('rep-ambig-1')) {
+          return jsonResponse({
+            status: 'failed',
+            started_at: '2026-12-01T00:00:00Z',
+            error: `CUDA out of memory ${SECRET_SENTINEL}`,
+            metrics: { predict_time: 18.5 },
+          });
+        }
+        throw new Error(`Unexpected fetch ${url}`);
+      },
+      pollIntervalMs: 0,
+    });
+    try {
+      await engine.initialize();
+      const ws = `ws-poll-bill-${randomUUID().slice(0, 8)}`;
+      await engine.ensureWorkspace(ws, 20_000_000);
+
+      // 1. Confirmed $0 BytePlus policy failure releases 100% hold immediately
+      const bpJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'poll-bp-zero',
+        input: {
+          modelId: 'bytedance/seedance-2.5',
+          routeId: 'byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5',
+          operation: 'text-to-video',
+          routing: { fallback: false },
+          input: { prompt: 'Portrait.', resolution: '720p', duration: 5, aspectRatio: '16:9' },
+        },
+      });
+      await engine.workOnce(); // submit
+      await engine.workOnce(); // poll failed
+      const bpFinal = await engine.getJob(ws, bpJob.id);
+      expect(bpFinal).toMatchObject({
+        status: 'failed',
+        settledMicros: 0,
+        structuredError: {
+          code: 'provider_policy_rejected',
+          category: 'policy',
+          providerCode: 'real_human_face_restricted',
+        },
+      });
+      assertNoLeak(bpFinal);
+      expect((await engine.getBalance(ws)).reservedMicros).toBe(0);
+
+      // 2. Ambiguous Replicate failure (predict_time > 0) classifies as technical but KEEPS credits held!
+      const repJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'poll-rep-ambig',
+        input: {
+          modelId: 'bytedance/seedance-2.5',
+          routeId: 'replicate-undisclosed/bytedance-seedance-2.5',
+          operation: 'text-to-video',
+          routing: { fallback: false },
+          input: { prompt: 'Scene.', resolution: '720p', duration: 5, aspectRatio: '16:9' },
+        },
+      });
+      await engine.workOnce(); // submit
+      await engine.workOnce(); // poll failed
+      const repFinal = await engine.getJob(ws, repJob.id);
+      expect(repFinal).toMatchObject({
+        status: 'failed',
+        settledMicros: null,
+        structuredError: {
+          code: 'provider_failed',
+          category: 'technical',
+          providerCode: 'internal_error',
+        },
+      });
+      assertNoLeak(repFinal);
+      expect((await engine.getBalance(ws)).reservedMicros).toBe(repJob.reservedMicros);
+    } finally {
+      await engine.close();
+      await pg.close();
+    }
+  }, 30_000);
+
+  it('allows safeFallback under fee_admission ONLY when verifiedZeroBill === true and settles attempt 2 cleanly', async () => {
+    const pg = new PGlite();
+    const pool = createSerializedPglitePool(pg);
+    const storage = privateStorageFixture();
+    const mp4Bytes = Buffer.from([
+      0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02,
+      0x00, 0x69, 0x73, 0x6f, 0x6d, 0x69, 0x73, 0x6f, 0x32,
+    ]);
+
+    let mode: 'unverified' | 'verified' = 'unverified';
+    const primaryAdapter: ProviderAdapter = {
+      id: 'byteplus',
+      isConfigured: (route) => route.adapter === 'byteplus',
+      submit: async () => {
+        if (mode === 'unverified') {
+          throw new SubmissionRejected('Legacy rejection without zero-bill proof.');
+        }
+        throw new SubmissionRejected('BytePlus rate limited (HTTP 429).', {
+          failureCategory: 'technical',
+          providerCode: 'provider_rate_limited',
+          verifiedZeroBill: true,
+        });
+      },
+      poll: async () => ({ status: 'failed', billedCostMicros: null }),
+    };
+    const fallbackAdapter: ProviderAdapter = {
+      id: 'fal',
+      isConfigured: (route) => route.adapter === 'fal',
+      submit: async () => ({ upstreamId: 'fal-fb-1' }),
+      poll: async (ctx) => ({
+        status: 'succeeded',
+        billedCostMicros: 500_000,
+        outputs: [
+          {
+            url: 'https://fal-output.example.com/ok.mp4',
+            mediaType: 'video/mp4',
+            fidelity: 'unverified',
+          },
+        ],
+        ...(ctx.costEvidenceScope
+          ? {
+              costEvidence: {
+                workspaceId: ctx.costEvidenceScope.workspaceId,
+                jobId: ctx.costEvidenceScope.jobId,
+                routeId: ctx.costEvidenceScope.routeId,
+                credentialIdentity: ctx.costEvidenceScope.credentialIdentity,
+                evidence: {
+                  attemptId: ctx.costEvidenceScope.attemptId,
+                  providerId: ctx.costEvidenceScope.providerId,
+                  deploymentId: ctx.costEvidenceScope.deploymentId,
+                  upstreamReference: ctx.costEvidenceScope.upstreamReference,
+                  reference: 'fal-fb-evidence-1',
+                  basis: 'provider-billed-usd',
+                  currency: 'USD',
+                  amountMicros: 500_000,
+                },
+              },
+            }
+          : {}),
+      }),
+    };
+
+    const engine = createEngine({
+      pool,
+      vaultKey: 'ef'.repeat(32),
+      storage,
+      adapters: [primaryAdapter, fallbackAdapter],
+      commercialHooks: createFeeHooks(500),
+      migrationProvider: async () => [
+        ...(await loadCoreMigrations()),
+        {
+          name: '999-test-fee-columns.sql',
+          sql: 'ALTER TABLE mr_jobs ADD COLUMN IF NOT EXISTS fee_admission jsonb, ADD COLUMN IF NOT EXISTS fee_settlement jsonb, ADD COLUMN IF NOT EXISTS fee_cost_evidence jsonb;',
+        },
+      ],
+      delivery: {
+        download: async () => mp4Bytes,
+      },
+      pollIntervalMs: 0,
+    });
+
+    try {
+      await engine.initialize();
+      const ws = `ws-fee-fb-${randomUUID().slice(0, 8)}`;
+      await engine.ensureWorkspace(ws, 20_000_000);
+
+      // 1. Legacy unverified SubmissionRejected MUST NOT fall back under fee_admission
+      mode = 'unverified';
+      const unverifiedJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'fee-fb-unverified',
+        input: {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'text-to-video',
+          routing: { fallback: true, preference: 'cost' },
+          input: { prompt: 'Ocean.', resolution: '720p', duration: 5, aspectRatio: '16:9' },
+        },
+      });
+      await engine.workOnce();
+      const unverifiedFinal = await engine.getJob(ws, unverifiedJob.id);
+      expect(unverifiedFinal).toMatchObject({
+        status: 'failed',
+        attemptCount: 1,
+        structuredError: { code: 'submission_rejected' },
+      });
+
+      // 2. Verified zero-bill SubmissionRejected ALLOWS safeFallback under fee_admission and settles attempt 2!
+      mode = 'verified';
+      const verifiedJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'fee-fb-verified',
+        input: {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'text-to-video',
+          routing: { fallback: true, preference: 'cost' },
+          input: { prompt: 'Ocean.', resolution: '720p', duration: 5, aspectRatio: '16:9' },
+        },
+      });
+      // Tick 1: attempt 1 (byteplus) rejects with verifiedZeroBill=true -> safeFallback queues attempt 2 (fal)
+      await engine.workOnce();
+      const queuedFallback = await engine.getJob(ws, verifiedJob.id);
+      expect(queuedFallback.status).toBe('queued');
+      expect(queuedFallback.routeId).not.toBe(verifiedJob.routeId);
+
+      // Tick 2: submit attempt 2 (fal); Tick 3: poll succeeded + settle; Tick 4: deliver receipt
+      await engine.workOnce();
+      await engine.workOnce();
+      await engine.workOnce();
+      const verifiedFinal = await engine.getJob(ws, verifiedJob.id);
+      expect(verifiedFinal).toMatchObject({
+        status: 'succeeded',
+        deliveryStatus: 'available',
+        attemptCount: 2,
+        settledMicros: 525_000, // 500_000 + 5% fee (25_000)
+      });
+      expect(verifiedFinal.settledMicros).toBeLessThanOrEqual(verifiedJob.reservedMicros);
+    } finally {
+      await engine.close();
+      await pg.close();
+    }
+  }, 30_000);
 });
