@@ -241,7 +241,31 @@ const result = await runFeatureExample({
 
 ## MCP request bodies and parity
 
-POST JSON-RPC to `/mcp` (or `/mcp/readonly` for zero-auth public discovery and `read`-scoped queries) using the configured OpenGen token or authorized workspace OAuth grant. Include `Content-Type: application/json`; standard MCP clients send `Accept: application/json, text/event-stream`, and default `curl`/`fetch` headers (`Accept: */*`, `Accept: application/json`, or omitted `Accept`) are also accepted without `406 Not Acceptable` (returning JSON by default unless SSE progress is explicitly requested). A standard MCP client initializes first; the existing onboarding guide owns client setup. Raw initialization body:
+POST JSON-RPC to `/mcp` (or `/mcp/readonly` for zero-auth public discovery and `read`-scoped queries) using the configured OpenGen token or authorized workspace OAuth grant. Include `Content-Type: application/json`; standard MCP clients send `Accept: application/json, text/event-stream`, and default `curl`/`fetch` headers (`Accept: */*`, `Accept: application/json`, or omitted `Accept`) are also accepted without `406 Not Acceptable` (returning JSON by default unless SSE progress is explicitly requested).
+
+Both `/mcp` and `/mcp/readonly` are dual-era stateless endpoints:
+
+- **Modern MCP `2026-07-28`:** Send `MCP-Protocol-Version: 2026-07-28`, `Mcp-Method: <jsonrpc-method>`, and (for named operations such as `tools/call`) `Mcp-Name: <name>` together with the per-request `params._meta` envelope (`io.modelcontextprotocol/protocolVersion`, `io.modelcontextprotocol/clientInfo`, `io.modelcontextprotocol/clientCapabilities`). Clients discover server capabilities with `server/discover` or call methods directly without a session handshake.
+- **Legacy MCP `2025-11-25`–`2024-10-07`:** Clients without the `2026-07-28` envelope continue to work unchanged using the standard `initialize` handshake and optional `MCP-Protocol-Version` header.
+
+Modern `2026-07-28` `server/discover` body (with `MCP-Protocol-Version: 2026-07-28` and `Mcp-Method: server/discover`):
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "server/discover",
+  "params": {
+    "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": { "name": "private-http-example", "version": "1" },
+      "io.modelcontextprotocol/clientCapabilities": {}
+    }
+  }
+}
+```
+
+Legacy `2025`-era `initialize` body (still supported for backwards compatibility):
 
 ```json
 {
@@ -249,14 +273,14 @@ POST JSON-RPC to `/mcp` (or `/mcp/readonly` for zero-auth public discovery and `
   "id": 1,
   "method": "initialize",
   "params": {
-    "protocolVersion": "2025-03-26",
+    "protocolVersion": "2025-11-25",
     "capabilities": {},
     "clientInfo": { "name": "private-http-example", "version": "1" }
   }
 }
 ```
 
-Inspect the exact model schema, regional routes, privacy disclosures, and published pricing through `get_model`:
+Inspect the exact model schema, regional routes, privacy disclosures, and published pricing through `get_model` (on `2026-07-28`, include `MCP-Protocol-Version: 2026-07-28`, `Mcp-Method: tools/call`, `Mcp-Name: get_model`, and the `params._meta` envelope; on legacy `2025`-era clients, send the bare `params` below):
 
 ```json
 {
