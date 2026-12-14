@@ -9,7 +9,7 @@ export interface PlaygroundPromptPrefill {
   modelId: string;
   operation?: Operation;
   prompt: string;
-  settings?: { routeId: string; resolution: string; duration?: number; audio?: boolean };
+  settings?: { routeId: string; resolution?: string; duration?: number; audio?: boolean };
 }
 
 // Only these public sample controls may accompany a prompt. Never carry
@@ -17,7 +17,9 @@ export interface PlaygroundPromptPrefill {
 function sampleSettings(value: unknown): PlaygroundPromptPrefill['settings'] {
   if (!value || typeof value !== 'object') return;
   const { routeId, resolution, duration, audio } = value as Record<string, unknown>;
-  if (typeof routeId !== 'string' || typeof resolution !== 'string') return;
+  if (typeof routeId !== 'string') return;
+  if (resolution === undefined) return { routeId }; // Speech uses the prompt alone.
+  if (typeof resolution !== 'string') return;
   return {
     routeId,
     resolution,

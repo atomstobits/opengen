@@ -294,13 +294,10 @@ for (const viewport of [
       await page.getByRole('menuitem', { name: 'Sign out', exact: true }).click();
       await expect.poll(() => signOutCalls).toBe(1);
       await expect(page.getByTestId('header-balance')).toHaveCount(0);
-      await expect(
-        page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', {
-          name: 'Sign in',
-          exact: true,
-        }),
-      ).toBeVisible();
       await expect(page.locator('.hero')).toBeVisible();
+      const homeNav = page.getByRole('navigation', { name: 'Main navigation' });
+      if (viewport.name === 'phone') await homeNav.getByLabel('Navigation menu').click();
+      await expect(homeNav.getByRole('link', { name: 'Sign in', exact: true })).toBeVisible();
     });
   });
 }

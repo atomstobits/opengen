@@ -7,6 +7,7 @@ import { usePublicOrigin } from './public-origin';
 import { playgroundHref } from './links';
 import { writePlaygroundPrefill } from './playground-prefill';
 import { formatUsdMicros } from './route-pricing-comparison';
+import { homePriceInput } from './home-price-input';
 import type { HomeModel, HomeRate } from './home-price-data';
 import styles from './home-price-comparison.module.css';
 
@@ -164,7 +165,7 @@ function Field({
   value,
   onChange,
 }: {
-  label: string;
+  label: 'Resolution' | 'Duration' | 'Text length';
   options: string[];
   value: string;
   onChange: (v: string) => void;
@@ -181,7 +182,9 @@ function Field({
         strokeWidth="1.7"
         strokeLinecap="round"
       >
-        {label === 'Resolution' ? (
+        {label === 'Text length' ? (
+          <path d="M5 6V4h14v2M12 4v16M8 20h8" />
+        ) : label === 'Resolution' ? (
           <path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5" />
         ) : (
           <>
@@ -193,8 +196,9 @@ function Field({
       <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
         {options.map((v) => (
           <option key={v} value={v}>
-            {v}
-            {label === 'Duration' ? ' sec' : ''}
+            {label === 'Text length'
+              ? Number(v).toLocaleString('en-US') + ' chars'
+              : v + (label === 'Duration' ? ' sec' : '')}
           </option>
         ))}
       </select>
@@ -218,12 +222,24 @@ export function HomePriceComparison({ models }: { models: HomeModel[] }) {
   const origin = usePublicOrigin();
   const preset = model?.presets[index];
   if (!model || !preset) return null;
-  const input = { ...model.sample, resolution: preset.resolution, duration: preset.duration };
-  const rates = preset.quotes.map(([i, hold]) => ({ ...model.rates[i]!, hold }));
+  const input = homePriceInput(model.sample, preset);
+  const rates = preset.quotes.map(([i, estimate]) => ({ ...model.rates[i]!, estimate }));
   const { id: modelId, operation } = model;
   const video = operation === 'text-to-video';
+  const audio = operation === 'text-to-speech';
+  const perSecond = audio && model.unit === 'output-second';
+  const unit =
+    model.unit === 'character-1k' ? '1k chars' : model.unit === 'image' ? 'image' : 'sec';
+  const quantity = preset.characters
+    ? preset.characters.toLocaleString('en-US') + ' chars'
+    : perSecond
+      ? 'output sec'
+      : video
+        ? preset.duration + 's clip'
+        : 'image';
   const cheapest = rates[0]!;
   const rate = rates.find((r) => r.id === pin) ?? cheapest;
+  const listOnly = rate.estimate === null;
   const high = rates.reduce((a, b) => ((b.list ?? -1) > (a.list ?? -1) ? b : a));
   const savings =
     high.list && rate.list !== null ? Math.round(100 * (1 - rate.list / high.list)) : 0;
@@ -232,9 +248,12 @@ export function HomePriceComparison({ models }: { models: HomeModel[] }) {
     null,
     2,
   );
-  const snippet =
-    panel === 'MCP prompt'
-      ? `Use OpenGen at ${origin}/mcp/readonly. Call estimate_cost with this request. Keep the exact model and route. Show the published rate and estimated hold separately. Do not generate or spend.\n\n${request}`
+  const snippet = listOnly
+    ? panel === 'MCP prompt'
+      ? `Use OpenGen at ${origin}/mcp/readonly. Call get_model with ${JSON.stringify({ id: modelId, operation })}. Show the published rates and explain their units. Do not generate or spend.`
+      : `curl '${origin}/v1/models/${modelId}?operation=${operation}'`
+    : panel === 'MCP prompt'
+      ? `Use OpenGen at ${origin}/mcp/readonly. Call estimate_cost with this request. Keep the exact model and route. Show the published rate and estimated cost separately. Do not generate or spend.\n\n${request}`
       : `curl '${origin}/v1/pricing/estimate' -H 'Content-Type: application/json' --data-binary @- <<'JSON'\n${request}\nJSON`;
   function show(next: typeof panel) {
     setPanel(next);
@@ -245,11 +264,11 @@ export function HomePriceComparison({ models }: { models: HomeModel[] }) {
     setIndex(option);
     setPin(undefined);
   }
-  const sizes = [...new Set(model.presets.map((p) => p.resolution))];
+  const sizes = [...new Set(model.presets.flatMap((p) => (p.resolution ? [p.resolution] : [])))];
   const lengths = model.presets
     .filter((p) => p.resolution === input.resolution)
     .map((p) => String(p.duration));
-  const unit = video ? 'sec' : 'image';
+
   return (
     <section id="compare" aria-labelledby="compare-title" className={styles.panel}>
       <div className={styles.toolbar}>
@@ -269,7 +288,7 @@ export function HomePriceComparison({ models }: { models: HomeModel[] }) {
           Compare prices
         </h2>
         <div className={styles.tabs}>
-          {(['text-to-video', 'text-to-image'] as const).map((op) => {
+          {(['text-to-video', 'text-to-image', 'text-to-speech'] as const).map((op) => {
             const first = models.find((m) => m.operation === op);
             return (
               first && (
@@ -294,6 +313,12 @@ export function HomePriceComparison({ models }: { models: HomeModel[] }) {
                         <rect x="2" y="5" width="14" height="14" rx="2" />
                         <path d="m16 10 6-4v12l-6-4" />
                       </>
+                    ) : op === 'text-to-speech' ? (
+                      <path
+                        d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"
+                        strokeLinecap="round"
+                        strokeWidth="2"
+                      />
                     ) : (
                       <>
                         <rect x="3" y="3" width="18" height="18" rx="2" />
@@ -302,48 +327,68 @@ export function HomePriceComparison({ models }: { models: HomeModel[] }) {
                       </>
                     )}
                   </svg>
-                  {op === 'text-to-video' ? 'Video' : 'Image'}
+                  {op === 'text-to-video' ? 'Video' : op === 'text-to-image' ? 'Image' : 'Audio'}
                 </button>
               )
             );
           })}
         </div>
-        <div className={styles.fields}>
+        <div className={styles.fields} data-audio={audio}>
           <ModelSelect
             model={model}
             options={models.filter((m) => m.operation === operation)}
             onChange={change}
           />
-          <Field
-            label="Resolution"
-            value={input.resolution}
-            options={sizes}
-            onChange={(v) => {
-              const match = model.presets.findIndex(
-                (p) => p.resolution === v && p.duration === input.duration,
-              );
-              change(
-                model,
-                match >= 0 ? match : model.presets.findIndex((p) => p.resolution === v),
-              );
-            }}
-          />
-          {video ? (
-            <Field
-              label="Duration"
-              value={String(input.duration)}
-              options={lengths}
-              onChange={(v) =>
-                change(
-                  model,
-                  model.presets.findIndex(
-                    (p) => p.resolution === input.resolution && String(p.duration) === v,
-                  ),
-                )
-              }
-            />
+          {audio ? (
+            perSecond ? (
+              <span className={styles.field}>Per output second</span>
+            ) : (
+              <Field
+                label="Text length"
+                value={String(preset.characters)}
+                options={model.presets.map((p) => String(p.characters))}
+                onChange={(v) =>
+                  change(
+                    model,
+                    model.presets.findIndex((p) => String(p.characters) === v),
+                  )
+                }
+              />
+            )
           ) : (
-            <span className={styles.field}>1 image</span>
+            <>
+              <Field
+                label="Resolution"
+                value={preset.resolution!}
+                options={sizes}
+                onChange={(v) => {
+                  const match = model.presets.findIndex(
+                    (p) => p.resolution === v && p.duration === input.duration,
+                  );
+                  change(
+                    model,
+                    match >= 0 ? match : model.presets.findIndex((p) => p.resolution === v),
+                  );
+                }}
+              />
+              {video ? (
+                <Field
+                  label="Duration"
+                  value={String(input.duration)}
+                  options={lengths}
+                  onChange={(v) =>
+                    change(
+                      model,
+                      model.presets.findIndex(
+                        (p) => p.resolution === input.resolution && String(p.duration) === v,
+                      ),
+                    )
+                  }
+                />
+              ) : (
+                <span className={styles.field}>1 image</span>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -352,18 +397,20 @@ export function HomePriceComparison({ models }: { models: HomeModel[] }) {
           <div className={styles.labels}>
             <span>Provider</span>
             <span>List / {unit}</span>
-            <button onClick={() => show('Price sources')}>Est. hold ⓘ</button>
+            <button onClick={() => show('Price sources')}>
+              {perSecond ? 'Billing' : 'Est. cost'} ⓘ
+            </button>
           </div>
           {rates.map((r) => (
             <button
               key={r.id}
               type="button"
-              aria-pressed={r.id === rate.id}
+              aria-pressed={r.estimate !== null && r.id === rate.id}
               className={styles.row}
               aria-label={
-                r.hold === null ? 'About ' + r.label + ' list pricing' : 'Select ' + r.label
+                r.estimate === null ? 'About ' + r.label + ' list pricing' : 'Select ' + r.label
               }
-              onClick={() => (r.hold === null ? show('Price sources') : setPin(r.id))}
+              onClick={() => (r.estimate === null ? show('Price sources') : setPin(r.id))}
             >
               <span className={styles.provider}>
                 <i />
@@ -374,10 +421,12 @@ export function HomePriceComparison({ models }: { models: HomeModel[] }) {
                 </span>
               </span>
               <span>{listPrice(r)}</span>
-              {r.hold === null ? (
+              {r.estimate === null ? (
                 <small>List only ⓘ</small>
+              ) : perSecond ? (
+                <span>By duration</span>
               ) : (
-                <strong>{formatUsdMicros(r.hold)}</strong>
+                <strong>{formatUsdMicros(r.estimate)}</strong>
               )}
             </button>
           ))}
@@ -386,7 +435,11 @@ export function HomePriceComparison({ models }: { models: HomeModel[] }) {
           <div className={styles.summary} aria-live="polite" aria-atomic="true">
             <div>
               <span>
-                {rate.hold === cheapest.hold ? 'Lowest estimated hold' : 'Estimated hold'}
+                {perSecond || listOnly
+                  ? 'Published rate'
+                  : rate.estimate === cheapest.estimate
+                    ? 'Lowest estimate'
+                    : 'Estimated cost'}
               </span>
               <b>
                 <ProviderIcon providerId={rate.provider} size={15} />
@@ -394,11 +447,17 @@ export function HomePriceComparison({ models }: { models: HomeModel[] }) {
               </b>
             </div>
             <strong>
-              {formatUsdMicros(rate.hold!)}{' '}
-              <small>/ {video ? input.duration + 's clip' : 'image'}</small>
+              {perSecond || rate.estimate === null
+                ? listPrice(rate)
+                : formatUsdMicros(rate.estimate)}{' '}
+              <small>/ {listOnly ? unit : quantity}</small>
             </strong>
             <p>
-              {savings > 0 ? (
+              {listOnly ? (
+                'Comparison only. Generation is unavailable on OpenGen.'
+              ) : perSecond ? (
+                'Billed by actual output duration.'
+              ) : savings > 0 ? (
                 <>
                   <b>≈{savings}% lower</b> list rate than {high.label}
                 </>
@@ -409,25 +468,31 @@ export function HomePriceComparison({ models }: { models: HomeModel[] }) {
               )}
             </p>
           </div>
-          <a
-            className={styles.try}
-            href={playgroundHref(modelId, rate.id, operation)}
-            onClick={() =>
-              writePlaygroundPrefill({
-                modelId,
-                operation,
-                prompt: input.prompt,
-                settings: {
-                  routeId: rate.id,
-                  resolution: input.resolution,
-                  duration: input.duration,
-                  audio: input.audio,
-                },
-              })
-            }
-          >
-            Try in Playground <Icon name="arrow" size={17} />
-          </a>
+          {listOnly ? (
+            <a className={styles.try} href={model.href}>
+              View model <Icon name="arrow" size={17} />
+            </a>
+          ) : (
+            <a
+              className={styles.try}
+              href={playgroundHref(modelId, rate.id, operation)}
+              onClick={() =>
+                writePlaygroundPrefill({
+                  modelId,
+                  operation,
+                  prompt: input.prompt,
+                  settings: {
+                    routeId: rate.id,
+                    resolution: input.resolution,
+                    duration: preset.duration,
+                    audio: input.audio,
+                  },
+                })
+              }
+            >
+              Try in Playground <Icon name="arrow" size={17} />
+            </a>
+          )}
           <div className={styles.actions}>
             <button onClick={() => show('MCP prompt')}>
               <McpIcon size={16} />
@@ -441,7 +506,14 @@ export function HomePriceComparison({ models }: { models: HomeModel[] }) {
         </div>
       </div>
       <div className={styles.footer}>
-        <span>Sample {operation} estimates · Final charges may be lower.</span>
+        <span>
+          {listOnly
+            ? 'Published pricing only'
+            : perSecond
+              ? 'Sample audio rates'
+              : 'Sample ' + operation + ' estimates'}{' '}
+          · Final charges depend on usage.
+        </span>
         <div>
           <a href={model.href}>
             Detailed pricing <Icon name="external" size={14} />
@@ -467,14 +539,30 @@ export function HomePriceComparison({ models }: { models: HomeModel[] }) {
             </button>
           </div>
           <p>
-            {model.name} · {input.resolution} · {video ? input.duration + 's' : '1 image'} ·{' '}
-            {input.aspectRatio}
-            {input.audio !== undefined && (input.audio ? ' · Audio on' : ' · Audio off')}
+            {model.name} ·{' '}
+            {audio
+              ? perSecond
+                ? 'Per output second'
+                : quantity
+              : [
+                  input.resolution,
+                  quantity,
+                  input.aspectRatio,
+                  input.audio === undefined ? undefined : input.audio ? 'Audio on' : 'Audio off',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
           </p>
           {panel === 'Price sources' ? (
             <>
               <p>
-                A hold reserves credit for this sample request. The final charge depends on usage.
+                {preset.characters
+                  ? 'List rates are per 1,000 characters. Estimates use a sample English script and include provider rounding. Billable character counts vary by language and provider.'
+                  : perSecond
+                    ? modelId === 'openai/gpt-4o-mini-tts'
+                      ? 'The per-second rate is an approximation. This provider bills by input and output tokens.'
+                      : 'The final cost depends on generated audio duration. The script length does not set a fixed duration.'
+                    : 'The final charge depends on usage.'}{' '}
                 List-only routes have no managed estimate for these inputs. Estimates use catalog
                 rates and do not check live credentials.
               </p>
@@ -498,7 +586,10 @@ export function HomePriceComparison({ models }: { models: HomeModel[] }) {
             </>
           ) : (
             <>
-              <p>Estimate via {rate.label}. This request does not start a generation.</p>
+              <p>
+                {listOnly ? 'Look up published pricing' : 'Estimate via ' + rate.label}. This
+                request does not start a generation.
+              </p>
               <pre>
                 <code>{snippet}</code>
               </pre>

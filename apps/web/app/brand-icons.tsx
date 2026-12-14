@@ -17,6 +17,7 @@ const AGENT_ICON_FILES: Record<string, string> = {
 
 const PROVIDER_ICON_FILES: Record<string, string> = {
   alibaba: '/provider-icons/alibaba.svg',
+  elevenlabs: '/provider-icons/elevenlabs.svg',
   bytedance: '/provider-icons/bytedance.svg',
   byteplus: '/provider-icons/byteplus.svg',
   kling: '/provider-icons/kling.svg',
