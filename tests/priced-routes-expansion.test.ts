@@ -682,3 +682,331 @@ describe('Milestone 2 — All 16 remaining Pika routes (10 video + 6 image)', ()
     }
   });
 });
+
+describe('Milestone 3 — All 17 remaining Runway routes (11 video + 6 image)', () => {
+  it('configures every active Runway route with zero unimplemented routes left on runway-undisclosed', () => {
+    const rwRoutes = catalog.routes.filter(
+      (r) => r.deploymentId === 'runway-undisclosed' && r.status !== 'retired',
+    );
+    expect(rwRoutes.filter((r) => r.adapter === null)).toHaveLength(0);
+    const adapter = createRunwayAdapter({ env: { RUNWAYML_API_SECRET: 'rw-test' } });
+    const deployment = catalog.deployments.find((d) => d.id === 'runway-undisclosed')!;
+    for (const route of rwRoutes) {
+      expect(adapter.isConfigured(route, deployment), `expected configured: ${route.id}`).toBe(true);
+    }
+  });
+
+  it('executes all 6 Runway image models via /v1/text_to_image with multi-image poll and exact credit quotes', async () => {
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const adapter = createRunwayAdapter({
+      env: { RUNWAYML_API_SECRET: 'rw-test' },
+      fetch: async (url, init) => {
+        if (init?.method === 'POST') {
+          calls.push({ url: String(url), body: JSON.parse(String(init.body)) });
+          return jsonResponse({ id: `rw-img-${calls.length}` });
+        }
+        return jsonResponse({
+          status: 'SUCCEEDED',
+          output: [
+            'https://dnznrvs05pmza.cloudfront.net/img-1.png',
+            'https://dnznrvs05pmza.cloudfront.net/img-2.png',
+          ],
+        });
+      },
+    });
+
+    // Multi-output GPT Image 2.5 Sunburst edit (2K high 16:9 + 2 refs × 2 outputs = (6 + 2) * 2 = 16 credits = $0.16)
+    const gptCtx = makeCtx('runway-undisclosed/openai-gpt-image-2.5-sunburst', {
+      modelId: 'openai/gpt-image-2.5-sunburst',
+      operation: 'image-edit',
+      routeId: 'runway-undisclosed/openai-gpt-image-2.5-sunburst',
+      billing: 'managed',
+      input: {
+        prompt: 'Add sunset reflections across the glass facade',
+        resolution: '2K',
+        aspectRatio: '16:9',
+        quality: 'high',
+        count: 2,
+        references: [
+          { type: 'image', asset: IMAGE_ASSET },
+          { type: 'image', asset: { url: 'https://assets.example.com/ref2.png' } },
+        ],
+      },
+    });
+    expect(adapter.preflight(gptCtx)).toBeNull();
+    const gptPlan = planGeneration(gptCtx.input, { executableRouteIds: [gptCtx.route.id] });
+    expect(gptPlan.reservationMicros).toBe(160_000);
+    expect(listedPriceFallbackQuote(gptCtx.route, gptCtx.input)?.amountMicros).toBe(160_000);
+    const gptSub = await adapter.submit(gptCtx);
+    expect(calls[0]!.url).toBe('https://api.dev.runwayml.com/v1/text_to_image');
+    expect(calls[0]!.body).toMatchObject({
+      model: 'gpt_image_2_5_sunburst',
+      ratio: '2560:1440',
+      quality: 'high',
+      outputCount: 2,
+      referenceImages: [{ uri: IMAGE_ASSET.url }, { uri: 'https://assets.example.com/ref2.png' }],
+    });
+    const gptPoll = await adapter.poll({ ...gptCtx, upstreamId: gptSub.upstreamId! });
+    expect(gptPoll.status).toBe('succeeded');
+    expect(gptPoll.outputs).toHaveLength(2);
+    expect(gptPoll.outputs?.[0]?.mediaType).toBe('image/png');
+
+    // Remaining 5 Runway image models
+    const cases: Array<{ routeId: string; req: GenerateInput; expectedMicros: number; bodyMatch: Record<string, unknown> }> = [
+      {
+        routeId: 'runway-undisclosed/openai-gpt-image-2.5-flare',
+        req: {
+          modelId: 'openai/gpt-image-2.5-flare',
+          operation: 'text-to-image',
+          routeId: 'runway-undisclosed/openai-gpt-image-2.5-flare',
+          billing: 'managed',
+          input: { prompt: 'Studio ceramic vase', resolution: '1K', aspectRatio: '1:1', quality: 'medium' },
+        },
+        expectedMicros: 30_000, // 3 credits
+        bodyMatch: { model: 'gpt_image_2_5_flare', ratio: '1920:1920', quality: 'medium' },
+      },
+      {
+        routeId: 'runway-undisclosed/openai-gpt-image-2',
+        req: {
+          modelId: 'openai/gpt-image-2',
+          operation: 'text-to-image',
+          routeId: 'runway-undisclosed/openai-gpt-image-2',
+          billing: 'managed',
+          input: { prompt: 'Minimal poster', resolution: '4K', aspectRatio: '16:9', quality: 'high' },
+        },
+        expectedMicros: 410_000, // 41 credits
+        bodyMatch: { model: 'gpt_image_2', ratio: '3840:2160', quality: 'high' },
+      },
+      {
+        routeId: 'runway-undisclosed/google-nano-banana-2.1',
+        req: {
+          modelId: 'google/nano-banana-2.1',
+          operation: 'text-to-image',
+          routeId: 'runway-undisclosed/google-nano-banana-2.1',
+          billing: 'managed',
+          input: { prompt: 'Botanical watercolor', resolution: '2K', aspectRatio: '16:9', thinkingLevel: 'high' },
+        },
+        expectedMicros: 60_000, // 6 credits
+        bodyMatch: { model: 'nano_banana_2.1', ratio: '2752:1536', thinkingLevel: 'high' },
+      },
+      {
+        routeId: 'runway-undisclosed/xai-grok-imagine-image-2.0',
+        req: {
+          modelId: 'xai/grok-imagine-image-2.0',
+          operation: 'image-edit',
+          routeId: 'runway-undisclosed/xai-grok-imagine-image-2.0',
+          billing: 'managed',
+          input: {
+            prompt: 'Convert to silver gelatin photograph',
+            resolution: '1K',
+            aspectRatio: '1:1',
+            quality: 'medium',
+            references: [{ type: 'image', asset: IMAGE_ASSET }],
+          },
+        },
+        expectedMicros: 70_000, // 6 + 1 ref credit
+        bodyMatch: { model: 'grok_imagine_image_2', ratio: '1024:1024', quality: 'medium', edit: true },
+      },
+      {
+        routeId: 'runway-undisclosed/bytedance-seedream-5.0-pro',
+        req: {
+          modelId: 'bytedance/seedream-5.0-pro',
+          operation: 'text-to-image',
+          routeId: 'runway-undisclosed/bytedance-seedream-5.0-pro',
+          billing: 'managed',
+          input: { prompt: 'Alpine cabin at dusk', resolution: '2K', aspectRatio: '16:9', outputFormat: 'jpeg' },
+        },
+        expectedMicros: 90_000, // 9 credits
+        bodyMatch: { model: 'seedream5_pro', ratio: '2720:1530', outputFormat: 'jpeg' },
+      },
+    ];
+    for (const c of cases) {
+      const ctx = makeCtx(c.routeId, c.req);
+      expect(adapter.preflight(ctx), `preflight failed for ${c.routeId}`).toBeNull();
+      const plan = planGeneration(ctx.input, { executableRouteIds: [ctx.route.id] });
+      expect(plan.reservationMicros).toBe(c.expectedMicros);
+      await adapter.submit(ctx);
+      expect(calls.at(-1)!.url).toBe('https://api.dev.runwayml.com/v1/text_to_image');
+      expect(calls.at(-1)!.body).toMatchObject(c.bodyMatch);
+    }
+  });
+
+  it('executes all 11 new Runway video models across text_to_video, image_to_video, and video_to_video', async () => {
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const adapter = createRunwayAdapter({
+      env: { RUNWAYML_API_SECRET: 'rw-test' },
+      fetch: async (url, init) => {
+        calls.push({ url: String(url), body: JSON.parse(String(init?.body)) });
+        return jsonResponse({ id: `rw-vid-${calls.length}` });
+      },
+    });
+
+    const cases: Array<{
+      routeId: string;
+      req: GenerateInput;
+      endpoint: string;
+      bodyMatch: Record<string, unknown>;
+    }> = [
+      {
+        routeId: 'runway-undisclosed/bytedance-seedance-2.0',
+        req: {
+          modelId: 'bytedance/seedance-2.0',
+          operation: 'reference-to-video',
+          routeId: 'runway-undisclosed/bytedance-seedance-2.0',
+          billing: 'managed',
+          input: {
+            prompt: 'Tracking shot along harbor pier',
+            resolution: '1080p',
+            duration: 5,
+            aspectRatio: '16:9',
+            references: [{ type: 'image', asset: IMAGE_ASSET }],
+          },
+        },
+        endpoint: 'text_to_video',
+        bodyMatch: { model: 'seedance2', ratio: '1920:1080', duration: 5, references: [{ uri: IMAGE_ASSET.url }] },
+      },
+      {
+        routeId: 'runway-undisclosed/bytedance-seedance-2.0-fast',
+        req: {
+          modelId: 'bytedance/seedance-2.0-fast',
+          operation: 'text-to-video',
+          routeId: 'runway-undisclosed/bytedance-seedance-2.0-fast',
+          billing: 'managed',
+          input: { prompt: 'Desert canyon flyover', resolution: '720p', duration: 5 },
+        },
+        endpoint: 'text_to_video',
+        bodyMatch: { model: 'seedance2_fast', ratio: '1280:720', duration: 5 },
+      },
+      {
+        routeId: 'runway-undisclosed/bytedance-seedance-2.0-mini',
+        req: {
+          modelId: 'bytedance/seedance-2.0-mini',
+          operation: 'image-to-video',
+          routeId: 'runway-undisclosed/bytedance-seedance-2.0-mini',
+          billing: 'managed',
+          input: { prompt: 'Soft breeze through grass', resolution: '480p', duration: 4, firstFrame: IMAGE_ASSET },
+        },
+        endpoint: 'image_to_video',
+        bodyMatch: { model: 'seedance2_mini', promptImage: IMAGE_ASSET.url, ratio: '864:496', duration: 4 },
+      },
+      {
+        routeId: 'runway-undisclosed/alibaba-wan-3.0',
+        req: {
+          modelId: 'alibaba/wan-3.0',
+          operation: 'text-to-video',
+          routeId: 'runway-undisclosed/alibaba-wan-3.0',
+          billing: 'managed',
+          input: { prompt: 'Lantern festival street scene', resolution: '720p', duration: 5, aspectRatio: '16:9' },
+        },
+        endpoint: 'text_to_video',
+        bodyMatch: { model: 'wan3', ratio: '1280:720', duration: 5 },
+      },
+      {
+        routeId: 'runway-undisclosed/alibaba-wan-3.0-prime',
+        req: {
+          modelId: 'alibaba/wan-3.0-prime',
+          operation: 'image-to-video',
+          routeId: 'runway-undisclosed/alibaba-wan-3.0-prime',
+          billing: 'managed',
+          input: { prompt: 'Camera glides forward', resolution: '1080p', duration: 6, firstFrame: IMAGE_ASSET },
+        },
+        endpoint: 'image_to_video',
+        bodyMatch: { model: 'wan3_prime', promptImage: IMAGE_ASSET.url, ratio: 'auto_1080p', duration: 6 },
+      },
+      {
+        routeId: 'runway-undisclosed/minimax-h3',
+        req: {
+          modelId: 'minimax/h3',
+          operation: 'reference-to-video',
+          routeId: 'runway-undisclosed/minimax-h3',
+          billing: 'managed',
+          input: {
+            prompt: 'Character steps into neon arcade',
+            resolution: '768p',
+            duration: 6,
+            references: [{ type: 'image', asset: IMAGE_ASSET }],
+          },
+        },
+        endpoint: 'text_to_video',
+        bodyMatch: { model: 'hailuo3', resolution: '768p', duration: 6, references: [{ uri: IMAGE_ASSET.url }] },
+      },
+      {
+        routeId: 'runway-undisclosed/minimax-h3-max',
+        req: {
+          modelId: 'minimax/h3-max',
+          operation: 'text-to-video',
+          routeId: 'runway-undisclosed/minimax-h3-max',
+          billing: 'managed',
+          input: { prompt: 'Mountain fog drifting', resolution: '768p', duration: 5, promptExpansion: 'balanced' },
+        },
+        endpoint: 'text_to_video',
+        bodyMatch: { model: 'h3_max', resolution: '768p', duration: 5, promptExpansionMode: 'balanced' },
+      },
+      {
+        routeId: 'runway-undisclosed/google-gemini-omni-1.2-flash',
+        req: {
+          modelId: 'google/gemini-omni-1.2-flash',
+          operation: 'video-edit',
+          routeId: 'runway-undisclosed/google-gemini-omni-1.2-flash',
+          billing: 'managed',
+          input: { prompt: 'Recolor sky to emerald aurora', resolution: '1080p', sourceVideo: VIDEO_ASSET },
+        },
+        endpoint: 'video_to_video',
+        bodyMatch: { model: 'gemini_omni_flash_1.2', videoUri: VIDEO_ASSET.url, mode: 'edit', resolution: '1080p', duration: 'auto' },
+      },
+      {
+        routeId: 'runway-undisclosed/google-gemini-omni-1.1-flash',
+        req: {
+          modelId: 'google/gemini-omni-1.1-flash',
+          operation: 'video-extend',
+          routeId: 'runway-undisclosed/google-gemini-omni-1.1-flash',
+          billing: 'managed',
+          input: { prompt: 'Extend the coastal flyover', resolution: '720p', duration: 5, sourceVideo: VIDEO_ASSET },
+        },
+        endpoint: 'video_to_video',
+        bodyMatch: { model: 'gemini_omni_flash_1.1', videoUri: VIDEO_ASSET.url, mode: 'extend', duration: 5 },
+      },
+      {
+        routeId: 'runway-undisclosed/xai-grok-imagine-video-1.5',
+        req: {
+          modelId: 'xai/grok-imagine-video-1.5',
+          operation: 'reference-to-video',
+          routeId: 'runway-undisclosed/xai-grok-imagine-video-1.5',
+          billing: 'managed',
+          input: {
+            prompt: 'Cinematic car chase through tunnel',
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: '16:9',
+            references: [{ type: 'image', asset: IMAGE_ASSET }],
+          },
+        },
+        endpoint: 'text_to_video',
+        bodyMatch: { model: 'grok_imagine_1_5', resolution: '720p', duration: 5, ratio: '16:9' },
+      },
+      {
+        routeId: 'runway-undisclosed/xai-grok-imagine-video-1.5-lite',
+        req: {
+          modelId: 'xai/grok-imagine-video-1.5-lite',
+          operation: 'image-to-video',
+          routeId: 'runway-undisclosed/xai-grok-imagine-video-1.5-lite',
+          billing: 'managed',
+          input: { prompt: 'Gentle camera tilt up', resolution: '720p', duration: 5, firstFrame: IMAGE_ASSET },
+        },
+        endpoint: 'image_to_video',
+        bodyMatch: { model: 'grok_imagine_1_5_lite', promptImage: IMAGE_ASSET.url, ratio: 'auto_720p', duration: 5 },
+      },
+    ];
+
+    for (const c of cases) {
+      const ctx = makeCtx(c.routeId, c.req);
+      expect(adapter.preflight(ctx), `preflight failed for ${c.routeId}`).toBeNull();
+      const plan = planGeneration(ctx.input, { executableRouteIds: [ctx.route.id] });
+      expect(plan.selectedRouteId, `plan failed for ${c.routeId}`).toBe(ctx.route.id);
+      expect(plan.reservationMicros).toBeGreaterThan(0);
+      await adapter.submit(ctx);
+      expect(calls.at(-1)!.url).toBe(`https://api.dev.runwayml.com/v1/${c.endpoint}`);
+      expect(calls.at(-1)!.body).toMatchObject(c.bodyMatch);
+    }
+  });
+});

@@ -2467,6 +2467,19 @@ route(
   videoOps,
   ['360p', '720p', '1080p', '4K'],
   durations(3, 15),
+  {
+    adapter: 'runway',
+    pricingSource: source(
+      runwayPricingUrl,
+      'Published Runway Dev credit tariff ($0.01/credit, 6-credit minimum; +1 credit/image and +1 credit/input video second).',
+      recheckedAt,
+    ),
+    source: source(
+      runwayModelsUrl,
+      'Documented Runway Dev Gemini Omni 1.2 Flash route with schema-verified adapter translation; live execution remains unverified.',
+      recheckedAt,
+    ),
+  },
 );
 route(
   'bfl/flux-3-video',
@@ -4024,7 +4037,7 @@ for (const [modelId, upstream, ops, resolutions, allowedDurations, providerModel
     durations(2, 30),
     undefined,
   ],
-  ['minimax/h3', 'hailuo3', genVideoOps, ['768p', '2K'], durations(4, 15), 'MiniMax H3'],
+  ['minimax/h3', 'hailuo3', genVideoOps, ['768p', '2K'], durations(5, 15), 'MiniMax H3'],
   [
     'minimax/h3-max',
     'h3_max',
@@ -4087,7 +4100,17 @@ for (const [modelId, upstream, ops, resolutions, allowedDurations, providerModel
     [...resolutions],
     [...allowedDurations],
     {
-      pricingSource: unknownPrice(runwayPricingUrl, recheckedAt),
+      adapter: 'runway',
+      pricingSource: source(
+        runwayPricingUrl,
+        'Published Runway Dev credit tariff ($0.01/credit); managed billing quotes published credit rates and settles via verified-delivery tariff settlement.',
+        recheckedAt,
+      ),
+      source: source(
+        runwayModelsUrl,
+        'Documented Runway Dev partner model with schema-verified adapter translation; live execution remains unverified.',
+        recheckedAt,
+      ),
       ...(providerModelName ? { providerModelName } : {}),
     },
   );
