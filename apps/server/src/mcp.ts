@@ -2457,7 +2457,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           normalizedAccept,
           abortController.signal,
         );
-        const requestOptions = request.body === undefined ? undefined : { parsedBody: request.body };
+        const requestOptions =
+          request.body === undefined ? undefined : { parsedBody: request.body };
         const legacy = await isLegacyRequest(webRequest, request.body);
 
         if (legacy) {
