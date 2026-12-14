@@ -21,6 +21,12 @@ import {
 import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
 import { customerTariffFloorMicros } from './opaque-tariff.js';
 import { providerProgress } from './execution-telemetry.js';
+import { isPikaImageEndpoint, pikaImageFields, pikaImageInput } from './pika-images.js';
+import {
+  isPikaExtendedVideoEndpoint,
+  pikaExtendedVideoFields,
+  pikaExtendedVideoInput,
+} from './pika-videos.js';
 
 const endpoints = new Map([
   ['pika/pika-h3-flex/text-to-video', 'text-to-video'],
@@ -257,6 +263,8 @@ export function createPikaAdapter(
     const upstream = resolveRouteUpstreamModelId(context.route, context.input.operation);
     const ttsSpec = pikaTtsEndpoints.get(upstream);
     if (ttsSpec) return [...ttsSpec.fields];
+    if (isPikaImageEndpoint(upstream)) return [...pikaImageFields(upstream)];
+    if (isPikaExtendedVideoEndpoint(upstream)) return [...pikaExtendedVideoFields(upstream)];
     const nb3Op = nanoBanana3Endpoints.get(upstream);
     if (nb3Op) {
       return [
@@ -337,6 +345,10 @@ export function createPikaAdapter(
         return 'Pika MiniMax Speech speed must be between 0.5 and 2.0.';
       return null;
     }
+    const pikaImage = pikaImageInput({ input, route, deployment });
+    if (pikaImage) return 'error' in pikaImage ? pikaImage.error : null;
+    const pikaExtVideo = pikaExtendedVideoInput({ input, route, deployment });
+    if (pikaExtVideo) return 'error' in pikaExtVideo ? pikaExtVideo.error : null;
     const nb3Op = nanoBanana3Endpoints.get(upstream);
     if (nb3Op) {
       if (deployment.providerId !== 'pika' || nb3Op !== input.operation)
@@ -668,7 +680,9 @@ export function createPikaAdapter(
           seedance25Endpoints.has(upstream) ||
           happyWanEndpoints.has(upstream) ||
           nanoBanana3Endpoints.has(upstream) ||
-          pikaTtsEndpoints.has(upstream),
+          pikaTtsEndpoints.has(upstream) ||
+          isPikaImageEndpoint(upstream) ||
+          isPikaExtendedVideoEndpoint(upstream),
       ) &&
       Boolean(env.PIKA_API_KEY),
     async submit(context) {
@@ -681,6 +695,8 @@ export function createPikaAdapter(
       let payload: Record<string, unknown>;
       const ttsSpec = pikaTtsEndpoints.get(upstream);
       const seedanceSpec = seedance25Endpoints.get(upstream);
+      const pikaImage = pikaImageInput(context);
+      const pikaExtVideo = pikaExtendedVideoInput(context);
       if (ttsSpec) {
         if (ttsSpec.kind === 'minimax') {
           payload = {
@@ -700,6 +716,10 @@ export function createPikaAdapter(
             voice_id: args.voice ?? '21m00Tcm4TlvDq8ikWAM',
           };
         }
+      } else if (pikaImage && 'body' in pikaImage) {
+        payload = pikaImage.body;
+      } else if (pikaExtVideo && 'body' in pikaExtVideo) {
+        payload = pikaExtVideo.body;
       } else if (nanoBanana3Endpoints.has(upstream)) {
         payload = {
           prompt: args.prompt,
@@ -945,29 +965,47 @@ export function createPikaAdapter(
           outputs: [{ url: audio.url, mediaType: expectedType, fidelity: 'unverified' }],
         };
       }
-      if (nanoBanana3Endpoints.has(upstream)) {
+      if (nanoBanana3Endpoints.has(upstream) || isPikaImageEndpoint(upstream)) {
+        const expectedCount = context.input.input.count ?? 1;
         const images = Array.isArray(output.images) ? output.images.map(providerObject) : [];
-        const first = images[0];
         if (
           body.status !== 'completed' ||
-          images.length !== 1 ||
-          typeof first?.url !== 'string' ||
-          !isPublicHttpsAssetUrl(first.url)
+          images.length !== expectedCount ||
+          images.some((img) => typeof img.url !== 'string' || !isPublicHttpsAssetUrl(img.url))
         )
-          throw new Error('Pika has not returned a supported image asset.');
+          throw new Error('Pika has not returned the requested image assets.');
+        const requestedFormat = context.input.input.outputFormat;
         const expectedType =
-          (context.input.input.outputFormat ?? 'png') === 'jpeg' ? 'image/jpeg' : 'image/png';
-        if (typeof first.content_type === 'string') {
-          const normalized = first.content_type.toLowerCase().split(';')[0]?.trim();
-          const canonical = normalized === 'image/jpg' ? 'image/jpeg' : normalized;
-          if (canonical !== expectedType)
-            throw new Error('Pika image output did not match the requested format.');
-        }
+          requestedFormat === 'jpeg'
+            ? 'image/jpeg'
+            : requestedFormat === 'webp'
+              ? 'image/webp'
+              : requestedFormat === 'png'
+                ? 'image/png'
+                : null;
+        const outputs = images.map((img) => {
+          let mediaType = expectedType ?? 'image/png';
+          if (typeof img.content_type === 'string') {
+            const normalized = img.content_type.toLowerCase().split(';')[0]?.trim();
+            const canonical = normalized === 'image/jpg' ? 'image/jpeg' : normalized;
+            if (expectedType) {
+              if (canonical !== expectedType)
+                throw new Error('Pika image output did not match the requested format.');
+            } else if (
+              canonical === 'image/png' ||
+              canonical === 'image/jpeg' ||
+              canonical === 'image/webp'
+            ) {
+              mediaType = canonical;
+            }
+          }
+          return { url: String(img.url), mediaType, fidelity: 'unverified' as const };
+        });
         return {
           status: 'succeeded',
           ...settleCost(true),
           ...retry,
-          outputs: [{ url: first.url, mediaType: expectedType, fidelity: 'unverified' }],
+          outputs,
         };
       }
       const video = providerObject(output.video);

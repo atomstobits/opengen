@@ -440,6 +440,42 @@ function pikaSeedanceSpec(
     const nano = hasVideoInput ? 4_300n : 7_000n;
     return { nanoPerToken: nano, maxDuration: 30, minDuration: 4, is1x: false };
   }
+  if (
+    upstreamModelId === 'bytedance/seedance-2.0' ||
+    upstreamModelId.startsWith('bytedance/seedance-2.0/')
+  ) {
+    // Published Pika Seedance 2.0: $7.35/1M (480p/720p), $8.085/1M (1080p), $4.20/1M (4K);
+    // with video input: $4.515 / $4.935 / $2.52 per 1M.
+    const nano =
+      resolution === '4k'
+        ? hasVideoInput
+          ? 2_520n
+          : 4_200n
+        : resolution === '1080p'
+          ? hasVideoInput
+            ? 4_935n
+            : 8_085n
+          : hasVideoInput
+            ? 4_515n
+            : 7_350n;
+    return { nanoPerToken: nano, maxDuration: 15, minDuration: 4, is1x: false };
+  }
+  if (
+    upstreamModelId === 'bytedance/seedance-2.0-fast' ||
+    upstreamModelId.startsWith('bytedance/seedance-2.0-fast/')
+  ) {
+    if (resolution !== '480p' && resolution !== '720p') return null;
+    const nano = hasVideoInput ? 3_465n : 5_880n;
+    return { nanoPerToken: nano, maxDuration: 15, minDuration: 4, is1x: false };
+  }
+  if (
+    upstreamModelId === 'bytedance/seedance-2.0-mini' ||
+    upstreamModelId.startsWith('bytedance/seedance-2.0-mini/')
+  ) {
+    if (resolution !== '480p' && resolution !== '720p') return null;
+    const nano = hasVideoInput ? 2_205n : 3_675n;
+    return { nanoPerToken: nano, maxDuration: 15, minDuration: 4, is1x: false };
+  }
   return null;
 }
 
@@ -589,7 +625,10 @@ function sumReferenceVideoSeconds(
   return { seconds: total, allMeasured };
 }
 
-function openAITierFromArgs(args: GenerateInput['input']): '1K' | '2K' | '4K' | null {
+function openAITierFromArgs(
+  args: GenerateInput['input'],
+  extraRatios?: ReadonlySet<string>,
+): '1K' | '2K' | '4K' | null {
   if (args.size) {
     const { width, height } = args.size;
     if (
@@ -611,9 +650,23 @@ function openAITierFromArgs(args: GenerateInput['input']): '1K' | '2K' | '4K' | 
   const tier = (args.resolution ?? '').toUpperCase();
   if (tier !== '1K' && tier !== '2K' && tier !== '4K') return null;
   const ratio = args.aspectRatio ?? '1:1';
+  if (extraRatios && (ratio === 'auto' || extraRatios.has(ratio))) return tier;
   if (tier === '4K' ? !openAI4KRatios.has(ratio) : !openAI1K2KRatios.has(ratio)) return null;
   return tier;
 }
+
+const pikaGptImageRatios = new Set([
+  '1:1',
+  '2:3',
+  '3:2',
+  '3:4',
+  '4:3',
+  '4:5',
+  '5:4',
+  '9:16',
+  '16:9',
+  '21:9',
+]);
 
 function openAICeilingTable(modelId: string) {
   if (modelId === 'gpt-image-2' || modelId === 'openai/gpt-image-2') return gptImage2OutputCeiling;
@@ -636,11 +689,15 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
     route.adapter === 'fal' &&
     route.deploymentId === 'fal-undisclosed' &&
     route.modelId.startsWith('openai/gpt-image-');
-  if (!isDirect && !isFal) return null;
+  const isPika =
+    route.adapter === 'pika' &&
+    route.deploymentId === 'pika-undisclosed' &&
+    route.modelId.startsWith('openai/gpt-image-');
+  if (!isDirect && !isFal && !isPika) return null;
   if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
 
   const args = input.input;
-  const tier = openAITierFromArgs(args);
+  const tier = openAITierFromArgs(args, isPika ? pikaGptImageRatios : undefined);
   if (!tier) return null;
 
   const count = args.count ?? 1;
@@ -648,7 +705,7 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
   if (args.outputFormat && !['png', 'jpeg', 'webp'].includes(args.outputFormat)) return null;
   if (
     args.outputCompression !== undefined &&
-    (args.outputFormat === undefined || args.outputFormat === 'png')
+    (isPika || args.outputFormat === undefined || args.outputFormat === 'png')
   )
     return null;
   if (args.background === 'transparent' && args.outputFormat === 'jpeg') return null;
@@ -670,11 +727,33 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
   const inputImageTokens = imageInputs * OPENAI_IMAGE_INPUT_TOKEN_CEILING;
   const outputTokens = count * perImageOutputTokens;
   const falTextOutNano = isFal ? BigInt(FAL_GPT_TEXT_OUTPUT_TOKEN_CEILING) * 10_000n : 0n;
-  // Standard rates per 1M tokens: $5 text input, $8 image input, $30 image output (+ $10 text out on fal).
+  // Standard rates per 1M tokens:
+  // Direct/fal: $5 text input, $8 image input, $30 image output (+ $10 text out on fal).
+  // Pika 2.5: $4.75 text input, $7.60 image input, $28.50 image output.
+  // Pika GPT Image 2: $3.75 text / $22.50 out on t2i; $5.00 text / $8.00 image / $30.00 out on edit.
+  const textInNano = isPika
+    ? route.modelId === 'openai/gpt-image-2'
+      ? input.operation === 'image-edit'
+        ? 5_000n
+        : 3_750n
+      : 4_750n
+    : 5_000n;
+  const imageInNano = isPika
+    ? route.modelId === 'openai/gpt-image-2'
+      ? 8_000n
+      : 7_600n
+    : 8_000n;
+  const imageOutNano = isPika
+    ? route.modelId === 'openai/gpt-image-2'
+      ? input.operation === 'image-edit'
+        ? 30_000n
+        : 22_500n
+      : 28_500n
+    : 30_000n;
   const reserveNanoUsd =
-    BigInt(promptTokens) * 5_000n +
-    BigInt(inputImageTokens) * 8_000n +
-    BigInt(outputTokens) * 30_000n +
+    BigInt(promptTokens) * textInNano +
+    BigInt(inputImageTokens) * imageInNano +
+    BigInt(outputTokens) * imageOutNano +
     falTextOutNano;
   let reservationMicros = nanoToMicrosCeil(reserveNanoUsd);
   if (reservationMicros === null) return null;
@@ -687,9 +766,9 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
   const normalInputImageTokens = imageInputs * OPENAI_IMAGE_INPUT_TOKEN_TYPICAL;
   const normalOutputTokens = count * typicalPerImageOutputTokens;
   const normalNanoUsd =
-    BigInt(normalPromptTokens) * 5_000n +
-    BigInt(normalInputImageTokens) * 8_000n +
-    BigInt(normalOutputTokens) * 30_000n;
+    BigInt(normalPromptTokens) * textInNano +
+    BigInt(normalInputImageTokens) * imageInNano +
+    BigInt(normalOutputTokens) * imageOutNano;
   let normalMicros = nanoToMicrosCeil(normalNanoUsd);
   if (normalMicros === null) return null;
   if (isFal) {
@@ -698,22 +777,26 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
   const estimatedCostMicros = Math.min(normalMicros, reservationMicros);
 
   const upstream = resolveRouteUpstreamModelId(route, input.operation);
-  const url = isFal
-    ? `https://fal.ai/models/${upstream}`
-    : route.upstreamModelId === 'gpt-image-2'
-      ? 'https://developers.openai.com/api/docs/pricing#image-generation-models'
-      : `https://developers.openai.com/api/docs/models/${route.upstreamModelId}`;
+  const url = isPika
+    ? `https://dev.pika.art/models/${upstream}`
+    : isFal
+      ? `https://fal.ai/models/${upstream}`
+      : route.upstreamModelId === 'gpt-image-2'
+        ? 'https://developers.openai.com/api/docs/pricing#image-generation-models'
+        : `https://developers.openai.com/api/docs/models/${route.upstreamModelId}`;
 
   return {
     estimatedCostMicros,
     reservationMicros,
     source: {
       url,
-      checkedAt: route.modelId.includes('2.6') ? '2026-11-14' : '2026-11-06',
-      note: `Token-billed ${input.operation} ($5/1M text input, $8/1M image input, $30/1M image output${isFal ? ', $10/1M text output' : ''}).`,
+      checkedAt: isPika ? '2026-11-14' : route.modelId.includes('2.6') ? '2026-11-14' : '2026-11-06',
+      note: isPika
+        ? `Token-billed Pika ${input.operation} ($${(Number(textInNano) / 1000).toFixed(2)}/1M text input, $${(Number(imageInNano) / 1000).toFixed(2)}/1M image input, $${(Number(imageOutNano) / 1000).toFixed(2)}/1M image output).`
+        : `Token-billed ${input.operation} ($5/1M text input, $8/1M image input, $30/1M image output${isFal ? ', $10/1M text output' : ''}).`,
     },
     notices: [
-      `Estimated token cost (~${normalPromptTokens} prompt${normalInputImageTokens > 0 ? ` + ~${normalInputImageTokens} image-input` : ''} + ~${normalOutputTokens} ${tier} ${quality} image-output tokens at standard ${isFal ? 'fal GPT Image' : 'OpenAI'} token rates); settled against exact reported usage on completion.`,
+      `Estimated token cost (~${normalPromptTokens} prompt${normalInputImageTokens > 0 ? ` + ~${normalInputImageTokens} image-input` : ''} + ~${normalOutputTokens} ${tier} ${quality} image-output tokens at standard ${isPika ? 'Pika GPT Image' : isFal ? 'fal GPT Image' : 'OpenAI'} token rates); settled against ${isPika ? 'authoritative Pika billing.charge_micro_usd' : 'exact reported usage'} on completion.`,
     ],
   };
 }
@@ -967,11 +1050,13 @@ function pikaNanoBanana3BoundedQuote(
 ): BoundedTokenEstimate | null {
   if (route.adapter !== 'pika' || route.deploymentId !== 'pika-undisclosed') return null;
   const upstream = resolveRouteUpstreamModelId(route, input.operation);
-  if (
-    upstream !== 'google/gemini-nano-banana-3/text-to-image' &&
-    upstream !== 'google/gemini-nano-banana-3/image-to-image'
-  )
-    return null;
+  const isNb3 =
+    upstream === 'google/gemini-nano-banana-3/text-to-image' ||
+    upstream === 'google/gemini-nano-banana-3/image-to-image';
+  const isNb21 =
+    upstream === 'google/gemini-nano-banana-2.1/text-to-image' ||
+    upstream === 'google/gemini-nano-banana-2.1/image-to-image';
+  if (!isNb3 && !isNb21) return null;
   if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
 
   const args = input.input;
@@ -984,7 +1069,9 @@ function pikaNanoBanana3BoundedQuote(
   )
     return null;
   if ((args.count ?? 1) !== 1) return null;
-  if (args.outputFormat && !['png', 'jpeg'].includes(args.outputFormat)) return null;
+  const allowedFormats = isNb21 ? ['png', 'jpeg', 'webp'] : ['png', 'jpeg'];
+  if (args.outputFormat && !allowedFormats.includes(args.outputFormat)) return null;
+  if (args.background !== undefined && !isNb3) return null;
   if (args.background === 'transparent' && args.outputFormat === 'jpeg') return null;
   if (
     args.aspectRatio &&
@@ -994,8 +1081,10 @@ function pikaNanoBanana3BoundedQuote(
   )
     return null;
 
-  const spec = googleImagePricingSpecs['gemini-nano-banana-3']!;
-  const tier = (args.resolution ?? '').toUpperCase() as '1K' | '2K' | '4K' | '8K';
+  const spec = isNb3
+    ? googleImagePricingSpecs['gemini-nano-banana-3']!
+    : googleImagePricingSpecs['gemini-nano-banana-2.1']!;
+  const tier = (args.resolution ?? '1K').toUpperCase() as '1K' | '2K' | '4K' | '8K';
   const imageTokens = spec.imageTokens[tier];
   if (!imageTokens) return null;
 
@@ -1030,8 +1119,8 @@ function pikaNanoBanana3BoundedQuote(
     reservationMicros,
     source: {
       url: `https://dev.pika.art/models/${upstream}`,
-      checkedAt: '2026-12-09',
-      note: `Token-billed single-output Pika Nano Banana 3 ${input.operation} (${spec.rateLabel}).`,
+      checkedAt: isNb3 ? '2026-12-09' : '2026-11-14',
+      note: `Token-billed single-output Pika Nano Banana ${isNb3 ? '3' : '2.1'} ${input.operation} (${spec.rateLabel}).`,
     },
     notices: [
       `Estimated token cost (~${normalInputTokens} input + ~${normalThoughtTokens} ${thinking}-thinking + ${imageTokens} ${tier} image-output tokens at Pika published token rates); settled against authoritative Pika billing.charge_micro_usd on completion.`,
@@ -1044,19 +1133,26 @@ function googleOmniBoundedQuote(
   input: GenerateInput,
   options?: ManagedQuoteOptions,
 ): BoundedTokenEstimate | null {
-  const is12 = route.upstreamModelId === 'gemini-omni-1.2-flash';
-  const is11 = route.upstreamModelId === 'gemini-omni-1.1-flash';
+  const isGoogle =
+    route.adapter === 'google' && route.deploymentId === 'google-undisclosed';
+  const isPikaOmni11 =
+    route.adapter === 'pika' &&
+    route.deploymentId === 'pika-undisclosed' &&
+    route.modelId === 'google/gemini-omni-1.1-flash';
+  const is12 = isGoogle && route.upstreamModelId === 'gemini-omni-1.2-flash';
+  const is11 = (isGoogle && route.upstreamModelId === 'gemini-omni-1.1-flash') || isPikaOmni11;
   if (
-    route.adapter !== 'google' ||
-    route.deploymentId !== 'google-undisclosed' ||
     (!is11 && !is12) ||
-    ![
-      'text-to-video',
-      'image-to-video',
-      'reference-to-video',
-      'video-edit',
-      'video-extend',
-    ].includes(input.operation)
+    !(isPikaOmni11
+      ? ['text-to-video', 'image-to-video', 'reference-to-video', 'video-edit']
+      : [
+          'text-to-video',
+          'image-to-video',
+          'reference-to-video',
+          'video-edit',
+          'video-extend',
+        ]
+    ).includes(input.operation)
   )
     return null;
 
@@ -1067,6 +1163,7 @@ function googleOmniBoundedQuote(
   if (
     args.aspectRatio &&
     args.aspectRatio !== 'source' &&
+    !(isPikaOmni11 && args.aspectRatio === 'auto') &&
     !['16:9', '9:16'].includes(args.aspectRatio)
   )
     return null;
@@ -1074,7 +1171,10 @@ function googleOmniBoundedQuote(
   const maxDuration = is12 ? 15 : 10;
   let outputDuration: number;
   let durationFromSource = false;
-  if (typeof args.duration === 'number') {
+  if (isPikaOmni11 && input.operation !== 'video-edit') {
+    // Pika Gemini Omni 1.1 Flash chooses duration dynamically up to 10s; reserve for 10s ceiling.
+    outputDuration = maxDuration;
+  } else if (typeof args.duration === 'number') {
     if (!Number.isInteger(args.duration) || args.duration < 3 || args.duration > maxDuration)
       return null;
     outputDuration = args.duration;
@@ -1093,7 +1193,9 @@ function googleOmniBoundedQuote(
     (args.resolution ?? '720p').toUpperCase() === '4K'
       ? '4K'
       : ((args.resolution ?? '720p').toLowerCase() as '360p' | '720p' | '1080p');
-  const perSecondTokens = omniVideoTokensPerSecond[normalizedRes];
+  // Pika video-edit inherits source video resolution (up to 4K), so reserve conservatively at 4K.
+  const reserveRes = isPikaOmni11 && input.operation === 'video-edit' ? '4K' : normalizedRes;
+  const perSecondTokens = omniVideoTokensPerSecond[reserveRes];
   if (!perSecondTokens) return null;
 
   const textTokens = maxTextTokens(args.prompt);
@@ -1135,12 +1237,14 @@ function googleOmniBoundedQuote(
     estimatedCostMicros,
     reservationMicros,
     source: {
-      url: `https://aistudio.google.com/docs/pricing#${route.upstreamModelId}`,
-      checkedAt: is12 ? '2026-11-14' : '2026-11-02',
+      url: isPikaOmni11
+        ? `https://dev.pika.art/models/${resolveRouteUpstreamModelId(route, input.operation)}`
+        : `https://aistudio.google.com/docs/pricing#${route.upstreamModelId}`,
+      checkedAt: isPikaOmni11 ? '2026-11-14' : is12 ? '2026-11-14' : '2026-11-02',
       note: `Token-billed ${input.operation} ($1.50/1M input, $9/1M thinking/text output, ${videoRateLabel} video output).`,
     },
     notices: [
-      `Estimated token cost (~${normalInputTokens} input + ~${OMNI_THOUGHT_TOKEN_TYPICAL} thinking/text + ~${normalVideoTokens} ${normalizedRes} video-output tokens for ${normalOutputDuration}s${durationFromSource ? ' source-derived' : ''} at standard Gemini Developer API rates); settled against reported modality token usage on completion.`,
+      `Estimated token cost (~${normalInputTokens} input + ~${OMNI_THOUGHT_TOKEN_TYPICAL} thinking/text + ~${normalVideoTokens} ${normalizedRes} video-output tokens for ${normalOutputDuration}s${durationFromSource ? ' source-derived' : ''} at ${isPikaOmni11 ? 'Pika' : 'standard Gemini Developer API'} rates); settled against ${isPikaOmni11 ? 'authoritative Pika billing.charge_micro_usd' : 'reported modality token usage'} on completion.`,
     ],
   };
 }
@@ -1378,12 +1482,13 @@ function seedanceVideoBoundedQuote(
   const isPika =
     route.adapter === 'pika' &&
     route.deploymentId === 'pika-undisclosed' &&
-    (route.upstreamModelId === 'bytedance/seedance-2.5' ||
-      route.upstreamModelId.startsWith('bytedance/seedance-2.5/') ||
-      route.upstreamModelId === 'bytedance/seedance-2.5-flash' ||
-      route.upstreamModelId.startsWith('bytedance/seedance-2.5-flash/'));
+    route.modelId.startsWith('bytedance/seedance-');
   if (!isBytePlus && !isFal && !isPika) return null;
-  const allowedOps = isPika
+  const isPika25 =
+    isPika &&
+    (route.modelId === 'bytedance/seedance-2.5' ||
+      route.modelId === 'bytedance/seedance-2.5-flash');
+  const allowedOps = isPika25
     ? ['text-to-video', 'image-to-video', 'reference-to-video', 'video-edit', 'video-extend']
     : ['text-to-video', 'image-to-video', 'reference-to-video'];
   if (!allowedOps.includes(input.operation)) {

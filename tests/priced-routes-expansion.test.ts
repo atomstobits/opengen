@@ -7,6 +7,7 @@ import {
   createFalAdapter,
   createMiniMaxAdapter,
   createOpenAIAdapter,
+  createPikaAdapter,
   createRunwayAdapter,
   isOpaqueBillingRoute,
   listedPriceFallbackQuote,
@@ -361,6 +362,323 @@ describe('Milestone 1 — OpenAI TTS, fal utility & US Seedance 2.0, and active-
         references: [{ uri: IMAGE_ASSET.url }],
         referenceVideos: [{ uri: 'https://assets.example.com/style.mp4' }],
       });
+    }
+  });
+});
+
+describe('Milestone 2 — All 16 remaining Pika routes (10 video + 6 image)', () => {
+  it('configures every active Pika route with zero unimplemented routes left on pika-undisclosed', () => {
+    const pikaRoutes = catalog.routes.filter(
+      (r) => r.deploymentId === 'pika-undisclosed' && r.status !== 'retired',
+    );
+    expect(pikaRoutes.filter((r) => r.adapter === null)).toHaveLength(0);
+    const adapter = createPikaAdapter({ env: { PIKA_API_KEY: 'pika-test' } });
+    const deployment = catalog.deployments.find((d) => d.id === 'pika-undisclosed')!;
+    for (const route of pikaRoutes) {
+      expect(adapter.isConfigured(route, deployment), `expected configured: ${route.id}`).toBe(true);
+    }
+  });
+
+  it('executes all 6 new Pika image models with multi-image poll and authoritative billing settlement', async () => {
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const adapter = createPikaAdapter({
+      env: { PIKA_API_KEY: 'pika-test' },
+      fetch: async (url, init) => {
+        const u = String(url);
+        if (init?.method === 'POST') {
+          calls.push({ url: u, body: JSON.parse(String(init.body)) });
+          return jsonResponse({ id: `pika-img-${calls.length}` });
+        }
+        return jsonResponse({
+          status: 'completed',
+          output: {
+            images: [
+              { url: 'https://cdn.pika.art/out-1.webp', content_type: 'image/webp' },
+              { url: 'https://cdn.pika.art/out-2.webp', content_type: 'image/webp' },
+            ],
+          },
+          billing: { state: 'settled', charge_micro_usd: 42_000 },
+        });
+      },
+    });
+
+    // Multi-image GPT Image 2.5 Sunburst edit (count: 2, mask, webp)
+    const gptCtx = makeCtx('pika-undisclosed/openai-gpt-image-2.5-sunburst', {
+      modelId: 'openai/gpt-image-2.5-sunburst',
+      operation: 'image-edit',
+      routeId: 'pika-undisclosed/openai-gpt-image-2.5-sunburst',
+      billing: 'managed',
+      input: {
+        prompt: 'Replace the background with snow-capped mountains',
+        resolution: '2K',
+        aspectRatio: '16:9',
+        quality: 'high',
+        outputFormat: 'webp',
+        count: 2,
+        references: [{ type: 'image', asset: IMAGE_ASSET }],
+        mask: IMAGE_ASSET,
+      },
+    });
+    expect(adapter.preflight(gptCtx)).toBeNull();
+    const gptPlan = planGeneration(gptCtx.input, { executableRouteIds: [gptCtx.route.id] });
+    expect(gptPlan.selectedRouteId).toBe(gptCtx.route.id);
+    const gptSub = await adapter.submit(gptCtx);
+    expect(calls[0]!.url).toBe(
+      'https://api.dev.pika.art/v1/media/openai/gpt-image-2.5-sunburst/image-to-image',
+    );
+    expect(calls[0]!.body).toMatchObject({
+      num_images: 2,
+      resolution: '2K',
+      aspect_ratio: '16:9',
+      quality: 'high',
+      output_format: 'webp',
+      image_urls: [IMAGE_ASSET.url],
+      mask_image_url: IMAGE_ASSET.url,
+    });
+    const gptPoll = await adapter.poll({ ...gptCtx, upstreamId: gptSub.upstreamId! });
+    expect(gptPoll.status).toBe('succeeded');
+    expect(gptPoll.billedCostMicros).toBe(42_000);
+    expect(gptPoll.outputs).toHaveLength(2);
+    expect(gptPoll.outputs?.[0]?.mediaType).toBe('image/webp');
+
+    // Verify the remaining 5 Pika image models submit to exact upstream endpoints
+    const otherImages: Array<{ routeId: string; modelId: string; expectedPath: string; extra?: Record<string, unknown> }> = [
+      {
+        routeId: 'pika-undisclosed/openai-gpt-image-2.5-flare',
+        modelId: 'openai/gpt-image-2.5-flare',
+        expectedPath: 'openai/gpt-image-2.5-flare/text-to-image',
+      },
+      {
+        routeId: 'pika-undisclosed/openai-gpt-image-2',
+        modelId: 'openai/gpt-image-2',
+        expectedPath: 'openai/gpt-image-2/text-to-image',
+      },
+      {
+        routeId: 'pika-undisclosed/google-nano-banana-2.1',
+        modelId: 'google/nano-banana-2.1',
+        expectedPath: 'google/gemini-nano-banana-2.1/text-to-image',
+        extra: { thinkingLevel: 'high', outputFormat: 'webp' },
+      },
+      {
+        routeId: 'pika-undisclosed/xai-grok-imagine-image-2.0',
+        modelId: 'xai/grok-imagine-image-2.0',
+        expectedPath: 'x-ai/grok-imagine-image-2.0/text-to-image',
+        extra: { quality: 'medium' },
+      },
+      {
+        routeId: 'pika-undisclosed/bytedance-seedream-5.0-pro',
+        modelId: 'bytedance/seedream-5.0-pro',
+        expectedPath: 'bytedance/seedream-5.0-pro/text-to-image',
+        extra: { resolution: '1.5K', aspectRatio: '16:9' },
+      },
+    ];
+    for (const item of otherImages) {
+      const ctx = makeCtx(item.routeId, {
+        modelId: item.modelId,
+        operation: 'text-to-image',
+        routeId: item.routeId,
+        billing: 'managed',
+        input: {
+          prompt: 'Editorial portrait in soft window light',
+          resolution: '1K',
+          ...item.extra,
+        },
+      });
+      expect(adapter.preflight(ctx), `preflight failed for ${item.routeId}`).toBeNull();
+      const plan = planGeneration(ctx.input, { executableRouteIds: [ctx.route.id] });
+      expect(plan.selectedRouteId).toBe(ctx.route.id);
+      await adapter.submit(ctx);
+      expect(calls.at(-1)!.url).toBe(`https://api.dev.pika.art/v1/media/${item.expectedPath}`);
+    }
+    // Seedream 5.0 Pro sends size: "1.5K" and aspect_ratio: "16:9"
+    expect(calls.at(-1)!.body).toMatchObject({ size: '1.5K', aspect_ratio: '16:9' });
+  });
+
+  it('executes all 10 new Pika video models with exact upstream schemas (Seedance 2.0, Kling omni, Wan omni, MiniMax H3, Gemini Omni 1.1, Grok)', async () => {
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const adapter = createPikaAdapter({
+      env: { PIKA_API_KEY: 'pika-test' },
+      fetch: async (url, init) => {
+        calls.push({ url: String(url), body: JSON.parse(String(init?.body)) });
+        return jsonResponse({ id: `pika-vid-${calls.length}` });
+      },
+    });
+
+    const cases: Array<{
+      routeId: string;
+      req: GenerateInput;
+      expectedPath: string;
+      bodyMatch: Record<string, unknown>;
+    }> = [
+      {
+        routeId: 'pika-undisclosed/bytedance-seedance-2.0',
+        req: {
+          modelId: 'bytedance/seedance-2.0',
+          operation: 'reference-to-video',
+          routeId: 'pika-undisclosed/bytedance-seedance-2.0',
+          billing: 'managed',
+          input: {
+            prompt: 'Slow pan around the lighthouse',
+            resolution: '4K',
+            duration: 5,
+            references: [{ type: 'image', asset: IMAGE_ASSET }],
+          },
+        },
+        expectedPath: 'bytedance/seedance-2.0/reference-to-video',
+        bodyMatch: { resolution: '4k', image_urls: [IMAGE_ASSET.url], generate_audio: true },
+      },
+      {
+        routeId: 'pika-undisclosed/bytedance-seedance-2.0-fast',
+        req: {
+          modelId: 'bytedance/seedance-2.0-fast',
+          operation: 'text-to-video',
+          routeId: 'pika-undisclosed/bytedance-seedance-2.0-fast',
+          billing: 'managed',
+          input: { prompt: 'Ocean waves at dawn', resolution: '720p', duration: 6 },
+        },
+        expectedPath: 'bytedance/seedance-2.0-fast/text-to-video',
+        bodyMatch: { resolution: '720p', duration: 6 },
+      },
+      {
+        routeId: 'pika-undisclosed/bytedance-seedance-2.0-mini',
+        req: {
+          modelId: 'bytedance/seedance-2.0-mini',
+          operation: 'image-to-video',
+          routeId: 'pika-undisclosed/bytedance-seedance-2.0-mini',
+          billing: 'managed',
+          input: { prompt: 'Animate gently', resolution: '480p', duration: 5, firstFrame: IMAGE_ASSET },
+        },
+        expectedPath: 'bytedance/seedance-2.0-mini/image-to-video',
+        bodyMatch: { resolution: '480p', image_url: IMAGE_ASSET.url },
+      },
+      {
+        routeId: 'pika-undisclosed/kling-kling-4.0',
+        req: {
+          modelId: 'kling/kling-4.0',
+          operation: 'reference-to-video',
+          routeId: 'pika-undisclosed/kling-kling-4.0',
+          billing: 'managed',
+          input: {
+            prompt: 'Keep subject consistent across hallway',
+            resolution: '1080p',
+            duration: 5,
+            references: [
+              { type: 'image', asset: IMAGE_ASSET },
+              { type: 'video', asset: VIDEO_ASSET },
+            ],
+          },
+        },
+        expectedPath: 'kling/kling-4.0/omni-video',
+        bodyMatch: {
+          resolution: '1080p',
+          duration: 5,
+          contents: [
+            { type: 'prompt', text: 'Keep subject consistent across hallway' },
+            { type: 'refer_image', url: IMAGE_ASSET.url },
+            { type: 'feature_video', url: VIDEO_ASSET.url },
+          ],
+        },
+      },
+      {
+        routeId: 'pika-undisclosed/alibaba-wan-3.0',
+        req: {
+          modelId: 'alibaba/wan-3.0',
+          operation: 'reference-to-video',
+          routeId: 'pika-undisclosed/alibaba-wan-3.0',
+          billing: 'managed',
+          input: {
+            prompt: 'Follow the storyboard PDF',
+            resolution: '720p',
+            duration: 5,
+            references: [
+              { type: 'image', asset: IMAGE_ASSET },
+              { type: 'document', asset: { url: 'https://assets.example.com/brief.pdf' } },
+            ],
+          },
+        },
+        expectedPath: 'alibaba/wan3.0-video/omni-video',
+        bodyMatch: {
+          resolution: '720p',
+          reference_image_urls: [IMAGE_ASSET.url],
+          file_url: 'https://assets.example.com/brief.pdf',
+        },
+      },
+      {
+        routeId: 'pika-undisclosed/alibaba-wan-3.0-prime',
+        req: {
+          modelId: 'alibaba/wan-3.0-prime',
+          operation: 'image-to-video',
+          routeId: 'pika-undisclosed/alibaba-wan-3.0-prime',
+          billing: 'managed',
+          input: { prompt: 'Subtle camera push', resolution: '1080p', duration: 6, firstFrame: IMAGE_ASSET },
+        },
+        expectedPath: 'alibaba/wan3.0-video-prime/image-to-video',
+        bodyMatch: { resolution: '1080p', first_frame_url: IMAGE_ASSET.url },
+      },
+      {
+        routeId: 'pika-undisclosed/minimax-h3',
+        req: {
+          modelId: 'minimax/h3',
+          operation: 'reference-to-video',
+          routeId: 'pika-undisclosed/minimax-h3',
+          billing: 'managed',
+          input: {
+            prompt: 'Character walks down rainy boulevard',
+            resolution: '768p',
+            duration: 6,
+            references: [{ type: 'image', asset: IMAGE_ASSET }],
+          },
+        },
+        expectedPath: 'minimax/h3/reference-to-video',
+        bodyMatch: { resolution: '768P', image_urls: [IMAGE_ASSET.url], duration: 6 },
+      },
+      {
+        routeId: 'pika-undisclosed/google-gemini-omni-1.1-flash',
+        req: {
+          modelId: 'google/gemini-omni-1.1-flash',
+          operation: 'video-edit',
+          routeId: 'pika-undisclosed/google-gemini-omni-1.1-flash',
+          billing: 'managed',
+          input: { prompt: 'Convert lighting to dramatic twilight', sourceVideo: VIDEO_ASSET },
+        },
+        expectedPath: 'google/gemini-omni-1.1-flash/video-to-video',
+        bodyMatch: { prompt: 'Convert lighting to dramatic twilight', video_url: VIDEO_ASSET.url },
+      },
+      {
+        routeId: 'pika-undisclosed/xai-grok-imagine-video-1.5',
+        req: {
+          modelId: 'xai/grok-imagine-video-1.5',
+          operation: 'image-to-video',
+          routeId: 'pika-undisclosed/xai-grok-imagine-video-1.5',
+          billing: 'managed',
+          input: { prompt: 'Bring the scene to life', resolution: '720p', duration: 6, firstFrame: IMAGE_ASSET },
+        },
+        expectedPath: 'x-ai/grok-imagine-video-1.5/image-to-video',
+        bodyMatch: { image_url: IMAGE_ASSET.url, resolution: '720p', duration: 6 },
+      },
+      {
+        routeId: 'pika-undisclosed/xai-grok-imagine-video',
+        req: {
+          modelId: 'xai/grok-imagine-video',
+          operation: 'video-edit',
+          routeId: 'pika-undisclosed/xai-grok-imagine-video',
+          billing: 'managed',
+          input: { prompt: 'Add autumn leaves drifting in the breeze', sourceVideo: VIDEO_ASSET },
+        },
+        expectedPath: 'x-ai/grok-imagine-video/video-to-video',
+        bodyMatch: { prompt: 'Add autumn leaves drifting in the breeze', video_url: VIDEO_ASSET.url },
+      },
+    ];
+
+    for (const c of cases) {
+      const ctx = makeCtx(c.routeId, c.req);
+      expect(adapter.preflight(ctx), `preflight failed for ${c.routeId}`).toBeNull();
+      const plan = planGeneration(ctx.input, { executableRouteIds: [ctx.route.id] });
+      expect(plan.selectedRouteId, `plan failed for ${c.routeId}`).toBe(ctx.route.id);
+      expect(plan.reservationMicros).toBeGreaterThan(0);
+      await adapter.submit(ctx);
+      expect(calls.at(-1)!.url).toBe(`https://api.dev.pika.art/v1/media/${c.expectedPath}`);
+      expect(calls.at(-1)!.body).toMatchObject(c.bodyMatch);
     }
   });
 });

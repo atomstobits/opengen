@@ -509,7 +509,8 @@ function klingManagedQuote(
   if (
     route.adapter !== 'kling' &&
     !(route.adapter === 'fal' && route.modelId.startsWith('kling/kling-4.0')) &&
-    !(route.adapter === 'runway' && route.modelId.startsWith('kling/kling-4.0'))
+    !(route.adapter === 'runway' && route.modelId.startsWith('kling/kling-4.0')) &&
+    !(route.adapter === 'pika' && route.modelId === 'kling/kling-4.0')
   )
     return null;
 
@@ -738,6 +739,118 @@ function pikaManagedQuote(
       input,
       safeIntegerMicros(total),
       `Bounded Pika ${isPrime ? 'HappyWan Prime' : 'HappyWan'} reservation (${dur.seconds}s output${videoIn.hasVideoInput ? ` + ${videoIn.totalSeconds}s input video` : ''} at ${args.resolution}); settled against authoritative Pika billing.charge_micro_usd and unused credit is released.`,
+    );
+  }
+
+  // 3. Pika Alibaba Wan 3.0 & Wan 3.0 Prime
+  if (route.modelId === 'alibaba/wan-3.0' || route.modelId === 'alibaba/wan-3.0-prime') {
+    if (!['text-to-video', 'image-to-video', 'reference-to-video'].includes(input.operation))
+      return null;
+    const isPrime = route.modelId === 'alibaba/wan-3.0-prime';
+    const res = (args.resolution ?? '').toLowerCase();
+    const rate = isPrime
+      ? ({ '480p': 51_000, '720p': 105_000, '1080p': 210_000 }[res] ?? null)
+      : ({ '480p': 32_500, '720p': 65_000, '1080p': 130_000 }[res] ?? null);
+    const dur = resolveOutputDuration(input, options?.inputMedia, 2, 30, true);
+    if (!rate || !dur) return null;
+    const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 30);
+    const total = (dur.seconds + videoIn.totalSeconds) * rate * count;
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(total),
+      `Bounded Pika ${isPrime ? 'Wan 3.0 Prime' : 'Wan 3.0'} reservation (${dur.seconds}s output${videoIn.hasVideoInput ? ` + ${videoIn.totalSeconds}s input video` : ''} at ${args.resolution}); settled against authoritative Pika billing.charge_micro_usd.`,
+    );
+  }
+
+  // 4. Pika MiniMax H3
+  if (route.modelId === 'minimax/h3') {
+    if (!['text-to-video', 'image-to-video', 'reference-to-video'].includes(input.operation))
+      return null;
+    const res = (args.resolution ?? '').toLowerCase();
+    const rate = { '768p': 80_000, '2k': 130_000 }[res] ?? null;
+    const dur = resolveOutputDuration(input, options?.inputMedia, 4, 15, false);
+    if (!rate || !dur) return null;
+    const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 15);
+    const extraImages = Math.max(0, countImageReferences(input) - 5);
+    const total = ((dur.seconds + videoIn.totalSeconds) * rate + extraImages * 40_000) * count;
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(total),
+      `Bounded Pika MiniMax H3 reservation (${dur.seconds}s at ${args.resolution}${extraImages > 0 ? ` + ${extraImages} extra image(s)` : ''}${videoIn.hasVideoInput ? ` + ${videoIn.totalSeconds}s input video` : ''}); settled against authoritative Pika billing.charge_micro_usd.`,
+    );
+  }
+
+  // 5. Pika xAI Grok Imagine Video 1.5 (i2v) & Grok Imagine Video (video-edit)
+  if (route.modelId === 'xai/grok-imagine-video-1.5') {
+    if (input.operation !== 'image-to-video') return null;
+    const res = (args.resolution ?? '720p').toLowerCase();
+    const rate = { '480p': 84_000, '720p': 147_000 }[res] ?? null;
+    const dur = resolveOutputDuration(input, options?.inputMedia, 1, 15, false);
+    if (!rate || !dur) return null;
+    const images = countImageReferences(input);
+    const total = (dur.seconds * rate + images * 10_500) * count;
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(total),
+      `Published Pika Grok Imagine Video 1.5 tariff (${dur.seconds}s at ${res}${images > 0 ? ` + ${images} input image` : ''}); settled against authoritative Pika billing.charge_micro_usd.`,
+    );
+  }
+  if (route.modelId === 'xai/grok-imagine-video') {
+    if (input.operation !== 'video-edit') return null;
+    const dur = resolveOutputDuration(input, options?.inputMedia, 1, 15, true);
+    if (!dur) return null;
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(dur.seconds * 84_000 * count),
+      `Bounded Pika Grok Imagine Video edit reservation ($0.084/s × ${dur.seconds}s); settled against authoritative Pika billing.charge_micro_usd.`,
+    );
+  }
+
+  // 6. Pika xAI Grok Imagine Image 2.0
+  if (route.modelId === 'xai/grok-imagine-image-2.0') {
+    if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
+    const tier = (args.resolution ?? '1K').toUpperCase();
+    const effectiveQuality =
+      args.quality === undefined
+        ? input.operation === 'image-edit'
+          ? 'medium'
+          : 'low'
+        : args.quality === 'auto'
+          ? 'medium'
+          : args.quality;
+    const table: Record<string, Record<string, number>> = {
+      low: { '1K': 42_000, '2K': 63_000 },
+      medium: { '1K': 63_000, '2K': 84_000 },
+    };
+    const perImage = table[effectiveQuality]?.[tier];
+    if (!perImage) return null;
+    const refImages = (args.references ?? []).filter((r) => r.type === 'image').length;
+    const total = (perImage + refImages * 10_500) * count;
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(total),
+      `Published Pika Grok Imagine Image 2.0 ${effectiveQuality} ${tier} tariff (${count} output${refImages > 0 ? ` + ${refImages} input image surcharge` : ''}); settled against authoritative Pika billing.charge_micro_usd.`,
+    );
+  }
+
+  // 7. Pika ByteDance Seedream 5.0 Pro
+  if (route.modelId === 'bytedance/seedream-5.0-pro') {
+    if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
+    const tier = (args.resolution ?? '1K').toUpperCase();
+    const base = { '1K': 38_250, '1.5K': 38_250, '2K': 76_500 }[tier] ?? null;
+    if (!base) return null;
+    const refImages = (args.references ?? []).filter((r) => r.type === 'image').length;
+    const total = (base + refImages * 2_550) * count;
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(total),
+      `Published Pika Seedream 5.0 Pro ${tier} tariff (${count} output${refImages > 0 ? ` + ${refImages} input image surcharge` : ''}); settled against authoritative Pika billing.charge_micro_usd.`,
     );
   }
 

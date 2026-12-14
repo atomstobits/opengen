@@ -1231,13 +1231,17 @@ function pikaDocRoute(
     resolutions,
     durations: allowedDurations,
     fidelity: 'unknown',
-    adapter: null,
+    adapter: 'pika',
     status: 'documented',
     rates: [],
-    pricingSource: unknownPrice(`https://dev.pika.art/models/${upstream}`, checkedOn),
+    pricingSource: source(
+      `https://dev.pika.art/models/${upstream}`,
+      'Published Pika tariff; managed billing reserves a bounded upper bound and settles against authoritative Pika billing.charge_micro_usd on completion.',
+      checkedOn,
+    ),
     source: source(
       `https://dev.pika.art/models/${upstream}/api`,
-      'Documented Pika catalog endpoint and published tariff verified; adapter schema translation is not yet enabled.',
+      'Documented Pika catalog endpoint with schema-verified adapter translation; live execution remains unverified.',
       checkedOn,
     ),
   });
@@ -3761,18 +3765,18 @@ for (const operation of ['text-to-video', 'image-to-video', 'reference-to-video'
     durations(4, 15),
   );
 }
-for (const [slug, operation] of [
-  ['text-to-video', 'text-to-video'],
-  ['image-to-video', 'image-to-video'],
-  ['reference-to-video', 'reference-to-video'],
-  ['video-to-video', 'video-edit'],
+for (const [slug, operation, res, durs] of [
+  ['text-to-video', 'text-to-video', ['360p', '720p', '1080p', '4K'], [5]],
+  ['image-to-video', 'image-to-video', ['360p', '720p', '1080p', '4K'], [5]],
+  ['reference-to-video', 'reference-to-video', ['360p', '720p', '1080p', '4K'], [5]],
+  ['video-to-video', 'video-edit', ['720p'], []],
 ] as const) {
   pikaDocRoute(
     'google/gemini-omni-1.1-flash',
     `google/gemini-omni-1.1-flash/${slug}`,
     [operation],
-    ['360p', '720p', '1080p', '4K'],
-    durations(3, 10),
+    [...res],
+    [...durs],
   );
 }
 pikaDocRoute(
@@ -3787,7 +3791,7 @@ pikaDocRoute(
   'x-ai/grok-imagine-video/video-to-video',
   ['video-edit'],
   ['480p', '720p'],
-  durations(1, 15),
+  [],
 );
 for (const [operation, slug, note] of [
   [
