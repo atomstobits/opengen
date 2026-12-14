@@ -33,7 +33,7 @@
     "@media-router/contracts": "*",
     "@media-router/docs": "*",
     "@media-router/engine": "*",
-    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/server": "2.5.0",
     "fastify": "5.12.8",
     "jose": "^6.2.15",
     "openid-client": "^6.8.9",

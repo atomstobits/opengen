@@ -19,12 +19,15 @@ import {
 export { normalizeMcpAcceptHeader } from '@media-router/contracts';
 import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import {
+  createMcpHandler,
+  isLegacyRequest,
+  McpServer,
+  ResourceTemplate,
   SUPPORTED_PROTOCOL_VERSIONS,
+  WebStandardStreamableHTTPServerTransport,
   type CallToolResult,
-} from '@modelcontextprotocol/sdk/types.js';
+} from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import {
   catalog,
@@ -425,88 +428,130 @@ function invalidArgsError(message: string): CallToolResult {
   };
 }
 
-function setRawRequestHeader(raw: FastifyRequest['raw'], name: string, value: string): void {
-  const lower = name.toLowerCase();
-  raw.headers[lower] = value;
-  if (Array.isArray(raw.rawHeaders)) {
-    const nextRawHeaders: string[] = [];
-    for (let i = 0; i + 1 < raw.rawHeaders.length; i += 2) {
-      if (raw.rawHeaders[i]!.toLowerCase() === lower) continue;
-      nextRawHeaders.push(raw.rawHeaders[i]!, raw.rawHeaders[i + 1]!);
-    }
-    nextRawHeaders.push(name, value);
-    raw.rawHeaders = nextRawHeaders;
-  }
-}
-
 function acceptsEventStream(acceptHeader: string | string[] | undefined): boolean {
   return mcpAcceptsEventStream(acceptHeader);
 }
 
-function enforcePrivateMcpHeaders(
-  raw: FastifyReply['raw'],
-  options: { sse: boolean; pathname: '/mcp' | '/mcp/readonly' },
-): void {
-  const originalWriteHead = raw.writeHead.bind(raw);
-  const cacheControl = options.sse ? 'private, no-store, no-transform' : 'no-store';
+function buildMcpWebRequest(
+  request: FastifyRequest,
+  publicOrigin: string,
+  normalizedAccept: string,
+  signal: AbortSignal,
+): Request {
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(request.headers)) {
+    if (value === undefined) continue;
+    const lower = key.toLowerCase();
+    if (
+      lower === 'host' ||
+      lower === 'connection' ||
+      lower === 'content-length' ||
+      lower === 'transfer-encoding'
+    ) {
+      continue;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) headers.append(key, item);
+    } else {
+      headers.set(key, value);
+    }
+  }
+  headers.set('accept', normalizedAccept);
+  return new Request(new URL(request.url, publicOrigin).href, {
+    method: request.method,
+    headers,
+    signal,
+  });
+}
+
+async function sendMcpWebResponse(
+  reply: FastifyReply,
+  response: Response,
+  options: {
+    sse: boolean;
+    pathname: '/mcp' | '/mcp/readonly';
+    onComplete?: () => void;
+  },
+): Promise<void> {
+  const contentType = response.headers.get('content-type') ?? '';
+  const isSse = /^text\/event-stream\b/i.test(contentType);
+  const sseMode = isSse || options.sse;
+  const cacheControl = sseMode ? 'private, no-store, no-transform' : 'no-store';
   const corsHeaders = publicCorsHeaders(options.pathname) ?? {};
   const managedLower = new Set<string>([
     'cache-control',
     'vary',
     'access-control-allow-credentials',
-    ...(options.sse ? ['x-accel-buffering'] : []),
+    'content-length',
+    'transfer-encoding',
+    ...(sseMode ? ['x-accel-buffering'] : []),
     ...Object.keys(corsHeaders).map((key) => key.toLowerCase()),
   ]);
-  const mergeHeaders = (
-    input: Record<string, unknown> | readonly string[] | undefined,
-  ): Record<string, string | string[] | number> => {
-    const out: Record<string, string | string[] | number> = {};
-    if (Array.isArray(input)) {
-      for (let i = 0; i + 1 < input.length; i += 2) {
-        const key = String(input[i]);
-        const value = String(input[i + 1]);
-        if (managedLower.has(key.toLowerCase())) continue;
-        const existing = out[key];
-        out[key] =
-          existing === undefined
-            ? value
-            : Array.isArray(existing)
-              ? [...existing, value]
-              : [String(existing), value];
-      }
-    } else if (input && typeof input === 'object') {
-      for (const [key, value] of Object.entries(input)) {
-        if (value === undefined) continue;
-        if (managedLower.has(key.toLowerCase())) continue;
-        out[key] = value as string | string[] | number;
-      }
-    }
-    out['Cache-Control'] = cacheControl;
-    out['Vary'] = 'Authorization';
-    if (options.sse) out['X-Accel-Buffering'] = 'no';
-    for (const [key, value] of Object.entries(corsHeaders)) {
-      out[key] = value;
-    }
-    return out;
+  const outHeaders: Record<string, string | string[] | number> = {};
+  response.headers.forEach((value, key) => {
+    if (managedLower.has(key.toLowerCase())) return;
+    const existing = outHeaders[key];
+    outHeaders[key] =
+      existing === undefined
+        ? value
+        : Array.isArray(existing)
+          ? [...existing, value]
+          : [String(existing), value];
+  });
+  outHeaders['Cache-Control'] = cacheControl;
+  outHeaders['Vary'] = 'Authorization';
+  if (sseMode) outHeaders['X-Accel-Buffering'] = 'no';
+  for (const [key, value] of Object.entries(corsHeaders)) {
+    outHeaders[key] = value;
+  }
+
+  let cleanedUp = false;
+  const cleanup = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    options.onComplete?.();
   };
-  raw.writeHead = ((
-    statusCode: number,
-    reasonOrHeaders?: string | Record<string, unknown> | readonly string[],
-    maybeHeaders?: Record<string, unknown> | readonly string[],
-  ) => {
-    raw.writeHead = originalWriteHead;
-    raw.setHeader('Cache-Control', cacheControl);
-    raw.setHeader('Vary', 'Authorization');
-    if (options.sse) raw.setHeader('X-Accel-Buffering', 'no');
-    for (const [key, value] of Object.entries(corsHeaders)) {
-      raw.setHeader(key, value);
+
+  if (isSse && response.body) {
+    reply.hijack();
+    reply.raw.writeHead(response.status, outHeaders);
+    reply.raw.flushHeaders?.();
+    const reader = response.body.getReader();
+    reply.raw.once('close', () => {
+      void reader.cancel().catch(() => {});
+      cleanup();
+    });
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (reply.raw.destroyed || reply.raw.writableEnded) break;
+        if (value && value.byteLength > 0) {
+          reply.raw.write(value);
+        }
+      }
+    } catch {
+      // Stream terminated or client disconnected.
+    } finally {
+      if (!reply.raw.writableEnded) {
+        reply.raw.end();
+      }
+      cleanup();
     }
-    raw.removeHeader('Access-Control-Allow-Credentials');
-    if (typeof reasonOrHeaders === 'string') {
-      return originalWriteHead(statusCode, reasonOrHeaders, mergeHeaders(maybeHeaders));
+    return;
+  }
+
+  try {
+    const rawBytes = response.body ? Buffer.from(await response.arrayBuffer()) : null;
+    if (rawBytes && rawBytes.byteLength > 0) {
+      outHeaders['Content-Length'] = rawBytes.byteLength;
     }
-    return originalWriteHead(statusCode, mergeHeaders(reasonOrHeaders));
-  }) as typeof raw.writeHead;
+    reply.hijack();
+    reply.raw.writeHead(response.status, outHeaders);
+    reply.raw.end(rawBytes && rawBytes.byteLength > 0 ? rawBytes : undefined);
+  } finally {
+    cleanup();
+  }
 }
 
 function validProgressToken(value: unknown): string | number | undefined {
@@ -1570,7 +1615,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               );
             }
             const progressToken = useSseProgress
-              ? validProgressToken(extra._meta?.progressToken)
+              ? validProgressToken(extra.mcpReq._meta?.progressToken)
               : undefined;
             let pinnedWorkspaceId: string | undefined;
             const reauthorize = async () => {
@@ -1620,8 +1665,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                   currentAfterRevision = snapshot.job.revision;
                   if (progressToken !== undefined) {
                     step += 1;
-                    await extra
-                      .sendNotification({
+                    await extra.mcpReq
+                      .notify({
                         method: 'notifications/progress',
                         params: {
                           progressToken,
@@ -1940,7 +1985,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               });
             }
             const progressToken = useSseProgress
-              ? validProgressToken(extra._meta?.progressToken)
+              ? validProgressToken(extra.mcpReq._meta?.progressToken)
               : undefined;
             let progressStep = 0;
             try {
@@ -2003,8 +2048,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                   ? {
                       onStatus: async (snapshot) => {
                         progressStep += 1;
-                        await extra
-                          .sendNotification({
+                        await extra.mcpReq
+                          .notify({
                             method: 'notifications/progress',
                             params: {
                               progressToken,
@@ -2367,40 +2412,63 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         );
       }
 
-      if (!hasUnsupportedMcpProtocolVersion(request.headers['mcp-protocol-version'])) {
-        const unknownToolError = buildUnknownToolJsonRpcError(request.body, registeredToolNames);
-        if (unknownToolError) {
-          return reply
-            .code(200)
-            .header('Cache-Control', 'no-store')
-            .header('Vary', 'Authorization')
-            .send(unknownToolError);
+      const normalizedAccept = normalizeMcpAcceptHeader(request.raw.headers.accept);
+      const abortController = new AbortController();
+      reply.raw.once('close', () => {
+        if (!reply.raw.writableEnded) {
+          abortController.abort();
         }
+      });
+      const webRequest = buildMcpWebRequest(
+        request,
+        publicOrigin,
+        normalizedAccept,
+        abortController.signal,
+      );
+      const requestOptions = request.body === undefined ? undefined : { parsedBody: request.body };
+      const legacy = await isLegacyRequest(webRequest, request.body);
+
+      if (legacy) {
+        if (!hasUnsupportedMcpProtocolVersion(request.headers['mcp-protocol-version'])) {
+          const unknownToolError = buildUnknownToolJsonRpcError(request.body, registeredToolNames);
+          if (unknownToolError) {
+            return reply
+              .code(200)
+              .header('Cache-Control', 'no-store')
+              .header('Vary', 'Authorization')
+              .send(unknownToolError);
+          }
+        }
+        const transport = new WebStandardStreamableHTTPServerTransport({
+          sessionIdGenerator: undefined,
+          enableJsonResponse: !useSseProgress,
+        });
+        await server.connect(transport);
+        const response = await transport.handleRequest(webRequest, requestOptions);
+        await sendMcpWebResponse(reply, response, {
+          sse: useSseProgress,
+          pathname: mcpPath,
+          onComplete: () => {
+            void transport.close().catch(() => {});
+            void server.close().catch(() => {});
+          },
+        });
+        return;
       }
 
-      const normalizedAccept = normalizeMcpAcceptHeader(request.raw.headers.accept);
-      setRawRequestHeader(request.raw, 'Accept', normalizedAccept);
-      const transport = new StreamableHTTPServerTransport({
-        sessionIdGenerator: undefined,
-        enableJsonResponse: !useSseProgress,
+      const handler = createMcpHandler(() => server, {
+        legacy: 'reject',
+        responseMode: useSseProgress ? 'sse' : 'auto',
       });
-      await server.connect(transport);
-      // The transport hijacks the socket, bypassing Fastify's onSend cache/CORS hooks.
-      reply.raw.setHeader(
-        'Cache-Control',
-        useSseProgress ? 'private, no-store, no-transform' : 'no-store',
-      );
-      reply.raw.setHeader('Vary', 'Authorization');
-      if (useSseProgress) reply.raw.setHeader('X-Accel-Buffering', 'no');
-      for (const [key, value] of Object.entries(publicCorsHeaders(mcpPath) ?? {})) {
-        reply.raw.setHeader(key, value);
-      }
-      reply.hijack();
-      enforcePrivateMcpHeaders(reply.raw, { sse: useSseProgress, pathname: mcpPath });
-      reply.raw.once('close', () => {
-        void server.close();
+      const response = await handler.fetch(webRequest, requestOptions);
+      await sendMcpWebResponse(reply, response, {
+        sse: useSseProgress,
+        pathname: mcpPath,
+        onComplete: () => {
+          void handler.close().catch(() => {});
+          void server.close().catch(() => {});
+        },
       });
-      await transport.handleRequest(request.raw, reply.raw, request.body);
     };
 
   app.post('/mcp', handleMcp('full'));
