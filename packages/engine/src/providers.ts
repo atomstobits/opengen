@@ -2,7 +2,11 @@ import type { CaptureProviderOutputs } from './adapter-output.js';
 import { createAlibabaAdapter, type ProviderAdapter } from './adapters.js';
 import type { PublicResolver } from './public-network.js';
 import { createBytePlusAdapter } from './byteplus.js';
-import { createBytePlusTtsAdapter, isBytePlusTtsModel } from './byteplus-tts.js';
+import {
+  byteplusVoiceApiKey,
+  createBytePlusTtsAdapter,
+  isBytePlusTtsModel,
+} from './byteplus-tts.js';
 import { createBytePlusAudioAdapter, isBytePlusAudioModel } from './byteplus-audio.js';
 import { createAlibabaTtsAdapter, isAlibabaTtsModel } from './alibaba-tts.js';
 import { createMiniMaxTtsAdapter, isMiniMaxTtsModel } from './minimax-tts.js';
@@ -37,6 +41,7 @@ import { createBflAdapter } from './bfl.js';
 export {
   createAlibabaTtsAdapter,
   isAlibabaTtsModel,
+  byteplusVoiceApiKey,
   createBytePlusTtsAdapter,
   isBytePlusTtsModel,
   createBytePlusAudioAdapter,

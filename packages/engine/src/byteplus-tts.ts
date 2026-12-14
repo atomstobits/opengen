@@ -1,4 +1,4 @@
-import type { GenerationArguments } from '@media-router/contracts';
+import type { Deployment, GenerationArguments } from '@media-router/contracts';
 import {
   adapterInputIssue,
   SubmissionRejected,
@@ -13,11 +13,33 @@ import { providerObject, submitProviderBytes } from './provider-http.js';
 
 const BYTEPLUS_TTS_MODEL = 'dola-seed-tts-3.0';
 const BYTEPLUS_DEFAULT_VOICE = 'en_female_jane_uranus_bigtts';
-const BYTEPLUS_VOICE_BASE_URLS: Record<string, string> = {
-  'byteplus-voice-ap-southeast-1': 'https://voice.ap-southeast-1.bytepluses.com',
-  'byteplus-voice-eu-west': 'https://voice.eu-west.bytepluses.com',
+interface BytePlusVoiceDeploymentConfig {
+  baseUrl: string;
+  credentialEnv: 'BYTEPLUS_VOICE_AP_SOUTHEAST_1_API_KEY' | 'BYTEPLUS_VOICE_EU_WEST_API_KEY';
+}
+
+const BYTEPLUS_VOICE_DEPLOYMENTS: Record<string, BytePlusVoiceDeploymentConfig> = {
+  'byteplus-voice-ap-southeast-1': {
+    baseUrl: 'https://voice.ap-southeast-1.bytepluses.com',
+    credentialEnv: 'BYTEPLUS_VOICE_AP_SOUTHEAST_1_API_KEY',
+  },
+  'byteplus-voice-eu-west': {
+    baseUrl: 'https://voice.eu-west.bytepluses.com',
+    credentialEnv: 'BYTEPLUS_VOICE_EU_WEST_API_KEY',
+  },
 };
 const SAFE_VOICE_SEGMENT = /^[A-Za-z0-9._-]{1,120}$/;
+
+export function byteplusVoiceApiKey(
+  deployment: Pick<Deployment, 'id' | 'providerId'>,
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
+  if (deployment.providerId !== 'byteplus') return null;
+  const config = BYTEPLUS_VOICE_DEPLOYMENTS[deployment.id];
+  if (!config) return null;
+  const key = env[config.credentialEnv]?.trim();
+  return key ? key : null;
+}
 
 export function isBytePlusTtsModel(upstreamModelId: string): boolean {
   return upstreamModelId === BYTEPLUS_TTS_MODEL;
@@ -46,7 +68,7 @@ export function createBytePlusTtsAdapter(
     const { input, route, deployment } = context;
     if (
       deployment.providerId !== 'byteplus' ||
-      !BYTEPLUS_VOICE_BASE_URLS[deployment.id] ||
+      !BYTEPLUS_VOICE_DEPLOYMENTS[deployment.id] ||
       !isBytePlusTtsModel(route.upstreamModelId)
     )
       return 'Unsupported BytePlus Voice deployment or model.';
@@ -82,18 +104,20 @@ export function createBytePlusTtsAdapter(
     isConfigured: (route, deployment) =>
       route.adapter === 'byteplus' &&
       deployment.providerId === 'byteplus' &&
-      Boolean(BYTEPLUS_VOICE_BASE_URLS[deployment.id]) &&
       isBytePlusTtsModel(route.upstreamModelId) &&
-      Boolean(env.BYTEPLUS_VOICE_API_KEY && (options.captureOutputs || options.storeOutput)),
+      Boolean(
+        byteplusVoiceApiKey(deployment, env) && (options.captureOutputs || options.storeOutput),
+      ),
     async submit(context) {
       const issue = preflight(context);
       if (issue) throw new SubmissionRejected(issue);
-      const apiKey = env.BYTEPLUS_VOICE_API_KEY;
-      const baseUrl = BYTEPLUS_VOICE_BASE_URLS[context.deployment.id];
-      if (!apiKey || !baseUrl || !(options.captureOutputs || options.storeOutput))
+      const config = BYTEPLUS_VOICE_DEPLOYMENTS[context.deployment.id];
+      const apiKey = byteplusVoiceApiKey(context.deployment, env);
+      if (!config || !apiKey || !(options.captureOutputs || options.storeOutput))
         throw new SubmissionRejected(
-          'Configure BYTEPLUS_VOICE_API_KEY and a private output store for BytePlus Voice.',
+          `Configure ${config?.credentialEnv ?? 'a regional BytePlus Voice API key'} and a private output store for BytePlus Voice.`,
         );
+      const baseUrl = config.baseUrl;
       const args = context.input.input;
       const voiceId = args.voice?.trim() || BYTEPLUS_DEFAULT_VOICE;
       const voiceSettings: Record<string, unknown> = {};
