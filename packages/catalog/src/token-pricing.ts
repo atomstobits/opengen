@@ -1399,8 +1399,11 @@ function seedanceVideoBoundedQuote(
     maxDuration,
     maxDuration,
   );
-  // Seedance VAE latent frame counts follow 25 + 4n (e.g. 5s @ 24fps = 121 frames, not 120);
-  // include one 4-frame latent block ceiling per video stream so completion_tokens never exceeds reservation.
+  // BytePlus ModelArk's published billing formula is `width × height × 24 × duration ÷ 1,024`
+  // (e.g. 5s = 120 frames: 48,000 tokens / $0.5136 ≈ $0.514 at 480p; 108,000 tokens / $1.1556 ≈ $1.156 at 720p).
+  // For internal wallet reservations, pad one conservative 4-frame VAE block per video stream on top of
+  // tier-wide `byteplusSeedanceMaxPixels*` in case an upstream codec emits extra latent frames, so actual
+  // `completion_tokens` never exceeds the wallet hold.
   const totalSeconds = outputDuration + videoInput.seconds;
   const maxFrames = 24 * totalSeconds + 4 * (1 + videoRefCount);
   const maxTokens = Math.ceil((maxPixels * maxFrames) / 1024);
@@ -1410,7 +1413,7 @@ function seedanceVideoBoundedQuote(
   // Reserve the larger of no-video output vs max combined input+output video tokens at the with-video rate.
   if (isDraftFinalization && withVideoNanoPerToken !== null) {
     const draftCombinedSeconds = outputDuration + maxDuration;
-    // Allow up to 10 inherited reference video streams (+ 1 output stream) for 4-frame latent headroom.
+    // Allow up to 10 inherited reference video streams (+ 1 output stream) for conservative 4-frame headroom.
     const draftCombinedFrames = 24 * draftCombinedSeconds + 4 * 11;
     const draftCombinedTokens = Math.ceil((maxPixels * draftCombinedFrames) / 1024);
     const draftWithVideoNano = BigInt(draftCombinedTokens) * withVideoNanoPerToken;
@@ -1421,7 +1424,9 @@ function seedanceVideoBoundedQuote(
   const reservationMicros = nanoToMicrosCeil(reserveNanoUsd);
   if (reservationMicros === null) return null;
 
-  // Normal-case expected cost uses standard 24fps frame dimensions for the requested resolution & aspect ratio.
+  // Normal-case expected cost follows BytePlus ModelArk's published `width × height × 24 × duration ÷ 1,024`
+  // formula (matching ModelArk's $0.514 / $1.156 / $2.843 5s worked examples, fal, and Pika) without the
+  // reservation-only 4-frame latent safety padding above.
   const normalPixels = seedanceTypicalPixels(normalizedRes, args.aspectRatio);
   const normalInputSeconds = hasVideoInput
     ? Math.min(
