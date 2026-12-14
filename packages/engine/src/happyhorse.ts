@@ -12,7 +12,6 @@ import {
   numericDuration,
   referenceTypeIssue,
   referenceUrls,
-  SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
   type ProviderAdapter,
@@ -20,6 +19,7 @@ import {
 import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
 import { createPublicPinnedFetch, type PublicResolver } from './public-network.js';
 import { providerProgress } from './execution-telemetry.js';
+import { credentialsRejected, preflightRejected } from './failure-classification.js';
 
 const happyHorseRegions = new Set([
   'cn-beijing',
@@ -129,7 +129,7 @@ export function createHappyHorseAdapter(
   function auth(context: AdapterContext) {
     const credentials = alibabaCredentials(context.deployment, env);
     if (!credentials)
-      throw new SubmissionRejected(
+      throw credentialsRejected(
         `Configure credentials and workspace endpoint for Alibaba ${context.deployment.endpointRegion}.`,
       );
     return {
@@ -152,7 +152,7 @@ export function createHappyHorseAdapter(
       alibabaCredentials(deployment, env) !== null,
     async submit(context) {
       const issue = preflight(context);
-      if (issue) throw new SubmissionRejected(issue);
+      if (issue) throw preflightRejected(issue);
       const credentials = auth(context);
       const { input, route } = context;
       const args = input.input;

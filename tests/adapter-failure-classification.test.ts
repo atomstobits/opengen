@@ -1,0 +1,1134 @@
+import { describe, expect, it } from 'vitest';
+import { catalog } from '@media-router/catalog';
+import {
+  resolveRouteUpstreamModelId,
+  type GenerateInput,
+  type GenerationArguments,
+} from '@media-router/contracts';
+import {
+  SubmissionRejected,
+  SubmissionUnknown,
+  type AdapterContext,
+} from '../packages/engine/src/adapters.js';
+import { normalizeJobError } from '../packages/engine/src/execution-telemetry.js';
+import { createBytePlusAdapter } from '../packages/engine/src/byteplus.js';
+import { createBytePlusVideoAdapter } from '../packages/engine/src/byteplus-video.js';
+import { createBytePlusTtsAdapter } from '../packages/engine/src/byteplus-tts.js';
+import { createBytePlusAudioAdapter } from '../packages/engine/src/byteplus-audio.js';
+import { createReplicateAdapter } from '../packages/engine/src/replicate.js';
+import { createKlingAdapter } from '../packages/engine/src/kling.js';
+import { createPikaAdapter } from '../packages/engine/src/pika.js';
+import { createBflAdapter } from '../packages/engine/src/bfl.js';
+import { createGoogleImageAdapter } from '../packages/engine/src/google.js';
+import { createGoogleVideoAdapter } from '../packages/engine/src/google-video.js';
+import { createMiniMaxAdapter } from '../packages/engine/src/minimax.js';
+import { createMiniMaxImageAdapter } from '../packages/engine/src/minimax-image.js';
+import { createMiniMaxTtsAdapter } from '../packages/engine/src/minimax-tts.js';
+import { createOpenAIAdapter } from '../packages/engine/src/openai.js';
+import { createQwenImageAdapter } from '../packages/engine/src/qwen.js';
+import { createRunwayAdapter } from '../packages/engine/src/runway.js';
+import { createXaiAdapter } from '../packages/engine/src/xai.js';
+import { createAlibabaTtsAdapter } from '../packages/engine/src/alibaba-tts.js';
+import { createFalAdapter } from '../packages/engine/src/fal.js';
+
+const SECRET_SENTINEL = 'sk-live-secret-prompt-do-not-leak-9911';
+
+const jsonResponse = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+
+const dummyStoreOutput = async () => ({
+  url: 'https://assets.example.com/stored.bin',
+  mediaType: 'image/png',
+  fidelity: 'unverified' as const,
+});
+
+function routeContext(
+  adapterId: string,
+  upstreamModelId: string,
+  overrides: {
+    operation?: GenerateInput['operation'];
+    input?: Partial<GenerationArguments>;
+  } = {},
+): AdapterContext {
+  const operation = overrides.operation ?? 'text-to-video';
+  const route = catalog.routes.find(
+    (entry) =>
+      entry.adapter === adapterId &&
+      (entry.upstreamModelId === upstreamModelId ||
+        resolveRouteUpstreamModelId(entry, operation) === upstreamModelId),
+  );
+  if (!route) {
+    throw new Error(`Missing catalog route for adapter=${adapterId}, upstream=${upstreamModelId}`);
+  }
+  const deployment = catalog.deployments.find((entry) => entry.id === route.deploymentId)!;
+  const defaultInput: GenerationArguments =
+    operation === 'text-to-speech'
+      ? { prompt: 'Hello world.' }
+      : operation === 'text-to-image' || operation === 'image-edit'
+        ? {
+            prompt: 'A quiet mountain lake.',
+            resolution: '1K',
+            aspectRatio: '1:1',
+          }
+        : {
+            prompt: 'A paper boat drifting across calm water.',
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: '16:9',
+          };
+  return {
+    jobId: '00000000-0000-4000-8000-000000000099',
+    route,
+    deployment,
+    input: {
+      modelId: route.modelId,
+      operation,
+      input: {
+        ...defaultInput,
+        ...overrides.input,
+      },
+    },
+  };
+}
+
+function assertNoLeak(value: unknown) {
+  expect(JSON.stringify(value)).not.toContain(SECRET_SENTINEL);
+  expect(JSON.stringify(value)).not.toContain('sk-live-secret');
+}
+
+describe('HTTP 4xx submission rejection classification and verifiedZeroBill', () => {
+  it('classifies structured 400/422/401/429 rejections with verifiedZeroBill=true and zero raw text leak', async () => {
+    const ctx = routeContext('openai', 'gpt-image-2.5-flare', {
+      operation: 'text-to-image',
+      input: { resolution: '1K', aspectRatio: '1:1' },
+    });
+
+    const policyAdapter = createOpenAIAdapter({
+      env: { OPENAI_API_KEY: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () =>
+        jsonResponse(
+          {
+            error: {
+              code: 'moderation_blocked',
+              type: 'image_generation_user_error',
+              message: `Your request was rejected by safety system: ${SECRET_SENTINEL}`,
+            },
+          },
+          400,
+        ),
+    });
+    const policyErr = await policyAdapter.submit(ctx).catch((e) => e);
+    expect(policyErr).toBeInstanceOf(SubmissionRejected);
+    expect(policyErr).toMatchObject({
+      failureCategory: 'policy',
+      providerCode: 'content_policy_violation',
+      verifiedZeroBill: true,
+    });
+    assertNoLeak(policyErr.message);
+
+    const maskAdapter = createOpenAIAdapter({
+      env: { OPENAI_API_KEY: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () =>
+        jsonResponse(
+          {
+            error: {
+              code: 'invalid_request_error',
+              param: 'mask',
+              message: `Mask PNG invalid ${SECRET_SENTINEL}`,
+            },
+          },
+          400,
+        ),
+    });
+    const maskErr = await maskAdapter.submit(ctx).catch((e) => e);
+    expect(maskErr).toBeInstanceOf(SubmissionRejected);
+    expect(maskErr).toMatchObject({
+      failureCategory: 'invalid',
+      field: 'input.mask',
+      verifiedZeroBill: true,
+    });
+    assertNoLeak(maskErr.message);
+
+    const rateAdapter = createOpenAIAdapter({
+      env: { OPENAI_API_KEY: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () =>
+        jsonResponse({ error: { code: 'rate_limit_exceeded', message: SECRET_SENTINEL } }, 429),
+    });
+    const rateErr = await rateAdapter.submit(ctx).catch((e) => e);
+    expect(rateErr).toBeInstanceOf(SubmissionRejected);
+    expect(rateErr).toMatchObject({
+      failureCategory: 'technical',
+      providerCode: 'provider_rate_limited',
+      verifiedZeroBill: true,
+    });
+
+    const authAdapter = createOpenAIAdapter({
+      env: { OPENAI_API_KEY: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () =>
+        jsonResponse({ error: { code: 'invalid_api_key', message: SECRET_SENTINEL } }, 401),
+    });
+    const authErr = await authAdapter.submit(ctx).catch((e) => e);
+    expect(authErr).toBeInstanceOf(SubmissionRejected);
+    expect(authErr).toMatchObject({
+      failureCategory: 'technical',
+      providerCode: 'authentication_error',
+      verifiedZeroBill: true,
+    });
+
+    // HTTP 408 and 5xx MUST remain SubmissionUnknown (never verifiedZeroBill / never blind retry)
+    const timeoutAdapter = createOpenAIAdapter({
+      env: { OPENAI_API_KEY: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () => jsonResponse({ error: { message: 'timeout' } }, 408),
+    });
+    await expect(timeoutAdapter.submit(ctx)).rejects.toBeInstanceOf(SubmissionUnknown);
+
+    const serverErrAdapter = createOpenAIAdapter({
+      env: { OPENAI_API_KEY: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () => jsonResponse({ error: { message: 'boom' } }, 502),
+    });
+    await expect(serverErrAdapter.submit(ctx)).rejects.toBeInstanceOf(SubmissionUnknown);
+  });
+
+  it('attaches verifiedZeroBill=true and semantic metadata on preflight and missing-credential rejections', async () => {
+    const ctx = routeContext('byteplus', 'dreamina-seedance-2-5-260628', {
+      operation: 'text-to-video',
+      input: { resolution: '4K', duration: 5, aspectRatio: '16:9' },
+    });
+    const adapter = createBytePlusVideoAdapter({ env: { BYTEPLUS_API_KEY: 'fixture' } });
+    const preflightErr = await adapter.submit(ctx).catch((e) => e);
+    expect(preflightErr).toBeInstanceOf(SubmissionRejected);
+    expect(preflightErr).toMatchObject({
+      failureCategory: 'invalid',
+      providerCode: 'unsupported_resolution',
+      field: 'input.resolution',
+      verifiedZeroBill: true,
+    });
+
+    const validCtx = routeContext('byteplus', 'dreamina-seedance-2-5-260628', {
+      operation: 'text-to-video',
+      input: { resolution: '720p', duration: 5, aspectRatio: '16:9' },
+    });
+    const unconfigured = createBytePlusVideoAdapter({ env: {} });
+    const credErr = await unconfigured.submit(validCtx).catch((e) => e);
+    expect(credErr).toBeInstanceOf(SubmissionRejected);
+    expect(credErr).toMatchObject({
+      failureCategory: 'technical',
+      providerCode: 'authentication_error',
+      verifiedZeroBill: true,
+    });
+  });
+});
+
+describe('Flagship adapters: failure classification, leak-free structuredError, and zero-bill proof', () => {
+  it('byteplus-video classifies policy/invalid/technical failures, proves $0 only without tokens/output, and keeps expired/cancelled/billed-token failures null', async () => {
+    const ctx = {
+      ...routeContext('byteplus', 'dreamina-seedance-2-5-260628'),
+      upstreamId: 'cgt-bp-1',
+    };
+
+    const cases = [
+      {
+        body: {
+          status: 'failed',
+          error: {
+            code: 'RealPersonNotSupported',
+            message: `Realistic human face detected in ${SECRET_SENTINEL}`,
+          },
+        },
+        expectCategory: 'policy',
+        expectCode: 'provider_policy_rejected',
+        expectProviderCode: 'real_human_face_restricted',
+        expectCost: 0,
+      },
+      {
+        body: {
+          status: 'failed',
+          error: {
+            code: 'InvalidParameter.ImageSize',
+            message: `Image dimensions out of range ${SECRET_SENTINEL}`,
+          },
+          usage: { completion_tokens: 0, total_tokens: 0 },
+        },
+        expectCategory: 'invalid',
+        expectCode: 'provider_invalid_input',
+        expectProviderCode: 'media_dimensions_out_of_range',
+        expectCost: 0,
+      },
+      {
+        body: {
+          status: 'failed',
+          error: { code: 'InternalServiceError', message: SECRET_SENTINEL },
+        },
+        expectCategory: 'technical',
+        expectCode: 'provider_failed',
+        expectProviderCode: 'internal_error',
+        expectCost: 0,
+      },
+      {
+        // Non-zero completion_tokens MUST stay fail-closed (null)
+        body: {
+          status: 'failed',
+          error: { code: 'OutputVideoSensitiveContentDetected', message: SECRET_SENTINEL },
+          usage: { completion_tokens: 32_000, total_tokens: 32_000 },
+        },
+        expectCategory: 'policy',
+        expectCode: 'provider_policy_rejected',
+        expectProviderCode: 'output_moderated',
+        expectCost: null,
+      },
+      {
+        // Unrecognized/empty failure stays unknown + null
+        body: { status: 'failed' },
+        expectCategory: 'unknown',
+        expectCode: 'provider_outcome_unknown',
+        expectProviderCode: undefined,
+        expectCost: null,
+      },
+    ] as const;
+
+    for (const c of cases) {
+      const adapter = createBytePlusVideoAdapter({
+        env: { BYTEPLUS_API_KEY: 'fixture' },
+        fetch: async () => jsonResponse(c.body),
+      });
+      const res = await adapter.poll(ctx);
+      expect(res.status).toBe('failed');
+      expect(res.failureCategory).toBe(c.expectCategory);
+      expect(res.billedCostMicros).toBe(c.expectCost);
+      expect(res.structuredError?.code).toBe(c.expectCode);
+      expect(res.structuredError?.providerCode).toBe(c.expectProviderCode);
+      expect(normalizeJobError(res.structuredError)).toEqual(res.structuredError);
+      assertNoLeak(res);
+    }
+
+    // Expired and cancelled remain uncertain (never 0)
+    const expired = await createBytePlusVideoAdapter({
+      env: { BYTEPLUS_API_KEY: 'fixture' },
+      fetch: async () => jsonResponse({ status: 'expired' }),
+    }).poll(ctx);
+    expect(expired.status).toBe('unknown');
+    expect(expired.billedCostMicros).toBeUndefined();
+
+    const cancelled = await createBytePlusVideoAdapter({
+      env: { BYTEPLUS_API_KEY: 'fixture' },
+      fetch: async () => jsonResponse({ status: 'cancelled' }),
+    }).poll(ctx);
+    expect(cancelled.status).toBe('cancelled');
+    expect(cancelled.billedCostMicros).toBeNull();
+  });
+
+  it('byteplus image (Seedream) classifies 4xx rejections and 200 body.error with zero-bill safety', async () => {
+    const ctx = routeContext('byteplus', 'dola-seedream-5-5-261028', {
+      operation: 'text-to-image',
+      input: { resolution: '1K', aspectRatio: '1:1' },
+    });
+
+    const rej400 = await createBytePlusAdapter({
+      env: { BYTEPLUS_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse(
+          {
+            error: {
+              code: 'InputTextSensitiveContentDetected',
+              message: `Blocked ${SECRET_SENTINEL}`,
+            },
+          },
+          400,
+        ),
+    })
+      .submit(ctx)
+      .catch((e) => e);
+    expect(rej400).toBeInstanceOf(SubmissionRejected);
+    expect(rej400).toMatchObject({
+      failureCategory: 'policy',
+      providerCode: 'content_policy_violation',
+      verifiedZeroBill: true,
+    });
+    assertNoLeak(rej400.message);
+
+    const bodyErr = await createBytePlusAdapter({
+      env: { BYTEPLUS_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          error: { code: 'DownloadFailed', message: `Could not fetch ${SECRET_SENTINEL}` },
+        }),
+    }).submit(ctx);
+    expect(bodyErr.immediateResult).toMatchObject({
+      status: 'failed',
+      failureCategory: 'invalid',
+      billedCostMicros: 0,
+      structuredError: {
+        code: 'provider_invalid_input',
+        providerCode: 'media_download_failed',
+      },
+    });
+    assertNoLeak(bodyErr);
+  });
+
+  it('byteplus-tts classifies streaming error events and proves $0 only when zero audio chunks arrived', async () => {
+    const ctx = routeContext('byteplus', 'dola-seed-tts-3.0', {
+      operation: 'text-to-speech',
+      input: { prompt: 'Hello.', voice: 'stokie_en' },
+    });
+
+    const preAudioErr = await createBytePlusTtsAdapter({
+      env: { BYTEPLUS_VOICE_AP_SOUTHEAST_1_API_KEY: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () =>
+        new Response(
+          `${JSON.stringify({ event: 'error', code: 'InvalidVoice', message: `voice_id invalid ${SECRET_SENTINEL}` })}\n`,
+          { status: 200, headers: { 'Content-Type': 'application/x-ndjson' } },
+        ),
+    }).submit(ctx);
+    expect(preAudioErr.immediateResult).toMatchObject({
+      status: 'failed',
+      failureCategory: 'invalid',
+      billedCostMicros: 0,
+      structuredError: {
+        code: 'provider_invalid_input',
+        providerCode: 'unsupported_voice',
+        field: 'input.voice',
+      },
+    });
+    assertNoLeak(preAudioErr);
+
+    // Partial audio already streamed -> billing MUST stay null!
+    const midStreamErr = await createBytePlusTtsAdapter({
+      env: { BYTEPLUS_VOICE_AP_SOUTHEAST_1_API_KEY: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () =>
+        new Response(
+          `${JSON.stringify({ event: 'audio', audio: Buffer.from('ID3test').toString('base64') })}\n${JSON.stringify({ event: 'error', code: 'InternalError', message: SECRET_SENTINEL })}\n`,
+          { status: 200, headers: { 'Content-Type': 'application/x-ndjson' } },
+        ),
+    }).submit(ctx);
+    expect(midStreamErr.immediateResult).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      billedCostMicros: null,
+    });
+    assertNoLeak(midStreamErr);
+  });
+
+  it('byteplus-audio classifies body.error and proves $0 only when zero usage and no audio URL', async () => {
+    const ctx = routeContext('byteplus', 'dola-seed-audio-1-5-261128', {
+      operation: 'text-to-speech',
+      input: { prompt: 'Hello audio.' },
+    });
+
+    const zeroBill = await createBytePlusAudioAdapter({
+      env: { BYTEPLUS_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          error: { code: 'InputTextSensitiveContentDetected', message: SECRET_SENTINEL },
+        }),
+    }).submit(ctx);
+    expect(zeroBill.immediateResult).toMatchObject({
+      status: 'failed',
+      failureCategory: 'policy',
+      billedCostMicros: 0,
+      structuredError: { code: 'provider_policy_rejected' },
+    });
+    assertNoLeak(zeroBill);
+
+    const withUsage = await createBytePlusAudioAdapter({
+      env: { BYTEPLUS_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          error: { code: 'InternalServiceError', message: SECRET_SENTINEL },
+          usage: { duration_ms: 4000 },
+        }),
+    }).submit(ctx);
+    expect(withUsage.immediateResult).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      billedCostMicros: null,
+    });
+  });
+
+  it('replicate classifies failures and NEVER returns billedCostMicros: 0 when predict_time > 0 or started_at is set without predict_time === 0', async () => {
+    const ctx = {
+      ...routeContext('replicate', 'bytedance/seedance-2.5'),
+      upstreamId: 'rep-1',
+    };
+
+    // predict_time: 0 -> confirmed $0
+    const zeroCompute = await createReplicateAdapter({
+      env: { REPLICATE_API_TOKEN: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () =>
+        jsonResponse({
+          status: 'failed',
+          error: `NSFW content detected for ${SECRET_SENTINEL}`,
+          metrics: { predict_time: 0 },
+        }),
+    }).poll(ctx);
+    expect(zeroCompute).toMatchObject({
+      status: 'failed',
+      failureCategory: 'policy',
+      billedCostMicros: 0,
+      structuredError: {
+        code: 'provider_policy_rejected',
+        providerCode: 'content_policy_violation',
+      },
+    });
+    assertNoLeak(zeroCompute);
+
+    // Never started (started_at: null, no metrics) -> confirmed $0
+    const neverStarted = await createReplicateAdapter({
+      env: { REPLICATE_API_TOKEN: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () =>
+        jsonResponse({
+          status: 'failed',
+          started_at: null,
+          error: `Invalid input: unsupported aspect_ratio ${SECRET_SENTINEL}`,
+        }),
+    }).poll(ctx);
+    expect(neverStarted).toMatchObject({
+      status: 'failed',
+      failureCategory: 'invalid',
+      billedCostMicros: 0,
+      structuredError: {
+        code: 'provider_invalid_input',
+        providerCode: 'unsupported_aspect_ratio',
+        field: 'input.aspectRatio',
+      },
+    });
+    assertNoLeak(neverStarted);
+
+    // predict_time > 0 -> MUST keep billedCostMicros: null!
+    const ranCompute = await createReplicateAdapter({
+      env: { REPLICATE_API_TOKEN: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () =>
+        jsonResponse({
+          status: 'failed',
+          started_at: '2026-12-01T00:00:00Z',
+          error: `CUDA out of memory ${SECRET_SENTINEL}`,
+          metrics: { predict_time: 14.2 },
+        }),
+    }).poll(ctx);
+    expect(ranCompute).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      billedCostMicros: null,
+      structuredError: { code: 'provider_failed', providerCode: 'internal_error' },
+    });
+    assertNoLeak(ranCompute);
+
+    // started_at set with missing predict_time -> MUST keep billedCostMicros: null!
+    const startedMissingMetrics = await createReplicateAdapter({
+      env: { REPLICATE_API_TOKEN: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () =>
+        jsonResponse({
+          status: 'failed',
+          started_at: '2026-12-01T00:00:00Z',
+          error: 'Prediction timed out',
+        }),
+    }).poll(ctx);
+    expect(startedMissingMetrics).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      billedCostMicros: null,
+      structuredError: { code: 'provider_failed', providerCode: 'timeout' },
+    });
+  });
+
+  it('kling classifies task failures and proves $0 only when billing/usage/outputs are absent or zero', async () => {
+    const ctx = {
+      ...routeContext('kling', 'kling-4.0'),
+      upstreamId: 'kl-1',
+    };
+
+    const zeroPolicy = await createKlingAdapter({
+      env: { KLING_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          code: 0,
+          data: [
+            {
+              id: 'kl-1',
+              status: 'failed',
+              error: { code: 1301, message: `Risk control triggered ${SECRET_SENTINEL}` },
+              billing: [],
+            },
+          ],
+        }),
+    }).poll(ctx);
+    expect(zeroPolicy).toMatchObject({
+      status: 'failed',
+      failureCategory: 'policy',
+      billedCostMicros: 0,
+      structuredError: { code: 'provider_policy_rejected' },
+    });
+    assertNoLeak(zeroPolicy);
+
+    const downloadInvalid = await createKlingAdapter({
+      env: { KLING_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          code: 0,
+          data: [
+            {
+              id: 'kl-1',
+              status: 'failed',
+              error_code: 1201,
+              fail_reason: `Failed to download image ${SECRET_SENTINEL}`,
+            },
+          ],
+        }),
+    }).poll(ctx);
+    expect(downloadInvalid).toMatchObject({
+      status: 'failed',
+      failureCategory: 'invalid',
+      billedCostMicros: 0,
+      structuredError: {
+        code: 'provider_invalid_input',
+        providerCode: 'media_download_failed',
+      },
+    });
+    assertNoLeak(downloadInvalid);
+
+    // Non-cash unit billing entry MUST stay null!
+    const unitPackFail = await createKlingAdapter({
+      env: { KLING_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          code: 0,
+          data: [
+            {
+              id: 'kl-1',
+              status: 'failed',
+              error_code: 5000,
+              billing: [{ charge_type: 'unit', amount: '1.5' }],
+            },
+          ],
+        }),
+    }).poll(ctx);
+    expect(unitPackFail).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      billedCostMicros: null,
+    });
+  });
+
+  it('pika classifies failures, settles 0 on settled/released billing, and keeps pending billing null with retryAfterMs', async () => {
+    const ctx = {
+      ...routeContext('pika', 'pika/pika-h3-flex/text-to-video', {
+        input: { resolution: '768p', duration: 5, aspectRatio: '16:9' },
+      }),
+      upstreamId: 'pk-1',
+    };
+
+    const settledZero = await createPikaAdapter({
+      env: { PIKA_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          status: 'failed',
+          error: { code: 'content_policy_violation', message: SECRET_SENTINEL },
+          billing: { state: 'settled', charge_micro_usd: 0 },
+        }),
+    }).poll(ctx);
+    expect(settledZero).toMatchObject({
+      status: 'failed',
+      failureCategory: 'policy',
+      billedCostMicros: 0,
+      structuredError: { code: 'provider_policy_rejected' },
+    });
+    expect(settledZero.retryAfterMs).toBeUndefined();
+    assertNoLeak(settledZero);
+
+    const releasedZero = await createPikaAdapter({
+      env: { PIKA_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          status: 'failed',
+          error: { code: 'invalid_request', message: 'unsupported resolution' },
+          billing: { state: 'released' },
+        }),
+    }).poll(ctx);
+    expect(releasedZero).toMatchObject({
+      status: 'failed',
+      failureCategory: 'invalid',
+      billedCostMicros: 0,
+      structuredError: {
+        code: 'provider_invalid_input',
+        providerCode: 'unsupported_resolution',
+      },
+    });
+
+    const pendingBill = await createPikaAdapter({
+      env: { PIKA_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          status: 'failed',
+          error: { code: 'internal_error', message: SECRET_SENTINEL },
+          billing: { state: 'pending' },
+        }),
+    }).poll(ctx);
+    expect(pendingBill).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      billedCostMicros: null,
+      retryAfterMs: 30_000,
+    });
+    assertNoLeak(pendingBill);
+  });
+});
+
+describe('Remaining adapters: failure classification and billing safety', () => {
+  it('bfl distinguishes Request Moderated ($0 pre-compute) vs Content Moderated (null unless cost:0) and Error (technical)', async () => {
+    const ctx = {
+      ...routeContext('bfl', 'flux-3-video', {
+        input: { resolution: '720p', duration: 5, aspectRatio: '16:9' },
+      }),
+      upstreamId: 'api.bfl.ai/bfl-1',
+    };
+
+    const reqMod = await createBflAdapter({
+      env: { BFL_API_KEY: 'fixture' },
+      fetch: async () => jsonResponse({ status: 'Request Moderated' }),
+    }).poll(ctx);
+    expect(reqMod).toMatchObject({
+      status: 'failed',
+      failureCategory: 'policy',
+      billedCostMicros: 0,
+      structuredError: {
+        code: 'provider_policy_rejected',
+        providerCode: 'content_policy_violation',
+      },
+    });
+
+    const contentMod = await createBflAdapter({
+      env: { BFL_API_KEY: 'fixture' },
+      fetch: async () => jsonResponse({ status: 'Content Moderated' }),
+    }).poll(ctx);
+    expect(contentMod).toMatchObject({
+      status: 'failed',
+      failureCategory: 'policy',
+      billedCostMicros: null,
+      structuredError: {
+        code: 'provider_policy_rejected',
+        providerCode: 'output_moderated',
+      },
+    });
+
+    const internalErr = await createBflAdapter({
+      env: { BFL_API_KEY: 'fixture' },
+      fetch: async () => jsonResponse({ status: 'Error', cost: 0 }),
+    }).poll(ctx);
+    expect(internalErr).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      billedCostMicros: 0,
+      structuredError: { code: 'provider_failed', providerCode: 'internal_error' },
+    });
+  });
+
+  it('google image and video classify gRPC/safety failures while preserving exact observed token cost', async () => {
+    const imgCtx = {
+      ...routeContext('google', 'gemini-nano-banana-3', {
+        operation: 'text-to-image',
+        input: { resolution: '1K', aspectRatio: '1:1' },
+      }),
+      upstreamId: 'int-img-1',
+    };
+    const imgFailed = await createGoogleImageAdapter({
+      env: { GEMINI_API_KEY: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () =>
+        jsonResponse({
+          status: 'failed',
+          error: {
+            status: 'INVALID_ARGUMENT',
+            message: `Unsupported aspect_ratio ${SECRET_SENTINEL}`,
+          },
+          usage: {
+            total_tokens: 0,
+            total_input_tokens: 0,
+            total_output_tokens: 0,
+            output_tokens_by_modality: [],
+          },
+        }),
+    }).poll(imgCtx);
+    expect(imgFailed).toMatchObject({
+      status: 'failed',
+      failureCategory: 'invalid',
+      billedCostMicros: 0,
+      structuredError: {
+        code: 'provider_invalid_input',
+        providerCode: 'unsupported_aspect_ratio',
+      },
+    });
+    assertNoLeak(imgFailed);
+
+    const vidCtx = {
+      ...routeContext('google', 'gemini-omni-1.2-flash', {
+        operation: 'text-to-video',
+        input: { resolution: '720p', duration: 5, aspectRatio: '16:9' },
+      }),
+      upstreamId: 'int-vid-1',
+    };
+    const vidFailed = await createGoogleVideoAdapter({
+      env: { GEMINI_API_KEY: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () =>
+        jsonResponse({
+          status: 'failed',
+          error: { status: 'RESOURCE_EXHAUSTED', message: SECRET_SENTINEL },
+        }),
+    }).poll(vidCtx);
+    expect(vidFailed).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      billedCostMicros: null,
+      structuredError: { code: 'provider_failed', providerCode: 'provider_rate_limited' },
+    });
+    assertNoLeak(vidFailed);
+  });
+
+  it('minimax video, image, and tts classify MiniMax numeric error codes with zero-bill safety', async () => {
+    const vidCtx = {
+      ...routeContext('minimax', 'MiniMax-H3', {
+        operation: 'text-to-video',
+        input: { resolution: '768p', duration: 5, aspectRatio: '16:9' },
+      }),
+      upstreamId: 'mm-vid-1',
+    };
+    const vidFail = await createMiniMaxAdapter({
+      env: { MINIMAX_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          base_resp: { status_code: 1026, status_msg: `Sensitive content ${SECRET_SENTINEL}` },
+          task: { status: 'failed' },
+        }),
+    }).poll(vidCtx);
+    expect(vidFail).toMatchObject({
+      status: 'failed',
+      failureCategory: 'policy',
+      billedCostMicros: 0,
+    });
+    assertNoLeak(vidFail);
+
+    const imgCtx = routeContext('minimax', 'MiniMax-H3-Image', {
+      operation: 'text-to-image',
+      input: { resolution: '2K', aspectRatio: '1:1' },
+    });
+    const imgFail = await createMiniMaxImageAdapter({
+      env: { MINIMAX_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          error: { code: '1002', message: `Rate limited ${SECRET_SENTINEL}` },
+        }),
+    }).submit(imgCtx);
+    expect(imgFail.immediateResult).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      billedCostMicros: 0,
+      structuredError: { code: 'provider_failed', providerCode: 'provider_rate_limited' },
+    });
+    assertNoLeak(imgFail);
+
+    const ttsCtx = routeContext('minimax', 'speech-2.8-hd', {
+      operation: 'text-to-speech',
+      input: { prompt: 'Hello.', voice: 'English_expressive_narrator' },
+    });
+    const ttsFail = await createMiniMaxTtsAdapter({
+      env: { MINIMAX_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          base_resp: { status_code: 2013, status_msg: `invalid voice_id ${SECRET_SENTINEL}` },
+        }),
+    }).submit(ttsCtx);
+    expect(ttsFail.immediateResult).toMatchObject({
+      status: 'failed',
+      failureCategory: 'invalid',
+      billedCostMicros: 0,
+      structuredError: {
+        code: 'provider_invalid_input',
+        providerCode: 'unsupported_voice',
+        field: 'input.voice',
+      },
+    });
+    assertNoLeak(ttsFail);
+  });
+
+  it('qwen and alibaba-tts use classifyAlibabaTaskFailure with structuredError and zero-bill checks', async () => {
+    const qwenCtx = {
+      ...routeContext('alibaba', 'qwen-image-3.0-pro', {
+        operation: 'text-to-image',
+        input: { resolution: '1K', aspectRatio: '1:1' },
+      }),
+      upstreamId: 'qw-1',
+    };
+    const qwenRegionPrefix = `ALIBABA_${qwenCtx.deployment.endpointRegion.toUpperCase().replaceAll('-', '_')}`;
+    const qwenFail = await createQwenImageAdapter({
+      env: {
+        [`${qwenRegionPrefix}_API_KEY`]: 'fixture',
+        [`${qwenRegionPrefix}_ENDPOINT`]: 'https://dashscope-intl.aliyuncs.com/api/v1',
+      },
+      fetch: async () =>
+        jsonResponse({
+          output: {
+            task_status: 'FAILED',
+            code: 'DownloadFailed',
+            message: `Cannot download ${SECRET_SENTINEL}`,
+          },
+        }),
+    }).poll(qwenCtx);
+    expect(qwenFail).toMatchObject({
+      status: 'failed',
+      failureCategory: 'invalid',
+      billedCostMicros: 0,
+      structuredError: {
+        code: 'provider_invalid_input',
+        providerCode: 'media_download_failed',
+      },
+    });
+    assertNoLeak(qwenFail);
+
+    const ttsCtx = routeContext('alibaba', 'qwen3-tts-flash', {
+      operation: 'text-to-speech',
+      input: { prompt: 'Hello Alibaba.' },
+    });
+    const ttsRegionPrefix = `ALIBABA_${ttsCtx.deployment.endpointRegion.toUpperCase().replaceAll('-', '_')}`;
+    const ttsEnv = {
+      [`${ttsRegionPrefix}_API_KEY`]: 'fixture',
+      [`${ttsRegionPrefix}_ENDPOINT`]: 'https://dashscope-intl.aliyuncs.com/api/v1',
+    };
+    const ttsFailZero = await createAlibabaTtsAdapter({
+      env: ttsEnv,
+      fetch: async () =>
+        jsonResponse({
+          code: 'DataInspectionFailed',
+          message: `Blocked ${SECRET_SENTINEL}`,
+        }),
+    }).submit(ttsCtx);
+    expect(ttsFailZero.immediateResult).toMatchObject({
+      status: 'failed',
+      failureCategory: 'policy',
+      billedCostMicros: 0,
+      structuredError: { code: 'provider_policy_rejected' },
+    });
+    assertNoLeak(ttsFailZero);
+
+    // Non-zero usage.characters MUST fail closed (null)!
+    const ttsFailWithChars = await createAlibabaTtsAdapter({
+      env: ttsEnv,
+      fetch: async () =>
+        jsonResponse({
+          code: 'InternalError',
+          usage: { characters: 14 },
+        }),
+    }).submit(ttsCtx);
+    expect(ttsFailWithChars.immediateResult).toMatchObject({
+      status: 'failed',
+      failureCategory: 'unknown',
+      billedCostMicros: null,
+    });
+  });
+
+  it('runway classifies failureCode and proves $0 only on pre-compute INPUT_PREPROCESSING / SAFETY.INPUT failures', async () => {
+    const ctx = {
+      ...routeContext('runway', 'kling_4', {
+        operation: 'text-to-video',
+        input: { resolution: '720p', duration: 5, aspectRatio: '16:9' },
+      }),
+      upstreamId: 'rw-1',
+    };
+
+    const preComputeInput = await createRunwayAdapter({
+      env: { RUNWAYML_API_SECRET: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          status: 'FAILED',
+          failureCode: 'INPUT_PREPROCESSING.ASSET_DOWNLOAD',
+          failure: `Could not download ${SECRET_SENTINEL}`,
+        }),
+    }).poll(ctx);
+    expect(preComputeInput).toMatchObject({
+      status: 'failed',
+      failureCategory: 'invalid',
+      billedCostMicros: 0,
+      structuredError: {
+        code: 'provider_invalid_input',
+        providerCode: 'media_download_failed',
+      },
+    });
+    assertNoLeak(preComputeInput);
+
+    const outputSafety = await createRunwayAdapter({
+      env: { RUNWAYML_API_SECRET: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          status: 'FAILED',
+          failureCode: 'SAFETY.OUTPUT.VIDEO',
+          failure: SECRET_SENTINEL,
+        }),
+    }).poll(ctx);
+    expect(outputSafety).toMatchObject({
+      status: 'failed',
+      failureCategory: 'policy',
+      billedCostMicros: null,
+      structuredError: {
+        code: 'provider_policy_rejected',
+        providerCode: 'output_moderated',
+      },
+    });
+    assertNoLeak(outputSafety);
+  });
+
+  it('xai classifies failed status payloads and output moderation while respecting usage.cost_in_usd_ticks', async () => {
+    const ctx = {
+      ...routeContext('xai', 'grok-imagine-video-1.5', {
+        operation: 'text-to-video',
+        input: { resolution: '720p', duration: 5, aspectRatio: '16:9' },
+      }),
+      upstreamId: 'xai-1',
+    };
+
+    const failedPolicy = await createXaiAdapter({
+      env: { XAI_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          status: 'failed',
+          error: { code: 'content_policy_violation', message: SECRET_SENTINEL },
+          usage: { cost_in_usd_ticks: 0 },
+        }),
+    }).poll(ctx);
+    expect(failedPolicy).toMatchObject({
+      status: 'failed',
+      failureCategory: 'policy',
+      billedCostMicros: 0,
+      structuredError: { code: 'provider_policy_rejected' },
+    });
+    assertNoLeak(failedPolicy);
+
+    const moderated = await createXaiAdapter({
+      env: { XAI_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          status: 'done',
+          video: { url: 'https://media.example.com/v.mp4', respect_moderation: false },
+          usage: { cost_in_usd_ticks: 400_000_000 },
+        }),
+    }).poll(ctx);
+    expect(moderated).toMatchObject({
+      status: 'failed',
+      failureCategory: 'policy',
+      supplierCostMicros: 40_000,
+      structuredError: {
+        code: 'provider_policy_rejected',
+        providerCode: 'output_moderated',
+      },
+    });
+    expect(moderated.billedCostMicros).toBeGreaterThanOrEqual(40_000);
+  });
+
+  it('fal classifies queue status errors, FastAPI 422 validation errors, output errors, and fal-images/fal-tts preflight rejections', async () => {
+    const vidCtx = {
+      ...routeContext('fal', 'minimax/h3-max/text-to-video', {
+        operation: 'text-to-video',
+        input: { resolution: '768p', duration: 6, aspectRatio: '16:9' },
+      }),
+      upstreamId: 'fal-req-1',
+    };
+
+    const statusPolicy = await createFalAdapter({
+      env: { FAL_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          status: 'COMPLETED',
+          error_type: 'content_policy_violation',
+          error: `Flagged prompt ${SECRET_SENTINEL}`,
+        }),
+    }).poll(vidCtx);
+    expect(statusPolicy).toMatchObject({
+      status: 'failed',
+      failureCategory: 'policy',
+      billedCostMicros: null,
+      structuredError: {
+        code: 'provider_policy_rejected',
+        providerCode: 'content_policy_violation',
+      },
+    });
+    assertNoLeak(statusPolicy);
+
+    // 422 FastAPI detail[] on result endpoint
+    let step = 0;
+    const result422 = await createFalAdapter({
+      env: { FAL_KEY: 'fixture' },
+      fetch: async () => {
+        step += 1;
+        if (step === 1)
+          return jsonResponse({ status: 'COMPLETED', response_url: 'https://queue.fal.run/r' });
+        return jsonResponse(
+          {
+            detail: [
+              {
+                type: 'value_error',
+                loc: ['body', 'aspect_ratio'],
+                msg: `Unsupported aspect_ratio ${SECRET_SENTINEL}`,
+              },
+            ],
+          },
+          422,
+        );
+      },
+    }).poll(vidCtx);
+    expect(result422).toMatchObject({
+      status: 'failed',
+      failureCategory: 'invalid',
+      billedCostMicros: null,
+      structuredError: {
+        code: 'provider_invalid_input',
+        providerCode: 'unsupported_aspect_ratio',
+        field: 'input.aspectRatio',
+      },
+    });
+    assertNoLeak(result422);
+
+    // fal-images preflight error -> verifiedZeroBill: true
+    const badFalImage = routeContext('fal', 'google/nano-banana-3', {
+      operation: 'text-to-image',
+      input: { resolution: '1K', aspectRatio: '99:1' },
+    });
+    const imgErr = await createFalAdapter({ env: { FAL_KEY: 'fixture' } })
+      .submit(badFalImage)
+      .catch((e) => e);
+    expect(imgErr).toBeInstanceOf(SubmissionRejected);
+    expect(imgErr).toMatchObject({
+      failureCategory: 'invalid',
+      providerCode: 'unsupported_aspect_ratio',
+      field: 'input.aspectRatio',
+      verifiedZeroBill: true,
+    });
+
+    // fal-tts preflight error -> verifiedZeroBill: true
+    const badFalTts = routeContext('fal', 'bytedance/seed-tts/v3', {
+      operation: 'text-to-speech',
+      input: { prompt: 'Hello.', outputFormat: 'wav' },
+    });
+    const ttsErr = await createFalAdapter({ env: { FAL_KEY: 'fixture' } })
+      .submit(badFalTts)
+      .catch((e) => e);
+    expect(ttsErr).toBeInstanceOf(SubmissionRejected);
+    expect(ttsErr).toMatchObject({
+      failureCategory: 'invalid',
+      providerCode: 'unsupported_media_format',
+      field: 'input.outputFormat',
+      verifiedZeroBill: true,
+    });
+  });
+});

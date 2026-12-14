@@ -55,6 +55,70 @@ describe('safe execution errors', () => {
     expect(
       jobError('invalid_input', { field: 'input.prompt.private', providerCode: 'sk-fixture' }),
     ).toEqual(jobError('invalid_input'));
+    for (const field of [
+      'input.voice',
+      'input.sourceAudio',
+      'input.mask',
+      'input.outputFormat',
+      'input.watermark',
+      'input.draft',
+    ]) {
+      expect(jobError('provider_invalid_input', { field })).toMatchObject({ field });
+    }
+    for (const providerCode of [
+      'unsupported_aspect_ratio',
+      'unsupported_resolution',
+      'unsupported_duration',
+      'unsupported_voice',
+      'media_dimensions_out_of_range',
+      'media_download_failed',
+      'real_human_face_restricted',
+      'provider_rate_limited',
+      'provider_overloaded',
+    ]) {
+      expect(jobError('submission_rejected', { providerCode })).toMatchObject({ providerCode });
+    }
+  });
+
+  it('produces actionable closed-set messages that survive normalizeJobError without echoing raw text', () => {
+    const aspectErr = providerFailureError(
+      'invalid',
+      'unsupported_aspect_ratio',
+      'input.aspectRatio',
+    );
+    expect(aspectErr).toMatchObject({
+      code: 'provider_invalid_input',
+      category: 'invalid_input',
+      field: 'input.aspectRatio',
+      providerCode: 'unsupported_aspect_ratio',
+      recovery: 'edit_request',
+      retryable: false,
+    });
+    expect(aspectErr.message).toMatch(/aspect ratio/i);
+    expect(normalizeJobError({ ...aspectErr, message: 'Bearer secret-token prompt leak' })).toEqual(
+      aspectErr,
+    );
+
+    const faceErr = providerFailureError('policy', 'real_human_face_restricted');
+    expect(faceErr).toMatchObject({
+      code: 'provider_policy_rejected',
+      category: 'policy',
+      providerCode: 'real_human_face_restricted',
+      recovery: 'edit_request',
+    });
+    expect(faceErr.message).toMatch(/human faces/i);
+    expect(faceErr.message).not.toMatch(/refund|resubmit/i);
+
+    const rateErr = providerFailureError('technical', 'provider_rate_limited');
+    expect(rateErr).toMatchObject({
+      code: 'provider_failed',
+      category: 'technical',
+      providerCode: 'provider_rate_limited',
+      recovery: 'operator',
+      retryable: false,
+    });
+    expect(rateErr.message).toMatch(/rate-limited/i);
+    expect(rateErr.message).not.toMatch(/refund|resubmit/i);
   });
 
   it('maps explicit adapter categories without claiming a refund or resubmit permission', () => {

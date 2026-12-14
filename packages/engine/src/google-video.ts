@@ -17,6 +17,12 @@ import { pollProviderJson, providerObject, submitProviderJson } from './provider
 import { captureProviderResult, type CaptureProviderOutputs } from './adapter-output.js';
 import { observedGoogleVideoCostMicros } from './google-usage.js';
 import { providerProgress } from './execution-telemetry.js';
+import {
+  classifyProviderErrorBody,
+  configurationRejected,
+  credentialsRejected,
+  preflightRejected,
+} from './failure-classification.js';
 
 const models = new Set(['gemini-omni-1.1-flash', 'gemini-omni-1.2-flash']);
 const tasks: Partial<Record<Operation, string>> = {
@@ -116,8 +122,9 @@ export function createGoogleVideoAdapter(
   }
   function auth() {
     const key = env.GEMINI_API_KEY || env.GOOGLE_API_KEY;
-    if (!key || !(options.captureOutputs || options.storeOutput))
-      throw new SubmissionRejected('Configure GEMINI_API_KEY and private output storage.');
+    if (!key) throw credentialsRejected('Configure GEMINI_API_KEY for Google.');
+    if (!(options.captureOutputs || options.storeOutput))
+      throw configurationRejected('Configure private output storage for Google.');
     return { 'x-goog-api-key': key, 'Api-Revision': '2026-05-20' };
   }
   return {
@@ -141,11 +148,12 @@ export function createGoogleVideoAdapter(
       ),
     async submit(context) {
       const issue = preflight(context);
-      if (issue) throw new SubmissionRejected(issue);
+      if (issue) throw preflightRejected(issue);
       const { input } = context;
       if (input.previousJobId && !context.previousUpstreamId)
         throw new SubmissionRejected(
           'The engine must verify and pin the previous Omni job before continuation.',
+          { failureCategory: 'invalid', providerCode: 'invalid_request', verifiedZeroBill: true },
         );
       const content: Record<string, unknown>[] = [];
       const sources: string[] = [];
@@ -160,12 +168,24 @@ export function createGoogleVideoAdapter(
         } catch {
           throw new SubmissionRejected(
             'An Omni reference could not be read safely. No provider generation was submitted.',
+            {
+              failureCategory: 'invalid',
+              providerCode: 'media_download_failed',
+              field: 'input.references',
+              verifiedZeroBill: true,
+            },
           );
         }
         inputBytes += asset.bytes.length;
         if (inputBytes > 20 * 1024 * 1024)
           throw new SubmissionRejected(
             'Omni reference inputs exceed this adapter’s 20 MiB total limit.',
+            {
+              failureCategory: 'invalid',
+              providerCode: 'media_file_too_large',
+              field: 'input.references',
+              verifiedZeroBill: true,
+            },
           );
         if (
           type === 'video'
@@ -174,6 +194,12 @@ export function createGoogleVideoAdapter(
         )
           throw new SubmissionRejected(
             'The reference asset type does not match its explicit Omni media role.',
+            {
+              failureCategory: 'invalid',
+              providerCode: 'unsupported_media_format',
+              field: 'input.references',
+              verifiedZeroBill: true,
+            },
           );
         content.push({ type, mime_type: asset.mediaType, data: asset.bytes.toString('base64') });
         return type === 'image' ? ++imageIndex : ++videoIndex;
@@ -246,14 +272,23 @@ export function createGoogleVideoAdapter(
           progress: providerProgress({ providerPhase: 'processing' }),
         };
       const billedCostMicros = observedGoogleVideoCostMicros(body, context.route.upstreamModelId);
-      if (body.status === 'failed' || body.status === 'cancelled')
+      if (body.status === 'cancelled')
         return {
-          status: body.status,
-          failureCategory: 'unknown',
+          status: 'cancelled',
           error:
-            'Google ended the video interaction without delivered media. Billing requires reconciliation.',
+            'Google cancelled the video interaction without delivered media. Billing requires reconciliation.',
           billedCostMicros,
         };
+      if (body.status === 'failed') {
+        const classified = classifyProviderErrorBody(body, { provider: 'google' });
+        return {
+          status: 'failed',
+          failureCategory: classified.failureCategory,
+          structuredError: classified.structuredError,
+          error: classified.error,
+          billedCostMicros,
+        };
+      }
       if (body.status !== 'completed') throw new Error('Unrecognized Omni interaction status.');
       const videos = (Array.isArray(body.steps) ? body.steps : []).flatMap((value) => {
         const step = providerObject(value);

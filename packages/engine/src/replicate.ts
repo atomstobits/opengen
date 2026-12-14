@@ -10,7 +10,6 @@ import {
   referenceTypeIssue,
   frameUrl,
   numericDuration,
-  SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
   type ProviderAdapter,
@@ -31,6 +30,12 @@ import {
   replicateExtendedInput,
   replicateExtendedOutputSpec,
 } from './replicate-models.js';
+import {
+  classifyProviderErrorBody,
+  configurationRejected,
+  credentialsRejected,
+  preflightRejected,
+} from './failure-classification.js';
 
 const videoModel = 'bytedance/seedance-2.5';
 const imageModel = 'bytedance/seedream-5-pro';
@@ -270,8 +275,10 @@ export function createReplicateAdapter(
     return null;
   }
   function auth() {
-    if (!env.REPLICATE_API_TOKEN || !(options.captureOutputs || options.storeOutput))
-      throw new SubmissionRejected('Configure REPLICATE_API_TOKEN and private output storage.');
+    if (!env.REPLICATE_API_TOKEN)
+      throw credentialsRejected('Configure REPLICATE_API_TOKEN for Replicate.');
+    if (!(options.captureOutputs || options.storeOutput))
+      throw configurationRejected('Configure private output storage for Replicate.');
     return { Authorization: `Bearer ${env.REPLICATE_API_TOKEN}` };
   }
   return {
@@ -301,7 +308,7 @@ export function createReplicateAdapter(
       Boolean(env.REPLICATE_API_TOKEN && (options.captureOutputs || options.storeOutput)),
     async submit(context) {
       const issue = preflight(context);
-      if (issue) throw new SubmissionRejected(issue);
+      if (issue) throw preflightRejected(issue);
       const { input, route } = context;
       const upstream = resolveRouteUpstreamModelId(route, input.operation);
       const extended = replicateExtendedInput(context);
@@ -423,16 +430,43 @@ export function createReplicateAdapter(
             providerPhase: body.status === 'starting' ? 'queued' : 'processing',
           }),
         };
-      const timings = providerExecutionTimings(providerObject(body.metrics).predict_time);
-      if (body.status === 'failed' || body.status === 'canceled')
+      const metrics = providerObject(body.metrics);
+      const timings = providerExecutionTimings(metrics.predict_time);
+      if (body.status === 'canceled')
         return {
-          status: body.status === 'canceled' ? 'cancelled' : 'failed',
-          failureCategory: 'unknown',
+          status: 'cancelled',
           error:
-            'Replicate ended the prediction without delivered media. Billing requires reconciliation.',
+            'Replicate canceled the prediction without delivered media. Billing requires reconciliation.',
           billedCostMicros: null,
           ...(timings ? { timings } : {}),
         };
+      if (body.status === 'failed') {
+        const classified = classifyProviderErrorBody({
+          ...(body.error !== undefined ? { error: body.error } : {}),
+          ...(body.detail !== undefined ? { detail: body.detail } : {}),
+        });
+        const predictTime = metrics.predict_time;
+        const predictTimeAbsent = predictTime === undefined || predictTime === null;
+        const neverStarted = body.started_at === undefined || body.started_at === null;
+        const hasOutput =
+          body.output !== undefined &&
+          body.output !== null &&
+          (!Array.isArray(body.output) || body.output.length > 0);
+        // Replicate bills GPU compute whenever predict_time > 0 (or when started with unknown predict_time).
+        // Only mark $0 when execution provably never ran (predict_time === 0 or never started with no output).
+        const confirmedZeroBill =
+          classified.failureCategory !== 'unknown' &&
+          !hasOutput &&
+          (predictTime === 0 || (predictTimeAbsent && neverStarted));
+        return {
+          status: 'failed',
+          failureCategory: classified.failureCategory,
+          structuredError: classified.structuredError,
+          error: classified.error,
+          billedCostMicros: confirmedZeroBill ? 0 : null,
+          ...(timings ? { timings } : {}),
+        };
+      }
       const upstream = resolveRouteUpstreamModelId(context.route, context.input.operation);
       const extSpec = replicateExtendedOutputSpec(upstream, context.input.input);
       const video = upstream === videoModel;
@@ -534,7 +568,7 @@ export function createReplicateAdapter(
     },
     async cancel(context) {
       if (!env.REPLICATE_API_TOKEN)
-        throw new SubmissionRejected('Configure REPLICATE_API_TOKEN for Replicate.');
+        throw credentialsRejected('Configure REPLICATE_API_TOKEN for Replicate.');
       const response = await request(
         `https://api.replicate.com/v1/predictions/${encodeURIComponent(context.upstreamId)}/cancel`,
         {

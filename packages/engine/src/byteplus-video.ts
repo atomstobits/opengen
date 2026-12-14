@@ -23,6 +23,14 @@ import {
 } from './byteplus-assets.js';
 import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
 import { providerProgress } from './execution-telemetry.js';
+import {
+  classifyProviderErrorBody,
+  configurationRejected,
+  credentialsRejected,
+  hasNonEmptyStringField,
+  hasNonZeroUsage,
+  preflightRejected,
+} from './failure-classification.js';
 
 const models = new Set([
   'dreamina-seedance-2-5-260628',
@@ -273,7 +281,7 @@ export function createBytePlusVideoAdapter(
   }
   function auth() {
     if (!env.BYTEPLUS_API_KEY)
-      throw new SubmissionRejected('Configure BYTEPLUS_API_KEY for Singapore ModelArk.');
+      throw credentialsRejected('Configure BYTEPLUS_API_KEY for Singapore ModelArk.');
     return { Authorization: `Bearer ${env.BYTEPLUS_API_KEY}` };
   }
   return {
@@ -288,7 +296,7 @@ export function createBytePlusVideoAdapter(
       Boolean(env.BYTEPLUS_API_KEY),
     async submit(context) {
       const issue = preflight(context);
-      if (issue) throw new SubmissionRejected(issue);
+      if (issue) throw preflightRejected(issue);
       const authHeaders = auth();
       const { route, input } = context;
       const latest = route.upstreamModelId.includes('2-5-');
@@ -334,7 +342,7 @@ export function createBytePlusVideoAdapter(
       if (!isV1 && mediaSpecs.size > 0) {
         const resolution = resolveBytePlusAssetsConfig(env);
         if (!resolution.configured) {
-          if (resolution.partialError) throw new SubmissionRejected(resolution.partialError);
+          if (resolution.partialError) throw configurationRejected(resolution.partialError);
         } else {
           activeAssetsConfig = resolution.config;
           const controller = new AbortController();
@@ -419,14 +427,26 @@ export function createBytePlusVideoAdapter(
               resolution.config,
               assetCallOptions,
             );
+            const assetErr = firstFailure instanceof BytePlusAssetError ? firstFailure : null;
             const message =
-              firstFailure instanceof BytePlusAssetError
-                ? firstFailure.message
-                : 'BytePlus media asset ingestion failed before video submission.';
-            throw new SubmissionRejected(
-              message,
-              failed.length ? { remainingProviderAssetIds: failed } : undefined,
-            );
+              assetErr?.message ?? 'BytePlus media asset ingestion failed before video submission.';
+            const failureCategory =
+              assetErr?.failureCategory ??
+              (assetErr?.kind === 'rejected' ? 'invalid' : 'technical');
+            const providerCode =
+              assetErr?.providerCode ??
+              (assetErr?.kind === 'timeout'
+                ? 'timeout'
+                : assetErr?.retryableStatus
+                  ? 'provider_rate_limited'
+                  : 'asset_ingestion_failed');
+            throw new SubmissionRejected(message, {
+              failureCategory,
+              providerCode,
+              ...(assetErr?.field ? { field: assetErr.field } : {}),
+              verifiedZeroBill: true,
+              ...(failed.length ? { remainingProviderAssetIds: failed } : {}),
+            });
           }
 
           for (const item of results) {
@@ -448,12 +468,12 @@ export function createBytePlusVideoAdapter(
               activeAssetsConfig,
               assetCallOptions,
             );
-            throw new SubmissionRejected(
+            throw configurationRejected(
               'Could not verify attempt lease ownership before video submission.',
-              failed.length ? { remainingProviderAssetIds: failed } : undefined,
+              failed.length ? { remainingProviderAssetIds: failed } : {},
             );
           }
-          throw new SubmissionRejected(
+          throw configurationRejected(
             'Could not verify attempt lease ownership before video submission.',
           );
         }
@@ -526,6 +546,10 @@ export function createBytePlusVideoAdapter(
           );
           if (failed.length > 0) {
             throw new SubmissionRejected(error.message, {
+              failureCategory: error.failureCategory,
+              providerCode: error.providerCode,
+              field: error.field,
+              verifiedZeroBill: error.verifiedZeroBill,
               remainingProviderAssetIds: failed,
             });
           }
@@ -568,14 +592,35 @@ export function createBytePlusVideoAdapter(
           status: 'unknown',
           error: 'BytePlus task expired; billing requires reconciliation.',
         };
-      if (body.status === 'failed' || body.status === 'cancelled')
+      if (body.status === 'cancelled')
         return {
-          status: body.status,
-          failureCategory: 'unknown',
+          status: 'cancelled',
           error:
-            'BytePlus ended this task without a delivered video. Billing requires reconciliation.',
+            'BytePlus cancelled this task without a delivered video. Billing requires reconciliation.',
           billedCostMicros: null,
         };
+      if (body.status === 'failed') {
+        const classified = classifyProviderErrorBody(
+          body.error !== undefined ? { error: body.error } : body,
+          { provider: 'byteplus' },
+        );
+        const hasOutput = hasNonEmptyStringField(body.content, 'video_url');
+        const hasUsage = hasNonZeroUsage(body.usage, [
+          'completion_tokens',
+          'total_tokens',
+          'output_tokens',
+          'billed_tokens',
+        ]);
+        const confirmedZeroBill =
+          classified.failureCategory !== 'unknown' && !hasOutput && !hasUsage;
+        return {
+          status: 'failed',
+          failureCategory: classified.failureCategory,
+          structuredError: classified.structuredError,
+          error: classified.error,
+          billedCostMicros: confirmedZeroBill ? 0 : null,
+        };
+      }
       const content = providerObject(body.content);
       if (
         body.status !== 'succeeded' ||

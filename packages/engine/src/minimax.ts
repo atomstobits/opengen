@@ -7,13 +7,19 @@ import {
   frameUrl,
   assetReferenceUrl,
   numericDuration,
-  SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
   type ProviderAdapter,
 } from './adapters.js';
 import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
 import { providerProgress } from './execution-telemetry.js';
+import {
+  classifyProviderErrorBody,
+  credentialsRejected,
+  hasNonEmptyStringField,
+  hasNonZeroUsage,
+  preflightRejected,
+} from './failure-classification.js';
 
 const models = new Set(['MiniMax-H3', 'MiniMax-H3-Highspeed', 'MiniMax-H3-Lite', 'MiniMax-H3-Max']);
 const ratios = new Set(['21:9', '16:9', '4:3', '1:1', '3:4', '9:16']);
@@ -94,8 +100,7 @@ export function createMiniMaxAdapter(
     return null;
   }
   function auth() {
-    if (!env.MINIMAX_API_KEY)
-      throw new SubmissionRejected('Configure MINIMAX_API_KEY for MiniMax.');
+    if (!env.MINIMAX_API_KEY) throw credentialsRejected('Configure MINIMAX_API_KEY for MiniMax.');
     return { Authorization: `Bearer ${env.MINIMAX_API_KEY}` };
   }
   return {
@@ -110,7 +115,7 @@ export function createMiniMaxAdapter(
       Boolean(env.MINIMAX_API_KEY),
     async submit(context) {
       const issue = preflight(context);
-      if (issue) throw new SubmissionRejected(issue);
+      if (issue) throw preflightRejected(issue);
       const { input, route } = context;
       const body = await submitProviderJson(
         request,
@@ -184,14 +189,38 @@ export function createMiniMaxAdapter(
             providerPhase: task.status === 'queued' ? 'queued' : 'processing',
           }),
         };
-      if (task.status === 'failed' || task.status === 'cancelled')
+      if (task.status === 'cancelled')
         return {
-          status: task.status,
-          failureCategory: 'unknown',
+          status: 'cancelled',
           error:
-            'MiniMax ended this task without a delivered video. Billing requires reconciliation.',
+            'MiniMax cancelled this task without a delivered video. Billing requires reconciliation.',
           billedCostMicros: null,
         };
+      if (task.status === 'failed') {
+        const classified = classifyProviderErrorBody(
+          {
+            ...task,
+            ...(body.base_resp !== undefined ? { base_resp: body.base_resp } : {}),
+          },
+          { provider: 'minimax' },
+        );
+        const hasVideo = hasNonEmptyStringField(task.content, 'url');
+        const hasUsage = hasNonZeroUsage(task.usage, [
+          'total_tokens',
+          'output_tokens',
+          'video_duration',
+          'duration',
+        ]);
+        const confirmedZeroBill =
+          classified.failureCategory !== 'unknown' && !hasVideo && !hasUsage;
+        return {
+          status: 'failed',
+          failureCategory: classified.failureCategory,
+          structuredError: classified.structuredError,
+          error: classified.error,
+          billedCostMicros: confirmedZeroBill ? 0 : null,
+        };
+      }
       const video = providerObject(task.content);
       if (
         task.status !== 'succeeded' ||

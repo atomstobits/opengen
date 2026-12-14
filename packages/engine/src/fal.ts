@@ -27,7 +27,12 @@ import {
   providerObject,
   submitProviderJson,
 } from './provider-http.js';
-import { providerProgress } from './execution-telemetry.js';
+import { providerFailureError, providerProgress } from './execution-telemetry.js';
+import {
+  classifyProviderErrorBody,
+  credentialsRejected,
+  preflightRejected,
+} from './failure-classification.js';
 import {
   falImageDefaultFormat,
   falImageFields,
@@ -1294,12 +1299,12 @@ export function createFalAdapter(
   function auth(context: Omit<AdapterContext, 'jobId'>) {
     if (context.deployment.id === 'fal-seedance-us-account-enabled') {
       if (!env.FAL_SEEDANCE_US_KEY)
-        throw new SubmissionRejected(
+        throw credentialsRejected(
           'Configure FAL_SEEDANCE_US_KEY for the US Seedance 2.0 fal deployment.',
         );
       return { Authorization: `Key ${env.FAL_SEEDANCE_US_KEY}` };
     }
-    if (!env.FAL_KEY) throw new SubmissionRejected('Configure FAL_KEY for the fal deployment.');
+    if (!env.FAL_KEY) throw credentialsRejected('Configure FAL_KEY for the fal deployment.');
     return { Authorization: `Key ${env.FAL_KEY}` };
   }
   async function lookupBillingCost(
@@ -1438,7 +1443,7 @@ export function createFalAdapter(
     supportsDeferredBillingPoll: () => Boolean(env.FAL_BILLING_KEY?.trim()),
     async submit(context) {
       const issue = preflight(context);
-      if (issue) throw new SubmissionRejected(issue);
+      if (issue) throw preflightRejected(issue);
       const model = resolveRouteUpstreamModelId(context.route, context.input.operation);
       const seedance = seedanceEndpoints.get(model);
       const wanOp = wanEndpoints.get(model);
@@ -1472,6 +1477,12 @@ export function createFalAdapter(
         if (!context.previousUpstreamId)
           throw new SubmissionRejected(
             'Draft finalization requires an owned completed draft job with a provider draft ID.',
+            {
+              failureCategory: 'invalid',
+              providerCode: 'invalid_request',
+              field: 'input.draft',
+              verifiedZeroBill: true,
+            },
           );
         // The engine supplies the verified persisted mr_jobs.provider_draft_id token returned in
         // Seedance 2.5 draft completion output (distinct from fal's queue request_id).
@@ -1651,7 +1662,7 @@ export function createFalAdapter(
         }
       } else if (kling) {
         const mappedElements = mapKlingElements(args.elements);
-        if ('error' in mappedElements) throw new SubmissionRejected(mappedElements.error);
+        if ('error' in mappedElements) throw preflightRejected(mappedElements.error);
         const imageRefs = referenceUrls(context.input, 'image');
         const videoRefs = referenceUrls(context.input, 'video');
         payload = {
@@ -1884,10 +1895,17 @@ export function createFalAdapter(
           context.attemptStartedAt,
           false,
         );
+        const classified = classifyProviderErrorBody(status);
+        const failureCategory = isFalPolicySignal(status) ? 'policy' : classified.failureCategory;
+        const structuredError =
+          failureCategory === classified.failureCategory
+            ? classified.structuredError
+            : providerFailureError('policy', 'content_policy_violation');
         return {
           status: 'failed',
-          failureCategory: 'unknown',
-          error: 'fal generation failed. Billing requires provider reconciliation.',
+          failureCategory,
+          structuredError,
+          error: structuredError.message,
           ...billing,
         };
       }
@@ -1930,20 +1948,34 @@ export function createFalAdapter(
               context.attemptStartedAt,
               false,
             );
+            const classified = terminalMissingResult
+              ? null
+              : classifyProviderErrorBody(errorBody, { httpStatus: resultResponse.status });
             const failureCategory = terminalMissingResult
               ? 'technical'
               : isFalPolicySignal(errorBody)
                 ? 'policy'
-                : 'invalid';
+                : classified && classified.failureCategory !== 'unknown'
+                  ? classified.failureCategory
+                  : 'invalid';
+            const structuredError = terminalMissingResult
+              ? providerFailureError('technical', 'internal_error')
+              : failureCategory === 'policy'
+                ? providerFailureError(
+                    'policy',
+                    classified?.failureCategory === 'policy'
+                      ? classified.providerCode
+                      : 'content_policy_violation',
+                    classified?.field,
+                  )
+                : classified && classified.failureCategory === failureCategory
+                  ? classified.structuredError
+                  : providerFailureError(failureCategory);
             return {
               status: 'failed',
               failureCategory,
-              error:
-                failureCategory === 'policy'
-                  ? 'The provider rejected this request under its content policy.'
-                  : failureCategory === 'invalid'
-                    ? 'fal rejected this request input. Billing requires provider reconciliation.'
-                    : 'fal completed without a retrievable result. Billing requires provider reconciliation.',
+              structuredError,
+              error: structuredError.message,
               ...billing,
             };
           }
@@ -1985,10 +2017,17 @@ export function createFalAdapter(
           context.attemptStartedAt,
           false,
         );
+        const classified = classifyProviderErrorBody(output);
+        const failureCategory = isFalPolicySignal(output) ? 'policy' : classified.failureCategory;
+        const structuredError =
+          failureCategory === classified.failureCategory
+            ? classified.structuredError
+            : providerFailureError('policy', 'content_policy_violation');
         return {
           status: 'failed',
-          failureCategory: 'unknown',
-          error: 'fal generation failed. Billing requires provider reconciliation.',
+          failureCategory,
+          structuredError,
+          error: structuredError.message,
           ...billing,
         };
       }
@@ -2002,10 +2041,12 @@ export function createFalAdapter(
           context.attemptStartedAt,
           false,
         );
+        const structuredError = providerFailureError('policy', 'output_moderated');
         return {
           status: 'failed',
           failureCategory: 'policy',
-          error: 'The provider filtered this output.',
+          structuredError,
+          error: structuredError.message,
           ...billing,
         };
       }

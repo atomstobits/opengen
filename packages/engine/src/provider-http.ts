@@ -1,4 +1,5 @@
 import { SubmissionRejected, SubmissionUnknown } from './adapters.js';
+import { classifyHttpRejection, readBoundedErrorBody } from './failure-classification.js';
 import { PublicTargetRejectedError } from './public-network.js';
 
 export type ProviderJson = Record<string, unknown>;
@@ -49,12 +50,16 @@ export async function submitProviderJson(
       signal: AbortSignal.timeout(options.timeoutMs ?? 30_000),
     });
   } catch (error) {
-    if (error instanceof PublicTargetRejectedError) throw new SubmissionRejected(error.message);
+    if (error instanceof PublicTargetRejectedError)
+      throw new SubmissionRejected(error.message, {
+        failureCategory: 'invalid',
+        verifiedZeroBill: true,
+      });
     throw new SubmissionUnknown();
   }
   if (response.status >= 400 && response.status < 500 && response.status !== 408) {
-    await response.body?.cancel().catch(() => {});
-    throw new SubmissionRejected(`${provider} rejected submission (HTTP ${response.status}).`);
+    const errorBody = await readBoundedErrorBody(response);
+    throw classifyHttpRejection(provider, response.status, errorBody);
   }
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});
@@ -87,12 +92,16 @@ export async function submitProviderBytes(
       signal: AbortSignal.timeout(options.timeoutMs ?? 90_000),
     });
   } catch (error) {
-    if (error instanceof PublicTargetRejectedError) throw new SubmissionRejected(error.message);
+    if (error instanceof PublicTargetRejectedError)
+      throw new SubmissionRejected(error.message, {
+        failureCategory: 'invalid',
+        verifiedZeroBill: true,
+      });
     throw new SubmissionUnknown();
   }
   if (response.status >= 400 && response.status < 500 && response.status !== 408) {
-    await response.body?.cancel().catch(() => {});
-    throw new SubmissionRejected(`${provider} rejected submission (HTTP ${response.status}).`);
+    const errorBody = await readBoundedErrorBody(response);
+    throw classifyHttpRejection(provider, response.status, errorBody);
   }
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});

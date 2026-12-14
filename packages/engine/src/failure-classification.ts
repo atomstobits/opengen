@@ -1,0 +1,702 @@
+import { providerFailureError, type JobError } from './execution-telemetry.js';
+import {
+  SubmissionRejected,
+  type SubmissionFailureCategory,
+  type SubmissionRejectedOptions,
+} from './adapters.js';
+
+export type FailureCategory = 'policy' | 'invalid' | 'technical' | 'unknown';
+
+export interface ClassifiedProviderFailure {
+  failureCategory: FailureCategory;
+  providerCode?: string;
+  field?: string;
+  structuredError: JobError;
+  error: string;
+}
+
+type JsonObject = Record<string, unknown>;
+
+function asObject(value: unknown): JsonObject {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as JsonObject)
+    : {};
+}
+
+function asNonEmptyString(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function collectSignalStrings(body: JsonObject): {
+  codes: string[];
+  params: string[];
+  messages: string[];
+  numericCodes: number[];
+} {
+  const codes: string[] = [];
+  const params: string[] = [];
+  const messages: string[] = [];
+  const numericCodes: number[] = [];
+
+  const pushCode = (value: unknown) => {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      numericCodes.push(value);
+      codes.push(String(value));
+    } else if (typeof value === 'string' && value.trim()) {
+      codes.push(value.trim());
+    }
+  };
+  const pushParam = (value: unknown) => {
+    if (typeof value === 'string' && value.trim()) params.push(value.trim());
+  };
+  const pushMessage = (value: unknown) => {
+    if (typeof value === 'string' && value.trim()) messages.push(value.trim());
+  };
+
+  const inspectObject = (obj: JsonObject) => {
+    pushCode(obj.code);
+    pushCode(obj.error_code);
+    pushCode(obj.errorCode);
+    pushCode(obj.failureCode);
+    pushCode(obj.failure_code);
+    pushCode(obj.error_type);
+    pushCode(obj.type);
+    pushCode(obj.status);
+    pushCode(obj.status_code);
+    pushCode(obj.reason);
+    pushCode(obj.block_reason);
+    pushCode(obj.blockReason);
+    pushCode(obj.finish_reason);
+    pushCode(obj.finishReason);
+    pushParam(obj.param);
+    pushParam(obj.field);
+    pushMessage(obj.message);
+    pushMessage(obj.msg);
+    pushMessage(obj.status_msg);
+    pushMessage(obj.error_message);
+    pushMessage(obj.errorMessage);
+    pushMessage(obj.failure);
+    pushMessage(obj.failure_reason);
+    pushMessage(obj.fail_reason);
+    pushMessage(obj.fail_msg);
+    if (typeof obj.error === 'string') pushMessage(obj.error);
+    if (typeof obj.detail === 'string') pushMessage(obj.detail);
+    if (typeof obj.details === 'string') pushMessage(obj.details);
+    if (Array.isArray(obj.loc)) {
+      for (const segment of obj.loc) {
+        if (typeof segment === 'string' && segment !== 'body' && segment !== 'input') {
+          params.push(segment);
+        }
+      }
+    }
+  };
+
+  inspectObject(body);
+
+  for (const nestedKey of ['error', 'base_resp', 'output', 'task', 'details', 'detail'] as const) {
+    const nested = body[nestedKey];
+    if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+      inspectObject(nested as JsonObject);
+    }
+  }
+
+  if (Array.isArray(body.detail)) {
+    for (const item of body.detail.slice(0, 10)) {
+      if (item && typeof item === 'object' && !Array.isArray(item)) {
+        inspectObject(item as JsonObject);
+      } else if (typeof item === 'string') {
+        pushMessage(item);
+      }
+    }
+  }
+  if (Array.isArray(body.errors)) {
+    for (const item of body.errors.slice(0, 10)) {
+      if (item && typeof item === 'object' && !Array.isArray(item)) {
+        inspectObject(item as JsonObject);
+      } else if (typeof item === 'string') {
+        pushMessage(item);
+      }
+    }
+  }
+
+  return { codes, params, messages, numericCodes };
+}
+
+function mapParamToField(rawParam: string): string | undefined {
+  const normalized = rawParam
+    .trim()
+    .toLowerCase()
+    .replace(/^input\./, '');
+  if (!normalized) return undefined;
+  if (normalized === 'prompt' || normalized === 'text' || normalized === 'prompttext') {
+    return 'input.prompt';
+  }
+  if (normalized === 'negative_prompt' || normalized === 'negativeprompt') {
+    return 'input.negativePrompt';
+  }
+  if (normalized === 'resolution' || normalized === 'image_size' || normalized === 'area') {
+    return 'input.resolution';
+  }
+  if (normalized === 'size' || normalized === 'width' || normalized === 'height') {
+    return 'input.size';
+  }
+  if (normalized === 'duration' || normalized === 'seconds') return 'input.duration';
+  if (normalized === 'aspect_ratio' || normalized === 'aspectratio' || normalized === 'ratio') {
+    return 'input.aspectRatio';
+  }
+  if (normalized === 'n' || normalized === 'num_images' || normalized === 'count') {
+    return 'input.count';
+  }
+  if (normalized === 'seed') return 'input.seed';
+  if (normalized === 'audio' || normalized === 'generate_audio') return 'input.audio';
+  if (
+    normalized === 'first_frame' ||
+    normalized === 'first_frame_url' ||
+    normalized === 'firstframe' ||
+    normalized === 'promptimage' ||
+    normalized === 'image' ||
+    normalized === 'image_url'
+  ) {
+    return 'input.firstFrame';
+  }
+  if (
+    normalized === 'last_frame' ||
+    normalized === 'last_frame_url' ||
+    normalized === 'last_frame_image' ||
+    normalized === 'lastframe'
+  ) {
+    return 'input.lastFrame';
+  }
+  if (
+    normalized === 'references' ||
+    normalized === 'image_urls' ||
+    normalized === 'images' ||
+    normalized === 'image_input' ||
+    normalized === 'reference_images' ||
+    normalized === 'reference_image_urls' ||
+    normalized === 'reference_videos' ||
+    normalized === 'reference_video_urls' ||
+    normalized === 'reference_audios' ||
+    normalized === 'reference_audio_urls' ||
+    normalized === 'audio_urls'
+  ) {
+    return 'input.references';
+  }
+  if (
+    normalized === 'source_video' ||
+    normalized === 'sourcevideo' ||
+    normalized === 'video_url' ||
+    normalized === 'video' ||
+    normalized === 'start_video'
+  ) {
+    return 'input.sourceVideo';
+  }
+  if (normalized === 'voice' || normalized === 'voice_id' || normalized === 'speaker') {
+    return 'input.voice';
+  }
+  if (
+    normalized === 'source_audio' ||
+    normalized === 'sourceaudio' ||
+    normalized === 'reference_audio' ||
+    normalized === 'target_audio'
+  ) {
+    return 'input.sourceAudio';
+  }
+  if (normalized === 'mask' || normalized === 'mask_url') return 'input.mask';
+  if (
+    normalized === 'output_format' ||
+    normalized === 'outputformat' ||
+    normalized === 'audio_format' ||
+    normalized === 'format' ||
+    normalized === 'response_format'
+  ) {
+    return 'input.outputFormat';
+  }
+  if (normalized === 'watermark') return 'input.watermark';
+  if (normalized === 'draft' || normalized === 'draft_id') return 'input.draft';
+  if (normalized === 'speed' || normalized === 'rate' || normalized === 'speech_rate') {
+    return 'input.speed';
+  }
+  if (normalized === 'background' || normalized === 'transparent_background') {
+    return 'input.background';
+  }
+  if (normalized === 'quality') return 'input.quality';
+  if (
+    normalized === 'system_prompt' ||
+    normalized === 'systemprompt' ||
+    normalized === 'system_instruction' ||
+    normalized === 'voice_instruction'
+  ) {
+    return 'input.systemPrompt';
+  }
+  return undefined;
+}
+
+const REAL_HUMAN_FACE_RE =
+  /(?:real[_\s-]?person|real[_\s-]?human|realistic[_\s-]?human|human[_\s-]?face|photorealistic[_\s-]?(?:person|face|human)|person[_\s-]?generation|face[_\s-]?not[_\s-]?supported|realpersonnotsupported)/i;
+
+const OUTPUT_MODERATION_RE =
+  /(?:output[_\s-]?(?:video|image|audio|content)?[_\s-]?(?:sensitive|moderated|blocked|filtered)|safety\.output|content[_\s-]?moderated|nsfw[_\s-]?output|has_nsfw_concepts)/i;
+
+const POLICY_CODE_RE =
+  /(?:content_policy|policy_violation|moderation|safety|nsfw|sensitive_?content|sensitivecontent|datainspection|contentinspection|prohibited_content|blocklist|flagged|harmful|risk_control|image_safety|e005)/i;
+
+const POLICY_MESSAGE_RE =
+  /(?:content\s*policy|policy\s*violation|safety\s*(?:system|checker|filter|policy|violation)|nsfw|moderated|sensitive\s*(?:content|information|text|image|video|audio)|violat(?:es|ed|ing)\s+(?:our\s+)?(?:usage|content|safety)\s*polic|prohibited\s*content|risk\s*control|data\s*inspection\s*failed|blocked\s*by\s*(?:safety|moderation|policy)|inappropriate\s*content)/i;
+
+const RATE_LIMIT_CODE_RE =
+  /(?:rate[_\s-]?limit|too[_\s-]?many[_\s-]?requests|throttl|resource_exhausted|qps_limit|rpm_limit|tpm_limit|concurrency_limit)/i;
+
+const QUOTA_CODE_RE =
+  /(?:insufficient[_\s-]?(?:quota|balance|credit|funds)|account[_\s-]?overdue|billing[_\s-]?hard[_\s-]?limit|quota[_\s-]?exceeded|out[_\s-]?of[_\s-]?credits|payment[_\s-]?required|arrearage)/i;
+
+const AUTH_CODE_RE =
+  /(?:authentication|unauthorized|unauthenticated|invalid[_\s-]?api[_\s-]?key|invalid[_\s-]?token|permission[_\s-]?denied|access[_\s-]?denied|forbidden)/i;
+
+const OVERLOADED_CODE_RE =
+  /(?:service[_\s-]?unavailable|overloaded|model[_\s-]?overloaded|capacity|temporarily[_\s-]?unavailable|server[_\s-]?busy|unavailable|bad[_\s-]?gateway|gateway[_\s-]?timeout|modelunavailable)/i;
+
+const TIMEOUT_CODE_RE = /(?:timeout|timed[_\s-]?out|deadline[_\s-]?exceeded|tasktimeout)/i;
+
+const INTERNAL_CODE_RE =
+  /(?:internal[_\s-]?(?:error|service|server)|system[_\s-]?error|server[_\s-]?error|cuda|out[_\s-]?of[_\s-]?memory|\boom\b|backend[_\s-]?error|unexpected[_\s-]?error|aborted|data_loss|failed[_\s-]?to[_\s-]?start|crashed)/i;
+
+const MEDIA_DOWNLOAD_RE =
+  /(?:download[_\s-]?failed|fetch[_\s-]?failed|asset[_\s-]?download|url[_\s-]?(?:invalid|unreachable|download|fetch|access)|failed\s+to\s+(?:download|fetch|load|open|read)\s+(?:the\s+)?(?:image|video|audio|media|file|url|asset)|could\s+not\s+(?:download|fetch)|unable\s+to\s+(?:download|fetch)|unreachable\s+url)/i;
+
+const MEDIA_DIMENSIONS_RE =
+  /(?:dimension|pixel|resolution\s+(?:of|too)\s+(?:small|large|high|low)|image[_\s-]?(?:size|width|height)[_\s-]?(?:error|invalid|out|too)|width\s*(?:and|or|\/)\s*height|aspect\s*ratio\s+of\s+(?:the\s+)?(?:input|image|video)|image\s+too\s+(?:small|large)|frame\s+size)/i;
+
+const MEDIA_DURATION_RE =
+  /(?:(?:input|source|reference|audio|video)\s+duration|audio\s+(?:too\s+)?(?:short|long)|video\s+(?:too\s+)?(?:short|long)|clip\s+(?:too\s+)?(?:short|long))/i;
+
+const MEDIA_FILE_TOO_LARGE_RE =
+  /(?:file[_\s-]?size|too\s+large|exceeds?\s+(?:the\s+)?(?:max(?:imum)?\s+)?(?:file\s+)?size|payload\s+too\s+large|entity\s+too\s+large)/i;
+
+const MEDIA_FORMAT_RE =
+  /(?:unsupported[_\s-]?(?:media|file|image|video|audio|output)?[_\s-]?(?:type|format|codec)|invalid[_\s-]?(?:file|image|video|audio|format|mime)|corrupt(?:ed)?\s+(?:image|video|audio|file)|decode\s+(?:image|video|audio)\s+failed)/i;
+
+const PROMPT_TOO_LONG_RE =
+  /(?:prompt[_\s-]?(?:too[_\s-]?long|exceeds|length|limit)|text[_\s-]?(?:too[_\s-]?long|exceeds|length|limit)|max(?:imum)?\s+(?:prompt|text|character|token)\s*(?:length|limit))/i;
+
+const ASPECT_RATIO_RE = /(?:aspect[_\s-]?ratio|invalid[_\s-]?ratio|unsupported[_\s-]?ratio)/i;
+const RESOLUTION_RE = /(?:unsupported[_\s-]?resolution|invalid[_\s-]?resolution|\bresolution\b)/i;
+const DURATION_RE = /(?:unsupported[_\s-]?duration|invalid[_\s-]?duration|\bduration\b)/i;
+const VOICE_RE =
+  /(?:voice[_\s-]?(?:id|not[_\s-]?found|invalid|unsupported)|unsupported[_\s-]?voice|invalid[_\s-]?speaker|speaker[_\s-]?not[_\s-]?found)/i;
+
+const INVALID_CODE_RE =
+  /(?:invalid[_\s-]?(?:request|parameter|argument|input|value|url|file|image|video|audio)|bad[_\s-]?request|validation[_\s-]?error|unprocessable|missing[_\s-]?(?:required|parameter|field)|input_preprocessing|out_of_range|failed_precondition)/i;
+
+function classifyInvalidDetails(
+  combined: string,
+  field: string | undefined,
+  httpStatus?: number,
+): { providerCode: string; field?: string } {
+  if (httpStatus === 413 || MEDIA_FILE_TOO_LARGE_RE.test(combined)) {
+    return { providerCode: 'media_file_too_large', ...(field ? { field } : {}) };
+  }
+  if (MEDIA_DOWNLOAD_RE.test(combined)) {
+    return { providerCode: 'media_download_failed', ...(field ? { field } : {}) };
+  }
+  if (MEDIA_DIMENSIONS_RE.test(combined)) {
+    return { providerCode: 'media_dimensions_out_of_range', ...(field ? { field } : {}) };
+  }
+  if (MEDIA_DURATION_RE.test(combined)) {
+    return { providerCode: 'media_duration_out_of_range', ...(field ? { field } : {}) };
+  }
+  if (httpStatus === 415 || MEDIA_FORMAT_RE.test(combined)) {
+    return {
+      providerCode: 'unsupported_media_format',
+      ...(field ? { field } : {}),
+    };
+  }
+  if (PROMPT_TOO_LONG_RE.test(combined)) {
+    return { providerCode: 'prompt_too_long', field: field ?? 'input.prompt' };
+  }
+  if (field === 'input.voice' || VOICE_RE.test(combined)) {
+    return { providerCode: 'unsupported_voice', field: field ?? 'input.voice' };
+  }
+  if (field === 'input.aspectRatio' || ASPECT_RATIO_RE.test(combined)) {
+    return { providerCode: 'unsupported_aspect_ratio', field: field ?? 'input.aspectRatio' };
+  }
+  if (field === 'input.duration' || DURATION_RE.test(combined)) {
+    return { providerCode: 'unsupported_duration', field: field ?? 'input.duration' };
+  }
+  if (field === 'input.resolution' || RESOLUTION_RE.test(combined)) {
+    return { providerCode: 'unsupported_resolution', field: field ?? 'input.resolution' };
+  }
+  return { providerCode: 'invalid_request', ...(field ? { field } : {}) };
+}
+
+function buildClassified(
+  failureCategory: FailureCategory,
+  providerCode?: string,
+  field?: string,
+): ClassifiedProviderFailure {
+  const structuredError = providerFailureError(failureCategory, providerCode, field);
+  return {
+    failureCategory,
+    ...(structuredError.providerCode ? { providerCode: structuredError.providerCode } : {}),
+    ...(structuredError.field ? { field: structuredError.field } : {}),
+    structuredError,
+    error: structuredError.message,
+  };
+}
+
+/**
+ * Classifies an upstream provider error body strictly into closed-set categories,
+ * allowlisted semantic providerCodes, and canonical fields. NEVER echoes raw provider text.
+ */
+export function classifyProviderErrorBody(
+  body: Record<string, unknown>,
+  options: {
+    httpStatus?: number;
+    provider?: 'minimax' | 'kling' | 'runway' | 'byteplus' | 'google' | 'generic';
+  } = {},
+): ClassifiedProviderFailure {
+  const { codes, params, messages, numericCodes } = collectSignalStrings(body);
+  const codeText = codes.join(' ');
+  const messageText = messages.join(' ');
+  const combined = `${codeText} ${messageText}`.trim();
+  const field = params.map(mapParamToField).find((value): value is string => Boolean(value));
+
+  // Provider-specific numeric codes checked before generic regexes.
+  if (options.provider === 'minimax') {
+    for (const num of numericCodes) {
+      if (num === 1026 || num === 1027) {
+        return buildClassified(
+          'policy',
+          num === 1027 ? 'output_moderated' : 'content_policy_violation',
+          field,
+        );
+      }
+      if (num === 1002 || num === 1039 || num === 2045) {
+        return buildClassified('technical', 'provider_rate_limited');
+      }
+      if (num === 1008) {
+        return buildClassified('technical', 'insufficient_quota');
+      }
+      if (num === 1004 || num === 2049) {
+        return buildClassified('technical', 'authentication_error');
+      }
+      if (num === 1000 || num === 1001 || num === 1024 || num === 1033) {
+        return buildClassified('technical', num === 1001 ? 'timeout' : 'internal_error');
+      }
+      if (num === 2013 || num === 2014) {
+        const details = classifyInvalidDetails(combined, field, options.httpStatus);
+        return buildClassified('invalid', details.providerCode, details.field);
+      }
+    }
+  }
+
+  if (options.provider === 'kling') {
+    for (const num of numericCodes) {
+      if (num === 1301) return buildClassified('policy', 'content_policy_violation', field);
+      if (num === 1302 || num === 1303 || num === 1304) {
+        return buildClassified('technical', 'provider_rate_limited');
+      }
+      if (num === 1102) return buildClassified('technical', 'insufficient_quota');
+      if (
+        num === 1000 ||
+        num === 1001 ||
+        num === 1002 ||
+        num === 1003 ||
+        num === 1004 ||
+        num === 1100 ||
+        num === 1101
+      ) {
+        return buildClassified('technical', 'authentication_error');
+      }
+      if (num === 1200 || num === 1201 || num === 1202 || num === 1203) {
+        const details = classifyInvalidDetails(combined, field, options.httpStatus);
+        return buildClassified('invalid', details.providerCode, details.field);
+      }
+      if (num >= 5000 && num < 6000) {
+        return buildClassified('technical', 'internal_error');
+      }
+    }
+  }
+
+  // HTTP status signals for auth / payment / rate limit.
+  if (options.httpStatus === 401) {
+    return buildClassified('technical', 'authentication_error');
+  }
+  if (options.httpStatus === 402) {
+    return buildClassified('technical', 'insufficient_quota');
+  }
+  if (options.httpStatus === 429) {
+    if (QUOTA_CODE_RE.test(combined)) {
+      return buildClassified('technical', 'insufficient_quota');
+    }
+    return buildClassified('technical', 'provider_rate_limited');
+  }
+
+  // Policy / safety / moderation checks (checked before generic invalid checks because
+  // providers frequently wrap safety blocks in HTTP 400 / InvalidParameter responses).
+  if (REAL_HUMAN_FACE_RE.test(combined)) {
+    return buildClassified('policy', 'real_human_face_restricted', field);
+  }
+  if (OUTPUT_MODERATION_RE.test(combined)) {
+    return buildClassified('policy', 'output_moderated', field);
+  }
+  if (POLICY_CODE_RE.test(codeText) || POLICY_MESSAGE_RE.test(messageText)) {
+    return buildClassified('policy', 'content_policy_violation', field);
+  }
+
+  if (options.httpStatus === 403) {
+    return buildClassified('technical', 'authentication_error');
+  }
+
+  // Technical / quota / auth / availability / timeout checks.
+  if (QUOTA_CODE_RE.test(combined)) {
+    return buildClassified('technical', 'insufficient_quota');
+  }
+  if (RATE_LIMIT_CODE_RE.test(combined)) {
+    return buildClassified('technical', 'provider_rate_limited');
+  }
+  if (
+    AUTH_CODE_RE.test(codeText) ||
+    (options.httpStatus === undefined && AUTH_CODE_RE.test(combined))
+  ) {
+    return buildClassified('technical', 'authentication_error');
+  }
+  if (TIMEOUT_CODE_RE.test(combined)) {
+    return buildClassified('technical', 'timeout');
+  }
+  if (OVERLOADED_CODE_RE.test(combined)) {
+    return buildClassified('technical', 'provider_overloaded');
+  }
+  if (INTERNAL_CODE_RE.test(combined)) {
+    return buildClassified('technical', 'internal_error');
+  }
+
+  // Invalid input checks (specific signals or HTTP 400/404/413/415/422).
+  if (
+    INVALID_CODE_RE.test(codeText) ||
+    MEDIA_DOWNLOAD_RE.test(combined) ||
+    MEDIA_DIMENSIONS_RE.test(combined) ||
+    MEDIA_DURATION_RE.test(combined) ||
+    MEDIA_FILE_TOO_LARGE_RE.test(combined) ||
+    MEDIA_FORMAT_RE.test(combined) ||
+    PROMPT_TOO_LONG_RE.test(combined) ||
+    VOICE_RE.test(combined) ||
+    ASPECT_RATIO_RE.test(combined) ||
+    DURATION_RE.test(combined) ||
+    RESOLUTION_RE.test(combined) ||
+    field !== undefined ||
+    (options.httpStatus !== undefined &&
+      options.httpStatus >= 400 &&
+      options.httpStatus < 500 &&
+      options.httpStatus !== 408)
+  ) {
+    const details = classifyInvalidDetails(combined, field, options.httpStatus);
+    return buildClassified('invalid', details.providerCode, details.field);
+  }
+
+  if (options.httpStatus !== undefined && options.httpStatus >= 500) {
+    return buildClassified('technical', 'internal_error');
+  }
+
+  return buildClassified('unknown');
+}
+
+/**
+ * Classifies an HTTP 4xx submission rejection (excluding 408) into a SubmissionRejected
+ * carrying closed-set telemetry metadata and verifiedZeroBill: true.
+ */
+export function classifyHttpRejection(
+  provider: string,
+  status: number,
+  body: Record<string, unknown>,
+  options: {
+    providerKind?: 'minimax' | 'kling' | 'runway' | 'byteplus' | 'google' | 'generic';
+  } = {},
+): SubmissionRejected {
+  const classified = classifyProviderErrorBody(body, {
+    httpStatus: status,
+    provider: options.providerKind,
+  });
+  const failureCategory: SubmissionFailureCategory =
+    classified.failureCategory === 'unknown' ? 'invalid' : classified.failureCategory;
+  return new SubmissionRejected(`${provider} rejected submission (HTTP ${status}).`, {
+    failureCategory,
+    ...(classified.providerCode ? { providerCode: classified.providerCode } : {}),
+    ...(classified.field ? { field: classified.field } : {}),
+    verifiedZeroBill: true,
+  });
+}
+
+/**
+ * Safely reads a bounded JSON/text error body from a rejected HTTP 4xx response without
+ * hanging on unclosed binary/custom streams or overriding SubmissionRejected on cancel failure.
+ */
+export async function readBoundedErrorBody(
+  response: Response,
+  maxBytes = 65_536,
+  timeoutMs = 2_000,
+): Promise<Record<string, unknown>> {
+  const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+  if (!response.body || (!contentType.includes('json') && !contentType.startsWith('text/'))) {
+    await response.body?.cancel().catch(() => {});
+    return {};
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const readAll = (async () => {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          length += value.byteLength;
+          if (length > maxBytes) break;
+          chunks.push(value);
+        }
+      }
+    })();
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, timeoutMs);
+    });
+    await Promise.race([readAll, timeout]);
+  } catch {
+    return {};
+  } finally {
+    if (timer) clearTimeout(timer);
+    await reader.cancel().catch(() => {});
+    try {
+      reader.releaseLock();
+    } catch {
+      // Ignore release errors when stream already errored/cancelled.
+    }
+  }
+  if (length === 0 || length > maxBytes) return {};
+  const text = Buffer.concat(chunks).toString('utf8').trim();
+  if (!text) return {};
+  try {
+    const parsed = JSON.parse(text);
+    return asObject(parsed);
+  } catch {
+    return { message: text.slice(0, 512) };
+  }
+}
+
+/**
+ * Maps an adapter's own static preflight issue string into a classified verified-zero-bill
+ * SubmissionRejected. Preflight strings are internal static literals, never user/provider text.
+ */
+export function preflightRejected(issue: string): SubmissionRejected {
+  const lower = issue.toLowerCase();
+  let providerCode = 'invalid_request';
+  let field: string | undefined;
+
+  if (/\baspect\s*ratio\b|\bratio\b/.test(lower)) {
+    providerCode = 'unsupported_aspect_ratio';
+    field = 'input.aspectRatio';
+  } else if (/\bresolution\b|\boutput size\b/.test(lower)) {
+    providerCode = 'unsupported_resolution';
+    field = 'input.resolution';
+  } else if (/\bduration\b|\bseconds\b/.test(lower)) {
+    providerCode = 'unsupported_duration';
+    field = 'input.duration';
+  } else if (/\bvoice\b|\bspeaker\b/.test(lower)) {
+    providerCode = 'unsupported_voice';
+    field = 'input.voice';
+  } else if (/\bdimensions?\b|\bpixels?\b/.test(lower)) {
+    providerCode = 'media_dimensions_out_of_range';
+    field = 'input.size';
+  } else if (
+    /\bprompt\b.*(?:exceeds|limit|characters|at most)/.test(lower) ||
+    /(?:accepts at most|must satisfy).*characters/.test(lower)
+  ) {
+    providerCode = 'prompt_too_long';
+    field = 'input.prompt';
+  } else if (
+    /\boutputformat\b|\bformat\b|\bmp3\b|\bwav\b|\bpng\b|\bjpeg\b|\bwebp\b|\bmp4\b/.test(lower)
+  ) {
+    providerCode = 'unsupported_media_format';
+    field = 'input.outputFormat';
+  } else if (/\bmask\b/.test(lower)) {
+    field = 'input.mask';
+  } else if (/\bdraft\b/.test(lower)) {
+    field = 'input.draft';
+  } else if (/\bwatermark\b/.test(lower)) {
+    field = 'input.watermark';
+  } else if (/\bsourcevideo\b|\bsource video\b/.test(lower)) {
+    field = 'input.sourceVideo';
+  } else if (/\bfirstframe\b|\bfirst frame\b|\bfirst-frame\b/.test(lower)) {
+    field = 'input.firstFrame';
+  } else if (/\blastframe\b|\blast frame\b/.test(lower)) {
+    field = 'input.lastFrame';
+  } else if (/\breferences?\b|\bmedia\b/.test(lower)) {
+    field = 'input.references';
+  } else if (/\bprompt\b|\btext\b/.test(lower)) {
+    field = 'input.prompt';
+  } else if (/\bcount\b|\bone (?:video|image|output) per\b/.test(lower)) {
+    field = 'input.count';
+  } else if (/\bseed\b/.test(lower)) {
+    field = 'input.seed';
+  } else if (/\baudio\b/.test(lower)) {
+    field = 'input.audio';
+  } else if (/\bspeed\b/.test(lower)) {
+    field = 'input.speed';
+  } else if (/\bbackground\b|\btransparent\b/.test(lower)) {
+    field = 'input.background';
+  } else if (/\bquality\b/.test(lower)) {
+    field = 'input.quality';
+  } else if (/\boperation\b/.test(lower)) {
+    field = 'operation';
+  }
+
+  return new SubmissionRejected(issue, {
+    failureCategory: 'invalid',
+    providerCode,
+    ...(field ? { field } : {}),
+    verifiedZeroBill: true,
+  });
+}
+
+export function credentialsRejected(message: string): SubmissionRejected {
+  return new SubmissionRejected(message, {
+    failureCategory: 'technical',
+    providerCode: 'authentication_error',
+    verifiedZeroBill: true,
+  });
+}
+
+export function configurationRejected(
+  message: string,
+  options: Omit<SubmissionRejectedOptions, 'failureCategory' | 'verifiedZeroBill'> = {},
+): SubmissionRejected {
+  return new SubmissionRejected(message, {
+    ...options,
+    failureCategory: 'technical',
+    verifiedZeroBill: true,
+  });
+}
+
+/**
+ * Conservative usage check: returns true if `usage` is malformed or any listed billable field
+ * is present, non-null, and non-zero.
+ */
+export function hasNonZeroUsage(usage: unknown, fields: readonly string[]): boolean {
+  if (usage === undefined || usage === null) return false;
+  if (typeof usage !== 'object' || Array.isArray(usage)) return true;
+  const obj = usage as JsonObject;
+  for (const field of fields) {
+    const value = obj[field];
+    if (value !== undefined && value !== null && value !== 0 && value !== '0') {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Checks whether a string contains any non-empty value on an object for conservative output detection.
+ */
+export function hasNonEmptyStringField(obj: unknown, key: string): boolean {
+  return asNonEmptyString(asObject(obj)[key]).length > 0;
+}

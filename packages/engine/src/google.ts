@@ -14,6 +14,12 @@ import type { StoreProviderImage } from './openai.js';
 import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
 import { captureProviderResult, type CaptureProviderOutputs } from './adapter-output.js';
 import { observedGoogleImageCostMicros } from './google-usage.js';
+import {
+  classifyProviderErrorBody,
+  configurationRejected,
+  credentialsRejected,
+  preflightRejected,
+} from './failure-classification.js';
 
 const googleImageModels: Record<
   string,
@@ -179,8 +185,9 @@ export function createGoogleImageAdapter(
   }
   function auth() {
     const key = env.GEMINI_API_KEY || env.GOOGLE_API_KEY;
-    if (!key || !(options.captureOutputs || options.storeOutput))
-      throw new SubmissionRejected('Configure GEMINI_API_KEY and a private output store.');
+    if (!key) throw credentialsRejected('Configure GEMINI_API_KEY for Google.');
+    if (!(options.captureOutputs || options.storeOutput))
+      throw configurationRejected('Configure a private output store for Google.');
     return { 'x-goog-api-key': key, 'Api-Revision': '2026-05-20' };
   }
   return {
@@ -198,7 +205,7 @@ export function createGoogleImageAdapter(
       ),
     async submit(context) {
       const issue = preflight(context);
-      if (issue) throw new SubmissionRejected(issue);
+      if (issue) throw preflightRejected(issue);
       const args = context.input.input;
       const spec = googleImageModels[context.route.upstreamModelId]!;
       const isUpscale = context.input.operation === 'image-upscale';
@@ -223,6 +230,12 @@ export function createGoogleImageAdapter(
         } catch {
           throw new SubmissionRejected(
             'A Nano Banana reference could not be read safely within the 20 MiB total limit. No provider generation was submitted.',
+            {
+              failureCategory: 'invalid',
+              providerCode: 'media_download_failed',
+              field: 'input.references',
+              verifiedZeroBill: true,
+            },
           );
         }
       }
@@ -232,6 +245,12 @@ export function createGoogleImageAdapter(
         if (!maskUrl) {
           throw new SubmissionRejected(
             'A Nano Banana mask requires a resolved public HTTPS URL. No provider generation was submitted.',
+            {
+              failureCategory: 'invalid',
+              providerCode: 'invalid_request',
+              field: 'input.mask',
+              verifiedZeroBill: true,
+            },
           );
         }
         try {
@@ -254,6 +273,12 @@ export function createGoogleImageAdapter(
         } catch {
           throw new SubmissionRejected(
             'A Nano Banana mask must be a valid PNG readable within the 20 MiB total input limit. No provider generation was submitted.',
+            {
+              failureCategory: 'invalid',
+              providerCode: 'unsupported_media_format',
+              field: 'input.mask',
+              verifiedZeroBill: true,
+            },
           );
         }
       }
@@ -319,14 +344,23 @@ export function createGoogleImageAdapter(
       );
       if (body.status === 'in_progress') return { status: 'running' };
       const billedCostMicros = observedGoogleImageCostMicros(body, context.route.upstreamModelId);
-      if (body.status === 'failed' || body.status === 'cancelled')
+      if (body.status === 'cancelled')
         return {
-          status: body.status,
-          failureCategory: 'unknown',
+          status: 'cancelled',
           error:
-            'Google ended this interaction without a delivered image. Billing requires reconciliation.',
+            'Google cancelled this interaction without a delivered image. Billing requires reconciliation.',
           billedCostMicros,
         };
+      if (body.status === 'failed') {
+        const classified = classifyProviderErrorBody(body, { provider: 'google' });
+        return {
+          status: 'failed',
+          failureCategory: classified.failureCategory,
+          structuredError: classified.structuredError,
+          error: classified.error,
+          billedCostMicros,
+        };
+      }
       if (body.status !== 'completed') throw new Error('Unrecognized Google interaction status.');
       const images = (Array.isArray(body.steps) ? body.steps : []).flatMap((value) => {
         const step = providerObject(value);

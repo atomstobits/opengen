@@ -8,7 +8,6 @@ import {
   frameUrl,
   sourceVideoUrl,
   numericDuration,
-  SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
   type ProviderAdapter,
@@ -21,6 +20,11 @@ import {
   runwayExtendedVideoFields,
   runwayExtendedVideoInput,
 } from './runway-videos.js';
+import {
+  classifyProviderErrorBody,
+  credentialsRejected,
+  preflightRejected,
+} from './failure-classification.js';
 
 const ratios: Record<string, Record<string, string>> = {
   '720p': {
@@ -552,7 +556,7 @@ export function createRunwayAdapter(
   }
   function auth() {
     if (!env.RUNWAYML_API_SECRET)
-      throw new SubmissionRejected('Configure RUNWAYML_API_SECRET for Runway.');
+      throw credentialsRejected('Configure RUNWAYML_API_SECRET for Runway.');
     return { Authorization: `Bearer ${env.RUNWAYML_API_SECRET}`, 'X-Runway-Version': '2024-11-06' };
   }
   return {
@@ -582,7 +586,7 @@ export function createRunwayAdapter(
       Boolean(env.RUNWAYML_API_SECRET),
     async submit(context) {
       const issue = preflight(context);
-      if (issue) throw new SubmissionRejected(issue);
+      if (issue) throw preflightRejected(issue);
       const { input, route } = context;
       if (RUNWAY_TTS_MODELS.has(route.upstreamModelId)) {
         const body = await submitProviderJson(
@@ -884,14 +888,33 @@ export function createRunwayAdapter(
           }),
         };
       }
-      if (body.status === 'FAILED' || body.status === 'CANCELLED')
+      if (body.status === 'CANCELLED')
         return {
-          status: body.status === 'FAILED' ? 'failed' : 'cancelled',
-          failureCategory: 'unknown',
+          status: 'cancelled',
           error:
-            'Runway ended this task without a delivered asset. Billing requires reconciliation.',
+            'Runway cancelled this task without a delivered asset. Billing requires reconciliation.',
           billedCostMicros: null,
         };
+      if (body.status === 'FAILED') {
+        const classified = classifyProviderErrorBody(body, { provider: 'runway' });
+        const rawFailureCode =
+          typeof body.failureCode === 'string' ? body.failureCode.trim().toUpperCase() : '';
+        const hasOutputs = Array.isArray(body.output) && body.output.length > 0;
+        // Pre-compute Runway failures (INPUT_PREPROCESSING.* / SAFETY.INPUT.*) reject before
+        // generation begins; output moderation or internal/unknown failures remain null for reconciliation.
+        const confirmedPreComputeZero =
+          !hasOutputs &&
+          classified.failureCategory !== 'unknown' &&
+          (rawFailureCode.startsWith('INPUT_PREPROCESSING.') ||
+            rawFailureCode.startsWith('SAFETY.INPUT.'));
+        return {
+          status: 'failed',
+          failureCategory: classified.failureCategory,
+          structuredError: classified.structuredError,
+          error: classified.error,
+          billedCostMicros: confirmedPreComputeZero ? 0 : null,
+        };
+      }
       const isTts = RUNWAY_TTS_MODELS.has(context.route.upstreamModelId);
       const isImage = isRunwayImageModel(context.route.upstreamModelId);
       const expectedCount = isImage ? (context.input.input.count ?? 1) : 1;

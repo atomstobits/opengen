@@ -4,12 +4,18 @@ import {
   isPublicHttpsAssetUrl,
   referenceTypeIssue,
   referenceUrls,
-  SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
   type ProviderAdapter,
 } from './adapters.js';
 import { providerObject, submitProviderJson } from './provider-http.js';
+import {
+  classifyProviderErrorBody,
+  credentialsRejected,
+  hasNonEmptyStringField,
+  hasNonZeroUsage,
+  preflightRejected,
+} from './failure-classification.js';
 
 const BYTEPLUS_AUDIO_MODEL = 'dola-seed-audio-1-5-261128';
 const BYTEPLUS_AUDIO_ENDPOINT =
@@ -89,10 +95,10 @@ export function createBytePlusAudioAdapter(
       Boolean(env.BYTEPLUS_API_KEY),
     async submit(context) {
       const issue = preflight(context);
-      if (issue) throw new SubmissionRejected(issue);
+      if (issue) throw preflightRejected(issue);
       const apiKey = env.BYTEPLUS_API_KEY;
       if (!apiKey)
-        throw new SubmissionRejected(
+        throw credentialsRejected(
           'Configure BYTEPLUS_API_KEY for the Singapore ModelArk deployment.',
         );
       const args = context.input.input;
@@ -138,13 +144,26 @@ export function createBytePlusAudioAdapter(
 
       const error = providerObject(body.error);
       if (typeof error.code === 'string' && error.code.length > 0) {
+        const classified = classifyProviderErrorBody({ error }, { provider: 'byteplus' });
+        const contentObj = Array.isArray(body.content)
+          ? providerObject(body.content[0])
+          : providerObject(body.content);
+        const audios = Array.isArray(contentObj.audios) ? contentObj.audios : [];
+        const hasAudio = audios.some((item) => hasNonEmptyStringField(item, 'url'));
+        const hasUsage = hasNonZeroUsage(body.usage, [
+          'duration_ms',
+          'output_tokens',
+          'total_tokens',
+        ]);
+        const confirmedZeroBill =
+          classified.failureCategory !== 'unknown' && !hasAudio && !hasUsage;
         return {
           immediateResult: {
             status: 'failed',
-            failureCategory: 'unknown',
-            error:
-              'BytePlus ModelArk audio generation failed. Billing requires provider reconciliation.',
-            billedCostMicros: null,
+            failureCategory: classified.failureCategory,
+            structuredError: classified.structuredError,
+            error: classified.error,
+            billedCostMicros: confirmedZeroBill ? 0 : null,
           },
         };
       }

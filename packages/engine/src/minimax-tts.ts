@@ -2,13 +2,19 @@ import type { GenerationArguments } from '@media-router/contracts';
 import {
   adapterInputIssue,
   isPublicHttpsAssetUrl,
-  SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
   type ProviderAdapter,
 } from './adapters.js';
 import { MINIMAX_SYSTEM_VOICES } from './minimax-system-voices.js';
 import { providerObject, submitProviderJson } from './provider-http.js';
+import {
+  classifyProviderErrorBody,
+  credentialsRejected,
+  hasNonEmptyStringField,
+  hasNonZeroUsage,
+  preflightRejected,
+} from './failure-classification.js';
 
 const MINIMAX_TTS_MODELS = new Set(['speech-02-hd', 'speech-2.8-hd', 'speech-2.8-turbo']);
 
@@ -70,9 +76,8 @@ export function createMiniMaxTtsAdapter(
       Boolean(env.MINIMAX_API_KEY),
     async submit(context) {
       const issue = preflight(context);
-      if (issue) throw new SubmissionRejected(issue);
-      if (!env.MINIMAX_API_KEY)
-        throw new SubmissionRejected('Configure MINIMAX_API_KEY for MiniMax.');
+      if (issue) throw preflightRejected(issue);
+      if (!env.MINIMAX_API_KEY) throw credentialsRejected('Configure MINIMAX_API_KEY for MiniMax.');
 
       const { route, input } = context;
       const args = input.input;
@@ -107,12 +112,24 @@ export function createMiniMaxTtsAdapter(
 
       const baseResp = providerObject(body.base_resp);
       if (typeof baseResp.status_code === 'number' && baseResp.status_code !== 0) {
+        const classified = classifyProviderErrorBody(
+          { base_resp: baseResp },
+          { provider: 'minimax' },
+        );
+        const hasAudio = hasNonEmptyStringField(body.data, 'audio');
+        const hasUsage = hasNonZeroUsage(body.extra_info, [
+          'usage_characters',
+          'usage_voice_count',
+        ]);
+        const confirmedZeroBill =
+          classified.failureCategory !== 'unknown' && !hasAudio && !hasUsage;
         return {
           immediateResult: {
             status: 'failed',
-            failureCategory: 'unknown',
-            error: 'MiniMax TTS generation failed. Billing requires provider reconciliation.',
-            billedCostMicros: null,
+            failureCategory: classified.failureCategory,
+            structuredError: classified.structuredError,
+            error: classified.error,
+            billedCostMicros: confirmedZeroBill ? 0 : null,
           },
         };
       }
