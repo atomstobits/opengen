@@ -608,8 +608,13 @@ export function preflightRejected(issue: string): SubmissionRejected {
     providerCode = 'media_dimensions_out_of_range';
     field = 'input.size';
   } else if (
-    /\bprompt\b.*(?:exceeds|limit|characters|at most)/.test(lower) ||
-    /(?:accepts at most|must satisfy).*characters/.test(lower)
+    (/\bprompt\b/.test(lower) &&
+      (lower.includes('exceeds') ||
+        lower.includes('limit') ||
+        lower.includes('characters') ||
+        lower.includes('at most'))) ||
+    ((lower.includes('accepts at most') || lower.includes('must satisfy')) &&
+      lower.includes('characters'))
   ) {
     providerCode = 'prompt_too_long';
     field = 'input.prompt';

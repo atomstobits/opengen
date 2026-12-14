@@ -1373,11 +1373,14 @@ describe('Engine integration: SubmissionRejected structuredError, verifiedZeroBi
       storage,
       providerEnv: { BYTEPLUS_API_KEY: 'fixture-bp', REPLICATE_API_TOKEN: 'fixture-rep' },
       providerFetch: async (input, init) => {
-        const url = String(input);
-        if (url.includes('bytepluses.com') && init?.method === 'POST') {
+        const parsed = new URL(String(input));
+        if (parsed.hostname === 'ark.ap-southeast.bytepluses.com' && init?.method === 'POST') {
           return jsonResponse({ id: 'cgt-zero-1' });
         }
-        if (url.includes('cgt-zero-1')) {
+        if (
+          parsed.hostname === 'ark.ap-southeast.bytepluses.com' &&
+          parsed.pathname.endsWith('/cgt-zero-1')
+        ) {
           return jsonResponse({
             status: 'failed',
             error: {
@@ -1386,10 +1389,10 @@ describe('Engine integration: SubmissionRejected structuredError, verifiedZeroBi
             },
           });
         }
-        if (url.includes('api.replicate.com') && init?.method === 'POST') {
+        if (parsed.hostname === 'api.replicate.com' && init?.method === 'POST') {
           return jsonResponse({ id: 'rep-ambig-1' });
         }
-        if (url.includes('rep-ambig-1')) {
+        if (parsed.hostname === 'api.replicate.com' && parsed.pathname.endsWith('/rep-ambig-1')) {
           return jsonResponse({
             status: 'failed',
             started_at: '2026-12-01T00:00:00Z',
@@ -1397,7 +1400,7 @@ describe('Engine integration: SubmissionRejected structuredError, verifiedZeroBi
             metrics: { predict_time: 18.5 },
           });
         }
-        throw new Error(`Unexpected fetch ${url}`);
+        throw new Error(`Unexpected fetch ${parsed.href}`);
       },
       pollIntervalMs: 0,
     });
