@@ -1,6 +1,8 @@
 import { preconnect } from 'react-dom';
 import { catalog, modelSeries } from '@media-router/catalog';
 import { Footer, HomeHero, Icon, SiteHeader } from './ui';
+import { HomePriceComparison } from './home-price-comparison';
+import { homePriceModels } from './home-price-data';
 import { HomeEntry } from './home-entry';
 import { SeriesCards } from './provider-cards';
 import { webEdition } from '@opengen/web-edition';
@@ -76,6 +78,7 @@ export default function Home() {
             }
             comparisons={comparisons}
           />
+          <HomePriceComparison models={homePriceModels()} />
           <section
             className="home-discovery page-width"
             id="catalog"

@@ -9,6 +9,29 @@ export interface PlaygroundPromptPrefill {
   modelId: string;
   operation?: Operation;
   prompt: string;
+  settings?: { routeId: string; resolution: string; duration?: number; audio?: boolean };
+}
+
+// Only these public sample controls may accompany a prompt. Never carry
+// routing overrides, credentials, references or money fields from storage.
+function sampleSettings(value: unknown): PlaygroundPromptPrefill['settings'] {
+  if (!value || typeof value !== 'object') return;
+  const { routeId, resolution, duration, audio } = value as Record<string, unknown>;
+  if (typeof routeId !== 'string' || typeof resolution !== 'string') return;
+  return {
+    routeId,
+    resolution,
+    ...(typeof duration === 'number' && Number.isSafeInteger(duration) && duration > 0
+      ? { duration }
+      : {}),
+    ...(typeof audio === 'boolean' ? { audio } : {}),
+  };
+}
+
+export function prefillInput({ prompt, settings }: PlaygroundPromptPrefill) {
+  if (!settings) return { prompt };
+  const { routeId: _, ...controls } = settings;
+  return { prompt, ...controls };
 }
 
 function defaultStorage(): Storage | null {
@@ -46,6 +69,7 @@ export function writePlaygroundPrefill(
         modelId,
         ...(prefill.operation ? { operation: prefill.operation } : {}),
         prompt,
+        settings: sampleSettings(prefill.settings),
       }),
     );
   } catch {
@@ -70,6 +94,7 @@ export function consumePlaygroundPrefill(
   modelId: string,
   operation: Operation,
   storage: Storage | null = defaultStorage(),
+  routeId?: string,
 ): PlaygroundPromptPrefill | null {
   if (!storage) return null;
   try {
@@ -96,11 +121,14 @@ export function consumePlaygroundPrefill(
     const savedOperation = (parsed as { operation?: unknown }).operation;
     if (savedModelId !== canonicalModelId(modelId)) return null;
     if (typeof savedOperation === 'string' && savedOperation !== operation) return null;
+    const settings = sampleSettings('settings' in parsed ? parsed.settings : undefined);
+    if (settings && settings.routeId !== routeId) return null;
     const prompt = (parsed as { prompt: string }).prompt.trim().slice(0, MAX_PREFILL_PROMPT_LENGTH);
     storage.removeItem(PLAYGROUND_PREFILL_KEY);
     if (!prompt) return null;
     return {
       modelId: savedModelId,
+      ...(settings ? { settings } : {}),
       ...(typeof savedOperation === 'string' ? { operation: savedOperation as Operation } : {}),
       prompt,
     };

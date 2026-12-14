@@ -100,14 +100,28 @@ for (const viewport of [
       for (const path of ['/models', '/playground', '/docs', '/']) {
         await page.goto(path);
         const nav = page.getByRole('navigation', { name: 'Main navigation' });
-        const connect = nav.getByRole('button', { name: 'Connect an agent', exact: true });
+        const connect = nav.getByRole('button', {
+          name: path === '/' ? 'Connect agent' : 'Connect an agent',
+          exact: true,
+        });
         const signIn = nav.getByRole('link', { name: 'Sign in', exact: true });
         const signUp = nav.getByRole('link', { name: 'Get free API key — Sign up', exact: true });
         const expectedSignInHref =
           path === '/' ? '/auth/login' : `/auth/login?returnTo=${encodeURIComponent(path)}`;
         await expect(connect).toBeVisible();
-        await expect(signIn).toBeVisible();
-        await expect(signIn).toHaveAttribute('href', expectedSignInHref);
+        if (path === '/' && viewport.name === 'phone') {
+          await nav.getByLabel('Navigation menu').click();
+          await expect(
+            nav.locator('.mobile-nav').getByRole('link', { name: 'Sign in' }),
+          ).toBeVisible();
+          await expect(
+            nav.locator('.mobile-nav').getByRole('link', { name: 'Sign in' }),
+          ).toHaveAttribute('href', expectedSignInHref);
+          await nav.getByLabel('Navigation menu').click();
+        } else {
+          await expect(signIn).toBeVisible();
+          await expect(signIn).toHaveAttribute('href', expectedSignInHref);
+        }
         await expect(signUp).toBeVisible();
         await expect(signUp).toHaveAttribute('href', '/auth/login?returnTo=%2Fapp%2Fkeys');
         await expect(nav.getByRole('link', { name: 'Workspace', exact: true })).toHaveCount(0);
@@ -117,7 +131,7 @@ for (const viewport of [
 
       // Clicking Connect an agent on the homepage overlay opens the setup dialog directly.
       const nav = page.getByRole('navigation', { name: 'Main navigation' });
-      const connect = nav.getByRole('button', { name: 'Connect an agent', exact: true });
+      const connect = nav.getByRole('button', { name: 'Connect agent', exact: true });
       await connect.click();
       const dialog = page.getByRole('dialog', { name: 'One catalog. Every interface.' });
       await expect(dialog).toBeVisible();
