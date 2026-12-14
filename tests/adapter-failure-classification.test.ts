@@ -1932,4 +1932,164 @@ describe('Engine integration: SubmissionRejected structuredError, verifiedZeroBi
       await pg.close();
     }
   }, 30_000);
+
+  it('releases verified-zero-bill holds when a queued fallback under fee_admission is cancelled or hits queue_start_deadline_at', async () => {
+    const pg = new PGlite();
+    const pool = createSerializedPglitePool(pg);
+    const storage = privateStorageFixture();
+
+    const primaryAdapter: ProviderAdapter = {
+      id: 'byteplus',
+      isConfigured: (route) => route.adapter === 'byteplus',
+      submit: async () => {
+        throw new SubmissionRejected('BytePlus rate limited (HTTP 429).', {
+          failureCategory: 'technical',
+          providerCode: 'provider_rate_limited',
+          verifiedZeroBill: true,
+        });
+      },
+      poll: async () => ({ status: 'failed', billedCostMicros: null }),
+    };
+    let fallbackSubmits = 0;
+    const fallbackAdapter: ProviderAdapter = {
+      id: 'fal',
+      isConfigured: (route) => route.adapter === 'fal',
+      submit: async () => {
+        fallbackSubmits += 1;
+        return { upstreamId: `fal-unexpected-${fallbackSubmits}` };
+      },
+      poll: async () => ({ status: 'running' }),
+    };
+
+    const engine = createEngine({
+      pool,
+      vaultKey: 'cd'.repeat(32),
+      storage,
+      adapters: [primaryAdapter, fallbackAdapter],
+      commercialHooks: createFeeHooks(500),
+      migrationProvider: async () => [
+        ...(await loadCoreMigrations()),
+        {
+          name: '999-test-fee-columns-and-constraints.sql',
+          sql: `
+            ALTER TABLE mr_jobs
+              ADD COLUMN IF NOT EXISTS fee_admission jsonb,
+              ADD COLUMN IF NOT EXISTS fee_settlement jsonb,
+              ADD COLUMN IF NOT EXISTS fee_cost_evidence jsonb,
+              ADD CONSTRAINT mr_jobs_fee_settlement_shape CHECK (
+                fee_settlement IS NULL OR (
+                  fee_admission IS NOT NULL
+                  AND settled_micros IS NOT NULL
+                  AND jsonb_typeof(fee_settlement) = 'object'
+                  AND fee_settlement ? 'customerTotalMicros'
+                  AND fee_settlement->'customerTotalMicros' = to_jsonb(settled_micros)
+                  AND settled_micros BETWEEN 0 AND reserved_micros
+                  AND fee_settlement->>'costStatus' IN ('verified', 'published-tariff', 'no-upstream-charge')
+                ) IS TRUE
+              ),
+              ADD CONSTRAINT mr_jobs_fee_evidence_shape CHECK (
+                (
+                  (fee_cost_evidence IS NOT NULL)
+                  = (COALESCE(fee_settlement->>'costStatus', '') IN ('verified', 'published-tariff'))
+                )
+                AND (fee_cost_evidence IS NULL OR jsonb_typeof(fee_cost_evidence) = 'object')
+              );
+          `,
+        },
+      ],
+      pollIntervalMs: 0,
+    });
+
+    try {
+      await engine.initialize();
+      const ws = `ws-fee-fb-close-${randomUUID().slice(0, 8)}`;
+      const openingMicros = 20_000_000;
+      await engine.ensureWorkspace(ws, openingMicros);
+
+      // 1. Cancel queued fallback after verified-zero-bill rejection -> settles at 0 (no-upstream-charge)
+      const cancelJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'fee-fb-cancel-between-attempts',
+        input: {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'text-to-video',
+          routing: { fallback: true, preference: 'cost' },
+          input: { prompt: 'Ocean.', resolution: '720p', duration: 5, aspectRatio: '16:9' },
+        },
+      });
+      await engine.workOnce(); // attempt 1 rejects (verifiedZeroBill=true) -> queues attempt 2
+      expect(await engine.getJob(ws, cancelJob.id)).toMatchObject({
+        status: 'queued',
+        attemptCount: 1,
+        settledMicros: null,
+      });
+
+      const cancelled = await engine.cancel(ws, cancelJob.id);
+      expect(cancelled).toMatchObject({
+        status: 'cancelled',
+        attemptCount: 1,
+        settledMicros: 0,
+        billing: {
+          costStatus: 'no-upstream-charge',
+          providerCostMicros: 0,
+          collectedFeeMicros: 0,
+          customerTotalMicros: 0,
+        },
+      });
+      expect(await engine.getBalance(ws)).toMatchObject({
+        availableMicros: openingMicros,
+        reservedMicros: 0,
+      });
+
+      // 2. Queue-start deadline expires on queued fallback after verified-zero-bill rejection -> settles at 0
+      const expireJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'fee-fb-expire-between-attempts',
+        input: {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'text-to-video',
+          routing: { fallback: true, preference: 'cost' },
+          input: { prompt: 'Ocean.', resolution: '720p', duration: 5, aspectRatio: '16:9' },
+        },
+      });
+      await engine.workOnce(); // attempt 1 rejects (verifiedZeroBill=true) -> queues attempt 2
+      expect(await engine.getJob(ws, expireJob.id)).toMatchObject({
+        status: 'queued',
+        attemptCount: 1,
+        settledMicros: null,
+      });
+      await pool.query(
+        "UPDATE mr_jobs SET queue_start_deadline_at=clock_timestamp()-interval '1 second' WHERE id=$1",
+        [expireJob.id],
+      );
+      await pool.query(
+        `UPDATE mr_dispatch_slots SET start_deadline_at=j.queue_start_deadline_at
+          FROM mr_jobs j WHERE j.id=$1 AND mr_dispatch_slots.job_id=j.id AND attempt_number=2`,
+        [expireJob.id],
+      );
+      await engine.workOnce(); // expireBeforePreparation closes attempt 2 and settles at 0
+
+      const expired = await engine.getJob(ws, expireJob.id);
+      expect(expired).toMatchObject({
+        status: 'failed',
+        attemptCount: 1,
+        settledMicros: 0,
+        structuredError: { code: 'start_deadline_exceeded' },
+        billing: {
+          costStatus: 'no-upstream-charge',
+          providerCostMicros: 0,
+          collectedFeeMicros: 0,
+          customerTotalMicros: 0,
+        },
+      });
+      expect(await engine.getBalance(ws)).toMatchObject({
+        availableMicros: openingMicros,
+        reservedMicros: 0,
+      });
+      expect(fallbackSubmits).toBe(0);
+    } finally {
+      await engine.close();
+      await pg.close();
+    }
+  }, 30_000);
 });

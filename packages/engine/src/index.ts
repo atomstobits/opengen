@@ -5216,67 +5216,18 @@ export class Engine {
     });
   }
 
-  private async settleNeverDispatched(
+  private async settleNoUpstreamChargeFee(
     client: PoolClient,
     row: JobRow,
-    slotClosed: boolean,
-    outcome: 'failed' | 'cancelled' = 'failed',
-  ) {
-    // Closing a queued fallback says nothing about its earlier supplier bill.
-    // The same durable-intent checks apply to legacy and fee-bearing jobs.
-    if (row.attempt_count !== 0 || row.upstream_id) return;
-    const prior = await client.query(
-      'SELECT 1 FROM mr_attempts WHERE job_id=$1 UNION ALL SELECT 1 FROM mr_dispatch_slots WHERE job_id=$1 AND submission_intent_at IS NOT NULL LIMIT 1',
-      [row.id],
-    );
-    if (prior.rowCount) return;
-    if (!row.fee_admission)
-      return this.settle(client, row, 0, 0, undefined, undefined, undefined, outcome);
-    if (!slotClosed) return;
-    await this.settle(
-      client,
-      row,
-      0,
-      0,
-      {
-        ...engineFeeTerms(row.fee_admission.snapshot),
-        costStatus: 'no-upstream-charge',
-        providerCostMicros: 0,
-        customerProviderDebitMicros: 0,
-        nominalFeeMicros: 0,
-        collectedFeeMicros: 0,
-        waivedFeeMicros: 0,
-        operatorOverrunMicros: 0,
-        customerTotalMicros: 0,
-      },
-      undefined,
-      undefined,
-      outcome,
-    );
-  }
-
-  private async settleVerifiedZeroBillRejection(client: PoolClient, row: JobRow): Promise<boolean> {
-    if (!row.fee_admission || row.upstream_id !== null) return false;
-    const relief = await this.commercialHooks?.agedCostRelief?.hasRelief(
-      client,
-      row.workspace_id,
-      row.id,
-    );
-    if (relief) return false;
-    // On fee-bearing jobs, safeFallback() only marks predecessor attempts 'rejected' when
-    // verifiedZeroBill === true. Confirm no earlier attempt remains in any potentially billable state.
-    const priorUnrejected = await client.query(
-      "SELECT 1 FROM mr_attempts WHERE job_id=$1 AND number < $2 AND state <> 'rejected' LIMIT 1",
-      [row.id, row.attempt_count],
-    );
-    if (priorUnrejected.rowCount) return false;
+    outcome: 'failed' | 'cancelled',
+  ): Promise<void> {
     await this.settle(
       client,
       row,
       0,
       0,
       generationFeeSettlementView({
-        ...engineFeeTerms(row.fee_admission.snapshot),
+        ...engineFeeTerms(row.fee_admission!.snapshot),
         costStatus: 'no-upstream-charge',
         providerCostMicros: 0,
         customerProviderDebitMicros: 0,
@@ -5288,8 +5239,103 @@ export class Engine {
       }),
       undefined,
       undefined,
-      'failed',
+      outcome,
     );
+  }
+
+  private async hasAllPredecessorsDurablyRejected(
+    client: PoolClient,
+    row: JobRow,
+    predecessorCount: number,
+    options: { forbidExtraAttempts?: boolean } = {},
+  ): Promise<boolean> {
+    if (predecessorCount < 0) return false;
+    const attempts = await client.query<{ total: string; rejected: string }>(
+      options.forbidExtraAttempts
+        ? `SELECT count(*)::text AS total,
+                  count(*) FILTER (WHERE number <= $2 AND state = 'rejected')::text AS rejected
+             FROM mr_attempts
+            WHERE job_id=$1`
+        : `SELECT count(*)::text AS total,
+                  count(*) FILTER (WHERE state = 'rejected')::text AS rejected
+             FROM mr_attempts
+            WHERE job_id=$1 AND number <= $2`,
+      [row.id, predecessorCount],
+    );
+    const totalAttempts = Number(attempts.rows[0]?.total ?? 0);
+    const rejectedAttempts = Number(attempts.rows[0]?.rejected ?? 0);
+    if (totalAttempts !== predecessorCount || rejectedAttempts !== predecessorCount) return false;
+    const slots = await client.query<{ total: string; rejected: string }>(
+      `SELECT count(*)::text AS total,
+              count(*) FILTER (WHERE state = 'released' AND release_evidence = 'explicit_rejection')::text AS rejected
+         FROM mr_dispatch_slots
+        WHERE job_id=$1 AND attempt_number <= $2`,
+      [row.id, predecessorCount],
+    );
+    const totalSlots = Number(slots.rows[0]?.total ?? 0);
+    const rejectedSlots = Number(slots.rows[0]?.rejected ?? 0);
+    return totalSlots === predecessorCount && rejectedSlots === predecessorCount;
+  }
+
+  private async settleNeverDispatched(
+    client: PoolClient,
+    row: JobRow,
+    slotClosed: boolean,
+    outcome: 'failed' | 'cancelled' = 'failed',
+  ) {
+    if (row.upstream_id) return;
+    if (row.attempt_count === 0) {
+      const prior = await client.query(
+        'SELECT 1 FROM mr_attempts WHERE job_id=$1 UNION ALL SELECT 1 FROM mr_dispatch_slots WHERE job_id=$1 AND submission_intent_at IS NOT NULL LIMIT 1',
+        [row.id],
+      );
+      if (prior.rowCount) return;
+      if (!row.fee_admission)
+        return this.settle(client, row, 0, 0, undefined, undefined, undefined, outcome);
+      if (!slotClosed) return;
+      await this.settleNoUpstreamChargeFee(client, row, outcome);
+      return;
+    }
+
+    // Closing a queued fallback on a non-fee job says nothing about its earlier supplier bill
+    // (legacy unverified SubmissionRejected can fall back without zero-bill proof).
+    // On fee-bearing jobs, safeFallback() ONLY queues a successor when the rejected predecessor
+    // proved verifiedZeroBill === true. When the queued successor closes before submission intent
+    // and every predecessor attempt + dispatch slot is durably explicitly rejected, settle at $0.
+    if (!row.fee_admission || !slotClosed) return;
+    const relief = await this.commercialHooks?.agedCostRelief?.hasRelief(
+      client,
+      row.workspace_id,
+      row.id,
+    );
+    if (relief) return;
+    const successorIntent = await client.query(
+      'SELECT 1 FROM mr_dispatch_slots WHERE job_id=$1 AND attempt_number > $2 AND submission_intent_at IS NOT NULL LIMIT 1',
+      [row.id, row.attempt_count],
+    );
+    if (successorIntent.rowCount) return;
+    if (
+      !(await this.hasAllPredecessorsDurablyRejected(client, row, row.attempt_count, {
+        forbidExtraAttempts: true,
+      }))
+    )
+      return;
+    await this.settleNoUpstreamChargeFee(client, row, outcome);
+  }
+
+  private async settleVerifiedZeroBillRejection(client: PoolClient, row: JobRow): Promise<boolean> {
+    if (!row.fee_admission || row.upstream_id !== null) return false;
+    const relief = await this.commercialHooks?.agedCostRelief?.hasRelief(
+      client,
+      row.workspace_id,
+      row.id,
+    );
+    if (relief) return false;
+    // On fee-bearing jobs, safeFallback() only marks predecessor attempts 'rejected' when
+    // verifiedZeroBill === true. Confirm every earlier attempt + dispatch slot is durably rejected.
+    if (!(await this.hasAllPredecessorsDurablyRejected(client, row, row.attempt_count - 1)))
+      return false;
+    await this.settleNoUpstreamChargeFee(client, row, 'failed');
     return true;
   }
 
