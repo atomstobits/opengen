@@ -621,39 +621,29 @@ describe('cheapest route highlight per model variant', () => {
     const allView = computeCheapestRouteHighlights(routes, model, catalog);
     expect([...allView.keys()].sort()).toEqual([
       'byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5',
-      'replicate-undisclosed/bytedance-seedance-2.5',
     ]);
-    const replicate = allView.get('replicate-undisclosed/bytedance-seedance-2.5')!;
-    expect(replicate).toMatchObject({
-      maxPercentOff: 53,
-      minPercentOff: 53,
-      savingsLabel: '53% off',
-      winningResolutions: ['480p'],
-      isTied: false,
-      usesPublishedEstimates: true,
-    });
-    expect(replicate.comparisons[0]).toMatchObject({
-      resolution: '480p',
-      operations: ['text-to-video', 'image-to-video', 'reference-to-video'],
-      cheapestMicros: 102_800,
-      mostExpensiveMicros: 220_500,
-      mostExpensiveLabels: ['fal'],
-      percentOff: 53,
-    });
 
     const byteplus = allView.get('byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5')!;
     expect(byteplus).toMatchObject({
-      maxPercentOff: 51,
+      maxPercentOff: 53,
       minPercentOff: 51,
-      savingsLabel: '51% off',
-      winningResolutions: ['720p', '1080p'],
+      savingsLabel: 'Up to 53% off',
+      winningResolutions: ['480p', '720p', '1080p'],
       isTied: false,
       usesPublishedEstimates: true,
     });
     expect(byteplus.comparisons[0]).toMatchObject({
+      resolution: '480p',
+      operations: ['text-to-video', 'image-to-video', 'reference-to-video'],
+      cheapestMicros: 102_720,
+      mostExpensiveMicros: 220_500,
+      mostExpensiveLabels: ['fal'],
+      percentOff: 53,
+    });
+    expect(byteplus.comparisons[1]).toMatchObject({
       resolution: '720p',
       operations: ['text-to-video', 'image-to-video', 'reference-to-video'],
-      cheapestMicros: 231_000,
+      cheapestMicros: 231_120,
       mostExpensiveMicros: 473_000,
       mostExpensiveLabels: ['fal'],
       percentOff: 51,
@@ -663,14 +653,14 @@ describe('cheapest route highlight per model variant', () => {
     const i2vView = computeCheapestRouteHighlights(routes, model, catalog, 'image-to-video');
     expect(
       i2vView.get('byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5')?.comparisons,
-    ).toHaveLength(2);
+    ).toHaveLength(3);
     expect(
       i2vView.get('byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5')?.comparisons[0],
     ).toMatchObject({
-      resolution: '720p',
+      resolution: '480p',
       operations: ['image-to-video'],
       mostExpensiveLabels: ['fal'],
-      percentOff: 51,
+      percentOff: 53,
     });
 
     // Under video-edit, only Runway supports it -> zero cheapest badges.

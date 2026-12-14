@@ -275,7 +275,10 @@ export interface RouteCandidate {
 export interface GenerationPlan {
   billing?: GenerationFeeTerms;
   appliedPromotion?: AppliedRoutePromotion;
+  /** Internal conservative wallet hold in micro-USD; stripped from external estimate API/MCP responses. */
   reservationMicros?: number | null;
+  /** Internal per-candidate conservative holds in micro-USD; stripped from external estimate API/MCP responses. */
+  candidateReservationMicros?: Record<string, number>;
   modelId: string;
   operation: Operation;
   candidates: RouteCandidate[];

@@ -1632,7 +1632,6 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
             modelId: string,
             operation: z.toJSONSchema(generationSchema.shape.operation),
             selectedRouteId: { type: ['string', 'null'] },
-            reservationMicros: nullableMoney,
             lowestEstimatedCostMicros: nullableMoney,
             recommendedMaxCostMicros: nullableMoney,
             appliedPromotion: ref('AppliedRoutePromotion'),

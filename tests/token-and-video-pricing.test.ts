@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { catalog, planGeneration as quote } from '@media-router/catalog';
+import { catalog, estimateGenerationPricing, planGeneration as quote } from '@media-router/catalog';
 import type { GenerateInput } from '@media-router/contracts';
 import { parseGenerationRequest } from '@media-router/contracts/generation';
 import { createOpenAIAdapter, observedOpenAICostMicros } from '../packages/engine/src/openai.js';
@@ -205,7 +205,8 @@ describe('OpenAI GPT Image 2 and 2.5 bounded max-token quotes and exact usage se
       const result = quote(input, { executableRouteIds: [route.id] });
       expect(result.selectedRouteId).toBe(route.id);
       expect(result.reservationMicros).toBe(expectedMicros);
-      expect(result.candidates[0]!.notices.join(' ')).toContain('Bounded max-token reservation');
+      expect(result.candidates[0]!.estimatedCostMicros).toBeLessThan(expectedMicros);
+      expect(result.candidates[0]!.notices.join(' ')).toContain('Estimated token cost');
     },
   );
 
@@ -626,5 +627,208 @@ describe('Google Nano Banana 2.1 and Gemini Omni 1.1 Flash bounded max-token quo
       deployment,
     });
     expect(polledOmni).toMatchObject({ status: 'succeeded', billedCostMicros: 510_430 });
+  });
+});
+
+describe('Normal-case estimates vs internal conservative reservations', () => {
+  const byteplusSeedance = 'byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5';
+  const replicateSeedance = 'replicate-undisclosed/bytedance-seedance-2.5';
+  const falSeedance = 'fal-undisclosed/bytedance-seedance-2.5';
+  const allSeedance = [byteplusSeedance, replicateSeedance, falSeedance];
+
+  it.each([
+    ['480p', 513_600, 514_000, 555_266],
+    ['720p', 1_155_600, 1_156_000, 1_220_656],
+  ] as const)(
+    'routes Seedance 2.5 %s 5s 16:9 to official BytePlus via normal-case estimate while keeping internal hold conservative and hidden from external estimates',
+    (resolution, expectedBytePlusEst, expectedReplicateEst, expectedBytePlusReserve) => {
+      const request: GenerateInput = {
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'text-to-video',
+        input: {
+          prompt: 'Ocean mist over cedar cliffs.',
+          resolution,
+          duration: 5,
+          aspectRatio: '16:9',
+        },
+      };
+
+      const plan = quote(request, { executableRouteIds: allSeedance });
+      expect(plan.selectedRouteId).toBe(byteplusSeedance);
+      expect(plan.reservationMicros).toBe(expectedBytePlusReserve);
+      expect(plan.candidateReservationMicros?.[byteplusSeedance]).toBe(expectedBytePlusReserve);
+      expect(plan.candidateReservationMicros?.[replicateSeedance]).toBe(expectedReplicateEst);
+
+      const bpCandidate = plan.candidates.find((c) => c.routeId === byteplusSeedance)!;
+      const repCandidate = plan.candidates.find((c) => c.routeId === replicateSeedance)!;
+      expect(bpCandidate.estimatedCostMicros).toBe(expectedBytePlusEst);
+      expect(repCandidate.estimatedCostMicros).toBe(expectedReplicateEst);
+      expect(bpCandidate.estimatedCostMicros!).toBeLessThan(repCandidate.estimatedCostMicros!);
+
+      const externalEstimate = estimateGenerationPricing(request, {
+        executableRouteIds: allSeedance,
+      });
+      expect(externalEstimate).not.toHaveProperty('reservationMicros');
+      expect(externalEstimate).not.toHaveProperty('candidateReservationMicros');
+      expect(externalEstimate.selectedRouteId).toBe(byteplusSeedance);
+      expect(externalEstimate.lowestEstimatedCostMicros).toBe(expectedBytePlusEst);
+      expect(externalEstimate.recommendedMaxCostMicros).toBe(expectedBytePlusReserve);
+      for (const candidate of externalEstimate.candidates) {
+        expect(candidate).not.toHaveProperty('reservationMicros');
+      }
+    },
+  );
+
+  it('enforces maxCostMicros against internal conservative reservation on Seedance 2.5 so tight caps select Replicate safely', () => {
+    const tightCapRequest: GenerateInput = {
+      modelId: 'bytedance/seedance-2.5',
+      operation: 'text-to-video',
+      maxCostMicros: 1_160_000,
+      input: {
+        prompt: 'Ocean mist over cedar cliffs.',
+        resolution: '720p',
+        duration: 5,
+        aspectRatio: '16:9',
+      },
+    };
+    const plan = quote(tightCapRequest, { executableRouteIds: allSeedance });
+    // BytePlus normal estimate is $1.1556, but internal hold is $1.2207 > $1.16 cap -> falls back to Replicate ($1.1560).
+    expect(plan.selectedRouteId).toBe(replicateSeedance);
+    expect(plan.reservationMicros).toBe(1_156_000);
+    expect(plan.candidates.find((c) => c.routeId === byteplusSeedance)).toMatchObject({
+      executable: false,
+      reason:
+        'Maximum spend ceiling exceeds the request budget; raise maxCostMicros to cover this variable-billed route.',
+    });
+  });
+
+  it('routes Seedance 2.5 reference-to-video to official BytePlus using normal-case estimate while preserving worst-case internal hold', () => {
+    const request: GenerateInput = {
+      modelId: 'bytedance/seedance-2.5',
+      operation: 'reference-to-video',
+      input: {
+        prompt: 'Preserve camera sweep.',
+        resolution: '720p',
+        duration: 5,
+        aspectRatio: '16:9',
+        references: [{ type: 'video', asset: { url: 'https://assets.example.com/ref.mp4' } }],
+      },
+    };
+    const plan = quote(request, { executableRouteIds: allSeedance });
+    expect(plan.selectedRouteId).toBe(byteplusSeedance);
+    // Normal-case: (5s output + 5s typical ref) * 21,600 tok/s * $6.40/1M = $1.3824 vs Replicate flat $4.8380
+    expect(plan.candidates.find((c) => c.routeId === byteplusSeedance)?.estimatedCostMicros).toBe(
+      1_382_400,
+    );
+    expect(plan.candidates.find((c) => c.routeId === replicateSeedance)?.estimatedCostMicros).toBe(
+      4_838_000,
+    );
+    // Internal conservative hold still covers 5s output + 30s max ref video + latent frame ceiling
+    expect(plan.reservationMicros).toBe(4_993_024);
+  });
+
+  it('routes official Google Gemini Omni 1.2 Flash and Nano Banana 2 ahead of flat-rate fal via normal-case estimates', () => {
+    const omniPlan = quote(
+      {
+        modelId: 'google/gemini-omni-1.2-flash',
+        operation: 'text-to-video',
+        input: { prompt: 'Rain over a quiet courtyard.', resolution: '720p', duration: 5 },
+      },
+      {
+        executableRouteIds: [
+          'google-undisclosed/google-gemini-omni-1.2-flash',
+          'fal-undisclosed/google-gemini-omni-1.2-flash',
+        ],
+      },
+    );
+    expect(omniPlan.selectedRouteId).toBe('google-undisclosed/google-gemini-omni-1.2-flash');
+    expect(omniPlan.reservationMicros!).toBeGreaterThan(
+      omniPlan.candidates.find((c) => c.routeId === omniPlan.selectedRouteId)!.estimatedCostMicros!,
+    );
+
+    // 1080p Gemini Omni 1.2 Flash must also use the published 8,688 tok/s conversion (~$0.104/s vs fal $0.1229/s).
+    const omni1080Plan = quote(
+      {
+        modelId: 'google/gemini-omni-1.2-flash',
+        operation: 'text-to-video',
+        input: { prompt: 'Rain over a quiet courtyard.', resolution: '1080p', duration: 5 },
+      },
+      {
+        executableRouteIds: [
+          'google-undisclosed/google-gemini-omni-1.2-flash',
+          'fal-undisclosed/google-gemini-omni-1.2-flash',
+        ],
+      },
+    );
+    expect(omni1080Plan.selectedRouteId).toBe('google-undisclosed/google-gemini-omni-1.2-flash');
+    expect(
+      omni1080Plan.candidates.find((c) => c.routeId === omni1080Plan.selectedRouteId)!
+        .estimatedCostMicros!,
+    ).toBeLessThan(
+      omni1080Plan.candidates.find(
+        (c) => c.routeId === 'fal-undisclosed/google-gemini-omni-1.2-flash',
+      )!.estimatedCostMicros!,
+    );
+
+    const nb2Plan = quote(
+      {
+        modelId: 'google/nano-banana-2',
+        operation: 'text-to-image',
+        input: { prompt: 'Studio ceramic cup.', resolution: '1K' },
+      },
+      {
+        executableRouteIds: [
+          'google-undisclosed/google-nano-banana-2',
+          'fal-undisclosed/google-nano-banana-2',
+        ],
+      },
+    );
+    expect(nb2Plan.selectedRouteId).toBe('google-undisclosed/google-nano-banana-2');
+    expect(nb2Plan.reservationMicros!).toBeGreaterThan(
+      nb2Plan.candidates.find((c) => c.routeId === nb2Plan.selectedRouteId)!.estimatedCostMicros!,
+    );
+  });
+
+  it('uses canonical GPT Image 2, 2.5, and 2.6 typical token tables below internal ceilings', () => {
+    const gpt2Low = quote(
+      {
+        modelId: 'openai/gpt-image-2',
+        operation: 'text-to-image',
+        routeId: 'openai-undisclosed/openai-gpt-image-2',
+        input: { prompt: 'Ceramic mug.', resolution: '1K', quality: 'low' },
+      },
+      { executableRouteIds: ['openai-undisclosed/openai-gpt-image-2'] },
+    );
+    // 196 canonical output tokens * $30/1M = 5,880 micro-USD + small prompt input tokens.
+    expect(gpt2Low.candidates[0]!.estimatedCostMicros).toBeGreaterThanOrEqual(5_880);
+    expect(gpt2Low.candidates[0]!.estimatedCostMicros).toBeLessThan(7_000);
+    expect(gpt2Low.reservationMicros!).toBeGreaterThan(gpt2Low.candidates[0]!.estimatedCostMicros!);
+
+    for (const quality of ['low', 'medium', 'high', 'xhigh', 'max', 'auto'] as const) {
+      const gpt26 = quote(
+        {
+          modelId: 'openai/gpt-image-2.6-flare',
+          operation: 'text-to-image',
+          routeId: 'openai-undisclosed/openai-gpt-image-2.6-flare',
+          input: { prompt: 'Architectural glass pavilion.', resolution: '1K', quality },
+        },
+        { executableRouteIds: ['openai-undisclosed/openai-gpt-image-2.6-flare'] },
+      );
+      expect(gpt26.selectedRouteId).toBe('openai-undisclosed/openai-gpt-image-2.6-flare');
+      expect(gpt26.candidates[0]!.estimatedCostMicros!).toBeGreaterThan(0);
+      expect(gpt26.reservationMicros!).toBeGreaterThan(gpt26.candidates[0]!.estimatedCostMicros!);
+    }
+    const gpt26Medium = quote(
+      {
+        modelId: 'openai/gpt-image-2.6-flare',
+        operation: 'text-to-image',
+        routeId: 'openai-undisclosed/openai-gpt-image-2.6-flare',
+        input: { prompt: 'Architectural glass pavilion.', resolution: '1K', quality: 'medium' },
+      },
+      { executableRouteIds: ['openai-undisclosed/openai-gpt-image-2.6-flare'] },
+    );
+    // 1,449 canonical output tokens * $30/1M = 43,470 micro-USD + prompt tokens (not 2.5's 439 tokens).
+    expect(gpt26Medium.candidates[0]!.estimatedCostMicros).toBeGreaterThanOrEqual(43_470);
+    expect(gpt26Medium.candidates[0]!.estimatedCostMicros).toBeLessThan(50_000);
   });
 });

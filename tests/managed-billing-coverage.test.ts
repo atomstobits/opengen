@@ -420,13 +420,19 @@ describe('managed billing platform invariant across all executable routes, REST,
           expect(candidate.reason).toBeNull();
           expect(Number.isSafeInteger(candidate.estimatedCostMicros)).toBe(true);
           expect(candidate.estimatedCostMicros!).toBeGreaterThan(0);
+          const candidateReserve =
+            plan.candidateReservationMicros?.[route.id] ?? candidate.estimatedCostMicros!;
+          expect(Number.isSafeInteger(candidateReserve)).toBe(true);
+          expect(candidateReserve).toBeGreaterThanOrEqual(candidate.estimatedCostMicros!);
           expect(plan.selectedRouteId).toBe(route.id);
-          expect(plan.reservationMicros).toBe(candidate.estimatedCostMicros);
+          expect(plan.reservationMicros).toBe(candidateReserve);
 
           const estimate = estimateGenerationPricing(parsed, { executableRouteIds: [route.id] });
+          expect(estimate).not.toHaveProperty('reservationMicros');
+          expect(estimate).not.toHaveProperty('candidateReservationMicros');
           expect(estimate.selectedRouteId).toBe(route.id);
           expect(estimate.lowestEstimatedCostMicros).toBe(candidate.estimatedCostMicros);
-          expect(estimate.recommendedMaxCostMicros).toBe(candidate.estimatedCostMicros);
+          expect(estimate.recommendedMaxCostMicros).toBe(candidateReserve);
 
           const fallback = listedPriceFallbackQuote(route, parsed, deployment);
           expect(
@@ -1269,7 +1275,8 @@ describe('managed billing platform invariant across all executable routes, REST,
         expect(estRes.statusCode, `REST estimate failed for ${label}: ${estRes.body}`).toBe(200);
         const estBody = estRes.json() as PricingEstimateResponse;
         expect(estBody.selectedRouteId, `REST estimate unpriced for ${label}`).toBeTruthy();
-        expect(estBody.reservationMicros!).toBeGreaterThan(0);
+        expect(estBody).not.toHaveProperty('reservationMicros');
+        expect(estBody).not.toHaveProperty('candidateReservationMicros');
         expect(estBody.recommendedMaxCostMicros!).toBeGreaterThan(0);
         expect(estBody.lowestEstimatedCostMicros!).toBeGreaterThan(0);
 
@@ -1285,7 +1292,7 @@ describe('managed billing platform invariant across all executable routes, REST,
         });
         expect(genRes.statusCode, `REST generate failed for ${label}: ${genRes.body}`).toBe(202);
         const genJob = genRes.json() as Job;
-        expect(genJob.reservedMicros).toBe(estBody.reservationMicros);
+        expect(genJob.reservedMicros).toBe(estBody.recommendedMaxCostMicros);
 
         // 3. MCP estimate_cost
         const mcpEst = await mcpClient.callTool({
@@ -1298,7 +1305,8 @@ describe('managed billing platform invariant across all executable routes, REST,
         ).not.toBe(true);
         const mcpEstBody = mcpEst.structuredContent as PricingEstimateResponse;
         expect(mcpEstBody.selectedRouteId).toBe(estBody.selectedRouteId);
-        expect(mcpEstBody.reservationMicros).toBe(estBody.reservationMicros);
+        expect(mcpEstBody).not.toHaveProperty('reservationMicros');
+        expect(mcpEstBody.recommendedMaxCostMicros).toBe(estBody.recommendedMaxCostMicros);
 
         // 4. MCP generate
         const mcpGen = await mcpClient.callTool({
@@ -1313,7 +1321,7 @@ describe('managed billing platform invariant across all executable routes, REST,
           `MCP generate errored for ${label}: ${JSON.stringify(mcpGen)}`,
         ).not.toBe(true);
         const mcpGenJob = mcpGen.structuredContent as Job;
-        expect(mcpGenJob.reservedMicros).toBe(estBody.reservationMicros);
+        expect(mcpGenJob.reservedMicros).toBe(estBody.recommendedMaxCostMicros);
 
         validTargets++;
         targetCount++;

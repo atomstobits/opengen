@@ -168,9 +168,13 @@ describe('Phase 1: Stateless POST /v1/pricing/estimate', () => {
 
     const direct = estimateGenerationPricing(sampleVideoInput, { executableRouteIds: [] });
     expect(restBody).toEqual(direct);
+    expect(restBody).not.toHaveProperty('reservationMicros');
+    expect(restBody).not.toHaveProperty('candidateReservationMicros');
     expect(restBody.estimateOnly).toBe(true);
     expect(restBody.lowestEstimatedCostMicros).toBeGreaterThan(0);
-    expect(restBody.recommendedMaxCostMicros).toBe(restBody.lowestEstimatedCostMicros);
+    expect(restBody.recommendedMaxCostMicros).toBeGreaterThanOrEqual(
+      restBody.lowestEstimatedCostMicros!,
+    );
 
     // Next.js local catalog fallback produces byte-identical pricing estimates.
     const previousApiUrl = process.env.MEDIA_ROUTER_API_URL;

@@ -657,13 +657,18 @@ export function validateManagedBillingCoverage(sourceCatalog: Catalog = catalog)
     if ((candidate.issues?.length ?? 0) > 0) {
       return { status: 'invalid-input', issues: candidate.issues };
     }
+    const candidateReserve =
+      plan.candidateReservationMicros?.[route.id] ?? candidate.estimatedCostMicros;
     if (
       candidate.estimatedCostMicros === null ||
       !Number.isSafeInteger(candidate.estimatedCostMicros) ||
       candidate.estimatedCostMicros <= 0 ||
+      candidateReserve === null ||
+      !Number.isSafeInteger(candidateReserve) ||
+      candidateReserve < candidate.estimatedCostMicros ||
       !candidate.executable ||
       plan.selectedRouteId !== route.id ||
-      plan.reservationMicros !== candidate.estimatedCostMicros
+      plan.reservationMicros !== candidateReserve
     ) {
       errors.push(
         `Managed billing invariant violated: ${route.id} (${label}) has active adapter "${route.adapter}" but failed managed quoting (${candidate.reason ?? 'estimatedCostMicros is null'}). Add a fixed tariff in route.rates or an explicit conservative upper bound in boundedTokenEstimate/boundedManagedRouteQuote.`,
@@ -961,6 +966,7 @@ export function planGeneration(
       return [resolved?.route.id ?? id];
     }),
   );
+  const candidateReservationMicros: Record<string, number> = {};
   const candidates: RouteCandidate[] = evaluated
     .map((route) => {
       const deployment = activeCatalog.deployments.find((item) => item.id === route.deploymentId)!;
@@ -1061,22 +1067,34 @@ export function planGeneration(
             boundedManagedRouteQuote(route, input, quoteOptions))
           : null;
       const estimate = rateEstimate ?? boundedQuote?.estimatedCostMicros ?? null;
+      const reserve =
+        rateEstimate ??
+        (boundedQuote
+          ? (boundedQuote.reservationMicros ?? boundedQuote.estimatedCostMicros)
+          : null);
+      if (reserve !== null) {
+        candidateReservationMicros[route.id] = reserve;
+      }
       const withinBudget =
-        estimate === null || input.maxCostMicros === undefined || estimate <= input.maxCostMicros;
+        reserve === null || input.maxCostMicros === undefined || reserve <= input.maxCostMicros;
+      const estimateExceedsBudget =
+        estimate !== null && input.maxCostMicros !== undefined && estimate > input.maxCostMicros;
       const configured = executableIds.has(route.id) && route.adapter !== null;
       const directBilling = input.billing === 'byok';
       const unboundedDirectBilling = directBilling && input.maxCostMicros === undefined;
       const executable =
         configured &&
         inputIssues.length === 0 &&
-        (estimate !== null || unboundedDirectBilling) &&
+        ((estimate !== null && reserve !== null) || unboundedDirectBilling) &&
         withinBudget;
       const reason = inputIssues.length
         ? inputIssues[0]!.message
         : estimate === null && !unboundedDirectBilling
           ? 'Request price is not qualified; comparison only.'
           : !withinBudget
-            ? 'Estimated cost exceeds the request budget.'
+            ? estimateExceedsBudget
+              ? 'Estimated cost exceeds the request budget.'
+              : 'Maximum spend ceiling exceeds the request budget; raise maxCostMicros to cover this variable-billed route.'
             : !configured
               ? 'No qualified adapter and regional credentials are configured.'
               : null;
@@ -1169,6 +1187,8 @@ export function planGeneration(
       }
   }
   const selected = candidates.find((candidate) => candidate.routeId === selectedRouteId);
+  const candidateReserve = (candidate: RouteCandidate) =>
+    candidateReservationMicros[candidate.routeId] ?? candidate.estimatedCostMicros!;
   const reservationMicros =
     input.billing === 'byok'
       ? 0
@@ -1186,15 +1206,16 @@ export function planGeneration(
                       candidate.reason === null,
                   )
                   .slice(0, 3),
-              ].map((candidate) => candidate.estimatedCostMicros!),
+              ].map(candidateReserve),
             )
-          : selected.estimatedCostMicros;
+          : candidateReserve(selected);
   if (input.routing?.fallback)
     notices.push(
       'Fallback is limited to explicit submission rejections before acceptance. Ambiguous outcomes are held and never automatically retried. Managed credit reserves the largest estimate among at most four eligible attempts.',
     );
   return {
     reservationMicros,
+    candidateReservationMicros,
     modelId: model.id,
     operation: input.operation,
     candidates,
@@ -1206,7 +1227,7 @@ export function planGeneration(
 
 /**
  * Pure helper attaching stateless pricing-estimate summary fields onto a GenerationPlan.
- * Guarantees 100% single-source parity with catalog tariffs and admission reservation math.
+ * Strips internal reservation ceilings so external REST/MCP responses expose only user-facing estimates.
  */
 export function buildPricingEstimate(
   plan: GenerationPlan,
@@ -1225,13 +1246,22 @@ export function buildPricingEstimate(
     } else if (input.routeId) {
       const pinnedId = canonicalRouteId(input.routeId);
       const pinned = validPriced.find((candidate) => candidate.routeId === pinnedId);
-      recommendedMaxCostMicros = pinned?.estimatedCostMicros ?? null;
-    } else {
-      recommendedMaxCostMicros = lowestEstimatedCostMicros;
+      recommendedMaxCostMicros = pinned
+        ? (plan.candidateReservationMicros?.[pinned.routeId] ?? pinned.estimatedCostMicros)
+        : null;
+    } else if (validPriced.length > 0) {
+      const best = validPriced[0]!;
+      recommendedMaxCostMicros =
+        plan.candidateReservationMicros?.[best.routeId] ?? best.estimatedCostMicros;
     }
   }
+  const {
+    reservationMicros: _internalReservation,
+    candidateReservationMicros: _internalCandidateReservations,
+    ...publicPlan
+  } = plan;
   return {
-    ...plan,
+    ...publicPlan,
     lowestEstimatedCostMicros,
     recommendedMaxCostMicros,
   };

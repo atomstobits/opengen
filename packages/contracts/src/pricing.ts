@@ -94,14 +94,18 @@ export interface WorkspaceEstimateEligibility {
 
 /**
  * Stateless, side-effect-free dry-run cost estimate backed strictly by @media-router/catalog.
- * Creates no reservation, hold, quoteId, or approval state.
+ * Creates no reservation, hold, quoteId, or approval state, and omits internal reservation ceilings.
  */
-export interface PricingEstimateResponse extends GenerationPlan {
+export interface PricingEstimateResponse extends Omit<
+  GenerationPlan,
+  'reservationMicros' | 'candidateReservationMicros'
+> {
   /** Lowest valid non-null candidate estimate in micro-USD (even if routes are unconfigured locally). */
   lowestEstimatedCostMicros: number | null;
   /**
-   * Suggested maxCostMicros ceiling for managed POST /v1/generations (equals reservationMicros when an
-   * executable route is selected, otherwise the pinned or lowest valid candidate estimate; null for BYOK or unpriced requests).
+   * Suggested maxCostMicros ceiling for managed POST /v1/generations (covers conservative
+   * token/variable-input headroom and fallback chains when an executable route is selected;
+   * null for BYOK or unpriced requests).
    */
   recommendedMaxCostMicros: number | null;
   /** Present only for authenticated estimates when the engine database is configured. */

@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { catalog } from '@media-router/catalog';
+import { catalog, planGeneration } from '@media-router/catalog';
 import type { Job, Operation } from '@media-router/contracts';
 import { parseGenerationRequest } from '@media-router/contracts/generation';
 import {
@@ -240,7 +240,22 @@ describe('72-model starter examples coverage & asset verification', () => {
     const plan = buildPreviewGenerationPlan({ budgetMicros: MAX_PREVIEW_BUDGET_MICROS });
     expect(plan.budgetMicros).toBeLessThanOrEqual(25_000_000);
     expect(plan.totalEstimatedMicros).toBeLessThanOrEqual(25_000_000);
+    expect(plan.totalReservationMicros).toBeLessThanOrEqual(25_000_000);
+    expect(plan.totalReservationMicros).toBeGreaterThanOrEqual(plan.totalEstimatedMicros);
     expect(plan.totalEstimatedMicros).toBeGreaterThan(0);
+
+    for (const item of plan.items) {
+      if (item.status !== 'planned') continue;
+      expect(item.routeId).toBeTruthy();
+      expect(item.estimatedCostMicros).toBeGreaterThan(0);
+      expect(item.reservationMicros).toBeGreaterThanOrEqual(item.estimatedCostMicros!);
+      // Submitting the pinned preview request with maxCostMicros = reservationMicros must remain executable.
+      const admitted = planGeneration(
+        { ...item.request, maxCostMicros: item.reservationMicros! },
+        { executableRouteIds: [item.routeId!] },
+      );
+      expect(admitted.selectedRouteId).toBe(item.routeId);
+    }
 
     for (const skippedId of SKIPPED_DOCUMENTED_OR_WEIGHTS_ONLY_MODELS) {
       expect(
@@ -250,7 +265,100 @@ describe('72-model starter examples coverage & asset verification', () => {
 
     const tinyPlan = buildPreviewGenerationPlan({ budgetMicros: 50_000 });
     expect(tinyPlan.totalEstimatedMicros).toBeLessThanOrEqual(50_000);
+    expect(tinyPlan.totalReservationMicros).toBeLessThanOrEqual(50_000);
     expect(tinyPlan.items.some((item) => item.status === 'skipped-over-budget')).toBe(true);
+  });
+
+  it('submits token-billed previews with reservationMicros as maxCostMicros and enforces aggregate reservation caps', async () => {
+    const workDir = await mkdtemp(join(temporary, 'preview-token-cap-'));
+    const outDir = join(workDir, 'out');
+    const statePath = join(workDir, 'state.json');
+    const origin = 'https://gateway.example';
+    const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+
+    const fullPlan = buildPreviewGenerationPlan({ budgetMicros: MAX_PREVIEW_BUDGET_MICROS });
+    const tokenItem = fullPlan.items.find(
+      (item) =>
+        item.status === 'planned' &&
+        item.estimatedCostMicros !== null &&
+        item.reservationMicros !== null &&
+        item.reservationMicros > item.estimatedCostMicros,
+    );
+    expect(tokenItem, 'Expected at least one token-billed flagship preview item').toBeDefined();
+
+    // A budget between normal-case estimate and conservative reservation must refuse live submission.
+    const underFundedPlan: PreviewGenerationPlan = {
+      budgetMicros: tokenItem!.estimatedCostMicros!,
+      totalEstimatedMicros: tokenItem!.estimatedCostMicros!,
+      totalReservationMicros: tokenItem!.reservationMicros!,
+      items: [tokenItem!],
+    };
+    let postedBodies: Array<Record<string, unknown>> = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url === `${origin}/v1/generations` && init?.method === 'POST') {
+        postedBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return new Response(
+          JSON.stringify({
+            id: 'job_token_preview_1',
+            status: 'succeeded',
+            deliveryStatus: 'available',
+            settledMicros: tokenItem!.estimatedCostMicros!,
+            outputs: [
+              {
+                outputIndex: 0,
+                url: `${origin}/outputs/job_token_preview_1.png`,
+                mediaType: 'image/png',
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === `${origin}/outputs/job_token_preview_1.png`) {
+        return new Response(pngBytes, { status: 200 });
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    };
+
+    const blockedRun = await runLivePreviewGeneration(underFundedPlan, {
+      origin,
+      apiKey: 'og_test_key',
+      outDir,
+      statePath,
+      fetchImpl: mockFetch,
+      pollIntervalMs: 0,
+      maxPollAttempts: 2,
+    });
+    expect(postedBodies).toHaveLength(0);
+    expect(blockedRun.completedSlugs).toEqual([]);
+
+    // With budget >= reservationMicros, submission succeeds and passes reservationMicros as maxCostMicros.
+    const fundedPlan: PreviewGenerationPlan = {
+      budgetMicros: tokenItem!.reservationMicros!,
+      totalEstimatedMicros: tokenItem!.estimatedCostMicros!,
+      totalReservationMicros: tokenItem!.reservationMicros!,
+      items: [tokenItem!],
+    };
+    const fundedRun = await runLivePreviewGeneration(fundedPlan, {
+      origin,
+      apiKey: 'og_test_key',
+      outDir,
+      statePath,
+      fetchImpl: mockFetch,
+      pollIntervalMs: 0,
+      maxPollAttempts: 2,
+    });
+    expect(postedBodies).toHaveLength(1);
+    expect(postedBodies[0]?.maxCostMicros).toBe(tokenItem!.reservationMicros);
+    expect(fundedRun.completedSlugs).toEqual([tokenItem!.outputSlug]);
+    const savedState = JSON.parse(await readFile(statePath, 'utf8')) as PreviewStateFile;
+    expect(savedState.receipts[tokenItem!.outputSlug]?.reservationMicros).toBe(
+      tokenItem!.reservationMicros,
+    );
+    expect(savedState.receipts[tokenItem!.outputSlug]?.estimatedCostMicros).toBe(
+      tokenItem!.estimatedCostMicros,
+    );
   });
 
   it('persists idempotency keys before POST, recovers lost responses via lookup, resumes polling, and never re-pays on restart', async () => {
@@ -268,6 +376,7 @@ describe('72-model starter examples coverage & asset verification', () => {
     const singlePlan: PreviewGenerationPlan = {
       budgetMicros: 5_000_000,
       totalEstimatedMicros: firstPlanned.estimatedCostMicros!,
+      totalReservationMicros: firstPlanned.reservationMicros!,
       items: [firstPlanned],
     };
 
@@ -405,6 +514,7 @@ describe('72-model starter examples coverage & asset verification', () => {
     const twoItemPlan: PreviewGenerationPlan = {
       budgetMicros: 5_000_000,
       totalEstimatedMicros: firstPlanned.estimatedCostMicros! + secondPlanned.estimatedCostMicros!,
+      totalReservationMicros: firstPlanned.reservationMicros! + secondPlanned.reservationMicros!,
       items: [firstPlanned, secondPlanned],
     };
     const postedSlugs: string[] = [];
