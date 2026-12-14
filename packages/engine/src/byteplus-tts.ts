@@ -40,17 +40,31 @@ const FAL_TO_BYTEPLUS_SEED_TTS_3_VOICE = new Map<string, string>(SEED_TTS_3_VOIC
 const BYTEPLUS_TO_FAL_SEED_TTS_3_VOICE = new Map<string, string>(
   SEED_TTS_3_VOICE_PAIRS.map(([falId, byteplusId]) => [byteplusId, falId]),
 );
+const LEGACY_BYTEPLUS_TTS_2_TO_3_VOICE = new Map<string, { byteplus: string; fal: string }>([
+  [
+    'en_female_jane_uranus_bigtts',
+    { byteplus: 'multi_female_jane_v3_uranus_bigtts', fal: 'jane_en' },
+  ],
+]);
 
 export function resolveBytePlusSeedTts3Voice(voice?: string): string {
   const trimmed = voice?.trim();
   if (!trimmed) return BYTEPLUS_DEFAULT_VOICE;
-  return FAL_TO_BYTEPLUS_SEED_TTS_3_VOICE.get(trimmed) ?? trimmed;
+  return (
+    FAL_TO_BYTEPLUS_SEED_TTS_3_VOICE.get(trimmed) ??
+    LEGACY_BYTEPLUS_TTS_2_TO_3_VOICE.get(trimmed)?.byteplus ??
+    trimmed
+  );
 }
 
 export function resolveFalSeedTts3Voice(voice?: string): string {
   const trimmed = voice?.trim();
   if (!trimmed) return 'stokie_en';
-  return BYTEPLUS_TO_FAL_SEED_TTS_3_VOICE.get(trimmed) ?? trimmed;
+  return (
+    BYTEPLUS_TO_FAL_SEED_TTS_3_VOICE.get(trimmed) ??
+    LEGACY_BYTEPLUS_TTS_2_TO_3_VOICE.get(trimmed)?.fal ??
+    trimmed
+  );
 }
 interface BytePlusVoiceDeploymentConfig {
   baseUrl: string;

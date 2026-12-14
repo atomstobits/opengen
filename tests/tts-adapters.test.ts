@@ -319,10 +319,18 @@ describe('Official TTS provider adapters', () => {
           outputFormat: 'mp3',
         }),
       );
+      await mappedAdapter.submit(
+        makeContext('byteplus-voice-ap-southeast-1/bytedance-seed-tts-3.0', {
+          prompt: 'Legacy TTS 2.0 default alias test',
+          voice: 'en_female_jane_uranus_bigtts',
+          outputFormat: 'mp3',
+        }),
+      );
       expect(mappedUrls).toEqual([
         'https://voice.ap-southeast-1.bytepluses.com/api/v3/text-to-speech/multi_female_stokie_v3_uranus_bigtts/streaming',
         'https://voice.ap-southeast-1.bytepluses.com/api/v3/text-to-speech/multi_female_stokie_v3_uranus_bigtts/streaming',
         'https://voice.ap-southeast-1.bytepluses.com/api/v3/text-to-speech/multi_male_yangguangjieshuonan_v3_uranus_bigtts/streaming',
+        'https://voice.ap-southeast-1.bytepluses.com/api/v3/text-to-speech/multi_female_jane_v3_uranus_bigtts/streaming',
       ]);
     }
 
@@ -1527,7 +1535,7 @@ describe('Aggregator TTS provider adapters (fal, Pika, Runway, Replicate)', () =
       enable_safety_checker: true,
     });
 
-    // BytePlus native v3 voice IDs translate back cleanly on fal failover
+    // BytePlus native v3 voice IDs and legacy default translate back cleanly on fal failover
     await adapter.submit(
       makeContext('fal-undisclosed/bytedance-seed-tts-3.0', {
         prompt: 'Fallback voice test',
@@ -1537,6 +1545,18 @@ describe('Aggregator TTS provider adapters (fal, Pika, Runway, Replicate)', () =
     );
     expect(submits.at(-1)!.body).toMatchObject({
       text: 'Fallback voice test',
+      voice: 'jane_en',
+      output_format: 'mp3',
+    });
+    await adapter.submit(
+      makeContext('fal-undisclosed/bytedance-seed-tts-3.0', {
+        prompt: 'Legacy fallback voice test',
+        voice: 'en_female_jane_uranus_bigtts',
+        outputFormat: 'mp3',
+      }),
+    );
+    expect(submits.at(-1)!.body).toMatchObject({
+      text: 'Legacy fallback voice test',
       voice: 'jane_en',
       output_format: 'mp3',
     });
