@@ -580,8 +580,11 @@ function minimaxVideoManagedQuote(
       route.modelId === 'minimax/h3-max' ||
       route.modelId === 'fal/h3-max-turbo');
   if (!isDirect && !isFal) return null;
-  if (!['text-to-video', 'image-to-video', 'reference-to-video'].includes(input.operation))
-    return null;
+  const allowedOps =
+    isDirect && route.modelId === 'minimax/h3'
+      ? ['text-to-video', 'image-to-video', 'reference-to-video', 'video-edit', 'video-extend']
+      : ['text-to-video', 'image-to-video', 'reference-to-video'];
+  if (!allowedOps.includes(input.operation)) return null;
 
   const args = input.input;
   const count = args.count ?? 1;
@@ -1166,6 +1169,20 @@ function falNonTokenManagedQuote(
       input,
       safeIntegerMicros(rate * dur.seconds * count),
       `Bounded fal FLUX 3 Max Video reservation (${dur.seconds}s at ${args.resolution ?? '720p'}); settled against fal billing events when configured.`,
+    );
+  }
+
+  // 8. fal Clarity Upscaler ($0.03 / output MP; conservative 4 MP base × scale² upper bound)
+  if (route.modelId === 'clarity/clarity-upscaler') {
+    if (input.operation !== 'image-upscale') return null;
+    const scale = args.scale ?? 2;
+    if (!Number.isFinite(scale) || scale < 1 || scale > 4) return null;
+    const megapixels = Math.max(1, Math.ceil(4 * scale * scale));
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(megapixels * 30_000 * count),
+      `Bounded fal Clarity Upscaler megapixel reservation (${megapixels} MP ceiling for ${scale}× upscale at $0.03/MP); settled against fal billing events when configured.`,
     );
   }
 

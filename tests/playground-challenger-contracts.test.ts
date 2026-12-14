@@ -298,10 +298,10 @@ describe('1. Exhaustive 72-model / 167-pair schema, UI field, duration, source, 
       }
     }
 
-    expect(pairCount).toBe(167);
+    expect(pairCount).toBe(169);
     expect(textOnlyCount).toBe(54);
-    expect(activeVideoDurationPairs).toBe(85);
-    expect(promptExpansionPairs).toBe(32);
+    expect(activeVideoDurationPairs).toBe(87);
+    expect(promptExpansionPairs).toBe(34);
   });
 
   it('ensures every caps.aspectRatios option on an active (modelId, operation) is executable on at least one active route', () => {

@@ -75,6 +75,7 @@ function buildCanonicalRequest(
   } else if (
     operation === 'image-edit' ||
     operation === 'image-upscale' ||
+    operation === 'background-remove' ||
     operation === 'reference-to-video'
   ) {
     if (allowed.has('references') && definition.capabilities.references.types.length > 0) {
@@ -1342,8 +1343,9 @@ describe('managed billing platform invariant across all executable routes, REST,
       pairCount++;
     }
 
-    // Confirm all 9 executable operations across the catalog were tested over both REST and MCP.
+    // Confirm all 10 executable operations across the catalog were tested over both REST and MCP.
     expect([...coveredOps].sort()).toEqual([
+      'background-remove',
       'image-edit',
       'image-to-video',
       'image-upscale',

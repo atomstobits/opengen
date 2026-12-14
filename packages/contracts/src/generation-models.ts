@@ -388,6 +388,17 @@ for (const [id, resolutions] of [
 ] as const)
   video(id, {
     sources: [minimax],
+    ...(id === 'minimax/h3'
+      ? {
+          operations: [
+            'text-to-video',
+            'image-to-video',
+            'reference-to-video',
+            'video-edit',
+            'video-extend',
+          ],
+        }
+      : {}),
     resolutions: [...resolutions],
     defaultResolution: '768p',
     minimum: id === 'minimax/h3-max' ? 5 : 4,
@@ -408,6 +419,13 @@ export const nativeH3Definition: ModelDefinition = {
 };
 video('minimax/h3', {
   sources: [minimax, 'https://fal.ai/models/minimax/h3/reference-to-video/api'],
+  operations: [
+    'text-to-video',
+    'image-to-video',
+    'reference-to-video',
+    'video-edit',
+    'video-extend',
+  ],
   resolutions: ['480p', '768p', '2K', '4K'],
   defaultResolution: '768p',
   minimum: 4,

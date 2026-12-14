@@ -2143,22 +2143,28 @@ deployments.push({
   scope: 'regional',
   processingRegions: ['US'],
   storageRegions: null,
-  endpointTemplate: null,
-  credentialEnv: null,
+  endpointTemplate: 'https://queue.fal.run/{upstreamModelId}',
+  credentialEnv: 'FAL_SEEDANCE_US_KEY',
   source: source(
     'https://fal.ai/seedance-2.0-us-hosting',
-    'US inference hosting is documented for approved US-company accounts. Exact API endpoint, storage region, access and pricing need provider onboarding; an ordinary FAL_KEY does not establish this access.',
+    'US inference hosting is documented for approved US-company accounts. Execution requires a dedicated account-enabled US credential (FAL_SEEDANCE_US_KEY or deployment-scoped BYOK); an ordinary FAL_KEY is never used.',
   ),
 });
 route(
   'bytedance/seedance-2.0',
   'fal-seedance-us-account-enabled',
-  'account-enabled-seedance-2.0-us',
+  'bytedance/seedance-2.0/us/text-to-video',
   'https://fal.ai/seedance-2.0-us-hosting',
   [...genVideoOps],
   ['480p', '720p'],
   durations(4, 15),
   {
+    adapter: 'fal',
+    upstreamEndpoints: {
+      'text-to-video': 'bytedance/seedance-2.0/us/text-to-video',
+      'image-to-video': 'bytedance/seedance-2.0/us/image-to-video',
+      'reference-to-video': 'bytedance/seedance-2.0/us/reference-to-video',
+    },
     pricingSource: source(
       'https://fal.ai/models/bytedance/seedance-2.0/us/text-to-video',
       'US-hosted token tariff ($0.0168 per 1,000 video tokens at 480p/720p); requires approved US-company account onboarding.',
@@ -2529,7 +2535,7 @@ route(
     ),
     source: source(
       'https://docs.bfl.ai/flux_3/flux3_video',
-      'Official Black Forest Labs FLUX 3 Video API (/v1/flux-3-video plus /v1/flux-tools/video-edit-v1). Regional EU/US FLUX 3 availability is not separately qualified. Hosted live-verified on 2026-11-27 for 720p 5s text-to-video; image-to-video, video-extend, other resolutions/durations remain documented and video-edit remains unsupported.',
+      'Official Black Forest Labs FLUX 3 Video API (/v1/flux-3-video plus /v1/flux-tools/video-edit-v1). Regional EU/US FLUX 3 availability is not separately qualified. Hosted live-verified on 2026-11-27 for 720p 5s text-to-video; image-to-video, video-edit, video-extend, and other resolutions/durations remain documented.',
       officialCheckedAt,
     ),
   },
@@ -4133,6 +4139,7 @@ route(
   [],
   [],
   {
+    adapter: 'fal',
     status: 'documented',
     providerModelName: 'Clarity Upscaler',
     source: source(
@@ -4157,6 +4164,7 @@ route(
   [],
   [],
   {
+    adapter: 'fal',
     status: 'documented',
     providerModelName: 'Bria Background Remove',
     rates: [
@@ -4223,6 +4231,7 @@ route(
   [],
   [],
   {
+    adapter: 'openai',
     status: 'documented',
     providerModelName: 'GPT-4o mini TTS',
     source: source(

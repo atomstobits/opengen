@@ -538,6 +538,7 @@ function buildCanonicalManagedCheckRequest(
   } else if (
     operation === 'image-edit' ||
     operation === 'image-upscale' ||
+    operation === 'background-remove' ||
     operation === 'reference-to-video'
   ) {
     if (allowed.has('references') && definition.capabilities.references.types.length > 0) {

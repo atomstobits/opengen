@@ -19,8 +19,10 @@ interface FalImageEndpointSpec {
     | 'qwen'
     | 'minimax-image'
     | 'flux3-image'
-    | 'flux3-klein';
-  operation: 'text-to-image' | 'image-edit' | 'image-upscale';
+    | 'flux3-klein'
+    | 'clarity-upscaler'
+    | 'bria-bg-remove';
+  operation: 'text-to-image' | 'image-edit' | 'image-upscale' | 'background-remove';
   maxReferences: number;
   tiers?: readonly string[];
   minPixels?: number;
@@ -216,6 +218,14 @@ const endpoints = new Map<string, FalImageEndpointSpec>([
   ],
   ['kling/v4/text-to-image', { kind: 'kling-image', operation: 'text-to-image', maxReferences: 0 }],
   ['kling/v4/image-to-image', { kind: 'kling-image', operation: 'image-edit', maxReferences: 10 }],
+  [
+    'fal-ai/clarity-upscaler',
+    { kind: 'clarity-upscaler', operation: 'image-upscale', maxReferences: 1 },
+  ],
+  [
+    'fal-ai/bria/background/remove',
+    { kind: 'bria-bg-remove', operation: 'background-remove', maxReferences: 1 },
+  ],
 ]);
 const klingImageRatios = new Set([
   'auto',
@@ -445,6 +455,9 @@ export function falImageFields(id: string): readonly (keyof GenerationArguments)
     'count',
     ...(endpoint.legacyV4 ? [] : ['outputFormat' as const]),
   ] as const;
+  if (endpoint.kind === 'clarity-upscaler')
+    return ['references', 'prompt', 'negativePrompt', 'outputFormat', 'seed', 'scale', 'strength'];
+  if (endpoint.kind === 'bria-bg-remove') return ['references', 'outputFormat'];
   if (endpoint.kind === 'kling-image')
     return ['prompt', 'resolution', 'aspectRatio', 'references', 'count'];
   if (endpoint.kind === 'gpt')
@@ -525,6 +538,51 @@ export function falImageInput(
       error: `${modelId === 'google/nano-banana-3/edit' ? 'Nano Banana 3' : 'Nano Banana 2.1'} edit supports at most 1 PDF document reference.`,
     };
   const totalReferences = references.length + videoRefs.length + docRefs.length;
+  if (endpoint.kind === 'clarity-upscaler') {
+    if (references.length !== 1)
+      return { error: 'Clarity Upscaler requires exactly one source image reference.' };
+    if (args.outputFormat !== undefined && args.outputFormat !== 'png')
+      return { error: 'Clarity Upscaler returns PNG output.' };
+    if (args.prompt !== undefined && args.prompt.length > 4_000)
+      return { error: 'Clarity Upscaler prompt must not exceed 4,000 characters.' };
+    const scale = args.scale ?? 2;
+    if (!Number.isFinite(scale) || scale < 1 || scale > 4)
+      return { error: 'Clarity Upscaler scale must be between 1 and 4.' };
+    if (
+      args.strength !== undefined &&
+      (!Number.isFinite(args.strength) || args.strength < 0 || args.strength > 1)
+    )
+      return { error: 'Clarity Upscaler strength (creativity) must be between 0 and 1.' };
+    if (args.seed !== undefined && (!Number.isInteger(args.seed) || args.seed < 0))
+      return { error: 'Clarity Upscaler seed must be a non-negative integer.' };
+    return {
+      body: {
+        image_url: references[0]!,
+        upscale_factor: scale,
+        ...(args.prompt !== undefined ? { prompt: args.prompt } : {}),
+        ...(args.negativePrompt !== undefined ? { negative_prompt: args.negativePrompt } : {}),
+        ...(args.strength !== undefined ? { creativity: args.strength } : {}),
+        ...(args.seed !== undefined ? { seed: args.seed } : {}),
+        enable_safety_checker: true,
+        sync_mode: false,
+      },
+    };
+  }
+  if (endpoint.kind === 'bria-bg-remove') {
+    if (references.length !== 1)
+      return { error: 'BRIA Background Remove requires exactly one source image reference.' };
+    if (args.outputFormat !== undefined && args.outputFormat !== 'png')
+      return { error: 'fal BRIA Background Remove returns PNG output.' };
+    return {
+      body: {
+        image_url: references[0]!,
+        sync_mode: false,
+      },
+    };
+  }
+  if (input.operation === 'background-remove') {
+    return { error: 'This fal endpoint does not support background removal.' };
+  }
   if (input.operation === 'image-upscale') {
     if (references.length !== 1)
       return { error: 'This fal upscale endpoint requires exactly one source image reference.' };

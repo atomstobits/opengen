@@ -447,7 +447,15 @@ function falSeedanceSpec(
   modelId: string,
   resolution: '480p' | '720p' | '1080p' | '4k',
   hasVideoInput: boolean,
+  deploymentId?: string,
 ): { nanoPerToken: bigint; maxDuration: number; minDuration: number; is1x: boolean } | null {
+  if (deploymentId === 'fal-seedance-us-account-enabled') {
+    if (modelId !== 'bytedance/seedance-2.0' || (resolution !== '480p' && resolution !== '720p'))
+      return null;
+    // US-hosted: $0.0168/1k tokens ($0.01008/1k with video input).
+    const nano = hasVideoInput ? 10_080n : 16_800n;
+    return { nanoPerToken: nano, maxDuration: 15, minDuration: 4, is1x: false };
+  }
   switch (modelId) {
     case 'bytedance/seedance-2.5': {
       if (resolution === '4k') return null;
@@ -1364,7 +1372,8 @@ function seedanceVideoBoundedQuote(
     route.adapter === 'byteplus' && route.deploymentId === 'byteplus-modelark-ap-southeast-1';
   const isFal =
     route.adapter === 'fal' &&
-    route.deploymentId === 'fal-undisclosed' &&
+    (route.deploymentId === 'fal-undisclosed' ||
+      route.deploymentId === 'fal-seedance-us-account-enabled') &&
     route.modelId.startsWith('bytedance/seedance-');
   const isPika =
     route.adapter === 'pika' &&
@@ -1423,7 +1432,7 @@ function seedanceVideoBoundedQuote(
         pikaSeedanceSpec(route.upstreamModelId, normalizedRes, true)?.nanoPerToken ?? null;
     }
   } else {
-    const spec = falSeedanceSpec(route.modelId, normalizedRes, hasVideoInput);
+    const spec = falSeedanceSpec(route.modelId, normalizedRes, hasVideoInput, route.deploymentId);
     if (!spec) return null;
     nanoPerToken = spec.nanoPerToken;
     maxDuration = spec.maxDuration;
@@ -1431,7 +1440,8 @@ function seedanceVideoBoundedQuote(
     is1x = spec.is1x;
     if (isDraftFinalization) {
       withVideoNanoPerToken =
-        falSeedanceSpec(route.modelId, normalizedRes, true)?.nanoPerToken ?? null;
+        falSeedanceSpec(route.modelId, normalizedRes, true, route.deploymentId)?.nanoPerToken ??
+        null;
     }
   }
 
@@ -1574,6 +1584,44 @@ function seedanceVideoBoundedQuote(
   };
 }
 
+function openAITtsBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEstimate | null {
+  if (
+    route.adapter !== 'openai' ||
+    route.upstreamModelId !== 'gpt-4o-mini-tts' ||
+    input.operation !== 'text-to-speech'
+  ) {
+    return null;
+  }
+  const args = input.input;
+  const prompt = args.prompt ?? '';
+  if (!prompt.trim() || prompt.length > 4_096) return null;
+  if (args.systemPrompt !== undefined && args.systemPrompt.length > 4_096) return null;
+  if (args.outputFormat !== undefined && !['mp3', 'wav'].includes(args.outputFormat)) return null;
+  const speed = args.speed ?? 1;
+  if (!Number.isFinite(speed) || speed < 0.25 || speed > 4) return null;
+  // OpenAI /v1/audio/speech bills $0.60/1M text input tokens + $12.00/1M audio output tokens (~25 tok/s).
+  // Binary /v1/audio/speech responses omit token counts, so keep estimatedCostMicros === reservationMicros
+  // on a conservative speech-rate bound (~12 chars/sec scaled by 1/speed).
+  const textTokens = Math.max(1, Math.ceil((prompt.length + (args.systemPrompt?.length ?? 0)) / 3));
+  const speechSeconds = Math.max(1, Math.ceil(prompt.length / 12 / speed));
+  const audioTokens = speechSeconds * 25;
+  const nanoUsd = BigInt(textTokens) * 600n + BigInt(audioTokens) * 12_000n;
+  const micros = nanoToMicrosCeil(nanoUsd);
+  if (micros === null) return null;
+  return {
+    estimatedCostMicros: micros,
+    reservationMicros: micros,
+    source: {
+      url: 'https://developers.openai.com/api/docs/models/gpt-4o-mini-tts',
+      checkedAt: '2026-12-14',
+      note: 'Token-billed OpenAI /v1/audio/speech ($0.60/1M text input + $12.00/1M audio output tokens; opaque binary audio response settled at bounded speech-token quote).',
+    },
+    notices: [
+      `Bounded OpenAI GPT-4o mini TTS quote (~${textTokens} text input tokens + ~${speechSeconds}s / ${audioTokens} audio output tokens at speed ${speed}×).`,
+    ],
+  };
+}
+
 /**
  * Deterministic conservative token ceilings for token-priced routes.
  * Flat per-output `route.rates` remain empty on token-billed routes so public tables never
@@ -1586,6 +1634,7 @@ export function boundedTokenEstimate(
 ): BoundedTokenEstimate | null {
   return (
     openAIBoundedQuote(route, input) ??
+    openAITtsBoundedQuote(route, input) ??
     googleNanoBananaBoundedQuote(route, input, options) ??
     falNanoBananaTokenBoundedQuote(route, input, options) ??
     pikaNanoBanana3BoundedQuote(route, input, options) ??

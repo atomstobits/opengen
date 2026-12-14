@@ -5,6 +5,7 @@ import {
   referenceUrls,
   referenceTypeIssue,
   frameUrl,
+  sourceVideoUrl,
   assetReferenceUrl,
   numericDuration,
   SubmissionRejected,
@@ -30,6 +31,7 @@ export function createMiniMaxAdapter(
     'aspectRatio',
     'firstFrame',
     'lastFrame',
+    'sourceVideo',
     'references',
     'audio',
     'count',
@@ -40,9 +42,12 @@ export function createMiniMaxAdapter(
     const { input, route, deployment } = context;
     if (deployment.providerId !== 'minimax' || !models.has(route.upstreamModelId))
       return 'Unsupported MiniMax H3 model or deployment.';
-    if (!['text-to-video', 'image-to-video', 'reference-to-video'].includes(input.operation))
-      return 'This adapter supports H3 generation; edit and extension operations are not implemented.';
     const base = route.upstreamModelId === 'MiniMax-H3';
+    const allowedOps = base
+      ? ['text-to-video', 'image-to-video', 'reference-to-video', 'video-edit', 'video-extend']
+      : ['text-to-video', 'image-to-video', 'reference-to-video'];
+    if (!allowedOps.includes(input.operation))
+      return 'The selected MiniMax H3 variant does not support this operation.';
     if (
       !(base ? ['768P', '2K'] : ['480P', '768P']).includes(
         (input.input.resolution ?? '').toUpperCase(),
@@ -66,30 +71,47 @@ export function createMiniMaxAdapter(
     if (args.audio === false) return 'This H3 endpoint has no native-audio off control.';
     if (
       input.operation === 'text-to-video' &&
-      (args.firstFrame || args.lastFrame || args.references?.length)
+      (args.firstFrame || args.lastFrame || args.sourceVideo || args.references?.length)
     )
       return 'Text-to-video does not accept references.';
-    if (input.operation === 'image-to-video' && (!args.firstFrame || args.references?.length))
+    if (
+      input.operation === 'image-to-video' &&
+      (!args.firstFrame || args.sourceVideo || args.references?.length)
+    )
       return 'H3 strict frames require firstFrame without mixed references.';
     if (
       input.operation === 'reference-to-video' &&
-      (args.firstFrame || args.lastFrame || !args.references?.length)
+      (args.firstFrame || args.lastFrame || args.sourceVideo || !args.references?.length)
     )
       return 'H3 omni references cannot mix first/last frames.';
+    if (input.operation === 'video-edit' || input.operation === 'video-extend') {
+      if (input.previousJobId)
+        return 'MiniMax H3 video editing and extension require an explicit sourceVideo asset.';
+      if (!args.sourceVideo || args.firstFrame || args.lastFrame)
+        return `MiniMax H3 ${input.operation} requires sourceVideo without first/last frames.`;
+    }
     if (referenceTypeIssue(input, ['image', 'video', 'audio']))
       return 'Unsupported H3 reference type.';
+    const maxVideoRefs =
+      input.operation === 'video-edit' || input.operation === 'video-extend' ? 2 : 3;
     for (const [type, limit] of [
       ['image', 9],
-      ['video', 3],
+      ['video', maxVideoRefs],
       ['audio', 3],
     ] as const)
       if (referenceUrls(input, type).length > limit)
         return `H3 supports at most${limit} ${type} references.`;
+    const hasMediaBasis = Boolean(args.firstFrame || args.sourceVideo);
     if (args.firstFrame && args.aspectRatio && args.aspectRatio !== 'source')
       return 'H3 frames inherit source ratio.';
-    if (args.aspectRatio === 'source' && !args.firstFrame)
-      return 'Source ratio requires a first frame.';
-    if (args.aspectRatio && args.aspectRatio !== 'source' && !ratios.has(args.aspectRatio))
+    if (args.aspectRatio === 'source' && !hasMediaBasis)
+      return 'Source ratio requires a first frame or source video.';
+    if (
+      args.aspectRatio &&
+      args.aspectRatio !== 'source' &&
+      args.aspectRatio !== 'auto' &&
+      !ratios.has(args.aspectRatio)
+    )
       return 'Unsupported H3 aspect ratio.';
     return null;
   }
@@ -100,7 +122,13 @@ export function createMiniMaxAdapter(
   }
   return {
     id: 'minimax',
-    supportedOperations: ['text-to-video', 'image-to-video', 'reference-to-video'],
+    supportedOperations: [
+      'text-to-video',
+      'image-to-video',
+      'reference-to-video',
+      'video-edit',
+      'video-extend',
+    ],
     preflight,
     inputFields: fields,
     isConfigured: (route, deployment) =>
@@ -141,6 +169,15 @@ export function createMiniMaxAdapter(
                   },
                 ]
               : []),
+            ...(input.input.sourceVideo
+              ? [
+                  {
+                    type: 'video_url',
+                    video_url: { url: sourceVideoUrl(input) },
+                    role: 'base_video',
+                  },
+                ]
+              : []),
             ...(input.input.references ?? []).map((reference) => ({
               type: `${reference.type}_url`,
               [`${reference.type}_url`]: { url: assetReferenceUrl(reference.asset) },
@@ -150,7 +187,9 @@ export function createMiniMaxAdapter(
           duration: input.input.duration,
           resolution: input.input.resolution?.toUpperCase(),
           ratio:
-            input.input.aspectRatio === 'source' ? 'adaptive' : (input.input.aspectRatio ?? '16:9'),
+            input.input.aspectRatio === 'source' || input.input.aspectRatio === 'auto'
+              ? 'adaptive'
+              : (input.input.aspectRatio ?? '16:9'),
           ...(route.upstreamModelId === 'MiniMax-H3-Max'
             ? {
                 extra: {

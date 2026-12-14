@@ -10,9 +10,13 @@ import {
   type AdapterContext,
   type ProviderAdapter,
 } from './adapters.js';
-import { providerObject, submitProviderJson } from './provider-http.js';
+import { providerObject, submitProviderBytes, submitProviderJson } from './provider-http.js';
 import { detectedMediaType } from './output.js';
-import { captureProviderResult, type CaptureProviderOutputs } from './adapter-output.js';
+import {
+  captureProviderResult,
+  persistInlineOutput,
+  type CaptureProviderOutputs,
+} from './adapter-output.js';
 import type { DeliverySource } from './delivery.js';
 
 const models = new Set([
@@ -21,6 +25,22 @@ const models = new Set([
   'gpt-image-2.5-flare',
   'gpt-image-2.6-sunburst',
   'gpt-image-2.6-flare',
+]);
+const OPENAI_TTS_MODEL = 'gpt-4o-mini-tts';
+const OPENAI_TTS_VOICES = new Set([
+  'alloy',
+  'ash',
+  'ballad',
+  'coral',
+  'echo',
+  'fable',
+  'nova',
+  'onyx',
+  'sage',
+  'shimmer',
+  'verse',
+  'marin',
+  'cedar',
 ]);
 const NANO_PER_MICRO = 1_000n;
 
@@ -153,22 +173,52 @@ export function createOpenAIAdapter(
 ): ProviderAdapter {
   const env = options.env ?? process.env;
   const request = options.fetch ?? fetch;
-  const fields = (context: Omit<AdapterContext, 'jobId'>): (keyof GenerationArguments)[] => [
-    'prompt',
-    'resolution',
-    'size',
-    'aspectRatio',
-    'references',
-    'mask',
-    'quality',
-    'count',
-    'outputFormat',
-    'outputCompression',
-    'background',
-    ...(context.route.upstreamModelId.startsWith('gpt-image-2.6-') ? ['complexity' as const] : []),
-  ];
+  const fields = (context: Omit<AdapterContext, 'jobId'>): (keyof GenerationArguments)[] => {
+    if (context.route.upstreamModelId === OPENAI_TTS_MODEL) {
+      return ['prompt', 'outputFormat', 'voice', 'speed', 'systemPrompt'];
+    }
+    return [
+      'prompt',
+      'resolution',
+      'size',
+      'aspectRatio',
+      'references',
+      'mask',
+      'quality',
+      'count',
+      'outputFormat',
+      'outputCompression',
+      'background',
+      ...(context.route.upstreamModelId.startsWith('gpt-image-2.6-') ? ['complexity' as const] : []),
+    ];
+  };
   function preflight(context: Omit<AdapterContext, 'jobId'>): string | null {
-    if (context.deployment.providerId !== 'openai' || !models.has(context.route.upstreamModelId))
+    if (context.deployment.providerId !== 'openai')
+      return 'Unsupported OpenAI deployment.';
+    if (context.route.upstreamModelId === OPENAI_TTS_MODEL) {
+      if (context.input.operation !== 'text-to-speech')
+        return 'OpenAI GPT-4o mini TTS supports text-to-speech only.';
+      const issue = adapterInputIssue(context, fields(context));
+      if (issue) return issue;
+      const args = context.input.input;
+      if (!args.prompt || args.prompt.trim().length === 0)
+        return 'OpenAI GPT-4o mini TTS requires non-empty input text.';
+      if (args.prompt.length > 4_096)
+        return 'OpenAI GPT-4o mini TTS accepts at most 4,096 characters of input text.';
+      if (args.systemPrompt !== undefined && args.systemPrompt.length > 4_096)
+        return 'OpenAI GPT-4o mini TTS instructions must not exceed 4,096 characters.';
+      if (args.voice !== undefined && !OPENAI_TTS_VOICES.has(args.voice))
+        return `Unsupported OpenAI TTS voice. Supported voices: ${[...OPENAI_TTS_VOICES].join(', ')}.`;
+      if (
+        args.speed !== undefined &&
+        (!Number.isFinite(args.speed) || args.speed < 0.25 || args.speed > 4)
+      )
+        return 'OpenAI GPT-4o mini TTS speed must be between 0.25 and 4.0.';
+      if (args.outputFormat !== undefined && !['mp3', 'wav'].includes(args.outputFormat))
+        return 'OpenAI GPT-4o mini TTS supports MP3 or WAV output.';
+      return null;
+    }
+    if (!models.has(context.route.upstreamModelId))
       return 'Unsupported OpenAI image deployment/model.';
     if (!['text-to-image', 'image-edit'].includes(context.input.operation))
       return 'Unsupported OpenAI image operation.';
@@ -208,19 +258,50 @@ export function createOpenAIAdapter(
   }
   return {
     id: 'openai',
-    supportedOperations: ['text-to-image', 'image-edit'],
+    supportedOperations: ['text-to-image', 'image-edit', 'text-to-speech'],
     inputFields: fields,
     preflight,
     isConfigured: (route, deployment) =>
       route.adapter === 'openai' &&
       deployment.providerId === 'openai' &&
-      models.has(route.upstreamModelId) &&
+      (models.has(route.upstreamModelId) || route.upstreamModelId === OPENAI_TTS_MODEL) &&
       Boolean(env.OPENAI_API_KEY && (options.captureOutputs || options.storeOutput)),
     async submit(context) {
       const issue = preflight(context);
       if (issue) throw new SubmissionRejected(issue);
       if (!env.OPENAI_API_KEY || !(options.captureOutputs || options.storeOutput))
         throw new SubmissionRejected('Configure OPENAI_API_KEY and a private output store.');
+      if (context.route.upstreamModelId === OPENAI_TTS_MODEL) {
+        const args = context.input.input;
+        const format = args.outputFormat ?? 'mp3';
+        const expectedMediaType = format === 'wav' ? 'audio/wav' : 'audio/mpeg';
+        const bytes = await submitProviderBytes(
+          request,
+          'OpenAI',
+          'https://api.openai.com/v1/audio/speech',
+          { Authorization: `Bearer ${env.OPENAI_API_KEY}` },
+          {
+            model: OPENAI_TTS_MODEL,
+            input: args.prompt,
+            voice: args.voice ?? 'coral',
+            response_format: format,
+            ...(args.speed !== undefined ? { speed: args.speed } : {}),
+            ...(args.systemPrompt !== undefined ? { instructions: args.systemPrompt } : {}),
+          },
+          { timeoutMs: 90_000, maxBytes: 48_000_000 },
+        );
+        if (bytes.byteLength === 0 || detectedMediaType(bytes) !== expectedMediaType)
+          throw new SubmissionUnknown('Generated audio did not match the requested format.');
+        return {
+          immediateResult: await persistInlineOutput(
+            options,
+            context,
+            bytes,
+            expectedMediaType,
+            null,
+          ),
+        };
+      }
       const body = await submitProviderJson(
         request,
         'OpenAI',

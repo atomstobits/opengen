@@ -22,7 +22,12 @@ import { providerProgress } from './execution-telemetry.js';
 
 const bflSubmitBase = 'https://api.bfl.ai/v1';
 const bflPollHostPattern = /^api(?:\.[a-z0-9-]+)?\.bfl\.ai$/i;
-const bflModels = new Set(['flux-3-image', 'flux-3-image-klein', 'flux-3-video']);
+const bflModels = new Set([
+  'flux-3-image',
+  'flux-3-image-klein',
+  'flux-3-video',
+  'flux-tools/video-edit-v1',
+]);
 const imageResolutions = new Set(['768sq', '1k', '1.5k', '2k', '4k']);
 const imageRatios = new Set([
   'auto',
@@ -111,6 +116,7 @@ export function createBflAdapter(
     'image-edit',
     'text-to-video',
     'image-to-video',
+    'video-edit',
     'video-extend',
   ];
   const fields = (context: Omit<AdapterContext, 'jobId'>): (keyof GenerationArguments)[] => {
@@ -128,6 +134,8 @@ export function createBflAdapter(
         'seed',
         'outputFormat',
       ];
+    if (context.input.operation === 'video-edit')
+      return ['prompt', 'sourceVideo', 'count', 'outputFormat'];
     return [
       'prompt',
       'resolution',
@@ -147,8 +155,6 @@ export function createBflAdapter(
     if (deployment.providerId !== 'bfl' || deployment.id !== 'bfl-undisclosed')
       return 'Unsupported Black Forest Labs deployment.';
     const upstream = resolveRouteUpstreamModelId(route, input.operation);
-    if (input.operation === 'video-edit')
-      return 'BFL video-edit is not implemented by this adapter.';
     if (!bflModels.has(upstream)) return 'Unsupported Black Forest Labs model.';
     const args = input.input;
     const issue =
@@ -200,6 +206,16 @@ export function createBflAdapter(
       return null;
     }
 
+    if (input.operation === 'video-edit') {
+      if (upstream !== 'flux-tools/video-edit-v1' && upstream !== 'flux-3-video')
+        return 'Selected Black Forest Labs model does not support video editing.';
+      if ((args.prompt ?? '').length > 4_096)
+        return 'FLUX Video Edit prompt must not exceed 4,096 characters.';
+      if (args.outputFormat !== undefined && args.outputFormat !== 'mp4')
+        return 'FLUX 3 Video produces MP4 output only.';
+      if (!args.sourceVideo) return 'FLUX 3 video-edit requires sourceVideo.';
+      return null;
+    }
     if (upstream !== 'flux-3-video')
       return 'Selected Black Forest Labs model does not support video operations.';
     const mode = videoModeByOperation[input.operation];
@@ -284,6 +300,11 @@ export function createBflAdapter(
           ...(args.seed === undefined ? {} : { seed: args.seed }),
           ...(args.outputFormat === undefined ? {} : { output_format: args.outputFormat }),
         };
+      } else if (input.operation === 'video-edit') {
+        payload = {
+          video: sourceVideoUrl(input),
+          prompt: args.prompt,
+        };
       } else {
         const mode = videoModeByOperation[input.operation]!;
         payload = {
@@ -300,10 +321,11 @@ export function createBflAdapter(
         };
       }
 
+      const submitPath = input.operation === 'video-edit' ? 'flux-tools/video-edit-v1' : upstream;
       const body = await submitProviderJson(
         request,
         'Black Forest Labs',
-        `${bflSubmitBase}/${upstream}`,
+        `${bflSubmitBase}/${submitPath}`,
         auth(),
         payload,
       );

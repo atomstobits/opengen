@@ -459,13 +459,13 @@ describe('Official Black Forest Labs FLUX 3 adapter (synthetic fixtures, no netw
     await expect(spoofed.submit(ctx)).rejects.toBeInstanceOf(SubmissionUnknown);
   });
 
-  it('maps FLUX 3 Video resolutions to hd/fhd/qhd/uhd and rejects unimplemented video-edit', async () => {
-    const bodies: unknown[] = [];
+  it('maps FLUX 3 Video resolutions to hd/fhd/qhd/uhd and submits video-edit to flux-tools/video-edit-v1', async () => {
+    const requests: Array<{ url: string; body: unknown }> = [];
     const adapter = createBflAdapter({
       env: { BFL_API_KEY: 'bfl-fixture-key' },
-      fetch: async (_url, init) => {
+      fetch: async (url, init) => {
         if (init?.method === 'POST') {
-          bodies.push(JSON.parse(String(init.body)));
+          requests.push({ url: String(url), body: JSON.parse(String(init.body)) });
           return Response.json({
             id: 'bfl-vid-1',
             polling_url: 'https://api.bfl.ai/v1/get_result?id=bfl-vid-1',
@@ -493,7 +493,7 @@ describe('Official Black Forest Labs FLUX 3 adapter (synthetic fixtures, no netw
     });
     const ctx = { jobId: 'job-bfl-vid', route, deployment, input: t2v };
     expect(await adapter.submit(ctx)).toEqual({ upstreamId: 'api.bfl.ai/bfl-vid-1' });
-    expect(bodies[0]).toEqual({
+    expect(requests[0]?.body).toEqual({
       mode: 't2v',
       prompt: 'Sunlight shimmering across still water.',
       resolution: 'hd',
@@ -519,7 +519,14 @@ describe('Official Black Forest Labs FLUX 3 adapter (synthetic fixtures, no netw
     });
     await expect(
       adapter.submit({ jobId: 'job-bfl-edit', route, deployment, input: editInput }),
-    ).rejects.toBeInstanceOf(SubmissionRejected);
+    ).resolves.toEqual({ upstreamId: 'api.bfl.ai/bfl-vid-1' });
+    expect(requests[1]).toEqual({
+      url: 'https://api.bfl.ai/v1/flux-tools/video-edit-v1',
+      body: {
+        video: 'https://media.example.com/in.mp4',
+        prompt: 'Make it twilight.',
+      },
+    });
 
     // Rejects aspectRatio: 'source' rather than converting it to prompt-controlled 'auto'.
     const i2vSource = parseGenerationRequest({
