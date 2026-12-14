@@ -6,6 +6,7 @@ import {
   referenceUrls,
   referenceTypeIssue,
   frameUrl,
+  sourceVideoUrl,
   numericDuration,
   SubmissionRejected,
   SubmissionUnknown,
@@ -31,6 +32,67 @@ const ratios: Record<string, Record<string, string>> = {
     auto: 'auto_1080p',
   },
 };
+
+const RUNWAY_SEEDANCE25_RATIOS: Record<string, Record<string, string>> = {
+  '480p': {
+    '21:9': '992:432',
+    '16:9': '854:480',
+    '4:3': '752:560',
+    '1:1': '640:640',
+    '3:4': '560:752',
+    '9:16': '480:854',
+  },
+  '720p': {
+    '21:9': '1470:630',
+    '16:9': '1280:720',
+    '4:3': '1112:834',
+    '1:1': '960:960',
+    '3:4': '834:1112',
+    '9:16': '720:1280',
+  },
+  '1080p': {
+    '21:9': '2206:946',
+    '16:9': '1920:1080',
+    '4:3': '1664:1248',
+    '1:1': '1440:1440',
+    '3:4': '1248:1664',
+    '9:16': '1080:1920',
+  },
+};
+
+interface RunwaySeedance25Spec {
+  resolutions: readonly string[];
+  imageLimit: number;
+  videoLimit: number;
+  audioLimit: number;
+  totalLimit: number;
+  supportsDraft: boolean;
+}
+
+const RUNWAY_SEEDANCE25_MODELS = new Map<string, RunwaySeedance25Spec>([
+  [
+    'seedance2_5',
+    {
+      resolutions: ['480p', '720p', '1080p'],
+      imageLimit: 30,
+      videoLimit: 10,
+      audioLimit: 10,
+      totalLimit: 50,
+      supportsDraft: true,
+    },
+  ],
+  [
+    'seedance2_5_flash',
+    {
+      resolutions: ['480p', '720p'],
+      imageLimit: 10,
+      videoLimit: 5,
+      audioLimit: 5,
+      totalLimit: 20,
+      supportsDraft: false,
+    },
+  ],
+]);
 
 const RUNWAY_TTS_MODELS = new Map<string, { maxPrompt: number }>([
   ['eleven_v4', { maxPrompt: 2_500 }],
@@ -105,27 +167,52 @@ function runwayVoice(
   return null;
 }
 
-/** Explicit Kling 4.0 T2V/I2V and ElevenLabs TTS protocols. Video edits have separate source-duration billing. */
+/** Explicit Kling 4.0, Seedance 2.5 / 2.5 Flash, and ElevenLabs TTS protocols on Runway. */
 export function createRunwayAdapter(
   options: { env?: NodeJS.ProcessEnv; fetch?: typeof fetch } = {},
 ): ProviderAdapter {
   const env = options.env ?? process.env;
   const request = options.fetch ?? fetch;
-  const fields = (context: Omit<AdapterContext, 'jobId'>): (keyof GenerationArguments)[] =>
-    RUNWAY_TTS_MODELS.has(context.route.upstreamModelId) ||
-    context.input.operation === 'text-to-speech'
-      ? ttsFields
-      : [
-          'prompt',
-          'resolution',
-          'duration',
-          'aspectRatio',
-          'references',
-          'audio',
-          'count',
-          'outputFormat',
-          ...(context.input.operation === 'image-to-video' ? ['firstFrame' as const] : []),
-        ];
+  const fields = (context: Omit<AdapterContext, 'jobId'>): (keyof GenerationArguments)[] => {
+    if (
+      RUNWAY_TTS_MODELS.has(context.route.upstreamModelId) ||
+      context.input.operation === 'text-to-speech'
+    ) {
+      return ttsFields;
+    }
+    const seedance = RUNWAY_SEEDANCE25_MODELS.get(context.route.upstreamModelId);
+    if (seedance) {
+      return [
+        'prompt',
+        'resolution',
+        'aspectRatio',
+        'audio',
+        'seed',
+        'count',
+        'outputFormat',
+        ...(seedance.supportsDraft ? ['draft' as const, 'draftJobId' as const] : []),
+        ...(context.input.operation === 'video-edit' ? [] : ['duration' as const]),
+        ...(context.input.operation === 'image-to-video'
+          ? ['firstFrame' as const, 'lastFrame' as const]
+          : []),
+        ...(context.input.operation === 'reference-to-video' ? ['references' as const] : []),
+        ...(context.input.operation === 'video-edit' || context.input.operation === 'video-extend'
+          ? ['sourceVideo' as const, 'references' as const]
+          : []),
+      ];
+    }
+    return [
+      'prompt',
+      'resolution',
+      'duration',
+      'aspectRatio',
+      'references',
+      'audio',
+      'count',
+      'outputFormat',
+      ...(context.input.operation === 'image-to-video' ? ['firstFrame' as const] : []),
+    ];
+  };
   function preflight({ input, route, deployment }: Omit<AdapterContext, 'jobId'>): string | null {
     if (deployment.providerId !== 'runway') return 'Unsupported Runway deployment.';
     const ttsSpec = RUNWAY_TTS_MODELS.get(route.upstreamModelId);
@@ -146,9 +233,147 @@ export function createRunwayAdapter(
         return 'Runway voice must be a documented Runway preset voice name or a custom voice UUID v4.';
       return null;
     }
+    const seedanceSpec = RUNWAY_SEEDANCE25_MODELS.get(route.upstreamModelId);
+    if (seedanceSpec) {
+      if (
+        ![
+          'text-to-video',
+          'image-to-video',
+          'reference-to-video',
+          'video-edit',
+          'video-extend',
+        ].includes(input.operation)
+      )
+        return 'Unsupported Runway Seedance 2.5 operation.';
+      if (input.previousJobId)
+        return 'Runway Seedance 2.5 requires an explicit sourceVideo asset rather than previousJobId.';
+      const args = input.input;
+      const unsupported = adapterInputIssue(
+        { input, route, deployment },
+        fields({ input, route, deployment }),
+      );
+      if (unsupported) return unsupported;
+      if (args.draftJobId) {
+        if (!seedanceSpec.supportsDraft)
+          return 'Draft finalization is only supported on Seedance 2.5.';
+        if (args.draft) return 'Cannot combine draft and draftJobId.';
+        if (args.resolution !== undefined && args.resolution.toLowerCase() !== '1080p')
+          return 'Draft finalization outputs 1080p only.';
+        if (args.count !== undefined && args.count !== 1)
+          return 'Runway returns one video per job.';
+        if (args.outputFormat !== undefined && args.outputFormat !== 'mp4')
+          return 'Runway Seedance 2.5 outputs MP4.';
+        for (const field of [
+          'duration',
+          'aspectRatio',
+          'audio',
+          'bitrateMode',
+          'seed',
+          'firstFrame',
+          'lastFrame',
+          'references',
+          'sourceVideo',
+        ] as const) {
+          if (args[field] !== undefined) {
+            return `Draft finalization inherits ${field} from the source draft and only configures resolution (1080p).`;
+          }
+        }
+        return null;
+      }
+      const typeIssue = referenceTypeIssue(input, ['image', 'video', 'audio']);
+      if (typeIssue) return typeIssue;
+      if ((args.prompt ?? '').length > 15_000)
+        return 'Runway Seedance 2.5 prompt exceeds 15,000 characters; it will not be truncated.';
+      if (
+        (input.operation === 'text-to-video' ||
+          input.operation === 'video-edit' ||
+          input.operation === 'video-extend') &&
+        !(args.prompt ?? '').trim()
+      )
+        return `Runway Seedance 2.5 ${input.operation} requires a prompt.`;
+      const res = (args.resolution ?? '').toLowerCase();
+      if (!seedanceSpec.resolutions.includes(res))
+        return seedanceSpec.supportsDraft
+          ? 'Runway Seedance 2.5 supports 480p, 720p, and 1080p resolution.'
+          : 'Runway Seedance 2.5 Flash supports 480p and 720p resolution.';
+      if (args.draft) {
+        if (!seedanceSpec.supportsDraft) return 'Draft mode is only supported on Seedance 2.5.';
+        if (res !== '480p' || args.audio === true)
+          return 'Qualified draft generation requires 480p and cannot promise native audio.';
+      }
+      if (args.count !== undefined && args.count !== 1) return 'Runway returns one video per job.';
+      if (args.outputFormat !== undefined && args.outputFormat !== 'mp4')
+        return 'Runway Seedance 2.5 outputs MP4.';
+      if (
+        args.seed !== undefined &&
+        (!Number.isInteger(args.seed) || args.seed < 0 || args.seed > 4_294_967_295)
+      )
+        return 'Runway Seedance 2.5 seed must be an integer from 0 through 4,294,967,295.';
+      if (
+        input.operation !== 'video-edit' &&
+        args.duration !== undefined &&
+        args.duration !== 'auto' &&
+        (!Number.isInteger(numericDuration(input)) ||
+          numericDuration(input) < 4 ||
+          numericDuration(input) > 30)
+      )
+        return 'Runway Seedance 2.5 duration must be an integer from 4 through 30 seconds or auto.';
+      const imageRefs = referenceUrls(input, 'image');
+      const videoRefs = referenceUrls(input, 'video');
+      const audioRefs = referenceUrls(input, 'audio');
+      if (imageRefs.length > seedanceSpec.imageLimit)
+        return `Runway Seedance 2.5 supports at most ${seedanceSpec.imageLimit} reference images.`;
+      if (audioRefs.length > seedanceSpec.audioLimit)
+        return `Runway Seedance 2.5 supports at most ${seedanceSpec.audioLimit} reference audio clips.`;
+      if (input.operation === 'text-to-video') {
+        if (args.aspectRatio === 'source') return 'Source aspect ratio requires input media.';
+        if (
+          args.aspectRatio &&
+          args.aspectRatio !== 'auto' &&
+          !RUNWAY_SEEDANCE25_RATIOS[res]?.[args.aspectRatio]
+        )
+          return 'Unsupported Runway Seedance 2.5 aspect ratio.';
+        return null;
+      }
+      if (input.operation === 'image-to-video') {
+        if (!args.firstFrame) return 'Runway Seedance 2.5 image-to-video requires firstFrame.';
+        if (
+          args.aspectRatio &&
+          args.aspectRatio !== 'source' &&
+          args.aspectRatio !== 'auto' &&
+          !RUNWAY_SEEDANCE25_RATIOS[res]?.[args.aspectRatio]
+        )
+          return 'Unsupported Runway Seedance 2.5 aspect ratio.';
+        return null;
+      }
+      if (input.operation === 'reference-to-video') {
+        if (!args.references?.length)
+          return 'Runway Seedance 2.5 reference-to-video requires at least one reference asset.';
+        if (videoRefs.length > seedanceSpec.videoLimit)
+          return `Runway Seedance 2.5 supports at most ${seedanceSpec.videoLimit} reference videos.`;
+        if (args.references.length > seedanceSpec.totalLimit)
+          return `Runway Seedance 2.5 supports at most ${seedanceSpec.totalLimit} combined reference assets.`;
+        if (
+          args.aspectRatio &&
+          args.aspectRatio !== 'source' &&
+          args.aspectRatio !== 'auto' &&
+          !RUNWAY_SEEDANCE25_RATIOS[res]?.[args.aspectRatio]
+        )
+          return 'Unsupported Runway Seedance 2.5 aspect ratio.';
+        return null;
+      }
+      if (!args.sourceVideo) return `Runway Seedance 2.5 ${input.operation} requires sourceVideo.`;
+      if (videoRefs.length + 1 > seedanceSpec.videoLimit)
+        return `Runway Seedance 2.5 ${input.operation} supports at most ${seedanceSpec.videoLimit - 1} additional reference videos.`;
+      if ((args.references?.length ?? 0) + 1 > seedanceSpec.totalLimit)
+        return `Runway Seedance 2.5 supports at most ${seedanceSpec.totalLimit} combined media assets.`;
+      if (args.aspectRatio && args.aspectRatio !== 'source' && args.aspectRatio !== 'auto')
+        return 'Runway Seedance 2.5 video-edit and video-extend preserve source aspect ratio.';
+      return null;
+    }
     const isFlash = route.upstreamModelId === 'kling_4_flash';
     if (route.upstreamModelId !== 'kling_4' && !isFlash)
-      return 'This Runway adapter supports Kling 4.0, Kling 4.0 Flash, and ElevenLabs TTS models only.';
+      return 'This Runway adapter supports Kling 4.0, Kling 4.0 Flash, Seedance 2.5, Seedance 2.5 Flash, and ElevenLabs TTS models only.';
     if (!['text-to-video', 'image-to-video'].includes(input.operation))
       return 'Runway video editing requires source-derived duration and input billing; this adapter does not execute it.';
     const res = (input.input.resolution ?? '').toLowerCase();
@@ -195,13 +420,21 @@ export function createRunwayAdapter(
   }
   return {
     id: 'runway',
-    supportedOperations: ['text-to-video', 'image-to-video', 'text-to-speech'],
+    supportedOperations: [
+      'text-to-video',
+      'image-to-video',
+      'reference-to-video',
+      'video-edit',
+      'video-extend',
+      'text-to-speech',
+    ],
     preflight,
     inputFields: fields,
     isConfigured: (route, deployment) =>
       route.adapter === 'runway' &&
       (route.upstreamModelId === 'kling_4' ||
         route.upstreamModelId === 'kling_4_flash' ||
+        RUNWAY_SEEDANCE25_MODELS.has(route.upstreamModelId) ||
         RUNWAY_TTS_MODELS.has(route.upstreamModelId)) &&
       deployment.providerId === 'runway' &&
       Boolean(env.RUNWAYML_API_SECRET),
@@ -219,6 +452,113 @@ export function createRunwayAdapter(
             model: route.upstreamModelId,
             promptText: input.input.prompt,
             voice: runwayVoice(input.input.voice)!,
+          },
+        );
+        if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
+        return { upstreamId: body.id };
+      }
+      const seedanceSpec = RUNWAY_SEEDANCE25_MODELS.get(route.upstreamModelId);
+      if (seedanceSpec) {
+        const args = input.input;
+        if (args.draftJobId) {
+          if (!context.previousUpstreamId)
+            throw new SubmissionRejected(
+              'Draft finalization requires an owned completed draft job with a provider draft ID.',
+            );
+          const body = await submitProviderJson(
+            request,
+            'Runway',
+            'https://api.dev.runwayml.com/v1/text_to_video',
+            auth(),
+            {
+              model: route.upstreamModelId,
+              draftTaskId: context.previousUpstreamId,
+            },
+          );
+          if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
+          return { upstreamId: body.id };
+        }
+        const res = (args.resolution ?? '720p').toLowerCase();
+        const promptText = args.prompt?.trim() ? args.prompt : undefined;
+        const imageRefs = referenceUrls(input, 'image');
+        const videoRefs = referenceUrls(input, 'video');
+        const audioRefs = referenceUrls(input, 'audio');
+        const ratioKey =
+          !args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto'
+            ? '16:9'
+            : args.aspectRatio;
+        const ratio = RUNWAY_SEEDANCE25_RATIOS[res]![ratioKey]!;
+        const commonOptional = {
+          ...(promptText ? { promptText } : {}),
+          audio: args.audio ?? true,
+          ...(args.seed !== undefined ? { seed: args.seed } : {}),
+          ...(args.outputFormat ? { outputFormat: args.outputFormat } : {}),
+          ...(seedanceSpec.supportsDraft && args.draft !== undefined ? { draft: args.draft } : {}),
+        };
+        if (input.operation === 'image-to-video') {
+          const promptImage = args.lastFrame
+            ? [
+                { uri: frameUrl(input, 'first'), position: 'first' as const },
+                { uri: frameUrl(input, 'last'), position: 'last' as const },
+              ]
+            : frameUrl(input, 'first');
+          const body = await submitProviderJson(
+            request,
+            'Runway',
+            'https://api.dev.runwayml.com/v1/image_to_video',
+            auth(),
+            {
+              model: route.upstreamModelId,
+              promptImage,
+              duration: args.duration ?? 5,
+              ratio,
+              ...commonOptional,
+            },
+          );
+          if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
+          return { upstreamId: body.id };
+        }
+        if (input.operation === 'video-edit' || input.operation === 'video-extend') {
+          const body = await submitProviderJson(
+            request,
+            'Runway',
+            'https://api.dev.runwayml.com/v1/video_to_video',
+            auth(),
+            {
+              model: route.upstreamModelId,
+              promptVideo: sourceVideoUrl(input),
+              mode: input.operation === 'video-edit' ? 'edit' : 'extend',
+              duration: input.operation === 'video-edit' ? 'auto' : (args.duration ?? 5),
+              ...commonOptional,
+              ...(imageRefs.length ? { references: imageRefs.map((uri) => ({ uri })) } : {}),
+              ...(videoRefs.length
+                ? { referenceVideos: videoRefs.map((uri) => ({ type: 'video', uri })) }
+                : {}),
+              ...(audioRefs.length
+                ? { referenceAudio: audioRefs.map((uri) => ({ type: 'audio', uri })) }
+                : {}),
+            },
+          );
+          if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
+          return { upstreamId: body.id };
+        }
+        const body = await submitProviderJson(
+          request,
+          'Runway',
+          'https://api.dev.runwayml.com/v1/text_to_video',
+          auth(),
+          {
+            model: route.upstreamModelId,
+            duration: args.duration ?? 5,
+            ratio,
+            ...commonOptional,
+            ...(imageRefs.length ? { references: imageRefs.map((uri) => ({ uri })) } : {}),
+            ...(videoRefs.length
+              ? { referenceVideos: videoRefs.map((uri) => ({ type: 'video', uri })) }
+              : {}),
+            ...(audioRefs.length
+              ? { referenceAudio: audioRefs.map((uri) => ({ type: 'audio', uri })) }
+              : {}),
           },
         );
         if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
@@ -295,9 +635,14 @@ export function createRunwayAdapter(
             : 'Runway has not returned one supported video asset.',
         );
       // Task estimatedCost is an estimate, not an authoritative charge or refund.
+      const providerDraftId =
+        context.route.upstreamModelId === 'seedance2_5' && context.input.input.draft === true
+          ? context.upstreamId
+          : undefined;
       return {
         status: 'succeeded',
         billedCostMicros: null,
+        ...(providerDraftId ? { providerDraftId } : {}),
         outputs: [
           {
             url: body.output[0],

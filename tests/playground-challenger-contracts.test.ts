@@ -296,7 +296,7 @@ describe('1. Exhaustive 72-model / 167-pair schema, UI field, duration, source, 
 
     expect(pairCount).toBe(167);
     expect(textOnlyCount).toBe(54);
-    expect(activeVideoDurationPairs).toBe(87);
+    expect(activeVideoDurationPairs).toBe(85);
     expect(promptExpansionPairs).toBe(32);
   });
 
@@ -746,7 +746,9 @@ describe('2. Adapter preflight, saved fal OpenAPI schema parity, and media magic
           draftJobId,
         }),
       ),
-    ).toBe('Draft finalization is currently supported on fal Seedance 2.5 deployments.');
+    ).toBe(
+      'Draft finalization is not supported on native BytePlus Seedance 2.5 deployments; use fal, Pika, or Runway.',
+    );
 
     const falCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
     const fal = createFalAdapter({

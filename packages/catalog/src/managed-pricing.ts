@@ -1121,6 +1121,87 @@ function falNonTokenManagedQuote(
   return null;
 }
 
+function runwaySeedanceManagedQuote(
+  route: Route,
+  input: GenerateInput,
+  options?: ManagedQuoteOptions,
+): BoundedTokenEstimate | null {
+  if (
+    route.adapter !== 'runway' ||
+    (route.upstreamModelId !== 'seedance2_5' && route.upstreamModelId !== 'seedance2_5_flash')
+  ) {
+    return null;
+  }
+  if (
+    ![
+      'text-to-video',
+      'image-to-video',
+      'reference-to-video',
+      'video-edit',
+      'video-extend',
+    ].includes(input.operation)
+  ) {
+    return null;
+  }
+
+  const args = input.input;
+  const count = args.count ?? 1;
+  if (!Number.isInteger(count) || count !== 1) return null;
+  if (args.outputFormat && args.outputFormat !== 'mp4') return null;
+
+  const isFlash = route.upstreamModelId === 'seedance2_5_flash';
+  const minCredits = isFlash ? 52 : 80;
+  const outRates: Record<string, number> = isFlash
+    ? { '480p': 13, '720p': 20 }
+    : { '480p': 20, '720p': 30, '1080p': 68 };
+  const inRates: Record<string, number> = isFlash
+    ? { '480p': 7, '720p': 10 }
+    : { '480p': 10, '720p': 15, '1080p': 34 };
+
+  // Draft finalization enhances to 1080p and inherits the original draft's duration (up to 30s)
+  // and combined input videos (up to 30s).
+  if (args.draftJobId) {
+    if (isFlash) return null;
+    const credits = Math.max(80, 68 * 30 + 34 * 30);
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(credits * 10_000 * count),
+      `Bounded Runway Seedance 2.5 draft-finalization reservation (${credits} credits = $${(credits / 100).toFixed(2)} covering up to 30s 1080p output + 30s inherited input video).`,
+    );
+  }
+
+  if (args.draft && isFlash) return null;
+
+  const isEditOrExtend = input.operation === 'video-edit' || input.operation === 'video-extend';
+  // Runway edit/extend omit ratio and render at 1080p for >720p inputs on Seedance 2.5 (720p max on Flash);
+  // draft previews always render at 480p.
+  const effectiveRes = args.draft
+    ? '480p'
+    : isEditOrExtend
+      ? isFlash
+        ? '720p'
+        : '1080p'
+      : (args.resolution ?? '720p').toLowerCase();
+  const outRate = outRates[effectiveRes];
+  const inRate = inRates[effectiveRes];
+  if (!outRate || !inRate) return null;
+
+  const dur = resolveOutputDuration(input, options?.inputMedia, 4, 30, true);
+  if (!dur) return null;
+  const outputSeconds = Math.min(30, dur.seconds);
+  const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 30, 30);
+  const inputSeconds = Math.min(30, videoIn.totalSeconds);
+  const credits = Math.max(minCredits, outRate * outputSeconds + inRate * inputSeconds);
+
+  return makeEstimate(
+    route,
+    input,
+    safeIntegerMicros(credits * 10_000 * count),
+    `Published Runway ${isFlash ? 'Seedance 2.5 Flash' : 'Seedance 2.5'} tariff (${credits} credits = $${(credits / 100).toFixed(2)} for ${outputSeconds}s output${inputSeconds > 0 ? ` + ${inputSeconds}s input video` : ''} at ${effectiveRes}, ${minCredits}-credit minimum; reference images and audio are free).`,
+  );
+}
+
 function seedAudioManagedQuote(route: Route, input: GenerateInput): BoundedTokenEstimate | null {
   if (route.modelId !== 'bytedance/seed-audio-1.5' || input.operation !== 'text-to-speech') {
     return null;
@@ -1159,6 +1240,7 @@ export function boundedManagedRouteQuote(
 ): BoundedTokenEstimate | null {
   return (
     seedAudioManagedQuote(route, input) ??
+    runwaySeedanceManagedQuote(route, input, options) ??
     alibabaManagedQuote(route, input, options) ??
     byteplusSeedreamManagedQuote(route, input) ??
     bflManagedQuote(route, input, options) ??

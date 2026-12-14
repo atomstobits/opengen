@@ -44,6 +44,97 @@ const nanoBanana3Endpoints = new Map<string, Operation>([
   ['google/gemini-nano-banana-3/text-to-image', 'text-to-image'],
   ['google/gemini-nano-banana-3/image-to-image', 'image-edit'],
 ]);
+interface PikaSeedance25Spec {
+  variant: 'standard' | 'flash';
+  operations: readonly Operation[];
+  resolutions: readonly string[];
+  imageLimit: number;
+  videoLimit: number;
+  audioLimit: number;
+  totalLimit: number;
+  supportsDraft: boolean;
+}
+const seedance25Ratios = new Set(['1:1', '4:3', '3:4', '16:9', '9:16', '21:9']);
+const seedance25Endpoints = new Map<string, PikaSeedance25Spec>([
+  [
+    'bytedance/seedance-2.5/text-to-video',
+    {
+      variant: 'standard',
+      operations: ['text-to-video'],
+      resolutions: ['480p', '720p', '1080p'],
+      imageLimit: 30,
+      videoLimit: 10,
+      audioLimit: 10,
+      totalLimit: 50,
+      supportsDraft: true,
+    },
+  ],
+  [
+    'bytedance/seedance-2.5/image-to-video',
+    {
+      variant: 'standard',
+      operations: ['image-to-video'],
+      resolutions: ['480p', '720p', '1080p'],
+      imageLimit: 30,
+      videoLimit: 10,
+      audioLimit: 10,
+      totalLimit: 50,
+      supportsDraft: true,
+    },
+  ],
+  [
+    'bytedance/seedance-2.5/reference-to-video',
+    {
+      variant: 'standard',
+      operations: ['reference-to-video', 'video-edit', 'video-extend'],
+      resolutions: ['480p', '720p', '1080p'],
+      imageLimit: 30,
+      videoLimit: 10,
+      audioLimit: 10,
+      totalLimit: 50,
+      supportsDraft: true,
+    },
+  ],
+  [
+    'bytedance/seedance-2.5-flash/text-to-video',
+    {
+      variant: 'flash',
+      operations: ['text-to-video'],
+      resolutions: ['480p', '720p'],
+      imageLimit: 10,
+      videoLimit: 5,
+      audioLimit: 5,
+      totalLimit: 20,
+      supportsDraft: false,
+    },
+  ],
+  [
+    'bytedance/seedance-2.5-flash/image-to-video',
+    {
+      variant: 'flash',
+      operations: ['image-to-video'],
+      resolutions: ['480p', '720p'],
+      imageLimit: 10,
+      videoLimit: 5,
+      audioLimit: 5,
+      totalLimit: 20,
+      supportsDraft: false,
+    },
+  ],
+  [
+    'bytedance/seedance-2.5-flash/reference-to-video',
+    {
+      variant: 'flash',
+      operations: ['reference-to-video', 'video-edit', 'video-extend'],
+      resolutions: ['480p', '720p'],
+      imageLimit: 10,
+      videoLimit: 5,
+      audioLimit: 5,
+      totalLimit: 20,
+      supportsDraft: false,
+    },
+  ],
+]);
 interface PikaTtsSpec {
   kind: 'minimax' | 'elevenlabs-v4' | 'elevenlabs-v2';
   fields: readonly (keyof GenerationArguments)[];
@@ -142,7 +233,7 @@ const ratios = new Set([
   '9:21',
 ]);
 
-/** Pika API adapter for H3 Flex and Alibaba HappyWan / HappyWan Prime routes. */
+/** Pika API adapter for H3 Flex, Seedance 2.5, HappyWan, Nano Banana 3, and TTS routes. */
 export function createPikaAdapter(
   options: { env?: NodeJS.ProcessEnv; fetch?: typeof fetch } = {},
 ): ProviderAdapter {
@@ -177,6 +268,29 @@ export function createPikaAdapter(
         'background',
         'count',
         ...(nb3Op === 'image-edit' ? ['references' as const] : []),
+      ];
+    }
+    const seedanceSpec = seedance25Endpoints.get(upstream);
+    if (seedanceSpec) {
+      return [
+        'prompt',
+        'resolution',
+        'aspectRatio',
+        'audio',
+        'watermark',
+        'bitrateMode',
+        'seed',
+        'count',
+        'outputFormat',
+        ...(seedanceSpec.supportsDraft ? ['draft' as const, 'draftJobId' as const] : []),
+        ...(context.input.operation === 'video-edit' ? [] : ['duration' as const]),
+        ...(context.input.operation === 'image-to-video'
+          ? ['firstFrame' as const, 'lastFrame' as const]
+          : []),
+        ...(context.input.operation === 'reference-to-video' ? ['references' as const] : []),
+        ...(context.input.operation === 'video-edit' || context.input.operation === 'video-extend'
+          ? ['sourceVideo' as const, 'references' as const]
+          : []),
       ];
     }
     const happyWanOp = happyWanEndpoints.get(upstream);
@@ -261,6 +375,130 @@ export function createPikaAdapter(
         !nanoBanana3Ratios.has(args.aspectRatio)
       )
         return 'Unsupported Pika Nano Banana 3 aspect ratio.';
+      return null;
+    }
+    const seedanceSpec = seedance25Endpoints.get(upstream);
+    if (seedanceSpec) {
+      if (deployment.providerId !== 'pika' || !seedanceSpec.operations.includes(input.operation))
+        return 'Unsupported Pika Seedance 2.5 route or operation.';
+      if (input.previousJobId)
+        return 'Pika Seedance 2.5 requires an explicit sourceVideo asset rather than previousJobId.';
+      const args = input.input;
+      const issue = adapterInputIssue(
+        { input, route, deployment },
+        fieldsFor({ input, route, deployment }),
+      );
+      if (issue) return issue;
+      if (args.draftJobId) {
+        if (!seedanceSpec.supportsDraft)
+          return 'Draft finalization is only supported on Seedance 2.5.';
+        if (args.draft) return 'Cannot combine draft and draftJobId.';
+        if (args.resolution !== undefined && args.resolution.toLowerCase() !== '1080p')
+          return 'Draft finalization outputs 1080p only.';
+        if (args.count !== undefined && args.count !== 1) return 'Pika returns one video per job.';
+        if (args.outputFormat !== undefined && args.outputFormat !== 'mp4')
+          return 'Pika returns MP4.';
+        for (const field of [
+          'duration',
+          'aspectRatio',
+          'audio',
+          'bitrateMode',
+          'seed',
+          'firstFrame',
+          'lastFrame',
+          'references',
+          'sourceVideo',
+        ] as const) {
+          if (args[field] !== undefined) {
+            return `Draft finalization inherits ${field} from the source draft and only configures resolution (1080p) and watermark.`;
+          }
+        }
+        return null;
+      }
+      const refIssue = referenceTypeIssue(input, ['image', 'video', 'audio']);
+      if (refIssue) return refIssue;
+      if (!(args.prompt ?? '').trim()) return 'Pika Seedance 2.5 requires a prompt.';
+      if ((args.prompt ?? '').length > 30_000)
+        return 'Pika Seedance 2.5 prompt exceeds 30,000 characters; it will not be truncated.';
+      const res = (args.resolution ?? '').toLowerCase();
+      if (!seedanceSpec.resolutions.includes(res))
+        return seedanceSpec.variant === 'flash'
+          ? 'Pika Seedance 2.5 Flash supports 480p and 720p resolution.'
+          : 'Pika Seedance 2.5 supports 480p, 720p, and 1080p resolution.';
+      if (args.draft) {
+        if (!seedanceSpec.supportsDraft) return 'Draft mode is only supported on Seedance 2.5.';
+        if (res !== '480p' || args.audio === true)
+          return 'Qualified draft generation requires 480p and cannot promise native audio.';
+      }
+      if (args.count !== undefined && args.count !== 1) return 'Pika returns one video per job.';
+      if (args.outputFormat !== undefined && args.outputFormat !== 'mp4')
+        return 'Pika returns MP4.';
+      if (
+        args.bitrateMode !== undefined &&
+        args.bitrateMode !== 'standard' &&
+        args.bitrateMode !== 'high'
+      )
+        return 'Pika Seedance 2.5 bitrateMode supports standard or high.';
+      if (
+        args.seed !== undefined &&
+        (!Number.isInteger(args.seed) || args.seed < 0 || args.seed > 2_147_483_647)
+      )
+        return 'Pika Seedance 2.5 seed must be an integer from 0 through 2,147,483,647.';
+      if (
+        input.operation !== 'video-edit' &&
+        args.duration !== undefined &&
+        args.duration !== 'auto' &&
+        (!Number.isInteger(numericDuration(input)) ||
+          numericDuration(input) < 4 ||
+          numericDuration(input) > 30)
+      )
+        return 'Pika Seedance 2.5 duration must be an integer from 4 through 30 seconds or auto.';
+      const imageRefs = referenceUrls(input, 'image');
+      const videoRefs = referenceUrls(input, 'video');
+      const audioRefs = referenceUrls(input, 'audio');
+      if (imageRefs.length > seedanceSpec.imageLimit)
+        return `Pika Seedance 2.5 supports at most ${seedanceSpec.imageLimit} reference images.`;
+      if (audioRefs.length > seedanceSpec.audioLimit)
+        return `Pika Seedance 2.5 supports at most ${seedanceSpec.audioLimit} reference audio clips.`;
+      if (input.operation === 'text-to-video') {
+        if (args.aspectRatio === 'source') return 'Source aspect ratio requires input media.';
+        if (
+          args.aspectRatio &&
+          args.aspectRatio !== 'auto' &&
+          !seedance25Ratios.has(args.aspectRatio)
+        )
+          return 'Unsupported Pika Seedance 2.5 aspect ratio.';
+        return null;
+      }
+      if (input.operation === 'image-to-video') {
+        if (!args.firstFrame) return 'Pika Seedance 2.5 image-to-video requires firstFrame.';
+        if (args.aspectRatio && args.aspectRatio !== 'source' && args.aspectRatio !== 'auto')
+          return 'Pika Seedance 2.5 image-to-video preserves source aspect ratio.';
+        return null;
+      }
+      if (input.operation === 'reference-to-video') {
+        if (!args.references?.length)
+          return 'Pika Seedance 2.5 reference-to-video requires at least one reference asset.';
+        if (videoRefs.length > seedanceSpec.videoLimit)
+          return `Pika Seedance 2.5 supports at most ${seedanceSpec.videoLimit} reference videos.`;
+        if (args.references.length > seedanceSpec.totalLimit)
+          return `Pika Seedance 2.5 supports at most ${seedanceSpec.totalLimit} combined reference assets.`;
+        if (
+          args.aspectRatio &&
+          args.aspectRatio !== 'source' &&
+          args.aspectRatio !== 'auto' &&
+          !seedance25Ratios.has(args.aspectRatio)
+        )
+          return 'Unsupported Pika Seedance 2.5 aspect ratio.';
+        return null;
+      }
+      if (!args.sourceVideo) return `Pika Seedance 2.5 ${input.operation} requires sourceVideo.`;
+      if (videoRefs.length + 1 > seedanceSpec.videoLimit)
+        return `Pika Seedance 2.5 ${input.operation} supports at most ${seedanceSpec.videoLimit - 1} additional reference videos.`;
+      if ((args.references?.length ?? 0) + 1 > seedanceSpec.totalLimit)
+        return `Pika Seedance 2.5 supports at most ${seedanceSpec.totalLimit} combined media assets.`;
+      if (args.aspectRatio && args.aspectRatio !== 'source' && args.aspectRatio !== 'auto')
+        return 'Pika Seedance 2.5 video-edit and video-extend preserve source aspect ratio.';
       return null;
     }
     const happyWanOp = happyWanEndpoints.get(upstream);
@@ -418,6 +656,7 @@ export function createPikaAdapter(
       routeUpstreamModelIds(route).some(
         (upstream) =>
           endpoints.has(upstream) ||
+          seedance25Endpoints.has(upstream) ||
           happyWanEndpoints.has(upstream) ||
           nanoBanana3Endpoints.has(upstream) ||
           pikaTtsEndpoints.has(upstream),
@@ -429,8 +668,10 @@ export function createPikaAdapter(
       const { input, route } = context;
       const upstream = resolveRouteUpstreamModelId(route, input.operation);
       const args = input.input;
+      let endpointPath = upstream;
       let payload: Record<string, unknown>;
       const ttsSpec = pikaTtsEndpoints.get(upstream);
+      const seedanceSpec = seedance25Endpoints.get(upstream);
       if (ttsSpec) {
         if (ttsSpec.kind === 'minimax') {
           payload = {
@@ -464,6 +705,65 @@ export function createPikaAdapter(
           background: args.background ?? 'auto',
           ...(input.operation === 'image-edit'
             ? { image_urls: referenceUrls(input, 'image') }
+            : {}),
+        };
+      } else if (seedanceSpec && args.draftJobId) {
+        if (!context.previousUpstreamId)
+          throw new SubmissionRejected(
+            'Draft finalization requires an owned completed draft job with a provider draft ID.',
+          );
+        endpointPath = 'bytedance/seedance-2.5/draft-to-video';
+        payload = {
+          draft_job_id: context.previousUpstreamId,
+          resolution: '1080p',
+          ...(args.watermark !== undefined ? { watermark: args.watermark } : {}),
+          ...(args.outputFormat ? { output_format: args.outputFormat } : {}),
+        };
+      } else if (seedanceSpec) {
+        const imageRefs = referenceUrls(input, 'image');
+        const videoRefs = referenceUrls(input, 'video');
+        const audioRefs = referenceUrls(input, 'audio');
+        const ratio =
+          input.operation === 'image-to-video' ||
+          input.operation === 'video-edit' ||
+          input.operation === 'video-extend' ||
+          !args.aspectRatio ||
+          args.aspectRatio === 'source' ||
+          args.aspectRatio === 'auto'
+            ? 'adaptive'
+            : args.aspectRatio;
+        payload = {
+          prompt: args.prompt,
+          duration: input.operation === 'video-edit' ? 'auto' : (args.duration ?? 5),
+          resolution: (args.resolution ?? '720p').toLowerCase(),
+          generate_audio: args.audio ?? true,
+          watermark: args.watermark ?? false,
+          ratio,
+          ...(args.outputFormat ? { output_format: args.outputFormat } : {}),
+          ...(args.bitrateMode ? { bitrate_mode: args.bitrateMode } : {}),
+          ...(args.seed !== undefined ? { seed: args.seed } : {}),
+          ...(seedanceSpec.supportsDraft && args.draft !== undefined ? { draft: args.draft } : {}),
+          ...(input.operation === 'image-to-video'
+            ? {
+                image_url: frameUrl(input, 'first'),
+                ...(args.lastFrame ? { end_image_url: frameUrl(input, 'last') } : {}),
+              }
+            : {}),
+          ...(input.operation === 'reference-to-video'
+            ? {
+                omni_reference_task_type: 'reference',
+                ...(imageRefs.length ? { image_urls: imageRefs } : {}),
+                ...(videoRefs.length ? { video_urls: videoRefs } : {}),
+                ...(audioRefs.length ? { audio_urls: audioRefs } : {}),
+              }
+            : {}),
+          ...(input.operation === 'video-edit' || input.operation === 'video-extend'
+            ? {
+                omni_reference_task_type: input.operation === 'video-edit' ? 'edit' : 'extend',
+                video_urls: [sourceVideoUrl(input), ...videoRefs],
+                ...(imageRefs.length ? { image_urls: imageRefs } : {}),
+                ...(audioRefs.length ? { audio_urls: audioRefs } : {}),
+              }
             : {}),
         };
       } else if (happyWanEndpoints.has(upstream)) {
@@ -523,7 +823,7 @@ export function createPikaAdapter(
       const body = await submitProviderJson(
         request,
         'Pika',
-        `https://api.dev.pika.art/v1/media/${upstream}`,
+        `https://api.dev.pika.art/v1/media/${endpointPath}`,
         { ...auth(), 'Idempotency-Key': context.jobId },
         payload,
       );
@@ -663,10 +963,16 @@ export function createPikaAdapter(
         !isPublicHttpsAssetUrl(video.url)
       )
         throw new Error('Pika has not returned a supported video asset.');
+      const seedanceSpec = seedance25Endpoints.get(upstream);
+      const providerDraftId =
+        seedanceSpec?.supportsDraft && context.input.input.draft === true
+          ? context.upstreamId
+          : undefined;
       return {
         status: 'succeeded',
         ...settleCost(true),
         ...retry,
+        ...(providerDraftId ? { providerDraftId } : {}),
         outputs: [{ url: video.url, mediaType: 'video/mp4', fidelity: 'unverified' }],
       };
     },

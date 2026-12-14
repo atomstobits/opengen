@@ -248,6 +248,9 @@ function isGoogleOmni(modelId: string): boolean {
 function isHappyWan(modelId: string): boolean {
   return modelId === 'alibaba/happy-wan' || modelId === 'alibaba/happy-wan-prime';
 }
+function isSeedance25(modelId: string): boolean {
+  return modelId === 'bytedance/seedance-2.5' || modelId === 'bytedance/seedance-2.5-flash';
+}
 function operationDefinition(
   modelId: string,
   operation: Operation,
@@ -316,6 +319,15 @@ function operationDefinition(
     };
     capabilities.references.totalMaximum = 69;
   }
+  if (isSeedance25(modelId) && (operation === 'video-edit' || operation === 'video-extend')) {
+    const isFlash = modelId === 'bytedance/seedance-2.5-flash';
+    capabilities.aspectRatios = ['source', 'auto'];
+    capabilities.references.maximum = {
+      ...capabilities.references.maximum,
+      video: isFlash ? 4 : 9,
+    };
+    capabilities.references.totalMaximum = isFlash ? 19 : 49;
+  }
   const isNanoBanana3Upscale = modelId === 'google/nano-banana-3' && operation === 'image-upscale';
   if (isNanoBanana3Upscale) {
     capabilities.resolutions = ['2K', '4K', '8K'];
@@ -346,7 +358,8 @@ function operationDefinition(
   if (
     (modelId === 'xai/grok-imagine-video' ||
       modelId === 'bfl/flux-3-video' ||
-      isHappyWan(modelId)) &&
+      isHappyWan(modelId) ||
+      isSeedance25(modelId)) &&
     operation === 'video-edit'
   )
     forbidden.add('duration');
@@ -398,7 +411,8 @@ function operationDefinition(
     promptRequired:
       ['text-to-image', 'text-to-video', 'image-edit', 'text-to-speech'].includes(operation) ||
       (operation === 'video-edit' &&
-        (modelId === 'bfl/flux-3-video' || modelId.startsWith('kling/kling-4.0'))),
+        (modelId === 'bfl/flux-3-video' || modelId.startsWith('kling/kling-4.0'))) ||
+      (isSeedance25(modelId) && (operation === 'video-edit' || operation === 'video-extend')),
     defaults: isNanoBanana3Upscale
       ? { resolution: '2K' }
       : specializedOp
@@ -813,6 +827,19 @@ function inputIssues(
         'required_argument',
         'sourceVideo',
         'HappyWan video editing/extension requires input.sourceVideo.',
+      );
+  } else if (isSeedance25(request.modelId)) {
+    if (request.previousJobId)
+      issue(
+        'unsupported_argument',
+        'previousJobId',
+        'Seedance 2.5 requires an explicit input.sourceVideo asset rather than previousJobId.',
+      );
+    if (!args.sourceVideo && !(request.modelId === 'bytedance/seedance-2.5' && args.draftJobId))
+      issue(
+        'required_argument',
+        'sourceVideo',
+        'Seedance 2.5 video editing/extension requires input.sourceVideo.',
       );
   } else if (!args.sourceVideo && !request.previousJobId)
     issue(
@@ -1474,6 +1501,15 @@ export function getGenerationSchema(
   if (isHappyWan(modelId) && (operation === 'video-edit' || operation === 'video-extend')) {
     required.push('sourceVideo');
   }
+  if (isSeedance25(modelId) && (operation === 'video-edit' || operation === 'video-extend')) {
+    if (supportsDraftJobContinuation) {
+      allOf.push({
+        anyOf: [{ required: ['sourceVideo'] }, { required: ['draftJobId'] }],
+      });
+    } else {
+      required.push('sourceVideo');
+    }
+  }
   if (keys.has('mask'))
     allOf.push({
       if: { required: ['mask'] },
@@ -1502,7 +1538,9 @@ export function getGenerationSchema(
           ? [
               isHappyWan(modelId)
                 ? 'HappyWan video editing and extension require an explicit input.sourceVideo asset; previousJobId continuation is not supported.'
-                : 'This schema describes input arguments only. The full request requires input.sourceVideo or an owned top-level previousJobId; continuation ownership, model and original deployment are checked by the executor.',
+                : isSeedance25(modelId)
+                  ? 'Seedance 2.5 video editing and extension require an explicit input.sourceVideo asset; previousJobId continuation is not supported.'
+                  : 'This schema describes input arguments only. The full request requires input.sourceVideo or an owned top-level previousJobId; continuation ownership, model and original deployment are checked by the executor.',
             ]
           : []),
         ...(caps.aspectRatios.includes('source')
@@ -1579,6 +1617,110 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
       field: 'input.references',
       message: 'This provider prohibits combining strict frames with references.',
     });
+  if (isSeedance25(request.modelId) && route.adapter === 'pika') {
+    if (args.codec !== undefined)
+      issues.push({
+        code: 'unsupported_argument',
+        field: 'input.codec',
+        message: 'Pika Seedance 2.5 does not support codec selection.',
+      });
+    if (!args.draftJobId) {
+      if (!(args.prompt ?? '').trim())
+        issues.push({
+          code: 'required_argument',
+          field: 'input.prompt',
+          message: 'Pika Seedance 2.5 requires a non-empty prompt.',
+        });
+      if ((args.prompt ?? '').length > 30_000)
+        issues.push({
+          code: 'invalid_value',
+          field: 'input.prompt',
+          message: 'Pika Seedance 2.5 limits prompts to 30,000 characters.',
+          limit: 30_000,
+          received: (args.prompt ?? '').length,
+        });
+    }
+    if (args.seed !== undefined && (args.seed < 0 || args.seed > 2_147_483_647))
+      issues.push({
+        code: 'invalid_value',
+        field: 'input.seed',
+        message: 'Pika Seedance 2.5 seed must be an integer from 0 through 2,147,483,647.',
+        limit: '0..2147483647',
+        received: args.seed,
+      });
+    if (args.outputFormat !== undefined && args.outputFormat !== 'mp4')
+      issues.push({
+        code: 'invalid_value',
+        field: 'input.outputFormat',
+        message: 'Pika Seedance 2.5 outputs MP4.',
+        limit: 'mp4',
+        received: args.outputFormat,
+      });
+    if (
+      request.operation === 'image-to-video' &&
+      !args.draftJobId &&
+      args.aspectRatio &&
+      args.aspectRatio !== 'source' &&
+      args.aspectRatio !== 'auto'
+    )
+      issues.push({
+        code: 'invalid_value',
+        field: 'input.aspectRatio',
+        message: 'Pika Seedance 2.5 image-to-video preserves source aspect ratio.',
+        limit: 'source|auto',
+        received: args.aspectRatio,
+      });
+    if (args.count !== undefined && args.count !== 1)
+      issues.push({
+        code: 'invalid_value',
+        field: 'input.count',
+        message: 'Pika Seedance 2.5 returns one video per job.',
+        limit: 1,
+        received: args.count,
+      });
+  }
+  if (isSeedance25(request.modelId) && route.adapter === 'runway') {
+    for (const field of ['codec', 'bitrateMode', 'watermark'] as const) {
+      if (args[field] !== undefined)
+        issues.push({
+          code: 'unsupported_argument',
+          field: `input.${field}`,
+          message: `Runway Seedance 2.5 does not support ${field}.`,
+        });
+    }
+    if ((args.prompt ?? '').length > 15_000)
+      issues.push({
+        code: 'invalid_value',
+        field: 'input.prompt',
+        message: 'Runway Seedance 2.5 limits prompts to 15,000 characters.',
+        limit: 15_000,
+        received: (args.prompt ?? '').length,
+      });
+    if (args.seed !== undefined && (args.seed < 0 || args.seed > 4_294_967_295))
+      issues.push({
+        code: 'invalid_value',
+        field: 'input.seed',
+        message: 'Runway Seedance 2.5 seed must be an integer from 0 through 4,294,967,295.',
+        limit: '0..4294967295',
+        received: args.seed,
+      });
+    if (args.outputFormat !== undefined && args.outputFormat !== 'mp4')
+      issues.push({
+        code: 'invalid_value',
+        field: 'input.outputFormat',
+        message: 'Runway Seedance 2.5 outputs MP4.',
+        limit: 'mp4',
+        received: args.outputFormat,
+      });
+    if (args.count !== undefined && args.count !== 1)
+      issues.push({
+        code: 'invalid_value',
+        field: 'input.count',
+        message: 'Runway Seedance 2.5 returns one video per job.',
+        limit: 1,
+        received: args.count,
+      });
+  }
   if (isHappyWan(request.modelId) && (route.adapter === 'fal' || route.adapter === 'pika')) {
     if (!(args.prompt ?? '').trim())
       issues.push({

@@ -662,12 +662,21 @@ export function isSeedanceDraftFinalizable(job: Job, catalog?: Catalog): boolean
   }
   if (catalog) {
     const resolved = resolveCatalogRoute(catalog, job.routeId);
-    if (resolved) return resolved.route.adapter === 'fal';
+    if (resolved)
+      return (
+        resolved.route.adapter === 'fal' ||
+        resolved.route.adapter === 'pika' ||
+        resolved.route.adapter === 'runway'
+      );
   }
   return (
     job.deploymentId.startsWith('fal-') ||
     job.routeId.startsWith('fal-') ||
-    job.routeId.startsWith('fal/')
+    job.routeId.startsWith('fal/') ||
+    job.deploymentId.startsWith('pika-') ||
+    job.routeId.startsWith('pika-') ||
+    job.deploymentId.startsWith('runway-') ||
+    job.routeId.startsWith('runway-')
   );
 }
 

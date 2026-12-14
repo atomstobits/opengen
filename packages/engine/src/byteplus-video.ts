@@ -199,7 +199,7 @@ export function createBytePlusVideoAdapter(
       return 'The selected Seedance variant does not support this resolution.';
     const args = input.input;
     if (args.draftJobId)
-      return 'Draft finalization is currently supported on fal Seedance 2.5 deployments.';
+      return 'Draft finalization is not supported on native BytePlus Seedance 2.5 deployments; use fal, Pika, or Runway.';
     const issue = adapterInputIssue(context, modelFields(route.upstreamModelId));
     if (issue) return issue;
     if (args.count !== undefined && args.count !== 1) return 'Seedance returns one video per job.';

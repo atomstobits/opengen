@@ -335,7 +335,13 @@ describe('feature-aware quoting and REST/local discovery', () => {
     expect(pikaCandidates).toHaveLength(1);
     expect(pikaCandidates[0]).toMatchObject({
       routeId: 'pika-undisclosed/bytedance-seedance-2.5',
-      operations: ['text-to-video', 'image-to-video', 'reference-to-video'],
+      operations: [
+        'text-to-video',
+        'image-to-video',
+        'reference-to-video',
+        'video-edit',
+        'video-extend',
+      ],
     });
 
     // Legacy matching RouteAlias resolves to canonical route.
@@ -621,6 +627,7 @@ describe('cheapest route highlight per model variant', () => {
     const allView = computeCheapestRouteHighlights(routes, model, catalog);
     expect([...allView.keys()].sort()).toEqual([
       'byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5',
+      'pika-undisclosed/bytedance-seedance-2.5',
     ]);
 
     const byteplus = allView.get('byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5')!;
@@ -629,7 +636,7 @@ describe('cheapest route highlight per model variant', () => {
       minPercentOff: 51,
       savingsLabel: 'Up to 53% off',
       winningResolutions: ['480p', '720p', '1080p'],
-      isTied: false,
+      isTied: true,
       usesPublishedEstimates: true,
     });
     expect(byteplus.comparisons[0]).toMatchObject({
@@ -663,8 +670,15 @@ describe('cheapest route highlight per model variant', () => {
       percentOff: 53,
     });
 
-    // Under video-edit, only Runway supports it -> zero cheapest badges.
-    expect(computeCheapestRouteHighlights(routes, model, catalog, 'video-edit').size).toBe(0);
+    // Under video-edit, both Pika and Runway support Seedance 2.5 -> Pika wins by up to 49%.
+    const editView = computeCheapestRouteHighlights(routes, model, catalog, 'video-edit');
+    expect([...editView.keys()]).toEqual(['pika-undisclosed/bytedance-seedance-2.5']);
+    expect(editView.get('pika-undisclosed/bytedance-seedance-2.5')).toMatchObject({
+      maxPercentOff: 49,
+      minPercentOff: 16,
+      isTied: false,
+      winningResolutions: ['480p', '720p', '1080p'],
+    });
   });
 
   it('handles regional ties, variable per-resolution savings, and quality-tier partitioning truthfully', () => {

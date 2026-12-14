@@ -163,6 +163,13 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
       regionLabel: 'SG',
       isLowestForVariant: true,
     });
+    expect(seedanceSummary.rows[1]).toMatchObject({
+      providerId: 'pika',
+      official: false,
+      unitPriceLabel: '≈$0.07 / sec',
+      costPer1kLabel: '≈$70.00',
+      isLowestForVariant: true,
+    });
     expect(seedanceSummary.proseSentences.join(' ')).toContain('up to 53%');
     expect(seedanceSummary.proseSentences.join(' ')).toContain('≈$70.00 per 1,000 sec');
 

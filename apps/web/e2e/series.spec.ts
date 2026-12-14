@@ -513,7 +513,10 @@ test('unified official-standard routes filter by feature, switch operations clea
   await expect(pikaRow).toHaveAttribute('data-route-group', 'single');
 
   await filter.getByRole('button', { name: 'Video editing', exact: true }).click();
-  await expect(section.locator('.route-table tbody tr')).toHaveCount(1);
+  await expect(section.locator('.route-table tbody tr')).toHaveCount(2);
+  await expect(
+    section.locator('tr[data-route-id="pika-undisclosed/bytedance-seedance-2.5"]'),
+  ).toHaveCount(1);
   await expect(
     section.locator('tr[data-route-id="runway-undisclosed/bytedance-seedance-2.5"]'),
   ).toHaveCount(1);
@@ -602,12 +605,17 @@ test('cheapest route highlight shows xx% off vs highest priced route with hover 
   await page.keyboard.press('Escape');
   await expect(byteplusTooltip).toBeHidden();
 
-  // Switching to Video editing leaves only Runway -> zero cheapest badges.
+  // Switching to Video editing leaves Pika and Runway -> Pika gets the cheapest badge.
   await seedance
     .getByRole('group', { name: 'Filter routes by feature' })
     .getByRole('button', { name: 'Video editing', exact: true })
     .click();
-  await expect(seedance.locator('.cheapest-trigger')).toHaveCount(0);
+  await expect(seedance.locator('.cheapest-trigger')).toHaveCount(1);
+  await expect(
+    seedance.locator(
+      'tr[data-route-id="pika-undisclosed/bytedance-seedance-2.5"] .cheapest-trigger',
+    ),
+  ).toContainText('49% off');
 
   await page.goto('/alibaba/wan-3.0');
   const wan = variant(page, 'alibaba/wan-3.0');

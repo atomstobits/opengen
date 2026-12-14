@@ -118,7 +118,7 @@ describe('evidence-based routing and reservation bounds', () => {
 
     // Verify unpriced BYOK fail-closed spending-cap guard when a route genuinely lacks any quote
     const unpricedRoute = catalog.routes.find(
-      (route) => route.id === 'pika-undisclosed/bytedance-seedance-2.5',
+      (route) => route.id === 'pika-undisclosed/bytedance-seedance-2.0',
     )!;
     const origAdapter = unpricedRoute.adapter;
     try {
