@@ -334,6 +334,30 @@ async function requestBody(
   };
 }
 
+const COMPACT_STATUS_PATH_RE = /^\/v1\/generations\/[a-f0-9-]{36}\/status$/i;
+const STATUS_EVENTS_PATH_RE = /^\/v1\/generations\/[a-f0-9-]{36}\/events$/i;
+
+export function proxyUpstreamTimeoutMs(
+  request: Pick<Request, 'method' | 'headers'>,
+  pathname: string,
+): number {
+  const normalizedPath = pathname.split('?')[0]!;
+  if (STATUS_EVENTS_PATH_RE.test(normalizedPath)) return 55_000;
+  const isGenerationPost = normalizedPath === '/v1/generations' && request.method === 'POST';
+  if (
+    COMPACT_STATUS_PATH_RE.test(normalizedPath) ||
+    normalizedPath === '/mcp' ||
+    normalizedPath === '/mcp/readonly' ||
+    (isGenerationPost && request.headers.has('prefer')) ||
+    (normalizedPath === '/v1/assets' && request.method === 'POST') ||
+    normalizedPath.startsWith('/media/')
+  ) {
+    return 52_000;
+  }
+  if (isGenerationPost) return 30_000;
+  return 15_000;
+}
+
 export function createForwarder(
   options: {
     env?: NodeJS.ProcessEnv;
@@ -396,8 +420,7 @@ export function createForwarder(
         return unavailable();
       const useRawBody = Boolean(hooks?.useRawBody?.(pathname, request.method));
       const body = await requestBody(request, path, useRawBody);
-      const compactStatus = /^\/v1\/generations\/[a-f0-9-]{36}\/status$/i.test(pathname);
-      const statusEvents = /^\/v1\/generations\/[a-f0-9-]{36}\/events$/i.test(pathname);
+      const statusEvents = STATUS_EVENTS_PATH_RE.test(pathname);
       const mediaCapability = pathname.startsWith('/media/');
       const headers = new Headers();
       const hookRequestHeaders = hooks?.requestHeaders?.({ path, pathname });
@@ -461,20 +484,7 @@ export function createForwarder(
       if (hooks?.requiresTransportIdentity?.(pathname) && !identity) return unavailable();
       if (identity) headers.set('X-Serverless-Authorization', `Bearer ${identity}`);
       const backendPath = mediaCapability ? pathname : path;
-      const timeoutSignal = AbortSignal.timeout(
-        statusEvents
-          ? 55_000
-          : compactStatus ||
-              pathname === '/mcp' ||
-              pathname === '/mcp/readonly' ||
-              (pathname === '/v1/generations' &&
-                request.method === 'POST' &&
-                request.headers.has('prefer')) ||
-              (pathname === '/v1/assets' && request.method === 'POST') ||
-              mediaCapability
-            ? 35_000
-            : 15_000,
-      );
+      const timeoutSignal = AbortSignal.timeout(proxyUpstreamTimeoutMs(request, pathname));
       const upstreamSignal = request.signal
         ? AbortSignal.any([request.signal, timeoutSignal])
         : timeoutSignal;

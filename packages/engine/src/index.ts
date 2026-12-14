@@ -818,6 +818,82 @@ function validateId(id: string): void {
     throw new EngineError('not_found', 'Generation not found.', 404);
 }
 
+export type CheckedOutClientState = {
+  readonly hasClientError: () => boolean;
+  readonly getClientError: () => unknown;
+  readonly markBroken: (error?: unknown) => void;
+};
+
+function logPostgresClientError(
+  event: 'postgres.pool.idle_client_error' | 'postgres.pool.client_error',
+  pool: 'main' | 'status',
+  error: unknown,
+): void {
+  const code =
+    error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+      ? error.code
+      : undefined;
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(
+    JSON.stringify({
+      level: 'error',
+      event,
+      pool,
+      ...(code ? { code } : {}),
+      message,
+    }),
+  );
+}
+
+export async function withPoolClient<T>(
+  pool: Pool,
+  fn: (client: PoolClient, state: CheckedOutClientState) => Promise<T>,
+  options: {
+    poolLabel?: 'main' | 'status';
+    connect?: () => Promise<PoolClient>;
+  } = {},
+): Promise<T> {
+  const client = await (options.connect ? options.connect() : pool.connect());
+  let hasClientError = false;
+  let clientError: unknown;
+  let broken = false;
+  const onClientError = (error: unknown) => {
+    if (!hasClientError) {
+      hasClientError = true;
+      clientError = error;
+    }
+    broken = true;
+    logPostgresClientError('postgres.pool.client_error', options.poolLabel ?? 'main', error);
+  };
+  if (typeof client.on === 'function') {
+    client.on('error', onClientError);
+  }
+  const state: CheckedOutClientState = {
+    hasClientError: () => hasClientError,
+    getClientError: () => clientError,
+    markBroken: (error?: unknown) => {
+      broken = true;
+      if (clientError === undefined && error !== undefined) {
+        clientError = error;
+      }
+    },
+  };
+  try {
+    return await fn(client, state);
+  } finally {
+    if (typeof client.off === 'function') {
+      client.off('error', onClientError);
+    } else if (typeof client.removeListener === 'function') {
+      client.removeListener('error', onClientError);
+    }
+    if (broken) {
+      client.release(clientError instanceof Error ? clientError : true);
+    } else {
+      client.release();
+    }
+  }
+}
+
 export class Engine {
   readonly pool: Pool;
   private readonly statusPool: Pool;
@@ -885,20 +961,7 @@ export class Engine {
     const attachIdlePoolErrorHandler = (pool: Pool, label: 'main' | 'status') => {
       if (typeof pool.on !== 'function') return;
       pool.on('error', (error: unknown) => {
-        const code =
-          error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
-            ? error.code
-            : undefined;
-        const message = error instanceof Error ? error.message : String(error);
-        console.error(
-          JSON.stringify({
-            level: 'error',
-            event: 'postgres.pool.idle_client_error',
-            pool: label,
-            ...(code ? { code } : {}),
-            message,
-          }),
-        );
+        logPostgresClientError('postgres.pool.idle_client_error', label, error);
       });
     };
     this.pool = options.pool ?? new Pool({ connectionString: options.databaseUrl, max: poolSize });
@@ -1186,18 +1249,31 @@ export class Engine {
   }
 
   private async transaction<T>(operation: (client: PoolClient) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-      const result = await operation(client);
-      await client.query('COMMIT');
-      return result;
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
+    return withPoolClient(this.pool, async (client, state) => {
+      let inTx = false;
+      try {
+        try {
+          await client.query('BEGIN');
+          inTx = true;
+        } catch (error) {
+          state.markBroken(error);
+          throw error;
+        }
+        const result = await operation(client);
+        await client.query('COMMIT');
+        inTx = false;
+        return result;
+      } catch (error) {
+        if (inTx && !state.hasClientError()) {
+          try {
+            await client.query('ROLLBACK');
+          } catch (rollbackError) {
+            state.markBroken(rollbackError);
+          }
+        }
+        throw error;
+      }
+    });
   }
 
   /** Operator bootstrap only: repeated calls never mint additional credit. */
@@ -6168,74 +6244,88 @@ export class Engine {
             const connectRemaining = deadlineAt - Date.now();
             if (connectRemaining <= 0) throw new Error('Submission lease renewal timed out.');
 
-            let connectTimer: ReturnType<typeof setTimeout> | undefined;
-            const connectPromise = this.pool.connect();
-            let client: PoolClient;
-            try {
-              client = await Promise.race([
-                connectPromise,
-                new Promise<never>((_, reject) => {
-                  connectTimer = setTimeout(() => {
-                    timedOut = true;
-                    reject(new Error('Submission lease renewal timed out waiting for database.'));
-                  }, connectRemaining);
-                }),
-              ]);
-            } catch (error) {
-              void connectPromise.then((lateClient) => lateClient.release()).catch(() => {});
-              throw error;
-            } finally {
-              if (connectTimer !== undefined) clearTimeout(connectTimer);
-            }
-
-            let inTx = false;
-            try {
-              const sqlRemaining = deadlineAt - Date.now();
-              if (timedOut || sqlRemaining <= 0) {
-                throw new Error('Submission lease renewal timed out.');
-              }
-              await client.query('BEGIN');
-              inTx = true;
-              const timeoutSetting = `${Math.max(1, Math.floor(sqlRemaining))}ms`;
-              await client.query(
-                "SELECT set_config('lock_timeout', $1, true), set_config('statement_timeout', $1, true)",
-                [timeoutSetting],
-              );
-              const renewed = await client.query<{ lease_until: Date }>(
-                `UPDATE mr_jobs
-                    SET lease_until = clock_timestamp() + ($5 * interval '1 millisecond'),
-                        updated_at = now()
-                  WHERE id = $1
-                    AND workspace_id = $2
-                    AND attempt_count = $3
-                    AND status = 'submitting'
-                    AND date_trunc('milliseconds', lease_until) = date_trunc('milliseconds', $4::timestamptz)
-                    AND lease_until >= clock_timestamp()
-                  RETURNING lease_until`,
-                [row.id, row.workspace_id, row.attempt_count, activeLeaseUntil, this.leaseMs],
-              );
-              if (timedOut || Date.now() >= deadlineAt) {
-                await client.query('ROLLBACK');
-                inTx = false;
-                throw new Error('Submission lease renewal timed out.');
-              }
-              if (!renewed.rowCount || !renewed.rows[0]?.lease_until) {
-                await client.query('COMMIT');
-                inTx = false;
-                activeLeaseUntil = null;
-                throw new SubmissionLeaseLost();
-              }
-              await client.query('COMMIT');
-              inTx = false;
-              activeLeaseUntil = renewed.rows[0].lease_until;
-            } catch (error) {
-              if (inTx) {
-                await client.query('ROLLBACK').catch(() => {});
-              }
-              throw error;
-            } finally {
-              client.release();
-            }
+            await withPoolClient(
+              this.pool,
+              async (client, state) => {
+                let inTx = false;
+                try {
+                  const sqlRemaining = deadlineAt - Date.now();
+                  if (timedOut || sqlRemaining <= 0) {
+                    throw new Error('Submission lease renewal timed out.');
+                  }
+                  try {
+                    await client.query('BEGIN');
+                    inTx = true;
+                  } catch (error) {
+                    state.markBroken(error);
+                    throw error;
+                  }
+                  const timeoutSetting = `${Math.max(1, Math.floor(sqlRemaining))}ms`;
+                  await client.query(
+                    "SELECT set_config('lock_timeout', $1, true), set_config('statement_timeout', $1, true)",
+                    [timeoutSetting],
+                  );
+                  const renewed = await client.query<{ lease_until: Date }>(
+                    `UPDATE mr_jobs
+                        SET lease_until = clock_timestamp() + ($5 * interval '1 millisecond'),
+                            updated_at = now()
+                      WHERE id = $1
+                        AND workspace_id = $2
+                        AND attempt_count = $3
+                        AND status = 'submitting'
+                        AND date_trunc('milliseconds', lease_until) = date_trunc('milliseconds', $4::timestamptz)
+                        AND lease_until >= clock_timestamp()
+                      RETURNING lease_until`,
+                    [row.id, row.workspace_id, row.attempt_count, activeLeaseUntil, this.leaseMs],
+                  );
+                  if (timedOut || Date.now() >= deadlineAt) {
+                    throw new Error('Submission lease renewal timed out.');
+                  }
+                  if (!renewed.rowCount || !renewed.rows[0]?.lease_until) {
+                    await client.query('COMMIT');
+                    inTx = false;
+                    activeLeaseUntil = null;
+                    throw new SubmissionLeaseLost();
+                  }
+                  await client.query('COMMIT');
+                  inTx = false;
+                  activeLeaseUntil = renewed.rows[0].lease_until;
+                } catch (error) {
+                  if (inTx && !state.hasClientError()) {
+                    try {
+                      await client.query('ROLLBACK');
+                    } catch (rollbackError) {
+                      state.markBroken(rollbackError);
+                    }
+                  }
+                  throw error;
+                }
+              },
+              {
+                connect: async () => {
+                  let connectTimer: ReturnType<typeof setTimeout> | undefined;
+                  const connectPromise = this.pool.connect();
+                  try {
+                    return await Promise.race([
+                      connectPromise,
+                      new Promise<never>((_, reject) => {
+                        connectTimer = setTimeout(() => {
+                          timedOut = true;
+                          reject(
+                            new Error('Submission lease renewal timed out waiting for database.'),
+                          );
+                        }, connectRemaining);
+                      }),
+                    ]);
+                  } catch (error) {
+                    void connectPromise.then((lateClient) => lateClient.release()).catch(() => {});
+                    throw error;
+                  } finally {
+                    if (connectTimer !== undefined) clearTimeout(connectTimer);
+                  }
+                },
+              },
+            );
           };
 
           const queued = leaseRenewQueue.then(runRenewal);
