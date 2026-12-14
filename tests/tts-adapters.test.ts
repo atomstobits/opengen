@@ -253,7 +253,7 @@ describe('Official TTS provider adapters', () => {
 
       const ctx = makeContext(routeId, {
         prompt: 'Welcome to Seed TTS 3.0!',
-        voice: 'en_female_jane_uranus_bigtts',
+        voice: 'multi_female_jane_v3_uranus_bigtts',
         speed: 1.25,
         systemPrompt: 'Warm and energetic',
         outputFormat: 'mp3',
@@ -261,7 +261,7 @@ describe('Official TTS provider adapters', () => {
       const res = await adapter.submit(ctx);
       expect(requests).toHaveLength(1);
       expect(requests[0]!.url).toBe(
-        `https://${expectedHost}/api/v3/text-to-speech/en_female_jane_uranus_bigtts/streaming`,
+        `https://${expectedHost}/api/v3/text-to-speech/multi_female_jane_v3_uranus_bigtts/streaming`,
       );
       expect(requests[0]!.headers.get('X-Api-Key')).toBe(expectedApiKey);
       expect(requests[0]!.headers.get('X-Request-Id')).toBe(ctx.jobId);
@@ -276,6 +276,62 @@ describe('Official TTS provider adapters', () => {
       expect(res.immediateResult?.billedCostMicros).toBeNull();
       expect(res.immediateResult?.outputs?.[0]?.mediaType).toBe('audio/mpeg');
       expect(stored).toHaveLength(1);
+    }
+
+    // Default voice (omitted) and canonical short aliases (e.g. Playground `stokie_en` / `dylan_en`) map to official v3 voice IDs.
+    {
+      const mappedUrls: string[] = [];
+      const { storeOutput: mappedStore } = makeStoreOutput();
+      const mappedAdapter = createBytePlusAdapter({
+        env: FULL_TTS_ENV,
+        storeOutput: mappedStore,
+        fetch: async (input) => {
+          mappedUrls.push(String(input));
+          const jsonl = [
+            JSON.stringify({ event: 'ready', session_id: 'sess-map' }),
+            JSON.stringify({ event: 'audio', audio: VALID_MP3_BYTES.toString('base64') }),
+            JSON.stringify({
+              event: 'final',
+              is_final: true,
+              reason: 'TTS_STREAM_FINAL_REASON_CLOSED',
+            }),
+          ].join('\n');
+          return new Response(jsonl, { status: 200, headers: { 'Content-Type': 'text/plain' } });
+        },
+      });
+      await mappedAdapter.submit(
+        makeContext('byteplus-voice-ap-southeast-1/bytedance-seed-tts-3.0', {
+          prompt: 'Default voice test',
+          outputFormat: 'mp3',
+        }),
+      );
+      await mappedAdapter.submit(
+        makeContext('byteplus-voice-ap-southeast-1/bytedance-seed-tts-3.0', {
+          prompt: 'Playground alias test',
+          voice: 'stokie_en',
+          outputFormat: 'mp3',
+        }),
+      );
+      await mappedAdapter.submit(
+        makeContext('byteplus-voice-ap-southeast-1/bytedance-seed-tts-3.0', {
+          prompt: 'Dylan alias test',
+          voice: 'dylan_en',
+          outputFormat: 'mp3',
+        }),
+      );
+      await mappedAdapter.submit(
+        makeContext('byteplus-voice-ap-southeast-1/bytedance-seed-tts-3.0', {
+          prompt: 'Legacy TTS 2.0 default alias test',
+          voice: 'en_female_jane_uranus_bigtts',
+          outputFormat: 'mp3',
+        }),
+      );
+      expect(mappedUrls).toEqual([
+        'https://voice.ap-southeast-1.bytepluses.com/api/v3/text-to-speech/multi_female_stokie_v3_uranus_bigtts/streaming',
+        'https://voice.ap-southeast-1.bytepluses.com/api/v3/text-to-speech/multi_female_stokie_v3_uranus_bigtts/streaming',
+        'https://voice.ap-southeast-1.bytepluses.com/api/v3/text-to-speech/multi_male_yangguangjieshuonan_v3_uranus_bigtts/streaming',
+        'https://voice.ap-southeast-1.bytepluses.com/api/v3/text-to-speech/multi_female_jane_v3_uranus_bigtts/streaming',
+      ]);
     }
 
     const { storeOutput } = makeStoreOutput();
@@ -1477,6 +1533,32 @@ describe('Aggregator TTS provider adapters (fal, Pika, Runway, Replicate)', () =
       image_url: 'https://media.example.com/room.png',
       output_format: 'mp3',
       enable_safety_checker: true,
+    });
+
+    // BytePlus native v3 voice IDs and legacy default translate back cleanly on fal failover
+    await adapter.submit(
+      makeContext('fal-undisclosed/bytedance-seed-tts-3.0', {
+        prompt: 'Fallback voice test',
+        voice: 'multi_female_jane_v3_uranus_bigtts',
+        outputFormat: 'mp3',
+      }),
+    );
+    expect(submits.at(-1)!.body).toMatchObject({
+      text: 'Fallback voice test',
+      voice: 'jane_en',
+      output_format: 'mp3',
+    });
+    await adapter.submit(
+      makeContext('fal-undisclosed/bytedance-seed-tts-3.0', {
+        prompt: 'Legacy fallback voice test',
+        voice: 'en_female_jane_uranus_bigtts',
+        outputFormat: 'mp3',
+      }),
+    );
+    expect(submits.at(-1)!.body).toMatchObject({
+      text: 'Legacy fallback voice test',
+      voice: 'jane_en',
+      output_format: 'mp3',
     });
     expect(
       adapter.preflight!(
