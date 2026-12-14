@@ -882,7 +882,27 @@ export class Engine {
     const poolSize = options.poolSize ?? Number(process.env.MR_DATABASE_POOL_SIZE ?? 8);
     if (!Number.isInteger(poolSize) || poolSize < 1 || poolSize > 50)
       throw new Error('MR_DATABASE_POOL_SIZE must be 1–50.');
+    const attachIdlePoolErrorHandler = (pool: Pool, label: 'main' | 'status') => {
+      if (typeof pool.on !== 'function') return;
+      pool.on('error', (error: unknown) => {
+        const code =
+          error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+            ? error.code
+            : undefined;
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(
+          JSON.stringify({
+            level: 'error',
+            event: 'postgres.pool.idle_client_error',
+            pool: label,
+            ...(code ? { code } : {}),
+            message,
+          }),
+        );
+      });
+    };
     this.pool = options.pool ?? new Pool({ connectionString: options.databaseUrl, max: poolSize });
+    if (!options.pool) attachIdlePoolErrorHandler(this.pool, 'main');
     const statusPoolSize = options.statusPoolSize ?? 2;
     if (!Number.isInteger(statusPoolSize) || statusPoolSize < 1 || statusPoolSize > 10)
       throw new EngineError('invalid_status_options', 'Status pool size must be 1–10.', 503);
@@ -896,6 +916,7 @@ export class Engine {
         statement_timeout: 5000,
         idleTimeoutMillis: 30000,
       });
+    if (!options.pool) attachIdlePoolErrorHandler(this.statusPool, 'status');
     this.jobStatus = new JobStatusStore(this.statusPool);
     this.catalog = options.catalog ?? defaultCatalog;
     this.activity = new ActivityStore(this.pool);

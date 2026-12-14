@@ -15,7 +15,7 @@ agentPrompt: |
   4. Use job_preview({ id }) once when the user asks to view, play, or refresh the interactive preview card for an existing job ID. When job_get, job_preview, or generate returns private delivery URLs, include clickable Open/Download links alongside expiresAt and the job ID in your response.
 keywords: [mcp, streamable http, mcp readonly, oauth, tools, mcp apps, resources, cli]
 schemaType: TechArticle
-reviewedAt: 2026-12-06
+reviewedAt: 2026-12-14
 mcpTopic: mcp-cli
 ---
 
@@ -23,10 +23,10 @@ mcpTopic: mcp-cli
 
 OpenGen helps you compare available published prices to find the cheapest provider for Seedance, Nano Banana, GPT Image, MiniMax, Kling, Wan, and other supported exact image, video, and audio models (keeping unknown or usage-dependent rates explicit) and is **purely pay-as-you-go with no subscription** (prepaid USD credit or BYOK, 0% markup on direct routes). Connect `{{ORIGIN}}/mcp` with **OAuth 2.1 DCR + PKCE** (on hosted OpenGen and sign-in-enabled gateways, browser sign-in creates a free workspace with no manual API key — add prepaid USD credit in `/billing` or configure BYOK in `/app/providers` before paid generations; on self-hosted gateways without sign-in, authorize consent with a scoped workspace API key), or try read-only discovery with **zero login** via `{{ORIGIN}}/mcp/readonly`. Both endpoints are stateless Streamable HTTP MCP servers (`POST` only; `GET` returns `405` with `Allow: POST, OPTIONS`):
 
-| Endpoint                  | Tools                                                                            | Authentication                                                                                                                                                                                                                                                                | RFC 9728 Protected Resource Metadata                           |
-| ------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| `{{ORIGIN}}/mcp`          | **16 tools** (10 read-only + 6 write/billable)                                   | **Recommended to generate:** OAuth 2.1 DCR + PKCE (`401` + `WWW-Authenticate` triggers automatic browser sign-in and workspace creation) or scoped API key from `/app/keys` (`read`, `generate`)                                                                              | `{{ORIGIN}}/.well-known/oauth-protected-resource/mcp`          |
-| `{{ORIGIN}}/mcp/readonly` | **4 public zero-auth tools** when unauthenticated (**10 read-only** with `read`) | **Zero auth** for `initialize`, `tools/list` (4 public tools), `resources/*`, `prompts/*`, `find_models`, `get_model`, `estimate_cost`, `search_docs`; `read` OAuth/Bearer unlocks all 10 read-only tools (unauthenticated workspace calls return `401` + `WWW-Authenticate`) | `{{ORIGIN}}/.well-known/oauth-protected-resource/mcp/readonly` |
+| Endpoint                  | Tools                                                                            | Authentication                                                                                                                                                                                                                                                                                   | RFC 9728 Protected Resource Metadata                           |
+| ------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
+| `{{ORIGIN}}/mcp`          | **16 tools** (10 read-only + 6 write/billable)                                   | **Recommended to generate:** OAuth 2.1 DCR + PKCE (`401` + `WWW-Authenticate` triggers automatic browser sign-in and workspace creation) or scoped API key from `/app/keys` (`read`, `generate`)                                                                                                 | `{{ORIGIN}}/.well-known/oauth-protected-resource/mcp`          |
+| `{{ORIGIN}}/mcp/readonly` | **4 public zero-auth tools** when unauthenticated (**10 read-only** with `read`) | **Zero auth** for `server/discover`, `initialize`, `tools/list` (4 public tools), `resources/*`, `prompts/*`, `find_models`, `get_model`, `estimate_cost`, `search_docs`; `read` OAuth/Bearer unlocks all 10 read-only tools (unauthenticated workspace calls return `401` + `WWW-Authenticate`) | `{{ORIGIN}}/.well-known/oauth-protected-resource/mcp/readonly` |
 
 Both hosted endpoints are listed in the [Official MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=opengen) (`dev.opengen/opengen`) and inspectable online via Glama MCP connectors ([`/mcp`](https://glama.ai/mcp/connectors/dev.opengen/open-gen-opengendev) · [`/mcp/readonly`](https://glama.ai/mcp/connectors/dev.opengen/opengen)).
 
@@ -72,26 +72,38 @@ opengen doctor
 - **Clean zero-auth tool surface on `/mcp/readonly`**: Unauthenticated `tools/list` advertises only the **4 public tools** (`find_models`, `get_model`, `estimate_cost`, `search_docs`) so anonymous agents and MCP directories never see auth-gated tools that fail. Calling any of the 6 workspace-private read tools (`balance`, `analytics`, `job_get`, `job_preview`, `jobs_list`, `assets_list`) on `/mcp/readonly` without credentials returns **HTTP `401`** with `WWW-Authenticate: Bearer resource_metadata="{{ORIGIN}}/.well-known/oauth-protected-resource/mcp/readonly", scope="read"` (and a valid token lacking `read` scope receives **HTTP `403`** with `error="insufficient_scope"`).
 - **Zero-friction `Accept` handling**: Missing `Accept`, `*/*`, or `application/json` headers are normalized cleanly so plain `curl` and browser `fetch` JSON-RPC calls receive `200 OK` with `application/json` (never spurious `406 Not Acceptable`). Explicitly refusing JSON (such as `Accept: application/json;q=0, text/event-stream`) returns `406`.
 - **Opt-in SSE progress**: Sending `Accept: application/json, text/event-stream` together with `_meta.progressToken` on `generate` (with `waitMs > 0`) or `job_get` (with `waitMs > 0` or `afterRevision`) streams live `notifications/progress` frames over `text/event-stream` (`Cache-Control: private, no-store, no-transform`, `X-Accel-Buffering: no`).
-- **Browser & remote CORS**: Both `/mcp` and `/mcp/readonly` return `Access-Control-Allow-Origin: *` (never `Access-Control-Allow-Credentials: true`), `Cache-Control: no-store`, `Vary: Authorization`, and `204` `OPTIONS` preflight responses.
+- **Dual-era protocol support (`2026-07-28` + legacy `2025-11-25`–`2024-10-07`)**: Both `/mcp` and `/mcp/readonly` natively serve modern MCP `2026-07-28` stateless requests (`server/discover` and direct per-request calls carrying `MCP-Protocol-Version: 2026-07-28`, `Mcp-Method`, `Mcp-Name` for named methods such as `tools/call`, and the `params._meta` envelope keys `io.modelcontextprotocol/protocolVersion`, `io.modelcontextprotocol/clientInfo`, and `io.modelcontextprotocol/clientCapabilities`) alongside legacy `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`, and `2024-10-07` `initialize` clients. Unsupported revisions fail closed with HTTP `400` (`-32022` on modern requests).
+- **Browser & remote CORS**: Both `/mcp` and `/mcp/readonly` return `Access-Control-Allow-Origin: *` (never `Access-Control-Allow-Credentials: true`), allow `Mcp-Session-Id`, `Mcp-Protocol-Version`, `Mcp-Method`, and `Mcp-Name`, and emit `Cache-Control: no-store`, `Vary: Authorization`, and `204` `OPTIONS` preflight responses.
 
 ## Zero-auth test against `/mcp/readonly`
 
 Try read-only model/pricing discovery with zero login via `{{ORIGIN}}/mcp/readonly` — any agent, IDE, or HTTP client can inspect OpenGen's catalog, schemas, regional privacy disclosures, published pricing, and docs with zero credentials:
 
 ```bash tab="cURL"
-# 1. List the 4 public zero-auth MCP tools (supply read auth to unlock all 10 read-only tools)
+# 1. Modern MCP 2026-07-28 server/discover (zero auth)
 curl --fail-with-body -X POST "{{ORIGIN}}/mcp/readonly" \
   -H "Content-Type: application/json" \
+  -H "MCP-Protocol-Version: 2026-07-28" \
+  -H "Mcp-Method: server/discover" \
   -d '{
     "jsonrpc": "2.0",
     "id": 1,
-    "method": "tools/list",
-    "params": {}
+    "method": "server/discover",
+    "params": {
+      "_meta": {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": { "name": "curl-example", "version": "1.0.0" },
+        "io.modelcontextprotocol/clientCapabilities": {}
+      }
+    }
   }'
 
-# 2. Run a zero-auth dry-run cost estimate over MCP
+# 2. Modern MCP 2026-07-28 dry-run cost estimate (requires Mcp-Method + Mcp-Name headers)
 curl --fail-with-body -X POST "{{ORIGIN}}/mcp/readonly" \
   -H "Content-Type: application/json" \
+  -H "MCP-Protocol-Version: 2026-07-28" \
+  -H "Mcp-Method: tools/call" \
+  -H "Mcp-Name: estimate_cost" \
   -d '{
     "jsonrpc": "2.0",
     "id": 2,
@@ -102,8 +114,23 @@ curl --fail-with-body -X POST "{{ORIGIN}}/mcp/readonly" \
         "modelId": "openai/gpt-image-2",
         "operation": "text-to-image",
         "input": { "prompt": "Studio portrait of a ceramic vase", "resolution": "1K", "quality": "low" }
+      },
+      "_meta": {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": { "name": "curl-example", "version": "1.0.0" },
+        "io.modelcontextprotocol/clientCapabilities": {}
       }
     }
+  }'
+
+# 3. Legacy 2025-era stateless request (still supported on the same endpoints)
+curl --fail-with-body -X POST "{{ORIGIN}}/mcp/readonly" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 3,
+    "method": "tools/list",
+    "params": {}
   }'
 ```
 
