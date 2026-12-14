@@ -6,6 +6,7 @@ import type { Pool, PoolClient } from 'pg';
 import type { Deployment } from '@media-router/contracts';
 import {
   AttemptCredentialStore,
+  connectionEnvironment,
   recoverLegacyAlibabaSnapshotEnv,
   snapshotCredentialEnvironment,
 } from '../packages/engine/src/attempt-credentials.js';
@@ -347,5 +348,51 @@ it('recovers previously frozen pre-upgrade Alibaba workspace snapshots without l
   expect(alibabaCredentials(usDeployment, recoveredViaOperatorTemplate.env)).toEqual({
     apiKey: 'frozen-us-byok-key',
     endpoint: 'https://customer-us-ws.us-east-1.legacy.example/api/v1',
+  });
+});
+
+it('isolates BytePlus Voice regional keys across managed snapshots and BYOK connections', () => {
+  const voiceSg = {
+    id: 'byteplus-voice-ap-southeast-1',
+    providerId: 'byteplus',
+    credentialEnv: 'BYTEPLUS_VOICE_AP_SOUTHEAST_1_API_KEY',
+    endpointRegion: 'ap-southeast-1',
+  } as Deployment;
+  const voiceEu = {
+    id: 'byteplus-voice-eu-west',
+    providerId: 'byteplus',
+    credentialEnv: 'BYTEPLUS_VOICE_EU_WEST_API_KEY',
+    endpointRegion: 'eu-west',
+  } as Deployment;
+  const modelArk = {
+    id: 'byteplus-modelark-ap-southeast-1',
+    providerId: 'byteplus',
+    credentialEnv: 'BYTEPLUS_API_KEY',
+    endpointRegion: 'ap-southeast-1',
+  } as Deployment;
+  const env = {
+    BYTEPLUS_API_KEY: 'ark-key',
+    BYTEPLUS_ASSETS_ACCESS_KEY: 'ark-ak',
+    BYTEPLUS_VOICE_AP_SOUTHEAST_1_API_KEY: 'voice-sg-key',
+    BYTEPLUS_VOICE_EU_WEST_API_KEY: 'voice-eu-key',
+    UNRELATED_SECRET: 'never-snapshotted',
+  } as NodeJS.ProcessEnv;
+
+  expect(snapshotCredentialEnvironment(voiceSg, env)).toEqual({
+    BYTEPLUS_VOICE_AP_SOUTHEAST_1_API_KEY: 'voice-sg-key',
+  });
+  expect(snapshotCredentialEnvironment(voiceEu, env)).toEqual({
+    BYTEPLUS_VOICE_EU_WEST_API_KEY: 'voice-eu-key',
+  });
+  expect(snapshotCredentialEnvironment(modelArk, env)).toEqual({
+    BYTEPLUS_API_KEY: 'ark-key',
+    BYTEPLUS_ASSETS_ACCESS_KEY: 'ark-ak',
+  });
+
+  expect(connectionEnvironment(voiceSg, { apiKey: 'byok-sg-key' })).toEqual({
+    BYTEPLUS_VOICE_AP_SOUTHEAST_1_API_KEY: 'byok-sg-key',
+  });
+  expect(connectionEnvironment(voiceEu, { apiKey: 'byok-eu-key' })).toEqual({
+    BYTEPLUS_VOICE_EU_WEST_API_KEY: 'byok-eu-key',
   });
 });

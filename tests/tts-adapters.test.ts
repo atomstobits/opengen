@@ -52,7 +52,8 @@ const FULL_TTS_ENV: NodeJS.ProcessEnv = {
   ALIBABA_CN_BEIJING_API_KEY: 'ali-bj-key',
   ALIBABA_CN_BEIJING_ENDPOINT: 'https://ws-bj.cn-beijing.maas.aliyuncs.com/api/v1',
   BYTEPLUS_API_KEY: 'bp-ark-key',
-  BYTEPLUS_VOICE_API_KEY: 'bp-voice-key',
+  BYTEPLUS_VOICE_AP_SOUTHEAST_1_API_KEY: 'bp-voice-sg-key',
+  BYTEPLUS_VOICE_EU_WEST_API_KEY: 'bp-voice-eu-key',
   FAL_KEY: 'fal-key',
   MINIMAX_API_KEY: 'mm-key',
   PIKA_API_KEY: 'pika-key',
@@ -210,13 +211,18 @@ describe('All 37 executable TTS routes — catalog, configuration, and tariff pa
 });
 
 describe('Official TTS provider adapters', () => {
-  it('BytePlus Voice Seed TTS 3.0 streams JSONL MP3 across SG and EU deployments and rejects invalid inputs', async () => {
-    for (const [routeId, expectedHost] of [
+  it('BytePlus Voice Seed TTS 3.0 streams JSONL MP3 across SG and EU deployments with strict regional keys and rejects invalid inputs', async () => {
+    for (const [routeId, expectedHost, expectedApiKey] of [
       [
         'byteplus-voice-ap-southeast-1/bytedance-seed-tts-3.0',
         'voice.ap-southeast-1.bytepluses.com',
+        'bp-voice-sg-key',
       ],
-      ['byteplus-voice-eu-west/bytedance-seed-tts-3.0', 'voice.eu-west.bytepluses.com'],
+      [
+        'byteplus-voice-eu-west/bytedance-seed-tts-3.0',
+        'voice.eu-west.bytepluses.com',
+        'bp-voice-eu-key',
+      ],
     ] as const) {
       const requests: Array<{ url: string; headers: Headers; body: Record<string, unknown> }> = [];
       const { stored, storeOutput } = makeStoreOutput();
@@ -257,7 +263,7 @@ describe('Official TTS provider adapters', () => {
       expect(requests[0]!.url).toBe(
         `https://${expectedHost}/api/v3/text-to-speech/en_female_jane_uranus_bigtts/streaming`,
       );
-      expect(requests[0]!.headers.get('X-Api-Key')).toBe('bp-voice-key');
+      expect(requests[0]!.headers.get('X-Api-Key')).toBe(expectedApiKey);
       expect(requests[0]!.headers.get('X-Request-Id')).toBe(ctx.jobId);
       expect(requests[0]!.body).toEqual({
         text: 'Welcome to Seed TTS 3.0!',
@@ -273,6 +279,37 @@ describe('Official TTS provider adapters', () => {
     }
 
     const { storeOutput } = makeStoreOutput();
+    const sg = routeAndDeployment('byteplus-voice-ap-southeast-1/bytedance-seed-tts-3.0');
+    const eu = routeAndDeployment('byteplus-voice-eu-west/bytedance-seed-tts-3.0');
+
+    // Regional isolation: SG key configures only SG; EU key configures only EU; unscoped legacy key configures neither.
+    const sgOnlyAdapter = createBytePlusAdapter({
+      env: { BYTEPLUS_VOICE_AP_SOUTHEAST_1_API_KEY: 'bp-voice-sg-only' },
+      storeOutput,
+    });
+    expect(sgOnlyAdapter.isConfigured(sg.route, sg.deployment)).toBe(true);
+    expect(sgOnlyAdapter.isConfigured(eu.route, eu.deployment)).toBe(false);
+    await expect(
+      sgOnlyAdapter.submit(makeContext('byteplus-voice-eu-west/bytedance-seed-tts-3.0')),
+    ).rejects.toThrow(/BYTEPLUS_VOICE_EU_WEST_API_KEY/);
+
+    const euOnlyAdapter = createBytePlusAdapter({
+      env: { BYTEPLUS_VOICE_EU_WEST_API_KEY: 'bp-voice-eu-only' },
+      storeOutput,
+    });
+    expect(euOnlyAdapter.isConfigured(eu.route, eu.deployment)).toBe(true);
+    expect(euOnlyAdapter.isConfigured(sg.route, sg.deployment)).toBe(false);
+    await expect(
+      euOnlyAdapter.submit(makeContext('byteplus-voice-ap-southeast-1/bytedance-seed-tts-3.0')),
+    ).rejects.toThrow(/BYTEPLUS_VOICE_AP_SOUTHEAST_1_API_KEY/);
+
+    const legacyUnscopedAdapter = createBytePlusAdapter({
+      env: { BYTEPLUS_VOICE_API_KEY: 'legacy-unscoped-key' },
+      storeOutput,
+    });
+    expect(legacyUnscopedAdapter.isConfigured(sg.route, sg.deployment)).toBe(false);
+    expect(legacyUnscopedAdapter.isConfigured(eu.route, eu.deployment)).toBe(false);
+
     const adapter = createBytePlusAdapter({ env: FULL_TTS_ENV, storeOutput });
     // Path traversal voice ID rejected in preflight
     expect(

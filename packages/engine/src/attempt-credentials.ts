@@ -48,7 +48,11 @@ export function snapshotCredentialEnvironment(
   deployment: Deployment,
   env: NodeJS.ProcessEnv,
 ): NodeJS.ProcessEnv {
-  const names = new Set(providerFields[deployment.providerId] ?? []);
+  const names = new Set(
+    deployment.providerId === 'byteplus' && deployment.id.startsWith('byteplus-voice-')
+      ? []
+      : (providerFields[deployment.providerId] ?? []),
+  );
   if (deployment.credentialEnv) names.add(deployment.credentialEnv);
   if (deployment.endpointEnv) names.add(deployment.endpointEnv);
   if (deployment.providerId === 'alibaba') {
@@ -78,8 +82,11 @@ function assignKnownCredentialEnv(
     case 'BYTEPLUS_API_KEY':
       env.BYTEPLUS_API_KEY = apiKey;
       return;
-    case 'BYTEPLUS_VOICE_API_KEY':
-      env.BYTEPLUS_VOICE_API_KEY = apiKey;
+    case 'BYTEPLUS_VOICE_AP_SOUTHEAST_1_API_KEY':
+      env.BYTEPLUS_VOICE_AP_SOUTHEAST_1_API_KEY = apiKey;
+      return;
+    case 'BYTEPLUS_VOICE_EU_WEST_API_KEY':
+      env.BYTEPLUS_VOICE_EU_WEST_API_KEY = apiKey;
       return;
     case 'FAL_KEY':
       env.FAL_KEY = apiKey;

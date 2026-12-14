@@ -6,7 +6,10 @@ useDefault = true
 [[allowlists]]
 description = "Public environment-variable identifier in the regional adapter fixture, not a credential value"
 regexTarget = "secret"
-regexes = ['''^ALIBABA_AP_SOUTHEAST_1_API_KEY$''']
+regexes = [
+  '''^ALIBABA_AP_SOUTHEAST_1_API_KEY$''',
+  '''^BYTEPLUS_VOICE_(AP_SOUTHEAST_1|EU_WEST)_API_KEY$''',
+]
 
 [[rules]]
 id = "generic-api-key"
