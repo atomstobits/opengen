@@ -697,7 +697,8 @@ describe('Normal-case estimates vs internal conservative reservations', () => {
     expect(plan.reservationMicros).toBe(1_156_000);
     expect(plan.candidates.find((c) => c.routeId === byteplusSeedance)).toMatchObject({
       executable: false,
-      reason: 'Estimated cost exceeds the request budget.',
+      reason:
+        'Maximum spend ceiling exceeds the request budget; raise maxCostMicros to cover this variable-billed route.',
     });
   });
 
@@ -745,6 +746,30 @@ describe('Normal-case estimates vs internal conservative reservations', () => {
       omniPlan.candidates.find((c) => c.routeId === omniPlan.selectedRouteId)!.estimatedCostMicros!,
     );
 
+    // 1080p Gemini Omni 1.2 Flash must also use the published 8,688 tok/s conversion (~$0.104/s vs fal $0.1229/s).
+    const omni1080Plan = quote(
+      {
+        modelId: 'google/gemini-omni-1.2-flash',
+        operation: 'text-to-video',
+        input: { prompt: 'Rain over a quiet courtyard.', resolution: '1080p', duration: 5 },
+      },
+      {
+        executableRouteIds: [
+          'google-undisclosed/google-gemini-omni-1.2-flash',
+          'fal-undisclosed/google-gemini-omni-1.2-flash',
+        ],
+      },
+    );
+    expect(omni1080Plan.selectedRouteId).toBe('google-undisclosed/google-gemini-omni-1.2-flash');
+    expect(
+      omni1080Plan.candidates.find((c) => c.routeId === omni1080Plan.selectedRouteId)!
+        .estimatedCostMicros!,
+    ).toBeLessThan(
+      omni1080Plan.candidates.find(
+        (c) => c.routeId === 'fal-undisclosed/google-gemini-omni-1.2-flash',
+      )!.estimatedCostMicros!,
+    );
+
     const nb2Plan = quote(
       {
         modelId: 'google/nano-banana-2',
@@ -762,5 +787,48 @@ describe('Normal-case estimates vs internal conservative reservations', () => {
     expect(nb2Plan.reservationMicros!).toBeGreaterThan(
       nb2Plan.candidates.find((c) => c.routeId === nb2Plan.selectedRouteId)!.estimatedCostMicros!,
     );
+  });
+
+  it('uses canonical GPT Image 2, 2.5, and 2.6 typical token tables below internal ceilings', () => {
+    const gpt2Low = quote(
+      {
+        modelId: 'openai/gpt-image-2',
+        operation: 'text-to-image',
+        routeId: 'openai-undisclosed/openai-gpt-image-2',
+        input: { prompt: 'Ceramic mug.', resolution: '1K', quality: 'low' },
+      },
+      { executableRouteIds: ['openai-undisclosed/openai-gpt-image-2'] },
+    );
+    // 196 canonical output tokens * $30/1M = 5,880 micro-USD + small prompt input tokens.
+    expect(gpt2Low.candidates[0]!.estimatedCostMicros).toBeGreaterThanOrEqual(5_880);
+    expect(gpt2Low.candidates[0]!.estimatedCostMicros).toBeLessThan(7_000);
+    expect(gpt2Low.reservationMicros!).toBeGreaterThan(gpt2Low.candidates[0]!.estimatedCostMicros!);
+
+    for (const quality of ['low', 'medium', 'high', 'xhigh', 'max', 'auto'] as const) {
+      const gpt26 = quote(
+        {
+          modelId: 'openai/gpt-image-2.6-flare',
+          operation: 'text-to-image',
+          routeId: 'openai-undisclosed/openai-gpt-image-2.6-flare',
+          input: { prompt: 'Architectural glass pavilion.', resolution: '1K', quality },
+        },
+        { executableRouteIds: ['openai-undisclosed/openai-gpt-image-2.6-flare'] },
+      );
+      expect(gpt26.selectedRouteId).toBe('openai-undisclosed/openai-gpt-image-2.6-flare');
+      expect(gpt26.candidates[0]!.estimatedCostMicros!).toBeGreaterThan(0);
+      expect(gpt26.reservationMicros!).toBeGreaterThan(gpt26.candidates[0]!.estimatedCostMicros!);
+    }
+    const gpt26Medium = quote(
+      {
+        modelId: 'openai/gpt-image-2.6-flare',
+        operation: 'text-to-image',
+        routeId: 'openai-undisclosed/openai-gpt-image-2.6-flare',
+        input: { prompt: 'Architectural glass pavilion.', resolution: '1K', quality: 'medium' },
+      },
+      { executableRouteIds: ['openai-undisclosed/openai-gpt-image-2.6-flare'] },
+    );
+    // 1,449 canonical output tokens * $30/1M = 43,470 micro-USD + prompt tokens (not 2.5's 439 tokens).
+    expect(gpt26Medium.candidates[0]!.estimatedCostMicros).toBeGreaterThanOrEqual(43_470);
+    expect(gpt26Medium.candidates[0]!.estimatedCostMicros).toBeLessThan(50_000);
   });
 });

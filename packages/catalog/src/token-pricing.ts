@@ -68,20 +68,35 @@ const gptImage26OutputCeiling: Record<string, Record<'1K' | '2K' | '4K', number>
   auto: { '1K': 16_000, '2K': 32_000, '4K': 64_000 },
 };
 
+// Canonical normal-case output tokens from OpenAI's GptImageTokenCalculator (matching published-pricing.ts:
+// 1024x1024, 2048x2048, 3840x2160). Every entry stays <= the corresponding ceiling table above
+// (gpt-image-2 high 1K/2K are capped at gptImage2OutputCeiling.high 6,500 / 14,000).
 const gptImage2OutputTypical: Record<string, Record<'1K' | '2K' | '4K', number>> = {
-  low: { '1K': 272, '2K': 512, '4K': 1_024 },
-  medium: { '1K': 440, '2K': 1_056, '4K': 2_048 },
-  high: { '1K': 1_536, '2K': 3_584, '4K': 8_192 },
-  auto: { '1K': 440, '2K': 1_056, '4K': 2_048 },
+  low: { '1K': 196, '2K': 397, '4K': 371 },
+  medium: { '1K': 1_756, '2K': 3_568, '4K': 3_336 },
+  high: { '1K': 6_500, '2K': 14_000, '4K': 13_344 },
+  auto: { '1K': 1_756, '2K': 3_568, '4K': 3_336 },
 };
 
 const gptImage25OutputTypical: Record<string, Record<'1K' | '2K' | '4K', number>> = {
-  low: { '1K': 272, '2K': 512, '4K': 1_024 },
-  medium: { '1K': 440, '2K': 1_056, '4K': 2_048 },
-  high: { '1K': 1_536, '2K': 3_584, '4K': 8_192 },
-  xhigh: { '1K': 2_560, '2K': 5_120, '4K': 12_288 },
-  max: { '1K': 4_096, '2K': 8_192, '4K': 16_384 },
-  auto: { '1K': 440, '2K': 1_056, '4K': 2_048 },
+  low: { '1K': 196, '2K': 397, '4K': 371 },
+  medium: { '1K': 439, '2K': 892, '4K': 865 },
+  high: { '1K': 1_756, '2K': 3_568, '4K': 3_336 },
+  // xhigh is not published separately in GptImageTokenCalculator; midpoint between published high and max.
+  xhigh: { '1K': 3_512, '2K': 7_136, '4K': 6_672 },
+  max: { '1K': 7_024, '2K': 14_272, '4K': 13_344 },
+  auto: { '1K': 439, '2K': 892, '4K': 865 },
+};
+
+// GPT Image 2.6 published canonical counts cover low (4.2x 2.5 low) and medium (3.3x 2.5 medium).
+// Higher unpublished qualities scale monotonically below gptImage26OutputCeiling.
+const gptImage26OutputTypical: Record<string, Record<'1K' | '2K' | '4K', number>> = {
+  low: { '1K': 823, '2K': 1_667, '4K': 1_558 },
+  medium: { '1K': 1_449, '2K': 2_944, '4K': 2_855 },
+  high: { '1K': 3_512, '2K': 7_136, '4K': 6_672 },
+  xhigh: { '1K': 5_268, '2K': 10_704, '4K': 10_008 },
+  max: { '1K': 7_024, '2K': 14_272, '4K': 13_344 },
+  auto: { '1K': 1_449, '2K': 2_944, '4K': 2_855 },
 };
 
 // High-detail tiled image input ceiling (65 base + 16 tiles * 129 = 2,129; 4,096 provides >1.9x margin).
@@ -255,12 +270,13 @@ const omniVideoTokensPerSecond: Record<'360p' | '720p' | '1080p' | '4K', number>
   '1080p': 12_000,
   '4K': 24_000,
 };
-// Published Gemini Omni conversion is 5,792 tokens/second at 720p.
+// Published Gemini Omni conversions (published-pricing.ts):
+// 1,931 / 5,792 / 8,688 / 17,376 tokens/second across 360p / 720p / 1080p / 4K.
 const omniVideoTokensPerSecondTypical: Record<'360p' | '720p' | '1080p' | '4K', number> = {
-  '360p': 2_896,
+  '360p': 1_931,
   '720p': 5_792,
-  '1080p': 11_584,
-  '4K': 23_168,
+  '1080p': 8_688,
+  '4K': 17_376,
 };
 const OMNI_THOUGHT_TOKEN_CEILING = 8_192;
 const OMNI_THOUGHT_TOKEN_TYPICAL = 512;
@@ -553,6 +569,7 @@ function openAICeilingTable(modelId: string) {
 
 function openAITypicalTable(modelId: string) {
   if (modelId === 'gpt-image-2' || modelId === 'openai/gpt-image-2') return gptImage2OutputTypical;
+  if (modelId.includes('2.6')) return gptImage26OutputTypical;
   return gptImage25OutputTypical;
 }
 

@@ -1077,6 +1077,8 @@ export function planGeneration(
       }
       const withinBudget =
         reserve === null || input.maxCostMicros === undefined || reserve <= input.maxCostMicros;
+      const estimateExceedsBudget =
+        estimate !== null && input.maxCostMicros !== undefined && estimate > input.maxCostMicros;
       const configured = executableIds.has(route.id) && route.adapter !== null;
       const directBilling = input.billing === 'byok';
       const unboundedDirectBilling = directBilling && input.maxCostMicros === undefined;
@@ -1090,7 +1092,9 @@ export function planGeneration(
         : estimate === null && !unboundedDirectBilling
           ? 'Request price is not qualified; comparison only.'
           : !withinBudget
-            ? 'Estimated cost exceeds the request budget.'
+            ? estimateExceedsBudget
+              ? 'Estimated cost exceeds the request budget.'
+              : 'Maximum spend ceiling exceeds the request budget; raise maxCostMicros to cover this variable-billed route.'
             : !configured
               ? 'No qualified adapter and regional credentials are configured.'
               : null;
