@@ -223,8 +223,11 @@ describe('Track 2: BytePlus ModelArk Seedream & Seedance expansion + token billi
       { executableRouteIds: [routeId] },
     );
     expect(quoted.selectedRouteId).toBe(routeId);
-    // Combined 5s output + up to 30s input video at $6.40/1M tokens (strictly above 5s output-only ~$1.22)
-    expect(quoted.candidates[0]!.estimatedCostMicros).toBeGreaterThan(4_000_000);
+    // Internal conservative hold covers combined 5s output + up to 30s input video at $6.40/1M tokens,
+    // while candidate.estimatedCostMicros reflects the normal-case 5s output + 5s input video estimate.
+    expect(quoted.reservationMicros).toBeGreaterThan(4_000_000);
+    expect(quoted.candidates[0]!.estimatedCostMicros).toBeGreaterThan(1_000_000);
+    expect(quoted.candidates[0]!.estimatedCostMicros).toBeLessThan(quoted.reservationMicros!);
   });
 });
 

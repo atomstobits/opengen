@@ -315,18 +315,24 @@ describe('Google Nano Banana 3 onboarding (catalog, contracts, pricing, adapters
       operation: 'text-to-image',
       input: { prompt: 'Test', resolution: '8K', background: 'transparent', outputFormat: 'png' },
     });
-    expect(boundedTokenEstimate(googleRoute, req8k)?.estimatedCostMicros).toBe(401_742);
-    expect(boundedTokenEstimate(pikaRoute, req8k)?.estimatedCostMicros).toBe(401_742);
+    const google8k = boundedTokenEstimate(googleRoute, req8k)!;
+    const pika8k = boundedTokenEstimate(pikaRoute, req8k)!;
+    expect(google8k.reservationMicros).toBe(401_742);
+    expect(pika8k.reservationMicros).toBe(401_742);
+    expect(google8k.estimatedCostMicros).toBeLessThan(google8k.reservationMicros!);
+    expect(pika8k.estimatedCostMicros).toBe(google8k.estimatedCostMicros);
 
-    // 1K minimal thinking: 68 * 1,500 + 2,048 * 7,500 + 1,120 * 30,000 = 102,000 + 15,360,000 + 33,600,000 = 49,062,000 -> 49,062 micros
+    // 1K minimal thinking: reserve 49,062 micros; normal-case estimate uses typical ~256 thinking tokens (~$0.0355)
     const req1kMin = parseGenerationRequest({
       modelId: 'google/nano-banana-3',
       operation: 'text-to-image',
       input: { prompt: 'Test', resolution: '1K', thinkingLevel: 'minimal' },
     });
-    expect(boundedTokenEstimate(googleRoute, req1kMin)?.estimatedCostMicros).toBe(49_062);
+    const google1kMin = boundedTokenEstimate(googleRoute, req1kMin)!;
+    expect(google1kMin.reservationMicros).toBe(49_062);
+    expect(google1kMin.estimatedCostMicros).toBeLessThan(40_000);
 
-    // Upscale and image-edit produce conservative bounded max-token quotes on Google, fal, and Pika
+    // Upscale and image-edit produce conservative internal holds alongside normal-case estimates
     const upscaleReq = parseGenerationRequest({
       modelId: 'google/nano-banana-3',
       operation: 'image-upscale',
@@ -335,8 +341,10 @@ describe('Google Nano Banana 3 onboarding (catalog, contracts, pricing, adapters
         resolution: '4K',
       },
     });
-    // 4K upscale: (64 framing + 3,000 image input) * 1,500n + 2,048 * 7,500n + 3,780 * 30,000n = 133,356 micros
-    expect(boundedTokenEstimate(googleRoute, upscaleReq)?.estimatedCostMicros).toBe(133_356);
+    // 4K upscale reserve: (64 framing + 3,000 image input) * 1,500n + 2,048 * 7,500n + 3,780 * 30,000n = 133,356 micros
+    const upscaleQuote = boundedTokenEstimate(googleRoute, upscaleReq)!;
+    expect(upscaleQuote.reservationMicros).toBe(133_356);
+    expect(upscaleQuote.estimatedCostMicros).toBeLessThan(upscaleQuote.reservationMicros!);
 
     // Observed Google Interactions usage math at 8K:
     // 250 input ($1.50/1M = 375,000n) + 1,000 thought ($7.50/1M = 7,500,000n) + 11,340 image ($30/1M = 340,200,000n)
@@ -383,15 +391,23 @@ describe('Google Nano Banana 3 onboarding (catalog, contracts, pricing, adapters
       { executableRouteIds: ['google-undisclosed/google-nano-banana-3'] },
     );
     expect(plan.selectedRouteId).toBe('google-undisclosed/google-nano-banana-3');
-    // 68 * 1,500 + 2,048 * 7,500 + 3,780 * 30,000 = 102,000 + 15,360,000 + 113,400,000 = 128,862,000 -> 128,862 micros
-    expect(
-      plan.candidates.find((c) => c.routeId === 'google-undisclosed/google-nano-banana-3')
-        ?.estimatedCostMicros,
-    ).toBe(128_862);
-    expect(
-      plan.candidates.find((c) => c.routeId === 'pika-undisclosed/google-nano-banana-3')
-        ?.estimatedCostMicros,
-    ).toBe(128_862);
+    // Internal conservative reservation: 68 * 1,500 + 2,048 * 7,500 + 3,780 * 30,000 = 128,862 micros
+    expect(plan.reservationMicros).toBe(128_862);
+    expect(plan.candidateReservationMicros?.['google-undisclosed/google-nano-banana-3']).toBe(
+      128_862,
+    );
+    expect(plan.candidateReservationMicros?.['pika-undisclosed/google-nano-banana-3']).toBe(
+      128_862,
+    );
+    const google4kEst = plan.candidates.find(
+      (c) => c.routeId === 'google-undisclosed/google-nano-banana-3',
+    )?.estimatedCostMicros;
+    const pika4kEst = plan.candidates.find(
+      (c) => c.routeId === 'pika-undisclosed/google-nano-banana-3',
+    )?.estimatedCostMicros;
+    expect(google4kEst).toBeGreaterThan(113_400);
+    expect(google4kEst).toBeLessThan(128_862);
+    expect(pika4kEst).toBe(google4kEst);
   });
 
   it('executes Google Nano Banana 3 text-to-image (8K transparent), masked image-edit, and 4K image-upscale', async () => {

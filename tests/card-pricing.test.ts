@@ -99,8 +99,8 @@ describe('model card pricing and % off summaries', () => {
       modelId: 'bytedance/seedance-2.5',
       resolution: '480p',
       unit: 'output-second',
-      usdMicros: 102_800,
-      approximate: false,
+      usdMicros: 102_720,
+      approximate: true,
     });
     expect(seedance.savings).toMatchObject({
       modelId: 'bytedance/seedance-2.5',

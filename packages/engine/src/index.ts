@@ -2887,8 +2887,10 @@ export class Engine {
             'A promotional candidate estimate cannot exceed its list price.',
             409,
           );
-        return effectiveCost;
       }
+      const reserved = plan.candidateReservationMicros?.[value.routeId];
+      if (reserved !== undefined) return micros(reserved);
+      if (value.promotion) return micros(value.promotion.effectiveCostMicros);
       return micros(value.estimatedCostMicros!);
     };
     const amount = snapshot

@@ -90,8 +90,10 @@ describe('informational provider tariffs', () => {
       { executableRouteIds: [route.id] },
     );
     expect(bounded.selectedRouteId).toBe(route.id);
-    expect(bounded.candidates[0]?.estimatedCostMicros).toBeGreaterThan(100_000);
-    expect(bounded.candidates[0]?.notices.join(' ')).toContain('Bounded max-token reservation');
+    expect(bounded.reservationMicros).toBeGreaterThan(100_000);
+    expect(bounded.candidates[0]?.estimatedCostMicros).toBeGreaterThan(10_000);
+    expect(bounded.candidates[0]?.estimatedCostMicros).toBeLessThan(bounded.reservationMicros!);
+    expect(bounded.candidates[0]?.notices.join(' ')).toContain('Estimated token cost');
 
     const edit = quote(
       {
