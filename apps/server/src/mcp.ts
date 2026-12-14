@@ -464,6 +464,8 @@ function buildMcpWebRequest(
   });
 }
 
+const MCP_SSE_MAX_DURATION_MS = 45_000;
+
 async function sendMcpWebResponse(
   reply: FastifyReply,
   response: Response,
@@ -471,6 +473,8 @@ async function sendMcpWebResponse(
     sse: boolean;
     pathname: '/mcp' | '/mcp/readonly';
     onComplete?: () => void;
+    onAbort?: () => void;
+    maxSseMs?: number;
   },
 ): Promise<void> {
   const contentType = response.headers.get('content-type') ?? '';
@@ -517,10 +521,23 @@ async function sendMcpWebResponse(
     reply.raw.writeHead(response.status, outHeaders);
     reply.raw.flushHeaders?.();
     const reader = response.body.getReader();
-    reply.raw.once('close', () => {
+    const stopStream = () => {
+      options.onAbort?.();
       void reader.cancel().catch(() => {});
       cleanup();
-    });
+    };
+    reply.raw.once('close', stopStream);
+    const maxSseMs = options.maxSseMs ?? MCP_SSE_MAX_DURATION_MS;
+    const sseTimer =
+      maxSseMs > 0
+        ? setTimeout(() => {
+            stopStream();
+            if (!reply.raw.writableEnded) {
+              reply.raw.end();
+            }
+          }, maxSseMs)
+        : undefined;
+    sseTimer?.unref?.();
     try {
       while (true) {
         const { done, value } = await reader.read();
@@ -533,6 +550,8 @@ async function sendMcpWebResponse(
     } catch {
       // Stream terminated or client disconnected.
     } finally {
+      if (sseTimer) clearTimeout(sseTimer);
+      reply.raw.off('close', stopStream);
       if (!reply.raw.writableEnded) {
         reply.raw.end();
       }
@@ -710,7 +729,13 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             mode === 'readonly'
               ? buildReadOnlyInstructions(context.publicUrl, Boolean(context.signInEnabled))
               : fullInstructions,
+          // Stateless per-request HTTP server cannot emit cross-request listChanged events.
+          // Explicitly advertise false so @modelcontextprotocol/server@2.5+ does not default
+          // listChanged to true and trigger long-lived subscriptions/listen SSE streams.
           capabilities: {
+            tools: { listChanged: false },
+            resources: { listChanged: false },
+            prompts: { listChanged: false },
             extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: [previewMimeType] } },
           },
         },
@@ -2414,61 +2439,77 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
 
       const normalizedAccept = normalizeMcpAcceptHeader(request.raw.headers.accept);
       const abortController = new AbortController();
-      reply.raw.once('close', () => {
+      const abortOnDisconnect = () => {
         if (!reply.raw.writableEnded) {
           abortController.abort();
         }
-      });
-      const webRequest = buildMcpWebRequest(
-        request,
-        publicOrigin,
-        normalizedAccept,
-        abortController.signal,
-      );
-      const requestOptions = request.body === undefined ? undefined : { parsedBody: request.body };
-      const legacy = await isLegacyRequest(webRequest, request.body);
+      };
+      request.raw.once('aborted', abortOnDisconnect);
+      reply.raw.once('close', abortOnDisconnect);
+      const detachDisconnectListeners = () => {
+        request.raw.off('aborted', abortOnDisconnect);
+        reply.raw.off('close', abortOnDisconnect);
+      };
+      try {
+        const webRequest = buildMcpWebRequest(
+          request,
+          publicOrigin,
+          normalizedAccept,
+          abortController.signal,
+        );
+        const requestOptions =
+          request.body === undefined ? undefined : { parsedBody: request.body };
+        const legacy = await isLegacyRequest(webRequest, request.body);
 
-      if (legacy) {
-        if (!hasUnsupportedMcpProtocolVersion(request.headers['mcp-protocol-version'])) {
-          const unknownToolError = buildUnknownToolJsonRpcError(request.body, registeredToolNames);
-          if (unknownToolError) {
-            return reply
-              .code(200)
-              .header('Cache-Control', 'no-store')
-              .header('Vary', 'Authorization')
-              .send(unknownToolError);
+        if (legacy) {
+          if (!hasUnsupportedMcpProtocolVersion(request.headers['mcp-protocol-version'])) {
+            const unknownToolError = buildUnknownToolJsonRpcError(
+              request.body,
+              registeredToolNames,
+            );
+            if (unknownToolError) {
+              return reply
+                .code(200)
+                .header('Cache-Control', 'no-store')
+                .header('Vary', 'Authorization')
+                .send(unknownToolError);
+            }
           }
+          const transport = new WebStandardStreamableHTTPServerTransport({
+            sessionIdGenerator: undefined,
+            enableJsonResponse: !useSseProgress,
+          });
+          await server.connect(transport);
+          const response = await transport.handleRequest(webRequest, requestOptions);
+          await sendMcpWebResponse(reply, response, {
+            sse: useSseProgress,
+            pathname: mcpPath,
+            onAbort: () => abortController.abort(),
+            onComplete: () => {
+              void transport.close().catch(() => {});
+              void server.close().catch(() => {});
+            },
+          });
+          return;
         }
-        const transport = new WebStandardStreamableHTTPServerTransport({
-          sessionIdGenerator: undefined,
-          enableJsonResponse: !useSseProgress,
+
+        const handler = createMcpHandler(() => server, {
+          legacy: 'reject',
+          responseMode: useSseProgress ? 'sse' : 'auto',
         });
-        await server.connect(transport);
-        const response = await transport.handleRequest(webRequest, requestOptions);
+        const response = await handler.fetch(webRequest, requestOptions);
         await sendMcpWebResponse(reply, response, {
           sse: useSseProgress,
           pathname: mcpPath,
+          onAbort: () => abortController.abort(),
           onComplete: () => {
-            void transport.close().catch(() => {});
+            void handler.close().catch(() => {});
             void server.close().catch(() => {});
           },
         });
-        return;
+      } finally {
+        detachDisconnectListeners();
       }
-
-      const handler = createMcpHandler(() => server, {
-        legacy: 'reject',
-        responseMode: useSseProgress ? 'sse' : 'auto',
-      });
-      const response = await handler.fetch(webRequest, requestOptions);
-      await sendMcpWebResponse(reply, response, {
-        sse: useSseProgress,
-        pathname: mcpPath,
-        onComplete: () => {
-          void handler.close().catch(() => {});
-          void server.close().catch(() => {});
-        },
-      });
     };
 
   app.post('/mcp', handleMcp('full'));
