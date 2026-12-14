@@ -12,6 +12,7 @@ import { providerObject, submitProviderJson } from './provider-http.js';
 import {
   classifyProviderErrorBody,
   credentialsRejected,
+  hasNonEmptyOrMalformedArray,
   hasNonEmptyStringField,
   hasNonZeroUsage,
   preflightRejected,
@@ -145,11 +146,15 @@ export function createBytePlusAudioAdapter(
       const error = providerObject(body.error);
       if (typeof error.code === 'string' && error.code.length > 0) {
         const classified = classifyProviderErrorBody({ error }, { provider: 'byteplus' });
-        const contentObj = Array.isArray(body.content)
-          ? providerObject(body.content[0])
-          : providerObject(body.content);
-        const audios = Array.isArray(contentObj.audios) ? contentObj.audios : [];
-        const hasAudio = audios.some((item) => hasNonEmptyStringField(item, 'url'));
+        const hasContentAudio = (container: unknown): boolean => {
+          if (container === undefined || container === null) return false;
+          if (typeof container !== 'object' || Array.isArray(container)) return true;
+          const obj = container as Record<string, unknown>;
+          return hasNonEmptyOrMalformedArray(obj.audios) || hasNonEmptyStringField(obj, 'url');
+        };
+        const hasAudio = Array.isArray(body.content)
+          ? body.content.some((item) => hasContentAudio(item))
+          : hasContentAudio(body.content);
         const hasUsage = hasNonZeroUsage(body.usage, [
           'duration_ms',
           'output_tokens',

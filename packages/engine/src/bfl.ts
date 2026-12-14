@@ -376,6 +376,7 @@ export function createBflAdapter(
         const confirmedPreComputeZero =
           status === 'Request Moderated' &&
           cost.billedCostMicros === null &&
+          (body.cost === undefined || body.cost === null || body.cost === 0) &&
           (body.result === undefined || body.result === null);
         return {
           status: 'failed',

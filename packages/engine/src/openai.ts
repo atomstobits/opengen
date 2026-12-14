@@ -21,6 +21,7 @@ import {
   classifyProviderErrorBody,
   configurationRejected,
   credentialsRejected,
+  hasNonEmptyOrMalformedArray,
   hasNonZeroUsage,
   preflightRejected,
 } from './failure-classification.js';
@@ -427,7 +428,7 @@ export function createOpenAIAdapter(
       if (typeof topError.code === 'string' || typeof topError.message === 'string') {
         const classified = classifyProviderErrorBody({ error: topError });
         const observedCost = observedOpenAICostMicros(body);
-        const hasImages = Array.isArray(body.data) && body.data.length > 0;
+        const hasImages = hasNonEmptyOrMalformedArray(body.data);
         const hasUsage = hasNonZeroUsage(body.usage, [
           'input_tokens',
           'output_tokens',

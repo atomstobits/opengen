@@ -15,6 +15,7 @@ import { providerFailureError } from './execution-telemetry.js';
 import {
   classifyProviderErrorBody,
   credentialsRejected,
+  hasNonEmptyOrMalformedArray,
   hasNonZeroUsage,
   preflightRejected,
 } from './failure-classification.js';
@@ -275,7 +276,7 @@ export function createMiniMaxImageAdapter(
           { provider: 'minimax' },
         );
         const observedCost = observedMiniMaxImageCostMicros(body, context.route.upstreamModelId, 0);
-        const hasImages = Array.isArray(body.data) && body.data.length > 0;
+        const hasImages = hasNonEmptyOrMalformedArray(body.data);
         const hasUsage = hasNonZeroUsage(body.usage, [
           'input_tokens',
           'output_tokens',

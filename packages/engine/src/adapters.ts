@@ -359,21 +359,45 @@ const ALIBABA_BILLABLE_USAGE_FIELDS = [
 ] as const;
 
 function hasAlibabaOutputMedia(output: JsonObject): boolean {
-  if (typeof output.video_url === 'string' && output.video_url.trim().length > 0) return true;
-  if (typeof output.audio_url === 'string' && output.audio_url.trim().length > 0) return true;
-  const audio = object(output.audio);
-  if (typeof audio.url === 'string' && audio.url.trim().length > 0) return true;
-  if (Array.isArray(output.choices)) {
+  if (
+    output.video_url !== undefined &&
+    output.video_url !== null &&
+    (typeof output.video_url !== 'string' || output.video_url.trim().length > 0)
+  )
+    return true;
+  if (
+    output.audio_url !== undefined &&
+    output.audio_url !== null &&
+    (typeof output.audio_url !== 'string' || output.audio_url.trim().length > 0)
+  )
+    return true;
+  if (output.audio !== undefined && output.audio !== null) {
+    if (typeof output.audio !== 'object' || Array.isArray(output.audio)) return true;
+    const audio = output.audio as JsonObject;
+    if (
+      audio.url !== undefined &&
+      audio.url !== null &&
+      (typeof audio.url !== 'string' || audio.url.trim().length > 0)
+    )
+      return true;
+  }
+  if (output.choices !== undefined && output.choices !== null) {
+    if (!Array.isArray(output.choices)) return true;
     for (const rawChoice of output.choices) {
-      const message = object(object(rawChoice).message);
-      if (Array.isArray(message.content)) {
-        for (const item of message.content) {
-          if (
-            typeof object(item).image === 'string' &&
-            String(object(item).image).trim().length > 0
-          )
-            return true;
-        }
+      if (rawChoice === undefined || rawChoice === null) continue;
+      if (typeof rawChoice !== 'object' || Array.isArray(rawChoice)) return true;
+      const rawMessage = (rawChoice as JsonObject).message;
+      if (rawMessage === undefined || rawMessage === null) continue;
+      if (typeof rawMessage !== 'object' || Array.isArray(rawMessage)) return true;
+      const rawContent = (rawMessage as JsonObject).content;
+      if (rawContent === undefined || rawContent === null) continue;
+      if (!Array.isArray(rawContent)) return true;
+      for (const item of rawContent) {
+        if (item === undefined || item === null) continue;
+        if (typeof item !== 'object' || Array.isArray(item)) return true;
+        const img = (item as JsonObject).image;
+        if (img !== undefined && img !== null && (typeof img !== 'string' || img.trim().length > 0))
+          return true;
       }
     }
   }

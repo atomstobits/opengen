@@ -700,8 +700,24 @@ export function hasNonZeroUsage(usage: unknown, fields: readonly string[]): bool
 }
 
 /**
- * Checks whether a string contains any non-empty value on an object for conservative output detection.
+ * Conservative array-container check: returns true if `value` is present (not null/undefined)
+ * and either malformed (non-array) or a non-empty array.
+ */
+export function hasNonEmptyOrMalformedArray(value: unknown): boolean {
+  if (value === undefined || value === null) return false;
+  if (!Array.isArray(value)) return true;
+  return value.length > 0;
+}
+
+/**
+ * Conservative output-field check: returns true if `obj` is present and not a plain object,
+ * or if `obj[key]` is present and not null/undefined/empty-string.
  */
 export function hasNonEmptyStringField(obj: unknown, key: string): boolean {
-  return asNonEmptyString(asObject(obj)[key]).length > 0;
+  if (obj === undefined || obj === null) return false;
+  if (typeof obj !== 'object' || Array.isArray(obj)) return true;
+  const value = (obj as JsonObject)[key];
+  if (value === undefined || value === null) return false;
+  if (typeof value === 'string') return value.trim().length > 0;
+  return true;
 }

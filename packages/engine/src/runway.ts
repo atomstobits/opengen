@@ -23,6 +23,7 @@ import {
 import {
   classifyProviderErrorBody,
   credentialsRejected,
+  hasNonEmptyOrMalformedArray,
   preflightRejected,
 } from './failure-classification.js';
 
@@ -899,7 +900,7 @@ export function createRunwayAdapter(
         const classified = classifyProviderErrorBody(body, { provider: 'runway' });
         const rawFailureCode =
           typeof body.failureCode === 'string' ? body.failureCode.trim().toUpperCase() : '';
-        const hasOutputs = Array.isArray(body.output) && body.output.length > 0;
+        const hasOutputs = hasNonEmptyOrMalformedArray(body.output);
         // Pre-compute Runway failures (INPUT_PREPROCESSING.* / SAFETY.INPUT.*) reject before
         // generation begins; output moderation or internal/unknown failures remain null for reconciliation.
         const confirmedPreComputeZero =

@@ -629,6 +629,130 @@ describe('Flagship adapters: failure classification, leak-free structuredError, 
       failureCategory: 'technical',
       billedCostMicros: null,
     });
+
+    // Malformed non-array `billing` or `outputs` MUST preserve billedCostMicros: null!
+    const malformedBilling = await createKlingAdapter({
+      env: { KLING_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          code: 0,
+          data: [
+            {
+              id: 'kl-1',
+              status: 'failed',
+              error_code: 5000,
+              billing: { charge_type: 'cash', currency: 'USD', amount: '1.00' },
+            },
+          ],
+        }),
+    }).poll(ctx);
+    expect(malformedBilling).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      billedCostMicros: null,
+    });
+
+    const malformedOutputs = await createKlingAdapter({
+      env: { KLING_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          code: 0,
+          data: [
+            {
+              id: 'kl-1',
+              status: 'failed',
+              error_code: 5000,
+              billing: [],
+              outputs: { type: 'video', url: 'https://cdn.klingai.example/out.mp4' },
+            },
+          ],
+        }),
+    }).poll(ctx);
+    expect(malformedOutputs).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      billedCostMicros: null,
+    });
+  });
+
+  it('preserves billedCostMicros: null on malformed containers across BytePlus, Replicate, BFL, and Runway', async () => {
+    const bpImgMalformed = await createBytePlusAdapter({
+      env: { BYTEPLUS_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          error: { code: 'InputTextSensitiveContentDetected', message: SECRET_SENTINEL },
+          data: { url: 'https://cdn.example/unexpected.png' },
+        }),
+    }).submit(
+      routeContext('byteplus', 'dola-seedream-5-5-261028', {
+        operation: 'text-to-image',
+        input: { resolution: '1K', aspectRatio: '1:1' },
+      }),
+    );
+    expect(bpImgMalformed.immediateResult).toMatchObject({
+      status: 'failed',
+      failureCategory: 'policy',
+      billedCostMicros: null,
+    });
+
+    const replicateMalformedMetrics = await createReplicateAdapter({
+      env: { REPLICATE_API_TOKEN: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () =>
+        jsonResponse({
+          status: 'failed',
+          error: 'NSFW content detected',
+          metrics: '14.2',
+        }),
+    }).poll({
+      ...routeContext('replicate', 'bytedance/seedance-2.5'),
+      upstreamId: 'rep-malformed',
+    });
+    expect(replicateMalformedMetrics).toMatchObject({
+      status: 'failed',
+      failureCategory: 'policy',
+      billedCostMicros: null,
+    });
+
+    const bflMalformedCost = await createBflAdapter({
+      env: { BFL_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          status: 'Request Moderated',
+          cost: { amount: 4 },
+        }),
+    }).poll({
+      ...routeContext('bfl', 'flux-3-video', {
+        input: { resolution: '720p', duration: 5, aspectRatio: '16:9' },
+      }),
+      upstreamId: 'api.bfl.ai/bfl-malformed',
+    });
+    expect(bflMalformedCost).toMatchObject({
+      status: 'failed',
+      failureCategory: 'policy',
+      billedCostMicros: null,
+    });
+
+    const runwayMalformedOutput = await createRunwayAdapter({
+      env: { RUNWAYML_API_SECRET: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          status: 'FAILED',
+          failureCode: 'SAFETY.INPUT.TEXT',
+          output: { url: 'https://cdn.example/unexpected.mp4' },
+        }),
+    }).poll({
+      ...routeContext('runway', 'kling_4', {
+        operation: 'text-to-video',
+        input: { resolution: '720p', duration: 5, aspectRatio: '16:9' },
+      }),
+      upstreamId: 'rw-malformed',
+    });
+    expect(runwayMalformedOutput).toMatchObject({
+      status: 'failed',
+      failureCategory: 'policy',
+      billedCostMicros: null,
+    });
   });
 
   it('pika classifies failures, settles 0 on settled/released billing, and keeps pending billing null with retryAfterMs', async () => {
@@ -1604,6 +1728,205 @@ describe('Engine integration: SubmissionRejected structuredError, verifiedZeroBi
         settledMicros: 525_000, // 500_000 + 5% fee (25_000)
       });
       expect(verifiedFinal.settledMicros).toBeLessThanOrEqual(verifiedJob.reservedMicros);
+    } finally {
+      await engine.close();
+      await pg.close();
+    }
+  }, 30_000);
+
+  it('settles verifiedZeroBill SubmissionRejected with no-upstream-charge under fee_admission when fallback is disabled or exhausted (and holds unverified rejections)', async () => {
+    const pg = new PGlite();
+    const pool = createSerializedPglitePool(pg);
+    const storage = privateStorageFixture();
+
+    let mode: 'verified-no-fb' | 'verified-both-fail' | 'unverified-no-fb' = 'verified-no-fb';
+    const primaryAdapter: ProviderAdapter = {
+      id: 'byteplus',
+      isConfigured: (route) => route.adapter === 'byteplus',
+      submit: async () => {
+        if (mode === 'unverified-no-fb') {
+          throw new SubmissionRejected('Legacy rejection without verifiedZeroBill.');
+        }
+        throw new SubmissionRejected('BytePlus rejected aspect ratio (HTTP 400).', {
+          failureCategory: 'invalid',
+          providerCode: 'unsupported_aspect_ratio',
+          field: 'input.aspectRatio',
+          verifiedZeroBill: true,
+        });
+      },
+      poll: async () => ({ status: 'failed', billedCostMicros: null }),
+    };
+    const fallbackAdapter: ProviderAdapter = {
+      id: 'fal',
+      isConfigured: (route) => route.adapter === 'fal',
+      submit: async () => {
+        throw new SubmissionRejected('fal overloaded (HTTP 503).', {
+          failureCategory: 'technical',
+          providerCode: 'provider_overloaded',
+          verifiedZeroBill: true,
+        });
+      },
+      poll: async () => ({ status: 'failed', billedCostMicros: null }),
+    };
+
+    const engine = createEngine({
+      pool,
+      vaultKey: 'ab'.repeat(32),
+      storage,
+      adapters: [primaryAdapter, fallbackAdapter],
+      commercialHooks: createFeeHooks(500),
+      migrationProvider: async () => [
+        ...(await loadCoreMigrations()),
+        {
+          name: '999-test-fee-columns-and-constraints.sql',
+          sql: `
+            ALTER TABLE mr_jobs
+              ADD COLUMN IF NOT EXISTS fee_admission jsonb,
+              ADD COLUMN IF NOT EXISTS fee_settlement jsonb,
+              ADD COLUMN IF NOT EXISTS fee_cost_evidence jsonb,
+              ADD CONSTRAINT mr_jobs_fee_settlement_shape CHECK (
+                fee_settlement IS NULL OR (
+                  fee_admission IS NOT NULL
+                  AND settled_micros IS NOT NULL
+                  AND jsonb_typeof(fee_settlement) = 'object'
+                  AND fee_settlement ? 'customerTotalMicros'
+                  AND fee_settlement->'customerTotalMicros' = to_jsonb(settled_micros)
+                  AND settled_micros BETWEEN 0 AND reserved_micros
+                  AND fee_settlement->>'costStatus' IN ('verified', 'published-tariff', 'no-upstream-charge')
+                ) IS TRUE
+              ),
+              ADD CONSTRAINT mr_jobs_fee_evidence_shape CHECK (
+                (
+                  (fee_cost_evidence IS NOT NULL)
+                  = (COALESCE(fee_settlement->>'costStatus', '') IN ('verified', 'published-tariff'))
+                )
+                AND (fee_cost_evidence IS NULL OR jsonb_typeof(fee_cost_evidence) = 'object')
+              );
+          `,
+        },
+      ],
+      pollIntervalMs: 0,
+    });
+
+    try {
+      await engine.initialize();
+      const ws = `ws-fee-reject-${randomUUID().slice(0, 8)}`;
+      const openingMicros = 20_000_000;
+      await engine.ensureWorkspace(ws, openingMicros);
+
+      // 1. Verified zero-bill rejection with fallback disabled -> settles at 0 with costStatus='no-upstream-charge'
+      mode = 'verified-no-fb';
+      const noFbJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'fee-reject-no-fb',
+        input: {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'text-to-video',
+          routing: { fallback: false, preference: 'cost' },
+          input: { prompt: 'Ocean.', resolution: '720p', duration: 5, aspectRatio: '16:9' },
+        },
+      });
+      await engine.workOnce();
+      const noFbFinal = await engine.getJob(ws, noFbJob.id);
+      expect(noFbFinal).toMatchObject({
+        status: 'failed',
+        attemptCount: 1,
+        settledMicros: 0,
+        structuredError: {
+          code: 'provider_invalid_input',
+          providerCode: 'unsupported_aspect_ratio',
+          field: 'input.aspectRatio',
+        },
+        billing: {
+          costStatus: 'no-upstream-charge',
+          providerCostMicros: 0,
+          collectedFeeMicros: 0,
+          customerTotalMicros: 0,
+        },
+      });
+      const noFbDb = (
+        await pool.query(
+          'SELECT failure_category, settled_micros, upstream_cost_micros, fee_settlement, fee_cost_evidence FROM mr_jobs WHERE id=$1',
+          [noFbJob.id],
+        )
+      ).rows[0];
+      expect(noFbDb.failure_category).toBe('invalid');
+      expect(Number(noFbDb.settled_micros)).toBe(0);
+      expect(Number(noFbDb.upstream_cost_micros)).toBe(0);
+      expect(noFbDb.fee_cost_evidence).toBeNull();
+      expect(noFbDb.fee_settlement).toMatchObject({
+        costStatus: 'no-upstream-charge',
+        customerTotalMicros: 0,
+      });
+      expect(await engine.getBalance(ws)).toMatchObject({
+        availableMicros: openingMicros,
+        reservedMicros: 0,
+      });
+
+      // 2. Verified zero-bill rejection on attempt 1 + fallback + verified zero-bill rejection on attempt 2 -> settles at 0!
+      mode = 'verified-both-fail';
+      const exhaustedJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'fee-reject-exhausted-fb',
+        input: {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'text-to-video',
+          routing: { fallback: true, preference: 'cost' },
+          input: { prompt: 'Ocean.', resolution: '720p', duration: 5, aspectRatio: '16:9' },
+        },
+      });
+      await engine.workOnce(); // attempt 1 rejects -> safeFallback queues attempt 2
+      await engine.workOnce(); // attempt 2 rejects -> no fallback left -> settles at 0
+      const exhaustedFinal = await engine.getJob(ws, exhaustedJob.id);
+      expect(exhaustedFinal).toMatchObject({
+        status: 'failed',
+        attemptCount: 2,
+        settledMicros: 0,
+        structuredError: {
+          code: 'provider_failed',
+          providerCode: 'provider_overloaded',
+        },
+        billing: {
+          costStatus: 'no-upstream-charge',
+          providerCostMicros: 0,
+          collectedFeeMicros: 0,
+          customerTotalMicros: 0,
+        },
+      });
+      const exhaustedDb = (
+        await pool.query('SELECT failure_category FROM mr_jobs WHERE id=$1', [exhaustedJob.id])
+      ).rows[0];
+      expect(exhaustedDb.failure_category).toBe('technical');
+      expect(await engine.getBalance(ws)).toMatchObject({
+        availableMicros: openingMicros,
+        reservedMicros: 0,
+      });
+
+      // 3. Legacy/unverified SubmissionRejected with fallback disabled MUST still keep reservation held!
+      mode = 'unverified-no-fb';
+      const unverifiedJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'fee-reject-unverified-no-fb',
+        input: {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'text-to-video',
+          routing: { fallback: false, preference: 'cost' },
+          input: { prompt: 'Ocean.', resolution: '720p', duration: 5, aspectRatio: '16:9' },
+        },
+      });
+      await engine.workOnce();
+      const unverifiedFinal = await engine.getJob(ws, unverifiedJob.id);
+      expect(unverifiedFinal).toMatchObject({
+        status: 'failed',
+        attemptCount: 1,
+        settledMicros: null,
+        structuredError: { code: 'submission_rejected' },
+        billing: { costStatus: 'pending' },
+      });
+      expect(await engine.getBalance(ws)).toMatchObject({
+        availableMicros: openingMicros - unverifiedJob.reservedMicros,
+        reservedMicros: unverifiedJob.reservedMicros,
+      });
     } finally {
       await engine.close();
       await pg.close();

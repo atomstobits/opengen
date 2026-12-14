@@ -5255,6 +5255,44 @@ export class Engine {
     );
   }
 
+  private async settleVerifiedZeroBillRejection(client: PoolClient, row: JobRow): Promise<boolean> {
+    if (!row.fee_admission || row.upstream_id !== null) return false;
+    const relief = await this.commercialHooks?.agedCostRelief?.hasRelief(
+      client,
+      row.workspace_id,
+      row.id,
+    );
+    if (relief) return false;
+    // On fee-bearing jobs, safeFallback() only marks predecessor attempts 'rejected' when
+    // verifiedZeroBill === true. Confirm no earlier attempt remains in any potentially billable state.
+    const priorUnrejected = await client.query(
+      "SELECT 1 FROM mr_attempts WHERE job_id=$1 AND number < $2 AND state <> 'rejected' LIMIT 1",
+      [row.id, row.attempt_count],
+    );
+    if (priorUnrejected.rowCount) return false;
+    await this.settle(
+      client,
+      row,
+      0,
+      0,
+      generationFeeSettlementView({
+        ...engineFeeTerms(row.fee_admission.snapshot),
+        costStatus: 'no-upstream-charge',
+        providerCostMicros: 0,
+        customerProviderDebitMicros: 0,
+        nominalFeeMicros: 0,
+        collectedFeeMicros: 0,
+        waivedFeeMicros: 0,
+        operatorOverrunMicros: 0,
+        customerTotalMicros: 0,
+      }),
+      undefined,
+      undefined,
+      'failed',
+    );
+    return true;
+  }
+
   private async generationCostScope(
     row: JobRow,
     client: Pick<PoolClient, 'query'> | Pool,
@@ -5411,6 +5449,8 @@ export class Engine {
       attemptStartedAtMs?: number | null;
       /** Internal worker provenance, distinct from actual provider usage evidence. */
       unverifiedSubmissionRejection?: boolean;
+      /** Internal worker provenance: adapter proved pre-acceptance zero-bill rejection. */
+      verifiedZeroBillRejection?: boolean;
     },
     authority?: { operatorId: string },
   ): Promise<Job> {
@@ -5869,6 +5909,15 @@ export class Engine {
           reconciliation,
           authority,
         );
+        if (
+          !feeSettled &&
+          !reconciliation &&
+          expectedAttempt?.verifiedZeroBillRejection === true &&
+          status === 'failed' &&
+          result.billedCostMicros === 0
+        ) {
+          feeSettled = await this.settleVerifiedZeroBillRejection(client, row);
+        }
         if (
           !feeSettled &&
           !reconciliation &&
@@ -7372,6 +7421,8 @@ export class Engine {
             ...this.resultAttempt(row),
             unverifiedSubmissionRejection:
               error instanceof SubmissionRejected && error.verifiedZeroBill !== true,
+            verifiedZeroBillRejection:
+              error instanceof SubmissionRejected && error.verifiedZeroBill === true,
           },
         );
       }

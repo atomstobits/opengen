@@ -22,6 +22,7 @@ import {
   classifyHttpRejection,
   classifyProviderErrorBody,
   credentialsRejected,
+  hasNonEmptyOrMalformedArray,
   hasNonZeroUsage,
   preflightRejected,
   readBoundedErrorBody,
@@ -386,7 +387,7 @@ export function createBytePlusAdapter(options: BytePlusAdapterOptions = {}): Pro
       const error = object(body.error);
       if (typeof error.code === 'string' && error.code.length > 0) {
         const classified = classifyProviderErrorBody({ error }, { provider: 'byteplus' });
-        const hasImages = Array.isArray(body.data) && body.data.length > 0;
+        const hasImages = hasNonEmptyOrMalformedArray(body.data);
         const hasUsage = hasNonZeroUsage(body.usage, [
           'generated_images',
           'output_tokens',

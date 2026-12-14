@@ -445,6 +445,10 @@ export function createReplicateAdapter(
           ...(body.error !== undefined ? { error: body.error } : {}),
           ...(body.detail !== undefined ? { detail: body.detail } : {}),
         });
+        const metricsMalformed =
+          body.metrics !== undefined &&
+          body.metrics !== null &&
+          (typeof body.metrics !== 'object' || Array.isArray(body.metrics));
         const predictTime = metrics.predict_time;
         const predictTimeAbsent = predictTime === undefined || predictTime === null;
         const neverStarted = body.started_at === undefined || body.started_at === null;
@@ -456,6 +460,7 @@ export function createReplicateAdapter(
         // Only mark $0 when execution provably never ran (predict_time === 0 or never started with no output).
         const confirmedZeroBill =
           classified.failureCategory !== 'unknown' &&
+          !metricsMalformed &&
           !hasOutput &&
           (predictTime === 0 || (predictTimeAbsent && neverStarted));
         return {

@@ -21,6 +21,7 @@ import { providerProgress } from './execution-telemetry.js';
 import {
   classifyProviderErrorBody,
   credentialsRejected,
+  hasNonEmptyOrMalformedArray,
   hasNonZeroUsage,
   preflightRejected,
 } from './failure-classification.js';
@@ -563,8 +564,8 @@ export function createKlingAdapter(
       if (task.status === 'failed') {
         const classified = classifyProviderErrorBody(task, { provider: 'kling' });
         const cost = settleCost(false);
-        const hasBillingEntries = Array.isArray(task.billing) && task.billing.length > 0;
-        const hasOutputs = Array.isArray(task.outputs) && task.outputs.length > 0;
+        const hasBillingEntries = hasNonEmptyOrMalformedArray(task.billing);
+        const hasOutputs = hasNonEmptyOrMalformedArray(task.outputs);
         const hasUsage =
           observedQuantity !== null ||
           hasNonZeroUsage(task.usage, [
