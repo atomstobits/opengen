@@ -419,15 +419,15 @@ const published: Record<string, PublishedPricing> = {
     'Without video input, ModelArk charges $10.70 per million tokens at 480p and 720p and $11.70 at 1080p. With video input, the corresponding rates are $6.40 and $7.00.',
     'https://docs.byteplus.com/en/docs/modelark/model-pricing#dreamina-seedance-2-5-price-examples',
     [
-      'The per-second figures are published examples for five seconds of 16:9 output without video input.',
-      'Managed quotes reserve a conservative max-token bound (covering both non-video and video-reference tasks, tightened when uploaded video references expose container duration) and settle exact reported completion_tokens.',
+      'The per-second figures are 16:9 24fps token-formula equivalents without video input ($0.514 / $1.156 / $2.843 for 5s).',
+      'Managed billing settles exact reported completion_tokens (using an internal conservative hold ceiling for wallet protection).',
       'Singapore API endpoint; processing and storage residency commitments remain unqualified.',
     ],
     '2026-11-06',
     outputRates('output-second', [
-      ['480p', 103_000],
-      ['720p', 231_000],
-      ['1080p', 569_000],
+      ['480p', 102_720],
+      ['720p', 231_120],
+      ['1080p', 568_620],
     ]).map((rate) => ({ ...rate, approximate: true })),
   ),
   'byteplus-modelark-ap-southeast-1|bytedance/seedance-2.5-flash': regionalTariff(

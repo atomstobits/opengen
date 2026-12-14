@@ -15,7 +15,13 @@ export interface InputMediaHints {
 }
 
 export interface BoundedTokenEstimate {
+  /** Normal-case expected cost in micro-USD (guidance, UI display, and cost-preference routing). */
   estimatedCostMicros: number;
+  /**
+   * Internal conservative upper-bound wallet hold in micro-USD (always >= estimatedCostMicros).
+   * Omitted when identical to `estimatedCostMicros`. Never exposed directly on external API/MCP responses.
+   */
+  reservationMicros?: number;
   source: Source;
   notices: string[];
 }
@@ -62,8 +68,40 @@ const gptImage26OutputCeiling: Record<string, Record<'1K' | '2K' | '4K', number>
   auto: { '1K': 16_000, '2K': 32_000, '4K': 64_000 },
 };
 
+// Canonical normal-case output tokens from OpenAI's GptImageTokenCalculator (matching published-pricing.ts:
+// 1024x1024, 2048x2048, 3840x2160). Every entry stays <= the corresponding ceiling table above
+// (gpt-image-2 high 1K/2K are capped at gptImage2OutputCeiling.high 6,500 / 14,000).
+const gptImage2OutputTypical: Record<string, Record<'1K' | '2K' | '4K', number>> = {
+  low: { '1K': 196, '2K': 397, '4K': 371 },
+  medium: { '1K': 1_756, '2K': 3_568, '4K': 3_336 },
+  high: { '1K': 6_500, '2K': 14_000, '4K': 13_344 },
+  auto: { '1K': 1_756, '2K': 3_568, '4K': 3_336 },
+};
+
+const gptImage25OutputTypical: Record<string, Record<'1K' | '2K' | '4K', number>> = {
+  low: { '1K': 196, '2K': 397, '4K': 371 },
+  medium: { '1K': 439, '2K': 892, '4K': 865 },
+  high: { '1K': 1_756, '2K': 3_568, '4K': 3_336 },
+  // xhigh is not published separately in GptImageTokenCalculator; midpoint between published high and max.
+  xhigh: { '1K': 3_512, '2K': 7_136, '4K': 6_672 },
+  max: { '1K': 7_024, '2K': 14_272, '4K': 13_344 },
+  auto: { '1K': 439, '2K': 892, '4K': 865 },
+};
+
+// GPT Image 2.6 published canonical counts cover low (4.2x 2.5 low) and medium (3.3x 2.5 medium).
+// Higher unpublished qualities scale monotonically below gptImage26OutputCeiling.
+const gptImage26OutputTypical: Record<string, Record<'1K' | '2K' | '4K', number>> = {
+  low: { '1K': 823, '2K': 1_667, '4K': 1_558 },
+  medium: { '1K': 1_449, '2K': 2_944, '4K': 2_855 },
+  high: { '1K': 3_512, '2K': 7_136, '4K': 6_672 },
+  xhigh: { '1K': 5_268, '2K': 10_704, '4K': 10_008 },
+  max: { '1K': 7_024, '2K': 14_272, '4K': 13_344 },
+  auto: { '1K': 1_449, '2K': 2_944, '4K': 2_855 },
+};
+
 // High-detail tiled image input ceiling (65 base + 16 tiles * 129 = 2,129; 4,096 provides >1.9x margin).
 const OPENAI_IMAGE_INPUT_TOKEN_CEILING = 4_096;
+const OPENAI_IMAGE_INPUT_TOKEN_TYPICAL = 512;
 // fal GPT Image endpoints document $10/1M text output tokens in addition to image output tokens.
 const FAL_GPT_TEXT_OUTPUT_TOKEN_CEILING = 1_024;
 
@@ -88,9 +126,13 @@ const googleImageRatios = new Set([
 // Gemini PDFs support up to 1,000 pages within a 1,048,576-token context window; reserve
 // against the full context ceiling because input preparation bounds bytes rather than page count.
 const GOOGLE_IMAGE_INPUT_TOKEN_CEILING = 3_000;
+const GOOGLE_IMAGE_INPUT_TOKEN_TYPICAL = 258;
 const GOOGLE_DOCUMENT_INPUT_TOKEN_CEILING = 1_048_576;
+const GOOGLE_DOCUMENT_INPUT_TOKEN_TYPICAL = 4_096;
 const GOOGLE_VIDEO_INPUT_TOKENS_PER_SECOND = 6_000;
+const GOOGLE_VIDEO_INPUT_TOKENS_PER_SECOND_TYPICAL = 300;
 const GOOGLE_AUDIO_INPUT_TOKENS_PER_SECOND = 1_000;
+const GOOGLE_AUDIO_INPUT_TOKENS_PER_SECOND_TYPICAL = 32;
 const GOOGLE_GROUNDING_FEE_NANO_USD = 35_000_000n; // $0.035 per grounded request
 
 interface GoogleImagePricingSpec {
@@ -216,6 +258,11 @@ const nanoBananaThoughtCeiling: Record<'minimal' | 'medium' | 'high', number> = 
   medium: 8_192,
   high: 24_576,
 };
+const nanoBananaThoughtTypical: Record<'minimal' | 'medium' | 'high', number> = {
+  minimal: 256,
+  medium: 768,
+  high: 1_536,
+};
 
 const omniVideoTokensPerSecond: Record<'360p' | '720p' | '1080p' | '4K', number> = {
   '360p': 3_200,
@@ -223,7 +270,16 @@ const omniVideoTokensPerSecond: Record<'360p' | '720p' | '1080p' | '4K', number>
   '1080p': 12_000,
   '4K': 24_000,
 };
+// Published Gemini Omni conversions (published-pricing.ts):
+// 1,931 / 5,792 / 8,688 / 17,376 tokens/second across 360p / 720p / 1080p / 4K.
+const omniVideoTokensPerSecondTypical: Record<'360p' | '720p' | '1080p' | '4K', number> = {
+  '360p': 1_931,
+  '720p': 5_792,
+  '1080p': 8_688,
+  '4K': 17_376,
+};
 const OMNI_THOUGHT_TOKEN_CEILING = 8_192;
+const OMNI_THOUGHT_TOKEN_TYPICAL = 512;
 
 const falOmni12PerSecondNanoUsd: Record<'360p' | '720p' | '1080p' | '4K', bigint> = {
   '360p': 27_300_000n,
@@ -237,8 +293,15 @@ const minimaxImageOutputCeiling: Record<'1K' | '2K' | '4K', number> = {
   '2K': 5_000,
   '4K': 20_000,
 };
+const minimaxImageOutputTypical: Record<'1K' | '2K' | '4K', number> = {
+  '1K': 1_024,
+  '2K': 2_500,
+  '4K': 10_000,
+};
 const MINIMAX_PROMPT_ENHANCE_CEILING = 16_384;
+const MINIMAX_PROMPT_ENHANCE_TYPICAL = 256;
 const MINIMAX_IMAGE_INPUT_TOKEN_CEILING = 20_000;
+const MINIMAX_IMAGE_INPUT_TOKEN_TYPICAL = 512;
 
 const byteplusSeedanceMaxPixels2x: Record<'480p' | '720p' | '1080p' | '4k', number> = {
   '480p': 428_544,
@@ -251,6 +314,34 @@ const byteplusSeedanceMaxPixels1x: Record<'480p' | '720p' | '1080p', number> = {
   '720p': 962_560,
   '1080p': 2_088_960,
 };
+
+/**
+ * Standard 24fps frame pixel area for normal-case Seedance estimates, aligned with BytePlus
+ * ModelArk's published 16:9 worked examples (480p: 409,600 px / 9,600 tok/s; 720p: 1280×720 /
+ * 21,600 tok/s; 1080p: 1920×1080 / 48,600 tok/s; 4K: 3840×2160 / 194,400 tok/s).
+ * Internal wallet reservations continue to use the larger tier-wide `byteplusSeedanceMaxPixels*`
+ * ceilings plus 4-frame latent headroom so actual `completion_tokens` never exceeds the hold.
+ */
+function seedanceTypicalPixels(
+  resolution: '480p' | '720p' | '1080p' | '4k',
+  aspectRatio: string | undefined,
+): number {
+  const ratio = aspectRatio?.trim();
+  if (resolution === '480p') {
+    if (ratio === '4:3' || ratio === '3:4') return 400_384;
+    if (ratio === '21:9') return 399_360;
+    return 409_600;
+  }
+  if (resolution === '720p') {
+    if (ratio === '4:3' || ratio === '3:4') return 927_408;
+    if (ratio === '21:9') return 942_080;
+    return 921_600;
+  }
+  if (resolution === '1080p') {
+    return 2_073_600;
+  }
+  return 8_294_400;
+}
 
 function byteplusNanoPerToken(
   upstreamModelId: string,
@@ -371,6 +462,39 @@ export function maxTextTokens(...texts: (string | undefined)[]): number {
   return bytes;
 }
 
+/** Typical BPE / SentencePiece text token estimate (~4 UTF-8 bytes per token) for normal-case guidance. */
+function typicalTextTokens(...texts: (string | undefined)[]): number {
+  let bytes = 0;
+  for (const text of texts) {
+    if (text) bytes += Buffer.byteLength(text, 'utf8');
+  }
+  return Math.max(1, Math.ceil(bytes / 4));
+}
+
+function typicalReferenceVideoSeconds(
+  videoRefCount: number,
+  inputMedia: InputMediaHints | undefined,
+  fallbackPerClipSeconds: number,
+  maxTotalSeconds: number,
+): number {
+  if (videoRefCount <= 0) return 0;
+  let total = 0;
+  let allMeasured = true;
+  for (let i = 0; i < videoRefCount; i++) {
+    const probed = inputMedia?.referenceVideoDurationsSeconds?.[i];
+    if (typeof probed === 'number' && Number.isFinite(probed) && probed > 0) {
+      total += Math.ceil(probed);
+    } else {
+      allMeasured = false;
+      total += fallbackPerClipSeconds;
+    }
+  }
+  if (!allMeasured) {
+    total = Math.min(total, maxTotalSeconds);
+  }
+  return total;
+}
+
 /**
  * Conservatively bounds an input video's duration in integer seconds.
  * When a container-probed duration is available, adds 1s ceiling headroom to cover provider
@@ -443,6 +567,12 @@ function openAICeilingTable(modelId: string) {
   return gptImage25OutputCeiling;
 }
 
+function openAITypicalTable(modelId: string) {
+  if (modelId === 'gpt-image-2' || modelId === 'openai/gpt-image-2') return gptImage2OutputTypical;
+  if (modelId.includes('2.6')) return gptImage26OutputTypical;
+  return gptImage25OutputTypical;
+}
+
 function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEstimate | null {
   const isDirect =
     route.adapter === 'openai' &&
@@ -476,7 +606,8 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
   const quality = args.quality ?? 'medium';
   const ceilings = openAICeilingTable(route.modelId);
   const perImageOutputTokens = ceilings[quality]?.[tier];
-  if (!perImageOutputTokens) return null;
+  const typicalPerImageOutputTokens = openAITypicalTable(route.modelId)[quality]?.[tier];
+  if (!perImageOutputTokens || !typicalPerImageOutputTokens) return null;
 
   const imageInputs = (args.references?.length ?? 0) + (args.mask ? 1 : 0);
   if (input.operation === 'image-edit' && (args.references?.length ?? 0) < 1) return null;
@@ -486,17 +617,31 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
   const outputTokens = count * perImageOutputTokens;
   const falTextOutNano = isFal ? BigInt(FAL_GPT_TEXT_OUTPUT_TOKEN_CEILING) * 10_000n : 0n;
   // Standard rates per 1M tokens: $5 text input, $8 image input, $30 image output (+ $10 text out on fal).
-  const nanoUsd =
+  const reserveNanoUsd =
     BigInt(promptTokens) * 5_000n +
     BigInt(inputImageTokens) * 8_000n +
     BigInt(outputTokens) * 30_000n +
     falTextOutNano;
-  let estimatedCostMicros = nanoToMicrosCeil(nanoUsd);
-  if (estimatedCostMicros === null) return null;
+  let reservationMicros = nanoToMicrosCeil(reserveNanoUsd);
+  if (reservationMicros === null) return null;
   if (isFal) {
     // fal GPT Image totals round up to $0.0001 (100 micros).
-    estimatedCostMicros = Math.ceil(estimatedCostMicros / 100) * 100;
+    reservationMicros = Math.ceil(reservationMicros / 100) * 100;
   }
+
+  const normalPromptTokens = typicalTextTokens(args.prompt);
+  const normalInputImageTokens = imageInputs * OPENAI_IMAGE_INPUT_TOKEN_TYPICAL;
+  const normalOutputTokens = count * typicalPerImageOutputTokens;
+  const normalNanoUsd =
+    BigInt(normalPromptTokens) * 5_000n +
+    BigInt(normalInputImageTokens) * 8_000n +
+    BigInt(normalOutputTokens) * 30_000n;
+  let normalMicros = nanoToMicrosCeil(normalNanoUsd);
+  if (normalMicros === null) return null;
+  if (isFal) {
+    normalMicros = Math.ceil(normalMicros / 100) * 100;
+  }
+  const estimatedCostMicros = Math.min(normalMicros, reservationMicros);
 
   const upstream = resolveRouteUpstreamModelId(route, input.operation);
   const url = isFal
@@ -507,15 +652,58 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
 
   return {
     estimatedCostMicros,
+    reservationMicros,
     source: {
       url,
       checkedAt: route.modelId.includes('2.6') ? '2026-11-14' : '2026-11-06',
-      note: `Conservative bounded max-token reservation for ${input.operation} ($5/1M text input, $8/1M image input, $30/1M image output${isFal ? ', $10/1M text output' : ''}).`,
+      note: `Token-billed ${input.operation} ($5/1M text input, $8/1M image input, $30/1M image output${isFal ? ', $10/1M text output' : ''}).`,
     },
     notices: [
-      `Bounded max-token reservation (${promptTokens} prompt-byte ceiling${inputImageTokens > 0 ? ` + ${inputImageTokens} image-input token ceiling` : ''} + ${outputTokens} ${tier} ${quality} image-output token ceiling at standard ${isFal ? 'fal GPT Image' : 'OpenAI'} token rates); settled against reported usage on completion and unused reservation is released.`,
+      `Estimated token cost (~${normalPromptTokens} prompt${normalInputImageTokens > 0 ? ` + ~${normalInputImageTokens} image-input` : ''} + ~${normalOutputTokens} ${tier} ${quality} image-output tokens at standard ${isFal ? 'fal GPT Image' : 'OpenAI'} token rates); settled against exact reported usage on completion.`,
     ],
   };
+}
+
+function googleInputMediaTokenTypical(
+  input: GenerateInput,
+  inputMedia: InputMediaHints | undefined,
+  maxVideoClipSec: number,
+): number {
+  const args = input.input;
+  let tokens = 0;
+  if (args.firstFrame) tokens += GOOGLE_IMAGE_INPUT_TOKEN_TYPICAL;
+  if (args.lastFrame) tokens += GOOGLE_IMAGE_INPUT_TOKEN_TYPICAL;
+  if (args.mask) tokens += GOOGLE_IMAGE_INPUT_TOKEN_TYPICAL;
+  if (args.keyframes?.length) tokens += args.keyframes.length * GOOGLE_IMAGE_INPUT_TOKEN_TYPICAL;
+  if (args.sourceVideo) {
+    const probed = inputMedia?.sourceVideoDurationSeconds;
+    const seconds =
+      typeof probed === 'number' && Number.isFinite(probed) && probed > 0
+        ? Math.min(maxVideoClipSec, Math.ceil(probed))
+        : Math.min(maxVideoClipSec, 5);
+    tokens += seconds * GOOGLE_VIDEO_INPUT_TOKENS_PER_SECOND_TYPICAL;
+  } else if (input.previousJobId) {
+    tokens += Math.min(maxVideoClipSec, 5) * GOOGLE_VIDEO_INPUT_TOKENS_PER_SECOND_TYPICAL;
+  }
+  let videoIndex = 0;
+  for (const ref of args.references ?? []) {
+    if (ref.type === 'image') {
+      tokens += GOOGLE_IMAGE_INPUT_TOKEN_TYPICAL;
+    } else if (ref.type === 'document') {
+      tokens += GOOGLE_DOCUMENT_INPUT_TOKEN_TYPICAL;
+    } else if (ref.type === 'video') {
+      const probed = inputMedia?.referenceVideoDurationsSeconds?.[videoIndex];
+      const seconds =
+        typeof probed === 'number' && Number.isFinite(probed) && probed > 0
+          ? Math.min(maxVideoClipSec, Math.ceil(probed))
+          : Math.min(maxVideoClipSec, 5);
+      tokens += seconds * GOOGLE_VIDEO_INPUT_TOKENS_PER_SECOND_TYPICAL;
+      videoIndex += 1;
+    } else if (ref.type === 'audio') {
+      tokens += Math.min(maxVideoClipSec, 5) * GOOGLE_AUDIO_INPUT_TOKENS_PER_SECOND_TYPICAL;
+    }
+  }
+  return tokens;
 }
 
 function googleInputMediaTokenCeiling(
@@ -603,26 +791,40 @@ function googleNanoBananaBoundedQuote(
   const mediaInput = googleInputMediaTokenCeiling(input, options?.inputMedia, 60);
   const inputTokens = textTokens + mediaInput.tokens;
   const groundingNano = args.grounding ? GOOGLE_GROUNDING_FEE_NANO_USD : 0n;
-  const nanoUsd =
+  const reserveNanoUsd =
     BigInt(inputTokens) * spec.inputNano +
     BigInt(thoughtTokens) * spec.thoughtNano +
     BigInt(imageTokens) * spec.imageNano +
     groundingNano;
-  const estimatedCostMicros = nanoToMicrosCeil(nanoUsd);
-  if (estimatedCostMicros === null) return null;
+  const reservationMicros = nanoToMicrosCeil(reserveNanoUsd);
+  if (reservationMicros === null) return null;
+
+  const normalInputTokens =
+    typicalTextTokens(args.prompt, args.systemPrompt) +
+    googleInputMediaTokenTypical(input, options?.inputMedia, 60);
+  const normalThoughtTokens = nanoBananaThoughtTypical[thinking];
+  const normalNanoUsd =
+    BigInt(normalInputTokens) * spec.inputNano +
+    BigInt(normalThoughtTokens) * spec.thoughtNano +
+    BigInt(imageTokens) * spec.imageNano +
+    groundingNano;
+  const normalMicros = nanoToMicrosCeil(normalNanoUsd);
+  if (normalMicros === null) return null;
+  const estimatedCostMicros = Math.min(normalMicros, reservationMicros);
 
   return {
     estimatedCostMicros,
+    reservationMicros,
     source: {
       url:
         route.upstreamModelId === 'gemini-nano-banana-3'
           ? `https://ai.google.dev/gemini-api/docs/pricing#${spec.pricingAnchor}`
           : `https://aistudio.google.com/docs/pricing#${spec.pricingAnchor}`,
       checkedAt: spec.checkedAt,
-      note: `Conservative bounded max-token reservation for ${input.operation} (${spec.rateLabel}).`,
+      note: `Token-billed ${input.operation} (${spec.rateLabel}).`,
     },
     notices: [
-      `Bounded max-token reservation (${inputTokens} input-token ceiling + ${thoughtTokens} ${thinking}-thinking ceiling + ${imageTokens} ${tier} image-output tokens${args.grounding ? ' + grounding fee' : ''} at standard Gemini Developer API rates); settled against reported modality token usage when unambiguous.`,
+      `Estimated token cost (~${normalInputTokens} input + ~${normalThoughtTokens} ${thinking}-thinking + ${imageTokens} ${tier} image-output tokens${args.grounding ? ' + grounding fee' : ''} at standard Gemini Developer API rates); settled against reported modality token usage on completion.`,
     ],
   };
 }
@@ -668,24 +870,38 @@ function falNanoBananaTokenBoundedQuote(
   const mediaInput = googleInputMediaTokenCeiling(input, options?.inputMedia, 60);
   const inputTokens = textTokens + mediaInput.tokens;
   const groundingNano = args.grounding ? GOOGLE_GROUNDING_FEE_NANO_USD : 0n;
-  const nanoUsd =
+  const reserveNanoUsd =
     BigInt(inputTokens) * spec.inputNano +
     BigInt(thoughtTokens) * spec.thoughtNano * BigInt(count) +
     BigInt(perImageTokens) * spec.imageNano * BigInt(count) +
     groundingNano;
-  const estimatedCostMicros = nanoToMicrosCeil(nanoUsd);
-  if (estimatedCostMicros === null) return null;
+  const reservationMicros = nanoToMicrosCeil(reserveNanoUsd);
+  if (reservationMicros === null) return null;
+
+  const normalInputTokens =
+    typicalTextTokens(args.prompt, args.systemPrompt) +
+    googleInputMediaTokenTypical(input, options?.inputMedia, 60);
+  const normalThoughtTokens = nanoBananaThoughtTypical[thinking];
+  const normalNanoUsd =
+    BigInt(normalInputTokens) * spec.inputNano +
+    BigInt(normalThoughtTokens) * spec.thoughtNano * BigInt(count) +
+    BigInt(perImageTokens) * spec.imageNano * BigInt(count) +
+    groundingNano;
+  const normalMicros = nanoToMicrosCeil(normalNanoUsd);
+  if (normalMicros === null) return null;
+  const estimatedCostMicros = Math.min(normalMicros, reservationMicros);
 
   const upstream = resolveRouteUpstreamModelId(route, input.operation);
   return {
     estimatedCostMicros,
+    reservationMicros,
     source: {
       url: `https://fal.ai/models/${upstream}`,
       checkedAt: spec.checkedAt,
-      note: `Conservative bounded max-token reservation for fal ${input.operation} (${spec.rateLabel}).`,
+      note: `Token-billed fal ${input.operation} (${spec.rateLabel}).`,
     },
     notices: [
-      `Bounded max-token reservation (${inputTokens} input-token ceiling + ${thoughtTokens * count} ${thinking}-thinking ceiling + ${perImageTokens * count} ${tier} image-output tokens at fal token rates); settled against fal billing events when configured.`,
+      `Estimated token cost (~${normalInputTokens} input + ~${normalThoughtTokens * count} ${thinking}-thinking + ${perImageTokens * count} ${tier} image-output tokens at fal token rates); settled against fal billing events when configured.`,
     ],
   };
 }
@@ -737,22 +953,34 @@ function pikaNanoBanana3BoundedQuote(
   const textTokens = maxTextTokens(args.prompt);
   const mediaInput = googleInputMediaTokenCeiling(input, options?.inputMedia, 60);
   const inputTokens = textTokens + mediaInput.tokens;
-  const nanoUsd =
+  const reserveNanoUsd =
     BigInt(inputTokens) * spec.inputNano +
     BigInt(thoughtTokens) * spec.thoughtNano +
     BigInt(imageTokens) * spec.imageNano;
-  const estimatedCostMicros = nanoToMicrosCeil(nanoUsd);
-  if (estimatedCostMicros === null) return null;
+  const reservationMicros = nanoToMicrosCeil(reserveNanoUsd);
+  if (reservationMicros === null) return null;
+
+  const normalInputTokens =
+    typicalTextTokens(args.prompt) + googleInputMediaTokenTypical(input, options?.inputMedia, 60);
+  const normalThoughtTokens = nanoBananaThoughtTypical[thinking];
+  const normalNanoUsd =
+    BigInt(normalInputTokens) * spec.inputNano +
+    BigInt(normalThoughtTokens) * spec.thoughtNano +
+    BigInt(imageTokens) * spec.imageNano;
+  const normalMicros = nanoToMicrosCeil(normalNanoUsd);
+  if (normalMicros === null) return null;
+  const estimatedCostMicros = Math.min(normalMicros, reservationMicros);
 
   return {
     estimatedCostMicros,
+    reservationMicros,
     source: {
       url: `https://dev.pika.art/models/${upstream}`,
       checkedAt: '2026-12-09',
-      note: `Conservative bounded max-token reservation for single-output Pika Nano Banana 3 ${input.operation} (${spec.rateLabel}).`,
+      note: `Token-billed single-output Pika Nano Banana 3 ${input.operation} (${spec.rateLabel}).`,
     },
     notices: [
-      `Bounded max-token reservation (${inputTokens} input-token ceiling + ${thoughtTokens} ${thinking}-thinking ceiling + ${imageTokens} ${tier} image-output tokens at Pika published token rates); settled against authoritative Pika billing.charge_micro_usd on completion and unused reservation is released.`,
+      `Estimated token cost (~${normalInputTokens} input + ~${normalThoughtTokens} ${thinking}-thinking + ${imageTokens} ${tier} image-output tokens at Pika published token rates); settled against authoritative Pika billing.charge_micro_usd on completion.`,
     ],
   };
 }
@@ -820,22 +1048,45 @@ function googleOmniBoundedQuote(
   const videoTokens = outputDuration * perSecondTokens;
   const videoOutputNano = is12 ? 12_000n : 17_500n;
   const videoRateLabel = is12 ? '$12/1M' : '$17.50/1M';
-  const nanoUsd =
+  const reserveNanoUsd =
     BigInt(inputTokens) * 1_500n +
     BigInt(OMNI_THOUGHT_TOKEN_CEILING) * 9_000n +
     BigInt(videoTokens) * videoOutputNano;
-  const estimatedCostMicros = nanoToMicrosCeil(nanoUsd);
-  if (estimatedCostMicros === null) return null;
+  const reservationMicros = nanoToMicrosCeil(reserveNanoUsd);
+  if (reservationMicros === null) return null;
+
+  const normalOutputDuration =
+    typeof args.duration === 'number'
+      ? args.duration
+      : (() => {
+          const probed = options?.inputMedia?.sourceVideoDurationSeconds;
+          if (typeof probed === 'number' && Number.isFinite(probed) && probed > 0) {
+            return Math.min(maxDuration, Math.max(3, Math.ceil(probed)));
+          }
+          return 5;
+        })();
+  const normalInputTokens =
+    typicalTextTokens(args.prompt) +
+    googleInputMediaTokenTypical(input, options?.inputMedia, maxDuration);
+  const normalVideoTokens = normalOutputDuration * omniVideoTokensPerSecondTypical[normalizedRes];
+  const normalNanoUsd =
+    BigInt(normalInputTokens) * 1_500n +
+    BigInt(OMNI_THOUGHT_TOKEN_TYPICAL) * 9_000n +
+    BigInt(normalVideoTokens) * videoOutputNano;
+  const normalMicros = nanoToMicrosCeil(normalNanoUsd);
+  if (normalMicros === null) return null;
+  const estimatedCostMicros = Math.min(normalMicros, reservationMicros);
 
   return {
     estimatedCostMicros,
+    reservationMicros,
     source: {
       url: `https://aistudio.google.com/docs/pricing#${route.upstreamModelId}`,
       checkedAt: is12 ? '2026-11-14' : '2026-11-02',
-      note: `Conservative bounded max-token reservation for ${input.operation} ($1.50/1M input, $9/1M thinking/text output, ${videoRateLabel} video output).`,
+      note: `Token-billed ${input.operation} ($1.50/1M input, $9/1M thinking/text output, ${videoRateLabel} video output).`,
     },
     notices: [
-      `Bounded max-token reservation (${inputTokens} input-token ceiling + ${OMNI_THOUGHT_TOKEN_CEILING} thinking/text ceiling + ${videoTokens} ${normalizedRes} video-output token ceiling for ${outputDuration}s${durationFromSource ? ' source-derived ceiling' : ''} at standard Gemini Developer API rates); settled against reported modality token usage when unambiguous.`,
+      `Estimated token cost (~${normalInputTokens} input + ~${OMNI_THOUGHT_TOKEN_TYPICAL} thinking/text + ~${normalVideoTokens} ${normalizedRes} video-output tokens for ${normalOutputDuration}s${durationFromSource ? ' source-derived' : ''} at standard Gemini Developer API rates); settled against reported modality token usage on completion.`,
     ],
   };
 }
@@ -890,20 +1141,39 @@ function falGoogleOmni12BoundedQuote(
   const textTokens = maxTextTokens(args.prompt);
   const mediaInput = googleInputMediaTokenCeiling(input, options?.inputMedia, 15);
   const inputTokens = textTokens + mediaInput.tokens;
-  const nanoUsd = BigInt(inputTokens) * 1_500n + BigInt(outputDuration) * perSecondNano;
-  const estimatedCostMicros = nanoToMicrosCeil(nanoUsd);
-  if (estimatedCostMicros === null) return null;
+  const reserveNanoUsd = BigInt(inputTokens) * 1_500n + BigInt(outputDuration) * perSecondNano;
+  const reservationMicros = nanoToMicrosCeil(reserveNanoUsd);
+  if (reservationMicros === null) return null;
+
+  const normalOutputDuration =
+    typeof args.duration === 'number'
+      ? args.duration
+      : (() => {
+          const probed = options?.inputMedia?.sourceVideoDurationSeconds;
+          if (typeof probed === 'number' && Number.isFinite(probed) && probed > 0) {
+            return Math.min(15, Math.max(3, Math.ceil(probed)));
+          }
+          return 5;
+        })();
+  const normalInputTokens =
+    typicalTextTokens(args.prompt) + googleInputMediaTokenTypical(input, options?.inputMedia, 15);
+  const normalNanoUsd =
+    BigInt(normalInputTokens) * 1_500n + BigInt(normalOutputDuration) * perSecondNano;
+  const normalMicros = nanoToMicrosCeil(normalNanoUsd);
+  if (normalMicros === null) return null;
+  const estimatedCostMicros = Math.min(normalMicros, reservationMicros);
 
   const upstream = resolveRouteUpstreamModelId(route, input.operation);
   return {
     estimatedCostMicros,
+    reservationMicros,
     source: {
       url: `https://fal.ai/models/${upstream}`,
       checkedAt: '2026-11-14',
-      note: 'Conservative bounded reservation combining fal Gemini Omni Flash v1.2 output-second list rates ($0.0273/$0.0819/$0.1229/$0.2457 per second at 360p/720p/1080p/4K) with $1.50/1M input-token ceiling.',
+      note: 'fal Gemini Omni Flash v1.2 output-second list rates ($0.0273/$0.0819/$0.1229/$0.2457 per second at 360p/720p/1080p/4K) plus $1.50/1M input tokens.',
     },
     notices: [
-      `Bounded reservation (${inputTokens} input-token ceiling at $1.50/1M tokens + ${outputDuration}s ${normalizedRes} output video at fal list rates).`,
+      `Estimated cost (~${normalInputTokens} input tokens at $1.50/1M + ${normalOutputDuration}s ${normalizedRes} output video at fal list rates).`,
     ],
   };
 }
@@ -911,6 +1181,7 @@ function falGoogleOmni12BoundedQuote(
 function minimaxImageTierCeiling(args: GenerateInput['input']): {
   tierLabel: string;
   perImageOutputTokens: number;
+  typicalPerImageOutputTokens: number;
 } | null {
   if (args.size) {
     const { width, height } = args.size;
@@ -932,12 +1203,23 @@ function minimaxImageTierCeiling(args: GenerateInput['input']): {
         : area <= 4_500_000
           ? minimaxImageOutputCeiling['2K']
           : Math.max(minimaxImageOutputCeiling['4K'], Math.ceil(area / 800));
-    return { tierLabel: `${width}x${height}`, perImageOutputTokens: tokens };
+    const typicalTokens =
+      area <= 1_100_000
+        ? minimaxImageOutputTypical['1K']
+        : area <= 4_500_000
+          ? minimaxImageOutputTypical['2K']
+          : Math.min(tokens, Math.max(minimaxImageOutputTypical['4K'], Math.ceil(area / 1_600)));
+    return {
+      tierLabel: `${width}x${height}`,
+      perImageOutputTokens: tokens,
+      typicalPerImageOutputTokens: typicalTokens,
+    };
   }
   const tier = (args.resolution ?? '2K').toUpperCase() as '1K' | '2K' | '4K';
   const perImageOutputTokens = minimaxImageOutputCeiling[tier];
-  if (!perImageOutputTokens) return null;
-  return { tierLabel: tier, perImageOutputTokens };
+  const typicalPerImageOutputTokens = minimaxImageOutputTypical[tier];
+  if (!perImageOutputTokens || !typicalPerImageOutputTokens) return null;
+  return { tierLabel: tier, perImageOutputTokens, typicalPerImageOutputTokens };
 }
 
 function minimaxImageBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEstimate | null {
@@ -991,25 +1273,38 @@ function minimaxImageBoundedQuote(route: Route, input: GenerateInput): BoundedTo
   const imageInNano = isHighspeed ? 3_000n : 1_500n;
   const imageOutNano = isHighspeed ? 7_600n : 3_800n;
   const outRateLabel = isHighspeed ? '$7.60/1M' : '$3.80/1M';
-  const nanoUsd =
+  const reserveNanoUsd =
     BigInt(textTokens) * 2_300n +
     BigInt(inputImageTokens) * imageInNano +
     BigInt(outputTokens) * imageOutNano;
-  const estimatedCostMicros = nanoToMicrosCeil(nanoUsd);
-  if (estimatedCostMicros === null) return null;
+  const reservationMicros = nanoToMicrosCeil(reserveNanoUsd);
+  if (reservationMicros === null) return null;
+
+  const normalTextTokens =
+    typicalTextTokens(args.prompt) + (expansionDisabled ? 0 : MINIMAX_PROMPT_ENHANCE_TYPICAL);
+  const normalInputImageTokens = refImageCount * MINIMAX_IMAGE_INPUT_TOKEN_TYPICAL;
+  const normalOutputTokens = count * resolved.typicalPerImageOutputTokens;
+  const normalNanoUsd =
+    BigInt(normalTextTokens) * 2_300n +
+    BigInt(normalInputImageTokens) * imageInNano +
+    BigInt(normalOutputTokens) * imageOutNano;
+  const normalMicros = nanoToMicrosCeil(normalNanoUsd);
+  if (normalMicros === null) return null;
+  const estimatedCostMicros = Math.min(normalMicros, reservationMicros);
 
   const upstream = resolveRouteUpstreamModelId(route, input.operation);
   return {
     estimatedCostMicros,
+    reservationMicros,
     source: {
       url: isFal
         ? `https://fal.ai/models/${upstream}`
         : 'https://platform.minimax.io/docs/pricing/overview#image',
       checkedAt: '2026-11-14',
-      note: `Conservative bounded max-token reservation for ${input.operation} ($2.30/1M text input including prompt enhancement, ${isHighspeed ? '$3.00/1M' : '$1.50/1M'} image input, ${outRateLabel} image output; excluding temporary 4K promotional discounts).`,
+      note: `Token-billed ${input.operation} ($2.30/1M text input including prompt enhancement, ${isHighspeed ? '$3.00/1M' : '$1.50/1M'} image input, ${outRateLabel} image output; excluding temporary 4K promotional discounts).`,
     },
     notices: [
-      `Bounded max-token reservation (${textTokens} text/enhancement ceiling${inputImageTokens > 0 ? ` + ${inputImageTokens} image-input token ceiling` : ''} + ${outputTokens} ${resolved.tierLabel} image-output token ceiling at standard ${isFal ? 'fal MiniMax' : 'MiniMax'} token rates); settled against reported usage on completion and unused reservation is released.`,
+      `Estimated token cost (~${normalTextTokens} text${normalInputImageTokens > 0 ? ` + ~${normalInputImageTokens} image-input` : ''} + ~${normalOutputTokens} ${resolved.tierLabel} image-output tokens at standard ${isFal ? 'fal MiniMax' : 'MiniMax'} token rates); settled against reported usage on completion.`,
     ],
   };
 }
@@ -1072,6 +1367,7 @@ function seedanceVideoBoundedQuote(
   if (nanoPerToken === null) return null;
 
   let outputDuration: number;
+  let normalOutputDuration: number;
   if (typeof args.duration === 'number') {
     if (
       !Number.isInteger(args.duration) ||
@@ -1080,9 +1376,11 @@ function seedanceVideoBoundedQuote(
     )
       return null;
     outputDuration = args.duration;
+    normalOutputDuration = args.duration;
   } else if (args.duration === 'auto' || args.duration === undefined) {
     if (is1x) return null;
     outputDuration = maxDuration;
+    normalOutputDuration = 5;
   } else {
     return null;
   }
@@ -1101,42 +1399,64 @@ function seedanceVideoBoundedQuote(
     maxDuration,
     maxDuration,
   );
-  // Seedance VAE latent frame counts follow 25 + 4n (e.g. 5s @ 24fps = 121 frames, not 120);
-  // include one 4-frame latent block ceiling per video stream so completion_tokens never exceeds reservation.
-  let totalSeconds = outputDuration + videoInput.seconds;
-  let maxFrames = 24 * totalSeconds + 4 * (1 + videoRefCount);
-  let maxTokens = Math.ceil((maxPixels * maxFrames) / 1024);
-  let effectiveNanoPerToken = nanoPerToken;
-  let nanoUsd = BigInt(maxTokens) * nanoPerToken;
+  // BytePlus ModelArk's published billing formula is `width × height × 24 × duration ÷ 1,024`
+  // (e.g. 5s = 120 frames: 48,000 tokens / $0.5136 ≈ $0.514 at 480p; 108,000 tokens / $1.1556 ≈ $1.156 at 720p).
+  // For internal wallet reservations, pad one conservative 4-frame VAE block per video stream on top of
+  // tier-wide `byteplusSeedanceMaxPixels*` in case an upstream codec emits extra latent frames, so actual
+  // `completion_tokens` never exceeds the wallet hold.
+  const totalSeconds = outputDuration + videoInput.seconds;
+  const maxFrames = 24 * totalSeconds + 4 * (1 + videoRefCount);
+  const maxTokens = Math.ceil((maxPixels * maxFrames) / 1024);
+  let reserveNanoUsd = BigInt(maxTokens) * nanoPerToken;
 
   // Draft finalization inherits any video references from the source draft without resending them.
   // Reserve the larger of no-video output vs max combined input+output video tokens at the with-video rate.
   if (isDraftFinalization && withVideoNanoPerToken !== null) {
     const draftCombinedSeconds = outputDuration + maxDuration;
-    // Allow up to 10 inherited reference video streams (+ 1 output stream) for 4-frame latent headroom.
+    // Allow up to 10 inherited reference video streams (+ 1 output stream) for conservative 4-frame headroom.
     const draftCombinedFrames = 24 * draftCombinedSeconds + 4 * 11;
     const draftCombinedTokens = Math.ceil((maxPixels * draftCombinedFrames) / 1024);
     const draftWithVideoNano = BigInt(draftCombinedTokens) * withVideoNanoPerToken;
-    if (draftWithVideoNano > nanoUsd) {
-      totalSeconds = draftCombinedSeconds;
-      maxFrames = draftCombinedFrames;
-      maxTokens = draftCombinedTokens;
-      effectiveNanoPerToken = withVideoNanoPerToken;
-      nanoUsd = draftWithVideoNano;
+    if (draftWithVideoNano > reserveNanoUsd) {
+      reserveNanoUsd = draftWithVideoNano;
     }
   }
-  const estimatedCostMicros = nanoToMicrosCeil(nanoUsd);
-  if (estimatedCostMicros === null) return null;
+  const reservationMicros = nanoToMicrosCeil(reserveNanoUsd);
+  if (reservationMicros === null) return null;
 
-  const perMillionUsd = (Number(effectiveNanoPerToken) / 1_000).toFixed(2);
+  // Normal-case expected cost follows BytePlus ModelArk's published `width × height × 24 × duration ÷ 1,024`
+  // formula (matching ModelArk's $0.514 / $1.156 / $2.843 5s worked examples, fal, and Pika) without the
+  // reservation-only 4-frame latent safety padding above.
+  const normalPixels = seedanceTypicalPixels(normalizedRes, args.aspectRatio);
+  const normalInputSeconds = hasVideoInput
+    ? Math.min(
+        videoInput.seconds,
+        typicalReferenceVideoSeconds(
+          videoRefCount,
+          options?.inputMedia,
+          normalOutputDuration,
+          maxDuration,
+        ),
+      )
+    : 0;
+  const normalTotalSeconds = normalOutputDuration + normalInputSeconds;
+  const normalFrames = 24 * normalTotalSeconds;
+  const normalTokens = Math.ceil((normalPixels * normalFrames) / 1024);
+  const normalNanoUsd = BigInt(normalTokens) * nanoPerToken;
+  const normalMicros = nanoToMicrosCeil(normalNanoUsd);
+  if (normalMicros === null) return null;
+  const estimatedCostMicros = Math.min(normalMicros, reservationMicros);
+
+  const perMillionUsd = (Number(nanoPerToken) / 1_000).toFixed(2);
   const upstream = resolveRouteUpstreamModelId(route, input.operation);
   return {
     estimatedCostMicros,
+    reservationMicros,
     source: isFal
       ? {
           url: `https://fal.ai/models/${upstream}`,
           checkedAt: '2026-11-14',
-          note: `Conservative bounded max-token reservation for fal Seedance ${input.operation} ($${perMillionUsd}/1M tokens at ${normalizedRes}${hasVideoInput ? ', video-input rate on combined input+output video tokens' : ''}).`,
+          note: `Token-billed fal Seedance ${input.operation} ($${perMillionUsd}/1M tokens at ${normalizedRes}${hasVideoInput ? ', video-input rate on combined input+output video tokens' : ''}).`,
         }
       : {
           url: 'https://docs.byteplus.com/en/docs/modelark/model-pricing',
@@ -1144,10 +1464,10 @@ function seedanceVideoBoundedQuote(
             route.upstreamModelId === 'dreamina-seedance-2-5-flash-261115'
               ? '2026-11-27'
               : '2026-11-06',
-          note: `Conservative bounded max-token reservation for ModelArk Seedance ${input.operation} ($${perMillionUsd}/1M tokens at ${normalizedRes}${hasVideoInput ? ', video-input rate on combined input+output video tokens' : ''}).`,
+          note: `Token-billed ModelArk Seedance ${input.operation} ($${perMillionUsd}/1M tokens at ${normalizedRes}${hasVideoInput ? ', video-input rate on combined input+output video tokens' : ''}).`,
         },
     notices: [
-      `Bounded max-token reservation (${maxTokens} ${normalizedRes} 24fps video-token ceiling for ${totalSeconds}s${hasVideoInput ? ` combined output (${outputDuration}s) + reference video (${videoInput.seconds}s)` : ''} at $${perMillionUsd}/1M ${isFal ? 'fal' : 'ModelArk'} tokens); settled against reported usage on completion and unused reservation is released.`,
+      `Estimated token cost (~${normalTokens} ${normalizedRes} 24fps video tokens for ${normalTotalSeconds}s${hasVideoInput ? ` combined output (${normalOutputDuration}s) + reference video (${normalInputSeconds}s)` : ''} at $${perMillionUsd}/1M ${isFal ? 'fal' : 'ModelArk'} tokens); settled against reported usage on completion.`,
     ],
   };
 }

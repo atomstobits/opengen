@@ -86,9 +86,9 @@ test('company pages expose every owned variant through its canonical series', as
     '[data-route-id="byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5"]',
   );
   await expect(byteplus.locator('.price-details summary')).toHaveText([
-    /480p\s*≈\$0\.103\s*\/ sec/,
-    /720p\s*≈\$0\.231\s*\/ sec/,
-    /1080p\s*≈\$0\.569\s*\/ sec/,
+    /480p\s*≈\$0\.10272\s*\/ sec/,
+    /720p\s*≈\$0\.23112\s*\/ sec/,
+    /1080p\s*≈\$0\.56862\s*\/ sec/,
   ]);
   await expect(
     prices.locator(
@@ -576,16 +576,18 @@ test('cheapest route highlight shows xx% off vs highest priced route with hover 
     'tr[data-route-id="byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5"]',
   );
   const falRow = seedance.locator('tr[data-route-id="fal-undisclosed/bytedance-seedance-2.5"]');
-  await expect(replicate.locator('.cheapest-trigger')).toContainText('Cheapest');
-  await expect(replicate.locator('.cheapest-trigger')).toContainText('53% off');
   await expect(byteplus.locator('.cheapest-trigger')).toContainText('Cheapest');
-  await expect(byteplus.locator('.cheapest-trigger')).toContainText('51% off');
+  await expect(byteplus.locator('.cheapest-trigger')).toContainText('53% off');
+  await expect(replicate.locator('.cheapest-trigger')).toHaveCount(0);
   await expect(falRow.locator('.cheapest-trigger')).toHaveCount(0);
 
   const byteplusTooltip = byteplus.locator('.cheapest-tooltip');
   await expect(byteplusTooltip).toBeHidden();
   await byteplus.locator('.cheapest-trigger').hover();
   await expect(byteplusTooltip).toBeVisible();
+  await expect(byteplusTooltip).toContainText('480p · Text to video');
+  await expect(byteplusTooltip).toContainText('vs fal (≈$0.2205 / sec)');
+  await expect(byteplusTooltip).toContainText('53% off');
   await expect(byteplusTooltip).toContainText('720p · Text to video');
   await expect(byteplusTooltip).toContainText('vs fal (≈$0.473 / sec)');
   await expect(byteplusTooltip).toContainText('51% off');

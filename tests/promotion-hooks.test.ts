@@ -113,12 +113,13 @@ describe.skipIf(!databaseUrl)('EnginePromotionHooks admission and settlement con
       const workspaceId = `oss-promo-ws-${randomUUID()}`;
       await engine.ensureWorkspace(workspaceId, 0);
 
-      // Estimate reports reservationMicros: 0 and sufficientBalance: true on an unfunded workspace.
+      // Estimate strips internal reservationMicros, reports recommendedMaxCostMicros: 0 and sufficientBalance: true on an unfunded workspace.
       const estimate = await engine.estimateGeneration(imageRequest, {
         workspaceId,
         scopes: ['read', 'generate'],
       });
-      expect(estimate.reservationMicros).toBe(0);
+      expect(estimate).not.toHaveProperty('reservationMicros');
+      expect(estimate.recommendedMaxCostMicros).toBe(0);
       expect(estimate.workspaceEligibility?.sufficientBalance).toBe(true);
 
       // Admission honors reservationMicros: 0 even though candidate.estimatedCostMicros is still 40_000.
