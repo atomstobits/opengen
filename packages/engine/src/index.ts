@@ -5323,8 +5323,13 @@ export class Engine {
     await this.settleNoUpstreamChargeFee(client, row, outcome);
   }
 
-  private async settleVerifiedZeroBillRejection(client: PoolClient, row: JobRow): Promise<boolean> {
-    if (!row.fee_admission || row.upstream_id !== null) return false;
+  private async settleVerifiedZeroBillFailure(
+    client: PoolClient,
+    row: JobRow,
+    options: { requireNoUpstreamId?: boolean } = {},
+  ): Promise<boolean> {
+    if (!row.fee_admission) return false;
+    if (options.requireNoUpstreamId && row.upstream_id !== null) return false;
     const relief = await this.commercialHooks?.agedCostRelief?.hasRelief(
       client,
       row.workspace_id,
@@ -5495,8 +5500,10 @@ export class Engine {
       attemptStartedAtMs?: number | null;
       /** Internal worker provenance, distinct from actual provider usage evidence. */
       unverifiedSubmissionRejection?: boolean;
-      /** Internal worker provenance: adapter proved pre-acceptance zero-bill rejection. */
-      verifiedZeroBillRejection?: boolean;
+      /** Internal worker provenance: adapter proved $0 upstream charge on this failed attempt. */
+      verifiedZeroBillFailure?: boolean;
+      /** Internal worker provenance: require upstream_id IS NULL (pre-acceptance rejection). */
+      requireNoUpstreamIdForZeroBill?: boolean;
     },
     authority?: { operatorId: string },
   ): Promise<Job> {
@@ -5700,6 +5707,20 @@ export class Engine {
           if (
             result.status === row.status &&
             (await this.settleFeeObservation(client, row, result, reconciliation, authority))
+          ) {
+            const refreshed = await client.query<JobRow>('SELECT * FROM mr_jobs WHERE id=$1', [id]);
+            return job(refreshed.rows[0]!);
+          }
+          if (
+            !reconciliation &&
+            expectedAttempt?.verifiedZeroBillFailure === true &&
+            row.status === 'failed' &&
+            result.status === 'failed' &&
+            result.billedCostMicros === 0 &&
+            (result.supplierCostMicros === undefined || result.supplierCostMicros === 0) &&
+            (await this.settleVerifiedZeroBillFailure(client, row, {
+              requireNoUpstreamId: expectedAttempt.requireNoUpstreamIdForZeroBill,
+            }))
           ) {
             const refreshed = await client.query<JobRow>('SELECT * FROM mr_jobs WHERE id=$1', [id]);
             return job(refreshed.rows[0]!);
@@ -5958,11 +5979,14 @@ export class Engine {
         if (
           !feeSettled &&
           !reconciliation &&
-          expectedAttempt?.verifiedZeroBillRejection === true &&
+          expectedAttempt?.verifiedZeroBillFailure === true &&
           status === 'failed' &&
-          result.billedCostMicros === 0
+          result.billedCostMicros === 0 &&
+          (result.supplierCostMicros === undefined || result.supplierCostMicros === 0)
         ) {
-          feeSettled = await this.settleVerifiedZeroBillRejection(client, row);
+          feeSettled = await this.settleVerifiedZeroBillFailure(client, row, {
+            requireNoUpstreamId: expectedAttempt.requireNoUpstreamIdForZeroBill,
+          });
         }
         if (
           !feeSettled &&
@@ -7107,14 +7131,25 @@ export class Engine {
     const adapter = adapters.find((value) => value.id === row.route_snapshot.adapter);
     if (!adapter) {
       if (isSubmit)
-        await this.applyProviderResult(row.workspace_id, row.id, {
-          status: 'failed',
-          failureCategory: 'invalid',
-          structuredError: jobError('credentials_unavailable'),
-          error:
-            'Credentials or adapter unavailable before submission; no provider request was sent.',
-          billedCostMicros: 0,
-        });
+        await this.applyProviderResult(
+          row.workspace_id,
+          row.id,
+          {
+            status: 'failed',
+            failureCategory: 'invalid',
+            structuredError: jobError('credentials_unavailable'),
+            error:
+              'Credentials or adapter unavailable before submission; no provider request was sent.',
+            billedCostMicros: 0,
+            verifiedZeroBill: true,
+          },
+          undefined,
+          {
+            ...this.resultAttempt(row),
+            verifiedZeroBillFailure: true,
+            requireNoUpstreamIdForZeroBill: true,
+          },
+        );
       else if (!(
         row.status === 'succeeded' &&
         row.billing_poll_pending &&
@@ -7331,7 +7366,12 @@ export class Engine {
             row.id,
             submitted.immediateResult,
             undefined,
-            this.resultAttempt(row),
+            {
+              ...this.resultAttempt(row),
+              verifiedZeroBillFailure:
+                submitted.immediateResult.status === 'failed' &&
+                submitted.immediateResult.verifiedZeroBill === true,
+            },
           );
           if (
             existingAssetEntries.length ||
@@ -7467,8 +7507,9 @@ export class Engine {
             ...this.resultAttempt(row),
             unverifiedSubmissionRejection:
               error instanceof SubmissionRejected && error.verifiedZeroBill !== true,
-            verifiedZeroBillRejection:
+            verifiedZeroBillFailure:
               error instanceof SubmissionRejected && error.verifiedZeroBill === true,
+            requireNoUpstreamIdForZeroBill: true,
           },
         );
       }
@@ -7558,6 +7599,7 @@ export class Engine {
           ...this.resultAttempt(row),
           leaseUntil: row.lease_until,
           attemptStartedAtMs,
+          verifiedZeroBillFailure: result.status === 'failed' && result.verifiedZeroBill === true,
         });
         if (result.status !== 'unknown' && terminal.has(result.status)) {
           const fresh = await this.privateJobRow(row.workspace_id, row.id);

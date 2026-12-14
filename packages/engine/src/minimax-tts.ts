@@ -130,6 +130,7 @@ export function createMiniMaxTtsAdapter(
             structuredError: classified.structuredError,
             error: classified.error,
             billedCostMicros: confirmedZeroBill ? 0 : null,
+            ...(confirmedZeroBill ? { verifiedZeroBill: true } : {}),
           },
         };
       }

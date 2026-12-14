@@ -469,6 +469,7 @@ export function createReplicateAdapter(
           structuredError: classified.structuredError,
           error: classified.error,
           billedCostMicros: confirmedZeroBill ? 0 : null,
+          ...(confirmedZeroBill ? { verifiedZeroBill: true } : {}),
           ...(timings ? { timings } : {}),
         };
       }

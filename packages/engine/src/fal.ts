@@ -1317,6 +1317,7 @@ export function createFalAdapter(
     supplierCostMicros?: number | null;
     retryAfterMs?: number;
     costEvidence?: AdapterCostEvidence;
+    verifiedZeroBill?: boolean;
   }> {
     const billingKey = env.FAL_BILLING_KEY?.trim();
     if (!billingKey) return { billedCostMicros: null };
@@ -1367,6 +1368,7 @@ export function createFalAdapter(
         return {
           billedCostMicros: 0,
           supplierCostMicros: 0,
+          verifiedZeroBill: true,
           ...(costEvidence ? { costEvidence } : {}),
         };
       }

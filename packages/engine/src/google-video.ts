@@ -287,6 +287,7 @@ export function createGoogleVideoAdapter(
           structuredError: classified.structuredError,
           error: classified.error,
           billedCostMicros,
+          ...(billedCostMicros === 0 ? { verifiedZeroBill: true } : {}),
         };
       }
       if (body.status !== 'completed') throw new Error('Unrecognized Omni interaction status.');

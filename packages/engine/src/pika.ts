@@ -1067,12 +1067,14 @@ export function createPikaAdapter(
         };
       if (body.status === 'failed') {
         const classified = classifyProviderErrorBody(body);
+        const settled = settleCost(false);
         return {
           status: 'failed',
           failureCategory: classified.failureCategory,
           structuredError: classified.structuredError,
           error: classified.error,
-          ...settleCost(false),
+          ...settled,
+          ...(settled.billedCostMicros === 0 ? { verifiedZeroBill: true } : {}),
           ...retry,
         };
       }

@@ -619,6 +619,7 @@ export function createBytePlusVideoAdapter(
           structuredError: classified.structuredError,
           error: classified.error,
           billedCostMicros: confirmedZeroBill ? 0 : null,
+          ...(confirmedZeroBill ? { verifiedZeroBill: true } : {}),
         };
       }
       const content = providerObject(body.content);

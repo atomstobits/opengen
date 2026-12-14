@@ -586,7 +586,12 @@ export function createKlingAdapter(
           failureCategory: classified.failureCategory,
           structuredError: classified.structuredError,
           error: classified.error,
-          ...(confirmedZeroBill ? { billedCostMicros: 0 } : cost),
+          ...(confirmedZeroBill
+            ? { billedCostMicros: 0, verifiedZeroBill: true }
+            : {
+                ...cost,
+                ...(cost.billedCostMicros === 0 ? { verifiedZeroBill: true } : {}),
+              }),
         };
       }
       if (task.status !== 'succeeded')

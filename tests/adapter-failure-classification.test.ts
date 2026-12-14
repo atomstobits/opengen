@@ -753,6 +753,43 @@ describe('Flagship adapters: failure classification, leak-free structuredError, 
       failureCategory: 'policy',
       billedCostMicros: null,
     });
+
+    const openaiCtx = routeContext('openai', 'gpt-image-2.5-flare', {
+      operation: 'text-to-image',
+      input: { resolution: '1K', aspectRatio: '1:1' },
+    });
+    const openaiSvgUsageErr = await createOpenAIAdapter({
+      env: { OPENAI_API_KEY: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () =>
+        jsonResponse({
+          error: { code: 'internal_error', message: `Transient failure ${SECRET_SENTINEL}` },
+          svg_usage: { output_tokens: 500 },
+        }),
+    }).submit(openaiCtx);
+    expect(openaiSvgUsageErr.immediateResult).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      billedCostMicros: null,
+    });
+    expect(openaiSvgUsageErr.immediateResult?.verifiedZeroBill).toBeUndefined();
+    assertNoLeak(openaiSvgUsageErr);
+
+    const openaiCleanZeroErr = await createOpenAIAdapter({
+      env: { OPENAI_API_KEY: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () =>
+        jsonResponse({
+          error: { code: 'content_policy_violation', message: SECRET_SENTINEL },
+        }),
+    }).submit(openaiCtx);
+    expect(openaiCleanZeroErr.immediateResult).toMatchObject({
+      status: 'failed',
+      failureCategory: 'policy',
+      billedCostMicros: 0,
+      verifiedZeroBill: true,
+    });
+    assertNoLeak(openaiCleanZeroErr);
   });
 
   it('pika classifies failures, settles 0 on settled/released billing, and keeps pending billing null with retryAfterMs', async () => {
@@ -2087,6 +2124,290 @@ describe('Engine integration: SubmissionRejected structuredError, verifiedZeroBi
         reservedMicros: 0,
       });
       expect(fallbackSubmits).toBe(0);
+    } finally {
+      await engine.close();
+      await pg.close();
+    }
+  }, 30_000);
+
+  it('settles adapter-proven verifiedZeroBill poll, immediate, and deferred-billing failures under fee_admission while holding unverified results', async () => {
+    const pg = new PGlite();
+    const pool = createSerializedPglitePool(pg);
+    const storage = privateStorageFixture();
+
+    const byteplusVideoAdapter = createBytePlusVideoAdapter({
+      env: { BYTEPLUS_API_KEY: 'fixture' },
+      fetch: async (input) => {
+        const parsed = new URL(String(input));
+        if (
+          parsed.hostname === 'ark.ap-southeast.bytepluses.com' &&
+          parsed.pathname.endsWith('/tasks')
+        ) {
+          return jsonResponse({ id: 'cgt-fee-poll-zero-1' });
+        }
+        return jsonResponse({
+          id: 'cgt-fee-poll-zero-1',
+          status: 'failed',
+          error: {
+            code: 'InputTextSensitiveContentDetected',
+            message: `Blocked ${SECRET_SENTINEL}`,
+          },
+          usage: { completion_tokens: 0, total_tokens: 0 },
+        });
+      },
+    });
+
+    const openaiImageAdapter = createOpenAIAdapter({
+      env: { OPENAI_API_KEY: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () =>
+        jsonResponse({
+          error: {
+            code: 'content_policy_violation',
+            message: `Blocked ${SECRET_SENTINEL}`,
+          },
+        }),
+    });
+
+    let deferredPollCount = 0;
+    const deferredAdapter: ProviderAdapter = {
+      id: 'pika',
+      isConfigured: (route) => route.adapter === 'pika',
+      submit: async () => ({ upstreamId: 'pika-deferred-1' }),
+      poll: async () => {
+        deferredPollCount += 1;
+        if (deferredPollCount === 1) {
+          return {
+            status: 'failed',
+            failureCategory: 'policy',
+            billedCostMicros: null,
+            retryAfterMs: 15_000,
+          };
+        }
+        return {
+          status: 'failed',
+          failureCategory: 'policy',
+          billedCostMicros: 0,
+          verifiedZeroBill: true,
+        };
+      },
+    };
+
+    const unverifiedAdapter: ProviderAdapter = {
+      id: 'replicate',
+      isConfigured: (route) => route.adapter === 'replicate',
+      submit: async () => ({ upstreamId: 'rep-unverified-1' }),
+      poll: async () => ({
+        status: 'failed',
+        failureCategory: 'technical',
+        billedCostMicros: 0, // intentionally missing verifiedZeroBill: true!
+      }),
+    };
+
+    const engine = createEngine({
+      pool,
+      vaultKey: 'ee'.repeat(32),
+      storage,
+      adapters: [byteplusVideoAdapter, openaiImageAdapter, deferredAdapter, unverifiedAdapter],
+      commercialHooks: createFeeHooks(500),
+      migrationProvider: async () => [
+        ...(await loadCoreMigrations()),
+        {
+          name: '999-test-fee-columns-and-constraints.sql',
+          sql: `
+            ALTER TABLE mr_jobs
+              ADD COLUMN IF NOT EXISTS fee_admission jsonb,
+              ADD COLUMN IF NOT EXISTS fee_settlement jsonb,
+              ADD COLUMN IF NOT EXISTS fee_cost_evidence jsonb,
+              ADD CONSTRAINT mr_jobs_fee_settlement_shape CHECK (
+                fee_settlement IS NULL OR (
+                  fee_admission IS NOT NULL
+                  AND settled_micros IS NOT NULL
+                  AND jsonb_typeof(fee_settlement) = 'object'
+                  AND fee_settlement ? 'customerTotalMicros'
+                  AND fee_settlement->'customerTotalMicros' = to_jsonb(settled_micros)
+                  AND settled_micros BETWEEN 0 AND reserved_micros
+                  AND fee_settlement->>'costStatus' IN ('verified', 'published-tariff', 'no-upstream-charge')
+                ) IS TRUE
+              ),
+              ADD CONSTRAINT mr_jobs_fee_evidence_shape CHECK (
+                (
+                  (fee_cost_evidence IS NOT NULL)
+                  = (COALESCE(fee_settlement->>'costStatus', '') IN ('verified', 'published-tariff'))
+                )
+                AND (fee_cost_evidence IS NULL OR jsonb_typeof(fee_cost_evidence) = 'object')
+              );
+          `,
+        },
+      ],
+      pollIntervalMs: 0,
+    });
+
+    try {
+      await engine.initialize();
+      const ws = `ws-fee-adapter-zero-${randomUUID().slice(0, 8)}`;
+      const openingMicros = 30_000_000;
+      await engine.ensureWorkspace(ws, openingMicros);
+
+      // 1. BytePlus Video poll failure (verifiedZeroBill=true, no costEvidence) -> settles at 0!
+      const bpVideoRoute = catalog.routes.find(
+        (r) =>
+          r.adapter === 'byteplus' &&
+          r.modelId === 'bytedance/seedance-2.5' &&
+          r.operations.includes('text-to-video'),
+      )!;
+      const pollJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'fee-adapter-poll-zero',
+        input: {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'text-to-video',
+          routeId: bpVideoRoute.id,
+          routing: { fallback: false },
+          input: { prompt: 'Ocean.', resolution: '720p', duration: 5, aspectRatio: '16:9' },
+        },
+      });
+      await engine.workOnce(); // submit -> running
+      await engine.workOnce(); // poll -> failed with verifiedZeroBill=true -> settles at 0
+      const pollFinal = await engine.getJob(ws, pollJob.id);
+      expect(pollFinal).toMatchObject({
+        status: 'failed',
+        settledMicros: 0,
+        structuredError: { code: 'provider_policy_rejected' },
+        billing: {
+          costStatus: 'no-upstream-charge',
+          providerCostMicros: 0,
+          collectedFeeMicros: 0,
+          customerTotalMicros: 0,
+        },
+      });
+      assertNoLeak(pollFinal);
+      expect(await engine.getBalance(ws)).toMatchObject({
+        availableMicros: openingMicros,
+        reservedMicros: 0,
+      });
+
+      // 2. OpenAI Image immediate failure (verifiedZeroBill=true) -> settles at 0!
+      const openaiImgRoute = catalog.routes.find(
+        (r) => r.adapter === 'openai' && r.operations.includes('text-to-image'),
+      )!;
+      const immediateJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'fee-adapter-immediate-zero',
+        input: {
+          modelId: openaiImgRoute.modelId,
+          operation: 'text-to-image',
+          routeId: openaiImgRoute.id,
+          routing: { fallback: false },
+          input: { prompt: 'Ocean.', resolution: '1K', aspectRatio: '1:1' },
+        },
+      });
+      await engine.workOnce(); // submit -> immediateResult failed with verifiedZeroBill=true -> settles at 0
+      const immediateFinal = await engine.getJob(ws, immediateJob.id);
+      expect(immediateFinal).toMatchObject({
+        status: 'failed',
+        settledMicros: 0,
+        structuredError: { code: 'provider_policy_rejected' },
+        billing: {
+          costStatus: 'no-upstream-charge',
+          providerCostMicros: 0,
+          collectedFeeMicros: 0,
+          customerTotalMicros: 0,
+        },
+      });
+      assertNoLeak(immediateFinal);
+      expect(await engine.getBalance(ws)).toMatchObject({
+        availableMicros: openingMicros,
+        reservedMicros: 0,
+      });
+
+      // 3. Deferred billing poll failure -> initially held, then settled at 0 on second poll!
+      const pikaRoute = catalog.routes.find(
+        (r) =>
+          r.adapter === 'pika' &&
+          r.operations.includes('text-to-video') &&
+          resolveRouteUpstreamModelId(r, 'text-to-video') === 'pika/pika-h3-flex/text-to-video',
+      )!;
+      const deferredJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'fee-adapter-deferred-zero',
+        input: {
+          modelId: pikaRoute.modelId,
+          operation: 'text-to-video',
+          routeId: pikaRoute.id,
+          routing: { fallback: false },
+          input: { prompt: 'Ocean.', resolution: '768p', duration: 5, aspectRatio: '16:9' },
+        },
+      });
+      await engine.workOnce(); // submit -> running
+      await engine.workOnce(); // poll 1 -> failed, billedCostMicros: null, retryAfterMs: 15_000
+      const deferredPending = await engine.getJob(ws, deferredJob.id);
+      expect(deferredPending).toMatchObject({
+        status: 'failed',
+        settledMicros: null,
+        billing: { costStatus: 'pending' },
+      });
+      await pool.query(
+        "UPDATE mr_jobs SET next_poll_at=clock_timestamp()-interval '1 second' WHERE id=$1",
+        [deferredJob.id],
+      );
+      await engine.workOnce(); // poll 2 -> verifiedZeroBill=true -> settles at 0
+      const deferredFinal = await engine.getJob(ws, deferredJob.id);
+      expect(deferredFinal).toMatchObject({
+        status: 'failed',
+        settledMicros: 0,
+        billing: {
+          costStatus: 'no-upstream-charge',
+          providerCostMicros: 0,
+          collectedFeeMicros: 0,
+          customerTotalMicros: 0,
+        },
+      });
+      expect(await engine.getBalance(ws)).toMatchObject({
+        availableMicros: openingMicros,
+        reservedMicros: 0,
+      });
+
+      // 4. Bare billedCostMicros: 0 WITHOUT verifiedZeroBill: true (and external applyProviderResult) MUST stay held!
+      const repRoute = catalog.routes.find(
+        (r) =>
+          r.adapter === 'replicate' &&
+          r.modelId === 'bytedance/seedance-2.5' &&
+          r.operations.includes('text-to-video'),
+      )!;
+      const unverifiedJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'fee-adapter-unverified-zero',
+        input: {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'text-to-video',
+          routeId: repRoute.id,
+          routing: { fallback: false },
+          input: { prompt: 'Ocean.', resolution: '720p', duration: 5, aspectRatio: '16:9' },
+        },
+      });
+      await engine.workOnce(); // submit -> running
+      await engine.workOnce(); // poll -> bare billedCostMicros: 0 without verifiedZeroBill
+      expect(await engine.getJob(ws, unverifiedJob.id)).toMatchObject({
+        status: 'failed',
+        settledMicros: null,
+        billing: { costStatus: 'pending' },
+      });
+      // Even a direct external applyProviderResult with verifiedZeroBill: true MUST NOT settle without internal worker provenance!
+      await engine.applyProviderResult(ws, unverifiedJob.id, {
+        status: 'failed',
+        billedCostMicros: 0,
+        verifiedZeroBill: true,
+      });
+      expect(await engine.getJob(ws, unverifiedJob.id)).toMatchObject({
+        status: 'failed',
+        settledMicros: null,
+        billing: { costStatus: 'pending' },
+      });
+      expect(await engine.getBalance(ws)).toMatchObject({
+        availableMicros: openingMicros - unverifiedJob.reservedMicros,
+        reservedMicros: unverifiedJob.reservedMicros,
+      });
     } finally {
       await engine.close();
       await pg.close();

@@ -359,6 +359,7 @@ export function createGoogleImageAdapter(
           structuredError: classified.structuredError,
           error: classified.error,
           billedCostMicros,
+          ...(billedCostMicros === 0 ? { verifiedZeroBill: true } : {}),
         };
       }
       if (body.status !== 'completed') throw new Error('Unrecognized Google interaction status.');

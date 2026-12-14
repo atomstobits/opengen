@@ -914,6 +914,7 @@ export function createRunwayAdapter(
           structuredError: classified.structuredError,
           error: classified.error,
           billedCostMicros: confirmedPreComputeZero ? 0 : null,
+          ...(confirmedPreComputeZero ? { verifiedZeroBill: true } : {}),
         };
       }
       const isTts = RUNWAY_TTS_MODELS.has(context.route.upstreamModelId);

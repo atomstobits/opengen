@@ -429,15 +429,18 @@ export function createOpenAIAdapter(
         const classified = classifyProviderErrorBody({ error: topError });
         const observedCost = observedOpenAICostMicros(body);
         const hasImages = hasNonEmptyOrMalformedArray(body.data);
+        const hasSvgUsage = body.svg_usage !== undefined && body.svg_usage !== null;
         const hasUsage = hasNonZeroUsage(body.usage, [
           'input_tokens',
           'output_tokens',
           'total_tokens',
+          'input_tokens_details',
+          'output_tokens_details',
         ]);
         const billedCostMicros =
           observedCost !== null
             ? observedCost
-            : classified.failureCategory !== 'unknown' && !hasImages && !hasUsage
+            : classified.failureCategory !== 'unknown' && !hasImages && !hasSvgUsage && !hasUsage
               ? 0
               : null;
         return {
@@ -447,6 +450,7 @@ export function createOpenAIAdapter(
             structuredError: classified.structuredError,
             error: classified.error,
             billedCostMicros,
+            ...(billedCostMicros === 0 ? { verifiedZeroBill: true } : {}),
           },
         };
       }

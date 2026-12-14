@@ -383,7 +383,12 @@ export function createBflAdapter(
           failureCategory: 'policy',
           structuredError,
           error: structuredError.message,
-          ...(confirmedPreComputeZero ? { billedCostMicros: 0 } : cost),
+          ...(confirmedPreComputeZero
+            ? { billedCostMicros: 0, verifiedZeroBill: true }
+            : {
+                ...cost,
+                ...(cost.billedCostMicros === 0 ? { verifiedZeroBill: true } : {}),
+              }),
         };
       }
       if (status === 'Error' || status === 'No Card Generated') {
@@ -394,12 +399,14 @@ export function createBflAdapter(
           classified.failureCategory === 'unknown'
             ? providerFailureError('technical', 'internal_error')
             : classified.structuredError;
+        const cost = settleCost(false);
         return {
           status: 'failed',
           failureCategory,
           structuredError,
           error: structuredError.message,
-          ...settleCost(false),
+          ...cost,
+          ...(cost.billedCostMicros === 0 ? { verifiedZeroBill: true } : {}),
         };
       }
       if (status !== 'Ready')

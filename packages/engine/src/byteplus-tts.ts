@@ -248,6 +248,7 @@ export function createBytePlusTtsAdapter(
               structuredError: classified.structuredError,
               error: classified.error,
               billedCostMicros: confirmedZeroBill ? 0 : null,
+              ...(confirmedZeroBill ? { verifiedZeroBill: true } : {}),
             },
           };
         } else if (parsed.event === 'final') {

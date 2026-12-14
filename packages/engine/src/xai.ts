@@ -383,12 +383,14 @@ export function createXaiAdapter(
       };
       if (body.status === 'failed') {
         const classified = classifyProviderErrorBody(body);
+        const settled = settleCost(false);
         return {
           status: 'failed',
           failureCategory: classified.failureCategory,
           structuredError: classified.structuredError,
           error: classified.error,
-          ...settleCost(false),
+          ...settled,
+          ...(settled.billedCostMicros === 0 ? { verifiedZeroBill: true } : {}),
         };
       }
       if (body.status !== 'done') throw new Error('Unrecognized xAI generation status.');
@@ -399,12 +401,14 @@ export function createXaiAdapter(
         : providerObject(body.video);
       if (asset.respect_moderation === false || body.respect_moderation === false) {
         const structuredError = providerFailureError('policy', 'output_moderated');
+        const settled = settleCost(false);
         return {
           status: 'failed',
           failureCategory: 'policy',
           structuredError,
           error: structuredError.message,
-          ...settleCost(false),
+          ...settled,
+          ...(settled.billedCostMicros === 0 ? { verifiedZeroBill: true } : {}),
         };
       }
       if (typeof asset.url !== 'string' || !isPublicHttpsAssetUrl(asset.url))

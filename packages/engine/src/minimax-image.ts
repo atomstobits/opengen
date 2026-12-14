@@ -296,6 +296,7 @@ export function createMiniMaxImageAdapter(
             structuredError: classified.structuredError,
             error: classified.error,
             billedCostMicros,
+            ...(billedCostMicros === 0 ? { verifiedZeroBill: true } : {}),
           },
         };
       }
@@ -316,17 +317,19 @@ export function createMiniMaxImageAdapter(
           firstErr.failureCategory === 'policy'
             ? firstErr.structuredError
             : providerFailureError('policy', 'output_moderated');
+        const observedItemErrorCost = observedMiniMaxImageCostMicros(
+          body,
+          context.route.upstreamModelId,
+          0,
+        );
         return {
           immediateResult: {
             status: 'failed',
             failureCategory: 'policy',
             structuredError,
             error: structuredError.message,
-            billedCostMicros: observedMiniMaxImageCostMicros(
-              body,
-              context.route.upstreamModelId,
-              0,
-            ),
+            billedCostMicros: observedItemErrorCost,
+            ...(observedItemErrorCost === 0 ? { verifiedZeroBill: true } : {}),
           },
         };
       }

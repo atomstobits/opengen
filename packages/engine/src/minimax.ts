@@ -219,6 +219,7 @@ export function createMiniMaxAdapter(
           structuredError: classified.structuredError,
           error: classified.error,
           billedCostMicros: confirmedZeroBill ? 0 : null,
+          ...(confirmedZeroBill ? { verifiedZeroBill: true } : {}),
         };
       }
       const video = providerObject(task.content);

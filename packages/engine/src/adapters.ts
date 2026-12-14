@@ -95,6 +95,11 @@ export interface ProviderResult {
   supplierCostMicros?: number | null;
   /** Private typed observation from a trusted adapter. The engine checks the attempt binding. */
   costEvidence?: AdapterCostEvidence;
+  /**
+   * True ONLY when the adapter explicitly proves $0 upstream charge for a terminal failed attempt
+   * (e.g. documented unbilled failed task with zero usage and no outputs, or pre-compute rejection).
+   */
+  verifiedZeroBill?: boolean;
   /** Private provider-issued draft continuation token (e.g. fal Seedance 2.5 draft_id); never projected to public Job DTOs. */
   providerDraftId?: string | null;
 }
@@ -138,6 +143,7 @@ export interface ProviderAdapter {
     supplierCostMicros?: number | null;
     retryAfterMs?: number;
     costEvidence?: AdapterCostEvidence;
+    verifiedZeroBill?: boolean;
   }>;
 }
 
@@ -419,6 +425,7 @@ export function classifyAlibabaTaskFailure(
   structuredError: JobError;
   error: string;
   billedCostMicros: 0 | null;
+  verifiedZeroBill?: true;
 } {
   const rawCode =
     typeof output.code === 'string' && output.code.trim()
@@ -508,6 +515,7 @@ export function classifyAlibabaTaskFailure(
       structuredError,
       error: structuredError.message,
       billedCostMicros: 0,
+      verifiedZeroBill: true,
     };
   }
 
