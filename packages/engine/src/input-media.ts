@@ -1000,10 +1000,9 @@ function inspectMp4VideoDimensions(bytes: Buffer): { width: number; height: numb
 
   interface TrackDims {
     isVideo: boolean;
-    tkhdWidth: number | null;
-    tkhdHeight: number | null;
-    stsdWidth: number | null;
-    stsdHeight: number | null;
+    tkhdDims: { width: number; height: number } | null;
+    stsdDims: { width: number; height: number } | null;
+    stsdAmbiguous: boolean;
   }
 
   function walk(start: number, end: number, depth: number, track: TrackDims | null): boolean {
@@ -1033,27 +1032,39 @@ function inspectMp4VideoDimensions(bytes: Buffer): { width: number; height: numb
         }
         const child: TrackDims = {
           isVideo: false,
-          tkhdWidth: null,
-          tkhdHeight: null,
-          stsdWidth: null,
-          stsdHeight: null,
+          tkhdDims: null,
+          stsdDims: null,
+          stsdAmbiguous: false,
         };
         if (!walk(bodyStart, bodyEnd, depth + 1, child)) return false;
         if (child.isVideo) {
           videoTrackCount += 1;
-          const width = Math.max(child.tkhdWidth ?? 0, child.stsdWidth ?? 0);
-          const height = Math.max(child.tkhdHeight ?? 0, child.stsdHeight ?? 0);
-          if (
-            width <= 0 ||
-            height <= 0 ||
-            width > MAX_VIDEO_DIMENSION ||
-            height > MAX_VIDEO_DIMENSION
-          ) {
-            ambiguous = true;
-          } else if (resolved && (resolved.width !== width || resolved.height !== height)) {
+          if (child.stsdAmbiguous) {
             ambiguous = true;
           } else {
-            resolved = { width, height };
+            const pair =
+              child.stsdDims && child.tkhdDims
+                ? child.stsdDims.width * child.stsdDims.height >=
+                  child.tkhdDims.width * child.tkhdDims.height
+                  ? child.stsdDims
+                  : child.tkhdDims
+                : (child.stsdDims ?? child.tkhdDims);
+            if (
+              !pair ||
+              pair.width <= 0 ||
+              pair.height <= 0 ||
+              pair.width > MAX_VIDEO_DIMENSION ||
+              pair.height > MAX_VIDEO_DIMENSION
+            ) {
+              ambiguous = true;
+            } else if (
+              resolved &&
+              (resolved.width !== pair.width || resolved.height !== pair.height)
+            ) {
+              ambiguous = true;
+            } else {
+              resolved = pair;
+            }
           }
         }
       } else if (type === 'hdlr' && track && bodyEnd - bodyStart >= 12) {
@@ -1074,8 +1085,7 @@ function inspectMp4VideoDimensions(bytes: Buffer): { width: number; height: numb
         const w = Math.ceil(rawW / 65_536);
         const h = Math.ceil(rawH / 65_536);
         if (w > 0 && h > 0 && w <= MAX_VIDEO_DIMENSION && h <= MAX_VIDEO_DIMENSION) {
-          track.tkhdWidth = w;
-          track.tkhdHeight = h;
+          track.tkhdDims = { width: w, height: h };
         }
       } else if (type === 'stsd' && track && bodyEnd - bodyStart >= 16) {
         const entryCount = bytes.readUInt32BE(bodyStart + 4);
@@ -1088,8 +1098,11 @@ function inspectMp4VideoDimensions(bytes: Buffer): { width: number; height: numb
             const w = bytes.readUInt16BE(pos + 32);
             const h = bytes.readUInt16BE(pos + 34);
             if (w > 0 && h > 0 && w <= MAX_VIDEO_DIMENSION && h <= MAX_VIDEO_DIMENSION) {
-              track.stsdWidth = Math.max(track.stsdWidth ?? 0, w);
-              track.stsdHeight = Math.max(track.stsdHeight ?? 0, h);
+              if (track.stsdDims && (track.stsdDims.width !== w || track.stsdDims.height !== h)) {
+                track.stsdAmbiguous = true;
+              } else {
+                track.stsdDims = { width: w, height: h };
+              }
             }
           }
           pos += entrySize;

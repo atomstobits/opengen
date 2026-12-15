@@ -287,8 +287,8 @@ function routeSupportsField(
       canonical === 'bytedance/seedance-2.5' &&
       route.adapter === 'runway' &&
       (operation === 'video-edit' || operation === 'video-extend') &&
-      ((args.draft === true && args.resolution === '480p') ||
-        (Boolean(args.draftJobId) && args.resolution === '1080p'))
+      ((args.draft === true && !args.draftJobId && args.resolution === '480p') ||
+        (Boolean(args.draftJobId) && args.draft !== true && args.resolution === '1080p'))
     ) {
       return true;
     }

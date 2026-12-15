@@ -1690,12 +1690,31 @@ export class Engine {
             [row.id],
           );
         } else {
-          await this.trySettleVerifiedDeliveryListedPrice(
+          const settled = await this.trySettleVerifiedDeliveryListedPrice(
             client,
             row,
             result.deliveryStatus,
             row.billing_poll_pending || deferredBilling !== 'disabled',
           );
+          if (
+            !settled &&
+            !row.billing_poll_pending &&
+            !row.fee_admission &&
+            (row.input.billing ?? 'managed') === 'managed' &&
+            deferredBilling === 'disabled' &&
+            row.upstream_id &&
+            isListedPriceFallbackRoute(row.route_snapshot, row.deployment_snapshot) &&
+            !(await this.commercialHooks?.agedCostRelief?.hasRelief(
+              client,
+              row.workspace_id,
+              row.id,
+            ))
+          ) {
+            await client.query(
+              "UPDATE mr_jobs SET billing_poll_pending=true,next_poll_at=now()+interval '30 seconds',updated_at=now() WHERE id=$1",
+              [row.id],
+            );
+          }
         }
       }
     });
@@ -2861,16 +2880,46 @@ export class Engine {
           effectiveInput.input.draftJobId,
         )
       : undefined;
+    const isRunwaySeedance25Route = (routeId: string) => {
+      const route = this.catalog.routes.find((entry) => entry.id === routeId);
+      return Boolean(
+        route &&
+        route.adapter === 'runway' &&
+        (route.upstreamModelId === 'seedance2_5' || route.upstreamModelId === 'seedance2_5_flash'),
+      );
+    };
+    const hasUnmeasuredOwnedDraftInputVideo =
+      billingMode !== 'byok' &&
+      Boolean(effectiveInput.input.draftJobId) &&
+      typeof resolvedEstimateDraftHints?.draftInputVideoReservationSeconds === 'number' &&
+      resolvedEstimateDraftHints.draftInputVideoReservationSeconds > 0 &&
+      (typeof resolvedEstimateDraftHints?.draftInputVideoSeconds !== 'number' ||
+        !Number.isFinite(resolvedEstimateDraftHints.draftInputVideoSeconds) ||
+        resolvedEstimateDraftHints.draftInputVideoSeconds < 0);
+    const estimateExecutableRouteIds = hasUnmeasuredOwnedDraftInputVideo
+      ? executableRouteIds.filter((routeId) => !isRunwaySeedance25Route(routeId))
+      : executableRouteIds;
     const estimateMediaHints: InputMediaHints | undefined =
       resolvedEstimateDraftHints && Object.keys(resolvedEstimateDraftHints).length > 0
         ? resolvedEstimateDraftHints
         : undefined;
     let plan = this.planGeneration(effectiveInput, {
-      executableRouteIds,
+      executableRouteIds: estimateExecutableRouteIds,
       ...(metrics ? { metrics } : {}),
       scopeInput: effectiveInput,
       ...(estimateMediaHints ? { inputMedia: estimateMediaHints } : {}),
     });
+    if (hasUnmeasuredOwnedDraftInputVideo) {
+      const draftBlockerReason =
+        'Managed Runway Seedance 2.5 draft finalization requires measured duration metadata for the source draft input videos.';
+      plan.candidates = plan.candidates.map((candidate) =>
+        isRunwaySeedance25Route(candidate.routeId) &&
+        executableRouteIds.includes(candidate.routeId) &&
+        candidate.reason === null
+          ? { ...candidate, executable: false, reason: draftBlockerReason }
+          : candidate,
+      );
+    }
     if (
       policyAllowed &&
       this.commercialHooks?.promotions &&
@@ -2881,7 +2930,7 @@ export class Engine {
         catalog: this.catalog,
         input: effectiveInput,
         plan,
-        executableRouteIds,
+        executableRouteIds: estimateExecutableRouteIds,
         workspaceId: principal.workspaceId,
       });
     }
@@ -2914,9 +2963,11 @@ export class Engine {
     ).length;
     if (policyAllowed && executableCandidateCount === 0) {
       blockers.push(
-        billingMode === 'byok'
-          ? 'No compatible route has a configured BYOK provider connection for this workspace.'
-          : 'No configured, compatible route with supported pricing can execute this request.',
+        hasUnmeasuredOwnedDraftInputVideo && executableRouteIds.some(isRunwaySeedance25Route)
+          ? 'Managed Runway Seedance 2.5 draft finalization requires measured duration metadata for the source draft input videos.'
+          : billingMode === 'byok'
+            ? 'No compatible route has a configured BYOK provider connection for this workspace.'
+            : 'No configured, compatible route with supported pricing can execute this request.',
       );
     }
     let sufficientBalance: boolean | null = null;
@@ -5312,14 +5363,27 @@ export class Engine {
             isOpaqueBillingRoute(row.route_snapshot) &&
             deferredBilling === 'disabled'
           ) {
-            await this.trySettleVerifiedDeliveryListedPrice(
+            const settled = await this.trySettleVerifiedDeliveryListedPrice(
               client,
               row,
               row.delivery_status,
               false,
             );
+            const keepRetry =
+              !settled &&
+              row.delivery_status === 'available' &&
+              row.route_snapshot.adapter === 'runway' &&
+              (row.route_snapshot.upstreamModelId === 'seedance2_5' ||
+                row.route_snapshot.upstreamModelId === 'seedance2_5_flash') &&
+              !(await this.commercialHooks?.agedCostRelief?.hasRelief(
+                client,
+                row.workspace_id,
+                row.id,
+              ));
             const refreshed = await client.query<JobRow>(
-              'UPDATE mr_jobs SET billing_poll_pending=false,lease_until=NULL,updated_at=now() WHERE id=$1 RETURNING *',
+              keepRetry
+                ? "UPDATE mr_jobs SET billing_poll_pending=true,lease_until=NULL,next_poll_at=now()+interval '30 seconds',updated_at=now() WHERE id=$1 RETURNING *"
+                : 'UPDATE mr_jobs SET billing_poll_pending=false,lease_until=NULL,updated_at=now() WHERE id=$1 RETURNING *',
               [row.id],
             );
             return job(refreshed.rows[0]!);
@@ -5402,14 +5466,27 @@ export class Engine {
           !result.retryAfterMs
         ) {
           if (deferredBilling === 'disabled') {
-            await this.trySettleVerifiedDeliveryListedPrice(
+            const settled = await this.trySettleVerifiedDeliveryListedPrice(
               client,
               row,
               row.delivery_status,
               false,
             );
+            const keepRetry =
+              !settled &&
+              row.delivery_status === 'available' &&
+              row.route_snapshot.adapter === 'runway' &&
+              (row.route_snapshot.upstreamModelId === 'seedance2_5' ||
+                row.route_snapshot.upstreamModelId === 'seedance2_5_flash') &&
+              !(await this.commercialHooks?.agedCostRelief?.hasRelief(
+                client,
+                row.workspace_id,
+                row.id,
+              ));
             const refreshed = await client.query<JobRow>(
-              'UPDATE mr_jobs SET billing_poll_pending=false,lease_until=NULL,updated_at=now() WHERE id=$1 RETURNING *',
+              keepRetry
+                ? "UPDATE mr_jobs SET billing_poll_pending=true,lease_until=NULL,next_poll_at=now()+interval '30 seconds',updated_at=now() WHERE id=$1 RETURNING *"
+                : 'UPDATE mr_jobs SET billing_poll_pending=false,lease_until=NULL,updated_at=now() WHERE id=$1 RETURNING *',
               [row.id],
             );
             return job(refreshed.rows[0]!);

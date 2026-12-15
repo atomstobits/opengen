@@ -1802,6 +1802,51 @@ describe('Seedance 2.5 review regressions (Pika auto ratio, draft prompt/audio, 
     ]);
     expect(inspectInputVideoDimensions(mp4, 'video/mp4')).toEqual({ width: 1280, height: 720 });
     expect(inspectInputVideoDimensions(Buffer.from('not-mp4'), 'video/mp4')).toBeNull();
+
+    // stsd sample descriptions keep width×height pairs together (identical pairs resolve; differing pairs return null)
+    const visualEntry = (w: number, h: number) => {
+      const e = Buffer.alloc(36);
+      e.writeUInt32BE(36, 0);
+      e.write('avc1', 4, 4, 'ascii');
+      e.writeUInt16BE(w, 32);
+      e.writeUInt16BE(h, 34);
+      return e;
+    };
+    const buildStsdMp4 = (entries: Buffer[]) => {
+      const stsdBody = Buffer.concat([
+        Buffer.from([0, 0, 0, 0, 0, 0, 0, entries.length]),
+        ...entries,
+      ]);
+      return Buffer.concat([
+        box('ftyp', Buffer.from('isom\x00\x00\x02\x00isom')),
+        box(
+          'moov',
+          box(
+            'trak',
+            box(
+              'mdia',
+              Buffer.concat([
+                box('hdlr', hdlrBody),
+                box('minf', box('stbl', box('stsd', stsdBody))),
+              ]),
+            ),
+          ),
+        ),
+        box('mdat', Buffer.from([1, 2, 3, 4])),
+      ]);
+    };
+    expect(
+      inspectInputVideoDimensions(
+        buildStsdMp4([visualEntry(1280, 720), visualEntry(1280, 720)]),
+        'video/mp4',
+      ),
+    ).toEqual({ width: 1280, height: 720 });
+    expect(
+      inspectInputVideoDimensions(
+        buildStsdMp4([visualEntry(1280, 720), visualEntry(720, 1280)]),
+        'video/mp4',
+      ),
+    ).toBeNull();
   });
 
   it('settles owned Runway Seedance 2.5 5s text-only draft finalization at $3.40 (not $30.60 ceiling) and 720p video-edit at 720p tariff', async () => {
@@ -2201,6 +2246,47 @@ describe('Seedance 2.5 review regressions (Pika auto ratio, draft prompt/audio, 
       },
     });
     expect(smartFragJob.routeId).toBe(PIKA_25);
+
+    // 10. Workspace estimate mirrors admission blocker when a completed Runway draft has an unmeasured input video
+    const unmeasuredDraftId = '00000000-0000-4000-8000-000000000077';
+    await pool.query(
+      `INSERT INTO mr_jobs(id,workspace_id,idempotency_key,request_hash,input,route_snapshot,deployment_snapshot,status,delivery_status,reserved_micros,provider_draft_id)
+       VALUES($1,$2,'unmeasured-draft','hash-ud',$3,$4,$5,'succeeded','available',1000000,'rw-ud-1')`,
+      [
+        unmeasuredDraftId,
+        wsId,
+        JSON.stringify({
+          modelId: 'bytedance/seedance-2.5',
+          routeId: RUNWAY_25,
+          operation: 'video-edit',
+          billing: 'managed',
+          input: {
+            prompt: 'Draft with unmeasured source video',
+            sourceVideo: { assetKey: uploadedFrag.assetKey },
+            resolution: '480p',
+            draft: true,
+            audio: false,
+          },
+        }),
+        JSON.stringify(catalog.routes.find((r) => r.id === RUNWAY_25)!),
+        JSON.stringify(catalog.deployments.find((d) => d.id === 'runway-undisclosed')!),
+      ],
+    );
+    const blockedEstimate = await engine.estimateGeneration(
+      {
+        modelId: 'bytedance/seedance-2.5',
+        routeId: RUNWAY_25,
+        operation: 'video-edit',
+        billing: 'managed',
+        input: { draftJobId: unmeasuredDraftId, resolution: '1080p' },
+      },
+      { workspaceId: wsId, keyId: 'k1', scopes: ['generate', 'read'] },
+    );
+    expect(blockedEstimate.selectedRouteId).toBeNull();
+    expect(blockedEstimate.workspaceEligibility.executableCandidateCount).toBe(0);
+    expect(blockedEstimate.workspaceEligibility.blockers.join(' ')).toMatch(
+      /measured duration metadata/i,
+    );
 
     await db.close();
   });
