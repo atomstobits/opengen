@@ -2630,6 +2630,82 @@ function replicateModelUrlsForRoute(route: Route): Array<{ operation?: Operation
   return urls;
 }
 
+function parseCatalogVideoInputRates(
+  route: Route,
+  expectedStandardRates: ReadonlyArray<TargetRateEntry>,
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  const texts = [
+    ...(route.publishedPricing?.conditions ?? []),
+    route.publishedPricing?.summary ?? '',
+  ];
+
+  // 1. Explicit resolution-tagged clauses (e.g. "separate video-input category: $0.4304 / output second at 480p, $0.9676 at 720p, and $4.60 at 4K",
+  //    or "With video input (reference_videos), output-second rates are $0.10 at 480p, $0.22 at 720p, $0.55 at 1080p and $1.25 at 4K.")
+  for (const text of texts) {
+    const match = text.match(
+      /(?:separate\s+video[- ]input\s+category|with\s+(?:reference\s+)?video\s+input)(?:[^.\n]|\.\d)*/i,
+    );
+    if (!match?.[0]) continue;
+    const videoSection = match[0];
+    for (const m of videoSection.matchAll(
+      /\$(\d+(?:\.\d+)?)\s*(?:\/\s*(?:output\s+)?second\s+)?at\s+(360p|480p|720p|768p|1080p|1440p|2160p|2k|4k)\b/gi,
+    )) {
+      const usd = Number(m[1]);
+      const tier = normalizeTierKey(m[2]!);
+      if (Number.isFinite(usd) && usd > 0 && out[tier] === undefined) {
+        out[tier] = usdToMicros(usd);
+      }
+    }
+  }
+  if (Object.keys(out).length > 0) return out;
+
+  // 2. Ordered slash-delimited clauses matching expected standard resolution order
+  //    (e.g. "(with video input: $0.094 / $0.141)" paired with ['720p', '1080p'])
+  const standardTiers = Array.from(
+    new Set(
+      expectedStandardRates.map((r) => normalizeTierKey(r.resolution)).filter((t) => Boolean(t)),
+    ),
+  );
+  if (standardTiers.length === 0) return out;
+
+  for (const text of texts) {
+    const m = text.match(
+      /with\s+(?:reference\s+)?video\s+input[^.$)]*?(?:\$\d+(?:\.\d+)?(?:\s*\/\s*\$\d+(?:\.\d+)?)+)/i,
+    );
+    if (!m?.[0]) continue;
+    const nums = parseUsdNumbers(m[0]);
+    if (nums.length === standardTiers.length) {
+      for (let i = 0; i < nums.length; i++) {
+        const usd = nums[i]!;
+        if (Number.isFinite(usd) && usd > 0) {
+          out[standardTiers[i]!] = usdToMicros(usd);
+        }
+      }
+      break;
+    }
+  }
+
+  return out;
+}
+
+function isReplicateVideoInputCriteria(criteria: Record<string, string>, variant: string): boolean {
+  if (
+    variant &&
+    !/(?:non_video_in|no[-_ ]?video|without[-_ ]?video|standard|default|text)/i.test(variant) &&
+    /(?:video_in|with[-_ ]?video|video[-_ ]?input|ref(?:erence)?[-_ ]?video)/i.test(variant)
+  ) {
+    return true;
+  }
+  for (const [key, val] of Object.entries(criteria)) {
+    if (!/video/i.test(key)) continue;
+    if (/^(?:true|yes|1|with|video_in)$/i.test(val) || /with[-_ ]?video|video[-_ ]?in/i.test(val)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isReplicateFlatMetricCompatible(
   expectedRates: ReadonlyArray<TargetRateEntry>,
   flatMetric: string | null,
@@ -3679,7 +3755,9 @@ export async function auditCatalogPricing(
           continue;
         }
         const expectedRepRates = collectExpectedExactRates(route, ep.operation);
+        const expectedVideoInRates = parseCatalogVideoInputRates(route, expectedRepRates);
         const liveRates: Record<string, number> = {};
+        const liveVideoInRates: Record<string, number> = {};
         if (
           extracted.flatPriceMicros !== null &&
           isReplicateFlatMetricCompatible(expectedRepRates, extracted.flatMetric)
@@ -3711,9 +3789,11 @@ export async function auditCatalogPricing(
             ''
           ).toLowerCase();
           const variantIsQuality = QUALITY_VARIANTS.has(variant);
+          const isVideoIn = isReplicateVideoInputCriteria(tier.criteria, variant);
           if (
             variant &&
             !variantIsQuality &&
+            !isVideoIn &&
             !/non_video_in|no[-_]?video|standard|default|text|without/i.test(variant)
           ) {
             continue;
@@ -3727,21 +3807,22 @@ export async function auditCatalogPricing(
             '';
           const qualityRaw = tier.criteria['quality'] ?? (variantIsQuality ? variant : '');
           if (hasTargetResKey && (resRaw === '' || resRaw === 'null')) {
-            nullResPriceMicros = tier.priceMicros;
+            if (!isVideoIn) nullResPriceMicros = tier.priceMicros;
             continue;
           }
+          const targetMap = isVideoIn ? liveVideoInRates : liveRates;
           if (resRaw) {
             const normRes = normalizeTierKey(resRaw);
             if (qualityRaw) {
-              liveRates[`${normRes}/${qualityRaw.toLowerCase()}`] = tier.priceMicros;
-              if (qualityRaw.toLowerCase() === 'low' && liveRates[normRes] === undefined) {
-                liveRates[normRes] = tier.priceMicros;
+              targetMap[`${normRes}/${qualityRaw.toLowerCase()}`] = tier.priceMicros;
+              if (qualityRaw.toLowerCase() === 'low' && targetMap[normRes] === undefined) {
+                targetMap[normRes] = tier.priceMicros;
               }
-            } else if (liveRates[normRes] === undefined) {
-              liveRates[normRes] = tier.priceMicros;
+            } else if (targetMap[normRes] === undefined) {
+              targetMap[normRes] = tier.priceMicros;
             }
           } else if (qualityRaw) {
-            liveRates[`*/${qualityRaw.toLowerCase()}`] = tier.priceMicros;
+            targetMap[`*/${qualityRaw.toLowerCase()}`] = tier.priceMicros;
           }
         }
         // Replicate video-edit endpoints that bill via target_resolution=null (e.g. xai/grok-imagine-video edit)
@@ -3756,6 +3837,42 @@ export async function auditCatalogPricing(
         });
         checkedRates += cmp.checked;
         findings.push(...cmp.findings);
+        for (const [tier, expectedMicros] of Object.entries(expectedVideoInRates)) {
+          const liveMicros = liveVideoInRates[tier];
+          const tierLabel = `${tier} (video input)`;
+          if (liveMicros === undefined) {
+            findings.push({
+              providerId,
+              routeId: route.id,
+              modelId: route.modelId,
+              ...(ep.operation ? { operation: ep.operation } : {}),
+              kind: 'parse-error',
+              severity: 'error',
+              tier: tierLabel,
+              catalogValue: formatMicrosUsd(expectedMicros),
+              liveValue: '(missing)',
+              sourceUrl: ep.url,
+              message: `Missing live Replicate video-input pricing evidence for tier "${tier}".`,
+            });
+            continue;
+          }
+          checkedRates += 1;
+          if (!approxEqualMicros(expectedMicros, liveMicros)) {
+            findings.push({
+              providerId,
+              routeId: route.id,
+              modelId: route.modelId,
+              ...(ep.operation ? { operation: ep.operation } : {}),
+              kind: 'rate-drift',
+              severity: 'drift',
+              tier: tierLabel,
+              catalogValue: formatMicrosUsd(expectedMicros),
+              liveValue: formatMicrosUsd(liveMicros),
+              sourceUrl: ep.url,
+              message: `Catalog video-input rate ${formatMicrosUsd(expectedMicros)} differs from live rate ${formatMicrosUsd(liveMicros)} at tier "${tier}".`,
+            });
+          }
+        }
         if (cmp.checked === 0 && cmp.findings.length === 0) {
           // Fallback for token/metric-only Replicate pages with no exact outputRates
           const liveDollars = extracted.tiers.map((t) => t.priceUsd);

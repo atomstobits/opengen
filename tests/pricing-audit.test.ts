@@ -1214,5 +1214,117 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
         liveValue: '(missing)',
       }),
     );
+
+    // 11. Replicate conditional video-input tiers are audited separately (drift and missing tiers caught)
+    const repSeedance25 = catalog.routes.find(
+      (r) => r.id === 'replicate-undisclosed/bytedance-seedance-2.5',
+    )!;
+    const repVideoInDriftHtml = `<script type="application/json">${JSON.stringify({
+      billingConfig: {
+        current_tiers: [
+          {
+            criteria: [
+              { title: 'model variant', value: 'non_video_in' },
+              { title: 'target resolution', value: '480p' },
+            ],
+            prices: [{ metric: 'video_output_duration_seconds', price: '$0.1028' }],
+          },
+          {
+            criteria: [
+              { title: 'model variant', value: 'non_video_in' },
+              { title: 'target resolution', value: '720p' },
+            ],
+            prices: [{ metric: 'video_output_duration_seconds', price: '$0.2312' }],
+          },
+          {
+            criteria: [
+              { title: 'model variant', value: 'video_in' },
+              { title: 'target resolution', value: '480p' },
+            ],
+            prices: [{ metric: 'video_output_duration_seconds', price: '$4.304' }],
+          },
+          {
+            criteria: [
+              { title: 'model variant', value: 'video_in' },
+              { title: 'target resolution', value: '720p' },
+            ],
+            prices: [{ metric: 'video_output_duration_seconds', price: '$9.676' }],
+          },
+          {
+            criteria: [
+              { title: 'model variant', value: 'video_in' },
+              { title: 'target resolution', value: '4k' },
+            ],
+            prices: [{ metric: 'video_output_duration_seconds', price: '$4.60' }],
+          },
+        ],
+      },
+    })}</script>`;
+    const repVideoInDrift = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [repSeedance25] },
+      providers: ['replicate'],
+      fetchImpl: async () =>
+        new Response(repVideoInDriftHtml, {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        }),
+    });
+    expect(repVideoInDrift.summary.driftedRoutes).toBe(1);
+    expect(repVideoInDrift.summary.driftCount).toBe(2);
+    expect(repVideoInDrift.routes[0]?.checkedRates).toBe(5);
+    expect(repVideoInDrift.findings).toContainEqual(
+      expect.objectContaining({
+        kind: 'rate-drift',
+        tier: '480p (video input)',
+        catalogValue: '$0.4304',
+        liveValue: '$4.304',
+      }),
+    );
+    expect(repVideoInDrift.findings).toContainEqual(
+      expect.objectContaining({
+        kind: 'rate-drift',
+        tier: '720p (video input)',
+        catalogValue: '$0.9676',
+        liveValue: '$9.676',
+      }),
+    );
+
+    const repVideoInMissingHtml = `<script type="application/json">${JSON.stringify({
+      billingConfig: {
+        current_tiers: [
+          {
+            criteria: [
+              { title: 'model variant', value: 'non_video_in' },
+              { title: 'target resolution', value: '480p' },
+            ],
+            prices: [{ metric: 'video_output_duration_seconds', price: '$0.1028' }],
+          },
+          {
+            criteria: [
+              { title: 'model variant', value: 'non_video_in' },
+              { title: 'target resolution', value: '720p' },
+            ],
+            prices: [{ metric: 'video_output_duration_seconds', price: '$0.2312' }],
+          },
+        ],
+      },
+    })}</script>`;
+    const repVideoInMissing = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [repSeedance25] },
+      providers: ['replicate'],
+      fetchImpl: async () =>
+        new Response(repVideoInMissingHtml, {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        }),
+    });
+    expect(repVideoInMissing.summary.errorRoutes).toBe(1);
+    expect(repVideoInMissing.findings).toContainEqual(
+      expect.objectContaining({
+        kind: 'parse-error',
+        tier: '480p (video input)',
+        liveValue: '(missing)',
+      }),
+    );
   });
 });
