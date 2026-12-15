@@ -155,8 +155,7 @@ test('home onboarding uses the configured public origin and the setup dialog kee
   const origin = new URL(
     process.env.OPENGEN_PUBLIC_URL ?? process.env.MEDIA_ROUTER_PUBLIC_URL ?? 'https://opengen.dev',
   ).origin;
-  await expect(card.locator('code')).toHaveText(`Set up OpenGen - ${origin}/llms.txt`);
-  // The home overlay intentionally hides its desktop setup button beside the hero card.
+  await expect(card.locator('code')).toHaveText(`Set up OpenGen MCP - ${origin}/llms.txt`);
   // An ordinary page exposes the shared compact dialog on both viewports.
   await page.goto('/docs/clients');
   const setupOrigin = new URL((await page.locator('link[rel=canonical]').getAttribute('href'))!)

@@ -8,7 +8,7 @@ import { usePathname } from 'next/navigation';
 import { webEditionClient } from '@opengen/web-edition/client';
 import { resolveAccountDisplay, UserAvatar } from './account-identity';
 import { RouteTryMenu } from './route-try-menu';
-import { AgentIcon, ProviderIcon } from './brand-icons';
+import { AgentIcon, ProviderIcon, McpIcon } from './brand-icons';
 import { usePublicOrigin } from './public-origin';
 import {
   buildLoginHref,
@@ -538,6 +538,11 @@ export function SiteHeader({
             >
               Models
             </AppLink>
+            {overlay && (
+              <a className="home-price-link" href="#compare">
+                Pricing
+              </a>
+            )}
             <AppLink
               className={active === 'playground' ? 'nav-playground nav-active' : 'nav-playground'}
               href="/playground"
@@ -555,14 +560,16 @@ export function SiteHeader({
             <button
               type="button"
               className={`header-action header-connect ${signedIn ? 'header-connect-compact' : ''}`}
-              aria-label="Connect an agent"
-              title="Connect an agent"
+              aria-label={overlay ? 'Connect agent' : 'Connect an agent'}
+              title={overlay ? 'Connect agent' : 'Connect an agent'}
               onClick={(event) => openSetup(event.currentTarget)}
             >
               <span className="header-connect-icon" aria-hidden="true">
-                <Icon name="spark" size={14} />
+                {overlay ? <McpIcon /> : <Icon name="spark" size={14} />}
               </span>
-              <span className="header-connect-full">Connect an agent</span>
+              <span className="header-connect-full">
+                {overlay ? 'Connect agent' : 'Connect an agent'}
+              </span>
               <span className="header-connect-short" aria-hidden="true">
                 Agent
               </span>
@@ -812,6 +819,11 @@ export function SiteHeader({
                 <AppLink href="/playground" onClick={closeMobileNav}>
                   Playground
                 </AppLink>
+                {overlay && (
+                  <a href="#compare" onClick={closeMobileNav}>
+                    Compare prices
+                  </a>
+                )}
                 {showPricing && (
                   <AppLink href="/pricing" onClick={closeMobileNav}>
                     Pricing
@@ -860,7 +872,7 @@ export function SiteHeader({
                   type="button"
                   onClick={() => openSetup(mobileNavRef.current?.querySelector('summary') ?? null)}
                 >
-                  Connect an agent
+                  {overlay ? 'Connect agent' : 'Connect an agent'}
                 </button>
               </div>
             </details>
@@ -1057,7 +1069,7 @@ export function HomeHero({
   const showSignupIngress = !signedIn && !checkingAuthority;
   const oidcDisabled = Boolean(headerSession?.session && !headerSession.session.oidcEnabled);
   const heroApiKeyHref = oidcDisabled ? '/app/keys' : buildLoginHref({ returnTo: '/app/keys' });
-  const setupPrompt = `Set up OpenGen - ${agentUrl ?? new URL('/llms.txt', publicOrigin).href}`;
+  const setupPrompt = `Set up OpenGen MCP - ${agentUrl ?? new URL('/llms.txt', publicOrigin).href}`;
   const [sequenceIndex, setSequenceIndex] = useState(0);
   const [progress, setProgress] = useState(0);
   const [modalOpen, setModalOpen] = useState(false);
@@ -1111,11 +1123,14 @@ export function HomeHero({
       <div className="hero-copy">
         <h1 id="home-title">
           <span className="hero-hl hero-hl--price">Cheapest</span> image, video &amp; audio <br />
-          API &amp; MCP. <span className="hero-hl hero-hl--payg">Pay as you go.</span>
+          MCP &amp; API. <span className="hero-hl hero-hl--payg">Pay as you go.</span>
         </h1>
         <p>
-          Compare official providers &amp; aggregators on pricing, speed, and reliability — no
-          subscription.
+          <span className="hero-desktop-copy">Compare official providers and aggregators.</span>{' '}
+          <span className="hero-mobile-copy">
+            <a href="#compare">Compare prices</a> across providers.
+          </span>{' '}
+          <span>Free to start, no subscription.</span>
         </p>
         <section className="hero-agent-setup" aria-labelledby="hero-agent-title">
           <div className="hero-agent-heading">
@@ -1140,9 +1155,11 @@ export function HomeHero({
           </div>
         </section>
         <div className="hero-setup-links">
-          <a href="/docs/clients/cli">CLI setup</a>
+          <a href="/docs/mcp">MCP setup</a>
           <a href="/docs/quickstart">API docs</a>
-          {hasComparisons && <a href="/models">Explore models</a>}
+          <a href="#compare">
+            Compare prices <span aria-hidden="true">↓</span>
+          </a>
         </div>
         <div className="hero-cta-row">
           {showSignupIngress && (
