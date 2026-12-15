@@ -1326,5 +1326,172 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
         liveValue: '(missing)',
       }),
     );
+
+    // 12. fal image-edit input-image surcharge drift and missing surcharge are caught independently
+    const falSeedream55 = catalog.routes.find(
+      (r) => r.id === 'fal-undisclosed/bytedance-seedream-5.5',
+    )!;
+    const falSurchargeDrift = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [falSeedream55] },
+      providers: ['fal'],
+      fetchImpl: async (u) => {
+        const isEdit = String(u).endsWith('/edit');
+        const ov = isEdit
+          ? 'Output image costs $0.03 at 1K, $0.03 at 1.5K, $0.0525 at 2K, plus $0.12 per input image.'
+          : 'Output image costs $0.03 at 1K, $0.03 at 1.5K, $0.0525 at 2K.';
+        const rsc = JSON.stringify({
+          pricingInfoOverride: ov,
+          deprecated: false,
+          removed: false,
+        });
+        return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        });
+      },
+    });
+    expect(falSurchargeDrift.summary.driftedRoutes).toBe(1);
+    expect(falSurchargeDrift.routes[0]?.checkedRates).toBe(7);
+    expect(falSurchargeDrift.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'image-edit',
+        kind: 'rate-drift',
+        tier: 'input-image surcharge',
+        catalogValue: '$0.012',
+        liveValue: '$0.12',
+      }),
+    );
+
+    const falSurchargeMissing = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [falSeedream55] },
+      providers: ['fal'],
+      fetchImpl: async () => {
+        const ov = 'Output image costs $0.03 at 1K, $0.03 at 1.5K, $0.0525 at 2K.';
+        const rsc = JSON.stringify({
+          pricingInfoOverride: ov,
+          deprecated: false,
+          removed: false,
+        });
+        return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        });
+      },
+    });
+    expect(falSurchargeMissing.summary.errorRoutes).toBe(1);
+    expect(falSurchargeMissing.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'image-edit',
+        kind: 'parse-error',
+        tier: 'input-image surcharge',
+        liveValue: '(missing)',
+      }),
+    );
+
+    // 13. Pika Seedance shared 480p/720p video-input price expands to BOTH 480p and 720p components
+    const pikaSeedance20 = catalog.routes.find(
+      (r) => r.id === 'pika-undisclosed/bytedance-seedance-2.0',
+    )!;
+    const pika720WithVideoDrift = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [pikaSeedance20] },
+      providers: ['pika'],
+      fetchImpl: async () =>
+        Response.json({
+          apis: [
+            {
+              api_id: pikaSeedance20.upstreamEndpoints!['text-to-video'],
+              display_pricing: {
+                components: [
+                  {
+                    role: 'output',
+                    name: 'video_output',
+                    unit: { type: 'video_output_token', quantity: 1_000_000 },
+                    price_tiers: [
+                      { spec: { resolution: '480p' }, micro_usd: 7_000_000 },
+                      { spec: { resolution: '720p' }, micro_usd: 7_000_000 },
+                      { spec: { resolution: '1080p' }, micro_usd: 7_700_000 },
+                      { spec: { resolution: '4k' }, micro_usd: 4_000_000 },
+                    ],
+                  },
+                ],
+              },
+            },
+            {
+              api_id: pikaSeedance20.upstreamEndpoints!['image-to-video'],
+              display_pricing: {
+                components: [
+                  {
+                    role: 'output',
+                    name: 'video_output',
+                    unit: { type: 'video_output_token', quantity: 1_000_000 },
+                    price_tiers: [
+                      { spec: { resolution: '480p' }, micro_usd: 7_000_000 },
+                      { spec: { resolution: '720p' }, micro_usd: 7_000_000 },
+                      { spec: { resolution: '1080p' }, micro_usd: 7_700_000 },
+                      { spec: { resolution: '4k' }, micro_usd: 4_000_000 },
+                    ],
+                  },
+                ],
+              },
+            },
+            {
+              api_id: pikaSeedance20.upstreamEndpoints!['reference-to-video'],
+              display_pricing: {
+                components: [
+                  {
+                    role: 'output',
+                    name: 'video_output',
+                    unit: { type: 'video_output_token', quantity: 1_000_000 },
+                    price_tiers: [
+                      {
+                        spec: { resolution: '480p', variant: 'no-video-input' },
+                        micro_usd: 7_000_000,
+                      },
+                      {
+                        spec: { resolution: '720p', variant: 'no-video-input' },
+                        micro_usd: 7_000_000,
+                      },
+                      {
+                        spec: { resolution: '1080p', variant: 'no-video-input' },
+                        micro_usd: 7_700_000,
+                      },
+                      {
+                        spec: { resolution: '4k', variant: 'no-video-input' },
+                        micro_usd: 4_000_000,
+                      },
+                      {
+                        spec: { resolution: '480p', variant: 'with-video-input' },
+                        micro_usd: 4_300_000,
+                      },
+                      {
+                        spec: { resolution: '720p', variant: 'with-video-input' },
+                        micro_usd: 43_000_000,
+                      },
+                      {
+                        spec: { resolution: '1080p', variant: 'with-video-input' },
+                        micro_usd: 4_700_000,
+                      },
+                      {
+                        spec: { resolution: '4k', variant: 'with-video-input' },
+                        micro_usd: 2_400_000,
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+    });
+    expect(pika720WithVideoDrift.summary.driftedRoutes).toBe(1);
+    expect(pika720WithVideoDrift.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'reference-to-video',
+        kind: 'token-rate-drift',
+        tier: '720p (with video input)',
+        catalogValue: '$4.3/1M',
+        liveValue: '$43/1M',
+      }),
+    );
   });
 });
