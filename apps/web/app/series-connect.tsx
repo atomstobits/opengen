@@ -461,12 +461,15 @@ export function SeriesConnectSection({
                 {estimate.rate.label} ·{' '}
                 {estimate.preset.characters && draft.edited
                   ? Array.from(draft.prompt ?? '').length.toLocaleString('en-US') + ' chars'
-                  : settingsLabel(estimate.preset)}
+                  : unitRate && draft.edited
+                    ? 'Published rate ' + quoteLabel(estimate) + '/s'
+                    : settingsLabel(estimate.preset)}
               </span>
               <div>
+                {unitRate && draft.edited && <span>Estimated total</span>}
                 <b aria-live="polite">
                   {draft.cost != null
-                    ? unitRate
+                    ? unitRate && !draft.edited
                       ? quoteLabel(estimate) + '/s'
                       : formatUsdMicros(draft.cost)
                     : draft.pending

@@ -1255,14 +1255,23 @@ export function buildPricingEstimate(
     : null;
   let recommendedMaxCostMicros: number | null = null;
   if (input.billing !== 'byok') {
-    if (typeof plan.reservationMicros === 'number') {
-      recommendedMaxCostMicros = plan.reservationMicros;
-    } else if (input.routeId) {
+    if (input.routeId) {
+      // A published price for a pinned route remains useful for comparison
+      // even when this gateway cannot select that route for execution.
       const pinnedId = canonicalRouteId(input.routeId);
-      const pinned = validPriced.find((candidate) => candidate.routeId === pinnedId);
-      recommendedMaxCostMicros = pinned
-        ? (plan.candidateReservationMicros?.[pinned.routeId] ?? pinned.estimatedCostMicros)
-        : null;
+      const pinned = validPriced.find(
+        (candidate) =>
+          candidate.routeId === pinnedId &&
+          candidate.executable &&
+          plan.selectedRouteId === pinnedId,
+      );
+      if (pinned)
+        recommendedMaxCostMicros =
+          plan.reservationMicros ??
+          plan.candidateReservationMicros?.[pinnedId] ??
+          pinned.estimatedCostMicros;
+    } else if (typeof plan.reservationMicros === 'number') {
+      recommendedMaxCostMicros = plan.reservationMicros;
     } else if (validPriced.length > 0) {
       const best = validPriced[0]!;
       recommendedMaxCostMicros =

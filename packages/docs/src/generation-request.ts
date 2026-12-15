@@ -14,7 +14,7 @@ export function generationRequests(origin: string, request: GenerateInput, idemp
   const bounded = ready ? request : { ...request, maxCostMicros: 0 };
   const call = mcpGeneration(bounded, idempotencyKey);
   const instruction = ready
-    ? 'Generate once with the exact request below. Keep the selected route and spending limit.'
+    ? 'Show me the exact model, route and spending limit. Wait for my approval, then generate once with this exact request. Do not change the route or raise the limit.'
     : 'Prepare this generation. Replace any asset placeholders with my uploaded asset keys. Call estimate_cost without the zero cap, get my approval for a positive maxCostMicros, then use that limit to generate once.';
   const prompt = [
     'Connect to ' + origin + '/mcp with my authorized OpenGen workspace. ' + instruction,

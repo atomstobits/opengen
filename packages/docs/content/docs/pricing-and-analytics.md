@@ -39,6 +39,8 @@ The Markdown page (`/[provider]/[series].md` or `Accept: text/markdown`) summari
 - **Regional spread and unified review date**: Region cells show disclosed endpoint regions for the provider's lowest rate and distinguish higher-priced regions (`+SG higher`), regions serving other variants (`+... other variants`), and unpriced regions (`+... unpriced`) without implying data residency. The `Checked YYYY-MM-DD` / `Latest catalog source check` date is unified across the HTML summary, Markdown twin, JSON-LD, and sitemap.
 - **Not an executable quote or spend cap**: Summary starting rates include `documented` catalog routes and lowest default tiers. Higher resolutions, audio-on tiers, edit operations, or regional pins can cost more, and route executability depends on the target gateway and workspace policy. Always inspect `GET /v1/models/{provider}/{model}?operation=<op>` (or MCP `get_model`) and run stateless `POST /v1/pricing/estimate` (or MCP `estimate_cost`) with the exact canonical request before approving spend or setting `maxCostMicros`.
 
+If you pin a provider route, check that `selectedRouteId` matches it and the candidate is executable. A gateway can report a published estimate for an unavailable route. In that case, `recommendedMaxCostMicros` is `null` for the pinned request.
+
 ## Pricing and account endpoints (4 routes)
 
 | Endpoint                    | Operation ID       | Auth                                | Purpose                                                                                                                                                                                                                                                                                                    |

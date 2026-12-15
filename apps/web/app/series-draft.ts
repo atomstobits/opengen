@@ -33,8 +33,8 @@ async function refreshPrice(request: GenerateInput, signal: AbortSignal): Promis
     plan.estimateOnly !== true ||
     plan.modelId !== request.modelId ||
     plan.operation !== request.operation ||
-    (plan.selectedRouteId && plan.selectedRouteId !== request.routeId) ||
-    !candidate ||
+    plan.selectedRouteId !== request.routeId ||
+    !candidate?.executable ||
     candidate.issues?.length ||
     !cost ||
     !Number.isSafeInteger(cost) ||

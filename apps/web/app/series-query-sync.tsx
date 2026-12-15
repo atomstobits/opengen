@@ -23,11 +23,13 @@ export function useSelectedVariantParam(
   useIsomorphicLayoutEffect(() => {
     if (initialVariant !== undefined || typeof window === 'undefined') return;
     let lastSearch: string | undefined;
-    const sync = () => {
+    const sync = (event?: Event) => {
       const { hash, search } = window.location;
       // Existing links in the operation guides use a section anchor.
       const anchored = validModelIds.find((id) => hash === '#variant-' + id.replaceAll('/', '-'));
-      if (!anchored && lastSearch === search) return;
+      // Going back from a variant anchor to the original URL restores the
+      // query pin. Ordinary section jumps such as #connect keep the live choice.
+      if (!anchored && lastSearch === search && (hash || event?.type !== 'popstate')) return;
       lastSearch = search;
       const raw = new URLSearchParams(search).get('variant')?.trim();
       const canonical = raw ? canonicalModelId(raw) : undefined;

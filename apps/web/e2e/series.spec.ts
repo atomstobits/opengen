@@ -1224,6 +1224,7 @@ test('H3 picker, savings, guide and Playground share the exact managed sample', 
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(prompt);
   const call = JSON.parse(prompt.slice(prompt.indexOf('{')));
   expect(call.tool).toBe('generate');
+  expect(prompt).toContain('Wait for my approval');
   const { idempotencyKey, ...payload } = call.arguments;
   expect(idempotencyKey).toBeTruthy();
   expect(payload).toMatchObject({
@@ -1359,7 +1360,9 @@ test('editing the generation prompt refreshes the exact route, previews and cap 
         selectedRouteId: input.routeId,
         estimateOnly: true,
         recommendedMaxCostMicros: 54000,
-        candidates: [{ routeId: input.routeId, estimatedCostMicros: 51000, issues: [] }],
+        candidates: [
+          { routeId: input.routeId, executable: true, estimatedCostMicros: 51000, issues: [] },
+        ],
       },
     });
   });
@@ -1488,6 +1491,18 @@ test('opening a price sample directly in a fresh tab restores the pinned public 
   expect(url.searchParams.get('sample')).toBeTruthy();
   expect(url.searchParams.has('prompt')).toBe(false);
   const fresh = await context.newPage();
+  await fresh.addInitScript(() => {
+    sessionStorage.setItem(
+      'opengen.playground.v1:prompt-prefill',
+      JSON.stringify({
+        version: 1,
+        savedAt: Date.now(),
+        modelId: 'minimax/h3-max',
+        operation: 'text-to-video',
+        prompt: 'Stale prefill',
+      }),
+    );
+  });
   await fresh.goto(url.toString());
   await expect(fresh.getByRole('spinbutton', { name: 'Duration' })).toHaveValue('0.92');
   await expect(fresh.getByLabel('Provider route', { exact: true })).toHaveValue(
@@ -1498,7 +1513,64 @@ test('opening a price sample directly in a fresh tab restores the pinned public 
     'href',
     '/minimax/h3?variant=minimax%2Fh3-max',
   );
+  expect(
+    await fresh.evaluate(() => sessionStorage.getItem('opengen.playground.v1:prompt-prefill')),
+  ).toBeNull();
   await fresh.close();
   url.searchParams.set('sample', 'arbitrary-settings');
   expect((await page.request.get(url.href)).status()).toBe(404);
+});
+
+test('Back restores the exact model after an anchor selection while section jumps keep it', async ({
+  page,
+}) => {
+  await page.goto('/minimax/h3?variant=minimax%2Fh3');
+  const connect = page.getByTestId('series-connect');
+  const chosen = page.locator('.variant-highlighted');
+  await expect(connect).toHaveAttribute('data-model-id', 'minimax/h3');
+  const nav = page.locator('.series-sidebar');
+  await nav.locator('a[href="#variant-minimax-h3-lite"]').click();
+  await expect(connect).toHaveAttribute('data-model-id', 'minimax/h3-lite');
+  await page.goBack();
+  await expect(chosen).toHaveAttribute('data-model-id', 'minimax/h3');
+  await expect(connect).toHaveAttribute('data-model-id', 'minimax/h3');
+  await expect(page.locator('#estimate').getByLabel('Model', { exact: true })).toHaveText(
+    'MiniMax H3',
+  );
+  await page.goForward();
+  await expect(chosen).toHaveAttribute('data-model-id', 'minimax/h3-lite');
+  await nav.locator('a[href="#connect"]').click();
+  await expect(connect).toHaveAttribute('data-model-id', 'minimax/h3-lite');
+});
+
+test('a speech edit separates published rate, total and cap and rejects unselected pins', async ({
+  page,
+}) => {
+  await page.route('**/v1/pricing/estimate', async (r) => {
+    const { modelId, operation, routeId, input } = r.request().postDataJSON();
+    const unavailable = input.prompt === 'Unavailable';
+    return r.fulfill({
+      json: {
+        modelId,
+        operation,
+        estimateOnly: true,
+        selectedRouteId: unavailable ? null : routeId,
+        recommendedMaxCostMicros: 450000,
+        candidates: [
+          { routeId, executable: !unavailable, estimatedCostMicros: 125000, issues: [] },
+        ],
+      },
+    });
+  });
+  await page.goto('/bytedance/seed-audio-1.5#connect');
+  const c = page.getByTestId('series-connect');
+  const text = c.getByRole('textbox', { name: 'Speech text' });
+  await text.fill('A new line of narration.');
+  await expect(c).toContainText('Published rate $0.0025/s');
+  await expect(c.getByText('$0.125', { exact: true })).toBeVisible();
+  await expect(c.getByText('$0.45', { exact: true })).toBeVisible();
+  await text.fill('Unavailable');
+  await expect(c.getByText(/No estimate for this prompt/)).toBeVisible();
+  await expect(c.getByRole('button', { name: 'Copy MCP prompt', exact: true })).toBeDisabled();
+  await expect(c.getByRole('button', { name: 'Copy cURL', exact: true })).toBeDisabled();
 });

@@ -459,8 +459,11 @@ export function Playground({
       sample?.modelId === current.modelId &&
       sample.operation === current.operation &&
       sample.settings?.routeId === current.routeId
-    )
+    ) {
+      clearPlaygroundPrefill();
+      clearSignInHandoff();
       return sample;
+    }
   }
   const selectionEdited = useRef(false);
   const [draft, setDraft] = useState<GenerateInput>(initial);

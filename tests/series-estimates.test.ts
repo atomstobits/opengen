@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { getSeries, modelSeries, planGeneration } from '@media-router/catalog';
+import {
+  estimateGenerationPricing,
+  getSeries,
+  modelSeries,
+  planGeneration,
+} from '@media-router/catalog';
 import { generationRequests } from '@media-router/docs/generation-request';
 import { seriesPriceModels } from '../apps/web/app/home-price-data';
 import {
@@ -63,6 +68,16 @@ describe('series quick estimates', () => {
     const template = generationRequests('https://gateway.example', requestFor(sample), id);
     expect(template.curl).toContain('"maxCostMicros": 0');
     expect(template.prompt).toContain('get my approval');
+  });
+  it('keeps a pinned list estimate but recommends a cap only for a selected executable route', () => {
+    const request = requestFor(lowest!);
+    const unavailable = estimateGenerationPricing(request, { executableRouteIds: [] });
+    expect(unavailable.lowestEstimatedCostMicros).toBe(lowest!.cost);
+    expect(unavailable.selectedRouteId).toBeNull();
+    expect(unavailable.recommendedMaxCostMicros).toBeNull();
+    const enabled = estimateGenerationPricing(request, { executableRouteIds: [request.routeId] });
+    expect(enabled.selectedRouteId).toBe(request.routeId);
+    expect(enabled.recommendedMaxCostMicros).toBe(generationLimit(lowest!));
   });
   it('retains fractional duration and image quality in the one-time exact-route handoff', () => {
     const image = cheapest(seriesPriceModels(['openai/gpt-image-2'])[0]!)!;
