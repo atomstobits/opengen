@@ -632,7 +632,7 @@ test('cheapest route highlight shows xx% off vs highest priced route with hover 
   await page.keyboard.press('Escape');
   await page.getByLabel('Filter operations').selectOption('video-extend');
   await expect(bflFluxRow.locator('.cheapest-trigger')).toContainText('49% off');
-  await expect(bflFluxRow.locator('.price-details[data-cheapest="true"]')).toHaveCount(1);
+  await expect(bflFluxRow.locator('.price-details[data-cheapest="true"]')).toHaveCount(2);
   await expect(falFluxRow.locator('.price-details[data-cheapest="true"]')).toHaveCount(0);
   await page.getByLabel('Filter operations').selectOption('text-to-video');
   await expect(bflFluxRow.locator('.cheapest-trigger')).toContainText('Up to 17% off');

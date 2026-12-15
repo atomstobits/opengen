@@ -619,6 +619,74 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
     expect(pikaEditDrift.summary.driftedRoutes).toBe(1);
     expect(pikaEditDrift.findings.every((f) => f.operation === 'image-edit')).toBe(true);
     expect(pikaEditDrift.findings.length).toBe(3);
+
+    // 8. Hybrid per-second + input-token fal route (Gemini Omni 1.2 Flash) reports parse-error
+    // if live page keeps video rates but drops its input-token surcharge clause.
+    const falOmni = catalog.routes.find(
+      (r) => r.id === 'fal-undisclosed/google-gemini-omni-1.2-flash',
+    )!;
+    const falOmniMissingInput = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [falOmni] },
+      providers: ['fal'],
+      fetchImpl: async () => {
+        const ov =
+          'For 360p, $0.0273/second. For 720p, $0.0819/second. For 1080p, $0.1229/second. For 4K, $0.2457/second.';
+        const rsc = `{"pricingInfoOverride":${JSON.stringify(ov)},"deprecated":false,"removed":false}`;
+        return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        });
+      },
+    });
+    expect(falOmniMissingInput.summary.errorRoutes).toBe(1);
+    expect(falOmniMissingInput.findings).toContainEqual(
+      expect.objectContaining({
+        routeId: falOmni.id,
+        kind: 'parse-error',
+        tier: 'input',
+        liveValue: '(missing)',
+      }),
+    );
+
+    // 9. Unrecognized token label on one component never discards component identity for other parsed components
+    // (swapped text_input / image_input still caught alongside parse-error for unrecognized image_output).
+    const falSwapUnrecognized = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [falGptRoute] },
+      providers: ['fal'],
+      fetchImpl: async () => {
+        const ov =
+          'Per 1M tokens: $8 text input; $5 image input; $10 text output; $30 generated picture tokens.';
+        const rsc = `{"pricingInfoOverride":${JSON.stringify(ov)},"deprecated":false,"removed":false}`;
+        return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        });
+      },
+    });
+    expect(falSwapUnrecognized.summary.errorRoutes).toBe(1);
+    expect(falSwapUnrecognized.findings).toContainEqual(
+      expect.objectContaining({
+        kind: 'token-rate-drift',
+        tier: 'text_input',
+        catalogValue: '$5/1M',
+        liveValue: '$8/1M',
+      }),
+    );
+    expect(falSwapUnrecognized.findings).toContainEqual(
+      expect.objectContaining({
+        kind: 'token-rate-drift',
+        tier: 'image_input',
+        catalogValue: '$8/1M',
+        liveValue: '$5/1M',
+      }),
+    );
+    expect(falSwapUnrecognized.findings).toContainEqual(
+      expect.objectContaining({
+        kind: 'parse-error',
+        tier: 'image_output',
+        liveValue: '(missing)',
+      }),
+    );
   });
 
   it('keeps fal FLUX 3 Klein non-square aspect ratios and explicit sizes consistent without over-flooring settlements', () => {

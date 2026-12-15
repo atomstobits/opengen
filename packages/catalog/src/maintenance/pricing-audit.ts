@@ -267,45 +267,70 @@ function parseTokenDenominatorMultiplierToMillion(text: string): number | null {
   return denominatorTokens;
 }
 
-function inferTokenComponentFromContext(before: string, after: string): string {
-  const combined = `${before} ${after}`.toLowerCase();
-  if (/\bcached\b/.test(combined)) {
-    if (/\bimage\b/.test(combined)) return 'cached_image_input';
-    if (/\btext\b/.test(combined)) return 'cached_text_input';
+function classifyTokenComponentPhrase(phrase: string): string | null {
+  const lower = phrase.toLowerCase();
+  if (/\bcached\b/.test(lower)) {
+    if (/\bimage\b/.test(lower)) return 'cached_image_input';
+    if (/\btext\b/.test(lower)) return 'cached_text_input';
     return 'cached_input';
   }
-  if (/\btext\s+input\b|\binput\s+text\b|\bprompt\s+(?:text\s+)?input\b/.test(combined)) {
+  if (
+    /\b(?:text\s+(?:and|or|\/)\s+image|image\s+(?:and|or|\/)\s+text|multimodal|prompt\s+(?:and|or|\/)\s+media)\s+input\b/.test(
+      lower,
+    ) ||
+    /\binput\s+(?:text\s+(?:and|or|\/)\s+image|image\s+(?:and|or|\/)\s+text)\b/.test(lower) ||
+    /\binput\s+tokens?\s*\(\s*(?:text|image|video|audio)/.test(lower)
+  ) {
+    return 'input';
+  }
+  if (/\btext\s+input\b|\binput\s+text\b|\bprompt\s+(?:text\s+)?input\b/.test(lower)) {
     return 'text_input';
   }
-  if (/\bimage\s+input\b|\binput\s+image\b/.test(combined)) {
+  if (/\bimage\s+input\b|\binput\s+image\b/.test(lower)) {
     return 'image_input';
   }
   if (
-    /\btext(?:\/thinking|\s+and\s+thinking|\s+or\s+thinking)?\s+output\b|\boutput\s+text\b/.test(
-      combined,
+    /\btext(?:\/thinking|\/reasoning|\s+(?:and|or)\s+(?:thinking|reasoning))?\s+output\b|\boutput\s+text\b|\b(?:thinking|reasoning)\s+output\b/.test(
+      lower,
     )
   ) {
     return 'text_output';
   }
-  if (/\bimage\s+output\b|\boutput\s+image\b|\bgenerated\s+image\b/.test(combined)) {
+  if (/\bimage\s+output\b|\boutput\s+image\b|\bgenerated\s+image\b/.test(lower)) {
     return 'image_output';
   }
-  if (/\baudio\s+output\b|\boutput\s+audio\b/.test(combined)) {
+  if (/\baudio\s+output\b|\boutput\s+audio\b/.test(lower)) {
     return 'audio_output';
   }
-  if (/\bvideo\s+output\b|\boutput\s+video\b/.test(combined)) {
+  if (/\bvideo\s+output\b|\boutput\s+video\b/.test(lower)) {
     return 'video_output';
   }
-  if (/\binput\b/.test(combined) && !/\boutput\b/.test(combined)) {
+  if (/\binput\s+(?:video|audio|media|reference|prompt)?\s*tokens?\b|\binput\b/.test(lower)) {
     return 'input';
   }
-  if (/\bvideo\s+tokens?\b/.test(combined)) {
-    if (/\bwith\s+video\b/.test(combined)) return 'video_with_input';
-    if (/\b4k\b/.test(combined)) return 'video_4k';
-    if (/\b1080p\b/.test(combined)) return 'video_1080p';
-    if (/\b720p\b|\b480p\b/.test(combined)) return 'video_standard';
+  if (/\bvideo\s+tokens?\b/.test(lower)) {
+    if (/\bwith\s+video\b/.test(lower)) return 'video_with_input';
+    if (/\b4k\b/.test(lower)) return 'video_4k';
+    if (/\b1080p\b/.test(lower)) return 'video_1080p';
+    if (/\b720p\b|\b480p\b/.test(lower)) return 'video_standard';
     return 'video_token';
   }
+  return null;
+}
+
+function inferTokenComponentFromContext(before: string, after: string): string {
+  // Check the immediate segment AFTER the price first (e.g. "$3.80 per 1M image output tokens"),
+  // then the immediate segment BEFORE the price (e.g. "Output text and reasoning tokens: $8.823"),
+  // splitting on commas/semicolons (NOT bare `and`, which appears inside "Input text and image tokens").
+  const afterSegment = after.split(/[,;]/)[0] ?? after;
+  const beforeSegment = before.split(/[,;]/).at(-1) ?? before;
+
+  const fromAfter = classifyTokenComponentPhrase(afterSegment);
+  if (fromAfter) return fromAfter;
+
+  const fromBefore = classifyTokenComponentPhrase(beforeSegment);
+  if (fromBefore) return fromBefore;
+
   return 'token';
 }
 
@@ -360,6 +385,15 @@ export function extractDenominatedTokenRates(text: string): DenominatedTokenRate
     if (!clause.includes('$')) continue;
     // Skip worked examples / approximate per-image or per-second derived dollar values
     if (/\bfor example\b|\bequivalent to\b|\b≈|\bapprox/i.test(clause)) continue;
+    // Skip pure per-second / per-image clauses that never mention tokens
+    if (
+      /(?:per\s+(?:billable\s+|generated\s+|output\s+)?(?:second|image|minute)|\/\s*(?:sec(?:ond)?|s\b|img|image|min))/i.test(
+        clause,
+      ) &&
+      !/\btokens?\b/i.test(clause)
+    ) {
+      continue;
+    }
 
     const clauseDenom = parseTokenDenominatorMultiplierToMillion(clause) ?? globalDenom;
     if (!clauseDenom) continue;
@@ -395,12 +429,56 @@ export function extractDenominatedTokenRates(text: string): DenominatedTokenRate
 
       const component = inferTokenComponentFromContext(localBefore, localAfter);
       const usdPerMillion = (rawUsd * 1_000_000) / localDenom;
-      results.push({
-        component,
-        usdPerMillion,
-        denominatorTokens: localDenom,
-        rawUsd,
-      });
+
+      // Capture resolution-tagged video token tiers (e.g. "$0.014 per 1,000 tokens for 480p, 720p and 1080p")
+      // so fal video-token endpoints can be compared strictly by component without an unordered numeric pool.
+      const tierMatchesAfter = [...localAfter.matchAll(/\b(480p|720p|1080p|4k)\b/gi)].map((tm) =>
+        normalizeTierKey(tm[1]!),
+      );
+      const hasWithVideoCtx =
+        /\bwith\s+(?:video|input\s+video|video\s+inputs?|video\s+references?)\b/i.test(
+          `${localBefore} ${localAfter}`,
+        ) ||
+        /^\s*with\s+(?:video|input\s+video|video\s+inputs?|video\s+references?)\b/i.test(clause);
+
+      if (
+        tierMatchesAfter.length > 0 &&
+        (component === 'token' ||
+          component.startsWith('video') ||
+          /\btokens?\b/i.test(`${localBefore} ${localAfter}`))
+      ) {
+        const suffix = hasWithVideoCtx ? 'with-video' : 'no-video';
+        for (const tier of new Set(tierMatchesAfter)) {
+          results.push({
+            component: `video:${tier}:${suffix}`,
+            usdPerMillion,
+            denominatorTokens: localDenom,
+            rawUsd,
+          });
+        }
+        if (hasWithVideoCtx) {
+          results.push({
+            component: 'video:with-video',
+            usdPerMillion,
+            denominatorTokens: localDenom,
+            rawUsd,
+          });
+        }
+      } else if (hasWithVideoCtx && (component === 'token' || component.startsWith('video'))) {
+        results.push({
+          component: 'video:with-video',
+          usdPerMillion,
+          denominatorTokens: localDenom,
+          rawUsd,
+        });
+      } else {
+        results.push({
+          component,
+          usdPerMillion,
+          denominatorTokens: localDenom,
+          rawUsd,
+        });
+      }
     }
   }
   return results;
@@ -614,6 +692,15 @@ export function extractFalModelPricing(html: string): FalExtractedPricing {
       tokenRatesPerMillionUsd[r.component] = r.usdPerMillion;
     }
   }
+  // When text_input is the sole input rate (or equals image_input), also expose shared `input`
+  if (
+    tokenRatesPerMillionUsd['input'] === undefined &&
+    tokenRatesPerMillionUsd['text_input'] !== undefined &&
+    (tokenRatesPerMillionUsd['image_input'] === undefined ||
+      approxEqualUsd(tokenRatesPerMillionUsd['text_input'], tokenRatesPerMillionUsd['image_input']))
+  ) {
+    tokenRatesPerMillionUsd['input'] = tokenRatesPerMillionUsd['text_input'];
+  }
   // If publicEndpointBilling itself uses a token unit (e.g. "1000 tokens", "1M tokens", "million tokens")
   if (unitPriceUsd !== null && Number.isFinite(unitPriceUsd) && unitPriceUsd > 0 && billingUnit) {
     const buLower = billingUnit.toLowerCase();
@@ -645,14 +732,41 @@ export function extractFalModelPricing(html: string): FalExtractedPricing {
       for (const r of baseRates) {
         const derived = r.usdPerMillion * factor;
         denominatedTokenRates.push({
-          component: 'video_with_input',
+          component: 'video:with-video',
           usdPerMillion: derived,
           denominatorTokens: r.denominatorTokens,
           rawUsd: r.rawUsd * factor,
         });
+        if (tokenRatesPerMillionUsd['video:with-video'] === undefined) {
+          tokenRatesPerMillionUsd['video:with-video'] = derived;
+        }
         if (tokenRatesPerMillionUsd['video_with_input'] === undefined) {
           tokenRatesPerMillionUsd['video_with_input'] = derived;
         }
+      }
+    }
+  }
+
+  // For flat video-token models (e.g. Seedance 2.0 Fast/Mini, 2.5 Flash, 1.0 Pro) that publish a single
+  // unqualified per-token rate with no text/image/audio component labels, expose that flat rate on
+  // `video_token` and standard video tiers when no resolution-specific video tier was parsed.
+  const hasNamedNonVideoComponent = Object.keys(tokenRatesPerMillionUsd).some((k) =>
+    /^(?:text|image|audio|input|cached_)/.test(k),
+  );
+  const hasExplicitVideoTier = Object.keys(tokenRatesPerMillionUsd).some((k) =>
+    /^video:(?:480p|720p|1080p|4k):no-video$/.test(k),
+  );
+  const flatVideoTokenRate =
+    tokenRatesPerMillionUsd['video_token'] ??
+    tokenRatesPerMillionUsd['token'] ??
+    tokenRatesPerMillionUsd['billing_unit_token'];
+  if (!hasNamedNonVideoComponent && flatVideoTokenRate !== undefined) {
+    if (tokenRatesPerMillionUsd['video_token'] === undefined) {
+      tokenRatesPerMillionUsd['video_token'] = flatVideoTokenRate;
+    }
+    if (!hasExplicitVideoTier) {
+      for (const tier of ['480p', '720p', '1080p', '4k'] as const) {
+        tokenRatesPerMillionUsd[`video:${tier}:no-video`] = flatVideoTokenRate;
       }
     }
   }
@@ -3396,6 +3510,11 @@ export async function auditCatalogPricing(
         route.publishedPricing?.summary ?? '',
       );
       const verifiedFalRouteTokenComponents = new Set<string>();
+      const expectedHybridTokenComponents = new Map<
+        string,
+        { component: string; usdPerMillion: number; label: string; url: string }
+      >();
+      const verifiedHybridTokenComponents = new Set<string>();
       let checkedSharedFalTokenEndpoint = false;
       let falPrimaryTokenUrl = '';
 
@@ -3522,12 +3641,19 @@ export async function auditCatalogPricing(
           checkedRates += cmp.checked;
           findings.push(...cmp.findings);
           // For hybrid per-second + input-token routes (e.g. fal Gemini Omni 1.2 Flash),
-          // also verify the denominated token surcharge alongside output-second rates.
-          if (isHybridPerSecondSummary && extracted.denominatedTokenRates.length > 0) {
+          // verify denominated token surcharges on every endpoint that publishes them AND
+          // require every expected hybrid surcharge component to be verified on at least one endpoint
+          // (so dropping the input-token surcharge clause across the route cannot silently pass).
+          if (isHybridPerSecondSummary) {
             const expectedTokenComponents = parseCatalogTokenComponentRates(
               effectivePublished?.summary ?? '',
             );
-            if (expectedTokenComponents.length > 0) {
+            for (const ec of expectedTokenComponents) {
+              if (!expectedHybridTokenComponents.has(ec.component)) {
+                expectedHybridTokenComponents.set(ec.component, { ...ec, url: ep.url });
+              }
+            }
+            if (expectedTokenComponents.length > 0 && extracted.denominatedTokenRates.length > 0) {
               const tokenCmp = compareComponentTokenRates(
                 route,
                 providerId,
@@ -3538,11 +3664,16 @@ export async function auditCatalogPricing(
               );
               checkedRates += tokenCmp.checked;
               findings.push(...tokenCmp.findings);
+              for (const ec of expectedTokenComponents) {
+                if (extracted.tokenRatesPerMillionUsd[ec.component] !== undefined) {
+                  verifiedHybridTokenComponents.add(ec.component);
+                }
+              }
             }
           }
         } else if (extracted.denominatedTokenRates.length > 0) {
           // Compare EVERY fal token endpoint separately against its effective operation pricing
-          // so drift on one operation (e.g. /edit) can never be masked by unchanged generation prices.
+          // using strict component matching (never falling back to an unordered numeric pool).
           if (!falPrimaryTokenUrl) falPrimaryTokenUrl = ep.url;
           const hasOpOverride = Boolean(opPublished);
           const expectedBase = opPublished
@@ -3564,39 +3695,19 @@ export async function auditCatalogPricing(
             );
           } else {
             if (!hasOpOverride) checkedSharedFalTokenEndpoint = true;
-            const allExplicitMatched = expectedForEp.every(
-              (ec) => extracted.tokenRatesPerMillionUsd[ec.component] !== undefined,
+            const cmp = compareComponentTokenRates(
+              route,
+              providerId,
+              ep.url,
+              expectedForEp,
+              extracted.tokenRatesPerMillionUsd,
+              ep.operation,
             );
-            if (allExplicitMatched) {
-              const cmp = compareComponentTokenRates(
-                route,
-                providerId,
-                ep.url,
-                expectedForEp,
-                extracted.tokenRatesPerMillionUsd,
-                ep.operation,
-              );
-              checkedRates += cmp.checked;
-              findings.push(...cmp.findings);
-              for (const ec of expectedForEp) {
+            checkedRates += cmp.checked;
+            findings.push(...cmp.findings);
+            for (const ec of expectedForEp) {
+              if (extracted.tokenRatesPerMillionUsd[ec.component] !== undefined) {
                 verifiedFalRouteTokenComponents.add(ec.component);
-              }
-            } else {
-              const livePerM = extracted.denominatedTokenRates.map((r) => r.usdPerMillion);
-              const cmp = verifySummaryNumbersAgainstLive(
-                route,
-                providerId,
-                ep.url,
-                livePerM,
-                expectedForEp.map((ec) => ec.usdPerMillion),
-                ep.operation,
-              );
-              checkedRates += cmp.checked;
-              findings.push(...cmp.findings);
-              for (const ec of expectedForEp) {
-                if (livePerM.some((v) => approxEqualUsd(ec.usdPerMillion, v))) {
-                  verifiedFalRouteTokenComponents.add(ec.component);
-                }
               }
             }
           }
@@ -3608,6 +3719,25 @@ export async function auditCatalogPricing(
             `fal endpoint ${ep.url} returned HTTP ${doc.httpStatus} without recognizable inline pricing data.`,
             ep.operation,
           );
+        }
+      }
+
+      // Ensure every expected hybrid surcharge component (e.g. Gemini Omni 1.2 Flash +$1.50/1M input)
+      // was verified by at least one endpoint so omitted surcharges cannot silently pass.
+      for (const ec of expectedHybridTokenComponents.values()) {
+        if (!verifiedHybridTokenComponents.has(ec.component)) {
+          findings.push({
+            providerId,
+            routeId: route.id,
+            modelId: route.modelId,
+            kind: 'parse-error',
+            severity: 'error',
+            tier: ec.label,
+            catalogValue: `$${ec.usdPerMillion}/1M`,
+            liveValue: '(missing)',
+            sourceUrl: ec.url,
+            message: `Missing live fal token surcharge for component "${ec.label}" (${ec.component}).`,
+          });
         }
       }
 
