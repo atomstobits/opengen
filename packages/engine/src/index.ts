@@ -3207,12 +3207,52 @@ export class Engine {
           useSavepoint: true,
         })
       : undefined;
+    const isRunwaySeedance25Route = (routeId: string) => {
+      const route = this.catalog.routes.find((entry) => entry.id === routeId);
+      return Boolean(
+        route &&
+        route.adapter === 'runway' &&
+        (route.upstreamModelId === 'seedance2_5' || route.upstreamModelId === 'seedance2_5_flash'),
+      );
+    };
+    const hasUnmeasuredInputVideo = frozenPreparation.manifest.some(
+      (entry) =>
+        entry.type === 'video' &&
+        (typeof entry.durationSeconds !== 'number' ||
+          !Number.isFinite(entry.durationSeconds) ||
+          entry.durationSeconds <= 0),
+    );
+    const hasUnmeasuredDraftInputVideo =
+      Boolean(prepared.input.draftJobId) &&
+      (typeof draftMedia?.draftInputVideoSeconds !== 'number' ||
+        !Number.isFinite(draftMedia.draftInputVideoSeconds) ||
+        draftMedia.draftInputVideoSeconds < 0);
+    let admissionExecutableRouteIds = executableRouteIds;
+    if (input.billing !== 'byok' && (hasUnmeasuredInputVideo || hasUnmeasuredDraftInputVideo)) {
+      const pinnedRouteId = comparisonRouteId ?? prepared.routeId;
+      admissionExecutableRouteIds = executableRouteIds.filter(
+        (routeId) => !isRunwaySeedance25Route(routeId),
+      );
+      if (
+        (pinnedRouteId && isRunwaySeedance25Route(pinnedRouteId)) ||
+        (executableRouteIds.some(isRunwaySeedance25Route) &&
+          admissionExecutableRouteIds.length === 0)
+      ) {
+        throw new EngineError(
+          'unmeasurable_input_video',
+          hasUnmeasuredDraftInputVideo
+            ? 'Managed Runway Seedance 2.5 draft finalization requires measured duration metadata for the source draft input videos.'
+            : 'Managed Runway Seedance 2.5 jobs with input videos require standard non-fragmented MP4/WebM containers with readable duration metadata so OpenGen can settle exact input-video charges. Re-mux the video (e.g. ffmpeg -movflags +faststart) or use BYOK.',
+          422,
+        );
+      }
+    }
     const inputMedia: InputMediaHints | undefined =
       manifestMedia || (draftMedia && Object.keys(draftMedia).length > 0)
         ? { ...manifestMedia, ...draftMedia }
         : undefined;
     const { plan: basePlan, snapshot } = this.generationPlan(prepared, {
-      executableRouteIds,
+      executableRouteIds: admissionExecutableRouteIds,
       metrics,
       scopeInput: storedInput,
       ...(inputMedia ? { inputMedia } : {}),
@@ -3224,7 +3264,7 @@ export class Engine {
             workspaceId,
             input: prepared,
             plan: basePlan,
-            executableRouteIds,
+            executableRouteIds: admissionExecutableRouteIds,
             hasFeeAdmission: false,
           })
         : { plan: basePlan };
@@ -3236,7 +3276,7 @@ export class Engine {
     if (
       !candidate ||
       (candidate.estimatedCostMicros === null && input.billing !== 'byok') ||
-      !executableRouteIds.includes(candidate.routeId) ||
+      !admissionExecutableRouteIds.includes(candidate.routeId) ||
       (comparisonRouteId !== undefined && candidate.routeId !== comparisonRouteId)
     ) {
       throw new EngineError(

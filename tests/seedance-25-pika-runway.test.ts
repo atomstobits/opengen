@@ -2096,6 +2096,112 @@ describe('Seedance 2.5 review regressions (Pika auto ratio, draft prompt/audio, 
     expect(editJob.reservedMicros).toBe(2_700_000);
     const completedEdit = await driveJob(editJob.id);
     expect(completedEdit.settledMicros).toBe(2_250_000);
+
+    // 8. Fragmented MP4 (moov/mvex -> duration unprobeable) on managed Runway Seedance 2.5:
+    //    - Rejected BEFORE reserving funds or dispatching so customer holds are never stranded.
+    const fragmentedMp4 = Buffer.concat([
+      box('ftyp', Buffer.from('isom\x00\x00\x02\x00isom')),
+      box(
+        'moov',
+        Buffer.concat([
+          box(
+            'trak',
+            Buffer.concat([
+              box(
+                'tkhd',
+                (() => {
+                  const b = Buffer.alloc(84);
+                  b.writeUInt32BE(1280 << 16, 76);
+                  b.writeUInt32BE(720 << 16, 80);
+                  return b;
+                })(),
+              ),
+              box(
+                'mdia',
+                box(
+                  'hdlr',
+                  (() => {
+                    const b = Buffer.alloc(16);
+                    b.write('vide', 8, 4, 'ascii');
+                    return b;
+                  })(),
+                ),
+              ),
+            ]),
+          ),
+          box('mvex', Buffer.alloc(8)),
+        ]),
+      ),
+      box('mdat', Buffer.from([1, 2, 3, 4])),
+    ]);
+    const uploadedFrag = await engine.ownedAssets!.uploadDirect(wsId, fragmentedMp4, {
+      mediaType: 'video/mp4',
+    });
+    const balanceBeforeFrag = await engine.getBalance(wsId);
+    await expect(
+      engine.submit({
+        workspaceId: wsId,
+        idempotencyKey: 'frag-pinned',
+        input: {
+          modelId: 'bytedance/seedance-2.5',
+          routeId: RUNWAY_25,
+          operation: 'video-edit',
+          billing: 'managed',
+          input: {
+            prompt: 'Warm golden hour lighting',
+            sourceVideo: { assetKey: uploadedFrag.assetKey },
+          },
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'unmeasurable_input_video', statusCode: 422 });
+    // Unpinned smart routing with only Runway configured also fails cleanly before reserving
+    await expect(
+      engine.submit({
+        workspaceId: wsId,
+        idempotencyKey: 'frag-only-runway',
+        input: {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'video-edit',
+          billing: 'managed',
+          input: {
+            prompt: 'Warm golden hour lighting',
+            sourceVideo: { assetKey: uploadedFrag.assetKey },
+          },
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'unmeasurable_input_video', statusCode: 422 });
+    const balanceAfterFrag = await engine.getBalance(wsId);
+    expect(balanceAfterFrag.availableMicros).toBe(balanceBeforeFrag.availableMicros);
+    expect(balanceAfterFrag.reservedMicros).toBe(balanceBeforeFrag.reservedMicros);
+
+    // 9. Smart routing with BOTH Runway and Pika configured automatically avoids Runway for a
+    //    fragmented MP4 and admits the job on Pika instead of stranding a Runway hold.
+    const pikaAdapter = createPikaAdapter({
+      env: { PIKA_API_KEY: 'pika-synthetic' },
+      fetch: async () => jsonResponse({ id: 'pk-frag-1', status: 'queued' }),
+    });
+    const multiEngine = new Engine({
+      pool,
+      storage,
+      adapters: [runwayAdapter, pikaAdapter],
+      catalog,
+      pollIntervalMs: 0,
+    });
+    const smartFragJob = await multiEngine.submit({
+      workspaceId: wsId,
+      idempotencyKey: 'frag-smart',
+      input: {
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'video-edit',
+        billing: 'managed',
+        input: {
+          prompt: 'Warm golden hour lighting',
+          sourceVideo: { assetKey: uploadedFrag.assetKey },
+        },
+      },
+    });
+    expect(smartFragJob.routeId).toBe(PIKA_25);
+
     await db.close();
   });
 });
