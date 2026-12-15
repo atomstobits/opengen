@@ -612,8 +612,15 @@ export function replicateExtendedInput(
     ) {
       return { error: `Unsupported Replicate ${upstream} aspect ratio.` };
     }
-    if (op === 'image-to-video' && !args.firstFrame) {
-      return { error: `Replicate ${upstream} image-to-video requires firstFrame.` };
+    if (op === 'image-to-video') {
+      if (!args.firstFrame) {
+        return { error: `Replicate ${upstream} image-to-video requires firstFrame.` };
+      }
+      if (args.aspectRatio && args.aspectRatio !== 'source' && args.aspectRatio !== 'auto') {
+        return {
+          error: `Replicate ${upstream} image-to-video preserves source aspect ratio; use aspectRatio "source".`,
+        };
+      }
     }
     const imageRefs = referenceUrls(input, 'image');
     const videoRefs = referenceUrls(input, 'video');

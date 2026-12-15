@@ -262,7 +262,8 @@ export function runwayExtendedVideoInput(context: Omit<AdapterContext, 'jobId'>)
     }
     const refIssue = referenceTypeIssue(input, ['image', 'video', 'audio']);
     if (refIssue) return { error: refIssue };
-    if (!prompt.trim()) return { error: `Runway ${model} requires a prompt.` };
+    if (op === 'text-to-video' && !prompt.trim())
+      return { error: `Runway ${model} text-to-video requires a prompt.` };
     if (prompt.length > 10_000)
       return { error: `Runway ${model} prompt exceeds 10,000 characters.` };
     const res = (args.resolution ?? '720p').toLowerCase() as '480p' | '720p' | '1080p' | '4k';
@@ -292,39 +293,53 @@ export function runwayExtendedVideoInput(context: Omit<AdapterContext, 'jobId'>)
     ) {
       return { error: `Runway ${model} seed must be 0–4,294,967,295.` };
     }
-    const ratioKey =
-      !args.aspectRatio || args.aspectRatio === 'auto' || args.aspectRatio === 'source'
-        ? '16:9'
-        : args.aspectRatio;
-    const ratio = SEEDANCE2_RATIOS[res]?.[ratioKey];
-    if (!ratio) return { error: `Unsupported Runway ${model} aspect ratio.` };
-    const common: Record<string, unknown> = {
-      model,
-      promptText: prompt,
-      duration: args.duration ?? 'auto',
-      ratio,
-      audio: args.audio ?? true,
-      ...(args.seed !== undefined ? { seed: args.seed } : {}),
-      ...(args.bitrateMode !== undefined ? { bitrate: args.bitrateMode } : {}),
-    };
     if (op === 'image-to-video') {
       if (!args.firstFrame) return { error: `Runway ${model} image-to-video requires firstFrame.` };
-      if (
-        args.aspectRatio &&
-        args.aspectRatio !== 'source' &&
-        args.aspectRatio !== 'auto' &&
-        !SEEDANCE2_RATIOS[res][args.aspectRatio]
-      ) {
-        return { error: `Unsupported Runway ${model} aspect ratio.` };
+      if (!args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto') {
+        return {
+          error: `Runway ${model} image-to-video requires an explicit aspectRatio (21:9, 16:9, 4:3, 1:1, 3:4, or 9:16) and cannot preserve arbitrary source framing.`,
+        };
       }
+      const ratio = SEEDANCE2_RATIOS[res]?.[args.aspectRatio];
+      if (!ratio) return { error: `Unsupported Runway ${model} aspect ratio.` };
       const promptImage = args.lastFrame
         ? [
             { uri: frameUrl(input, 'first'), position: 'first' },
             { uri: frameUrl(input, 'last'), position: 'last' },
           ]
         : frameUrl(input, 'first');
-      return { endpoint: 'image_to_video', body: { ...common, promptImage } };
+      return {
+        endpoint: 'image_to_video',
+        body: {
+          model,
+          ...(prompt.trim() ? { promptText: prompt } : {}),
+          duration: args.duration ?? 'auto',
+          ratio,
+          audio: args.audio ?? true,
+          ...(args.seed !== undefined ? { seed: args.seed } : {}),
+          ...(args.bitrateMode !== undefined ? { bitrate: args.bitrateMode } : {}),
+          promptImage,
+        },
+      };
     }
+    if (args.aspectRatio === 'source')
+      return { error: 'Source aspect ratio requires input media.' };
+    if (args.aspectRatio === 'auto') {
+      return {
+        error: `Runway ${model} requires an explicit aspectRatio (21:9, 16:9, 4:3, 1:1, 3:4, or 9:16) rather than auto.`,
+      };
+    }
+    const ratio = SEEDANCE2_RATIOS[res]?.[args.aspectRatio ?? '16:9'];
+    if (!ratio) return { error: `Unsupported Runway ${model} aspect ratio.` };
+    const common: Record<string, unknown> = {
+      model,
+      ...(prompt.trim() ? { promptText: prompt } : {}),
+      duration: args.duration ?? 'auto',
+      ratio,
+      audio: args.audio ?? true,
+      ...(args.seed !== undefined ? { seed: args.seed } : {}),
+      ...(args.bitrateMode !== undefined ? { bitrate: args.bitrateMode } : {}),
+    };
     if (op === 'reference-to-video') {
       const imageRefs = referenceUrls(input, 'image');
       const videoRefs = referenceUrls(input, 'video');
@@ -356,8 +371,6 @@ export function runwayExtendedVideoInput(context: Omit<AdapterContext, 'jobId'>)
         },
       };
     }
-    if (args.aspectRatio === 'source')
-      return { error: 'Source aspect ratio requires input media.' };
     return { endpoint: 'text_to_video', body: common };
   }
 
@@ -378,16 +391,13 @@ export function runwayExtendedVideoInput(context: Omit<AdapterContext, 'jobId'>)
     ) {
       return { error: `Runway ${model} duration must be 2–30 integer seconds.` };
     }
-    let ratio: string;
-    if (!args.aspectRatio || args.aspectRatio === 'auto' || args.aspectRatio === 'source') {
-      ratio = `auto_${res}`;
-    } else {
-      const mapped = WAN3_RATIOS[res][args.aspectRatio];
-      if (!mapped) return { error: `Unsupported Runway ${model} aspect ratio.` };
-      ratio = mapped;
-    }
     if (op === 'image-to-video') {
       if (!args.firstFrame) return { error: `Runway ${model} image-to-video requires firstFrame.` };
+      if (args.aspectRatio && args.aspectRatio !== 'source' && args.aspectRatio !== 'auto') {
+        return {
+          error: `Runway ${model} image-to-video preserves first-frame aspect ratio via auto_${res}.`,
+        };
+      }
       const promptImage = args.lastFrame
         ? [
             { uri: frameUrl(input, 'first'), position: 'first' },
@@ -401,13 +411,21 @@ export function runwayExtendedVideoInput(context: Omit<AdapterContext, 'jobId'>)
           promptImage,
           promptText: prompt,
           duration: args.duration,
-          ratio,
+          ratio: `auto_${res}`,
           ...(args.audio !== undefined ? { audio: args.audio } : {}),
         },
       };
     }
     if (args.aspectRatio === 'source')
       return { error: 'Source aspect ratio requires input media.' };
+    let ratio: string;
+    if (!args.aspectRatio || args.aspectRatio === 'auto') {
+      ratio = `auto_${res}`;
+    } else {
+      const mapped = WAN3_RATIOS[res][args.aspectRatio];
+      if (!mapped) return { error: `Unsupported Runway ${model} aspect ratio.` };
+      ratio = mapped;
+    }
     return {
       endpoint: 'text_to_video',
       body: {
@@ -441,29 +459,28 @@ export function runwayExtendedVideoInput(context: Omit<AdapterContext, 'jobId'>)
     ) {
       return { error: 'Runway hailuo3 requires an integer duration from 5 through 15 seconds.' };
     }
-    const ratio =
-      !args.aspectRatio || args.aspectRatio === 'auto' || args.aspectRatio === 'source'
-        ? 'adaptive'
-        : args.aspectRatio;
-    if (ratio !== 'adaptive' && !HAILUO3_RATIOS.has(ratio)) {
-      return { error: 'Unsupported Runway hailuo3 aspect ratio.' };
-    }
-    const common: Record<string, unknown> = {
-      model,
-      promptText: prompt,
-      resolution: resLower,
-      duration: args.duration,
-      ratio,
-    };
     if (op === 'image-to-video') {
       if (!args.firstFrame) return { error: 'Runway hailuo3 image-to-video requires firstFrame.' };
+      if (args.aspectRatio && args.aspectRatio !== 'source' && args.aspectRatio !== 'auto') {
+        return { error: 'Runway hailuo3 image-to-video preserves source aspect ratio.' };
+      }
       const promptImage = args.lastFrame
         ? [
             { uri: frameUrl(input, 'first'), position: 'first' },
             { uri: frameUrl(input, 'last'), position: 'last' },
           ]
         : frameUrl(input, 'first');
-      return { endpoint: 'image_to_video', body: { ...common, promptImage } };
+      return {
+        endpoint: 'image_to_video',
+        body: {
+          model,
+          promptText: prompt,
+          resolution: resLower,
+          duration: args.duration,
+          ratio: 'adaptive',
+          promptImage,
+        },
+      };
     }
     if (op === 'reference-to-video') {
       const refIssue = referenceTypeIssue(input, ['image', 'video', 'audio']);
@@ -477,10 +494,21 @@ export function runwayExtendedVideoInput(context: Omit<AdapterContext, 'jobId'>)
       if (imageRefs.length > 9 || videoRefs.length > 3 || audioRefs.length > 3) {
         return { error: 'Runway hailuo3 supports at most 9 images, 3 videos, and 3 audio clips.' };
       }
+      const ratio =
+        !args.aspectRatio || args.aspectRatio === 'auto' || args.aspectRatio === 'source'
+          ? 'adaptive'
+          : args.aspectRatio;
+      if (ratio !== 'adaptive' && !HAILUO3_RATIOS.has(ratio)) {
+        return { error: 'Unsupported Runway hailuo3 aspect ratio.' };
+      }
       return {
         endpoint: 'text_to_video',
         body: {
-          ...common,
+          model,
+          promptText: prompt,
+          resolution: resLower,
+          duration: args.duration,
+          ratio,
           ...(imageRefs.length ? { references: imageRefs.map((uri) => ({ uri })) } : {}),
           ...(videoRefs.length
             ? { referenceVideos: videoRefs.map((uri) => ({ type: 'video', uri })) }
@@ -491,9 +519,23 @@ export function runwayExtendedVideoInput(context: Omit<AdapterContext, 'jobId'>)
         },
       };
     }
-    if (args.aspectRatio === 'source')
-      return { error: 'Source aspect ratio requires input media.' };
-    return { endpoint: 'text_to_video', body: common };
+    if (args.aspectRatio === 'source' || args.aspectRatio === 'auto') {
+      return { error: 'Runway hailuo3 text-to-video requires a concrete aspectRatio.' };
+    }
+    const ratio = args.aspectRatio ?? '16:9';
+    if (!HAILUO3_RATIOS.has(ratio)) {
+      return { error: 'Unsupported Runway hailuo3 aspect ratio.' };
+    }
+    return {
+      endpoint: 'text_to_video',
+      body: {
+        model,
+        promptText: prompt,
+        resolution: resLower,
+        duration: args.duration,
+        ratio,
+      },
+    };
   }
 
   // 4. MiniMax H3 Max (h3_max)
@@ -601,10 +643,10 @@ export function runwayExtendedVideoInput(context: Omit<AdapterContext, 'jobId'>)
     }
     if (op === 'image-to-video') {
       if (!args.firstFrame) return { error: `Runway ${model} image-to-video requires firstFrame.` };
-      const ratioKey =
-        !args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto'
-          ? '16:9'
-          : args.aspectRatio;
+      if (args.aspectRatio === 'source' || args.aspectRatio === 'auto') {
+        return { error: `Runway ${model} requires an explicit 16:9 or 9:16 aspectRatio.` };
+      }
+      const ratioKey = args.aspectRatio ?? '16:9';
       const ratio = GEMINI_OMNI_RATIOS[res][ratioKey];
       if (!ratio) return { error: `Runway ${model} supports 16:9 or 9:16 aspect ratio.` };
       const promptImage = args.lastFrame
@@ -635,9 +677,6 @@ export function runwayExtendedVideoInput(context: Omit<AdapterContext, 'jobId'>)
       if (args.aspectRatio && args.aspectRatio !== 'source' && args.aspectRatio !== 'auto') {
         ratio = GEMINI_OMNI_RATIOS[res][args.aspectRatio];
         if (!ratio) return { error: `Runway ${model} supports 16:9 or 9:16 aspect ratio.` };
-      } else if (!is12) {
-        // 1.1 does not expose a separate resolution field on v2v; encode target resolution tier via ratio when explicit.
-        ratio = GEMINI_OMNI_RATIOS[res]['16:9'];
       }
       return {
         endpoint: 'video_to_video',
@@ -654,7 +693,10 @@ export function runwayExtendedVideoInput(context: Omit<AdapterContext, 'jobId'>)
       };
     }
     // t2v / r2v
-    const ratioKey = !args.aspectRatio || args.aspectRatio === 'auto' ? '16:9' : args.aspectRatio;
+    if (args.aspectRatio === 'source' || args.aspectRatio === 'auto') {
+      return { error: `Runway ${model} requires an explicit 16:9 or 9:16 aspectRatio.` };
+    }
+    const ratioKey = args.aspectRatio ?? '16:9';
     const ratio = GEMINI_OMNI_RATIOS[res][ratioKey];
     if (!ratio) return { error: `Runway ${model} supports 16:9 or 9:16 aspect ratio.` };
     if (op === 'reference-to-video') {
@@ -728,7 +770,10 @@ export function runwayExtendedVideoInput(context: Omit<AdapterContext, 'jobId'>)
         },
       };
     }
-    const ratio = !args.aspectRatio || args.aspectRatio === 'auto' ? '16:9' : args.aspectRatio;
+    if (args.aspectRatio === 'source' || args.aspectRatio === 'auto') {
+      return { error: 'Runway grok_imagine_1_5 requires an explicit aspectRatio.' };
+    }
+    const ratio = args.aspectRatio ?? '16:9';
     if (!GROK15_RATIOS.has(ratio)) {
       return { error: 'Unsupported Runway grok_imagine_1_5 aspect ratio.' };
     }
@@ -808,7 +853,10 @@ export function runwayExtendedVideoInput(context: Omit<AdapterContext, 'jobId'>)
       },
     };
   }
-  const ratioKey = !args.aspectRatio || args.aspectRatio === 'auto' ? '16:9' : args.aspectRatio;
+  if (args.aspectRatio === 'source' || args.aspectRatio === 'auto') {
+    return { error: 'Runway grok_imagine_1_5_lite requires an explicit aspectRatio.' };
+  }
+  const ratioKey = args.aspectRatio ?? '16:9';
   const ratio = GROK_LITE_T2V_RATIOS[res][ratioKey];
   if (!ratio) return { error: 'Unsupported Runway grok_imagine_1_5_lite aspect ratio.' };
   return {

@@ -706,10 +706,10 @@ export function pikaExtendedVideoInput(
     if (!spec.resolutions.includes(res)) {
       return { error: 'Pika Gemini Omni 1.1 Flash supports 360p, 720p, 1080p, and 4K resolution.' };
     }
-    const ratio =
-      args.aspectRatio === 'source' || args.aspectRatio === 'auto' || !args.aspectRatio
-        ? '16:9'
-        : args.aspectRatio;
+    if (args.aspectRatio === 'source' || args.aspectRatio === 'auto') {
+      return { error: 'Pika Gemini Omni 1.1 Flash requires an explicit 16:9 or 9:16 aspectRatio.' };
+    }
+    const ratio = args.aspectRatio ?? '16:9';
     if (ratio !== '16:9' && ratio !== '9:16') {
       return { error: 'Pika Gemini Omni 1.1 Flash supports 16:9 or 9:16 aspect ratio.' };
     }

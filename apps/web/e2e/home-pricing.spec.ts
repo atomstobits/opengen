@@ -124,7 +124,7 @@ test('speech estimates and read-only examples use the exact same text and pinned
   );
 });
 
-test('phone audio comparison distinguishes variable-duration and list-only models', async ({
+test('phone audio comparison distinguishes variable-duration and per-character models', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -142,10 +142,11 @@ test('phone audio comparison distinguishes variable-duration and list-only model
   await expect(panel).not.toContainText('$0.90');
   await expect(panel.getByRole('link', { name: 'Try in Playground' })).toBeVisible();
   await choose('GPT-4o mini TTS');
-  await expect(panel.getByRole('link', { name: 'Try in Playground' })).toHaveCount(0);
-  await expect(panel).toContainText('List only');
+  await expect(panel.getByLabel('Text length')).toHaveCount(0);
+  await expect(panel).toContainText('By duration');
+  await expect(panel.getByRole('link', { name: 'Try in Playground' })).toBeVisible();
   await panel.getByRole('button', { name: 'MCP prompt' }).click();
-  await expect(page.getByRole('dialog').locator('pre')).toContainText('get_model');
+  await expect(page.getByRole('dialog').locator('pre')).toContainText('estimate_cost');
   await page.keyboard.press('Escape');
   await choose('Qwen3-TTS Flash');
   await expect(panel.getByLabel('Text length')).toHaveValue('500');

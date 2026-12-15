@@ -489,10 +489,7 @@ function routeSupportsField(
         return args.aspectRatio !== 'source';
       }
     }
-    if (
-      (canonical === 'bytedance/seedance-2.5' || canonical === 'bytedance/seedance-2.5-flash') &&
-      operation === 'image-to-video'
-    ) {
+    if (canonical.startsWith('bytedance/seedance-2.') && operation === 'image-to-video') {
       if (route.adapter === 'runway') {
         return ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'].includes(args.aspectRatio);
       }
@@ -508,11 +505,29 @@ function routeSupportsField(
       }
     }
     if (
-      (canonical === 'bytedance/seedance-2.5' || canonical === 'bytedance/seedance-2.5-flash') &&
+      canonical.startsWith('bytedance/seedance-2.') &&
       route.adapter === 'runway' &&
       (operation === 'text-to-video' || operation === 'reference-to-video')
     ) {
       return ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'].includes(args.aspectRatio);
+    }
+    if (
+      (canonical === 'alibaba/wan-3.0' || canonical === 'alibaba/wan-3.0-prime') &&
+      route.adapter === 'runway' &&
+      operation === 'image-to-video'
+    ) {
+      return args.aspectRatio === 'source' || args.aspectRatio === 'auto';
+    }
+    if (canonical === 'minimax/h3' && route.adapter === 'runway' && operation === 'text-to-video') {
+      return ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'].includes(args.aspectRatio);
+    }
+    if (
+      canonical === 'google/gemini-omni-1.1-flash' &&
+      (route.adapter === 'runway' || route.adapter === 'pika') &&
+      operation !== 'video-edit' &&
+      operation !== 'video-extend'
+    ) {
+      return args.aspectRatio === '16:9' || args.aspectRatio === '9:16';
     }
     if (route.adapter === 'runway' && canonical.startsWith('kling/')) {
       if (operation === 'image-to-video') return args.aspectRatio === 'source';

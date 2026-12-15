@@ -951,6 +951,7 @@ describe('Milestone 3 — All 17 remaining Runway routes (11 video + 6 image)', 
             prompt: 'Soft breeze through grass',
             resolution: '480p',
             duration: 4,
+            aspectRatio: '9:16',
             firstFrame: IMAGE_ASSET,
           },
         },
@@ -958,7 +959,7 @@ describe('Milestone 3 — All 17 remaining Runway routes (11 video + 6 image)', 
         bodyMatch: {
           model: 'seedance2_mini',
           promptImage: IMAGE_ASSET.url,
-          ratio: '864:496',
+          ratio: '496:864',
           duration: 4,
         },
       },
@@ -1141,6 +1142,29 @@ describe('Milestone 3 — All 17 remaining Runway routes (11 video + 6 image)', 
       expect(calls.at(-1)!.url).toBe(`https://api.dev.runwayml.com/v1/${c.endpoint}`);
       expect(calls.at(-1)!.body).toMatchObject(c.bodyMatch);
     }
+    // Gemini Omni 1.1 Flash v2v omits ratio on source framing so Runway preserves source video proportions
+    const omni11ExtendCall = calls.find(
+      (c) => c.body.model === 'gemini_omni_flash_1.1' && c.body.mode === 'extend',
+    )!;
+    expect(omni11ExtendCall.body).not.toHaveProperty('ratio');
+    // Runway Seedance 2.0 image-to-video rejects source/omitted aspectRatio rather than substituting 16:9
+    const badSeedance2Ctx = makeCtx('runway-undisclosed/bytedance-seedance-2.0-mini', {
+      modelId: 'bytedance/seedance-2.0-mini',
+      operation: 'image-to-video',
+      routeId: 'runway-undisclosed/bytedance-seedance-2.0-mini',
+      billing: 'managed',
+      input: {
+        prompt: 'Portrait subject blinks',
+        resolution: '480p',
+        duration: 4,
+        firstFrame: IMAGE_ASSET,
+      },
+    });
+    expect(adapter.preflight(badSeedance2Ctx)).toMatch(/explicit aspectRatio/i);
+    expect(
+      planGeneration(badSeedance2Ctx.input, { executableRouteIds: [badSeedance2Ctx.route.id] })
+        .selectedRouteId,
+    ).toBeNull();
   });
 });
 
