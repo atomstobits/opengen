@@ -27,7 +27,6 @@ import { SeriesConnectSection, type SeriesConnectVariantOption } from '../../ser
 import { SeriesProviders, type VariantCapabilitySummary } from '../../series-content';
 import { SeriesSignup, SeriesWalkthroughCallout } from '../../series-query-sync';
 import { buildSeriesPricingSummary } from '../../series-pricing-summary';
-import { SeriesExamples, countExamples } from '../../series-examples';
 import { cheapest, quoteLabel } from '../../series-estimates';
 import { seriesPriceModels } from '../../home-price-data';
 import { SeriesPricing, SeriesHighlights, QuickEstimate } from '../../series-quote';
@@ -279,10 +278,7 @@ export default async function ModelSeriesPage({ params }: Props) {
             <QuickEstimate />
           </header>
           <div className="series-layout">
-            <SeriesSidebar
-              exampleCount={countExamples(series.modelIds)}
-              variants={models.map((model) => ({ id: model.id, name: model.name }))}
-            />
+            <SeriesSidebar variants={models.map((model) => ({ id: model.id, name: model.name }))} />
             <div className="series-main">
               <SeriesProviders
                 catalog={seriesCatalog}
@@ -292,12 +288,10 @@ export default async function ModelSeriesPage({ params }: Props) {
               />
               <SeriesConnectSection
                 key={series.id}
-                seriesId={series.id}
                 variants={connectVariants}
                 guidesByKey={connectGuidesByKey}
                 seriesGuideLinks={seriesGuideLinks}
               />
-              <SeriesExamples models={models} />
               <section className="series-about" id="about">
                 <span className="eyebrow">MODEL IDENTITY & EVIDENCE</span>
                 <h2>About {series.name} MCP &amp; API access</h2>

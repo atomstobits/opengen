@@ -12,13 +12,11 @@ import {
 import { operationLabel } from '@media-router/contracts/route-helpers';
 import type { Operation } from '@media-router/contracts';
 import { ProviderIcon, McpIcon } from './brand-icons';
-import { Icon, CopyButton } from './ui';
+import { Icon } from './ui';
 import { useSelectedVariantParam, useSelectedOperationParam } from './series-query-sync';
 import { playgroundHref } from './links';
 import { writePlaygroundPrefill } from './playground-prefill';
 import { Field, ModelSelect } from './price-controls';
-import { priceRequest } from './price-request';
-import { usePublicOrigin } from './public-origin';
 import { formatRouteUnitPrice } from './route-pricing-comparison';
 import {
   cheapest,
@@ -425,30 +423,5 @@ export function QuickEstimate() {
         </a>
       </div>
     </section>
-  );
-}
-
-export function EstimateRequests({ operation }: { operation: Operation }) {
-  const { quote } = useSeriesQuote();
-  const origin = usePublicOrigin();
-  if (!quote || quote.model.operation !== operation) return null;
-  const request = JSON.stringify(requestFor(quote), null, 2);
-  return (
-    <div className={styles.requests}>
-      <h3>
-        {quote.rate.label} · {settingsLabel(quote.preset)} · {quoteLabel(quote)}
-      </h3>
-      <p>Check the current estimate before generating. These requests are read-only.</p>
-      {(['MCP prompt', 'API request'] as const).map((label) => {
-        const snippet = priceRequest(origin, request, label);
-        return (
-          <details key={label} open={label === 'MCP prompt'}>
-            <summary>{label}</summary>
-            <CopyButton text={snippet} label={'Copy ' + label} />
-            <pre>{snippet}</pre>
-          </details>
-        );
-      })}
-    </div>
   );
 }

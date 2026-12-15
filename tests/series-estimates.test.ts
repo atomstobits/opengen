@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { catalog, getSeries, modelSeries, planGeneration } from '@media-router/catalog';
+import { getSeries, modelSeries, planGeneration } from '@media-router/catalog';
 import { seriesPriceModels } from '../apps/web/app/home-price-data';
 import {
   cheapest,
@@ -8,7 +8,6 @@ import {
   savings,
   unitLabel,
 } from '../apps/web/app/series-estimates';
-import examples from '../apps/web/app/series-examples.json';
 import {
   writePlaygroundPrefill,
   consumePlaygroundPrefill,
@@ -94,14 +93,6 @@ describe('series quick estimates', () => {
     expect(seriesEstimates([listOnly]).biggest).toBeUndefined();
   });
   it('compares real managed samples across the catalog and preserves per-second speech units', () => {
-    const source = examples as Record<string, { link: string }[]>;
-    for (const m of catalog.models) {
-      if (m.modality !== 'audio') {
-        expect(source[m.id]?.length).toBeGreaterThanOrEqual(m.modality === 'image' ? 12 : 6);
-        for (const item of source[m.id]!)
-          expect(item.link).toMatch(/^(https:\/\/|\/(playground-examples\/|hero-poster\.png))/);
-      }
-    }
     for (const series of modelSeries) {
       const models = seriesPriceModels(series.modelIds);
       for (const model of models) {

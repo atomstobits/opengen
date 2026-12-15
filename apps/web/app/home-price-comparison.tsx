@@ -11,7 +11,7 @@ import { homePriceInput } from './home-price-input';
 import type { HomeModel, HomeRate } from './home-price-data';
 import styles from './home-price-comparison.module.css';
 
-import { priceRequest } from './price-request';
+import { modelLookup, priceRequest } from './price-request';
 import { Field, ModelSelect } from './price-controls';
 
 function listPrice(rate: HomeRate) {
@@ -55,11 +55,10 @@ export function HomePriceComparison({ models }: { models: HomeModel[] }) {
     null,
     2,
   );
+  const method = panel === 'MCP prompt' ? panel : 'API request';
   const snippet = listOnly
-    ? panel === 'MCP prompt'
-      ? `Use OpenGen at ${origin}/mcp/readonly. Call get_model with ${JSON.stringify({ id: modelId, operation })}. Show the published rates and explain their units. Do not generate or spend.`
-      : `curl '${origin}/v1/models/${modelId}?operation=${operation}'`
-    : priceRequest(origin, request, panel === 'MCP prompt' ? panel : 'API request');
+    ? modelLookup(origin, modelId, operation, method)
+    : priceRequest(origin, request, method);
   function show(next: typeof panel) {
     setPanel(next);
     dialog.current?.showModal();

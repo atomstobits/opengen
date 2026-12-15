@@ -667,6 +667,8 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
 
   // Visible AgentPromptBox matches GET /openai/gpt-image-2.md verbatim
   const promptBox = connect.getByTestId('agent-prompt-box');
+  await expect(promptBox).toBeHidden();
+  await connect.getByText('Set up your agent', { exact: true }).click();
   await expect(promptBox).toBeVisible();
   const htmlPrompt = (await promptBox.locator('pre code').innerText()).trim();
   expect(htmlPrompt).toContain('openai/gpt-image-2');
@@ -694,6 +696,8 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
 
   // Synced 5-tab code examples exist and switch cleanly
   const codeTabs = connect.getByTestId('docs-code-tabs');
+  await expect(codeTabs).toBeHidden();
+  await connect.getByText('Integration templates', { exact: true }).click();
   for (const label of ['cURL', 'TypeScript', 'Python', 'MCP', 'CLI'] as const) {
     const tab = codeTabs.getByRole('tab', { name: label, exact: true });
     await expect(tab).toBeVisible();
@@ -705,10 +709,16 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
   );
 
   // Switching operation to image-edit updates AgentPromptBox, asset upload step, raw .md links, and matches .md?operation=image-edit
-  const opGroup = connect.getByRole('group', {
-    name: 'Select operation for connection instructions',
-  });
-  await opGroup.getByRole('button', { name: /Image edit/i }).click();
+  await connect.getByLabel('Operation', { exact: true }).selectOption('image-edit');
+  await expect(connect.getByRole('heading', { name: 'Check model requirements' })).toBeVisible();
+  await expect(connect.getByRole('link', { name: /Edit estimate/ })).toHaveCount(0);
+  await connect.getByRole('button', { name: 'Preview API request' }).click();
+  await expect(connect.locator('pre[aria-label="API request"]')).toContainText(
+    '/v1/models/openai/gpt-image-2?operation=image-edit',
+  );
+  await expect(connect.locator('pre[aria-label="API request"]')).not.toContainText(
+    'pricing/estimate',
+  );
   await expect(connect).toHaveAttribute('data-operation', 'image-edit');
   await expect(promptBox.locator('pre code')).toContainText('/v1/assets');
   await expect(promptBox.getByRole('link', { name: 'View raw .md ↗' })).toHaveAttribute(
@@ -727,6 +737,7 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
   expect(editMdText).toContain('/v1/assets');
 
   // Doc backlinks resolve cleanly and link back bidirectionally
+  await docLinksNav.getByText('More guides').click();
   await expect(docLinksNav.getByRole('link', { name: /Quickstart/i })).toHaveAttribute(
     'href',
     '/docs/quickstart',
@@ -1119,7 +1130,9 @@ test('series pages hide Get free API key signup ingress when signed in and prefi
 
 test('H3 picker, savings, guide and Playground share the exact managed sample', async ({
   page,
+  context,
 }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/minimax/h3');
   const card = page.locator('#estimate');
   const picker = card.getByRole('combobox', { name: 'Model', exact: true });
@@ -1149,11 +1162,13 @@ test('H3 picker, savings, guide and Playground share the exact managed sample', 
   await expect(card).toContainText('$0.30');
   await card.getByRole('link', { name: 'MCP & API' }).click();
   const connect = page.locator('#connect');
-  const prompt = await connect
-    .locator('details')
-    .filter({ hasText: 'MCP prompt' })
-    .locator('pre')
-    .innerText();
+  await expect(connect.getByRole('heading', { name: 'Check the price' })).toBeVisible();
+  await expect(connect.getByRole('button', { name: 'Copy MCP prompt' })).toBeVisible();
+  await expect(connect.getByRole('button', { name: 'Copy cURL' })).toBeVisible();
+  await connect.getByRole('button', { name: 'Preview MCP prompt' }).click();
+  const prompt = await connect.locator('pre[aria-label="MCP prompt"]').innerText();
+  await connect.getByRole('button', { name: 'Copy MCP prompt' }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(prompt);
   const payload = JSON.parse(prompt.slice(prompt.indexOf('{')));
   expect(payload).toMatchObject({
     modelId: 'minimax/h3',
@@ -1161,10 +1176,12 @@ test('H3 picker, savings, guide and Playground share the exact managed sample', 
     input: { duration: 5, resolution: '768p' },
     billing: 'managed',
   });
-  await connect.getByText('API request', { exact: true }).click();
-  await expect(
-    connect.locator('details').filter({ hasText: 'API request' }).locator('pre'),
-  ).toContainText(JSON.stringify(payload, null, 2));
+  await connect.getByRole('button', { name: 'Preview API request' }).click();
+  await expect(connect.locator('pre[aria-label="MCP prompt"]')).toHaveCount(0);
+  const api = await connect.locator('pre[aria-label="API request"]').innerText();
+  expect(api).toContain(JSON.stringify(payload, null, 2));
+  await connect.getByRole('button', { name: 'Copy cURL' }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(api);
   await page.locator('.series-sidebar').getByRole('link', { name: 'Quick estimate' }).click();
   await card.getByRole('button', { name: /Variant minimum/ }).click();
   await card.getByRole('button', { name: /Lowest overall/ }).click();
@@ -1176,7 +1193,7 @@ test('H3 picker, savings, guide and Playground share the exact managed sample', 
   await expect(page.getByRole('spinbutton', { name: 'Duration' })).toHaveValue('0.92');
 });
 
-test('mobile pricing stays readable, including example sources, speech, and asset-only models', async ({
+test('mobile pricing stays readable, without empty galleries on video, image, speech, and asset-only models', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 320, height: 720 });
@@ -1194,8 +1211,9 @@ test('mobile pricing stays readable, including example sources, speech, and asse
       await page.evaluate(() => document.documentElement.scrollWidth),
       slug,
     ).toBeLessThanOrEqual(320);
+    await expect(page.locator('#examples, a[href="#examples"]')).toHaveCount(0);
+    await expect(page.locator('#connect')).toBeVisible();
     if (slug === 'minimax/h3' || slug === 'google/nano-banana-3') {
-      await expect(page.locator('#examples li')).toHaveCount(slug === 'minimax/h3' ? 36 : 12);
       await page.locator('#estimate').getByRole('combobox', { name: 'Model', exact: true }).click();
       const menu = page.getByRole('listbox', { name: 'Models' });
       await expect(menu).toBeVisible();
