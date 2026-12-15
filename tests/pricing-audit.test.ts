@@ -420,7 +420,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       fetchImpl: async () =>
         new Response(
           '<table>' +
-            '<tr><td>grok-imagine-image-2.0</td><td>1K · Low</td><td>$0.04 / img</td></tr>' +
+            '<tr><td>grok-imagine-image-2.0</td><td>$0.01 / img</td><td>1K · Low</td><td>$0.04 / img</td></tr>' +
             '<tr><td>1K · Medium</td><td>$0.09 / img</td></tr>' +
             '<tr><td>1.5K · Low</td><td>$0.05 / img</td></tr>' +
             '<tr><td>1.5K · Medium</td><td>$0.07 / img</td></tr>' +
@@ -1781,5 +1781,53 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
     } finally {
       await rm(tempDir, { recursive: true, force: true });
     }
+
+    // 18. xAI input-video and input-image surcharges are audited independently alongside output rates
+    const xaiVideoEdit = catalog.routes.find(
+      (r) => r.id === 'xai-undisclosed/xai-grok-imagine-video',
+    )!;
+    const xaiInputDrift = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [xaiVideoEdit] },
+      providers: ['xai'],
+      fetchImpl: async () =>
+        new Response(
+          '<table>' +
+            '<tr><td>grok-imagine-video</td><td>$0.99 / sec $0.002 / img</td><td>480p</td><td>$0.05 / sec</td></tr>' +
+            '<tr><td>720p</td><td>$0.07 / sec</td></tr>' +
+            '</table>',
+          { status: 200, headers: { 'content-type': 'text/html' } },
+        ),
+    });
+    expect(xaiInputDrift.summary.driftedRoutes).toBe(1);
+    expect(xaiInputDrift.routes[0]?.checkedRates).toBe(4);
+    expect(xaiInputDrift.findings).toEqual([
+      expect.objectContaining({
+        kind: 'rate-drift',
+        tier: 'input-video surcharge',
+        catalogValue: '$0.01',
+        liveValue: '$0.99',
+      }),
+    ]);
+
+    const xaiInputMissing = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [xaiVideoEdit] },
+      providers: ['xai'],
+      fetchImpl: async () =>
+        new Response(
+          '<table>' +
+            '<tr><td>grok-imagine-video</td><td>480p</td><td>$0.05 / sec</td></tr>' +
+            '<tr><td>720p</td><td>$0.07 / sec</td></tr>' +
+            '</table>',
+          { status: 200, headers: { 'content-type': 'text/html' } },
+        ),
+    });
+    expect(xaiInputMissing.summary.errorRoutes).toBe(1);
+    expect(xaiInputMissing.findings).toContainEqual(
+      expect.objectContaining({
+        kind: 'parse-error',
+        tier: 'input-video surcharge',
+        liveValue: '(missing)',
+      }),
+    );
   });
 });

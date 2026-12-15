@@ -2397,6 +2397,45 @@ export function extractXaiPricing(html: string): Record<string, Record<string, n
   return result;
 }
 
+/**
+ * Extracts per-model Media input surcharges (`$0.01 / sec`, `$0.01 / img`, `$0.002 / img`)
+ * from `https://docs.x.ai/developers/pricing` HTML tables.
+ */
+export function extractXaiInputSurcharges(
+  html: string,
+): Record<string, { inputImageMicros?: number; inputVideoSecondMicros?: number }> {
+  const result: Record<string, { inputImageMicros?: number; inputVideoSecondMicros?: number }> = {};
+  const trs = [...html.matchAll(/<tr[^>]*>[\s\S]*?<\/tr>/gi)].map((m) =>
+    [...m[0].matchAll(/<t[dh][^>]*>[\s\S]*?<\/t[dh]>/gi)].map((c) => stripTags(c[0])),
+  );
+
+  for (const cells of trs) {
+    if (cells.length < 4) continue;
+    const modelMatch = cells[0]!.match(
+      /\b(grok-imagine-image-2\.0|grok-imagine-image|grok-imagine-video-1\.5-lite|grok-imagine-video-1\.5|grok-imagine-video)\b/,
+    );
+    if (!modelMatch?.[1]) continue;
+    const modelId = modelMatch[1];
+    const mediaInputCell = cells[1] ?? '';
+    const entry: { inputImageMicros?: number; inputVideoSecondMicros?: number } = {};
+    const vidMatch = mediaInputCell.match(/\$\s*(\d+(?:\.\d+)?)\s*\/\s*s(?:ec(?:ond)?)?\b/i);
+    if (vidMatch?.[1]) {
+      const usd = Number(vidMatch[1]);
+      if (Number.isFinite(usd) && usd > 0) entry.inputVideoSecondMicros = usdToMicros(usd);
+    }
+    const imgMatch = mediaInputCell.match(/\$\s*(\d+(?:\.\d+)?)\s*\/\s*im(?:g|age)\b/i);
+    if (imgMatch?.[1]) {
+      const usd = Number(imgMatch[1]);
+      if (Number.isFinite(usd) && usd > 0) entry.inputImageMicros = usdToMicros(usd);
+    }
+    if (entry.inputImageMicros !== undefined || entry.inputVideoSecondMicros !== undefined) {
+      result[modelId] = entry;
+    }
+  }
+
+  return result;
+}
+
 class NonRetryableFetchError extends Error {
   constructor(message: string) {
     super(message);
@@ -3547,6 +3586,7 @@ export async function auditCatalogPricing(
 
   const xaiDoc = sourceBodies.get('https://docs.x.ai/developers/pricing');
   const xaiParsed = xaiDoc && !xaiDoc.error ? extractXaiPricing(xaiDoc.body) : null;
+  const xaiInputParsed = xaiDoc && !xaiDoc.error ? extractXaiInputSurcharges(xaiDoc.body) : null;
 
   const routeResults: RouteAuditResult[] = [];
   const allFindings: PricingAuditFinding[] = [];
@@ -4299,6 +4339,98 @@ export async function auditCatalogPricing(
           const cmp = compareResolutionRateMaps(route, providerId, url, live);
           checkedRates += cmp.checked;
           findings.push(...cmp.findings);
+
+          const xaiTexts = [
+            route.publishedPricing?.summary ?? '',
+            ...(route.publishedPricing?.conditions ?? []),
+          ];
+          let expectedXaiVideoInMicros: number | null = null;
+          let expectedXaiImageInMicros: number | null = null;
+          for (const text of xaiTexts) {
+            if (expectedXaiVideoInMicros === null) {
+              const vm = text.match(
+                /\$(\d+(?:\.\d+)?)\s*(?:per|\/)\s*(?:second\s+of\s+(?:source\s+|reference\s+)?input\s+video|input[- ]video\s+second)/i,
+              );
+              if (vm?.[1]) {
+                const usd = Number(vm[1]);
+                if (Number.isFinite(usd) && usd > 0) expectedXaiVideoInMicros = usdToMicros(usd);
+              }
+            }
+            if (expectedXaiImageInMicros === null) {
+              const im =
+                text.match(/(?:input|reference)\s+images?\s+(?:add|cost)s?\s+\$(\d+(?:\.\d+)?)/i) ??
+                text.match(/\$(\d+(?:\.\d+)?)\s*(?:per|\/)\s*(?:input|reference)\s+image/i);
+              if (im?.[1]) {
+                const usd = Number(im[1]);
+                if (Number.isFinite(usd) && usd > 0) expectedXaiImageInMicros = usdToMicros(usd);
+              }
+            }
+          }
+          const liveInputs = xaiInputParsed?.[route.upstreamModelId];
+          if (expectedXaiVideoInMicros !== null) {
+            if (liveInputs?.inputVideoSecondMicros === undefined) {
+              findings.push({
+                providerId,
+                routeId: route.id,
+                modelId: route.modelId,
+                kind: 'parse-error',
+                severity: 'error',
+                tier: 'input-video surcharge',
+                catalogValue: formatMicrosUsd(expectedXaiVideoInMicros),
+                liveValue: '(missing)',
+                sourceUrl: url,
+                message: `Missing live xAI input-video surcharge for ${route.upstreamModelId}.`,
+              });
+            } else {
+              checkedRates += 1;
+              if (!approxEqualMicros(expectedXaiVideoInMicros, liveInputs.inputVideoSecondMicros)) {
+                findings.push({
+                  providerId,
+                  routeId: route.id,
+                  modelId: route.modelId,
+                  kind: 'rate-drift',
+                  severity: 'drift',
+                  tier: 'input-video surcharge',
+                  catalogValue: formatMicrosUsd(expectedXaiVideoInMicros),
+                  liveValue: formatMicrosUsd(liveInputs.inputVideoSecondMicros),
+                  sourceUrl: url,
+                  message: `Catalog input-video surcharge ${formatMicrosUsd(expectedXaiVideoInMicros)} differs from live xAI rate ${formatMicrosUsd(liveInputs.inputVideoSecondMicros)}.`,
+                });
+              }
+            }
+          }
+          if (expectedXaiImageInMicros !== null) {
+            if (liveInputs?.inputImageMicros === undefined) {
+              findings.push({
+                providerId,
+                routeId: route.id,
+                modelId: route.modelId,
+                kind: 'parse-error',
+                severity: 'error',
+                tier: 'input-image surcharge',
+                catalogValue: formatMicrosUsd(expectedXaiImageInMicros),
+                liveValue: '(missing)',
+                sourceUrl: url,
+                message: `Missing live xAI input-image surcharge for ${route.upstreamModelId}.`,
+              });
+            } else {
+              checkedRates += 1;
+              if (!approxEqualMicros(expectedXaiImageInMicros, liveInputs.inputImageMicros)) {
+                findings.push({
+                  providerId,
+                  routeId: route.id,
+                  modelId: route.modelId,
+                  kind: 'rate-drift',
+                  severity: 'drift',
+                  tier: 'input-image surcharge',
+                  catalogValue: formatMicrosUsd(expectedXaiImageInMicros),
+                  liveValue: formatMicrosUsd(liveInputs.inputImageMicros),
+                  sourceUrl: url,
+                  message: `Catalog input-image surcharge ${formatMicrosUsd(expectedXaiImageInMicros)} differs from live xAI rate ${formatMicrosUsd(liveInputs.inputImageMicros)}.`,
+                });
+              }
+            }
+          }
         }
       }
     } else if (providerId === 'replicate') {
