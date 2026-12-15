@@ -1,8 +1,11 @@
+import { link, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { catalog, planGeneration as quote } from '@media-router/catalog';
 import { parseGenerationRequest } from '@media-router/contracts/generation';
 import { publishedTariffQuote } from '../packages/engine/src/opaque-tariff.js';
-import { parseAuditCliArgs } from '../scripts/audit-provider-pricing.js';
+import { assertDistinctReportPaths, parseAuditCliArgs } from '../scripts/audit-provider-pricing.js';
 import {
   PRICING_AUDIT_ALLOWED_HOSTS,
   PRICING_AUDIT_LIMITS,
@@ -180,15 +183,23 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
     expect(alibaba['happyhorse-1.1-i2v']?.international['720p']).toBe(190_000);
 
     const bp = extractBytePlusPricing(
-      '{\\"ops\\":[{\\"insert\\":\\"dola-seedream-5-5-261028\\"}],\\"zoneId\\":\\"xr1xc1\\"},' +
-        '{\\"ops\\":[{\\"insert\\":\\"$0.020 $0.035\\"}],\\"zoneId\\":\\"xr1xc2\\"},' +
-        '{\\"ops\\":[{\\"insert\\":\\"seedream-5-0-lite-260128\\"}],\\"zoneId\\":\\"xr2xc1\\"},' +
-        '{\\"ops\\":[{\\"insert\\":\\"$0.099\\"}],\\"zoneId\\":\\"xr2xc2\\"},' +
-        '{\\"ops\\":[{\\"insert\\":\\"Dola-Seed-Audio-1.5\\"}],\\"zoneId\\":\\"xr3xc1\\"},' +
-        '{\\"ops\\":[{\\"insert\\":\\"$0.15\\\\n\\"}],\\"zoneId\\":\\"xr3xc2\\"}',
+      '## Image generation models\n' +
+        '|Model ID |Input image |Output image |\n' +
+        '|---|---|---|\n' +
+        '|`dola-seedream-5-5-261028` |$0.008 |* 921,600 ≤ P ≤ 1536² × 1.05² (2,601,123.84): $0.020<br>* 1536² × 1.05² < P ≤ 2048² × 1.05²: $0.035<br>* 2048² × 1.05² < P ≤ 2880²: $0.079 |\n' +
+        '|`seedream-5-0-lite-260128` |Free |$0.099 |\n' +
+        '## Audio generation models\n' +
+        '|Model name |Task type |Output unit price (per minute) |\n' +
+        '|---|---|---|\n' +
+        '|Dola-Seed-Audio-1.5 |Text-to-audio |$0.15 |\n',
     );
-    expect(bp.modelWindows['dola-seedream-5-5-261028']).toContain('$0.035');
-    expect(bp.modelWindows['dola-seedream-5-5-261028']).not.toContain('$0.099');
+    expect(bp.imageOutputRatesMicros['dola-seedream-5-5-261028']).toEqual({
+      '1k': 20_000,
+      '1.5k': 20_000,
+      '2k': 35_000,
+      '4k': 79_000,
+    });
+    expect(bp.imageInputSurchargeMicros['dola-seedream-5-5-261028']).toBe(8_000);
     expect(bp.audioPerMinuteUsd['dola-seed-audio-1-5-261128']).toBe(0.15);
 
     const bpVoice = extractBytePlusVoicePricing(
@@ -973,7 +984,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       '480p': 25_000,
     });
 
-    // 4. BytePlus adjacent row prices never mask Seedream 5.5 rate drift
+    // 4. BytePlus column/tier boundaries prevent sibling-column or sibling-tier prices in the same row from masking drift
     const bpRoute = catalog.routes.find(
       (r) => r.id === 'byteplus-modelark-ap-southeast-1/bytedance-seedream-5.5',
     )!;
@@ -982,16 +993,30 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       providers: ['byteplus'],
       fetchImpl: async () =>
         new Response(
-          '{\\"ops\\":[{\\"insert\\":\\"dola-seedream-5-5-261028\\"}],\\"zoneId\\":\\"xr1xc1\\"},' +
-            '{\\"ops\\":[{\\"insert\\":\\"$0.020 $0.040 $0.079\\"}],\\"zoneId\\":\\"xr1xc2\\"},' +
-            '{\\"ops\\":[{\\"insert\\":\\"seedream-5-0-lite-260128\\"}],\\"zoneId\\":\\"xr2xc1\\"},' +
-            '{\\"ops\\":[{\\"insert\\":\\"$0.035\\"}],\\"zoneId\\":\\"xr2xc2\\"}',
+          '## Image generation models\n' +
+            '|Model ID |Input image |Output image |\n' +
+            '|---|---|---|\n' +
+            '|`dola-seedream-5-5-261028` |$0.035 |* 921,600 ≤ P ≤ 1536² × 1.05²: $0.020<br>* 1536² × 1.05² < P ≤ 2048² × 1.05²: $0.040<br>* 2048² × 1.05² < P ≤ 2880²: $0.079 |\n' +
+            '|`seedream-5-0-lite-260128` |Free |$0.035 |\n',
           { status: 200, headers: { 'content-type': 'text/html' } },
         ),
     });
     expect(bpDrift.summary.driftedRoutes).toBe(1);
     expect(bpDrift.findings).toContainEqual(
-      expect.objectContaining({ kind: 'token-rate-drift', catalogValue: '$0.035' }),
+      expect.objectContaining({
+        kind: 'rate-drift',
+        tier: '2k',
+        catalogValue: '$0.035',
+        liveValue: '$0.04',
+      }),
+    );
+    expect(bpDrift.findings).toContainEqual(
+      expect.objectContaining({
+        kind: 'rate-drift',
+        tier: 'input-image surcharge',
+        catalogValue: '$0.008',
+        liveValue: '$0.035',
+      }),
     );
 
     // 5. Google per-1,000-token cell normalizes to $1500/1M (drift), and missing denomination fails closed
@@ -1493,5 +1518,268 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
         liveValue: '$43/1M',
       }),
     );
+
+    // 14. fal Kling combined video-edit compares strictly by resolution key (swapped 720p/1080p rates caught)
+    const falKling4 = catalog.routes.find((r) => r.id === 'fal-undisclosed/kling-kling-4.0')!;
+    const falKlingSwapped = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [falKling4] },
+      providers: ['fal'],
+      fetchImpl: async (u) => {
+        const isEdit = String(u).includes('/video-edit') || String(u).includes('/edit');
+        const ov = isEdit
+          ? 'Billable seconds equal the input plus output duration. Video costs **$0.141** per second at **720p** and **$0.094** per second at **1080p**.'
+          : 'Video costs **$0.157** per second at **720p** and **$0.235** per second at **1080p**.';
+        const rsc = JSON.stringify({
+          pricingInfoOverride: ov,
+          deprecated: false,
+          removed: false,
+        });
+        return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        });
+      },
+    });
+    expect(falKlingSwapped.summary.driftedRoutes).toBe(1);
+    expect(falKlingSwapped.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'video-edit',
+        kind: 'rate-drift',
+        tier: '720p (video input)',
+        catalogValue: '$0.094',
+        liveValue: '$0.141',
+      }),
+    );
+    expect(falKlingSwapped.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'video-edit',
+        kind: 'rate-drift',
+        tier: '1080p (video input)',
+        catalogValue: '$0.141',
+        liveValue: '$0.094',
+      }),
+    );
+
+    // 15. Pika billing unit preserved through comparison (per-request rejected against output-second)
+    //     and hybrid fixed+token Pika endpoints check tokens independently of matching fixed rates
+    const pikaHappyWan = catalog.routes.find((r) => r.id === 'pika-undisclosed/alibaba-happy-wan')!;
+    const pikaUnitMismatch = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [pikaHappyWan] },
+      providers: ['pika'],
+      fetchImpl: async () =>
+        Response.json({
+          apis: Object.values(pikaHappyWan.upstreamEndpoints!).map((api_id) => ({
+            api_id,
+            display_pricing: {
+              components: [
+                {
+                  role: 'output',
+                  unit: { type: 'request', quantity: 2 },
+                  price_tiers: [
+                    { spec: { resolution: '480p' }, micro_usd: 100_000 },
+                    { spec: { resolution: '720p' }, micro_usd: 200_000 },
+                    { spec: { resolution: '1080p' }, micro_usd: 400_000 },
+                  ],
+                },
+              ],
+            },
+          })),
+        }),
+    });
+    expect(pikaUnitMismatch.summary.errorRoutes).toBe(1);
+    expect(pikaUnitMismatch.findings).toContainEqual(
+      expect.objectContaining({ kind: 'parse-error', tier: '480p', liveValue: '(missing)' }),
+    );
+
+    const pikaSeedream = catalog.routes.find(
+      (r) => r.id === 'pika-undisclosed/bytedance-seedream-5.0-pro',
+    )!;
+    const hybridPikaRoute = {
+      ...pikaSeedream,
+      id: 'pika-undisclosed/test-hybrid-fixed-token',
+      operations: ['image-edit' as const],
+      upstreamEndpoints: { 'image-edit': 'test/hybrid-edit' },
+      operationCapabilities: {
+        'image-edit': {
+          publishedPricing: {
+            ...pikaSeedream.publishedPricing!,
+            summary:
+              '$0.03825 / output image at 1K; $0.0765 at 2K (+$0.00255 / input image on edit); plus $1.50 per 1M input tokens.',
+          },
+        },
+      },
+    };
+    const hybridPikaTokenDrift = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [hybridPikaRoute] },
+      providers: ['pika'],
+      fetchImpl: async () =>
+        Response.json({
+          apis: [
+            {
+              api_id: 'test/hybrid-edit',
+              display_pricing: {
+                components: [
+                  {
+                    role: 'output',
+                    unit: { type: 'image', quantity: 1 },
+                    price_tiers: [
+                      { spec: { resolution: '1k' }, micro_usd: 38_250 },
+                      { spec: { resolution: '1.5k' }, micro_usd: 38_250 },
+                      { spec: { resolution: '2k' }, micro_usd: 76_500 },
+                    ],
+                  },
+                  {
+                    role: 'input',
+                    unit: { type: 'input_image', quantity: 1 },
+                    price_tiers: [{ micro_usd: 2_550 }],
+                  },
+                  {
+                    role: 'input',
+                    unit: { type: 'input_token', quantity: 1_000_000 },
+                    price_tiers: [{ micro_usd: 3_000_000 }],
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+    });
+    expect(hybridPikaTokenDrift.summary.driftedRoutes).toBe(1);
+    expect(hybridPikaTokenDrift.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'image-edit',
+        kind: 'token-rate-drift',
+        tier: 'input',
+        catalogValue: '$1.5/1M',
+        liveValue: '$3/1M',
+      }),
+    );
+
+    // 16. Replicate negative video-input criteria, tier metric enforcement, operation overrides, and order-independent flat selection
+    const repMetricMismatchHtml = `<script type="application/json">${JSON.stringify({
+      billingConfig: {
+        current_tiers: [
+          {
+            criteria: [
+              { title: 'model variant', value: 'non_video_in' },
+              { title: 'video input', value: 'without-video-input' },
+              { title: 'target resolution', value: '480p' },
+            ],
+            prices: [{ metric: 'video_output_duration_seconds', price: '$0.1028' }],
+          },
+          {
+            criteria: [
+              { title: 'model variant', value: 'non_video_in' },
+              { title: 'target resolution', value: '720p' },
+            ],
+            prices: [{ metric: 'video_output_duration_seconds', price: '$0.2312' }],
+          },
+          {
+            criteria: [
+              { title: 'model variant', value: 'video_in' },
+              { title: 'target resolution', value: '480p' },
+            ],
+            prices: [{ metric: 'video_output_duration_seconds', price: '$0.4304' }],
+          },
+          {
+            criteria: [
+              { title: 'model variant', value: 'video_in' },
+              { title: 'target resolution', value: '720p' },
+            ],
+            prices: [{ metric: 'output_count', price: '$0.9676' }],
+          },
+          {
+            criteria: [
+              { title: 'model variant', value: 'video_in' },
+              { title: 'target resolution', value: '4k' },
+            ],
+            prices: [{ metric: 'video_output_duration_seconds', price: '$4.60' }],
+          },
+        ],
+      },
+    })}</script>`;
+    const repMetricMismatch = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [repSeedance25] },
+      providers: ['replicate'],
+      fetchImpl: async () =>
+        new Response(repMetricMismatchHtml, {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        }),
+    });
+    expect(repMetricMismatch.summary.errorRoutes).toBe(1);
+    expect(repMetricMismatch.findings).toEqual([
+      expect.objectContaining({
+        kind: 'parse-error',
+        tier: '720p (video input)',
+        liveValue: '(missing)',
+      }),
+    ]);
+
+    const repQwenImg = catalog.routes.find(
+      (r) => r.id === 'replicate-undisclosed/alibaba-qwen-image-3.0-pro',
+    )!;
+    const sharedRepOpRoute = {
+      ...repQwenImg,
+      id: 'replicate-undisclosed/test-shared-op-override',
+      operations: ['text-to-image' as const, 'image-edit' as const],
+      upstreamEndpoints: {
+        'text-to-image': 'test/shared-rep',
+        'image-edit': 'test/shared-rep',
+      },
+      rates: [],
+      publishedPricing: {
+        ...repQwenImg.publishedPricing!,
+        outputRates: [{ resolution: '1K', unit: 'image' as const, usdMicros: 40_000 }],
+      },
+      operationCapabilities: {
+        'image-edit': {
+          publishedPricing: {
+            ...repQwenImg.publishedPricing!,
+            outputRates: [{ resolution: '1K', unit: 'image' as const, usdMicros: 60_000 }],
+          },
+        },
+      },
+    };
+    const repFlatOrderHtml = `<script type="application/json">${JSON.stringify({
+      billingConfig: {
+        current_tiers: [
+          { criteria: [], prices: [{ metric: 'video_output_duration_seconds', price: '$0.99' }] },
+          { criteria: [], prices: [{ metric: 'image_output_count', price: '$0.04' }] },
+        ],
+      },
+    })}</script>`;
+    const repSharedOpAudit = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [sharedRepOpRoute] },
+      providers: ['replicate'],
+      fetchImpl: async () =>
+        new Response(repFlatOrderHtml, { status: 200, headers: { 'content-type': 'text/html' } }),
+    });
+    expect(repSharedOpAudit.summary.driftedRoutes).toBe(1);
+    expect(repSharedOpAudit.findings).toEqual([
+      expect.objectContaining({
+        operation: 'image-edit',
+        kind: 'rate-drift',
+        catalogValue: '$0.06',
+        liveValue: '$0.04',
+      }),
+    ]);
+
+    // 17. CLI report path check rejects symlinks and hardlinks pointing to the same file
+    const tempDir = await mkdtemp(join(tmpdir(), 'opengen-audit-paths-'));
+    try {
+      const jsonFile = join(tempDir, 'audit.json');
+      const symMd = join(tempDir, 'audit-sym.md');
+      const hardMd = join(tempDir, 'audit-hard.md');
+      const distinctMd = join(tempDir, 'distinct.md');
+      await writeFile(jsonFile, '{}', 'utf8');
+      await symlink(jsonFile, symMd);
+      await link(jsonFile, hardMd);
+      await expect(assertDistinctReportPaths(jsonFile, symMd)).rejects.toThrow(/same file/i);
+      await expect(assertDistinctReportPaths(jsonFile, hardMd)).rejects.toThrow(/same file/i);
+      await expect(assertDistinctReportPaths(jsonFile, distinctMd)).resolves.toBeUndefined();
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
   });
 });

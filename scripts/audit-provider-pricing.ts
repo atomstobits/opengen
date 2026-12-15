@@ -1,5 +1,5 @@
-import { mkdir, writeFile } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { mkdir, realpath, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { catalog } from '../packages/catalog/src/data.js';
 import {
@@ -134,6 +134,43 @@ export function parseAuditCliArgs(
   };
 }
 
+async function canonicalPath(filePath: string): Promise<string> {
+  const abs = resolve(filePath);
+  try {
+    return await realpath(abs);
+  } catch {
+    try {
+      const parentReal = await realpath(dirname(abs));
+      return join(parentReal, basename(abs));
+    } catch {
+      return abs;
+    }
+  }
+}
+
+export async function assertDistinctReportPaths(
+  jsonPath?: string,
+  markdownPath?: string,
+): Promise<void> {
+  if (!jsonPath || !markdownPath) return;
+  const absJson = resolve(jsonPath);
+  const absMd = resolve(markdownPath);
+  if (absJson === absMd) {
+    throw new Error('Options --json and --markdown must resolve to different files.');
+  }
+  const [realJson, realMd] = await Promise.all([canonicalPath(absJson), canonicalPath(absMd)]);
+  if (realJson === realMd) {
+    throw new Error('Options --json and --markdown must not point to the same file.');
+  }
+  const [stJson, stMd] = await Promise.all([
+    stat(absJson).catch(() => null),
+    stat(absMd).catch(() => null),
+  ]);
+  if (stJson && stMd && stJson.dev === stMd.dev && stJson.ino === stMd.ino) {
+    throw new Error('Options --json and --markdown must not refer to the same file.');
+  }
+}
+
 async function writeReportFile(filePath: string, content: string): Promise<void> {
   const abs = resolve(filePath);
   await mkdir(dirname(abs), { recursive: true });
@@ -165,6 +202,14 @@ async function main() {
         '  --fail-on-error           Exit with code 1 if any fetch or parse error occurs',
       ].join('\n'),
     );
+    return;
+  }
+
+  try {
+    await assertDistinctReportPaths(opts.jsonPath, opts.markdownPath);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exitCode = 1;
     return;
   }
 

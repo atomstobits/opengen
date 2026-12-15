@@ -19,7 +19,9 @@ jobs:
   audit:
     if: github.repository == 'atomstobits/opengen'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # 20-minute job timeout gives a 10-minute margin beyond the 600s (--deadline-ms 600000) fetch
+    # deadline for checkout, npm ci, report generation, artifact upload, and drift issue updates.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -78,6 +80,6 @@ jobs:
           else
             gh issue create --repo "$REPO" --title "Daily pricing audit detected provider rate drift" --label pricing-drift --body-file "$body_file"
           fi
-      - name: Fail job if audit errored or sources were unavailable
-        if: (steps.audit.outputs.exit_code != '0' && steps.audit.outputs.exit_code != '2') || steps.audit.outputs.has_errors == 'true'
+      - name: Fail job if audit errored, sources were unavailable, or filtered run detected drift
+        if: (steps.audit.outputs.exit_code != '0' && steps.audit.outputs.exit_code != '2') || steps.audit.outputs.has_errors == 'true' || (steps.audit.outputs.exit_code == '2' && inputs.provider != '')
         run: exit 1

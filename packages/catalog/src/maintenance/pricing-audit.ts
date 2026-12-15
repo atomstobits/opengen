@@ -152,10 +152,14 @@ export interface ReplicateExtractedPricing {
   deprecated: boolean;
 }
 
+export type PikaNormalizedUnit = 'output-second' | 'image' | 'character-1k' | 'request';
+
 export interface PikaExtractedModel {
   apiId: string;
   resolutionRatesMicros: Record<string, number>;
+  resolutionUnits: Record<string, PikaNormalizedUnit>;
   qualityResolutionRatesMicros: Record<string, number>;
+  qualityResolutionUnits: Record<string, PikaNormalizedUnit>;
   inputImageSurchargeMicros: number | null;
   tokenRatesPerMillionUsd: Record<string, number>;
   allMicroUsd: number[];
@@ -1170,7 +1174,9 @@ export function extractPikaCatalogPricing(payload: unknown): Map<string, PikaExt
     if (!apiId) continue;
 
     const resolutionRatesMicros: Record<string, number> = {};
+    const resolutionUnits: Record<string, PikaNormalizedUnit> = {};
     const qualityResolutionRatesMicros: Record<string, number> = {};
+    const qualityResolutionUnits: Record<string, PikaNormalizedUnit> = {};
     let inputImageSurchargeMicros: number | null = null;
     const tokenRatesPerMillionUsd: Record<string, number> = {};
     const allMicroUsd: number[] = [];
@@ -1242,6 +1248,7 @@ export function extractPikaCatalogPricing(payload: unknown): Map<string, PikaExt
           const per1kMicros = Math.round((microUsd * 1_000) / unitQty);
           if (resolutionRatesMicros[''] === undefined) {
             resolutionRatesMicros[''] = per1kMicros;
+            resolutionUnits[''] = 'character-1k';
           }
         } else if (
           role === 'output' &&
@@ -1249,38 +1256,50 @@ export function extractPikaCatalogPricing(payload: unknown): Map<string, PikaExt
         ) {
           if (!Number.isFinite(unitQty) || unitQty <= 0) continue;
           let normalizedMicros: number | null = null;
+          let normalizedUnit: PikaNormalizedUnit | null = null;
           if (
             unitType === 'output_second' ||
             unitType === 'second' ||
             unitType === 'output_audio_second' ||
-            unitType === 'audio_second' ||
-            unitType === 'image' ||
-            unitType === 'output_image' ||
-            unitType === 'request'
+            unitType === 'audio_second'
           ) {
             normalizedMicros = unitQty === 1 ? microUsd : Math.round(microUsd / unitQty);
+            normalizedUnit = 'output-second';
           } else if (unitType === 'minute') {
             normalizedMicros = Math.round(microUsd / (unitQty * 60));
+            normalizedUnit = 'output-second';
+          } else if (unitType === 'image' || unitType === 'output_image') {
+            normalizedMicros = unitQty === 1 ? microUsd : Math.round(microUsd / unitQty);
+            normalizedUnit = 'image';
+          } else if (unitType === 'request') {
+            normalizedMicros = unitQty === 1 ? microUsd : Math.round(microUsd / unitQty);
+            normalizedUnit = 'request';
           }
           if (
             normalizedMicros === null ||
+            normalizedUnit === null ||
             !Number.isFinite(normalizedMicros) ||
             normalizedMicros <= 0
           ) {
             continue;
           }
           if (quality && res) {
-            qualityResolutionRatesMicros[`${res}/${quality}`] = normalizedMicros;
+            const qKey = `${res}/${quality}`;
+            qualityResolutionRatesMicros[qKey] = normalizedMicros;
+            qualityResolutionUnits[qKey] = normalizedUnit;
           } else if (res) {
             if (resolutionRatesMicros[res] === undefined) {
               resolutionRatesMicros[res] = normalizedMicros;
+              resolutionUnits[res] = normalizedUnit;
             }
           } else {
             if (resolutionRatesMicros[''] === undefined) {
               resolutionRatesMicros[''] = normalizedMicros;
+              resolutionUnits[''] = normalizedUnit;
             }
             if (resolutionRatesMicros['*'] === undefined) {
               resolutionRatesMicros['*'] = normalizedMicros;
+              resolutionUnits['*'] = normalizedUnit;
             }
           }
         }
@@ -1290,7 +1309,9 @@ export function extractPikaCatalogPricing(payload: unknown): Map<string, PikaExt
     result.set(apiId, {
       apiId,
       resolutionRatesMicros,
+      resolutionUnits,
       qualityResolutionRatesMicros,
+      qualityResolutionUnits,
       inputImageSurchargeMicros,
       tokenRatesPerMillionUsd,
       allMicroUsd,
@@ -1462,96 +1483,218 @@ export function extractAlibabaPricing(
   return result;
 }
 
-/**
- * Extracts ModelArk token/image/audio prices from BytePlus SSR HTML strictly grouped by
- * Lark/Feishu table row (`"zoneId":"x<rowId>x<colId>"`) so adjacent model rows can never bleed together.
- */
-export function extractBytePlusPricing(html: string): {
-  tokens: string[];
-  modelWindows: Record<string, string>;
+export interface BytePlusExtractedPricing {
+  videoTokenComponents: Record<string, Record<string, number>>;
+  imageOutputRatesMicros: Record<string, Record<string, number>>;
+  imageInputSurchargeMicros: Record<string, number>;
   audioPerMinuteUsd: Record<string, number>;
-} {
-  const decodeInsertOp = (raw: string): string => {
-    try {
-      const unescaped = JSON.parse(`"${raw.replace(/\\"/g, '"')}"`) as string;
-      return unescaped.replace(/\\+n/g, ' ').replace(/\s+/g, ' ').trim();
-    } catch {
-      return raw.replace(/\\+n/g, ' ').replace(/\s+/g, ' ').trim();
-    }
-  };
+}
 
-  const tokens: string[] = [];
-  const insertRe = /\\"insert\\":\\"((?:\\\\.|[^"\\])*)\\"/g;
-  for (const m of html.matchAll(insertRe)) {
-    const raw = m[1];
-    if (!raw) continue;
-    const cleaned = decodeInsertOp(raw);
-    if (cleaned && cleaned !== '*') tokens.push(cleaned);
-  }
+function parseBytePlusMarkdownCell(raw: string): string {
+  return decodeHtmlEntities(raw)
+    .replace(/\\u003[cC]/g, '<')
+    .replace(/\\u003[eE]/g, '>')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/\\([->*_`])/g, '$1')
+    .replace(/`/g, '')
+    .trim();
+}
 
-  // Group table cell ops strictly by Lark rowId (`zoneId: "x<rowId>x<colId>"`).
-  const rows = new Map<string, string[]>();
-  const cellRe =
-    /\\"ops\\":\[((?:(?!\\"ops\\":)[\s\S])*?)\],\\"zoneId\\":\\"x(r[a-z0-9]+)x(c[a-z0-9]+)\\"/g;
-  for (const m of html.matchAll(cellRe)) {
-    const opsStr = m[1];
-    const rowId = m[2];
-    if (!opsStr || !rowId) continue;
-    const cellParts: string[] = [];
-    for (const im of opsStr.matchAll(insertRe)) {
-      const raw = im[1];
-      if (!raw) continue;
-      const cleaned = decodeInsertOp(raw);
-      if (cleaned && cleaned !== '*') cellParts.push(cleaned);
-    }
-    if (cellParts.length === 0) continue;
-    const existing = rows.get(rowId);
-    const cellText = cellParts.join(' ');
-    if (existing) existing.push(cellText);
-    else rows.set(rowId, [cellText]);
-  }
+function splitBytePlusMarkdownRow(line: string): string[] {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('|')) return [];
+  const inner = trimmed.endsWith('|') ? trimmed.slice(1, -1) : trimmed.slice(1);
+  return inner.split('|').map((c) => parseBytePlusMarkdownCell(c));
+}
 
-  const modelIds = [
-    'dreamina-seedance-2-5-260628',
-    'dreamina-seedance-2-5-flash-261115',
-    'dreamina-seedance-2-0-260128',
-    'dreamina-seedance-2-0-fast-260128',
-    'dreamina-seedance-2-0-mini-260615',
-    'seedance-1-0-pro-250528',
-    'seedance-1-0-pro-fast-251015',
-    'dola-seedream-5-5-261028',
-    'dola-seedream-5-0-pro-260628',
-    'dola-seedream-5-0-flash-260915',
-    'seedream-5-0-lite-260128',
-    'seedream-4-5-251128',
-    'seedream-4-0-250828',
-    'dola-seed-audio-1-5-261128',
-  ];
-  const modelWindows: Record<string, string> = {};
+function parseFirstUsdFromCell(cell: string): number | null {
+  const m = cell.match(/\$\s*(\d+(?:\.\d+)?)/);
+  if (!m?.[1]) return null;
+  const val = Number(m[1]);
+  return Number.isFinite(val) && val > 0 ? val : null;
+}
+
+/**
+ * Extracts column-labeled ModelArk video token, image tier/input-surcharge, and audio rates from
+ * BytePlus ModelArk's embedded `MDContent` Markdown tables (or raw Markdown).
+ * Preserves strict column and pixel-tier boundaries so neither adjacent rows nor sibling columns
+ * in the same row can mask price drift.
+ */
+export function extractBytePlusPricing(htmlOrMarkdown: string): BytePlusExtractedPricing {
+  const videoTokenComponents: Record<string, Record<string, number>> = {};
+  const imageOutputRatesMicros: Record<string, Record<string, number>> = {};
+  const imageInputSurchargeMicros: Record<string, number> = {};
   const audioPerMinuteUsd: Record<string, number> = {};
 
-  for (const id of modelIds) {
-    const rowSnippets: string[] = [];
-    for (const cells of rows.values()) {
-      const rowStr = cells.join(' | ');
-      const matchesSeedAudio =
-        id === 'dola-seed-audio-1-5-261128' && /dola-seed-audio-1\.5/i.test(rowStr);
-      if (rowStr.includes(id) || matchesSeedAudio) {
-        rowSnippets.push(rowStr);
-        if (matchesSeedAudio && audioPerMinuteUsd[id] === undefined) {
-          for (const cell of cells) {
-            const pm = cell.match(/^\$(\d+(?:\.\d+)?)$/);
-            if (pm?.[1]) {
-              audioPerMinuteUsd[id] = Number(pm[1]);
-              break;
-            }
+  let md = htmlOrMarkdown;
+  const mdMatch = htmlOrMarkdown.match(/"MDContent":"((?:\\.|[^"\\])*)"/);
+  if (mdMatch?.[1]) {
+    try {
+      md = JSON.parse(`"${mdMatch[1]}"`) as string;
+    } catch {
+      md = '';
+    }
+  }
+  if (!md) {
+    return {
+      videoTokenComponents,
+      imageOutputRatesMicros,
+      imageInputSurchargeMicros,
+      audioPerMinuteUsd,
+    };
+  }
+
+  // 1. Video generation models -> **Input without video** and **Input with video** (stop before ### Billing examples)
+  const videoSectionMatch = md.match(/##\s+Video generation models[\s\S]*?(?=\n##\s+(?!#)|$)/i);
+  if (videoSectionMatch?.[0]) {
+    const videoPricingBlock =
+      videoSectionMatch[0].split(/\n###\s+Billing examples/i)[0] ?? videoSectionMatch[0];
+    let mode: 'no-video' | 'with-video' | null = null;
+    for (const line of videoPricingBlock.split('\n')) {
+      const t = line.trim();
+      if (/^\*\*Input without video\*\*/i.test(t)) {
+        mode = 'no-video';
+        continue;
+      }
+      if (/^\*\*Input with video\*\*/i.test(t)) {
+        mode = 'with-video';
+        continue;
+      }
+      if (!mode || !t.startsWith('|')) continue;
+      const cells = splitBytePlusMarkdownRow(t);
+      if (cells.length < 4) continue;
+      const modelId = cells[0]!.replace(/\s+/g, '').toLowerCase();
+      if (!/^(?:dreamina-)?seedance-[a-z0-9-]+$/.test(modelId)) continue;
+      if (!videoTokenComponents[modelId]) videoTokenComponents[modelId] = {};
+      const bucket = videoTokenComponents[modelId]!;
+      const c480_720 = parseFirstUsdFromCell(cells[1] ?? '');
+      const c1080 = parseFirstUsdFromCell(cells[2] ?? '');
+      const c4k = parseFirstUsdFromCell(cells[3] ?? '');
+      // Note: cells[4] is "Offline inference" and is intentionally never attributed to Online rates.
+      if (mode === 'no-video') {
+        if (c480_720 !== null) {
+          if (modelId.startsWith('seedance-1-0-')) {
+            bucket['video_token'] = c480_720;
+            bucket['video:480p:no-video'] = c480_720;
+            bucket['video:720p:no-video'] = c480_720;
+            bucket['video:1080p:no-video'] = c480_720;
+          } else {
+            bucket['video:480p:no-video'] = c480_720;
+            bucket['video:720p:no-video'] = c480_720;
           }
+        }
+        if (c1080 !== null) bucket['video:1080p:no-video'] = c1080;
+        if (c4k !== null) bucket['video:4k:no-video'] = c4k;
+      } else {
+        if (c480_720 !== null) {
+          bucket['video:480p:with-video'] = c480_720;
+          bucket['video:720p:with-video'] = c480_720;
+        }
+        if (c1080 !== null) bucket['video:1080p:with-video'] = c1080;
+        if (c4k !== null) bucket['video:4k:with-video'] = c4k;
+      }
+    }
+  }
+
+  // 2. Image generation models -> strict | Model ID | Input image | Output image | columns
+  const imageSectionMatch = md.match(/##\s+Image generation models[\s\S]*?(?=\n##\s+(?!#)|$)/i);
+  if (imageSectionMatch?.[0]) {
+    const imagePricingBlock =
+      imageSectionMatch[0].split(/\n###\s+Billing rules/i)[0] ?? imageSectionMatch[0];
+    let modelColIdx = -1;
+    let inputColIdx = -1;
+    let outputColIdx = -1;
+    for (const line of imagePricingBlock.split('\n')) {
+      const t = line.trim();
+      if (!t.startsWith('|')) continue;
+      const cells = splitBytePlusMarkdownRow(t);
+      if (cells.length < 3) continue;
+      if (
+        cells.some((c) => /^model\s+id$/i.test(c)) &&
+        cells.some((c) => /^output\s+image$/i.test(c))
+      ) {
+        modelColIdx = cells.findIndex((c) => /^model\s+id$/i.test(c));
+        inputColIdx = cells.findIndex((c) => /^input\s+image$/i.test(c));
+        outputColIdx = cells.findIndex((c) => /^output\s+image$/i.test(c));
+        continue;
+      }
+      if (modelColIdx < 0 || outputColIdx < 0) continue;
+      const modelId = (cells[modelColIdx] ?? '').replace(/\s+/g, '').toLowerCase();
+      if (!/^(?:dola-)?seed(?:ream|edit)-[a-z0-9-]+$/.test(modelId)) continue;
+
+      if (inputColIdx >= 0) {
+        const inputUsd = parseFirstUsdFromCell(cells[inputColIdx] ?? '');
+        if (inputUsd !== null) {
+          imageInputSurchargeMicros[modelId] = usdToMicros(inputUsd);
+        }
+      }
+
+      const rawOutputCell = cells[outputColIdx] ?? '';
+      // Exclude Layer decomposition sub-section from single-image generation output rates
+      const singleImageCell = rawOutputCell.split(/layer\s+decomposition/i)[0] ?? rawOutputCell;
+      const flatMatch = singleImageCell.trim().match(/^\$\s*(\d+(?:\.\d+)?)$/);
+      if (flatMatch?.[1]) {
+        const usd = Number(flatMatch[1]);
+        if (Number.isFinite(usd) && usd > 0) {
+          imageOutputRatesMicros[modelId] = { '*': usdToMicros(usd) };
+        }
+      } else {
+        const tierMap: Record<string, number> = {};
+        for (const item of singleImageCell.split(/\n+/)) {
+          const entry = item.trim();
+          if (!entry.includes('$')) continue;
+          const usdMatch = entry.match(/:\s*\$\s*(\d+(?:\.\d+)?)/);
+          if (!usdMatch?.[1]) continue;
+          const usd = Number(usdMatch[1]);
+          if (!Number.isFinite(usd) || usd <= 0) continue;
+          const micros = usdToMicros(usd);
+          if (/≤\s*1536²|\(1\.5k\s+or\s+lower\)/i.test(entry)) {
+            tierMap['1k'] = micros;
+            tierMap['1.5k'] = micros;
+          } else if (/≤\s*2048²|\(higher\s+than\s+1\.5k\)/i.test(entry)) {
+            tierMap['2k'] = micros;
+          } else if (/≤\s*2880²/i.test(entry)) {
+            tierMap['4k'] = micros;
+          }
+        }
+        if (Object.keys(tierMap).length > 0) {
+          imageOutputRatesMicros[modelId] = tierMap;
         }
       }
     }
-    if (rowSnippets.length) modelWindows[id] = rowSnippets.join(' || ');
   }
-  return { tokens, modelWindows, audioPerMinuteUsd };
+
+  // 3. Audio generation models -> strict | Model name | Task type | Output unit price (per minute) |
+  const audioSectionMatch = md.match(/##\s+Audio generation models[\s\S]*?(?=\n##\s+(?!#)|$)/i);
+  if (audioSectionMatch?.[0]) {
+    const audioPricingBlock =
+      audioSectionMatch[0].split(/\n###\s+Billing rules/i)[0] ?? audioSectionMatch[0];
+    let currentModel = '';
+    for (const line of audioPricingBlock.split('\n')) {
+      const t = line.trim();
+      if (!t.startsWith('|')) continue;
+      const cells = splitBytePlusMarkdownRow(t);
+      if (cells.length < 3) continue;
+      const modelCell = cells[0]!;
+      const taskCell = cells[1]!;
+      const priceCell = cells[2]!;
+      if (/^model\s+name$/i.test(modelCell)) continue;
+      if (modelCell) currentModel = modelCell.toLowerCase();
+      if (/dola-seed-audio-1\.5/i.test(currentModel) && /^text-to-audio$/i.test(taskCell)) {
+        const usd = parseFirstUsdFromCell(priceCell);
+        if (usd !== null) {
+          audioPerMinuteUsd['dola-seed-audio-1-5-261128'] = usd;
+        }
+      }
+    }
+  }
+
+  return {
+    videoTokenComponents,
+    imageOutputRatesMicros,
+    imageInputSurchargeMicros,
+    audioPerMinuteUsd,
+  };
 }
 
 /**
@@ -2777,12 +2920,11 @@ function replicateModelUrlsForRoute(route: Route): Array<{ operation?: Operation
 function parseCatalogVideoInputRates(
   route: Route,
   expectedStandardRates: ReadonlyArray<TargetRateEntry>,
+  effectivePublished?: Route['publishedPricing'],
 ): Record<string, number> {
+  const pub = effectivePublished ?? route.publishedPricing;
   const out: Record<string, number> = {};
-  const texts = [
-    ...(route.publishedPricing?.conditions ?? []),
-    route.publishedPricing?.summary ?? '',
-  ];
+  const texts = [...(pub?.conditions ?? []), pub?.summary ?? ''];
 
   // 1. Explicit resolution-tagged clauses (e.g. "separate video-input category: $0.4304 / output second at 480p, $0.9676 at 720p, and $4.60 at 4K",
   //    or "With video input (reference_videos), output-second rates are $0.10 at 480p, $0.22 at 720p, $0.55 at 1080p and $1.25 at 4K.")
@@ -2804,14 +2946,23 @@ function parseCatalogVideoInputRates(
   }
   if (Object.keys(out).length > 0) return out;
 
-  // 2. Ordered slash-delimited clauses matching expected standard resolution order
-  //    (e.g. "(with video input: $0.094 / $0.141)" paired with ['720p', '1080p'])
+  // 2. Ordered slash-delimited clauses matching expected standard resolution order or summary tier list
+  //    (e.g. "(with video input: $0.094 / $0.141)" paired with ['720p', '1080p'],
+  //    or "With video input: $0.094 / $0.141 / $0.329" paired with ['720p', '1080p', '4k'])
   const standardTiers = Array.from(
     new Set(
       expectedStandardRates.map((r) => normalizeTierKey(r.resolution)).filter((t) => Boolean(t)),
     ),
   );
-  if (standardTiers.length === 0) return out;
+  const summaryWithoutVideo =
+    (pub?.summary ?? '').split(/with\s+(?:reference\s+)?video\s+input/i)[0] ?? '';
+  const summaryTiers = Array.from(
+    new Set(
+      [...summaryWithoutVideo.matchAll(/\b(360p|480p|720p|768p|1080p|1440p|2160p|2k|4k)\b/gi)].map(
+        (m) => normalizeTierKey(m[1]!),
+      ),
+    ),
+  );
 
   for (const text of texts) {
     const m = text.match(
@@ -2819,31 +2970,140 @@ function parseCatalogVideoInputRates(
     );
     if (!m?.[0]) continue;
     const nums = parseUsdNumbers(m[0]);
-    if (nums.length === standardTiers.length) {
+    const tierOrder =
+      nums.length === standardTiers.length
+        ? standardTiers
+        : nums.length === summaryTiers.length
+          ? summaryTiers
+          : null;
+    if (tierOrder) {
       for (let i = 0; i < nums.length; i++) {
         const usd = nums[i]!;
         if (Number.isFinite(usd) && usd > 0) {
-          out[standardTiers[i]!] = usdToMicros(usd);
+          out[tierOrder[i]!] = usdToMicros(usd);
         }
       }
-      break;
+      return out;
+    }
+  }
+
+  // 3. Single-resolution combined video-input rate (e.g. Kling 4.0 Flash: "With video input: $0.063 / second")
+  if (standardTiers.length === 1) {
+    for (const text of texts) {
+      const m = text.match(
+        /with\s+(?:reference\s+)?video\s+input\s*:\s*\$(\d+(?:\.\d+)?)\s*(?:\/\s*s(?:ec(?:ond)?)?|per\s+second)/i,
+      );
+      if (m?.[1]) {
+        const usd = Number(m[1]);
+        if (Number.isFinite(usd) && usd > 0) {
+          out[standardTiers[0]!] = usdToMicros(usd);
+          return out;
+        }
+      }
     }
   }
 
   return out;
 }
 
+function parseBytePlusVideoExpectedComponents(
+  summary: string,
+  upstreamModelId: string,
+): Array<{ component: string; usdPerMillion: number; label: string }> {
+  const out: Array<{ component: string; usdPerMillion: number; label: string }> = [];
+  if (upstreamModelId.startsWith('seedance-1-0-')) {
+    const m = summary.match(/\$(\d+(?:\.\d+)?)\s+per\s+million\s+video\s+tokens/i);
+    if (m?.[1]) {
+      const usd = Number(m[1]);
+      if (Number.isFinite(usd) && usd > 0) {
+        out.push({ component: 'video_token', usdPerMillion: usd, label: 'online video tokens' });
+      }
+    }
+    return out;
+  }
+
+  const withoutPart = summary.split(/with\s+video\s+input/i)[0] ?? summary;
+  for (const m of withoutPart.matchAll(
+    /\$(\d+(?:\.\d+)?)(?:\s+per\s+million\s+tokens)?\s+at\s+((?:480p|720p|1080p|4k)(?:\s*(?:\/|and)\s*(?:480p|720p|1080p|4k))*)/gi,
+  )) {
+    const usd = Number(m[1]);
+    if (!Number.isFinite(usd) || usd <= 0) continue;
+    const tiers = (m[2] ?? '')
+      .split(/\s*(?:\/|and)\s*/i)
+      .map((t) => normalizeTierKey(t))
+      .filter((t) => /^(480p|720p|1080p|4k)$/.test(t));
+    for (const t of tiers) {
+      out.push({
+        component: `video:${t}:no-video`,
+        usdPerMillion: usd,
+        label: `${t} (no video input)`,
+      });
+    }
+  }
+
+  const withPartMatch = summary.match(/with\s+video\s+input[^.\n]*/i);
+  const inlineWithMatch = summary.match(/\$(\d+(?:\.\d+)?)\s+with\s+video\s+input/i);
+  if (inlineWithMatch?.[1]) {
+    const usd = Number(inlineWithMatch[1]);
+    if (Number.isFinite(usd) && usd > 0) {
+      const baseRes = out
+        .map((e) => e.component.match(/^video:([^:]+):no-video$/)?.[1])
+        .filter((r): r is string => Boolean(r));
+      for (const t of baseRes) {
+        out.push({
+          component: `video:${t}:with-video`,
+          usdPerMillion: usd,
+          label: `${t} (with video input)`,
+        });
+      }
+    }
+  } else if (withPartMatch?.[0]) {
+    const nums = parseUsdNumbers(withPartMatch[0]);
+    if (nums.length === 3) {
+      const groups: ReadonlyArray<readonly string[]> = [['480p', '720p'], ['1080p'], ['4k']];
+      for (let i = 0; i < 3; i++) {
+        const usd = nums[i]!;
+        for (const t of groups[i]!) {
+          out.push({
+            component: `video:${t}:with-video`,
+            usdPerMillion: usd,
+            label: `${t} (with video input)`,
+          });
+        }
+      }
+    }
+  }
+
+  return out;
+}
+
+function isPikaUnitCompatibleWithCatalog(
+  pikaUnit: PikaNormalizedUnit | undefined,
+  catalogUnit: string,
+): boolean {
+  if (!pikaUnit) return false;
+  if (catalogUnit === 'output-second') return pikaUnit === 'output-second';
+  if (catalogUnit === 'image') return pikaUnit === 'image' || pikaUnit === 'request';
+  if (catalogUnit === 'character-1k') return pikaUnit === 'character-1k';
+  return false;
+}
+
 function isReplicateVideoInputCriteria(criteria: Record<string, string>, variant: string): boolean {
-  if (
-    variant &&
-    !/(?:non_video_in|no[-_ ]?video|without[-_ ]?video|standard|default|text)/i.test(variant) &&
-    /(?:video_in|with[-_ ]?video|video[-_ ]?input|ref(?:erence)?[-_ ]?video)/i.test(variant)
-  ) {
-    return true;
+  const negativeRe =
+    /(?:non[-_ ]?video|no[-_ ]?video|without[-_ ]?video|^(?:false|no|0|none|standard|default|text)$)/i;
+  if (variant) {
+    if (negativeRe.test(variant)) return false;
+    if (/(?:video_in|with[-_ ]?video|video[-_ ]?input|ref(?:erence)?[-_ ]?video)/i.test(variant)) {
+      return true;
+    }
   }
   for (const [key, val] of Object.entries(criteria)) {
     if (!/video/i.test(key)) continue;
-    if (/^(?:true|yes|1|with|video_in)$/i.test(val) || /with[-_ ]?video|video[-_ ]?in/i.test(val)) {
+    if (negativeRe.test(val)) return false;
+    if (
+      /^(?:true|yes|1|with|video_in)$/i.test(val) ||
+      /(?:with[-_ ]?video|video[-_ ]?in)/i.test(val)
+    ) {
       return true;
     }
   }
@@ -3446,28 +3706,82 @@ export async function auditCatalogPricing(
             findings.push(...cmp.findings);
           }
         } else {
-          const win = byteplusParsed.modelWindows[route.upstreamModelId];
-          if (!win) {
-            recordError(
-              url,
-              'parse-error',
-              `Could not locate ${route.upstreamModelId} in BytePlus ModelArk pricing payload.`,
-            );
+          const upstreamId = route.upstreamModelId.toLowerCase();
+          const imageLive = byteplusParsed.imageOutputRatesMicros[upstreamId];
+          const videoLive = byteplusParsed.videoTokenComponents[upstreamId];
+          if (route.rates.length > 0 || imageLive) {
+            if (!imageLive || Object.keys(imageLive).length === 0) {
+              recordError(
+                url,
+                'parse-error',
+                `Could not locate structured image output rates for ${route.upstreamModelId} in BytePlus ModelArk pricing.`,
+              );
+            } else {
+              const cmp = compareResolutionRateMaps(route, providerId, url, imageLive);
+              checkedRates += cmp.checked;
+              findings.push(...cmp.findings);
+              if (route.operations.includes('image-edit')) {
+                const expectedSurcharges = parseCatalogInputSurcharges(
+                  route,
+                  'image-edit',
+                  route.publishedPricing,
+                );
+                if (expectedSurcharges.inputImageMicros !== null) {
+                  const liveInputMicros = byteplusParsed.imageInputSurchargeMicros[upstreamId];
+                  if (liveInputMicros === undefined) {
+                    findings.push({
+                      providerId,
+                      routeId: route.id,
+                      modelId: route.modelId,
+                      operation: 'image-edit',
+                      kind: 'parse-error',
+                      severity: 'error',
+                      tier: 'input-image surcharge',
+                      catalogValue: formatMicrosUsd(expectedSurcharges.inputImageMicros),
+                      liveValue: '(missing)',
+                      sourceUrl: url,
+                      message: `Missing live BytePlus input-image surcharge for ${route.upstreamModelId}.`,
+                    });
+                  } else {
+                    checkedRates += 1;
+                    if (!approxEqualMicros(expectedSurcharges.inputImageMicros, liveInputMicros)) {
+                      findings.push({
+                        providerId,
+                        routeId: route.id,
+                        modelId: route.modelId,
+                        operation: 'image-edit',
+                        kind: 'rate-drift',
+                        severity: 'drift',
+                        tier: 'input-image surcharge',
+                        catalogValue: formatMicrosUsd(expectedSurcharges.inputImageMicros),
+                        liveValue: formatMicrosUsd(liveInputMicros),
+                        sourceUrl: url,
+                        message: `Catalog input-image surcharge ${formatMicrosUsd(expectedSurcharges.inputImageMicros)} differs from live BytePlus rate ${formatMicrosUsd(liveInputMicros)}.`,
+                      });
+                    }
+                  }
+                }
+              }
+            }
           } else {
-            const liveDollars = parseUsdNumbers(win);
-            if (route.rates.length > 0) {
-              const expected = Array.from(new Set(route.rates.map((r) => r.usdMicros / 1_000_000)));
-              const cmp = verifySummaryNumbersAgainstLive(
+            const expectedVideo = parseBytePlusVideoExpectedComponents(
+              route.publishedPricing?.summary ?? '',
+              upstreamId,
+            );
+            if (!videoLive || Object.keys(videoLive).length === 0 || expectedVideo.length === 0) {
+              recordError(
+                url,
+                'parse-error',
+                `Could not locate structured video token rates for ${route.upstreamModelId} in BytePlus ModelArk pricing.`,
+              );
+            } else {
+              const cmp = compareComponentTokenRates(
                 route,
                 providerId,
                 url,
-                liveDollars,
-                expected,
+                expectedVideo,
+                videoLive,
               );
-              checkedRates += cmp.checked;
-              findings.push(...cmp.findings);
-            } else {
-              const cmp = verifySummaryNumbersAgainstLive(route, providerId, url, liveDollars);
               checkedRates += cmp.checked;
               findings.push(...cmp.findings);
             }
@@ -3728,17 +4042,48 @@ export async function auditCatalogPricing(
             recordError(url, 'parse-error', `Pika catalog API missing endpoint "${apiId}".`);
             continue;
           }
-          if (
+          const opPublished = route.operationCapabilities?.[op as Operation]?.publishedPricing;
+          const effectivePublished = opPublished ?? route.publishedPricing;
+          const ratesToCheck = collectExpectedExactRates(route, op as Operation, opPublished);
+          const hasLiveFixed =
             Object.keys(live.resolutionRatesMicros).length > 0 ||
-            Object.keys(live.qualityResolutionRatesMicros).length > 0
-          ) {
-            const combined = {
+            Object.keys(live.qualityResolutionRatesMicros).length > 0;
+          const hasOpOverride = Boolean(opPublished?.summary);
+          const expectedTokenBase = opPublished?.summary
+            ? parseCatalogTokenComponentRates(opPublished.summary)
+            : routeBaseTokenComponents;
+          const hasCatalogTokens = expectedTokenBase.length > 0;
+          const hasLiveTokens = Object.keys(live.tokenRatesPerMillionUsd).length > 0;
+
+          let handledEndpoint = false;
+
+          if (ratesToCheck.length > 0 || (hasLiveFixed && !hasCatalogTokens)) {
+            handledEndpoint = true;
+            const rawCombined: Record<string, number> = {
               ...live.resolutionRatesMicros,
               ...live.qualityResolutionRatesMicros,
             };
-            const opPublished = route.operationCapabilities?.[op as Operation]?.publishedPricing;
-            const ratesToCheck = collectExpectedExactRates(route, op as Operation, opPublished);
-            const cmp = compareResolutionRateMaps(route, providerId, url, combined, {
+            const rawUnits: Record<string, PikaNormalizedUnit> = {
+              ...live.resolutionUnits,
+              ...live.qualityResolutionUnits,
+            };
+            // Filter Pika fixed rates to entries whose normalized billing unit matches the expected catalog unit
+            const expectedUnitSet = new Set(
+              ratesToCheck.map((r) => r.unit).filter((u): u is string => Boolean(u)),
+            );
+            const compatibleCombined: Record<string, number> = {};
+            for (const [key, micros] of Object.entries(rawCombined)) {
+              const unit = rawUnits[key];
+              const compatible =
+                expectedUnitSet.size === 0 ||
+                Array.from(expectedUnitSet).every((cu) =>
+                  isPikaUnitCompatibleWithCatalog(unit, cu),
+                );
+              if (compatible) {
+                compatibleCombined[key] = micros;
+              }
+            }
+            const cmp = compareResolutionRateMaps(route, providerId, url, compatibleCombined, {
               operation: op as Operation,
               ratesToCheck,
             });
@@ -3747,7 +4092,7 @@ export async function auditCatalogPricing(
             const expectedInputSurcharges = parseCatalogInputSurcharges(
               route,
               op as Operation,
-              opPublished ?? route.publishedPricing,
+              effectivePublished,
             );
             if (expectedInputSurcharges.inputImageMicros !== null) {
               if (live.inputImageSurchargeMicros === null) {
@@ -3788,17 +4133,15 @@ export async function auditCatalogPricing(
                 }
               }
             }
-          } else if (Object.keys(live.tokenRatesPerMillionUsd).length > 0) {
-            const opSummary =
-              route.operationCapabilities?.[op as Operation]?.publishedPricing?.summary;
-            const hasOpOverride = Boolean(opSummary);
-            const expectedBase = opSummary
-              ? parseCatalogTokenComponentRates(opSummary)
-              : routeBaseTokenComponents;
+          }
+
+          // Check declared token components independently of fixed rates (never let a matching fixed charge skip token checks)
+          if (hasCatalogTokens || (!handledEndpoint && hasLiveTokens)) {
+            handledEndpoint = true;
             const selected = selectTokenComponentsForEndpoint(
               route,
               op as Operation,
-              expectedBase,
+              expectedTokenBase,
               live.tokenRatesPerMillionUsd,
               hasOpOverride,
             );
@@ -3854,7 +4197,9 @@ export async function auditCatalogPricing(
                 verifiedPikaRouteTokenComponents.add('video:with-video');
               }
             }
-          } else {
+          }
+
+          if (!handledEndpoint) {
             recordError(
               url,
               'parse-error',
@@ -3969,16 +4314,20 @@ export async function auditCatalogPricing(
           recordError(ep.url, 'parse-error', `No billingConfig tiers found on ${ep.url}.`);
           continue;
         }
-        const expectedRepRates = collectExpectedExactRates(route, ep.operation);
-        const expectedVideoInRates = parseCatalogVideoInputRates(route, expectedRepRates);
+        const opPublished = ep.operation
+          ? route.operationCapabilities?.[ep.operation]?.publishedPricing
+          : undefined;
+        const effectivePublished = opPublished ?? route.publishedPricing;
+        const expectedRepRates = collectExpectedExactRates(route, ep.operation, effectivePublished);
+        const expectedVideoInRates = parseCatalogVideoInputRates(
+          route,
+          expectedRepRates,
+          effectivePublished,
+        );
         const liveRates: Record<string, number> = {};
         const liveVideoInRates: Record<string, number> = {};
+        // Select a compatible criteria-free flat price independent of tier ordering
         if (
-          extracted.flatPriceMicros !== null &&
-          isReplicateFlatMetricCompatible(expectedRepRates, extracted.flatMetric)
-        ) {
-          liveRates['*'] = extracted.flatPriceMicros;
-        } else if (
           expectedRepRates.length > 0 &&
           expectedRepRates.every((r) => r.unit === 'character-1k')
         ) {
@@ -3993,11 +4342,26 @@ export async function auditCatalogPricing(
           if (ttsFlatTier) {
             liveRates['*'] = ttsFlatTier.priceMicros;
           }
+        } else {
+          const compatibleFlatTier = extracted.tiers.find(
+            (t) =>
+              Object.keys(t.criteria).length === 0 &&
+              isReplicateFlatMetricCompatible(expectedRepRates, t.metric),
+          );
+          if (compatibleFlatTier) {
+            liveRates['*'] = compatibleFlatTier.priceMicros;
+          }
         }
         let nullResPriceMicros: number | null = null;
         const QUALITY_VARIANTS = new Set(['low', 'medium', 'high', 'xhigh', 'max', 'auto']);
         for (const tier of extracted.tiers) {
           if (tier.metric && /input/i.test(tier.metric)) continue;
+          if (
+            expectedRepRates.length > 0 &&
+            !isReplicateFlatMetricCompatible(expectedRepRates, tier.metric)
+          ) {
+            continue;
+          }
           const variant = (
             tier.criteria['model variant'] ??
             tier.criteria['variant'] ??
@@ -4049,6 +4413,7 @@ export async function auditCatalogPricing(
         }
         const cmp = compareResolutionRateMaps(route, providerId, ep.url, liveRates, {
           ...(ep.operation ? { operation: ep.operation } : {}),
+          ratesToCheck: expectedRepRates,
         });
         checkedRates += cmp.checked;
         findings.push(...cmp.findings);
@@ -4194,20 +4559,47 @@ export async function auditCatalogPricing(
 
         if (isCombinedInputOutputBilling) {
           // Endpoints like Kling 4.0 video-edit publish input+output billable-second rates ($0.094/$0.141/$0.063)
-          // rather than output-only T2V rates; verify those figures appear in the unified summary.
-          const summaryNums = parseUsdNumbers(route.publishedPricing?.summary ?? '');
-          const liveVideoInputRates = Object.values(liveRates).map((m) => m / 1_000_000);
-          if (liveVideoInputRates.length === 0) {
+          // rather than output-only T2V rates; compare strictly by resolution key so swapped tiers cannot pass.
+          const expectedCombined = parseCatalogVideoInputRates(
+            route,
+            allOpRates,
+            effectivePublished,
+          );
+          const supportedOpRes = new Set(
+            routeResolutionsForOperation(route, ep.operation!).map((r) => normalizeTierKey(r)),
+          );
+          const targetCombinedEntries = Object.entries(expectedCombined).filter(
+            ([tier]) => supportedOpRes.size === 0 || supportedOpRes.has(tier),
+          );
+          if (targetCombinedEntries.length === 0) {
             recordError(
               ep.url,
               'parse-error',
-              `Could not parse combined input+output video-edit rates on ${ep.url}.`,
+              `Could not parse expected combined input+output video-edit rates for ${route.id}.`,
               ep.operation,
             );
           } else {
-            for (const liveUsd of liveVideoInputRates) {
+            for (const [tier, expectedMicros] of targetCombinedEntries) {
+              const liveMicros = liveRates[tier] ?? liveRates['*'];
+              const tierLabel = `${tier} (video input)`;
+              if (liveMicros === undefined) {
+                findings.push({
+                  providerId,
+                  routeId: route.id,
+                  modelId: route.modelId,
+                  ...(ep.operation ? { operation: ep.operation } : {}),
+                  kind: 'parse-error',
+                  severity: 'error',
+                  tier: tierLabel,
+                  catalogValue: formatMicrosUsd(expectedMicros),
+                  liveValue: '(missing)',
+                  sourceUrl: ep.url,
+                  message: `Missing live fal combined input+output rate at tier "${tier}" on ${ep.url}.`,
+                });
+                continue;
+              }
               checkedRates += 1;
-              if (!summaryNums.some((n) => approxEqualUsd(n, liveUsd))) {
+              if (!approxEqualMicros(expectedMicros, liveMicros)) {
                 findings.push({
                   providerId,
                   routeId: route.id,
@@ -4215,10 +4607,11 @@ export async function auditCatalogPricing(
                   ...(ep.operation ? { operation: ep.operation } : {}),
                   kind: 'rate-drift',
                   severity: 'drift',
-                  catalogValue: summaryNums.map((v) => `$${v}`).join(', '),
-                  liveValue: `$${liveUsd}`,
+                  tier: tierLabel,
+                  catalogValue: formatMicrosUsd(expectedMicros),
+                  liveValue: formatMicrosUsd(liveMicros),
                   sourceUrl: ep.url,
-                  message: `Combined input+output rate $${liveUsd} on ${ep.url} is missing from catalog summary.`,
+                  message: `Catalog combined input+output rate ${formatMicrosUsd(expectedMicros)} differs from live rate ${formatMicrosUsd(liveMicros)} at tier "${tier}".`,
                 });
               }
             }
