@@ -1023,60 +1023,69 @@ describe('Runway Seedance 2.5 & 2.5 Flash adapter protocol', () => {
 });
 
 describe('Playground Seedance 2.5 draft finalization helper', () => {
-  it('supports Pika and Runway draft finalization without injecting fal-only codec', () => {
+  it('supports Pika and Runway draft finalization across text-to-video and image-to-video without injecting fal-only codec', () => {
     for (const [routeId, deploymentId] of [
       [PIKA_25, 'pika-undisclosed'],
       [RUNWAY_25, 'runway-undisclosed'],
     ] as const) {
-      const draftJob: Job = {
-        id: DRAFT_JOB_ID,
-        workspaceId: 'ws-seedance',
-        status: 'succeeded',
-        deliveryStatus: 'available',
-        input: {
+      for (const operation of ['text-to-video', 'image-to-video'] as const) {
+        const draftJob: Job = {
+          id: DRAFT_JOB_ID,
+          workspaceId: 'ws-seedance',
+          status: 'succeeded',
+          deliveryStatus: 'available',
+          input: {
+            modelId: 'bytedance/seedance-2.5',
+            operation,
+            routeId,
+            billing: 'managed',
+            input: {
+              prompt: 'Sunlit waves',
+              resolution: '480p',
+              duration: 5,
+              audio: false,
+              draft: true,
+              ...(operation === 'image-to-video'
+                ? {
+                    firstFrame: IMAGE_ASSET,
+                    aspectRatio: routeId === RUNWAY_25 ? '9:16' : 'source',
+                  }
+                : {}),
+            },
+          },
+          routeId,
+          deploymentId,
+          upstreamId: UPSTREAM_DRAFT_ID,
+          outputs: [],
+          error: null,
+          createdAt: '2026-12-14T10:00:00.000Z',
+          updatedAt: '2026-12-14T10:01:00.000Z',
+          reservedMicros: 600_000,
+          settledMicros: 513_600,
+          attemptCount: 1,
+          executionTiming: null,
+        };
+        expect(isSeedanceDraftFinalizable(draftJob, catalog)).toBe(true);
+        const finalReq = buildSeedanceDraftFinalizationRequest(draftJob, catalog)!;
+        expect(finalReq).toMatchObject({
           modelId: 'bytedance/seedance-2.5',
-          operation: 'text-to-video',
+          operation,
           routeId,
           billing: 'managed',
           input: {
             prompt: 'Sunlit waves',
-            resolution: '480p',
-            duration: 5,
-            audio: false,
-            draft: true,
+            draftJobId: DRAFT_JOB_ID,
+            resolution: '1080p',
           },
-        },
-        routeId,
-        deploymentId,
-        upstreamId: UPSTREAM_DRAFT_ID,
-        outputs: [],
-        error: null,
-        createdAt: '2026-12-14T10:00:00.000Z',
-        updatedAt: '2026-12-14T10:01:00.000Z',
-        reservedMicros: 600_000,
-        settledMicros: 513_600,
-        attemptCount: 1,
-        executionTiming: null,
-      };
-      expect(isSeedanceDraftFinalizable(draftJob, catalog)).toBe(true);
-      const finalReq = buildSeedanceDraftFinalizationRequest(draftJob, catalog)!;
-      expect(finalReq).toMatchObject({
-        modelId: 'bytedance/seedance-2.5',
-        operation: 'text-to-video',
-        routeId,
-        billing: 'managed',
-        input: {
-          prompt: 'Sunlit waves',
-          draftJobId: DRAFT_JOB_ID,
-          resolution: '1080p',
-        },
-      });
-      expect(finalReq.input.codec).toBeUndefined();
-      // Validates cleanly for both Pika and Runway routes
-      const plan = planGeneration(parseGenerationRequest(finalReq), {
-        executableRouteIds: [routeId],
-      });
-      expect(plan.selectedRouteId).toBe(routeId);
+        });
+        expect(finalReq.input.codec).toBeUndefined();
+        expect(finalReq.input.aspectRatio).toBeUndefined();
+        // Validates cleanly for both Pika and Runway routes (including Runway image-to-video draft finalization without aspectRatio)
+        const plan = planGeneration(parseGenerationRequest(finalReq), {
+          executableRouteIds: [routeId],
+        });
+        expect(plan.selectedRouteId).toBe(routeId);
+      }
     }
   });
 });
@@ -1324,6 +1333,19 @@ describe('End-to-end REST API & MCP parity for Seedance 2.5 & 2.5 Flash on Pika 
             resolution: '720p',
             duration: 5,
             aspectRatio: '9:16',
+          },
+        },
+      },
+      {
+        label: 'runway-2.5-i2v-draft-finalize-managed',
+        payload: {
+          modelId: 'bytedance/seedance-2.5',
+          routeId: RUNWAY_25,
+          operation: 'image-to-video',
+          billing: 'managed',
+          input: {
+            draftJobId: DRAFT_JOB_ID,
+            resolution: '1080p',
           },
         },
       },

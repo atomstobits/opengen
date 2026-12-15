@@ -1706,6 +1706,7 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
         });
     }
     if (
+      !args.draftJobId &&
       request.operation === 'image-to-video' &&
       (!args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto')
     )
@@ -1718,6 +1719,7 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
         received: args.aspectRatio ?? 'source',
       });
     if (
+      !args.draftJobId &&
       (request.operation === 'text-to-video' || request.operation === 'reference-to-video') &&
       args.aspectRatio === 'auto'
     )
