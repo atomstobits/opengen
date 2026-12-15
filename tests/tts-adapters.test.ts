@@ -7,6 +7,7 @@ import {
   createAlibabaMediaAdapter,
   createBytePlusAdapter,
   createDefaultAdapters,
+  createElevenLabsAdapter,
   createEngine,
   createFalAdapter,
   createMiniMaxMediaAdapter,
@@ -54,6 +55,7 @@ const FULL_TTS_ENV: NodeJS.ProcessEnv = {
   BYTEPLUS_API_KEY: 'bp-ark-key',
   BYTEPLUS_VOICE_AP_SOUTHEAST_1_API_KEY: 'bp-voice-sg-key',
   BYTEPLUS_VOICE_EU_WEST_API_KEY: 'bp-voice-eu-key',
+  ELEVENLABS_API_KEY: 'xi-test-key',
   FAL_KEY: 'fal-key',
   MINIMAX_API_KEY: 'mm-key',
   OPENAI_API_KEY: 'openai-key',
@@ -115,20 +117,20 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-describe('All 38 executable TTS routes — catalog, configuration, and tariff parity', () => {
+describe('All 44 executable TTS routes — catalog, configuration, and tariff parity', () => {
   const ttsRoutes = catalog.routes.filter(
     (r) => r.operations.includes('text-to-speech') && r.status !== 'retired',
   );
   const executableTtsRoutes = ttsRoutes.filter((r) => r.adapter !== null);
   const comparisonOnlyTtsRoutes = ttsRoutes.filter((r) => r.adapter === null);
 
-  it('wires adapters for all 38 executable TTS routes with zero comparison-only gaps', () => {
-    expect(ttsRoutes).toHaveLength(38);
-    expect(executableTtsRoutes).toHaveLength(38);
+  it('wires adapters for all 44 executable TTS routes with zero comparison-only gaps', () => {
+    expect(ttsRoutes).toHaveLength(44);
+    expect(executableTtsRoutes).toHaveLength(44);
     expect(comparisonOnlyTtsRoutes).toHaveLength(0);
   });
 
-  it('configures, preflights, quotes, and matches listed-price fallback identically on all 38 executable TTS routes', () => {
+  it('configures, preflights, quotes, and matches listed-price fallback identically on all 44 executable TTS routes', () => {
     const { storeOutput } = makeStoreOutput();
     const configuredAdapters = createDefaultAdapters({ env: FULL_TTS_ENV, storeOutput });
     const unconfiguredAdapters = createDefaultAdapters({ env: {}, storeOutput });
@@ -154,6 +156,7 @@ describe('All 38 executable TTS routes — catalog, configuration, and tariff pa
       if (
         (route.adapter === 'byteplus' && route.modelId === 'bytedance/seed-tts-3.0') ||
         route.adapter === 'openai' ||
+        route.adapter === 'elevenlabs' ||
         route.adapter === 'xai' ||
         route.adapter === 'replicate'
       ) {
@@ -198,7 +201,7 @@ describe('All 38 executable TTS routes — catalog, configuration, and tariff pa
 
       const expectOpaque =
         (route.adapter === 'byteplus' && route.modelId === 'bytedance/seed-tts-3.0') ||
-        ['xai', 'fal', 'runway', 'replicate'].includes(route.adapter!);
+        ['xai', 'fal', 'runway', 'replicate', 'elevenlabs'].includes(route.adapter!);
       expect(isOpaqueBillingRoute(route), `opaque billing check for ${route.id}`).toBe(
         expectOpaque,
       );
@@ -2905,3 +2908,283 @@ describe.skipIf(!databaseUrl)(
     );
   },
 );
+
+describe('Official ElevenLabs direct TTS adapter', () => {
+  it('submits Eleven v4 with preset voice name resolution, xi-api-key header, MP3 magic-byte verification, and opaque published-tariff handoff', async () => {
+    const { storeOutput, stored } = makeStoreOutput();
+    const calls: Array<{ url: string; headers: Record<string, string>; body: unknown }> = [];
+    const adapter = createElevenLabsAdapter({
+      env: { ELEVENLABS_API_KEY: 'xi-secret-key' },
+      storeOutput,
+      fetch: async (url, init) => {
+        calls.push({
+          url: String(url),
+          headers: Object.fromEntries(new Headers(init?.headers).entries()),
+          body: JSON.parse(String(init?.body ?? '{}')),
+        });
+        return new Response(VALID_MP3_BYTES, {
+          status: 200,
+          headers: {
+            'Content-Type': 'audio/mpeg',
+            // Plan-denominated credit count (e.g. 0.4 credits/char on Starter) must not override list USD tariff
+            'character-cost': '50',
+            'request-id': 'req_el_v4_001',
+          },
+        });
+      },
+    });
+
+    const ctx = makeContext('elevenlabs-undisclosed/elevenlabs-eleven-v4', {
+      prompt: 'a'.repeat(125),
+      voice: 'aria',
+      outputFormat: 'mp3',
+    });
+
+    const result = await adapter.submit(ctx);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe(
+      'https://api.elevenlabs.io/v1/text-to-speech/9BWtsMINqrJLrRacOk9x?output_format=mp3_44100_128',
+    );
+    expect(calls[0]!.headers['xi-api-key']).toBe('xi-secret-key');
+    expect(calls[0]!.headers.accept).toBe('audio/mpeg');
+    expect(calls[0]!.body).toEqual({
+      text: 'a'.repeat(125),
+      model_id: 'eleven_v4',
+    });
+    expect(stored).toHaveLength(1);
+    expect(stored[0]!.mediaType).toBe('audio/mpeg');
+    expect(result.immediateResult).toMatchObject({
+      status: 'succeeded',
+      billedCostMicros: null,
+    });
+    expect(result.immediateResult?.costEvidence).toBeUndefined();
+  });
+
+  it('forwards voice_settings.speed on Flash v2.5 and returns opaque null billing even when character-cost is present', async () => {
+    const { storeOutput } = makeStoreOutput();
+    const bodies: unknown[] = [];
+    const adapter = createElevenLabsAdapter({
+      env: { ELEVENLABS_API_KEY: 'xi-secret-key' },
+      storeOutput,
+      fetch: async (_url, init) => {
+        bodies.push(JSON.parse(String(init?.body ?? '{}')));
+        return new Response(VALID_MP3_BYTES, {
+          status: 200,
+          headers: {
+            'Content-Type': 'audio/mpeg',
+            'character-cost': '20',
+            'request-id': 'req_el_flash_001',
+          },
+        });
+      },
+    });
+
+    const ctx = makeContext('elevenlabs-undisclosed/elevenlabs-flash-v2.5', {
+      prompt: 'a'.repeat(100),
+      voice: 'JBFqnCBsd6RMkjVDRZzb',
+      speed: 1.15,
+      outputFormat: 'mp3',
+    });
+
+    const result = await adapter.submit(ctx);
+    expect(bodies[0]).toEqual({
+      text: 'a'.repeat(100),
+      model_id: 'eleven_flash_v2_5',
+      voice_settings: { speed: 1.15 },
+    });
+    expect(result.immediateResult).toMatchObject({
+      status: 'succeeded',
+      billedCostMicros: null,
+    });
+    expect(result.immediateResult?.costEvidence).toBeUndefined();
+    expect(opaquePublishedTariffQuote(ctx.route, ctx.input)).toMatchObject({
+      unit: 'character-1k',
+      quantity: 100,
+      unitRateMicros: 40_000,
+      amountMicros: 4_000,
+    });
+  });
+
+  it.skipIf(!databaseUrl)(
+    'settles full and half-rate ElevenLabs routes via verified-delivery published tariff in Core engine',
+    async () => {
+      const isolated = await isolatedEngineDatabase(databaseUrl!);
+      const storage = privateStorageFixture();
+      const bodies: unknown[] = [];
+      const adapter = createElevenLabsAdapter({
+        env: { ELEVENLABS_API_KEY: 'xi-secret-key' },
+        storeOutput: (item) => storage.putOutput(item),
+        fetch: async (_url, init) => {
+          bodies.push(JSON.parse(String(init?.body ?? '{}')));
+          return new Response(VALID_MP3_BYTES, {
+            status: 200,
+            headers: {
+              'Content-Type': 'audio/mpeg',
+              'character-cost': '20',
+              'request-id': 'req_el_opaque_001',
+            },
+          });
+        },
+      });
+      const engine = isolated.bind(
+        createEngine({
+          databaseUrl: isolated.databaseUrl,
+          storage,
+          pollIntervalMs: 0,
+          adapters: [adapter],
+        }),
+      );
+      try {
+        await engine.initialize();
+        const ws = 'ws-elevenlabs-opaque';
+        await engine.ensureWorkspace(ws, 1_000_000);
+
+        const flashJob = await engine.submit({
+          workspaceId: ws,
+          idempotencyKey: 'el-flash-opaque-1',
+          input: {
+            modelId: 'elevenlabs/flash-v2.5',
+            operation: 'text-to-speech',
+            routeId: 'elevenlabs-undisclosed/elevenlabs-flash-v2.5',
+            routing: { fallback: false },
+            input: {
+              prompt: 'a'.repeat(100),
+              voice: 'JBFqnCBsd6RMkjVDRZzb',
+              speed: 1.15,
+              outputFormat: 'mp3',
+            },
+          },
+        });
+        const flashSettled = await workUntilJob(
+          engine,
+          ws,
+          flashJob.id,
+          (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+        );
+        expect(flashSettled.settledMicros).toBe(4_000); // 100 chars * $0.04/1k
+
+        const v4Job = await engine.submit({
+          workspaceId: ws,
+          idempotencyKey: 'el-v4-opaque-1',
+          input: {
+            modelId: 'elevenlabs/eleven-v4',
+            operation: 'text-to-speech',
+            routeId: 'elevenlabs-undisclosed/elevenlabs-eleven-v4',
+            routing: { fallback: false },
+            input: {
+              prompt: 'a'.repeat(125),
+              voice: 'George',
+              outputFormat: 'mp3',
+            },
+          },
+        });
+        const v4Settled = await workUntilJob(
+          engine,
+          ws,
+          v4Job.id,
+          (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+        );
+        expect(v4Settled.settledMicros).toBe(10_000); // 125 chars * $0.08/1k
+
+        expect(bodies[0]).toEqual({
+          text: 'a'.repeat(100),
+          model_id: 'eleven_flash_v2_5',
+          voice_settings: { speed: 1.15 },
+        });
+        expect(bodies[1]).toEqual({
+          text: 'a'.repeat(125),
+          model_id: 'eleven_v4',
+        });
+        const dbRows = (
+          await engine.pool.query(
+            'SELECT id, settled_micros::text, upstream_cost_micros::text FROM mr_jobs WHERE id IN ($1, $2) ORDER BY created_at',
+            [flashJob.id, v4Job.id],
+          )
+        ).rows;
+        expect(dbRows).toEqual([
+          { id: flashJob.id, settled_micros: '4000', upstream_cost_micros: null },
+          { id: v4Job.id, settled_micros: '10000', upstream_cost_micros: null },
+        ]);
+        expect(
+          await engine.pendingReconciliations({ workspaceId: ws, kind: 'customer-hold' }),
+        ).toEqual([]);
+      } finally {
+        await engine.close();
+        await isolated.close();
+      }
+    },
+  );
+
+  it('restricts managed voices to standard presets, permits custom voice IDs on BYOK, and rejects unsupported fields or non-MP3 bytes', async () => {
+    const { storeOutput } = makeStoreOutput();
+    const adapter = createElevenLabsAdapter({
+      env: { ELEVENLABS_API_KEY: 'xi-secret-key' },
+      storeOutput,
+      fetch: async () => new Response(VALID_MP3_BYTES, { status: 200 }),
+    });
+
+    // Managed rejects arbitrary Voice Library IDs and prototype property names (e.g. constructor/toString)
+    const customManaged = makeContext('elevenlabs-undisclosed/elevenlabs-eleven-v4', {
+      voice: 'CustomLibVoiceId1234',
+    });
+    expect(adapter.preflight!(customManaged)).toContain('billing: "byok"');
+    for (const protoKey of ['constructor', 'toString', '__proto__']) {
+      const protoCtx = makeContext('elevenlabs-undisclosed/elevenlabs-eleven-v4', {
+        voice: protoKey,
+      });
+      expect(adapter.preflight!(protoCtx)).toContain('billing: "byok"');
+    }
+
+    // BYOK accepts valid alphanumeric custom voice IDs, rejects path-traversal/special chars
+    const customByok = makeContext('elevenlabs-undisclosed/elevenlabs-eleven-v4', {
+      voice: 'CustomLibVoiceId1234',
+    });
+    customByok.input.billing = 'byok';
+    expect(adapter.preflight!(customByok)).toBeNull();
+    const submittedByok = await adapter.submit(customByok);
+    expect(submittedByok.immediateResult?.status).toBe('succeeded');
+    expect(submittedByok.immediateResult?.billedCostMicros).toBeNull();
+
+    const traversalByok = makeContext('elevenlabs-undisclosed/elevenlabs-eleven-v4', {
+      voice: '../other/endpoint',
+    });
+    traversalByok.input.billing = 'byok';
+    expect(adapter.preflight!(traversalByok)).toContain('alphanumeric ElevenLabs voice ID');
+
+    // Speed rejected on Eleven v4, out-of-range speed rejected on Flash v2.5
+    const v4Speed = makeContext('elevenlabs-undisclosed/elevenlabs-eleven-v4', { speed: 1.0 });
+    expect(adapter.preflight!(v4Speed)).toContain('does not implement speed');
+    const flashBadSpeed = makeContext('elevenlabs-undisclosed/elevenlabs-flash-v2.5', {
+      speed: 1.5,
+    });
+    expect(adapter.preflight!(flashBadSpeed)).toContain('between 0.7 and 1.2');
+
+    // Non-MP3 payload rejected as SubmissionUnknown; HTTP 400 -> SubmissionRejected; HTTP 500 -> SubmissionUnknown
+    const badAudioAdapter = createElevenLabsAdapter({
+      env: { ELEVENLABS_API_KEY: 'xi-secret-key' },
+      storeOutput,
+      fetch: async () => new Response(Buffer.from('not-an-mp3-payload'), { status: 200 }),
+    });
+    await expect(
+      badAudioAdapter.submit(makeContext('elevenlabs-undisclosed/elevenlabs-eleven-v4')),
+    ).rejects.toBeInstanceOf(SubmissionUnknown);
+
+    const err400Adapter = createElevenLabsAdapter({
+      env: { ELEVENLABS_API_KEY: 'xi-secret-key' },
+      storeOutput,
+      fetch: async () => new Response('bad request', { status: 400 }),
+    });
+    await expect(
+      err400Adapter.submit(makeContext('elevenlabs-undisclosed/elevenlabs-eleven-v4')),
+    ).rejects.toBeInstanceOf(SubmissionRejected);
+
+    const err500Adapter = createElevenLabsAdapter({
+      env: { ELEVENLABS_API_KEY: 'xi-secret-key' },
+      storeOutput,
+      fetch: async () => new Response('upstream error', { status: 500 }),
+    });
+    await expect(
+      err500Adapter.submit(makeContext('elevenlabs-undisclosed/elevenlabs-eleven-v4')),
+    ).rejects.toBeInstanceOf(SubmissionUnknown);
+  });
+});

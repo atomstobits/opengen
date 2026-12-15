@@ -67,6 +67,10 @@ function disclosureNotes(deployment: Deployment): string[] {
     notes.push(
       'Replicate documents automated API prediction cleanup after one hour, which does not by itself establish comprehensive retention, zero logs, residency, or ZDR; those fields remain null.',
     );
+  } else if (deployment.providerId === 'elevenlabs') {
+    notes.push(
+      'ElevenLabs documents enterprise Zero Retention Mode (enable_logging=false) and regional data residency on enterprise contracts; public route metadata does not establish residency, retention, logs, or ZDR and leaves those fields null.',
+    );
   } else {
     notes.push(
       'Processing/storage residency, payload history, deployment logs, comprehensive retention, and Zero Data Retention (ZDR) are unestablished at the public catalog level and remain null.',

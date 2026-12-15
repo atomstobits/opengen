@@ -34,17 +34,18 @@ const NEW_TTS_MODELS = [
   'elevenlabs/eleven-v3',
   'elevenlabs/multilingual-v2',
   'elevenlabs/turbo-v2.5',
+  'elevenlabs/flash-v2.5',
 ] as const;
 
 describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.8, ByteDance Seed TTS 3.0, ElevenLabs)', () => {
-  it('passes full catalog, series, and single-source pricing validation with 16 audio models', () => {
+  it('passes full catalog, series, and single-source pricing validation with 17 audio models', () => {
     expect(validateCatalog(catalog)).toEqual([]);
     expect(validateSeriesCatalog()).toEqual([]);
     expect(validateCatalogPricing(catalog)).toEqual([]);
 
     const ttsCollection = getCollectionDetail('text-to-speech', catalog);
     expect(ttsCollection).toBeDefined();
-    expect(ttsCollection!.models).toHaveLength(16);
+    expect(ttsCollection!.models).toHaveLength(17);
     const deploymentsById = new Map(catalog.deployments.map((d) => [d.id, d]));
     for (const modelId of NEW_TTS_MODELS) {
       expect(ttsCollection!.models.map((m) => m.id)).toContain(modelId);
@@ -53,7 +54,9 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
       expect(detail!.routes.length).toBeGreaterThanOrEqual(1);
       for (const route of detail!.routes) {
         const deployment = deploymentsById.get(route.deploymentId)!;
-        expect(route.status).toBe('documented');
+        expect(route.status).toBe(
+          deployment.id === 'elevenlabs-undisclosed' ? 'live-verified' : 'documented',
+        );
         expect(route.adapter).toBe(deployment.providerId);
         expect(route.rates).toHaveLength(1);
         expect(route.rates[0]!.unit).toBe('character-1k');
@@ -142,6 +145,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
     expect(
       elevenV4.routes.map((r) => [r.deploymentId, r.upstreamModelId, r.rates[0]!.usdMicros]),
     ).toEqual([
+      ['elevenlabs-undisclosed', 'eleven_v4', 80_000],
       ['runway-undisclosed', 'eleven_v4', 50_000],
       ['fal-undisclosed', 'elevenlabs/tts/eleven-v4', 80_000],
       ['pika-undisclosed', 'elevenlabs/eleven-v4/text-to-speech', 84_000],
@@ -151,6 +155,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
     expect(
       elevenV4Turbo.routes.map((r) => [r.deploymentId, r.upstreamModelId, r.rates[0]!.usdMicros]),
     ).toEqual([
+      ['elevenlabs-undisclosed', 'eleven_v4_turbo', 40_000],
       ['runway-undisclosed', 'eleven_v4_turbo', 30_000],
       ['fal-undisclosed', 'elevenlabs/tts/eleven-v4-turbo', 40_000],
       ['pika-undisclosed', 'elevenlabs/eleven-v4-turbo/text-to-speech', 42_000],
@@ -158,14 +163,21 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
 
     const elevenMulti2 = getModelDetail('elevenlabs/multilingual-v2')!;
     expect(elevenMulti2.routes.map((r) => [r.deploymentId, r.rates[0]!.usdMicros])).toEqual([
+      ['elevenlabs-undisclosed', 80_000],
       ['fal-undisclosed', 100_000],
       ['pika-undisclosed', 105_000],
       ['runway-undisclosed', 200_000],
     ]);
 
+    const elevenFlash = getModelDetail('elevenlabs/flash-v2.5')!;
+    expect(
+      elevenFlash.routes.map((r) => [r.deploymentId, r.upstreamModelId, r.rates[0]!.usdMicros]),
+    ).toEqual([['elevenlabs-undisclosed', 'eleven_flash_v2_5', 40_000]]);
+
     expect(getSeries('elevenlabs/eleven-v4')?.providerId).toBe('elevenlabs');
     expect(getSeries('elevenlabs/eleven-v3')?.modelIds).toEqual(['elevenlabs/eleven-v3']);
     expect(getSeries('elevenlabs/turbo-v2.5')?.modelIds).toEqual(['elevenlabs/turbo-v2.5']);
+    expect(getSeries('elevenlabs/flash-v2.5')?.modelIds).toEqual(['elevenlabs/flash-v2.5']);
   });
 
   it('computes exact proportional character-1k dry-run quotes including sub-1,000-character prompts and Runway minimums', () => {
@@ -178,6 +190,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
     });
     expect(elevenPlan.candidates.map((c) => [c.routeId, c.estimatedCostMicros])).toEqual([
       ['runway-undisclosed/elevenlabs-eleven-v4', 80_000],
+      ['elevenlabs-undisclosed/elevenlabs-eleven-v4', 120_000],
       ['fal-undisclosed/elevenlabs-eleven-v4', 120_000],
       ['pika-undisclosed/elevenlabs-eleven-v4', 126_000],
     ]);
@@ -214,7 +227,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
     expect(qwenShortEstimate.lowestEstimatedCostMicros).toBe(1_000);
     expect(qwenShortEstimate.recommendedMaxCostMicros).toBe(1_000);
 
-    // Sub-1,000-character Eleven v4 prompt (100 chars): fal ($0.008) & Pika ($0.0084) beat Runway's 1-credit ($0.01) minimum
+    // Sub-1,000-character Eleven v4 prompt (100 chars): ElevenLabs ($0.008), fal ($0.008), & Pika ($0.0084) beat Runway's 1-credit ($0.01) minimum
     const elevenShortEstimate = buildPricingEstimate(
       planGeneration({
         modelId: 'elevenlabs/eleven-v4',
@@ -226,13 +239,14 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
     expect(
       elevenShortEstimate.candidates.map((c) => [c.deploymentId, c.estimatedCostMicros]),
     ).toEqual([
+      ['elevenlabs-undisclosed', 8_000],
       ['fal-undisclosed', 8_000],
       ['pika-undisclosed', 8_400],
       ['runway-undisclosed', 10_000],
     ]);
     expect(elevenShortEstimate.lowestEstimatedCostMicros).toBe(8_000);
 
-    // Runway 50-character credit block on Eleven v3 (51 chars => 2 credits = $0.02 vs fal $0.0051)
+    // Runway 50-character credit block on Eleven v3 (51 chars => 2 credits = $0.02 vs ElevenLabs $0.00408 and fal $0.0051)
     const elevenV3ShortEstimate = buildPricingEstimate(
       planGeneration({
         modelId: 'elevenlabs/eleven-v3',
@@ -244,6 +258,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
     expect(
       elevenV3ShortEstimate.candidates.map((c) => [c.deploymentId, c.estimatedCostMicros]),
     ).toEqual([
+      ['elevenlabs-undisclosed', 4_080],
       ['fal-undisclosed', 5_100],
       ['runway-undisclosed', 20_000],
     ]);
@@ -418,7 +433,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
   });
 
   it('enforces provider-specific TTS prompt caps during route comparison and pricing estimates', () => {
-    // 3,000-char Eleven v4 prompt exceeds Runway (2,500) while fal (5,000) and Pika (10,000) remain valid
+    // 3,000-char Eleven v4 prompt exceeds Runway (2,500) while ElevenLabs (10,000), fal (5,000), and Pika (10,000) remain valid
     const v4MidEstimate = buildPricingEstimate(
       planGeneration({
         modelId: 'elevenlabs/eleven-v4',
@@ -430,16 +445,17 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
     expect(
       v4MidEstimate.candidates.map((c) => [c.routeId, c.estimatedCostMicros, c.issues.length]),
     ).toEqual([
+      ['elevenlabs-undisclosed/elevenlabs-eleven-v4', 240_000, 0],
       ['fal-undisclosed/elevenlabs-eleven-v4', 240_000, 0],
       ['pika-undisclosed/elevenlabs-eleven-v4', 252_000, 0],
       ['runway-undisclosed/elevenlabs-eleven-v4', null, 1],
     ]);
     expect(v4MidEstimate.lowestEstimatedCostMicros).toBe(240_000);
 
-    // 6,000-char Eleven v4 & v4 Turbo prompts exceed both Runway (2,500) and fal (5,000); only Pika (10,000) is priced
-    for (const [modelId, expectedPikaMicros] of [
-      ['elevenlabs/eleven-v4', 504_000],
-      ['elevenlabs/eleven-v4-turbo', 252_000],
+    // 6,000-char Eleven v4 & v4 Turbo prompts exceed both Runway (2,500) and fal (5,000); ElevenLabs and Pika (10,000) remain priced
+    for (const [modelId, expectedElevenMicros, expectedPikaMicros] of [
+      ['elevenlabs/eleven-v4', 480_000, 504_000],
+      ['elevenlabs/eleven-v4-turbo', 240_000, 252_000],
     ] as const) {
       const estimate = buildPricingEstimate(
         planGeneration({
@@ -450,11 +466,12 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
         {},
       );
       const priced = estimate.candidates.filter((c) => c.estimatedCostMicros !== null);
-      expect(priced).toHaveLength(1);
-      expect(priced[0]!.deploymentId).toBe('pika-undisclosed');
-      expect(priced[0]!.estimatedCostMicros).toBe(expectedPikaMicros);
-      expect(estimate.lowestEstimatedCostMicros).toBe(expectedPikaMicros);
-      expect(estimate.recommendedMaxCostMicros).toBe(expectedPikaMicros);
+      expect(priced.map((c) => [c.deploymentId, c.estimatedCostMicros])).toEqual([
+        ['elevenlabs-undisclosed', expectedElevenMicros],
+        ['pika-undisclosed', expectedPikaMicros],
+      ]);
+      expect(estimate.lowestEstimatedCostMicros).toBe(expectedElevenMicros);
+      expect(estimate.recommendedMaxCostMicros).toBe(expectedElevenMicros);
 
       const runwayCandidate = estimate.candidates.find(
         (c) => c.deploymentId === 'runway-undisclosed',
@@ -477,7 +494,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
       });
     }
 
-    // 1,500-char Multilingual v2 prompt exceeds Runway's 1,000-character limit while fal and Pika stay valid
+    // 1,500-char Multilingual v2 prompt exceeds Runway's 1,000-character limit while ElevenLabs, fal, and Pika stay valid
     const multi2Estimate = buildPricingEstimate(
       planGeneration({
         modelId: 'elevenlabs/multilingual-v2',
@@ -493,11 +510,74 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
         c.issues.length,
       ]),
     ).toEqual([
+      ['elevenlabs-undisclosed', 120_000, 0],
       ['fal-undisclosed', 150_000, 0],
       ['pika-undisclosed', 157_500, 0],
       ['runway-undisclosed', null, 1],
     ]);
-    expect(multi2Estimate.lowestEstimatedCostMicros).toBe(150_000);
+    expect(multi2Estimate.lowestEstimatedCostMicros).toBe(120_000);
+
+    // 6,000-char Multilingual v2 & 12,000-char Turbo v2.5 prompts enforce fal's 5,000-char cap while ElevenLabs & Pika stay valid
+    const multi2LongEstimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'elevenlabs/multilingual-v2',
+        operation: 'text-to-speech',
+        input: { prompt: 'a'.repeat(6_000), voice: 'Aria', outputFormat: 'mp3' },
+      }),
+      {},
+    );
+    expect(
+      multi2LongEstimate.candidates.map((c) => [
+        c.deploymentId,
+        c.estimatedCostMicros,
+        c.issues.length,
+      ]),
+    ).toEqual([
+      ['elevenlabs-undisclosed', 480_000, 0],
+      ['pika-undisclosed', 630_000, 0],
+      ['fal-undisclosed', null, 1],
+      ['runway-undisclosed', null, 1],
+    ]);
+
+    const turboLongEstimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'elevenlabs/turbo-v2.5',
+        operation: 'text-to-speech',
+        input: { prompt: 'a'.repeat(12_000), voice: 'Aria', outputFormat: 'mp3' },
+      }),
+      {},
+    );
+    expect(
+      turboLongEstimate.candidates.map((c) => [
+        c.deploymentId,
+        c.estimatedCostMicros,
+        c.issues.length,
+      ]),
+    ).toEqual([
+      ['elevenlabs-undisclosed', 480_000, 0],
+      ['pika-undisclosed', 636_000, 0],
+      ['fal-undisclosed', null, 1],
+    ]);
+
+    // Eleven Flash v2.5 supports 40,000 characters and 0.7..1.2 speed bounds on official ElevenLabs API
+    const flashEstimate = buildPricingEstimate(
+      planGeneration({
+        modelId: 'elevenlabs/flash-v2.5',
+        operation: 'text-to-speech',
+        input: { prompt: 'a'.repeat(1_000), voice: 'George', speed: 1.1, outputFormat: 'mp3' },
+      }),
+      {},
+    );
+    expect(flashEstimate.candidates.map((c) => [c.routeId, c.estimatedCostMicros])).toEqual([
+      ['elevenlabs-undisclosed/elevenlabs-flash-v2.5', 40_000],
+    ]);
+    expect(() =>
+      parseGenerationRequest({
+        modelId: 'elevenlabs/flash-v2.5',
+        operation: 'text-to-speech',
+        input: { prompt: 'Hello world', voice: 'George', speed: 1.5 },
+      }),
+    ).toThrow(GenerationValidationError);
 
     // 20,000-char Grok TTS prompt exceeds fal's 15,000-character limit while official xAI (60,000) stays valid
     const grokEstimate = buildPricingEstimate(

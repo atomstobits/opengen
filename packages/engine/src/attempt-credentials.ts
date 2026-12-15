@@ -42,6 +42,7 @@ const providerFields: Record<string, readonly string[]> = {
   pika: ['PIKA_API_KEY'],
   kling: ['KLING_API_KEY'],
   bfl: ['BFL_API_KEY'],
+  elevenlabs: ['ELEVENLABS_API_KEY'],
 };
 /** Only this deployment's configured credentials, never the complete process environment. */
 export function snapshotCredentialEnvironment(

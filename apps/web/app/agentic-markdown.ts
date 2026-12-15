@@ -784,7 +784,7 @@ export function renderHomeMarkdown(origin?: string): string {
   const base = normalizeOrigin(origin);
   return `# OpenGen
 
-> Open-source (Apache-2.0), purely pay-as-you-go API and MCP gateway for image, video, and audio generation models (Seedance, GPT Image, Nano Banana, MiniMax, Gemini, Kling, Wan, Seedream, FLUX, and more) — no subscription, 0% markup on direct routes. Compare official providers (BytePlus, Google Gemini, OpenAI, Black Forest Labs / BFL, Alibaba Cloud, MiniMax, Kling AI, xAI) and multi-model aggregators (fal, Replicate, Runway, Pika) on source-linked published pricing and observed latency and reliability (keeping unknown rates and unmeasured metrics explicit).
+> Open-source (Apache-2.0), purely pay-as-you-go API and MCP gateway for image, video, and audio generation models (Seedance, GPT Image, Nano Banana, MiniMax, Gemini, Kling, Wan, Seedream, FLUX, ElevenLabs, and more) — no subscription, 0% markup on direct routes. Compare official providers (BytePlus, Google Gemini, OpenAI, Black Forest Labs / BFL, Alibaba Cloud, MiniMax, Kling AI, xAI, ElevenLabs) and multi-model aggregators (fal, Replicate, Runway, Pika) on source-linked published pricing and observed latency and reliability (keeping unknown rates and unmeasured metrics explicit).
 
 ## Agent Prompt
 

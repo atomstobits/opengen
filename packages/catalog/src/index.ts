@@ -1132,7 +1132,7 @@ export function planGeneration(
             : ['Published list-price estimate; not a guaranteed settled provider charge.']),
           ...(route.liveVerification
             ? [
-                `Live verification covered ${(route.liveVerification.operations ?? [route.liveVerification.operation]).join(', ')} at ${route.liveVerification.resolution}${route.liveVerification.duration === undefined ? '' : ` for ${route.liveVerification.duration}s`}.`,
+                `Live verification covered ${(route.liveVerification.operations ?? [route.liveVerification.operation]).join(', ')}${route.liveVerification.resolution ? ` at ${route.liveVerification.resolution}` : ''}${route.liveVerification.duration === undefined ? '' : ` for ${route.liveVerification.duration}s`}.`,
               ]
             : route.status !== 'live-verified'
               ? ['This route has not been live-verified by this installation.']
