@@ -677,6 +677,11 @@ export function runwayExtendedVideoInput(context: Omit<AdapterContext, 'jobId'>)
       if (args.aspectRatio && args.aspectRatio !== 'source' && args.aspectRatio !== 'auto') {
         ratio = GEMINI_OMNI_RATIOS[res][args.aspectRatio];
         if (!ratio) return { error: `Runway ${model} supports 16:9 or 9:16 aspect ratio.` };
+      } else if (!is12 && args.resolution !== undefined) {
+        return {
+          error:
+            'Runway gemini_omni_flash_1.1 video-edit/video-extend derives output resolution from the source video when aspectRatio is source/omitted; omit resolution or pass an explicit 16:9 or 9:16 aspectRatio.',
+        };
       }
       return {
         endpoint: 'video_to_video',

@@ -966,14 +966,23 @@ export function createPikaAdapter(
         };
       }
       if (nanoBanana3Endpoints.has(upstream) || isPikaImageEndpoint(upstream)) {
+        if (body.status !== 'completed') {
+          throw new Error('Pika has not returned the requested image assets.');
+        }
         const expectedCount = context.input.input.count ?? 1;
         const images = Array.isArray(output.images) ? output.images.map(providerObject) : [];
         if (
-          body.status !== 'completed' ||
           images.length !== expectedCount ||
           images.some((img) => typeof img.url !== 'string' || !isPublicHttpsAssetUrl(img.url))
-        )
-          throw new Error('Pika has not returned the requested image assets.');
+        ) {
+          return {
+            status: 'failed',
+            failureCategory: 'unknown',
+            error: 'Pika returned an unexpected image count or invalid image asset URL.',
+            ...settleCost(false),
+            ...retry,
+          };
+        }
         const requestedFormat = context.input.input.outputFormat;
         const expectedType =
           requestedFormat === 'jpeg'
@@ -983,14 +992,22 @@ export function createPikaAdapter(
               : requestedFormat === 'png'
                 ? 'image/png'
                 : null;
-        const outputs = images.map((img) => {
+        const outputs: Array<{ url: string; mediaType: string; fidelity: 'unverified' }> = [];
+        for (const img of images) {
           let mediaType = expectedType ?? 'image/png';
           if (typeof img.content_type === 'string') {
             const normalized = img.content_type.toLowerCase().split(';')[0]?.trim();
             const canonical = normalized === 'image/jpg' ? 'image/jpeg' : normalized;
             if (expectedType) {
-              if (canonical !== expectedType)
-                throw new Error('Pika image output did not match the requested format.');
+              if (canonical !== expectedType) {
+                return {
+                  status: 'failed',
+                  failureCategory: 'unknown',
+                  error: `Pika image output (${canonical}) did not match the requested format (${expectedType}).`,
+                  ...settleCost(false),
+                  ...retry,
+                };
+              }
             } else if (
               canonical === 'image/png' ||
               canonical === 'image/jpeg' ||
@@ -999,8 +1016,8 @@ export function createPikaAdapter(
               mediaType = canonical;
             }
           }
-          return { url: String(img.url), mediaType, fidelity: 'unverified' as const };
-        });
+          outputs.push({ url: String(img.url), mediaType, fidelity: 'unverified' });
+        }
         return {
           status: 'succeeded',
           ...settleCost(true),

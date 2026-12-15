@@ -111,9 +111,12 @@ function parseOpenAiTtsSse(
   }
   flushEvent();
 
+  if (!sawDone) {
+    throw new SubmissionUnknown('OpenAI TTS stream ended before speech.audio.done.');
+  }
   return {
     bytes: Buffer.concat(audioChunks, decodedLength),
-    billedCostMicros: sawDone ? billedCostMicros : null,
+    billedCostMicros,
   };
 }
 

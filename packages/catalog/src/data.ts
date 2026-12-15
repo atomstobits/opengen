@@ -1420,6 +1420,9 @@ route(
   durations(3, 30),
   {
     adapter: 'runway',
+    operationCapabilities: {
+      'video-edit': { durations: [] },
+    },
     status: 'live-verified',
     liveVerification: {
       checkedAt: '2026-11-19',
@@ -2189,7 +2192,7 @@ for (const [slug, upstream, resolutions, prices, minimum] of [
     'minimax-undisclosed',
     upstream,
     h3,
-    slug === 'h3' ? videoOps : ['text-to-video', 'image-to-video', 'reference-to-video'],
+    ['text-to-video', 'image-to-video', 'reference-to-video'],
     [...resolutions],
     durations(minimum, 15),
     {
@@ -4121,6 +4124,14 @@ for (const [modelId, upstream, ops, resolutions, allowedDurations, providerModel
     [...allowedDurations],
     {
       adapter: 'runway',
+      ...(upstream === 'gemini_omni_flash_1.1'
+        ? {
+            operationCapabilities: {
+              'video-edit': { resolutions: [] },
+              'video-extend': { resolutions: [] },
+            },
+          }
+        : {}),
       pricingSource: source(
         runwayPricingUrl,
         'Published Runway Dev credit tariff ($0.01/credit); managed billing quotes published credit rates and settles via verified-delivery tariff settlement.',

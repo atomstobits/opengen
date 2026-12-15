@@ -198,7 +198,7 @@ describe('All 38 executable TTS routes — catalog, configuration, and tariff pa
 
       const expectOpaque =
         (route.adapter === 'byteplus' && route.modelId === 'bytedance/seed-tts-3.0') ||
-        ['openai', 'xai', 'fal', 'runway', 'replicate'].includes(route.adapter!);
+        ['xai', 'fal', 'runway', 'replicate'].includes(route.adapter!);
       expect(isOpaqueBillingRoute(route), `opaque billing check for ${route.id}`).toBe(
         expectOpaque,
       );

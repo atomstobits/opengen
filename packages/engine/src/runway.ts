@@ -216,7 +216,9 @@ export function createRunwayAdapter(
     return [
       'prompt',
       'resolution',
-      'duration',
+      ...(context.route.upstreamModelId === 'kling_4' && context.input.operation === 'video-edit'
+        ? []
+        : ['duration' as const]),
       'aspectRatio',
       'references',
       'audio',
@@ -395,7 +397,12 @@ export function createRunwayAdapter(
     if (isFlash ? res !== '720p' : !ratios[res])
       return isFlash ? 'Kling 4.0 Flash supports 720p only.' : 'Kling 4.0 supports 720p and 1080p.';
     const maxDuration = isFlash ? 20 : 30;
-    if (
+    const isStandardKlingEdit = !isFlash && input.operation === 'video-edit';
+    if (isStandardKlingEdit) {
+      if (input.input.duration !== undefined) {
+        return 'Runway Kling 4.0 video-edit preserves source video duration and does not accept duration; omit duration or route via Kling 4.0 Flash / Kling AI.';
+      }
+    } else if (
       !Number.isInteger(input.input.duration) ||
       numericDuration(input) < 3 ||
       numericDuration(input) > maxDuration
@@ -641,7 +648,9 @@ export function createRunwayAdapter(
             model: context.route.upstreamModelId,
             videoUri: sourceVideoUrl(input),
             promptText: input.input.prompt,
-            duration: input.input.duration,
+            ...(context.route.upstreamModelId === 'kling_4'
+              ? {}
+              : { duration: input.input.duration }),
             ratio:
               !input.input.aspectRatio ||
               input.input.aspectRatio === 'source' ||

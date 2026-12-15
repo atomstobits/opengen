@@ -131,7 +131,6 @@ function mapGptAspectRatio(args: GenerationArguments): string | null {
     const map: Record<string, string> = {
       '16:9': '3840x2160',
       '9:16': '2160x3840',
-      '1:1': '2048x2048',
     };
     return map[ratio] ?? null;
   }

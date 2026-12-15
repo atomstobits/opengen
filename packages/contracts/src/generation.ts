@@ -420,10 +420,19 @@ function operationDefinition(
       : specializedOp
         ? structuredClone(model.defaults)
         : {
-            ...(forbidden.has('resolution') || xaiVideoEdit || seedance25VideoTransform
+            ...(forbidden.has('resolution') ||
+            xaiVideoEdit ||
+            seedance25VideoTransform ||
+            (modelId === 'google/gemini-omni-1.1-flash' &&
+              (operation === 'video-edit' || operation === 'video-extend'))
               ? {}
               : { resolution: model.defaults.resolution }),
-            ...(video && !forbidden.has('duration') && !omniVideoEdit ? { duration: 5 } : {}),
+            ...(video &&
+            !forbidden.has('duration') &&
+            !omniVideoEdit &&
+            !(modelId === 'kling/kling-4.0' && operation === 'video-edit')
+              ? { duration: 5 }
+              : {}),
             ...(operation === 'image-edit' || omniVideoEdit || forbidden.has('aspectRatio')
               ? {}
               : {
@@ -2095,8 +2104,37 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
     }
   }
   if (
+    route.adapter === 'runway' &&
+    route.upstreamModelId === 'kling_4' &&
+    request.operation === 'video-edit' &&
+    args.duration !== undefined
+  ) {
+    issues.push({
+      code: 'unsupported_duration',
+      field: 'input.duration',
+      message:
+        'Runway Kling 4.0 video-edit preserves source video duration and does not accept an explicit duration.',
+      received: args.duration,
+    });
+  }
+  if (
+    route.adapter === 'runway' &&
+    route.upstreamModelId === 'gemini_omni_flash_1.1' &&
+    (request.operation === 'video-edit' || request.operation === 'video-extend') &&
+    args.resolution !== undefined &&
+    (!args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto')
+  ) {
+    issues.push({
+      code: 'unsupported_resolution',
+      field: 'input.resolution',
+      message:
+        'Runway Gemini Omni 1.1 Flash video-edit/video-extend derives output resolution from the source video when aspectRatio is source/omitted; omit resolution or pass an explicit 16:9 or 9:16 aspectRatio.',
+      received: args.resolution,
+    });
+  }
+  if (
     route.modelId.startsWith('openai/gpt-image-') &&
-    (route.adapter === 'openai' || route.adapter === 'fal') &&
+    (route.adapter === 'openai' || route.adapter === 'fal' || route.adapter === 'replicate') &&
     args.resolution?.toUpperCase() === '4K' &&
     args.aspectRatio !== '16:9' &&
     args.aspectRatio !== '9:16'

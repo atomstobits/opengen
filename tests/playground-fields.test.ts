@@ -554,7 +554,7 @@ describe('Smart-routing duration, schema-derived promptExpansion, TTS, compatibi
         }
       }
     }
-    expect(activeDurationPairs).toBe(87);
+    expect(activeDurationPairs).toBe(85);
 
     // Mixed discrete/continuous model: minimax/h3-max
     const h3MaxConstraint = resolveSmartDurationConstraint({

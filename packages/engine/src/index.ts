@@ -26,7 +26,8 @@ import {
   validateMediaCapabilitySecret,
 } from './media-capability.js';
 import { readPublicAsset } from './output.js';
-import { exchangeFalCdnReadToken, isFalRestrictedAssetUrl } from './fal-cdn.js';
+import { exchangeFalCdnReadToken, falDeliveryApiKey, isFalRestrictedAssetUrl } from './fal-cdn.js';
+export { falDeliveryApiKey } from './fal-cdn.js';
 import type { CaptureProviderOutputs } from './adapter-output.js';
 import type { downloadInput } from './input-download.js';
 import { JobStatusStore } from './job-status.js';
@@ -1523,7 +1524,7 @@ export class Engine {
       ).bytes;
     }
     if (row.deployment_snapshot.providerId === 'fal' && isFalRestrictedAssetUrl(source.url)) {
-      const key = credential.env.FAL_KEY;
+      const key = falDeliveryApiKey(row.deployment_snapshot.id, credential.env);
       if (!key) throw new Error('Original media credential unavailable.');
       const capability = await exchangeFalCdnReadToken({
         apiKey: key,

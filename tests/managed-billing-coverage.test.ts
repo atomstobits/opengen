@@ -103,8 +103,12 @@ function buildCanonicalRequest(
   }
   if (allowed.has('duration')) {
     const opDurations = routeDurationsForOperation(route, operation);
+    const durationSuppressed =
+      route.operationCapabilities?.[operation]?.durations !== undefined && opDurations.length === 0;
     const defaultDur = definition.defaults.duration;
-    if (opts.useAutoDuration && definition.capabilities.duration?.auto) {
+    if (durationSuppressed) {
+      // Operation derives duration from source video and rejects explicit duration on this route.
+    } else if (opts.useAutoDuration && definition.capabilities.duration?.auto) {
       input.duration = 'auto';
     } else if (
       typeof defaultDur === 'number' &&

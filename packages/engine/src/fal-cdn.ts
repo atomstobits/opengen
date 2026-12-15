@@ -5,6 +5,12 @@ import type { ReadAssetOptions } from './output.js';
 // Do not broaden to a suffix wildcard or accept a host from the token response.
 export const falRestrictedCdnHost = 'v3b.fal.media';
 const tokenEndpoint = 'https://rest.fal.ai/storage/auth/token?storage_type=fal-cdn-v3';
+export function falDeliveryApiKey(
+  deploymentId: string,
+  env: NodeJS.ProcessEnv,
+): string | undefined {
+  return deploymentId === 'fal-seedance-us-account-enabled' ? env.FAL_SEEDANCE_US_KEY : env.FAL_KEY;
+}
 export class FalCdnTokenError extends Error {
   readonly code = 'fal_cdn_authentication_failed';
   constructor() {

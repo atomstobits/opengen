@@ -522,7 +522,20 @@ function klingManagedQuote(
   const isFlash = route.modelId === 'kling/kling-4.0-flash';
   const maxDuration = isFlash ? 20 : 30;
   const res = (args.resolution ?? '720p').toLowerCase();
-  const dur = resolveOutputDuration(input, options?.inputMedia, 3, maxDuration, false);
+  const isRunwayStandardKlingEdit =
+    route.adapter === 'runway' &&
+    route.upstreamModelId === 'kling_4' &&
+    input.operation === 'video-edit';
+  if (isRunwayStandardKlingEdit && args.duration !== undefined) return null;
+  const allowAutoEditDuration =
+    isRunwayStandardKlingEdit || (route.adapter === 'fal' && input.operation === 'video-edit');
+  const dur = resolveOutputDuration(
+    input,
+    options?.inputMedia,
+    3,
+    maxDuration,
+    allowAutoEditDuration,
+  );
   if (!dur) return null;
 
   // Kling bills across every active input video clip (sourceVideo, reference videos, and up to
@@ -582,11 +595,8 @@ function minimaxVideoManagedQuote(
       route.modelId === 'minimax/h3-max' ||
       route.modelId === 'fal/h3-max-turbo');
   if (!isDirect && !isFal) return null;
-  const allowedOps =
-    isDirect && route.modelId === 'minimax/h3'
-      ? ['text-to-video', 'image-to-video', 'reference-to-video', 'video-edit', 'video-extend']
-      : ['text-to-video', 'image-to-video', 'reference-to-video'];
-  if (!allowedOps.includes(input.operation)) return null;
+  if (!['text-to-video', 'image-to-video', 'reference-to-video'].includes(input.operation))
+    return null;
 
   const args = input.input;
   const count = args.count ?? 1;
@@ -1066,17 +1076,44 @@ function replicateManagedQuote(
     );
   }
   if (route.modelId === 'xai/grok-imagine-video') {
-    if (input.operation !== 'video-edit' && input.operation !== 'video-extend') return null;
-    const minOut = input.operation === 'video-extend' ? 2 : 1;
-    const maxOut = input.operation === 'video-extend' ? 10 : 15;
-    const dur = resolveOutputDuration(input, options?.inputMedia, minOut, maxOut, true);
-    if (!dur) return null;
-    return makeEstimate(
-      route,
-      input,
-      safeIntegerMicros(50_000 * dur.seconds * count),
-      `Published Replicate Grok Imagine Video ${input.operation} tariff ($0.05/s × ${dur.seconds}s).`,
-    );
+    if (input.operation === 'video-edit') {
+      const dur = resolveOutputDuration(input, options?.inputMedia, 1, 15, true);
+      if (!dur) return null;
+      return makeEstimate(
+        route,
+        input,
+        safeIntegerMicros(50_000 * dur.seconds * count),
+        `Published Replicate Grok Imagine Video edit tariff ($0.05/s × ${dur.seconds}s).`,
+      );
+    }
+    if (input.operation === 'video-extend') {
+      const extSec = args.duration === undefined ? 6 : args.duration;
+      if (typeof extSec !== 'number' || !Number.isInteger(extSec) || extSec < 2 || extSec > 10) {
+        return null;
+      }
+      // Replicate xai/grok-imagine-video-extension bills $0.05/s across the complete stitched
+      // output (source clip + extension). Use measured source duration when available (with +1s
+      // conservative hold headroom), or the provider's 15s maximum source clip bound when unmeasured.
+      const rawSource = options?.inputMedia?.sourceVideoDurationSeconds;
+      const hasMeasuredSource =
+        typeof rawSource === 'number' && Number.isFinite(rawSource) && rawSource > 0;
+      const exactSourceSec = hasMeasuredSource ? Math.ceil(rawSource) : 15;
+      const reserveSourceSec = hasMeasuredSource
+        ? boundedVideoInputSeconds(rawSource, 15).seconds
+        : 15;
+      const estimatedMicros = safeIntegerMicros(50_000 * (exactSourceSec + extSec) * count);
+      const reservationMicros = safeIntegerMicros(50_000 * (reserveSourceSec + extSec) * count);
+      if (estimatedMicros === null || reservationMicros === null) return null;
+      return {
+        estimatedCostMicros: estimatedMicros,
+        ...(reservationMicros > estimatedMicros ? { reservationMicros } : {}),
+        source: routePricingSourceForOperation(route, input.operation),
+        notices: [
+          `Published Replicate Grok Imagine Video extension tariff ($0.05/s × ${exactSourceSec + extSec}s complete stitched output: ${exactSourceSec}s ${hasMeasuredSource ? 'measured source' : 'max source ceiling'} + ${extSec}s extension).`,
+        ],
+      };
+    }
+    return null;
   }
 
   // OpenAI GPT Image 2 / 2.5 Flare / 2.5 Sunburst
@@ -1086,6 +1123,13 @@ function replicateManagedQuote(
     route.modelId === 'openai/gpt-image-2'
   ) {
     if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
+    if (
+      args.resolution?.toUpperCase() === '4K' &&
+      args.aspectRatio !== '16:9' &&
+      args.aspectRatio !== '9:16'
+    ) {
+      return null;
+    }
     const is2 = route.modelId === 'openai/gpt-image-2';
     const quality = args.quality ?? 'auto';
     const perImage = is2
@@ -1900,7 +1944,39 @@ function runwayExtendedManagedQuote(
   if (model === 'gemini_omni_flash_1.2' || model === 'gemini_omni_flash_1.1') {
     const is12 = model === 'gemini_omni_flash_1.2';
     const maxDur = is12 ? 15 : 10;
-    const res = (args.resolution ?? '720p').toLowerCase();
+    const isOmni11SourceFramedTransform =
+      !is12 &&
+      (input.operation === 'video-edit' || input.operation === 'video-extend') &&
+      (!args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto');
+    if (isOmni11SourceFramedTransform && args.resolution !== undefined) return null;
+    let res: string;
+    if (isOmni11SourceFramedTransform) {
+      const dims = options?.inputMedia?.sourceVideoDimensions;
+      if (
+        dims &&
+        Number.isFinite(dims.width) &&
+        dims.width > 0 &&
+        Number.isFinite(dims.height) &&
+        dims.height > 0
+      ) {
+        const minSide = Math.min(dims.width, dims.height);
+        const maxSide = Math.max(dims.width, dims.height);
+        res =
+          minSide <= 360 && maxSide <= 640
+            ? '360p'
+            : minSide <= 720 && maxSide <= 1_280
+              ? '720p'
+              : minSide <= 1_080 && maxSide <= 1_920
+                ? '1080p'
+                : '4k';
+      } else {
+        // Source framing omits both resolution and ratio on Omni 1.1 video_to_video; reserve the
+        // 4K upper bound conservatively whenever source dimensions are unavailable.
+        res = '4k';
+      }
+    } else {
+      res = (args.resolution ?? '720p').toLowerCase();
+    }
     const perSecMicros = is12
       ? ({ '360p': 20_000, '720p': 70_000, '1080p': 100_000, '4k': 210_000 }[res] ?? null)
       : ({ '360p': 34_000, '720p': 100_000, '1080p': 150_000, '4k': 300_000 }[res] ?? null);

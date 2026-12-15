@@ -300,7 +300,7 @@ describe('1. Exhaustive 72-model / 167-pair schema, UI field, duration, source, 
 
     expect(pairCount).toBe(169);
     expect(textOnlyCount).toBe(54);
-    expect(activeVideoDurationPairs).toBe(87);
+    expect(activeVideoDurationPairs).toBe(85);
     expect(promptExpansionPairs).toBe(34);
   });
 

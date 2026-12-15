@@ -63,7 +63,7 @@ export function createGoogleVideoAdapter(
       referenceTypeIssue(input, is12 ? ['image', 'video'] : ['image']);
     if (issue) return issue;
     const args = input.input;
-    if (!['360p', '720p', '1080p', '4k'].includes((args.resolution ?? '').toLowerCase()))
+    if (!['360p', '720p', '1080p', '4k'].includes((args.resolution ?? '720p').toLowerCase()))
       return 'Unsupported Omni output resolution.';
     const first = frameUrl(input, 'first');
     const last = frameUrl(input, 'last');
@@ -217,7 +217,7 @@ export function createGoogleVideoAdapter(
             type: 'video',
             delivery: 'inline',
             ...(input.input.duration !== undefined ? { duration: `${input.input.duration}s` } : {}),
-            resolution: (input.input.resolution ?? '').toLowerCase(),
+            resolution: (input.input.resolution ?? '720p').toLowerCase(),
             ...(input.operation !== 'video-extend' &&
             !(input.operation === 'video-edit' && input.input.aspectRatio === undefined)
               ? { aspect_ratio: input.input.aspectRatio ?? '16:9' }

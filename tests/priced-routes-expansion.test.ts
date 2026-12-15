@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { catalog, planGeneration } from '@media-router/catalog';
+import { boundedManagedRouteQuote, catalog, planGeneration } from '@media-router/catalog';
 import { parseGenerationRequest } from '@media-router/contracts/generation';
 import type { GenerateInput, OutputAsset } from '@media-router/contracts';
 import { PGlite } from '@electric-sql/pglite';
@@ -14,9 +14,11 @@ import {
   createReplicateAdapter,
   createRunwayAdapter,
   Engine,
+  falDeliveryApiKey,
   inspectInputImageDimensions,
   isOpaqueBillingRoute,
   listedPriceFallbackQuote,
+  snapshotCredentialEnvironment,
   SubmissionRejected,
   type AdapterContext,
   type StoreProviderOutput,
@@ -274,6 +276,18 @@ describe('Milestone 1 — OpenAI TTS, fal utility & US Seedance 2.0, and active-
       url: 'https://queue.fal.run/bytedance/seedance-2.0/us/text-to-video',
       auth: 'Key us-qualified-key',
     });
+
+    // Restricted fal CDN delivery for US Seedance snapshots ONLY FAL_SEEDANCE_US_KEY (never FAL_KEY)
+    const frozenEnv = snapshotCredentialEnvironment(ctx.deployment, {
+      FAL_KEY: 'regular-fal-key',
+      FAL_SEEDANCE_US_KEY: 'us-qualified-key',
+    });
+    expect(frozenEnv.FAL_KEY).toBeUndefined();
+    expect(frozenEnv.FAL_SEEDANCE_US_KEY).toBe('us-qualified-key');
+    expect(falDeliveryApiKey(ctx.deployment.id, frozenEnv)).toBe('us-qualified-key');
+    expect(falDeliveryApiKey('fal-undisclosed', { FAL_KEY: 'regular-fal-key' })).toBe(
+      'regular-fal-key',
+    );
   });
 
   it('executes BFL FLUX 3 Video video-edit via /v1/flux-tools/video-edit-v1', async () => {
@@ -308,16 +322,10 @@ describe('Milestone 1 — OpenAI TTS, fal utility & US Seedance 2.0, and active-
     });
   });
 
-  it('executes MiniMax H3 video-edit and video-extend with role=base_video while rejecting other H3 variants', async () => {
-    const bodies: Array<Record<string, unknown>> = [];
-    const adapter = createMiniMaxAdapter({
-      env: { MINIMAX_API_KEY: 'mm-test' },
-      fetch: async (_url, init) => {
-        bodies.push(JSON.parse(String(init?.body)));
-        return jsonResponse({ task_id: 'mm-task-1', base_resp: { status_code: 0 } });
-      },
-    });
-
+  it('keeps MiniMax H3 direct routes scoped to documented generation operations (rejecting undocumented video-edit/extend)', () => {
+    const adapter = createMiniMaxAdapter({ env: { MINIMAX_API_KEY: 'mm-test' } });
+    const { route } = routeAndDeployment('minimax-undisclosed/minimax-h3');
+    expect(route.operations).toEqual(['text-to-video', 'image-to-video', 'reference-to-video']);
     for (const operation of ['video-edit', 'video-extend'] as const) {
       const ctx = makeCtx('minimax-undisclosed/minimax-h3', {
         modelId: 'minimax/h3',
@@ -325,32 +333,17 @@ describe('Milestone 1 — OpenAI TTS, fal utility & US Seedance 2.0, and active-
         routeId: 'minimax-undisclosed/minimax-h3',
         billing: 'managed',
         input: {
-          prompt:
-            operation === 'video-edit'
-              ? 'Change the jacket color to crimson'
-              : 'Continue the dolly shot through the doorway',
+          prompt: 'Edit scene',
           sourceVideo: VIDEO_ASSET,
           resolution: '768p',
           duration: 6,
         },
       });
-      expect(adapter.preflight(ctx)).toBeNull();
-      const plan = planGeneration(ctx.input, { executableRouteIds: [ctx.route.id] });
-      expect(plan.selectedRouteId).toBe(ctx.route.id);
-      const sub = await adapter.submit(ctx);
-      expect(sub.upstreamId).toBe('mm-task-1');
+      expect(adapter.preflight(ctx)).toMatch(/not implemented/i);
     }
-
-    expect(bodies).toHaveLength(2);
-    expect(bodies[0]!.model).toBe('MiniMax-H3');
-    expect(bodies[0]!.content).toEqual(
-      expect.arrayContaining([
-        { type: 'video_url', video_url: { url: VIDEO_ASSET.url }, role: 'base_video' },
-      ]),
-    );
   });
 
-  it('executes Runway Kling 4.0 and Kling 4.0 Flash video-edit via /v1/video_to_video', async () => {
+  it('executes Runway Kling 4.0 (source-derived duration, omitted upstream) and Kling 4.0 Flash (explicit duration) video-edit via /v1/video_to_video', async () => {
     const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
     const adapter = createRunwayAdapter({
       env: { RUNWAYML_API_SECRET: 'rw-test' },
@@ -360,45 +353,90 @@ describe('Milestone 1 — OpenAI TTS, fal utility & US Seedance 2.0, and active-
       },
     });
 
-    for (const [routeId, modelId, upstream] of [
-      ['runway-undisclosed/kling-kling-4.0', 'kling/kling-4.0', 'kling_4'],
-      ['runway-undisclosed/kling-kling-4.0-flash', 'kling/kling-4.0-flash', 'kling_4_flash'],
-    ] as const) {
-      const ctx = makeCtx(routeId, {
-        modelId,
-        operation: 'video-edit',
-        routeId,
-        billing: 'managed',
-        input: {
-          prompt: 'Apply warm film grain and golden-hour lighting',
-          sourceVideo: VIDEO_ASSET,
-          resolution: '720p',
-          duration: 5,
-          references: [
-            { type: 'image', asset: IMAGE_ASSET },
-            { type: 'video', asset: { url: 'https://assets.example.com/style.mp4' } },
-          ],
-        },
-      });
-      expect(adapter.preflight(ctx)).toBeNull();
-      const plan = planGeneration(ctx.input, { executableRouteIds: [ctx.route.id] });
-      expect(plan.selectedRouteId).toBe(ctx.route.id);
-      expect(plan.reservationMicros).toBeGreaterThan(0);
-
-      const sub = await adapter.submit(ctx);
-      expect(sub.upstreamId).toBe('rw-kling-v2v-1');
-      const last = calls.at(-1)!;
-      expect(last.url).toBe('https://api.dev.runwayml.com/v1/video_to_video');
-      expect(last.body).toEqual({
-        model: upstream,
-        videoUri: VIDEO_ASSET.url,
-        promptText: 'Apply warm film grain and golden-hour lighting',
+    // Standard Kling 4.0 omits duration (source-derived) and rejects explicit duration
+    const stdBadCtx = makeCtx('runway-undisclosed/kling-kling-4.0', {
+      modelId: 'kling/kling-4.0',
+      operation: 'video-edit',
+      routeId: 'runway-undisclosed/kling-kling-4.0',
+      billing: 'managed',
+      input: {
+        prompt: 'Explicit duration rejected on standard Kling 4.0 edit',
+        sourceVideo: VIDEO_ASSET,
+        resolution: '720p',
         duration: 5,
-        ratio: 'auto_720p',
-        references: [{ uri: IMAGE_ASSET.url }],
-        referenceVideos: [{ uri: 'https://assets.example.com/style.mp4' }],
-      });
-    }
+      },
+    });
+    expect(adapter.preflight(stdBadCtx)).toMatch(/preserves source video duration/i);
+    expect(
+      planGeneration(stdBadCtx.input, { executableRouteIds: [stdBadCtx.route.id] }).selectedRouteId,
+    ).toBeNull();
+
+    const stdCtx = makeCtx('runway-undisclosed/kling-kling-4.0', {
+      modelId: 'kling/kling-4.0',
+      operation: 'video-edit',
+      routeId: 'runway-undisclosed/kling-kling-4.0',
+      billing: 'managed',
+      input: {
+        prompt: 'Apply warm film grain and golden-hour lighting',
+        sourceVideo: VIDEO_ASSET,
+        resolution: '720p',
+        references: [
+          { type: 'image', asset: IMAGE_ASSET },
+          { type: 'video', asset: { url: 'https://assets.example.com/style.mp4' } },
+        ],
+      },
+    });
+    expect(adapter.preflight(stdCtx)).toBeNull();
+    const stdPlan = planGeneration(stdCtx.input, {
+      executableRouteIds: [stdCtx.route.id],
+      inputMedia: { sourceVideoDurationSeconds: 5, referenceVideoDurationsSeconds: [4] },
+    });
+    expect(stdPlan.selectedRouteId).toBe(stdCtx.route.id);
+    expect(stdPlan.reservationMicros).toBeGreaterThan(0);
+    await adapter.submit(stdCtx);
+    expect(calls[0]!.url).toBe('https://api.dev.runwayml.com/v1/video_to_video');
+    expect(calls[0]!.body).toEqual({
+      model: 'kling_4',
+      videoUri: VIDEO_ASSET.url,
+      promptText: 'Apply warm film grain and golden-hour lighting',
+      ratio: 'auto_720p',
+      references: [{ uri: IMAGE_ASSET.url }],
+      referenceVideos: [{ uri: 'https://assets.example.com/style.mp4' }],
+    });
+    expect(calls[0]!.body).not.toHaveProperty('duration');
+
+    // Kling 4.0 Flash keeps explicit numeric duration
+    const flashCtx = makeCtx('runway-undisclosed/kling-kling-4.0-flash', {
+      modelId: 'kling/kling-4.0-flash',
+      operation: 'video-edit',
+      routeId: 'runway-undisclosed/kling-kling-4.0-flash',
+      billing: 'managed',
+      input: {
+        prompt: 'Apply warm film grain and golden-hour lighting',
+        sourceVideo: VIDEO_ASSET,
+        resolution: '720p',
+        duration: 5,
+        references: [
+          { type: 'image', asset: IMAGE_ASSET },
+          { type: 'video', asset: { url: 'https://assets.example.com/style.mp4' } },
+        ],
+      },
+    });
+    expect(adapter.preflight(flashCtx)).toBeNull();
+    const flashPlan = planGeneration(flashCtx.input, { executableRouteIds: [flashCtx.route.id] });
+    expect(flashPlan.selectedRouteId).toBe(flashCtx.route.id);
+    expect(flashPlan.reservationMicros).toBeGreaterThan(0);
+    await adapter.submit(flashCtx);
+    expect(calls[1]!.url).toBe('https://api.dev.runwayml.com/v1/video_to_video');
+    expect(calls[1]!.body).toEqual({
+      model: 'kling_4_flash',
+      videoUri: VIDEO_ASSET.url,
+      promptText: 'Apply warm film grain and golden-hour lighting',
+      duration: 5,
+      ratio: 'auto_720p',
+      references: [{ uri: IMAGE_ASSET.url }],
+      referenceVideos: [{ uri: 'https://assets.example.com/style.mp4' }],
+    });
   });
 });
 
@@ -1112,7 +1150,6 @@ describe('Milestone 3 — All 17 remaining Runway routes (11 video + 6 image)', 
           billing: 'managed',
           input: {
             prompt: 'Extend the coastal flyover',
-            resolution: '720p',
             duration: 5,
             sourceVideo: VIDEO_ASSET,
           },
@@ -1984,5 +2021,178 @@ describe('Conservative managed-billing bounds (image pixels, Runway multi-clip v
       captureOutputs: true,
     });
     expect(adapter.preflight(makeCtx(repQwen, req2k))).toMatch(/native 1K only/i);
+  });
+
+  it('prices complete stitched output on Replicate Grok video-extend (source + extension) with 15s unmeasured source ceiling and 6s default extension', () => {
+    const repGrok = 'replicate-undisclosed/xai-grok-imagine-video';
+    const { route, deployment } = routeAndDeployment(repGrok);
+    const req6s = parseGenerationRequest({
+      modelId: 'xai/grok-imagine-video',
+      operation: 'video-extend',
+      routeId: repGrok,
+      billing: 'managed',
+      input: { prompt: 'Continue walking', duration: 6, sourceVideo: VIDEO_ASSET },
+    });
+    // Unmeasured: 15s max source + 6s extension = 21s * $0.05 = $1.05
+    const unmeasured = planGeneration(req6s, { executableRouteIds: [repGrok] });
+    expect(unmeasured.reservationMicros).toBe(1_050_000);
+    expect(listedPriceFallbackQuote(route, req6s, deployment)?.amountMicros).toBe(1_050_000);
+
+    // Measured 10s source + 6s extension -> 16s exact ($0.80) / 17s hold ($0.85)
+    const measured10 = planGeneration(req6s, {
+      executableRouteIds: [repGrok],
+      inputMedia: { sourceVideoDurationSeconds: 10 },
+    });
+    expect(measured10.candidates[0]!.estimatedCostMicros).toBe(800_000);
+    expect(measured10.reservationMicros).toBe(850_000);
+
+    // parseGenerationRequest fills default duration 5s: 5s measured source + 5s = 10s exact ($0.50) / 11s hold ($0.55)
+    const reqOmitted = parseGenerationRequest({
+      modelId: 'xai/grok-imagine-video',
+      operation: 'video-extend',
+      routeId: repGrok,
+      billing: 'managed',
+      input: { prompt: 'Continue walking', sourceVideo: VIDEO_ASSET },
+    });
+    const measured5Omitted = planGeneration(reqOmitted, {
+      executableRouteIds: [repGrok],
+      inputMedia: { sourceVideoDurationSeconds: 5 },
+    });
+    expect(measured5Omitted.candidates[0]!.estimatedCostMicros).toBe(500_000);
+    expect(measured5Omitted.reservationMicros).toBe(550_000);
+
+    // Unparsed omitted duration defaults to 6s matching adapter: 5s measured source + 6s = 11s exact ($0.55) / 12s hold ($0.60)
+    const rawOmittedQuote = boundedManagedRouteQuote(
+      route,
+      {
+        ...reqOmitted,
+        input: { prompt: 'Continue walking', sourceVideo: VIDEO_ASSET },
+      },
+      { inputMedia: { sourceVideoDurationSeconds: 5 } },
+    );
+    expect(rawOmittedQuote?.estimatedCostMicros).toBe(550_000);
+    expect(rawOmittedQuote?.reservationMicros).toBe(600_000);
+  });
+
+  it('binds Runway Gemini Omni 1.1 video-edit/extend to source-derived resolution (4K ceiling when unmeasured) and rejects explicit resolution with source framing', () => {
+    const rwOmni11 = 'runway-undisclosed/google-gemini-omni-1.1-flash';
+    // Explicit 360p with source framing is rejected (cannot enforce 360p without ratio)
+    const bad360 = parseGenerationRequest({
+      modelId: 'google/gemini-omni-1.1-flash',
+      operation: 'video-edit',
+      routeId: rwOmni11,
+      billing: 'managed',
+      input: { prompt: 'Recolor sky', resolution: '360p', sourceVideo: VIDEO_ASSET },
+    });
+    expect(planGeneration(bad360, { executableRouteIds: [rwOmni11] }).selectedRouteId).toBeNull();
+
+    // Source framing with omitted resolution reserves 4K ceiling when unmeasured, and tightens to 720p when source is 1280x720
+    const sourceFramed = parseGenerationRequest({
+      modelId: 'google/gemini-omni-1.1-flash',
+      operation: 'video-edit',
+      routeId: rwOmni11,
+      billing: 'managed',
+      input: { prompt: 'Recolor sky', sourceVideo: VIDEO_ASSET },
+    });
+    const unmeasured = planGeneration(sourceFramed, {
+      executableRouteIds: [rwOmni11],
+      inputMedia: { sourceVideoDurationSeconds: 5 },
+    });
+    // 6s output * $0.30/s (4K ceiling) + 6s input * $0.01/s = $1.86
+    expect(unmeasured.reservationMicros).toBe(1_860_000);
+    const measured720 = planGeneration(sourceFramed, {
+      executableRouteIds: [rwOmni11],
+      inputMedia: {
+        sourceVideoDurationSeconds: 5,
+        sourceVideoDimensions: { width: 1280, height: 720 },
+      },
+    });
+    // 6s output * $0.10/s (720p) + 6s input * $0.01/s = $0.66
+    expect(measured720.reservationMicros).toBe(660_000);
+  });
+
+  it('rejects 4K 1:1 square requests on Replicate GPT Image routes instead of falling back to 2048x2048', () => {
+    const repGpt = 'replicate-undisclosed/openai-gpt-image-2';
+    const req4kSquare = parseGenerationRequest({
+      modelId: 'openai/gpt-image-2',
+      operation: 'text-to-image',
+      routeId: repGpt,
+      billing: 'managed',
+      input: { prompt: 'Studio portrait', resolution: '4K', aspectRatio: '1:1' },
+    });
+    expect(
+      planGeneration(req4kSquare, { executableRouteIds: [repGpt] }).selectedRouteId,
+    ).toBeNull();
+    const adapter = createReplicateAdapter({
+      env: { REPLICATE_API_TOKEN: 'rep-synthetic' },
+      captureOutputs: true,
+    });
+    expect(adapter.preflight(makeCtx(repGpt, req4kSquare))).toBeTruthy();
+  });
+
+  it('fails OpenAI TTS SSE streams cleanly if speech.audio.done never arrives and settles Pika image format/count mismatches terminally', async () => {
+    // 1. Truncated OpenAI TTS SSE (delta without speech.audio.done) throws SubmissionUnknown
+    const storeOutput: StoreProviderOutput = async ({ jobId, mediaType, bytes }) => ({
+      url: `https://outputs.opengen.test/${jobId}.mp3`,
+      mediaType,
+      fidelity: 'unverified',
+      byteLength: bytes.byteLength,
+    });
+    const truncatedSse = `data: ${JSON.stringify({ type: 'speech.audio.delta', audio: VALID_MP3.toString('base64') })}\n\n`;
+    const openaiAdapter = createOpenAIAdapter({
+      env: { OPENAI_API_KEY: 'sk-test' },
+      storeOutput,
+      fetch: async () =>
+        new Response(truncatedSse, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        }),
+    });
+    const ttsCtx = makeCtx('openai-undisclosed/openai-gpt-4o-mini-tts', {
+      modelId: 'openai/gpt-4o-mini-tts',
+      operation: 'text-to-speech',
+      routeId: 'openai-undisclosed/openai-gpt-4o-mini-tts',
+      billing: 'managed',
+      input: { prompt: 'Hello OpenGen', outputFormat: 'mp3' },
+    });
+    await expect(openaiAdapter.submit(ttsCtx)).rejects.toThrow(/speech\.audio\.done/i);
+
+    // 2. Completed Pika image poll with format or count mismatch returns terminal 'failed' AND preserves charge_micro_usd
+    const pikaAdapter = createPikaAdapter({
+      env: { PIKA_API_KEY: 'pika-synthetic' },
+      fetch: async () =>
+        jsonResponse({
+          status: 'completed',
+          output: {
+            images: [{ url: 'https://cdn.pika.art/out-1.png', content_type: 'image/png' }],
+          },
+          billing: { state: 'settled', charge_micro_usd: 42_000 },
+        }),
+    });
+    const imgCtx = makeCtx('pika-undisclosed/openai-gpt-image-2.5-sunburst', {
+      modelId: 'openai/gpt-image-2.5-sunburst',
+      operation: 'text-to-image',
+      routeId: 'pika-undisclosed/openai-gpt-image-2.5-sunburst',
+      billing: 'managed',
+      input: { prompt: 'Mountain cabin', outputFormat: 'webp', count: 1 },
+    });
+    const formatMismatch = await pikaAdapter.poll({ ...imgCtx, upstreamId: 'pika-img-fmt' });
+    expect(formatMismatch).toMatchObject({
+      status: 'failed',
+      billedCostMicros: 42_000,
+    });
+
+    const countCtx = makeCtx('pika-undisclosed/openai-gpt-image-2.5-sunburst', {
+      modelId: 'openai/gpt-image-2.5-sunburst',
+      operation: 'text-to-image',
+      routeId: 'pika-undisclosed/openai-gpt-image-2.5-sunburst',
+      billing: 'managed',
+      input: { prompt: 'Mountain cabin', outputFormat: 'png', count: 2 },
+    });
+    const countMismatch = await pikaAdapter.poll({ ...countCtx, upstreamId: 'pika-img-cnt' });
+    expect(countMismatch).toMatchObject({
+      status: 'failed',
+      billedCostMicros: 42_000,
+    });
   });
 });

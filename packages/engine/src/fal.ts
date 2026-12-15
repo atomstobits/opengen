@@ -764,7 +764,7 @@ export function createFalAdapter(
       if (args.audio === false) return 'Fal Gemini Omni Flash audio cannot be disabled.';
       if ((args.prompt ?? '').length > 20_000)
         return 'Fal Gemini Omni prompt exceeds 20,000 characters.';
-      if (!['360p', '720p', '1080p', '4k'].includes((args.resolution ?? '').toLowerCase()))
+      if (!['360p', '720p', '1080p', '4k'].includes((args.resolution ?? '720p').toLowerCase()))
         return 'Unsupported fal Gemini Omni resolution.';
       if (omni.operation === 'video-edit') {
         if (!args.sourceVideo) return 'Video edit requires sourceVideo.';
@@ -1461,19 +1461,20 @@ export function createFalAdapter(
               : {}),
         };
       } else if (omni) {
+        const omniResolution = (args.resolution ?? '720p').toLowerCase();
         payload =
           omni.operation === 'video-edit'
             ? {
                 prompt: args.prompt,
                 video_url: sourceVideoUrl(context.input),
-                resolution: args.resolution?.toLowerCase(),
+                resolution: omniResolution,
               }
             : omni.operation === 'video-extend'
               ? {
                   prompt: args.prompt,
                   video_url: sourceVideoUrl(context.input),
                   duration: args.duration,
-                  resolution: args.resolution?.toLowerCase(),
+                  resolution: omniResolution,
                 }
               : omni.operation === 'image-to-video'
                 ? {
@@ -1481,7 +1482,7 @@ export function createFalAdapter(
                     image_url: frameUrl(context.input, 'first'),
                     ...(args.lastFrame ? { end_image_url: frameUrl(context.input, 'last') } : {}),
                     duration: args.duration,
-                    resolution: args.resolution?.toLowerCase(),
+                    resolution: omniResolution,
                     ...(args.aspectRatio && args.aspectRatio !== 'source'
                       ? { aspect_ratio: args.aspectRatio }
                       : {}),
@@ -1492,13 +1493,13 @@ export function createFalAdapter(
                       image_urls: referenceUrls(context.input, 'image'),
                       reference_video_urls: referenceUrls(context.input, 'video'),
                       duration: args.duration,
-                      resolution: args.resolution?.toLowerCase(),
+                      resolution: omniResolution,
                       aspect_ratio: args.aspectRatio ?? '16:9',
                     }
                   : {
                       prompt: args.prompt,
                       duration: args.duration,
-                      resolution: args.resolution?.toLowerCase(),
+                      resolution: omniResolution,
                       aspect_ratio: args.aspectRatio ?? '16:9',
                     };
       } else if (xaiSpec) {
