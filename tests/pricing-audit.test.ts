@@ -274,6 +274,17 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
     );
     expect(klingHeaderlessSevenCols['kling/kling-4.0']).toEqual({});
 
+    const klingShortHeader = extractKlingPricing(
+      '| Model | Features | Billing Type | Price |\n' +
+        '| --- | --- | --- | --- |\n' +
+        '| Kling 4.0 | No Input Video | Per second | $0.157 | $0.235 | $0.549 |\n\n' +
+        '| Video Model | Features | Billing Type | Price |\n' +
+        '| --- | --- | --- | --- |\n' +
+        '| Kling 4.0 Flash | No Input Video | Per second | $0.094 | - | - |',
+    );
+    expect(klingShortHeader['kling/kling-4.0']).toEqual({});
+    expect(klingShortHeader['kling/kling-4.0-flash']).toEqual({});
+
     // MiniMax clears active video model on excluded MiniMax-H3-Max-Turbo rows
     const mm = extractMiniMaxPricing(
       '<table><tr><td rowSpan="2">**MiniMax-H3-Max**</td><td>480P</td><td>$0.05/s</td></tr>' +

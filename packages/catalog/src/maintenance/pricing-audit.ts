@@ -1910,10 +1910,7 @@ export function extractKlingPricing(
       .replace(/\|$/, '')
       .split('|')
       .map((c) => c.trim());
-    if (cells.length < 5) {
-      previousTableCells = cells;
-      continue;
-    }
+    if (cells.length === 0) continue;
     if (cells.every((c) => /^:?-+:?$/.test(c))) {
       if (headerTierColumns === null && previousTableCells) {
         headerTierColumns = parseHeaderTierColumns(previousTableCells);
@@ -1928,6 +1925,7 @@ export function extractKlingPricing(
       continue;
     }
     previousTableCells = cells;
+    if (cells.length < 5) continue;
     const descCol = cells[1] ?? '';
     if (!/^No Input Video/i.test(descCol)) continue;
     const targetModelId = /^Kling 4\.0$/i.test(modelCol)
