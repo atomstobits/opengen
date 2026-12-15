@@ -1527,7 +1527,7 @@ defs['elevenlabs/eleven-v4'] = {
     source('https://dev.pika.art/models/elevenlabs/eleven-v4/text-to-speech', '2026-12-09'),
   ],
   notices: [
-    'Documented Eleven v4 schema across official ElevenLabs ($0.08/1k; max 10,000 chars), Runway ($0.05/1k; max 2,500 chars), fal ($0.08/1k; max 5,000 chars), and Pika ($0.084/1k; max 10,000 chars). Live execution and settled billing remain unverified.',
+    'Official ElevenLabs Eleven v4 route ($0.08/1k; max 10,000 chars; standard preset voices, MP3) is live-verified (2026-12-14); Runway ($0.05/1k; max 2,500 chars), fal ($0.08/1k; max 5,000 chars), and Pika ($0.084/1k; max 10,000 chars) remain documented.',
   ],
 };
 
@@ -1549,7 +1549,7 @@ defs['elevenlabs/eleven-v4-turbo'] = {
     source('https://dev.pika.art/models/elevenlabs/eleven-v4-turbo/text-to-speech', '2026-12-09'),
   ],
   notices: [
-    'Documented Eleven v4 Turbo schema across official ElevenLabs ($0.04/1k; max 10,000 chars), Runway ($0.03/1k; max 2,500 chars), fal ($0.04/1k; max 5,000 chars), and Pika ($0.042/1k; max 10,000 chars). Live execution and settled billing remain unverified.',
+    'Official ElevenLabs Eleven v4 Turbo route ($0.04/1k; max 10,000 chars; standard preset voices, MP3) is live-verified (2026-12-14); Runway ($0.03/1k; max 2,500 chars), fal ($0.04/1k; max 5,000 chars), and Pika ($0.042/1k; max 10,000 chars) remain documented.',
   ],
 };
 
@@ -1570,7 +1570,7 @@ defs['elevenlabs/eleven-v3'] = {
     source('https://docs.dev.runwayml.com/guides/models/', '2026-12-09'),
   ],
   notices: [
-    'Documented Eleven v3 schema across official ElevenLabs ($0.08/1k), fal ($0.10/1k), and Runway ($0.20/1k). Live execution and settled billing remain unverified.',
+    'Official ElevenLabs Eleven v3 route ($0.08/1k; max 5,000 chars; standard preset voices, MP3) is live-verified (2026-12-14); fal ($0.10/1k) and Runway ($0.20/1k) remain documented.',
   ],
 };
 
@@ -1595,7 +1595,7 @@ defs['elevenlabs/multilingual-v2'] = {
     source('https://docs.dev.runwayml.com/guides/models/', '2026-12-09'),
   ],
   notices: [
-    'Documented Eleven Multilingual v2 schema across official ElevenLabs ($0.08/1k; max 10,000 chars), fal ($0.10/1k; max 5,000 chars), Pika ($0.105/1k; max 10,000 chars), and Runway ($0.20/1k; max 1,000 chars). Live execution and settled billing remain unverified.',
+    'Official ElevenLabs Eleven Multilingual v2 route ($0.08/1k; max 10,000 chars; standard preset voices, MP3, speed 0.7–1.2) is live-verified (2026-12-14); fal ($0.10/1k; max 5,000 chars), Pika ($0.105/1k; max 10,000 chars), and Runway ($0.20/1k; max 1,000 chars) remain documented.',
   ],
 };
 
@@ -1616,7 +1616,7 @@ defs['elevenlabs/turbo-v2.5'] = {
     source('https://dev.pika.art/models/elevenlabs/eleven-turbo-v2-5/text-to-speech', '2026-12-09'),
   ],
   notices: [
-    'Documented Eleven Turbo v2.5 schema across official ElevenLabs ($0.04/1k; max 40,000 chars), fal ($0.05/1k; max 5,000 chars), and Pika ($0.053/1k; max 40,000 chars). Live execution and settled billing remain unverified.',
+    'Official ElevenLabs Eleven Turbo v2.5 route ($0.04/1k; max 40,000 chars; standard preset voices, MP3, speed 0.7–1.2) is live-verified (2026-12-14); fal ($0.05/1k; max 5,000 chars) and Pika ($0.053/1k; max 40,000 chars) remain documented.',
   ],
 };
 
@@ -1636,7 +1636,7 @@ defs['elevenlabs/flash-v2.5'] = {
     source('https://elevenlabs.io/pricing/api', '2026-12-14'),
   ],
   notices: [
-    'Documented ElevenLabs Eleven Flash v2.5 ultra-low-latency text-to-speech schema on official ElevenLabs ($0.04/1k; max 40,000 chars; speed 0.7–1.2). Live execution and settled billing remain unverified.',
+    'Official ElevenLabs Eleven Flash v2.5 ultra-low-latency text-to-speech route ($0.04/1k; max 40,000 chars; standard preset voices, MP3, speed 0.7–1.2) is live-verified (2026-12-14).',
   ],
 };
 

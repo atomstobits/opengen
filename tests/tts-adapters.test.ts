@@ -3115,7 +3115,7 @@ describe('Official ElevenLabs direct TTS adapter', () => {
     },
   );
 
-  it('restricts managed voices to standard presets, permits custom voice IDs on BYOK, and rejects unsupported fields or non-MP3 bytes', async () => {
+  it('enforces standard preset voices identically across managed and BYOK, rejects custom/prototype/traversal voices, and rejects unsupported fields or non-MP3 bytes', async () => {
     const { storeOutput } = makeStoreOutput();
     const adapter = createElevenLabsAdapter({
       env: { ELEVENLABS_API_KEY: 'xi-secret-key' },
@@ -3123,33 +3123,38 @@ describe('Official ElevenLabs direct TTS adapter', () => {
       fetch: async () => new Response(VALID_MP3_BYTES, { status: 200 }),
     });
 
-    // Managed rejects arbitrary Voice Library IDs and prototype property names (e.g. constructor/toString)
-    const customManaged = makeContext('elevenlabs-undisclosed/elevenlabs-eleven-v4', {
-      voice: 'CustomLibVoiceId1234',
-    });
-    expect(adapter.preflight!(customManaged)).toContain('billing: "byok"');
-    for (const protoKey of ['constructor', 'toString', '__proto__']) {
-      const protoCtx = makeContext('elevenlabs-undisclosed/elevenlabs-eleven-v4', {
-        voice: protoKey,
+    // Both managed and BYOK reject custom/Voice Library IDs, prototype property names, and traversal strings identically
+    for (const billing of ['managed', 'byok'] as const) {
+      for (const badVoice of [
+        'CustomLibVoiceId1234',
+        'constructor',
+        'toString',
+        '__proto__',
+        '../other/endpoint',
+      ]) {
+        const badCtx = makeContext('elevenlabs-undisclosed/elevenlabs-eleven-v4', {
+          voice: badVoice,
+        });
+        badCtx.input.billing = billing;
+        expect(adapter.preflight!(badCtx)).toContain('standard ElevenLabs preset voices only');
+      }
+
+      // Both managed and BYOK accept curated standard preset names and canonical standard voice IDs identically
+      const byNameCtx = makeContext('elevenlabs-undisclosed/elevenlabs-flash-v2.5', {
+        voice: 'George',
       });
-      expect(adapter.preflight!(protoCtx)).toContain('billing: "byok"');
+      byNameCtx.input.billing = billing;
+      expect(adapter.preflight!(byNameCtx)).toBeNull();
+      const submitted = await adapter.submit(byNameCtx);
+      expect(submitted.immediateResult?.status).toBe('succeeded');
+      expect(submitted.immediateResult?.billedCostMicros).toBeNull();
+
+      const byIdCtx = makeContext('elevenlabs-undisclosed/elevenlabs-flash-v2.5', {
+        voice: 'JBFqnCBsd6RMkjVDRZzb',
+      });
+      byIdCtx.input.billing = billing;
+      expect(adapter.preflight!(byIdCtx)).toBeNull();
     }
-
-    // BYOK accepts valid alphanumeric custom voice IDs, rejects path-traversal/special chars
-    const customByok = makeContext('elevenlabs-undisclosed/elevenlabs-eleven-v4', {
-      voice: 'CustomLibVoiceId1234',
-    });
-    customByok.input.billing = 'byok';
-    expect(adapter.preflight!(customByok)).toBeNull();
-    const submittedByok = await adapter.submit(customByok);
-    expect(submittedByok.immediateResult?.status).toBe('succeeded');
-    expect(submittedByok.immediateResult?.billedCostMicros).toBeNull();
-
-    const traversalByok = makeContext('elevenlabs-undisclosed/elevenlabs-eleven-v4', {
-      voice: '../other/endpoint',
-    });
-    traversalByok.input.billing = 'byok';
-    expect(adapter.preflight!(traversalByok)).toContain('alphanumeric ElevenLabs voice ID');
 
     // Speed rejected on Eleven v4, out-of-range speed rejected on Flash v2.5
     const v4Speed = makeContext('elevenlabs-undisclosed/elevenlabs-eleven-v4', { speed: 1.0 });

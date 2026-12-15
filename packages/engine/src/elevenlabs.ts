@@ -67,8 +67,9 @@ const ELEVENLABS_TTS_MODELS = new Map<string, ElevenLabsModelSpec>([
 
 /**
  * Curated standard 1× ElevenLabs preset voices mapped to their official ElevenLabs API voice IDs.
- * Managed billing accepts only these standard preset names/IDs to prevent unquoted Voice Library
- * credit multipliers; arbitrary voice IDs remain supported under `billing: "byok"`.
+ * Both `billing: "managed"` and `billing: "byok"` accept only these documented standard preset
+ * names/IDs so every executable voice option maintains full managed-billing parity without
+ * unquoted Voice Library credit multipliers.
  */
 export const ELEVENLABS_PRESET_VOICE_IDS: Readonly<Record<string, string>> = {
   // Active premade voices verified via GET /v1/voices (2026-12-14)
@@ -101,7 +102,6 @@ export const ELEVENLABS_PRESET_VOICE_IDS: Readonly<Record<string, string>> = {
 
 const ELEVENLABS_STANDARD_VOICE_ID_SET = new Set(Object.values(ELEVENLABS_PRESET_VOICE_IDS));
 const ELEVENLABS_DEFAULT_VOICE_ID = ELEVENLABS_PRESET_VOICE_IDS.george!;
-const OPAQUE_ELEVENLABS_VOICE_ID = /^[A-Za-z0-9]{10,64}$/;
 
 export function isElevenLabsTtsModel(upstreamModelId: string): boolean {
   return ELEVENLABS_TTS_MODELS.has(upstreamModelId);
@@ -109,14 +109,16 @@ export function isElevenLabsTtsModel(upstreamModelId: string): boolean {
 
 export function resolveElevenLabsVoiceId(
   voice: string | undefined,
-  billing: 'managed' | 'byok' | undefined,
 ): { ok: true; voiceId: string } | { ok: false; error: string } {
   if (voice === undefined) {
     return { ok: true, voiceId: ELEVENLABS_DEFAULT_VOICE_ID };
   }
   const trimmed = voice.trim();
   if (!trimmed) {
-    return { ok: false, error: 'ElevenLabs voice must be a non-empty preset name or voice ID.' };
+    return {
+      ok: false,
+      error: 'ElevenLabs voice must be a non-empty standard preset name or voice ID.',
+    };
   }
   const lower = trimmed.toLowerCase();
   if (Object.hasOwn(ELEVENLABS_PRESET_VOICE_IDS, lower)) {
@@ -125,20 +127,10 @@ export function resolveElevenLabsVoiceId(
   if (ELEVENLABS_STANDARD_VOICE_ID_SET.has(trimmed)) {
     return { ok: true, voiceId: trimmed };
   }
-  if (billing === 'byok') {
-    if (OPAQUE_ELEVENLABS_VOICE_ID.test(trimmed)) {
-      return { ok: true, voiceId: trimmed };
-    }
-    return {
-      ok: false,
-      error:
-        'ElevenLabs voice must be a documented preset name or an alphanumeric ElevenLabs voice ID (10–64 characters).',
-    };
-  }
   return {
     ok: false,
     error:
-      'Managed ElevenLabs TTS accepts documented standard ElevenLabs preset voices only; custom or Voice Library voice IDs may carry non-standard credit multipliers and require billing: "byok".',
+      'ElevenLabs TTS routes accept documented standard ElevenLabs preset voices only (for example George, Sarah, Roger, Laura, Charlie, or their canonical standard voice IDs). Custom or Voice Library voice IDs are not supported.',
   };
 }
 
@@ -188,7 +180,7 @@ export function createElevenLabsAdapter(
         return `ElevenLabs ${route.upstreamModelId} requires speed between ${min} and ${max}.`;
       }
     }
-    const voice = resolveElevenLabsVoiceId(args.voice, input.billing);
+    const voice = resolveElevenLabsVoiceId(args.voice);
     if (!voice.ok) return voice.error;
     return null;
   }
@@ -216,7 +208,7 @@ export function createElevenLabsAdapter(
 
       const { route, input } = context;
       const args = input.input;
-      const voice = resolveElevenLabsVoiceId(args.voice, input.billing);
+      const voice = resolveElevenLabsVoiceId(args.voice);
       if (!voice.ok) throw new SubmissionRejected(voice.error);
 
       const bytes = await submitProviderBytes(
