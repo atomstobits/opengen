@@ -591,7 +591,7 @@ export function buildModelConnectGuideFromPages(
     );
   } else {
     promptSteps.push(
-      `2. Quick estimate uses sample settings. Pricing at a Glance shows published unit rates. Run a stateless dry-run estimate via POST ${originToken}/v1/pricing/estimate or MCP estimate_cost using the exact canonical payload, and never assume unknown prices are $0.`,
+      `2. Quick estimate uses sample settings. Pricing at a Glance on the Markdown page shows published unit rates. Run a stateless dry-run estimate via POST ${originToken}/v1/pricing/estimate or MCP estimate_cost using the exact canonical payload, and never assume unknown prices are $0.`,
     );
   }
 
@@ -628,7 +628,7 @@ export function buildModelConnectGuideFromPages(
     number: displayStep++,
     title: 'Estimate cost without spending',
     summary:
-      'Series-page Pricing at a Glance starting rates are catalog list rates only; validate your exact canonical payload and review selectedRouteId, published unit pricing, and recommendedMaxCostMicros before asking for approval.',
+      'Pricing at a Glance in Markdown shows catalog list rates. Validate your exact canonical payload and review selectedRouteId, published unit pricing, and recommendedMaxCostMicros before asking for approval.',
     endpoint: 'POST /v1/pricing/estimate',
     mcpTool: 'estimate_cost',
     docLabel: pricingDoc.frontmatter.h1,
@@ -894,8 +894,8 @@ export function renderModelConnectMarkdown(guide: ModelConnectGuide, origin?: st
   }
   noticeLines.push(
     guide.requiresAssetUpload
-      ? `> Template only: series-page Pricing at a Glance starting rates are catalog list rates, not an executable quote. Upload private input media via \`POST /v1/assets\` and replace every \`REPLACE_WITH_OWNED_ASSET_KEY\` placeholder, set an explicit \`maxCostMicros\` cap after checking \`POST /v1/pricing/estimate\`, and persist a unique \`Idempotency-Key\` before submitting.`
-      : `> Template only: series-page Pricing at a Glance starting rates are catalog list rates, not an executable quote. Set an explicit \`maxCostMicros\` cap after checking \`POST /v1/pricing/estimate\`, and persist a unique \`Idempotency-Key\` before submitting.`,
+      ? `> Template only: Pricing at a Glance in Markdown shows catalog list rates. Estimate the exact request before generating. Upload private input media via \`POST /v1/assets\` and replace every \`REPLACE_WITH_OWNED_ASSET_KEY\` placeholder, set an explicit \`maxCostMicros\` cap after checking \`POST /v1/pricing/estimate\`, and persist a unique \`Idempotency-Key\` before submitting.`
+      : `> Template only: Pricing at a Glance in Markdown shows catalog list rates. Estimate the exact request before generating. Set an explicit \`maxCostMicros\` cap after checking \`POST /v1/pricing/estimate\`, and persist a unique \`Idempotency-Key\` before submitting.`,
   );
 
   return [
