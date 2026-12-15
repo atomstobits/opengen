@@ -14,6 +14,8 @@ import {
   planGeneration,
 } from '@media-router/catalog';
 import {
+  routeDurationsForOperation,
+  routeResolutionsForOperation,
   type GenerateInput,
   type GenerationArguments,
   type Job,
@@ -174,6 +176,17 @@ describe('Seedance 2.5 & 2.5 Flash catalog routes and managed pricing (Pika & Ru
       expect(route.status).toBe('documented');
       expect(route.operations).toEqual(ALL_OPS);
       expect(route.publishedPricing?.source.checkedAt).toBe('2026-12-14');
+      // Exported unified catalog preserves per-operation overrides (unifyRoutes must not drop them)
+      expect(routeDurationsForOperation(route, 'video-edit')).toEqual([]);
+      expect(routeDurationsForOperation(route, 'video-extend').length).toBeGreaterThan(0);
+      if (adapter === 'runway') {
+        expect(routeResolutionsForOperation(route, 'video-edit')).toEqual([]);
+        expect(routeResolutionsForOperation(route, 'video-extend')).toEqual([]);
+      } else {
+        expect(routeResolutionsForOperation(route, 'video-edit')).toEqual(
+          modelId === 'bytedance/seedance-2.5' ? ['480p', '720p', '1080p'] : ['480p', '720p'],
+        );
+      }
     }
   });
 

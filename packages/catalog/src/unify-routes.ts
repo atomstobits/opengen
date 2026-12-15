@@ -244,17 +244,20 @@ export function unifyRoutes(rawRoutes: readonly Route[]): {
     const operationCapabilities: Partial<Record<Operation, RouteOperationCapabilities>> = {};
     for (const member of members) {
       for (const op of member.operations) {
+        const explicitCap = member.operationCapabilities?.[op];
+        const opResolutions = explicitCap?.resolutions ?? member.resolutions;
+        const opDurations = explicitCap?.durations ?? member.durations;
+        const opPricingSource = explicitCap?.pricingSource ?? member.pricingSource;
+        const opSource = explicitCap?.source ?? member.source;
+        const opPublishedPricing = explicitCap?.publishedPricing ?? member.publishedPricing;
         const cap: RouteOperationCapabilities = {};
-        if (!sameStringArray(member.resolutions, resolutions)) cap.resolutions = member.resolutions;
-        if (!sameNumberArray(member.durations, durations)) cap.durations = member.durations;
-        if (!sameSource(member.pricingSource, primary.pricingSource))
-          cap.pricingSource = member.pricingSource;
-        if (!sameSource(member.source, primary.source)) cap.source = member.source;
-        if (
-          member.publishedPricing &&
-          !samePublishedMetadata(member.publishedPricing, publishedPricing)
-        ) {
-          cap.publishedPricing = member.publishedPricing;
+        if (!sameStringArray(opResolutions, resolutions)) cap.resolutions = opResolutions;
+        if (!sameNumberArray(opDurations, durations)) cap.durations = opDurations;
+        if (!sameSource(opPricingSource, primary.pricingSource))
+          cap.pricingSource = opPricingSource;
+        if (!sameSource(opSource, primary.source)) cap.source = opSource;
+        if (opPublishedPricing && !samePublishedMetadata(opPublishedPricing, publishedPricing)) {
+          cap.publishedPricing = opPublishedPricing;
         }
         if (Object.keys(cap).length > 0) operationCapabilities[op] = cap;
       }
