@@ -1,75 +1,104 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { catalog } from '../packages/catalog/src/data.js';
 import {
   auditCatalogPricing,
   formatPricingAuditMarkdown,
 } from '../packages/catalog/src/maintenance/pricing-audit.js';
 
-function parseArgs(argv: readonly string[]): {
+export interface ParsedAuditCliArgs {
   providers: string[];
   jsonPath?: string;
   markdownPath?: string;
   failOnDrift: boolean;
   failOnError: boolean;
   concurrency?: number;
-} {
+  help: boolean;
+}
+
+function requireOptionValue(flag: string, value: string | undefined): string {
+  const trimmed = value?.trim();
+  if (!trimmed || trimmed.startsWith('-')) {
+    throw new Error(`Option ${flag} requires a non-flag value.`);
+  }
+  return trimmed;
+}
+
+export function parseAuditCliArgs(
+  argv: readonly string[],
+  supportedProviders: readonly string[] = catalog.providers.map((p) => p.id),
+): ParsedAuditCliArgs {
+  const validProviders = new Set(supportedProviders.map((p) => p.toLowerCase()));
   const providers: string[] = [];
   let jsonPath: string | undefined;
   let markdownPath: string | undefined;
   let failOnDrift = false;
   let failOnError = false;
   let concurrency: number | undefined;
+  let help = false;
+
+  const addProviders = (raw: string) => {
+    const items = raw
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    if (items.length === 0) {
+      throw new Error('Option --provider requires at least one provider ID.');
+    }
+    for (const item of items) {
+      if (item.startsWith('-')) {
+        throw new Error(`Invalid --provider value "${item}".`);
+      }
+      if (!validProviders.has(item)) {
+        throw new Error(
+          `Unknown provider "${item}". Supported providers: ${Array.from(validProviders).sort().join(', ')}.`,
+        );
+      }
+      if (!providers.includes(item)) providers.push(item);
+    }
+  };
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
-    if (arg === '--provider' && argv[i + 1]) {
-      providers.push(
-        ...argv[++i]!.split(',')
-          .map((s) => s.trim())
-          .filter(Boolean),
-      );
+    if (arg === '--provider') {
+      addProviders(requireOptionValue('--provider', argv[++i]));
     } else if (arg.startsWith('--provider=')) {
-      providers.push(
-        ...arg
-          .slice('--provider='.length)
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean),
-      );
-    } else if (arg === '--json' && argv[i + 1]) {
-      jsonPath = argv[++i]!;
+      addProviders(requireOptionValue('--provider', arg.slice('--provider='.length)));
+    } else if (arg === '--json') {
+      jsonPath = requireOptionValue('--json', argv[++i]);
     } else if (arg.startsWith('--json=')) {
-      jsonPath = arg.slice('--json='.length);
-    } else if (arg === '--markdown' && argv[i + 1]) {
-      markdownPath = argv[++i]!;
+      jsonPath = requireOptionValue('--json', arg.slice('--json='.length));
+    } else if (arg === '--markdown') {
+      markdownPath = requireOptionValue('--markdown', argv[++i]);
     } else if (arg.startsWith('--markdown=')) {
-      markdownPath = arg.slice('--markdown='.length);
-    } else if (arg === '--concurrency' && argv[i + 1]) {
-      const n = Number(argv[++i]!);
-      if (Number.isInteger(n) && n >= 1 && n <= 16) concurrency = n;
+      markdownPath = requireOptionValue('--markdown', arg.slice('--markdown='.length));
+    } else if (arg === '--concurrency') {
+      const raw = requireOptionValue('--concurrency', argv[++i]);
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 1 || n > 16) {
+        throw new Error(`Option --concurrency must be an integer between 1 and 16 (got "${raw}").`);
+      }
+      concurrency = n;
+    } else if (arg.startsWith('--concurrency=')) {
+      const raw = requireOptionValue('--concurrency', arg.slice('--concurrency='.length));
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 1 || n > 16) {
+        throw new Error(`Option --concurrency must be an integer between 1 and 16 (got "${raw}").`);
+      }
+      concurrency = n;
     } else if (arg === '--fail-on-drift') {
       failOnDrift = true;
     } else if (arg === '--fail-on-error') {
       failOnError = true;
     } else if (arg === '--help' || arg === '-h') {
-      console.log(
-        [
-          'Usage: tsx scripts/audit-provider-pricing.ts [options]',
-          '',
-          'Options:',
-          '  --provider <id[,id...]>   Audit specific provider(s) only (e.g. fal,replicate,google)',
-          '  --json <path>             Write structured JSON audit report to path',
-          '  --markdown <path>         Write Markdown summary report to path',
-          '  --concurrency <1..16>     Max concurrent HTTP requests (default: 6)',
-          '  --fail-on-drift           Exit with code 2 if any price drift or removed endpoint is detected',
-          '  --fail-on-error           Exit with code 1 if any fetch or parse error occurs',
-        ].join('\n'),
-      );
-      process.exit(0);
+      help = true;
+    } else {
+      throw new Error(`Unknown argument "${arg}". Run with --help to see supported options.`);
     }
   }
 
-  return { providers, jsonPath, markdownPath, failOnDrift, failOnError, concurrency };
+  return { providers, jsonPath, markdownPath, failOnDrift, failOnError, concurrency, help };
 }
 
 async function writeReportFile(filePath: string, content: string): Promise<void> {
@@ -79,7 +108,32 @@ async function writeReportFile(filePath: string, content: string): Promise<void>
 }
 
 async function main() {
-  const opts = parseArgs(process.argv.slice(2));
+  let opts: ParsedAuditCliArgs;
+  try {
+    opts = parseAuditCliArgs(process.argv.slice(2));
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exitCode = 1;
+    return;
+  }
+
+  if (opts.help) {
+    console.log(
+      [
+        'Usage: tsx scripts/audit-provider-pricing.ts [options]',
+        '',
+        'Options:',
+        '  --provider <id[,id...]>   Audit specific provider(s) only (e.g. fal,replicate,google)',
+        '  --json <path>             Write structured JSON audit report to path',
+        '  --markdown <path>         Write Markdown summary report to path',
+        '  --concurrency <1..16>     Max concurrent HTTP requests (default: 6)',
+        '  --fail-on-drift           Exit with code 2 if any price drift or removed endpoint is detected',
+        '  --fail-on-error           Exit with code 1 if any fetch or parse error occurs',
+      ].join('\n'),
+    );
+    return;
+  }
+
   const report = await auditCatalogPricing({
     ...(opts.providers.length ? { providers: opts.providers } : {}),
     ...(opts.concurrency ? { concurrency: opts.concurrency } : {}),
@@ -97,9 +151,16 @@ async function main() {
 
   if (opts.failOnDrift && report.summary.driftCount > 0) {
     process.exitCode = 2;
-  } else if (opts.failOnError && report.summary.errorRoutes > 0) {
+  } else if (
+    opts.failOnError &&
+    (report.summary.errorRoutes > 0 || report.summary.fetchErrors > 0)
+  ) {
     process.exitCode = 1;
   }
 }
 
-await main();
+const isEntrypoint =
+  process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
+if (isEntrypoint) {
+  await main();
+}

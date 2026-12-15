@@ -60,7 +60,7 @@ describe('informational provider tariffs', () => {
     );
     expect(native.rates).toHaveLength(2);
     expect(native.rates.every((rate) => rate.operation === 'text-to-video')).toBe(true);
-    expect(native.pricingSource.checkedAt).toBe('2026-12-09');
+    expect(native.pricingSource.checkedAt).toBe('2026-12-15');
     expect(fal.rates.map((rate) => [rate.resolution, rate.usdMicros])).toEqual([
       ['480p', 50_000],
       ['768p', 80_000],

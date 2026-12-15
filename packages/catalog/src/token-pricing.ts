@@ -149,7 +149,7 @@ const GOOGLE_AUDIO_INPUT_TOKENS_PER_SECOND = 1_000;
 const GOOGLE_AUDIO_INPUT_TOKENS_PER_SECOND_TYPICAL = 32;
 const GOOGLE_GROUNDING_FEE_NANO_USD = 35_000_000n; // $0.035 per grounded request
 
-const PRICING_AUDIT_DATE = '2026-12-09';
+const PRICING_AUDIT_DATE = '2026-12-15';
 
 interface GoogleImagePricingSpec {
   inputNano: bigint;
@@ -448,20 +448,20 @@ function pikaSeedanceSpec(
     upstreamModelId === 'bytedance/seedance-2.0' ||
     upstreamModelId.startsWith('bytedance/seedance-2.0/')
   ) {
-    // Published Pika Seedance 2.0: $7.35/1M (480p/720p), $8.085/1M (1080p), $4.20/1M (4K);
-    // with video input: $4.515 / $4.935 / $2.52 per 1M.
+    // Published Pika Seedance 2.0 (2026-12-15): $7.00/1M (480p/720p), $7.70/1M (1080p), $4.00/1M (4K);
+    // with video input: $4.30 / $4.70 / $2.40 per 1M.
     const nano =
       resolution === '4k'
         ? hasVideoInput
-          ? 2_520n
-          : 4_200n
+          ? 2_400n
+          : 4_000n
         : resolution === '1080p'
           ? hasVideoInput
-            ? 4_935n
-            : 8_085n
+            ? 4_700n
+            : 7_700n
           : hasVideoInput
-            ? 4_515n
-            : 7_350n;
+            ? 4_300n
+            : 7_000n;
     return { nanoPerToken: nano, maxDuration: 15, minDuration: 4, is1x: false };
   }
   if (
@@ -469,7 +469,7 @@ function pikaSeedanceSpec(
     upstreamModelId.startsWith('bytedance/seedance-2.0-fast/')
   ) {
     if (resolution !== '480p' && resolution !== '720p') return null;
-    const nano = hasVideoInput ? 3_465n : 5_880n;
+    const nano = hasVideoInput ? 3_300n : 5_600n;
     return { nanoPerToken: nano, maxDuration: 15, minDuration: 4, is1x: false };
   }
   if (
@@ -477,7 +477,7 @@ function pikaSeedanceSpec(
     upstreamModelId.startsWith('bytedance/seedance-2.0-mini/')
   ) {
     if (resolution !== '480p' && resolution !== '720p') return null;
-    const nano = hasVideoInput ? 2_205n : 3_675n;
+    const nano = hasVideoInput ? 2_100n : 3_500n;
     return { nanoPerToken: nano, maxDuration: 15, minDuration: 4, is1x: false };
   }
   return null;
@@ -492,8 +492,8 @@ function falSeedanceSpec(
   if (deploymentId === 'fal-seedance-us-account-enabled') {
     if (modelId !== 'bytedance/seedance-2.0' || (resolution !== '480p' && resolution !== '720p'))
       return null;
-    // US-hosted: $0.0168/1k tokens ($0.01008/1k with video input).
-    const nano = hasVideoInput ? 10_080n : 16_800n;
+    // US-hosted (2026-12-09 / 2026-12-15): $0.014/1k tokens ($0.0086016/1k with video input).
+    const nano = hasVideoInput ? 8_602n : 14_000n;
     return { nanoPerToken: nano, maxDuration: 15, minDuration: 4, is1x: false };
   }
   switch (modelId) {
@@ -1199,9 +1199,9 @@ function googleOmniBoundedQuote(
   const inputTokens = textTokens + mediaInput.tokens;
   const videoTokens = outputDuration * perSecondTokens;
   // Effective December 3, 2026, Google automatically routes gemini-omni-1.1-flash to gemini-omni-1.2-flash and bills at $12/1M video output.
-  // Pika's gemini-omni-1.1-flash route bills at Pika's published $17.50/1M video output rate.
-  const videoOutputNano = isPikaOmni11 ? 17_500n : 12_000n;
-  const videoRateLabel = isPikaOmni11 ? '$17.50/1M' : '$12/1M';
+  // Pika also updated gemini-omni-1.1-flash to $12/1M video output (verified 2026-12-15).
+  const videoOutputNano = 12_000n;
+  const videoRateLabel = '$12/1M';
   const reserveNanoUsd =
     BigInt(inputTokens) * 1_500n +
     BigInt(OMNI_THOUGHT_TOKEN_CEILING) * 9_000n +

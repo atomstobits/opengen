@@ -3,18 +3,8 @@ import { canonicalModelId, type Rate, type Route } from '@media-router/contracts
 type PublishedPricing = NonNullable<Route['publishedPricing']>;
 type PublishedOutputRate = NonNullable<PublishedPricing['outputRates']>[number];
 type PublishedQuality = NonNullable<PublishedOutputRate['quality']>;
-const checkedAt = '2026-11-02';
-const recheckedAt = '2026-11-14';
-const officialCheckedAt = '2026-11-26';
-const flashCheckedAt = '2026-11-27';
-const phase4CheckedAt = '2026-12-01';
-const happyWanCheckedAt = '2026-12-07';
-const nanoBanana3CheckedAt = '2026-12-09';
-const ttsCatalogCheckedAt = '2026-12-09';
-const seedAudioCheckedAt = '2026-12-11';
-const elevenLabsCheckedAt = '2026-12-14';
+const pricingAuditDate = '2026-12-15';
 const elevenLabsPricing = 'https://elevenlabs.io/pricing/api';
-const pricingAuditDate = '2026-12-09';
 const regionUnknown = 'No region-specific tariff or inference/storage residency was verified.';
 const tariff = (
   summary: string,
@@ -47,6 +37,9 @@ const flashCheckedAt = pricingAuditDate;
 const phase4CheckedAt = pricingAuditDate;
 const happyWanCheckedAt = pricingAuditDate;
 const nanoBanana3CheckedAt = pricingAuditDate;
+const ttsCatalogCheckedAt = pricingAuditDate;
+const seedAudioCheckedAt = pricingAuditDate;
+const elevenLabsCheckedAt = pricingAuditDate;
 const outputRates = (unit: Rate['unit'], amounts: [string, number][], note?: string): Rate[] =>
   amounts.map(([resolution, usdMicros]) => ({
     resolution,
@@ -1546,18 +1539,18 @@ const published: Record<string, PublishedPricing> = {
     ]),
   ),
   'fal-undisclosed|minimax/h3-max-turbo/reference-to-video': tariff(
-    'Output video: $0.05 / second at 480p; $0.08 at 768p; $0.16 at 1080p (+$0.016 / 1,000 reference tokens above 4,096).',
+    'Output video: $0.025 / second at 480p; $0.04 at 768p; $0.08 at 1080p (+$0.024 / 1,000 reference tokens above 4,096).',
     'https://fal.ai/models/minimax/h3-max-turbo/reference-to-video',
     [
-      'H3 Max Turbo reference-to-video has a higher per-second base tariff than text/image-to-video and includes 4,096 reference tokens before charging $0.016 per 1,000 additional tokens.',
+      'Includes 4,096 reference tokens per request; additional reference tokens cost $0.024 per 1,000 tokens.',
     ],
-    recheckedAt,
+    pricingAuditDate,
     outputRates(
       'output-second',
       [
-        ['480p', 50_000],
-        ['768p', 80_000],
-        ['1080p', 160_000],
+        ['480p', 25_000],
+        ['768p', 40_000],
+        ['1080p', 80_000],
       ],
       'Output-video component before reference-token charges beyond 4,096 tokens.',
     ),
@@ -1829,10 +1822,10 @@ const published: Record<string, PublishedPricing> = {
     ),
   ),
   'fal-undisclosed|xai/grok-imagine-image-2.0': tariff(
-    'Per output image: low 1K $0.04 / 1.5K $0.05 / 2K $0.06; medium 1K $0.06 / 1.5K $0.07 / 2K $0.08 (+$0.01 / input image on edit).',
+    'Per output image: low 1K $0.04 / 2K $0.06; medium 1K $0.06 / 2K $0.08 (+$0.01 / input image on edit).',
     'https://fal.ai/models/xai/grok-imagine-image/v2.0/text-to-image',
     [
-      'Single text-generated images at low/default quality have fixed output-tier estimates; medium/auto quality and image edits (+$0.01 per input image) use bounded managed reservations.',
+      'Single text-generated images at low/default quality (1K and 2K) have fixed output-tier estimates; 1.5K (accepted by the fal schema without a separate published fal tariff line), medium/auto quality, and image edits (+$0.01 per input image) use bounded managed reservations.',
     ],
     pricingAuditDate,
     [
@@ -1840,19 +1833,27 @@ const published: Record<string, PublishedPricing> = {
         'low',
         [
           ['1K', 40_000],
-          ['1.5K', 50_000],
           ['2K', 60_000],
         ],
-        'Low-quality output rate; medium quality is $0.06/$0.07/$0.08 and edits add $0.01 per input image.',
+        'Low-quality output rate published by fal; medium quality is $0.06 (1K) / $0.08 (2K) and edits add $0.01 per input image.',
+      )!,
+      ...approxImageRates(
+        [['1.5K', 50_000]],
+        'Estimated xAI pass-through low-quality list rate: fal accepts 1.5K in its schema without publishing a separate 1.5K line; managed runs reserve the conservative 2K ceiling ($0.06) and settle against authoritative fal billing.',
+        'low',
       )!,
       ...qualityImageRates(
         'medium',
         [
           ['1K', 60_000],
-          ['1.5K', 70_000],
           ['2K', 80_000],
         ],
-        'Medium-quality output rate; edits add $0.01 per input image.',
+        'Medium-quality output rate published by fal; edits add $0.01 per input image.',
+      )!,
+      ...approxImageRates(
+        [['1.5K', 70_000]],
+        'Estimated xAI pass-through medium-quality list rate: fal accepts 1.5K in its schema without publishing a separate 1.5K line; managed runs reserve the conservative 2K ceiling ($0.08) and settle against authoritative fal billing.',
+        'medium',
       )!,
     ],
   ),
@@ -1923,44 +1924,44 @@ const published: Record<string, PublishedPricing> = {
     ),
   ),
   'pika-undisclosed|bytedance/seedance-2.0': tariff(
-    'Per 1M video output tokens: $7.35 at 480p/720p; $8.085 at 1080p; $4.20 at 4K (with video input: $4.515 / $4.935 / $2.52).',
+    'Per 1M video output tokens: $7.00 at 480p/720p; $7.70 at 1080p; $4.00 at 4K (with video input: $4.30 / $4.70 / $2.40).',
     'https://dev.pika.art/models/bytedance/seedance-2.0/text-to-video',
     [
       'Billed from actual video output token consumption (width × height × 24 × duration ÷ 1,024); reference-to-video with video input uses the reduced per-token rate across combined video tokens.',
     ],
-    recheckedAt,
+    pricingAuditDate,
     approxVideoRates(
       [
-        ['480p', 73_800],
-        ['720p', 158_800],
-        ['1080p', 392_900],
-        ['4K', 816_500],
+        ['480p', 70_300],
+        ['720p', 151_200],
+        ['1080p', 374_200],
+        ['4K', 777_600],
       ],
       '16:9 token-formula equivalent without video input (width × height × 24 ÷ 1,024). Actual billing follows generated video tokens.',
     ),
   ),
   'pika-undisclosed|bytedance/seedance-2.0-fast': tariff(
-    'Per 1M video output tokens: $5.88 at 480p and 720p ($3.465 with video input).',
+    'Per 1M video output tokens: $5.60 at 480p and 720p ($3.30 with video input).',
     'https://dev.pika.art/models/bytedance/seedance-2.0-fast/text-to-video',
     ['Billed from actual video output token consumption (width × height × 24 × duration ÷ 1,024).'],
-    recheckedAt,
+    pricingAuditDate,
     approxVideoRates(
       [
-        ['480p', 59_100],
-        ['720p', 127_000],
+        ['480p', 56_200],
+        ['720p', 121_000],
       ],
       '16:9 token-formula equivalent without video input (width × height × 24 ÷ 1,024). Actual billing follows generated video tokens.',
     ),
   ),
   'pika-undisclosed|bytedance/seedance-2.0-mini': tariff(
-    'Per 1M video output tokens: $3.675 at 480p and 720p ($2.205 with video input).',
+    'Per 1M video output tokens: $3.50 at 480p and 720p ($2.10 with video input).',
     'https://dev.pika.art/models/bytedance/seedance-2.0-mini/text-to-video',
     ['Billed from actual video output token consumption (width × height × 24 × duration ÷ 1,024).'],
-    recheckedAt,
+    pricingAuditDate,
     approxVideoRates(
       [
-        ['480p', 36_900],
-        ['720p', 79_400],
+        ['480p', 35_200],
+        ['720p', 75_600],
       ],
       '16:9 token-formula equivalent without video input (width × height × 24 ÷ 1,024). Actual billing follows generated video tokens.',
     ),
@@ -2083,18 +2084,18 @@ const published: Record<string, PublishedPricing> = {
     ),
   ),
   'pika-undisclosed|google/gemini-omni-1.1-flash': tariff(
-    'Per 1M tokens: $1.50 input; $9 text output; $17.50 video output.',
+    'Per 1M tokens: $1.50 input; $9 text output; $12.00 video output.',
     'https://dev.pika.art/models/google/gemini-omni-1.1-flash/text-to-video',
     ['Token-based billing across prompt input, text/thinking output and generated video tokens.'],
-    recheckedAt,
+    pricingAuditDate,
     approxVideoRates(
       [
-        ['360p', 33_800],
-        ['720p', 101_400],
-        ['1080p', 152_000],
-        ['4K', 304_100],
+        ['360p', 23_200],
+        ['720p', 69_500],
+        ['1080p', 104_300],
+        ['4K', 208_500],
       ],
-      'Video-output token equivalent at $17.50 / 1M tokens (1,931 / 5,792 / 8,688 / 17,376 tokens/sec); input ($1.50/1M) and text/thinking ($9/1M) tokens add cost.',
+      'Video-output token equivalent at $12.00 / 1M tokens (1,931 / 5,792 / 8,688 / 17,376 tokens/sec); input ($1.50/1M) and text/thinking ($9/1M) tokens add cost.',
     ),
   ),
   'pika-undisclosed|google/nano-banana-3': tariff(

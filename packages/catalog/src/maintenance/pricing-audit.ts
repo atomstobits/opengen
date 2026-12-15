@@ -1,5 +1,10 @@
 import { createHash } from 'node:crypto';
-import type { Catalog, Operation, Route } from '@media-router/contracts';
+import {
+  routeResolutionsForOperation,
+  type Catalog,
+  type Operation,
+  type Route,
+} from '@media-router/contracts';
 import { catalog as defaultCatalog } from '../data';
 
 /**
@@ -11,6 +16,7 @@ export const PRICING_AUDIT_ALLOWED_HOSTS = Object.freeze([
   'bfl.ai',
   'docs.bfl.ai',
   'docs.byteplus.com',
+  'elevenlabs.io',
   'fal.ai',
   'aistudio.google.com',
   'kling.ai',
@@ -108,6 +114,13 @@ export interface PricingAuditOptions {
   concurrency?: number;
 }
 
+export interface DenominatedTokenRate {
+  component: string;
+  usdPerMillion: number;
+  denominatorTokens: number;
+  rawUsd: number;
+}
+
 export interface FalExtractedPricing {
   pricingInfoOverride: string | null;
   billingUnit: string | null;
@@ -117,6 +130,8 @@ export interface FalExtractedPricing {
   status: string | null;
   resolutionRatesMicros: Record<string, number>;
   dollarNumbers: number[];
+  denominatedTokenRates: DenominatedTokenRate[];
+  tokenRatesPerMillionUsd: Record<string, number>;
 }
 
 export interface ReplicateExtractedTier {
@@ -233,6 +248,282 @@ function approxEqualUsd(a: number, b: number, relTolerance = 0.002): boolean {
   return Math.abs(a - b) <= Math.max(0.00005, maxMag * relTolerance);
 }
 
+function parseTokenDenominatorMultiplierToMillion(text: string): number | null {
+  const m = text.match(
+    /(?:per|\/)\s*(?:(\d+(?:,\d{3})*)\s*)?(million|m\b|thousand|k\b|1,?000,?000|10,?000,?000|100,?000|1,?000)\s*(?:video\s+|image\s+|text\s+|audio\s+|input\s+|output\s+)*tokens?/i,
+  );
+  if (!m) return null;
+  const numPart = m[1] ? Number(m[1].replace(/,/g, '')) : 1;
+  const unit = (m[2] ?? '').toLowerCase().replace(/,/g, '');
+  let denominatorTokens: number;
+  if (unit === 'million' || unit === 'm') denominatorTokens = numPart * 1_000_000;
+  else if (unit === 'thousand' || unit === 'k') denominatorTokens = numPart * 1_000;
+  else if (unit === '1000000') denominatorTokens = 1_000_000;
+  else if (unit === '10000000') denominatorTokens = 10_000_000;
+  else if (unit === '100000') denominatorTokens = 100_000;
+  else if (unit === '1000') denominatorTokens = 1_000;
+  else return null;
+  if (!Number.isFinite(denominatorTokens) || denominatorTokens <= 0) return null;
+  return denominatorTokens;
+}
+
+function inferTokenComponentFromContext(before: string, after: string): string {
+  const combined = `${before} ${after}`.toLowerCase();
+  if (/\bcached\b/.test(combined)) {
+    if (/\bimage\b/.test(combined)) return 'cached_image_input';
+    if (/\btext\b/.test(combined)) return 'cached_text_input';
+    return 'cached_input';
+  }
+  if (/\btext\s+input\b|\binput\s+text\b|\bprompt\s+(?:text\s+)?input\b/.test(combined)) {
+    return 'text_input';
+  }
+  if (/\bimage\s+input\b|\binput\s+image\b/.test(combined)) {
+    return 'image_input';
+  }
+  if (
+    /\btext(?:\/thinking|\s+and\s+thinking|\s+or\s+thinking)?\s+output\b|\boutput\s+text\b/.test(
+      combined,
+    )
+  ) {
+    return 'text_output';
+  }
+  if (/\bimage\s+output\b|\boutput\s+image\b|\bgenerated\s+image\b/.test(combined)) {
+    return 'image_output';
+  }
+  if (/\baudio\s+output\b|\boutput\s+audio\b/.test(combined)) {
+    return 'audio_output';
+  }
+  if (/\bvideo\s+output\b|\boutput\s+video\b/.test(combined)) {
+    return 'video_output';
+  }
+  if (/\binput\b/.test(combined) && !/\boutput\b/.test(combined)) {
+    return 'input';
+  }
+  if (/\bvideo\s+tokens?\b/.test(combined)) {
+    if (/\bwith\s+video\b/.test(combined)) return 'video_with_input';
+    if (/\b4k\b/.test(combined)) return 'video_4k';
+    if (/\b1080p\b/.test(combined)) return 'video_1080p';
+    if (/\b720p\b|\b480p\b/.test(combined)) return 'video_standard';
+    return 'video_token';
+  }
+  return 'token';
+}
+
+/**
+ * Extracts explicit token prices with their documented denominator (e.g., per 1M, per 10M, per 1K tokens)
+ * and inferred billed component. Never applies arbitrary scale factors not backed by the text.
+ */
+export function extractDenominatedTokenRates(text: string): DenominatedTokenRate[] {
+  const cleaned = decodeHtmlEntities(text).replace(/\*\*/g, '').replace(/`/g, '');
+  const results: DenominatedTokenRate[] = [];
+
+  // 1. Handle structured fal token lines:
+  //    "Text tokens (per 1M): $5.00 input, $1.25 cached, $10.00 output."
+  //    "Text/thinking tokens (per 1M): $1.764 input, $8.823 output."
+  //    "Image tokens (per 1M): $8.00 input, $2.00 cached, $30.00 output."
+  const falBlockRe =
+    /(Text(?:\/thinking)?|Image|Video|Audio)\s+tokens\s*\(\s*per\s+(\d+(?:,\d{3})*)?\s*(M|million|K|thousand|1,?000,?000|10,?000,?000|100,?000|1,?000)\s*\)\s*:\s*([^.\n]+(?:\.\d+[^.\n]*)*)/gi;
+  for (const bm of cleaned.matchAll(falBlockRe)) {
+    const modalityRaw = (bm[1] ?? '').toLowerCase();
+    const numPart = bm[2] ? Number(bm[2].replace(/,/g, '')) : 1;
+    const unitRaw = (bm[3] ?? '').toLowerCase().replace(/,/g, '');
+    let denomTokens = 0;
+    if (unitRaw === 'm' || unitRaw === 'million') denomTokens = numPart * 1_000_000;
+    else if (unitRaw === 'k' || unitRaw === 'thousand') denomTokens = numPart * 1_000;
+    else denomTokens = Number(unitRaw);
+    if (!Number.isFinite(denomTokens) || denomTokens <= 0) continue;
+
+    const modality = modalityRaw.startsWith('text') ? 'text' : modalityRaw;
+    const body = bm[4] ?? '';
+    for (const pm of body.matchAll(/\$\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*(input|cached|output)/gi)) {
+      const rawUsd = Number(pm[1]!.replace(/,/g, ''));
+      const role = pm[2]!.toLowerCase();
+      if (!Number.isFinite(rawUsd) || rawUsd <= 0) continue;
+      const usdPerMillion = (rawUsd * 1_000_000) / denomTokens;
+      const component = role === 'cached' ? `cached_${modality}_input` : `${modality}_${role}`;
+      results.push({ component, usdPerMillion, denominatorTokens: denomTokens, rawUsd });
+      // Also expose shared `input` when text/image input share the same rate (e.g. Nano Banana 2.1 / 3)
+      if (modality === 'text' && role === 'input') {
+        results.push({ component: 'input', usdPerMillion, denominatorTokens: denomTokens, rawUsd });
+      }
+    }
+  }
+  if (results.length > 0) return results;
+
+  const flat = cleaned.replace(/\s+/g, ' ');
+  // Default global denominator if text declares a header like "Per 1M tokens: $1.50 input; $9 text output"
+  const globalDenom = parseTokenDenominatorMultiplierToMillion(flat);
+
+  // Split into clauses on semicolons, periods (not inside decimals), bullets, and newlines
+  const clauses = flat.split(/(?:;\s*|\.(?:\s+|$)|\n+)/);
+  for (const clause of clauses) {
+    if (!clause.includes('$')) continue;
+    // Skip worked examples / approximate per-image or per-second derived dollar values
+    if (/\bfor example\b|\bequivalent to\b|\b≈|\bapprox/i.test(clause)) continue;
+
+    const clauseDenom = parseTokenDenominatorMultiplierToMillion(clause) ?? globalDenom;
+    if (!clauseDenom) continue;
+
+    const priceMatches = [...clause.matchAll(/\$\s*(\d+(?:,\d{3})*(?:\.\d+)?)/g)];
+    for (let i = 0; i < priceMatches.length; i++) {
+      const m = priceMatches[i]!;
+      const rawStr = m[1]?.replace(/,/g, '');
+      if (!rawStr) continue;
+      const rawUsd = Number(rawStr);
+      if (!Number.isFinite(rawUsd) || rawUsd <= 0) continue;
+      const startIdx = m.index ?? 0;
+      const endIdx = startIdx + m[0].length;
+      const prevEnd =
+        i > 0 ? (priceMatches[i - 1]!.index ?? 0) + priceMatches[i - 1]![0].length : 0;
+      const nextStart =
+        i + 1 < priceMatches.length ? (priceMatches[i + 1]!.index ?? clause.length) : clause.length;
+      const localBefore = clause.slice(prevEnd, startIdx);
+      const localAfter = clause.slice(endIdx, nextStart);
+      const localDenom =
+        parseTokenDenominatorMultiplierToMillion(localAfter) ??
+        parseTokenDenominatorMultiplierToMillion(localBefore) ??
+        clauseDenom;
+
+      // Skip prices explicitly denominated per second, per image, per minute, or per request
+      if (
+        /^\s*(?:\/\s*|per\s+)(?:sec(?:ond)?|s\b|img|image|min(?:ute)?|request|video)/i.test(
+          localAfter,
+        )
+      ) {
+        continue;
+      }
+
+      const component = inferTokenComponentFromContext(localBefore, localAfter);
+      const usdPerMillion = (rawUsd * 1_000_000) / localDenom;
+      results.push({
+        component,
+        usdPerMillion,
+        denominatorTokens: localDenom,
+        rawUsd,
+      });
+    }
+  }
+  return results;
+}
+
+/**
+ * Parses expected component-keyed token rates (normalized to USD per 1M tokens)
+ * from a catalog route's `publishedPricing.summary`.
+ */
+function parseCatalogTokenComponentRates(
+  summary: string,
+): Array<{ component: string; usdPerMillion: number; label: string }> {
+  const cleaned = decodeHtmlEntities(summary).replace(/\*\*/g, '');
+  const out: Array<{ component: string; usdPerMillion: number; label: string }> = [];
+
+  // Check if summary states a shared denominator prefix ("Per 1M tokens:", "Standard USD per 1M tokens:", "Per 1M video output tokens:")
+  // Ignore summaries whose main clauses are per-second/per-image rates with only a trailing "+ $1.50 / 1M input tokens" clause.
+  const hasLeadingTokenHeader =
+    /^(?:standard\s+usd\s+|us-hosted:\s*)?(?:per\s+1m|per\s+1,?000|\$\d+(?:\.\d+)?\s*(?:per|\/)\s*(?:1m|1,?000|million))/i.test(
+      cleaned.trim(),
+    );
+  const globalDenom = hasLeadingTokenHeader
+    ? parseTokenDenominatorMultiplierToMillion(cleaned)
+    : null;
+
+  // Strip non-tariff parentheticals (auto-routing notes, cached-token inline hints, and approximate per-image examples)
+  const stripped = cleaned
+    .replace(/\(auto-routed[^)]*\)/gi, '')
+    .replace(/\(estimated[^)]*\)/gi, '')
+    .replace(/\(\s*\$[\d.]+\s*cached\s*\)/gi, '')
+    .replace(/\([^)]*image-output\s+component[^)]*\)/gi, '');
+
+  // Extract "with video input: $4.30 / $4.70 / $2.40" whether standalone or after ";" inside parentheses
+  const withVideoMatch = stripped.match(/with\s+video\s+(?:input|references?):\s*([^)]+)/i);
+  const withoutVideoList = stripped
+    .replace(/;?\s*with\s+video\s+(?:input|references?):[^)]+/gi, '')
+    .replace(/\(\s*\)/g, '');
+
+  // Unwrap remaining parenthetical clauses like "($4.70 at 4K)" into semicolon-separated clauses
+  const flattened = withoutVideoList.replace(/\(([^)]+)\)/g, '; $1');
+
+  const mainClauses = flattened.split(/;\s*|,\s*plus\s+/i);
+  for (const clause of mainClauses) {
+    if (!clause.includes('$')) continue;
+    // Skip pure per-second or per-image rate clauses (e.g. "$0.0273 / second at 360p")
+    if (
+      /\/\s*second\b|per\s+second\b|\/\s*(?:output\s+)?image\b/i.test(clause) &&
+      !/tokens?/i.test(clause)
+    ) {
+      continue;
+    }
+    const inlineWithVideo = clause.match(
+      /\$(\d+(?:\.\d+)?)\s+with\s+video\s+(?:input|inputs|references?)/i,
+    );
+    const baseClause = clause.replace(
+      /\$[\d.]+\s+with\s+video\s+(?:input|inputs|references?)/gi,
+      '',
+    );
+    const clauseDenom = parseTokenDenominatorMultiplierToMillion(baseClause) ?? globalDenom;
+    if (!clauseDenom) continue;
+
+    // Seedance-style resolution-tagged token clauses: "$7.00 at 480p/720p", "$7.70 at 1080p", "$4.00 at 4K"
+    const resPriceMatches = [
+      ...baseClause.matchAll(
+        /(?:≈\s*)?\$(\d+(?:\.\d+)?)(?:\s*(?:per|\/)\s*(?:1,?000|1k|1m|million)\s*(?:video\s+)?tokens?)?\s+at\s+([0-9a-z/\s.]+?)(?=$|,|\(|;)/gi,
+      ),
+    ];
+    if (resPriceMatches.length > 0 && /video\s+(?:output\s+)?tokens/i.test(cleaned)) {
+      for (const rm of resPriceMatches) {
+        const usd = Number(rm[1]);
+        const tierList = (rm[2] ?? '')
+          .split(/\s*(?:\/|and|,)\s*/i)
+          .map((t) => normalizeTierKey(t))
+          .filter((t) => /^(480p|720p|1080p|4k)$/.test(t));
+        const usdPerMillion = (usd * 1_000_000) / clauseDenom;
+        for (const t of tierList) {
+          out.push({
+            component: `video:${t}:no-video`,
+            usdPerMillion,
+            label: `${t} (no video input)`,
+          });
+        }
+      }
+    } else if (baseClause.includes('$')) {
+      const denomRates = extractDenominatedTokenRates(
+        parseTokenDenominatorMultiplierToMillion(baseClause)
+          ? baseClause
+          : `Per ${clauseDenom} tokens: ${baseClause}`,
+      );
+      for (const dr of denomRates) {
+        out.push({
+          component: dr.component,
+          usdPerMillion: dr.usdPerMillion,
+          label: dr.component,
+        });
+      }
+    }
+
+    if (inlineWithVideo?.[1]) {
+      const wvUsd = Number(inlineWithVideo[1]);
+      out.push({
+        component: 'video:with-video',
+        usdPerMillion: (wvUsd * 1_000_000) / clauseDenom,
+        label: 'with video input',
+      });
+    }
+  }
+
+  if (withVideoMatch?.[1] && globalDenom) {
+    const nums = parseUsdNumbers(withVideoMatch[1]);
+    const tiers = nums.length === 3 ? ['480p', '1080p', '4k'] : nums.map((_, idx) => `tier${idx}`);
+    for (let i = 0; i < nums.length; i++) {
+      out.push({
+        component: `video:${tiers[i]}:with-video`,
+        usdPerMillion: (nums[i]! * 1_000_000) / globalDenom,
+        label: `${tiers[i]} (with video input)`,
+      });
+    }
+  }
+
+  return out;
+}
+
 /**
  * Resolves Next.js RSC stream chunks from a fal.ai model page HTML document,
  * including `$<hex>` text pointers like `"pricingInfoOverride":"$140"`.
@@ -313,7 +604,59 @@ export function extractFalModelPricing(html: string): FalExtractedPricing {
     ? extractResolutionRatesFromProse(pricingInfoOverride)
     : {};
 
-  // Fallback for pages that use publicEndpointBilling flat unit price without pricingInfoOverride
+  // Parse denominated token prices strictly using their documented denominator
+  const denominatedTokenRates: DenominatedTokenRate[] = pricingInfoOverride
+    ? extractDenominatedTokenRates(pricingInfoOverride)
+    : [];
+  const tokenRatesPerMillionUsd: Record<string, number> = {};
+  for (const r of denominatedTokenRates) {
+    if (tokenRatesPerMillionUsd[r.component] === undefined) {
+      tokenRatesPerMillionUsd[r.component] = r.usdPerMillion;
+    }
+  }
+  // If publicEndpointBilling itself uses a token unit (e.g. "1000 tokens", "1M tokens", "million tokens")
+  if (unitPriceUsd !== null && Number.isFinite(unitPriceUsd) && unitPriceUsd > 0 && billingUnit) {
+    const buLower = billingUnit.toLowerCase();
+    let denomTokens: number | null = null;
+    if (/1,?000\s*tokens?|1k\s*tokens?|thousand\s*tokens?/i.test(buLower)) denomTokens = 1_000;
+    else if (/1,?000,?000\s*tokens?|1m\s*tokens?|million\s*tokens?/i.test(buLower))
+      denomTokens = 1_000_000;
+    else if (/10,?000,?000\s*tokens?|10m\s*tokens?/i.test(buLower)) denomTokens = 10_000_000;
+    else if (/tokens?/i.test(buLower) && unitPriceUsd < 0.1) denomTokens = 1_000;
+    if (denomTokens !== null) {
+      const usdPerMillion = (unitPriceUsd * 1_000_000) / denomTokens;
+      denominatedTokenRates.push({
+        component: 'billing_unit_token',
+        usdPerMillion,
+        denominatorTokens: denomTokens,
+        rawUsd: unitPriceUsd,
+      });
+      if (tokenRatesPerMillionUsd['billing_unit_token'] === undefined) {
+        tokenRatesPerMillionUsd['billing_unit_token'] = usdPerMillion;
+      }
+    }
+  }
+  // Derive video-input token rate ONLY when prose explicitly states "multiplied by 0.6" / "0.614"
+  const multMatch = pricingInfoOverride?.match(/multiplied\s+by\s+(0\.\d+)/i);
+  if (multMatch?.[1]) {
+    const factor = Number(multMatch[1]);
+    if (Number.isFinite(factor) && factor > 0 && factor < 1) {
+      const baseRates = [...denominatedTokenRates];
+      for (const r of baseRates) {
+        const derived = r.usdPerMillion * factor;
+        denominatedTokenRates.push({
+          component: 'video_with_input',
+          usdPerMillion: derived,
+          denominatorTokens: r.denominatorTokens,
+          rawUsd: r.rawUsd * factor,
+        });
+        if (tokenRatesPerMillionUsd['video_with_input'] === undefined) {
+          tokenRatesPerMillionUsd['video_with_input'] = derived;
+        }
+      }
+    }
+  }
+
   const dollarNumbers = pricingInfoOverride ? parseUsdNumbers(pricingInfoOverride) : [];
   if (unitPriceUsd !== null && Number.isFinite(unitPriceUsd) && unitPriceUsd > 0) {
     dollarNumbers.push(unitPriceUsd);
@@ -328,6 +671,8 @@ export function extractFalModelPricing(html: string): FalExtractedPricing {
     status,
     resolutionRatesMicros,
     dollarNumbers,
+    denominatedTokenRates,
+    tokenRatesPerMillionUsd,
   };
 }
 
@@ -343,23 +688,33 @@ export function extractResolutionRatesFromProse(prose: string): Record<string, n
     .replace(/\s+/g, ' ');
 
   // Exclude worked example sentences and promo clauses when mapping base resolution rates.
-  const sentences = cleaned
-    .split(/(?<=[.!])\s+/)
-    .filter(
-      (s) =>
-        !/\bfor example\b|\ba \d+-?second\b|\b\d+ images at\b|\blimited-time offer\b|\bwith video references\b|\bwith video input|\bwith input video|\bwith video elements|\bhdr adds\b|\bcustom dimensions\b/i.test(
-          s,
-        ),
-    );
+  const sentences = cleaned.split(/(?<=[.!])\s+/).filter((s) => {
+    if (
+      /\bfor example\b|\ban?\s+\d+[-\s]?second\b|\beach\s+(?:\d+p|4k)\s+\d+\s+second\b|\b\d+ images at\b|\blimited-time offer\b|\bwith video references\b|\bwith video input|\bwith input video|\bwith video elements|\bhdr adds\b|\bcustom dimensions\b/i.test(
+        s,
+      )
+    ) {
+      return false;
+    }
+    // Strip multi-second worked-example totals (e.g. "8 seconds at 1080p costs ~$0.98")
+    // that lack any per-second unit qualifier.
+    if (
+      /\b(?:[2-9]|\d{2,})(?:[-\s]?seconds?|s)\b/i.test(s) &&
+      !/per\s+(?:billable\s+|generated\s+|output\s+)?second|\/\s*sec(?:ond)?|\/\s*s\b/i.test(s)
+    ) {
+      return false;
+    }
+    return true;
+  });
   const baseText = sentences.join(' ');
   const rates: Record<string, number> = {};
 
   const tierToken =
     '(?:360p|480p|720p|768p|1080p|1440p|2160p|768\\s*[×x]\\s*768|768sq|0\\.5K|1\\.5K|1K|2K|3K|4K|8K)';
 
-  // Pattern A: "$0.14/second at 720p", "$0.05 at 480p", "$0.008 at 768 × 768", "$0.05 480p"
+  // Pattern A: "$0.14/second at 720p", "$0.05 per second of 480p output video", "$0.008 at 768 × 768", "$0.05 480p"
   const priceBeforeTier = new RegExp(
-    `\\$(\\d+(?:\\.\\d+)?)(?:\\s*(?:\\/\\s*(?:sec(?:ond)?|s|img|image)|per\\s+(?:billable\\s+)?(?:generated\\s+)?(?:output\\s+)?(?:second|image)(?:\\s+of\\s+(?:generated\\s+)?video)?))?\\s*(?:at|for)?\\s*(?:(?:2K\\s*\\()?(1440p)\\)?|(?:4K\\s*\\()?(2160p)\\)?|(${tierToken}))(?:\\s*(?:or|and|\\/)\\s*(${tierToken}))?`,
+    `\\$(\\d+(?:\\.\\d+)?)(?:\\s*(?:\\/\\s*(?:sec(?:ond)?|s|img|image)|per\\s+(?:billable\\s+)?(?:generated\\s+)?(?:output\\s+)?(?:second|image)(?:\\s+of\\s+(?:generated\\s+)?video)?))?\\s*(?:at|for|of)?\\s*(?:(?:2K\\s*\\()?(1440p)\\)?|(?:4K\\s*\\()?(2160p)\\)?|(${tierToken}))(?:\\s*(?:or|and|\\/)\\s*(${tierToken}))?`,
     'gi',
   );
   for (const m of baseText.matchAll(priceBeforeTier)) {
@@ -396,23 +751,32 @@ export function extractResolutionRatesFromProse(prose: string): Record<string, n
   if (baseImageMatch?.[1]) {
     const baseUsd = Number(baseImageMatch[1]);
     if (Number.isFinite(baseUsd) && baseUsd > 0) {
-      if (rates['1k'] === undefined) rates['1k'] = usdToMicros(baseUsd);
-      if (/4k\s+outputs?\s+will\s+be\s+charged\s+at\s+double/i.test(baseText)) {
-        if (rates['2k'] === undefined) rates['2k'] = usdToMicros(baseUsd);
-        if (rates['4k'] === undefined) rates['4k'] = usdToMicros(baseUsd * 2);
-      }
-      const multPair = baseText.match(
-        /2k\s+and\s+4k\s+outputs?\s+will\s+be\s+charged\s+at\s+(\d+(?:\.\d+)?)\s+times\s+and\s+(\d+(?:\.\d+)?)\s+times/i,
-      );
-      if (multPair?.[1] && multPair[2]) {
-        rates['2k'] = usdToMicros(baseUsd * Number(multPair[1]));
-        rates['4k'] = usdToMicros(baseUsd * Number(multPair[2]));
-      }
-      const halfK = baseText.match(
-        /0\.5k\s*\(512px\)\s+resolution\s+outputs?\s+will\s+be\s+charged\s+at\s+(\d+(?:\.\d+)?)\s+times/i,
-      );
-      if (halfK?.[1]) {
-        rates['0.5k'] = usdToMicros(baseUsd * Number(halfK[1]));
+      const hasResMultipliers =
+        /4k\s+outputs?\s+will\s+be\s+charged\s+at\s+double|2k\s+and\s+4k\s+outputs?\s+will\s+be\s+charged\s+at|0\.5k\s*\(512px\)\s+resolution\s+outputs?\s+will\s+be\s+charged/i.test(
+          baseText,
+        );
+      if (hasResMultipliers) {
+        if (rates['1k'] === undefined) rates['1k'] = usdToMicros(baseUsd);
+        if (/4k\s+outputs?\s+will\s+be\s+charged\s+at\s+double/i.test(baseText)) {
+          if (rates['2k'] === undefined) rates['2k'] = usdToMicros(baseUsd);
+          if (rates['4k'] === undefined) rates['4k'] = usdToMicros(baseUsd * 2);
+        }
+        const multPair = baseText.match(
+          /2k\s+and\s+4k\s+outputs?\s+will\s+be\s+charged\s+at\s+(\d+(?:\.\d+)?)\s+times\s+and\s+(\d+(?:\.\d+)?)\s+times/i,
+        );
+        if (multPair?.[1] && multPair[2]) {
+          rates['2k'] = usdToMicros(baseUsd * Number(multPair[1]));
+          rates['4k'] = usdToMicros(baseUsd * Number(multPair[2]));
+        }
+        const halfK = baseText.match(
+          /0\.5k\s*\(512px\)\s+resolution\s+outputs?\s+will\s+be\s+charged\s+at\s+(\d+(?:\.\d+)?)\s+times/i,
+        );
+        if (halfK?.[1]) {
+          rates['0.5k'] = usdToMicros(baseUsd * Number(halfK[1]));
+        }
+      } else if (Object.keys(rates).length === 0) {
+        // Flat per-image pricing prose with no resolution tiers (e.g. Bria background remove)
+        rates['*'] = usdToMicros(baseUsd);
       }
     }
   }
@@ -428,6 +792,26 @@ export function extractResolutionRatesFromProse(prose: string): Record<string, n
     rates[`${tier}/low`] = usdToMicros(lowUsd);
     rates[`${tier}/medium`] = usdToMicros(medUsd);
     rates[tier] = usdToMicros(lowUsd);
+  }
+
+  // Pattern E: pixel-area thresholds (e.g. fal Seedream 5.0 Pro:
+  // "$0.0675 per output image for an area up to and including 1536 × 1536 pixels, or $0.135 per output image for an area above 1536 × 1536 and up to 2048 × 2048 pixels"
+  // and edit: "$0.0675+ $(0.0045 x ...) per output image ... 1536 × 1536 ... $0.135 ... 2048 × 2048")
+  const upTo1536 = baseText.match(
+    /\$(\d+(?:\.\d+)?)(?:\s*\+[^$]*\$\([^)]+\))?\s*per\s+output\s+image[^.]*?(?:up\s+to\s+(?:and\s+including\s+)?)?1536\s*[×x]\s*1536/i,
+  );
+  if (upTo1536?.[1]) {
+    const micros = usdToMicros(Number(upTo1536[1]));
+    if (rates['1k'] === undefined) rates['1k'] = micros;
+    if (rates['1.5k'] === undefined) rates['1.5k'] = micros;
+  }
+  const upTo2048 =
+    baseText.match(
+      /\$(\d+(?:\.\d+)?)(?:\s*\+[^$]*\$\([^)]+\))?\s*per\s+output\s+image[^.]*?(?:up\s+to\s+(?:and\s+including\s+)?|less\s+than\s+or\s+equal\s+to\s+)?2048\s*[×x]\s*2048/i,
+    ) ?? baseText.match(/2048\s*[×x]\s*2048\s*pixels?[^.$]{0,120}?\$(\d+(?:\.\d+)?)/i);
+  if (upTo2048?.[1]) {
+    const micros = usdToMicros(Number(upTo2048[1]));
+    if (rates['2k'] === undefined) rates['2k'] = micros;
   }
 
   return rates;
@@ -531,9 +915,10 @@ export function extractPikaCatalogPricing(payload: unknown): Map<string, PikaExt
     const displayPricing = rec.display_pricing as
       { components?: Array<Record<string, unknown>> } | undefined;
     for (const comp of displayPricing?.components ?? []) {
-      const role = String(comp.role ?? '');
+      const role = String(comp.role ?? '').toLowerCase();
+      const name = String(comp.name ?? '').toLowerCase();
       const unitObj = (comp.unit ?? {}) as Record<string, unknown>;
-      const unitType = String(unitObj.type ?? '');
+      const unitType = String(unitObj.type ?? '').toLowerCase();
       const unitQty = Number(unitObj.quantity ?? 1);
       const priceTiers = Array.isArray(comp.price_tiers) ? comp.price_tiers : [];
 
@@ -548,10 +933,49 @@ export function extractPikaCatalogPricing(payload: unknown): Map<string, PikaExt
         const quality = spec.quality ? String(spec.quality).toLowerCase() : '';
         const variant = spec.variant ? String(spec.variant).toLowerCase() : '';
 
-        if (unitType.includes('token') && unitQty === 1_000_000) {
-          const usdPerM = microUsd / 1_000_000;
-          const key = [role, unitType, res, variant].filter(Boolean).join('|');
-          tokenRatesPerMillionUsd[key] = usdPerM;
+        if (unitType.includes('token') && unitQty > 0) {
+          const usdPerM = (microUsd / 1_000_000) * (1_000_000 / unitQty);
+          const rawKey = [role, unitType, res, variant].filter(Boolean).join('|');
+          tokenRatesPerMillionUsd[rawKey] = usdPerM;
+
+          // Also populate semantic component keys for strict component-matched checks
+          if (unitType === 'video_output_token' || name === 'video_output') {
+            if (res) {
+              const vKey = variant.includes('with-video')
+                ? `video:${res}:with-video`
+                : `video:${res}:no-video`;
+              tokenRatesPerMillionUsd[vKey] = usdPerM;
+              if (
+                variant.includes('with-video') &&
+                tokenRatesPerMillionUsd['video:with-video'] === undefined
+              ) {
+                tokenRatesPerMillionUsd['video:with-video'] = usdPerM;
+              }
+            } else {
+              tokenRatesPerMillionUsd['video_output'] = usdPerM;
+            }
+          } else if (unitType === 'image_output_token' || name === 'image_output') {
+            tokenRatesPerMillionUsd['image_output'] = usdPerM;
+          } else if (unitType === 'image_input_token' || name === 'image_input') {
+            tokenRatesPerMillionUsd['image_input'] = usdPerM;
+          } else if (unitType === 'text_input_token' || name === 'text_input') {
+            tokenRatesPerMillionUsd['text_input'] = usdPerM;
+          } else if (unitType === 'text_output_token' || name === 'text_output') {
+            tokenRatesPerMillionUsd['text_output'] = usdPerM;
+          } else if (role === 'input' && unitType === 'input_token') {
+            tokenRatesPerMillionUsd['input'] = usdPerM;
+            if (tokenRatesPerMillionUsd['text_input'] === undefined) {
+              tokenRatesPerMillionUsd['text_input'] = usdPerM;
+            }
+          } else if (role === 'output' && unitType === 'output_token') {
+            tokenRatesPerMillionUsd['text_output'] = usdPerM;
+          }
+        } else if (unitType === 'character' && unitQty > 0) {
+          // Flat character-billed TTS routes normalized to per 1,000 characters
+          const per1kMicros = Math.round((microUsd * 1_000) / unitQty);
+          if (resolutionRatesMicros[''] === undefined) {
+            resolutionRatesMicros[''] = per1kMicros;
+          }
         } else if (
           role === 'output' &&
           (!variant || variant === 'standard' || variant === 'default')
@@ -561,6 +985,13 @@ export function extractPikaCatalogPricing(payload: unknown): Map<string, PikaExt
           } else if (res) {
             if (resolutionRatesMicros[res] === undefined) {
               resolutionRatesMicros[res] = microUsd;
+            }
+          } else {
+            if (resolutionRatesMicros[''] === undefined) {
+              resolutionRatesMicros[''] = microUsd;
+            }
+            if (resolutionRatesMicros['*'] === undefined) {
+              resolutionRatesMicros['*'] = microUsd;
             }
           }
         }
@@ -636,6 +1067,8 @@ export function extractBflPricing(html: string): Record<string, Record<string, n
 /**
  * Extracts Model Studio International (Singapore) and Global (Virginia/Frankfurt/Tokyo/Hong Kong/Beijing)
  * prices from `https://www.alibabacloud.com/help/en/model-studio/model-pricing.md`.
+ * Keeps each distinct endpoint ID (e.g. `happyhorse-1.1-t2v`, `happyhorse-1.1-i2v`, `happyhorse-1.1-r2v`)
+ * separate so single-operation price changes are never masked.
  */
 export function extractAlibabaPricing(
   markdown: string,
@@ -655,7 +1088,11 @@ export function extractAlibabaPricing(
 
   for (const table of tables) {
     const plain = stripTags(table);
-    if (!/wan3\.0-video|happywan|happyhorse-1\.1|qwen-image-(2\.1|3\.0)/i.test(plain)) {
+    if (
+      !/wan3\.0-video|happywan|happyhorse-1\.1|qwen-image-(2\.1|3\.0)|cosyvoice-v3-(?:flash|plus)|qwen3-tts-flash\b/i.test(
+        plain,
+      )
+    ) {
       continue;
     }
 
@@ -664,6 +1101,7 @@ export function extractAlibabaPricing(
     );
     if (rows.length < 2) continue;
     const header = rows[0]!.join(' ').toLowerCase();
+    const isPer10kChars = /per\s+10,?000\s+characters/i.test(header);
     const isTableGlobalOnly = !header.includes('scope') && !plain.includes('International');
 
     let currentModel = '';
@@ -673,38 +1111,60 @@ export function extractAlibabaPricing(
       if (!cells.length) continue;
       const joined = cells.join(' ');
       const modelMatch = joined.match(
-        /\b(wan3\.0-video-prime|wan3\.0-video|happywan-prime-us|happywan-prime|happywan|happyhorse-1\.1-(?:t2v|i2v|r2v)|qwen-image-3\.0-pro|qwen-image-2\.1-pro|qwen-image-2\.1-turbo)\b/i,
+        /\b(wan3\.0-video-prime|wan3\.0-video|happywan-prime-us|happywan-prime|happywan|happyhorse-1\.1-(?:t2v|i2v|r2v)|qwen-image-3\.0-pro|qwen-image-2\.1-pro|qwen-image-2\.1-turbo|cosyvoice-v3-flash|cosyvoice-v3-plus|qwen3-tts-flash-realtime|qwen3-tts-flash)\b/i,
       );
       if (modelMatch?.[1]) {
         currentModel = modelMatch[1].toLowerCase();
+      } else if (
+        cells[0] &&
+        /^[a-z][a-z0-9._-]+$/i.test(cells[0].trim()) &&
+        !/^(480p|720p|1080p|1k|2k|international|global)$/i.test(cells[0].trim())
+      ) {
+        // Different unrecognized model row — clear active model so its rows never inherit prior model
+        currentModel = '';
       }
+
       if (/\bInternational\b/i.test(joined)) currentScope = 'international';
-      else if (/\bGlobal\b/i.test(joined)) currentScope = 'global';
+      else if (/\bGlobal\b|\bChinese mainland\b/i.test(joined)) currentScope = 'global';
       else if (/\bUnited States\b/i.test(joined)) continue; // Separate US-residency SKU
 
-      if (!currentModel || currentModel === 'happywan-prime-us') continue;
+      if (
+        !currentModel ||
+        currentModel === 'happywan-prime-us' ||
+        currentModel === 'qwen3-tts-flash-realtime'
+      ) {
+        continue;
+      }
 
-      const canonicalKey = currentModel.startsWith('happyhorse-1.1-')
-        ? 'happyhorse-1.1'
-        : currentModel;
-      const bucket = ensure(canonicalKey)[currentScope];
+      const bucket = ensure(currentModel)[currentScope];
 
       const resCell = cells.find((c) => /^(480p|720p|1080p|1k|2k)$/i.test(c.trim()));
-      const priceCells = cells.filter((c) => /\$\d/.test(c));
+      const priceCells = cells.filter((c) => /\$\s*\d/.test(c));
       if (!priceCells.length) continue;
 
-      // In Alibaba tables with both Input and Output unit prices, Output unit price is the last dollar cell.
-      const outputCell = priceCells[priceCells.length - 1]!;
-      const usdMatch = outputCell.match(/\$(\d+(?:\.\d+)?)/);
+      // For TTS tables ("per 10,000 characters"), input price is the first/only dollar cell;
+      // for video/image tables with both Input and Output columns, Output unit price is the last dollar cell.
+      const chosenCell = isPer10kChars ? priceCells[0]! : priceCells[priceCells.length - 1]!;
+      const usdMatch = chosenCell.match(/\$\s*(\d+(?:\.\d+)?)/);
       if (!usdMatch?.[1]) continue;
-      const micros = usdToMicros(Number(usdMatch[1]));
+      const usdVal = Number(usdMatch[1]);
+      if (!Number.isFinite(usdVal) || usdVal <= 0) continue;
 
-      if (resCell) {
-        const resKey = normalizeTierKey(resCell);
-        if (bucket[resKey] === undefined) bucket[resKey] = micros;
-      } else if (canonicalKey === 'qwen-image-2.1-pro' || canonicalKey === 'qwen-image-2.1-turbo') {
-        if (bucket['1k'] === undefined) bucket['1k'] = micros;
-        if (bucket['2k'] === undefined) bucket['2k'] = micros;
+      if (isPer10kChars) {
+        const per1kMicros = usdToMicros(usdVal / 10);
+        if (bucket[''] === undefined) bucket[''] = per1kMicros;
+      } else {
+        const micros = usdToMicros(usdVal);
+        if (resCell) {
+          const resKey = normalizeTierKey(resCell);
+          if (bucket[resKey] === undefined) bucket[resKey] = micros;
+        } else if (
+          currentModel === 'qwen-image-2.1-pro' ||
+          currentModel === 'qwen-image-2.1-turbo'
+        ) {
+          if (bucket['1k'] === undefined) bucket['1k'] = micros;
+          if (bucket['2k'] === undefined) bucket['2k'] = micros;
+        }
       }
     }
   }
@@ -713,11 +1173,12 @@ export function extractAlibabaPricing(
 }
 
 /**
- * Extracts ModelArk token/image prices from BytePlus SSR HTML (`\"insert\":\"...\"` ops).
+ * Extracts ModelArk token/image/audio prices from BytePlus SSR HTML (`\"insert\":\"...\"` ops).
  */
 export function extractBytePlusPricing(html: string): {
   tokens: string[];
   modelWindows: Record<string, string>;
+  audioPerMinuteUsd: Record<string, number>;
 } {
   const tokens: string[] = [];
   const re = /\\"insert\\":\\"((?:\\\\.|[^"\\])*)\\"/g;
@@ -726,10 +1187,10 @@ export function extractBytePlusPricing(html: string): {
     if (!raw) continue;
     try {
       const unescaped = JSON.parse(`"${raw.replace(/\\"/g, '"')}"`) as string;
-      const cleaned = unescaped.replace(/\s+/g, ' ').trim();
+      const cleaned = unescaped.replace(/\\+n/g, ' ').replace(/\s+/g, ' ').trim();
       if (cleaned && cleaned !== '*') tokens.push(cleaned);
     } catch {
-      const cleaned = raw.trim();
+      const cleaned = raw.replace(/\\+n/g, ' ').replace(/\s+/g, ' ').trim();
       if (cleaned && cleaned !== '*') tokens.push(cleaned);
     }
   }
@@ -747,46 +1208,163 @@ export function extractBytePlusPricing(html: string): {
     'seedream-5-0-lite-260128',
     'seedream-4-5-251128',
     'seedream-4-0-250828',
+    'dola-seed-audio-1-5-261128',
   ];
   const modelWindows: Record<string, string> = {};
+  const audioPerMinuteUsd: Record<string, number> = {};
+
   for (const id of modelIds) {
     const snippets: string[] = [];
     for (let i = 0; i < tokens.length; i++) {
-      if (tokens[i]?.includes(id)) {
+      const tok = tokens[i] ?? '';
+      const matchesSeedAudio =
+        id === 'dola-seed-audio-1-5-261128' && /dola-seed-audio-1\.5/i.test(tok);
+      if (tok.includes(id) || matchesSeedAudio) {
         snippets.push(
           tokens.slice(Math.max(0, i - 8), Math.min(tokens.length, i + 10)).join(' | '),
         );
+        if (matchesSeedAudio) {
+          for (let j = i + 1; j < Math.min(tokens.length, i + 5); j++) {
+            const pm = tokens[j]?.match(/^\$(\d+(?:\.\d+)?)$/);
+            if (pm?.[1]) {
+              audioPerMinuteUsd[id] = Number(pm[1]);
+              break;
+            }
+          }
+        }
       }
     }
     if (snippets.length) modelWindows[id] = snippets.join(' || ');
   }
-  return { tokens, modelWindows };
+  return { tokens, modelWindows, audioPerMinuteUsd };
 }
 
 /**
- * Extracts Google Gemini Developer API Standard Paid Tier prices per model anchor
- * from `https://aistudio.google.com/docs/pricing` Markdown.
+ * Extracts BytePlus Voice TTS 3.0 Pay-as-you-go rate ($/1M characters -> micro-USD per 1K characters)
+ * from `https://docs.byteplus.com/en/docs/byteplusvoice/TTS_Billing`.
  */
-export function extractGooglePricing(
-  markdown: string,
-): Record<string, { sectionText: string; dollarValues: number[]; autoRoutesTo?: string }> {
-  const result: Record<
-    string,
-    { sectionText: string; dollarValues: number[]; autoRoutesTo?: string }
-  > = {};
-  const headings = [...markdown.matchAll(/^##\s+[^\n]*\{%\s*id="([^"]+)"\s*%\}/gm)];
+export function extractBytePlusVoicePricing(html: string): {
+  tts3Per1kCharsMicros: number | null;
+} {
+  const tokens: string[] = [];
+  const re = /\\"insert\\":\\"((?:\\\\.|[^"\\])*)\\"/g;
+  for (const m of html.matchAll(re)) {
+    const raw = m[1];
+    if (!raw) continue;
+    const cleaned = raw.replace(/\\+n/g, ' ').replace(/\s+/g, ' ').trim();
+    if (cleaned && cleaned !== '*') tokens.push(cleaned);
+  }
+  const joined = tokens.join(' | ');
+  if (!/TTS\s+3\.0/i.test(joined)) {
+    return { tts3Per1kCharsMicros: null };
+  }
+  // TTS 3.0 is pay-as-you-go only ($20 / 1M characters); TTS 2.0 pay-as-you-go is $30 / 1M.
+  // In the serialized SSR table cells, the TTS 3.0 pay-as-you-go row appears right before "Fee (USD) | Payment | Unit"
+  // or after "200M characters | $20 | Pay-as-you-go".
+  const paygMatches = [...joined.matchAll(/\$(\d+(?:\.\d+)?)\s*\|\s*Pay-as-you-go/gi)].map((m) =>
+    Number(m[1]),
+  );
+  if (paygMatches.length >= 2) {
+    // Second pay-as-you-go row in the document is TTS 3.0 ($20/1M); first is TTS 2.0 ($30/1M)
+    const perM = paygMatches[paygMatches.length - 1]!;
+    if (Number.isFinite(perM) && perM > 0) {
+      return { tts3Per1kCharsMicros: usdToMicros(perM / 1_000) };
+    }
+  } else if (paygMatches.length === 1) {
+    const perM = paygMatches[0]!;
+    if (Number.isFinite(perM) && perM > 0) {
+      return { tts3Per1kCharsMicros: usdToMicros(perM / 1_000) };
+    }
+  }
+  return { tts3Per1kCharsMicros: null };
+}
+
+/**
+ * Extracts ElevenLabs API Text-to-Speech per-1,000-character rates from `https://elevenlabs.io/pricing/api`.
+ */
+export function extractElevenLabsPricing(html: string): Record<string, number> {
+  const result: Record<string, number> = {};
+  const decoded = decodeHtmlEntities(html)
+    .replace(/\\+u003c/gi, '<')
+    .replace(/\\+u003e/gi, '>')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ');
+
+  // Official FAQ JSON-LD on https://elevenlabs.io/pricing/api:
+  // "The Text to Speech API costs $0.08 per 1,000 characters on Eleven v4, v3, and Multilingual v2,
+  //  and $0.04 on Eleven v4 Turbo, v3 Conversational, and Flash and Turbo models."
+  const faqMatch = decoded.match(
+    /Text to Speech API costs\s+\$(\d+(?:\.\d+)?)\s+per\s+1,?000\s+characters\s+on\s+Eleven\s+v4\s*,\s*v3\s*,\s*and\s+Multilingual\s+v2\s*,\s*and\s+\$(\d+(?:\.\d+)?)\s+on\s+Eleven\s+v4\s+Turbo[^.]*Flash\s+and\s+Turbo\s+models/i,
+  );
+  if (faqMatch?.[1] && faqMatch[2]) {
+    const standardMicros = usdToMicros(Number(faqMatch[1]));
+    const fastMicros = usdToMicros(Number(faqMatch[2]));
+    result['eleven_v4'] = standardMicros;
+    result['eleven_v3'] = standardMicros;
+    result['eleven_multilingual_v2'] = standardMicros;
+    result['eleven_v4_turbo'] = fastMicros;
+    result['eleven_turbo_v2_5'] = fastMicros;
+    result['eleven_flash_v2_5'] = fastMicros;
+  }
+
+  return result;
+}
+
+export interface GoogleExtractedModel {
+  sectionText: string;
+  dollarValues: number[];
+  componentRates: Record<string, number>;
+  autoRoutesTo?: string;
+}
+
+/**
+ * Extracts Google Gemini Developer API Standard Paid Tier component-keyed prices per model anchor
+ * from `https://aistudio.google.com/docs/pricing` Markdown (supporting both `{#id}` and `{% id="id" %}`).
+ */
+export function extractGooglePricing(markdown: string): Record<string, GoogleExtractedModel> {
+  const result: Record<string, GoogleExtractedModel> = {};
+  const headings = [
+    ...markdown.matchAll(/^##\s+[^\n]*(?:\{%\s*id="([^"]+)"\s*%\}|\{#([^}]+)\})/gm),
+  ];
   for (let i = 0; i < headings.length; i++) {
     const curr = headings[i]!;
-    const id = curr[1]!;
+    const id = (curr[1] ?? curr[2] ?? '').trim();
+    if (!id) continue;
     const start = curr.index ?? 0;
     const end = headings[i + 1]?.index ?? markdown.length;
     const sectionText = markdown.slice(start, end);
-    // Keep only Standard tab (before Batch tab) so batch 50% discounts don't pollute standard rates
-    const standardOnly = sectionText.split(/\{%\s*tab\s+title="Batch"/i)[0] ?? sectionText;
+    // Keep only Standard tab (before Batch tab/section) so batch 50% discounts don't pollute standard rates
+    const standardOnly =
+      sectionText.split(/(?:\{%\s*tab\s+title="Batch"|\nBatch\s*\n|###\s+Batch)/i)[0] ??
+      sectionText;
     const autoRouteMatch = standardOnly.match(/automatically\s+route\s+to\s+\[`([^`]+)`\]/i);
+
+    const componentRates: Record<string, number> = {};
+    const trs = [...standardOnly.matchAll(/<tr[^>]*>[\s\S]*?<\/tr>/gi)];
+    for (const tr of trs) {
+      const cells = [...tr[0].matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi)].map((c) =>
+        decodeHtmlEntities(c[1]!.replace(/<[^>]+>/g, ' ')),
+      );
+      if (cells.length < 3) continue;
+      const feature = cells[0]!.replace(/\s+/g, ' ').trim().toLowerCase();
+      const paidCell = cells[cells.length - 1]!;
+      if (/^input\s+price/.test(feature)) {
+        const m = paidCell.match(/\$\s*(\d+(?:\.\d+)?)/);
+        if (m?.[1]) componentRates['input'] = Number(m[1]);
+      } else if (/^output\s+price/.test(feature)) {
+        const textM = paidCell.match(/\$\s*(\d+(?:\.\d+)?)\s*\([^)]*text[^)]*\)/i);
+        if (textM?.[1]) componentRates['text_output'] = Number(textM[1]);
+        const imgM = paidCell.match(/\$\s*(\d+(?:\.\d+)?)\s*\([^)]*images?[^)]*\)/i);
+        if (imgM?.[1]) componentRates['image_output'] = Number(imgM[1]);
+        const vidM = paidCell.match(/\$\s*(\d+(?:\.\d+)?)\s*\([^)]*video[^)]*\)/i);
+        if (vidM?.[1]) componentRates['video_output'] = Number(vidM[1]);
+      }
+    }
+
     result[id] = {
       sectionText: standardOnly,
       dollarValues: parseUsdNumbers(standardOnly),
+      componentRates,
       ...(autoRouteMatch?.[1] ? { autoRoutesTo: autoRouteMatch[1] } : {}),
     };
   }
@@ -794,14 +1372,19 @@ export function extractGooglePricing(
 }
 
 /**
- * Extracts Kling AI Balance USD rates from `https://kling.ai/document-api/pricing/base/video.md`.
+ * Extracts Kling AI Balance USD rates from `https://kling.ai/document-api/pricing/base/video.md`
+ * and optionally `https://kling.ai/document-api/pricing/base/image.md`.
  */
-export function extractKlingPricing(markdown: string): Record<string, Record<string, number>> {
+export function extractKlingPricing(
+  videoMarkdown: string,
+  imageMarkdown = '',
+): Record<string, Record<string, number>> {
   const result: Record<string, Record<string, number>> = {
     'kling/kling-4.0': {},
     'kling/kling-4.0-flash': {},
+    'kling/kling-image-4.0': {},
   };
-  for (const line of markdown.split('\n')) {
+  for (const line of videoMarkdown.split('\n')) {
     if (!line.trim().startsWith('|')) continue;
     const cells = line
       .split('|')
@@ -823,98 +1406,243 @@ export function extractKlingPricing(markdown: string): Record<string, Record<str
       if (usdMatches[0]) result['kling/kling-4.0-flash']!['720p'] = usdMatches[0];
     }
   }
+
+  for (const line of imageMarkdown.split('\n')) {
+    if (!line.trim().startsWith('|')) continue;
+    const cells = line
+      .split('|')
+      .map((c) => c.trim())
+      .filter(Boolean);
+    if (cells.length < 6) continue;
+    const modelCol = cells[0]!;
+    if (!/^Kling Image 4\.0$/i.test(modelCol)) continue;
+    const resCell = cells[cells.length - 2] ?? '';
+    const outPriceCell = cells[cells.length - 1] ?? '';
+    const resMatch = resCell.match(/^(1K|2K|4K|8K)$/i);
+    const priceMatch = outPriceCell.match(/\$(\d+(?:\.\d+)?)/);
+    if (resMatch?.[1] && priceMatch?.[1]) {
+      const tier = normalizeTierKey(resMatch[1]);
+      if (result['kling/kling-image-4.0']![tier] === undefined) {
+        result['kling/kling-image-4.0']![tier] = usdToMicros(Number(priceMatch[1]));
+      }
+    }
+  }
+
   return result;
 }
 
 /**
  * Extracts MiniMax direct pricing from `https://platform.minimax.io/docs/pricing/overview.md`.
+ * Clears the active video model whenever an excluded derivative block (e.g. `MiniMax-H3-Max-Turbo`)
+ * starts so derivative rows can never be attributed to the preceding base model.
  */
 export function extractMiniMaxPricing(markdown: string): {
   videoRates: Record<string, Record<string, number>>;
   imageTokenDollars: Record<string, number[]>;
+  imageTokenComponents: Record<string, Record<string, number>>;
   speechPerMillionCharsUsd: number | null;
+  speechPerMillionCharsByModel: Record<string, number>;
 } {
   const videoRates: Record<string, Record<string, number>> = {};
   const imageTokenDollars: Record<string, number[]> = {};
+  const imageTokenComponents: Record<string, Record<string, number>> = {};
   let speechPerMillionCharsUsd: number | null = null;
+  const speechPerMillionCharsByModel: Record<string, number> = {};
 
-  // Video tables use HTML <tr><td> blocks with rowSpan for the model column.
-  const rows = [...markdown.matchAll(/<tr[\s\S]*?<\/tr>/gi)].map((m) =>
-    [...m[0].matchAll(/<td[^>]*>[\s\S]*?<\/td>/gi)].map((c) =>
-      stripTags(c[0]).replace(/\*\*/g, '').replace(/\\$/g, '').trim(),
-    ),
-  );
-  let currentVideoModel = '';
-  for (const cells of rows) {
-    if (!cells.length) continue;
-    const first = cells[0]!;
-    const modelMatch = first.match(/^(MiniMax-H3(?:-(?:Highspeed|Lite|Max))?)(?:\b|\\|\s|$)/i);
-    if (
-      modelMatch?.[1] &&
-      !/^MiniMax-H3-(?:Max-Turbo|MG|NC|RH|Image|Regeneration|Context)\b/i.test(first)
-    ) {
-      currentVideoModel = modelMatch[1];
-    }
-    if (!currentVideoModel) continue;
-    const resCell = cells.find((c) => /^(480P|768P|2K|1080P)$/i.test(c));
-    if (!resCell) continue;
-    const resIdx = cells.indexOf(resCell);
-    const outCell = cells.slice(resIdx + 1).find((c) => /\$\d/.test(c)) ?? '';
-    const m = outCell.match(/\$(\d+(?:\.\d+)?)/);
-    if (!m?.[1]) continue;
-    const key = currentVideoModel.toLowerCase();
-    if (!videoRates[key]) videoRates[key] = {};
-    const tier = normalizeTierKey(resCell);
-    if (videoRates[key]![tier] === undefined) {
-      videoRates[key]![tier] = usdToMicros(Number(m[1]));
+  // Parse each HTML <table> separately so model state never leaks across tables.
+  const tables = [...markdown.matchAll(/<table[\s\S]*?<\/table>/gi)].map((m) => m[0]);
+  for (const table of tables) {
+    const rows = [...table.matchAll(/<tr[\s\S]*?<\/tr>/gi)].map((m) =>
+      [...m[0].matchAll(/<td[^>]*>[\s\S]*?<\/td>/gi)].map((c) =>
+        stripTags(c[0]).replace(/\*\*/g, '').replace(/\\$/g, '').trim(),
+      ),
+    );
+    let currentVideoModel = '';
+    for (const cells of rows) {
+      if (!cells.length) continue;
+      const first = cells[0]!;
+      if (/^MiniMax-H3\b/i.test(first)) {
+        const excluded = /^MiniMax-H3-(?:Max-Turbo|MG|NC|RH|Image|Regeneration|Context)\b/i.test(
+          first,
+        );
+        const exactMatch = excluded
+          ? null
+          : first.match(/^(MiniMax-H3(?:-(?:Highspeed|Lite|Max))?)(?:\b|\\|\s|$)/i);
+        // Clear active model on excluded derivatives instead of inheriting the preceding model
+        currentVideoModel = exactMatch?.[1] ?? '';
+      }
+      if (!currentVideoModel) continue;
+      const resCell = cells.find((c) => /^(480P|768P|2K|1080P)$/i.test(c));
+      if (!resCell) continue;
+      const resIdx = cells.indexOf(resCell);
+      const outCell = cells.slice(resIdx + 1).find((c) => /\$\d/.test(c)) ?? '';
+      const m = outCell.match(/\$(\d+(?:\.\d+)?)/);
+      if (!m?.[1]) continue;
+      const key = currentVideoModel.toLowerCase();
+      if (!videoRates[key]) videoRates[key] = {};
+      const tier = normalizeTierKey(resCell);
+      if (videoRates[key]![tier] === undefined) {
+        videoRates[key]![tier] = usdToMicros(Number(m[1]));
+      }
     }
   }
 
   // Image & TTS markdown table rows
   for (const line of markdown.split('\n')) {
     const clean = decodeHtmlEntities(line).replace(/\*\*/g, '');
+    if (!clean.includes('|')) continue;
+    const cells = clean
+      .split('|')
+      .map((c) => c.trim())
+      .filter(Boolean);
     if (/MiniMax-H3-Image\s+Standard/i.test(clean)) {
-      imageTokenDollars['minimax-h3-image'] = parseUsdNumbers(clean);
-    } else if (/MiniMax-H3-Image-Highspeed/i.test(clean) && clean.includes('|')) {
-      imageTokenDollars['minimax-h3-image-highspeed'] = parseUsdNumbers(clean);
-    } else if (/speech-02-hd/i.test(clean)) {
-      const m = clean.match(/\$(\d+(?:\.\d+)?)\s*\/\s*M/i);
-      if (m?.[1]) speechPerMillionCharsUsd = Number(m[1]);
+      const nums = parseUsdNumbers(clean);
+      imageTokenDollars['minimax-h3-image'] = nums;
+      if (nums.length >= 3) {
+        imageTokenComponents['minimax-h3-image'] = {
+          text_input: nums[0]!,
+          image_input: nums[1]!,
+          image_output: nums[2]!,
+        };
+      }
+    } else if (/MiniMax-H3-Image-Highspeed/i.test(clean)) {
+      const nums = parseUsdNumbers(clean);
+      imageTokenDollars['minimax-h3-image-highspeed'] = nums;
+      if (nums.length >= 3) {
+        imageTokenComponents['minimax-h3-image-highspeed'] = {
+          text_input: nums[0]!,
+          image_input: nums[1]!,
+          image_output: nums[2]!,
+        };
+      }
+    } else if (/\bspeech-(?:2\.8|2\.6|02)-(?:hd|turbo)\b/i.test(clean)) {
+      const m = clean.match(/\$\s*(\d+(?:\.\d+)?)\s*\/\s*M/i);
+      if (m?.[1]) {
+        const perM = Number(m[1]);
+        for (const sm of clean.matchAll(/\b(speech-(?:2\.8|2\.6|02)-(?:hd|turbo))\b/gi)) {
+          const modelId = sm[1]!.toLowerCase();
+          if (speechPerMillionCharsByModel[modelId] === undefined) {
+            speechPerMillionCharsByModel[modelId] = perM;
+          }
+          if (modelId === 'speech-02-hd') {
+            speechPerMillionCharsUsd = perM;
+          }
+        }
+      }
     }
+    void cells;
   }
 
-  return { videoRates, imageTokenDollars, speechPerMillionCharsUsd };
+  return {
+    videoRates,
+    imageTokenDollars,
+    imageTokenComponents,
+    speechPerMillionCharsUsd,
+    speechPerMillionCharsByModel,
+  };
+}
+
+export interface OpenAIExtractedModel {
+  standardDollars: number[];
+  componentRates: Record<string, number>;
+  deprecated: boolean;
 }
 
 /**
- * Extracts OpenAI Standard pricing rows from `https://developers.openai.com/api/docs/pricing`
+ * Extracts OpenAI Standard component-keyed pricing rows from `https://developers.openai.com/api/docs/pricing`
  * plus deprecation flags from model pages.
  */
 export function extractOpenAIPricing(
   pricingMarkdown: string,
   modelPages: Record<string, string>,
-): Record<string, { standardDollars: number[]; deprecated: boolean }> {
-  const result: Record<string, { standardDollars: number[]; deprecated: boolean }> = {};
-  // Standard pricing appears before Batch pricing in OpenAI's markdown tables.
+): Record<string, OpenAIExtractedModel> {
+  const result: Record<string, OpenAIExtractedModel> = {};
   const lines = pricingMarkdown.split('\n');
   let inBatch = false;
+  let headers: string[] = [];
+
   for (const line of lines) {
-    if (/^#{2,4}\s+.*Batch/i.test(line)) inBatch = true;
-    else if (/^#{2,3}\s+/.test(line) && !/Batch/i.test(line)) inBatch = false;
-    if (inBatch || !line.trim().startsWith('|')) continue;
+    if (/^#{2,4}\s+.*Batch/i.test(line)) {
+      inBatch = true;
+      headers = [];
+      continue;
+    } else if (/^#{2,3}\s+/.test(line) && !/Batch/i.test(line)) {
+      inBatch = false;
+      headers = [];
+      continue;
+    }
+    if (inBatch) continue;
+    if (!line.trim().startsWith('|')) {
+      if (line.trim() === '') headers = [];
+      continue;
+    }
     const cells = line
       .split('|')
       .map((c) => c.trim())
       .filter(Boolean);
     if (cells.length < 3) continue;
-    const model = cells[0]!.replace(/`/g, '').trim();
+    if (cells.every((c) => /^:?-+:?$/.test(c))) continue;
+    if (/^model$/i.test(cells[0]!.replace(/\*\*/g, '').trim())) {
+      headers = cells.map((c) => c.replace(/\*\*/g, '').trim().toLowerCase());
+      continue;
+    }
+
+    const model = cells[0]!.replace(/`/g, '').replace(/\*\*/g, '').trim();
     if (!/^(gpt-image-2(?:\.[56]-(?:flare|sunburst))?|gpt-4o-mini-tts)$/.test(model)) continue;
-    if (!result[model]) result[model] = { standardDollars: [], deprecated: false };
-    result[model]!.standardDollars.push(...parseUsdNumbers(cells.slice(1).join(' ')));
+    if (!result[model])
+      result[model] = { standardDollars: [], componentRates: {}, deprecated: false };
+    const entry = result[model]!;
+    entry.standardDollars.push(...parseUsdNumbers(cells.slice(1).join(' ')));
+
+    // Map table cells to explicit billed components using header or row modality
+    const col1 = (cells[1] ?? '').toLowerCase();
+    const isModalityCol = /^(image|text|audio)$/.test(col1);
+    const parseCellUsd = (cell: string | undefined): number | null => {
+      if (!cell) return null;
+      const m = cell.match(/\$\s*(\d+(?:\.\d+)?)/);
+      return m?.[1] ? Number(m[1]) : null;
+    };
+
+    if (isModalityCol) {
+      // Layout: | Model | Modality (Image/Text/Audio) | Input | Output | Cached | (or Input | Cached | Output)
+      const modality = col1;
+      const inputIdx = headers.findIndex((h) => /^input\b/.test(h));
+      const cachedIdx = headers.findIndex((h) => /cached/.test(h));
+      const outputIdx = headers.findIndex((h) => /^output\b/.test(h));
+
+      const inVal = parseCellUsd(cells[inputIdx >= 0 ? inputIdx : 2]);
+      const outVal = parseCellUsd(cells[outputIdx >= 0 ? outputIdx : 3]);
+      const cachedVal = parseCellUsd(cells[cachedIdx >= 0 ? cachedIdx : 4]);
+      // Standard pricing tables precede Batch/Priority tables — preserve the first (Standard) rate per component
+      if (inVal !== null && entry.componentRates[`${modality}_input`] === undefined) {
+        entry.componentRates[`${modality}_input`] = inVal;
+      }
+      if (outVal !== null && entry.componentRates[`${modality}_output`] === undefined) {
+        entry.componentRates[`${modality}_output`] = outVal;
+      }
+      if (cachedVal !== null && entry.componentRates[`cached_${modality}_input`] === undefined) {
+        entry.componentRates[`cached_${modality}_input`] = cachedVal;
+      }
+    } else if (model === 'gpt-4o-mini-tts') {
+      // Layout: | gpt-4o-mini-tts | Input ($0.60) | Cached (-) | Output ($12.00) | or | Model | Text input | Audio output |
+      const nums = parseUsdNumbers(cells.slice(1).join(' '));
+      const inputIdx = headers.findIndex((h) => /input/.test(h) && !/cached/.test(h));
+      const outputIdx = headers.findIndex((h) => /output/.test(h));
+      const inVal = inputIdx >= 0 ? parseCellUsd(cells[inputIdx]) : (nums[0] ?? null);
+      const outVal =
+        outputIdx >= 0 ? parseCellUsd(cells[outputIdx]) : (nums[nums.length - 1] ?? null);
+      if (inVal !== null && entry.componentRates['text_input'] === undefined) {
+        entry.componentRates['text_input'] = inVal;
+      }
+      if (outVal !== null && entry.componentRates['audio_output'] === undefined) {
+        entry.componentRates['audio_output'] = outVal;
+      }
+    }
   }
 
   for (const [model, page] of Object.entries(modelPages)) {
-    if (!result[model]) result[model] = { standardDollars: [], deprecated: false };
+    if (!result[model])
+      result[model] = { standardDollars: [], componentRates: {}, deprecated: false };
     if (/Status:\s*Deprecated/i.test(page)) {
       result[model]!.deprecated = true;
     }
@@ -923,7 +1651,8 @@ export function extractOpenAIPricing(
 }
 
 /**
- * Extracts Runway credit rows (`1 credit = $0.01`) from `https://docs.dev.runwayml.com/guides/pricing/`.
+ * Extracts Runway credit rows (`1 credit = $0.01`) from `https://docs.dev.runwayml.com/guides/pricing/`,
+ * including detail tables for GPT Image 2 / 2.5 / 2.6, Grok Imagine Image 2, MiniMax H3 Image, and Audio TTS.
  */
 export function extractRunwayPricing(
   markdown: string,
@@ -936,25 +1665,119 @@ export function extractRunwayPricing(
     { rowText: string; creditsByTier: Record<string, number>; allCredits: number[] }
   > = {};
 
+  const ensure = (modelKey: string) => {
+    if (!result[modelKey]) {
+      result[modelKey] = { rowText: '', creditsByTier: {}, allCredits: [] };
+    }
+    return result[modelKey]!;
+  };
+
+  let currentSection = '';
+  let currentSubTier = '';
+
   for (const line of markdown.split('\n')) {
-    if (!line.trim().startsWith('|')) continue;
-    const cells = line
+    const trimmed = line.trim();
+    const hMatch = trimmed.match(/^#{1,3}\s+(.+)$/);
+    if (hMatch?.[1]) {
+      currentSection = hMatch[1].trim().toLowerCase();
+      currentSubTier = '';
+      continue;
+    }
+    const boldTierMatch = trimmed.match(/^\*\*(1K|2K|4K)\*\*/i);
+    if (boldTierMatch?.[1]) {
+      currentSubTier = boldTierMatch[1].toLowerCase();
+      continue;
+    }
+
+    if (!trimmed.startsWith('|')) continue;
+    const cells = trimmed
       .split('|')
       .map((c) => c.trim())
       .filter(Boolean);
     if (cells.length < 2) continue;
+    if (cells.every((c) => /^:?-+:?$/.test(c))) continue;
+
+    // 1. Detail section tables (Grok Imagine Image 2, MiniMax H3 Image, GPT Image 2 / 2.5 / 2.6)
+    if (currentSection === 'grok imagine image 2') {
+      const qMatch = cells[0]!.match(/^`?(low|medium|high)`?$/i);
+      if (qMatch?.[1] && cells.length >= 3) {
+        const q = qMatch[1].toLowerCase();
+        const c1k = Number(cells[1]);
+        const c2k = Number(cells[2]);
+        const entry = ensure('grok_imagine_image_2');
+        if (Number.isFinite(c1k)) entry.creditsByTier[`1k/${q}`] = c1k;
+        if (Number.isFinite(c2k)) entry.creditsByTier[`2k/${q}`] = c2k;
+      }
+      continue;
+    }
+
+    if (currentSection === 'minimax h3 image') {
+      if (cells[0] === '0' && cells.length >= 7) {
+        const std = ensure('minimax_h3_image');
+        const c1k = Number(cells[1]);
+        const c2k = Number(cells[2]);
+        const c4k = Number(cells[3]);
+        if (Number.isFinite(c1k)) std.creditsByTier['1k'] = c1k;
+        if (Number.isFinite(c2k)) std.creditsByTier['2k'] = c2k;
+        if (Number.isFinite(c4k)) std.creditsByTier['4k'] = c4k;
+      }
+      continue;
+    }
+
+    if (currentSection === 'gpt image 2') {
+      const qMatch = cells[0]!.match(/^`?(low|medium|high|auto)`?$/i);
+      if (qMatch?.[1] && cells.length >= 3) {
+        const q = qMatch[1].toLowerCase();
+        const c1k2k = Number(cells[1]);
+        const c4k = Number(cells[2]);
+        const entry = ensure('gpt_image_2');
+        if (Number.isFinite(c1k2k)) {
+          entry.creditsByTier[`1k/${q}`] = c1k2k;
+          entry.creditsByTier[`2k/${q}`] = c1k2k;
+        }
+        if (Number.isFinite(c4k)) {
+          entry.creditsByTier[`4k/${q}`] = c4k;
+        }
+      }
+      continue;
+    }
+
+    if (
+      (currentSection === 'gpt image 2.6 flare and sunburst' ||
+        currentSection === 'gpt image 2.5 flare and sunburst') &&
+      currentSubTier
+    ) {
+      const qMatch = cells[0]!.match(/^`?(low|medium|high|xhigh|max)`?$/i);
+      if (qMatch?.[1] && cells.length >= 2) {
+        const q = qMatch[1].toLowerCase();
+        const cSquare = Number(cells[1]); // 1:1 column
+        if (Number.isFinite(cSquare)) {
+          const targets =
+            currentSection === 'gpt image 2.6 flare and sunburst'
+              ? ['gpt_image_2_6_flare', 'gpt_image_2_6_sunburst']
+              : ['gpt_image_2_5_flare', 'gpt_image_2_5_sunburst'];
+          for (const key of targets) {
+            const entry = ensure(key);
+            entry.creditsByTier[`${currentSubTier}/${q}`] = cSquare;
+            if (q === 'high') {
+              entry.creditsByTier[currentSubTier] = cSquare;
+            }
+          }
+        }
+      }
+      continue;
+    }
+
+    // 2. Main model tables (Video, Image, Audio)
     const modelCell = cells[0]!;
     const pricingCell = cells[1]!;
     const modelMatch = modelCell.match(/`([^`]+)`/);
     if (!modelMatch?.[1]) continue;
     const modelKey = modelMatch[1].trim();
-    const resMatch = modelCell.match(/\((480p|720p|768p|1080p|2K|4K|512px|1K|1\.5K)\)/i);
+    const resMatch = modelCell.match(/\((360p|480p|720p|768p|1080p|2K|4K|512px|1K|1\.5K)\)/i);
     const tierFromCol = resMatch?.[1] ? normalizeTierKey(resMatch[1]) : null;
 
-    if (!result[modelKey]) {
-      result[modelKey] = { rowText: '', creditsByTier: {}, allCredits: [] };
-    }
-    const entry = result[modelKey]!;
+    const entry = ensure(modelKey);
     entry.rowText = entry.rowText
       ? `${entry.rowText}; ${modelCell}: ${pricingCell}`
       : `${modelCell}: ${pricingCell}`;
@@ -965,7 +1788,7 @@ export function extractRunwayPricing(
       if (Number.isFinite(val)) entry.allCredits.push(val);
     }
 
-    // If model column has explicit resolution like `kling_4` (720p)
+    // If model column has explicit resolution like `kling_4` (720p) or `seedance2_5` (480p)
     if (tierFromCol) {
       // For Kling 4.0, Runway prints "List price: 15.7 and 9.4 credits per second" after expired promo text
       const listPriceMatch = pricingCell.match(/list price:\s*(\d+(?:\.\d+)?)/i);
@@ -973,13 +1796,34 @@ export function extractRunwayPricing(
       const chosen = listPriceMatch?.[1] ?? firstCreditMatch?.[1];
       if (chosen) entry.creditsByTier[tierFromCol] = Number(chosen);
     } else {
-      // Inline multi-tier rows like "5 credits per 1K image, 9 credits per 2K image" or "4 credits per image, any resolution"
+      // Inline multi-tier rows like "5 credits per 1K image, 9 credits per 2K image"
       for (const im of pricingCell.matchAll(
-        /(\d+(?:\.\d+)?)\s*credits?\s+per\s+(?:(512px|1K|1\.5K|2K|4K|480p|720p|768p|1080p)(?:\s+or\s+(512px|1K|1\.5K|2K|4K|480p|720p|768p|1080p))?)/gi,
+        /(\d+(?:\.\d+)?)\s*credits?\s+per\s+(?:(512px|1K|1\.5K|2K|4K|8K|480p|720p|768p|1080p)(?:\s+or\s+(512px|1K|1\.5K|2K|4K|8K|480p|720p|768p|1080p))?)/gi,
       )) {
         const cr = Number(im[1]);
         if (im[2]) entry.creditsByTier[normalizeTierKey(im[2])] = cr;
         if (im[3]) entry.creditsByTier[normalizeTierKey(im[3])] = cr;
+      }
+      // Audio TTS: "2.2 credits per 1,000 characters until ..., then 5 credits per 1,000 characters"
+      const postPromo1kChars = pricingCell.match(
+        /then\s+(\d+(?:\.\d+)?)\s*credits?\s+per\s+1,?000\s+characters/i,
+      );
+      const flat1kChars = pricingCell.match(
+        /^(\d+(?:\.\d+)?)\s*credits?\s+per\s+1,?000\s+characters/i,
+      );
+      const perNChars = pricingCell.match(
+        /^(\d+(?:\.\d+)?)\s*credits?\s+per\s+(\d+(?:,\d{3})*)\s+characters/i,
+      );
+      if (postPromo1kChars?.[1]) {
+        entry.creditsByTier[''] = Number(postPromo1kChars[1]);
+      } else if (flat1kChars?.[1]) {
+        entry.creditsByTier[''] = Number(flat1kChars[1]);
+      } else if (perNChars?.[1] && perNChars[2]) {
+        const cr = Number(perNChars[1]);
+        const chars = Number(perNChars[2].replace(/,/g, ''));
+        if (Number.isFinite(cr) && Number.isFinite(chars) && chars > 0) {
+          entry.creditsByTier[''] = (cr * 1_000) / chars;
+        }
       }
       const flatAny = pricingCell.match(
         /^(\d+(?:\.\d+)?)\s*credits?\s+per\s+image,\s*any\s+resolution/i,
@@ -998,7 +1842,7 @@ export function extractRunwayPricing(
 }
 
 /**
- * Extracts Imagine image/video table rows from `https://docs.x.ai/developers/pricing` HTML.
+ * Extracts Imagine image/video and Grok TTS table rows from `https://docs.x.ai/developers/pricing` HTML.
  */
 export function extractXaiPricing(html: string): Record<string, Record<string, number>> {
   const result: Record<string, Record<string, number>> = {};
@@ -1010,12 +1854,20 @@ export function extractXaiPricing(html: string): Record<string, Record<string, n
   for (const cells of trs) {
     if (!cells.length) continue;
     const joined = cells.join(' ');
+    if (/^Text to Speech\b/i.test(cells[0]!.trim())) {
+      const m = joined.match(/\$\s*(\d+(?:\.\d+)?)\s*\/\s*1M\s*chars?/i);
+      if (m?.[1]) {
+        result['grok-tts'] = { '': usdToMicros(Number(m[1]) / 1_000) };
+      }
+      currentModel = '';
+      continue;
+    }
     const modelMatch = joined.match(
       /\b(grok-imagine-image-2\.0|grok-imagine-image|grok-imagine-video-1\.5-lite|grok-imagine-video-1\.5|grok-imagine-video)\b/,
     );
     if (modelMatch?.[1]) {
       currentModel = modelMatch[1];
-    } else if (/Model or mode|Speech to Speech/i.test(joined)) {
+    } else if (/Model or mode|Speech to Speech|Speech to Text/i.test(joined)) {
       currentModel = '';
       continue;
     }
@@ -1046,7 +1898,64 @@ export function extractXaiPricing(html: string): Record<string, Record<string, n
   return result;
 }
 
-async function fetchAllowedText(
+class NonRetryableFetchError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'NonRetryableFetchError';
+  }
+}
+
+async function readBoundedResponseBuffer(
+  response: Response,
+  maxBytes: number,
+  controller: AbortController,
+): Promise<Buffer> {
+  const contentLengthHeader = response.headers.get('content-length');
+  if (contentLengthHeader) {
+    const declared = Number(contentLengthHeader);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await response.body?.cancel().catch(() => {});
+      throw new NonRetryableFetchError(
+        `Response exceeded max allowed size (${declared} > ${maxBytes} bytes)`,
+      );
+    }
+  }
+
+  if (response.body && typeof response.body.getReader === 'function') {
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          controller.abort();
+          await reader.cancel().catch(() => {});
+          throw new NonRetryableFetchError(
+            `Response exceeded max allowed size (>${maxBytes} bytes)`,
+          );
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return Buffer.concat(chunks, totalBytes);
+  }
+
+  const buf = Buffer.from(await response.arrayBuffer());
+  if (buf.length > maxBytes) {
+    throw new NonRetryableFetchError(
+      `Response exceeded max allowed size (${buf.length} > ${maxBytes} bytes)`,
+    );
+  }
+  return buf;
+}
+
+async function fetchAllowedTextOnce(
   url: string,
   accept: string,
   fetchImpl: typeof fetch,
@@ -1058,7 +1967,13 @@ async function fetchAllowedText(
   sha256: string;
   bytes: number;
 }> {
-  let currentUrl = assertAllowedPricingUrl(url).toString();
+  let currentUrl: string;
+  try {
+    currentUrl = assertAllowedPricingUrl(url).toString();
+  } catch (err) {
+    throw new NonRetryableFetchError(err instanceof Error ? err.message : String(err));
+  }
+
   for (let hop = 0; hop <= PRICING_AUDIT_LIMITS.maxRedirects; hop++) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), PRICING_AUDIT_LIMITS.timeoutMs);
@@ -1075,18 +1990,23 @@ async function fetchAllowedText(
       if (response.status >= 300 && response.status < 400) {
         const location = response.headers.get('location');
         if (!location) {
-          throw new Error(`HTTP ${response.status} redirect without Location header`);
+          throw new NonRetryableFetchError(
+            `HTTP ${response.status} redirect without Location header`,
+          );
         }
         const nextUrl = new URL(location, currentUrl).toString();
-        currentUrl = assertAllowedPricingUrl(nextUrl).toString();
+        try {
+          currentUrl = assertAllowedPricingUrl(nextUrl).toString();
+        } catch (err) {
+          throw new NonRetryableFetchError(err instanceof Error ? err.message : String(err));
+        }
         continue;
       }
-      const buf = Buffer.from(await response.arrayBuffer());
-      if (buf.length > PRICING_AUDIT_LIMITS.maxResponseBytes) {
-        throw new Error(
-          `Response exceeded max allowed size (${buf.length} > ${PRICING_AUDIT_LIMITS.maxResponseBytes} bytes)`,
-        );
-      }
+      const buf = await readBoundedResponseBuffer(
+        response,
+        PRICING_AUDIT_LIMITS.maxResponseBytes,
+        controller,
+      );
       const body = buf.toString('utf8');
       const hash = createHash('sha256').update(buf).digest('hex');
       return {
@@ -1101,9 +2021,30 @@ async function fetchAllowedText(
       clearTimeout(timer);
     }
   }
-  throw new Error(
+  throw new NonRetryableFetchError(
     `Exceeded maximum redirect hops (${PRICING_AUDIT_LIMITS.maxRedirects}) for ${url}`,
   );
+}
+
+async function fetchAllowedText(
+  url: string,
+  accept: string,
+  fetchImpl: typeof fetch,
+): Promise<{
+  finalUrl: string;
+  httpStatus: number;
+  contentType: string;
+  body: string;
+  sha256: string;
+  bytes: number;
+}> {
+  try {
+    return await fetchAllowedTextOnce(url, accept, fetchImpl);
+  } catch (err) {
+    if (err instanceof NonRetryableFetchError) throw err;
+    // Retry once on transient network errors (e.g. terminated/ECONNRESET on large docs)
+    return await fetchAllowedTextOnce(url, accept, fetchImpl);
+  }
 }
 
 async function mapConcurrent<T, R>(
@@ -1142,8 +2083,66 @@ function routeAcknowledgesDeprecation(route: Route): boolean {
   return /\bdeprecat/i.test(text);
 }
 
+interface TargetRateEntry {
+  resolution: string;
+  usdMicros: number;
+  quality?: string;
+  unit?: string;
+}
+
 /**
- * Compares catalog rates against extracted live resolution rates for one route.
+ * Builds the complete set of expected exact catalog rates for a route (or operation),
+ * combining fixed admission rates in `route.rates` with any additional exact published
+ * quality/tier rates in `publishedPricing.outputRates` (e.g. xAI medium quality).
+ */
+function collectExpectedExactRates(
+  route: Route,
+  operation?: Operation,
+  overridePublished?: Route['publishedPricing'],
+  includeApproximate = false,
+): TargetRateEntry[] {
+  const out: TargetRateEntry[] = [];
+  const seen = new Set<string>();
+  const opResolutions = operation
+    ? new Set(routeResolutionsForOperation(route, operation).map((res) => normalizeTierKey(res)))
+    : null;
+  const allowsResolution = (res: string) => {
+    if (!opResolutions || opResolutions.size === 0 || !res) return true;
+    return opResolutions.has(normalizeTierKey(res));
+  };
+  const add = (entry: TargetRateEntry) => {
+    if (!allowsResolution(entry.resolution)) return;
+    const tier = normalizeTierKey(entry.resolution);
+    const key = entry.quality ? `${tier}/${entry.quality.toLowerCase()}` : tier;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(entry);
+  };
+
+  for (const r of route.rates) {
+    if (operation && r.operation && r.operation !== operation) continue;
+    add({ resolution: r.resolution, usdMicros: r.usdMicros, unit: r.unit });
+  }
+
+  const effectivePublished = overridePublished ?? route.publishedPricing;
+  for (const r of effectivePublished?.outputRates ?? []) {
+    if (!includeApproximate && r.approximate) continue;
+    if (operation && r.operation && r.operation !== operation) continue;
+    add({
+      resolution: r.resolution,
+      usdMicros: r.usdMicros,
+      unit: r.unit,
+      ...(r.quality ? { quality: r.quality } : {}),
+    });
+  }
+
+  return out;
+}
+
+/**
+ * Compares catalog rates against extracted live resolution/quality rates for one route.
+ * Reports a `parse-error` finding whenever an expected exact catalog tier is missing from live evidence
+ * (unless covered by a documented flat `*` rate), rather than silently skipping it.
  */
 function compareResolutionRateMaps(
   route: Route,
@@ -1152,27 +2151,14 @@ function compareResolutionRateMaps(
   liveRates: Record<string, number>,
   options?: {
     operation?: Operation;
-    ratesToCheck?: ReadonlyArray<{ resolution: string; usdMicros: number; quality?: string }>;
+    ratesToCheck?: ReadonlyArray<TargetRateEntry>;
   },
 ): { checked: number; findings: PricingAuditFinding[] } {
   const findings: PricingAuditFinding[] = [];
   let checked = 0;
 
-  const targetRates: ReadonlyArray<{ resolution: string; usdMicros: number; quality?: string }> =
-    options?.ratesToCheck ??
-    (route.rates.length > 0
-      ? route.rates.map((r) => ({ resolution: r.resolution, usdMicros: r.usdMicros }))
-      : (route.publishedPricing?.outputRates ?? [])
-          .filter(
-            (r) =>
-              !r.approximate &&
-              (!options?.operation || !r.operation || r.operation === options.operation),
-          )
-          .map((r) => ({
-            resolution: r.resolution,
-            usdMicros: r.usdMicros,
-            ...(r.quality ? { quality: r.quality } : {}),
-          })));
+  const targetRates: ReadonlyArray<TargetRateEntry> =
+    options?.ratesToCheck ?? collectExpectedExactRates(route, options?.operation);
 
   const seen = new Set<string>();
   for (const rate of targetRates) {
@@ -1182,9 +2168,32 @@ function compareResolutionRateMaps(
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
 
-    const liveMicros =
-      (qualityKey ? liveRates[qualityKey] : undefined) ?? liveRates[tier] ?? liveRates['*'];
-    if (liveMicros === undefined) continue;
+    // When a rate specifies a quality (e.g. `1k/medium`), match that exact quality key, a resolution-independent
+    // quality key (`*/medium`), or a flat `*` rate — never silently fall back to an unqualified tier rate.
+    const qualityOnlyKey = rate.quality ? `*/${rate.quality.toLowerCase()}` : null;
+    const liveMicros = qualityKey
+      ? (liveRates[qualityKey] ??
+        (qualityOnlyKey ? liveRates[qualityOnlyKey] : undefined) ??
+        liveRates['*'])
+      : (liveRates[tier] ?? liveRates['*']);
+
+    if (liveMicros === undefined) {
+      findings.push({
+        providerId,
+        routeId: route.id,
+        modelId: route.modelId,
+        ...(options?.operation ? { operation: options.operation } : {}),
+        kind: 'parse-error',
+        severity: 'error',
+        tier: qualityKey ?? (tier || 'flat'),
+        catalogValue: formatMicrosUsd(rate.usdMicros),
+        liveValue: '(missing)',
+        sourceUrl,
+        message: `Missing live pricing evidence for expected catalog tier "${qualityKey ?? (tier || 'flat')}".`,
+      });
+      continue;
+    }
+
     checked += 1;
     if (!approxEqualMicros(rate.usdMicros, liveMicros)) {
       findings.push({
@@ -1206,8 +2215,62 @@ function compareResolutionRateMaps(
 }
 
 /**
- * Verifies that every dollar rate published in a token-billed route's summary
- * appears in the live source's parsed USD numbers.
+ * Compares component-keyed token rates (all normalized to USD per 1M tokens) against
+ * component-keyed live rates so swapped values across components cannot mask drift.
+ */
+function compareComponentTokenRates(
+  route: Route,
+  providerId: string,
+  sourceUrl: string,
+  expectedComponents: ReadonlyArray<{ component: string; usdPerMillion: number; label: string }>,
+  liveComponents: Record<string, number>,
+  operation?: Operation,
+): { checked: number; findings: PricingAuditFinding[] } {
+  const findings: PricingAuditFinding[] = [];
+  let checked = 0;
+
+  for (const exp of expectedComponents) {
+    const liveVal = liveComponents[exp.component];
+    if (liveVal === undefined) {
+      findings.push({
+        providerId,
+        routeId: route.id,
+        modelId: route.modelId,
+        ...(operation ? { operation } : {}),
+        kind: 'parse-error',
+        severity: 'error',
+        tier: exp.label,
+        catalogValue: `$${exp.usdPerMillion}/1M`,
+        liveValue: '(missing)',
+        sourceUrl,
+        message: `Missing live token rate for component "${exp.label}" (${exp.component}).`,
+      });
+      continue;
+    }
+    checked += 1;
+    if (!approxEqualUsd(exp.usdPerMillion, liveVal)) {
+      findings.push({
+        providerId,
+        routeId: route.id,
+        modelId: route.modelId,
+        ...(operation ? { operation } : {}),
+        kind: 'token-rate-drift',
+        severity: 'drift',
+        tier: exp.label,
+        catalogValue: `$${exp.usdPerMillion}/1M`,
+        liveValue: `$${liveVal}/1M`,
+        sourceUrl,
+        message: `Catalog token rate $${exp.usdPerMillion}/1M for "${exp.label}" differs from live rate $${liveVal}/1M.`,
+      });
+    }
+  }
+
+  return { checked, findings };
+}
+
+/**
+ * Verifies that every dollar figure expected for a route appears in the live source's parsed USD numbers.
+ * Used only when a provider publishes flat unlabeled windows (e.g. BytePlus SSR cell windows).
  */
 function verifySummaryNumbersAgainstLive(
   route: Route,
@@ -1302,6 +2365,16 @@ export async function auditCatalogPricing(
     ? new Set(options.providers.map((p) => p.toLowerCase()))
     : null;
 
+  if (providerFilter) {
+    const knownProviders = new Set(sourceCatalog.providers.map((p) => p.id.toLowerCase()));
+    const unknown = Array.from(providerFilter).filter((p) => !knownProviders.has(p));
+    if (unknown.length > 0) {
+      throw new Error(
+        `Unknown provider filter(s): ${unknown.join(', ')}. Supported providers: ${Array.from(knownProviders).sort().join(', ')}.`,
+      );
+    }
+  }
+
   const targetRoutes = sourceCatalog.routes.filter((route) => {
     const providerId = getRouteProviderId(route, sourceCatalog);
     return !providerFilter || providerFilter.has(providerId);
@@ -1371,6 +2444,13 @@ export async function auditCatalogPricing(
         url: 'https://docs.byteplus.com/en/docs/modelark/model-pricing',
         accept: 'text/html,application/xhtml+xml,application/json,text/markdown;q=0.9,*/*;q=0.8',
       },
+      {
+        url: 'https://docs.byteplus.com/en/docs/byteplusvoice/TTS_Billing',
+        accept: 'text/html,application/xhtml+xml,text/markdown;q=0.9,*/*;q=0.8',
+      },
+    ],
+    elevenlabs: [
+      { url: 'https://elevenlabs.io/pricing/api', accept: 'text/html,application/xhtml+xml' },
     ],
     google: [
       {
@@ -1381,6 +2461,10 @@ export async function auditCatalogPricing(
     kling: [
       {
         url: 'https://kling.ai/document-api/pricing/base/video.md',
+        accept: 'text/markdown, text/plain;q=0.9',
+      },
+      {
+        url: 'https://kling.ai/document-api/pricing/base/image.md',
         accept: 'text/markdown, text/plain;q=0.9',
       },
     ],
@@ -1429,6 +2513,58 @@ export async function auditCatalogPricing(
   };
 
   for (const providerId of activeProviders) {
+    if (providerId === 'kling') {
+      const hasKlingVideo = targetRoutes.some(
+        (r) =>
+          getRouteProviderId(r, sourceCatalog) === 'kling' && r.modelId !== 'kling/kling-image-4.0',
+      );
+      const hasKlingImage = targetRoutes.some(
+        (r) =>
+          getRouteProviderId(r, sourceCatalog) === 'kling' && r.modelId === 'kling/kling-image-4.0',
+      );
+      if (hasKlingVideo) {
+        enqueue(
+          'kling',
+          'https://kling.ai/document-api/pricing/base/video.md',
+          'text/markdown, text/plain;q=0.9',
+        );
+      }
+      if (hasKlingImage) {
+        enqueue(
+          'kling',
+          'https://kling.ai/document-api/pricing/base/image.md',
+          'text/markdown, text/plain;q=0.9',
+        );
+      }
+      continue;
+    }
+    if (providerId === 'byteplus') {
+      const hasModelArk = targetRoutes.some(
+        (r) =>
+          getRouteProviderId(r, sourceCatalog) === 'byteplus' &&
+          !r.deploymentId.startsWith('byteplus-voice-'),
+      );
+      const hasVoice = targetRoutes.some(
+        (r) =>
+          getRouteProviderId(r, sourceCatalog) === 'byteplus' &&
+          r.deploymentId.startsWith('byteplus-voice-'),
+      );
+      if (hasModelArk) {
+        enqueue(
+          'byteplus',
+          'https://docs.byteplus.com/en/docs/modelark/model-pricing',
+          'text/html,application/xhtml+xml,application/json,text/markdown;q=0.9,*/*;q=0.8',
+        );
+      }
+      if (hasVoice) {
+        enqueue(
+          'byteplus',
+          'https://docs.byteplus.com/en/docs/byteplusvoice/TTS_Billing',
+          'text/html,application/xhtml+xml,text/markdown;q=0.9,*/*;q=0.8',
+        );
+      }
+      continue;
+    }
     for (const item of CENTRAL[providerId] ?? []) {
       enqueue(providerId, item.url, item.accept);
     }
@@ -1462,11 +2598,30 @@ export async function auditCatalogPricing(
   const byteplusParsed =
     byteplusDoc && !byteplusDoc.error ? extractBytePlusPricing(byteplusDoc.body) : null;
 
+  const byteplusVoiceDoc = sourceBodies.get(
+    'https://docs.byteplus.com/en/docs/byteplusvoice/TTS_Billing',
+  );
+  const byteplusVoiceParsed =
+    byteplusVoiceDoc && !byteplusVoiceDoc.error
+      ? extractBytePlusVoicePricing(byteplusVoiceDoc.body)
+      : null;
+
+  const elevenLabsDoc = sourceBodies.get('https://elevenlabs.io/pricing/api');
+  const elevenLabsParsed =
+    elevenLabsDoc && !elevenLabsDoc.error ? extractElevenLabsPricing(elevenLabsDoc.body) : null;
+
   const googleDoc = sourceBodies.get('https://aistudio.google.com/docs/pricing');
   const googleParsed = googleDoc && !googleDoc.error ? extractGooglePricing(googleDoc.body) : null;
 
-  const klingDoc = sourceBodies.get('https://kling.ai/document-api/pricing/base/video.md');
-  const klingParsed = klingDoc && !klingDoc.error ? extractKlingPricing(klingDoc.body) : null;
+  const klingVideoDoc = sourceBodies.get('https://kling.ai/document-api/pricing/base/video.md');
+  const klingImageDoc = sourceBodies.get('https://kling.ai/document-api/pricing/base/image.md');
+  const klingParsed =
+    (klingVideoDoc && !klingVideoDoc.error) || (klingImageDoc && !klingImageDoc.error)
+      ? extractKlingPricing(
+          klingVideoDoc && !klingVideoDoc.error ? klingVideoDoc.body : '',
+          klingImageDoc && !klingImageDoc.error ? klingImageDoc.body : '',
+        )
+      : null;
 
   const minimaxDoc = sourceBodies.get('https://platform.minimax.io/docs/pricing/overview.md');
   const minimaxParsed =
@@ -1474,15 +2629,22 @@ export async function auditCatalogPricing(
 
   const openaiPricingDoc = sourceBodies.get('https://developers.openai.com/api/docs/pricing');
   const openaiModelPages: Record<string, string> = {};
-  for (const model of [
+  const openaiModelPageErrors = new Map<string, string>();
+  const OPENAI_MODEL_PAGE_IDS = [
     'gpt-image-2',
     'gpt-image-2.5-flare',
     'gpt-image-2.5-sunburst',
     'gpt-image-2.6-flare',
     'gpt-image-2.6-sunburst',
-  ]) {
-    const d = sourceBodies.get(`https://developers.openai.com/api/docs/models/${model}`);
-    if (d && !d.error) openaiModelPages[model] = d.body;
+  ] as const;
+  for (const model of OPENAI_MODEL_PAGE_IDS) {
+    const modelUrl = `https://developers.openai.com/api/docs/models/${model}`;
+    const d = sourceBodies.get(modelUrl);
+    if (d && !d.error) {
+      openaiModelPages[model] = d.body;
+    } else if (d?.error) {
+      openaiModelPageErrors.set(model, d.error);
+    }
   }
   const openaiParsed =
     openaiPricingDoc && !openaiPricingDoc.error
@@ -1515,11 +2677,17 @@ export async function auditCatalogPricing(
     const checkedUrls: string[] = [];
     let checkedRates = 0;
 
-    const recordError = (url: string, kind: 'fetch-error' | 'parse-error', message: string) => {
+    const recordError = (
+      url: string,
+      kind: 'fetch-error' | 'parse-error',
+      message: string,
+      operation?: Operation,
+    ) => {
       findings.push({
         providerId,
         routeId: route.id,
         modelId: route.modelId,
+        ...(operation ? { operation } : {}),
         kind,
         severity: 'error',
         sourceUrl: url,
@@ -1535,17 +2703,39 @@ export async function auditCatalogPricing(
       } else {
         const scope =
           route.deploymentId === 'alibaba-model-studio-ap-southeast-1' ? 'international' : 'global';
-        const live = alibabaParsed[route.upstreamModelId.toLowerCase()]?.[scope];
-        if (!live || Object.keys(live).length === 0) {
-          recordError(
-            url,
-            'parse-error',
-            `Could not locate ${route.upstreamModelId} (${scope}) in Alibaba pricing tables.`,
-          );
+        if (route.upstreamEndpoints && Object.keys(route.upstreamEndpoints).length > 0) {
+          // Compare every configured endpoint ID separately (e.g. happyhorse-1.1-t2v / i2v / r2v)
+          for (const [op, upstreamId] of Object.entries(route.upstreamEndpoints)) {
+            if (!upstreamId) continue;
+            const live = alibabaParsed[upstreamId.toLowerCase()]?.[scope];
+            if (!live || Object.keys(live).length === 0) {
+              recordError(
+                url,
+                'parse-error',
+                `Could not locate ${upstreamId} (${scope}) in Alibaba pricing tables.`,
+                op as Operation,
+              );
+            } else {
+              const cmp = compareResolutionRateMaps(route, providerId, url, live, {
+                operation: op as Operation,
+              });
+              checkedRates += cmp.checked;
+              findings.push(...cmp.findings);
+            }
+          }
         } else {
-          const cmp = compareResolutionRateMaps(route, providerId, url, live);
-          checkedRates += cmp.checked;
-          findings.push(...cmp.findings);
+          const live = alibabaParsed[route.upstreamModelId.toLowerCase()]?.[scope];
+          if (!live || Object.keys(live).length === 0) {
+            recordError(
+              url,
+              'parse-error',
+              `Could not locate ${route.upstreamModelId} (${scope}) in Alibaba pricing tables.`,
+            );
+          } else {
+            const cmp = compareResolutionRateMaps(route, providerId, url, live);
+            checkedRates += cmp.checked;
+            findings.push(...cmp.findings);
+          }
         }
       }
     } else if (providerId === 'bfl') {
@@ -1558,7 +2748,14 @@ export async function auditCatalogPricing(
         if (!live || Object.keys(live).length === 0) {
           recordError(url, 'parse-error', `Could not locate ${route.modelId} on bfl.ai/pricing.`);
         } else {
-          const cmp = compareResolutionRateMaps(route, providerId, url, live);
+          const baseRates = collectExpectedExactRates(route, 'text-to-video').length
+            ? route.modelId === 'bfl/flux-3-video'
+              ? collectExpectedExactRates(route, 'text-to-video')
+              : collectExpectedExactRates(route)
+            : collectExpectedExactRates(route);
+          const cmp = compareResolutionRateMaps(route, providerId, url, live, {
+            ratesToCheck: baseRates,
+          });
           checkedRates += cmp.checked;
           findings.push(...cmp.findings);
           if (route.modelId === 'bfl/flux-3-video') {
@@ -1577,36 +2774,94 @@ export async function auditCatalogPricing(
         }
       }
     } else if (providerId === 'byteplus') {
-      const url = 'https://docs.byteplus.com/en/docs/modelark/model-pricing';
-      checkedUrls.push(url);
-      if (!byteplusParsed) {
-        recordError(url, 'fetch-error', byteplusDoc?.error ?? 'Failed to fetch BytePlus pricing');
-      } else {
-        const win = byteplusParsed.modelWindows[route.upstreamModelId];
-        if (!win) {
+      if (route.deploymentId.startsWith('byteplus-voice-')) {
+        const url = 'https://docs.byteplus.com/en/docs/byteplusvoice/TTS_Billing';
+        checkedUrls.push(url);
+        if (!byteplusVoiceParsed) {
           recordError(
             url,
-            'parse-error',
-            `Could not locate ${route.upstreamModelId} in BytePlus ModelArk pricing payload.`,
+            'fetch-error',
+            byteplusVoiceDoc?.error ?? 'Failed to fetch BytePlus Voice TTS pricing',
           );
+        } else if (byteplusVoiceParsed.tts3Per1kCharsMicros === null) {
+          recordError(url, 'parse-error', 'Could not parse TTS 3.0 rate from BytePlus Voice docs.');
         } else {
-          const liveDollars = parseUsdNumbers(win);
-          if (route.rates.length > 0) {
-            const expected = Array.from(new Set(route.rates.map((r) => r.usdMicros / 1_000_000)));
-            const cmp = verifySummaryNumbersAgainstLive(
-              route,
-              providerId,
+          const cmp = compareResolutionRateMaps(route, providerId, url, {
+            '': byteplusVoiceParsed.tts3Per1kCharsMicros,
+          });
+          checkedRates += cmp.checked;
+          findings.push(...cmp.findings);
+        }
+      } else {
+        const url = 'https://docs.byteplus.com/en/docs/modelark/model-pricing';
+        checkedUrls.push(url);
+        if (!byteplusParsed) {
+          recordError(url, 'fetch-error', byteplusDoc?.error ?? 'Failed to fetch BytePlus pricing');
+        } else if (route.upstreamModelId === 'dola-seed-audio-1-5-261128') {
+          const perMin = byteplusParsed.audioPerMinuteUsd[route.upstreamModelId];
+          if (perMin === undefined) {
+            recordError(
               url,
-              liveDollars,
-              expected,
+              'parse-error',
+              `Could not parse per-minute rate for ${route.upstreamModelId} in BytePlus ModelArk pricing.`,
             );
-            checkedRates += cmp.checked;
-            findings.push(...cmp.findings);
           } else {
-            const cmp = verifySummaryNumbersAgainstLive(route, providerId, url, liveDollars);
+            const cmp = compareResolutionRateMaps(route, providerId, url, {
+              '': usdToMicros(perMin / 60),
+            });
             checkedRates += cmp.checked;
             findings.push(...cmp.findings);
           }
+        } else {
+          const win = byteplusParsed.modelWindows[route.upstreamModelId];
+          if (!win) {
+            recordError(
+              url,
+              'parse-error',
+              `Could not locate ${route.upstreamModelId} in BytePlus ModelArk pricing payload.`,
+            );
+          } else {
+            const liveDollars = parseUsdNumbers(win);
+            if (route.rates.length > 0) {
+              const expected = Array.from(new Set(route.rates.map((r) => r.usdMicros / 1_000_000)));
+              const cmp = verifySummaryNumbersAgainstLive(
+                route,
+                providerId,
+                url,
+                liveDollars,
+                expected,
+              );
+              checkedRates += cmp.checked;
+              findings.push(...cmp.findings);
+            } else {
+              const cmp = verifySummaryNumbersAgainstLive(route, providerId, url, liveDollars);
+              checkedRates += cmp.checked;
+              findings.push(...cmp.findings);
+            }
+          }
+        }
+      }
+    } else if (providerId === 'elevenlabs') {
+      const url = 'https://elevenlabs.io/pricing/api';
+      checkedUrls.push(url);
+      if (!elevenLabsParsed) {
+        recordError(
+          url,
+          'fetch-error',
+          elevenLabsDoc?.error ?? 'Failed to fetch ElevenLabs API pricing',
+        );
+      } else {
+        const rateMicros = elevenLabsParsed[route.upstreamModelId];
+        if (rateMicros === undefined) {
+          recordError(
+            url,
+            'parse-error',
+            `Could not locate ${route.upstreamModelId} rate on elevenlabs.io/pricing/api.`,
+          );
+        } else {
+          const cmp = compareResolutionRateMaps(route, providerId, url, { '': rateMicros });
+          checkedRates += cmp.checked;
+          findings.push(...cmp.findings);
         }
       }
     } else if (providerId === 'google') {
@@ -1615,31 +2870,63 @@ export async function auditCatalogPricing(
       if (!googleParsed) {
         recordError(url, 'fetch-error', googleDoc?.error ?? 'Failed to fetch Google pricing');
       } else {
-        const entry = googleParsed[route.upstreamModelId];
-        if (!entry) {
+        let entry = googleParsed[route.upstreamModelId];
+        let effectiveEntry = entry;
+        if (entry?.autoRoutesTo && googleParsed[entry.autoRoutesTo]) {
+          effectiveEntry = googleParsed[entry.autoRoutesTo];
+          notes.push(`Auto-routes to ${entry.autoRoutesTo} on Google API`);
+        } else if (
+          !entry &&
+          route.upstreamModelId === 'gemini-omni-1.1-flash' &&
+          /auto-?rout(?:ed|es)\s+to\s+gemini-omni-1\.2-flash/i.test(
+            `${route.publishedPricing?.summary ?? ''} ${(route.publishedPricing?.conditions ?? []).join(' ')}`,
+          ) &&
+          googleParsed['gemini-omni-1.2-flash']
+        ) {
+          effectiveEntry = googleParsed['gemini-omni-1.2-flash'];
+          notes.push(
+            'Evaluated against gemini-omni-1.2-flash tariff (Google removed standalone gemini-omni-1.1-flash section after Dec 3, 2026 auto-routing)',
+          );
+        }
+
+        if (!effectiveEntry) {
           recordError(
             url,
             'parse-error',
             `Could not locate section #${route.upstreamModelId} in Google pricing doc.`,
           );
         } else {
-          const effectiveDollars =
-            entry.autoRoutesTo && googleParsed[entry.autoRoutesTo]
-              ? [...entry.dollarValues, ...googleParsed[entry.autoRoutesTo]!.dollarValues]
-              : entry.dollarValues;
-          if (entry.autoRoutesTo) {
-            notes.push(`Auto-routes to ${entry.autoRoutesTo} on Google API`);
+          const expectedComponents = parseCatalogTokenComponentRates(
+            route.publishedPricing?.summary ?? '',
+          );
+          if (expectedComponents.length === 0) {
+            recordError(
+              url,
+              'parse-error',
+              `Could not parse expected token components from catalog summary for ${route.id}.`,
+            );
+          } else {
+            const cmp = compareComponentTokenRates(
+              route,
+              providerId,
+              url,
+              expectedComponents,
+              effectiveEntry.componentRates,
+            );
+            checkedRates += cmp.checked;
+            findings.push(...cmp.findings);
           }
-          const cmp = verifySummaryNumbersAgainstLive(route, providerId, url, effectiveDollars);
-          checkedRates += cmp.checked;
-          findings.push(...cmp.findings);
         }
       }
     } else if (providerId === 'kling') {
-      const url = 'https://kling.ai/document-api/pricing/base/video.md';
+      const isImage = route.modelId === 'kling/kling-image-4.0';
+      const url = isImage
+        ? 'https://kling.ai/document-api/pricing/base/image.md'
+        : 'https://kling.ai/document-api/pricing/base/video.md';
+      const doc = isImage ? klingImageDoc : klingVideoDoc;
       checkedUrls.push(url);
-      if (!klingParsed) {
-        recordError(url, 'fetch-error', klingDoc?.error ?? 'Failed to fetch Kling pricing');
+      if (!doc || doc.error || !klingParsed) {
+        recordError(url, 'fetch-error', doc?.error ?? 'Failed to fetch Kling pricing');
       } else {
         const live = klingParsed[route.modelId];
         if (!live || Object.keys(live).length === 0) {
@@ -1659,10 +2946,18 @@ export async function auditCatalogPricing(
       checkedUrls.push(url);
       if (!minimaxParsed) {
         recordError(url, 'fetch-error', minimaxDoc?.error ?? 'Failed to fetch MiniMax pricing');
-      } else if (route.upstreamModelId === 'speech-02-hd') {
-        const perM = minimaxParsed.speechPerMillionCharsUsd;
-        if (perM === null) {
-          recordError(url, 'parse-error', 'Could not parse speech-02-hd rate from MiniMax docs.');
+      } else if (route.upstreamModelId.startsWith('speech-')) {
+        const perM =
+          minimaxParsed.speechPerMillionCharsByModel[route.upstreamModelId.toLowerCase()] ??
+          (route.upstreamModelId === 'speech-02-hd'
+            ? minimaxParsed.speechPerMillionCharsUsd
+            : null);
+        if (perM === null || perM === undefined) {
+          recordError(
+            url,
+            'parse-error',
+            `Could not parse ${route.upstreamModelId} rate from MiniMax docs.`,
+          );
         } else {
           const per1kMicros = usdToMicros(perM / 1_000);
           const cmp = compareResolutionRateMaps(route, providerId, url, { '': per1kMicros });
@@ -1670,16 +2965,25 @@ export async function auditCatalogPricing(
           findings.push(...cmp.findings);
         }
       } else if (route.upstreamModelId.toLowerCase().includes('image')) {
-        const liveDollars =
-          minimaxParsed.imageTokenDollars[route.upstreamModelId.toLowerCase()] ?? [];
-        if (!liveDollars.length) {
+        const liveComponents =
+          minimaxParsed.imageTokenComponents[route.upstreamModelId.toLowerCase()] ?? {};
+        const expectedComponents = parseCatalogTokenComponentRates(
+          route.publishedPricing?.summary ?? '',
+        );
+        if (Object.keys(liveComponents).length === 0 || expectedComponents.length === 0) {
           recordError(
             url,
             'parse-error',
-            `Could not parse ${route.upstreamModelId} token prices from MiniMax docs.`,
+            `Could not parse ${route.upstreamModelId} component token prices from MiniMax docs.`,
           );
         } else {
-          const cmp = verifySummaryNumbersAgainstLive(route, providerId, url, liveDollars);
+          const cmp = compareComponentTokenRates(
+            route,
+            providerId,
+            url,
+            expectedComponents,
+            liveComponents,
+          );
           checkedRates += cmp.checked;
           findings.push(...cmp.findings);
         }
@@ -1700,6 +3004,19 @@ export async function auditCatalogPricing(
     } else if (providerId === 'openai') {
       const url = 'https://developers.openai.com/api/docs/pricing';
       checkedUrls.push(url);
+      const modelPageUrl = `https://developers.openai.com/api/docs/models/${route.upstreamModelId}`;
+      if ((OPENAI_MODEL_PAGE_IDS as readonly string[]).includes(route.upstreamModelId)) {
+        checkedUrls.push(modelPageUrl);
+        const modelPageErr = openaiModelPageErrors.get(route.upstreamModelId);
+        if (modelPageErr) {
+          recordError(
+            modelPageUrl,
+            'fetch-error',
+            `Failed to fetch OpenAI model page ${modelPageUrl}: ${modelPageErr}`,
+          );
+        }
+      }
+
       if (!openaiParsed) {
         recordError(
           url,
@@ -1708,26 +3025,33 @@ export async function auditCatalogPricing(
         );
       } else {
         const live = openaiParsed[route.upstreamModelId];
-        if (!live || live.standardDollars.length === 0) {
+        if (!live || Object.keys(live.componentRates).length === 0) {
           recordError(
             url,
             'parse-error',
-            `Could not parse Standard pricing for ${route.upstreamModelId} from OpenAI docs.`,
+            `Could not parse Standard component pricing for ${route.upstreamModelId} from OpenAI docs.`,
           );
         } else {
-          const expected = catalogSummaryDollarNumbers(route).filter(
-            // Skip derived ~$0.015/min prose estimate on gpt-4o-mini-tts; verify token rates $0.60 & $12.00
-            (n) => route.upstreamModelId !== 'gpt-4o-mini-tts' || n >= 0.5,
+          const expectedComponents = parseCatalogTokenComponentRates(
+            route.publishedPricing?.summary ?? '',
           );
-          const cmp = verifySummaryNumbersAgainstLive(
-            route,
-            providerId,
-            url,
-            live.standardDollars,
-            expected,
-          );
-          checkedRates += cmp.checked;
-          findings.push(...cmp.findings);
+          if (expectedComponents.length === 0) {
+            recordError(
+              url,
+              'parse-error',
+              `Could not parse expected token components from catalog summary for ${route.id}.`,
+            );
+          } else {
+            const cmp = compareComponentTokenRates(
+              route,
+              providerId,
+              url,
+              expectedComponents,
+              live.componentRates,
+            );
+            checkedRates += cmp.checked;
+            findings.push(...cmp.findings);
+          }
           if (live.deprecated) {
             if (routeAcknowledgesDeprecation(route)) {
               notes.push('Upstream Deprecated status acknowledged in catalog conditions');
@@ -1738,7 +3062,7 @@ export async function auditCatalogPricing(
                 modelId: route.modelId,
                 kind: 'deprecation-undocumented',
                 severity: 'warning',
-                sourceUrl: `https://developers.openai.com/api/docs/models/${route.upstreamModelId}`,
+                sourceUrl: modelPageUrl,
                 message: `OpenAI marks ${route.upstreamModelId} as Deprecated, not yet noted in catalog conditions.`,
               });
             }
@@ -1758,8 +3082,9 @@ export async function auditCatalogPricing(
         const endpoints = route.upstreamEndpoints
           ? Object.entries(route.upstreamEndpoints)
           : [[route.operations[0] ?? 'default', route.upstreamModelId] as const];
-        const pooledTokenDollars: number[] = [];
+        const pooledTokenComponents: Record<string, number> = {};
         let hasTokenEndpoints = false;
+
         for (const [op, apiId] of endpoints) {
           if (!apiId) continue;
           const live = pikaParsed.get(apiId);
@@ -1775,52 +3100,65 @@ export async function auditCatalogPricing(
               ...live.resolutionRatesMicros,
               ...live.qualityResolutionRatesMicros,
             };
-            const opPublished =
-              route.operationCapabilities?.[op as Operation]?.publishedPricing?.outputRates;
-            const opCatalogRates = route.rates.filter((r) => !r.operation || r.operation === op);
-            const ratesToCheck =
-              opCatalogRates.length > 0
-                ? opCatalogRates
-                : (opPublished?.filter((r) => !r.approximate) ??
-                  (route.publishedPricing?.outputRates ?? []).filter(
-                    (r) => !r.approximate && (!r.operation || r.operation === op),
-                  ));
+            const opPublished = route.operationCapabilities?.[op as Operation]?.publishedPricing;
+            const ratesToCheck = collectExpectedExactRates(route, op as Operation, opPublished);
             const cmp = compareResolutionRateMaps(route, providerId, url, combined, {
               operation: op as Operation,
               ratesToCheck,
             });
             checkedRates += cmp.checked;
             findings.push(...cmp.findings);
-          } else {
-            hasTokenEndpoints = true;
-            const liveDollars = live.allMicroUsd.map((m) => m / 1_000_000);
-            pooledTokenDollars.push(...liveDollars);
+          } else if (Object.keys(live.tokenRatesPerMillionUsd).length > 0) {
             const opSummary =
               route.operationCapabilities?.[op as Operation]?.publishedPricing?.summary;
             if (opSummary) {
-              const cmp = verifySummaryNumbersAgainstLive(
-                route,
-                providerId,
-                url,
-                liveDollars,
-                parseUsdNumbers(opSummary),
-              );
-              checkedRates += cmp.checked;
-              findings.push(...cmp.findings);
+              const expectedOpComponents = parseCatalogTokenComponentRates(opSummary);
+              if (expectedOpComponents.length > 0) {
+                const cmp = compareComponentTokenRates(
+                  route,
+                  providerId,
+                  url,
+                  expectedOpComponents,
+                  live.tokenRatesPerMillionUsd,
+                  op as Operation,
+                );
+                checkedRates += cmp.checked;
+                findings.push(...cmp.findings);
+              }
+            } else {
+              hasTokenEndpoints = true;
+              Object.assign(pooledTokenComponents, live.tokenRatesPerMillionUsd);
             }
+          } else {
+            recordError(
+              url,
+              'parse-error',
+              `Pika catalog endpoint "${apiId}" exposed no recognizable rate or token pricing tiers.`,
+              op as Operation,
+            );
           }
         }
-        if (hasTokenEndpoints && pooledTokenDollars.length > 0) {
+
+        if (hasTokenEndpoints) {
           const baseSummary = route.publishedPricing?.summary ?? '';
-          const cmp = verifySummaryNumbersAgainstLive(
-            route,
-            providerId,
-            url,
-            pooledTokenDollars,
-            parseUsdNumbers(baseSummary),
-          );
-          checkedRates += cmp.checked;
-          findings.push(...cmp.findings);
+          const expectedComponents = parseCatalogTokenComponentRates(baseSummary);
+          if (expectedComponents.length === 0) {
+            recordError(
+              url,
+              'parse-error',
+              `Could not parse expected token components from catalog summary for ${route.id}.`,
+            );
+          } else {
+            const cmp = compareComponentTokenRates(
+              route,
+              providerId,
+              url,
+              expectedComponents,
+              pooledTokenComponents,
+            );
+            checkedRates += cmp.checked;
+            findings.push(...cmp.findings);
+          }
         }
       }
     } else if (providerId === 'runway') {
@@ -1841,21 +3179,32 @@ export async function auditCatalogPricing(
           for (const [k, cr] of Object.entries(live.creditsByTier)) {
             liveMicros[k] = usdToMicros(cr * 0.01);
           }
-          const cmp = compareResolutionRateMaps(route, providerId, url, liveMicros);
-          checkedRates += cmp.checked;
-          findings.push(...cmp.findings);
-        } else {
-          // Complex multi-table Runway models (e.g. gpt_image_2 / 2.5 / 2.6, seedance2_5): verify table presence & credit range
-          checkedRates += live.allCredits.length > 0 ? 1 : 0;
-          if (live.allCredits.length === 0) {
+          // Prefer exact rates; for Runway multi-aspect tables (e.g. gpt-image-2.5/2.6 where outputRates
+          // holds the 1:1 high default table values marked approximate), include those table rates too.
+          let ratesToCheck = collectExpectedExactRates(route);
+          if (ratesToCheck.length === 0) {
+            ratesToCheck = collectExpectedExactRates(route, undefined, undefined, true);
+          }
+          if (ratesToCheck.length === 0) {
             recordError(
               url,
               'parse-error',
-              `No credit figures parsed for Runway model "${route.upstreamModelId}".`,
+              `No comparable catalog rates found for Runway route "${route.id}".`,
             );
           } else {
-            notes.push(`Verified Runway guide entry (${live.allCredits.join('/')} credits)`);
+            const cmp = compareResolutionRateMaps(route, providerId, url, liveMicros, {
+              ratesToCheck,
+            });
+            checkedRates += cmp.checked;
+            findings.push(...cmp.findings);
           }
+        } else {
+          // Never mark uncompared Runway credit numbers as verified
+          recordError(
+            url,
+            'parse-error',
+            `Could not parse comparable tiered credit prices for Runway model "${route.upstreamModelId}".`,
+          );
         }
       }
     } else if (providerId === 'xai') {
@@ -1893,9 +3242,22 @@ export async function auditCatalogPricing(
         const liveRates: Record<string, number> = {};
         if (extracted.flatPriceMicros !== null) liveRates['*'] = extracted.flatPriceMicros;
         let nullResPriceMicros: number | null = null;
+        const QUALITY_VARIANTS = new Set(['low', 'medium', 'high', 'xhigh', 'max', 'auto']);
         for (const tier of extracted.tiers) {
-          const variant = tier.criteria['model variant'] ?? tier.criteria['variant'] ?? '';
-          if (variant && !/non_video_in|standard|default|text|without/i.test(variant)) continue;
+          if (tier.metric && /input/i.test(tier.metric)) continue;
+          const variant = (
+            tier.criteria['model variant'] ??
+            tier.criteria['variant'] ??
+            ''
+          ).toLowerCase();
+          const variantIsQuality = QUALITY_VARIANTS.has(variant);
+          if (
+            variant &&
+            !variantIsQuality &&
+            !/non_video_in|no[-_]?video|standard|default|text|without/i.test(variant)
+          ) {
+            continue;
+          }
           const hasTargetResKey =
             'target resolution' in tier.criteria || 'resolution' in tier.criteria;
           const resRaw =
@@ -1903,7 +3265,7 @@ export async function auditCatalogPricing(
             tier.criteria['resolution'] ??
             tier.criteria['size'] ??
             '';
-          const qualityRaw = tier.criteria['quality'] ?? '';
+          const qualityRaw = tier.criteria['quality'] ?? (variantIsQuality ? variant : '');
           if (hasTargetResKey && (resRaw === '' || resRaw === 'null')) {
             nullResPriceMicros = tier.priceMicros;
             continue;
@@ -1912,9 +3274,14 @@ export async function auditCatalogPricing(
             const normRes = normalizeTierKey(resRaw);
             if (qualityRaw) {
               liveRates[`${normRes}/${qualityRaw.toLowerCase()}`] = tier.priceMicros;
+              if (qualityRaw.toLowerCase() === 'low' && liveRates[normRes] === undefined) {
+                liveRates[normRes] = tier.priceMicros;
+              }
             } else if (liveRates[normRes] === undefined) {
               liveRates[normRes] = tier.priceMicros;
             }
+          } else if (qualityRaw) {
+            liveRates[`*/${qualityRaw.toLowerCase()}`] = tier.priceMicros;
           }
         }
         // Replicate video-edit endpoints that bill via target_resolution=null (e.g. xai/grok-imagine-video edit)
@@ -1929,8 +3296,8 @@ export async function auditCatalogPricing(
         });
         checkedRates += cmp.checked;
         findings.push(...cmp.findings);
-        if (cmp.checked === 0) {
-          // Fallback: compare summary dollars against all extracted tier prices
+        if (cmp.checked === 0 && cmp.findings.length === 0) {
+          // Fallback for token/metric-only Replicate pages with no exact outputRates
           const liveDollars = extracted.tiers.map((t) => t.priceUsd);
           const sCmp = verifySummaryNumbersAgainstLive(route, providerId, ep.url, liveDollars);
           checkedRates += sCmp.checked;
@@ -1938,9 +3305,11 @@ export async function auditCatalogPricing(
         }
       }
     } else if (providerId === 'fal') {
-      const pooledFalTokenDollars: number[] = [];
+      const pooledFalTokenComponents: Record<string, number> = {};
+      const pooledFalTokenRatesPerMillion: number[] = [];
       let needsUnifiedFalTokenCheck = false;
       let falPrimaryTokenUrl = '';
+
       for (const ep of falEndpointUrlsForRoute(route)) {
         checkedUrls.push(ep.url);
         const doc = sourceBodies.get(ep.url);
@@ -1983,21 +3352,36 @@ export async function auditCatalogPricing(
           ? route.operationCapabilities?.[ep.operation]?.publishedPricing
           : undefined;
         const effectivePublished = opPublished ?? route.publishedPricing;
-        const exactOpRates =
-          ep.operation && route.rates.some((r) => !r.operation || r.operation === ep.operation)
-            ? route.rates.filter((r) => !r.operation || r.operation === ep.operation)
-            : (effectivePublished?.outputRates ?? []).filter(
-                (r) =>
-                  !r.approximate && (!ep.operation || !r.operation || r.operation === ep.operation),
-              );
+        const exactOpRates = collectExpectedExactRates(route, ep.operation, effectivePublished);
+        const isHybridPerSecondSummary = /^output\s+video:/i.test(
+          effectivePublished?.summary ?? '',
+        );
+        const allOpRates =
+          exactOpRates.length > 0
+            ? exactOpRates
+            : Object.keys(extracted.resolutionRatesMicros).length > 0 &&
+                (extracted.denominatedTokenRates.length === 0 || isHybridPerSecondSummary)
+              ? collectExpectedExactRates(route, ep.operation, effectivePublished, true)
+              : [];
 
         const liveRates: Record<string, number> = { ...extracted.resolutionRatesMicros };
         if (
           Object.keys(liveRates).length === 0 &&
           extracted.unitPriceUsd !== null &&
-          extracted.unitPriceUsd > 0
+          extracted.unitPriceUsd > 0 &&
+          extracted.denominatedTokenRates.length === 0
         ) {
-          liveRates['*'] = usdToMicros(extracted.unitPriceUsd);
+          // Convert per-minute billing units to per-output-second when catalog rate is output-second
+          const expectsOutputSecond = allOpRates.some((r) => r.unit === 'output-second');
+          const isPerMinute =
+            extracted.billingUnit?.toLowerCase() === 'minutes' ||
+            (extracted.pricingInfoOverride !== null &&
+              /per\s+minute|\/\s*min(?:ute)?/i.test(extracted.pricingInfoOverride));
+          const convertedUsd =
+            expectsOutputSecond && isPerMinute
+              ? extracted.unitPriceUsd / 60
+              : extracted.unitPriceUsd;
+          liveRates['*'] = usdToMicros(convertedUsd);
         }
 
         const isCombinedInputOutputBilling =
@@ -2015,77 +3399,169 @@ export async function auditCatalogPricing(
           // rather than output-only T2V rates; verify those figures appear in the unified summary.
           const summaryNums = parseUsdNumbers(route.publishedPricing?.summary ?? '');
           const liveVideoInputRates = Object.values(liveRates).map((m) => m / 1_000_000);
-          for (const liveUsd of liveVideoInputRates) {
-            checkedRates += 1;
-            if (!summaryNums.some((n) => approxEqualUsd(n, liveUsd))) {
-              findings.push({
-                providerId,
-                routeId: route.id,
-                modelId: route.modelId,
-                ...(ep.operation ? { operation: ep.operation } : {}),
-                kind: 'rate-drift',
-                severity: 'drift',
-                catalogValue: summaryNums.map((v) => `$${v}`).join(', '),
-                liveValue: `$${liveUsd}`,
-                sourceUrl: ep.url,
-                message: `Combined input+output rate $${liveUsd} on ${ep.url} is missing from catalog summary.`,
-              });
+          if (liveVideoInputRates.length === 0) {
+            recordError(
+              ep.url,
+              'parse-error',
+              `Could not parse combined input+output video-edit rates on ${ep.url}.`,
+              ep.operation,
+            );
+          } else {
+            for (const liveUsd of liveVideoInputRates) {
+              checkedRates += 1;
+              if (!summaryNums.some((n) => approxEqualUsd(n, liveUsd))) {
+                findings.push({
+                  providerId,
+                  routeId: route.id,
+                  modelId: route.modelId,
+                  ...(ep.operation ? { operation: ep.operation } : {}),
+                  kind: 'rate-drift',
+                  severity: 'drift',
+                  catalogValue: summaryNums.map((v) => `$${v}`).join(', '),
+                  liveValue: `$${liveUsd}`,
+                  sourceUrl: ep.url,
+                  message: `Combined input+output rate $${liveUsd} on ${ep.url} is missing from catalog summary.`,
+                });
+              }
             }
           }
-        } else if (exactOpRates.length > 0 && Object.keys(liveRates).length > 0) {
+        } else if (allOpRates.length > 0 && Object.keys(liveRates).length > 0) {
           const cmp = compareResolutionRateMaps(route, providerId, ep.url, liveRates, {
             ...(ep.operation ? { operation: ep.operation } : {}),
-            ratesToCheck: exactOpRates,
+            ratesToCheck: allOpRates,
           });
           checkedRates += cmp.checked;
           findings.push(...cmp.findings);
-        } else if (extracted.dollarNumbers.length > 0) {
-          const scaledLive = [
-            ...extracted.dollarNumbers,
-            // Normalize $X per 10 million -> $X/10 per 1M, and $X per 1M -> $X/1000 per 1K
-            ...extracted.dollarNumbers.map((n) => n / 10),
-            ...extracted.dollarNumbers.map((n) => n / 1000),
-          ];
-          // Include derived video-input multiplier rates when prose states "multiplied by 0.6" / "0.614"
-          const multMatch = extracted.pricingInfoOverride?.match(/multiplied\s+by\s+(0\.\d+)/i);
-          if (multMatch?.[1]) {
-            const factor = Number(multMatch[1]);
-            if (Number.isFinite(factor) && factor > 0 && factor < 1) {
-              for (const n of extracted.dollarNumbers) scaledLive.push(n * factor);
+          // For hybrid per-second + input-token routes (e.g. fal Gemini Omni 1.2 Flash),
+          // also verify the denominated token surcharge alongside output-second rates.
+          if (isHybridPerSecondSummary && extracted.denominatedTokenRates.length > 0) {
+            const expectedTokenComponents = parseCatalogTokenComponentRates(
+              effectivePublished?.summary ?? '',
+            );
+            if (expectedTokenComponents.length > 0) {
+              const tokenCmp = compareComponentTokenRates(
+                route,
+                providerId,
+                ep.url,
+                expectedTokenComponents,
+                extracted.tokenRatesPerMillionUsd,
+                ep.operation,
+              );
+              checkedRates += tokenCmp.checked;
+              findings.push(...tokenCmp.findings);
             }
           }
-          pooledFalTokenDollars.push(...scaledLive);
+        } else if (extracted.denominatedTokenRates.length > 0) {
+          for (const tr of extracted.denominatedTokenRates) {
+            pooledFalTokenRatesPerMillion.push(tr.usdPerMillion);
+            if (pooledFalTokenComponents[tr.component] === undefined) {
+              pooledFalTokenComponents[tr.component] = tr.usdPerMillion;
+            }
+          }
           if (!falPrimaryTokenUrl) falPrimaryTokenUrl = ep.url;
           if (opPublished) {
-            const cmp = verifySummaryNumbersAgainstLive(
-              route,
-              providerId,
-              ep.url,
-              scaledLive,
-              parseUsdNumbers(opPublished.summary).slice(0, 3),
-            );
-            checkedRates += cmp.checked;
-            findings.push(...cmp.findings);
+            const expectedComponents = parseCatalogTokenComponentRates(opPublished.summary);
+            if (expectedComponents.length > 0) {
+              const allExplicitMatched = expectedComponents.every(
+                (ec) => extracted.tokenRatesPerMillionUsd[ec.component] !== undefined,
+              );
+              if (allExplicitMatched) {
+                const cmp = compareComponentTokenRates(
+                  route,
+                  providerId,
+                  ep.url,
+                  expectedComponents,
+                  extracted.tokenRatesPerMillionUsd,
+                  ep.operation,
+                );
+                checkedRates += cmp.checked;
+                findings.push(...cmp.findings);
+              } else {
+                const livePerM = extracted.denominatedTokenRates.map((r) => r.usdPerMillion);
+                const cmp = verifySummaryNumbersAgainstLive(
+                  route,
+                  providerId,
+                  ep.url,
+                  livePerM,
+                  expectedComponents.map((ec) => ec.usdPerMillion),
+                );
+                checkedRates += cmp.checked;
+                findings.push(...cmp.findings);
+              }
+            } else {
+              recordError(
+                ep.url,
+                'parse-error',
+                `Could not parse expected token rates from operation summary for ${route.id} (${ep.operation}).`,
+                ep.operation,
+              );
+            }
           } else {
             needsUnifiedFalTokenCheck = true;
           }
         } else {
-          // Flat billing endpoints whose fal page only renders billing via client widget without RSC price
-          notes.push(`HTTP 200 live check on ${ep.url} (no inline RSC price override)`);
+          // HTTP 200 without recognizable inline RSC pricing data must NOT mark a priced route verified.
+          recordError(
+            ep.url,
+            'parse-error',
+            `fal endpoint ${ep.url} returned HTTP ${doc.httpStatus} without recognizable inline pricing data.`,
+            ep.operation,
+          );
         }
       }
-      if (needsUnifiedFalTokenCheck && pooledFalTokenDollars.length > 0) {
-        const summaryNums = parseUsdNumbers(route.publishedPricing?.summary ?? '').slice(0, 3);
-        const cmp = verifySummaryNumbersAgainstLive(
-          route,
-          providerId,
-          falPrimaryTokenUrl,
-          pooledFalTokenDollars,
-          summaryNums,
+
+      if (needsUnifiedFalTokenCheck && pooledFalTokenRatesPerMillion.length > 0) {
+        const expectedComponents = parseCatalogTokenComponentRates(
+          route.publishedPricing?.summary ?? '',
         );
-        checkedRates += cmp.checked;
-        findings.push(...cmp.findings);
+        if (expectedComponents.length === 0) {
+          recordError(
+            falPrimaryTokenUrl,
+            'parse-error',
+            `Could not parse expected token components from catalog summary for ${route.id}.`,
+          );
+        } else {
+          const allExplicitMatched = expectedComponents.every(
+            (ec) => pooledFalTokenComponents[ec.component] !== undefined,
+          );
+          if (allExplicitMatched) {
+            const cmp = compareComponentTokenRates(
+              route,
+              providerId,
+              falPrimaryTokenUrl,
+              expectedComponents,
+              pooledFalTokenComponents,
+            );
+            checkedRates += cmp.checked;
+            findings.push(...cmp.findings);
+          } else {
+            const cmp = verifySummaryNumbersAgainstLive(
+              route,
+              providerId,
+              falPrimaryTokenUrl,
+              pooledFalTokenRatesPerMillion,
+              expectedComponents.map((ec) => ec.usdPerMillion),
+            );
+            checkedRates += cmp.checked;
+            findings.push(...cmp.findings);
+          }
+        }
       }
+    } else {
+      recordError(
+        route.pricingSource.url,
+        'parse-error',
+        `No pricing audit extractor is registered for provider "${providerId}".`,
+      );
+    }
+
+    // Safety invariant: a route with zero checked rates and no existing findings must never pass as verified.
+    if (checkedRates === 0 && findings.length === 0) {
+      recordError(
+        checkedUrls[0] ?? route.pricingSource.url,
+        'parse-error',
+        `No catalog pricing rates were verified for ${route.id}.`,
+      );
     }
 
     const hasError = findings.some((f) => f.severity === 'error');

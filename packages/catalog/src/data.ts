@@ -23,7 +23,7 @@ const ttsCatalogCheckedAt = '2026-12-09';
 const klingImage4VerifiedAt = '2026-12-10';
 const seedAudioCheckedAt = '2026-12-11';
 const elevenLabsCheckedAt = '2026-12-14';
-const pricingAuditDate = '2026-12-09';
+const pricingAuditDate = '2026-12-15';
 const source = (url: string, note?: string, checkedOn = checkedAt): Source => ({
   url,
   checkedAt: checkedOn,
@@ -3246,8 +3246,8 @@ for (const [modelId, prefix, resolutions, t2iPrices, priceNote] of [
     'xai/grok-imagine-image-2.0',
     'xai/grok-imagine-image/v2.0',
     ['1K', '1.5K', '2K'],
-    [40_000, 50_000, 60_000],
-    'Exact fal Grok Imagine Image 2.0 single-output low-quality text-to-image tariff. Medium/auto quality and image edits use bounded managed reservations.',
+    [40_000, null, 60_000],
+    'Exact fal Grok Imagine Image 2.0 single-output low-quality text-to-image tariff for published 1K ($0.04) and 2K ($0.06) tiers. 1.5K, medium/auto quality, and image edits use bounded managed reservations.',
   ],
   [
     'fal/qwen-image-3',
@@ -3287,12 +3287,19 @@ for (const [modelId, prefix, resolutions, t2iPrices, priceNote] of [
           }
         : {}),
       rates: priced
-        ? resolutions.map((resolution, index) => ({
-            operation: 'text-to-image' as const,
-            resolution,
-            unit: 'image' as const,
-            usdMicros: t2iPrices[index]!,
-          }))
+        ? resolutions.flatMap((resolution, index) => {
+            const usdMicros = t2iPrices[index];
+            return usdMicros === null || usdMicros === undefined
+              ? []
+              : [
+                  {
+                    operation: 'text-to-image' as const,
+                    resolution,
+                    unit: 'image' as const,
+                    usdMicros,
+                  },
+                ];
+          })
         : [],
       pricingSource:
         priced && priceNote
@@ -3642,7 +3649,7 @@ for (const [modelId, prefix, resolutions, tierPrices, priceNote] of [
     'blackforestlabs/flux-3/klein',
     ['1K', '2K', '4K'],
     [9_000, 14_000, 36_000],
-    'Published fal FLUX 3 Klein per-image tier list tariff ($0.008 at 768×768, $0.009 at 1K, $0.011 at 1.5K, $0.014 at 2K, $0.036 at 4K; same rates for generation and editing).',
+    'Published fal FLUX 3 Klein per-image tier list tariff ($0.008 at 768×768, $0.009 at 1K, $0.011 at 1.5K, $0.014 at 2K, $0.036 at 4K; non-square aspect ratios resolve to adapter pixel dimensions under the same 5 pixel buckets).',
   ],
 ] as const) {
   for (const [operation, suffix] of [

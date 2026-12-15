@@ -150,7 +150,12 @@ function hasUnpricedModelExtras(route: Route, input: GenerateInput): boolean {
       ![undefined, false, 'none', 'disabled'].includes(args.promptExpansion)) ||
     (route.adapter === 'fal' &&
       route.modelId === 'google/nano-banana-2' &&
-      args.thinkingLevel === 'high'),
+      args.thinkingLevel === 'high') ||
+    (route.adapter === 'fal' &&
+      route.modelId === 'bfl/flux-3-klein' &&
+      args.aspectRatio !== undefined &&
+      args.aspectRatio !== 'auto' &&
+      args.aspectRatio !== '1:1'),
   );
 }
 

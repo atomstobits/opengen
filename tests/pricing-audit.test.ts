@@ -1,13 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { catalog, planGeneration as quote } from '@media-router/catalog';
 import { parseGenerationRequest } from '@media-router/contracts/generation';
+import { publishedTariffQuote } from '../packages/engine/src/opaque-tariff.js';
+import { parseAuditCliArgs } from '../scripts/audit-provider-pricing.js';
 import {
   PRICING_AUDIT_ALLOWED_HOSTS,
+  PRICING_AUDIT_LIMITS,
   assertAllowedPricingUrl,
   auditCatalogPricing,
   extractAlibabaPricing,
   extractBflPricing,
   extractBytePlusPricing,
+  extractBytePlusVoicePricing,
+  extractDenominatedTokenRates,
+  extractElevenLabsPricing,
   extractFalModelPricing,
   extractGooglePricing,
   extractKlingPricing,
@@ -25,6 +31,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
   it('enforces a strict credential-free HTTPS allowlist of provider pricing hosts', () => {
     expect(PRICING_AUDIT_ALLOWED_HOSTS).toContain('fal.ai');
     expect(PRICING_AUDIT_ALLOWED_HOSTS).toContain('api.dev.pika.art');
+    expect(PRICING_AUDIT_ALLOWED_HOSTS).toContain('elevenlabs.io');
     expect(assertAllowedPricingUrl('https://fal.ai/models/kling/v4/text-to-video').hostname).toBe(
       'fal.ai',
     );
@@ -36,6 +43,23 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
     );
     expect(() => assertAllowedPricingUrl('https://127.0.0.1/pricing')).toThrow(/allowlist/);
     expect(() => assertAllowedPricingUrl('https://evil.example.com/pricing')).toThrow(/allowlist/);
+  });
+
+  it('validates CLI --provider arguments and rejects invalid, missing, or flag-like values', () => {
+    expect(parseAuditCliArgs(['--provider', 'kling', '--fail-on-error'])).toMatchObject({
+      providers: ['kling'],
+      failOnError: true,
+      failOnDrift: false,
+    });
+    expect(parseAuditCliArgs(['--provider=fal,elevenlabs'])).toMatchObject({
+      providers: ['fal', 'elevenlabs'],
+    });
+    expect(() => parseAuditCliArgs(['--provider', 'klign'])).toThrow(/Unknown provider/);
+    expect(() => parseAuditCliArgs(['--provider', '--fail-on-error'])).toThrow(
+      /requires a non-flag value/,
+    );
+    expect(() => parseAuditCliArgs(['--provider'])).toThrow(/requires a non-flag value/);
+    expect(() => parseAuditCliArgs(['--unknown-flag'])).toThrow(/Unknown argument/);
   });
 
   it('resolves fal Next.js RSC chunks including $<hex> pointers, publicEndpointBilling, and deprecation flags', () => {
@@ -61,7 +85,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
 
   it('parses fal prose resolution rates without confusing multi-second worked examples or promos', () => {
     const prose =
-      'Billing is calculated per second of generated video. Video costs **$0.17** per second at **720p**, **$0.29** per second at **1080p**, **$0.40** per second at **2K** and **$0.80** per second at **4K**. A **10-second** video at **720p** costs **$1.70**.';
+      'Billing is calculated per second of generated video. Video costs **$0.17** per second at **720p**, **$0.29** per second at **1080p**, **$0.40** per second at **2K** and **$0.80** per second at **4K**. A **10-second** video at **720p** costs **$1.70**. Extending by 8 seconds at 1080p costs $0.98.';
     expect(extractResolutionRatesFromProse(prose)).toEqual({
       '720p': 170_000,
       '1080p': 290_000,
@@ -78,9 +102,16 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       '2k': 100_000,
       '4k': 607_000,
     });
+
+    const grokEdit =
+      'Cost is **$0.05** per second of 480p output video (**$0.07** at 720p) plus **$0.01** per second of input video. For example, a **6-second** 480p video from a 6-second input costs **$0.36**.';
+    expect(extractResolutionRatesFromProse(grokEdit)).toEqual({
+      '480p': 50_000,
+      '720p': 70_000,
+    });
   });
 
-  it('extracts structured tiers from Replicate, Pika, BFL, Alibaba, BytePlus, Google, Kling, MiniMax, OpenAI, Runway, and xAI', () => {
+  it('extracts structured tiers across all 13 providers without leaking derivative models or collapsing endpoints', () => {
     const repHtml = `<script type="application/json">${JSON.stringify({
       billingConfig: {
         current_tiers: [
@@ -132,61 +163,115 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
     expect(bfl['bfl/flux-3-video']).toEqual({ '720p': 150_000 });
     expect(bfl['bfl/flux-3-video:video-extend']).toEqual({ '1080p': 270_000 });
 
+    // Alibaba keeps happyhorse-1.1-t2v / i2v / r2v separate instead of merging under one key
     const alibaba = extractAlibabaPricing(
       '<table><tr><th>Model ID</th><th>Service Deployment Scope</th><th>Output video resolution</th><th>Output unit price</th></tr>' +
         '<tr><td>happyhorse-1.1-t2v</td><td>International</td><td>720P</td><td>&#36;0.14&#47;s</td></tr>' +
-        '<tr><td>happyhorse-1.1-t2v</td><td>Global</td><td>720P</td><td>$0.123769/s</td></tr></table>',
+        '<tr><td>happyhorse-1.1-t2v</td><td>Global</td><td>720P</td><td>$0.123769/s</td></tr>' +
+        '<tr><td>happyhorse-1.1-i2v</td><td>International</td><td>720P</td><td>$0.19/s</td></tr></table>',
     );
-    expect(alibaba['happyhorse-1.1']?.international['720p']).toBe(140_000);
-    expect(alibaba['happyhorse-1.1']?.global['720p']).toBe(123_769);
+    expect(alibaba['happyhorse-1.1-t2v']?.international['720p']).toBe(140_000);
+    expect(alibaba['happyhorse-1.1-t2v']?.global['720p']).toBe(123_769);
+    expect(alibaba['happyhorse-1.1-i2v']?.international['720p']).toBe(190_000);
 
     const bp = extractBytePlusPricing(
-      '{\\"insert\\":\\"dola-seedream-5-5-261028\\"},{\\"insert\\":\\"$0.020\\"},{\\"insert\\":\\"$0.035\\"}',
+      '{\\"insert\\":\\"dola-seedream-5-5-261028\\"},{\\"insert\\":\\"$0.020\\"},{\\"insert\\":\\"$0.035\\"},{\\"insert\\":\\"dola-seed-audio-1.5\\"},{\\"insert\\":\\"$0.15\\\\n\\"}',
     );
     expect(bp.modelWindows['dola-seedream-5-5-261028']).toContain('$0.035');
+    expect(bp.audioPerMinuteUsd['dola-seed-audio-1-5-261128']).toBe(0.15);
+
+    const bpVoice = extractBytePlusVoicePricing(
+      '{\\"insert\\":\\"TTS 3.0\\"},{\\"insert\\":\\"$30\\"},{\\"insert\\":\\"Pay-as-you-go\\"},{\\"insert\\":\\"$20\\\\n\\"},{\\"insert\\":\\"Pay-as-you-go\\"}',
+    );
+    expect(bpVoice.tts3Per1kCharsMicros).toBe(20_000);
+
+    const eleven = extractElevenLabsPricing(
+      'The Text to Speech API costs $0.08 per 1,000 characters on Eleven v4 , v3 , and Multilingual v2, and $0.04 on Eleven v4 Turbo, v3 Conversational, and Flash and Turbo models.',
+    );
+    expect(eleven['eleven_v4']).toBe(80_000);
+    expect(eleven['eleven_v4_turbo']).toBe(40_000);
+    expect(eleven['eleven_flash_v2_5']).toBe(40_000);
 
     const google = extractGooglePricing(
-      '## Gemini Omni 1.1 Flash {% id="gemini-omni-1.1-flash" %}\n' +
-        'automatically route to [`gemini-omni-1.2-flash`](/docs/models)\n$1.50 $9.00 $17.50\n' +
-        '## Gemini Omni 1.2 Flash {% id="gemini-omni-1.2-flash" %}\n$1.50 $9.00 $12.00\n',
+      '## Gemini Omni 1.1 Flash {#gemini-omni-1.1-flash}\n' +
+        'automatically route to [`gemini-omni-1.2-flash`](/docs/models)\n' +
+        '## Gemini Omni 1.2 Flash {#gemini-omni-1.2-flash}\n' +
+        '<table><tr><td>Input price</td><td>Free</td><td>$1.50</td></tr>' +
+        '<tr><td>Output price</td><td>Free</td><td>$9.00 (text) $12.00 (video)</td></tr></table>\n',
     );
     expect(google['gemini-omni-1.1-flash']?.autoRoutesTo).toBe('gemini-omni-1.2-flash');
-    expect(google['gemini-omni-1.2-flash']?.dollarValues).toContain(12);
+    expect(google['gemini-omni-1.2-flash']?.componentRates).toEqual({
+      input: 1.5,
+      text_output: 9,
+      video_output: 12,
+    });
 
     const kling = extractKlingPricing(
       '| Kling 4.0 | No Input Video | Per second | 1.0 Unit ($0.157) /s | 1.5 Units ($0.235) /s | 3.5 Units ($0.549) /s |\n' +
         '| Kling 4.0 Flash | No Input Video | Per second | 0.6 Units ($0.094) /s | - | - |',
+      '| Kling Image 4.0 | Image Generation | Per image | Standard | 2K | $0.063 |\n' +
+        '| Kling Image 4.0 | Image Generation | Per image | Standard | 4K | $0.094 |',
     );
     expect(kling['kling/kling-4.0']).toEqual({ '720p': 157_000, '1080p': 235_000, '4k': 549_000 });
     expect(kling['kling/kling-4.0-flash']).toEqual({ '720p': 94_000 });
+    expect(kling['kling/kling-image-4.0']).toEqual({ '2k': 63_000, '4k': 94_000 });
 
+    // MiniMax clears active video model on excluded MiniMax-H3-Max-Turbo rows
     const mm = extractMiniMaxPricing(
-      '<table><tr><td rowSpan="2">**MiniMax-H3**</td><td>768P</td><td>$0.08/s</td></tr><tr><td>2K</td><td>$0.13/s</td></tr></table>\n' +
+      '<table><tr><td rowSpan="2">**MiniMax-H3-Max**</td><td>480P</td><td>$0.05/s</td></tr>' +
+        '<tr><td>768P</td><td>$0.08/s</td></tr>' +
+        '<tr><td rowSpan="2">**MiniMax-H3-Max-Turbo**</td><td>480P</td><td>$0.025/s</td></tr>' +
+        '<tr><td>1080P</td><td>$0.08/s</td></tr></table>\n' +
         '| **MiniMax-H3-Image** Standard | \\$2.30 | \\$1.50 | \\$3.80 |\n' +
-        '| **T2A** | speech-2.6-hd / speech-02-hd | \\$100/M characters |',
+        '| **T2A** | speech-2.8-hd / speech-02-hd | \\$100/M characters |',
     );
-    expect(mm.videoRates['minimax-h3']).toEqual({ '768p': 80_000, '2k': 130_000 });
-    expect(mm.imageTokenDollars['minimax-h3-image']).toEqual([2.3, 1.5, 3.8]);
+    expect(mm.videoRates['minimax-h3-max']).toEqual({ '480p': 50_000, '768p': 80_000 });
+    expect(mm.videoRates['minimax-h3-max']?.['1080p']).toBeUndefined();
+    expect(mm.imageTokenComponents['minimax-h3-image']).toEqual({
+      text_input: 2.3,
+      image_input: 1.5,
+      image_output: 3.8,
+    });
+    expect(mm.speechPerMillionCharsByModel['speech-2.8-hd']).toBe(100);
     expect(mm.speechPerMillionCharsUsd).toBe(100);
 
     const openai = extractOpenAIPricing(
-      '| gpt-image-2 | Image | $8.00 | $30.00 | $2.00 |\n| gpt-image-2 | Text | $5.00 | - | $1.25 |',
+      '| Model | Modality | Input | Output | Cached |\n' +
+        '| --- | --- | --- | --- | --- |\n' +
+        '| gpt-image-2 | Image | $8.00 | $30.00 | $2.00 |\n' +
+        '| gpt-image-2 | Text | $5.00 | - | $1.25 |',
       { 'gpt-image-2': 'Model ID: `gpt-image-2`\nStatus: Deprecated' },
     );
-    expect(openai['gpt-image-2']?.standardDollars).toEqual([8, 30, 2, 5, 1.25]);
+    expect(openai['gpt-image-2']?.componentRates).toEqual({
+      image_input: 8,
+      image_output: 30,
+      cached_image_input: 2,
+      text_input: 5,
+      cached_text_input: 1.25,
+    });
     expect(openai['gpt-image-2']?.deprecated).toBe(true);
 
     const rw = extractRunwayPricing(
       '| `kling_4` (720p) | 20% off through Nov 30: 12.56 credits. List price: 15.7 and 9.4 credits per second |\n' +
-        '| `seedream5_lite` | 4 credits per image, any resolution |',
+        '| `seedream5_lite` | 4 credits per image, any resolution |\n' +
+        '## GPT Image 2\n' +
+        '| Quality | 1K / 2K | 4K |\n| --- | --- | --- |\n| `low` | 2 | 4 |\n| `medium` | 5 | 8 |\n',
     );
     expect(rw['kling_4']?.creditsByTier['720p']).toBe(15.7);
     expect(rw['seedream5_lite']?.creditsByTier['*']).toBe(4);
+    expect(rw['gpt_image_2']?.creditsByTier).toMatchObject({
+      '1k/low': 2,
+      '2k/low': 2,
+      '4k/low': 4,
+      '1k/medium': 5,
+      '4k/medium': 8,
+    });
 
     const xai = extractXaiPricing(
       '<tr><td>grok-imagine-image-2.0</td><td>1K · Low</td><td>$0.04 / img</td></tr>' +
         '<tr><td>1K · Medium</td><td>$0.06 / img</td></tr>' +
-        '<tr><td>grok-imagine-video-1.5</td><td>480p</td><td>$0.08 / sec</td></tr>',
+        '<tr><td>grok-imagine-video-1.5</td><td>480p</td><td>$0.08 / sec</td></tr>' +
+        '<tr><td>Text to Speech</td><td>$4.20 / 1M chars</td></tr>',
     );
     expect(xai['grok-imagine-image-2.0']).toEqual({
       '1k/low': 40_000,
@@ -194,17 +279,20 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       '1k/medium': 60_000,
     });
     expect(xai['grok-imagine-video-1.5']).toEqual({ '480p': 80_000 });
+    expect(xai['grok-tts']).toEqual({ '': 4_200 });
   });
 
-  it('detects rate drift, disallowed redirect escape, and renders markdown reports', async () => {
-    const klingRoutes = catalog.routes.filter((r) => r.deploymentId === 'kling-ap-southeast-1');
+  it('detects rate drift, missing tiers, disallowed redirects (without following), and oversized streaming bodies', async () => {
+    const klingRoutes = catalog.routes.filter(
+      (r) => r.deploymentId === 'kling-ap-southeast-1' && r.modelId !== 'kling/kling-image-4.0',
+    );
     const miniCatalog = { ...catalog, routes: klingRoutes };
 
     // 1. Drift detection when live Kling 4.0 1080p price increases from $0.235 to $0.299
     const driftReport = await auditCatalogPricing({
       catalog: miniCatalog,
       providers: ['kling'],
-      now: () => new Date('2026-12-09T17:00:00Z'),
+      now: () => new Date('2026-12-15T17:00:00Z'),
       fetchImpl: async () =>
         new Response(
           '| Kling 4.0 | No Input Video | Per second | 1.0 Unit ($0.157) /s | 1.9 Units ($0.299) /s | 3.5 Units ($0.549) /s |\n' +
@@ -222,25 +310,270 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       liveValue: '$0.299',
     });
     const md = formatPricingAuditMarkdown(driftReport);
-    expect(md).toContain('# OpenGen Provider Pricing Audit (2026-12-09)');
+    expect(md).toContain('# OpenGen Provider Pricing Audit (2026-12-15)');
     expect(md).toContain('$0.235');
     expect(md).toContain('$0.299');
 
-    // 2. Redirect to non-allowlisted host fails closed as fetch-error
-    const redirectReport = await auditCatalogPricing({
+    // 2. Missing live tier (4K omitted from live table) reports parse-error instead of silently passing
+    const missingTierReport = await auditCatalogPricing({
       catalog: miniCatalog,
       providers: ['kling'],
       fetchImpl: async () =>
-        new Response(null, {
+        new Response(
+          '| Kling 4.0 | No Input Video | Per second | 1.0 Unit ($0.157) /s | 1.5 Units ($0.235) /s | - |\n' +
+            '| Kling 4.0 Flash | No Input Video | Per second | 0.6 Units ($0.094) /s | - | - |',
+          { status: 200, headers: { 'content-type': 'text/markdown' } },
+        ),
+    });
+    expect(missingTierReport.summary.errorRoutes).toBe(1);
+    expect(missingTierReport.findings).toContainEqual(
+      expect.objectContaining({
+        providerId: 'kling',
+        kind: 'parse-error',
+        tier: '4k',
+        liveValue: '(missing)',
+      }),
+    );
+
+    // 3. Redirect to non-allowlisted host fails closed and NEVER calls fetchImpl for the redirected host
+    const requestedUrls: string[] = [];
+    const redirectReport = await auditCatalogPricing({
+      catalog: miniCatalog,
+      providers: ['kling'],
+      fetchImpl: async (inputUrl) => {
+        requestedUrls.push(String(inputUrl));
+        return new Response(null, {
           status: 302,
           headers: { location: 'https://untrusted.example.com/pricing.md' },
-        }),
+        });
+      },
     });
+    expect(requestedUrls).toEqual(['https://kling.ai/document-api/pricing/base/video.md']);
     expect(redirectReport.summary.fetchErrors).toBe(1);
     expect(redirectReport.summary.errorRoutes).toBe(klingRoutes.length);
+
+    // 4. Streaming response exceeding 4 MiB aborts early while reading chunks without buffering full body
+    let chunksPulled = 0;
+    let streamCancelled = false;
+    let fetchCalls = 0;
+    const oversizedReport = await auditCatalogPricing({
+      catalog: miniCatalog,
+      providers: ['kling'],
+      fetchImpl: async () => {
+        fetchCalls += 1;
+        const chunk = new Uint8Array(1024 * 1024); // 1 MiB per chunk
+        const stream = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            chunksPulled += 1;
+            controller.enqueue(chunk);
+          },
+          cancel() {
+            streamCancelled = true;
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { 'content-type': 'text/markdown' },
+        });
+      },
+    });
+    expect(fetchCalls).toBe(1);
+    expect(streamCancelled).toBe(true);
+    expect(chunksPulled).toBeLessThanOrEqual(
+      Math.ceil(PRICING_AUDIT_LIMITS.maxResponseBytes / (1024 * 1024)) + 2,
+    );
+    expect(oversizedReport.summary.fetchErrors).toBe(1);
+    expect(oversizedReport.sources[0]?.error).toMatch(/exceeded max allowed size/i);
   });
 
-  it('verifies 2026-12-09 managed-billing updates across fal FLUX 3, HappyHorse 1.1, Seedream 5.5, and Replicate Wan 3.0', () => {
+  it('catches published quality drift, component-swapped token drift, OpenAI model-page errors, Runway detail drift, and fal token/empty-body failures', async () => {
+    // 1. xAI medium quality drift detected alongside fixed low-quality route.rates
+    const xaiRoute = catalog.routes.find(
+      (r) => r.id === 'xai-undisclosed/xai-grok-imagine-image-2.0',
+    )!;
+    const xaiDrift = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [xaiRoute] },
+      providers: ['xai'],
+      fetchImpl: async () =>
+        new Response(
+          '<table>' +
+            '<tr><td>grok-imagine-image-2.0</td><td>1K · Low</td><td>$0.04 / img</td></tr>' +
+            '<tr><td>1K · Medium</td><td>$0.09 / img</td></tr>' +
+            '<tr><td>1.5K · Low</td><td>$0.05 / img</td></tr>' +
+            '<tr><td>1.5K · Medium</td><td>$0.07 / img</td></tr>' +
+            '<tr><td>2K · Low</td><td>$0.06 / img</td></tr>' +
+            '<tr><td>2K · Medium</td><td>$0.08 / img</td></tr>' +
+            '</table>',
+          { status: 200, headers: { 'content-type': 'text/html' } },
+        ),
+    });
+    expect(xaiDrift.findings).toContainEqual(
+      expect.objectContaining({
+        kind: 'rate-drift',
+        tier: '1k/medium',
+        catalogValue: '$0.06',
+        liveValue: '$0.09',
+      }),
+    );
+
+    // 2. Google swapped component token rates (input vs text_output swapped) caught as token-rate-drift
+    const googleRoute = catalog.routes.find(
+      (r) => r.id === 'google-undisclosed/google-gemini-omni-1.2-flash',
+    )!;
+    const googleSwap = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [googleRoute] },
+      providers: ['google'],
+      fetchImpl: async () =>
+        new Response(
+          '## Gemini Omni 1.2 Flash {#gemini-omni-1.2-flash}\n' +
+            '<table><tr><td>Input price</td><td>Free</td><td>$9.00</td></tr>' +
+            '<tr><td>Output price</td><td>Free</td><td>$1.50 (text) $12.00 (video)</td></tr></table>\n',
+          { status: 200, headers: { 'content-type': 'text/markdown' } },
+        ),
+    });
+    expect(googleSwap.summary.driftCount).toBe(2);
+    expect(googleSwap.findings.map((f) => f.tier)).toContain('input');
+    expect(googleSwap.findings.map((f) => f.tier)).toContain('text_output');
+
+    // 3. OpenAI failed model-page fetch attaches fetch-error directly to the affected route
+    const openaiRoute = catalog.routes.find(
+      (r) => r.id === 'openai-undisclosed/openai-gpt-image-2',
+    )!;
+    const openaiErr = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [openaiRoute] },
+      providers: ['openai'],
+      fetchImpl: async (url) => {
+        if (String(url).endsWith('/models/gpt-image-2')) {
+          return new Response('Upstream error', { status: 500 });
+        }
+        return new Response(
+          '| Model | Modality | Input | Output | Cached |\n' +
+            '| --- | --- | --- | --- | --- |\n' +
+            '| gpt-image-2 | Image | $8.00 | $30.00 | $2.00 |\n' +
+            '| gpt-image-2 | Text | $5.00 | - | $1.25 |\n',
+          { status: 200, headers: { 'content-type': 'text/markdown' } },
+        );
+      },
+    });
+    expect(openaiErr.summary.errorRoutes).toBe(1);
+    expect(openaiErr.findings).toContainEqual(
+      expect.objectContaining({
+        routeId: openaiRoute.id,
+        kind: 'fetch-error',
+        sourceUrl: 'https://developers.openai.com/api/docs/models/gpt-image-2',
+      }),
+    );
+
+    // 4. Runway complex credit-table drift (gpt_image_2 -> 9999 credits) and unparseable credit rows both fail
+    const rwRoute = catalog.routes.find((r) => r.id === 'runway-undisclosed/openai-gpt-image-2')!;
+    const rwDrift = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [rwRoute] },
+      providers: ['runway'],
+      fetchImpl: async () =>
+        new Response(
+          '| `gpt_image_2` | See table below (2 to 9999 credits) |\n' +
+            '## GPT Image 2\n' +
+            '| Quality | 1K / 2K | 4K |\n| --- | --- | --- |\n' +
+            '| `low` | 9999 | 4 |\n| `medium` | 5 | 8 |\n| `high` | 15 | 22 |\n| `auto` | 15 | 22 |\n',
+          { status: 200, headers: { 'content-type': 'text/markdown' } },
+        ),
+    });
+    expect(rwDrift.summary.driftedRoutes).toBe(1);
+    expect(rwDrift.findings).toContainEqual(
+      expect.objectContaining({ kind: 'rate-drift', liveValue: '$99.99' }),
+    );
+
+    const rwUnparsed = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [rwRoute] },
+      providers: ['runway'],
+      fetchImpl: async () =>
+        new Response('| `gpt_image_2` | See table below (2 to 22 credits) |\n', {
+          status: 200,
+          headers: { 'content-type': 'text/markdown' },
+        }),
+    });
+    expect(rwUnparsed.summary.errorRoutes).toBe(1);
+    expect(rwUnparsed.findings[0]?.kind).toBe('parse-error');
+
+    // 5. fal token normalization strictly obeys denominator (10x hike $50/$80/$300 per 1M is NOT normalized away)
+    const tenX = extractDenominatedTokenRates(
+      'Text tokens (per 1M): $50.00 input. Image tokens (per 1M): $80.00 input, $300.00 output.',
+    );
+    expect(tenX.find((r) => r.component === 'image_output')?.usdPerMillion).toBe(300);
+
+    const falGptRoute = catalog.routes.find((r) => r.id === 'fal-undisclosed/openai-gpt-image-2')!;
+    const falTokenDrift = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [falGptRoute] },
+      providers: ['fal'],
+      fetchImpl: async () => {
+        const ov =
+          'Text tokens (per 1M): $50.00 input. Image tokens (per 1M): $80.00 input, $300.00 output.';
+        const rsc = `{"pricingInfoOverride":${JSON.stringify(ov)},"deprecated":false,"removed":false}`;
+        return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        });
+      },
+    });
+    expect(falTokenDrift.summary.driftedRoutes).toBe(1);
+    expect(falTokenDrift.findings.some((f) => f.kind === 'token-rate-drift')).toBe(true);
+
+    // 6. fal HTTP 200 without inline RSC pricing data fails as parse-error (never marked verified)
+    const falEmpty = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [falGptRoute] },
+      providers: ['fal'],
+      fetchImpl: async () =>
+        new Response('<html><body>Loading...</body></html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        }),
+    });
+    expect(falEmpty.summary.errorRoutes).toBe(1);
+    expect(falEmpty.summary.verifiedRoutes).toBe(0);
+    expect(falEmpty.findings[0]?.kind).toBe('parse-error');
+  });
+
+  it('keeps fal FLUX 3 Klein non-square aspect ratios and explicit sizes consistent without over-flooring settlements', () => {
+    const kleinRoute = catalog.routes.find((r) => r.id === 'fal-undisclosed/bfl-flux-3-klein')!;
+    const squareReq = parseGenerationRequest({
+      modelId: 'bfl/flux-3-klein',
+      operation: 'text-to-image',
+      routeId: kleinRoute.id,
+      billing: 'managed',
+      input: { prompt: 'Studio ceramic', resolution: '1K', aspectRatio: '1:1' },
+    });
+    const wideRatioReq = parseGenerationRequest({
+      modelId: 'bfl/flux-3-klein',
+      operation: 'text-to-image',
+      routeId: kleinRoute.id,
+      billing: 'managed',
+      input: { prompt: 'Studio ceramic', resolution: '1K', aspectRatio: '16:9' },
+    });
+    const wideSizeReq = parseGenerationRequest({
+      modelId: 'bfl/flux-3-klein',
+      operation: 'text-to-image',
+      routeId: kleinRoute.id,
+      billing: 'managed',
+      input: { prompt: 'Studio ceramic', size: { width: 1024, height: 576 } },
+    });
+
+    // Square 1K (1024x1024 = 1.05 MP) keeps exact $0.009 fixed tariff
+    expect(quote(squareReq, { executableRouteIds: [kleinRoute.id] }).reservationMicros).toBe(9_000);
+    expect(publishedTariffQuote(kleinRoute, squareReq)?.amountMicros).toBe(9_000);
+
+    // Non-square 1K 16:9 maps to 1024x576 (<= 768x768 area) = $0.008 in both aspectRatio and size forms,
+    // and publishedTariffQuote returns null so authoritative fal billing is never over-floored.
+    expect(quote(wideRatioReq, { executableRouteIds: [kleinRoute.id] }).reservationMicros).toBe(
+      8_000,
+    );
+    expect(quote(wideSizeReq, { executableRouteIds: [kleinRoute.id] }).reservationMicros).toBe(
+      8_000,
+    );
+    expect(publishedTariffQuote(kleinRoute, wideRatioReq)).toBeNull();
+    expect(publishedTariffQuote(kleinRoute, wideSizeReq)).toBeNull();
+  });
+
+  it('verifies managed-billing updates across fal FLUX 3, HappyHorse 1.1, Seedream 5.5, Grok 2.0 1.5K, and Replicate Wan 3.0', () => {
     const imgAsset = { url: 'https://example.com/in.png' };
     const vidAsset = { url: 'https://example.com/in.mp4' };
 
@@ -283,7 +616,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       ).reservationMicros,
     ).toBe(64_500);
 
-    // fal FLUX 3 Image & Klein: exact flat per-image tier pricing ($0.041–$0.607 & $0.009–$0.036)
+    // fal FLUX 3 Image: exact flat per-image tier pricing ($0.041–$0.607)
     const fluxImgRoute = catalog.routes.find((r) => r.id === 'fal-undisclosed/bfl-flux-3-image')!;
     expect(
       quote(
@@ -341,6 +674,22 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
         { executableRouteIds: [fluxVidRoute.id], inputMedia: { sourceVideoDurationSeconds: 5 } },
       ).reservationMicros,
     ).toBe(180_000);
+
+    // fal Grok Imagine Image 2.0: 1K exact fixed tariff ($0.04), 1.5K conservative 2K managed ceiling ($0.06)
+    const falGrokRoute = catalog.routes.find(
+      (r) => r.id === 'fal-undisclosed/xai-grok-imagine-image-2.0',
+    )!;
+    const grok15kReq = parseGenerationRequest({
+      modelId: 'xai/grok-imagine-image-2.0',
+      operation: 'text-to-image',
+      routeId: falGrokRoute.id,
+      billing: 'managed',
+      input: { prompt: 'Desert light', resolution: '1.5K' },
+    });
+    expect(quote(grok15kReq, { executableRouteIds: [falGrokRoute.id] }).reservationMicros).toBe(
+      60_000,
+    );
+    expect(publishedTariffQuote(falGrokRoute, grok15kReq)).toBeNull();
 
     // Replicate Wan 3.0 updated published rates ($0.05/$0.10/$0.20)
     const repWan = catalog.routes.find((r) => r.id === 'replicate-undisclosed/alibaba-wan-3.0')!;

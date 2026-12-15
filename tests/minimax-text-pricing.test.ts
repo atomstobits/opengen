@@ -41,7 +41,7 @@ describe('native MiniMax H3 text-only tariffs', () => {
     expect(result.candidates[0]).toMatchObject({
       estimatedCostMicros: cost,
       source: {
-        checkedAt: '2026-12-09',
+        checkedAt: '2026-12-15',
         url: 'https://platform.minimax.io/docs/pricing/overview#video',
       },
     });

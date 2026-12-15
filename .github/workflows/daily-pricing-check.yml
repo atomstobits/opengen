@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       provider:
-        description: 'Optional comma-separated provider filter (leave blank for all 12 providers)'
+        description: 'Optional comma-separated provider filter (leave blank for all providers)'
         required: false
         type: string
 permissions:
@@ -31,7 +31,7 @@ jobs:
         env:
           PROVIDER_FILTER: ${{ inputs.provider }}
         run: |
-          args=(--json "$RUNNER_TEMP/pricing-audit.json" --markdown "$RUNNER_TEMP/pricing-audit.md" --fail-on-drift)
+          args=(--json "$RUNNER_TEMP/pricing-audit.json" --markdown "$RUNNER_TEMP/pricing-audit.md" --fail-on-drift --fail-on-error)
           if [ -n "${PROVIDER_FILTER:-}" ]; then
             args+=(--provider "$PROVIDER_FILTER")
           fi
@@ -39,8 +39,15 @@ jobs:
           npm run pricing:audit -- "${args[@]}"
           rc=$?
           set -e
-          cat "$RUNNER_TEMP/pricing-audit.md" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "$RUNNER_TEMP/pricing-audit.md" ]; then
+            cat "$RUNNER_TEMP/pricing-audit.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          has_errors="false"
+          if [ -f "$RUNNER_TEMP/pricing-audit.json" ]; then
+            has_errors=$(node -e "const r = JSON.parse(require('node:fs').readFileSync(process.argv[1], 'utf8')); console.log(r.summary.errorRoutes > 0 || r.summary.fetchErrors > 0 ? 'true' : 'false');" "$RUNNER_TEMP/pricing-audit.json")
+          fi
           echo "exit_code=$rc" >> "$GITHUB_OUTPUT"
+          echo "has_errors=$has_errors" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -48,10 +55,10 @@ jobs:
           path: |
             ${{ runner.temp }}/pricing-audit.json
             ${{ runner.temp }}/pricing-audit.md
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 14
-      - name: Open or update pricing-drift issue when drift is detected
-        if: steps.audit.outputs.exit_code == '2'
+      - name: Open or update pricing-drift issue when unfiltered audit detects drift
+        if: steps.audit.outputs.exit_code == '2' && inputs.provider == ''
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -71,6 +78,6 @@ jobs:
           else
             gh issue create --repo "$REPO" --title "Daily pricing audit detected provider rate drift" --label pricing-drift --body-file "$body_file"
           fi
-      - name: Fail job if audit errored unexpectedly
-        if: steps.audit.outputs.exit_code != '0' && steps.audit.outputs.exit_code != '2'
+      - name: Fail job if audit errored or sources were unavailable
+        if: (steps.audit.outputs.exit_code != '0' && steps.audit.outputs.exit_code != '2') || steps.audit.outputs.has_errors == 'true'
         run: exit 1

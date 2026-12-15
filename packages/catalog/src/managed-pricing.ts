@@ -664,11 +664,10 @@ function minimaxVideoManagedQuote(
 
   // fal H3 Max / H3 Max Turbo: output can run ~0.7s longer than requested -> +1s ceiling on media/expanded modes.
   const isTurbo = route.modelId === 'fal/h3-max-turbo';
-  const r2vRates: Record<string, number> = { '480p': 50_000, '768p': 80_000, '1080p': 160_000 };
   const baseRates: Record<string, number> = isTurbo
     ? { '480p': 25_000, '768p': 40_000, '1080p': 80_000 }
-    : r2vRates;
-  const perSecond = input.operation === 'reference-to-video' ? r2vRates[res] : baseRates[res];
+    : { '480p': 50_000, '768p': 80_000, '1080p': 160_000 };
+  const perSecond = baseRates[res];
   if (!perSecond) return null;
 
   const billedDuration = dur.seconds + 1;
@@ -676,7 +675,7 @@ function minimaxVideoManagedQuote(
   if (input.operation === 'reference-to-video') {
     const estimatedRefTokens = imageCount * 2_048 + videoIn.totalSeconds * 1_024;
     const billableRefTokens = Math.max(0, estimatedRefTokens - 4_096);
-    const per1kMicros = isTurbo ? 16_000 : 20_000;
+    const per1kMicros = isTurbo ? 24_000 : 20_000;
     refTokenSurchargeMicros = Math.ceil((billableRefTokens * per1kMicros) / 1_000);
     if (imageCount === 0 && !videoIn.hasVideoInput) {
       // Auto-generated reference image ceiling (~$0.04) when refs omitted.
@@ -1253,10 +1252,17 @@ function xaiManagedQuote(
         : args.quality === 'auto'
           ? 'medium'
           : args.quality;
-    const table: Record<string, Record<string, number>> = {
-      low: { '1K': 40_000, '1.5K': 50_000, '2K': 60_000 },
-      medium: { '1K': 60_000, '1.5K': 70_000, '2K': 80_000 },
-    };
+    const table: Record<string, Record<string, number>> = isFal
+      ? {
+          // fal publishes 1K ($0.04/$0.06) and 2K ($0.06/$0.08) without a separate 1.5K line;
+          // reserve the conservative 2K ceiling for fal 1.5K and settle against authoritative fal billing.
+          low: { '1K': 40_000, '1.5K': 60_000, '2K': 60_000 },
+          medium: { '1K': 60_000, '1.5K': 80_000, '2K': 80_000 },
+        }
+      : {
+          low: { '1K': 40_000, '1.5K': 50_000, '2K': 60_000 },
+          medium: { '1K': 60_000, '1.5K': 70_000, '2K': 80_000 },
+        };
     const perImage = table[effectiveQuality]?.[tier];
     if (!perImage) return null;
     if (isDirect && tier === '1.5K') return null;
@@ -1360,6 +1366,13 @@ function falNonTokenManagedQuote(
     const tierRates: Record<string, number> = isKlein
       ? { '768SQ': 8_000, '1K': 9_000, '1.5K': 11_000, '2K': 14_000, '4K': 36_000 }
       : { '768SQ': 41_000, '1K': 48_000, '1.5K': 70_000, '2K': 100_000, '4K': 607_000 };
+    const pixelBuckets: ReadonlyArray<readonly [string, number]> = [
+      ['768SQ', 768 * 768],
+      ['1K', 1024 * 1024],
+      ['1.5K', 1536 * 1536],
+      ['2K', 2048 * 2048],
+      ['4K', 4096 * 4096],
+    ];
     let tier: string | null;
     if (
       isKlein &&
@@ -1372,18 +1385,38 @@ function falNonTokenManagedQuote(
     ) {
       // Adapter omits image_size for this shape; fal derives output dimensions from the reference image up to 4K.
       tier = '4K';
+    } else if (isKlein && !args.size) {
+      // Mirror fal-images.ts fluxKleinImageSize() so resolution+aspectRatio and equivalent explicit size
+      // always resolve to the exact same pixel bucket and tariff.
+      const resKey = (args.resolution ?? '1K').toUpperCase();
+      if (!['1K', '2K', '4K'].includes(resKey)) return null;
+      const ratioStr =
+        args.aspectRatio === undefined ||
+        args.aspectRatio === 'auto' ||
+        args.aspectRatio === 'source'
+          ? '1:1'
+          : args.aspectRatio;
+      const ratioPairs: Record<string, readonly [number, number]> = {
+        '21:9': [21, 9],
+        '16:9': [16, 9],
+        '4:3': [4, 3],
+        '3:2': [3, 2],
+        '1:1': [1, 1],
+        '2:3': [2, 3],
+        '3:4': [3, 4],
+        '9:16': [9, 16],
+      };
+      const pair = ratioPairs[ratioStr];
+      if (!pair) return null;
+      const [rw, rh] = pair;
+      const edge = resKey === '4K' ? 4096 : resKey === '2K' ? 2048 : 1024;
+      const width =
+        rw >= rh ? edge : Math.max(256, Math.min(4096, Math.round((edge * rw) / rh / 16) * 16));
+      const height =
+        rh >= rw ? edge : Math.max(256, Math.min(4096, Math.round((edge * rh) / rw / 16) * 16));
+      tier = sizeToPixelTier({ ...args, size: { width, height } }, pixelBuckets, '1K');
     } else {
-      tier = sizeToPixelTier(
-        args,
-        [
-          ['768SQ', 768 * 768],
-          ['1K', 1024 * 1024],
-          ['1.5K', 1536 * 1536],
-          ['2K', 2048 * 2048],
-          ['4K', 4096 * 4096],
-        ],
-        '1K',
-      );
+      tier = sizeToPixelTier(args, pixelBuckets, '1K');
     }
     const perImage = tier ? (tierRates[tier.toUpperCase()] ?? null) : null;
     if (!perImage) return null;
@@ -1391,7 +1424,7 @@ function falNonTokenManagedQuote(
       route,
       input,
       safeIntegerMicros(perImage * count),
-      `Published fal ${route.modelId} ${tier} tier tariff (${count} output image${count === 1 ? '' : 's'}; aspect ratio and reference images add no extra fee).`,
+      `Published fal ${route.modelId} ${tier} tier tariff (${count} output image${count === 1 ? '' : 's'}; reference images add no extra fee).`,
     );
   }
 
