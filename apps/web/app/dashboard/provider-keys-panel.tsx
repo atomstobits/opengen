@@ -44,6 +44,7 @@ const PROVIDER_MONOGRAMS: Record<string, string> = {
   pika: 'PK',
   xai: 'xA',
   bfl: 'BF',
+  elevenlabs: 'EL',
 };
 
 function monogramFor(providerId: string, name: string): string {

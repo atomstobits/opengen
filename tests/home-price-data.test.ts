@@ -84,7 +84,8 @@ it('includes all speech variants, honors input limits, and applies provider-spec
       .quotes.map(([i, price]) => [eleven.rates[i]!.provider, price]);
   expect(quote(1000)[0]).toEqual(['runway', 50000]);
   expect(quote(100)).toContainEqual(['runway', 10000]);
-  expect(quote(100)[0]).toEqual(['fal', 8000]);
+  expect(quote(100)[0]).toEqual(['elevenlabs', 8000]);
+  expect(quote(100)).toContainEqual(['fal', 8000]);
   const gpt = audio.find((m) => m.id === 'openai/gpt-4o-mini-tts')!;
   expect(gpt.presets[0]?.quotes).toEqual([[0, 250]]);
   expect(gpt.rates[0]).toMatchObject({ list: 250, approximate: true });

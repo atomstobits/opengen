@@ -1329,63 +1329,78 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
     },
     'elevenlabs/eleven-v4:text-to-speech': {
       title: 'Eleven v4 expressive launch voiceover',
-      settings: 'MP3 · Voice: Aria · Documented route',
+      settings: 'MP3 · Voice: George · Official route live-verified',
       input: {
         prompt:
-          '[excited] Compare Runway, fal, and Pika on the exact same Eleven v4 model before you synthesize your script.',
-        voice: 'Aria',
+          '[excited] Compare official ElevenLabs, Runway, fal, and Pika on the exact same Eleven v4 model before you synthesize your script.',
+        voice: 'George',
         outputFormat: 'mp3',
       },
       notes:
-        'Documented Eleven v4 preset comparing Runway ($0.05/1k), fal ($0.08/1k), and Pika ($0.084/1k).',
+        'Eleven v4 preset comparing live-verified official ElevenLabs ($0.08/1k) with documented Runway ($0.05/1k), fal ($0.08/1k), and Pika ($0.084/1k) routes.',
     },
     'elevenlabs/eleven-v4-turbo:text-to-speech': {
       title: 'Eleven v4 Turbo low-latency narration',
-      settings: 'MP3 · Voice: Aria · Documented route',
+      settings: 'MP3 · Voice: George · Official route live-verified',
       input: {
         prompt:
-          'Fast, expressive speech synthesis with transparent multi-aggregator pricing across Runway, fal, and Pika.',
-        voice: 'Aria',
+          'Fast, expressive speech synthesis with transparent multi-provider pricing across ElevenLabs, Runway, fal, and Pika.',
+        voice: 'George',
         outputFormat: 'mp3',
       },
       notes:
-        'Documented Eleven v4 Turbo preset comparing Runway ($0.03/1k), fal ($0.04/1k), and Pika ($0.042/1k).',
+        'Eleven v4 Turbo preset comparing live-verified official ElevenLabs ($0.04/1k) with documented Runway ($0.03/1k), fal ($0.04/1k), and Pika ($0.042/1k) routes.',
     },
     'elevenlabs/eleven-v3:text-to-speech': {
       title: 'Eleven v3 expressive tag narration',
-      settings: 'MP3 · Voice: Aria · Documented route',
+      settings: 'MP3 · Voice: George · Official route live-verified',
       input: {
         prompt:
           '[whispers] Pay close attention to the per-character spread across providers before launching your next campaign.',
-        voice: 'Aria',
+        voice: 'George',
         outputFormat: 'mp3',
       },
-      notes: 'Documented Eleven v3 preset comparing fal ($0.10/1k) and Runway ($0.20/1k).',
+      notes:
+        'Eleven v3 preset comparing live-verified official ElevenLabs ($0.08/1k) with documented fal ($0.10/1k) and Runway ($0.20/1k) routes.',
     },
     'elevenlabs/multilingual-v2:text-to-speech': {
       title: 'Eleven Multilingual v2 global narrator',
-      settings: 'MP3 · Voice: Aria · Speed 1.0× · Documented route',
+      settings: 'MP3 · Voice: George · Speed 1.0× · Official route live-verified',
       input: {
         prompt:
-          'Consistent, lifelike narration across global launches with clear published pricing from fal, Pika, and Runway.',
-        voice: 'Aria',
+          'Consistent, lifelike narration across global launches with clear published pricing from ElevenLabs, fal, Pika, and Runway.',
+        voice: 'George',
         speed: 1,
         outputFormat: 'mp3',
       },
       notes:
-        'Documented Eleven Multilingual v2 preset comparing fal ($0.10/1k), Pika ($0.105/1k), and Runway ($0.20/1k).',
+        'Eleven Multilingual v2 preset comparing live-verified official ElevenLabs ($0.08/1k) with documented fal ($0.10/1k), Pika ($0.105/1k), and Runway ($0.20/1k) routes.',
     },
     'elevenlabs/turbo-v2.5:text-to-speech': {
       title: 'Eleven Turbo v2.5 rapid voice read',
-      settings: 'MP3 · Voice: Aria · Speed 1.0× · Documented route',
+      settings: 'MP3 · Voice: George · Speed 1.0× · Official route live-verified',
       input: {
         prompt:
           'Low-latency speech synthesis ready for quick voice previews and real-time voice prompts.',
-        voice: 'Aria',
+        voice: 'George',
         speed: 1,
         outputFormat: 'mp3',
       },
-      notes: 'Documented Eleven Turbo v2.5 preset comparing fal ($0.05/1k) and Pika ($0.053/1k).',
+      notes:
+        'Eleven Turbo v2.5 preset comparing live-verified official ElevenLabs ($0.04/1k) with documented fal ($0.05/1k) and Pika ($0.053/1k) routes.',
+    },
+    'elevenlabs/flash-v2.5:text-to-speech': {
+      title: 'Eleven Flash v2.5 ultra-low-latency voice',
+      settings: 'MP3 · Voice: George · Speed 1.0× · Live-verified route',
+      input: {
+        prompt:
+          'Ultra-low-latency conversational speech synthesis built for real-time voice agents and instant audio previews.',
+        voice: 'George',
+        speed: 1,
+        outputFormat: 'mp3',
+      },
+      notes:
+        'Live-verified official ElevenLabs Flash v2.5 preset ($0.04/1k; up to 40,000 characters per request).',
     },
   };
 

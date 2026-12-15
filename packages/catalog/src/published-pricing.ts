@@ -12,6 +12,8 @@ const happyWanCheckedAt = '2026-12-07';
 const nanoBanana3CheckedAt = '2026-12-09';
 const ttsCatalogCheckedAt = '2026-12-09';
 const seedAudioCheckedAt = '2026-12-11';
+const elevenLabsCheckedAt = '2026-12-14';
+const elevenLabsPricing = 'https://elevenlabs.io/pricing/api';
 const regionUnknown = 'No region-specific tariff or inference/storage residency was verified.';
 const tariff = (
   summary: string,
@@ -3552,6 +3554,102 @@ const published: Record<string, PublishedPricing> = {
         operation: 'text-to-speech',
         unit: 'character-1k',
         usdMicros: 53_000,
+      },
+    ],
+  ),
+  'elevenlabs-undisclosed|elevenlabs/eleven-v4': tariff(
+    '$0.08 / 1,000 characters ($80.00 / 1M characters; 1 credit/character).',
+    elevenLabsPricing,
+    [
+      'Published ElevenLabs API (ElevenAPI) list tariff for Eleven v4 ($0.08 per 1,000 characters; up to 10,000 characters per request). Verified MP3 delivery settles at the published character tariff while supplier-invoice reconciliation remains independent.',
+    ],
+    elevenLabsCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 80_000,
+      },
+    ],
+  ),
+  'elevenlabs-undisclosed|elevenlabs/eleven-v4-turbo': tariff(
+    '$0.04 / 1,000 characters ($40.00 / 1M characters; 0.5 credits/character).',
+    elevenLabsPricing,
+    [
+      'Published ElevenLabs API (ElevenAPI) list tariff for Eleven v4 Turbo ($0.04 per 1,000 characters; up to 10,000 characters per request). Verified MP3 delivery settles at the published character tariff while supplier-invoice reconciliation remains independent.',
+    ],
+    elevenLabsCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 40_000,
+      },
+    ],
+  ),
+  'elevenlabs-undisclosed|elevenlabs/eleven-v3': tariff(
+    '$0.08 / 1,000 characters ($80.00 / 1M characters; 1 credit/character).',
+    elevenLabsPricing,
+    [
+      'Published ElevenLabs API (ElevenAPI) list tariff for Eleven v3 ($0.08 per 1,000 characters; up to 5,000 characters per request). Verified MP3 delivery settles at the published character tariff while supplier-invoice reconciliation remains independent.',
+    ],
+    elevenLabsCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 80_000,
+      },
+    ],
+  ),
+  'elevenlabs-undisclosed|elevenlabs/multilingual-v2': tariff(
+    '$0.08 / 1,000 characters ($80.00 / 1M characters; 1 credit/character).',
+    elevenLabsPricing,
+    [
+      'Published ElevenLabs API (ElevenAPI) list tariff for Eleven Multilingual v2 ($0.08 per 1,000 characters; up to 10,000 characters per request). Verified MP3 delivery settles at the published character tariff while supplier-invoice reconciliation remains independent.',
+    ],
+    elevenLabsCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 80_000,
+      },
+    ],
+  ),
+  'elevenlabs-undisclosed|elevenlabs/turbo-v2.5': tariff(
+    '$0.04 / 1,000 characters ($40.00 / 1M characters; 0.5 credits/character).',
+    elevenLabsPricing,
+    [
+      'Published ElevenLabs API (ElevenAPI) list tariff for Eleven Turbo v2.5 ($0.04 per 1,000 characters; up to 40,000 characters per request). Verified MP3 delivery settles at the published character tariff while supplier-invoice reconciliation remains independent.',
+    ],
+    elevenLabsCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 40_000,
+      },
+    ],
+  ),
+  'elevenlabs-undisclosed|elevenlabs/flash-v2.5': tariff(
+    '$0.04 / 1,000 characters ($40.00 / 1M characters; 0.5 credits/character).',
+    elevenLabsPricing,
+    [
+      'Published ElevenLabs API (ElevenAPI) list tariff for Eleven Flash v2.5 ($0.04 per 1,000 characters; up to 40,000 characters per request). Verified MP3 delivery settles at the published character tariff while supplier-invoice reconciliation remains independent.',
+    ],
+    elevenLabsCheckedAt,
+    [
+      {
+        resolution: '',
+        operation: 'text-to-speech',
+        unit: 'character-1k',
+        usdMicros: 40_000,
       },
     ],
   ),

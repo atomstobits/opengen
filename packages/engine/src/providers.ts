@@ -37,6 +37,7 @@ import { createRunwayAdapter } from './runway.js';
 import { createPikaAdapter } from './pika.js';
 import { createKlingAdapter } from './kling.js';
 import { createBflAdapter } from './bfl.js';
+import { createElevenLabsAdapter, isElevenLabsTtsModel } from './elevenlabs.js';
 
 export {
   createAlibabaTtsAdapter,
@@ -67,6 +68,8 @@ export {
   createPikaAdapter,
   createKlingAdapter,
   createBflAdapter,
+  createElevenLabsAdapter,
+  isElevenLabsTtsModel,
 };
 export { openAIImageSize, type StoreProviderImage, type StoreProviderOutput } from './openai.js';
 
@@ -212,5 +215,6 @@ export function createDefaultAdapters(
     createPikaAdapter(options),
     createKlingAdapter(options),
     createBflAdapter(options),
+    createElevenLabsAdapter(options),
   ];
 }
