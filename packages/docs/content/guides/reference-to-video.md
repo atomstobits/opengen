@@ -17,7 +17,7 @@ agentPrompt: |
 keywords: [reference-to-video API, consistent video, HappyHorse 1.1, Kling 4.0, OpenGen]
 schemaType: HowTo
 supportedOperation: reference-to-video
-reviewedAt: 2026-12-08
+reviewedAt: 2026-12-14
 mcpTopic: generation
 ---
 
@@ -30,7 +30,7 @@ Every model exposes its own `generationProfiles` schema with distinct reference 
 - [HappyWan](/alibaba/happy-wan) (`alibaba/happy-wan` and `alibaba/happy-wan-prime`): documented across Singapore and Virginia Alibaba Model Studio deployments plus fal (standard) and Pika (standard and Prime), supporting up to `70` multimodal references (`50` images, `10` videos, `10` audio clips), `2`–`45` seconds (or `"auto"`), `480p`/`720p`/`1080p`, and switchable native audio.
 - [HappyHorse 1.1](/alibaba/happy-horse-1.1) (`alibaba/happy-horse-1.1`): active official routes across Alibaba Model Studio Singapore (`alibaba-model-studio-ap-southeast-1/alibaba-happy-horse-1.1`), Tokyo (`ap-northeast-1`), and Virginia (`us-east-1`)—each live-verified for `text-to-video` at `480p` / `3s`, while `reference-to-video` remains `documented`. Supports up to `9` image references, `3`–`15` seconds, `480p`/`720p`/`1080p`, and always-on synchronized audio.
 - [Kling 4.0](/kling/kling-4.0) (`kling/kling-4.0`): active official route on `kling-ap-southeast-1/kling-kling-4.0` (live-verified for `text-to-video` at `720p` / `3s`; `reference-to-video` remains `documented`), supporting up to `10` images, `5` videos, and `3` audio clips (`15` total) plus structured `elements` (`id`, `description`, `images` or `video`, optional `voice`).
-- [Seedance 2.5](/bytedance/seedance-2.5) (`bytedance/seedance-2.5`): up to `30` images, `10` videos, and `10` audio clips (`50` combined), `4`–`30` seconds, `480p`–`1080p`.
+- [Seedance 2.5](/bytedance/seedance-2.5) (`bytedance/seedance-2.5`, `bytedance/seedance-2.5-flash`): executable across BytePlus ModelArk, fal, Pika, and Runway routes (plus Replicate on `bytedance/seedance-2.5`); up to `30` images, `10` videos, and `10` audio clips (`50` combined; `10`/`5`/`5` and `20` combined on Flash), `4`–`30` seconds (or `"auto"`), `480p`–`1080p` (`480p`/`720p` on Flash).
 - [Wan 3.0](/alibaba/wan-3.0) (`alibaba/wan-3.0`): active Singapore route `alibaba/ap-southeast-1/wan-3.0` (live-verified for `text-to-video` and `image-to-video` at `480p` / `2s`; `reference-to-video` remains `documented`), up to `10` images, `5` videos, `5` audio clips, and `1` document reference.
 
 ```bash tab="cURL"

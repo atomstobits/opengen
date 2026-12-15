@@ -17,7 +17,7 @@ agentPrompt: |
 keywords: [text-to-video API, AI video API, Wan 3.0, Kling 4.0, FLUX 3 Video, OpenGen]
 schemaType: HowTo
 supportedOperation: text-to-video
-reviewedAt: 2026-12-08
+reviewedAt: 2026-12-14
 mcpTopic: generation
 ---
 
@@ -44,7 +44,7 @@ Verification scope and route highlights:
 - [Wan 3.0](/alibaba/wan-3.0) (`alibaba/wan-3.0`): official Singapore route `alibaba/ap-southeast-1/wan-3.0` is live-verified for `text-to-video` and `image-to-video` at `480p` / `2s` (higher resolutions and longer durations remain documented), supporting `480p`/`720p`/`1080p`, `2`–`30` seconds (or `"auto"`), switchable audio, and published per-second tariffs of `$0.05/s` at `480p`, `$0.10/s` at `720p`, and `$0.20/s` at `1080p`.
 - [Kling 4.0](/kling/kling-4.0) (`kling/kling-4.0`): live-verified for `text-to-video` at `720p` / `3s` on `kling-ap-southeast-1/kling-kling-4.0` and `runway-undisclosed/kling-kling-4.0` (other resolutions and durations remain documented), supporting `720p`/`1080p`/`4K`, `3`–`30` seconds, always-on native audio, and multi-shot `shots` arrays.
 - [FLUX 3 Video](/bfl/flux-3-video) (`bfl/flux-3-video`): live-verified for `text-to-video` at `720p` / `5s` on `bfl-undisclosed/bfl-flux-3-video` (higher resolutions and other durations remain documented), supporting `720p`–`2160p`, `5`–`20` seconds (or `"auto"`), and switchable audio.
-- [Seedance 2.5](/bytedance/seedance-2.5) (`bytedance/seedance-2.5`): `480p`–`1080p`, `4`–`30` seconds, with optional `draft` preview mode (`480p` with `audio: false`) and `codec`/`bitrateMode` controls on compatible routes.
+- [Seedance 2.5](/bytedance/seedance-2.5) (`bytedance/seedance-2.5`, `bytedance/seedance-2.5-flash`): executable across BytePlus ModelArk, fal, Pika, Runway, and Replicate routes (`480p`–`1080p` on 2.5; `480p`/`720p` on Flash; `4`–`30` seconds or `"auto"`), with `draft` preview + `draftJobId` finalization on fal, Pika, and Runway, plus route-specific `codec`/`bitrateMode`/`watermark` controls.
 
 ```bash tab="cURL"
 # List text-to-video models (filter by region or collection if needed)

@@ -248,6 +248,9 @@ function isGoogleOmni(modelId: string): boolean {
 function isHappyWan(modelId: string): boolean {
   return modelId === 'alibaba/happy-wan' || modelId === 'alibaba/happy-wan-prime';
 }
+function isSeedance25(modelId: string): boolean {
+  return modelId === 'bytedance/seedance-2.5' || modelId === 'bytedance/seedance-2.5-flash';
+}
 function operationDefinition(
   modelId: string,
   operation: Operation,
@@ -274,7 +277,7 @@ function operationDefinition(
     capabilities.aspectRatios = capabilities.aspectRatios.filter((ratio) => ratio !== 'auto');
   if (
     operation === 'image-to-video' &&
-    (modelId.startsWith('bytedance/seedance-') ||
+    ((modelId.startsWith('bytedance/seedance-') && !isSeedance25(modelId)) ||
       modelId.startsWith('kling/kling-4.0') ||
       modelId === 'alibaba/happy-horse-1.1' ||
       modelId.startsWith('minimax/h3') ||
@@ -316,6 +319,15 @@ function operationDefinition(
     };
     capabilities.references.totalMaximum = 69;
   }
+  if (isSeedance25(modelId) && (operation === 'video-edit' || operation === 'video-extend')) {
+    const isFlash = modelId === 'bytedance/seedance-2.5-flash';
+    capabilities.aspectRatios = ['source', 'auto'];
+    capabilities.references.maximum = {
+      ...capabilities.references.maximum,
+      video: isFlash ? 4 : 9,
+    };
+    capabilities.references.totalMaximum = isFlash ? 19 : 49;
+  }
   const isNanoBanana3Upscale = modelId === 'google/nano-banana-3' && operation === 'image-upscale';
   if (isNanoBanana3Upscale) {
     capabilities.resolutions = ['2K', '4K', '8K'];
@@ -346,7 +358,8 @@ function operationDefinition(
   if (
     (modelId === 'xai/grok-imagine-video' ||
       modelId === 'bfl/flux-3-video' ||
-      isHappyWan(modelId)) &&
+      isHappyWan(modelId) ||
+      isSeedance25(modelId)) &&
     operation === 'video-edit'
   )
     forbidden.add('duration');
@@ -384,6 +397,8 @@ function operationDefinition(
       );
   const omniVideoEdit = isGoogleOmni(modelId) && operation === 'video-edit';
   const xaiVideoEdit = modelId === 'xai/grok-imagine-video' && operation === 'video-edit';
+  const seedance25VideoTransform =
+    isSeedance25(modelId) && (operation === 'video-edit' || operation === 'video-extend');
   const specializedOp =
     operation === 'text-to-speech' ||
     operation === 'image-upscale' ||
@@ -398,13 +413,14 @@ function operationDefinition(
     promptRequired:
       ['text-to-image', 'text-to-video', 'image-edit', 'text-to-speech'].includes(operation) ||
       (operation === 'video-edit' &&
-        (modelId === 'bfl/flux-3-video' || modelId.startsWith('kling/kling-4.0'))),
+        (modelId === 'bfl/flux-3-video' || modelId.startsWith('kling/kling-4.0'))) ||
+      (isSeedance25(modelId) && (operation === 'video-edit' || operation === 'video-extend')),
     defaults: isNanoBanana3Upscale
       ? { resolution: '2K' }
       : specializedOp
         ? structuredClone(model.defaults)
         : {
-            ...(forbidden.has('resolution') || xaiVideoEdit
+            ...(forbidden.has('resolution') || xaiVideoEdit || seedance25VideoTransform
               ? {}
               : { resolution: model.defaults.resolution }),
             ...(video && !forbidden.has('duration') && !omniVideoEdit ? { duration: 5 } : {}),
@@ -465,7 +481,13 @@ function inputIssues(
         `${key} is not a supported argument for this exact model.`,
       );
   const refs = args.references ?? [];
-  if (definition.promptRequired && !args.prompt?.trim())
+  const draftFinalizationPromptExempt =
+    request.modelId === 'bytedance/seedance-2.5' &&
+    Boolean(args.draftJobId) &&
+    (request.operation === 'text-to-video' ||
+      request.operation === 'video-edit' ||
+      request.operation === 'video-extend');
+  if (definition.promptRequired && !draftFinalizationPromptExempt && !args.prompt?.trim())
     issue('required_argument', 'prompt', 'This model/operation requires a nonempty prompt.');
   if (args.prompt && definition.promptMaximum !== null) {
     const promptLength =
@@ -813,6 +835,19 @@ function inputIssues(
         'required_argument',
         'sourceVideo',
         'HappyWan video editing/extension requires input.sourceVideo.',
+      );
+  } else if (isSeedance25(request.modelId)) {
+    if (request.previousJobId)
+      issue(
+        'unsupported_argument',
+        'previousJobId',
+        'Seedance 2.5 requires an explicit input.sourceVideo asset rather than previousJobId.',
+      );
+    if (!args.sourceVideo && !(request.modelId === 'bytedance/seedance-2.5' && args.draftJobId))
+      issue(
+        'required_argument',
+        'sourceVideo',
+        'Seedance 2.5 video editing/extension requires input.sourceVideo.',
       );
   } else if (!args.sourceVideo && !request.previousJobId)
     issue(
@@ -1285,7 +1320,13 @@ export function getGenerationSchema(
       },
     ]),
   );
-  const required = definition.promptRequired ? ['prompt'] : [];
+  const supportsDraftJobContinuation =
+    modelId === 'bytedance/seedance-2.5' && keys.has('draftJobId');
+  const conditionalDraftPrompt =
+    supportsDraftJobContinuation &&
+    definition.promptRequired &&
+    (operation === 'text-to-video' || operation === 'video-edit' || operation === 'video-extend');
+  const required = definition.promptRequired && !conditionalDraftPrompt ? ['prompt'] : [];
   const nonempty = (field: 'references' | 'elements' | 'keyframes') => ({
     required: [field],
     properties: { [field]: { minItems: 1 } },
@@ -1299,8 +1340,21 @@ export function getGenerationSchema(
     { not: { required: ['size', 'resolution'] } },
     { not: { required: ['size', 'aspectRatio'] } },
   ];
-  if (definition.promptRequired)
+  if (conditionalDraftPrompt) {
+    allOf.push({
+      anyOf: [
+        {
+          required: ['prompt'],
+          properties: {
+            prompt: { minLength: 1, pattern: /\S/.source },
+          },
+        },
+        { required: ['draftJobId'] },
+      ],
+    });
+  } else if (definition.promptRequired) {
     properties.prompt = { ...properties.prompt, minLength: 1, pattern: /\S/.source };
+  }
   if (properties.aspectRatio && caps.aspectRatios.length)
     properties.aspectRatio = { ...properties.aspectRatio, enum: caps.aspectRatios };
   if (properties.promptExpansion) {
@@ -1409,8 +1463,6 @@ export function getGenerationSchema(
           }),
     };
   }
-  const supportsDraftJobContinuation =
-    modelId === 'bytedance/seedance-2.5' && keys.has('draftJobId');
   if (supportsDraftJobContinuation) {
     const immutableWhenFinalizing = [
       'draft',
@@ -1474,6 +1526,15 @@ export function getGenerationSchema(
   if (isHappyWan(modelId) && (operation === 'video-edit' || operation === 'video-extend')) {
     required.push('sourceVideo');
   }
+  if (isSeedance25(modelId) && (operation === 'video-edit' || operation === 'video-extend')) {
+    if (supportsDraftJobContinuation) {
+      allOf.push({
+        anyOf: [{ required: ['sourceVideo'] }, { required: ['draftJobId'] }],
+      });
+    } else {
+      required.push('sourceVideo');
+    }
+  }
   if (keys.has('mask'))
     allOf.push({
       if: { required: ['mask'] },
@@ -1502,7 +1563,11 @@ export function getGenerationSchema(
           ? [
               isHappyWan(modelId)
                 ? 'HappyWan video editing and extension require an explicit input.sourceVideo asset; previousJobId continuation is not supported.'
-                : 'This schema describes input arguments only. The full request requires input.sourceVideo or an owned top-level previousJobId; continuation ownership, model and original deployment are checked by the executor.',
+                : isSeedance25(modelId)
+                  ? supportsDraftJobContinuation
+                    ? 'Seedance 2.5 video editing and extension require input.sourceVideo or an owned input.draftJobId; previousJobId continuation is not supported.'
+                    : 'Seedance 2.5 Flash video editing and extension require an explicit input.sourceVideo asset; previousJobId continuation is not supported.'
+                  : 'This schema describes input arguments only. The full request requires input.sourceVideo or an owned top-level previousJobId; continuation ownership, model and original deployment are checked by the executor.',
             ]
           : []),
         ...(caps.aspectRatios.includes('source')
@@ -1542,11 +1607,26 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
     });
   const args = request.input;
   const allowedResolutions = routeResolutionsForOperation(route, request.operation);
-  if (args.resolution && !allowedResolutions.includes(args.resolution))
+  const runwaySeedanceVideoTransform =
+    isSeedance25(request.modelId) &&
+    route.adapter === 'runway' &&
+    (request.operation === 'video-edit' || request.operation === 'video-extend');
+  const runwaySeedanceDraftResAllowed =
+    runwaySeedanceVideoTransform &&
+    request.modelId === 'bytedance/seedance-2.5' &&
+    ((args.draft === true && args.resolution === '480p') ||
+      (Boolean(args.draftJobId) && args.resolution === '1080p'));
+  if (
+    args.resolution &&
+    !allowedResolutions.includes(args.resolution) &&
+    !runwaySeedanceDraftResAllowed
+  )
     issues.push({
       code: 'unsupported_resolution',
       field: 'input.resolution',
-      message: 'The route does not support the requested resolution.',
+      message: runwaySeedanceVideoTransform
+        ? 'Runway Seedance 2.5 video-edit and video-extend derive output resolution from the source video; omit resolution (or use draft: true at 480p on Seedance 2.5), or route via Pika to select an output resolution.'
+        : 'The route does not support the requested resolution.',
       received: args.resolution,
       limit: allowedResolutions.join(','),
     });
@@ -1579,6 +1659,160 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
       field: 'input.references',
       message: 'This provider prohibits combining strict frames with references.',
     });
+  if (isSeedance25(request.modelId) && route.adapter === 'pika') {
+    if (args.codec !== undefined)
+      issues.push({
+        code: 'unsupported_argument',
+        field: 'input.codec',
+        message: 'Pika Seedance 2.5 does not support codec selection.',
+      });
+    if (!args.draftJobId) {
+      if (!(args.prompt ?? '').trim())
+        issues.push({
+          code: 'required_argument',
+          field: 'input.prompt',
+          message: 'Pika Seedance 2.5 requires a non-empty prompt.',
+        });
+      if ((args.prompt ?? '').length > 30_000)
+        issues.push({
+          code: 'invalid_value',
+          field: 'input.prompt',
+          message: 'Pika Seedance 2.5 limits prompts to 30,000 characters.',
+          limit: 30_000,
+          received: (args.prompt ?? '').length,
+        });
+    }
+    if (args.seed !== undefined && (args.seed < 0 || args.seed > 2_147_483_647))
+      issues.push({
+        code: 'invalid_value',
+        field: 'input.seed',
+        message: 'Pika Seedance 2.5 seed must be an integer from 0 through 2,147,483,647.',
+        limit: '0..2147483647',
+        received: args.seed,
+      });
+    if (args.outputFormat !== undefined && args.outputFormat !== 'mp4')
+      issues.push({
+        code: 'invalid_value',
+        field: 'input.outputFormat',
+        message: 'Pika Seedance 2.5 outputs MP4.',
+        limit: 'mp4',
+        received: args.outputFormat,
+      });
+    if (
+      request.operation === 'image-to-video' &&
+      !args.draftJobId &&
+      args.aspectRatio &&
+      args.aspectRatio !== 'source' &&
+      args.aspectRatio !== 'auto'
+    )
+      issues.push({
+        code: 'invalid_value',
+        field: 'input.aspectRatio',
+        message: 'Pika Seedance 2.5 image-to-video preserves source aspect ratio.',
+        limit: 'source|auto',
+        received: args.aspectRatio,
+      });
+    if (request.operation === 'video-extend' && !args.draftJobId && args.duration === 'auto')
+      issues.push({
+        code: 'unsupported_duration',
+        field: 'input.duration',
+        message:
+          'Pika Seedance 2.5 video-extend requires an explicit integer duration from 4 through 30 seconds rather than auto.',
+        limit: '4..30',
+        received: args.duration,
+      });
+    if (args.count !== undefined && args.count !== 1)
+      issues.push({
+        code: 'invalid_value',
+        field: 'input.count',
+        message: 'Pika Seedance 2.5 returns one video per job.',
+        limit: 1,
+        received: args.count,
+      });
+  }
+  if (
+    isSeedance25(request.modelId) &&
+    request.operation === 'image-to-video' &&
+    (route.adapter === 'byteplus' || route.adapter === 'fal' || route.adapter === 'replicate') &&
+    args.aspectRatio &&
+    args.aspectRatio !== 'source'
+  ) {
+    issues.push({
+      code: 'unsupported_aspect_ratio',
+      field: 'input.aspectRatio',
+      message: `${route.adapter} Seedance 2.5 image-to-video preserves source aspect ratio; use aspectRatio "source".`,
+      limit: 'source',
+      received: args.aspectRatio,
+    });
+  }
+  if (isSeedance25(request.modelId) && route.adapter === 'runway') {
+    for (const field of ['codec', 'bitrateMode', 'watermark'] as const) {
+      if (args[field] !== undefined)
+        issues.push({
+          code: 'unsupported_argument',
+          field: `input.${field}`,
+          message: `Runway Seedance 2.5 does not support ${field}.`,
+        });
+    }
+    if (
+      !args.draftJobId &&
+      request.operation === 'image-to-video' &&
+      (!args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto')
+    )
+      issues.push({
+        code: 'unsupported_aspect_ratio',
+        field: 'input.aspectRatio',
+        message:
+          'Runway Seedance 2.5 image-to-video requires an explicit aspectRatio (21:9, 16:9, 4:3, 1:1, 3:4, or 9:16) and cannot preserve arbitrary source framing.',
+        limit: '21:9,16:9,4:3,1:1,3:4,9:16',
+        received: args.aspectRatio ?? 'source',
+      });
+    if (
+      !args.draftJobId &&
+      (request.operation === 'text-to-video' || request.operation === 'reference-to-video') &&
+      args.aspectRatio === 'auto'
+    )
+      issues.push({
+        code: 'unsupported_aspect_ratio',
+        field: 'input.aspectRatio',
+        message:
+          'Runway Seedance 2.5 requires an explicit aspectRatio (21:9, 16:9, 4:3, 1:1, 3:4, or 9:16) rather than auto.',
+        limit: '21:9,16:9,4:3,1:1,3:4,9:16',
+        received: args.aspectRatio,
+      });
+    if ((args.prompt ?? '').length > 15_000)
+      issues.push({
+        code: 'invalid_value',
+        field: 'input.prompt',
+        message: 'Runway Seedance 2.5 limits prompts to 15,000 characters.',
+        limit: 15_000,
+        received: (args.prompt ?? '').length,
+      });
+    if (args.seed !== undefined && (args.seed < 0 || args.seed > 4_294_967_295))
+      issues.push({
+        code: 'invalid_value',
+        field: 'input.seed',
+        message: 'Runway Seedance 2.5 seed must be an integer from 0 through 4,294,967,295.',
+        limit: '0..4294967295',
+        received: args.seed,
+      });
+    if (args.outputFormat !== undefined && args.outputFormat !== 'mp4')
+      issues.push({
+        code: 'invalid_value',
+        field: 'input.outputFormat',
+        message: 'Runway Seedance 2.5 outputs MP4.',
+        limit: 'mp4',
+        received: args.outputFormat,
+      });
+    if (args.count !== undefined && args.count !== 1)
+      issues.push({
+        code: 'invalid_value',
+        field: 'input.count',
+        message: 'Runway Seedance 2.5 returns one video per job.',
+        limit: 1,
+        received: args.count,
+      });
+  }
   if (isHappyWan(request.modelId) && (route.adapter === 'fal' || route.adapter === 'pika')) {
     if (!(args.prompt ?? '').trim())
       issues.push({

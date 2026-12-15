@@ -8,10 +8,22 @@ import {
 export interface InputMediaHints {
   /** Container-probed duration of `input.sourceVideo` in seconds (rounded up conservatively). */
   sourceVideoDurationSeconds?: number | null;
+  /** Container-probed pixel dimensions of `input.sourceVideo` (width × height). */
+  sourceVideoDimensions?: { width: number; height: number } | null;
   /** Container-probed durations of video entries in `input.references` in reference order. */
   referenceVideoDurationsSeconds?: Array<number | null>;
   /** Container-probed durations of video entries in `input.elements` in element order. */
   elementVideoDurationsSeconds?: Array<number | null>;
+  /** Resolved billable output duration (seconds) of the owned source draft (`input.draftJobId`) or finalized delivery. */
+  draftOutputDurationSeconds?: number | null;
+  /** Resolved exact measured inherited input-video seconds from the owned source draft (`input.draftJobId`, unpadded). */
+  draftInputVideoSeconds?: number | null;
+  /** Conservative padded/bounded inherited input-video seconds for draft finalization admission holds. */
+  draftInputVideoReservationSeconds?: number | null;
+  /** Container-probed pixel dimensions of the delivered output video (for source-derived resolution settlement). */
+  deliveredOutputVideoDimensions?: { width: number; height: number } | null;
+  /** Container-probed duration of the delivered output video in seconds (for auto/edit settlement). */
+  deliveredOutputDurationSeconds?: number | null;
 }
 
 export interface BoundedTokenEstimate {
@@ -395,6 +407,40 @@ function byteplusNanoPerToken(
     default:
       return null;
   }
+}
+
+function pikaSeedanceSpec(
+  upstreamModelId: string,
+  resolution: '480p' | '720p' | '1080p' | '4k',
+  hasVideoInput: boolean,
+): { nanoPerToken: bigint; maxDuration: number; minDuration: number; is1x: boolean } | null {
+  if (
+    upstreamModelId === 'bytedance/seedance-2.5' ||
+    upstreamModelId.startsWith('bytedance/seedance-2.5/')
+  ) {
+    if (resolution === '4k') return null;
+    // Live Pika Seedance 2.5 token tariff (2026-12-14):
+    // $10.70/1M at 480p/720p, $11.70/1M at 1080p; with video input: $6.40/1M at 480p/720p, $7.00/1M at 1080p.
+    const nano =
+      resolution === '1080p'
+        ? hasVideoInput
+          ? 7_000n
+          : 11_700n
+        : hasVideoInput
+          ? 6_400n
+          : 10_700n;
+    return { nanoPerToken: nano, maxDuration: 30, minDuration: 4, is1x: false };
+  }
+  if (
+    upstreamModelId === 'bytedance/seedance-2.5-flash' ||
+    upstreamModelId.startsWith('bytedance/seedance-2.5-flash/')
+  ) {
+    if (resolution !== '480p' && resolution !== '720p') return null;
+    // Live Pika Seedance 2.5 Flash token tariff (2026-12-14): $7.00/1M ($4.30/1M with video input).
+    const nano = hasVideoInput ? 4_300n : 7_000n;
+    return { nanoPerToken: nano, maxDuration: 30, minDuration: 4, is1x: false };
+  }
+  return null;
 }
 
 function falSeedanceSpec(
@@ -1320,21 +1366,35 @@ function seedanceVideoBoundedQuote(
     route.adapter === 'fal' &&
     route.deploymentId === 'fal-undisclosed' &&
     route.modelId.startsWith('bytedance/seedance-');
-  if (!isBytePlus && !isFal) return null;
-  if (!['text-to-video', 'image-to-video', 'reference-to-video'].includes(input.operation)) {
+  const isPika =
+    route.adapter === 'pika' &&
+    route.deploymentId === 'pika-undisclosed' &&
+    (route.upstreamModelId === 'bytedance/seedance-2.5' ||
+      route.upstreamModelId.startsWith('bytedance/seedance-2.5/') ||
+      route.upstreamModelId === 'bytedance/seedance-2.5-flash' ||
+      route.upstreamModelId.startsWith('bytedance/seedance-2.5-flash/'));
+  if (!isBytePlus && !isFal && !isPika) return null;
+  const allowedOps = isPika
+    ? ['text-to-video', 'image-to-video', 'reference-to-video', 'video-edit', 'video-extend']
+    : ['text-to-video', 'image-to-video', 'reference-to-video'];
+  if (!allowedOps.includes(input.operation)) {
     return null;
   }
 
   const args = input.input;
   if ((args.count ?? 1) !== 1) return null;
   if (args.outputFormat && args.outputFormat !== 'mp4') return null;
-  if (args.sourceVideo) return null;
+  if (!isPika && args.sourceVideo) return null;
   if (args.references?.some((ref) => ref.type === 'document')) return null;
 
   const videoRefCount = (args.references ?? []).filter((ref) => ref.type === 'video').length;
+  const hasSourceVideo = Boolean(args.sourceVideo);
+  const inputVideoCount = (hasSourceVideo ? 1 : 0) + videoRefCount;
   const isDraftFinalization = Boolean(args.draftJobId);
-  const hasVideoInput = videoRefCount > 0;
-  const normalizedRes = (args.resolution ?? '').toLowerCase() as '480p' | '720p' | '1080p' | '4k';
+  const hasVideoInput = inputVideoCount > 0;
+  const normalizedRes = (
+    args.draft ? '480p' : isDraftFinalization ? '1080p' : (args.resolution ?? '720p')
+  ).toLowerCase() as '480p' | '720p' | '1080p' | '4k';
 
   let nanoPerToken: bigint | null;
   let withVideoNanoPerToken: bigint | null = null;
@@ -1351,6 +1411,17 @@ function seedanceVideoBoundedQuote(
     if (isDraftFinalization) {
       withVideoNanoPerToken = byteplusNanoPerToken(route.upstreamModelId, normalizedRes, true);
     }
+  } else if (isPika) {
+    const spec = pikaSeedanceSpec(route.upstreamModelId, normalizedRes, hasVideoInput);
+    if (!spec) return null;
+    nanoPerToken = spec.nanoPerToken;
+    maxDuration = spec.maxDuration;
+    minDuration = spec.minDuration;
+    is1x = spec.is1x;
+    if (isDraftFinalization) {
+      withVideoNanoPerToken =
+        pikaSeedanceSpec(route.upstreamModelId, normalizedRes, true)?.nanoPerToken ?? null;
+    }
   } else {
     const spec = falSeedanceSpec(route.modelId, normalizedRes, hasVideoInput);
     if (!spec) return null;
@@ -1366,6 +1437,10 @@ function seedanceVideoBoundedQuote(
 
   if (nanoPerToken === null) return null;
 
+  const sourceVideoBound = hasSourceVideo
+    ? boundedVideoInputSeconds(options?.inputMedia?.sourceVideoDurationSeconds, maxDuration)
+    : { seconds: 0, measured: true };
+
   let outputDuration: number;
   let normalOutputDuration: number;
   if (typeof args.duration === 'number') {
@@ -1377,6 +1452,13 @@ function seedanceVideoBoundedQuote(
       return null;
     outputDuration = args.duration;
     normalOutputDuration = args.duration;
+  } else if (input.operation === 'video-edit' && args.duration === undefined && hasSourceVideo) {
+    outputDuration = Math.min(maxDuration, Math.max(minDuration, sourceVideoBound.seconds));
+    const probed = options?.inputMedia?.sourceVideoDurationSeconds;
+    normalOutputDuration =
+      typeof probed === 'number' && Number.isFinite(probed) && probed > 0
+        ? Math.min(maxDuration, Math.max(minDuration, Math.ceil(probed)))
+        : 5;
   } else if (args.duration === 'auto' || args.duration === undefined) {
     if (is1x) return null;
     outputDuration = maxDuration;
@@ -1393,19 +1475,23 @@ function seedanceVideoBoundedQuote(
   if (!maxPixels) return null;
 
   // Input videos are capped by Seedance's documented combined reference video ceiling (maxDuration total).
-  const videoInput = sumReferenceVideoSeconds(
+  const refVideoInput = sumReferenceVideoSeconds(
     videoRefCount,
     options?.inputMedia,
     maxDuration,
     maxDuration,
+  );
+  const combinedInputVideoSeconds = Math.min(
+    maxDuration,
+    sourceVideoBound.seconds + refVideoInput.seconds,
   );
   // BytePlus ModelArk's published billing formula is `width × height × 24 × duration ÷ 1,024`
   // (e.g. 5s = 120 frames: 48,000 tokens / $0.5136 ≈ $0.514 at 480p; 108,000 tokens / $1.1556 ≈ $1.156 at 720p).
   // For internal wallet reservations, pad one conservative 4-frame VAE block per video stream on top of
   // tier-wide `byteplusSeedanceMaxPixels*` in case an upstream codec emits extra latent frames, so actual
   // `completion_tokens` never exceeds the wallet hold.
-  const totalSeconds = outputDuration + videoInput.seconds;
-  const maxFrames = 24 * totalSeconds + 4 * (1 + videoRefCount);
+  const totalSeconds = outputDuration + combinedInputVideoSeconds;
+  const maxFrames = 24 * totalSeconds + 4 * (1 + inputVideoCount);
   const maxTokens = Math.ceil((maxPixels * maxFrames) / 1024);
   let reserveNanoUsd = BigInt(maxTokens) * nanoPerToken;
 
@@ -1428,16 +1514,25 @@ function seedanceVideoBoundedQuote(
   // formula (matching ModelArk's $0.514 / $1.156 / $2.843 5s worked examples, fal, and Pika) without the
   // reservation-only 4-frame latent safety padding above.
   const normalPixels = seedanceTypicalPixels(normalizedRes, args.aspectRatio);
-  const normalInputSeconds = hasVideoInput
-    ? Math.min(
-        videoInput.seconds,
-        typicalReferenceVideoSeconds(
+  const normalSourceSeconds = hasSourceVideo
+    ? (() => {
+        const probed = options?.inputMedia?.sourceVideoDurationSeconds;
+        return typeof probed === 'number' && Number.isFinite(probed) && probed > 0
+          ? Math.min(maxDuration, Math.ceil(probed))
+          : 5;
+      })()
+    : 0;
+  const normalRefSeconds =
+    videoRefCount > 0
+      ? typicalReferenceVideoSeconds(
           videoRefCount,
           options?.inputMedia,
           normalOutputDuration,
           maxDuration,
-        ),
-      )
+        )
+      : 0;
+  const normalInputSeconds = hasVideoInput
+    ? Math.min(combinedInputVideoSeconds, maxDuration, normalSourceSeconds + normalRefSeconds)
     : 0;
   const normalTotalSeconds = normalOutputDuration + normalInputSeconds;
   const normalFrames = 24 * normalTotalSeconds;
@@ -1449,6 +1544,7 @@ function seedanceVideoBoundedQuote(
 
   const perMillionUsd = (Number(nanoPerToken) / 1_000).toFixed(2);
   const upstream = resolveRouteUpstreamModelId(route, input.operation);
+  const providerLabel = isFal ? 'fal' : isPika ? 'Pika' : 'ModelArk';
   return {
     estimatedCostMicros,
     reservationMicros,
@@ -1458,16 +1554,22 @@ function seedanceVideoBoundedQuote(
           checkedAt: '2026-11-14',
           note: `Token-billed fal Seedance ${input.operation} ($${perMillionUsd}/1M tokens at ${normalizedRes}${hasVideoInput ? ', video-input rate on combined input+output video tokens' : ''}).`,
         }
-      : {
-          url: 'https://docs.byteplus.com/en/docs/modelark/model-pricing',
-          checkedAt:
-            route.upstreamModelId === 'dreamina-seedance-2-5-flash-261115'
-              ? '2026-11-27'
-              : '2026-11-06',
-          note: `Token-billed ModelArk Seedance ${input.operation} ($${perMillionUsd}/1M tokens at ${normalizedRes}${hasVideoInput ? ', video-input rate on combined input+output video tokens' : ''}).`,
-        },
+      : isPika
+        ? {
+            url: `https://dev.pika.art/models/${upstream}`,
+            checkedAt: '2026-12-14',
+            note: `Token-billed Pika Seedance ${input.operation} ($${perMillionUsd}/1M tokens at ${normalizedRes}${hasVideoInput ? ', video-input rate on combined input+output video tokens' : ''}); settled against authoritative Pika billing.charge_micro_usd.`,
+          }
+        : {
+            url: 'https://docs.byteplus.com/en/docs/modelark/model-pricing',
+            checkedAt:
+              route.upstreamModelId === 'dreamina-seedance-2-5-flash-261115'
+                ? '2026-11-27'
+                : '2026-11-06',
+            note: `Token-billed ModelArk Seedance ${input.operation} ($${perMillionUsd}/1M tokens at ${normalizedRes}${hasVideoInput ? ', video-input rate on combined input+output video tokens' : ''}).`,
+          },
     notices: [
-      `Estimated token cost (~${normalTokens} ${normalizedRes} 24fps video tokens for ${normalTotalSeconds}s${hasVideoInput ? ` combined output (${normalOutputDuration}s) + reference video (${normalInputSeconds}s)` : ''} at $${perMillionUsd}/1M ${isFal ? 'fal' : 'ModelArk'} tokens); settled against reported usage on completion.`,
+      `Estimated token cost (~${normalTokens} ${normalizedRes} 24fps video tokens for ${normalTotalSeconds}s${hasVideoInput ? ` combined output (${normalOutputDuration}s) + input video (${normalInputSeconds}s)` : ''} at $${perMillionUsd}/1M ${providerLabel} tokens); settled against reported usage on completion.`,
     ],
   };
 }

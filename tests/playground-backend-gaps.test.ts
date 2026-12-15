@@ -899,7 +899,9 @@ describe('M1: Seedance 2.5 draftJobId finalization, route continuity, and adapte
           draftJobId,
         }),
       ),
-    ).toBe('Draft finalization is currently supported on fal Seedance 2.5 deployments.');
+    ).toBe(
+      'Native BytePlus Seedance 2.5 drafts cannot be finalized through OpenGen; start a new draft on fal, Pika, or Runway to use draft finalization.',
+    );
   });
 });
 

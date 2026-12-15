@@ -513,7 +513,10 @@ test('unified official-standard routes filter by feature, switch operations clea
   await expect(pikaRow).toHaveAttribute('data-route-group', 'single');
 
   await filter.getByRole('button', { name: 'Video editing', exact: true }).click();
-  await expect(section.locator('.route-table tbody tr')).toHaveCount(1);
+  await expect(section.locator('.route-table tbody tr')).toHaveCount(2);
+  await expect(
+    section.locator('tr[data-route-id="pika-undisclosed/bytedance-seedance-2.5"]'),
+  ).toHaveCount(1);
   await expect(
     section.locator('tr[data-route-id="runway-undisclosed/bytedance-seedance-2.5"]'),
   ).toHaveCount(1);
@@ -602,7 +605,8 @@ test('cheapest route highlight shows xx% off vs highest priced route with hover 
   await page.keyboard.press('Escape');
   await expect(byteplusTooltip).toBeHidden();
 
-  // Switching to Video editing leaves only Runway -> zero cheapest badges.
+  // Switching to Video editing leaves Pika (selectable 480p/720p/1080p) and Runway
+  // (source-derived resolution only) -> no apples-to-apples per-resolution cheapest badge is shown.
   await seedance
     .getByRole('group', { name: 'Filter routes by feature' })
     .getByRole('button', { name: 'Video editing', exact: true })

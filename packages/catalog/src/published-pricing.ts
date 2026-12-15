@@ -1878,34 +1878,36 @@ const published: Record<string, PublishedPricing> = {
     ]),
   ),
   'pika-undisclosed|bytedance/seedance-2.5': tariff(
-    'Per 1M video output tokens: $11.235 at 480p/720p; $12.285 at 1080p ($5.17 at 4K; with video input: $6.72 / $7.35 / $3.19).',
+    'Per 1M video output tokens: $10.70 at 480p/720p; $11.70 at 1080p ($4.70 at 4K; with video input: $6.40 / $7.00 / $2.90).',
     'https://dev.pika.art/models/bytedance/seedance-2.5/text-to-video',
     [
-      'Billed from actual video output token consumption (width × height × 24 × duration ÷ 1,024); reference-to-video with video input uses the reduced per-token rate across combined video tokens.',
+      'Billed from actual video output token consumption (width × height × 24 × duration ÷ 1,024); reference-to-video, video-edit, and video-extend with video input use the reduced per-token rate across combined video tokens.',
+      'Managed billing settles against authoritative Pika billing.charge_micro_usd (using an internal conservative token hold ceiling for wallet protection).',
     ],
-    recheckedAt,
+    '2026-12-14',
     approxVideoRates(
       [
-        ['480p', 107_900],
-        ['720p', 242_700],
-        ['1080p', 597_100],
+        ['480p', 102_720],
+        ['720p', 231_120],
+        ['1080p', 568_620],
       ],
-      '16:9 token-formula equivalent without video input (width × height × 24 ÷ 1,024). Actual billing follows generated video tokens.',
+      '16:9 24fps token-formula equivalent without video input (width × height × 24 ÷ 1,024). Actual billing follows generated video tokens.',
     ),
   ),
   'pika-undisclosed|bytedance/seedance-2.5-flash': tariff(
-    'Per 1M video output tokens: $7.35 at 480p and 720p ($4.515 with video input).',
+    'Per 1M video output tokens: $7.00 at 480p and 720p ($4.30 with video input).',
     'https://dev.pika.art/models/bytedance/seedance-2.5-flash/text-to-video',
     [
-      'Billed from actual video output token consumption (width × height × 24 × duration ÷ 1,024); reference-to-video with video input bills $4.515 per 1M combined video tokens.',
+      'Billed from actual video output token consumption (width × height × 24 × duration ÷ 1,024); reference-to-video, video-edit, and video-extend with video input bill $4.30 per 1M combined video tokens.',
+      'Managed billing settles against authoritative Pika billing.charge_micro_usd (using an internal conservative token hold ceiling for wallet protection).',
     ],
-    flashCheckedAt,
+    '2026-12-14',
     approxVideoRates(
       [
-        ['480p', 70_600],
-        ['720p', 158_800],
+        ['480p', 70_000],
+        ['720p', 150_000],
       ],
-      '16:9 token-formula equivalent without video input (width × height × 24 ÷ 1,024). Actual billing follows generated video tokens.',
+      '16:9 24fps token-formula worked example without video input at $7.00 / 1M tokens (aligned with BytePlus ModelArk’s $0.07 / $0.15 per-second examples). Actual billing follows generated video tokens.',
     ),
   ),
   'pika-undisclosed|bytedance/seedance-2.0': tariff(
@@ -2579,9 +2581,9 @@ const published: Record<string, PublishedPricing> = {
     runwayPricing,
     [
       'Runway credits equal $0.01 USD (20 / 30 / 68 / 110 credits per second; 80-credit minimum per task).',
-      'Input or reference videos add $0.10 / $0.15 / $0.34 / $0.57 per input second by target resolution.',
+      'Input or reference videos add $0.10 / $0.15 / $0.34 / $0.57 per input second by target resolution (combined video capped at 30 seconds); reference images and audio are free.',
     ],
-    recheckedAt,
+    '2026-12-14',
     outputRates(
       'output-second',
       [
@@ -2599,7 +2601,7 @@ const published: Record<string, PublishedPricing> = {
       'Runway credits equal $0.01 USD (13 / 20 credits per second; 52-credit minimum per generation).',
       'Input or reference videos add $0.07 / $0.10 per input second at 480p / 720p (combined video capped at 30 seconds); reference images and audio are free.',
     ],
-    flashCheckedAt,
+    '2026-12-14',
     outputRates(
       'output-second',
       [

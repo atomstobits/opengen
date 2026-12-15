@@ -71,6 +71,7 @@ export { listCollections, getCollection, getCollectionDetail, validateCollection
 export { getRoutePrivacyDisclosure, withRoutePrivacyDisclosure, validatePrivacyDisclosures };
 export {
   boundedTokenEstimate,
+  boundedVideoInputSeconds,
   type BoundedTokenEstimate,
   type InputMediaHints,
   type ManagedQuoteOptions,
@@ -728,9 +729,7 @@ export function validateManagedBillingCoverage(sourceCatalog: Catalog = catalog)
       for (const resolution of resolutionTargets) {
         if (isDocumentedAdapterUnsupportedResolution(route, operation, resolution)) continue;
         const aspectRatioCandidates: Array<string | undefined> =
-          resolution && (resolution.toLowerCase() === '4k' || resolution.toLowerCase() === '2k')
-            ? [undefined, '16:9']
-            : [undefined];
+          definition.capabilities.aspectRatios.includes('16:9') ? [undefined, '16:9'] : [undefined];
 
         let outcome: 'valid' | 'invalid-input' | 'failed' = 'invalid-input';
         let matchedAspectRatio: string | undefined;
@@ -828,7 +827,12 @@ export function validateManagedBillingCoverage(sourceCatalog: Catalog = catalog)
             useAutoDuration: true,
           },
         );
-        if (res.status === 'invalid-input') {
+        if (
+          res.status === 'invalid-input' &&
+          !res.issues?.every(
+            (i) => i.code === 'unsupported_duration' && i.field === 'input.duration',
+          )
+        ) {
           errors.push(
             `Managed billing invariant violated: ${route.id} (${operation}, duration=auto) was rejected instead of producing a managed quote.`,
           );

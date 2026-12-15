@@ -375,6 +375,7 @@ function normalizeInputForDestinationOperation({
       if (!definition.capabilities.resolutions.includes(String(value))) continue;
     } else if (key === 'aspectRatio') {
       if (
+        (!sameOperation && definition.defaults.aspectRatio === 'source') ||
         ((operation === 'text-to-image' || operation === 'text-to-video') && value === 'source') ||
         !definition.capabilities.aspectRatios.includes(String(value))
       ) {
@@ -662,12 +663,21 @@ export function isSeedanceDraftFinalizable(job: Job, catalog?: Catalog): boolean
   }
   if (catalog) {
     const resolved = resolveCatalogRoute(catalog, job.routeId);
-    if (resolved) return resolved.route.adapter === 'fal';
+    if (resolved)
+      return (
+        resolved.route.adapter === 'fal' ||
+        resolved.route.adapter === 'pika' ||
+        resolved.route.adapter === 'runway'
+      );
   }
   return (
     job.deploymentId.startsWith('fal-') ||
     job.routeId.startsWith('fal-') ||
-    job.routeId.startsWith('fal/')
+    job.routeId.startsWith('fal/') ||
+    job.deploymentId.startsWith('pika-') ||
+    job.routeId.startsWith('pika-') ||
+    job.deploymentId.startsWith('runway-') ||
+    job.routeId.startsWith('runway-')
   );
 }
 

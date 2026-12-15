@@ -9,6 +9,7 @@ import {
   readPublicAsset,
 } from './output.js';
 import { inspectOutput, type OutputInspection } from './inspection.js';
+import { inspectInputVideoDimensions, inspectInputVideoDurationSeconds } from './input-media.js';
 import { verifyC2pa, type ProvenanceOptions } from './provenance.js';
 import type { OutputAsset } from '@media-router/contracts';
 import { projectOutputEvidence, type OutputEvidence } from './output-evidence.js';
@@ -579,7 +580,26 @@ export class DeliveryStore {
         ? await this.options.inspect(bytes, receipt.media_type, scope)
         : await inspectOutput(bytes, receipt.media_type);
       const c2pa = await verifyC2pa(bytes, receipt.media_type, this.options.provenance);
-      const evidence = { inspection, c2pa };
+      const containerVideo = receipt.media_type.startsWith('video/')
+        ? (() => {
+            const durationSeconds = inspectInputVideoDurationSeconds(bytes, receipt.media_type, {
+              maxBytes: outputLimitBytes,
+            });
+            const dims = inspectInputVideoDimensions(bytes, receipt.media_type, {
+              maxBytes: outputLimitBytes,
+            });
+            if (durationSeconds === null && dims === null) return undefined;
+            return {
+              ...(durationSeconds !== null ? { durationSeconds } : {}),
+              ...(dims !== null ? { width: dims.width, height: dims.height } : {}),
+            };
+          })()
+        : undefined;
+      const evidence = {
+        inspection,
+        c2pa,
+        ...(containerVideo ? { container: containerVideo } : {}),
+      };
       const unusable =
         inspection.decode.status === 'failed'
           ? 'output_decode_failed'

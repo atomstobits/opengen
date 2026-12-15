@@ -165,12 +165,12 @@ describe('Live Cost & Savings Pill (catalog-derived only)', () => {
     });
     expect(wanAutoSummary.estimatedCostMicros).toBeGreaterThan(0);
 
-    // A genuinely unpriced comparison-only route (e.g. Runway Seedance 2.5 with unknown rates) renders Unpriced mode cleanly
+    // A genuinely unpriced comparison-only route (e.g. Runway Seedance 2.0 with no active managed estimator) renders Unpriced mode cleanly
     const unpricedRoutes = catalog.routes.filter(
-      (route) => route.id === 'runway-undisclosed/bytedance-seedance-2.5',
+      (route) => route.id === 'runway-undisclosed/bytedance-seedance-2.0',
     );
     const summary = computePlaygroundCostSummary({
-      modelId: 'bytedance/seedance-2.5',
+      modelId: 'bytedance/seedance-2.0',
       operation: 'text-to-video',
       routes: unpricedRoutes,
       route: unpricedRoutes[0],
@@ -185,11 +185,11 @@ describe('Live Cost & Savings Pill (catalog-derived only)', () => {
     expect(summary.estimatedCostMicros).toBeNull();
     expect(summary.savingsPercent).toBeNull();
 
-    const model = catalog.models.find((m) => m.id === 'bytedance/seedance-2.5')!;
+    const model = catalog.models.find((m) => m.id === 'bytedance/seedance-2.0')!;
     const draft = initialPlaygroundRequest(
       model,
       unpricedRoutes,
-      'runway-undisclosed/bytedance-seedance-2.5',
+      'runway-undisclosed/bytedance-seedance-2.0',
       'text-to-video',
     );
     draft.input.prompt = 'Unpriced comparison route test';

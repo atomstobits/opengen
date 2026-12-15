@@ -395,7 +395,10 @@ describe('managed billing platform invariant across all executable routes, REST,
               resolution?.toUpperCase() === '1080P');
           if (isDocumentedUnsupported) continue;
           const aspectRatio =
-            route.modelId.startsWith('openai/gpt-image-') && resolution?.toUpperCase() === '4K'
+            (route.modelId.startsWith('openai/gpt-image-') && resolution?.toUpperCase() === '4K') ||
+            (route.adapter === 'runway' &&
+              route.modelId.startsWith('bytedance/seedance-') &&
+              operation === 'image-to-video')
               ? '16:9'
               : undefined;
           const req = buildCanonicalRequest(route, operation, definition, {
@@ -1255,7 +1258,10 @@ describe('managed billing platform invariant across all executable routes, REST,
           continue;
         }
         const aspectRatio =
-          route.modelId.startsWith('openai/gpt-image-') && resolution?.toUpperCase() === '4K'
+          (route.modelId.startsWith('openai/gpt-image-') && resolution?.toUpperCase() === '4K') ||
+          (sourceRoute.adapter === 'runway' &&
+            route.modelId.startsWith('bytedance/seedance-') &&
+            operation === 'image-to-video')
             ? '16:9'
             : undefined;
         const req = buildCanonicalRequest(sourceRoute, operation, definition, {

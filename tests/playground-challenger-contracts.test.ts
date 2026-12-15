@@ -148,7 +148,11 @@ function minimalValidInput(
 ): GenerateInput['input'] {
   const def = getGenerationDefinition(modelId, operation)!;
   const input: Record<string, unknown> = {};
-  if (def.promptRequired || (options.includeOptionalPrompt && operation === 'reference-to-video')) {
+  if (
+    def.promptRequired ||
+    (options.includeOptionalPrompt &&
+      (operation === 'reference-to-video' || operation === 'image-to-video'))
+  ) {
     input.prompt = 'A serene alpine valley at sunrise.';
   }
   if (
@@ -296,7 +300,7 @@ describe('1. Exhaustive 72-model / 167-pair schema, UI field, duration, source, 
 
     expect(pairCount).toBe(167);
     expect(textOnlyCount).toBe(54);
-    expect(activeVideoDurationPairs).toBe(87);
+    expect(activeVideoDurationPairs).toBe(85);
     expect(promptExpansionPairs).toBe(32);
   });
 
@@ -746,7 +750,9 @@ describe('2. Adapter preflight, saved fal OpenAPI schema parity, and media magic
           draftJobId,
         }),
       ),
-    ).toBe('Draft finalization is currently supported on fal Seedance 2.5 deployments.');
+    ).toBe(
+      'Native BytePlus Seedance 2.5 drafts cannot be finalized through OpenGen; start a new draft on fal, Pika, or Runway to use draft finalization.',
+    );
 
     const falCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
     const fal = createFalAdapter({

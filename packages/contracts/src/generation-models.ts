@@ -175,7 +175,12 @@ function image(
 }
 const byteplus = 'https://docs.byteplus.com/en/docs/modelark/create-video-generation-task-api';
 video('bytedance/seedance-2.5', {
-  sources: [byteplus, 'https://fal.ai/models/bytedance/seedance-2.5/image-to-video/api'],
+  sources: [
+    byteplus,
+    'https://fal.ai/models/bytedance/seedance-2.5/image-to-video/api',
+    'https://dev.pika.art/models/bytedance/seedance-2.5/text-to-video/api',
+    'https://docs.dev.runwayml.com/api/',
+  ],
   resolutions: ['480p', '720p', '1080p'],
   minimum: 4,
   maximum: 30,
@@ -185,7 +190,7 @@ video('bytedance/seedance-2.5', {
   extra: ['draft', 'draftJobId', 'codec', 'bitrateMode', 'watermark'],
   operations: [...videoOps, 'video-edit', 'video-extend'],
   notices: [
-    'Strict first/last-frame mode and omni references are mutually exclusive on native BytePlus. Supplier wrappers can expose different controls; seed/codec/bitrate are not universal native controls. Draft/finalization is deployment-bound.',
+    'Strict first/last-frame mode and omni references are mutually exclusive on native BytePlus. Supplier wrappers can expose different controls; seed/codec/bitrate/watermark are not universal controls. Video editing preserves source duration; edit and extension preserve source aspect ratio. Draft/finalization is deployment-bound.',
   ],
 });
 video('bytedance/seedance-2.5-flash', {
@@ -193,8 +198,10 @@ video('bytedance/seedance-2.5-flash', {
     byteplus,
     'https://docs.byteplus.com/en/docs/ModelArk/seedance-2-5',
     'https://fal.ai/models/bytedance/seedance-2.5/flash/image-to-video/api',
+    'https://dev.pika.art/models/bytedance/seedance-2.5-flash/text-to-video/api',
+    'https://docs.dev.runwayml.com/api/',
   ],
-  checkedAt: '2026-11-27',
+  checkedAt: '2026-12-14',
   resolutions: ['480p', '720p'],
   minimum: 4,
   maximum: 30,
@@ -204,7 +211,7 @@ video('bytedance/seedance-2.5-flash', {
   extra: ['codec', 'bitrateMode', 'watermark'],
   operations: [...videoOps, 'video-edit', 'video-extend'],
   notices: [
-    'Seedance 2.5 Flash supports 480p and 720p (no 1080p, 4K or Draft mode), 4–30s duration and up to 10 images, 5 videos and 5 audio clips (20 combined assets). Strict first/last-frame mode and omni references are mutually exclusive on native BytePlus. Supplier wrappers can expose different controls; seed/codec/bitrate are not universal native controls.',
+    'Seedance 2.5 Flash supports 480p and 720p (no 1080p, 4K or Draft mode), 4–30s duration and up to 10 images, 5 videos and 5 audio clips (20 combined assets). Strict first/last-frame mode and omni references are mutually exclusive on native BytePlus. Video editing preserves source duration; edit and extension preserve source aspect ratio. Supplier wrappers can expose different controls; seed/codec/bitrate/watermark are not universal controls.',
   ],
 });
 for (const [id, resolutions] of [

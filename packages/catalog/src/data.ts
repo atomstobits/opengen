@@ -1245,6 +1245,7 @@ function pikaDocRoute(
 
 const runwayModelsUrl = 'https://docs.dev.runwayml.com/guides/models/';
 const runwayPricingUrl = 'https://docs.dev.runwayml.com/guides/pricing/';
+const seedancePikaRunwayCheckedAt = '2026-12-14';
 
 route(
   'bytedance/seedance-2.5',
@@ -1255,7 +1256,44 @@ route(
   ['480p', '720p', '1080p'],
   durations(4, 30),
   {
-    pricingSource: unknownPrice(runwayPricingUrl, recheckedAt),
+    adapter: 'runway',
+    operationCapabilities: {
+      'video-edit': { resolutions: [], durations: [] },
+      'video-extend': { resolutions: [] },
+    },
+    rates: (['text-to-video', 'image-to-video'] as const).flatMap((operation) => [
+      {
+        operation,
+        resolution: '480p',
+        unit: 'output-second' as const,
+        usdMicros: 200_000,
+        note: '20 Runway credits ($0.01/credit) per output second (80-credit / $0.80 minimum per generation).',
+      },
+      {
+        operation,
+        resolution: '720p',
+        unit: 'output-second' as const,
+        usdMicros: 300_000,
+        note: '30 Runway credits ($0.01/credit) per output second (80-credit / $0.80 minimum per generation).',
+      },
+      {
+        operation,
+        resolution: '1080p',
+        unit: 'output-second' as const,
+        usdMicros: 680_000,
+        note: '68 Runway credits ($0.01/credit) per output second (80-credit / $0.80 minimum per generation).',
+      },
+    ]),
+    pricingSource: source(
+      runwayPricingUrl,
+      'Runway Seedance 2.5 tariff ($0.01/credit): 20/30/68 credits per output second at 480p/720p/1080p (80-credit minimum) plus 10/15/34 credits per input/reference video second (combined video capped at 30s; image and audio references are free).',
+      seedancePikaRunwayCheckedAt,
+    ),
+    source: source(
+      'https://docs.dev.runwayml.com/api/',
+      'Runway Seedance 2.5 (seedance2_5) API across text_to_video (including references/draftTaskId), image_to_video, and video_to_video (edit/extend); 480p/720p/1080p, 4–30s or auto, draft preview + 1080p enhancement. Documented schema verified; not live-verified.',
+      seedancePikaRunwayCheckedAt,
+    ),
   },
 );
 route(
@@ -1267,8 +1305,37 @@ route(
   ['480p', '720p'],
   durations(4, 30),
   {
-    pricingSource: unknownPrice(runwayPricingUrl, flashCheckedAt),
-    source: source(runwayModelsUrl, undefined, flashCheckedAt),
+    adapter: 'runway',
+    operationCapabilities: {
+      'video-edit': { resolutions: [], durations: [] },
+      'video-extend': { resolutions: [] },
+    },
+    rates: (['text-to-video', 'image-to-video'] as const).flatMap((operation) => [
+      {
+        operation,
+        resolution: '480p',
+        unit: 'output-second' as const,
+        usdMicros: 130_000,
+        note: '13 Runway credits ($0.01/credit) per output second (52-credit / $0.52 minimum per generation).',
+      },
+      {
+        operation,
+        resolution: '720p',
+        unit: 'output-second' as const,
+        usdMicros: 200_000,
+        note: '20 Runway credits ($0.01/credit) per output second (52-credit / $0.52 minimum per generation).',
+      },
+    ]),
+    pricingSource: source(
+      runwayPricingUrl,
+      'Runway Seedance 2.5 Flash tariff ($0.01/credit): 13/20 credits per output second at 480p/720p (52-credit minimum) plus 7/10 credits per input/reference video second (combined video capped at 30s; image and audio references are free).',
+      seedancePikaRunwayCheckedAt,
+    ),
+    source: source(
+      'https://docs.dev.runwayml.com/api/',
+      'Runway Seedance 2.5 Flash (seedance2_5_flash) API across text_to_video (including references), image_to_video, and video_to_video (edit/extend); 480p/720p, 4–30s or auto. Documented schema verified; not live-verified.',
+      seedancePikaRunwayCheckedAt,
+    ),
   },
 );
 route(
@@ -3569,15 +3636,78 @@ for (const [modelId, prefix, resolutions] of [
   }
 }
 
+// Executable Pika Seedance 2.5 and Seedance 2.5 Flash routes (token-billed, settled via authoritative Pika billing.charge_micro_usd).
+for (const [modelId, prefix, resolutions, pricingNote] of [
+  [
+    'bytedance/seedance-2.5',
+    'bytedance/seedance-2.5',
+    ['480p', '720p', '1080p'],
+    'Token-billed on Pika at $10.70/1M video tokens (480p/720p) and $11.70/1M (1080p); with video input: $6.40/1M (480p/720p) and $7.00/1M (1080p). Settled against authoritative Pika billing.charge_micro_usd.',
+  ],
+  [
+    'bytedance/seedance-2.5-flash',
+    'bytedance/seedance-2.5-flash',
+    ['480p', '720p'],
+    'Token-billed on Pika at $7.00/1M video tokens at 480p and 720p ($4.30/1M with video input). Settled against authoritative Pika billing.charge_micro_usd.',
+  ],
+] as const) {
+  for (const [slug, ops, endpointNote] of [
+    [
+      'text-to-video',
+      ['text-to-video'] as Operation[],
+      'Pika Seedance 2.5 text-to-video endpoint (4–30s or auto, native audio, bitrateMode, watermark, seed); documented schema verified, not live-verified.',
+    ],
+    [
+      'image-to-video',
+      ['image-to-video'] as Operation[],
+      'Pika Seedance 2.5 image-to-video endpoint (firstFrame + optional lastFrame, adaptive ratio, 4–30s or auto); documented schema verified, not live-verified.',
+    ],
+    [
+      'reference-to-video',
+      ['reference-to-video', 'video-edit', 'video-extend'] as Operation[],
+      'Pika Seedance 2.5 reference-to-video endpoint supporting reference, edit (omni_reference_task_type="edit", duration="auto"), and extend (omni_reference_task_type="extend"); documented schema verified, not live-verified.',
+    ],
+  ] as const) {
+    const upstream = `${prefix}/${slug}`;
+    routes.push({
+      id: `pika-undisclosed/${upstream}`,
+      modelId,
+      deploymentId: 'pika-undisclosed',
+      upstreamModelId: upstream,
+      operations: [...ops],
+      resolutions: [...resolutions],
+      durations: durations(4, 30),
+      ...(slug === 'reference-to-video'
+        ? {
+            operationCapabilities: {
+              'video-edit': { durations: [] },
+            },
+          }
+        : {}),
+      fidelity: 'unknown',
+      adapter: 'pika',
+      status: 'documented',
+      rates: [],
+      pricingSource: source(
+        `https://dev.pika.art/models/${upstream}`,
+        pricingNote,
+        seedancePikaRunwayCheckedAt,
+      ),
+      source: source(
+        `https://dev.pika.art/models/${upstream}/api`,
+        endpointNote,
+        seedancePikaRunwayCheckedAt,
+      ),
+    });
+  }
+}
+
 // Documented Pika aggregator endpoints across hosted catalog models.
 for (const [modelId, prefix, maximumDuration, resolutions] of [
-  ['bytedance/seedance-2.5', 'bytedance/seedance-2.5', 30, ['480p', '720p', '1080p']],
-  ['bytedance/seedance-2.5-flash', 'bytedance/seedance-2.5-flash', 30, ['480p', '720p']],
   ['bytedance/seedance-2.0', 'bytedance/seedance-2.0', 15, ['480p', '720p', '1080p', '4K']],
   ['bytedance/seedance-2.0-fast', 'bytedance/seedance-2.0-fast', 15, ['480p', '720p']],
   ['bytedance/seedance-2.0-mini', 'bytedance/seedance-2.0-mini', 15, ['480p', '720p']],
 ] as const) {
-  const pikaCheckedOn = modelId === 'bytedance/seedance-2.5-flash' ? flashCheckedAt : recheckedAt;
   for (const operation of ['text-to-video', 'image-to-video', 'reference-to-video'] as const) {
     pikaDocRoute(
       modelId,
@@ -3585,7 +3715,7 @@ for (const [modelId, prefix, maximumDuration, resolutions] of [
       [operation],
       [...resolutions],
       durations(4, maximumDuration),
-      pikaCheckedOn,
+      recheckedAt,
     );
   }
 }
