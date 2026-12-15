@@ -44,6 +44,79 @@ const OPENAI_TTS_VOICES = new Set([
 ]);
 const NANO_PER_MICRO = 1_000n;
 
+function openAITtsUsageMicros(usage: unknown): number | null {
+  if (!usage || typeof usage !== 'object' || Array.isArray(usage)) return null;
+  const record = usage as Record<string, unknown>;
+  const inputTokens = safeNonnegativeInt(record.input_tokens);
+  const outputTokens = safeNonnegativeInt(record.output_tokens);
+  const totalTokens = safeNonnegativeInt(record.total_tokens);
+  if (
+    inputTokens === null ||
+    outputTokens === null ||
+    totalTokens === null ||
+    outputTokens <= 0 ||
+    inputTokens + outputTokens !== totalTokens
+  ) {
+    return null;
+  }
+  const nanoUsd = BigInt(inputTokens) * 600n + BigInt(outputTokens) * 12_000n;
+  const micros = Number((nanoUsd + NANO_PER_MICRO - 1n) / NANO_PER_MICRO);
+  return Number.isSafeInteger(micros) && micros >= 0 ? micros : null;
+}
+
+function parseOpenAiTtsSse(
+  raw: Buffer,
+  maxDecodedBytes: number,
+): { bytes: Buffer; billedCostMicros: number | null } {
+  const text = raw.toString('utf8');
+  const lines = text.split(/\r?\n/);
+  const audioChunks: Buffer[] = [];
+  let decodedLength = 0;
+  let billedCostMicros: number | null = null;
+  let sawDone = false;
+  let dataLines: string[] = [];
+
+  const flushEvent = () => {
+    if (dataLines.length === 0) return;
+    const payload = dataLines.join('\n').trim();
+    dataLines = [];
+    if (!payload || payload === '[DONE]') return;
+    let parsed: Record<string, unknown>;
+    try {
+      const value = JSON.parse(payload);
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+      parsed = value as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    if (parsed.type === 'speech.audio.delta' && typeof parsed.audio === 'string') {
+      const chunk = Buffer.from(parsed.audio, 'base64');
+      decodedLength += chunk.byteLength;
+      if (decodedLength > maxDecodedBytes) {
+        throw new SubmissionUnknown('OpenAI TTS audio output exceeded the supported limit.');
+      }
+      audioChunks.push(chunk);
+    } else if (parsed.type === 'speech.audio.done') {
+      sawDone = true;
+      billedCostMicros = openAITtsUsageMicros(parsed.usage);
+    }
+  };
+
+  for (const line of lines) {
+    if (line === '') {
+      flushEvent();
+    } else if (line.startsWith('data:')) {
+      dataLines.push(line.slice(5).trimStart());
+    }
+  }
+  flushEvent();
+
+  return {
+    bytes: Buffer.concat(audioChunks, decodedLength),
+    billedCostMicros: sawDone ? billedCostMicros : null,
+  };
+}
+
 function safeNonnegativeInt(value: unknown): number | null {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
@@ -276,7 +349,7 @@ export function createOpenAIAdapter(
         const args = context.input.input;
         const format = args.outputFormat ?? 'mp3';
         const expectedMediaType = format === 'wav' ? 'audio/wav' : 'audio/mpeg';
-        const bytes = await submitProviderBytes(
+        const sseBytes = await submitProviderBytes(
           request,
           'OpenAI',
           'https://api.openai.com/v1/audio/speech',
@@ -286,11 +359,13 @@ export function createOpenAIAdapter(
             input: args.prompt,
             voice: args.voice ?? 'coral',
             response_format: format,
+            stream_format: 'sse',
             ...(args.speed !== undefined ? { speed: args.speed } : {}),
             ...(args.systemPrompt !== undefined ? { instructions: args.systemPrompt } : {}),
           },
-          { timeoutMs: 90_000, maxBytes: 48_000_000 },
+          { timeoutMs: 90_000, maxBytes: 64_000_000 },
         );
+        const { bytes, billedCostMicros } = parseOpenAiTtsSse(sseBytes, 48_000_000);
         if (bytes.byteLength === 0 || detectedMediaType(bytes) !== expectedMediaType)
           throw new SubmissionUnknown('Generated audio did not match the requested format.');
         return {
@@ -299,7 +374,7 @@ export function createOpenAIAdapter(
             context,
             bytes,
             expectedMediaType,
-            null,
+            billedCostMicros,
           ),
         };
       }

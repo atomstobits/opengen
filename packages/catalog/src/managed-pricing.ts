@@ -1156,14 +1156,15 @@ function replicateManagedQuote(
     );
   }
 
-  // Alibaba Qwen Image 3.0 Pro
+  // Alibaba Qwen Image 3.0 Pro (Replicate exposes native 1K only; route via Alibaba Model Studio for 2K)
   if (route.modelId === 'alibaba/qwen-image-3.0-pro') {
     if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
+    if ((args.resolution ?? '1K').toUpperCase() !== '1K') return null;
     return makeEstimate(
       route,
       input,
       safeIntegerMicros(40_000 * count),
-      `Published Replicate Qwen Image 3.0 Pro flat tariff ($0.04 × ${count} output).`,
+      `Published Replicate Qwen Image 3.0 Pro flat 1K tariff ($0.04 × ${count} output).`,
     );
   }
 

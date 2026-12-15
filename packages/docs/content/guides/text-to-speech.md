@@ -353,7 +353,7 @@ Four `text-to-speech` models accept private uploaded audio clips in `input.refer
 
 ## 4. Steerable delivery instructions with GPT-4o mini TTS
 
-[GPT-4o mini TTS](/openai/gpt-4o-mini-tts) (`openai/gpt-4o-mini-tts`) adds `input.systemPrompt` to steer speaking tone, pacing, and emphasis (up to `4,096` prompt characters and `speed` `0.25`–`4`) via OpenAI `/v1/audio/speech`. Managed billing reserves a conservative upper-bound token quote derived from prompt/instruction length and `speed` (settled as an opaque tariff on verified audio delivery), or pass `"billing": "byok"` (omitting `maxCostMicros`) to use your own OpenAI key:
+[GPT-4o mini TTS](/openai/gpt-4o-mini-tts) (`openai/gpt-4o-mini-tts`) adds `input.systemPrompt` to steer speaking tone, pacing, and emphasis (up to `4,096` prompt characters and `speed` `0.25`–`4`) via OpenAI `/v1/audio/speech` (`stream_format: "sse"`). Managed billing reserves a conservative upper-bound token ceiling (UTF-8 byte text bound + `16,384` audio output tokens) and settles against authoritative OpenAI SSE `speech.audio.done` token usage (releasing any unused hold), or pass `"billing": "byok"` (omitting `maxCostMicros`) to use your own OpenAI key:
 
 ```json
 {

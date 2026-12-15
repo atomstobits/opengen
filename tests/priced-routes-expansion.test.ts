@@ -55,7 +55,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 describe('Milestone 1 — OpenAI TTS, fal utility & US Seedance 2.0, and active-route operation gaps', () => {
-  it('executes openai/gpt-4o-mini-tts via /v1/audio/speech with bounded managed pricing and opaque settlement', async () => {
+  it('executes openai/gpt-4o-mini-tts via /v1/audio/speech SSE with conservative upper-bound reservation and authoritative usage settlement', async () => {
     const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
     const storeOutput: StoreProviderOutput = async ({ jobId, mediaType, bytes }) => {
       const asset: OutputAsset = {
@@ -66,14 +66,22 @@ describe('Milestone 1 — OpenAI TTS, fal utility & US Seedance 2.0, and active-
       };
       return asset;
     };
+    const ssePayload = [
+      `data: ${JSON.stringify({ type: 'speech.audio.delta', audio: VALID_MP3.subarray(0, 8).toString('base64') })}`,
+      '',
+      `data: ${JSON.stringify({ type: 'speech.audio.delta', audio: VALID_MP3.subarray(8).toString('base64') })}`,
+      '',
+      `data: ${JSON.stringify({ type: 'speech.audio.done', usage: { input_tokens: 18, output_tokens: 250, total_tokens: 268 } })}`,
+      '',
+    ].join('\n');
     const adapter = createOpenAIAdapter({
       env: { OPENAI_API_KEY: 'sk-test' },
       storeOutput,
       fetch: async (url, init) => {
         calls.push({ url: String(url), body: JSON.parse(String(init?.body)) });
-        return new Response(VALID_MP3, {
+        return new Response(ssePayload, {
           status: 200,
-          headers: { 'Content-Type': 'audio/mpeg' },
+          headers: { 'Content-Type': 'text/event-stream' },
         });
       },
     });
@@ -92,17 +100,38 @@ describe('Milestone 1 — OpenAI TTS, fal utility & US Seedance 2.0, and active-
     });
     expect(adapter.isConfigured(ctx.route, ctx.deployment)).toBe(true);
     expect(adapter.preflight(ctx)).toBeNull();
-    expect(isOpaqueBillingRoute(ctx.route)).toBe(true);
+    expect(isOpaqueBillingRoute(ctx.route)).toBe(false);
 
     const plan = planGeneration(ctx.input, { executableRouteIds: [ctx.route.id] });
     expect(plan.selectedRouteId).toBe(ctx.route.id);
-    expect(plan.reservationMicros).toBeGreaterThan(0);
+    // Conservative hold covers UTF-8 text byte ceiling + 16,384 audio output token ceiling (> $0.19)
+    expect(plan.reservationMicros!).toBeGreaterThanOrEqual(196_608);
+    expect(plan.reservationMicros!).toBeGreaterThan(plan.candidates[0]!.estimatedCostMicros!);
     const fallback = listedPriceFallbackQuote(ctx.route, ctx.input);
     expect(fallback?.amountMicros).toBe(plan.candidates[0]?.estimatedCostMicros);
+
+    // Non-Latin CJK text with slow-delivery instructions still stays strictly bounded by reservation
+    const slowCjkPlan = planGeneration(
+      parseGenerationRequest({
+        modelId: 'openai/gpt-4o-mini-tts',
+        operation: 'text-to-speech',
+        routeId: ctx.route.id,
+        billing: 'managed',
+        input: {
+          prompt: '你好世界，这是一个缓慢朗读测试。'.repeat(20),
+          systemPrompt: 'Speak extremely slowly with long dramatic pauses.',
+          speed: 0.25,
+        },
+      }),
+      { executableRouteIds: [ctx.route.id] },
+    );
+    expect(slowCjkPlan.reservationMicros!).toBeGreaterThan(197_000);
 
     const submitted = await adapter.submit(ctx);
     expect(submitted.immediateResult?.status).toBe('succeeded');
     expect(submitted.immediateResult?.outputs?.[0]?.mediaType).toBe('audio/mpeg');
+    // Authoritative SSE usage: 18 * 600n + 250 * 12_000n = 3,010,800 nanos -> ceil = 3,011 micros
+    expect(submitted.immediateResult?.billedCostMicros).toBe(3_011);
     expect(calls).toHaveLength(1);
     expect(calls[0]!.url).toBe('https://api.openai.com/v1/audio/speech');
     expect(calls[0]!.body).toEqual({
@@ -110,6 +139,7 @@ describe('Milestone 1 — OpenAI TTS, fal utility & US Seedance 2.0, and active-
       input: 'Welcome to OpenGen unified media routing.',
       voice: 'marin',
       response_format: 'mp3',
+      stream_format: 'sse',
       speed: 1.15,
       instructions: 'Speak warmly and concisely.',
     });
@@ -1934,5 +1964,25 @@ describe('Conservative managed-billing bounds (image pixels, Runway multi-clip v
     expect(plan5.reservationMicros).toBe(1_500_000);
     expect(planOmitted.reservationMicros).toBe(1_500_000);
     expect(listedPriceFallbackQuote(route, withDefault5, deployment)?.amountMicros).toBe(1_500_000);
+  });
+
+  it('restricts Replicate Qwen Image 3.0 Pro honestly to native 1K and rejects 2K', () => {
+    const repQwen = 'replicate-undisclosed/alibaba-qwen-image-3.0-pro';
+    const { route } = routeAndDeployment(repQwen);
+    expect(route.resolutions).toEqual(['1K']);
+    const req2k = parseGenerationRequest({
+      modelId: 'alibaba/qwen-image-3.0-pro',
+      operation: 'text-to-image',
+      routeId: repQwen,
+      billing: 'managed',
+      input: { prompt: 'Mountain ink painting', resolution: '2K' },
+    });
+    const plan2k = planGeneration(req2k, { executableRouteIds: [repQwen] });
+    expect(plan2k.selectedRouteId).toBeNull();
+    const adapter = createReplicateAdapter({
+      env: { REPLICATE_API_TOKEN: 'rep-synthetic' },
+      captureOutputs: true,
+    });
+    expect(adapter.preflight(makeCtx(repQwen, req2k))).toMatch(/native 1K only/i);
   });
 });

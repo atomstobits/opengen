@@ -1685,6 +1685,8 @@ function seedanceVideoBoundedQuote(
   };
 }
 
+const OPENAI_TTS_MAX_OUTPUT_TOKENS = 16_384;
+
 function openAITtsBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEstimate | null {
   if (
     route.adapter !== 'openai' ||
@@ -1700,25 +1702,37 @@ function openAITtsBoundedQuote(route: Route, input: GenerateInput): BoundedToken
   if (args.outputFormat !== undefined && !['mp3', 'wav'].includes(args.outputFormat)) return null;
   const speed = args.speed ?? 1;
   if (!Number.isFinite(speed) || speed < 0.25 || speed > 4) return null;
-  // OpenAI /v1/audio/speech bills $0.60/1M text input tokens + $12.00/1M audio output tokens (~25 tok/s).
-  // Binary /v1/audio/speech responses omit token counts, so keep estimatedCostMicros === reservationMicros
-  // on a conservative speech-rate bound (~12 chars/sec scaled by 1/speed).
-  const textTokens = Math.max(1, Math.ceil((prompt.length + (args.systemPrompt?.length ?? 0)) / 3));
-  const speechSeconds = Math.max(1, Math.ceil(prompt.length / 12 / speed));
-  const audioTokens = speechSeconds * 25;
-  const nanoUsd = BigInt(textTokens) * 600n + BigInt(audioTokens) * 12_000n;
-  const micros = nanoToMicrosCeil(nanoUsd);
-  if (micros === null) return null;
+  // OpenAI /v1/audio/speech (stream_format: "sse") bills $0.60/1M text input tokens + $12.00/1M
+  // audio output tokens (~25 tok/s) and reports exact usage in speech.audio.done.
+  // Normal-case estimate uses UTF-8 byte heuristic (~12 bytes/sec, scaled by 1/speed).
+  // Reservation enforces conservative upper bounds: UTF-8 byte-level text ceiling (maxTextTokens)
+  // plus gpt-4o-mini's full 16,384 audio output-token ceiling so non-Latin scripts and slow
+  // delivery instructions never under-reserve.
+  const typicalText = typicalTextTokens(prompt, args.systemPrompt);
+  const typicalSpeechSeconds = Math.max(
+    1,
+    Math.ceil(Buffer.byteLength(prompt, 'utf8') / 12 / speed),
+  );
+  const typicalAudioTokens = Math.min(OPENAI_TTS_MAX_OUTPUT_TOKENS, typicalSpeechSeconds * 25);
+  const estimatedMicros = nanoToMicrosCeil(
+    BigInt(typicalText) * 600n + BigInt(typicalAudioTokens) * 12_000n,
+  );
+  const maxText = maxTextTokens(prompt, args.systemPrompt);
+  const reservationRaw = nanoToMicrosCeil(
+    BigInt(maxText) * 600n + BigInt(OPENAI_TTS_MAX_OUTPUT_TOKENS) * 12_000n,
+  );
+  if (estimatedMicros === null || reservationRaw === null) return null;
+  const reservationMicros = Math.max(estimatedMicros, reservationRaw);
   return {
-    estimatedCostMicros: micros,
-    reservationMicros: micros,
+    estimatedCostMicros: estimatedMicros,
+    reservationMicros,
     source: {
       url: 'https://developers.openai.com/api/docs/models/gpt-4o-mini-tts',
       checkedAt: '2026-12-14',
-      note: 'Token-billed OpenAI /v1/audio/speech ($0.60/1M text input + $12.00/1M audio output tokens; opaque binary audio response settled at bounded speech-token quote).',
+      note: 'Token-billed OpenAI /v1/audio/speech ($0.60/1M text input + $12.00/1M audio output tokens; settled from authoritative SSE speech.audio.done usage).',
     },
     notices: [
-      `Bounded OpenAI GPT-4o mini TTS quote (~${textTokens} text input tokens + ~${speechSeconds}s / ${audioTokens} audio output tokens at speed ${speed}×).`,
+      `Estimated OpenAI GPT-4o mini TTS token cost (~${typicalText} text input tokens + ~${typicalSpeechSeconds}s / ${typicalAudioTokens} audio output tokens at speed ${speed}×); settled from authoritative OpenAI SSE token usage.`,
     ],
   };
 }

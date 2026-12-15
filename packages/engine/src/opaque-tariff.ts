@@ -46,7 +46,6 @@ export const LISTED_PRICE_FALLBACK_ADAPTERS = new Set([
 const BFL_OPAQUE_IMAGE_MODELS = new Set(['flux-3-image', 'flux-3-image-klein']);
 const BYTEPLUS_OPAQUE_TTS_MODELS = new Set(['dola-seed-tts-3.0']);
 const XAI_OPAQUE_TTS_MODELS = new Set(['grok-tts']);
-const OPENAI_OPAQUE_TTS_MODELS = new Set(['gpt-4o-mini-tts']);
 
 export interface OpaquePublishedTariffQuote {
   readonly routeId: string;
@@ -85,8 +84,6 @@ export function isOpaqueBillingRoute(route: Pick<Route, 'adapter' | 'upstreamMod
   if (route.adapter === 'byteplus' && BYTEPLUS_OPAQUE_TTS_MODELS.has(route.upstreamModelId))
     return true;
   if (route.adapter === 'xai' && XAI_OPAQUE_TTS_MODELS.has(route.upstreamModelId)) return true;
-  if (route.adapter === 'openai' && OPENAI_OPAQUE_TTS_MODELS.has(route.upstreamModelId))
-    return true;
   if (!OPAQUE_TARIFF_ADAPTERS.has(route.adapter)) return false;
   // First-party MiniMax H3 Image auto-settles from conserved token usage; first-party MiniMax T2A v2
   // auto-settles from returned extra_info.usage_characters.

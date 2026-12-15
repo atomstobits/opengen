@@ -1070,11 +1070,18 @@ export class OwnedAssetService {
         durationSeconds: number | null;
         dimensions: { width: number; height: number } | null;
       }> => {
-        if (!mediaType) return { durationSeconds: null, dimensions: null };
+        if (!mediaType || typeof this.storage.readInputIfExists !== 'function') {
+          return { durationSeconds: null, dimensions: null };
+        }
         const cacheKey = `${role}:${assetKey}`;
         const cached = mediaFactsByAssetKey.get(cacheKey);
         if (cached) return cached;
-        const existing = await this.storage.readInputIfExists(workspaceId, assetKey);
+        let existing: Awaited<ReturnType<AssetStore['readInputIfExists']>> = null;
+        try {
+          existing = await this.storage.readInputIfExists(workspaceId, assetKey);
+        } catch {
+          existing = null;
+        }
         const facts = existing
           ? role === 'video'
             ? {

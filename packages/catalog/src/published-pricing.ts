@@ -2315,14 +2315,13 @@ const published: Record<string, PublishedPricing> = {
     ]),
   ),
   'replicate-undisclosed|alibaba/qwen-image-3.0-pro': tariff(
-    '$0.04 / output image at 1K and 2K.',
+    '$0.04 / output image at native 1K.',
     'https://replicate.com/alibaba/qwen-image-3-pro',
-    ['Flat per-output-image billing tier on Replicate’s official Qwen Image 3.0 Pro deployment.'],
+    [
+      'Flat per-output-image billing tier on Replicate’s official Qwen Image 3.0 Pro deployment (native 1K output only; route via Alibaba Model Studio for 2K).',
+    ],
     recheckedAt,
-    outputRates('image', [
-      ['1K', 40_000],
-      ['2K', 40_000],
-    ]),
+    outputRates('image', [['1K', 40_000]]),
   ),
   'replicate-undisclosed|minimax/h3': tariff(
     'Output video: $0.08 / second at 768p; $0.13 at 2K (+reference video at output rate).',

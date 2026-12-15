@@ -3927,7 +3927,7 @@ for (const [modelId, upstream, ops, resolutions, allowedDurations] of [
     ['480p', '720p', '1080p'],
     durations(2, 30),
   ],
-  ['alibaba/qwen-image-3.0-pro', 'alibaba/qwen-image-3-pro', imageOps, ['1K', '2K'], []],
+  ['alibaba/qwen-image-3.0-pro', 'alibaba/qwen-image-3-pro', imageOps, ['1K'], []],
   ['minimax/h3', 'minimax/h3', genVideoOps, ['768p', '2K'], durations(4, 15)],
   ['minimax/h3-highspeed', 'minimax/h3-highspeed', genVideoOps, ['768p'], durations(4, 15)],
   ['minimax/h3-lite', 'minimax/h3-lite', genVideoOps, ['480p', '768p'], durations(4, 15)],

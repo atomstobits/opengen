@@ -543,7 +543,12 @@ export function replicateExtendedInput(
       };
     }
     const res = (args.resolution ?? '1K').toUpperCase();
-    if (res !== '1K' && res !== '2K') return { error: 'Qwen Image 3.0 Pro supports 1K and 2K.' };
+    if (res !== '1K') {
+      return {
+        error:
+          'Replicate alibaba/qwen-image-3-pro outputs native 1K only; omit resolution or use 1K (route via Alibaba Model Studio for 2K).',
+      };
+    }
     const matchInput =
       op === 'image-edit' &&
       (!args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto');
