@@ -115,6 +115,57 @@ function computeInputVideoSeconds(
   return { sourceSeconds, refSeconds, totalSeconds, hasVideoInput, allMeasured };
 }
 
+/**
+ * Sums exact measured billable input video durations (`Math.ceil(measured)` per clip, without the
+ * `+1s` reservation headroom added by `boundedVideoInputSeconds`). Returns `allMeasured: false`
+ * whenever any accepted video input lacks a verified positive container duration.
+ */
+function computeExactMeasuredInputVideoSeconds(
+  input: GenerateInput,
+  inputMedia: InputMediaHints | undefined,
+  maxTotalSeconds?: number,
+): {
+  totalSeconds: number;
+  hasVideoInput: boolean;
+  allMeasured: boolean;
+} {
+  const args = input.input;
+  let totalSeconds = 0;
+  let hasVideoInput = false;
+  let allMeasured = true;
+  const addClip = (measured: number | null | undefined) => {
+    hasVideoInput = true;
+    if (typeof measured === 'number' && Number.isFinite(measured) && measured > 0) {
+      totalSeconds += Math.ceil(measured);
+    } else {
+      allMeasured = false;
+    }
+  };
+
+  if (args.sourceVideo) {
+    addClip(inputMedia?.sourceVideoDurationSeconds);
+  }
+  let videoRefIdx = 0;
+  for (const ref of args.references ?? []) {
+    if (ref.type === 'video') {
+      addClip(inputMedia?.referenceVideoDurationsSeconds?.[videoRefIdx]);
+      videoRefIdx += 1;
+    }
+  }
+  let elementVideoIdx = 0;
+  for (const el of args.elements ?? []) {
+    if (el.video !== undefined) {
+      addClip(inputMedia?.elementVideoDurationsSeconds?.[elementVideoIdx]);
+      elementVideoIdx += 1;
+    }
+  }
+
+  if (maxTotalSeconds !== undefined) {
+    totalSeconds = Math.min(totalSeconds, maxTotalSeconds);
+  }
+  return { totalSeconds, hasVideoInput, allMeasured };
+}
+
 function resolveOutputDuration(
   input: GenerateInput,
   inputMedia: InputMediaHints | undefined,
@@ -1159,47 +1210,158 @@ function runwaySeedanceManagedQuote(
     : { '480p': 10, '720p': 15, '1080p': 34 };
 
   // Draft finalization enhances to 1080p and inherits the original draft's duration (up to 30s)
-  // and combined input videos (up to 30s).
+  // and combined input videos (up to 30s). When the owned draft's actual duration and unpadded
+  // measured input-video quantities are supplied via `options.inputMedia`, quote the exact 1080p
+  // tariff for `estimatedCostMicros` while retaining conservative padded headroom in `reservationMicros`.
   if (args.draftJobId) {
     if (isFlash) return null;
-    const credits = Math.max(80, 68 * 30 + 34 * 30);
-    return makeEstimate(
-      route,
-      input,
-      safeIntegerMicros(credits * 10_000 * count),
-      `Bounded Runway Seedance 2.5 draft-finalization reservation (${credits} credits = $${(credits / 100).toFixed(2)} covering up to 30s 1080p output + 30s inherited input video).`,
+    const rawDraftOut = options?.inputMedia?.draftOutputDurationSeconds;
+    const rawDraftIn = options?.inputMedia?.draftInputVideoSeconds;
+    const rawDraftInReserve = options?.inputMedia?.draftInputVideoReservationSeconds;
+    const hasDraftOut =
+      typeof rawDraftOut === 'number' && Number.isFinite(rawDraftOut) && rawDraftOut > 0;
+    const hasDraftIn =
+      typeof rawDraftIn === 'number' && Number.isFinite(rawDraftIn) && rawDraftIn >= 0;
+    const hasDraftInReserve =
+      typeof rawDraftInReserve === 'number' &&
+      Number.isFinite(rawDraftInReserve) &&
+      rawDraftInReserve >= 0;
+    const outputSeconds = hasDraftOut ? Math.min(30, Math.max(4, Math.ceil(rawDraftOut))) : 30;
+    const exactInputSeconds = hasDraftIn ? Math.min(30, Math.ceil(rawDraftIn)) : 30;
+    const reserveInputSeconds = hasDraftInReserve
+      ? Math.min(30, Math.ceil(rawDraftInReserve))
+      : exactInputSeconds;
+    const estimatedCredits = Math.max(80, 68 * outputSeconds + 34 * exactInputSeconds);
+    const reservationCredits = Math.max(
+      estimatedCredits,
+      Math.max(80, 68 * outputSeconds + 34 * reserveInputSeconds),
     );
+    const estimatedMicros = safeIntegerMicros(estimatedCredits * 10_000 * count);
+    const reservationMicros = safeIntegerMicros(reservationCredits * 10_000 * count);
+    if (estimatedMicros === null || reservationMicros === null) return null;
+    const notice =
+      hasDraftOut && hasDraftIn
+        ? `Published Runway Seedance 2.5 draft-finalization tariff (${estimatedCredits} credits = $${(estimatedCredits / 100).toFixed(2)} for ${outputSeconds}s 1080p output${exactInputSeconds > 0 ? ` + ${exactInputSeconds}s inherited input video` : ''}, 80-credit minimum).`
+        : `Bounded Runway Seedance 2.5 draft-finalization reservation (${reservationCredits} credits = $${(reservationCredits / 100).toFixed(2)} covering up to ${outputSeconds}s 1080p output + ${reserveInputSeconds}s inherited input video); settled at 1080p for the owned draft's actual duration and measured input video.`;
+    return {
+      estimatedCostMicros: estimatedMicros,
+      ...(reservationMicros > estimatedMicros ? { reservationMicros } : {}),
+      source: routePricingSourceForOperation(route, input.operation),
+      notices: [notice],
+    };
   }
 
   if (args.draft && isFlash) return null;
 
   const isEditOrExtend = input.operation === 'video-edit' || input.operation === 'video-extend';
-  // Runway edit/extend omit ratio and render at 1080p for >720p inputs on Seedance 2.5 (720p max on Flash);
+  if (isEditOrExtend && !args.draft && args.resolution !== undefined) return null;
+
+  const deliveredDims = options?.inputMedia?.deliveredOutputVideoDimensions;
+  const sourceDims = options?.inputMedia?.sourceVideoDimensions;
+  const validDims = (
+    dims: { width: number; height: number } | null | undefined,
+  ): dims is { width: number; height: number } =>
+    Boolean(
+      dims &&
+      Number.isFinite(dims.width) &&
+      Number.isFinite(dims.height) &&
+      dims.width > 0 &&
+      dims.height > 0,
+    );
+
+  // Runway edit/extend omit ratio and derive output resolution from the source video:
+  // inputs larger than 720p render at 1080p on Seedance 2.5, otherwise 720p (720p max on Flash);
   // draft previews always render at 480p.
-  const effectiveRes = args.draft
-    ? '480p'
-    : isEditOrExtend
-      ? isFlash
-        ? '720p'
-        : '1080p'
-      : (args.resolution ?? '720p').toLowerCase();
+  let effectiveRes: string;
+  let editTierIsBounded = false;
+  if (args.draft) {
+    effectiveRes = '480p';
+  } else if (isEditOrExtend) {
+    if (isFlash) {
+      effectiveRes = '720p';
+    } else if (validDims(deliveredDims)) {
+      const pixels = deliveredDims.width * deliveredDims.height;
+      effectiveRes =
+        pixels <= 1_050_000 && Math.max(deliveredDims.width, deliveredDims.height) <= 1_500
+          ? '720p'
+          : '1080p';
+    } else if (validDims(sourceDims)) {
+      const minSide = Math.min(sourceDims.width, sourceDims.height);
+      const maxSide = Math.max(sourceDims.width, sourceDims.height);
+      if (minSide <= 720 && maxSide <= 1_280) {
+        effectiveRes = '720p';
+      } else {
+        effectiveRes = '1080p';
+        editTierIsBounded = !(minSide > 720 && sourceDims.width * sourceDims.height > 1_050_000);
+      }
+    } else {
+      effectiveRes = '1080p';
+      editTierIsBounded = true;
+    }
+  } else {
+    effectiveRes = (args.resolution ?? '720p').toLowerCase();
+  }
   const outRate = outRates[effectiveRes];
   const inRate = inRates[effectiveRes];
   if (!outRate || !inRate) return null;
 
-  const dur = resolveOutputDuration(input, options?.inputMedia, 4, 30, true);
-  if (!dur) return null;
-  const outputSeconds = Math.min(30, dur.seconds);
-  const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 30, 30);
-  const inputSeconds = Math.min(30, videoIn.totalSeconds);
-  const credits = Math.max(minCredits, outRate * outputSeconds + inRate * inputSeconds);
+  const rawDeliveredDur = options?.inputMedia?.deliveredOutputDurationSeconds;
+  const reserveDur = resolveOutputDuration(input, options?.inputMedia, 4, 30, true);
+  if (!reserveDur) return null;
+  const reserveOutputSeconds = Math.min(30, reserveDur.seconds);
 
-  return makeEstimate(
-    route,
-    input,
-    safeIntegerMicros(credits * 10_000 * count),
-    `Published Runway ${isFlash ? 'Seedance 2.5 Flash' : 'Seedance 2.5'} tariff (${credits} credits = $${(credits / 100).toFixed(2)} for ${outputSeconds}s output${inputSeconds > 0 ? ` + ${inputSeconds}s input video` : ''} at ${effectiveRes}, ${minCredits}-credit minimum; reference images and audio are free).`,
+  let exactOutputSeconds: number;
+  if (typeof args.duration === 'number') {
+    exactOutputSeconds = Math.min(30, args.duration);
+  } else if (
+    typeof rawDeliveredDur === 'number' &&
+    Number.isFinite(rawDeliveredDur) &&
+    rawDeliveredDur > 0
+  ) {
+    exactOutputSeconds = Math.min(30, Math.max(4, Math.ceil(rawDeliveredDur)));
+  } else if (
+    input.operation === 'video-edit' &&
+    typeof options?.inputMedia?.sourceVideoDurationSeconds === 'number' &&
+    Number.isFinite(options.inputMedia.sourceVideoDurationSeconds) &&
+    options.inputMedia.sourceVideoDurationSeconds > 0
+  ) {
+    exactOutputSeconds = Math.min(
+      30,
+      Math.max(4, Math.ceil(options.inputMedia.sourceVideoDurationSeconds)),
+    );
+  } else {
+    exactOutputSeconds = reserveOutputSeconds;
+  }
+
+  const reserveVideoIn = computeInputVideoSeconds(input, options?.inputMedia, 30, 30);
+  const reserveInputSeconds = Math.min(30, reserveVideoIn.totalSeconds);
+  const measuredVideoIn = computeExactMeasuredInputVideoSeconds(input, options?.inputMedia, 30);
+  const exactInputSeconds = measuredVideoIn.allMeasured
+    ? Math.min(30, measuredVideoIn.totalSeconds)
+    : reserveInputSeconds;
+
+  const estimatedCredits = Math.max(
+    minCredits,
+    outRate * exactOutputSeconds + inRate * exactInputSeconds,
   );
+  const reservationCredits = Math.max(
+    estimatedCredits,
+    Math.max(minCredits, outRate * reserveOutputSeconds + inRate * reserveInputSeconds),
+  );
+  const estimatedMicros = safeIntegerMicros(estimatedCredits * 10_000 * count);
+  const reservationMicros = safeIntegerMicros(reservationCredits * 10_000 * count);
+  if (estimatedMicros === null || reservationMicros === null) return null;
+
+  const notice = editTierIsBounded
+    ? `Bounded Runway Seedance 2.5 ${input.operation} quote (${estimatedCredits} credits = $${(estimatedCredits / 100).toFixed(2)} at the 1080p upper bound for ${exactOutputSeconds}s output${exactInputSeconds > 0 ? ` + ${exactInputSeconds}s input video` : ''}, ${minCredits}-credit minimum; inputs <= 720p render and settle at 720p when container dimensions are verified, while >720p inputs render at 1080p).`
+    : `Published Runway ${isFlash ? 'Seedance 2.5 Flash' : 'Seedance 2.5'} tariff (${estimatedCredits} credits = $${(estimatedCredits / 100).toFixed(2)} for ${exactOutputSeconds}s output${exactInputSeconds > 0 ? ` + ${exactInputSeconds}s input video` : ''} at ${effectiveRes}, ${minCredits}-credit minimum; reference images and audio are free).`;
+
+  return {
+    estimatedCostMicros: estimatedMicros,
+    ...(reservationMicros > estimatedMicros ? { reservationMicros } : {}),
+    source: routePricingSourceForOperation(route, input.operation),
+    notices: [notice],
+  };
 }
 
 function seedAudioManagedQuote(route: Route, input: GenerateInput): BoundedTokenEstimate | null {

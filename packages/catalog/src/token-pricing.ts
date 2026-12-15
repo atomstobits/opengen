@@ -8,10 +8,22 @@ import {
 export interface InputMediaHints {
   /** Container-probed duration of `input.sourceVideo` in seconds (rounded up conservatively). */
   sourceVideoDurationSeconds?: number | null;
+  /** Container-probed pixel dimensions of `input.sourceVideo` (width × height). */
+  sourceVideoDimensions?: { width: number; height: number } | null;
   /** Container-probed durations of video entries in `input.references` in reference order. */
   referenceVideoDurationsSeconds?: Array<number | null>;
   /** Container-probed durations of video entries in `input.elements` in element order. */
   elementVideoDurationsSeconds?: Array<number | null>;
+  /** Resolved billable output duration (seconds) of the owned source draft (`input.draftJobId`) or finalized delivery. */
+  draftOutputDurationSeconds?: number | null;
+  /** Resolved exact measured inherited input-video seconds from the owned source draft (`input.draftJobId`, unpadded). */
+  draftInputVideoSeconds?: number | null;
+  /** Conservative padded/bounded inherited input-video seconds for draft finalization admission holds. */
+  draftInputVideoReservationSeconds?: number | null;
+  /** Container-probed pixel dimensions of the delivered output video (for source-derived resolution settlement). */
+  deliveredOutputVideoDimensions?: { width: number; height: number } | null;
+  /** Container-probed duration of the delivered output video in seconds (for auto/edit settlement). */
+  deliveredOutputDurationSeconds?: number | null;
 }
 
 export interface BoundedTokenEstimate {

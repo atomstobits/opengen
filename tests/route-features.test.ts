@@ -670,15 +670,10 @@ describe('cheapest route highlight per model variant', () => {
       percentOff: 53,
     });
 
-    // Under video-edit, both Pika and Runway support Seedance 2.5 -> Pika wins by up to 49%.
+    // Under video-edit, Runway derives resolution from the source video (resolutions: []) rather than
+    // accepting selectable 480p/720p/1080p tiers, so no apples-to-apples per-resolution highlight is emitted.
     const editView = computeCheapestRouteHighlights(routes, model, catalog, 'video-edit');
-    expect([...editView.keys()]).toEqual(['pika-undisclosed/bytedance-seedance-2.5']);
-    expect(editView.get('pika-undisclosed/bytedance-seedance-2.5')).toMatchObject({
-      maxPercentOff: 49,
-      minPercentOff: 16,
-      isTied: false,
-      winningResolutions: ['480p', '720p', '1080p'],
-    });
+    expect([...editView.keys()]).toEqual([]);
   });
 
   it('handles regional ties, variable per-resolution savings, and quality-tier partitioning truthfully', () => {

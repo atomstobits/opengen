@@ -1257,6 +1257,10 @@ route(
   durations(4, 30),
   {
     adapter: 'runway',
+    operationCapabilities: {
+      'video-edit': { resolutions: [], durations: [] },
+      'video-extend': { resolutions: [] },
+    },
     rates: (['text-to-video', 'image-to-video'] as const).flatMap((operation) => [
       {
         operation,
@@ -1302,6 +1306,10 @@ route(
   durations(4, 30),
   {
     adapter: 'runway',
+    operationCapabilities: {
+      'video-edit': { resolutions: [], durations: [] },
+      'video-extend': { resolutions: [] },
+    },
     rates: (['text-to-video', 'image-to-video'] as const).flatMap((operation) => [
       {
         operation,
@@ -3669,6 +3677,13 @@ for (const [modelId, prefix, resolutions, pricingNote] of [
       operations: [...ops],
       resolutions: [...resolutions],
       durations: durations(4, 30),
+      ...(slug === 'reference-to-video'
+        ? {
+            operationCapabilities: {
+              'video-edit': { durations: [] },
+            },
+          }
+        : {}),
       fidelity: 'unknown',
       adapter: 'pika',
       status: 'documented',

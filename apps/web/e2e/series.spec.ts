@@ -605,17 +605,13 @@ test('cheapest route highlight shows xx% off vs highest priced route with hover 
   await page.keyboard.press('Escape');
   await expect(byteplusTooltip).toBeHidden();
 
-  // Switching to Video editing leaves Pika and Runway -> Pika gets the cheapest badge.
+  // Switching to Video editing leaves Pika (selectable 480p/720p/1080p) and Runway
+  // (source-derived resolution only) -> no apples-to-apples per-resolution cheapest badge is shown.
   await seedance
     .getByRole('group', { name: 'Filter routes by feature' })
     .getByRole('button', { name: 'Video editing', exact: true })
     .click();
-  await expect(seedance.locator('.cheapest-trigger')).toHaveCount(1);
-  await expect(
-    seedance.locator(
-      'tr[data-route-id="pika-undisclosed/bytedance-seedance-2.5"] .cheapest-trigger',
-    ),
-  ).toContainText('49% off');
+  await expect(seedance.locator('.cheapest-trigger')).toHaveCount(0);
 
   await page.goto('/alibaba/wan-3.0');
   const wan = variant(page, 'alibaba/wan-3.0');

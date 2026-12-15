@@ -71,6 +71,7 @@ export { listCollections, getCollection, getCollectionDetail, validateCollection
 export { getRoutePrivacyDisclosure, withRoutePrivacyDisclosure, validatePrivacyDisclosures };
 export {
   boundedTokenEstimate,
+  boundedVideoInputSeconds,
   type BoundedTokenEstimate,
   type InputMediaHints,
   type ManagedQuoteOptions,
@@ -826,7 +827,12 @@ export function validateManagedBillingCoverage(sourceCatalog: Catalog = catalog)
             useAutoDuration: true,
           },
         );
-        if (res.status === 'invalid-input') {
+        if (
+          res.status === 'invalid-input' &&
+          !res.issues?.every(
+            (i) => i.code === 'unsupported_duration' && i.field === 'input.duration',
+          )
+        ) {
           errors.push(
             `Managed billing invariant violated: ${route.id} (${operation}, duration=auto) was rejected instead of producing a managed quote.`,
           );

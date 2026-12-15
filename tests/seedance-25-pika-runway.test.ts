@@ -20,16 +20,26 @@ import {
   type Operation,
   type PricingEstimateResponse,
 } from '@media-router/contracts';
-import { parseGenerationRequest } from '@media-router/contracts/generation';
+import {
+  getGenerationSchema,
+  parseGenerationRequest,
+  validateRouteInput,
+} from '@media-router/contracts/generation';
 import {
   createPikaAdapter,
   createRunwayAdapter,
+  Engine,
+  inspectInputVideoDimensions,
   listedPriceFallbackQuote,
   opaquePublishedTariffQuote,
   SubmissionRejected,
   type AccountStore,
   type AdapterContext,
 } from '@media-router/engine';
+import { PGlite } from '@electric-sql/pglite';
+import type { Pool } from 'pg';
+import Ajv2020 from 'ajv/dist/2020';
+import { privateStorageFixture } from './helpers/private-storage.js';
 import { buildApp, type EngineLike } from '../apps/server/src/app';
 
 const testDir = dirname(fileURLToPath(import.meta.url));
@@ -286,8 +296,8 @@ describe('Seedance 2.5 & 2.5 Flash catalog routes and managed pricing (Pika & Ru
     expect(r2vImgAud.estimatedCostMicros).toBe(1_500_000);
     expect(r2vImgAud.reservationMicros ?? r2vImgAud.estimatedCostMicros).toBe(1_500_000);
 
-    // Reference-to-video with 10s probed video ref at 720p (+1s container headroom -> 11s):
-    // 5s * $0.30 + 11s * $0.15 = $3.15
+    // Reference-to-video with 10s probed video ref at 720p:
+    // Exact billable estimate: 5s * $0.30 + 10s * $0.15 = $3.00; reservation (+1s headroom): $3.15
     const r2vVid = boundedManagedRouteQuote(
       runway25,
       {
@@ -305,11 +315,11 @@ describe('Seedance 2.5 & 2.5 Flash catalog routes and managed pricing (Pika & Ru
       },
       { inputMedia: { referenceVideoDurationsSeconds: [10] } },
     )!;
-    expect(r2vVid.estimatedCostMicros).toBe(3_150_000);
-    expect(r2vVid.reservationMicros ?? r2vVid.estimatedCostMicros).toBe(3_150_000);
+    expect(r2vVid.estimatedCostMicros).toBe(3_000_000);
+    expect(r2vVid.reservationMicros).toBe(3_150_000);
 
-    // Video-edit on Seedance 2.5 (renders up to 1080p: $0.68/s output + $0.34/s input)
-    // Probed 6s clip (+1s container headroom -> 7s): 7 * $0.68 + 7 * $0.34 = $7.14
+    // Video-edit on Seedance 2.5 (renders up to 1080p when source dims unmeasured: $0.68/s out + $0.34/s in)
+    // Probed 6s clip: exact estimate = 6 * $0.68 + 6 * $0.34 = $6.12; reservation (+1s headroom) = $7.14
     const editReq: GenerateInput = {
       modelId: 'bytedance/seedance-2.5',
       routeId: RUNWAY_25,
@@ -318,22 +328,59 @@ describe('Seedance 2.5 & 2.5 Flash catalog routes and managed pricing (Pika & Ru
       input: {
         prompt: 'Turn sky to sunset',
         sourceVideo: VIDEO_ASSET,
-        resolution: '720p',
       },
     };
     const editProbed = boundedManagedRouteQuote(runway25, editReq, {
       inputMedia: { sourceVideoDurationSeconds: 6 },
     })!;
-    expect(editProbed.estimatedCostMicros).toBe(7_140_000);
-    expect(editProbed.reservationMicros ?? editProbed.estimatedCostMicros).toBe(7_140_000);
+    expect(editProbed.estimatedCostMicros).toBe(6_120_000);
+    expect(editProbed.reservationMicros).toBe(7_140_000);
+    expect(editProbed.notices[0]).toMatch(/upper bound/i);
     expect(
       listedPriceFallbackQuote(runway25, editReq, runwayDep, {
         inputMedia: { sourceVideoDurationSeconds: 6 },
       })?.amountMicros,
-    ).toBe(7_140_000);
+    ).toBe(6_120_000);
+    // Strict settlement refuses to treat unmeasured max clip lengths or unprobed output as exact usage
+    expect(
+      listedPriceFallbackQuote(runway25, editReq, runwayDep, {
+        requireExactRunwayUsage: true,
+      }),
+    ).toBeNull();
+
+    // Explicit resolution on non-draft Runway video-edit is rejected from quoting
+    expect(
+      boundedManagedRouteQuote(runway25, {
+        ...editReq,
+        input: { ...editReq.input, resolution: '480p' },
+      }),
+    ).toBeNull();
+
+    // When container dimensions confirm <=720p source or delivered video, Runway Seedance 2.5 video-edit
+    // prices and settles at the 720p tariff ($0.30/s out + $0.15/s in):
+    // 6s exact = $2.70 (reservation with +1s headroom = $3.15); 5s delivered = $2.25 (NO +1s headroom)
+    const edit720pSource = boundedManagedRouteQuote(runway25, editReq, {
+      inputMedia: {
+        sourceVideoDurationSeconds: 6,
+        sourceVideoDimensions: { width: 1280, height: 720 },
+      },
+    })!;
+    expect(edit720pSource.estimatedCostMicros).toBe(2_700_000);
+    expect(edit720pSource.reservationMicros).toBe(3_150_000);
+    expect(edit720pSource.notices[0]).toMatch(/720p/);
+    const edit720pDelivered = listedPriceFallbackQuote(runway25, editReq, runwayDep, {
+      inputMedia: {
+        sourceVideoDurationSeconds: 5,
+        deliveredOutputDurationSeconds: 5,
+        deliveredOutputVideoDimensions: { width: 1280, height: 720 },
+      },
+      requireExactRunwayUsage: true,
+    })!;
+    // 5s delivered out * $0.30 + 5s measured input * $0.15 = 225 credits = $2.25
+    expect(edit720pDelivered.amountMicros).toBe(2_250_000);
 
     // Video-extend on Seedance 2.5 Flash (max 720p: $0.20/s output + $0.10/s input)
-    // 5s extension of 10s probed clip (+1s headroom -> 11s): 5 * $0.20 + 11 * $0.10 = $2.10
+    // 5s extension of 10s probed clip: exact = 5*$0.20 + 10*$0.10 = $2.00; reservation (+1s headroom) = $2.10
     const extendFlash = boundedManagedRouteQuote(
       runwayFlash,
       {
@@ -345,24 +392,37 @@ describe('Seedance 2.5 & 2.5 Flash catalog routes and managed pricing (Pika & Ru
           prompt: 'Continue camera pan',
           sourceVideo: VIDEO_ASSET,
           duration: 5,
-          resolution: '480p',
         },
       },
       { inputMedia: { sourceVideoDurationSeconds: 10 } },
     )!;
-    expect(extendFlash.estimatedCostMicros).toBe(2_100_000);
-    expect(extendFlash.reservationMicros ?? extendFlash.estimatedCostMicros).toBe(2_100_000);
+    expect(extendFlash.estimatedCostMicros).toBe(2_000_000);
+    expect(extendFlash.reservationMicros).toBe(2_100_000);
 
-    // Draft finalization on Seedance 2.5: 1080p * 30s + 30s input ceiling
-    const draftFinal = boundedManagedRouteQuote(runway25, {
+    // Draft finalization on Seedance 2.5:
+    // - Stateless reservation retains the conservative 1080p * 30s + 30s input ceiling ($30.60)
+    // - listedPriceFallbackQuote refuses to permanently settle the $30.60 ceiling without draft metadata
+    // - When owned draft metadata is resolved (5s text-only draft), both quote and settlement use $3.40
+    const draftFinalInput: GenerateInput = {
       modelId: 'bytedance/seedance-2.5',
       routeId: RUNWAY_25,
       operation: 'text-to-video',
       billing: 'managed',
       input: { draftJobId: DRAFT_JOB_ID, resolution: '1080p' },
-    })!;
+    };
+    const draftFinal = boundedManagedRouteQuote(runway25, draftFinalInput)!;
     expect(draftFinal.estimatedCostMicros).toBe(30_600_000);
     expect(draftFinal.reservationMicros ?? draftFinal.estimatedCostMicros).toBe(30_600_000);
+    expect(listedPriceFallbackQuote(runway25, draftFinalInput, runwayDep)).toBeNull();
+    const resolvedDraftFinal = boundedManagedRouteQuote(runway25, draftFinalInput, {
+      inputMedia: { draftOutputDurationSeconds: 5, draftInputVideoSeconds: 0 },
+    })!;
+    expect(resolvedDraftFinal.estimatedCostMicros).toBe(3_400_000);
+    expect(
+      listedPriceFallbackQuote(runway25, draftFinalInput, runwayDep, {
+        inputMedia: { draftOutputDurationSeconds: 5, draftInputVideoSeconds: 0 },
+      })?.amountMicros,
+    ).toBe(3_400_000);
   });
 });
 
@@ -808,11 +868,10 @@ describe('Runway Seedance 2.5 & 2.5 Flash adapter protocol', () => {
       referenceAudio: [{ type: 'audio', uri: 'https://assets.example/voice.mp3' }],
     });
 
-    // 5. video-edit -> /v1/video_to_video with mode: 'edit', duration: 'auto', NO ratio
+    // 5. video-edit -> /v1/video_to_video with mode: 'edit', duration: 'auto', NO ratio and NO resolution
     await expect(
       adapter.submit(
         adapterContext(RUNWAY_25, 'video-edit', {
-          resolution: '720p',
           aspectRatio: 'source',
           sourceVideo: { url: 'https://assets.example/source.mp4' },
           references: [{ type: 'image', asset: { url: 'https://assets.example/jacket.png' } }],
@@ -831,11 +890,10 @@ describe('Runway Seedance 2.5 & 2.5 Flash adapter protocol', () => {
     });
     expect(calls[4]!.body).not.toHaveProperty('ratio');
 
-    // 6. video-extend (Flash) -> /v1/video_to_video with mode: 'extend', explicit duration, NO ratio
+    // 6. video-extend (Flash) -> /v1/video_to_video with mode: 'extend', explicit duration, NO ratio and NO resolution
     await expect(
       adapter.submit(
         adapterContext(RUNWAY_FLASH, 'video-extend', {
-          resolution: '720p',
           duration: 10,
           aspectRatio: 'auto',
           sourceVideo: { url: 'https://assets.example/clip.mp4' },
@@ -955,12 +1013,41 @@ describe('Runway Seedance 2.5 & 2.5 Flash adapter protocol', () => {
     expect(
       adapter.preflight?.(
         adapterContext(RUNWAY_25, 'video-edit', {
-          resolution: '720p',
           aspectRatio: '16:9',
           sourceVideo: { url: 'https://assets.example/src.mp4' },
         }),
       ),
     ).toMatch(/aspect ratio/i);
+
+    // Explicit resolution on non-draft Runway video-edit/extend is rejected (resolution is source-derived)
+    for (const op of ['video-edit', 'video-extend'] as const) {
+      for (const [routeId, badRes] of [
+        [RUNWAY_25, '480p'],
+        [RUNWAY_25, '1080p'],
+        [RUNWAY_FLASH, '480p'],
+      ] as const) {
+        expect(
+          adapter.preflight?.(
+            adapterContext(routeId, op, {
+              resolution: badRes,
+              ...(op === 'video-extend' ? { duration: 5 } : {}),
+              sourceVideo: { url: 'https://assets.example/src.mp4' },
+            }),
+          ),
+        ).toMatch(/derive output resolution from the source video/i);
+      }
+      // Qualified 480p draft preview on Seedance 2.5 edit/extend remains allowed
+      expect(
+        adapter.preflight?.(
+          adapterContext(RUNWAY_25, op, {
+            resolution: '480p',
+            draft: true,
+            ...(op === 'video-extend' ? { duration: 5 } : {}),
+            sourceVideo: { url: 'https://assets.example/src.mp4' },
+          }),
+        ),
+      ).toBeNull();
+    }
 
     // Source / omitted / auto aspectRatio rejected on Runway image-to-video (cannot preserve source proportions)
     for (const routeId of [RUNWAY_25, RUNWAY_FLASH] as const) {
@@ -1375,7 +1462,6 @@ describe('End-to-end REST API & MCP parity for Seedance 2.5 & 2.5 Flash on Pika 
           input: {
             prompt: 'Add gentle falling snow',
             sourceVideo: VIDEO_ASSET,
-            resolution: '720p',
             aspectRatio: 'source',
           },
         },
@@ -1390,7 +1476,6 @@ describe('End-to-end REST API & MCP parity for Seedance 2.5 & 2.5 Flash on Pika 
           input: {
             prompt: 'Continue pan toward mountain peak',
             sourceVideo: VIDEO_ASSET,
-            resolution: '480p',
             duration: 5,
             aspectRatio: 'source',
           },
@@ -1529,6 +1614,28 @@ describe('End-to-end REST API & MCP parity for Seedance 2.5 & 2.5 Flash on Pika 
           aspectRatio: 'auto',
         },
       },
+      {
+        modelId: 'bytedance/seedance-2.5',
+        routeId: RUNWAY_25,
+        operation: 'video-edit',
+        billing: 'managed',
+        input: {
+          prompt: 'Explicit resolution rejected on non-draft Runway video-edit',
+          sourceVideo: VIDEO_ASSET,
+          resolution: '480p',
+        },
+      },
+      {
+        modelId: 'bytedance/seedance-2.5',
+        routeId: PIKA_25,
+        operation: 'video-extend',
+        billing: 'managed',
+        input: {
+          prompt: 'Auto duration rejected on Pika video-extend',
+          sourceVideo: VIDEO_ASSET,
+          duration: 'auto',
+        },
+      },
     ];
     for (const invalid of invalidCases) {
       const restEst = await app.inject({
@@ -1547,5 +1654,448 @@ describe('End-to-end REST API & MCP parity for Seedance 2.5 & 2.5 Flash on Pika 
       expect(mcpEst.isError).not.toBe(true);
       expect((mcpEst.structuredContent as PricingEstimateResponse).selectedRouteId).toBeNull();
     }
+  });
+});
+
+describe('Seedance 2.5 review regressions (Pika auto ratio, draft prompt/audio, Runway draft & 720p settlement)', () => {
+  it('keeps Pika image-to-video aspectRatio="auto" reachable while BytePlus, fal, Replicate, and Runway reject it', () => {
+    for (const [modelId, pikaRouteId, runwayRouteId] of [
+      ['bytedance/seedance-2.5', PIKA_25, RUNWAY_25],
+      ['bytedance/seedance-2.5-flash', PIKA_FLASH, RUNWAY_FLASH],
+    ] as const) {
+      const parsed = parseGenerationRequest({
+        modelId,
+        operation: 'image-to-video',
+        billing: 'managed',
+        input: {
+          prompt: 'Slow cinematic zoom onto the lantern',
+          firstFrame: IMAGE_ASSET,
+          resolution: '720p',
+          duration: 5,
+          aspectRatio: 'auto',
+        },
+      });
+      const pikaRoute = catalog.routes.find((r) => r.id === pikaRouteId)!;
+      const runwayRoute = catalog.routes.find((r) => r.id === runwayRouteId)!;
+      expect(validateRouteInput(parsed, pikaRoute)).toEqual([]);
+      expect(
+        validateRouteInput(parsed, runwayRoute).some((i) => i.code === 'unsupported_aspect_ratio'),
+      ).toBe(true);
+      for (const adapter of ['byteplus', 'fal', 'replicate'] as const) {
+        const otherRoute = catalog.routes.find(
+          (r) =>
+            r.modelId === modelId &&
+            r.adapter === adapter &&
+            r.operations.includes('image-to-video'),
+        );
+        if (otherRoute) {
+          expect(
+            validateRouteInput(parsed, otherRoute).some(
+              (i) => i.code === 'unsupported_aspect_ratio',
+            ),
+          ).toBe(true);
+        }
+      }
+    }
+  });
+
+  it('allows draftJobId finalization without replacement prompt on video-edit/video-extend in runtime and JSON Schema', () => {
+    const ajv = new Ajv2020({ allErrors: true, strict: false });
+    for (const op of ['text-to-video', 'video-edit', 'video-extend'] as const) {
+      const schema = getGenerationSchema('bytedance/seedance-2.5', op)!;
+      const validate = ajv.compile(schema);
+      expect(validate({ draftJobId: DRAFT_JOB_ID, resolution: '1080p' })).toBe(true);
+      expect(
+        parseGenerationRequest({
+          modelId: 'bytedance/seedance-2.5',
+          operation: op,
+          billing: 'managed',
+          input: { draftJobId: DRAFT_JOB_ID, resolution: '1080p' },
+        }).input.draftJobId,
+      ).toBe(DRAFT_JOB_ID);
+      // Without draftJobId, nonempty prompt remains required
+      if (op === 'text-to-video') {
+        expect(validate({ resolution: '720p', duration: 5 })).toBe(false);
+      } else {
+        expect(validate({ sourceVideo: VIDEO_ASSET })).toBe(false);
+        expect(
+          (schema['x-opengen'] as { notices: string[] }).notices.some((n) =>
+            n.includes('input.sourceVideo or an owned input.draftJobId'),
+          ),
+        ).toBe(true);
+      }
+    }
+    const flashEditSchema = getGenerationSchema('bytedance/seedance-2.5-flash', 'video-edit')!;
+    expect(
+      (flashEditSchema['x-opengen'] as { notices: string[] }).notices.some((n) =>
+        n.includes(
+          'Seedance 2.5 Flash video editing and extension require an explicit input.sourceVideo',
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it('defaults generate_audio/audio to false on qualified draft requests when audio is omitted, and rejects Pika video-extend duration="auto"', async () => {
+    const pikaCalls: Array<Record<string, unknown>> = [];
+    const pika = createPikaAdapter({
+      env: { PIKA_API_KEY: 'pika-synthetic' },
+      fetch: async (_url, init) => {
+        pikaCalls.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+        return jsonResponse({ id: 'pk-draft-1', status: 'queued' });
+      },
+    });
+    await pika.submit(
+      adapterContext(PIKA_25, 'text-to-video', {
+        resolution: '480p',
+        duration: 5,
+        draft: true,
+      }),
+    );
+    expect(pikaCalls[0]!.generate_audio).toBe(false);
+    expect(
+      pika.preflight?.(
+        adapterContext(PIKA_25, 'video-extend', {
+          sourceVideo: { url: 'https://assets.example/src.mp4' },
+          duration: 'auto',
+        }),
+      ),
+    ).toMatch(/integer duration from 4 through 30/i);
+
+    const runwayCalls: Array<Record<string, unknown>> = [];
+    const runway = createRunwayAdapter({
+      env: { RUNWAYML_API_SECRET: 'runway-synthetic' },
+      fetch: async (_url, init) => {
+        runwayCalls.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+        return jsonResponse({ id: 'rw-draft-1' });
+      },
+    });
+    await runway.submit(
+      adapterContext(RUNWAY_25, 'text-to-video', {
+        resolution: '480p',
+        duration: 5,
+        draft: true,
+      }),
+    );
+    expect(runwayCalls[0]!.audio).toBe(false);
+  });
+
+  it('probes MP4 and WebM container video dimensions safely for source-derived resolution tiers', () => {
+    const box = (type: string, body: Buffer) => {
+      const out = Buffer.alloc(8 + body.length);
+      out.writeUInt32BE(out.length, 0);
+      out.write(type, 4, 4, 'ascii');
+      body.copy(out, 8);
+      return out;
+    };
+    const tkhdBody = Buffer.alloc(84);
+    tkhdBody.writeUInt32BE(1280 << 16, 76);
+    tkhdBody.writeUInt32BE(720 << 16, 80);
+    const hdlrBody = Buffer.alloc(16);
+    hdlrBody.write('vide', 8, 4, 'ascii');
+    const mp4 = Buffer.concat([
+      box('ftyp', Buffer.from('isom\x00\x00\x02\x00isom')),
+      box(
+        'moov',
+        box('trak', Buffer.concat([box('tkhd', tkhdBody), box('mdia', box('hdlr', hdlrBody))])),
+      ),
+      box('mdat', Buffer.from([1, 2, 3, 4])),
+    ]);
+    expect(inspectInputVideoDimensions(mp4, 'video/mp4')).toEqual({ width: 1280, height: 720 });
+    expect(inspectInputVideoDimensions(Buffer.from('not-mp4'), 'video/mp4')).toBeNull();
+  });
+
+  it('settles owned Runway Seedance 2.5 5s text-only draft finalization at $3.40 (not $30.60 ceiling) and 720p video-edit at 720p tariff', async () => {
+    const box = (type: string, body: Buffer) => {
+      const out = Buffer.alloc(8 + body.length);
+      out.writeUInt32BE(out.length, 0);
+      out.write(type, 4, 4, 'ascii');
+      body.copy(out, 8);
+      return out;
+    };
+    const buildMp4 = (width: number, height: number, durationSeconds: number) => {
+      const mvhd = Buffer.alloc(100);
+      mvhd.writeUInt32BE(2400, 12); // timescale (exact 24fps)
+      mvhd.writeUInt32BE(durationSeconds * 2400, 16); // duration
+      const tkhd = Buffer.alloc(84);
+      tkhd.writeUInt32BE(width << 16, 76);
+      tkhd.writeUInt32BE(height << 16, 80);
+      const mdhd = Buffer.alloc(24);
+      mdhd.writeUInt32BE(2400, 12);
+      mdhd.writeUInt32BE(durationSeconds * 2400, 16);
+      const hdlr = Buffer.alloc(16);
+      hdlr.write('vide', 8, 4, 'ascii');
+      const stts = Buffer.alloc(16);
+      stts.writeUInt32BE(1, 4);
+      stts.writeUInt32BE(durationSeconds * 24, 8);
+      stts.writeUInt32BE(100, 12);
+      return Buffer.concat([
+        box('ftyp', Buffer.from('isom\x00\x00\x02\x00isom')),
+        box(
+          'moov',
+          Buffer.concat([
+            box('mvhd', mvhd),
+            box(
+              'trak',
+              Buffer.concat([
+                box('tkhd', tkhd),
+                box(
+                  'mdia',
+                  Buffer.concat([
+                    box('mdhd', mdhd),
+                    box('hdlr', hdlr),
+                    box('minf', box('stbl', box('stts', stts))),
+                  ]),
+                ),
+              ]),
+            ),
+          ]),
+        ),
+        box('mdat', Buffer.from([1, 2, 3, 4])),
+      ]);
+    };
+    const mp4_720p_5s = buildMp4(1280, 720, 5);
+    const mp4_1080p_6s = buildMp4(1920, 1080, 6);
+
+    const db = new PGlite();
+    const query = async (text: string, params?: unknown[]) => {
+      if (!params || params.length === 0) {
+        const results = await db.exec(text);
+        const last = results.at(-1);
+        return {
+          rows: last?.rows ?? [],
+          rowCount: last?.rows.length || last?.affectedRows || 0,
+        };
+      }
+      const result = await db.query(text, params);
+      return { rows: result.rows, rowCount: result.rows.length || result.affectedRows || 0 };
+    };
+    const pool = {
+      query,
+      connect: async () => ({ query, release() {} }),
+      end: async () => {
+        await db.close();
+      },
+    } as unknown as Pool;
+
+    const storage = privateStorageFixture();
+    let seq = 0;
+    const runwayAdapter = createRunwayAdapter({
+      env: { RUNWAYML_API_SECRET: 'runway-synthetic' },
+      fetch: async (url, init) => {
+        const u = String(url);
+        if (init?.method === 'POST') {
+          seq += 1;
+          const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
+          const id = body.draft
+            ? `rw-draft-${seq}`
+            : body.draftTaskId
+              ? `rw-final-${seq}`
+              : body.model === 'seedance2_5_flash'
+                ? `rw-flash-${seq}`
+                : body.duration === 'auto' && !body.promptVideo
+                  ? `rw-auto-${seq}`
+                  : `rw-edit-${seq}`;
+          return jsonResponse({ id });
+        }
+        const taskId = u.split('/').pop()!;
+        return jsonResponse({
+          id: taskId,
+          status: 'SUCCEEDED',
+          output: [`https://cdn.example/${taskId}.mp4`],
+        });
+      },
+    });
+    const engine = new Engine({
+      pool,
+      storage,
+      adapters: [runwayAdapter],
+      catalog,
+      pollIntervalMs: 0,
+      delivery: {
+        maxAttempts: 1,
+        download: async (source) =>
+          source.url.includes('rw-final') || source.url.includes('rw-auto')
+            ? mp4_1080p_6s
+            : mp4_720p_5s,
+      },
+    });
+    await engine.initialize();
+    const wsId = 'ws_runway_settlement';
+    await engine.ensureWorkspace(wsId, 100_000_000);
+
+    const driveJob = async (jobId: string) => {
+      for (let i = 0; i < 20; i += 1) {
+        const current = await engine.getJob(wsId, jobId);
+        if (
+          current?.status === 'succeeded' &&
+          current.deliveryStatus === 'available' &&
+          current.settledMicros !== null
+        ) {
+          return current;
+        }
+        await engine.workOnce();
+      }
+      return (await engine.getJob(wsId, jobId))!;
+    };
+
+    // 1. Create and complete a 5s text-only Runway draft job
+    const draftJob = await engine.submit({
+      workspaceId: wsId,
+      idempotencyKey: 'draft-1',
+      input: {
+        modelId: 'bytedance/seedance-2.5',
+        routeId: RUNWAY_25,
+        operation: 'text-to-video',
+        billing: 'managed',
+        input: {
+          prompt: 'Golden lantern over canal',
+          resolution: '480p',
+          duration: 5,
+          aspectRatio: '16:9',
+          draft: true,
+          audio: false,
+        },
+      },
+    });
+    const completedDraft = await driveJob(draftJob.id);
+    expect(completedDraft.status).toBe('succeeded');
+    expect(completedDraft.settledMicros).toBe(1_000_000);
+
+    // 2. Authenticated estimate resolves owned 5s text-only draft -> $3.40 (not $30.60)
+    const estimate = await engine.estimateGeneration(
+      {
+        modelId: 'bytedance/seedance-2.5',
+        routeId: RUNWAY_25,
+        operation: 'text-to-video',
+        billing: 'managed',
+        input: { draftJobId: draftJob.id, resolution: '1080p' },
+      },
+      { workspaceId: wsId, keyId: 'k1', scopes: ['generate', 'read'] },
+    );
+    expect(estimate.lowestEstimatedCostMicros).toBe(3_400_000);
+
+    // 3. Finalize the 5s text-only draft -> settles at exact $3.40 (3,400,000 micros), NEVER $30.60
+    const finalJob = await engine.submit({
+      workspaceId: wsId,
+      idempotencyKey: 'final-1',
+      input: {
+        modelId: 'bytedance/seedance-2.5',
+        routeId: RUNWAY_25,
+        operation: 'text-to-video',
+        billing: 'managed',
+        input: { draftJobId: draftJob.id, resolution: '1080p' },
+      },
+    });
+    const completedFinal = await driveJob(finalJob.id);
+    expect(completedFinal.status).toBe('succeeded');
+    expect(completedFinal.deliveryStatus).toBe('available');
+    expect(completedFinal.settledMicros).toBe(3_400_000);
+
+    // 4. Create an 'auto'-duration text-only draft:
+    //    - Original draft reserves 30s 480p ceiling ($6.00) and settles at actual delivered 5s ($1.00)
+    //    - Its finalization reserves 30s 1080p ceiling ($20.40) and settles at delivered 6s ($4.08)
+    const autoDraftJob = await engine.submit({
+      workspaceId: wsId,
+      idempotencyKey: 'draft-2',
+      input: {
+        modelId: 'bytedance/seedance-2.5',
+        routeId: RUNWAY_25,
+        operation: 'text-to-video',
+        billing: 'managed',
+        input: {
+          prompt: 'Auto-duration draft preview',
+          resolution: '480p',
+          duration: 'auto',
+          aspectRatio: '16:9',
+          draft: true,
+          audio: false,
+        },
+      },
+    });
+    expect(autoDraftJob.reservedMicros).toBe(6_000_000);
+    const completedAutoDraft = await driveJob(autoDraftJob.id);
+    expect(completedAutoDraft.settledMicros).toBe(1_000_000);
+
+    const autoFinalJob = await engine.submit({
+      workspaceId: wsId,
+      idempotencyKey: 'final-2',
+      input: {
+        modelId: 'bytedance/seedance-2.5',
+        routeId: RUNWAY_25,
+        operation: 'text-to-video',
+        billing: 'managed',
+        input: { draftJobId: autoDraftJob.id, resolution: '1080p' },
+      },
+    });
+    expect(autoFinalJob.reservedMicros).toBe(20_400_000);
+    const completedAutoFinal = await driveJob(autoFinalJob.id);
+    expect(completedAutoFinal.settledMicros).toBe(4_080_000);
+
+    // 5. Standard 720p text-to-video with duration='auto' holds $9.00 (30s ceiling) and settles at delivered 6s ($1.80)
+    const autoT2vJob = await engine.submit({
+      workspaceId: wsId,
+      idempotencyKey: 'auto-1',
+      input: {
+        modelId: 'bytedance/seedance-2.5',
+        routeId: RUNWAY_25,
+        operation: 'text-to-video',
+        billing: 'managed',
+        input: {
+          prompt: 'Auto-duration standard 720p clip',
+          resolution: '720p',
+          duration: 'auto',
+          aspectRatio: '16:9',
+        },
+      },
+    });
+    expect(autoT2vJob.reservedMicros).toBe(9_000_000);
+    const completedAutoT2v = await driveJob(autoT2vJob.id);
+    expect(completedAutoT2v.settledMicros).toBe(1_800_000);
+
+    // 6. Flash 720p text-to-video with duration='auto' holds $6.00 (30s ceiling) and settles at delivered 5s ($1.00)
+    const autoFlashJob = await engine.submit({
+      workspaceId: wsId,
+      idempotencyKey: 'auto-2',
+      input: {
+        modelId: 'bytedance/seedance-2.5-flash',
+        routeId: RUNWAY_FLASH,
+        operation: 'text-to-video',
+        billing: 'managed',
+        input: {
+          prompt: 'Auto-duration Flash 720p clip',
+          resolution: '720p',
+          duration: 'auto',
+          aspectRatio: '16:9',
+        },
+      },
+    });
+    expect(autoFlashJob.reservedMicros).toBe(6_000_000);
+    const completedAutoFlash = await driveJob(autoFlashJob.id);
+    expect(completedAutoFlash.settledMicros).toBe(1_000_000);
+
+    // 7. Runway Seedance 2.5 video-edit on a 5s 720p owned MP4:
+    //    - Reserves $2.70 with +1s conservative headroom (6s out + 6s in @ 720p)
+    //    - Settles at exact $2.25 published 720p tariff (5s out * $0.30 + 5s in * $0.15, NO +1s headroom)
+    const uploaded = await engine.ownedAssets!.uploadDirect(wsId, mp4_720p_5s, {
+      mediaType: 'video/mp4',
+    });
+    const editJob = await engine.submit({
+      workspaceId: wsId,
+      idempotencyKey: 'edit-1',
+      input: {
+        modelId: 'bytedance/seedance-2.5',
+        routeId: RUNWAY_25,
+        operation: 'video-edit',
+        billing: 'managed',
+        input: {
+          prompt: 'Warm golden hour lighting',
+          sourceVideo: { assetKey: uploaded.assetKey },
+        },
+      },
+    });
+    expect(editJob.reservedMicros).toBe(2_700_000);
+    const completedEdit = await driveJob(editJob.id);
+    expect(completedEdit.settledMicros).toBe(2_250_000);
+    await db.close();
   });
 });

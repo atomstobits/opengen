@@ -306,7 +306,7 @@ export function listedPriceFallbackQuote(
   route: Route,
   input: GenerateInput,
   deployment?: Pick<Deployment, 'providerId'> | null,
-  options?: { inputMedia?: InputMediaHints },
+  options?: { inputMedia?: InputMediaHints; requireExactRunwayUsage?: boolean },
 ): ListedPriceFallbackQuote | null {
   if ((input.billing ?? 'managed') !== 'managed' || !isListedPriceFallbackRoute(route, deployment))
     return null;
@@ -317,6 +317,63 @@ export function listedPriceFallbackQuote(
       tariff,
       amountMicros: tariff.amountMicros,
     };
+  }
+  const isRunwaySeedance25 =
+    route.adapter === 'runway' &&
+    (route.upstreamModelId === 'seedance2_5' || route.upstreamModelId === 'seedance2_5_flash');
+  if (isRunwaySeedance25 && input.input.draftJobId) {
+    const outSec = options?.inputMedia?.draftOutputDurationSeconds;
+    const inSec = options?.inputMedia?.draftInputVideoSeconds;
+    if (
+      typeof outSec !== 'number' ||
+      !Number.isFinite(outSec) ||
+      outSec <= 0 ||
+      typeof inSec !== 'number' ||
+      !Number.isFinite(inSec) ||
+      inSec < 0
+    ) {
+      return null;
+    }
+  } else if (isRunwaySeedance25 && options?.requireExactRunwayUsage) {
+    const args = input.input;
+    const media = options.inputMedia;
+    const positive = (v: number | null | undefined): boolean =>
+      typeof v === 'number' && Number.isFinite(v) && v > 0;
+    if (typeof args.duration !== 'number' && !positive(media?.deliveredOutputDurationSeconds)) {
+      return null;
+    }
+    if (args.sourceVideo && !positive(media?.sourceVideoDurationSeconds)) {
+      return null;
+    }
+    const videoRefCount = (args.references ?? []).filter((ref) => ref.type === 'video').length;
+    for (let i = 0; i < videoRefCount; i += 1) {
+      if (!positive(media?.referenceVideoDurationsSeconds?.[i])) return null;
+    }
+    const videoElCount = (args.elements ?? []).filter((el) => el.video !== undefined).length;
+    for (let i = 0; i < videoElCount; i += 1) {
+      if (!positive(media?.elementVideoDurationsSeconds?.[i])) return null;
+    }
+    if (
+      route.upstreamModelId === 'seedance2_5' &&
+      !args.draft &&
+      (input.operation === 'video-edit' || input.operation === 'video-extend')
+    ) {
+      const delivered = media?.deliveredOutputVideoDimensions;
+      const source = media?.sourceVideoDimensions;
+      const hasDelivered = Boolean(
+        delivered && positive(delivered.width) && positive(delivered.height),
+      );
+      const hasUnambiguousSource = Boolean(
+        source &&
+        positive(source.width) &&
+        positive(source.height) &&
+        ((Math.min(source.width, source.height) <= 720 &&
+          Math.max(source.width, source.height) <= 1_280) ||
+          (Math.min(source.width, source.height) > 720 &&
+            source.width * source.height > 1_050_000)),
+      );
+      if (!hasDelivered && !hasUnambiguousSource) return null;
+    }
   }
   const bounded =
     boundedTokenEstimate(route, input, options) ?? boundedManagedRouteQuote(route, input, options);

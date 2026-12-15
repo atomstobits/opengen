@@ -66,6 +66,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { Pool, type PoolClient } from 'pg';
 import {
+  boundedVideoInputSeconds,
   buildPricingEstimate,
   catalog as defaultCatalog,
   planGeneration as defaultPlanGeneration,
@@ -155,7 +156,8 @@ export * from './activity.js';
 export * from './notifications.js';
 export * from './owned-output-access.js';
 export * from './owned-assets.js';
-export { inspectInputVideoDurationSeconds } from './input-media.js';
+import { inspectInputVideoDimensions, inspectInputVideoDurationSeconds } from './input-media.js';
+export { inspectInputVideoDimensions, inspectInputVideoDurationSeconds } from './input-media.js';
 export * from './vault.js';
 export * from './public-network.js';
 export * from './webhook-jwks.js';
@@ -2382,6 +2384,7 @@ export class Engine {
   ): InputMediaHints | undefined {
     if (!manifest?.length) return undefined;
     let sourceVideoDurationSeconds: number | null | undefined;
+    let sourceVideoDimensions: { width: number; height: number } | null | undefined;
     const referenceVideoDurationsSeconds: Array<number | null> = [];
     const elementVideoDurationsSeconds: Array<number | null> = [];
     for (const entry of manifest) {
@@ -2394,6 +2397,16 @@ export class Engine {
           : null;
       if (entry.path === 'sourceVideo') {
         sourceVideoDurationSeconds = duration;
+        if (
+          typeof entry.width === 'number' &&
+          Number.isFinite(entry.width) &&
+          entry.width > 0 &&
+          typeof entry.height === 'number' &&
+          Number.isFinite(entry.height) &&
+          entry.height > 0
+        ) {
+          sourceVideoDimensions = { width: entry.width, height: entry.height };
+        }
       } else if (/^references\[\d+\]\.asset$/.test(entry.path)) {
         referenceVideoDurationsSeconds.push(duration);
       } else if (/^elements\[\d+\]\.video$/.test(entry.path)) {
@@ -2402,6 +2415,7 @@ export class Engine {
     }
     if (
       sourceVideoDurationSeconds === undefined &&
+      sourceVideoDimensions === undefined &&
       referenceVideoDurationsSeconds.length === 0 &&
       elementVideoDurationsSeconds.length === 0
     ) {
@@ -2409,8 +2423,276 @@ export class Engine {
     }
     return {
       ...(sourceVideoDurationSeconds !== undefined ? { sourceVideoDurationSeconds } : {}),
+      ...(sourceVideoDimensions !== undefined ? { sourceVideoDimensions } : {}),
       ...(referenceVideoDurationsSeconds.length > 0 ? { referenceVideoDurationsSeconds } : {}),
       ...(elementVideoDurationsSeconds.length > 0 ? { elementVideoDurationsSeconds } : {}),
+    };
+  }
+
+  private async resolveDeliveredVideoHints(
+    queryable: Pick<PoolClient, 'query'>,
+    row: Pick<JobRow, 'id' | 'workspace_id' | 'outputs' | 'output_evidence'>,
+    options: { useSavepoint?: boolean } = {},
+  ): Promise<{ dimensions?: { width: number; height: number }; durationSeconds?: number }> {
+    let dimensions: { width: number; height: number } | undefined;
+    let durationSeconds: number | undefined;
+    const recordDims = (w: unknown, h: unknown) => {
+      if (
+        !dimensions &&
+        typeof w === 'number' &&
+        Number.isFinite(w) &&
+        w > 0 &&
+        typeof h === 'number' &&
+        Number.isFinite(h) &&
+        h > 0
+      ) {
+        dimensions = { width: w, height: h };
+      }
+    };
+    const recordDuration = (d: unknown) => {
+      if (!durationSeconds && typeof d === 'number' && Number.isFinite(d) && d > 0) {
+        durationSeconds = d;
+      }
+    };
+
+    const firstEvidence = Array.isArray(row.output_evidence)
+      ? (row.output_evidence[0] as
+          | {
+              inspection?: {
+                measured?: {
+                  width?: number | null;
+                  height?: number | null;
+                  durationSeconds?: number | null;
+                };
+              };
+            }
+          | undefined)
+      : undefined;
+    if (firstEvidence?.inspection?.measured) {
+      recordDims(firstEvidence.inspection.measured.width, firstEvidence.inspection.measured.height);
+      recordDuration(firstEvidence.inspection.measured.durationSeconds);
+    }
+
+    let receiptStorageKey: string | undefined;
+    let receiptMediaType: string | undefined;
+    if (!dimensions || !durationSeconds) {
+      try {
+        if (options.useSavepoint) await queryable.query('SAVEPOINT delivered_video_hints');
+        const receipt = await queryable.query<{
+          evidence: {
+            inspection?: {
+              measured?: {
+                width?: number | null;
+                height?: number | null;
+                durationSeconds?: number | null;
+              };
+            };
+            container?: {
+              width?: number;
+              height?: number;
+              durationSeconds?: number;
+            };
+          } | null;
+          object_key: string;
+          media_type: string;
+        }>(
+          `SELECT evidence, object_key, media_type FROM mr_output_receipts
+           WHERE workspace_id=$1 AND job_id=$2 AND state='available'
+           ORDER BY slot ASC LIMIT 1`,
+          [row.workspace_id, row.id],
+        );
+        if (options.useSavepoint) await queryable.query('RELEASE SAVEPOINT delivered_video_hints');
+        const first = receipt.rows[0];
+        if (first) {
+          receiptStorageKey = first.object_key;
+          receiptMediaType = first.media_type;
+          const measured = first.evidence?.inspection?.measured;
+          const container = first.evidence?.container;
+          recordDims(measured?.width, measured?.height);
+          recordDims(container?.width, container?.height);
+          recordDuration(measured?.durationSeconds);
+          recordDuration(container?.durationSeconds);
+        }
+      } catch {
+        if (options.useSavepoint) {
+          await queryable.query('ROLLBACK TO SAVEPOINT delivered_video_hints').catch(() => {});
+          await queryable.query('RELEASE SAVEPOINT delivered_video_hints').catch(() => {});
+        }
+      }
+    }
+
+    if ((!dimensions || !durationSeconds) && this.storage) {
+      const storageKey = row.outputs?.[0]?.storageKey ?? receiptStorageKey;
+      const mediaType = row.outputs?.[0]?.mediaType ?? receiptMediaType;
+      if (storageKey && mediaType?.startsWith('video/')) {
+        try {
+          const obj = await this.storage.readOwnedOutput(row.id, storageKey);
+          if (!dimensions) {
+            const probedDims = inspectInputVideoDimensions(obj.bytes, obj.mediaType);
+            if (probedDims) dimensions = probedDims;
+          }
+          if (!durationSeconds) {
+            const probedDur = inspectInputVideoDurationSeconds(obj.bytes, obj.mediaType);
+            if (probedDur !== null) durationSeconds = probedDur;
+          }
+        } catch {
+          // Leave hints partial when storage bytes are unavailable.
+        }
+      }
+    }
+
+    return {
+      ...(dimensions ? { dimensions } : {}),
+      ...(durationSeconds !== undefined ? { durationSeconds } : {}),
+    };
+  }
+
+  private async resolveOwnedDraftMediaHints(
+    queryable: Pick<PoolClient, 'query'>,
+    workspaceId: string,
+    draftJobId: string,
+    options: {
+      allowOutputDurationProbe?: boolean;
+      finalizedRow?: Pick<JobRow, 'id' | 'workspace_id' | 'outputs' | 'output_evidence'>;
+      useSavepoint?: boolean;
+    } = {},
+  ): Promise<Partial<InputMediaHints>> {
+    let draftRow:
+      | Pick<JobRow, 'id' | 'workspace_id' | 'input' | 'outputs' | 'output_evidence' | 'status'>
+      | undefined;
+    try {
+      if (options.useSavepoint) await queryable.query('SAVEPOINT owned_draft_hints');
+      draftRow = (
+        await queryable.query<
+          Pick<JobRow, 'id' | 'workspace_id' | 'input' | 'outputs' | 'output_evidence' | 'status'>
+        >(
+          'SELECT id, workspace_id, input, outputs, output_evidence, status FROM mr_jobs WHERE workspace_id=$1 AND id=$2 LIMIT 1',
+          [workspaceId, draftJobId],
+        )
+      ).rows[0];
+      if (options.useSavepoint) await queryable.query('RELEASE SAVEPOINT owned_draft_hints');
+    } catch {
+      if (options.useSavepoint) {
+        await queryable.query('ROLLBACK TO SAVEPOINT owned_draft_hints').catch(() => {});
+        await queryable.query('RELEASE SAVEPOINT owned_draft_hints').catch(() => {});
+      }
+      return {};
+    }
+    if (
+      !draftRow ||
+      draftRow.input.modelId !== 'bytedance/seedance-2.5' ||
+      draftRow.input.input.draft !== true
+    ) {
+      return {};
+    }
+
+    const draftArgs = draftRow.input.input;
+    const videoRefCount = (draftArgs.references ?? []).filter((ref) => ref.type === 'video').length;
+    const videoElCount = (draftArgs.elements ?? []).filter((el) => el.video !== undefined).length;
+    const hasDraftVideoInputs =
+      Boolean(draftArgs.sourceVideo) || videoRefCount > 0 || videoElCount > 0;
+
+    let draftManifestHints: InputMediaHints | undefined;
+    if (hasDraftVideoInputs) {
+      try {
+        if (options.useSavepoint) await queryable.query('SAVEPOINT owned_draft_prep_hints');
+        const prep = await queryable.query<{
+          manifest: import('./owned-assets.js').InputManifestEntry[] | null;
+        }>(
+          'SELECT manifest FROM mr_input_preparations WHERE workspace_id=$1 AND job_id=$2 LIMIT 1',
+          [workspaceId, draftJobId],
+        );
+        if (options.useSavepoint) await queryable.query('RELEASE SAVEPOINT owned_draft_prep_hints');
+        draftManifestHints = this.inputMediaHintsFromManifest(prep.rows[0]?.manifest);
+      } catch {
+        if (options.useSavepoint) {
+          await queryable.query('ROLLBACK TO SAVEPOINT owned_draft_prep_hints').catch(() => {});
+          await queryable.query('RELEASE SAVEPOINT owned_draft_prep_hints').catch(() => {});
+        }
+      }
+    }
+
+    let draftInputVideoSeconds: number | undefined = 0;
+    let draftInputVideoReservationSeconds: number | undefined = 0;
+    if (hasDraftVideoInputs) {
+      let exactTotal = 0;
+      let reserveTotal = 0;
+      let allMeasured = true;
+      const addClip = (measured: number | null | undefined) => {
+        const bound = boundedVideoInputSeconds(measured, 30);
+        reserveTotal += bound.seconds;
+        if (bound.measured && typeof measured === 'number') {
+          exactTotal += Math.ceil(measured);
+        } else {
+          allMeasured = false;
+        }
+      };
+      if (draftArgs.sourceVideo) {
+        addClip(draftManifestHints?.sourceVideoDurationSeconds);
+      }
+      for (let i = 0; i < videoRefCount; i += 1) {
+        addClip(draftManifestHints?.referenceVideoDurationsSeconds?.[i]);
+      }
+      for (let i = 0; i < videoElCount; i += 1) {
+        addClip(draftManifestHints?.elementVideoDurationsSeconds?.[i]);
+      }
+      draftInputVideoReservationSeconds = Math.min(30, reserveTotal);
+      draftInputVideoSeconds = allMeasured ? Math.min(30, exactTotal) : undefined;
+    }
+
+    let draftOutputDurationSeconds: number | undefined;
+    if (
+      typeof draftArgs.duration === 'number' &&
+      Number.isInteger(draftArgs.duration) &&
+      draftArgs.duration >= 4 &&
+      draftArgs.duration <= 30
+    ) {
+      draftOutputDurationSeconds = draftArgs.duration;
+    } else if (options.allowOutputDurationProbe) {
+      if (options.finalizedRow) {
+        const finalizedHints = await this.resolveDeliveredVideoHints(
+          queryable,
+          options.finalizedRow,
+          { useSavepoint: options.useSavepoint },
+        );
+        if (finalizedHints.durationSeconds !== undefined) {
+          draftOutputDurationSeconds = Math.min(
+            30,
+            Math.max(4, Math.ceil(finalizedHints.durationSeconds)),
+          );
+        }
+      }
+      if (draftOutputDurationSeconds === undefined) {
+        const draftHints = await this.resolveDeliveredVideoHints(queryable, draftRow, {
+          useSavepoint: options.useSavepoint,
+        });
+        if (draftHints.durationSeconds !== undefined) {
+          draftOutputDurationSeconds = Math.min(
+            30,
+            Math.max(4, Math.ceil(draftHints.durationSeconds)),
+          );
+        }
+      }
+      if (
+        draftOutputDurationSeconds === undefined &&
+        draftRow.input.operation === 'video-edit' &&
+        typeof draftManifestHints?.sourceVideoDurationSeconds === 'number' &&
+        Number.isFinite(draftManifestHints.sourceVideoDurationSeconds) &&
+        draftManifestHints.sourceVideoDurationSeconds > 0
+      ) {
+        draftOutputDurationSeconds = Math.min(
+          30,
+          Math.max(4, Math.ceil(draftManifestHints.sourceVideoDurationSeconds)),
+        );
+      }
+    }
+
+    return {
+      ...(draftInputVideoSeconds !== undefined ? { draftInputVideoSeconds } : {}),
+      ...(draftInputVideoReservationSeconds !== undefined
+        ? { draftInputVideoReservationSeconds }
+        : {}),
+      ...(draftOutputDurationSeconds !== undefined ? { draftOutputDurationSeconds } : {}),
     };
   }
 
@@ -2572,10 +2854,22 @@ export class Engine {
       effectiveInput.routing?.preference && effectiveInput.routing.preference !== 'cost'
         ? await this.routeMetrics(effectiveInput)
         : undefined;
+    const resolvedEstimateDraftHints = effectiveInput.input.draftJobId
+      ? await this.resolveOwnedDraftMediaHints(
+          this.pool,
+          principal.workspaceId,
+          effectiveInput.input.draftJobId,
+        )
+      : undefined;
+    const estimateMediaHints: InputMediaHints | undefined =
+      resolvedEstimateDraftHints && Object.keys(resolvedEstimateDraftHints).length > 0
+        ? resolvedEstimateDraftHints
+        : undefined;
     let plan = this.planGeneration(effectiveInput, {
       executableRouteIds,
       ...(metrics ? { metrics } : {}),
       scopeInput: effectiveInput,
+      ...(estimateMediaHints ? { inputMedia: estimateMediaHints } : {}),
     });
     if (
       policyAllowed &&
@@ -2907,7 +3201,16 @@ export class Engine {
     await this.assertLegacyCapacityReconciled(client);
     if (await (this.commercialHooks?.hasActiveBillingHold(client, workspaceId) ?? false))
       throw new EngineError('billing_hold', 'Billing needs review before new generation.', 409);
-    const inputMedia = this.inputMediaHintsFromManifest(frozenPreparation.manifest);
+    const manifestMedia = this.inputMediaHintsFromManifest(frozenPreparation.manifest);
+    const draftMedia = prepared.input.draftJobId
+      ? await this.resolveOwnedDraftMediaHints(client, workspaceId, prepared.input.draftJobId, {
+          useSavepoint: true,
+        })
+      : undefined;
+    const inputMedia: InputMediaHints | undefined =
+      manifestMedia || (draftMedia && Object.keys(draftMedia).length > 0)
+        ? { ...manifestMedia, ...draftMedia }
+        : undefined;
     const { plan: basePlan, snapshot } = this.generationPlan(prepared, {
       executableRouteIds,
       metrics,
@@ -4465,11 +4768,51 @@ export class Engine {
       await client.query('RELEASE SAVEPOINT fallback_input_media').catch(() => {});
       fallbackInputMedia = undefined;
     }
+    if (row.input.input.draftJobId) {
+      const draftHints = await this.resolveOwnedDraftMediaHints(
+        client,
+        row.workspace_id,
+        row.input.input.draftJobId,
+        { allowOutputDurationProbe: true, finalizedRow: row, useSavepoint: true },
+      );
+      if (Object.keys(draftHints).length > 0) {
+        fallbackInputMedia = { ...fallbackInputMedia, ...draftHints };
+      }
+    }
+    const isRunwaySeedance25 =
+      row.route_snapshot.adapter === 'runway' &&
+      (row.route_snapshot.upstreamModelId === 'seedance2_5' ||
+        row.route_snapshot.upstreamModelId === 'seedance2_5_flash');
+    if (
+      isRunwaySeedance25 &&
+      !row.input.input.draftJobId &&
+      (typeof row.input.input.duration !== 'number' ||
+        row.input.operation === 'video-edit' ||
+        row.input.operation === 'video-extend')
+    ) {
+      const deliveredHints = await this.resolveDeliveredVideoHints(client, row, {
+        useSavepoint: true,
+      });
+      if (deliveredHints.dimensions || deliveredHints.durationSeconds !== undefined) {
+        fallbackInputMedia = {
+          ...fallbackInputMedia,
+          ...(deliveredHints.dimensions
+            ? { deliveredOutputVideoDimensions: deliveredHints.dimensions }
+            : {}),
+          ...(deliveredHints.durationSeconds !== undefined
+            ? { deliveredOutputDurationSeconds: deliveredHints.durationSeconds }
+            : {}),
+        };
+      }
+    }
     const fallback = listedPriceFallbackQuote(
       row.route_snapshot,
       row.input,
       row.deployment_snapshot,
-      fallbackInputMedia ? { inputMedia: fallbackInputMedia } : undefined,
+      {
+        ...(fallbackInputMedia ? { inputMedia: fallbackInputMedia } : {}),
+        ...(isRunwaySeedance25 ? { requireExactRunwayUsage: true } : {}),
+      },
     );
     if (!fallback) return false;
     // Never bypass aged-cost-relief's verified-upstream-cost settlement guard.

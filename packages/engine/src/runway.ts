@@ -291,15 +291,19 @@ export function createRunwayAdapter(
         !(args.prompt ?? '').trim()
       )
         return `Runway Seedance 2.5 ${input.operation} requires a prompt.`;
+      const isEditOrExtend = input.operation === 'video-edit' || input.operation === 'video-extend';
       const res = (args.resolution ?? '').toLowerCase();
-      if (!seedanceSpec.resolutions.includes(res))
-        return seedanceSpec.supportsDraft
-          ? 'Runway Seedance 2.5 supports 480p, 720p, and 1080p resolution.'
-          : 'Runway Seedance 2.5 Flash supports 480p and 720p resolution.';
       if (args.draft) {
         if (!seedanceSpec.supportsDraft) return 'Draft mode is only supported on Seedance 2.5.';
         if (res !== '480p' || args.audio === true)
           return 'Qualified draft generation requires 480p and cannot promise native audio.';
+      } else if (isEditOrExtend) {
+        if (args.resolution !== undefined)
+          return 'Runway Seedance 2.5 video-edit and video-extend derive output resolution from the source video; omit resolution (or set draft: true with 480p on Seedance 2.5), or route via Pika to select an output resolution.';
+      } else if (!seedanceSpec.resolutions.includes(res)) {
+        return seedanceSpec.supportsDraft
+          ? 'Runway Seedance 2.5 supports 480p, 720p, and 1080p resolution.'
+          : 'Runway Seedance 2.5 Flash supports 480p and 720p resolution.';
       }
       if (args.count !== undefined && args.count !== 1) return 'Runway returns one video per job.';
       if (args.outputFormat !== undefined && args.outputFormat !== 'mp4')
@@ -479,7 +483,7 @@ export function createRunwayAdapter(
         const audioRefs = referenceUrls(input, 'audio');
         const commonOptional = {
           ...(promptText ? { promptText } : {}),
-          audio: args.audio ?? true,
+          audio: args.audio ?? !args.draft,
           ...(args.seed !== undefined ? { seed: args.seed } : {}),
           ...(args.outputFormat ? { outputFormat: args.outputFormat } : {}),
           ...(seedanceSpec.supportsDraft && args.draft !== undefined ? { draft: args.draft } : {}),

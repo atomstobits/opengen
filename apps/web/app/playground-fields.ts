@@ -283,11 +283,28 @@ function routeSupportsField(
 ): boolean {
   if (field === 'resolution') {
     if (!args.resolution) return true;
+    if (
+      canonical === 'bytedance/seedance-2.5' &&
+      route.adapter === 'runway' &&
+      (operation === 'video-edit' || operation === 'video-extend') &&
+      ((args.draft === true && args.resolution === '480p') ||
+        (Boolean(args.draftJobId) && args.resolution === '1080p'))
+    ) {
+      return true;
+    }
     return routeResolutionsForOperation(route, operation).some(
       (value) => value.toLowerCase() === args.resolution!.toLowerCase(),
     );
   }
   if (field === 'duration') {
+    if (
+      args.duration === 'auto' &&
+      canonical.startsWith('bytedance/seedance-2.5') &&
+      route.adapter === 'pika' &&
+      operation === 'video-extend'
+    ) {
+      return false;
+    }
     if (typeof args.duration !== 'number') return true;
     if (canonical === 'minimax/h3-max' && route.adapter === 'fal') return true;
     return routeDurationsForOperation(route, operation).includes(args.duration);
@@ -392,13 +409,32 @@ function routeSupportsField(
     return true;
   }
   if (field === 'draftJobId') {
-    if (canonical === 'bytedance/seedance-2.5' && route.adapter !== 'fal') return false;
+    if (
+      canonical === 'bytedance/seedance-2.5' &&
+      route.adapter !== 'fal' &&
+      route.adapter !== 'pika' &&
+      route.adapter !== 'runway'
+    ) {
+      return false;
+    }
     return true;
   }
-  if (field === 'codec' || field === 'bitrateMode') {
+  if (field === 'codec') {
     if (
       canonical.startsWith('bytedance/seedance-2.5') &&
-      (route.adapter === 'byteplus' || route.adapter === 'replicate')
+      (route.adapter === 'byteplus' ||
+        route.adapter === 'replicate' ||
+        route.adapter === 'pika' ||
+        route.adapter === 'runway')
+    ) {
+      return false;
+    }
+    return true;
+  }
+  if (field === 'bitrateMode') {
+    if (
+      canonical.startsWith('bytedance/seedance-2.5') &&
+      (route.adapter === 'byteplus' || route.adapter === 'replicate' || route.adapter === 'runway')
     ) {
       return false;
     }
@@ -552,6 +588,9 @@ function routeSupportsField(
     }
   }
   if (field === 'watermark') {
+    if (canonical.startsWith('bytedance/seedance-2.5') && route.adapter === 'runway') {
+      return false;
+    }
     if (
       (canonical === 'alibaba/happy-wan' ||
         canonical === 'alibaba/happy-wan-prime' ||

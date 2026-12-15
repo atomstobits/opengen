@@ -420,7 +420,7 @@ export function createPikaAdapter(
       if (!(args.prompt ?? '').trim()) return 'Pika Seedance 2.5 requires a prompt.';
       if ((args.prompt ?? '').length > 30_000)
         return 'Pika Seedance 2.5 prompt exceeds 30,000 characters; it will not be truncated.';
-      const res = (args.resolution ?? '').toLowerCase();
+      const res = (args.resolution ?? '720p').toLowerCase();
       if (!seedanceSpec.resolutions.includes(res))
         return seedanceSpec.variant === 'flash'
           ? 'Pika Seedance 2.5 Flash supports 480p and 720p resolution.'
@@ -444,7 +444,16 @@ export function createPikaAdapter(
         (!Number.isInteger(args.seed) || args.seed < 0 || args.seed > 2_147_483_647)
       )
         return 'Pika Seedance 2.5 seed must be an integer from 0 through 2,147,483,647.';
-      if (
+      if (input.operation === 'video-extend') {
+        if (
+          args.duration === 'auto' ||
+          (args.duration !== undefined &&
+            (!Number.isInteger(numericDuration(input)) ||
+              numericDuration(input) < 4 ||
+              numericDuration(input) > 30))
+        )
+          return 'Pika Seedance 2.5 video-extend requires an integer duration from 4 through 30 seconds.';
+      } else if (
         input.operation !== 'video-edit' &&
         args.duration !== undefined &&
         args.duration !== 'auto' &&
@@ -734,9 +743,14 @@ export function createPikaAdapter(
             : args.aspectRatio;
         payload = {
           prompt: args.prompt,
-          duration: input.operation === 'video-edit' ? 'auto' : (args.duration ?? 5),
+          duration:
+            input.operation === 'video-edit'
+              ? 'auto'
+              : input.operation === 'video-extend'
+                ? numericDuration(input)
+                : (args.duration ?? 5),
           resolution: (args.resolution ?? '720p').toLowerCase(),
-          generate_audio: args.audio ?? true,
+          generate_audio: args.audio ?? !args.draft,
           watermark: args.watermark ?? false,
           ratio,
           ...(args.outputFormat ? { output_format: args.outputFormat } : {}),

@@ -148,7 +148,11 @@ function minimalValidInput(
 ): GenerateInput['input'] {
   const def = getGenerationDefinition(modelId, operation)!;
   const input: Record<string, unknown> = {};
-  if (def.promptRequired || (options.includeOptionalPrompt && operation === 'reference-to-video')) {
+  if (
+    def.promptRequired ||
+    (options.includeOptionalPrompt &&
+      (operation === 'reference-to-video' || operation === 'image-to-video'))
+  ) {
     input.prompt = 'A serene alpine valley at sunrise.';
   }
   if (
@@ -747,7 +751,7 @@ describe('2. Adapter preflight, saved fal OpenAPI schema parity, and media magic
         }),
       ),
     ).toBe(
-      'Draft finalization is not supported on native BytePlus Seedance 2.5 deployments; use fal, Pika, or Runway.',
+      'Native BytePlus Seedance 2.5 drafts cannot be finalized through OpenGen; start a new draft on fal, Pika, or Runway to use draft finalization.',
     );
 
     const falCalls: Array<{ url: string; body: Record<string, unknown> }> = [];

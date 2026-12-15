@@ -375,6 +375,7 @@ function normalizeInputForDestinationOperation({
       if (!definition.capabilities.resolutions.includes(String(value))) continue;
     } else if (key === 'aspectRatio') {
       if (
+        (!sameOperation && definition.defaults.aspectRatio === 'source') ||
         ((operation === 'text-to-image' || operation === 'text-to-video') && value === 'source') ||
         !definition.capabilities.aspectRatios.includes(String(value))
       ) {

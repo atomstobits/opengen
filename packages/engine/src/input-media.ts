@@ -989,3 +989,290 @@ export function inspectInputVideoDurationSeconds(
   if (mediaType === 'video/webm') return inspectWebmDurationSeconds(bytes);
   return null;
 }
+
+const MAX_VIDEO_DIMENSION = 16_384;
+
+function inspectMp4VideoDimensions(bytes: Buffer): { width: number; height: number } | null {
+  let boxes = 0;
+  let ambiguous = false;
+  let videoTrackCount = 0;
+  let resolved: { width: number; height: number } | null = null;
+
+  interface TrackDims {
+    isVideo: boolean;
+    tkhdWidth: number | null;
+    tkhdHeight: number | null;
+    stsdWidth: number | null;
+    stsdHeight: number | null;
+  }
+
+  function walk(start: number, end: number, depth: number, track: TrackDims | null): boolean {
+    let offset = start;
+    while (offset < end) {
+      if (++boxes > 100_000 || offset + 8 > end) return false;
+      let size = bytes.readUInt32BE(offset);
+      let header = 8;
+      if (size === 1) {
+        if (offset + 16 > end) return false;
+        const extended = bytes.readBigUInt64BE(offset + 8);
+        if (extended > BigInt(maxInputBytes)) return false;
+        size = Number(extended);
+        header = 16;
+      } else if (size === 0) {
+        size = end - offset;
+      }
+      if (size < header || offset + size > end) return false;
+      const type = ascii(bytes, offset + 4, 4);
+      const bodyStart = offset + header;
+      const bodyEnd = offset + size;
+
+      if (type === 'trak') {
+        if (depth >= 4) {
+          ambiguous = true;
+          return true;
+        }
+        const child: TrackDims = {
+          isVideo: false,
+          tkhdWidth: null,
+          tkhdHeight: null,
+          stsdWidth: null,
+          stsdHeight: null,
+        };
+        if (!walk(bodyStart, bodyEnd, depth + 1, child)) return false;
+        if (child.isVideo) {
+          videoTrackCount += 1;
+          const width = Math.max(child.tkhdWidth ?? 0, child.stsdWidth ?? 0);
+          const height = Math.max(child.tkhdHeight ?? 0, child.stsdHeight ?? 0);
+          if (
+            width <= 0 ||
+            height <= 0 ||
+            width > MAX_VIDEO_DIMENSION ||
+            height > MAX_VIDEO_DIMENSION
+          ) {
+            ambiguous = true;
+          } else if (resolved && (resolved.width !== width || resolved.height !== height)) {
+            ambiguous = true;
+          } else {
+            resolved = { width, height };
+          }
+        }
+      } else if (type === 'hdlr' && track && bodyEnd - bodyStart >= 12) {
+        if (ascii(bytes, bodyStart + 8, 4) === 'vide') {
+          track.isVideo = true;
+        }
+      } else if (type === 'tkhd' && track && bodyEnd - bodyStart >= 20) {
+        const version = bytes[bodyStart]!;
+        let rawW = 0;
+        let rawH = 0;
+        if (version === 0 && bodyEnd - bodyStart >= 84) {
+          rawW = bytes.readUInt32BE(bodyStart + 76);
+          rawH = bytes.readUInt32BE(bodyStart + 80);
+        } else if (version === 1 && bodyEnd - bodyStart >= 96) {
+          rawW = bytes.readUInt32BE(bodyStart + 88);
+          rawH = bytes.readUInt32BE(bodyStart + 92);
+        }
+        const w = Math.ceil(rawW / 65_536);
+        const h = Math.ceil(rawH / 65_536);
+        if (w > 0 && h > 0 && w <= MAX_VIDEO_DIMENSION && h <= MAX_VIDEO_DIMENSION) {
+          track.tkhdWidth = w;
+          track.tkhdHeight = h;
+        }
+      } else if (type === 'stsd' && track && bodyEnd - bodyStart >= 16) {
+        const entryCount = bytes.readUInt32BE(bodyStart + 4);
+        let pos = bodyStart + 8;
+        for (let i = 0; i < Math.min(entryCount, 16) && pos + 8 <= bodyEnd; i += 1) {
+          const entrySize = bytes.readUInt32BE(pos);
+          if (entrySize < 8 || pos + entrySize > bodyEnd) break;
+          // VisualSampleEntry: 8-byte box header + 24-byte header fields -> uint16 width/height
+          if (entrySize >= 36) {
+            const w = bytes.readUInt16BE(pos + 32);
+            const h = bytes.readUInt16BE(pos + 34);
+            if (w > 0 && h > 0 && w <= MAX_VIDEO_DIMENSION && h <= MAX_VIDEO_DIMENSION) {
+              track.stsdWidth = Math.max(track.stsdWidth ?? 0, w);
+              track.stsdHeight = Math.max(track.stsdHeight ?? 0, h);
+            }
+          }
+          pos += entrySize;
+        }
+      } else if (['moov', 'mdia', 'minf', 'stbl'].includes(type)) {
+        if (depth >= 6) {
+          ambiguous = true;
+          return true;
+        }
+        if (!walk(bodyStart, bodyEnd, depth + 1, track)) return false;
+      }
+      offset = bodyEnd;
+    }
+    return offset === end;
+  }
+
+  if (!walk(0, bytes.length, 0, null)) return null;
+  if (ambiguous || videoTrackCount === 0 || !resolved) return null;
+  return resolved;
+}
+
+function inspectWebmVideoDimensions(bytes: Buffer): { width: number; height: number } | null {
+  function vint(
+    offset: number,
+    end: number,
+    id: boolean,
+  ): { value: number; length: number; unknown: boolean } | null {
+    if (offset >= end) return null;
+    const first = bytes[offset];
+    if (!first) return null;
+    let length = 1;
+    let mask = 0x80;
+    while (!(first & mask)) {
+      length++;
+      mask >>= 1;
+    }
+    if (length > (id ? 4 : 8) || offset + length > end) return null;
+    let value = BigInt(id ? first : first & (mask - 1));
+    for (let i = 1; i < length; i++) value = (value << 8n) | BigInt(bytes[offset + i]!);
+    const unknown = !id && value === (1n << BigInt(7 * length)) - 1n;
+    if (!unknown && value > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+    return { value: unknown ? 0 : Number(value), length, unknown };
+  }
+
+  function readUintBE(start: number, end: number): number | null {
+    const len = end - start;
+    if (len < 1 || len > 8) return null;
+    let value = 0n;
+    for (let i = start; i < end; i++) value = (value << 8n) | BigInt(bytes[i]!);
+    return value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : null;
+  }
+
+  let count = 0;
+  let videoTrackCount = 0;
+  let resolved: { width: number; height: number } | null = null;
+  let ambiguous = false;
+
+  function walkVideoElement(start: number, end: number): { width: number; height: number } | null {
+    let offset = start;
+    let pixelW: number | null = null;
+    let pixelH: number | null = null;
+    let displayW: number | null = null;
+    let displayH: number | null = null;
+    let displayUnit = 0;
+    while (offset < end) {
+      if (++count > 100_000) return null;
+      const id = vint(offset, end, true);
+      if (!id) return null;
+      const size = vint(offset + id.length, end, false);
+      if (!size || size.unknown) return null;
+      const content = offset + id.length + size.length;
+      const next = content + size.value;
+      if (next > end) return null;
+      if (id.value === 0xb0) pixelW = readUintBE(content, next);
+      else if (id.value === 0xba) pixelH = readUintBE(content, next);
+      else if (id.value === 0x54b0) displayW = readUintBE(content, next);
+      else if (id.value === 0x54ba) displayH = readUintBE(content, next);
+      else if (id.value === 0x54b2) displayUnit = readUintBE(content, next) ?? 0;
+      offset = next;
+    }
+    if (offset !== end || !pixelW || !pixelH) return null;
+    const width = displayUnit === 0 && displayW ? Math.max(pixelW, displayW) : pixelW;
+    const height = displayUnit === 0 && displayH ? Math.max(pixelH, displayH) : pixelH;
+    if (width <= 0 || height <= 0 || width > MAX_VIDEO_DIMENSION || height > MAX_VIDEO_DIMENSION)
+      return null;
+    return { width, height };
+  }
+
+  function walkTrackEntry(start: number, end: number): boolean {
+    let offset = start;
+    let trackType: number | null = null;
+    let dims: { width: number; height: number } | null = null;
+    while (offset < end) {
+      if (++count > 100_000) return false;
+      const id = vint(offset, end, true);
+      if (!id) return false;
+      const size = vint(offset + id.length, end, false);
+      if (!size || size.unknown) return false;
+      const content = offset + id.length + size.length;
+      const next = content + size.value;
+      if (next > end) return false;
+      if (id.value === 0x83 && next - content === 1) trackType = bytes[content]!;
+      else if (id.value === 0xe0) dims = walkVideoElement(content, next);
+      offset = next;
+    }
+    if (offset !== end) return false;
+    if (trackType === 1) {
+      videoTrackCount += 1;
+      if (!dims) {
+        ambiguous = true;
+      } else if (resolved && (resolved.width !== dims.width || resolved.height !== dims.height)) {
+        ambiguous = true;
+      } else {
+        resolved = dims;
+      }
+    }
+    return true;
+  }
+
+  function walkTracks(start: number, end: number): boolean {
+    let offset = start;
+    while (offset < end) {
+      if (++count > 100_000) return false;
+      const id = vint(offset, end, true);
+      if (!id) return false;
+      const size = vint(offset + id.length, end, false);
+      if (!size || size.unknown) return false;
+      const content = offset + id.length + size.length;
+      const next = content + size.value;
+      if (next > end) return false;
+      if (id.value === 0xae && !walkTrackEntry(content, next)) return false;
+      offset = next;
+    }
+    return offset === end;
+  }
+
+  if (bytes.length < 16 || bytes.readUInt32BE(0) !== 0x1a45dfa3) return null;
+  let offset = 0;
+  let segmentCount = 0;
+  while (offset < bytes.length) {
+    if (++count > 100_000) return null;
+    const id = vint(offset, bytes.length, true);
+    if (!id) return null;
+    const size = vint(offset + id.length, bytes.length, false);
+    if (!size) return null;
+    const content = offset + id.length + size.length;
+    const next = size.unknown ? bytes.length : content + size.value;
+    if (next > bytes.length) return null;
+    if (id.value === 0x18538067) {
+      segmentCount += 1;
+      if (segmentCount > 1) return null;
+      let segOffset = content;
+      while (segOffset < next) {
+        if (++count > 100_000) return null;
+        const childId = vint(segOffset, next, true);
+        if (!childId) return null;
+        const childSize = vint(segOffset + childId.length, next, false);
+        if (!childSize) return null;
+        const childContent = segOffset + childId.length + childSize.length;
+        const childNext = childSize.unknown ? next : childContent + childSize.value;
+        if (childNext > next) return null;
+        if (childId.value === 0x1654ae6b && !walkTracks(childContent, childNext)) return null;
+        segOffset = childNext;
+      }
+    }
+    offset = next;
+  }
+  if (ambiguous || segmentCount !== 1 || videoTrackCount === 0 || !resolved) return null;
+  return resolved;
+}
+
+/**
+ * Pure-JS, bounded container-header video dimension probe used to determine source-derived
+ * resolution tiers (e.g., Runway Seedance 2.5 video-edit/extend 720p vs 1080p) once media bytes
+ * are frozen in private storage. Fails closed to `null` on ambiguous or unsupported containers.
+ */
+export function inspectInputVideoDimensions(
+  value: Uint8Array,
+  mediaType: string,
+): { width: number; height: number } | null {
+  if (!value.byteLength || value.byteLength > maxInputBytes) return null;
+  const bytes = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+  if (mediaType === 'video/mp4') return inspectMp4VideoDimensions(bytes);
+  if (mediaType === 'video/webm') return inspectWebmVideoDimensions(bytes);
+  return null;
+}
