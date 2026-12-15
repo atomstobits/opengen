@@ -14,7 +14,7 @@ agentPrompt: |
   3. Direct zero-auth model discovery and cost estimation to {{ORIGIN}}/mcp/readonly or POST {{ORIGIN}}/v1/pricing/estimate, and require explicit spend confirmation before calling POST {{ORIGIN}}/v1/generations.
 keywords: [faq, privacy, submission-unknown, settledMicros, byok, zdr, webhooks, mcp]
 schemaType: FAQPage
-reviewedAt: 2026-12-08
+reviewedAt: 2026-12-14
 mcpTopic: quickstart
 ---
 
@@ -48,7 +48,7 @@ Yes. OpenGen serves a read-only Streamable HTTP MCP endpoint at `/mcp/readonly` 
 
 ## How does OpenGen differ from fal.ai and Replicate?
 
-fal.ai and Replicate are individual model-hosting inference providers, whereas OpenGen is an Apache-2.0 open-source, purely pay-as-you-go (no subscription) regional multi-provider gateway and canonical schema router for Seedance, Nano Banana, GPT Image, MiniMax, Kling, Wan, Seedream, FLUX, and more — spanning official and partner providers including fal, Replicate, OpenAI, Google, Alibaba Cloud, BytePlus, Kling AI, MiniMax, Black Forest Labs, xAI, Runway, and Pika. OpenGen helps you compare available published prices to find the cheapest provider for supported exact model variants with 0% markup on direct routes (keeping unknown or usage-dependent rates explicit), keeps variant IDs intact without merging derivatives, exposes side-by-side dated pricing and honest privacy disclosures across official and third-party routes, enforces workspace-private signed delivery with no public gallery, and lets you switch between managed credits and BYOK without rewriting your application schema.
+fal.ai and Replicate are individual model-hosting inference providers, whereas OpenGen is an Apache-2.0 open-source, purely pay-as-you-go (no subscription) regional multi-provider gateway and canonical schema router for Seedance, Nano Banana, GPT Image, MiniMax, Kling, Wan, Seedream, FLUX, ElevenLabs, and more — spanning official and partner providers including fal, Replicate, OpenAI, Google, Alibaba Cloud, BytePlus, Kling AI, MiniMax, Black Forest Labs, xAI, Runway, Pika, and ElevenLabs. OpenGen helps you compare available published prices to find the cheapest provider for supported exact model variants with 0% markup on direct routes (keeping unknown or usage-dependent rates explicit), keeps variant IDs intact without merging derivatives, exposes side-by-side dated pricing and honest privacy disclosures across official and third-party routes, enforces workspace-private signed delivery with no public gallery, and lets you switch between managed credits and BYOK without rewriting your application schema.
 
 ## Does cancelling a running generation guarantee a refund?
 
@@ -62,6 +62,6 @@ Through the unified `POST /v1/assets` endpoint, single-step `multipart/form-data
 
 Standalone third-party SDK distribution and language-specific framework adapters are deferred. Instead, OpenGen maintains an authoritative OpenAPI `3.1.0` contract (`GET /openapi.json`), raw HTTP examples using standard `curl`, `fetch`, and Python `httpx`, Streamable HTTP MCP servers (`/mcp` and `/mcp/readonly`), and a published zero-dependency portable CLI ([`@opengen-dev/cli`](https://www.npmjs.com/package/@opengen-dev/cli) on npm).
 
-## Are all 232 routes in the catalog live-verified on opengen.dev?
+## Are all 238 routes in the catalog live-verified on opengen.dev?
 
-No. OpenGen explicitly distinguishes `live-verified` routes (`32` routes across all `12` providers carrying scoped `liveVerification` operation, resolution, duration, and date metadata) from `documented` routes (`200` catalog routes documented from primary provider sources). Always inspect `route.status`, `route.liveVerification`, and `POST /v1/pricing/estimate` (`selectedRouteId`, `candidates[].executable`, and `workspaceEligibility`) before submitting paid traffic on a route.
+No. OpenGen explicitly distinguishes `live-verified` routes (`38` routes across `13` providers carrying scoped `liveVerification` operation, resolution, duration, and date metadata) from `documented` routes (`200` catalog routes documented from primary provider sources across `12` providers). Always inspect `route.status`, `route.liveVerification`, and `POST /v1/pricing/estimate` (`selectedRouteId`, `candidates[].executable`, and `workspaceEligibility`) before submitting paid traffic on a route.

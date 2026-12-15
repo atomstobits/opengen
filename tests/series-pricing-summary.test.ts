@@ -283,15 +283,24 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     const multilingual = getSeries('elevenlabs/multilingual-v2')!;
     expect(multilingual.name).toBe('Eleven Multilingual v2');
     expect(seriesMetadata(multilingual).title).toBe(
-      'Eleven Multilingual v2 API & MCP Pricing: $0.10/1k ch | OpenGen',
+      'Eleven Multilingual v2 API & MCP Pricing: $0.08/1k ch | OpenGen',
     );
     expect(seriesMetadata(multilingual).description).toContain('ElevenLabs');
-    expect(seriesMetadata(multilingual).description).toContain('save 50%');
+    expect(seriesMetadata(multilingual).description).toContain('save 60%');
 
-    // Sub-10% spread (6% on Eleven Turbo v2.5) stays in description/OG without cluttering title.
-    expect(seriesMetadata(getSeries('elevenlabs/turbo-v2.5')!).title).toBe(
-      'Eleven Turbo v2.5 API & MCP Pricing: $0.05/1k chars | OpenGen',
+    // Eleven Turbo v2.5 now starts at official ElevenLabs $0.04/1k (save 25% vs Pika $0.053/1k).
+    const turbo25 = getSeries('elevenlabs/turbo-v2.5')!;
+    expect(seriesMetadata(turbo25).title).toBe(
+      'Eleven Turbo v2.5 API & MCP Pricing: $0.04/1k chars | OpenGen',
     );
+    expect(seriesMetadata(turbo25).description).toContain('save 25%');
+
+    // Single-provider Eleven Flash v2.5 starts at $0.04/1k with no multi-provider savings claim.
+    const flash25 = getSeries('elevenlabs/flash-v2.5')!;
+    expect(seriesMetadata(flash25).title).toBe(
+      'Eleven Flash v2.5 API & MCP Pricing: $0.04/1k chars | OpenGen',
+    );
+    expect(buildSeriesPricingSummary(flash25).multiProviderSavings).toBeNull();
   });
 
   it('keeps unknown prices as Unknown/null and omits (from $X) when no verified rate exists', () => {

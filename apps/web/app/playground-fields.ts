@@ -92,22 +92,29 @@ const ALIBABA_COSYVOICE_V3_VOICES = [
 ] as const;
 
 const ELEVENLABS_TTS_VOICES = [
-  'Aria',
-  'Roger',
+  'George',
   'Sarah',
+  'Roger',
   'Laura',
   'Charlie',
-  'George',
   'Callum',
   'River',
+  'Harry',
   'Liam',
-  'Charlotte',
   'Alice',
   'Matilda',
   'Will',
+  'Jessica',
+  'Eric',
+  'Bella',
+  'Chris',
   'Brian',
   'Daniel',
   'Lily',
+  'Adam',
+  'Bill',
+  'Aria',
+  'Charlotte',
 ] as const;
 
 export const TTS_VOICE_PRESETS: Readonly<Record<string, readonly string[]>> = {
@@ -168,6 +175,7 @@ export const TTS_VOICE_PRESETS: Readonly<Record<string, readonly string[]>> = {
   'elevenlabs/eleven-v3': ELEVENLABS_TTS_VOICES,
   'elevenlabs/multilingual-v2': ELEVENLABS_TTS_VOICES,
   'elevenlabs/turbo-v2.5': ELEVENLABS_TTS_VOICES,
+  'elevenlabs/flash-v2.5': ELEVENLABS_TTS_VOICES,
 };
 
 const primary = new Set<ArgumentName>([

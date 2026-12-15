@@ -62,8 +62,8 @@ describe('source-backed catalog', () => {
         }),
       ]),
     );
-    expect(catalog.models).toHaveLength(72);
-    expect(catalog.routes).toHaveLength(232);
+    expect(catalog.models).toHaveLength(73);
+    expect(catalog.routes).toHaveLength(238);
   });
   it('resolves Omni Flash as a search alias without creating duplicate live releases', () => {
     expect(searchCatalog('Gemini Omni Flash').map((model) => model.id)).toEqual([
@@ -164,8 +164,7 @@ describe('source-backed catalog', () => {
       );
     });
     // Every closed model whose author is an onboarded serving provider must carry at least one official route.
-    // Open-weights models without an author host (qwen/image-2.1, clarity, bria, qwen/qwen3-tts) and
-    // partner-only closed models whose author provider is not yet onboarded (elevenlabs/*) are listed explicitly.
+    // Only open-weights / partner-only models without an author host (qwen/image-2.1, clarity, bria, qwen/qwen3-tts) remain listed explicitly.
     expect(
       missingOfficial.filter(
         (model) => model.openness === 'closed' && model.authorProviderIds.length > 0,
@@ -176,11 +175,6 @@ describe('source-backed catalog', () => {
       'clarity/clarity-upscaler',
       'bria/remove-background',
       'qwen/qwen3-tts',
-      'elevenlabs/eleven-v4',
-      'elevenlabs/eleven-v4-turbo',
-      'elevenlabs/eleven-v3',
-      'elevenlabs/multilingual-v2',
-      'elevenlabs/turbo-v2.5',
     ]);
 
     expect(getModelRoutes('kling/kling-4.0')[0]).toMatchObject({
@@ -463,17 +457,17 @@ describe('regional quote selection', () => {
     }
   });
 
-  it('covers all 12 providers with scoped hosted live verification while leaving sibling routes documented', () => {
+  it('covers all 13 providers with scoped hosted live verification while leaving sibling routes documented', () => {
     const deployments = new Map(
       catalog.deployments.map((deployment) => [deployment.id, deployment]),
     );
     const liveRoutes = catalog.routes.filter((route) => route.status === 'live-verified');
-    expect(liveRoutes).toHaveLength(32);
+    expect(liveRoutes).toHaveLength(38);
     const verifiedProviders = new Set(
       liveRoutes.map((route) => deployments.get(route.deploymentId)?.providerId),
     );
     expect(verifiedProviders).toEqual(new Set(catalog.providers.map((provider) => provider.id)));
-    expect(verifiedProviders.size).toBe(12);
+    expect(verifiedProviders.size).toBe(13);
 
     const providerCoverage: Array<{
       id: string;
@@ -646,6 +640,48 @@ describe('regional quote selection', () => {
         resolution: '2K',
         expectedNotice: 'Live verification covered text-to-image at 2K.',
       },
+      {
+        id: 'elevenlabs-undisclosed/elevenlabs-eleven-v4',
+        checkedAt: '2026-12-14',
+        operation: 'text-to-speech',
+        resolution: '',
+        expectedNotice: 'Live verification covered text-to-speech.',
+      },
+      {
+        id: 'elevenlabs-undisclosed/elevenlabs-eleven-v4-turbo',
+        checkedAt: '2026-12-14',
+        operation: 'text-to-speech',
+        resolution: '',
+        expectedNotice: 'Live verification covered text-to-speech.',
+      },
+      {
+        id: 'elevenlabs-undisclosed/elevenlabs-eleven-v3',
+        checkedAt: '2026-12-14',
+        operation: 'text-to-speech',
+        resolution: '',
+        expectedNotice: 'Live verification covered text-to-speech.',
+      },
+      {
+        id: 'elevenlabs-undisclosed/elevenlabs-multilingual-v2',
+        checkedAt: '2026-12-14',
+        operation: 'text-to-speech',
+        resolution: '',
+        expectedNotice: 'Live verification covered text-to-speech.',
+      },
+      {
+        id: 'elevenlabs-undisclosed/elevenlabs-turbo-v2.5',
+        checkedAt: '2026-12-14',
+        operation: 'text-to-speech',
+        resolution: '',
+        expectedNotice: 'Live verification covered text-to-speech.',
+      },
+      {
+        id: 'elevenlabs-undisclosed/elevenlabs-flash-v2.5',
+        checkedAt: '2026-12-14',
+        operation: 'text-to-speech',
+        resolution: '',
+        expectedNotice: 'Live verification covered text-to-speech.',
+      },
     ];
 
     for (const item of providerCoverage) {
@@ -671,12 +707,23 @@ describe('regional quote selection', () => {
                 ...(item.outputFormat ? { outputFormat: item.outputFormat } : {}),
               },
             }
-          : {
-              modelId: route.modelId,
-              routeId: route.id,
-              operation: 'text-to-video',
-              input: { prompt: 'Test', resolution: item.resolution, duration: item.duration },
-            };
+          : item.operation === 'text-to-speech'
+            ? {
+                modelId: route.modelId,
+                routeId: route.id,
+                operation: 'text-to-speech',
+                ...(item.billing ? { billing: item.billing } : {}),
+                input: {
+                  prompt: 'Test',
+                  outputFormat: 'mp3',
+                },
+              }
+            : {
+                modelId: route.modelId,
+                routeId: route.id,
+                operation: 'text-to-video',
+                input: { prompt: 'Test', resolution: item.resolution, duration: item.duration },
+              };
       const result = quote(req, { executableRouteIds: [route.id] });
       expect(result.candidates[0]!.notices).toContain(item.expectedNotice);
     }

@@ -1125,7 +1125,8 @@ function inputIssues(
     );
   if (
     (request.modelId === 'elevenlabs/multilingual-v2' ||
-      request.modelId === 'elevenlabs/turbo-v2.5') &&
+      request.modelId === 'elevenlabs/turbo-v2.5' ||
+      request.modelId === 'elevenlabs/flash-v2.5') &&
     args.speed !== undefined &&
     (args.speed < 0.7 || args.speed > 1.2)
   )
@@ -1423,7 +1424,9 @@ export function getGenerationSchema(
     properties.speed = { ...properties.speed, minimum: 0.7, maximum: 1.5 };
   if (
     properties.speed &&
-    (modelId === 'elevenlabs/multilingual-v2' || modelId === 'elevenlabs/turbo-v2.5')
+    (modelId === 'elevenlabs/multilingual-v2' ||
+      modelId === 'elevenlabs/turbo-v2.5' ||
+      modelId === 'elevenlabs/flash-v2.5')
   )
     properties.speed = { ...properties.speed, minimum: 0.7, maximum: 1.2 };
   if (properties.outputFormat) {
@@ -2185,9 +2188,15 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
           : request.modelId === 'elevenlabs/multilingual-v2' &&
               route.deploymentId === 'runway-undisclosed'
             ? { limit: 1_000, label: 'Runway Eleven Multilingual v2' }
-            : request.modelId === 'xai/grok-tts' && route.deploymentId === 'fal-undisclosed'
-              ? { limit: 15_000, label: 'fal xAI TTS v1' }
-              : null;
+            : request.modelId === 'elevenlabs/multilingual-v2' &&
+                route.deploymentId === 'fal-undisclosed'
+              ? { limit: 5_000, label: 'fal Eleven Multilingual v2' }
+              : request.modelId === 'elevenlabs/turbo-v2.5' &&
+                  route.deploymentId === 'fal-undisclosed'
+                ? { limit: 5_000, label: 'fal Eleven Turbo v2.5' }
+                : request.modelId === 'xai/grok-tts' && route.deploymentId === 'fal-undisclosed'
+                  ? { limit: 15_000, label: 'fal xAI TTS v1' }
+                  : null;
     const promptChars =
       route.deploymentId === 'runway-undisclosed'
         ? unicodeCharacterCount(args.prompt)
