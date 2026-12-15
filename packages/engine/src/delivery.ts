@@ -582,8 +582,12 @@ export class DeliveryStore {
       const c2pa = await verifyC2pa(bytes, receipt.media_type, this.options.provenance);
       const containerVideo = receipt.media_type.startsWith('video/')
         ? (() => {
-            const durationSeconds = inspectInputVideoDurationSeconds(bytes, receipt.media_type);
-            const dims = inspectInputVideoDimensions(bytes, receipt.media_type);
+            const durationSeconds = inspectInputVideoDurationSeconds(bytes, receipt.media_type, {
+              maxBytes: outputLimitBytes,
+            });
+            const dims = inspectInputVideoDimensions(bytes, receipt.media_type, {
+              maxBytes: outputLimitBytes,
+            });
             if (durationSeconds === null && dims === null) return undefined;
             return {
               ...(durationSeconds !== null ? { durationSeconds } : {}),

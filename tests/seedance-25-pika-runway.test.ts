@@ -32,8 +32,10 @@ import {
   createRunwayAdapter,
   Engine,
   inspectInputVideoDimensions,
+  inspectInputVideoDurationSeconds,
   listedPriceFallbackQuote,
   opaquePublishedTariffQuote,
+  outputLimitBytes,
   SubmissionRejected,
   type AccountStore,
   type AdapterContext,
@@ -1860,6 +1862,55 @@ describe('Seedance 2.5 review regressions (Pika auto ratio, draft prompt/audio, 
         'video/mp4',
       ),
     ).toBeNull();
+
+    // Delivered video outputs between 100 MiB and 250 MiB (outputLimitBytes) probe cleanly when
+    // maxBytes: outputLimitBytes is passed, while default input probes remain bounded at 100 MiB.
+    const mvhd6s = Buffer.alloc(100);
+    mvhd6s.writeUInt32BE(2400, 12);
+    mvhd6s.writeUInt32BE(6 * 2400, 16);
+    const mdhd6s = Buffer.alloc(24);
+    mdhd6s.writeUInt32BE(2400, 12);
+    mdhd6s.writeUInt32BE(6 * 2400, 16);
+    const stts6s = Buffer.alloc(16);
+    stts6s.writeUInt32BE(1, 4);
+    stts6s.writeUInt32BE(6 * 24, 8);
+    stts6s.writeUInt32BE(100, 12);
+    const headerBoxes = Buffer.concat([
+      box('ftyp', Buffer.from('isom\x00\x00\x02\x00isom')),
+      box(
+        'moov',
+        Buffer.concat([
+          box('mvhd', mvhd6s),
+          box(
+            'trak',
+            Buffer.concat([
+              box('tkhd', tkhdBody),
+              box(
+                'mdia',
+                Buffer.concat([
+                  box('mdhd', mdhd6s),
+                  box('hdlr', hdlrBody),
+                  box('minf', box('stbl', box('stts', stts6s))),
+                ]),
+              ),
+            ]),
+          ),
+        ]),
+      ),
+    ]);
+    const bigMdatSize = 101 * 1024 * 1024;
+    const bigMp4 = Buffer.alloc(headerBoxes.length + bigMdatSize);
+    headerBoxes.copy(bigMp4, 0);
+    bigMp4.writeUInt32BE(bigMdatSize, headerBoxes.length);
+    bigMp4.write('mdat', headerBoxes.length + 4, 4, 'ascii');
+    expect(inspectInputVideoDurationSeconds(bigMp4, 'video/mp4')).toBeNull();
+    expect(inspectInputVideoDimensions(bigMp4, 'video/mp4')).toBeNull();
+    expect(
+      inspectInputVideoDurationSeconds(bigMp4, 'video/mp4', { maxBytes: outputLimitBytes }),
+    ).toBe(6);
+    expect(
+      inspectInputVideoDimensions(bigMp4, 'video/mp4', { maxBytes: outputLimitBytes }),
+    ).toEqual({ width: 1280, height: 720 });
   });
 
   it('settles owned Runway Seedance 2.5 5s text-only draft finalization at $3.40 (not $30.60 ceiling) and 720p video-edit at 720p tariff', async () => {

@@ -157,6 +157,7 @@ export * from './notifications.js';
 export * from './owned-output-access.js';
 export * from './owned-assets.js';
 import { inspectInputVideoDimensions, inspectInputVideoDurationSeconds } from './input-media.js';
+import { outputLimitBytes } from './output-limits.js';
 export { inspectInputVideoDimensions, inspectInputVideoDurationSeconds } from './input-media.js';
 export * from './vault.js';
 export * from './public-network.js';
@@ -2547,11 +2548,15 @@ export class Engine {
         try {
           const obj = await this.storage.readOwnedOutput(row.id, storageKey);
           if (!dimensions) {
-            const probedDims = inspectInputVideoDimensions(obj.bytes, obj.mediaType);
+            const probedDims = inspectInputVideoDimensions(obj.bytes, obj.mediaType, {
+              maxBytes: outputLimitBytes,
+            });
             if (probedDims) dimensions = probedDims;
           }
           if (!durationSeconds) {
-            const probedDur = inspectInputVideoDurationSeconds(obj.bytes, obj.mediaType);
+            const probedDur = inspectInputVideoDurationSeconds(obj.bytes, obj.mediaType, {
+              maxBytes: outputLimitBytes,
+            });
             if (probedDur !== null) durationSeconds = probedDur;
           }
         } catch {

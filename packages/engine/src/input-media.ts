@@ -1,7 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { outputLimitBytes } from './output-limits.js';
 
 /** Storage acceptance is deliberately independent of any model's media capabilities. */
 export const maxInputBytes = 100 * 1024 * 1024;
+const maxProbeBytes = Math.max(maxInputBytes, outputLimitBytes);
+function resolveProbeMaxBytes(maxBytes?: number): number | null {
+  const limit = maxBytes ?? maxInputBytes;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > maxProbeBytes) return null;
+  return limit;
+}
 const extensions = new Map([
   ['image/png', 'png'],
   ['image/jpeg', 'jpg'],
@@ -326,7 +333,7 @@ export function validateInputMedia(bytes: Uint8Array, mediaType: string) {
   return { mediaType: facts.mediaType, size: facts.byteLength, sha256: facts.sha256 };
 }
 
-function inspectMp4DurationSeconds(bytes: Buffer): number | null {
+function inspectMp4DurationSeconds(bytes: Buffer, maxBytes: number): number | null {
   let boxes = 0;
   let ambiguous = false;
   let maxDurationSeconds = 0;
@@ -364,7 +371,7 @@ function inspectMp4DurationSeconds(bytes: Buffer): number | null {
       if (size === 1) {
         if (offset + 16 > end) return false;
         const extended = bytes.readBigUInt64BE(offset + 8);
-        if (extended > BigInt(maxInputBytes)) return false;
+        if (extended > BigInt(maxBytes)) return false;
         size = Number(extended);
         header = 16;
       } else if (size === 0) {
@@ -425,7 +432,7 @@ function inspectMp4DurationSeconds(bytes: Buffer): number | null {
           if (childSize === 1) {
             if (edtsOffset + 16 > bodyEnd) return false;
             const extended = bytes.readBigUInt64BE(edtsOffset + 8);
-            if (extended > BigInt(maxInputBytes)) return false;
+            if (extended > BigInt(maxBytes)) return false;
             childSize = Number(extended);
             childHeader = 16;
           } else if (childSize === 0) {
@@ -982,17 +989,22 @@ function inspectWebmDurationSeconds(bytes: Buffer): number | null {
 export function inspectInputVideoDurationSeconds(
   value: Uint8Array,
   mediaType: string,
+  options?: { maxBytes?: number },
 ): number | null {
-  if (!value.byteLength || value.byteLength > maxInputBytes) return null;
+  const maxBytes = resolveProbeMaxBytes(options?.maxBytes);
+  if (maxBytes === null || !value.byteLength || value.byteLength > maxBytes) return null;
   const bytes = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
-  if (mediaType === 'video/mp4') return inspectMp4DurationSeconds(bytes);
+  if (mediaType === 'video/mp4') return inspectMp4DurationSeconds(bytes, maxBytes);
   if (mediaType === 'video/webm') return inspectWebmDurationSeconds(bytes);
   return null;
 }
 
 const MAX_VIDEO_DIMENSION = 16_384;
 
-function inspectMp4VideoDimensions(bytes: Buffer): { width: number; height: number } | null {
+function inspectMp4VideoDimensions(
+  bytes: Buffer,
+  maxBytes: number,
+): { width: number; height: number } | null {
   let boxes = 0;
   let ambiguous = false;
   let videoTrackCount = 0;
@@ -1014,7 +1026,7 @@ function inspectMp4VideoDimensions(bytes: Buffer): { width: number; height: numb
       if (size === 1) {
         if (offset + 16 > end) return false;
         const extended = bytes.readBigUInt64BE(offset + 8);
-        if (extended > BigInt(maxInputBytes)) return false;
+        if (extended > BigInt(maxBytes)) return false;
         size = Number(extended);
         header = 16;
       } else if (size === 0) {
@@ -1282,10 +1294,12 @@ function inspectWebmVideoDimensions(bytes: Buffer): { width: number; height: num
 export function inspectInputVideoDimensions(
   value: Uint8Array,
   mediaType: string,
+  options?: { maxBytes?: number },
 ): { width: number; height: number } | null {
-  if (!value.byteLength || value.byteLength > maxInputBytes) return null;
+  const maxBytes = resolveProbeMaxBytes(options?.maxBytes);
+  if (maxBytes === null || !value.byteLength || value.byteLength > maxBytes) return null;
   const bytes = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
-  if (mediaType === 'video/mp4') return inspectMp4VideoDimensions(bytes);
+  if (mediaType === 'video/mp4') return inspectMp4VideoDimensions(bytes, maxBytes);
   if (mediaType === 'video/webm') return inspectWebmVideoDimensions(bytes);
   return null;
 }
