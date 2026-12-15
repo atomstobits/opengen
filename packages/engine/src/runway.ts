@@ -15,6 +15,12 @@ import {
 } from './adapters.js';
 import { pollProviderJson, submitProviderJson } from './provider-http.js';
 import { providerProgress } from './execution-telemetry.js';
+import { isRunwayImageModel, runwayImageFields, runwayImageInput } from './runway-images.js';
+import {
+  isRunwayExtendedVideoModel,
+  runwayExtendedVideoFields,
+  runwayExtendedVideoInput,
+} from './runway-videos.js';
 
 const ratios: Record<string, Record<string, string>> = {
   '720p': {
@@ -180,6 +186,12 @@ export function createRunwayAdapter(
     ) {
       return ttsFields;
     }
+    if (isRunwayImageModel(context.route.upstreamModelId)) {
+      return runwayImageFields(context);
+    }
+    if (isRunwayExtendedVideoModel(context.route.upstreamModelId)) {
+      return runwayExtendedVideoFields(context);
+    }
     const seedance = RUNWAY_SEEDANCE25_MODELS.get(context.route.upstreamModelId);
     if (seedance) {
       return [
@@ -204,13 +216,16 @@ export function createRunwayAdapter(
     return [
       'prompt',
       'resolution',
-      'duration',
+      ...(context.route.upstreamModelId === 'kling_4' && context.input.operation === 'video-edit'
+        ? []
+        : ['duration' as const]),
       'aspectRatio',
       'references',
       'audio',
       'count',
       'outputFormat',
       ...(context.input.operation === 'image-to-video' ? ['firstFrame' as const] : []),
+      ...(context.input.operation === 'video-edit' ? ['sourceVideo' as const] : []),
     ];
   };
   function preflight({ input, route, deployment }: Omit<AdapterContext, 'jobId'>): string | null {
@@ -233,6 +248,10 @@ export function createRunwayAdapter(
         return 'Runway voice must be a documented Runway preset voice name or a custom voice UUID v4.';
       return null;
     }
+    const imageRes = runwayImageInput({ input, route, deployment });
+    if (imageRes) return 'error' in imageRes ? imageRes.error : null;
+    const extVideoRes = runwayExtendedVideoInput({ input, route, deployment });
+    if (extVideoRes) return 'error' in extVideoRes ? extVideoRes.error : null;
     const seedanceSpec = RUNWAY_SEEDANCE25_MODELS.get(route.upstreamModelId);
     if (seedanceSpec) {
       if (
@@ -372,13 +391,18 @@ export function createRunwayAdapter(
     const isFlash = route.upstreamModelId === 'kling_4_flash';
     if (route.upstreamModelId !== 'kling_4' && !isFlash)
       return 'This Runway adapter supports Kling 4.0, Kling 4.0 Flash, Seedance 2.5, Seedance 2.5 Flash, and ElevenLabs TTS models only.';
-    if (!['text-to-video', 'image-to-video'].includes(input.operation))
-      return 'Runway video editing requires source-derived duration and input billing; this adapter does not execute it.';
+    if (!['text-to-video', 'image-to-video', 'video-edit'].includes(input.operation))
+      return 'Runway Kling 4.0 supports text-to-video, image-to-video, and video-edit.';
     const res = (input.input.resolution ?? '').toLowerCase();
     if (isFlash ? res !== '720p' : !ratios[res])
       return isFlash ? 'Kling 4.0 Flash supports 720p only.' : 'Kling 4.0 supports 720p and 1080p.';
     const maxDuration = isFlash ? 20 : 30;
-    if (
+    const isStandardKlingEdit = !isFlash && input.operation === 'video-edit';
+    if (isStandardKlingEdit) {
+      if (input.input.duration !== undefined) {
+        return 'Runway Kling 4.0 video-edit preserves source video duration and does not accept duration; omit duration or route via Kling 4.0 Flash / Kling AI.';
+      }
+    } else if (
       !Number.isInteger(input.input.duration) ||
       numericDuration(input) < 3 ||
       numericDuration(input) > maxDuration
@@ -394,20 +418,39 @@ export function createRunwayAdapter(
     if (args.audio === false) return 'Kling4 native audio cannot be disabled.';
     if (args.outputFormat !== undefined && args.outputFormat !== 'mp4')
       return 'Kling4 returns MP4.';
-    const typeIssue = referenceTypeIssue(input);
+    const typeIssue = referenceTypeIssue(
+      input,
+      input.operation === 'video-edit' ? ['image', 'video'] : ['image'],
+    );
     if (typeIssue) return typeIssue;
     const references = referenceUrls(input);
+    const videoRefs = referenceUrls(input, 'video');
     if (input.operation === 'text-to-video') {
       if (args.firstFrame || args.lastFrame)
         return 'Text-to-video does not accept first/last frames.';
       if (args.aspectRatio && !ratios[(args.resolution ?? '').toLowerCase()]![args.aspectRatio])
         return 'Unsupported Kling text ratio.';
       if (references.length > 10) return 'Kling allows at most10 reference images.';
-    } else {
+    } else if (input.operation === 'image-to-video') {
       if (!args.firstFrame) return 'This Kling integration requires a first frame.';
       if (args.aspectRatio && args.aspectRatio !== 'source')
         return 'Kling frame output preserves source ratio.';
       if (references.length + 1 > 10) return 'Frames and reference images share a10-image budget.';
+    } else {
+      if (input.previousJobId)
+        return 'Runway Kling video editing requires an explicit sourceVideo asset.';
+      if (!args.sourceVideo) return 'Runway Kling video editing requires sourceVideo.';
+      if (
+        args.aspectRatio &&
+        args.aspectRatio !== 'source' &&
+        args.aspectRatio !== 'auto' &&
+        !ratios[(args.resolution ?? '').toLowerCase()]![args.aspectRatio]
+      )
+        return 'Unsupported Kling video-edit aspect ratio.';
+      if (references.length > 10) return 'Kling allows at most 10 reference images.';
+      const maxVideoRefs = isFlash ? 5 : 4;
+      if (videoRefs.length > maxVideoRefs)
+        return `Runway Kling ${isFlash ? '4.0 Flash' : '4.0'} allows at most ${maxVideoRefs} reference videos.`;
     }
     return null;
   }
@@ -419,6 +462,8 @@ export function createRunwayAdapter(
   return {
     id: 'runway',
     supportedOperations: [
+      'text-to-image',
+      'image-edit',
       'text-to-video',
       'image-to-video',
       'reference-to-video',
@@ -433,7 +478,9 @@ export function createRunwayAdapter(
       (route.upstreamModelId === 'kling_4' ||
         route.upstreamModelId === 'kling_4_flash' ||
         RUNWAY_SEEDANCE25_MODELS.has(route.upstreamModelId) ||
-        RUNWAY_TTS_MODELS.has(route.upstreamModelId)) &&
+        RUNWAY_TTS_MODELS.has(route.upstreamModelId) ||
+        isRunwayImageModel(route.upstreamModelId) ||
+        isRunwayExtendedVideoModel(route.upstreamModelId)) &&
       deployment.providerId === 'runway' &&
       Boolean(env.RUNWAYML_API_SECRET),
     async submit(context) {
@@ -451,6 +498,30 @@ export function createRunwayAdapter(
             promptText: input.input.prompt,
             voice: runwayVoice(input.input.voice)!,
           },
+        );
+        if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
+        return { upstreamId: body.id };
+      }
+      const imageRes = runwayImageInput(context);
+      if (imageRes && 'body' in imageRes) {
+        const body = await submitProviderJson(
+          request,
+          'Runway',
+          'https://api.dev.runwayml.com/v1/text_to_image',
+          auth(),
+          imageRes.body,
+        );
+        if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
+        return { upstreamId: body.id };
+      }
+      const extVideoRes = runwayExtendedVideoInput(context);
+      if (extVideoRes && 'body' in extVideoRes) {
+        const body = await submitProviderJson(
+          request,
+          'Runway',
+          `https://api.dev.runwayml.com/v1/${extVideoRes.endpoint}`,
+          auth(),
+          extVideoRes.body,
         );
         if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
         return { upstreamId: body.id };
@@ -564,6 +635,35 @@ export function createRunwayAdapter(
         if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
         return { upstreamId: body.id };
       }
+      if (input.operation === 'video-edit') {
+        const res = (input.input.resolution ?? '').toLowerCase();
+        const imageRefs = referenceUrls(input);
+        const videoRefs = referenceUrls(input, 'video');
+        const body = await submitProviderJson(
+          request,
+          'Runway',
+          'https://api.dev.runwayml.com/v1/video_to_video',
+          auth(),
+          {
+            model: context.route.upstreamModelId,
+            videoUri: sourceVideoUrl(input),
+            promptText: input.input.prompt,
+            ...(context.route.upstreamModelId === 'kling_4'
+              ? {}
+              : { duration: input.input.duration }),
+            ratio:
+              !input.input.aspectRatio ||
+              input.input.aspectRatio === 'source' ||
+              input.input.aspectRatio === 'auto'
+                ? `auto_${res}`
+                : ratios[res]![input.input.aspectRatio],
+            ...(imageRefs.length ? { references: imageRefs.map((uri) => ({ uri })) } : {}),
+            ...(videoRefs.length ? { referenceVideos: videoRefs.map((uri) => ({ uri })) } : {}),
+          },
+        );
+        if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
+        return { upstreamId: body.id };
+      }
       const image = input.operation === 'image-to-video';
       const body = await submitProviderJson(
         request,
@@ -622,34 +722,44 @@ export function createRunwayAdapter(
           billedCostMicros: null,
         };
       const isTts = RUNWAY_TTS_MODELS.has(context.route.upstreamModelId);
+      const isImage = isRunwayImageModel(context.route.upstreamModelId);
+      const expectedCount = isImage ? (context.input.input.count ?? 1) : 1;
       if (
         body.status !== 'SUCCEEDED' ||
         !Array.isArray(body.output) ||
-        body.output.length !== 1 ||
-        typeof body.output[0] !== 'string' ||
-        !isPublicHttpsAssetUrl(body.output[0])
+        body.output.length !== expectedCount ||
+        body.output.some((u) => typeof u !== 'string' || !isPublicHttpsAssetUrl(u))
       )
         throw new Error(
           isTts
             ? 'Runway has not returned one supported audio asset.'
-            : 'Runway has not returned one supported video asset.',
+            : isImage
+              ? 'Runway has not returned the requested image assets.'
+              : 'Runway has not returned one supported video asset.',
         );
       // Task estimatedCost is an estimate, not an authoritative charge or refund.
       const providerDraftId =
         context.route.upstreamModelId === 'seedance2_5' && context.input.input.draft === true
           ? context.upstreamId
           : undefined;
+      const imageMediaType = (url: string) => {
+        if (context.input.input.outputFormat === 'jpeg') return 'image/jpeg';
+        if (context.input.input.outputFormat === 'webp') return 'image/webp';
+        if (context.input.input.outputFormat === 'png') return 'image/png';
+        const lower = url.split('?')[0]!.toLowerCase();
+        if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+        if (lower.endsWith('.webp')) return 'image/webp';
+        return 'image/png';
+      };
       return {
         status: 'succeeded',
         billedCostMicros: null,
         ...(providerDraftId ? { providerDraftId } : {}),
-        outputs: [
-          {
-            url: body.output[0],
-            mediaType: isTts ? 'audio/mpeg' : 'video/mp4',
-            fidelity: 'unverified',
-          },
-        ],
+        outputs: (body.output as string[]).map((url) => ({
+          url,
+          mediaType: isTts ? 'audio/mpeg' : isImage ? imageMediaType(url) : 'video/mp4',
+          fidelity: 'unverified' as const,
+        })),
       };
     },
     // Runway DELETE /v1/tasks/{id} permanently deletes completed tasks as well as running ones

@@ -732,10 +732,10 @@ describe('WS 4.3 — Modality & Operation Expansion + Audio Delivery', () => {
 
   it('keeps all 6 newly onboarded routes documented and estimates single-source pricing honestly', async () => {
     const expectedAdapters: Record<string, string | null> = {
-      'fal-undisclosed/clarity-clarity-upscaler': null,
-      'fal-undisclosed/bria-remove-background': null,
-      'replicate-undisclosed/bria-remove-background': null,
-      'openai-undisclosed/openai-gpt-4o-mini-tts': null,
+      'fal-undisclosed/clarity-clarity-upscaler': 'fal',
+      'fal-undisclosed/bria-remove-background': 'fal',
+      'replicate-undisclosed/bria-remove-background': 'replicate',
+      'openai-undisclosed/openai-gpt-4o-mini-tts': 'openai',
       'minimax-undisclosed/minimax-speech-02-hd': 'minimax',
       'fal-undisclosed/minimax-speech-02-hd': 'fal',
     };
@@ -813,10 +813,12 @@ describe('WS 4.3 — Modality & Operation Expansion + Audio Delivery', () => {
     expect(upscaleEstimate.statusCode).toBe(200);
     const upscaleBody = upscaleEstimate.json() as PricingEstimateResponse;
     expect(upscaleBody.candidates).toHaveLength(1);
-    expect(upscaleBody.candidates[0]!.estimatedCostMicros).toBeNull();
-    expect(upscaleBody.lowestEstimatedCostMicros).toBeNull();
+    expect(upscaleBody.candidates[0]!.estimatedCostMicros).toBeGreaterThan(0);
+    expect(upscaleBody.lowestEstimatedCostMicros).toBe(
+      upscaleBody.candidates[0]!.estimatedCostMicros,
+    );
 
-    // Non-flat / token-billed routes keep estimatedCostMicros null (never 0) with honest publishedPricing
+    // Token-billed TTS routes quote a conservative positive upper bound backed by honest publishedPricing
     const openaiEstimate = await app.inject({
       method: 'POST',
       url: '/v1/pricing/estimate',
@@ -829,8 +831,10 @@ describe('WS 4.3 — Modality & Operation Expansion + Audio Delivery', () => {
     expect(openaiEstimate.statusCode).toBe(200);
     const openaiBody = openaiEstimate.json() as PricingEstimateResponse;
     expect(openaiBody.candidates).toHaveLength(1);
-    expect(openaiBody.candidates[0]!.estimatedCostMicros).toBeNull();
-    expect(openaiBody.lowestEstimatedCostMicros).toBeNull();
+    expect(openaiBody.candidates[0]!.estimatedCostMicros).toBeGreaterThan(0);
+    expect(openaiBody.lowestEstimatedCostMicros).toBe(
+      openaiBody.candidates[0]!.estimatedCostMicros,
+    );
   });
 
   it('mints, verifies, detects, and streams audio/mpeg (.mp3) and audio/wav (.wav) via /media/:token', async () => {

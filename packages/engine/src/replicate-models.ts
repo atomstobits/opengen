@@ -1,0 +1,1040 @@
+import {
+  resolveRouteUpstreamModelId,
+  type GenerationArguments,
+  type Operation,
+} from '@media-router/contracts';
+import {
+  adapterInputIssue,
+  assetReferenceUrl,
+  frameUrl,
+  isPublicHttpsAssetUrl,
+  numericDuration,
+  referenceTypeIssue,
+  referenceUrls,
+  sourceVideoUrl,
+  type AdapterContext,
+} from './adapters.js';
+
+const SEEDANCE2_MODELS = new Set([
+  'bytedance/seedance-2.0',
+  'bytedance/seedance-2.0-fast',
+  'bytedance/seedance-2.0-mini',
+]);
+const WAN3_MODELS = new Set(['alibaba/wan-3', 'alibaba/wan-3-prime']);
+const MINIMAX_H3_MODELS = new Set(['minimax/h3', 'minimax/h3-highspeed', 'minimax/h3-lite']);
+const GPT_IMAGE_MODELS = new Set([
+  'openai/gpt-image-2.5-sunburst',
+  'openai/gpt-image-2.5-flare',
+  'openai/gpt-image-2',
+]);
+
+const EXTENDED_MODELS = new Set([
+  ...SEEDANCE2_MODELS,
+  'kwaivgi/kling-v4.0',
+  ...WAN3_MODELS,
+  ...MINIMAX_H3_MODELS,
+  'google/gemini-omni-1.1',
+  'xai/grok-imagine-video-1.5',
+  'xai/grok-imagine-video',
+  'xai/grok-imagine-video-extension',
+  ...GPT_IMAGE_MODELS,
+  'google/nano-banana-2.1',
+  'xai/grok-imagine-image-2',
+  'alibaba/qwen-image-3-pro',
+  'bria/remove-background',
+]);
+
+const seedance2Ratios = new Set(['16:9', '4:3', '1:1', '3:4', '9:16', '21:9', '9:21']);
+const wan3Ratios = new Set(['16:9', '9:16', '1:1', '4:3', '3:4']);
+const kling4Ratios = new Set(['16:9', '9:16', '1:1', '21:9']);
+const minimaxRatios = new Set(['21:9', '16:9', '4:3', '1:1', '3:4', '9:16']);
+const grokVideoRatios = new Set(['16:9', '4:3', '1:1', '9:16', '3:4', '3:2', '2:3']);
+const nb21Ratios = new Set([
+  '1:1',
+  '1:4',
+  '1:8',
+  '2:3',
+  '3:2',
+  '3:4',
+  '4:1',
+  '4:3',
+  '4:5',
+  '5:4',
+  '8:1',
+  '9:16',
+  '16:9',
+  '21:9',
+]);
+const grokImage2Ratios = new Set([
+  '1:1',
+  '16:9',
+  '9:16',
+  '4:3',
+  '3:4',
+  '3:2',
+  '2:3',
+  '2:1',
+  '1:2',
+  '19.5:9',
+  '9:19.5',
+  '20:9',
+  '9:20',
+  'auto',
+]);
+const qwen3ProRatios = new Set(['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '2:1', '1:2']);
+const gptExactSizes = new Set([
+  '1024x1024',
+  '1536x1024',
+  '1024x1536',
+  '1536x1152',
+  '1152x1536',
+  '2048x2048',
+  '2048x1152',
+  '1152x2048',
+  '3840x2160',
+  '2160x3840',
+]);
+
+function mapGptAspectRatio(args: GenerationArguments): string | null {
+  if (args.size) {
+    const exact = `${args.size.width}x${args.size.height}`;
+    return gptExactSizes.has(exact) ? exact : null;
+  }
+  const tier = (args.resolution ?? '1K').toUpperCase();
+  const ratio = args.aspectRatio ?? '1:1';
+  if (ratio === 'auto') return 'auto';
+  if (tier === '1K') {
+    const map: Record<string, string> = {
+      '1:1': '1024x1024',
+      '3:2': '1536x1024',
+      '2:3': '1024x1536',
+      '4:3': '1536x1152',
+      '3:4': '1152x1536',
+      '16:9': '16:9',
+      '9:16': '9:16',
+    };
+    return map[ratio] ?? null;
+  }
+  if (tier === '2K') {
+    const map: Record<string, string> = {
+      '1:1': '2048x2048',
+      '16:9': '2048x1152',
+      '9:16': '1152x2048',
+      '3:2': '3:2',
+      '2:3': '2:3',
+      '4:3': '4:3',
+      '3:4': '3:4',
+    };
+    return map[ratio] ?? null;
+  }
+  if (tier === '4K') {
+    const map: Record<string, string> = {
+      '16:9': '3840x2160',
+      '9:16': '2160x3840',
+    };
+    return map[ratio] ?? null;
+  }
+  return null;
+}
+
+export function isReplicateExtendedModel(upstream: string): boolean {
+  return EXTENDED_MODELS.has(upstream);
+}
+
+export function replicateExtendedOutputSpec(
+  upstream: string,
+  args: GenerationArguments,
+): { isArray: boolean; count: number; mediaType: string | null } | null {
+  if (!EXTENDED_MODELS.has(upstream)) return null;
+  if (GPT_IMAGE_MODELS.has(upstream)) {
+    const fmt = args.outputFormat ?? 'png';
+    return {
+      isArray: true,
+      count: args.count ?? 1,
+      mediaType: fmt === 'jpeg' ? 'image/jpeg' : fmt === 'webp' ? 'image/webp' : 'image/png',
+    };
+  }
+  if (upstream === 'google/nano-banana-2.1') {
+    return {
+      isArray: false,
+      count: 1,
+      mediaType: args.outputFormat === 'jpeg' ? 'image/jpeg' : 'image/png',
+    };
+  }
+  if (upstream === 'bria/remove-background') {
+    return { isArray: false, count: 1, mediaType: 'image/png' };
+  }
+  if (upstream === 'xai/grok-imagine-image-2' || upstream === 'alibaba/qwen-image-3-pro') {
+    return { isArray: false, count: 1, mediaType: null };
+  }
+  return { isArray: false, count: 1, mediaType: 'video/mp4' };
+}
+
+export function replicateExtendedFields(
+  context: Omit<AdapterContext, 'jobId'>,
+): (keyof GenerationArguments)[] {
+  const upstream = resolveRouteUpstreamModelId(context.route, context.input.operation);
+  const op = context.input.operation;
+  if (SEEDANCE2_MODELS.has(upstream)) {
+    return [
+      'prompt',
+      'resolution',
+      'duration',
+      'aspectRatio',
+      'audio',
+      'seed',
+      'count',
+      'outputFormat',
+      ...(op === 'image-to-video' ? ['firstFrame' as const, 'lastFrame' as const] : []),
+      ...(op === 'reference-to-video' ? ['references' as const] : []),
+    ];
+  }
+  if (upstream === 'kwaivgi/kling-v4.0') {
+    return [
+      'prompt',
+      'resolution',
+      'duration',
+      'aspectRatio',
+      'audio',
+      'count',
+      'outputFormat',
+      ...(op === 'image-to-video'
+        ? ['firstFrame' as const, 'lastFrame' as const, 'keyframes' as const]
+        : []),
+      ...(op === 'reference-to-video' ? ['references' as const] : []),
+    ];
+  }
+  if (WAN3_MODELS.has(upstream)) {
+    return [
+      'prompt',
+      'negativePrompt',
+      'resolution',
+      'duration',
+      'aspectRatio',
+      'seed',
+      'promptExpansion',
+      'audio',
+      'count',
+      'outputFormat',
+      ...(op === 'image-to-video' ? ['firstFrame' as const] : []),
+    ];
+  }
+  if (MINIMAX_H3_MODELS.has(upstream)) {
+    return [
+      'prompt',
+      'resolution',
+      'duration',
+      'aspectRatio',
+      'audio',
+      'count',
+      'outputFormat',
+      ...(op === 'image-to-video' ? ['firstFrame' as const, 'lastFrame' as const] : []),
+      ...(op === 'reference-to-video' ? ['references' as const] : []),
+    ];
+  }
+  if (upstream === 'google/gemini-omni-1.1') {
+    return [
+      'prompt',
+      'resolution',
+      'aspectRatio',
+      'audio',
+      'count',
+      'outputFormat',
+      ...(op === 'video-edit' ? ['sourceVideo' as const] : ['duration' as const]),
+      ...(op === 'image-to-video' ? ['firstFrame' as const, 'lastFrame' as const] : []),
+      ...(op === 'reference-to-video' ? ['references' as const] : []),
+    ];
+  }
+  if (upstream === 'xai/grok-imagine-video-1.5') {
+    return [
+      'prompt',
+      'resolution',
+      'duration',
+      'aspectRatio',
+      'firstFrame',
+      'audio',
+      'count',
+      'outputFormat',
+    ];
+  }
+  if (upstream === 'xai/grok-imagine-video') {
+    return [
+      'prompt',
+      'sourceVideo',
+      'resolution',
+      'duration',
+      'aspectRatio',
+      'audio',
+      'count',
+      'outputFormat',
+    ];
+  }
+  if (upstream === 'xai/grok-imagine-video-extension') {
+    return [
+      'prompt',
+      'sourceVideo',
+      'resolution',
+      'duration',
+      'aspectRatio',
+      'audio',
+      'count',
+      'outputFormat',
+    ];
+  }
+  if (GPT_IMAGE_MODELS.has(upstream)) {
+    return [
+      'prompt',
+      'resolution',
+      'size',
+      'aspectRatio',
+      'quality',
+      'background',
+      'outputFormat',
+      'outputCompression',
+      'count',
+      ...(op === 'image-edit' ? ['references' as const] : []),
+    ];
+  }
+  if (upstream === 'google/nano-banana-2.1') {
+    return [
+      'prompt',
+      'resolution',
+      'aspectRatio',
+      'outputFormat',
+      'grounding',
+      'count',
+      ...(op === 'image-edit' ? ['references' as const] : []),
+    ];
+  }
+  if (upstream === 'xai/grok-imagine-image-2') {
+    return [
+      'prompt',
+      'resolution',
+      'aspectRatio',
+      'quality',
+      'count',
+      ...(op === 'image-edit' ? ['references' as const] : []),
+    ];
+  }
+  if (upstream === 'alibaba/qwen-image-3-pro') {
+    return [
+      'prompt',
+      'negativePrompt',
+      'resolution',
+      'aspectRatio',
+      'seed',
+      'promptExpansion',
+      'count',
+      ...(op === 'image-edit' ? ['references' as const] : []),
+    ];
+  }
+  // bria/remove-background
+  return ['references', 'outputFormat'];
+}
+
+export function replicateExtendedInput(
+  context: Omit<AdapterContext, 'jobId'>,
+): { body: Record<string, unknown> } | { error: string } | null {
+  const upstream = resolveRouteUpstreamModelId(context.route, context.input.operation);
+  if (!EXTENDED_MODELS.has(upstream)) return null;
+  const { input, deployment } = context;
+  if (deployment.id !== 'replicate-undisclosed')
+    return { error: 'Unsupported Replicate deployment.' };
+  const args = input.input;
+  const op: Operation = input.operation;
+  const issue = adapterInputIssue(context, replicateExtendedFields(context));
+  if (issue) return { error: issue };
+
+  const allRefs = [
+    ...referenceUrls(input, 'image'),
+    ...referenceUrls(input, 'video'),
+    ...referenceUrls(input, 'audio'),
+  ];
+  if (allRefs.some((u) => !isPublicHttpsAssetUrl(u))) {
+    return { error: 'References must use public HTTPS URLs without embedded credentials.' };
+  }
+
+  // Utility: BRIA Remove Background
+  if (upstream === 'bria/remove-background') {
+    if (op !== 'background-remove')
+      return { error: 'bria/remove-background supports background-remove only.' };
+    if (referenceTypeIssue(input, ['image']))
+      return { error: 'bria/remove-background requires an image reference.' };
+    const refs = referenceUrls(input, 'image');
+    if (refs.length !== 1)
+      return { error: 'bria/remove-background requires exactly one source image.' };
+    if (args.outputFormat !== undefined && args.outputFormat !== 'png') {
+      return { error: 'bria/remove-background outputs PNG.' };
+    }
+    return {
+      body: {
+        image_url: refs[0]!,
+        preserve_alpha: true,
+        preserve_partial_alpha: true,
+        content_moderation: false,
+      },
+    };
+  }
+
+  const prompt = args.prompt ?? '';
+  if (!prompt.trim()) return { error: `Replicate ${upstream} requires a prompt.` };
+
+  // Image: OpenAI GPT Image 2 / 2.5 Flare / 2.5 Sunburst
+  if (GPT_IMAGE_MODELS.has(upstream)) {
+    if (op !== 'text-to-image' && op !== 'image-edit') {
+      return { error: `Replicate ${upstream} supports text-to-image and image-edit.` };
+    }
+    if (referenceTypeIssue(input, ['image']))
+      return { error: 'Only image references are supported.' };
+    const refs = referenceUrls(input, 'image');
+    if (op === 'text-to-image' && refs.length > 0)
+      return { error: 'Text-to-image does not accept references.' };
+    if (op === 'image-edit' && (refs.length < 1 || refs.length > 16)) {
+      return { error: `Replicate ${upstream} editing requires 1–16 image references.` };
+    }
+    const count = args.count ?? 1;
+    if (!Number.isInteger(count) || count < 1 || count > 10) {
+      return { error: `Replicate ${upstream} supports 1–10 output images.` };
+    }
+    const qualities =
+      upstream === 'openai/gpt-image-2'
+        ? ['low', 'medium', 'high', 'auto']
+        : ['low', 'medium', 'high', 'xhigh', 'max', 'auto'];
+    if (args.quality !== undefined && !qualities.includes(args.quality)) {
+      return { error: `Unsupported Replicate ${upstream} quality.` };
+    }
+    if (upstream === 'openai/gpt-image-2' && args.background === 'transparent') {
+      return { error: 'Replicate openai/gpt-image-2 supports auto or opaque background only.' };
+    }
+    const format = args.outputFormat ?? 'png';
+    if (!['png', 'jpeg', 'webp'].includes(format)) {
+      return { error: `Replicate ${upstream} supports png, jpeg, or webp output.` };
+    }
+    if (args.background === 'transparent' && format === 'jpeg') {
+      return { error: 'Transparent output requires PNG or WebP.' };
+    }
+    if (args.outputCompression !== undefined && format === 'png') {
+      return { error: 'Output compression requires JPEG or WebP.' };
+    }
+    if (args.aspectRatio === 'source') {
+      return {
+        error: `Replicate ${upstream} does not support source aspect ratio; specify an explicit ratio or auto.`,
+      };
+    }
+    const aspectRatio = mapGptAspectRatio(args);
+    if (!aspectRatio)
+      return { error: `Unsupported Replicate ${upstream} dimensions or aspect ratio.` };
+    return {
+      body: {
+        prompt,
+        quality: args.quality ?? 'auto',
+        background: args.background ?? 'auto',
+        aspect_ratio: aspectRatio,
+        output_format: format,
+        number_of_images: count,
+        ...(args.outputCompression !== undefined
+          ? { output_compression: args.outputCompression }
+          : {}),
+        ...(refs.length ? { input_images: refs } : {}),
+      },
+    };
+  }
+
+  if (args.count !== undefined && args.count !== 1) {
+    return { error: `Replicate ${upstream} produces one output per prediction.` };
+  }
+
+  // Image: Google Nano Banana 2.1
+  if (upstream === 'google/nano-banana-2.1') {
+    if (op !== 'text-to-image' && op !== 'image-edit') {
+      return { error: 'Replicate google/nano-banana-2.1 supports text-to-image and image-edit.' };
+    }
+    if (referenceTypeIssue(input, ['image']))
+      return { error: 'Only image references are supported.' };
+    const refs = referenceUrls(input, 'image');
+    if (op === 'text-to-image' && refs.length > 0)
+      return { error: 'Text-to-image does not accept references.' };
+    if (op === 'image-edit' && (refs.length < 1 || refs.length > 16)) {
+      return { error: 'Replicate google/nano-banana-2.1 editing requires 1–16 image references.' };
+    }
+    const res = (args.resolution ?? '1K').toUpperCase();
+    if (!['1K', '2K', '4K'].includes(res))
+      return { error: 'Nano Banana 2.1 supports 1K, 2K, and 4K.' };
+    if (args.outputFormat !== undefined && !['png', 'jpeg'].includes(args.outputFormat)) {
+      return { error: 'Replicate google/nano-banana-2.1 supports PNG and JPEG output.' };
+    }
+    let ratio: string;
+    if (
+      args.aspectRatio === 'source' ||
+      (op === 'image-edit' && (!args.aspectRatio || args.aspectRatio === 'auto'))
+    ) {
+      ratio = 'match_input_image';
+    } else if (!args.aspectRatio || args.aspectRatio === 'auto') {
+      ratio = '1:1';
+    } else if (nb21Ratios.has(args.aspectRatio)) {
+      ratio = args.aspectRatio;
+    } else {
+      return { error: 'Unsupported Replicate google/nano-banana-2.1 aspect ratio.' };
+    }
+    return {
+      body: {
+        prompt,
+        resolution: res,
+        aspect_ratio: ratio,
+        output_format: args.outputFormat === 'jpeg' ? 'jpg' : 'png',
+        ...(args.grounding !== undefined ? { google_search: args.grounding } : {}),
+        ...(refs.length ? { image_input: refs } : {}),
+      },
+    };
+  }
+
+  // Image: xAI Grok Imagine Image 2
+  if (upstream === 'xai/grok-imagine-image-2') {
+    if (op !== 'text-to-image' && op !== 'image-edit') {
+      return { error: 'Replicate xai/grok-imagine-image-2 supports text-to-image and image-edit.' };
+    }
+    if (referenceTypeIssue(input, ['image']))
+      return { error: 'Only image references are supported.' };
+    const refs = referenceUrls(input, 'image');
+    if (op === 'text-to-image' && refs.length > 0)
+      return { error: 'Text-to-image does not accept references.' };
+    if (op === 'image-edit' && refs.length !== 1) {
+      return {
+        error: 'Replicate xai/grok-imagine-image-2 image editing accepts exactly one input image.',
+      };
+    }
+    const res = (args.resolution ?? '1K').toLowerCase();
+    if (res !== '1k' && res !== '2k') return { error: 'Grok Imagine Image 2 supports 1K and 2K.' };
+    if (args.quality !== undefined && !['low', 'medium', 'auto'].includes(args.quality)) {
+      return { error: 'Replicate xai/grok-imagine-image-2 supports low or medium quality.' };
+    }
+    const ratio =
+      args.aspectRatio === 'source'
+        ? 'auto'
+        : (args.aspectRatio ?? (op === 'image-edit' ? 'auto' : '1:1'));
+    if (!grokImage2Ratios.has(ratio)) {
+      return { error: 'Unsupported Replicate xai/grok-imagine-image-2 aspect ratio.' };
+    }
+    return {
+      body: {
+        prompt,
+        resolution: res,
+        quality: args.quality === 'low' ? 'low' : 'medium',
+        aspect_ratio: ratio,
+        ...(refs.length ? { image: refs[0]! } : {}),
+      },
+    };
+  }
+
+  // Image: Alibaba Qwen Image 3 Pro
+  if (upstream === 'alibaba/qwen-image-3-pro') {
+    if (op !== 'text-to-image' && op !== 'image-edit') {
+      return { error: 'Replicate alibaba/qwen-image-3-pro supports text-to-image and image-edit.' };
+    }
+    if (referenceTypeIssue(input, ['image']))
+      return { error: 'Only image references are supported.' };
+    const refs = referenceUrls(input, 'image');
+    if (op === 'text-to-image' && refs.length > 0)
+      return { error: 'Text-to-image does not accept references.' };
+    if (op === 'image-edit' && refs.length !== 1) {
+      return {
+        error: 'Replicate alibaba/qwen-image-3-pro editing accepts exactly one input image.',
+      };
+    }
+    const res = (args.resolution ?? '1K').toUpperCase();
+    if (res !== '1K') {
+      return {
+        error:
+          'Replicate alibaba/qwen-image-3-pro outputs native 1K only; omit resolution or use 1K (route via Alibaba Model Studio for 2K).',
+      };
+    }
+    const matchInput =
+      op === 'image-edit' &&
+      (!args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto');
+    const ratio =
+      matchInput || !args.aspectRatio || args.aspectRatio === 'auto' ? '1:1' : args.aspectRatio;
+    if (!matchInput && !qwen3ProRatios.has(ratio)) {
+      return { error: 'Unsupported Replicate alibaba/qwen-image-3-pro aspect ratio.' };
+    }
+    const enableExpansion =
+      args.promptExpansion === undefined
+        ? true
+        : args.promptExpansion !== false &&
+          args.promptExpansion !== 'none' &&
+          args.promptExpansion !== 'disabled';
+    return {
+      body: {
+        prompt,
+        aspect_ratio: ratio,
+        match_input_image: matchInput,
+        enable_prompt_expansion: enableExpansion,
+        ...(args.negativePrompt !== undefined ? { negative_prompt: args.negativePrompt } : {}),
+        ...(args.seed !== undefined ? { seed: args.seed } : {}),
+        ...(refs.length ? { image: refs[0]! } : {}),
+      },
+    };
+  }
+
+  // Video routes below — all output MP4
+  if (args.outputFormat !== undefined && args.outputFormat !== 'mp4') {
+    return { error: `Replicate ${upstream} returns MP4 video.` };
+  }
+  if (input.previousJobId) {
+    return {
+      error: `Replicate ${upstream} requires explicit media inputs rather than previousJobId.`,
+    };
+  }
+
+  // Video 1: Seedance 2.0 / Fast / Mini
+  if (SEEDANCE2_MODELS.has(upstream)) {
+    if (!['text-to-video', 'image-to-video', 'reference-to-video'].includes(op)) {
+      return {
+        error: `Replicate ${upstream} supports text-to-video, image-to-video, and reference-to-video.`,
+      };
+    }
+    const refIssue = referenceTypeIssue(input, ['image', 'video', 'audio']);
+    if (refIssue) return { error: refIssue };
+    const res = (args.resolution ?? '720p').toLowerCase();
+    const allowedRes =
+      upstream === 'bytedance/seedance-2.0' ? ['480p', '720p', '1080p', '4k'] : ['480p', '720p'];
+    if (!allowedRes.includes(res))
+      return { error: `Unsupported Replicate ${upstream} resolution.` };
+    if (
+      args.duration !== undefined &&
+      args.duration !== 'auto' &&
+      (!Number.isInteger(numericDuration(input)) ||
+        numericDuration(input) < 4 ||
+        numericDuration(input) > 15)
+    ) {
+      return { error: `Replicate ${upstream} duration must be 4–15 integer seconds or auto.` };
+    }
+    if (
+      args.aspectRatio &&
+      args.aspectRatio !== 'source' &&
+      args.aspectRatio !== 'auto' &&
+      !seedance2Ratios.has(args.aspectRatio)
+    ) {
+      return { error: `Unsupported Replicate ${upstream} aspect ratio.` };
+    }
+    if (op === 'image-to-video') {
+      if (!args.firstFrame) {
+        return { error: `Replicate ${upstream} image-to-video requires firstFrame.` };
+      }
+      if (args.aspectRatio && args.aspectRatio !== 'source' && args.aspectRatio !== 'auto') {
+        return {
+          error: `Replicate ${upstream} image-to-video preserves source aspect ratio; use aspectRatio "source".`,
+        };
+      }
+    }
+    const imageRefs = referenceUrls(input, 'image');
+    const videoRefs = referenceUrls(input, 'video');
+    const audioRefs = referenceUrls(input, 'audio');
+    if (op === 'reference-to-video') {
+      if (!args.references?.length)
+        return { error: `Replicate ${upstream} reference-to-video requires references.` };
+      if (
+        imageRefs.length > 9 ||
+        videoRefs.length > 3 ||
+        audioRefs.length > 3 ||
+        args.references.length > 12
+      ) {
+        return {
+          error: `Replicate ${upstream} supports at most 9 images, 3 videos, and 3 audio clips (12 total).`,
+        };
+      }
+    }
+    const aspectRatio =
+      op === 'image-to-video' ||
+      !args.aspectRatio ||
+      args.aspectRatio === 'source' ||
+      args.aspectRatio === 'auto'
+        ? 'adaptive'
+        : args.aspectRatio;
+    return {
+      body: {
+        prompt,
+        resolution: res,
+        duration: args.duration === 'auto' || args.duration === undefined ? -1 : args.duration,
+        aspect_ratio: aspectRatio,
+        generate_audio: args.audio ?? true,
+        ...(args.seed !== undefined ? { seed: args.seed } : {}),
+        ...(op === 'image-to-video'
+          ? {
+              image: frameUrl(input, 'first'),
+              ...(args.lastFrame ? { last_frame_image: frameUrl(input, 'last') } : {}),
+            }
+          : {}),
+        ...(op === 'reference-to-video'
+          ? {
+              ...(imageRefs.length ? { reference_images: imageRefs } : {}),
+              ...(videoRefs.length ? { reference_videos: videoRefs } : {}),
+              ...(audioRefs.length ? { reference_audios: audioRefs } : {}),
+            }
+          : {}),
+      },
+    };
+  }
+
+  // Video 2: Kling 4.0
+  if (upstream === 'kwaivgi/kling-v4.0') {
+    if (!['text-to-video', 'image-to-video', 'reference-to-video'].includes(op)) {
+      return {
+        error:
+          'Replicate kwaivgi/kling-v4.0 supports text-to-video, image-to-video, and reference-to-video.',
+      };
+    }
+    if (args.audio === false) return { error: 'Kling 4.0 native audio cannot be disabled.' };
+    const res = (args.resolution ?? '1080p').toLowerCase();
+    if (res !== '720p' && res !== '1080p')
+      return { error: 'Replicate Kling 4.0 supports 720p and 1080p.' };
+    if (
+      !Number.isInteger(args.duration) ||
+      numericDuration(input) < 3 ||
+      numericDuration(input) > 30
+    ) {
+      return {
+        error: 'Replicate Kling 4.0 requires an integer duration from 3 through 30 seconds.',
+      };
+    }
+    const aspectRatio =
+      !args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto'
+        ? '16:9'
+        : args.aspectRatio;
+    if (!kling4Ratios.has(aspectRatio))
+      return { error: 'Unsupported Replicate Kling 4.0 aspect ratio.' };
+    if (op === 'image-to-video') {
+      if (!args.firstFrame)
+        return { error: 'Replicate Kling 4.0 image-to-video requires firstFrame.' };
+      const middle = (args.keyframes ?? []).map((kf) => assetReferenceUrl(kf.image));
+      return {
+        body: {
+          prompt,
+          duration: args.duration,
+          resolution: res,
+          start_image: frameUrl(input, 'first'),
+          ...(args.lastFrame ? { end_image: frameUrl(input, 'last') } : {}),
+          ...(middle.length ? { middle_images: middle } : {}),
+        },
+      };
+    }
+    if (op === 'reference-to-video') {
+      const refIssue = referenceTypeIssue(input, ['image', 'video']);
+      if (refIssue)
+        return { error: 'Replicate Kling 4.0 supports image and video references only.' };
+      const imageRefs = referenceUrls(input, 'image');
+      const videoRefs = referenceUrls(input, 'video');
+      if (!args.references?.length)
+        return { error: 'Replicate Kling 4.0 reference-to-video requires references.' };
+      if (imageRefs.length > 10 || videoRefs.length > 4) {
+        return {
+          error: 'Replicate Kling 4.0 supports at most 10 reference images and 4 reference videos.',
+        };
+      }
+      return {
+        body: {
+          prompt,
+          duration: args.duration,
+          resolution: res,
+          aspect_ratio: aspectRatio,
+          ...(imageRefs.length ? { reference_images: imageRefs } : {}),
+          ...(videoRefs.length ? { reference_videos: videoRefs } : {}),
+        },
+      };
+    }
+    return {
+      body: { prompt, duration: args.duration, resolution: res, aspect_ratio: aspectRatio },
+    };
+  }
+
+  // Video 3: Alibaba Wan 3 / Wan 3 Prime
+  if (WAN3_MODELS.has(upstream)) {
+    if (op !== 'text-to-video' && op !== 'image-to-video') {
+      return { error: `Replicate ${upstream} supports text-to-video and image-to-video.` };
+    }
+    if (args.audio === false)
+      return { error: `Replicate ${upstream} does not expose an audio-off control.` };
+    const res = (args.resolution ?? '1080p').toLowerCase();
+    if (!['480p', '720p', '1080p'].includes(res))
+      return { error: `Replicate ${upstream} supports 480p, 720p, and 1080p.` };
+    if (
+      !Number.isInteger(args.duration) ||
+      numericDuration(input) < 2 ||
+      numericDuration(input) > 30
+    ) {
+      return {
+        error: `Replicate ${upstream} requires an integer duration from 2 through 30 seconds.`,
+      };
+    }
+    if (op === 'image-to-video' && !args.firstFrame) {
+      return { error: `Replicate ${upstream} image-to-video requires firstFrame.` };
+    }
+    const ratio =
+      !args.aspectRatio || args.aspectRatio === 'auto' || args.aspectRatio === 'source'
+        ? 'adaptive'
+        : args.aspectRatio;
+    if (ratio !== 'adaptive' && !wan3Ratios.has(ratio)) {
+      return { error: `Unsupported Replicate ${upstream} aspect ratio.` };
+    }
+    const enableExpansion =
+      args.promptExpansion === undefined
+        ? true
+        : args.promptExpansion !== false &&
+          args.promptExpansion !== 'none' &&
+          args.promptExpansion !== 'disabled';
+    return {
+      body: {
+        prompt,
+        duration: args.duration,
+        resolution: res,
+        aspect_ratio: ratio,
+        enable_prompt_expansion: enableExpansion,
+        ...(args.negativePrompt !== undefined ? { negative_prompt: args.negativePrompt } : {}),
+        ...(args.seed !== undefined ? { seed: args.seed } : {}),
+        ...(op === 'image-to-video' ? { image: frameUrl(input, 'first') } : {}),
+      },
+    };
+  }
+
+  // Video 4: MiniMax H3 / H3 Highspeed / H3 Lite
+  if (MINIMAX_H3_MODELS.has(upstream)) {
+    if (!['text-to-video', 'image-to-video', 'reference-to-video'].includes(op)) {
+      return {
+        error: `Replicate ${upstream} supports text-to-video, image-to-video, and reference-to-video.`,
+      };
+    }
+    if (args.audio === false)
+      return { error: `Replicate ${upstream} native audio cannot be disabled.` };
+    const resUpper = (args.resolution ?? '768p').toUpperCase();
+    const allowedRes =
+      upstream === 'minimax/h3'
+        ? ['768P', '2K']
+        : upstream === 'minimax/h3-highspeed'
+          ? ['768P']
+          : ['480P', '768P'];
+    if (!allowedRes.includes(resUpper))
+      return { error: `Unsupported Replicate ${upstream} resolution.` };
+    if (
+      !Number.isInteger(args.duration) ||
+      numericDuration(input) < 4 ||
+      numericDuration(input) > 15
+    ) {
+      return {
+        error: `Replicate ${upstream} requires an integer duration from 4 through 15 seconds.`,
+      };
+    }
+    const supportsAdaptive = upstream !== 'minimax/h3-lite';
+    const ratio =
+      !args.aspectRatio || args.aspectRatio === 'auto' || args.aspectRatio === 'source'
+        ? supportsAdaptive
+          ? 'adaptive'
+          : '16:9'
+        : args.aspectRatio;
+    if (ratio !== 'adaptive' && !minimaxRatios.has(ratio)) {
+      return { error: `Unsupported Replicate ${upstream} aspect ratio.` };
+    }
+    const common: Record<string, unknown> = {
+      prompt,
+      duration: args.duration,
+      ratio,
+      ...(upstream !== 'minimax/h3-highspeed' ? { resolution: resUpper } : {}),
+    };
+    if (op === 'image-to-video') {
+      if (!args.firstFrame)
+        return { error: `Replicate ${upstream} image-to-video requires firstFrame.` };
+      return {
+        body: {
+          ...common,
+          first_frame_image: frameUrl(input, 'first'),
+          ...(args.lastFrame ? { last_frame_image: frameUrl(input, 'last') } : {}),
+        },
+      };
+    }
+    if (op === 'reference-to-video') {
+      const refIssue = referenceTypeIssue(input, ['image', 'video', 'audio']);
+      if (refIssue) return { error: refIssue };
+      const imageRefs = referenceUrls(input, 'image');
+      const videoRefs = referenceUrls(input, 'video');
+      const audioRefs = referenceUrls(input, 'audio');
+      if (!args.references?.length)
+        return { error: `Replicate ${upstream} reference-to-video requires references.` };
+      if (imageRefs.length > 9 || videoRefs.length > 3 || audioRefs.length > 3) {
+        return {
+          error: `Replicate ${upstream} supports at most 9 images, 3 videos, and 3 audio clips.`,
+        };
+      }
+      return {
+        body: {
+          ...common,
+          ...(imageRefs.length ? { reference_image_urls: imageRefs } : {}),
+          ...(videoRefs.length ? { reference_video_urls: videoRefs } : {}),
+          ...(audioRefs.length ? { reference_audio_urls: audioRefs } : {}),
+        },
+      };
+    }
+    return { body: common };
+  }
+
+  // Video 5: Google Gemini Omni 1.1 Flash
+  if (upstream === 'google/gemini-omni-1.1') {
+    if (!['text-to-video', 'image-to-video', 'reference-to-video', 'video-edit'].includes(op)) {
+      return { error: 'Replicate google/gemini-omni-1.1 supports generation and video-edit.' };
+    }
+    if (args.audio === false)
+      return { error: 'Gemini Omni 1.1 Flash native audio cannot be disabled.' };
+    if (args.duration !== undefined && args.duration !== 'auto' && args.duration !== 5) {
+      return {
+        error:
+          'Replicate google/gemini-omni-1.1 uses model-determined duration; omit duration (or use the 5s default) or route via Google/fal/Runway for explicit duration.',
+      };
+    }
+    const res = (args.resolution ?? '720p').toLowerCase();
+    if (!['360p', '720p', '1080p', '4k'].includes(res)) {
+      return { error: 'Replicate google/gemini-omni-1.1 supports 360p, 720p, 1080p, and 4K.' };
+    }
+    const ratio =
+      !args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto'
+        ? '16:9'
+        : args.aspectRatio;
+    if (ratio !== '16:9' && ratio !== '9:16') {
+      return { error: 'Replicate google/gemini-omni-1.1 supports 16:9 or 9:16 aspect ratio.' };
+    }
+    if (op === 'image-to-video') {
+      if (!args.firstFrame)
+        return { error: 'Replicate google/gemini-omni-1.1 image-to-video requires firstFrame.' };
+      return {
+        body: {
+          prompt,
+          resolution: res,
+          aspect_ratio: ratio,
+          image: frameUrl(input, 'first'),
+          ...(args.lastFrame ? { last_frame: frameUrl(input, 'last') } : {}),
+        },
+      };
+    }
+    if (op === 'reference-to-video') {
+      if (referenceTypeIssue(input, ['image'])) {
+        return {
+          error:
+            'Replicate google/gemini-omni-1.1 reference-to-video supports image references only.',
+        };
+      }
+      const imageRefs = referenceUrls(input, 'image');
+      if (imageRefs.length < 1 || imageRefs.length > 6) {
+        return {
+          error:
+            'Replicate google/gemini-omni-1.1 reference-to-video requires 1–6 image references.',
+        };
+      }
+      return {
+        body: { prompt, resolution: res, aspect_ratio: ratio, reference_images: imageRefs },
+      };
+    }
+    if (op === 'video-edit') {
+      if (!args.sourceVideo)
+        return { error: 'Replicate google/gemini-omni-1.1 video-edit requires sourceVideo.' };
+      return {
+        body: { prompt, resolution: res, aspect_ratio: ratio, video: sourceVideoUrl(input) },
+      };
+    }
+    return { body: { prompt, resolution: res, aspect_ratio: ratio } };
+  }
+
+  // Video 6: xAI Grok Imagine Video 1.5 (i2v)
+  if (upstream === 'xai/grok-imagine-video-1.5') {
+    if (op !== 'image-to-video')
+      return { error: 'Replicate xai/grok-imagine-video-1.5 supports image-to-video only.' };
+    if (args.audio === false)
+      return { error: 'Grok Imagine Video 1.5 native audio cannot be disabled.' };
+    if (!args.firstFrame)
+      return { error: 'Replicate xai/grok-imagine-video-1.5 requires firstFrame.' };
+    const res = (args.resolution ?? '720p').toLowerCase();
+    if (res !== '480p' && res !== '720p')
+      return { error: 'Replicate Grok Imagine Video 1.5 supports 480p and 720p.' };
+    if (
+      !Number.isInteger(args.duration) ||
+      numericDuration(input) < 1 ||
+      numericDuration(input) > 15
+    ) {
+      return { error: 'Replicate Grok Imagine Video 1.5 requires 1–15 integer seconds.' };
+    }
+    const ratio =
+      !args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto'
+        ? 'auto'
+        : args.aspectRatio;
+    if (ratio !== 'auto' && !grokVideoRatios.has(ratio)) {
+      return { error: 'Unsupported Replicate Grok Imagine Video 1.5 aspect ratio.' };
+    }
+    return {
+      body: {
+        prompt,
+        image: frameUrl(input, 'first'),
+        duration: args.duration,
+        resolution: res,
+        aspect_ratio: ratio,
+      },
+    };
+  }
+
+  // Video 7: xAI Grok Imagine Video (video-edit)
+  if (upstream === 'xai/grok-imagine-video') {
+    if (op !== 'video-edit')
+      return { error: 'Replicate xai/grok-imagine-video supports video-edit.' };
+    if (args.audio === false) return { error: 'Grok Imagine Video edit audio cannot be disabled.' };
+    if (!args.sourceVideo)
+      return { error: 'Replicate xai/grok-imagine-video video-edit requires sourceVideo.' };
+    const res = args.resolution ? args.resolution.toLowerCase() : undefined;
+    if (res && res !== '480p' && res !== '720p')
+      return { error: 'Replicate Grok Imagine Video supports 480p and 720p.' };
+    if (
+      args.duration !== undefined &&
+      (!Number.isInteger(numericDuration(input)) ||
+        numericDuration(input) < 1 ||
+        numericDuration(input) > 15)
+    ) {
+      return { error: 'Replicate Grok Imagine Video edit duration must be 1–15 integer seconds.' };
+    }
+    const ratio =
+      !args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto'
+        ? 'auto'
+        : args.aspectRatio;
+    if (ratio !== 'auto' && !grokVideoRatios.has(ratio)) {
+      return { error: 'Unsupported Replicate Grok Imagine Video aspect ratio.' };
+    }
+    return {
+      body: {
+        prompt,
+        video: sourceVideoUrl(input),
+        ...(args.duration !== undefined ? { duration: args.duration } : {}),
+        ...(res ? { resolution: res } : {}),
+        aspect_ratio: ratio,
+      },
+    };
+  }
+
+  // Video 8: xAI Grok Imagine Video Extension (video-extend)
+  if (op !== 'video-extend')
+    return { error: 'Replicate xai/grok-imagine-video-extension supports video-extend.' };
+  if (args.audio === false) return { error: 'Grok Imagine Video extend audio cannot be disabled.' };
+  if (!args.sourceVideo)
+    return { error: 'Replicate xai/grok-imagine-video-extension requires sourceVideo.' };
+  const res = args.resolution ? args.resolution.toLowerCase() : undefined;
+  if (res && res !== '480p' && res !== '720p') {
+    return { error: 'Replicate Grok Imagine Video extension supports 480p and 720p.' };
+  }
+  if (args.aspectRatio && args.aspectRatio !== 'source' && args.aspectRatio !== 'auto') {
+    return { error: 'Replicate Grok Imagine Video extension preserves source aspect ratio.' };
+  }
+  const extDuration = args.duration ?? 6;
+  if (!Number.isInteger(extDuration) || Number(extDuration) < 2 || Number(extDuration) > 10) {
+    return {
+      error: 'Replicate Grok Imagine Video extension duration must be 2–10 integer seconds.',
+    };
+  }
+  return {
+    body: {
+      prompt,
+      video: sourceVideoUrl(input),
+      duration: extDuration,
+    },
+  };
+}

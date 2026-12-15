@@ -277,7 +277,7 @@ function operationDefinition(
     capabilities.aspectRatios = capabilities.aspectRatios.filter((ratio) => ratio !== 'auto');
   if (
     operation === 'image-to-video' &&
-    ((modelId.startsWith('bytedance/seedance-') && !isSeedance25(modelId)) ||
+    ((modelId.startsWith('bytedance/seedance-') && !modelId.startsWith('bytedance/seedance-2.')) ||
       modelId.startsWith('kling/kling-4.0') ||
       modelId === 'alibaba/happy-horse-1.1' ||
       modelId.startsWith('minimax/h3') ||
@@ -420,10 +420,19 @@ function operationDefinition(
       : specializedOp
         ? structuredClone(model.defaults)
         : {
-            ...(forbidden.has('resolution') || xaiVideoEdit || seedance25VideoTransform
+            ...(forbidden.has('resolution') ||
+            xaiVideoEdit ||
+            seedance25VideoTransform ||
+            (modelId === 'google/gemini-omni-1.1-flash' &&
+              (operation === 'video-edit' || operation === 'video-extend'))
               ? {}
               : { resolution: model.defaults.resolution }),
-            ...(video && !forbidden.has('duration') && !omniVideoEdit ? { duration: 5 } : {}),
+            ...(video &&
+            !forbidden.has('duration') &&
+            !omniVideoEdit &&
+            !(modelId === 'kling/kling-4.0' && operation === 'video-edit')
+              ? { duration: 5 }
+              : {}),
             ...(operation === 'image-edit' || omniVideoEdit || forbidden.has('aspectRatio')
               ? {}
               : {
@@ -1659,6 +1668,25 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
       field: 'input.references',
       message: 'This provider prohibits combining strict frames with references.',
     });
+  if (
+    (route.adapter === 'runway' || route.adapter === 'replicate') &&
+    (request.modelId === 'alibaba/wan-3.0' || request.modelId === 'alibaba/wan-3.0-prime') &&
+    args.duration === 'auto'
+  ) {
+    issues.push({
+      code: 'unsupported_duration',
+      field: 'input.duration',
+      message: `${route.adapter === 'runway' ? 'Runway' : 'Replicate'} Wan 3.0 routes require an integer duration from 2 through 30 seconds.`,
+      received: 'auto',
+    });
+  }
+  if ((route.adapter === 'runway' || route.adapter === 'replicate') && args.mask !== undefined) {
+    issues.push({
+      code: 'unsupported_argument',
+      field: 'input.mask',
+      message: `${route.adapter === 'runway' ? 'Runway' : 'Replicate'} image editing does not support mask images.`,
+    });
+  }
   if (isSeedance25(request.modelId) && route.adapter === 'pika') {
     if (args.codec !== undefined)
       issues.push({
@@ -1731,29 +1759,25 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
       });
   }
   if (
-    isSeedance25(request.modelId) &&
+    request.modelId.startsWith('bytedance/seedance-2.') &&
     request.operation === 'image-to-video' &&
-    (route.adapter === 'byteplus' || route.adapter === 'fal' || route.adapter === 'replicate') &&
+    (route.adapter === 'byteplus' ||
+      route.adapter === 'fal' ||
+      route.adapter === 'pika' ||
+      route.adapter === 'replicate') &&
     args.aspectRatio &&
-    args.aspectRatio !== 'source'
+    args.aspectRatio !== 'source' &&
+    !(route.adapter === 'pika' && args.aspectRatio === 'auto')
   ) {
     issues.push({
       code: 'unsupported_aspect_ratio',
       field: 'input.aspectRatio',
-      message: `${route.adapter} Seedance 2.5 image-to-video preserves source aspect ratio; use aspectRatio "source".`,
+      message: `${route.adapter} Seedance image-to-video preserves source aspect ratio; use aspectRatio "source".`,
       limit: 'source',
       received: args.aspectRatio,
     });
   }
-  if (isSeedance25(request.modelId) && route.adapter === 'runway') {
-    for (const field of ['codec', 'bitrateMode', 'watermark'] as const) {
-      if (args[field] !== undefined)
-        issues.push({
-          code: 'unsupported_argument',
-          field: `input.${field}`,
-          message: `Runway Seedance 2.5 does not support ${field}.`,
-        });
-    }
+  if (request.modelId.startsWith('bytedance/seedance-2.') && route.adapter === 'runway') {
     if (
       !args.draftJobId &&
       request.operation === 'image-to-video' &&
@@ -1763,7 +1787,7 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
         code: 'unsupported_aspect_ratio',
         field: 'input.aspectRatio',
         message:
-          'Runway Seedance 2.5 image-to-video requires an explicit aspectRatio (21:9, 16:9, 4:3, 1:1, 3:4, or 9:16) and cannot preserve arbitrary source framing.',
+          'Runway Seedance image-to-video requires an explicit aspectRatio (21:9, 16:9, 4:3, 1:1, 3:4, or 9:16) and cannot preserve arbitrary source framing.',
         limit: '21:9,16:9,4:3,1:1,3:4,9:16',
         received: args.aspectRatio ?? 'source',
       });
@@ -1776,10 +1800,65 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
         code: 'unsupported_aspect_ratio',
         field: 'input.aspectRatio',
         message:
-          'Runway Seedance 2.5 requires an explicit aspectRatio (21:9, 16:9, 4:3, 1:1, 3:4, or 9:16) rather than auto.',
+          'Runway Seedance requires an explicit aspectRatio (21:9, 16:9, 4:3, 1:1, 3:4, or 9:16) rather than auto.',
         limit: '21:9,16:9,4:3,1:1,3:4,9:16',
         received: args.aspectRatio,
       });
+  }
+  if (
+    route.adapter === 'runway' &&
+    (request.modelId === 'alibaba/wan-3.0' || request.modelId === 'alibaba/wan-3.0-prime') &&
+    request.operation === 'image-to-video' &&
+    args.aspectRatio &&
+    args.aspectRatio !== 'source' &&
+    args.aspectRatio !== 'auto'
+  ) {
+    issues.push({
+      code: 'unsupported_aspect_ratio',
+      field: 'input.aspectRatio',
+      message: 'Runway Wan 3.0 image-to-video preserves first-frame aspect ratio.',
+      limit: 'source,auto',
+      received: args.aspectRatio,
+    });
+  }
+  if (
+    route.adapter === 'runway' &&
+    request.modelId === 'minimax/h3' &&
+    request.operation === 'text-to-video' &&
+    (args.aspectRatio === 'auto' || args.aspectRatio === 'source')
+  ) {
+    issues.push({
+      code: 'unsupported_aspect_ratio',
+      field: 'input.aspectRatio',
+      message: 'Runway MiniMax H3 text-to-video requires a concrete aspectRatio.',
+      limit: '21:9,16:9,4:3,1:1,3:4,9:16',
+      received: args.aspectRatio,
+    });
+  }
+  if (
+    (route.adapter === 'runway' || route.adapter === 'pika') &&
+    request.modelId === 'google/gemini-omni-1.1-flash' &&
+    request.operation !== 'video-edit' &&
+    request.operation !== 'video-extend' &&
+    (args.aspectRatio === 'auto' || args.aspectRatio === 'source')
+  ) {
+    issues.push({
+      code: 'unsupported_aspect_ratio',
+      field: 'input.aspectRatio',
+      message: `${route.adapter} Gemini Omni 1.1 Flash requires an explicit 16:9 or 9:16 aspectRatio.`,
+      limit: '16:9,9:16',
+      received: args.aspectRatio,
+    });
+  }
+  if (isSeedance25(request.modelId) && route.adapter === 'runway') {
+    for (const field of ['codec', 'bitrateMode', 'watermark'] as const) {
+      if (args[field] !== undefined)
+        issues.push({
+          code: 'unsupported_argument',
+          field: `input.${field}`,
+          message: `Runway Seedance 2.5 does not support ${field}.`,
+        });
+    }
     if ((args.prompt ?? '').length > 15_000)
       issues.push({
         code: 'invalid_value',
@@ -2025,8 +2104,37 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
     }
   }
   if (
+    route.adapter === 'runway' &&
+    route.upstreamModelId === 'kling_4' &&
+    request.operation === 'video-edit' &&
+    args.duration !== undefined
+  ) {
+    issues.push({
+      code: 'unsupported_duration',
+      field: 'input.duration',
+      message:
+        'Runway Kling 4.0 video-edit preserves source video duration and does not accept an explicit duration.',
+      received: args.duration,
+    });
+  }
+  if (
+    route.adapter === 'runway' &&
+    route.upstreamModelId === 'gemini_omni_flash_1.1' &&
+    (request.operation === 'video-edit' || request.operation === 'video-extend') &&
+    args.resolution !== undefined &&
+    (!args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto')
+  ) {
+    issues.push({
+      code: 'unsupported_resolution',
+      field: 'input.resolution',
+      message:
+        'Runway Gemini Omni 1.1 Flash video-edit/video-extend derives output resolution from the source video when aspectRatio is source/omitted; omit resolution or pass an explicit 16:9 or 9:16 aspectRatio.',
+      received: args.resolution,
+    });
+  }
+  if (
     route.modelId.startsWith('openai/gpt-image-') &&
-    (route.adapter === 'openai' || route.adapter === 'fal') &&
+    (route.adapter === 'openai' || route.adapter === 'fal' || route.adapter === 'replicate') &&
     args.resolution?.toUpperCase() === '4K' &&
     args.aspectRatio !== '16:9' &&
     args.aspectRatio !== '9:16'

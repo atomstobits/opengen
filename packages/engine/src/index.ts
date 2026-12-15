@@ -26,7 +26,8 @@ import {
   validateMediaCapabilitySecret,
 } from './media-capability.js';
 import { readPublicAsset } from './output.js';
-import { exchangeFalCdnReadToken, isFalRestrictedAssetUrl } from './fal-cdn.js';
+import { exchangeFalCdnReadToken, falDeliveryApiKey, isFalRestrictedAssetUrl } from './fal-cdn.js';
+export { falDeliveryApiKey } from './fal-cdn.js';
 import type { CaptureProviderOutputs } from './adapter-output.js';
 import type { downloadInput } from './input-download.js';
 import { JobStatusStore } from './job-status.js';
@@ -156,9 +157,17 @@ export * from './activity.js';
 export * from './notifications.js';
 export * from './owned-output-access.js';
 export * from './owned-assets.js';
-import { inspectInputVideoDimensions, inspectInputVideoDurationSeconds } from './input-media.js';
+import {
+  inspectInputImageDimensions,
+  inspectInputVideoDimensions,
+  inspectInputVideoDurationSeconds,
+} from './input-media.js';
 import { outputLimitBytes } from './output-limits.js';
-export { inspectInputVideoDimensions, inspectInputVideoDurationSeconds } from './input-media.js';
+export {
+  inspectInputImageDimensions,
+  inspectInputVideoDimensions,
+  inspectInputVideoDurationSeconds,
+} from './input-media.js';
 export * from './vault.js';
 export * from './public-network.js';
 export * from './webhook-jwks.js';
@@ -1515,7 +1524,7 @@ export class Engine {
       ).bytes;
     }
     if (row.deployment_snapshot.providerId === 'fal' && isFalRestrictedAssetUrl(source.url)) {
-      const key = credential.env.FAL_KEY;
+      const key = falDeliveryApiKey(row.deployment_snapshot.id, credential.env);
       if (!key) throw new Error('Original media credential unavailable.');
       const capability = await exchangeFalCdnReadToken({
         apiKey: key,
@@ -2405,9 +2414,25 @@ export class Engine {
     if (!manifest?.length) return undefined;
     let sourceVideoDurationSeconds: number | null | undefined;
     let sourceVideoDimensions: { width: number; height: number } | null | undefined;
+    const referenceImageDimensions: Array<{ width: number; height: number } | null> = [];
     const referenceVideoDurationsSeconds: Array<number | null> = [];
     const elementVideoDurationsSeconds: Array<number | null> = [];
     for (const entry of manifest) {
+      if (entry.type === 'image') {
+        if (/^references\[\d+\]\.asset$/.test(entry.path)) {
+          const dims =
+            typeof entry.width === 'number' &&
+            Number.isFinite(entry.width) &&
+            entry.width > 0 &&
+            typeof entry.height === 'number' &&
+            Number.isFinite(entry.height) &&
+            entry.height > 0
+              ? { width: entry.width, height: entry.height }
+              : null;
+          referenceImageDimensions.push(dims);
+        }
+        continue;
+      }
       if (entry.type !== 'video') continue;
       const duration =
         typeof entry.durationSeconds === 'number' &&
@@ -2436,6 +2461,7 @@ export class Engine {
     if (
       sourceVideoDurationSeconds === undefined &&
       sourceVideoDimensions === undefined &&
+      referenceImageDimensions.length === 0 &&
       referenceVideoDurationsSeconds.length === 0 &&
       elementVideoDurationsSeconds.length === 0
     ) {
@@ -2444,6 +2470,7 @@ export class Engine {
     return {
       ...(sourceVideoDurationSeconds !== undefined ? { sourceVideoDurationSeconds } : {}),
       ...(sourceVideoDimensions !== undefined ? { sourceVideoDimensions } : {}),
+      ...(referenceImageDimensions.length > 0 ? { referenceImageDimensions } : {}),
       ...(referenceVideoDurationsSeconds.length > 0 ? { referenceVideoDurationsSeconds } : {}),
       ...(elementVideoDurationsSeconds.length > 0 ? { elementVideoDurationsSeconds } : {}),
     };
@@ -3299,6 +3326,58 @@ export class Engine {
           hasUnmeasuredDraftInputVideo
             ? 'Managed Runway Seedance 2.5 draft finalization requires measured duration metadata for the source draft input videos.'
             : 'Managed Runway Seedance 2.5 jobs with input videos require standard non-fragmented MP4/WebM containers with readable duration metadata so OpenGen can settle exact input-video charges. Re-mux the video (e.g. ffmpeg -movflags +faststart) or use BYOK.',
+          422,
+        );
+      }
+    }
+    // Managed pixel-billed image routes (Clarity Upscaler, Replicate Grok image-edit) require
+    // measurable input image dimensions bounded by the 40 MP ceiling so reservations and
+    // fallback settlements cover every accepted image.
+    const isPixelBilledImageRoute = (routeId: string) => {
+      const route = this.catalog.routes.find((entry) => entry.id === routeId);
+      return Boolean(
+        route &&
+        ((route.modelId === 'clarity/clarity-upscaler' && prepared.operation === 'image-upscale') ||
+          (route.adapter === 'replicate' &&
+            route.modelId === 'xai/grok-imagine-image-2.0' &&
+            prepared.operation === 'image-edit')),
+      );
+    };
+    const imageEntries = frozenPreparation.manifest.filter((entry) => entry.type === 'image');
+    const hasUnmeasuredInputImage = imageEntries.some(
+      (entry) =>
+        typeof entry.width !== 'number' ||
+        !Number.isFinite(entry.width) ||
+        entry.width <= 0 ||
+        typeof entry.height !== 'number' ||
+        !Number.isFinite(entry.height) ||
+        entry.height <= 0,
+    );
+    const hasOversizedInputImage = imageEntries.some(
+      (entry) =>
+        typeof entry.width === 'number' &&
+        typeof entry.height === 'number' &&
+        entry.width * entry.height > 40_000_000,
+    );
+    if (
+      input.billing !== 'byok' &&
+      imageEntries.length > 0 &&
+      (hasUnmeasuredInputImage || hasOversizedInputImage)
+    ) {
+      const pinnedRouteId = comparisonRouteId ?? prepared.routeId;
+      const beforeFilter = admissionExecutableRouteIds;
+      admissionExecutableRouteIds = admissionExecutableRouteIds.filter(
+        (routeId) => !isPixelBilledImageRoute(routeId),
+      );
+      if (
+        (pinnedRouteId && isPixelBilledImageRoute(pinnedRouteId)) ||
+        (beforeFilter.some(isPixelBilledImageRoute) && admissionExecutableRouteIds.length === 0)
+      ) {
+        throw new EngineError(
+          hasOversizedInputImage ? 'input_image_too_large' : 'unmeasurable_input_image',
+          hasOversizedInputImage
+            ? 'Managed pixel-billed image routes support input images up to 40 megapixels. Resize the source image to <= 40 MP or use BYOK.'
+            : 'Managed pixel-billed image routes require PNG, JPEG, or WebP inputs with readable pixel dimensions so OpenGen can compute conservative reservations.',
           422,
         );
       }

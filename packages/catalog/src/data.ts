@@ -1231,13 +1231,17 @@ function pikaDocRoute(
     resolutions,
     durations: allowedDurations,
     fidelity: 'unknown',
-    adapter: null,
+    adapter: 'pika',
     status: 'documented',
     rates: [],
-    pricingSource: unknownPrice(`https://dev.pika.art/models/${upstream}`, checkedOn),
+    pricingSource: source(
+      `https://dev.pika.art/models/${upstream}`,
+      'Published Pika tariff; managed billing reserves a bounded upper bound and settles against authoritative Pika billing.charge_micro_usd on completion.',
+      checkedOn,
+    ),
     source: source(
       `https://dev.pika.art/models/${upstream}/api`,
-      'Documented Pika catalog endpoint and published tariff verified; adapter schema translation is not yet enabled.',
+      'Documented Pika catalog endpoint with schema-verified adapter translation; live execution remains unverified.',
       checkedOn,
     ),
   });
@@ -1416,6 +1420,9 @@ route(
   durations(3, 30),
   {
     adapter: 'runway',
+    operationCapabilities: {
+      'video-edit': { durations: [] },
+    },
     status: 'live-verified',
     liveVerification: {
       checkedAt: '2026-11-19',
@@ -2143,22 +2150,28 @@ deployments.push({
   scope: 'regional',
   processingRegions: ['US'],
   storageRegions: null,
-  endpointTemplate: null,
-  credentialEnv: null,
+  endpointTemplate: 'https://queue.fal.run/{upstreamModelId}',
+  credentialEnv: 'FAL_SEEDANCE_US_KEY',
   source: source(
     'https://fal.ai/seedance-2.0-us-hosting',
-    'US inference hosting is documented for approved US-company accounts. Exact API endpoint, storage region, access and pricing need provider onboarding; an ordinary FAL_KEY does not establish this access.',
+    'US inference hosting is documented for approved US-company accounts. Execution requires a dedicated account-enabled US credential (FAL_SEEDANCE_US_KEY or deployment-scoped BYOK); an ordinary FAL_KEY is never used.',
   ),
 });
 route(
   'bytedance/seedance-2.0',
   'fal-seedance-us-account-enabled',
-  'account-enabled-seedance-2.0-us',
+  'bytedance/seedance-2.0/us/text-to-video',
   'https://fal.ai/seedance-2.0-us-hosting',
   [...genVideoOps],
   ['480p', '720p'],
   durations(4, 15),
   {
+    adapter: 'fal',
+    upstreamEndpoints: {
+      'text-to-video': 'bytedance/seedance-2.0/us/text-to-video',
+      'image-to-video': 'bytedance/seedance-2.0/us/image-to-video',
+      'reference-to-video': 'bytedance/seedance-2.0/us/reference-to-video',
+    },
     pricingSource: source(
       'https://fal.ai/models/bytedance/seedance-2.0/us/text-to-video',
       'US-hosted token tariff ($0.0168 per 1,000 video tokens at 480p/720p); requires approved US-company account onboarding.',
@@ -2179,7 +2192,7 @@ for (const [slug, upstream, resolutions, prices, minimum] of [
     'minimax-undisclosed',
     upstream,
     h3,
-    slug === 'h3' ? videoOps : ['text-to-video', 'image-to-video', 'reference-to-video'],
+    ['text-to-video', 'image-to-video', 'reference-to-video'],
     [...resolutions],
     durations(minimum, 15),
     {
@@ -2457,6 +2470,22 @@ route(
   videoOps,
   ['360p', '720p', '1080p', '4K'],
   durations(3, 15),
+  {
+    adapter: 'runway',
+    operationCapabilities: {
+      'video-edit': { durations: [] },
+    },
+    pricingSource: source(
+      runwayPricingUrl,
+      'Published Runway Dev credit tariff ($0.01/credit, 6-credit minimum; +1 credit/image and +1 credit/input video second).',
+      recheckedAt,
+    ),
+    source: source(
+      runwayModelsUrl,
+      'Documented Runway Dev Gemini Omni 1.2 Flash route with schema-verified adapter translation; live execution remains unverified.',
+      recheckedAt,
+    ),
+  },
 );
 route(
   'bfl/flux-3-video',
@@ -2529,7 +2558,7 @@ route(
     ),
     source: source(
       'https://docs.bfl.ai/flux_3/flux3_video',
-      'Official Black Forest Labs FLUX 3 Video API (/v1/flux-3-video plus /v1/flux-tools/video-edit-v1). Regional EU/US FLUX 3 availability is not separately qualified. Hosted live-verified on 2026-11-27 for 720p 5s text-to-video; image-to-video, video-extend, other resolutions/durations remain documented and video-edit remains unsupported.',
+      'Official Black Forest Labs FLUX 3 Video API (/v1/flux-3-video plus /v1/flux-tools/video-edit-v1). Regional EU/US FLUX 3 availability is not separately qualified. Hosted live-verified on 2026-11-27 for 720p 5s text-to-video; image-to-video, video-edit, video-extend, and other resolutions/durations remain documented.',
       officialCheckedAt,
     ),
   },
@@ -2633,7 +2662,7 @@ for (const [operation, suffix] of [
     upstreamModelId: upstream,
     operations: [operation],
     resolutions: ['360p', '720p', '1080p', '4K'],
-    durations: durations(3, 10),
+    durations: operation === 'video-edit' ? [] : durations(3, 10),
     fidelity: 'unknown',
     adapter: 'fal',
     status: 'documented',
@@ -3755,18 +3784,18 @@ for (const operation of ['text-to-video', 'image-to-video', 'reference-to-video'
     durations(4, 15),
   );
 }
-for (const [slug, operation] of [
-  ['text-to-video', 'text-to-video'],
-  ['image-to-video', 'image-to-video'],
-  ['reference-to-video', 'reference-to-video'],
-  ['video-to-video', 'video-edit'],
+for (const [slug, operation, res, durs] of [
+  ['text-to-video', 'text-to-video', ['360p', '720p', '1080p', '4K'], [5]],
+  ['image-to-video', 'image-to-video', ['360p', '720p', '1080p', '4K'], [5]],
+  ['reference-to-video', 'reference-to-video', ['360p', '720p', '1080p', '4K'], [5]],
+  ['video-to-video', 'video-edit', ['720p'], []],
 ] as const) {
   pikaDocRoute(
     'google/gemini-omni-1.1-flash',
     `google/gemini-omni-1.1-flash/${slug}`,
     [operation],
-    ['360p', '720p', '1080p', '4K'],
-    durations(3, 10),
+    [...res],
+    [...durs],
   );
 }
 pikaDocRoute(
@@ -3781,7 +3810,7 @@ pikaDocRoute(
   'x-ai/grok-imagine-video/video-to-video',
   ['video-edit'],
   ['480p', '720p'],
-  durations(1, 15),
+  [],
 );
 for (const [operation, slug, note] of [
   [
@@ -3904,7 +3933,7 @@ for (const [modelId, upstream, ops, resolutions, allowedDurations] of [
     ['480p', '720p', '1080p'],
     durations(2, 30),
   ],
-  ['alibaba/qwen-image-3.0-pro', 'alibaba/qwen-image-3-pro', imageOps, ['1K', '2K'], []],
+  ['alibaba/qwen-image-3.0-pro', 'alibaba/qwen-image-3-pro', imageOps, ['1K'], []],
   ['minimax/h3', 'minimax/h3', genVideoOps, ['768p', '2K'], durations(4, 15)],
   ['minimax/h3-highspeed', 'minimax/h3-highspeed', genVideoOps, ['768p'], durations(4, 15)],
   ['minimax/h3-lite', 'minimax/h3-lite', genVideoOps, ['480p', '768p'], durations(4, 15)],
@@ -3913,7 +3942,7 @@ for (const [modelId, upstream, ops, resolutions, allowedDurations] of [
     'google/gemini-omni-1.1',
     [...genVideoOps, 'video-edit'],
     ['360p', '720p', '1080p', '4K'],
-    durations(3, 10),
+    [5],
   ],
   ['google/nano-banana-2.1', 'google/nano-banana-2.1', imageOps, ['1K', '2K', '4K'], []],
   ['openai/gpt-image-2', 'openai/gpt-image-2', imageOps, ['1K', '2K', '4K'], []],
@@ -3951,7 +3980,20 @@ for (const [modelId, upstream, ops, resolutions, allowedDurations] of [
     [...resolutions],
     [...allowedDurations],
     {
-      pricingSource: unknownPrice(url, recheckedAt),
+      adapter: 'replicate',
+      ...(upstream === 'google/gemini-omni-1.1'
+        ? { operationCapabilities: { 'video-edit': { durations: [] } } }
+        : {}),
+      pricingSource: source(
+        url,
+        'Published Replicate per-output or per-second tariff; managed billing reserves and settles via verified-delivery tariff settlement.',
+        recheckedAt,
+      ),
+      source: source(
+        url,
+        'Official Replicate model endpoint with OpenAPI-verified adapter translation; live execution remains unverified.',
+        recheckedAt,
+      ),
     },
   );
 }
@@ -3965,8 +4007,15 @@ route(
   durations(2, 10),
   {
     id: 'replicate-undisclosed/xai-grok-imagine-video-extension',
-    pricingSource: unknownPrice(
+    adapter: 'replicate',
+    pricingSource: source(
       'https://replicate.com/xai/grok-imagine-video-extension',
+      'Published Replicate Grok Imagine Video extension tariff ($0.05/second); settled via verified-delivery tariff settlement.',
+      recheckedAt,
+    ),
+    source: source(
+      'https://replicate.com/xai/grok-imagine-video-extension',
+      'Official Replicate xai/grok-imagine-video-extension endpoint with OpenAPI-verified adapter translation; live execution remains unverified.',
       recheckedAt,
     ),
   },
@@ -4014,7 +4063,7 @@ for (const [modelId, upstream, ops, resolutions, allowedDurations, providerModel
     durations(2, 30),
     undefined,
   ],
-  ['minimax/h3', 'hailuo3', genVideoOps, ['768p', '2K'], durations(4, 15), 'MiniMax H3'],
+  ['minimax/h3', 'hailuo3', genVideoOps, ['768p', '2K'], durations(5, 15), 'MiniMax H3'],
   [
     'minimax/h3-max',
     'h3_max',
@@ -4077,7 +4126,25 @@ for (const [modelId, upstream, ops, resolutions, allowedDurations, providerModel
     [...resolutions],
     [...allowedDurations],
     {
-      pricingSource: unknownPrice(runwayPricingUrl, recheckedAt),
+      adapter: 'runway',
+      ...(upstream === 'gemini_omni_flash_1.1'
+        ? {
+            operationCapabilities: {
+              'video-edit': { resolutions: [], durations: [] },
+              'video-extend': { resolutions: [] },
+            },
+          }
+        : {}),
+      pricingSource: source(
+        runwayPricingUrl,
+        'Published Runway Dev credit tariff ($0.01/credit); managed billing quotes published credit rates and settles via verified-delivery tariff settlement.',
+        recheckedAt,
+      ),
+      source: source(
+        runwayModelsUrl,
+        'Documented Runway Dev partner model with schema-verified adapter translation; live execution remains unverified.',
+        recheckedAt,
+      ),
       ...(providerModelName ? { providerModelName } : {}),
     },
   );
@@ -4133,6 +4200,7 @@ route(
   [],
   [],
   {
+    adapter: 'fal',
     status: 'documented',
     providerModelName: 'Clarity Upscaler',
     source: source(
@@ -4157,6 +4225,7 @@ route(
   [],
   [],
   {
+    adapter: 'fal',
     status: 'documented',
     providerModelName: 'Bria Background Remove',
     rates: [
@@ -4190,6 +4259,7 @@ route(
   [],
   [],
   {
+    adapter: 'replicate',
     status: 'documented',
     providerModelName: 'bria/remove-background',
     rates: [
@@ -4223,6 +4293,7 @@ route(
   [],
   [],
   {
+    adapter: 'openai',
     status: 'documented',
     providerModelName: 'GPT-4o mini TTS',
     source: source(

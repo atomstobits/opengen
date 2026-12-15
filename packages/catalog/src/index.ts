@@ -538,6 +538,7 @@ function buildCanonicalManagedCheckRequest(
   } else if (
     operation === 'image-edit' ||
     operation === 'image-upscale' ||
+    operation === 'background-remove' ||
     operation === 'reference-to-video'
   ) {
     if (allowed.has('references') && definition.capabilities.references.types.length > 0) {
@@ -578,8 +579,12 @@ function buildCanonicalManagedCheckRequest(
   }
   if (allowed.has('duration')) {
     const opDurations = routeDurationsForOperation(route, operation);
+    const durationSuppressed =
+      route.operationCapabilities?.[operation]?.durations !== undefined && opDurations.length === 0;
     const defaultDur = definition.defaults.duration;
-    if (options.useAutoDuration && definition.capabilities.duration?.auto) {
+    if (durationSuppressed) {
+      // Operation derives duration from source video and rejects explicit duration on this route.
+    } else if (options.useAutoDuration && definition.capabilities.duration?.auto) {
       input.duration = 'auto';
     } else if (
       typeof defaultDur === 'number' &&

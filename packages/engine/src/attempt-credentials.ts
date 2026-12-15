@@ -49,10 +49,15 @@ export function snapshotCredentialEnvironment(
   env: NodeJS.ProcessEnv,
 ): NodeJS.ProcessEnv {
   const names = new Set(
-    deployment.providerId === 'byteplus' && deployment.id.startsWith('byteplus-voice-')
+    (deployment.providerId === 'byteplus' && deployment.id.startsWith('byteplus-voice-')) ||
+      deployment.id === 'fal-seedance-us-account-enabled'
       ? []
       : (providerFields[deployment.providerId] ?? []),
   );
+  if (deployment.id === 'fal-seedance-us-account-enabled') {
+    names.add('FAL_END_USER_ID');
+    names.add('FAL_BILLING_KEY');
+  }
   if (deployment.credentialEnv) names.add(deployment.credentialEnv);
   if (deployment.endpointEnv) names.add(deployment.endpointEnv);
   if (deployment.providerId === 'alibaba') {
@@ -90,6 +95,9 @@ function assignKnownCredentialEnv(
       return;
     case 'FAL_KEY':
       env.FAL_KEY = apiKey;
+      return;
+    case 'FAL_SEEDANCE_US_KEY':
+      env.FAL_SEEDANCE_US_KEY = apiKey;
       return;
     case 'OPENAI_API_KEY':
       env.OPENAI_API_KEY = apiKey;

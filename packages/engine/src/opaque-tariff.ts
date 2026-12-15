@@ -162,6 +162,10 @@ export function publishedTariffQuote(
   const rate = publishedRateForRoute(route, input.operation, args.resolution);
   if (!rate) return null;
 
+  const singleUtilityImageInput =
+    (input.operation === 'background-remove' || input.operation === 'image-upscale') &&
+    args.references?.length === 1 &&
+    args.references[0]?.type === 'image';
   const freeVoiceCloneAudioInput =
     input.operation === 'text-to-speech' &&
     (route.modelId === 'alibaba/cosyvoice-v3-flash' ||
@@ -170,7 +174,7 @@ export function publishedTariffQuote(
     args.references?.length === 1 &&
     args.references[0]?.type === 'audio';
   const extraInputs = Boolean(
-    (args.references?.length && !freeVoiceCloneAudioInput) ||
+    (args.references?.length && !singleUtilityImageInput && !freeVoiceCloneAudioInput) ||
     args.sourceVideo ||
     args.mask ||
     args.elements?.length ||

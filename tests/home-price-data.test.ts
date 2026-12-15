@@ -30,7 +30,7 @@ it('compares only compatible exact routes, preserving pricing evidence, nulls an
       const candidates = planGeneration(request).candidates;
       const costs = preset.quotes.map(([, cost]) => cost ?? Infinity);
       expect(costs.length).toBeGreaterThan(0);
-      if (model.id !== 'openai/gpt-4o-mini-tts') expect(costs[0]).toBeLessThan(Infinity);
+      expect(costs[0]).toBeLessThan(Infinity);
       expect(costs).toEqual([...costs].sort((a, b) => a - b));
       if (modality === 'audio') {
         expect(input).not.toHaveProperty('resolution');
@@ -86,6 +86,6 @@ it('includes all speech variants, honors input limits, and applies provider-spec
   expect(quote(100)).toContainEqual(['runway', 10000]);
   expect(quote(100)[0]).toEqual(['fal', 8000]);
   const gpt = audio.find((m) => m.id === 'openai/gpt-4o-mini-tts')!;
-  expect(gpt.presets[0]?.quotes).toEqual([[0, null]]);
+  expect(gpt.presets[0]?.quotes).toEqual([[0, 250]]);
   expect(gpt.rates[0]).toMatchObject({ list: 250, approximate: true });
 });

@@ -23,7 +23,7 @@ mcpTopic: generation
 OpenGen `text-to-speech` uses the shared `{ modelId, operation: "text-to-speech", input }` request envelope and workspace-private `/media/...` delivery pipeline while enforcing each model's own `generationProfiles` schema (prompt length caps, `speed` bounds, `voice` options, optional style `systemPrompt`, and `references.audio` voice cloning on supported models). Inspect `GET /v1/models/{provider}/{model}?operation=text-to-speech` (or MCP `get_model`) before sending requests.
 
 > [!NOTE]
-> Verify route executability before promising live speech synthesis. Across the 38 `text-to-speech` routes covering 16 audio models, 37 routes (35 `character-1k` TTS routes plus 2 `output-second` routes for `bytedance/seed-audio-1.5` across official BytePlus ModelArk and fal) carry official and aggregator execution adapters (`byteplus`, `alibaba`, `minimax`, `xai`, `fal`, `pika`, `runway`, and `replicate`) with `status: "documented"` (live execution remains unverified until configured and smoke-tested on your target gateway), while `openai/gpt-4o-mini-tts` remains comparison-only (token-billed, no execution adapter). Always check `workspaceEligibility` in `POST /v1/pricing/estimate`.
+> Verify route executability before promising live speech synthesis. All 38 `text-to-speech` routes covering 16 audio models (35 `character-1k` TTS routes, 2 `output-second` routes for `bytedance/seed-audio-1.5` across official BytePlus ModelArk and fal, and 1 token-billed route for `openai/gpt-4o-mini-tts` via OpenAI `/v1/audio/speech`) carry official and aggregator execution adapters (`openai`, `byteplus`, `alibaba`, `minimax`, `xai`, `fal`, `pika`, `runway`, and `replicate`) supporting both `"billing": "managed"` and `"billing": "byok"` with `status: "documented"` (live execution remains unverified until configured and smoke-tested on your target gateway). Always check `workspaceEligibility` in `POST /v1/pricing/estimate`.
 
 ## 1. Compare the catalog speech models
 
@@ -353,7 +353,7 @@ Four `text-to-speech` models accept private uploaded audio clips in `input.refer
 
 ## 4. Steerable delivery instructions with GPT-4o mini TTS
 
-[GPT-4o mini TTS](/openai/gpt-4o-mini-tts) (`openai/gpt-4o-mini-tts`) adds `input.systemPrompt` to steer speaking tone, pacing, and emphasis (up to `4,096` prompt characters and `speed` `0.25`–`4`). Because audio-token output length varies dynamically, managed quotes are currently comparison-only (`selectedRouteId: null`); once an execution adapter is enabled, use `"billing": "byok"` (omitting `maxCostMicros`):
+[GPT-4o mini TTS](/openai/gpt-4o-mini-tts) (`openai/gpt-4o-mini-tts`) adds `input.systemPrompt` to steer speaking tone, pacing, and emphasis (up to `4,096` prompt characters and `speed` `0.25`–`4`) via OpenAI `/v1/audio/speech` (`stream_format: "sse"`). Managed billing reserves a conservative upper-bound token ceiling (UTF-8 byte text bound + `16,384` audio output tokens) and settles against authoritative OpenAI SSE `speech.audio.done` token usage (releasing any unused hold), or pass `"billing": "byok"` (omitting `maxCostMicros`) to use your own OpenAI key:
 
 ```json
 {

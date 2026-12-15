@@ -70,7 +70,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
 
     const gptTts = getModelDetail('openai/gpt-4o-mini-tts', 'text-to-speech')!;
     expect(gptTts.routes).toHaveLength(1);
-    expect(gptTts.routes[0]!.adapter).toBeNull();
+    expect(gptTts.routes[0]!.adapter).toBe('openai');
   });
 
   it('keeps regional Alibaba CosyVoice v3 and Qwen3-TTS Flash routes distinct from open-weights Replicate Qwen3-TTS', () => {

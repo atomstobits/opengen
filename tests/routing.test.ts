@@ -118,11 +118,13 @@ describe('evidence-based routing and reservation bounds', () => {
 
     // Verify unpriced BYOK fail-closed spending-cap guard when a route genuinely lacks any quote
     const unpricedRoute = catalog.routes.find(
-      (route) => route.id === 'pika-undisclosed/bytedance-seedance-2.0',
+      (route) => route.id === 'bfl-undisclosed/bfl-flux-3-video',
     )!;
-    const origAdapter = unpricedRoute.adapter;
+    const origRates = unpricedRoute.rates;
+    const origPublishedPricing = unpricedRoute.publishedPricing;
     try {
-      unpricedRoute.adapter = 'pika';
+      unpricedRoute.rates = [];
+      unpricedRoute.publishedPricing = undefined;
       const unpricedReq: GenerateInput = {
         modelId: unpricedRoute.modelId,
         routeId: unpricedRoute.id,
@@ -139,7 +141,8 @@ describe('evidence-based routing and reservation bounds', () => {
         quote({ ...unpricedReq, maxCostMicros: 1_000_000 }, options).selectedRouteId,
       ).toBeNull();
     } finally {
-      unpricedRoute.adapter = origAdapter;
+      unpricedRoute.rates = origRates;
+      unpricedRoute.publishedPricing = origPublishedPricing;
     }
   });
 });

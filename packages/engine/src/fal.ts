@@ -184,6 +184,7 @@ const seedanceEndpoints = new Map<
     'bytedance/seedance-2.5',
     'bytedance/seedance-2.5/flash',
     'bytedance/seedance-2.0',
+    'bytedance/seedance-2.0/us',
     'bytedance/seedance-2.0/fast',
     'bytedance/seedance-2.0/mini',
   ].flatMap((prefix) => {
@@ -613,9 +614,17 @@ export function createFalAdapter(
     ];
   }
   function preflight(context: Omit<AdapterContext, 'jobId'>): string | null {
-    if (context.deployment.id !== 'fal-undisclosed')
-      return 'This adapter does not establish account-specific fal region access.';
     const model = resolveRouteUpstreamModelId(context.route, context.input.operation);
+    const isUsSeedance = model.startsWith('bytedance/seedance-2.0/us/');
+    if (context.deployment.id === 'fal-seedance-us-account-enabled') {
+      if (!isUsSeedance)
+        return 'This fal US deployment only serves US-qualified Seedance 2.0 endpoints.';
+    } else if (context.deployment.id === 'fal-undisclosed') {
+      if (isUsSeedance)
+        return 'US Seedance 2.0 requires the fal-seedance-us-account-enabled deployment.';
+    } else {
+      return 'This adapter does not establish account-specific fal region access.';
+    }
     const tts = falTtsInput(context);
     if (tts) return 'error' in tts ? tts.error : null;
     const issue = isFalImageEndpoint(model) ? null : adapterInputIssue(context, fields(context));
@@ -755,7 +764,7 @@ export function createFalAdapter(
       if (args.audio === false) return 'Fal Gemini Omni Flash audio cannot be disabled.';
       if ((args.prompt ?? '').length > 20_000)
         return 'Fal Gemini Omni prompt exceeds 20,000 characters.';
-      if (!['360p', '720p', '1080p', '4k'].includes((args.resolution ?? '').toLowerCase()))
+      if (!['360p', '720p', '1080p', '4k'].includes((args.resolution ?? '720p').toLowerCase()))
         return 'Unsupported fal Gemini Omni resolution.';
       if (omni.operation === 'video-edit') {
         if (!args.sourceVideo) return 'Video edit requires sourceVideo.';
@@ -1197,7 +1206,14 @@ export function createFalAdapter(
     }
     return false;
   }
-  function auth() {
+  function auth(context: Omit<AdapterContext, 'jobId'>) {
+    if (context.deployment.id === 'fal-seedance-us-account-enabled') {
+      if (!env.FAL_SEEDANCE_US_KEY)
+        throw new SubmissionRejected(
+          'Configure FAL_SEEDANCE_US_KEY for the US Seedance 2.0 fal deployment.',
+        );
+      return { Authorization: `Key ${env.FAL_SEEDANCE_US_KEY}` };
+    }
     if (!env.FAL_KEY) throw new SubmissionRejected('Configure FAL_KEY for the fal deployment.');
     return { Authorization: `Key ${env.FAL_KEY}` };
   }
@@ -1308,6 +1324,7 @@ export function createFalAdapter(
     'text-to-image',
     'image-edit',
     'image-upscale',
+    'background-remove',
     'text-to-speech',
   ];
   return {
@@ -1315,11 +1332,23 @@ export function createFalAdapter(
     supportedOperations,
     preflight,
     inputFields: fields,
-    isConfigured: (route, deployment) =>
-      route.adapter === 'fal' &&
-      deployment.id === 'fal-undisclosed' &&
-      routeUpstreamModelIds(route).some(isKnownEndpoint) &&
-      Boolean(env.FAL_KEY),
+    isConfigured: (route, deployment) => {
+      if (route.adapter !== 'fal') return false;
+      if (deployment.id === 'fal-seedance-us-account-enabled') {
+        return (
+          routeUpstreamModelIds(route).some(
+            (id) => id.startsWith('bytedance/seedance-2.0/us/') && seedanceEndpoints.has(id),
+          ) && Boolean(env.FAL_SEEDANCE_US_KEY)
+        );
+      }
+      return (
+        deployment.id === 'fal-undisclosed' &&
+        routeUpstreamModelIds(route).some(
+          (id) => !id.startsWith('bytedance/seedance-2.0/us/') && isKnownEndpoint(id),
+        ) &&
+        Boolean(env.FAL_KEY)
+      );
+    },
     supportsDeferredBillingPoll: () => Boolean(env.FAL_BILLING_KEY?.trim()),
     async submit(context) {
       const issue = preflight(context);
@@ -1432,19 +1461,20 @@ export function createFalAdapter(
               : {}),
         };
       } else if (omni) {
+        const omniResolution = (args.resolution ?? '720p').toLowerCase();
         payload =
           omni.operation === 'video-edit'
             ? {
                 prompt: args.prompt,
                 video_url: sourceVideoUrl(context.input),
-                resolution: args.resolution?.toLowerCase(),
+                resolution: omniResolution,
               }
             : omni.operation === 'video-extend'
               ? {
                   prompt: args.prompt,
                   video_url: sourceVideoUrl(context.input),
                   duration: args.duration,
-                  resolution: args.resolution?.toLowerCase(),
+                  resolution: omniResolution,
                 }
               : omni.operation === 'image-to-video'
                 ? {
@@ -1452,7 +1482,7 @@ export function createFalAdapter(
                     image_url: frameUrl(context.input, 'first'),
                     ...(args.lastFrame ? { end_image_url: frameUrl(context.input, 'last') } : {}),
                     duration: args.duration,
-                    resolution: args.resolution?.toLowerCase(),
+                    resolution: omniResolution,
                     ...(args.aspectRatio && args.aspectRatio !== 'source'
                       ? { aspect_ratio: args.aspectRatio }
                       : {}),
@@ -1463,13 +1493,13 @@ export function createFalAdapter(
                       image_urls: referenceUrls(context.input, 'image'),
                       reference_video_urls: referenceUrls(context.input, 'video'),
                       duration: args.duration,
-                      resolution: args.resolution?.toLowerCase(),
+                      resolution: omniResolution,
                       aspect_ratio: args.aspectRatio ?? '16:9',
                     }
                   : {
                       prompt: args.prompt,
                       duration: args.duration,
-                      resolution: args.resolution?.toLowerCase(),
+                      resolution: omniResolution,
                       aspect_ratio: args.aspectRatio ?? '16:9',
                     };
       } else if (xaiSpec) {
@@ -1671,7 +1701,7 @@ export function createFalAdapter(
         'fal',
         submitUrl,
         {
-          ...auth(),
+          ...auth(context),
           'X-Fal-No-Retry': '1',
           'x-app-fal-disable-fallback': 'true',
           'X-Fal-Store-IO': '0',
@@ -1683,7 +1713,7 @@ export function createFalAdapter(
     },
     async poll(context) {
       const path = `${base(context)}/requests/${encodeURIComponent(context.upstreamId)}`;
-      const status = await pollProviderJson(request, 'fal', `${path}/status`, auth());
+      const status = await pollProviderJson(request, 'fal', `${path}/status`, auth(context));
       if (status.status === 'IN_QUEUE')
         return {
           status: 'running',
@@ -1742,7 +1772,7 @@ export function createFalAdapter(
       }
       const resultResponse = await request(path, {
         redirect: 'error',
-        headers: auth(),
+        headers: auth(context),
         signal: AbortSignal.timeout(20_000),
       });
       if (!resultResponse.ok) {
@@ -1802,7 +1832,13 @@ export function createFalAdapter(
         throw new Error(`fal status request failed (HTTP ${resultResponse.status}).`);
       }
       const output = await providerJson(resultResponse);
-      if (!output.images && !output.video && !output.audio && isFalCancellationSignal(output)) {
+      if (
+        !output.images &&
+        !output.image &&
+        !output.video &&
+        !output.audio &&
+        isFalCancellationSignal(output)
+      ) {
         const billing = await lookupBillingCost(
           context,
           context.upstreamId,
@@ -1815,7 +1851,13 @@ export function createFalAdapter(
           ...billing,
         };
       }
-      if (!output.images && !output.video && !output.audio && (output.error || output.error_type)) {
+      if (
+        !output.images &&
+        !output.image &&
+        !output.video &&
+        !output.audio &&
+        (output.error || output.error_type)
+      ) {
         const billing = await lookupBillingCost(
           context,
           context.upstreamId,
@@ -1849,7 +1891,9 @@ export function createFalAdapter(
       const assets = image
         ? Array.isArray(output.images)
           ? output.images.map(providerObject)
-          : []
+          : output.image && typeof output.image === 'object'
+            ? [providerObject(output.image)]
+            : []
         : tts
           ? [providerObject(output.audio)]
           : [providerObject(output.video)];
@@ -1921,7 +1965,7 @@ export function createFalAdapter(
       const response = await request(url, {
         method: 'PUT',
         redirect: 'error',
-        headers: auth(),
+        headers: auth(context),
         signal: AbortSignal.timeout(20_000),
       });
       if (response.status === 200 || response.status === 202) {

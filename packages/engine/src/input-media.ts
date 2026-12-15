@@ -1303,3 +1303,125 @@ export function inspectInputVideoDimensions(
   if (mediaType === 'video/webm') return inspectWebmVideoDimensions(bytes);
   return null;
 }
+
+function inspectPngDimensions(bytes: Buffer): { width: number; height: number } | null {
+  if (
+    bytes.length < 24 ||
+    !bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+  ) {
+    return null;
+  }
+  const size = bytes.readUInt32BE(8);
+  const type = ascii(bytes, 12, 4);
+  if (type !== 'IHDR' || size !== 13) return null;
+  const width = bytes.readUInt32BE(16);
+  const height = bytes.readUInt32BE(20);
+  if (width <= 0 || height <= 0 || !Number.isSafeInteger(width * height)) return null;
+  return { width, height };
+}
+
+function inspectJpegDimensions(bytes: Buffer): { width: number; height: number } | null {
+  if (
+    bytes.length < 12 ||
+    bytes[0] !== 0xff ||
+    bytes[1] !== 0xd8 ||
+    bytes[bytes.length - 2] !== 0xff ||
+    bytes[bytes.length - 1] !== 0xd9
+  ) {
+    return null;
+  }
+  let offset = 2;
+  let resolved: { width: number; height: number } | null = null;
+  while (offset + 4 <= bytes.length) {
+    if (bytes[offset++] !== 0xff) return null;
+    while (bytes[offset] === 0xff) offset++;
+    const marker = bytes[offset++];
+    if (marker === undefined || marker === 0xd9 || offset + 2 > bytes.length) return null;
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+    const size = bytes.readUInt16BE(offset);
+    if (size < 2 || offset + size > bytes.length) return null;
+    if (
+      [0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(
+        marker,
+      )
+    ) {
+      if (size < 8) return null;
+      const height = bytes.readUInt16BE(offset + 3);
+      const width = bytes.readUInt16BE(offset + 5);
+      if (width <= 0 || height <= 0 || !Number.isSafeInteger(width * height)) return null;
+      if (resolved && (resolved.width !== width || resolved.height !== height)) return null;
+      resolved = { width, height };
+    }
+    if (marker === 0xda) return resolved;
+    offset += size;
+  }
+  return null;
+}
+
+function inspectWebpDimensions(bytes: Buffer): { width: number; height: number } | null {
+  if (
+    bytes.length < 20 ||
+    ascii(bytes, 0, 4) !== 'RIFF' ||
+    ascii(bytes, 8, 4) !== 'WEBP' ||
+    bytes.readUInt32LE(4) + 8 !== bytes.length
+  ) {
+    return null;
+  }
+  let offset = 12;
+  let vp8xDims: { width: number; height: number } | null = null;
+  let bitstreamDims: { width: number; height: number } | null = null;
+  while (offset + 8 <= bytes.length) {
+    const size = bytes.readUInt32LE(offset + 4);
+    if (offset + 8 + size > bytes.length) return null;
+    const type = ascii(bytes, offset, 4);
+    if (type === 'VP8X' && size >= 10) {
+      const width =
+        1 + (bytes[offset + 12]! | (bytes[offset + 13]! << 8) | (bytes[offset + 14]! << 16));
+      const height =
+        1 + (bytes[offset + 15]! | (bytes[offset + 16]! << 8) | (bytes[offset + 17]! << 16));
+      if (width <= 0 || height <= 0 || !Number.isSafeInteger(width * height)) return null;
+      vp8xDims = { width, height };
+    } else if (
+      type === 'VP8 ' &&
+      size >= 10 &&
+      bytes[offset + 11] === 0x9d &&
+      bytes[offset + 12] === 0x01 &&
+      bytes[offset + 13] === 0x2a
+    ) {
+      const width = bytes.readUInt16LE(offset + 14) & 0x3fff;
+      const height = bytes.readUInt16LE(offset + 16) & 0x3fff;
+      if (width > 0 && height > 0 && Number.isSafeInteger(width * height)) {
+        bitstreamDims = { width, height };
+      }
+    } else if (type === 'VP8L' && size >= 5 && bytes[offset + 8] === 0x2f) {
+      const bits = bytes.readUInt32LE(offset + 9);
+      const width = (bits & 0x3fff) + 1;
+      const height = ((bits >>> 14) & 0x3fff) + 1;
+      if (width > 0 && height > 0 && Number.isSafeInteger(width * height)) {
+        bitstreamDims = { width, height };
+      }
+    }
+    offset += 8 + size + (size % 2);
+  }
+  if (offset !== bytes.length) return null;
+  return vp8xDims ?? bitstreamDims;
+}
+
+/**
+ * Pure-JS, bounded image-header dimension probe (PNG IHDR, JPEG SOF, WebP VP8X/VP8/VP8L) used to
+ * measure input megapixels for pixel-billed managed routes (e.g., Clarity Upscaler, Replicate Grok
+ * image-edit). Fails closed to `null` on ambiguous or unsupported containers.
+ */
+export function inspectInputImageDimensions(
+  value: Uint8Array,
+  mediaType: string,
+  options?: { maxBytes?: number },
+): { width: number; height: number } | null {
+  const maxBytes = resolveProbeMaxBytes(options?.maxBytes);
+  if (maxBytes === null || !value.byteLength || value.byteLength > maxBytes) return null;
+  const bytes = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+  if (mediaType === 'image/png') return inspectPngDimensions(bytes);
+  if (mediaType === 'image/jpeg') return inspectJpegDimensions(bytes);
+  if (mediaType === 'image/webp') return inspectWebpDimensions(bytes);
+  return null;
+}

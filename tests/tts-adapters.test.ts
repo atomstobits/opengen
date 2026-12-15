@@ -56,6 +56,7 @@ const FULL_TTS_ENV: NodeJS.ProcessEnv = {
   BYTEPLUS_VOICE_EU_WEST_API_KEY: 'bp-voice-eu-key',
   FAL_KEY: 'fal-key',
   MINIMAX_API_KEY: 'mm-key',
+  OPENAI_API_KEY: 'openai-key',
   PIKA_API_KEY: 'pika-key',
   REPLICATE_API_TOKEN: 'rep-token',
   RUNWAYML_API_SECRET: 'runway-secret',
@@ -114,20 +115,20 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-describe('All 37 executable TTS routes — catalog, configuration, and tariff parity', () => {
+describe('All 38 executable TTS routes — catalog, configuration, and tariff parity', () => {
   const ttsRoutes = catalog.routes.filter(
     (r) => r.operations.includes('text-to-speech') && r.status !== 'retired',
   );
   const executableTtsRoutes = ttsRoutes.filter((r) => r.adapter !== null);
   const comparisonOnlyTtsRoutes = ttsRoutes.filter((r) => r.adapter === null);
 
-  it('wires adapters for all 37 executable TTS routes while keeping openai/gpt-4o-mini-tts comparison-only', () => {
+  it('wires adapters for all 38 executable TTS routes with zero comparison-only gaps', () => {
     expect(ttsRoutes).toHaveLength(38);
-    expect(executableTtsRoutes).toHaveLength(37);
-    expect(comparisonOnlyTtsRoutes.map((r) => r.modelId)).toEqual(['openai/gpt-4o-mini-tts']);
+    expect(executableTtsRoutes).toHaveLength(38);
+    expect(comparisonOnlyTtsRoutes).toHaveLength(0);
   });
 
-  it('configures, preflights, quotes, and matches listed-price fallback identically on all 37 executable TTS routes', () => {
+  it('configures, preflights, quotes, and matches listed-price fallback identically on all 38 executable TTS routes', () => {
     const { storeOutput } = makeStoreOutput();
     const configuredAdapters = createDefaultAdapters({ env: FULL_TTS_ENV, storeOutput });
     const unconfiguredAdapters = createDefaultAdapters({ env: {}, storeOutput });
@@ -152,6 +153,7 @@ describe('All 37 executable TTS routes — catalog, configuration, and tariff pa
 
       if (
         (route.adapter === 'byteplus' && route.modelId === 'bytedance/seed-tts-3.0') ||
+        route.adapter === 'openai' ||
         route.adapter === 'xai' ||
         route.adapter === 'replicate'
       ) {
@@ -179,11 +181,12 @@ describe('All 37 executable TTS routes — catalog, configuration, and tariff pa
       expect(candidate.executable, `${route.id} should be executable`).toBe(true);
       expect(candidate.estimatedCostMicros).toBeGreaterThan(0);
 
-      const isOutputSecondAudio = route.modelId === 'bytedance/seed-audio-1.5';
+      const isVariableUnitAudio =
+        route.modelId === 'bytedance/seed-audio-1.5' || route.modelId === 'openai/gpt-4o-mini-tts';
       const tariff = publishedTariffQuote(route, parsed);
-      if (isOutputSecondAudio) {
-        // Duration is output-determined (not an input argument), so fixed publishedTariffQuote stays null
-        // while listedPriceFallbackQuote uses the bounded 360s ($0.90) managed ceiling.
+      if (isVariableUnitAudio) {
+        // Duration/token count is output-determined (not a fixed character-1k tariff), so fixed
+        // publishedTariffQuote stays null while listedPriceFallbackQuote uses the bounded quote.
         expect(tariff).toBeNull();
       } else {
         expect(tariff?.unit).toBe('character-1k');
@@ -199,11 +202,11 @@ describe('All 37 executable TTS routes — catalog, configuration, and tariff pa
       expect(isOpaqueBillingRoute(route), `opaque billing check for ${route.id}`).toBe(
         expectOpaque,
       );
-      if (expectOpaque && !isOutputSecondAudio) {
+      if (expectOpaque && !isVariableUnitAudio) {
         expect(opaquePublishedTariffQuote(route, parsed)?.amountMicros).toBe(
           candidate.estimatedCostMicros,
         );
-      } else if (isOutputSecondAudio) {
+      } else if (isVariableUnitAudio) {
         expect(opaquePublishedTariffQuote(route, parsed)).toBeNull();
       }
     }

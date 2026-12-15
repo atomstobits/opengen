@@ -2315,14 +2315,13 @@ const published: Record<string, PublishedPricing> = {
     ]),
   ),
   'replicate-undisclosed|alibaba/qwen-image-3.0-pro': tariff(
-    '$0.04 / output image at 1K and 2K.',
+    '$0.04 / output image at native 1K.',
     'https://replicate.com/alibaba/qwen-image-3-pro',
-    ['Flat per-output-image billing tier on Replicate’s official Qwen Image 3.0 Pro deployment.'],
+    [
+      'Flat per-output-image billing tier on Replicate’s official Qwen Image 3.0 Pro deployment (native 1K output only; route via Alibaba Model Studio for 2K).',
+    ],
     recheckedAt,
-    outputRates('image', [
-      ['1K', 40_000],
-      ['2K', 40_000],
-    ]),
+    outputRates('image', [['1K', 40_000]]),
   ),
   'replicate-undisclosed|minimax/h3': tariff(
     'Output video: $0.08 / second at 768p; $0.13 at 2K (+reference video at output rate).',
@@ -2738,9 +2737,7 @@ const published: Record<string, PublishedPricing> = {
   'runway-undisclosed|google/gemini-omni-1.2-flash': tariff(
     'Output video: $0.02 / second at 360p; $0.07 at 720p; $0.10 at 1080p; $0.21 at 4K, plus $0.01 per reference image/keyframe and $0.01 per input-video second.',
     runwayPricing,
-    [
-      'Runway enforces a 6-credit ($0.06) minimum per generation; route remains documented comparison-only.',
-    ],
+    ['Runway enforces a 6-credit ($0.06) minimum per generation.'],
     recheckedAt,
     outputRates('output-second', [
       ['360p', 20_000],

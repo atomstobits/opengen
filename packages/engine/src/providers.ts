@@ -176,6 +176,8 @@ export function createMiniMaxMediaAdapter(
       'text-to-video',
       'image-to-video',
       'reference-to-video',
+      'video-edit',
+      'video-extend',
       'text-to-image',
       'image-edit',
       'text-to-speech',
