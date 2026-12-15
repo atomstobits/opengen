@@ -719,7 +719,12 @@ export function validateManagedBillingCoverage(sourceCatalog: Catalog = catalog)
 
     for (const operation of route.operations) {
       const definition = getGenerationDefinition(route.modelId, operation);
-      if (!definition) continue;
+      if (!definition) {
+        errors.push(
+          `Catalog invariant violated: ${route.id} advertises operation "${operation}" for "${route.modelId}", but no generation schema is registered for that model/operation.`,
+        );
+        continue;
+      }
 
       const allowed = new Set<string>([
         ...definition.commonArguments,
