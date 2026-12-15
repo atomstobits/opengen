@@ -23,9 +23,11 @@ function findMatchingIndex(tabs: readonly CodeTabItem[], savedLabel: string | nu
 export function CodeTabs({
   tabs,
   ariaLabel = 'Code examples',
+  onActiveLabelChange,
 }: {
   tabs: readonly CodeTabItem[];
   ariaLabel?: string;
+  onActiveLabelChange?: (label: string) => void;
 }) {
   const baseId = useId();
   const origin = usePublicOrigin();
@@ -51,10 +53,12 @@ export function CodeTabs({
     return () => window.removeEventListener(SYNC_EVENT, onSync);
   }, [tabs]);
 
-  if (tabs.length === 0) return null;
-
   const safeIndex = selectedIndex >= 0 && selectedIndex < tabs.length ? selectedIndex : 0;
-  const activeTab = tabs[safeIndex]!;
+  const activeTab = tabs[safeIndex];
+  useEffect(() => {
+    if (activeTab) onActiveLabelChange?.(activeTab.label);
+  }, [activeTab, onActiveLabelChange]);
+  if (!activeTab) return null;
   const cleanOrigin = origin.replace(/\/$/, '');
   const resolveCode = (code: string) => code.replaceAll('{{ORIGIN}}', cleanOrigin);
   const activeCode = resolveCode(activeTab.code);

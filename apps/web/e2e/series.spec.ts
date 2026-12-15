@@ -671,6 +671,8 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
   await connect.getByText('Set up your agent', { exact: true }).click();
   await expect(promptBox).toBeVisible();
   const htmlPrompt = (await promptBox.locator('pre code').innerText()).trim();
+  await expect(connect.getByText('Copied instructions', { exact: true })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(htmlPrompt);
   expect(htmlPrompt).toContain('openai/gpt-image-2');
   expect(htmlPrompt).toContain('text-to-image');
   expect(htmlPrompt).toContain('/docs/guides/text-to-image.md');
@@ -708,6 +710,15 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
     'opengen catalog get openai/gpt-image-2',
   );
 
+  await connect.getByText('Code templates', { exact: true }).click();
+  await expect(connect.getByText('Copied CLI template', { exact: true })).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe(await codeTabs.locator('pre code').innerText());
+  await connect.getByRole('button', { name: 'Hide Code templates', exact: true }).click();
+  await expect(codeTabs).toBeHidden();
+  await connect.getByRole('button', { name: 'Preview Code templates', exact: true }).click();
+  await expect(codeTabs).toBeVisible();
   // Switching operation to image-edit updates AgentPromptBox, asset upload step, raw .md links, and matches .md?operation=image-edit
   await connect.getByLabel('Operation', { exact: true }).selectOption('image-edit');
   await expect(connect.getByText('Upload your media')).toBeVisible();
@@ -740,7 +751,13 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
   expect(editMdText).toContain('/v1/assets');
 
   // Doc backlinks resolve cleanly and link back bidirectionally
-  await docLinksNav.getByText('More guides').click();
+  const guides = docLinksNav.getByRole('button', { name: 'More guides' });
+  await guides.click();
+  await expect(docLinksNav.getByRole('heading')).toHaveCount(3);
+  await expect(docLinksNav.getByRole('button', { name: 'Fewer guides' })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
   await expect(docLinksNav.getByRole('link', { name: /Quickstart/i })).toHaveAttribute(
     'href',
     '/docs/quickstart',
@@ -1185,7 +1202,7 @@ test('H3 picker, savings, guide and Playground share the exact managed sample', 
     billing: 'managed',
     maxCostMicros: 300000,
   });
-  await connect.getByRole('button', { name: 'Copy cURL' }).click();
+  await connect.getByRole('button', { name: 'Copy cURL', exact: true }).click();
   await expect(mcp).toHaveCount(0);
   const api = await connect.locator('pre[aria-label="API request"]').innerText();
   expect(api).toContain('/v1/generations');
@@ -1288,4 +1305,76 @@ test('mobile pricing stays readable, without empty galleries on video, image, sp
     if (slug.startsWith('bria'))
       await expect(page.locator('#estimate')).toContainText('no text-only estimate');
   }
+});
+
+test('editing the generation prompt refreshes the exact route, previews and cap without spending', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const posts: string[] = [];
+  await page.route('**/v1/**', async (route) => {
+    const req = route.request();
+    if (req.method() !== 'POST') return route.continue();
+    const path = new URL(req.url()).pathname;
+    posts.push(path);
+    if (path !== '/v1/pricing/estimate') return route.abort();
+    const input = req.postDataJSON();
+    if (input.input.prompt === 'Network error') return route.fulfill({ status: 503, json: {} });
+    return route.fulfill({
+      json: {
+        modelId: input.modelId,
+        operation: input.operation,
+        selectedRouteId: input.routeId,
+        estimateOnly: true,
+        recommendedMaxCostMicros: 54000,
+        candidates: [{ routeId: input.routeId, estimatedCostMicros: 51000, issues: [] }],
+      },
+    });
+  });
+  await page.goto('/minimax/h3#connect');
+  const c = page.locator('#connect');
+  const editor = c.getByRole('textbox', { name: 'Prompt', exact: true });
+  const reset = c.getByRole('button', { name: 'Reset sample' });
+  const copy = c.getByRole('button', { name: 'Copy MCP prompt', exact: true });
+  const curl = c.getByRole('button', { name: 'Copy cURL', exact: true });
+  const preview = c.locator('pre[aria-label="MCP prompt"]');
+  const sample = await editor.inputValue();
+  await copy.click();
+  const first = await preview.innerText();
+  const oldKey = JSON.parse(first.slice(first.indexOf('{'))).arguments.idempotencyKey;
+  await editor.fill('First draft');
+  const edited = 'Sunrise over a lake.\nA small boat called "Dawn" crosses the water.';
+  await editor.fill(edited);
+  await expect(curl).toBeDisabled();
+  await expect(c.getByText('$0.051', { exact: true })).toBeVisible();
+  await expect(c.getByText('$0.054', { exact: true })).toBeVisible();
+  await copy.click();
+  const prompt = await preview.innerText();
+  const call = JSON.parse(prompt.slice(prompt.indexOf('{')));
+  expect(call.arguments.idempotencyKey).not.toBe(oldKey);
+  expect(call.arguments).toMatchObject({
+    modelId: 'minimax/h3-max',
+    routeId: 'fal-undisclosed/minimax-h3-max',
+    input: { prompt: edited, duration: 0.92, resolution: '480p' },
+    maxCostMicros: 54000,
+  });
+  await curl.click();
+  const command = await c.locator('pre[aria-label="API request"]').innerText();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(command);
+  expect(command).toContain(JSON.stringify(edited));
+  expect(command).toContain(call.arguments.idempotencyKey);
+  expect(command).toContain('"maxCostMicros": 54000');
+  await editor.fill('   ');
+  await expect(copy).toBeDisabled();
+  await expect(curl).toBeDisabled();
+  await expect(c.locator('pre[aria-label="API request"]')).toHaveCount(0);
+  await editor.fill('Network error');
+  await expect(c.getByRole('button', { name: 'Retry estimate' })).toBeVisible();
+  await expect(copy).toBeDisabled();
+  await reset.click();
+  await expect(editor).toHaveValue(sample);
+  await expect(copy).toBeEnabled();
+  await expect(c).toContainText('$0.046');
+  expect(posts).toEqual(['/v1/pricing/estimate', '/v1/pricing/estimate']);
 });

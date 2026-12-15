@@ -1,24 +1,19 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { operationLabel } from '@media-router/contracts/route-helpers';
 import type { Operation } from '@media-router/contracts';
 import type { ModelConnectDocLink, ModelConnectGuide } from '@media-router/docs';
 import { McpIcon, ModelIcon, ProviderIcon } from './brand-icons';
-import { AgentPromptBox } from './docs/agent-prompt-box';
+import { AgentPromptBox, resolveOriginPlaceholders } from './docs/agent-prompt-box';
 import { CodeTabs } from './docs/code-tabs';
 import { buildLoginHref, useHeaderSession } from './header-session';
 import { ModelSelect } from './price-controls';
 import { generationRequests } from '@media-router/docs/generation-request';
 import { formatUsdMicros } from './route-pricing-comparison';
 import { usePublicOrigin } from './public-origin';
-import {
-  generationLimit,
-  quoteLabel,
-  requestFor,
-  settingsLabel,
-  type Estimate,
-} from './series-estimates';
+import { quoteLabel, settingsLabel, type Estimate } from './series-estimates';
+import { useSeriesDraft } from './series-draft';
 import { useSeriesQuote } from './series-quote';
 import { CopyButton, Icon } from './ui';
 import styles from './series-connect.module.css';
@@ -38,14 +33,16 @@ export interface SeriesConnectSectionProps {
 function GenerationRequests({
   guide,
   estimate,
-  limit,
+  draft,
 }: {
   guide: ModelConnectGuide;
   estimate?: Estimate;
-  limit: number | null;
+  draft: ReturnType<typeof useSeriesDraft>;
 }) {
   const origin = usePublicOrigin();
   const previewId = useId();
+  const inputId = useId();
+  const { request, prompt, limit, pending, edited, error } = draft;
   const [preview, setPreview] = useState<'prompt' | 'curl'>();
   const panel = useRef<HTMLDivElement>(null);
   // One ID per draft for both copy paths. Never bake an ID into cached HTML.
@@ -57,11 +54,12 @@ function GenerationRequests({
           b.toString(16).padStart(2, '0'),
         ).join(''),
     );
-  }, []);
+  }, [request]);
   useEffect(() => {
     if (preview) panel.current?.scrollIntoView({ block: 'nearest' });
   }, [preview]);
-  const request = estimate ? requestFor(estimate) : guide.sampleRequest;
+  if (!request) return null;
+  const disabled = !key || pending || !!error;
   const snippets = generationRequests(origin, { ...request, maxCostMicros: limit ?? 0 }, key);
   const choices = [
     {
@@ -87,12 +85,55 @@ function GenerationRequests({
   ] as const;
   return (
     <>
-      {estimate && limit ? (
+      {prompt !== undefined && (
         <div className={styles.sample}>
-          <span>Sample prompt</span>
-          <p>{request.input.prompt}</p>
+          <div className={styles.line}>
+            <label htmlFor={inputId}>
+              {guide.operation === 'text-to-speech' ? 'Speech text' : 'Prompt'}
+            </label>
+            <div className={styles.editorTools}>
+              <span>{Array.from(prompt).length.toLocaleString('en-US')} characters</span>
+              <button type="button" disabled={!edited} onClick={() => draft.change()}>
+                Reset sample
+              </button>
+            </div>
+          </div>
+          <textarea
+            className="og-private-content ph-no-capture"
+            data-og-private="true"
+            id={inputId}
+            rows={3}
+            value={prompt}
+            aria-invalid={!!error}
+            aria-describedby={inputId + '-help'}
+            placeholder={
+              guide.operation === 'text-to-speech'
+                ? 'Enter the text to speak'
+                : 'Describe what you want to generate'
+            }
+            onChange={(event) => draft.change(event.target.value)}
+          />
+          <div
+            className={styles.editorNote}
+            id={inputId + '-help'}
+            role="status"
+            data-error={!!error}
+          >
+            {error ??
+              (pending
+                ? 'Updating estimate…'
+                : estimate
+                  ? 'OpenGen updates both requests and recalculates the price as you edit.'
+                  : 'Edits update both templates.')}
+            {draft.canRetry && (
+              <button type="button" onClick={draft.retry}>
+                Retry estimate
+              </button>
+            )}
+          </div>
         </div>
-      ) : (
+      )}
+      {!estimate && (
         <p className={styles.notice}>
           <strong>Template</strong> ·{' '}
           {guide.requiresAssetUpload && (
@@ -114,8 +155,9 @@ function GenerationRequests({
             <p>{description}</p>
             <div className={styles.actions}>
               <CopyButton
+                key={key}
                 text={snippets[id]}
-                disabled={!key}
+                disabled={disabled}
                 className={styles.copy}
                 label={copy}
                 onCopyStart={() => setPreview(id)}
@@ -123,7 +165,7 @@ function GenerationRequests({
               <button
                 type="button"
                 className={styles.show}
-                disabled={!key}
+                disabled={disabled}
                 aria-expanded={preview === id}
                 aria-controls={previewId}
                 aria-label={(preview === id ? 'Hide ' : 'Preview ') + label}
@@ -148,12 +190,23 @@ function GenerationRequests({
                 <Icon name="close" size={16} />
               </button>
             </div>
-            <pre tabIndex={0} aria-label={preview === 'prompt' ? 'MCP prompt' : 'API request'}>
-              <code>{snippets[preview]}</code>
-            </pre>
-            <p>
-              Reuse the same request ID for retries. Save the returned job ID to check progress.
-            </p>
+            {disabled ? (
+              <p>{error ?? 'Updating preview…'}</p>
+            ) : (
+              <>
+                <pre
+                  className="og-private-content ph-no-capture"
+                  data-og-private="true"
+                  tabIndex={0}
+                  aria-label={preview === 'prompt' ? 'MCP prompt' : 'API request'}
+                >
+                  <code>{snippets[preview]}</code>
+                </pre>
+                <p>
+                  Reuse the same request ID for retries. Save the returned job ID to check progress.
+                </p>
+              </>
+            )}
           </>
         )}
       </div>
@@ -166,6 +219,146 @@ function GenerationRequests({
         Copying is free. Running a generation uses workspace credits.
       </p>
     </>
+  );
+}
+
+function SetupRow({
+  title,
+  subtitle,
+  icon,
+  text,
+  what,
+  children,
+}: {
+  title: string;
+  subtitle: string;
+  icon: ReactNode;
+  text: string;
+  what: string;
+  children: ReactNode;
+}) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={styles.setupRow}>
+      <div className={styles.setupBar}>
+        <CopyButton
+          key={text}
+          text={text}
+          label={'Copy ' + what}
+          className={styles.setupCopy}
+          onCopyStart={() => setOpen(true)}
+          copiedLabel={'Copied ' + what}
+          prefix={
+            <>
+              <span className={styles.setupIcon}>{icon}</span>
+              <span className={styles.setupTitle}>
+                <strong>{title}</strong>
+                <small>{subtitle}</small>
+              </span>
+            </>
+          }
+        />
+        <button
+          type="button"
+          className={styles.toggle}
+          aria-label={(open ? 'Hide ' : 'Preview ') + title}
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpen(!open)}
+        >
+          <Icon name={open ? 'close' : 'plus'} size={20} />
+        </button>
+      </div>
+      <div className={styles.setupBody} hidden={!open} id={id}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function GuideLinks({
+  guide,
+  seriesLinks,
+}: {
+  guide: ModelConnectGuide;
+  seriesLinks: readonly ModelConnectDocLink[];
+}) {
+  const links = new Map([...guide.docLinks, ...seriesLinks].map((link) => [link.path, link]));
+  links.delete(guide.guidePath);
+  const groups = [
+    {
+      title: 'Guides & reference',
+      icon: <Icon name="layers" />,
+      items: [] as ModelConnectDocLink[],
+    },
+    { title: 'Get connected', icon: <Icon name="plug" />, items: [] as ModelConnectDocLink[] },
+    {
+      title: 'Manage requests',
+      icon: <Icon name="activity" />,
+      items: [] as ModelConnectDocLink[],
+    },
+  ];
+  for (const link of links.values()) {
+    const group =
+      link.kind === 'guide' || link.kind === 'api' || link.path === '/docs'
+        ? 0
+        : ['/docs/quickstart', '/docs/clients', '/docs/mcp', '/docs/authentication'].includes(
+              link.path,
+            )
+          ? 1
+          : 2;
+    groups[group]!.items.push(link);
+  }
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  return (
+    <nav
+      className={styles.resources}
+      aria-label="Model documentation"
+      data-testid="series-guides-links"
+    >
+      <div className={styles.guideBar}>
+        <a href={guide.guidePath}>
+          {operationLabel(guide.operation)} guide <Icon name="external" size={13} />
+        </a>
+        <a href={guide.schemaPath}>
+          JSON Schema <Icon name="external" size={13} />
+        </a>
+        <a href={guide.markdownPath} aria-label="View as Markdown (.md) ↗">
+          Markdown <Icon name="external" size={13} />
+        </a>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? 'Fewer guides' : 'More guides'}
+          <Icon name="chevron" size={16} />
+        </button>
+      </div>
+      <div hidden={!open} id={id}>
+        <div className={styles.directory}>
+          {groups
+            .filter((g) => g.items.length)
+            .map((g) => (
+              <div key={g.title}>
+                <h4>
+                  {g.icon}
+                  {g.title}
+                </h4>
+                {g.items.map((link) => (
+                  <a key={link.path} href={link.path} title={link.description}>
+                    {link.label}
+                    <Icon name="arrow" size={15} />
+                  </a>
+                ))}
+              </div>
+            ))}
+        </div>
+      </div>
+    </nav>
   );
 }
 
@@ -183,21 +376,23 @@ export function SeriesConnectSection({
       : buildLoginHref({ returnTo: '/app/keys' });
 
   const variant = variants.find((item) => item.id === modelId);
-  if (!variant) return null;
   const selectedOperation =
-    operation && variant.operations.includes(operation)
+    operation && variant?.operations.includes(operation)
       ? operation
-      : (quote?.model.operation ?? variant.operations[0]);
+      : (quote?.model.operation ?? variant?.operations[0]);
   const activeKey = modelId + '::' + selectedOperation;
   const activeGuide = guidesByKey[activeKey];
-  if (!activeGuide) return null;
   // Never attach a text-only price or payload to an edit, reference or different variant.
   const estimate =
     quote?.model.id === modelId && quote.model.operation === selectedOperation ? quote : undefined;
-  const limit = estimate ? generationLimit(estimate) : null;
-  const links = new Map(
-    [...activeGuide.docLinks, ...seriesGuideLinks].map((link) => [link.path, link]),
-  );
+  const draft = useSeriesDraft(activeGuide, estimate);
+  const origin = usePublicOrigin();
+  const [codeLabel, setCodeLabel] = useState('cURL');
+  if (!variant || !activeGuide) return null;
+  const selectedCode =
+    activeGuide.codeTabs.find((item) => item.label === codeLabel) ?? activeGuide.codeTabs[0]!;
+  const unitRate =
+    estimate?.model.operation === 'text-to-speech' && estimate.model.unit === 'output-second';
 
   return (
     <section
@@ -261,15 +456,20 @@ export function SeriesConnectSection({
             <div className={styles.estimate}>
               <span>
                 <ProviderIcon providerId={estimate.rate.provider} size={15} />
-                {estimate.rate.label} · {settingsLabel(estimate.preset)}
+                {estimate.rate.label} ·{' '}
+                {estimate.preset.characters && draft.edited
+                  ? Array.from(draft.prompt ?? '').length.toLocaleString('en-US') + ' chars'
+                  : settingsLabel(estimate.preset)}
               </span>
               <div>
-                <b>
-                  {quoteLabel(estimate)}
-                  {estimate.model.operation === 'text-to-speech' &&
-                  estimate.model.unit === 'output-second'
-                    ? '/s'
-                    : ''}
+                <b aria-live="polite">
+                  {draft.cost != null
+                    ? unitRate
+                      ? quoteLabel(estimate) + '/s'
+                      : formatUsdMicros(draft.cost)
+                    : draft.pending
+                      ? '…'
+                      : '—'}
                 </b>
                 <a href="#estimate">Edit estimate ↑</a>
               </div>
@@ -289,7 +489,7 @@ export function SeriesConnectSection({
             ])}
             guide={activeGuide}
             estimate={estimate}
-            limit={limit}
+            draft={draft}
           />
         ) : (
           <p role="note" className={styles.notice}>
@@ -306,28 +506,28 @@ export function SeriesConnectSection({
         </div>
       </div>
       <div className={styles.generate}>
-        <details>
-          <summary>
-            <McpIcon size={18} />
-            <strong>Set up your agent</strong>
-            <span>Agent instructions</span>
-            <Icon name="plus" size={17} />
-          </summary>
+        <SetupRow
+          title="Set up your agent"
+          subtitle="Paste these instructions into your agent."
+          icon={<McpIcon size={24} />}
+          text={resolveOriginPlaceholders(activeGuide.agentPrompt, origin).trim()}
+          what="instructions"
+        >
           <AgentPromptBox
             key={activeKey}
             prompt={activeGuide.agentPrompt}
             markdownUrl={activeGuide.markdownPath}
             label={'Agent instructions for ' + modelId}
           />
-        </details>
+        </SetupRow>
         {activeGuide.hasActiveRoutes && (
-          <details>
-            <summary>
-              <Icon name="code" size={18} />
-              <strong>Code templates</strong>
-              <span>{activeGuide.codeTabs.map((t) => t.label).join(' · ')}</span>
-              <Icon name="plus" size={17} />
-            </summary>
+          <SetupRow
+            title="Code templates"
+            subtitle={activeGuide.codeTabs.map((t) => t.label).join(' · ')}
+            icon={<Icon name="code" size={24} />}
+            text={resolveOriginPlaceholders(selectedCode.code, origin)}
+            what={selectedCode.label + ' template'}
+          >
             <p className={styles.hint}>
               These templates use default inputs for{' '}
               <ModelIcon modelId={modelId} size={15} inline />
@@ -344,6 +544,7 @@ export function SeriesConnectSection({
             </p>
             <CodeTabs
               tabs={activeGuide.codeTabs}
+              onActiveLabelChange={setCodeLabel}
               ariaLabel={'Code examples for ' + modelId + ' ' + selectedOperation}
             />
             <ol className={styles.steps}>
@@ -353,32 +554,10 @@ export function SeriesConnectSection({
                 </li>
               ))}
             </ol>
-          </details>
+          </SetupRow>
         )}
       </div>
-      <nav
-        className={styles.resources}
-        aria-label="Model documentation"
-        data-testid="series-guides-links"
-      >
-        <a href={activeGuide.guidePath}>{operationLabel(activeGuide.operation)} guide ↗</a>
-        <a href={activeGuide.schemaPath}>JSON Schema ↗</a>
-        <a href={activeGuide.markdownPath}>View as Markdown (.md) ↗</a>
-        <details>
-          <summary>
-            More guides <Icon name="plus" size={16} />
-          </summary>
-          <div>
-            {[...links.values()]
-              .filter((link) => link.path !== activeGuide.guidePath)
-              .map((link) => (
-                <a key={link.path} href={link.path}>
-                  {link.label}
-                </a>
-              ))}
-          </div>
-        </details>
-      </nav>
+      <GuideLinks guide={activeGuide} seriesLinks={seriesGuideLinks} />
     </section>
   );
 }
