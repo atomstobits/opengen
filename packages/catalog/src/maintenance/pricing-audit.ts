@@ -35,6 +35,7 @@ const ALLOWED_HOST_SET = new Set<string>(PRICING_AUDIT_ALLOWED_HOSTS);
 export const PRICING_AUDIT_LIMITS = Object.freeze({
   maxResponseBytes: 4 * 1024 * 1024,
   timeoutMs: 25_000,
+  defaultDeadlineMs: 10 * 60_000,
   maxRedirects: 5,
   concurrency: 6,
 });
@@ -112,6 +113,7 @@ export interface PricingAuditOptions {
   fetchImpl?: typeof fetch;
   now?: () => Date;
   concurrency?: number;
+  deadlineMs?: number;
 }
 
 export interface DenominatedTokenRate {
@@ -144,6 +146,7 @@ export interface ReplicateExtractedTier {
 export interface ReplicateExtractedPricing {
   tiers: ReplicateExtractedTier[];
   flatPriceMicros: number | null;
+  flatMetric: string | null;
   deprecated: boolean;
 }
 
@@ -937,6 +940,7 @@ export function extractResolutionRatesFromProse(prose: string): Record<string, n
 export function extractReplicateModelPricing(html: string): ReplicateExtractedPricing {
   const tiers: ReplicateExtractedTier[] = [];
   let flatPriceMicros: number | null = null;
+  let flatMetric: string | null = null;
   let deprecated = false;
 
   const scriptRe = /<script[^>]*type="application\/json"[^>]*>([\s\S]*?)<\/script>/gi;
@@ -988,8 +992,14 @@ export function extractReplicateModelPricing(html: string): ReplicateExtractedPr
               if (!Number.isFinite(priceUsd) || priceUsd <= 0) continue;
               const priceMicros = usdToMicros(priceUsd);
               tiers.push({ criteria: criteriaMap, metric, priceUsd, priceMicros });
-              if (Object.keys(criteriaMap).length === 0 && flatPriceMicros === null) {
+              const isInputMetric = Boolean(metric && /input/i.test(metric));
+              if (
+                Object.keys(criteriaMap).length === 0 &&
+                !isInputMetric &&
+                flatPriceMicros === null
+              ) {
                 flatPriceMicros = priceMicros;
+                flatMetric = metric || null;
               }
             }
           }
@@ -1001,7 +1011,7 @@ export function extractReplicateModelPricing(html: string): ReplicateExtractedPr
     }
   }
 
-  return { tiers, flatPriceMicros, deprecated };
+  return { tiers, flatPriceMicros, flatMetric, deprecated };
 }
 
 /**
@@ -1094,18 +1104,40 @@ export function extractPikaCatalogPricing(payload: unknown): Map<string, PikaExt
           role === 'output' &&
           (!variant || variant === 'standard' || variant === 'default')
         ) {
+          if (!Number.isFinite(unitQty) || unitQty <= 0) continue;
+          let normalizedMicros: number | null = null;
+          if (
+            unitType === 'output_second' ||
+            unitType === 'second' ||
+            unitType === 'output_audio_second' ||
+            unitType === 'audio_second' ||
+            unitType === 'image' ||
+            unitType === 'output_image' ||
+            unitType === 'request'
+          ) {
+            normalizedMicros = unitQty === 1 ? microUsd : Math.round(microUsd / unitQty);
+          } else if (unitType === 'minute') {
+            normalizedMicros = Math.round(microUsd / (unitQty * 60));
+          }
+          if (
+            normalizedMicros === null ||
+            !Number.isFinite(normalizedMicros) ||
+            normalizedMicros <= 0
+          ) {
+            continue;
+          }
           if (quality && res) {
-            qualityResolutionRatesMicros[`${res}/${quality}`] = microUsd;
+            qualityResolutionRatesMicros[`${res}/${quality}`] = normalizedMicros;
           } else if (res) {
             if (resolutionRatesMicros[res] === undefined) {
-              resolutionRatesMicros[res] = microUsd;
+              resolutionRatesMicros[res] = normalizedMicros;
             }
           } else {
             if (resolutionRatesMicros[''] === undefined) {
-              resolutionRatesMicros[''] = microUsd;
+              resolutionRatesMicros[''] = normalizedMicros;
             }
             if (resolutionRatesMicros['*'] === undefined) {
-              resolutionRatesMicros['*'] = microUsd;
+              resolutionRatesMicros['*'] = normalizedMicros;
             }
           }
         }
@@ -1287,27 +1319,54 @@ export function extractAlibabaPricing(
 }
 
 /**
- * Extracts ModelArk token/image/audio prices from BytePlus SSR HTML (`\"insert\":\"...\"` ops).
+ * Extracts ModelArk token/image/audio prices from BytePlus SSR HTML strictly grouped by
+ * Lark/Feishu table row (`"zoneId":"x<rowId>x<colId>"`) so adjacent model rows can never bleed together.
  */
 export function extractBytePlusPricing(html: string): {
   tokens: string[];
   modelWindows: Record<string, string>;
   audioPerMinuteUsd: Record<string, number>;
 } {
-  const tokens: string[] = [];
-  const re = /\\"insert\\":\\"((?:\\\\.|[^"\\])*)\\"/g;
-  for (const m of html.matchAll(re)) {
-    const raw = m[1];
-    if (!raw) continue;
+  const decodeInsertOp = (raw: string): string => {
     try {
       const unescaped = JSON.parse(`"${raw.replace(/\\"/g, '"')}"`) as string;
-      const cleaned = unescaped.replace(/\\+n/g, ' ').replace(/\s+/g, ' ').trim();
-      if (cleaned && cleaned !== '*') tokens.push(cleaned);
+      return unescaped.replace(/\\+n/g, ' ').replace(/\s+/g, ' ').trim();
     } catch {
-      const cleaned = raw.replace(/\\+n/g, ' ').replace(/\s+/g, ' ').trim();
-      if (cleaned && cleaned !== '*') tokens.push(cleaned);
+      return raw.replace(/\\+n/g, ' ').replace(/\s+/g, ' ').trim();
     }
+  };
+
+  const tokens: string[] = [];
+  const insertRe = /\\"insert\\":\\"((?:\\\\.|[^"\\])*)\\"/g;
+  for (const m of html.matchAll(insertRe)) {
+    const raw = m[1];
+    if (!raw) continue;
+    const cleaned = decodeInsertOp(raw);
+    if (cleaned && cleaned !== '*') tokens.push(cleaned);
   }
+
+  // Group table cell ops strictly by Lark rowId (`zoneId: "x<rowId>x<colId>"`).
+  const rows = new Map<string, string[]>();
+  const cellRe =
+    /\\"ops\\":\[((?:(?!\\"ops\\":)[\s\S])*?)\],\\"zoneId\\":\\"x(r[a-z0-9]+)x(c[a-z0-9]+)\\"/g;
+  for (const m of html.matchAll(cellRe)) {
+    const opsStr = m[1];
+    const rowId = m[2];
+    if (!opsStr || !rowId) continue;
+    const cellParts: string[] = [];
+    for (const im of opsStr.matchAll(insertRe)) {
+      const raw = im[1];
+      if (!raw) continue;
+      const cleaned = decodeInsertOp(raw);
+      if (cleaned && cleaned !== '*') cellParts.push(cleaned);
+    }
+    if (cellParts.length === 0) continue;
+    const existing = rows.get(rowId);
+    const cellText = cellParts.join(' ');
+    if (existing) existing.push(cellText);
+    else rows.set(rowId, [cellText]);
+  }
+
   const modelIds = [
     'dreamina-seedance-2-5-260628',
     'dreamina-seedance-2-5-flash-261115',
@@ -1328,18 +1387,16 @@ export function extractBytePlusPricing(html: string): {
   const audioPerMinuteUsd: Record<string, number> = {};
 
   for (const id of modelIds) {
-    const snippets: string[] = [];
-    for (let i = 0; i < tokens.length; i++) {
-      const tok = tokens[i] ?? '';
+    const rowSnippets: string[] = [];
+    for (const cells of rows.values()) {
+      const rowStr = cells.join(' | ');
       const matchesSeedAudio =
-        id === 'dola-seed-audio-1-5-261128' && /dola-seed-audio-1\.5/i.test(tok);
-      if (tok.includes(id) || matchesSeedAudio) {
-        snippets.push(
-          tokens.slice(Math.max(0, i - 8), Math.min(tokens.length, i + 10)).join(' | '),
-        );
-        if (matchesSeedAudio) {
-          for (let j = i + 1; j < Math.min(tokens.length, i + 5); j++) {
-            const pm = tokens[j]?.match(/^\$(\d+(?:\.\d+)?)$/);
+        id === 'dola-seed-audio-1-5-261128' && /dola-seed-audio-1\.5/i.test(rowStr);
+      if (rowStr.includes(id) || matchesSeedAudio) {
+        rowSnippets.push(rowStr);
+        if (matchesSeedAudio && audioPerMinuteUsd[id] === undefined) {
+          for (const cell of cells) {
+            const pm = cell.match(/^\$(\d+(?:\.\d+)?)$/);
             if (pm?.[1]) {
               audioPerMinuteUsd[id] = Number(pm[1]);
               break;
@@ -1348,7 +1405,7 @@ export function extractBytePlusPricing(html: string): {
         }
       }
     }
-    if (snippets.length) modelWindows[id] = snippets.join(' || ');
+    if (rowSnippets.length) modelWindows[id] = rowSnippets.join(' || ');
   }
   return { tokens, modelWindows, audioPerMinuteUsd };
 }
@@ -1454,24 +1511,65 @@ export function extractGooglePricing(markdown: string): Record<string, GoogleExt
     const autoRouteMatch = standardOnly.match(/automatically\s+route\s+to\s+\[`([^`]+)`\]/i);
 
     const componentRates: Record<string, number> = {};
-    const trs = [...standardOnly.matchAll(/<tr[^>]*>[\s\S]*?<\/tr>/gi)];
-    for (const tr of trs) {
-      const cells = [...tr[0].matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi)].map((c) =>
-        decodeHtmlEntities(c[1]!.replace(/<[^>]+>/g, ' ')),
+    const extractGoogleOutputComponent = (
+      cell: string,
+      labelPattern: string,
+      tableDenom: number | null,
+    ): number | null => {
+      const withoutEquiv = cell.split(/\bequivalent\s+to\b/i)[0] ?? cell;
+      const re = new RegExp(
+        `\\$\\s*(\\d+(?:\\.\\d+)?)([^$(]{0,40})\\([^)]*${labelPattern}[^)]*\\)([^$]{0,40})`,
+        'i',
       );
-      if (cells.length < 3) continue;
-      const feature = cells[0]!.replace(/\s+/g, ' ').trim().toLowerCase();
-      const paidCell = cells[cells.length - 1]!;
-      if (/^input\s+price/.test(feature)) {
-        const m = paidCell.match(/\$\s*(\d+(?:\.\d+)?)/);
-        if (m?.[1]) componentRates['input'] = Number(m[1]);
-      } else if (/^output\s+price/.test(feature)) {
-        const textM = paidCell.match(/\$\s*(\d+(?:\.\d+)?)\s*\([^)]*text[^)]*\)/i);
-        if (textM?.[1]) componentRates['text_output'] = Number(textM[1]);
-        const imgM = paidCell.match(/\$\s*(\d+(?:\.\d+)?)\s*\([^)]*images?[^)]*\)/i);
-        if (imgM?.[1]) componentRates['image_output'] = Number(imgM[1]);
-        const vidM = paidCell.match(/\$\s*(\d+(?:\.\d+)?)\s*\([^)]*video[^)]*\)/i);
-        if (vidM?.[1]) componentRates['video_output'] = Number(vidM[1]);
+      const m = withoutEquiv.match(re);
+      if (!m?.[1]) return null;
+      const raw = Number(m[1]);
+      if (!Number.isFinite(raw) || raw <= 0) return null;
+      const denom =
+        parseTokenDenominatorMultiplierToMillion(m[2] ?? '') ??
+        parseTokenDenominatorMultiplierToMillion(m[3] ?? '') ??
+        tableDenom;
+      if (!denom) return null;
+      return (raw * 1_000_000) / denom;
+    };
+
+    const tables = [...standardOnly.matchAll(/<table[\s\S]*?<\/table>/gi)].map((m) => m[0]);
+    for (const table of tables) {
+      const trs = [...table.matchAll(/<tr[^>]*>[\s\S]*?<\/tr>/gi)];
+      let tableDenomTokens: number | null = null;
+      for (const tr of trs) {
+        const rawRow = tr[0];
+        const cells = [...rawRow.matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi)].map((c) =>
+          decodeHtmlEntities(c[1]!.replace(/<[^>]+>/g, ' '))
+            .replace(/\s+/g, ' ')
+            .trim(),
+        );
+        if (cells.length < 3) continue;
+        const feature = cells[0]!.toLowerCase();
+        const paidCell = cells[cells.length - 1]!;
+        if (/^feature\b/.test(feature) || /paid\s+tier/i.test(paidCell)) {
+          const headerDenom = parseTokenDenominatorMultiplierToMillion(paidCell);
+          if (headerDenom) tableDenomTokens = headerDenom;
+          continue;
+        }
+        if (/^input\s+price/.test(feature)) {
+          const withoutEquiv = paidCell.split(/\bequivalent\s+to\b/i)[0] ?? paidCell;
+          const m = withoutEquiv.match(/\$\s*(\d+(?:\.\d+)?)([^$]*)/);
+          if (m?.[1]) {
+            const raw = Number(m[1]);
+            const denom = parseTokenDenominatorMultiplierToMillion(m[2] ?? '') ?? tableDenomTokens;
+            if (Number.isFinite(raw) && raw > 0 && denom) {
+              componentRates['input'] = (raw * 1_000_000) / denom;
+            }
+          }
+        } else if (/^output\s+price/.test(feature)) {
+          const textVal = extractGoogleOutputComponent(paidCell, 'text', tableDenomTokens);
+          if (textVal !== null) componentRates['text_output'] = textVal;
+          const imgVal = extractGoogleOutputComponent(paidCell, 'images?', tableDenomTokens);
+          if (imgVal !== null) componentRates['image_output'] = imgVal;
+          const vidVal = extractGoogleOutputComponent(paidCell, 'video', tableDenomTokens);
+          if (vidVal !== null) componentRates['video_output'] = vidVal;
+        }
       }
     }
 
@@ -2073,6 +2171,7 @@ async function fetchAllowedTextOnce(
   url: string,
   accept: string,
   fetchImpl: typeof fetch,
+  deadlineAt?: number,
 ): Promise<{
   finalUrl: string;
   httpStatus: number;
@@ -2089,8 +2188,14 @@ async function fetchAllowedTextOnce(
   }
 
   for (let hop = 0; hop <= PRICING_AUDIT_LIMITS.maxRedirects; hop++) {
+    const remainingMs =
+      deadlineAt !== undefined ? deadlineAt - Date.now() : PRICING_AUDIT_LIMITS.timeoutMs;
+    if (remainingMs <= 0) {
+      throw new NonRetryableFetchError('Audit deadline exceeded');
+    }
+    const hopTimeoutMs = Math.min(PRICING_AUDIT_LIMITS.timeoutMs, remainingMs);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), PRICING_AUDIT_LIMITS.timeoutMs);
+    const timer = setTimeout(() => controller.abort(), hopTimeoutMs);
     try {
       const response = await fetchImpl(currentUrl, {
         method: 'GET',
@@ -2131,6 +2236,12 @@ async function fetchAllowedTextOnce(
         sha256: hash,
         bytes: buf.length,
       };
+    } catch (err) {
+      if (err instanceof NonRetryableFetchError) throw err;
+      if (deadlineAt !== undefined && Date.now() >= deadlineAt) {
+        throw new NonRetryableFetchError('Audit deadline exceeded');
+      }
+      throw err;
     } finally {
       clearTimeout(timer);
     }
@@ -2144,6 +2255,7 @@ async function fetchAllowedText(
   url: string,
   accept: string,
   fetchImpl: typeof fetch,
+  deadlineAt?: number,
 ): Promise<{
   finalUrl: string;
   httpStatus: number;
@@ -2153,11 +2265,14 @@ async function fetchAllowedText(
   bytes: number;
 }> {
   try {
-    return await fetchAllowedTextOnce(url, accept, fetchImpl);
+    return await fetchAllowedTextOnce(url, accept, fetchImpl, deadlineAt);
   } catch (err) {
     if (err instanceof NonRetryableFetchError) throw err;
+    if (deadlineAt !== undefined && Date.now() >= deadlineAt) {
+      throw new NonRetryableFetchError('Audit deadline exceeded');
+    }
     // Retry once on transient network errors (e.g. terminated/ECONNRESET on large docs)
-    return await fetchAllowedTextOnce(url, accept, fetchImpl);
+    return await fetchAllowedTextOnce(url, accept, fetchImpl, deadlineAt);
   }
 }
 
@@ -2483,16 +2598,11 @@ function selectTokenComponentsForEndpoint(
 }
 
 function falEndpointUrlsForRoute(route: Route): Array<{ operation?: Operation; url: string }> {
-  const seen = new Set<string>();
   const urls: Array<{ operation?: Operation; url: string }> = [];
   if (route.upstreamEndpoints && Object.keys(route.upstreamEndpoints).length > 0) {
     for (const [op, upstream] of Object.entries(route.upstreamEndpoints)) {
       if (!upstream) continue;
-      const url = `https://fal.ai/models/${upstream}`;
-      if (!seen.has(url)) {
-        seen.add(url);
-        urls.push({ operation: op as Operation, url });
-      }
+      urls.push({ operation: op as Operation, url: `https://fal.ai/models/${upstream}` });
     }
   }
   if (urls.length === 0) {
@@ -2507,22 +2617,111 @@ function falEndpointUrlsForRoute(route: Route): Array<{ operation?: Operation; u
 }
 
 function replicateModelUrlsForRoute(route: Route): Array<{ operation?: Operation; url: string }> {
-  const seen = new Set<string>();
   const urls: Array<{ operation?: Operation; url: string }> = [];
   if (route.upstreamEndpoints && Object.keys(route.upstreamEndpoints).length > 0) {
     for (const [op, upstream] of Object.entries(route.upstreamEndpoints)) {
       if (!upstream) continue;
-      const url = `https://replicate.com/${upstream}`;
-      if (!seen.has(url)) {
-        seen.add(url);
-        urls.push({ operation: op as Operation, url });
-      }
+      urls.push({ operation: op as Operation, url: `https://replicate.com/${upstream}` });
     }
   }
   if (urls.length === 0) {
     urls.push({ url: `https://replicate.com/${route.upstreamModelId}` });
   }
   return urls;
+}
+
+function isReplicateFlatMetricCompatible(
+  expectedRates: ReadonlyArray<TargetRateEntry>,
+  flatMetric: string | null,
+): boolean {
+  if (expectedRates.length === 0) return false;
+  const m = (flatMetric ?? '').trim().toLowerCase();
+  if (!m || /input|token/.test(m)) return false;
+  const units = new Set(expectedRates.map((r) => r.unit));
+  for (const unit of units) {
+    if (unit === 'output-second') {
+      if (!/(?:second|duration)/.test(m) || /(?:image|megapixel|char|token)/.test(m)) return false;
+    } else if (unit === 'image') {
+      if (
+        !/(?:image|output_count|prediction|request|generation|run|unspecified)/.test(m) ||
+        /(?:second|duration|minute|megapixel|char|token)/.test(m)
+      ) {
+        return false;
+      }
+    } else if (unit === 'megapixel') {
+      if (!/megapixel/.test(m)) return false;
+    } else if (unit === 'character-1k') {
+      if (!/char/.test(m)) return false;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+function resolveFalFlatRateMicros(
+  expectedRates: ReadonlyArray<TargetRateEntry>,
+  unitPriceUsd: number | null,
+  billingUnit: string | null,
+  pricingInfoOverride: string | null,
+): number | null {
+  if (
+    expectedRates.length === 0 ||
+    unitPriceUsd === null ||
+    !Number.isFinite(unitPriceUsd) ||
+    unitPriceUsd <= 0
+  ) {
+    return null;
+  }
+  const bu = (billingUnit ?? '').trim().toLowerCase();
+  const override = pricingInfoOverride ?? '';
+  const units = new Set(expectedRates.map((r) => r.unit));
+  if (units.size !== 1) return null;
+  const [unit] = units;
+
+  if (unit === 'image') {
+    const buOk = /^(?:images?|generations?|requests?|outputs?)$/.test(bu);
+    const overrideOk =
+      !bu &&
+      /(?:per\s+(?:output\s+)?image\b|\/\s*image\b)/i.test(override) &&
+      !/(?:per\s+(?:second|minute|megapixel|1,?000\s*char|token)|\/\s*(?:s(?:ec)?|min|mp)\b)/i.test(
+        override,
+      );
+    return buOk || overrideOk ? usdToMicros(unitPriceUsd) : null;
+  }
+
+  if (unit === 'megapixel') {
+    const buOk = /^megapixels?$/.test(bu);
+    const overrideOk = !bu && /(?:per\s+megapixel|\/\s*mp\b)/i.test(override);
+    return buOk || overrideOk ? usdToMicros(unitPriceUsd) : null;
+  }
+
+  if (unit === 'output-second') {
+    const isPerMinute =
+      /^minutes?$/.test(bu) ||
+      (!bu && /(?:per\s+(?:output\s+)?minute|\/\s*min(?:ute)?\b)/i.test(override));
+    if (isPerMinute) return usdToMicros(unitPriceUsd / 60);
+    const isPerSecond =
+      /^(?:(?:video|audio|output)\s+)?seconds?$/.test(bu) ||
+      (!bu &&
+        /(?:per\s+(?:output\s+|generated\s+)?second|\/\s*s(?:ec(?:ond)?)?\b)/i.test(override));
+    return isPerSecond ? usdToMicros(unitPriceUsd) : null;
+  }
+
+  if (unit === 'character-1k') {
+    if (
+      /1,?000\s*char|1k\s*char|thousand\s*char/i.test(bu) ||
+      (!bu && /per\s+1,?000\s+char/i.test(override))
+    ) {
+      return usdToMicros(unitPriceUsd);
+    }
+    if (/^(?:1,?000,?000|1m|million)\s*char/i.test(bu)) {
+      return usdToMicros(unitPriceUsd / 1_000);
+    }
+    return null;
+  }
+
+  return null;
 }
 
 /**
@@ -2536,6 +2735,18 @@ export async function auditCatalogPricing(
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const checkedAt = (options.now ? options.now() : new Date()).toISOString().slice(0, 10);
   const concurrency = options.concurrency ?? PRICING_AUDIT_LIMITS.concurrency;
+  if (!Number.isInteger(concurrency) || concurrency < 1) {
+    throw new Error(
+      `Invalid pricing audit concurrency "${String(options.concurrency)}" (must be an integer >= 1).`,
+    );
+  }
+  const deadlineMs = options.deadlineMs ?? PRICING_AUDIT_LIMITS.defaultDeadlineMs;
+  if (!Number.isFinite(deadlineMs) || deadlineMs <= 0) {
+    throw new Error(
+      `Invalid pricing audit deadlineMs "${String(options.deadlineMs)}" (must be a positive number).`,
+    );
+  }
+  const deadlineAt = Date.now() + deadlineMs;
   const providerFilter = options.providers?.length
     ? new Set(options.providers.map((p) => p.toLowerCase()))
     : null;
@@ -2564,8 +2775,23 @@ export async function auditCatalogPricing(
 
   const fetchOne = async (providerId: string, url: string, accept: string) => {
     if (sourceBodies.has(url)) return;
+    if (Date.now() >= deadlineAt) {
+      const message = 'Audit deadline exceeded';
+      sources.push({
+        providerId,
+        url,
+        finalUrl: url,
+        httpStatus: 0,
+        contentType: '',
+        sha256: '',
+        bytes: 0,
+        error: message,
+      });
+      sourceBodies.set(url, { httpStatus: 0, body: '', error: message });
+      return;
+    }
     try {
-      const res = await fetchAllowedText(url, accept, fetchImpl);
+      const res = await fetchAllowedText(url, accept, fetchImpl, deadlineAt);
       sources.push({
         providerId,
         url,
@@ -2945,6 +3171,18 @@ export async function auditCatalogPricing(
             });
             checkedRates += extCmp.checked;
             findings.push(...extCmp.findings);
+
+            const editLive = bflParsed['bfl/flux-3-video:video-edit'] ?? {};
+            const editRates =
+              route.operationCapabilities?.['video-edit']?.publishedPricing?.outputRates ??
+              route.publishedPricing?.outputRates?.filter((r) => r.operation === 'video-edit') ??
+              [];
+            const editCmp = compareResolutionRateMaps(route, providerId, url, editLive, {
+              operation: 'video-edit',
+              ratesToCheck: editRates,
+            });
+            checkedRates += editCmp.checked;
+            findings.push(...editCmp.findings);
           }
         }
       }
@@ -3429,7 +3667,7 @@ export async function auditCatalogPricing(
       }
     } else if (providerId === 'replicate') {
       for (const ep of replicateModelUrlsForRoute(route)) {
-        checkedUrls.push(ep.url);
+        if (!checkedUrls.includes(ep.url)) checkedUrls.push(ep.url);
         const doc = sourceBodies.get(ep.url);
         if (!doc || doc.error) {
           recordError(ep.url, 'fetch-error', doc?.error ?? `Failed to fetch ${ep.url}`);
@@ -3440,8 +3678,29 @@ export async function auditCatalogPricing(
           recordError(ep.url, 'parse-error', `No billingConfig tiers found on ${ep.url}.`);
           continue;
         }
+        const expectedRepRates = collectExpectedExactRates(route, ep.operation);
         const liveRates: Record<string, number> = {};
-        if (extracted.flatPriceMicros !== null) liveRates['*'] = extracted.flatPriceMicros;
+        if (
+          extracted.flatPriceMicros !== null &&
+          isReplicateFlatMetricCompatible(expectedRepRates, extracted.flatMetric)
+        ) {
+          liveRates['*'] = extracted.flatPriceMicros;
+        } else if (
+          expectedRepRates.length > 0 &&
+          expectedRepRates.every((r) => r.unit === 'character-1k')
+        ) {
+          // Replicate TTS models bill per 1,000 input characters / input tokens (criteria-free input metric)
+          const ttsFlatTier = extracted.tiers.find(
+            (t) =>
+              Object.keys(t.criteria).length === 0 &&
+              Boolean(t.metric) &&
+              /(?:char|token)/i.test(t.metric) &&
+              !/(?:video|image|second|duration|megapixel)/i.test(t.metric),
+          );
+          if (ttsFlatTier) {
+            liveRates['*'] = ttsFlatTier.priceMicros;
+          }
+        }
         let nullResPriceMicros: number | null = null;
         const QUALITY_VARIANTS = new Set(['low', 'medium', 'high', 'xhigh', 'max', 'auto']);
         for (const tier of extracted.tiers) {
@@ -3519,7 +3778,7 @@ export async function auditCatalogPricing(
       let falPrimaryTokenUrl = '';
 
       for (const ep of falEndpointUrlsForRoute(route)) {
-        checkedUrls.push(ep.url);
+        if (!checkedUrls.includes(ep.url)) checkedUrls.push(ep.url);
         const doc = sourceBodies.get(ep.url);
         if (!doc || doc.error) {
           recordError(ep.url, 'fetch-error', doc?.error ?? `Failed to fetch ${ep.url}`);
@@ -3567,8 +3826,9 @@ export async function auditCatalogPricing(
         const allOpRates =
           exactOpRates.length > 0
             ? exactOpRates
-            : Object.keys(extracted.resolutionRatesMicros).length > 0 &&
-                (extracted.denominatedTokenRates.length === 0 || isHybridPerSecondSummary)
+            : isHybridPerSecondSummary ||
+                (Object.keys(extracted.resolutionRatesMicros).length > 0 &&
+                  extracted.denominatedTokenRates.length === 0)
               ? collectExpectedExactRates(route, ep.operation, effectivePublished, true)
               : [];
 
@@ -3579,17 +3839,15 @@ export async function auditCatalogPricing(
           extracted.unitPriceUsd > 0 &&
           extracted.denominatedTokenRates.length === 0
         ) {
-          // Convert per-minute billing units to per-output-second when catalog rate is output-second
-          const expectsOutputSecond = allOpRates.some((r) => r.unit === 'output-second');
-          const isPerMinute =
-            extracted.billingUnit?.toLowerCase() === 'minutes' ||
-            (extracted.pricingInfoOverride !== null &&
-              /per\s+minute|\/\s*min(?:ute)?/i.test(extracted.pricingInfoOverride));
-          const convertedUsd =
-            expectsOutputSecond && isPerMinute
-              ? extracted.unitPriceUsd / 60
-              : extracted.unitPriceUsd;
-          liveRates['*'] = usdToMicros(convertedUsd);
+          const flatMicros = resolveFalFlatRateMicros(
+            allOpRates,
+            extracted.unitPriceUsd,
+            extracted.billingUnit,
+            extracted.pricingInfoOverride,
+          );
+          if (flatMicros !== null) {
+            liveRates['*'] = flatMicros;
+          }
         }
 
         const isCombinedInputOutputBilling =
@@ -3633,7 +3891,12 @@ export async function auditCatalogPricing(
               }
             }
           }
-        } else if (allOpRates.length > 0 && Object.keys(liveRates).length > 0) {
+        } else if (
+          allOpRates.length > 0 &&
+          (Object.keys(liveRates).length > 0 ||
+            isHybridPerSecondSummary ||
+            extracted.denominatedTokenRates.length > 0)
+        ) {
           const cmp = compareResolutionRateMaps(route, providerId, ep.url, liveRates, {
             ...(ep.operation ? { operation: ep.operation } : {}),
             ratesToCheck: allOpRates,
@@ -3648,25 +3911,44 @@ export async function auditCatalogPricing(
             const expectedTokenComponents = parseCatalogTokenComponentRates(
               effectivePublished?.summary ?? '',
             );
-            for (const ec of expectedTokenComponents) {
-              if (!expectedHybridTokenComponents.has(ec.component)) {
-                expectedHybridTokenComponents.set(ec.component, { ...ec, url: ep.url });
+            if (opPublished) {
+              // Operation-level hybrid override must verify its own token surcharges directly on this endpoint.
+              if (expectedTokenComponents.length > 0) {
+                const tokenCmp = compareComponentTokenRates(
+                  route,
+                  providerId,
+                  ep.url,
+                  expectedTokenComponents,
+                  extracted.tokenRatesPerMillionUsd,
+                  ep.operation,
+                );
+                checkedRates += tokenCmp.checked;
+                findings.push(...tokenCmp.findings);
               }
-            }
-            if (expectedTokenComponents.length > 0 && extracted.denominatedTokenRates.length > 0) {
-              const tokenCmp = compareComponentTokenRates(
-                route,
-                providerId,
-                ep.url,
-                expectedTokenComponents,
-                extracted.tokenRatesPerMillionUsd,
-                ep.operation,
-              );
-              checkedRates += tokenCmp.checked;
-              findings.push(...tokenCmp.findings);
+            } else {
               for (const ec of expectedTokenComponents) {
-                if (extracted.tokenRatesPerMillionUsd[ec.component] !== undefined) {
-                  verifiedHybridTokenComponents.add(ec.component);
+                if (!expectedHybridTokenComponents.has(ec.component)) {
+                  expectedHybridTokenComponents.set(ec.component, { ...ec, url: ep.url });
+                }
+              }
+              if (
+                expectedTokenComponents.length > 0 &&
+                extracted.denominatedTokenRates.length > 0
+              ) {
+                const tokenCmp = compareComponentTokenRates(
+                  route,
+                  providerId,
+                  ep.url,
+                  expectedTokenComponents,
+                  extracted.tokenRatesPerMillionUsd,
+                  ep.operation,
+                );
+                checkedRates += tokenCmp.checked;
+                findings.push(...tokenCmp.findings);
+                for (const ec of expectedTokenComponents) {
+                  if (extracted.tokenRatesPerMillionUsd[ec.component] !== undefined) {
+                    verifiedHybridTokenComponents.add(ec.component);
+                  }
                 }
               }
             }

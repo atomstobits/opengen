@@ -13,7 +13,7 @@ permissions:
   contents: read
   issues: write
 concurrency:
-  group: daily-pricing-audit
+  group: daily-pricing-audit-${{ inputs.provider != '' && 'filtered' || 'full' }}
   cancel-in-progress: false
 jobs:
   audit:
@@ -31,7 +31,7 @@ jobs:
         env:
           PROVIDER_FILTER: ${{ inputs.provider }}
         run: |
-          args=(--json "$RUNNER_TEMP/pricing-audit.json" --markdown "$RUNNER_TEMP/pricing-audit.md" --fail-on-drift --fail-on-error)
+          args=(--json "$RUNNER_TEMP/pricing-audit.json" --markdown "$RUNNER_TEMP/pricing-audit.md" --deadline-ms 600000 --fail-on-drift --fail-on-error)
           if [ -n "${PROVIDER_FILTER:-}" ]; then
             args+=(--provider "$PROVIDER_FILTER")
           fi

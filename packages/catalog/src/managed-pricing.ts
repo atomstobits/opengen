@@ -995,7 +995,7 @@ function replicateManagedQuote(
     const res = (args.resolution ?? '1080p').toLowerCase();
     const perSecond = isPrime
       ? ({ '480p': 68_000, '720p': 140_000, '1080p': 280_000 }[res] ?? null)
-      : ({ '480p': 35_000, '720p': 70_000, '1080p': 140_000 }[res] ?? null);
+      : ({ '480p': 50_000, '720p': 100_000, '1080p': 200_000 }[res] ?? null);
     const dur = resolveOutputDuration(input, options?.inputMedia, 2, 30, false);
     if (!perSecond || !dur) return null;
     return makeEstimate(

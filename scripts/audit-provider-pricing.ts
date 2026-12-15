@@ -14,6 +14,7 @@ export interface ParsedAuditCliArgs {
   failOnDrift: boolean;
   failOnError: boolean;
   concurrency?: number;
+  deadlineMs?: number;
   help: boolean;
 }
 
@@ -36,6 +37,7 @@ export function parseAuditCliArgs(
   let failOnDrift = false;
   let failOnError = false;
   let concurrency: number | undefined;
+  let deadlineMs: number | undefined;
   let help = false;
 
   const addProviders = (raw: string) => {
@@ -87,6 +89,24 @@ export function parseAuditCliArgs(
         throw new Error(`Option --concurrency must be an integer between 1 and 16 (got "${raw}").`);
       }
       concurrency = n;
+    } else if (arg === '--deadline-ms') {
+      const raw = requireOptionValue('--deadline-ms', argv[++i]);
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 1_000 || n > 3_600_000) {
+        throw new Error(
+          `Option --deadline-ms must be an integer between 1000 and 3600000 (got "${raw}").`,
+        );
+      }
+      deadlineMs = n;
+    } else if (arg.startsWith('--deadline-ms=')) {
+      const raw = requireOptionValue('--deadline-ms', arg.slice('--deadline-ms='.length));
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 1_000 || n > 3_600_000) {
+        throw new Error(
+          `Option --deadline-ms must be an integer between 1000 and 3600000 (got "${raw}").`,
+        );
+      }
+      deadlineMs = n;
     } else if (arg === '--fail-on-drift') {
       failOnDrift = true;
     } else if (arg === '--fail-on-error') {
@@ -98,7 +118,20 @@ export function parseAuditCliArgs(
     }
   }
 
-  return { providers, jsonPath, markdownPath, failOnDrift, failOnError, concurrency, help };
+  if (jsonPath && markdownPath && resolve(jsonPath) === resolve(markdownPath)) {
+    throw new Error('Options --json and --markdown must resolve to different files.');
+  }
+
+  return {
+    providers,
+    jsonPath,
+    markdownPath,
+    failOnDrift,
+    failOnError,
+    concurrency,
+    deadlineMs,
+    help,
+  };
 }
 
 async function writeReportFile(filePath: string, content: string): Promise<void> {
@@ -127,6 +160,7 @@ async function main() {
         '  --json <path>             Write structured JSON audit report to path',
         '  --markdown <path>         Write Markdown summary report to path',
         '  --concurrency <1..16>     Max concurrent HTTP requests (default: 6)',
+        '  --deadline-ms <ms>        Overall fetch deadline in ms before reporting remaining sources as errors (default: 600000)',
         '  --fail-on-drift           Exit with code 2 if any price drift or removed endpoint is detected',
         '  --fail-on-error           Exit with code 1 if any fetch or parse error occurs',
       ].join('\n'),
@@ -137,6 +171,7 @@ async function main() {
   const report = await auditCatalogPricing({
     ...(opts.providers.length ? { providers: opts.providers } : {}),
     ...(opts.concurrency ? { concurrency: opts.concurrency } : {}),
+    ...(opts.deadlineMs ? { deadlineMs: opts.deadlineMs } : {}),
   });
 
   const markdown = formatPricingAuditMarkdown(report);

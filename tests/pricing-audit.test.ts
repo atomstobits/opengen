@@ -60,6 +60,11 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
     );
     expect(() => parseAuditCliArgs(['--provider'])).toThrow(/requires a non-flag value/);
     expect(() => parseAuditCliArgs(['--unknown-flag'])).toThrow(/Unknown argument/);
+    expect(() => parseAuditCliArgs(['--json', './audit.json', '--markdown', 'audit.json'])).toThrow(
+      /different files/,
+    );
+    expect(parseAuditCliArgs(['--deadline-ms', '600000']).deadlineMs).toBe(600_000);
+    expect(() => parseAuditCliArgs(['--deadline-ms', '0'])).toThrow(/--deadline-ms/);
   });
 
   it('resolves fal Next.js RSC chunks including $<hex> pointers, publicEndpointBilling, and deprecation flags', () => {
@@ -175,9 +180,15 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
     expect(alibaba['happyhorse-1.1-i2v']?.international['720p']).toBe(190_000);
 
     const bp = extractBytePlusPricing(
-      '{\\"insert\\":\\"dola-seedream-5-5-261028\\"},{\\"insert\\":\\"$0.020\\"},{\\"insert\\":\\"$0.035\\"},{\\"insert\\":\\"dola-seed-audio-1.5\\"},{\\"insert\\":\\"$0.15\\\\n\\"}',
+      '{\\"ops\\":[{\\"insert\\":\\"dola-seedream-5-5-261028\\"}],\\"zoneId\\":\\"xr1xc1\\"},' +
+        '{\\"ops\\":[{\\"insert\\":\\"$0.020 $0.035\\"}],\\"zoneId\\":\\"xr1xc2\\"},' +
+        '{\\"ops\\":[{\\"insert\\":\\"seedream-5-0-lite-260128\\"}],\\"zoneId\\":\\"xr2xc1\\"},' +
+        '{\\"ops\\":[{\\"insert\\":\\"$0.099\\"}],\\"zoneId\\":\\"xr2xc2\\"},' +
+        '{\\"ops\\":[{\\"insert\\":\\"Dola-Seed-Audio-1.5\\"}],\\"zoneId\\":\\"xr3xc1\\"},' +
+        '{\\"ops\\":[{\\"insert\\":\\"$0.15\\\\n\\"}],\\"zoneId\\":\\"xr3xc2\\"}',
     );
     expect(bp.modelWindows['dola-seedream-5-5-261028']).toContain('$0.035');
+    expect(bp.modelWindows['dola-seedream-5-5-261028']).not.toContain('$0.099');
     expect(bp.audioPerMinuteUsd['dola-seed-audio-1-5-261128']).toBe(0.15);
 
     const bpVoice = extractBytePlusVoicePricing(
@@ -196,7 +207,8 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       '## Gemini Omni 1.1 Flash {#gemini-omni-1.1-flash}\n' +
         'automatically route to [`gemini-omni-1.2-flash`](/docs/models)\n' +
         '## Gemini Omni 1.2 Flash {#gemini-omni-1.2-flash}\n' +
-        '<table><tr><td>Input price</td><td>Free</td><td>$1.50</td></tr>' +
+        '<table><tr><th>Feature</th><th>Free Tier</th><th>Paid Tier, per 1M tokens in USD</th></tr>' +
+        '<tr><td>Input price</td><td>Free</td><td>$1.50</td></tr>' +
         '<tr><td>Output price</td><td>Free</td><td>$9.00 (text) $12.00 (video)</td></tr></table>\n',
     );
     expect(google['gemini-omni-1.1-flash']?.autoRoutesTo).toBe('gemini-omni-1.2-flash');
@@ -426,7 +438,8 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       fetchImpl: async () =>
         new Response(
           '## Gemini Omni 1.2 Flash {#gemini-omni-1.2-flash}\n' +
-            '<table><tr><td>Input price</td><td>Free</td><td>$9.00</td></tr>' +
+            '<table><tr><th>Feature</th><th>Free Tier</th><th>Paid Tier, per 1M tokens in USD</th></tr>' +
+            '<tr><td>Input price</td><td>Free</td><td>$9.00</td></tr>' +
             '<tr><td>Output price</td><td>Free</td><td>$1.50 (text) $12.00 (video)</td></tr></table>\n',
           { status: 200, headers: { 'content-type': 'text/markdown' } },
         ),
@@ -648,6 +661,30 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       }),
     );
 
+    // 8b. Hybrid fal route that retains input-token surcharge but drops all output-second tiers
+    // reports missing output tiers as parse-error rather than passing via token-only verification.
+    const falOmniMissingVideo = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [falOmni] },
+      providers: ['fal'],
+      fetchImpl: async () => {
+        const ov = 'Input tokens cost $1.50 per 1M input tokens.';
+        const rsc = `{"pricingInfoOverride":${JSON.stringify(ov)},"deprecated":false,"removed":false}`;
+        return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        });
+      },
+    });
+    expect(falOmniMissingVideo.summary.errorRoutes).toBe(1);
+    expect(falOmniMissingVideo.findings).toContainEqual(
+      expect.objectContaining({
+        routeId: falOmni.id,
+        kind: 'parse-error',
+        tier: '720p',
+        liveValue: '(missing)',
+      }),
+    );
+
     // 9. Unrecognized token label on one component never discards component identity for other parsed components
     // (swapped text_input / image_input still caught alongside parse-error for unrecognized image_output).
     const falSwapUnrecognized = await auditCatalogPricing({
@@ -847,12 +884,335 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
     );
     expect(publishedTariffQuote(falGrokRoute, grok15kReq)).toBeNull();
 
-    // Replicate Wan 3.0 updated published rates ($0.05/$0.10/$0.20)
+    // Replicate Wan 3.0 updated published rates AND executable managed quotes ($0.05/$0.10/$0.20)
     const repWan = catalog.routes.find((r) => r.id === 'replicate-undisclosed/alibaba-wan-3.0')!;
     expect(repWan.publishedPricing?.outputRates?.map((r) => [r.resolution, r.usdMicros])).toEqual([
       ['480p', 50_000],
       ['720p', 100_000],
       ['1080p', 200_000],
     ]);
+    for (const [resolution, expectedMicros] of [
+      ['480p', 250_000],
+      ['720p', 500_000],
+      ['1080p', 1_000_000],
+    ] as const) {
+      expect(
+        quote(
+          parseGenerationRequest({
+            modelId: 'alibaba/wan-3.0',
+            operation: 'text-to-video',
+            routeId: repWan.id,
+            billing: 'managed',
+            input: { prompt: 'Bamboo forest in mist', resolution, duration: 5 },
+          }),
+          { executableRouteIds: [repWan.id] },
+        ).reservationMicros,
+      ).toBe(expectedMicros);
+    }
+
+    // bria/remove-background strictly rejects prompts at parseGenerationRequest, so $0.018 no-prompt rate always holds
+    expect(() =>
+      parseGenerationRequest({
+        modelId: 'bria/remove-background',
+        operation: 'background-remove',
+        routeId: 'fal-undisclosed/bria-remove-background',
+        billing: 'managed',
+        input: { prompt: 'Remove background', references: [{ type: 'image', asset: imgAsset }] },
+      }),
+    ).toThrow(/input\.prompt: prompt is not a supported argument/i);
+  });
+
+  it('enforces row boundaries, unit/denomination normalization, BFL video-edit, shared-URL ops, hybrid op overrides, concurrency and deadlines', async () => {
+    // 1. Invalid concurrency and deadlineMs rejected at API boundary
+    await expect(auditCatalogPricing({ providers: ['kling'], concurrency: 0 })).rejects.toThrow(
+      /concurrency/i,
+    );
+    await expect(auditCatalogPricing({ providers: ['kling'], deadlineMs: 0 })).rejects.toThrow(
+      /deadlineMs/i,
+    );
+
+    // 2. Audit deadline aborts slow fetches and records fetch-error without hanging
+    const klingRoutes = catalog.routes.filter(
+      (r) => r.deploymentId === 'kling-ap-southeast-1' && r.modelId !== 'kling/kling-image-4.0',
+    );
+    const deadlineReport = await auditCatalogPricing({
+      catalog: { ...catalog, routes: klingRoutes },
+      providers: ['kling'],
+      deadlineMs: 25,
+      fetchImpl: async (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('Aborted')));
+        }),
+    });
+    expect(deadlineReport.summary.fetchErrors).toBe(1);
+    expect(deadlineReport.sources[0]?.error).toMatch(/deadline exceeded/i);
+
+    // 3. Pika fixed output prices normalize by unit.quantity and ignore unsupported output units
+    const pikaScaled = extractPikaCatalogPricing({
+      apis: [
+        {
+          api_id: 'alibaba/happywan/text-to-video',
+          display_pricing: {
+            components: [
+              {
+                role: 'output',
+                unit: { type: 'output_second', quantity: 2 },
+                price_tiers: [{ spec: { resolution: '480p' }, micro_usd: 50_000 }],
+              },
+              {
+                role: 'output',
+                unit: { type: 'output_frame_1080p', quantity: 1000 },
+                price_tiers: [{ spec: { resolution: '1080p' }, micro_usd: 200_000 }],
+              },
+            ],
+          },
+        },
+      ],
+    });
+    expect(pikaScaled.get('alibaba/happywan/text-to-video')?.resolutionRatesMicros).toEqual({
+      '480p': 25_000,
+    });
+
+    // 4. BytePlus adjacent row prices never mask Seedream 5.5 rate drift
+    const bpRoute = catalog.routes.find(
+      (r) => r.id === 'byteplus-modelark-ap-southeast-1/bytedance-seedream-5.5',
+    )!;
+    const bpDrift = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [bpRoute] },
+      providers: ['byteplus'],
+      fetchImpl: async () =>
+        new Response(
+          '{\\"ops\\":[{\\"insert\\":\\"dola-seedream-5-5-261028\\"}],\\"zoneId\\":\\"xr1xc1\\"},' +
+            '{\\"ops\\":[{\\"insert\\":\\"$0.020 $0.040 $0.079\\"}],\\"zoneId\\":\\"xr1xc2\\"},' +
+            '{\\"ops\\":[{\\"insert\\":\\"seedream-5-0-lite-260128\\"}],\\"zoneId\\":\\"xr2xc1\\"},' +
+            '{\\"ops\\":[{\\"insert\\":\\"$0.035\\"}],\\"zoneId\\":\\"xr2xc2\\"}',
+          { status: 200, headers: { 'content-type': 'text/html' } },
+        ),
+    });
+    expect(bpDrift.summary.driftedRoutes).toBe(1);
+    expect(bpDrift.findings).toContainEqual(
+      expect.objectContaining({ kind: 'token-rate-drift', catalogValue: '$0.035' }),
+    );
+
+    // 5. Google per-1,000-token cell normalizes to $1500/1M (drift), and missing denomination fails closed
+    const googleRoute = catalog.routes.find(
+      (r) => r.id === 'google-undisclosed/google-gemini-omni-1.2-flash',
+    )!;
+    const googlePer1k = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [googleRoute] },
+      providers: ['google'],
+      fetchImpl: async () =>
+        new Response(
+          '## Gemini Omni 1.2 Flash {#gemini-omni-1.2-flash}\n' +
+            '<table><tr><th>Feature</th><th>Free Tier</th><th>Paid Tier, per 1M tokens in USD</th></tr>' +
+            '<tr><td>Input price</td><td>Free</td><td>$1.50 per 1,000 tokens</td></tr>' +
+            '<tr><td>Output price</td><td>Free</td><td>$9.00 (text) $12.00 (video)</td></tr></table>\n',
+          { status: 200, headers: { 'content-type': 'text/markdown' } },
+        ),
+    });
+    expect(googlePer1k.summary.driftedRoutes).toBe(1);
+    expect(googlePer1k.findings).toContainEqual(
+      expect.objectContaining({
+        kind: 'token-rate-drift',
+        tier: 'input',
+        catalogValue: '$1.5/1M',
+        liveValue: '$1500/1M',
+      }),
+    );
+
+    const googleMissingDenom = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [googleRoute] },
+      providers: ['google'],
+      fetchImpl: async () =>
+        new Response(
+          '## Gemini Omni 1.2 Flash {#gemini-omni-1.2-flash}\n' +
+            '<table><tr><th>Feature</th><th>Free Tier</th><th>Paid Tier</th></tr>' +
+            '<tr><td>Input price</td><td>Free</td><td>$1.50</td></tr>' +
+            '<tr><td>Output price</td><td>Free</td><td>$9.00 (text) $12.00 (video)</td></tr></table>\n',
+          { status: 200, headers: { 'content-type': 'text/markdown' } },
+        ),
+    });
+    expect(googleMissingDenom.summary.errorRoutes).toBe(1);
+    expect(googleMissingDenom.findings).toContainEqual(
+      expect.objectContaining({ kind: 'parse-error', tier: 'input', liveValue: '(missing)' }),
+    );
+
+    // 6. BFL video-edit drift is detected alongside text-to-video and video-extend
+    const bflVideo = catalog.routes.find((r) => r.id === 'bfl-undisclosed/bfl-flux-3-video')!;
+    const bflEditDrift = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [bflVideo] },
+      providers: ['bfl'],
+      fetchImpl: async () =>
+        new Response(
+          '<h3>FLUX 3 Video</h3><dl>' +
+            '<dt>Text / Image → Video, HD</dt><dd>$0.15 /s</dd>' +
+            '<dt>Text / Image → Video, FHD</dt><dd>$0.24 /s</dd>' +
+            '<dt>Text / Image → Video, QHD (2K)</dt><dd>$0.28 /s</dd>' +
+            '<dt>Text / Image → Video, UHD (4K)</dt><dd>$0.41 /s</dd>' +
+            '<dt>Video → Video, HD</dt><dd>$0.21 /s</dd>' +
+            '<dt>Video → Video, FHD</dt><dd>$0.27 /s</dd>' +
+            '<dt>Video → Video, QHD (2K)</dt><dd>$0.31 /s</dd>' +
+            '<dt>Video → Video, UHD (4K)</dt><dd>$0.45 /s</dd>' +
+            '</dl><h3>FLUX Video Edit</h3><dl><dt>Fast</dt><dd>$0.05 /s</dd></dl>',
+          { status: 200, headers: { 'content-type': 'text/html' } },
+        ),
+    });
+    expect(bflEditDrift.summary.driftedRoutes).toBe(1);
+    expect(bflEditDrift.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'video-edit',
+        kind: 'rate-drift',
+        catalogValue: '$0.03',
+        liveValue: '$0.05',
+      }),
+    );
+
+    // 7. Replicate criteria-free input metric never acts as flat output price
+    const repInputHtml = `<script type="application/json">${JSON.stringify({
+      billingConfig: {
+        current_tiers: [
+          {
+            criteria: [],
+            prices: [{ metric: 'video_input_duration_seconds', price: '$0.05' }],
+          },
+        ],
+      },
+    })}</script>`;
+    const repInputParsed = extractReplicateModelPricing(repInputHtml);
+    expect(repInputParsed.flatPriceMicros).toBeNull();
+    const repWan = catalog.routes.find((r) => r.id === 'replicate-undisclosed/alibaba-wan-3.0')!;
+    const repInputAudit = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [repWan] },
+      providers: ['replicate'],
+      fetchImpl: async () =>
+        new Response(repInputHtml, { status: 200, headers: { 'content-type': 'text/html' } }),
+    });
+    expect(repInputAudit.summary.errorRoutes).toBe(1);
+    expect(repInputAudit.summary.verifiedRoutes).toBe(0);
+
+    // 8. fal flat billing_unit mismatch (seconds on an image route) fails as missing evidence
+    const falBria = catalog.routes.find((r) => r.id === 'fal-undisclosed/bria-remove-background')!;
+    const falUnitMismatch = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [falBria] },
+      providers: ['fal'],
+      fetchImpl: async () => {
+        const rsc = JSON.stringify({
+          pricingInfoOverride: null,
+          publicEndpointBilling: { price: 0.018, billing_unit: 'seconds' },
+          deprecated: false,
+          removed: false,
+        });
+        return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        });
+      },
+    });
+    expect(falUnitMismatch.summary.errorRoutes).toBe(1);
+    expect(falUnitMismatch.summary.verifiedRoutes).toBe(0);
+
+    // 9. Shared upstream URL compares EVERY mapped operation without dropping the second operation
+    const sharedFalRoute = {
+      ...falBria,
+      id: 'fal-undisclosed/test-shared-url',
+      operations: ['text-to-image' as const, 'image-edit' as const],
+      upstreamEndpoints: {
+        'text-to-image': 'test/shared-image',
+        'image-edit': 'test/shared-image',
+      },
+      rates: [],
+      publishedPricing: {
+        ...falBria.publishedPricing!,
+        outputRates: [{ resolution: '', unit: 'image' as const, usdMicros: 40_000 }],
+      },
+      operationCapabilities: {
+        'image-edit': {
+          publishedPricing: {
+            ...falBria.publishedPricing!,
+            outputRates: [{ resolution: '', unit: 'image' as const, usdMicros: 60_000 }],
+          },
+        },
+      },
+    };
+    const sharedFetchUrls: string[] = [];
+    const sharedAudit = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [sharedFalRoute] },
+      providers: ['fal'],
+      fetchImpl: async (u) => {
+        sharedFetchUrls.push(String(u));
+        const rsc = JSON.stringify({
+          pricingInfoOverride: null,
+          publicEndpointBilling: { price: 0.04, billing_unit: 'images' },
+          deprecated: false,
+          removed: false,
+        });
+        return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        });
+      },
+    });
+    expect(sharedFetchUrls).toEqual(['https://fal.ai/models/test/shared-image']);
+    expect(sharedAudit.summary.driftedRoutes).toBe(1);
+    expect(sharedAudit.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'image-edit',
+        kind: 'rate-drift',
+        catalogValue: '$0.06',
+        liveValue: '$0.04',
+      }),
+    );
+
+    // 10. Hybrid fal route operation override requires its own endpoint to verify its token surcharge
+    const falOmni = catalog.routes.find(
+      (r) => r.id === 'fal-undisclosed/google-gemini-omni-1.2-flash',
+    )!;
+    const hybridOverrideRoute = {
+      ...falOmni,
+      id: 'fal-undisclosed/test-hybrid-override',
+      upstreamEndpoints: {
+        'text-to-video': 'test/hybrid-t2v',
+        'video-edit': 'test/hybrid-edit',
+      },
+      operationCapabilities: {
+        'video-edit': {
+          publishedPricing: {
+            ...falOmni.publishedPricing!,
+            summary: 'Output video: $0.0819 / second at 720p, plus $2.00 / 1M input tokens.',
+            outputRates: [
+              { resolution: '720p', unit: 'output-second' as const, usdMicros: 81_900 },
+            ],
+          },
+        },
+      },
+    };
+    const hybridOverrideAudit = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [hybridOverrideRoute] },
+      providers: ['fal'],
+      fetchImpl: async (u) => {
+        const isEdit = String(u).endsWith('/hybrid-edit');
+        const ov = isEdit
+          ? 'For 720p, $0.0819/second.'
+          : 'For 360p, $0.0273/second. For 720p, $0.0819/second. For 1080p, $0.1229/second. For 4K, $0.2457/second. Input tokens cost $1.50 per 1M input tokens.';
+        const rsc = JSON.stringify({
+          pricingInfoOverride: ov,
+          deprecated: false,
+          removed: false,
+        });
+        return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        });
+      },
+    });
+    expect(hybridOverrideAudit.summary.errorRoutes).toBe(1);
+    expect(hybridOverrideAudit.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'video-edit',
+        kind: 'parse-error',
+        tier: 'input',
+        liveValue: '(missing)',
+      }),
+    );
   });
 });
