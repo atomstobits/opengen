@@ -19,7 +19,7 @@ import {
   previewModelSeries,
   seriesHref,
 } from '@media-router/catalog';
-import { ProviderIcon } from '../../brand-icons';
+import { ModelIcon, ProviderIcon } from '../../brand-icons';
 import { sliceCatalogForModels } from '../../catalog-slice';
 import { PreviewModelPage } from '../../preview-model-page';
 import { Footer, Icon, SiteHeader, CopyButton } from '../../ui';
@@ -199,8 +199,8 @@ export default async function ModelSeriesPage({ params }: Props) {
     });
     agentPromptByModel[model.id] = defaultGuide.agentPrompt;
     connectVariants.push({
-      modelId: model.id,
-      modelName: model.name,
+      id: model.id,
+      name: priceModels.find((item) => item.id === model.id)?.name ?? model.name,
       operations: defaultGuide.operations,
     });
     for (const operation of defaultGuide.operations) {
@@ -242,7 +242,10 @@ export default async function ModelSeriesPage({ params }: Props) {
           <span>/</span>
           <a href={`/${modelProvider.id}`}>{modelProvider.name}</a>
           <span>/</span>
-          <span>{series.name}</span>
+          <span>
+            <ModelIcon modelId={series.id} size={14} inline />
+            {series.name}
+          </span>
         </div>
         <SeriesPricing key={series.id} ids={series.modelIds} models={priceModels}>
           <header className="series-hero">
@@ -307,8 +310,16 @@ export default async function ModelSeriesPage({ params }: Props) {
                 </div>
                 <h3>Which variants are included?</h3>
                 <p>
-                  {models.map((model) => model.name).join(', ')}. Their exact model IDs, authors and
-                  licenses are listed separately above.
+                  {models.map((model, i) => (
+                    <span key={model.id}>
+                      {i > 0 ? ', ' : ''}
+                      <a href={'#variant-' + model.id.replaceAll('/', '-')}>
+                        <ModelIcon modelId={model.id} inline size={16} />
+                        {model.name}
+                      </a>
+                    </span>
+                  ))}
+                  . Their exact model IDs, authors and licenses are listed separately above.
                 </p>
                 <h3>Which providers are listed?</h3>
                 <p>
@@ -363,7 +374,10 @@ export default async function ModelSeriesPage({ params }: Props) {
                 <div className="series-license-list">
                   {models.map((model) => (
                     <div key={model.id}>
-                      <strong>{model.name}</strong>
+                      <strong>
+                        <ModelIcon modelId={model.id} size={16} inline />
+                        {model.name}
+                      </strong>
                       <span>{model.license}</span>
                       <a href={model.source.url} target="_blank" rel="noreferrer">
                         Source ↗

@@ -6,7 +6,7 @@ import { operationLabel, sortOperations } from '@media-router/contracts/route-he
 import type { Catalog, Model, Operation } from '@media-router/contracts';
 import { PlaygroundLink, useSeriesQuote } from './series-quote';
 import styles from './series-quote.module.css';
-import { ProviderIcon, McpIcon } from './brand-icons';
+import { ModelIcon, McpIcon } from './brand-icons';
 import { CopyForAgentButton } from './agent-copy-button';
 import { useSelectedVariantParam } from './series-query-sync';
 import {
@@ -121,6 +121,14 @@ export function SeriesProviders({
             routes.map((r) => catalog.deployments.find((d) => d.id === r.deploymentId)?.providerId),
           ).size;
           const label = sample?.model.name ?? model.name;
+          const tryLabel = (
+            <>
+              <span className={styles.tryMark}>
+                <ModelIcon modelId={model.id} size={15} />
+              </span>
+              Try {label}
+            </>
+          );
           return (
             <section
               key={model.id}
@@ -134,7 +142,10 @@ export function SeriesProviders({
               <div className="variant-section-heading">
                 <div>
                   <div className={styles.heading}>
-                    <h3>{label}</h3>
+                    <h3>
+                      <ModelIcon modelId={model.id} size={22} inline />
+                      {label}
+                    </h3>
                     <span>
                       {providerCount} {providerCount === 1 ? 'provider' : 'providers'}
                     </span>
@@ -156,13 +167,13 @@ export function SeriesProviders({
                   {routes.length > 0 &&
                     available &&
                     (sample && operation === sample.model.operation ? (
-                      <PlaygroundLink quote={sample}>Try {label}</PlaygroundLink>
+                      <PlaygroundLink quote={sample}>{tryLabel}</PlaygroundLink>
                     ) : (
                       <a
                         className={styles.primary}
                         href={playgroundHref(model.id, undefined, operation)}
                       >
-                        Try {label} <Icon name="arrow" size={14} />
+                        {tryLabel} <Icon name="arrow" size={14} />
                       </a>
                     ))}
                 </div>
@@ -191,11 +202,7 @@ export function SeriesProviders({
               <div className="variant-facts">
                 <div className="variant-attribution">
                   <span className="provider-icon-tile small" aria-hidden="true">
-                    <ProviderIcon
-                      providerId={model.id.split('/')[0] ?? ''}
-                      fallback={model.creator.slice(0, 1)}
-                      size={14}
-                    />
+                    <ModelIcon modelId={model.id} size={14} />
                   </span>
                   <span>By {model.creator}</span>
                   <span className="official-tag" title="Original author of this exact variant">

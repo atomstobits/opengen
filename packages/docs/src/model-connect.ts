@@ -15,6 +15,7 @@ import {
   type Model,
   type Operation,
 } from '@media-router/contracts';
+import { mcpGeneration } from './generation-request';
 import { stripTrailingSlashes } from './parser';
 import type {
   CodeTabItem,
@@ -373,12 +374,6 @@ function buildMcpCode(params: {
     assetMediaType,
   } = params;
 
-  const generateArgs: Record<string, unknown> = {
-    idempotencyKey: 'REPLACE_WITH_SAVED_IDEMPOTENCY_KEY',
-    ...sampleRequest,
-    ...(modality === 'video' ? {} : { waitMs: 20000 }),
-  };
-
   const workflow: Record<string, unknown> = {
     endpoints: {
       readonly: `${originToken}/mcp/readonly`,
@@ -420,10 +415,11 @@ function buildMcpCode(params: {
           },
         }
       : {}),
-    generate: {
-      tool: 'generate',
-      arguments: generateArgs,
-    },
+    generate: mcpGeneration(
+      sampleRequest,
+      'REPLACE_WITH_SAVED_IDEMPOTENCY_KEY',
+      modality === 'video' ? undefined : 20000,
+    ),
     poll: {
       tool: 'job_get',
       arguments: {

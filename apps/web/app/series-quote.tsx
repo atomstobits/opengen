@@ -11,7 +11,7 @@ import {
 } from 'react';
 import { operationLabel } from '@media-router/contracts/route-helpers';
 import type { Operation } from '@media-router/contracts';
-import { ProviderIcon, McpIcon } from './brand-icons';
+import { ModelIcon, ProviderIcon, McpIcon } from './brand-icons';
 import { Icon } from './ui';
 import { useSelectedVariantParam, useSelectedOperationParam } from './series-query-sync';
 import { playgroundHref } from './links';
@@ -105,7 +105,10 @@ export function SeriesPricing({
         {diff && (
           <div>
             <div className={styles.row}>
-              <h2 id="rate-comparison">{diff.model.name} rates</h2>
+              <h2 id="rate-comparison">
+                <ModelIcon modelId={diff.model.id} inline />
+                {diff.model.name} rates
+              </h2>
               <button
                 type="button"
                 aria-label="Close comparison"
@@ -185,6 +188,7 @@ export function SeriesHighlights({ fallback }: { fallback?: string }) {
           From <b>{quoteLabel(lowest)}</b> per {unitLabel(model)}
         </span>
         <small>
+          <ModelIcon modelId={model.id} size={15} inline />
           {model.name} · {settingsLabel(preset)} · {rate.label}
         </small>
       </a>
@@ -198,6 +202,7 @@ export function SeriesHighlights({ fallback }: { fallback?: string }) {
             Save up to <b>{biggest.percent}%</b> <span aria-hidden="true">ⓘ</span>
           </span>
           <small>
+            <ModelIcon modelId={biggest.model.id} size={15} inline />
             {biggest.model.name} · {biggest.preset.resolution && biggest.preset.resolution + ' · '}
             {biggest.low.label} vs {biggest.high.label}
           </small>
@@ -232,7 +237,7 @@ export function VariantLink({
           onClick();
         }}
       >
-        <ProviderIcon providerId={id.split('/')[0]!} size={17} />
+        <ModelIcon modelId={id} size={17} />
         <strong>{name.replace(/^MiniMax (?=H3)/, '')}</strong>
         <b>{start ? quoteLabel(start) : '—'}</b>
         <small>{start ? settingsLabel(start.preset) : 'See details'}</small>

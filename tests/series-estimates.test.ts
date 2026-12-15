@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { getSeries, modelSeries, planGeneration } from '@media-router/catalog';
+import { generationRequests } from '@media-router/docs/generation-request';
 import { seriesPriceModels } from '../apps/web/app/home-price-data';
 import {
   cheapest,
+  generationLimit,
   requestFor,
   seriesEstimates,
   savings,
@@ -42,6 +44,25 @@ describe('series quick estimates', () => {
       rate: { provider: 'replicate' },
       cost: 50000,
     });
+  });
+  it('produces matching authenticated generation requests without underfunding the selected route', () => {
+    const sample = cheapest(seriesPriceModels(['bytedance/seedance-2.5-flash'])[0]!)!;
+    const request = { ...requestFor(sample), maxCostMicros: generationLimit(sample)! };
+    expect(request.maxCostMicros).toBeGreaterThan(sample.cost);
+    const id = 'review-only-id';
+    const { prompt, curl } = generationRequests('https://gateway.example', request, id);
+    expect(JSON.parse(prompt.slice(prompt.indexOf('{')))).toEqual({
+      tool: 'generate',
+      arguments: { ...request, idempotencyKey: id },
+    });
+    expect(prompt).toContain('https://gateway.example/mcp ');
+    expect(curl).toContain("POST 'https://gateway.example/v1/generations'");
+    expect(curl).toContain('Authorization: Bearer ${OPENGEN_API_KEY:');
+    expect(curl).toContain('Idempotency-Key: ' + id);
+    expect(JSON.parse(curl.split("<<'JSON'\n")[1]!.split('\nJSON')[0]!)).toEqual(request);
+    const template = generationRequests('https://gateway.example', requestFor(sample), id);
+    expect(template.curl).toContain('"maxCostMicros": 0');
+    expect(template.prompt).toContain('get my approval');
   });
   it('retains fractional duration and image quality in the one-time exact-route handoff', () => {
     const image = cheapest(seriesPriceModels(['openai/gpt-image-2'])[0]!)!;
@@ -98,8 +119,12 @@ describe('series quick estimates', () => {
       for (const model of models) {
         const min = cheapest(model)!;
         const request = requestFor(min);
-        const candidate = planGeneration(request, { executableRouteIds: [request.routeId] })
-          .candidates[0]!;
+        const cap = generationLimit(min);
+        expect(cap, model.id).toBeGreaterThanOrEqual(min.cost);
+        const candidate = planGeneration(
+          { ...request, maxCostMicros: cap! },
+          { executableRouteIds: [request.routeId] },
+        ).candidates[0]!;
         expect(candidate.executable, model.id).toBe(true);
         if (unitLabel(model) === 'output second') expect(min.cost).toBe(min.rate.list);
         else expect(min.cost).toBe(candidate.estimatedCostMicros);

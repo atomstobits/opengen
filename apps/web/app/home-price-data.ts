@@ -1,4 +1,9 @@
-import { catalog, planGeneration, seriesHref } from '@media-router/catalog';
+import {
+  catalog,
+  estimateGenerationPricing,
+  planGeneration,
+  seriesHref,
+} from '@media-router/catalog';
 import { getGenerationDefinition } from '@media-router/contracts/generation';
 import { homePriceInput, type SampleSettings } from './home-price-input';
 import type { GenerateInput } from '@media-router/contracts';
@@ -54,12 +59,11 @@ export interface HomeRate {
   checked: string;
 }
 export interface HomePreset extends SampleSettings {
-  quotes: [rateIndex: number, estimate: number | null][];
+  quotes: [rateIndex: number, estimate: number | null, recommendedMaxCostMicros?: number | null][];
 }
 export interface HomeModel {
   id: string;
   name: string;
-  icon: string;
   href: string;
   operation: 'text-to-image' | 'text-to-video' | 'text-to-speech';
   unit: 'character-1k' | 'output-second' | 'image';
@@ -183,18 +187,24 @@ function buildSampleModels(ids: readonly string[], series: boolean) {
             : audio && unit === 'output-second'
               ? (display?.rate.usdMicros ?? null)
               : candidate.estimatedCostMicros;
+        if (!display && estimate === null) continue;
         const key = [route.id, resolution, setting.quality].join('|');
         const existing = indices.get(key);
-        if (existing !== undefined) {
-          quotes.push([existing, estimate]);
-          continue;
-        }
-        if (!display && estimate === null) continue;
+        const index = existing ?? rates.length;
+        // Limit the public generation sample to the planner's recommendation for
+        // this exact route. The displayed estimate can be lower, or a unit rate.
+        if (series && estimate !== null) {
+          const pinned = estimateGenerationPricing(
+            { modelId: id, operation, billing: 'managed', input, routeId: route.id },
+            { executableRouteIds: [route.id] },
+          );
+          quotes.push([index, estimate, pinned.recommendedMaxCostMicros]);
+        } else quotes.push([index, estimate]);
+        if (existing !== undefined) continue;
         const provider = providers.get(candidate.providerId) ?? candidate.providerId;
         const region = formatDisclosedRegion(candidate.endpointRegion);
         const source = display?.source ?? candidate.source;
         indices.set(key, rates.length);
-        quotes.push([rates.length, estimate]);
         rates.push({
           id: route.id,
           provider: candidate.providerId,
@@ -230,7 +240,6 @@ function buildSampleModels(ids: readonly string[], series: boolean) {
       result.push({
         id,
         name: id === 'bytedance/seedance-2.5' ? 'Seedance 2.5 Standard' : model.name,
-        icon: id.split('/')[0]!,
         href,
         operation,
         unit,

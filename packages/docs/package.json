@@ -5,7 +5,8 @@
   "type": "module",
   "license": "Apache-2.0",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./generation-request": "./src/generation-request.ts"
   },
   "dependencies": {
     "@media-router/catalog": "*",

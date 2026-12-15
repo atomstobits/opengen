@@ -247,15 +247,20 @@ export function CopyButton({
   label = 'Copy',
   className,
   onCopied,
+  onCopyStart,
+  disabled,
 }: {
   text: string;
   label?: string;
   className?: string;
   onCopied?: () => void;
+  onCopyStart?: () => void;
+  disabled?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
   async function copy() {
+    onCopyStart?.();
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
@@ -271,6 +276,7 @@ export function CopyButton({
       type="button"
       className={className ? `copy-button ${className}` : 'copy-button'}
       onClick={copy}
+      disabled={disabled}
       title={failed ? 'Select and copy the text manually' : label}
     >
       <Icon name={copied ? 'check' : 'copy'} size={15} />

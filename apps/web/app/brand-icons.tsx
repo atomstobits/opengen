@@ -121,6 +121,29 @@ export function ProviderIcon({
   );
 }
 
+// A model's mark follows its exact ID, independent of the serving route.
+export function ModelIcon({
+  modelId,
+  size = 20,
+  inline = false,
+}: {
+  modelId: string;
+  size?: number;
+  inline?: boolean;
+}) {
+  return (
+    <ProviderIcon
+      providerId={modelId.split('/')[0]!}
+      size={size}
+      style={
+        inline
+          ? { display: 'inline-block', verticalAlign: '-0.16em', marginInlineEnd: '0.4em' }
+          : undefined
+      }
+    />
+  );
+}
+
 // Model Context Protocol contributors, https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/favicon.svg
 // Original strokes without the favicon background, inheriting the foreground.
 export function McpIcon({ size = 18 }: { size?: number }) {

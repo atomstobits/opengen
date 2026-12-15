@@ -51,6 +51,10 @@ export function requestFor({ model, preset, rate }: Estimate) {
   };
 }
 
+export function generationLimit({ model, preset, rate }: Estimate) {
+  return preset.quotes.find(([i]) => model.rates[i]?.id === rate.id)?.[2] ?? null;
+}
+
 // Each preset is already ordered by the managed plan, with unquotable routes last.
 export function cheapest(model: HomeModel, presets = model.presets): Estimate | undefined {
   let best: Estimate | undefined;

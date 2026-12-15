@@ -1,21 +1,26 @@
 'use client';
 
 import { useState, useId, useRef, useEffect, type KeyboardEvent, type ReactNode } from 'react';
-import { ProviderIcon } from './brand-icons';
+import { ModelIcon } from './brand-icons';
 import { Icon } from './ui';
-import type { HomeModel } from './home-price-data';
 import styles from './home-price-comparison.module.css';
 
-export function ModelSelect({
+export function ModelSelect<T extends { id: string; name: string }>({
+  label = 'Model',
+  listLabel = 'Models',
+  disabled = false,
   describe,
   model,
   options,
   onChange,
 }: {
-  describe?: (item: HomeModel, selected: boolean, id: string) => ReactNode;
-  model: HomeModel;
-  options: HomeModel[];
-  onChange: (model: HomeModel) => void;
+  label?: string;
+  listLabel?: string;
+  disabled?: boolean;
+  describe?: (item: T, selected: boolean, id: string) => ReactNode;
+  model: T;
+  options: readonly T[];
+  onChange: (model: T) => void;
 }) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -23,7 +28,7 @@ export function ModelSelect({
   const typed = useRef({ text: '', time: 0 });
   const [active, setActive] = useState<number | null>(null);
   const expanded = active !== null;
-  const selected = options.indexOf(model);
+  const selected = options.findIndex((item) => item.id === model.id);
 
   useEffect(() => {
     if (!expanded) return;
@@ -117,23 +122,24 @@ export function ModelSelect({
         role="combobox"
         className={styles.field}
         ref={trigger}
-        aria-label="Model"
+        aria-label={label}
+        disabled={disabled}
         aria-expanded={expanded}
         aria-controls={id}
         aria-activedescendant={expanded ? id + '-' + active : undefined}
         onKeyDown={keyDown}
         onClick={() => setActive(expanded ? null : selected)}
       >
-        <ProviderIcon providerId={model.icon} />
+        <ModelIcon modelId={model.id} />
         <span>{model.name}</span>
-        <Icon name="chevron" size={16} />
+        {!disabled && <Icon name="chevron" size={16} />}
       </button>
       <div
         ref={list}
         id={id}
         popover="manual"
         role="listbox"
-        aria-label="Models"
+        aria-label={listLabel}
         className={styles.menu}
         data-priced={!!describe}
         onMouseDown={(e) => e.preventDefault()}
@@ -143,19 +149,19 @@ export function ModelSelect({
             key={item.id}
             role="option"
             id={id + '-' + i}
-            aria-label={describe ? item.name : undefined}
+            aria-label={item.name}
             aria-describedby={describe ? id + '-' + i + '-details' : undefined}
-            aria-selected={item === model}
+            aria-selected={i === selected}
             data-active={active === i}
             onClick={() => choose(i)}
           >
-            <ProviderIcon providerId={item.icon} />
+            <ModelIcon modelId={item.id} />
             {describe ? (
-              describe(item, item === model, id + '-' + i + '-details')
+              describe(item, i === selected, id + '-' + i + '-details')
             ) : (
               <>
                 <span>{item.name}</span>
-                {item === model && <Icon name="check" size={17} />}
+                {i === selected && <Icon name="check" size={17} />}
               </>
             )}
           </div>
