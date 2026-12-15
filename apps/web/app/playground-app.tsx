@@ -4,11 +4,13 @@ import { useMemo, useState } from 'react';
 import { catalog as defaultCatalog } from '@media-router/catalog/data';
 import { selectModelRoutes } from '@media-router/catalog/route-order';
 import type { Catalog, Operation } from '@media-router/contracts';
+import type { PlaygroundPromptPrefill } from './playground-prefill';
 import { Playground, type PlaygroundDraftTransfer } from './private-playground';
 
 export function PlaygroundApp({
   catalog = defaultCatalog,
   initialModelId,
+  initialSample,
   initialRouteId,
   initialOperation,
   initialRegion,
@@ -16,6 +18,7 @@ export function PlaygroundApp({
 }: {
   catalog?: Catalog;
   initialModelId?: string;
+  initialSample?: PlaygroundPromptPrefill;
   initialRouteId?: string;
   initialOperation?: Operation;
   initialRegion?: string;
@@ -27,6 +30,7 @@ export function PlaygroundApp({
     catalog.models[0]!;
   const [selection, setSelection] = useState({
     modelId: defaultModel.id,
+    sample: initialSample,
     routeId: initialRouteId,
     operation: initialOperation,
     region: initialRegion,
@@ -49,12 +53,14 @@ export function PlaygroundApp({
         model={model}
         routes={routes}
         initialRouteId={selection.routeId}
+        initialSample={selection.sample}
         initialOperation={selection.operation}
         initialRegion={selection.region}
         transferredDraft={transfer}
         onDraftTransferConsumed={() => setTransfer(undefined)}
         onSelectModel={(modelId) => {
           setSelection({
+            sample: undefined,
             modelId,
             routeId: undefined,
             operation: undefined,
@@ -65,6 +71,7 @@ export function PlaygroundApp({
         onModelDraft={(value) => {
           setTransfer(value);
           setSelection({
+            sample: undefined,
             modelId: value.draft.modelId,
             operation: value.draft.operation,
             routeId: value.draft.routeId,

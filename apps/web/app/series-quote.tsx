@@ -13,15 +13,17 @@ import { operationLabel } from '@media-router/contracts/route-helpers';
 import type { Operation } from '@media-router/contracts';
 import { ModelIcon, ProviderIcon, McpIcon } from './brand-icons';
 import { Icon } from './ui';
-import { useSelectedVariantParam, useSelectedOperationParam } from './series-query-sync';
-import { playgroundHref } from './links';
-import { writePlaygroundPrefill } from './playground-prefill';
+import {
+  SelectedVariantContext,
+  useSelectedVariantParam,
+  useSelectedOperationParam,
+} from './series-query-sync';
+import { samplePlaygroundHref } from './links';
 import { Field, ModelSelect } from './price-controls';
 import { formatRouteUnitPrice } from './route-pricing-comparison';
 import {
   cheapest,
   quoteLabel,
-  requestFor,
   savings,
   seriesEstimates,
   settingsLabel,
@@ -62,13 +64,18 @@ export function SeriesPricing({
   const queryOperation = useSelectedOperationParam();
   const [selection, setSelection] = useState<{
     modelId: string;
+    explicit: boolean;
     operation?: Operation;
     quote?: Estimate;
-  }>({ modelId: defaultId });
+  }>({ modelId: defaultId, explicit: false });
   const [diff, setDiff] = useState<Saving>();
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    setSelection({ modelId: queryId ?? defaultId, operation: queryOperation });
+    setSelection({
+      modelId: queryId ?? defaultId,
+      operation: queryOperation,
+      explicit: queryId !== undefined,
+    });
   }, [queryId, queryOperation, defaultId]);
   useEffect(() => {
     if (diff) dialog.current?.showModal();
@@ -76,6 +83,7 @@ export function SeriesPricing({
   const quote = selection.quote ?? prices.starts.get(selection.modelId);
   function choose(modelId: string, operation?: Operation, next?: Estimate) {
     setSelection({
+      explicit: true,
       modelId,
       operation,
       quote: next ?? (quote?.model.id === modelId ? quote : undefined),
@@ -92,7 +100,9 @@ export function SeriesPricing({
     <SeriesContext.Provider
       value={{ ...prices, models, ...selection, quote, choose, compare: setDiff }}
     >
-      {children}
+      <SelectedVariantContext.Provider value={selection.explicit ? selection.modelId : undefined}>
+        {children}
+      </SelectedVariantContext.Provider>
       <dialog
         ref={dialog}
         aria-labelledby="rate-comparison"
@@ -238,7 +248,7 @@ export function VariantLink({
         }}
       >
         <ModelIcon modelId={id} size={17} />
-        <strong>{name.replace(/^MiniMax (?=H3)/, '')}</strong>
+        <strong>{name}</strong>
         <b>{start ? quoteLabel(start) : '—'}</b>
         <small>{start ? settingsLabel(start.preset) : 'See details'}</small>
       </a>
@@ -260,25 +270,11 @@ export function VariantLink({
 }
 
 export function PlaygroundLink({ quote, children }: { quote: Estimate; children: ReactNode }) {
-  const { modelId, operation, routeId, input } = requestFor(quote);
+  const { model, rate, preset } = quote;
   return (
     <a
       className={styles.primary}
-      href={playgroundHref(modelId, routeId, operation)}
-      onClick={() =>
-        writePlaygroundPrefill({
-          modelId,
-          operation,
-          prompt: input.prompt,
-          settings: {
-            routeId,
-            resolution: input.resolution,
-            duration: quote.preset.duration,
-            audio: input.audio,
-            quality: quote.preset.quality,
-          },
-        })
-      }
+      href={samplePlaygroundHref(model.id, rate.id, model.operation, preset)}
     >
       {children}
       <Icon name="arrow" size={16} />

@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useContext, useState } from 'react';
 import { selectModelRoutes } from '@media-router/catalog/route-order';
 import { operationLabel, sortOperations } from '@media-router/contracts/route-helpers';
 import type { Catalog, Model, Operation } from '@media-router/contracts';
@@ -8,7 +8,7 @@ import { PlaygroundLink, useSeriesQuote } from './series-quote';
 import styles from './series-quote.module.css';
 import { ModelIcon, McpIcon } from './brand-icons';
 import { CopyForAgentButton } from './agent-copy-button';
-import { useSelectedVariantParam } from './series-query-sync';
+import { SelectedVariantContext } from './series-query-sync';
 import {
   CopyButton,
   hasCompletionSamples,
@@ -35,18 +35,15 @@ export type VariantCapabilitySummary = {
 export function SeriesProviders({
   catalog,
   models,
-  selectedVariant: initialSelectedVariant,
   capabilitiesByModel,
   agentPromptByModel,
 }: {
   catalog: Catalog;
   models: Model[];
-  selectedVariant?: string;
   capabilitiesByModel?: Record<string, VariantCapabilitySummary>;
   agentPromptByModel: Record<string, string>;
 }) {
-  const validModelIds = useMemo(() => models.map((model) => model.id), [models]);
-  const selectedVariant = useSelectedVariantParam(validModelIds, initialSelectedVariant);
+  const selectedVariant = useContext(SelectedVariantContext);
   const { quote, starts, choose } = useSeriesQuote();
   const metrics = useRouteMetrics();
   const [filter, setFilter] = useState<Operation | 'all'>('all');
@@ -57,10 +54,20 @@ export function SeriesProviders({
     model,
     routes: selectModelRoutes(model.id, catalog),
   }));
-  const routeIds = new Set(variants.flatMap(({ routes }) => routes.map((route) => route.id)));
-  const showCompletionControl = metrics.some(
-    (observation) => routeIds.has(observation.routeId) && hasCompletionSamples(observation),
-  );
+  const observed = new Map(metrics.filter(hasCompletionSamples).map((m) => [m.routeId, m]));
+  function visibleMetrics(operation: typeof filter) {
+    return variants.flatMap(({ routes }) =>
+      routes.flatMap((route) => {
+        const sample = observed.get(route.id);
+        return sample && (operation === 'all' || route.operations.includes(operation))
+          ? [sample]
+          : [];
+      }),
+    );
+  }
+  const samples = visibleMetrics(filter);
+  const canRank = samples.some((m) => m[`${percentile}CompletionMs`] != null);
+  const order = sort === 'latency' && !canRank ? 'official' : sort;
   return (
     <section className="series-providers" id="providers" aria-labelledby="providers-title">
       <div className="series-section-heading">
@@ -70,7 +77,15 @@ export function SeriesProviders({
             <select
               aria-label="Filter operations"
               value={filter}
-              onChange={(e) => setFilter(e.target.value as typeof filter)}
+              onChange={(e) => {
+                const next = e.target.value as typeof filter;
+                setFilter(next);
+                if (
+                  sort === 'latency' &&
+                  !visibleMetrics(next).some((m) => m[`${percentile}CompletionMs`] != null)
+                )
+                  setSort('official');
+              }}
             >
               <option value="all">All operations</option>
               {operations.map((op) => (
@@ -80,11 +95,16 @@ export function SeriesProviders({
               ))}
             </select>
           )}
-          {showCompletionControl && (
+          {samples.length > 0 && (
             <select
               aria-label="Completion percentile"
               value={percentile}
-              onChange={(e) => setPercentile(e.target.value as LatencyPercentile)}
+              onChange={(e) => {
+                const next = e.target.value as LatencyPercentile;
+                setPercentile(next);
+                if (sort === 'latency' && !samples.some((m) => m[`${next}CompletionMs`] != null))
+                  setSort('official');
+              }}
             >
               {['p50', 'p75', 'p90', 'p95', 'p99'].map((p) => (
                 <option key={p} value={p}>
@@ -95,14 +115,12 @@ export function SeriesProviders({
           )}
           <select
             aria-label="Provider order"
-            value={sort}
+            value={order}
             onChange={(e) => setSort(e.target.value as typeof sort)}
           >
             <option value="official">Official first</option>
             <option value="name">Name A–Z</option>
-            {showCompletionControl && (
-              <option value="latency">Fastest {percentile.toUpperCase()}</option>
-            )}
+            {canRank && <option value="latency">Fastest {percentile.toUpperCase()}</option>}
           </select>
         </div>
       </div>
@@ -120,7 +138,7 @@ export function SeriesProviders({
           const providerCount = new Set(
             routes.map((r) => catalog.deployments.find((d) => d.id === r.deploymentId)?.providerId),
           ).size;
-          const label = sample?.model.name ?? model.name;
+          const label = model.name;
           const tryLabel = (
             <>
               <span className={styles.tryMark}>
@@ -188,7 +206,7 @@ export function SeriesProviders({
                   metrics={metrics}
                   percentile={percentile}
                   feature={filter}
-                  order={sort}
+                  order={order}
                   tryHref={(routeId, operation) => playgroundHref(model.id, routeId, operation)}
                 />
               ) : (

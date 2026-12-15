@@ -200,7 +200,7 @@ export default async function ModelSeriesPage({ params }: Props) {
     agentPromptByModel[model.id] = defaultGuide.agentPrompt;
     connectVariants.push({
       id: model.id,
-      name: priceModels.find((item) => item.id === model.id)?.name ?? model.name,
+      name: model.name,
       operations: defaultGuide.operations,
     });
     for (const operation of defaultGuide.operations) {
@@ -367,10 +367,7 @@ export default async function ModelSeriesPage({ params }: Props) {
                   and technical success rates use this installation&apos;s observations. Missing
                   measurements remain unknown, and generation success is not provider uptime.
                 </p>
-                <SeriesWalkthroughCallout
-                  validModelIds={series.modelIds}
-                  firstFrameModelIds={firstFrameModelIds}
-                />
+                <SeriesWalkthroughCallout firstFrameModelIds={firstFrameModelIds} />
                 <div className="series-license-list">
                   {models.map((model) => (
                     <div key={model.id}>

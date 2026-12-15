@@ -1685,8 +1685,10 @@ export function ProviderTable({
         : (rank.get(a.deploymentId) ?? Infinity) - (rank.get(b.deploymentId) ?? Infinity),
     );
   }
-  const showCompletion = routes.some((route) => hasCompletionSamples(sampledRoutes.get(route.id)));
-  const showSuccessRate = routes.some(
+  const showCompletion = visibleRoutes.some((route) =>
+    hasCompletionSamples(sampledRoutes.get(route.id)),
+  );
+  const showSuccessRate = visibleRoutes.some(
     (route) => sampledRoutes.get(route.id)?.technicalSuccessRate != null,
   );
   const metricColumnCount = Number(showCompletion) + Number(showSuccessRate);

@@ -101,7 +101,7 @@ test('the model catalog filters discovery while model pages preserve every regio
   );
   await expect(card(page, 'alibaba/wan-3.0').getByTestId('card-savings')).toHaveCount(0);
   await card(page, 'alibaba/wan-3.0').getByRole('link', { name: 'Wan 3.0', exact: true }).click();
-  await expect(page).toHaveURL(/\/alibaba\/wan-3\.0$/);
+  await expect(page).toHaveURL(/\/alibaba\/wan-3\.0\?variant=alibaba%2Fwan-3\.0$/);
   const standard = page.locator('[data-testid="series-variant"][data-model-id="alibaba/wan-3.0"]');
   await expect(standard.locator('.route-table tbody tr')).toHaveCount(10);
   for (const region of [
@@ -153,12 +153,12 @@ test('catalog search and image filtering preserve the exact variant when opening
   await expect(sunburst.getByRole('heading', { level: 3 })).toHaveText('GPT Image 2.5 Sunburst');
   await expect(
     sunburst.getByRole('link', { name: 'Compare providers', exact: true }),
-  ).toHaveAttribute('href', '/openai/gpt-image-2.5');
+  ).toHaveAttribute('href', '/openai/gpt-image-2.5?variant=openai%2Fgpt-image-2.5-sunburst');
   const sunburst26 = card(page, 'openai/gpt-image-2.6-sunburst');
   await expect(sunburst26.getByRole('heading', { level: 3 })).toHaveText('GPT Image 2.6 Sunburst');
   await expect(
     sunburst26.getByRole('link', { name: 'Compare providers', exact: true }),
-  ).toHaveAttribute('href', '/openai/gpt-image-2.6');
+  ).toHaveAttribute('href', '/openai/gpt-image-2.6?variant=openai%2Fgpt-image-2.6-sunburst');
 });
 
 test('the separate playground displays published route pricing and preserves a selected regional pin', async ({
@@ -344,7 +344,7 @@ test('catalog HTML is crawlable and legacy playground links preserve intent whil
   expect(
     new Set([...html.matchAll(/data-model-id="([^"]+)"/g)].map((match) => match[1])).size,
   ).toBe(catalog.models.length);
-  expect(html).toContain('href="/bytedance/seedance-2.5"');
+  expect(html).toContain('href="/bytedance/seedance-2.5?variant=bytedance%2Fseedance-2.5"');
   expect(html).toContain('href="/minimax/h3?variant=minimax%2Fh3-max"');
   await page.goto('/models');
   await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href', /\/models$/);

@@ -4,8 +4,7 @@ import { useState, useRef } from 'react';
 import { McpIcon, ProviderIcon } from './brand-icons';
 import { CopyButton, Icon } from './ui';
 import { usePublicOrigin } from './public-origin';
-import { playgroundHref } from './links';
-import { writePlaygroundPrefill } from './playground-prefill';
+import { samplePlaygroundHref } from './links';
 import { formatUsdMicros } from './route-pricing-comparison';
 import { homePriceInput } from './home-price-input';
 import type { HomeModel, HomeRate } from './home-price-data';
@@ -279,20 +278,7 @@ export function HomePriceComparison({ models }: { models: HomeModel[] }) {
           ) : (
             <a
               className={styles.try}
-              href={playgroundHref(modelId, rate.id, operation)}
-              onClick={() =>
-                writePlaygroundPrefill({
-                  modelId,
-                  operation,
-                  prompt: input.prompt,
-                  settings: {
-                    routeId: rate.id,
-                    resolution: input.resolution,
-                    duration: preset.duration,
-                    audio: input.audio,
-                  },
-                })
-              }
+              href={samplePlaygroundHref(modelId, rate.id, operation, preset)}
             >
               Try in Playground <Icon name="arrow" size={17} />
             </a>

@@ -5,8 +5,9 @@ import {
   seriesHref,
 } from '@media-router/catalog';
 import { getGenerationDefinition } from '@media-router/contracts/generation';
-import { homePriceInput, type SampleSettings } from './home-price-input';
-import type { GenerateInput } from '@media-router/contracts';
+import { homePriceInput, priceSampleId, type SampleSettings } from './home-price-input';
+import type { GenerateInput, Operation } from '@media-router/contracts';
+import type { PlaygroundPromptPrefill } from './playground-prefill';
 import { formatDisclosedRegion } from './route-identity';
 import { resolveDisplayedRouteRate } from './route-pricing-comparison';
 
@@ -84,7 +85,39 @@ export function seriesPriceModels(ids: readonly string[]): HomeModel[] {
   return buildSampleModels(ids, true);
 }
 
-function buildSampleModels(ids: readonly string[], series: boolean) {
+// Resolve only presets that this exact operation and regional route can quote.
+// A URL can select a public sample but cannot supply arbitrary Playground inputs.
+export function resolvePriceSample(
+  modelId: string,
+  operation: Operation,
+  routeId: string,
+  sampleId: string,
+): PlaygroundPromptPrefill | undefined {
+  const [model] = buildSampleModels([modelId], true, sampleId);
+  const preset = model?.presets[0];
+  if (
+    !model ||
+    model.operation !== operation ||
+    !preset ||
+    !preset.quotes.some(([i, price]) => model.rates[i]?.id === routeId && price !== null)
+  )
+    return;
+  const input = homePriceInput(model.sample, preset);
+  return {
+    modelId,
+    operation,
+    prompt: input.prompt,
+    settings: {
+      routeId,
+      resolution: input.resolution,
+      duration: preset.duration,
+      audio: input.audio,
+      quality: input.quality,
+    },
+  };
+}
+
+function buildSampleModels(ids: readonly string[], series: boolean, sampleId?: string) {
   const result: HomeModel[] = [];
   for (const id of ids) {
     const model = catalog.models.find((m) => m.id === id);
@@ -168,6 +201,7 @@ function buildSampleModels(ids: readonly string[], series: boolean) {
     // Send rate metadata once per route and resolution, even for multiple text lengths.
     const indices = new Map<string, number>();
     for (const setting of settings) {
+      if (sampleId !== undefined && priceSampleId(setting) !== sampleId) continue;
       const resolution = setting.resolution ?? '';
       const input = homePriceInput(sample, setting);
       const plan = planGeneration(
@@ -193,7 +227,7 @@ function buildSampleModels(ids: readonly string[], series: boolean) {
         const index = existing ?? rates.length;
         // Limit the public generation sample to the planner's recommendation for
         // this exact route. The displayed estimate can be lower, or a unit rate.
-        if (series && estimate !== null) {
+        if (series && sampleId === undefined && estimate !== null) {
           const pinned = estimateGenerationPricing(
             { modelId: id, operation, billing: 'managed', input, routeId: route.id },
             { executableRouteIds: [route.id] },
@@ -239,7 +273,7 @@ function buildSampleModels(ids: readonly string[], series: boolean) {
     if (presets.length)
       result.push({
         id,
-        name: id === 'bytedance/seedance-2.5' ? 'Seedance 2.5 Standard' : model.name,
+        name: model.name,
         href,
         operation,
         unit,

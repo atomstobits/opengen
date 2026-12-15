@@ -1,9 +1,12 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useState } from 'react';
 import { canonicalModelId, operationOrder } from '@media-router/contracts/route-helpers';
 import type { Operation } from '@media-router/contracts';
 import { buildLoginHref, useHeaderSession } from './header-session';
+
+// Undefined means the page is showing the automatic family default.
+export const SelectedVariantContext = createContext<string | undefined>(undefined);
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
@@ -19,18 +22,26 @@ export function useSelectedVariantParam(
 
   useIsomorphicLayoutEffect(() => {
     if (initialVariant !== undefined || typeof window === 'undefined') return;
+    let lastSearch: string | undefined;
     const sync = () => {
-      const raw = new URLSearchParams(window.location.search).get('variant')?.trim();
-      if (!raw) {
-        setSelectedVariant(undefined);
-        return;
-      }
-      const canonical = canonicalModelId(raw);
-      setSelectedVariant(validModelIds.includes(canonical) ? canonical : undefined);
+      const { hash, search } = window.location;
+      // Existing links in the operation guides use a section anchor.
+      const anchored = validModelIds.find((id) => hash === '#variant-' + id.replaceAll('/', '-'));
+      if (!anchored && lastSearch === search) return;
+      lastSearch = search;
+      const raw = new URLSearchParams(search).get('variant')?.trim();
+      const canonical = raw ? canonicalModelId(raw) : undefined;
+      setSelectedVariant(
+        anchored ?? (canonical && validModelIds.includes(canonical) ? canonical : undefined),
+      );
     };
     sync();
     window.addEventListener('popstate', sync);
-    return () => window.removeEventListener('popstate', sync);
+    window.addEventListener('hashchange', sync);
+    return () => {
+      window.removeEventListener('popstate', sync);
+      window.removeEventListener('hashchange', sync);
+    };
   }, [initialVariant, validModelIds]);
 
   return selectedVariant;
@@ -83,15 +94,14 @@ export function SeriesSignup() {
 }
 
 export function SeriesWalkthroughCallout({
-  validModelIds,
   firstFrameModelIds,
   selectedVariant: initialVariant,
 }: {
-  validModelIds: readonly string[];
   firstFrameModelIds: readonly string[];
   selectedVariant?: string;
 }) {
-  const selectedVariant = useSelectedVariantParam(validModelIds, initialVariant);
+  const liveSelection = useContext(SelectedVariantContext);
+  const selectedVariant = liveSelection ?? initialVariant;
   const visible = selectedVariant
     ? firstFrameModelIds.includes(selectedVariant)
     : firstFrameModelIds.length > 0;

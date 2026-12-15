@@ -27,3 +27,8 @@ export function homePriceInput(
     ...(quality ? { quality } : {}),
   };
 }
+
+// A stable public preset reference, never the prompt, credentials or a draft.
+export function priceSampleId({ resolution, duration, quality, characters }: SampleSettings) {
+  return ['v1', resolution, duration, quality, characters].join(':');
+}
