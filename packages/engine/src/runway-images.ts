@@ -169,7 +169,11 @@ export function runwayImageFields(
   const model = context.route.upstreamModelId;
   const editFields: (keyof GenerationArguments)[] =
     context.input.operation === 'image-edit' ? ['references'] : [];
-  if (model === 'gpt_image_2_5_sunburst' || model === 'gpt_image_2_5_flare' || model === 'gpt_image_2') {
+  if (
+    model === 'gpt_image_2_5_sunburst' ||
+    model === 'gpt_image_2_5_flare' ||
+    model === 'gpt_image_2'
+  ) {
     return ['prompt', 'resolution', 'aspectRatio', 'quality', 'background', 'count', ...editFields];
   }
   if (model === 'nano_banana_2.1') {
@@ -178,7 +182,15 @@ export function runwayImageFields(
   if (model === 'grok_imagine_image_2') {
     return ['prompt', 'resolution', 'aspectRatio', 'quality', 'count', ...editFields];
   }
-  return ['prompt', 'resolution', 'aspectRatio', 'outputFormat', 'grounding', 'count', ...editFields];
+  return [
+    'prompt',
+    'resolution',
+    'aspectRatio',
+    'outputFormat',
+    'grounding',
+    'count',
+    ...editFields,
+  ];
 }
 
 export function runwayImageInput(
@@ -203,8 +215,13 @@ export function runwayImageInput(
     return { error: 'Text-to-image does not accept reference images.' };
   }
 
-  if (model === 'gpt_image_2_5_sunburst' || model === 'gpt_image_2_5_flare' || model === 'gpt_image_2') {
-    if (prompt.length > 32_000) return { error: `Runway ${model} prompt exceeds 32,000 characters.` };
+  if (
+    model === 'gpt_image_2_5_sunburst' ||
+    model === 'gpt_image_2_5_flare' ||
+    model === 'gpt_image_2'
+  ) {
+    if (prompt.length > 32_000)
+      return { error: `Runway ${model} prompt exceeds 32,000 characters.` };
     const count = args.count ?? 1;
     if (!Number.isInteger(count) || count < 1 || count > 10) {
       return { error: `Runway ${model} outputCount must be 1–10.` };
@@ -227,7 +244,10 @@ export function runwayImageInput(
       return { error: `Runway ${model} supports 1K, 2K, and 4K resolution.` };
     }
     let ratio: string;
-    if (args.aspectRatio === 'auto' || (input.operation === 'image-edit' && args.aspectRatio === 'source')) {
+    if (
+      args.aspectRatio === 'auto' ||
+      (input.operation === 'image-edit' && args.aspectRatio === 'source')
+    ) {
       ratio = 'auto';
     } else {
       const mapped = GPT_IMAGE_RATIOS[tier][args.aspectRatio ?? '1:1'];
@@ -250,7 +270,8 @@ export function runwayImageInput(
   }
 
   if (model === 'nano_banana_2.1') {
-    if (prompt.length > 45_000) return { error: 'Runway nano_banana_2.1 prompt exceeds 45,000 characters.' };
+    if (prompt.length > 45_000)
+      return { error: 'Runway nano_banana_2.1 prompt exceeds 45,000 characters.' };
     const count = args.count ?? 1;
     if (!Number.isInteger(count) || count < 1 || count > 4) {
       return { error: 'Runway nano_banana_2.1 outputCount must be 1–4.' };
@@ -305,7 +326,10 @@ export function runwayImageInput(
       return { error: 'Runway grok_imagine_image_2 supports 1K and 2K resolution.' };
     }
     let ratio: string;
-    if (args.aspectRatio === 'auto' || (input.operation === 'image-edit' && args.aspectRatio === 'source')) {
+    if (
+      args.aspectRatio === 'auto' ||
+      (input.operation === 'image-edit' && args.aspectRatio === 'source')
+    ) {
       ratio = tier === '2K' ? 'auto_2k' : 'auto_1k';
     } else {
       const mapped = GROK_IMAGE_2_RATIOS[tier][args.aspectRatio ?? '1:1'];
@@ -326,7 +350,8 @@ export function runwayImageInput(
   }
 
   // seedream5_pro
-  if (prompt.length > 4_000) return { error: 'Runway seedream5_pro prompt exceeds 4,000 characters.' };
+  if (prompt.length > 4_000)
+    return { error: 'Runway seedream5_pro prompt exceeds 4,000 characters.' };
   const count = args.count ?? 1;
   if (!Number.isInteger(count) || count < 1 || count > 4) {
     return { error: 'Runway seedream5_pro outputCount must be 1–4.' };
@@ -342,7 +367,10 @@ export function runwayImageInput(
     return { error: 'Runway seedream5_pro supports 1K and 2K resolution.' };
   }
   let ratio: string;
-  if (args.aspectRatio === 'auto' || (input.operation === 'image-edit' && args.aspectRatio === 'source')) {
+  if (
+    args.aspectRatio === 'auto' ||
+    (input.operation === 'image-edit' && args.aspectRatio === 'source')
+  ) {
     ratio = tier === '2K' ? 'auto_2k' : 'auto_1k';
   } else {
     const mapped = SEEDREAM5_PRO_RATIOS[tier][args.aspectRatio ?? '1:1'];

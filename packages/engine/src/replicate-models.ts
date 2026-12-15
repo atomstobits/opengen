@@ -339,7 +339,8 @@ export function replicateExtendedInput(
   const upstream = resolveRouteUpstreamModelId(context.route, context.input.operation);
   if (!EXTENDED_MODELS.has(upstream)) return null;
   const { input, deployment } = context;
-  if (deployment.id !== 'replicate-undisclosed') return { error: 'Unsupported Replicate deployment.' };
+  if (deployment.id !== 'replicate-undisclosed')
+    return { error: 'Unsupported Replicate deployment.' };
   const args = input.input;
   const op: Operation = input.operation;
   const issue = adapterInputIssue(context, replicateExtendedFields(context));
@@ -356,10 +357,13 @@ export function replicateExtendedInput(
 
   // Utility: BRIA Remove Background
   if (upstream === 'bria/remove-background') {
-    if (op !== 'background-remove') return { error: 'bria/remove-background supports background-remove only.' };
-    if (referenceTypeIssue(input, ['image'])) return { error: 'bria/remove-background requires an image reference.' };
+    if (op !== 'background-remove')
+      return { error: 'bria/remove-background supports background-remove only.' };
+    if (referenceTypeIssue(input, ['image']))
+      return { error: 'bria/remove-background requires an image reference.' };
     const refs = referenceUrls(input, 'image');
-    if (refs.length !== 1) return { error: 'bria/remove-background requires exactly one source image.' };
+    if (refs.length !== 1)
+      return { error: 'bria/remove-background requires exactly one source image.' };
     if (args.outputFormat !== undefined && args.outputFormat !== 'png') {
       return { error: 'bria/remove-background outputs PNG.' };
     }
@@ -381,9 +385,11 @@ export function replicateExtendedInput(
     if (op !== 'text-to-image' && op !== 'image-edit') {
       return { error: `Replicate ${upstream} supports text-to-image and image-edit.` };
     }
-    if (referenceTypeIssue(input, ['image'])) return { error: 'Only image references are supported.' };
+    if (referenceTypeIssue(input, ['image']))
+      return { error: 'Only image references are supported.' };
     const refs = referenceUrls(input, 'image');
-    if (op === 'text-to-image' && refs.length > 0) return { error: 'Text-to-image does not accept references.' };
+    if (op === 'text-to-image' && refs.length > 0)
+      return { error: 'Text-to-image does not accept references.' };
     if (op === 'image-edit' && (refs.length < 1 || refs.length > 16)) {
       return { error: `Replicate ${upstream} editing requires 1–16 image references.` };
     }
@@ -412,10 +418,13 @@ export function replicateExtendedInput(
       return { error: 'Output compression requires JPEG or WebP.' };
     }
     if (args.aspectRatio === 'source') {
-      return { error: `Replicate ${upstream} does not support source aspect ratio; specify an explicit ratio or auto.` };
+      return {
+        error: `Replicate ${upstream} does not support source aspect ratio; specify an explicit ratio or auto.`,
+      };
     }
     const aspectRatio = mapGptAspectRatio(args);
-    if (!aspectRatio) return { error: `Unsupported Replicate ${upstream} dimensions or aspect ratio.` };
+    if (!aspectRatio)
+      return { error: `Unsupported Replicate ${upstream} dimensions or aspect ratio.` };
     return {
       body: {
         prompt,
@@ -424,7 +433,9 @@ export function replicateExtendedInput(
         aspect_ratio: aspectRatio,
         output_format: format,
         number_of_images: count,
-        ...(args.outputCompression !== undefined ? { output_compression: args.outputCompression } : {}),
+        ...(args.outputCompression !== undefined
+          ? { output_compression: args.outputCompression }
+          : {}),
         ...(refs.length ? { input_images: refs } : {}),
       },
     };
@@ -439,19 +450,25 @@ export function replicateExtendedInput(
     if (op !== 'text-to-image' && op !== 'image-edit') {
       return { error: 'Replicate google/nano-banana-2.1 supports text-to-image and image-edit.' };
     }
-    if (referenceTypeIssue(input, ['image'])) return { error: 'Only image references are supported.' };
+    if (referenceTypeIssue(input, ['image']))
+      return { error: 'Only image references are supported.' };
     const refs = referenceUrls(input, 'image');
-    if (op === 'text-to-image' && refs.length > 0) return { error: 'Text-to-image does not accept references.' };
+    if (op === 'text-to-image' && refs.length > 0)
+      return { error: 'Text-to-image does not accept references.' };
     if (op === 'image-edit' && (refs.length < 1 || refs.length > 16)) {
       return { error: 'Replicate google/nano-banana-2.1 editing requires 1–16 image references.' };
     }
     const res = (args.resolution ?? '1K').toUpperCase();
-    if (!['1K', '2K', '4K'].includes(res)) return { error: 'Nano Banana 2.1 supports 1K, 2K, and 4K.' };
+    if (!['1K', '2K', '4K'].includes(res))
+      return { error: 'Nano Banana 2.1 supports 1K, 2K, and 4K.' };
     if (args.outputFormat !== undefined && !['png', 'jpeg'].includes(args.outputFormat)) {
       return { error: 'Replicate google/nano-banana-2.1 supports PNG and JPEG output.' };
     }
     let ratio: string;
-    if (args.aspectRatio === 'source' || (op === 'image-edit' && (!args.aspectRatio || args.aspectRatio === 'auto'))) {
+    if (
+      args.aspectRatio === 'source' ||
+      (op === 'image-edit' && (!args.aspectRatio || args.aspectRatio === 'auto'))
+    ) {
       ratio = 'match_input_image';
     } else if (!args.aspectRatio || args.aspectRatio === 'auto') {
       ratio = '1:1';
@@ -477,11 +494,15 @@ export function replicateExtendedInput(
     if (op !== 'text-to-image' && op !== 'image-edit') {
       return { error: 'Replicate xai/grok-imagine-image-2 supports text-to-image and image-edit.' };
     }
-    if (referenceTypeIssue(input, ['image'])) return { error: 'Only image references are supported.' };
+    if (referenceTypeIssue(input, ['image']))
+      return { error: 'Only image references are supported.' };
     const refs = referenceUrls(input, 'image');
-    if (op === 'text-to-image' && refs.length > 0) return { error: 'Text-to-image does not accept references.' };
+    if (op === 'text-to-image' && refs.length > 0)
+      return { error: 'Text-to-image does not accept references.' };
     if (op === 'image-edit' && refs.length !== 1) {
-      return { error: 'Replicate xai/grok-imagine-image-2 image editing accepts exactly one input image.' };
+      return {
+        error: 'Replicate xai/grok-imagine-image-2 image editing accepts exactly one input image.',
+      };
     }
     const res = (args.resolution ?? '1K').toLowerCase();
     if (res !== '1k' && res !== '2k') return { error: 'Grok Imagine Image 2 supports 1K and 2K.' };
@@ -511,17 +532,23 @@ export function replicateExtendedInput(
     if (op !== 'text-to-image' && op !== 'image-edit') {
       return { error: 'Replicate alibaba/qwen-image-3-pro supports text-to-image and image-edit.' };
     }
-    if (referenceTypeIssue(input, ['image'])) return { error: 'Only image references are supported.' };
+    if (referenceTypeIssue(input, ['image']))
+      return { error: 'Only image references are supported.' };
     const refs = referenceUrls(input, 'image');
-    if (op === 'text-to-image' && refs.length > 0) return { error: 'Text-to-image does not accept references.' };
+    if (op === 'text-to-image' && refs.length > 0)
+      return { error: 'Text-to-image does not accept references.' };
     if (op === 'image-edit' && refs.length !== 1) {
-      return { error: 'Replicate alibaba/qwen-image-3-pro editing accepts exactly one input image.' };
+      return {
+        error: 'Replicate alibaba/qwen-image-3-pro editing accepts exactly one input image.',
+      };
     }
     const res = (args.resolution ?? '1K').toUpperCase();
     if (res !== '1K' && res !== '2K') return { error: 'Qwen Image 3.0 Pro supports 1K and 2K.' };
     const matchInput =
-      op === 'image-edit' && (!args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto');
-    const ratio = matchInput || !args.aspectRatio || args.aspectRatio === 'auto' ? '1:1' : args.aspectRatio;
+      op === 'image-edit' &&
+      (!args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto');
+    const ratio =
+      matchInput || !args.aspectRatio || args.aspectRatio === 'auto' ? '1:1' : args.aspectRatio;
     if (!matchInput && !qwen3ProRatios.has(ratio)) {
       return { error: 'Unsupported Replicate alibaba/qwen-image-3-pro aspect ratio.' };
     }
@@ -549,19 +576,25 @@ export function replicateExtendedInput(
     return { error: `Replicate ${upstream} returns MP4 video.` };
   }
   if (input.previousJobId) {
-    return { error: `Replicate ${upstream} requires explicit media inputs rather than previousJobId.` };
+    return {
+      error: `Replicate ${upstream} requires explicit media inputs rather than previousJobId.`,
+    };
   }
 
   // Video 1: Seedance 2.0 / Fast / Mini
   if (SEEDANCE2_MODELS.has(upstream)) {
     if (!['text-to-video', 'image-to-video', 'reference-to-video'].includes(op)) {
-      return { error: `Replicate ${upstream} supports text-to-video, image-to-video, and reference-to-video.` };
+      return {
+        error: `Replicate ${upstream} supports text-to-video, image-to-video, and reference-to-video.`,
+      };
     }
     const refIssue = referenceTypeIssue(input, ['image', 'video', 'audio']);
     if (refIssue) return { error: refIssue };
     const res = (args.resolution ?? '720p').toLowerCase();
-    const allowedRes = upstream === 'bytedance/seedance-2.0' ? ['480p', '720p', '1080p', '4k'] : ['480p', '720p'];
-    if (!allowedRes.includes(res)) return { error: `Unsupported Replicate ${upstream} resolution.` };
+    const allowedRes =
+      upstream === 'bytedance/seedance-2.0' ? ['480p', '720p', '1080p', '4k'] : ['480p', '720p'];
+    if (!allowedRes.includes(res))
+      return { error: `Unsupported Replicate ${upstream} resolution.` };
     if (
       args.duration !== undefined &&
       args.duration !== 'auto' &&
@@ -586,13 +619,24 @@ export function replicateExtendedInput(
     const videoRefs = referenceUrls(input, 'video');
     const audioRefs = referenceUrls(input, 'audio');
     if (op === 'reference-to-video') {
-      if (!args.references?.length) return { error: `Replicate ${upstream} reference-to-video requires references.` };
-      if (imageRefs.length > 9 || videoRefs.length > 3 || audioRefs.length > 3 || args.references.length > 12) {
-        return { error: `Replicate ${upstream} supports at most 9 images, 3 videos, and 3 audio clips (12 total).` };
+      if (!args.references?.length)
+        return { error: `Replicate ${upstream} reference-to-video requires references.` };
+      if (
+        imageRefs.length > 9 ||
+        videoRefs.length > 3 ||
+        audioRefs.length > 3 ||
+        args.references.length > 12
+      ) {
+        return {
+          error: `Replicate ${upstream} supports at most 9 images, 3 videos, and 3 audio clips (12 total).`,
+        };
       }
     }
     const aspectRatio =
-      op === 'image-to-video' || !args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto'
+      op === 'image-to-video' ||
+      !args.aspectRatio ||
+      args.aspectRatio === 'source' ||
+      args.aspectRatio === 'auto'
         ? 'adaptive'
         : args.aspectRatio;
     return {
@@ -623,21 +667,33 @@ export function replicateExtendedInput(
   // Video 2: Kling 4.0
   if (upstream === 'kwaivgi/kling-v4.0') {
     if (!['text-to-video', 'image-to-video', 'reference-to-video'].includes(op)) {
-      return { error: 'Replicate kwaivgi/kling-v4.0 supports text-to-video, image-to-video, and reference-to-video.' };
+      return {
+        error:
+          'Replicate kwaivgi/kling-v4.0 supports text-to-video, image-to-video, and reference-to-video.',
+      };
     }
     if (args.audio === false) return { error: 'Kling 4.0 native audio cannot be disabled.' };
     const res = (args.resolution ?? '1080p').toLowerCase();
-    if (res !== '720p' && res !== '1080p') return { error: 'Replicate Kling 4.0 supports 720p and 1080p.' };
-    if (!Number.isInteger(args.duration) || numericDuration(input) < 3 || numericDuration(input) > 30) {
-      return { error: 'Replicate Kling 4.0 requires an integer duration from 3 through 30 seconds.' };
+    if (res !== '720p' && res !== '1080p')
+      return { error: 'Replicate Kling 4.0 supports 720p and 1080p.' };
+    if (
+      !Number.isInteger(args.duration) ||
+      numericDuration(input) < 3 ||
+      numericDuration(input) > 30
+    ) {
+      return {
+        error: 'Replicate Kling 4.0 requires an integer duration from 3 through 30 seconds.',
+      };
     }
     const aspectRatio =
       !args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto'
         ? '16:9'
         : args.aspectRatio;
-    if (!kling4Ratios.has(aspectRatio)) return { error: 'Unsupported Replicate Kling 4.0 aspect ratio.' };
+    if (!kling4Ratios.has(aspectRatio))
+      return { error: 'Unsupported Replicate Kling 4.0 aspect ratio.' };
     if (op === 'image-to-video') {
-      if (!args.firstFrame) return { error: 'Replicate Kling 4.0 image-to-video requires firstFrame.' };
+      if (!args.firstFrame)
+        return { error: 'Replicate Kling 4.0 image-to-video requires firstFrame.' };
       const middle = (args.keyframes ?? []).map((kf) => assetReferenceUrl(kf.image));
       return {
         body: {
@@ -652,12 +708,16 @@ export function replicateExtendedInput(
     }
     if (op === 'reference-to-video') {
       const refIssue = referenceTypeIssue(input, ['image', 'video']);
-      if (refIssue) return { error: 'Replicate Kling 4.0 supports image and video references only.' };
+      if (refIssue)
+        return { error: 'Replicate Kling 4.0 supports image and video references only.' };
       const imageRefs = referenceUrls(input, 'image');
       const videoRefs = referenceUrls(input, 'video');
-      if (!args.references?.length) return { error: 'Replicate Kling 4.0 reference-to-video requires references.' };
+      if (!args.references?.length)
+        return { error: 'Replicate Kling 4.0 reference-to-video requires references.' };
       if (imageRefs.length > 10 || videoRefs.length > 4) {
-        return { error: 'Replicate Kling 4.0 supports at most 10 reference images and 4 reference videos.' };
+        return {
+          error: 'Replicate Kling 4.0 supports at most 10 reference images and 4 reference videos.',
+        };
       }
       return {
         body: {
@@ -670,7 +730,9 @@ export function replicateExtendedInput(
         },
       };
     }
-    return { body: { prompt, duration: args.duration, resolution: res, aspect_ratio: aspectRatio } };
+    return {
+      body: { prompt, duration: args.duration, resolution: res, aspect_ratio: aspectRatio },
+    };
   }
 
   // Video 3: Alibaba Wan 3 / Wan 3 Prime
@@ -678,11 +740,19 @@ export function replicateExtendedInput(
     if (op !== 'text-to-video' && op !== 'image-to-video') {
       return { error: `Replicate ${upstream} supports text-to-video and image-to-video.` };
     }
-    if (args.audio === false) return { error: `Replicate ${upstream} does not expose an audio-off control.` };
+    if (args.audio === false)
+      return { error: `Replicate ${upstream} does not expose an audio-off control.` };
     const res = (args.resolution ?? '1080p').toLowerCase();
-    if (!['480p', '720p', '1080p'].includes(res)) return { error: `Replicate ${upstream} supports 480p, 720p, and 1080p.` };
-    if (!Number.isInteger(args.duration) || numericDuration(input) < 2 || numericDuration(input) > 30) {
-      return { error: `Replicate ${upstream} requires an integer duration from 2 through 30 seconds.` };
+    if (!['480p', '720p', '1080p'].includes(res))
+      return { error: `Replicate ${upstream} supports 480p, 720p, and 1080p.` };
+    if (
+      !Number.isInteger(args.duration) ||
+      numericDuration(input) < 2 ||
+      numericDuration(input) > 30
+    ) {
+      return {
+        error: `Replicate ${upstream} requires an integer duration from 2 through 30 seconds.`,
+      };
     }
     if (op === 'image-to-video' && !args.firstFrame) {
       return { error: `Replicate ${upstream} image-to-video requires firstFrame.` };
@@ -717,9 +787,12 @@ export function replicateExtendedInput(
   // Video 4: MiniMax H3 / H3 Highspeed / H3 Lite
   if (MINIMAX_H3_MODELS.has(upstream)) {
     if (!['text-to-video', 'image-to-video', 'reference-to-video'].includes(op)) {
-      return { error: `Replicate ${upstream} supports text-to-video, image-to-video, and reference-to-video.` };
+      return {
+        error: `Replicate ${upstream} supports text-to-video, image-to-video, and reference-to-video.`,
+      };
     }
-    if (args.audio === false) return { error: `Replicate ${upstream} native audio cannot be disabled.` };
+    if (args.audio === false)
+      return { error: `Replicate ${upstream} native audio cannot be disabled.` };
     const resUpper = (args.resolution ?? '768p').toUpperCase();
     const allowedRes =
       upstream === 'minimax/h3'
@@ -727,9 +800,16 @@ export function replicateExtendedInput(
         : upstream === 'minimax/h3-highspeed'
           ? ['768P']
           : ['480P', '768P'];
-    if (!allowedRes.includes(resUpper)) return { error: `Unsupported Replicate ${upstream} resolution.` };
-    if (!Number.isInteger(args.duration) || numericDuration(input) < 4 || numericDuration(input) > 15) {
-      return { error: `Replicate ${upstream} requires an integer duration from 4 through 15 seconds.` };
+    if (!allowedRes.includes(resUpper))
+      return { error: `Unsupported Replicate ${upstream} resolution.` };
+    if (
+      !Number.isInteger(args.duration) ||
+      numericDuration(input) < 4 ||
+      numericDuration(input) > 15
+    ) {
+      return {
+        error: `Replicate ${upstream} requires an integer duration from 4 through 15 seconds.`,
+      };
     }
     const supportsAdaptive = upstream !== 'minimax/h3-lite';
     const ratio =
@@ -748,7 +828,8 @@ export function replicateExtendedInput(
       ...(upstream !== 'minimax/h3-highspeed' ? { resolution: resUpper } : {}),
     };
     if (op === 'image-to-video') {
-      if (!args.firstFrame) return { error: `Replicate ${upstream} image-to-video requires firstFrame.` };
+      if (!args.firstFrame)
+        return { error: `Replicate ${upstream} image-to-video requires firstFrame.` };
       return {
         body: {
           ...common,
@@ -763,9 +844,12 @@ export function replicateExtendedInput(
       const imageRefs = referenceUrls(input, 'image');
       const videoRefs = referenceUrls(input, 'video');
       const audioRefs = referenceUrls(input, 'audio');
-      if (!args.references?.length) return { error: `Replicate ${upstream} reference-to-video requires references.` };
+      if (!args.references?.length)
+        return { error: `Replicate ${upstream} reference-to-video requires references.` };
       if (imageRefs.length > 9 || videoRefs.length > 3 || audioRefs.length > 3) {
-        return { error: `Replicate ${upstream} supports at most 9 images, 3 videos, and 3 audio clips.` };
+        return {
+          error: `Replicate ${upstream} supports at most 9 images, 3 videos, and 3 audio clips.`,
+        };
       }
       return {
         body: {
@@ -784,7 +868,8 @@ export function replicateExtendedInput(
     if (!['text-to-video', 'image-to-video', 'reference-to-video', 'video-edit'].includes(op)) {
       return { error: 'Replicate google/gemini-omni-1.1 supports generation and video-edit.' };
     }
-    if (args.audio === false) return { error: 'Gemini Omni 1.1 Flash native audio cannot be disabled.' };
+    if (args.audio === false)
+      return { error: 'Gemini Omni 1.1 Flash native audio cannot be disabled.' };
     if (op !== 'video-edit' && args.duration !== undefined && args.duration !== 5) {
       return {
         error:
@@ -803,7 +888,8 @@ export function replicateExtendedInput(
       return { error: 'Replicate google/gemini-omni-1.1 supports 16:9 or 9:16 aspect ratio.' };
     }
     if (op === 'image-to-video') {
-      if (!args.firstFrame) return { error: 'Replicate google/gemini-omni-1.1 image-to-video requires firstFrame.' };
+      if (!args.firstFrame)
+        return { error: 'Replicate google/gemini-omni-1.1 image-to-video requires firstFrame.' };
       return {
         body: {
           prompt,
@@ -816,29 +902,48 @@ export function replicateExtendedInput(
     }
     if (op === 'reference-to-video') {
       if (referenceTypeIssue(input, ['image'])) {
-        return { error: 'Replicate google/gemini-omni-1.1 reference-to-video supports image references only.' };
+        return {
+          error:
+            'Replicate google/gemini-omni-1.1 reference-to-video supports image references only.',
+        };
       }
       const imageRefs = referenceUrls(input, 'image');
       if (imageRefs.length < 1 || imageRefs.length > 6) {
-        return { error: 'Replicate google/gemini-omni-1.1 reference-to-video requires 1–6 image references.' };
+        return {
+          error:
+            'Replicate google/gemini-omni-1.1 reference-to-video requires 1–6 image references.',
+        };
       }
-      return { body: { prompt, resolution: res, aspect_ratio: ratio, reference_images: imageRefs } };
+      return {
+        body: { prompt, resolution: res, aspect_ratio: ratio, reference_images: imageRefs },
+      };
     }
     if (op === 'video-edit') {
-      if (!args.sourceVideo) return { error: 'Replicate google/gemini-omni-1.1 video-edit requires sourceVideo.' };
-      return { body: { prompt, resolution: res, aspect_ratio: ratio, video: sourceVideoUrl(input) } };
+      if (!args.sourceVideo)
+        return { error: 'Replicate google/gemini-omni-1.1 video-edit requires sourceVideo.' };
+      return {
+        body: { prompt, resolution: res, aspect_ratio: ratio, video: sourceVideoUrl(input) },
+      };
     }
     return { body: { prompt, resolution: res, aspect_ratio: ratio } };
   }
 
   // Video 6: xAI Grok Imagine Video 1.5 (i2v)
   if (upstream === 'xai/grok-imagine-video-1.5') {
-    if (op !== 'image-to-video') return { error: 'Replicate xai/grok-imagine-video-1.5 supports image-to-video only.' };
-    if (args.audio === false) return { error: 'Grok Imagine Video 1.5 native audio cannot be disabled.' };
-    if (!args.firstFrame) return { error: 'Replicate xai/grok-imagine-video-1.5 requires firstFrame.' };
+    if (op !== 'image-to-video')
+      return { error: 'Replicate xai/grok-imagine-video-1.5 supports image-to-video only.' };
+    if (args.audio === false)
+      return { error: 'Grok Imagine Video 1.5 native audio cannot be disabled.' };
+    if (!args.firstFrame)
+      return { error: 'Replicate xai/grok-imagine-video-1.5 requires firstFrame.' };
     const res = (args.resolution ?? '720p').toLowerCase();
-    if (res !== '480p' && res !== '720p') return { error: 'Replicate Grok Imagine Video 1.5 supports 480p and 720p.' };
-    if (!Number.isInteger(args.duration) || numericDuration(input) < 1 || numericDuration(input) > 15) {
+    if (res !== '480p' && res !== '720p')
+      return { error: 'Replicate Grok Imagine Video 1.5 supports 480p and 720p.' };
+    if (
+      !Number.isInteger(args.duration) ||
+      numericDuration(input) < 1 ||
+      numericDuration(input) > 15
+    ) {
       return { error: 'Replicate Grok Imagine Video 1.5 requires 1–15 integer seconds.' };
     }
     const ratio =
@@ -861,14 +966,19 @@ export function replicateExtendedInput(
 
   // Video 7: xAI Grok Imagine Video (video-edit)
   if (upstream === 'xai/grok-imagine-video') {
-    if (op !== 'video-edit') return { error: 'Replicate xai/grok-imagine-video supports video-edit.' };
+    if (op !== 'video-edit')
+      return { error: 'Replicate xai/grok-imagine-video supports video-edit.' };
     if (args.audio === false) return { error: 'Grok Imagine Video edit audio cannot be disabled.' };
-    if (!args.sourceVideo) return { error: 'Replicate xai/grok-imagine-video video-edit requires sourceVideo.' };
+    if (!args.sourceVideo)
+      return { error: 'Replicate xai/grok-imagine-video video-edit requires sourceVideo.' };
     const res = args.resolution ? args.resolution.toLowerCase() : undefined;
-    if (res && res !== '480p' && res !== '720p') return { error: 'Replicate Grok Imagine Video supports 480p and 720p.' };
+    if (res && res !== '480p' && res !== '720p')
+      return { error: 'Replicate Grok Imagine Video supports 480p and 720p.' };
     if (
       args.duration !== undefined &&
-      (!Number.isInteger(numericDuration(input)) || numericDuration(input) < 1 || numericDuration(input) > 15)
+      (!Number.isInteger(numericDuration(input)) ||
+        numericDuration(input) < 1 ||
+        numericDuration(input) > 15)
     ) {
       return { error: 'Replicate Grok Imagine Video edit duration must be 1–15 integer seconds.' };
     }
@@ -891,9 +1001,11 @@ export function replicateExtendedInput(
   }
 
   // Video 8: xAI Grok Imagine Video Extension (video-extend)
-  if (op !== 'video-extend') return { error: 'Replicate xai/grok-imagine-video-extension supports video-extend.' };
+  if (op !== 'video-extend')
+    return { error: 'Replicate xai/grok-imagine-video-extension supports video-extend.' };
   if (args.audio === false) return { error: 'Grok Imagine Video extend audio cannot be disabled.' };
-  if (!args.sourceVideo) return { error: 'Replicate xai/grok-imagine-video-extension requires sourceVideo.' };
+  if (!args.sourceVideo)
+    return { error: 'Replicate xai/grok-imagine-video-extension requires sourceVideo.' };
   const res = args.resolution ? args.resolution.toLowerCase() : undefined;
   if (res && res !== '480p' && res !== '720p') {
     return { error: 'Replicate Grok Imagine Video extension supports 480p and 720p.' };
@@ -903,7 +1015,9 @@ export function replicateExtendedInput(
   }
   const extDuration = args.duration ?? 6;
   if (!Number.isInteger(extDuration) || Number(extDuration) < 2 || Number(extDuration) > 10) {
-    return { error: 'Replicate Grok Imagine Video extension duration must be 2–10 integer seconds.' };
+    return {
+      error: 'Replicate Grok Imagine Video extension duration must be 2–10 integer seconds.',
+    };
   }
   return {
     body: {

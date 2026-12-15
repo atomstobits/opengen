@@ -50,7 +50,7 @@ export function snapshotCredentialEnvironment(
 ): NodeJS.ProcessEnv {
   const names = new Set(
     (deployment.providerId === 'byteplus' && deployment.id.startsWith('byteplus-voice-')) ||
-    deployment.id === 'fal-seedance-us-account-enabled'
+      deployment.id === 'fal-seedance-us-account-enabled'
       ? []
       : (providerFields[deployment.providerId] ?? []),
   );

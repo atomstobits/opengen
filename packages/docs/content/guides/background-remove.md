@@ -24,7 +24,7 @@ mcpTopic: generation
 OpenGen models transparent foreground segmentation under the dedicated `background-remove` operation. Because background removal does not use text prompts or opaque JPEG outputs, each model's `generationProfiles` schema (inspectable via `GET /v1/models/{provider}/{model}?operation=background-remove` or MCP `get_model`) enforces those guardrails before any credit reservation or upstream call occurs.
 
 > [!NOTE]
-> Check route executability before promising live dispatch. In the current catalog snapshot, `fal-undisclosed/bria-remove-background` and `replicate-undisclosed/bria-remove-background` carry `status: "documented"` with no active execution adapter (comparison-only until enabled on your gateway). Also note the licensing distinction: BRIA RMBG 2.0 open weights carry a `CC BY-NC 4.0` non-commercial license, while partner API routes include commercial usage under each provider's terms.
+> Check route executability before promising live dispatch. `fal-undisclosed/bria-remove-background` (`fal-ai/bria/background/remove`) and `replicate-undisclosed/bria-remove-background` (`bria/remove-background`) both carry active execution adapters supporting `"billing": "managed"` and `"billing": "byok"` with `status: "documented"` (live execution remains unverified until configured and smoke-tested on your target gateway). Also note the licensing distinction: BRIA RMBG 2.0 open weights carry a `CC BY-NC 4.0` non-commercial license, while partner API routes include commercial usage under each provider's terms.
 
 ## 1. Inspect `bria/remove-background` schema and pricing
 

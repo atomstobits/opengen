@@ -376,7 +376,9 @@ describe('Milestone 2 — All 16 remaining Pika routes (10 video + 6 image)', ()
     const adapter = createPikaAdapter({ env: { PIKA_API_KEY: 'pika-test' } });
     const deployment = catalog.deployments.find((d) => d.id === 'pika-undisclosed')!;
     for (const route of pikaRoutes) {
-      expect(adapter.isConfigured(route, deployment), `expected configured: ${route.id}`).toBe(true);
+      expect(adapter.isConfigured(route, deployment), `expected configured: ${route.id}`).toBe(
+        true,
+      );
     }
   });
 
@@ -443,7 +445,12 @@ describe('Milestone 2 — All 16 remaining Pika routes (10 video + 6 image)', ()
     expect(gptPoll.outputs?.[0]?.mediaType).toBe('image/webp');
 
     // Verify the remaining 5 Pika image models submit to exact upstream endpoints
-    const otherImages: Array<{ routeId: string; modelId: string; expectedPath: string; extra?: Record<string, unknown> }> = [
+    const otherImages: Array<{
+      routeId: string;
+      modelId: string;
+      expectedPath: string;
+      extra?: Record<string, unknown>;
+    }> = [
       {
         routeId: 'pika-undisclosed/openai-gpt-image-2.5-flare',
         modelId: 'openai/gpt-image-2.5-flare',
@@ -547,7 +554,12 @@ describe('Milestone 2 — All 16 remaining Pika routes (10 video + 6 image)', ()
           operation: 'image-to-video',
           routeId: 'pika-undisclosed/bytedance-seedance-2.0-mini',
           billing: 'managed',
-          input: { prompt: 'Animate gently', resolution: '480p', duration: 5, firstFrame: IMAGE_ASSET },
+          input: {
+            prompt: 'Animate gently',
+            resolution: '480p',
+            duration: 5,
+            firstFrame: IMAGE_ASSET,
+          },
         },
         expectedPath: 'bytedance/seedance-2.0-mini/image-to-video',
         bodyMatch: { resolution: '480p', image_url: IMAGE_ASSET.url },
@@ -611,7 +623,12 @@ describe('Milestone 2 — All 16 remaining Pika routes (10 video + 6 image)', ()
           operation: 'image-to-video',
           routeId: 'pika-undisclosed/alibaba-wan-3.0-prime',
           billing: 'managed',
-          input: { prompt: 'Subtle camera push', resolution: '1080p', duration: 6, firstFrame: IMAGE_ASSET },
+          input: {
+            prompt: 'Subtle camera push',
+            resolution: '1080p',
+            duration: 6,
+            firstFrame: IMAGE_ASSET,
+          },
         },
         expectedPath: 'alibaba/wan3.0-video-prime/image-to-video',
         bodyMatch: { resolution: '1080p', first_frame_url: IMAGE_ASSET.url },
@@ -652,7 +669,12 @@ describe('Milestone 2 — All 16 remaining Pika routes (10 video + 6 image)', ()
           operation: 'image-to-video',
           routeId: 'pika-undisclosed/xai-grok-imagine-video-1.5',
           billing: 'managed',
-          input: { prompt: 'Bring the scene to life', resolution: '720p', duration: 6, firstFrame: IMAGE_ASSET },
+          input: {
+            prompt: 'Bring the scene to life',
+            resolution: '720p',
+            duration: 6,
+            firstFrame: IMAGE_ASSET,
+          },
         },
         expectedPath: 'x-ai/grok-imagine-video-1.5/image-to-video',
         bodyMatch: { image_url: IMAGE_ASSET.url, resolution: '720p', duration: 6 },
@@ -667,7 +689,10 @@ describe('Milestone 2 — All 16 remaining Pika routes (10 video + 6 image)', ()
           input: { prompt: 'Add autumn leaves drifting in the breeze', sourceVideo: VIDEO_ASSET },
         },
         expectedPath: 'x-ai/grok-imagine-video/video-to-video',
-        bodyMatch: { prompt: 'Add autumn leaves drifting in the breeze', video_url: VIDEO_ASSET.url },
+        bodyMatch: {
+          prompt: 'Add autumn leaves drifting in the breeze',
+          video_url: VIDEO_ASSET.url,
+        },
       },
     ];
 
@@ -693,7 +718,9 @@ describe('Milestone 3 — All 17 remaining Runway routes (11 video + 6 image)', 
     const adapter = createRunwayAdapter({ env: { RUNWAYML_API_SECRET: 'rw-test' } });
     const deployment = catalog.deployments.find((d) => d.id === 'runway-undisclosed')!;
     for (const route of rwRoutes) {
-      expect(adapter.isConfigured(route, deployment), `expected configured: ${route.id}`).toBe(true);
+      expect(adapter.isConfigured(route, deployment), `expected configured: ${route.id}`).toBe(
+        true,
+      );
     }
   });
 
@@ -753,7 +780,12 @@ describe('Milestone 3 — All 17 remaining Runway routes (11 video + 6 image)', 
     expect(gptPoll.outputs?.[0]?.mediaType).toBe('image/png');
 
     // Remaining 5 Runway image models
-    const cases: Array<{ routeId: string; req: GenerateInput; expectedMicros: number; bodyMatch: Record<string, unknown> }> = [
+    const cases: Array<{
+      routeId: string;
+      req: GenerateInput;
+      expectedMicros: number;
+      bodyMatch: Record<string, unknown>;
+    }> = [
       {
         routeId: 'runway-undisclosed/openai-gpt-image-2.5-flare',
         req: {
@@ -761,7 +793,12 @@ describe('Milestone 3 — All 17 remaining Runway routes (11 video + 6 image)', 
           operation: 'text-to-image',
           routeId: 'runway-undisclosed/openai-gpt-image-2.5-flare',
           billing: 'managed',
-          input: { prompt: 'Studio ceramic vase', resolution: '1K', aspectRatio: '1:1', quality: 'medium' },
+          input: {
+            prompt: 'Studio ceramic vase',
+            resolution: '1K',
+            aspectRatio: '1:1',
+            quality: 'medium',
+          },
         },
         expectedMicros: 30_000, // 3 credits
         bodyMatch: { model: 'gpt_image_2_5_flare', ratio: '1920:1920', quality: 'medium' },
@@ -773,7 +810,12 @@ describe('Milestone 3 — All 17 remaining Runway routes (11 video + 6 image)', 
           operation: 'text-to-image',
           routeId: 'runway-undisclosed/openai-gpt-image-2',
           billing: 'managed',
-          input: { prompt: 'Minimal poster', resolution: '4K', aspectRatio: '16:9', quality: 'high' },
+          input: {
+            prompt: 'Minimal poster',
+            resolution: '4K',
+            aspectRatio: '16:9',
+            quality: 'high',
+          },
         },
         expectedMicros: 410_000, // 41 credits
         bodyMatch: { model: 'gpt_image_2', ratio: '3840:2160', quality: 'high' },
@@ -785,7 +827,12 @@ describe('Milestone 3 — All 17 remaining Runway routes (11 video + 6 image)', 
           operation: 'text-to-image',
           routeId: 'runway-undisclosed/google-nano-banana-2.1',
           billing: 'managed',
-          input: { prompt: 'Botanical watercolor', resolution: '2K', aspectRatio: '16:9', thinkingLevel: 'high' },
+          input: {
+            prompt: 'Botanical watercolor',
+            resolution: '2K',
+            aspectRatio: '16:9',
+            thinkingLevel: 'high',
+          },
         },
         expectedMicros: 60_000, // 6 credits
         bodyMatch: { model: 'nano_banana_2.1', ratio: '2752:1536', thinkingLevel: 'high' },
@@ -806,7 +853,12 @@ describe('Milestone 3 — All 17 remaining Runway routes (11 video + 6 image)', 
           },
         },
         expectedMicros: 70_000, // 6 + 1 ref credit
-        bodyMatch: { model: 'grok_imagine_image_2', ratio: '1024:1024', quality: 'medium', edit: true },
+        bodyMatch: {
+          model: 'grok_imagine_image_2',
+          ratio: '1024:1024',
+          quality: 'medium',
+          edit: true,
+        },
       },
       {
         routeId: 'runway-undisclosed/bytedance-seedream-5.0-pro',
@@ -815,7 +867,12 @@ describe('Milestone 3 — All 17 remaining Runway routes (11 video + 6 image)', 
           operation: 'text-to-image',
           routeId: 'runway-undisclosed/bytedance-seedream-5.0-pro',
           billing: 'managed',
-          input: { prompt: 'Alpine cabin at dusk', resolution: '2K', aspectRatio: '16:9', outputFormat: 'jpeg' },
+          input: {
+            prompt: 'Alpine cabin at dusk',
+            resolution: '2K',
+            aspectRatio: '16:9',
+            outputFormat: 'jpeg',
+          },
         },
         expectedMicros: 90_000, // 9 credits
         bodyMatch: { model: 'seedream5_pro', ratio: '2720:1530', outputFormat: 'jpeg' },
@@ -864,7 +921,12 @@ describe('Milestone 3 — All 17 remaining Runway routes (11 video + 6 image)', 
           },
         },
         endpoint: 'text_to_video',
-        bodyMatch: { model: 'seedance2', ratio: '1920:1080', duration: 5, references: [{ uri: IMAGE_ASSET.url }] },
+        bodyMatch: {
+          model: 'seedance2',
+          ratio: '1920:1080',
+          duration: 5,
+          references: [{ uri: IMAGE_ASSET.url }],
+        },
       },
       {
         routeId: 'runway-undisclosed/bytedance-seedance-2.0-fast',
@@ -885,10 +947,20 @@ describe('Milestone 3 — All 17 remaining Runway routes (11 video + 6 image)', 
           operation: 'image-to-video',
           routeId: 'runway-undisclosed/bytedance-seedance-2.0-mini',
           billing: 'managed',
-          input: { prompt: 'Soft breeze through grass', resolution: '480p', duration: 4, firstFrame: IMAGE_ASSET },
+          input: {
+            prompt: 'Soft breeze through grass',
+            resolution: '480p',
+            duration: 4,
+            firstFrame: IMAGE_ASSET,
+          },
         },
         endpoint: 'image_to_video',
-        bodyMatch: { model: 'seedance2_mini', promptImage: IMAGE_ASSET.url, ratio: '864:496', duration: 4 },
+        bodyMatch: {
+          model: 'seedance2_mini',
+          promptImage: IMAGE_ASSET.url,
+          ratio: '864:496',
+          duration: 4,
+        },
       },
       {
         routeId: 'runway-undisclosed/alibaba-wan-3.0',
@@ -897,7 +969,12 @@ describe('Milestone 3 — All 17 remaining Runway routes (11 video + 6 image)', 
           operation: 'text-to-video',
           routeId: 'runway-undisclosed/alibaba-wan-3.0',
           billing: 'managed',
-          input: { prompt: 'Lantern festival street scene', resolution: '720p', duration: 5, aspectRatio: '16:9' },
+          input: {
+            prompt: 'Lantern festival street scene',
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: '16:9',
+          },
         },
         endpoint: 'text_to_video',
         bodyMatch: { model: 'wan3', ratio: '1280:720', duration: 5 },
@@ -909,10 +986,20 @@ describe('Milestone 3 — All 17 remaining Runway routes (11 video + 6 image)', 
           operation: 'image-to-video',
           routeId: 'runway-undisclosed/alibaba-wan-3.0-prime',
           billing: 'managed',
-          input: { prompt: 'Camera glides forward', resolution: '1080p', duration: 6, firstFrame: IMAGE_ASSET },
+          input: {
+            prompt: 'Camera glides forward',
+            resolution: '1080p',
+            duration: 6,
+            firstFrame: IMAGE_ASSET,
+          },
         },
         endpoint: 'image_to_video',
-        bodyMatch: { model: 'wan3_prime', promptImage: IMAGE_ASSET.url, ratio: 'auto_1080p', duration: 6 },
+        bodyMatch: {
+          model: 'wan3_prime',
+          promptImage: IMAGE_ASSET.url,
+          ratio: 'auto_1080p',
+          duration: 6,
+        },
       },
       {
         routeId: 'runway-undisclosed/minimax-h3',
@@ -929,7 +1016,12 @@ describe('Milestone 3 — All 17 remaining Runway routes (11 video + 6 image)', 
           },
         },
         endpoint: 'text_to_video',
-        bodyMatch: { model: 'hailuo3', resolution: '768p', duration: 6, references: [{ uri: IMAGE_ASSET.url }] },
+        bodyMatch: {
+          model: 'hailuo3',
+          resolution: '768p',
+          duration: 6,
+          references: [{ uri: IMAGE_ASSET.url }],
+        },
       },
       {
         routeId: 'runway-undisclosed/minimax-h3-max',
@@ -938,10 +1030,20 @@ describe('Milestone 3 — All 17 remaining Runway routes (11 video + 6 image)', 
           operation: 'text-to-video',
           routeId: 'runway-undisclosed/minimax-h3-max',
           billing: 'managed',
-          input: { prompt: 'Mountain fog drifting', resolution: '768p', duration: 5, promptExpansion: 'balanced' },
+          input: {
+            prompt: 'Mountain fog drifting',
+            resolution: '768p',
+            duration: 5,
+            promptExpansion: 'balanced',
+          },
         },
         endpoint: 'text_to_video',
-        bodyMatch: { model: 'h3_max', resolution: '768p', duration: 5, promptExpansionMode: 'balanced' },
+        bodyMatch: {
+          model: 'h3_max',
+          resolution: '768p',
+          duration: 5,
+          promptExpansionMode: 'balanced',
+        },
       },
       {
         routeId: 'runway-undisclosed/google-gemini-omni-1.2-flash',
@@ -950,10 +1052,20 @@ describe('Milestone 3 — All 17 remaining Runway routes (11 video + 6 image)', 
           operation: 'video-edit',
           routeId: 'runway-undisclosed/google-gemini-omni-1.2-flash',
           billing: 'managed',
-          input: { prompt: 'Recolor sky to emerald aurora', resolution: '1080p', sourceVideo: VIDEO_ASSET },
+          input: {
+            prompt: 'Recolor sky to emerald aurora',
+            resolution: '1080p',
+            sourceVideo: VIDEO_ASSET,
+          },
         },
         endpoint: 'video_to_video',
-        bodyMatch: { model: 'gemini_omni_flash_1.2', videoUri: VIDEO_ASSET.url, mode: 'edit', resolution: '1080p', duration: 'auto' },
+        bodyMatch: {
+          model: 'gemini_omni_flash_1.2',
+          videoUri: VIDEO_ASSET.url,
+          mode: 'edit',
+          resolution: '1080p',
+          duration: 'auto',
+        },
       },
       {
         routeId: 'runway-undisclosed/google-gemini-omni-1.1-flash',
@@ -962,10 +1074,20 @@ describe('Milestone 3 — All 17 remaining Runway routes (11 video + 6 image)', 
           operation: 'video-extend',
           routeId: 'runway-undisclosed/google-gemini-omni-1.1-flash',
           billing: 'managed',
-          input: { prompt: 'Extend the coastal flyover', resolution: '720p', duration: 5, sourceVideo: VIDEO_ASSET },
+          input: {
+            prompt: 'Extend the coastal flyover',
+            resolution: '720p',
+            duration: 5,
+            sourceVideo: VIDEO_ASSET,
+          },
         },
         endpoint: 'video_to_video',
-        bodyMatch: { model: 'gemini_omni_flash_1.1', videoUri: VIDEO_ASSET.url, mode: 'extend', duration: 5 },
+        bodyMatch: {
+          model: 'gemini_omni_flash_1.1',
+          videoUri: VIDEO_ASSET.url,
+          mode: 'extend',
+          duration: 5,
+        },
       },
       {
         routeId: 'runway-undisclosed/xai-grok-imagine-video-1.5',
@@ -992,10 +1114,20 @@ describe('Milestone 3 — All 17 remaining Runway routes (11 video + 6 image)', 
           operation: 'image-to-video',
           routeId: 'runway-undisclosed/xai-grok-imagine-video-1.5-lite',
           billing: 'managed',
-          input: { prompt: 'Gentle camera tilt up', resolution: '720p', duration: 5, firstFrame: IMAGE_ASSET },
+          input: {
+            prompt: 'Gentle camera tilt up',
+            resolution: '720p',
+            duration: 5,
+            firstFrame: IMAGE_ASSET,
+          },
         },
         endpoint: 'image_to_video',
-        bodyMatch: { model: 'grok_imagine_1_5_lite', promptImage: IMAGE_ASSET.url, ratio: 'auto_720p', duration: 5 },
+        bodyMatch: {
+          model: 'grok_imagine_1_5_lite',
+          promptImage: IMAGE_ASSET.url,
+          ratio: 'auto_720p',
+          duration: 5,
+        },
       },
     ];
 
@@ -1034,7 +1166,9 @@ describe('Milestone 4 — All 19 remaining Replicate routes and zero-gap catalog
     });
     const deployment = catalog.deployments.find((d) => d.id === 'replicate-undisclosed')!;
     for (const route of repRoutes) {
-      expect(adapter.isConfigured(route, deployment), `expected configured: ${route.id}`).toBe(true);
+      expect(adapter.isConfigured(route, deployment), `expected configured: ${route.id}`).toBe(
+        true,
+      );
     }
   });
 
@@ -1051,7 +1185,11 @@ describe('Milestone 4 — All 19 remaining Replicate routes and zero-gap catalog
       storeOutput,
       readAsset: async (url) => ({
         bytes: Buffer.from('synthetic-image'),
-        mediaType: url.endsWith('.jpg') ? 'image/jpeg' : url.endsWith('.webp') ? 'image/webp' : 'image/png',
+        mediaType: url.endsWith('.jpg')
+          ? 'image/jpeg'
+          : url.endsWith('.webp')
+            ? 'image/webp'
+            : 'image/png',
         byteLength: 15,
       }),
       fetch: async (url, init) => {
@@ -1089,7 +1227,9 @@ describe('Milestone 4 — All 19 remaining Replicate routes and zero-gap catalog
     const gptPlan = planGeneration(gptCtx.input, { executableRouteIds: [gptCtx.route.id] });
     expect(gptPlan.reservationMicros).toBe(256_000); // 128k * 2
     const gptSub = await adapter.submit(gptCtx);
-    expect(calls[0]!.url).toBe('https://api.replicate.com/v1/models/openai/gpt-image-2.5-sunburst/predictions');
+    expect(calls[0]!.url).toBe(
+      'https://api.replicate.com/v1/models/openai/gpt-image-2.5-sunburst/predictions',
+    );
     expect(calls[0]!.body.input).toMatchObject({
       quality: 'high',
       aspect_ratio: '2048x1152',
@@ -1129,7 +1269,12 @@ describe('Milestone 4 — All 19 remaining Replicate routes and zero-gap catalog
           operation: 'text-to-image',
           routeId: 'replicate-undisclosed/openai-gpt-image-2',
           billing: 'managed',
-          input: { prompt: 'Ceramic teacup', resolution: '4K', aspectRatio: '16:9', quality: 'medium' },
+          input: {
+            prompt: 'Ceramic teacup',
+            resolution: '4K',
+            aspectRatio: '16:9',
+            quality: 'medium',
+          },
         },
         expectedModel: 'openai/gpt-image-2',
         inputMatch: { quality: 'medium', aspect_ratio: '3840x2160' },
@@ -1141,7 +1286,12 @@ describe('Milestone 4 — All 19 remaining Replicate routes and zero-gap catalog
           operation: 'text-to-image',
           routeId: 'replicate-undisclosed/google-nano-banana-2.1',
           billing: 'managed',
-          input: { prompt: 'Isometric treehouse', resolution: '2K', aspectRatio: '16:9', outputFormat: 'jpeg' },
+          input: {
+            prompt: 'Isometric treehouse',
+            resolution: '2K',
+            aspectRatio: '16:9',
+            outputFormat: 'jpeg',
+          },
         },
         expectedModel: 'google/nano-banana-2.1',
         inputMatch: { resolution: '2K', aspect_ratio: '16:9', output_format: 'jpg' },
@@ -1199,7 +1349,9 @@ describe('Milestone 4 — All 19 remaining Replicate routes and zero-gap catalog
       const plan = planGeneration(ctx.input, { executableRouteIds: [ctx.route.id] });
       expect(plan.selectedRouteId, `plan failed for ${c.routeId}`).toBe(ctx.route.id);
       await adapter.submit(ctx);
-      expect(calls.at(-1)!.url).toBe(`https://api.replicate.com/v1/models/${c.expectedModel}/predictions`);
+      expect(calls.at(-1)!.url).toBe(
+        `https://api.replicate.com/v1/models/${c.expectedModel}/predictions`,
+      );
       expect(calls.at(-1)!.body.input).toMatchObject(c.inputMatch);
     }
   });
@@ -1263,7 +1415,12 @@ describe('Milestone 4 — All 19 remaining Replicate routes and zero-gap catalog
           operation: 'image-to-video',
           routeId: 'replicate-undisclosed/bytedance-seedance-2.0-mini',
           billing: 'managed',
-          input: { prompt: 'Gentle cloud motion', resolution: '480p', duration: 5, firstFrame: IMAGE_ASSET },
+          input: {
+            prompt: 'Gentle cloud motion',
+            resolution: '480p',
+            duration: 5,
+            firstFrame: IMAGE_ASSET,
+          },
         },
         expectedModel: 'bytedance/seedance-2.0-mini',
         inputMatch: { resolution: '480p', image: IMAGE_ASSET.url },
@@ -1304,7 +1461,12 @@ describe('Milestone 4 — All 19 remaining Replicate routes and zero-gap catalog
           operation: 'image-to-video',
           routeId: 'replicate-undisclosed/alibaba-wan-3.0-prime',
           billing: 'managed',
-          input: { prompt: 'Slow zoom in', resolution: '1080p', duration: 6, firstFrame: IMAGE_ASSET },
+          input: {
+            prompt: 'Slow zoom in',
+            resolution: '1080p',
+            duration: 6,
+            firstFrame: IMAGE_ASSET,
+          },
         },
         expectedModel: 'alibaba/wan-3-prime',
         inputMatch: { resolution: '1080p', image: IMAGE_ASSET.url },
@@ -1369,7 +1531,12 @@ describe('Milestone 4 — All 19 remaining Replicate routes and zero-gap catalog
           operation: 'image-to-video',
           routeId: 'replicate-undisclosed/xai-grok-imagine-video-1.5',
           billing: 'managed',
-          input: { prompt: 'Animate ocean horizon', resolution: '720p', duration: 5, firstFrame: IMAGE_ASSET },
+          input: {
+            prompt: 'Animate ocean horizon',
+            resolution: '720p',
+            duration: 5,
+            firstFrame: IMAGE_ASSET,
+          },
         },
         expectedModel: 'xai/grok-imagine-video-1.5',
         inputMatch: { image: IMAGE_ASSET.url, resolution: '720p', duration: 5 },
@@ -1393,7 +1560,11 @@ describe('Milestone 4 — All 19 remaining Replicate routes and zero-gap catalog
           operation: 'video-extend',
           routeId: 'replicate-undisclosed/xai-grok-imagine-video',
           billing: 'managed',
-          input: { prompt: 'Continue walking down the pier', duration: 6, sourceVideo: VIDEO_ASSET },
+          input: {
+            prompt: 'Continue walking down the pier',
+            duration: 6,
+            sourceVideo: VIDEO_ASSET,
+          },
         },
         expectedModel: 'xai/grok-imagine-video-extension',
         inputMatch: { video: VIDEO_ASSET.url, duration: 6 },
@@ -1402,12 +1573,19 @@ describe('Milestone 4 — All 19 remaining Replicate routes and zero-gap catalog
 
     for (const c of cases) {
       const ctx = makeCtx(c.routeId, c.req);
-      expect(adapter.preflight(ctx), `preflight failed for ${c.routeId} ${c.req.operation}`).toBeNull();
+      expect(
+        adapter.preflight(ctx),
+        `preflight failed for ${c.routeId} ${c.req.operation}`,
+      ).toBeNull();
       const plan = planGeneration(ctx.input, { executableRouteIds: [ctx.route.id] });
-      expect(plan.selectedRouteId, `plan failed for ${c.routeId} ${c.req.operation}`).toBe(ctx.route.id);
+      expect(plan.selectedRouteId, `plan failed for ${c.routeId} ${c.req.operation}`).toBe(
+        ctx.route.id,
+      );
       expect(plan.reservationMicros).toBeGreaterThan(0);
       await adapter.submit(ctx);
-      expect(calls.at(-1)!.url).toBe(`https://api.replicate.com/v1/models/${c.expectedModel}/predictions`);
+      expect(calls.at(-1)!.url).toBe(
+        `https://api.replicate.com/v1/models/${c.expectedModel}/predictions`,
+      );
       expect(calls.at(-1)!.body.input).toMatchObject(c.inputMatch);
     }
   });

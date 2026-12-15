@@ -1106,7 +1106,9 @@ function replicateManagedQuote(
     if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
     const tier = (args.resolution ?? '1K').toUpperCase();
     const isLow = args.quality === 'low';
-    const perImage = isLow ? { '1K': 40_000, '2K': 60_000 }[tier] : { '1K': 60_000, '2K': 80_000 }[tier];
+    const perImage = isLow
+      ? { '1K': 40_000, '2K': 60_000 }[tier]
+      : { '1K': 60_000, '2K': 80_000 }[tier];
     if (!perImage) return null;
     // Replicate adds $0.01 per input MP on image-edit; reserve conservative 4 MP ($0.04) ceiling.
     const inputMpCeiling = input.operation === 'image-edit' ? 40_000 : 0;
@@ -1785,7 +1787,10 @@ function runwayExtendedManagedQuote(
     const dur = resolveOutputDuration(input, options?.inputMedia, 4, 15, true);
     if (!dur) return null;
     const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 15, 15);
-    const credits = Math.max(spec.minCredits, outRate * dur.seconds + inRate * videoIn.totalSeconds);
+    const credits = Math.max(
+      spec.minCredits,
+      outRate * dur.seconds + inRate * videoIn.totalSeconds,
+    );
     return makeEstimate(
       route,
       input,

@@ -189,12 +189,13 @@ export function createOpenAIAdapter(
       'outputFormat',
       'outputCompression',
       'background',
-      ...(context.route.upstreamModelId.startsWith('gpt-image-2.6-') ? ['complexity' as const] : []),
+      ...(context.route.upstreamModelId.startsWith('gpt-image-2.6-')
+        ? ['complexity' as const]
+        : []),
     ];
   };
   function preflight(context: Omit<AdapterContext, 'jobId'>): string | null {
-    if (context.deployment.providerId !== 'openai')
-      return 'Unsupported OpenAI deployment.';
+    if (context.deployment.providerId !== 'openai') return 'Unsupported OpenAI deployment.';
     if (context.route.upstreamModelId === OPENAI_TTS_MODEL) {
       if (context.input.operation !== 'text-to-speech')
         return 'OpenAI GPT-4o mini TTS supports text-to-speech only.';

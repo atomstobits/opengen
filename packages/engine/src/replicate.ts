@@ -511,12 +511,7 @@ export function createReplicateAdapter(
           maxBytes: outputLimitBytes,
         });
         const resolvedType = asset.mediaType as
-          | 'image/png'
-          | 'image/jpeg'
-          | 'image/webp'
-          | 'video/mp4'
-          | 'audio/mpeg'
-          | 'audio/wav';
+          'image/png' | 'image/jpeg' | 'image/webp' | 'video/mp4' | 'audio/mpeg' | 'audio/wav';
         if (explicitMediaType) {
           if (resolvedType !== explicitMediaType)
             throw new Error('Replicate output did not match the requested media type.');

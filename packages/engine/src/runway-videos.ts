@@ -227,10 +227,11 @@ export function runwayExtendedVideoFields(
   ];
 }
 
-export function runwayExtendedVideoInput(
-  context: Omit<AdapterContext, 'jobId'>,
-):
-  | { endpoint: 'text_to_video' | 'image_to_video' | 'video_to_video'; body: Record<string, unknown> }
+export function runwayExtendedVideoInput(context: Omit<AdapterContext, 'jobId'>):
+  | {
+      endpoint: 'text_to_video' | 'image_to_video' | 'video_to_video';
+      body: Record<string, unknown>;
+    }
   | { error: string }
   | null {
   const model = context.route.upstreamModelId;
@@ -246,7 +247,8 @@ export function runwayExtendedVideoInput(
   const args = input.input;
   const op = input.operation;
   const prompt = args.prompt ?? '';
-  if (args.count !== undefined && args.count !== 1) return { error: 'Runway returns one video per job.' };
+  if (args.count !== undefined && args.count !== 1)
+    return { error: 'Runway returns one video per job.' };
   if (args.outputFormat !== undefined && args.outputFormat !== 'mp4') {
     return { error: 'Runway video models return MP4.' };
   }
@@ -254,12 +256,15 @@ export function runwayExtendedVideoInput(
   // 1. Seedance 2.0 / 2.0 Fast / 2.0 Mini
   if (model === 'seedance2' || model === 'seedance2_fast' || model === 'seedance2_mini') {
     if (!['text-to-video', 'image-to-video', 'reference-to-video'].includes(op)) {
-      return { error: `Runway ${model} supports text-to-video, image-to-video, and reference-to-video.` };
+      return {
+        error: `Runway ${model} supports text-to-video, image-to-video, and reference-to-video.`,
+      };
     }
     const refIssue = referenceTypeIssue(input, ['image', 'video', 'audio']);
     if (refIssue) return { error: refIssue };
     if (!prompt.trim()) return { error: `Runway ${model} requires a prompt.` };
-    if (prompt.length > 10_000) return { error: `Runway ${model} prompt exceeds 10,000 characters.` };
+    if (prompt.length > 10_000)
+      return { error: `Runway ${model} prompt exceeds 10,000 characters.` };
     const res = (args.resolution ?? '720p').toLowerCase() as '480p' | '720p' | '1080p' | '4k';
     const allowedRes = model === 'seedance2' ? ['480p', '720p', '1080p', '4k'] : ['480p', '720p'];
     if (!allowedRes.includes(res)) {
@@ -274,7 +279,11 @@ export function runwayExtendedVideoInput(
     ) {
       return { error: `Runway ${model} duration must be 4–15 integer seconds or auto.` };
     }
-    if (args.bitrateMode !== undefined && args.bitrateMode !== 'standard' && args.bitrateMode !== 'high') {
+    if (
+      args.bitrateMode !== undefined &&
+      args.bitrateMode !== 'standard' &&
+      args.bitrateMode !== 'high'
+    ) {
       return { error: `Runway ${model} bitrateMode supports standard or high.` };
     }
     if (
@@ -300,7 +309,12 @@ export function runwayExtendedVideoInput(
     };
     if (op === 'image-to-video') {
       if (!args.firstFrame) return { error: `Runway ${model} image-to-video requires firstFrame.` };
-      if (args.aspectRatio && args.aspectRatio !== 'source' && args.aspectRatio !== 'auto' && !SEEDANCE2_RATIOS[res][args.aspectRatio]) {
+      if (
+        args.aspectRatio &&
+        args.aspectRatio !== 'source' &&
+        args.aspectRatio !== 'auto' &&
+        !SEEDANCE2_RATIOS[res][args.aspectRatio]
+      ) {
         return { error: `Unsupported Runway ${model} aspect ratio.` };
       }
       const promptImage = args.lastFrame
@@ -318,8 +332,15 @@ export function runwayExtendedVideoInput(
       if (!args.references?.length) {
         return { error: `Runway ${model} reference-to-video requires at least one reference.` };
       }
-      if (imageRefs.length > 9 || videoRefs.length > 3 || audioRefs.length > 3 || args.references.length > 12) {
-        return { error: `Runway ${model} allows at most 9 images, 3 videos, and 3 audio clips (12 total).` };
+      if (
+        imageRefs.length > 9 ||
+        videoRefs.length > 3 ||
+        audioRefs.length > 3 ||
+        args.references.length > 12
+      ) {
+        return {
+          error: `Runway ${model} allows at most 9 images, 3 videos, and 3 audio clips (12 total).`,
+        };
       }
       return {
         endpoint: 'text_to_video',
@@ -335,7 +356,8 @@ export function runwayExtendedVideoInput(
         },
       };
     }
-    if (args.aspectRatio === 'source') return { error: 'Source aspect ratio requires input media.' };
+    if (args.aspectRatio === 'source')
+      return { error: 'Source aspect ratio requires input media.' };
     return { endpoint: 'text_to_video', body: common };
   }
 
@@ -345,7 +367,8 @@ export function runwayExtendedVideoInput(
       return { error: `Runway ${model} supports text-to-video and image-to-video.` };
     }
     if (!prompt.trim()) return { error: `Runway ${model} requires a prompt.` };
-    if (prompt.length > 20_000) return { error: `Runway ${model} prompt exceeds 20,000 characters.` };
+    if (prompt.length > 20_000)
+      return { error: `Runway ${model} prompt exceeds 20,000 characters.` };
     const res = (args.resolution ?? '720p').toLowerCase() as '480p' | '720p' | '1080p';
     if (!WAN3_RATIOS[res]) return { error: `Runway ${model} supports 480p, 720p, and 1080p.` };
     if (
@@ -383,7 +406,8 @@ export function runwayExtendedVideoInput(
         },
       };
     }
-    if (args.aspectRatio === 'source') return { error: 'Source aspect ratio requires input media.' };
+    if (args.aspectRatio === 'source')
+      return { error: 'Source aspect ratio requires input media.' };
     return {
       endpoint: 'text_to_video',
       body: {
@@ -399,7 +423,9 @@ export function runwayExtendedVideoInput(
   // 3. MiniMax H3 (hailuo3)
   if (model === 'hailuo3') {
     if (!['text-to-video', 'image-to-video', 'reference-to-video'].includes(op)) {
-      return { error: 'Runway hailuo3 supports text-to-video, image-to-video, and reference-to-video.' };
+      return {
+        error: 'Runway hailuo3 supports text-to-video, image-to-video, and reference-to-video.',
+      };
     }
     if (args.audio === false) return { error: 'Runway hailuo3 native audio cannot be disabled.' };
     if (!prompt.trim()) return { error: 'Runway hailuo3 requires a prompt.' };
@@ -465,7 +491,8 @@ export function runwayExtendedVideoInput(
         },
       };
     }
-    if (args.aspectRatio === 'source') return { error: 'Source aspect ratio requires input media.' };
+    if (args.aspectRatio === 'source')
+      return { error: 'Source aspect ratio requires input media.' };
     return { endpoint: 'text_to_video', body: common };
   }
 
@@ -496,7 +523,11 @@ export function runwayExtendedVideoInput(
     }
     let promptExpansionMode: 'disabled' | 'balanced' | 'quality' | undefined;
     if (args.promptExpansion !== undefined) {
-      if (args.promptExpansion === false || args.promptExpansion === 'none' || args.promptExpansion === 'disabled') {
+      if (
+        args.promptExpansion === false ||
+        args.promptExpansion === 'none' ||
+        args.promptExpansion === 'disabled'
+      ) {
         promptExpansionMode = 'disabled';
       } else if (args.promptExpansion === true || args.promptExpansion === 'balanced') {
         promptExpansionMode = 'balanced';
@@ -528,7 +559,10 @@ export function runwayExtendedVideoInput(
       return { endpoint: 'image_to_video', body: { ...common, promptImage } };
     }
     if (args.aspectRatio && args.aspectRatio !== '16:9' && args.aspectRatio !== 'auto') {
-      return { error: 'Runway h3_max text-to-video does not expose custom aspect ratios beyond default 16:9.' };
+      return {
+        error:
+          'Runway h3_max text-to-video does not expose custom aspect ratios beyond default 16:9.',
+      };
     }
     return { endpoint: 'text_to_video', body: common };
   }
@@ -537,7 +571,15 @@ export function runwayExtendedVideoInput(
   if (model === 'gemini_omni_flash_1.2' || model === 'gemini_omni_flash_1.1') {
     const is12 = model === 'gemini_omni_flash_1.2';
     const maxDur = is12 ? 15 : 10;
-    if (!['text-to-video', 'image-to-video', 'reference-to-video', 'video-edit', 'video-extend'].includes(op)) {
+    if (
+      ![
+        'text-to-video',
+        'image-to-video',
+        'reference-to-video',
+        'video-edit',
+        'video-extend',
+      ].includes(op)
+    ) {
       return { error: `Unsupported Runway ${model} operation.` };
     }
     if (args.audio === false) return { error: `Runway ${model} native audio cannot be disabled.` };
@@ -587,7 +629,8 @@ export function runwayExtendedVideoInput(
       const refIssue = referenceTypeIssue(input, ['image']);
       if (refIssue) return { error: `Runway ${model} ${op} supports image references only.` };
       const imageRefs = referenceUrls(input, 'image');
-      if (imageRefs.length > 5) return { error: `Runway ${model} allows at most 5 reference images.` };
+      if (imageRefs.length > 5)
+        return { error: `Runway ${model} allows at most 5 reference images.` };
       let ratio: string | undefined;
       if (args.aspectRatio && args.aspectRatio !== 'source' && args.aspectRatio !== 'auto') {
         ratio = GEMINI_OMNI_RATIOS[res][args.aspectRatio];
@@ -622,8 +665,10 @@ export function runwayExtendedVideoInput(
       if (!args.references?.length) {
         return { error: `Runway ${model} reference-to-video requires at least one reference.` };
       }
-      if (imageRefs.length > 5) return { error: `Runway ${model} allows at most 5 reference images.` };
-      if (videoRefs.length > 3) return { error: `Runway ${model} allows at most 3 reference videos.` };
+      if (imageRefs.length > 5)
+        return { error: `Runway ${model} allows at most 5 reference images.` };
+      if (videoRefs.length > 3)
+        return { error: `Runway ${model} allows at most 3 reference videos.` };
       return {
         endpoint: 'text_to_video',
         body: {
@@ -645,11 +690,16 @@ export function runwayExtendedVideoInput(
   // 6. Grok Imagine Video 1.5
   if (model === 'grok_imagine_1_5') {
     if (!['text-to-video', 'image-to-video', 'reference-to-video'].includes(op)) {
-      return { error: 'Runway grok_imagine_1_5 supports text-to-video, image-to-video, and reference-to-video.' };
+      return {
+        error:
+          'Runway grok_imagine_1_5 supports text-to-video, image-to-video, and reference-to-video.',
+      };
     }
-    if (args.audio === false) return { error: 'Runway grok_imagine_1_5 native audio cannot be disabled.' };
+    if (args.audio === false)
+      return { error: 'Runway grok_imagine_1_5 native audio cannot be disabled.' };
     if (!prompt.trim()) return { error: 'Runway grok_imagine_1_5 requires a prompt.' };
-    if (prompt.length > 2_500) return { error: 'Runway grok_imagine_1_5 prompt exceeds 2,500 characters.' };
+    if (prompt.length > 2_500)
+      return { error: 'Runway grok_imagine_1_5 prompt exceeds 2,500 characters.' };
     const res = (args.resolution ?? '720p').toLowerCase();
     if (!['480p', '720p', '1080p'].includes(res)) {
       return { error: 'Runway grok_imagine_1_5 supports 480p, 720p, and 1080p.' };
@@ -662,7 +712,8 @@ export function runwayExtendedVideoInput(
       return { error: 'Runway grok_imagine_1_5 duration must be 1–15 integer seconds.' };
     }
     if (op === 'image-to-video') {
-      if (!args.firstFrame) return { error: 'Runway grok_imagine_1_5 image-to-video requires firstFrame.' };
+      if (!args.firstFrame)
+        return { error: 'Runway grok_imagine_1_5 image-to-video requires firstFrame.' };
       if (args.aspectRatio && args.aspectRatio !== 'source' && args.aspectRatio !== 'auto') {
         return { error: 'Runway grok_imagine_1_5 image-to-video preserves source aspect ratio.' };
       }
@@ -683,14 +734,19 @@ export function runwayExtendedVideoInput(
     }
     if (op === 'reference-to-video') {
       const refIssue = referenceTypeIssue(input, ['image', 'audio']);
-      if (refIssue) return { error: 'Runway grok_imagine_1_5 supports image and audio references only.' };
+      if (refIssue)
+        return { error: 'Runway grok_imagine_1_5 supports image and audio references only.' };
       const imageRefs = referenceUrls(input, 'image');
       const audioRefs = referenceUrls(input, 'audio');
       if (!args.references?.length) {
-        return { error: 'Runway grok_imagine_1_5 reference-to-video requires at least one reference.' };
+        return {
+          error: 'Runway grok_imagine_1_5 reference-to-video requires at least one reference.',
+        };
       }
-      if (imageRefs.length > 7) return { error: 'Runway grok_imagine_1_5 allows at most 7 reference images.' };
-      if (audioRefs.length > 3) return { error: 'Runway grok_imagine_1_5 allows at most 3 reference audio clips.' };
+      if (imageRefs.length > 7)
+        return { error: 'Runway grok_imagine_1_5 allows at most 7 reference images.' };
+      if (audioRefs.length > 3)
+        return { error: 'Runway grok_imagine_1_5 allows at most 3 reference audio clips.' };
       return {
         endpoint: 'text_to_video',
         body: {
@@ -716,7 +772,8 @@ export function runwayExtendedVideoInput(
   if (op !== 'text-to-video' && op !== 'image-to-video') {
     return { error: 'Runway grok_imagine_1_5_lite supports text-to-video and image-to-video.' };
   }
-  if (args.audio === false) return { error: 'Runway grok_imagine_1_5_lite native audio cannot be disabled.' };
+  if (args.audio === false)
+    return { error: 'Runway grok_imagine_1_5_lite native audio cannot be disabled.' };
   if (!prompt.trim()) return { error: 'Runway grok_imagine_1_5_lite requires a prompt.' };
   if (prompt.length > 2_500) {
     return { error: 'Runway grok_imagine_1_5_lite prompt exceeds 2,500 characters.' };
@@ -733,9 +790,12 @@ export function runwayExtendedVideoInput(
     return { error: 'Runway grok_imagine_1_5_lite duration must be 1–15 integer seconds.' };
   }
   if (op === 'image-to-video') {
-    if (!args.firstFrame) return { error: 'Runway grok_imagine_1_5_lite image-to-video requires firstFrame.' };
+    if (!args.firstFrame)
+      return { error: 'Runway grok_imagine_1_5_lite image-to-video requires firstFrame.' };
     if (args.aspectRatio && args.aspectRatio !== 'source' && args.aspectRatio !== 'auto') {
-      return { error: 'Runway grok_imagine_1_5_lite image-to-video preserves source aspect ratio.' };
+      return {
+        error: 'Runway grok_imagine_1_5_lite image-to-video preserves source aspect ratio.',
+      };
     }
     return {
       endpoint: 'image_to_video',

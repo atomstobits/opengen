@@ -15,7 +15,14 @@ import {
 } from './adapters.js';
 
 interface PikaVideoSpec {
-  kind: 'seedance-2.0' | 'wan-3.0' | 'kling-4.0' | 'minimax-h3' | 'gemini-omni-1.1' | 'grok-1.5' | 'grok-v2v';
+  kind:
+    | 'seedance-2.0'
+    | 'wan-3.0'
+    | 'kling-4.0'
+    | 'minimax-h3'
+    | 'gemini-omni-1.1'
+    | 'grok-1.5'
+    | 'grok-v2v';
   operation: Operation;
   resolutions: readonly string[];
   minDuration?: number;
@@ -216,7 +223,15 @@ export function pikaExtendedVideoFields(upstream: string): readonly (keyof Gener
   }
   if (spec.kind === 'gemini-omni-1.1') {
     if (spec.operation === 'video-edit') {
-      return ['prompt', 'sourceVideo', 'resolution', 'aspectRatio', 'audio', 'count', 'outputFormat'];
+      return [
+        'prompt',
+        'sourceVideo',
+        'resolution',
+        'aspectRatio',
+        'audio',
+        'count',
+        'outputFormat',
+      ];
     }
     return [
       'prompt',
@@ -257,12 +272,15 @@ export function pikaExtendedVideoInput(
     return { error: 'Unsupported Pika video route or operation.' };
   }
   if (input.previousJobId) {
-    return { error: 'Pika video endpoints require explicit media inputs rather than previousJobId.' };
+    return {
+      error: 'Pika video endpoints require explicit media inputs rather than previousJobId.',
+    };
   }
   const args = input.input;
   const issue = adapterInputIssue(context, pikaExtendedVideoFields(upstream));
   if (issue) return { error: issue };
-  if (args.count !== undefined && args.count !== 1) return { error: 'Pika returns one video per job.' };
+  if (args.count !== undefined && args.count !== 1)
+    return { error: 'Pika returns one video per job.' };
   if (args.outputFormat !== undefined && args.outputFormat !== 'mp4') {
     return { error: 'Pika video endpoints return MP4.' };
   }
@@ -273,7 +291,8 @@ export function pikaExtendedVideoInput(
     const refIssue = referenceTypeIssue(input, ['image', 'video', 'audio']);
     if (refIssue) return { error: refIssue };
     if (!prompt.trim()) return { error: 'Pika Seedance 2.0 requires a prompt.' };
-    if (prompt.length > 30_000) return { error: 'Pika Seedance 2.0 prompt exceeds 30,000 characters.' };
+    if (prompt.length > 30_000)
+      return { error: 'Pika Seedance 2.0 prompt exceeds 30,000 characters.' };
     const res = (args.resolution ?? '').toLowerCase();
     if (!spec.resolutions.includes(res)) {
       return { error: `Unsupported Pika Seedance 2.0 resolution: ${args.resolution ?? 'none'}.` };
@@ -287,7 +306,11 @@ export function pikaExtendedVideoInput(
     ) {
       return { error: 'Pika Seedance 2.0 duration must be 4–15 integer seconds or auto.' };
     }
-    if (args.bitrateMode !== undefined && args.bitrateMode !== 'standard' && args.bitrateMode !== 'high') {
+    if (
+      args.bitrateMode !== undefined &&
+      args.bitrateMode !== 'standard' &&
+      args.bitrateMode !== 'high'
+    ) {
       return { error: 'Pika Seedance 2.0 bitrateMode supports standard or high.' };
     }
     if (
@@ -300,12 +323,18 @@ export function pikaExtendedVideoInput(
     const videoRefs = referenceUrls(input, 'video');
     const audioRefs = referenceUrls(input, 'audio');
     if (spec.operation === 'text-to-video') {
-      if (args.aspectRatio === 'source') return { error: 'Source aspect ratio requires input media.' };
-      if (args.aspectRatio && args.aspectRatio !== 'auto' && !seedance20Ratios.has(args.aspectRatio)) {
+      if (args.aspectRatio === 'source')
+        return { error: 'Source aspect ratio requires input media.' };
+      if (
+        args.aspectRatio &&
+        args.aspectRatio !== 'auto' &&
+        !seedance20Ratios.has(args.aspectRatio)
+      ) {
         return { error: 'Unsupported Pika Seedance 2.0 aspect ratio.' };
       }
     } else if (spec.operation === 'image-to-video') {
-      if (!args.firstFrame) return { error: 'Pika Seedance 2.0 image-to-video requires firstFrame.' };
+      if (!args.firstFrame)
+        return { error: 'Pika Seedance 2.0 image-to-video requires firstFrame.' };
       if (args.aspectRatio && args.aspectRatio !== 'source' && args.aspectRatio !== 'auto') {
         return { error: 'Pika Seedance 2.0 image-to-video preserves source aspect ratio.' };
       }
@@ -313,8 +342,15 @@ export function pikaExtendedVideoInput(
       if (!args.references?.length) {
         return { error: 'Pika Seedance 2.0 reference-to-video requires at least one reference.' };
       }
-      if (imageRefs.length > 9 || videoRefs.length > 3 || audioRefs.length > 3 || args.references.length > 12) {
-        return { error: 'Pika Seedance 2.0 supports at most 9 images, 3 videos, 3 audio clips (12 total).' };
+      if (
+        imageRefs.length > 9 ||
+        videoRefs.length > 3 ||
+        audioRefs.length > 3 ||
+        args.references.length > 12
+      ) {
+        return {
+          error: 'Pika Seedance 2.0 supports at most 9 images, 3 videos, 3 audio clips (12 total).',
+        };
       }
       if (
         args.aspectRatio &&
@@ -407,10 +443,14 @@ export function pikaExtendedVideoInput(
       if (!args.references?.length) {
         return { error: 'Pika Wan 3.0 omni-video requires at least one reference.' };
       }
-      if (imageRefs.length > 10) return { error: 'Pika Wan 3.0 supports at most 10 reference images.' };
-      if (videoRefs.length > 5) return { error: 'Pika Wan 3.0 supports at most 5 reference videos.' };
-      if (audioRefs.length > 5) return { error: 'Pika Wan 3.0 supports at most 5 reference audio clips.' };
-      if (docRefs.length > 1) return { error: 'Pika Wan 3.0 supports at most 1 document reference.' };
+      if (imageRefs.length > 10)
+        return { error: 'Pika Wan 3.0 supports at most 10 reference images.' };
+      if (videoRefs.length > 5)
+        return { error: 'Pika Wan 3.0 supports at most 5 reference videos.' };
+      if (audioRefs.length > 5)
+        return { error: 'Pika Wan 3.0 supports at most 5 reference audio clips.' };
+      if (docRefs.length > 1)
+        return { error: 'Pika Wan 3.0 supports at most 1 document reference.' };
     }
     const ratio =
       !args.aspectRatio || args.aspectRatio === 'auto' || args.aspectRatio === 'source'
@@ -456,12 +496,16 @@ export function pikaExtendedVideoInput(
     ) {
       return { error: 'Pika Kling 4.0 requires an integer duration from 3 through 30 seconds.' };
     }
-    if (prompt.length > 26_000) return { error: 'Pika Kling 4.0 prompt exceeds 26,000 characters.' };
+    if (prompt.length > 26_000)
+      return { error: 'Pika Kling 4.0 prompt exceeds 26,000 characters.' };
 
     if (spec.operation === 'text-to-video') {
       if (!prompt.trim()) return { error: 'Pika Kling 4.0 text-to-video requires a prompt.' };
       if (args.aspectRatio === 'source' || args.aspectRatio === 'auto') {
-        return { error: 'Pika Kling 4.0 text-to-video requires an explicit aspect ratio (21:9, 16:9, 9:16, or 1:1).' };
+        return {
+          error:
+            'Pika Kling 4.0 text-to-video requires an explicit aspect ratio (21:9, 16:9, 9:16, or 1:1).',
+        };
       }
       if (args.aspectRatio && !kling4Ratios.has(args.aspectRatio)) {
         return { error: 'Unsupported Pika Kling 4.0 aspect ratio.' };
@@ -512,7 +556,8 @@ export function pikaExtendedVideoInput(
     }
     const imageRefs = referenceUrls(input, 'image');
     const videoRefs = referenceUrls(input, 'video');
-    if (imageRefs.length > 10) return { error: 'Pika Kling 4.0 allows at most 10 reference images.' };
+    if (imageRefs.length > 10)
+      return { error: 'Pika Kling 4.0 allows at most 10 reference images.' };
     if (videoRefs.length > 4) return { error: 'Pika Kling 4.0 allows at most 4 reference videos.' };
     const contents: Record<string, unknown>[] = [{ type: 'prompt', text: prompt }];
     for (const url of imageRefs) contents.push({ type: 'refer_image', url });
@@ -634,13 +679,15 @@ export function pikaExtendedVideoInput(
   }
 
   if (spec.kind === 'gemini-omni-1.1') {
-    if (args.audio === false) return { error: 'Gemini Omni 1.1 Flash native audio cannot be disabled.' };
+    if (args.audio === false)
+      return { error: 'Gemini Omni 1.1 Flash native audio cannot be disabled.' };
     if (!prompt.trim()) return { error: 'Pika Gemini Omni 1.1 Flash requires a prompt.' };
     if (prompt.length > 10_000) {
       return { error: 'Pika Gemini Omni 1.1 Flash prompt exceeds 10,000 characters.' };
     }
     if (spec.operation === 'video-edit') {
-      if (!args.sourceVideo) return { error: 'Pika Gemini Omni 1.1 Flash video-edit requires sourceVideo.' };
+      if (!args.sourceVideo)
+        return { error: 'Pika Gemini Omni 1.1 Flash video-edit requires sourceVideo.' };
       if (args.resolution && args.resolution.toLowerCase() !== '720p') {
         return { error: 'Pika Gemini Omni 1.1 Flash video-edit inherits source resolution.' };
       }
@@ -667,16 +714,25 @@ export function pikaExtendedVideoInput(
       return { error: 'Pika Gemini Omni 1.1 Flash supports 16:9 or 9:16 aspect ratio.' };
     }
     if (spec.operation === 'image-to-video') {
-      if (!args.firstFrame) return { error: 'Pika Gemini Omni 1.1 Flash image-to-video requires firstFrame.' };
-      const imageUrls = [frameUrl(input, 'first'), ...(args.lastFrame ? [frameUrl(input, 'last')] : [])];
+      if (!args.firstFrame)
+        return { error: 'Pika Gemini Omni 1.1 Flash image-to-video requires firstFrame.' };
+      const imageUrls = [
+        frameUrl(input, 'first'),
+        ...(args.lastFrame ? [frameUrl(input, 'last')] : []),
+      ];
       return { body: { prompt, aspect_ratio: ratio, resolution: res, image_urls: imageUrls } };
     }
     if (spec.operation === 'reference-to-video') {
       const refIssue = referenceTypeIssue(input, ['image']);
-      if (refIssue) return { error: 'Pika Gemini Omni 1.1 Flash reference-to-video supports image references only.' };
+      if (refIssue)
+        return {
+          error: 'Pika Gemini Omni 1.1 Flash reference-to-video supports image references only.',
+        };
       const imageRefs = referenceUrls(input, 'image');
       if (imageRefs.length < 1 || imageRefs.length > 6) {
-        return { error: 'Pika Gemini Omni 1.1 Flash reference-to-video requires 1–6 image references.' };
+        return {
+          error: 'Pika Gemini Omni 1.1 Flash reference-to-video requires 1–6 image references.',
+        };
       }
       return { body: { prompt, aspect_ratio: ratio, resolution: res, image_urls: imageRefs } };
     }
@@ -684,9 +740,11 @@ export function pikaExtendedVideoInput(
   }
 
   if (spec.kind === 'grok-1.5') {
-    if (args.audio === false) return { error: 'Grok Imagine Video 1.5 native audio cannot be disabled.' };
+    if (args.audio === false)
+      return { error: 'Grok Imagine Video 1.5 native audio cannot be disabled.' };
     if (!prompt.trim()) return { error: 'Pika Grok Imagine Video 1.5 requires a prompt.' };
-    if (!args.firstFrame) return { error: 'Pika Grok Imagine Video 1.5 image-to-video requires firstFrame.' };
+    if (!args.firstFrame)
+      return { error: 'Pika Grok Imagine Video 1.5 image-to-video requires firstFrame.' };
     const res = (args.resolution ?? '720p').toLowerCase();
     if (!spec.resolutions.includes(res)) {
       return { error: 'Pika Grok Imagine Video 1.5 supports 480p and 720p resolution.' };

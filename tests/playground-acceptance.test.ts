@@ -401,7 +401,7 @@ describe('Black-box acceptance: R1 smart-routing, schema parity, TTS, Wan 3.0 & 
         ).toBe(true);
       }
     }
-    expect(activeVideoDurationPairs).toBe(85);
+    expect(activeVideoDurationPairs).toBe(87);
 
     let textOnlyAspectPairs = 0;
     for (const modelId of generationModelIds) {

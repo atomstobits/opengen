@@ -2738,9 +2738,7 @@ const published: Record<string, PublishedPricing> = {
   'runway-undisclosed|google/gemini-omni-1.2-flash': tariff(
     'Output video: $0.02 / second at 360p; $0.07 at 720p; $0.10 at 1080p; $0.21 at 4K, plus $0.01 per reference image/keyframe and $0.01 per input-video second.',
     runwayPricing,
-    [
-      'Runway enforces a 6-credit ($0.06) minimum per generation.',
-    ],
+    ['Runway enforces a 6-credit ($0.06) minimum per generation.'],
     recheckedAt,
     outputRates('output-second', [
       ['360p', 20_000],

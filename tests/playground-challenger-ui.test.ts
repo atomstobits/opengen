@@ -788,31 +788,40 @@ describe('3. Challenger UI probes: Result Studio, History, Pricing, Compare & Ex
     expect(ttsSummaryLong.estimatedCostMicros).toBe(ttsPlanLong.candidates[0]?.estimatedCostMicros);
     expect(ttsSummaryLong.estimatedCostMicros).toBe(100_100);
 
-    // 4. Unpriced mode when estimatedCostMicros === null (openai/gpt-4o-mini-tts)
-    const gptTtsModel = catalog.models.find((m) => m.id === 'openai/gpt-4o-mini-tts')!;
-    const gptTtsRoutes = catalog.routes.filter(
-      (r) => r.modelId === gptTtsModel.id && r.status !== 'retired',
-    );
+    // 4. Unpriced mode when estimatedCostMicros === null (synthetic route with no active catalog quote)
+    const speechModel = catalog.models.find((m) => m.id === 'minimax/speech-02-hd')!;
+    const baseSpeechRoute = catalog.routes.find(
+      (r) => r.id === 'minimax-undisclosed/minimax-speech-02-hd',
+    )!;
+    const unpricedRoute = {
+      ...baseSpeechRoute,
+      id: 'synthetic-unpriced/minimax-speech-02-hd',
+      adapter: null,
+      rates: [],
+      publishedPricing: undefined,
+    };
+    const unpricedRoutes = [unpricedRoute];
     const unpricedSummary = ui.computePlaygroundCostSummary({
-      modelId: gptTtsModel.id,
+      modelId: speechModel.id,
       operation: 'text-to-speech',
-      routes: gptTtsRoutes,
-      input: { prompt: 'Hello world', voice: 'coral', speed: 1 },
+      routes: unpricedRoutes,
+      route: unpricedRoute,
+      input: { prompt: 'Hello world', voice: 'English_CalmWoman', speed: 1 },
       catalog,
     });
     expect(unpricedSummary.estimatedCostMicros).toBeNull();
     const draft = ui.initialPlaygroundRequest(
-      gptTtsModel,
-      gptTtsRoutes,
-      undefined,
+      speechModel,
+      unpricedRoutes,
+      unpricedRoute.id,
       'text-to-speech',
     );
     draft.input.prompt = 'Hello world';
     const html = renderToStaticMarkup(
       createElement(ui.PlaygroundPricing, {
         catalog,
-        model: gptTtsModel,
-        routes: gptTtsRoutes,
+        model: speechModel,
+        routes: unpricedRoutes,
         draft,
         job: null,
         readiness: 'Ready',

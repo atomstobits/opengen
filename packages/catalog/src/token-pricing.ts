@@ -738,11 +738,7 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
         : 3_750n
       : 4_750n
     : 5_000n;
-  const imageInNano = isPika
-    ? route.modelId === 'openai/gpt-image-2'
-      ? 8_000n
-      : 7_600n
-    : 8_000n;
+  const imageInNano = isPika ? (route.modelId === 'openai/gpt-image-2' ? 8_000n : 7_600n) : 8_000n;
   const imageOutNano = isPika
     ? route.modelId === 'openai/gpt-image-2'
       ? input.operation === 'image-edit'
@@ -790,7 +786,11 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
     reservationMicros,
     source: {
       url,
-      checkedAt: isPika ? '2026-11-14' : route.modelId.includes('2.6') ? '2026-11-14' : '2026-11-06',
+      checkedAt: isPika
+        ? '2026-11-14'
+        : route.modelId.includes('2.6')
+          ? '2026-11-14'
+          : '2026-11-06',
       note: isPika
         ? `Token-billed Pika ${input.operation} ($${(Number(textInNano) / 1000).toFixed(2)}/1M text input, $${(Number(imageInNano) / 1000).toFixed(2)}/1M image input, $${(Number(imageOutNano) / 1000).toFixed(2)}/1M image output).`
         : `Token-billed ${input.operation} ($5/1M text input, $8/1M image input, $30/1M image output${isFal ? ', $10/1M text output' : ''}).`,
@@ -1133,8 +1133,7 @@ function googleOmniBoundedQuote(
   input: GenerateInput,
   options?: ManagedQuoteOptions,
 ): BoundedTokenEstimate | null {
-  const isGoogle =
-    route.adapter === 'google' && route.deploymentId === 'google-undisclosed';
+  const isGoogle = route.adapter === 'google' && route.deploymentId === 'google-undisclosed';
   const isPikaOmni11 =
     route.adapter === 'pika' &&
     route.deploymentId === 'pika-undisclosed' &&
@@ -1143,15 +1142,10 @@ function googleOmniBoundedQuote(
   const is11 = (isGoogle && route.upstreamModelId === 'gemini-omni-1.1-flash') || isPikaOmni11;
   if (
     (!is11 && !is12) ||
-    !(isPikaOmni11
-      ? ['text-to-video', 'image-to-video', 'reference-to-video', 'video-edit']
-      : [
-          'text-to-video',
-          'image-to-video',
-          'reference-to-video',
-          'video-edit',
-          'video-extend',
-        ]
+    !(
+      isPikaOmni11
+        ? ['text-to-video', 'image-to-video', 'reference-to-video', 'video-edit']
+        : ['text-to-video', 'image-to-video', 'reference-to-video', 'video-edit', 'video-extend']
     ).includes(input.operation)
   )
     return null;

@@ -229,7 +229,9 @@ export function pikaImageInput(
     return { error: 'Text-to-image does not accept reference images.' };
   }
   if (spec.operation === 'image-edit' && (refs.length < 1 || refs.length > spec.maxRefs)) {
-    return { error: `This Pika image editing endpoint requires 1–${spec.maxRefs} image references.` };
+    return {
+      error: `This Pika image editing endpoint requires 1–${spec.maxRefs} image references.`,
+    };
   }
 
   if (spec.kind === 'gpt-2.5' || spec.kind === 'gpt-2') {
@@ -271,7 +273,9 @@ export function pikaImageInput(
         return { error: 'Pika GPT Image supports 1K, 2K, and 4K resolution.' };
       }
       if (args.aspectRatio === 'source') {
-        return { error: 'Pika GPT Image does not support source aspect ratio; specify an explicit ratio.' };
+        return {
+          error: 'Pika GPT Image does not support source aspect ratio; specify an explicit ratio.',
+        };
       }
       if (args.aspectRatio && args.aspectRatio !== 'auto' && !spec.ratios.has(args.aspectRatio)) {
         return { error: 'Unsupported Pika GPT Image aspect ratio.' };
