@@ -429,7 +429,14 @@ function bflManagedQuote(
 
   if (route.upstreamModelId === 'flux-3-video') {
     if (input.operation === 'video-edit') {
-      const dur = resolveOutputDuration(input, options?.inputMedia, 1, 15, true);
+      if (args.duration !== undefined) return null;
+      const dur = resolveOutputDuration(
+        { ...input, input: { ...args, duration: undefined } },
+        options?.inputMedia,
+        1,
+        15,
+        true,
+      );
       if (!dur) return null;
       // FLUX Video Edit [fast]: $0.03 / output second (sources above 720p downscaled to 720p).
       return makeEstimate(
@@ -811,7 +818,14 @@ function pikaManagedQuote(
   }
   if (route.modelId === 'xai/grok-imagine-video') {
     if (input.operation !== 'video-edit') return null;
-    const dur = resolveOutputDuration(input, options?.inputMedia, 1, 15, true);
+    if (args.duration !== undefined) return null;
+    const dur = resolveOutputDuration(
+      { ...input, input: { ...args, duration: undefined } },
+      options?.inputMedia,
+      1,
+      15,
+      true,
+    );
     if (!dur) return null;
     return makeEstimate(
       route,
@@ -1501,7 +1515,16 @@ function falNonTokenManagedQuote(
 
   // 6. fal Google Gemini Omni 1.1 Flash (r2v, video-edit)
   if (route.modelId === 'google/gemini-omni-1.1-flash') {
-    const dur = resolveOutputDuration(input, options?.inputMedia, 3, 10, true);
+    if (input.operation === 'video-edit' && args.duration !== undefined) return null;
+    const dur = resolveOutputDuration(
+      input.operation === 'video-edit'
+        ? { ...input, input: { ...args, duration: undefined } }
+        : input,
+      options?.inputMedia,
+      3,
+      10,
+      true,
+    );
     if (!dur) return null;
     const res = (args.resolution ?? '720p').toLowerCase();
     const rate = { '360p': 30_000, '720p': 100_000, '1080p': 150_000, '4k': 300_000 }[res] ?? null;
@@ -1517,7 +1540,14 @@ function falNonTokenManagedQuote(
   // 7. fal BFL FLUX 3 Video & FLUX 3 Max Video
   if (route.modelId === 'bfl/flux-3-video') {
     if (input.operation === 'video-edit') {
-      const dur = resolveOutputDuration(input, options?.inputMedia, 1, 15, true);
+      if (args.duration !== undefined) return null;
+      const dur = resolveOutputDuration(
+        { ...input, input: { ...args, duration: undefined } },
+        options?.inputMedia,
+        1,
+        15,
+        true,
+      );
       if (!dur) return null;
       // Conservative upper bound above BFL direct $0.03/s (+33% partner headroom); settled via fal billing events.
       return makeEstimate(
@@ -1980,7 +2010,18 @@ function runwayExtendedManagedQuote(
     const perSecMicros = is12
       ? ({ '360p': 20_000, '720p': 70_000, '1080p': 100_000, '4k': 210_000 }[res] ?? null)
       : ({ '360p': 34_000, '720p': 100_000, '1080p': 150_000, '4k': 300_000 }[res] ?? null);
-    const dur = resolveOutputDuration(input, options?.inputMedia, 3, maxDur, true);
+    // Runway video_to_video edit always submits duration: 'auto' (source-derived); reject
+    // explicit durations and derive the output bound solely from the source clip.
+    if (input.operation === 'video-edit' && args.duration !== undefined) return null;
+    const dur = resolveOutputDuration(
+      input.operation === 'video-edit'
+        ? { ...input, input: { ...args, duration: undefined } }
+        : input,
+      options?.inputMedia,
+      3,
+      maxDur,
+      true,
+    );
     if (!perSecMicros || !dur) return null;
     const imgCount = countImageReferences(input);
     const videoIn = computeInputVideoSeconds(input, options?.inputMedia, maxDur);

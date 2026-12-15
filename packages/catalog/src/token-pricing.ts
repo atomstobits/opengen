@@ -1170,6 +1170,8 @@ function googleOmniBoundedQuote(
   if (isPikaOmni11 && input.operation !== 'video-edit') {
     // Pika Gemini Omni 1.1 Flash chooses duration dynamically up to 10s; reserve for 10s ceiling.
     outputDuration = maxDuration;
+  } else if (isPikaOmni11 && input.operation === 'video-edit' && args.duration !== undefined) {
+    return null;
   } else if (typeof args.duration === 'number') {
     if (!Number.isInteger(args.duration) || args.duration < 3 || args.duration > maxDuration)
       return null;
@@ -1275,7 +1277,9 @@ function falGoogleOmni12BoundedQuote(
     return null;
 
   let outputDuration: number;
-  if (typeof args.duration === 'number') {
+  if (input.operation === 'video-edit' && args.duration !== undefined) {
+    return null;
+  } else if (typeof args.duration === 'number') {
     if (!Number.isInteger(args.duration) || args.duration < 3 || args.duration > 15) return null;
     outputDuration = args.duration;
   } else if (args.duration === undefined && input.operation === 'video-edit') {

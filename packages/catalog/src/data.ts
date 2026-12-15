@@ -2472,6 +2472,9 @@ route(
   durations(3, 15),
   {
     adapter: 'runway',
+    operationCapabilities: {
+      'video-edit': { durations: [] },
+    },
     pricingSource: source(
       runwayPricingUrl,
       'Published Runway Dev credit tariff ($0.01/credit, 6-credit minimum; +1 credit/image and +1 credit/input video second).',
@@ -2659,7 +2662,7 @@ for (const [operation, suffix] of [
     upstreamModelId: upstream,
     operations: [operation],
     resolutions: ['360p', '720p', '1080p', '4K'],
-    durations: durations(3, 10),
+    durations: operation === 'video-edit' ? [] : durations(3, 10),
     fidelity: 'unknown',
     adapter: 'fal',
     status: 'documented',
@@ -4127,7 +4130,7 @@ for (const [modelId, upstream, ops, resolutions, allowedDurations, providerModel
       ...(upstream === 'gemini_omni_flash_1.1'
         ? {
             operationCapabilities: {
-              'video-edit': { resolutions: [] },
+              'video-edit': { resolutions: [], durations: [] },
               'video-extend': { resolutions: [] },
             },
           }

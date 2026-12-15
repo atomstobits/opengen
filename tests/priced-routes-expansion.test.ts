@@ -2109,6 +2109,56 @@ describe('Conservative managed-billing bounds (image pixels, Runway multi-clip v
     });
     // 6s output * $0.10/s (720p) + 6s input * $0.01/s = $0.66
     expect(measured720.reservationMicros).toBe(660_000);
+
+    // Explicit numeric duration on Runway Gemini Omni 1.1 / 1.2 video-edit is rejected (never
+    // under-reserves below source duration since Runway always sends duration: 'auto' on edit).
+    const rwOmni12 = 'runway-undisclosed/google-gemini-omni-1.2-flash';
+    const adapter = createRunwayAdapter({
+      env: { RUNWAYML_API_SECRET: 'rw-synthetic' },
+      captureOutputs: true,
+    });
+    for (const [routeId, modelId] of [
+      [rwOmni11, 'google/gemini-omni-1.1-flash'],
+      [rwOmni12, 'google/gemini-omni-1.2-flash'],
+    ] as const) {
+      const explicitDurEdit = parseGenerationRequest({
+        modelId,
+        operation: 'video-edit',
+        routeId,
+        billing: 'managed',
+        input: { prompt: 'Recolor sky', duration: 3, sourceVideo: VIDEO_ASSET },
+      });
+      const { route, deployment } = routeAndDeployment(routeId);
+      expect(
+        planGeneration(explicitDurEdit, {
+          executableRouteIds: [routeId],
+          inputMedia: {
+            sourceVideoDurationSeconds: 9,
+            sourceVideoDimensions: { width: 1280, height: 720 },
+          },
+        }).selectedRouteId,
+      ).toBeNull();
+      expect(
+        boundedManagedRouteQuote(route, explicitDurEdit, {
+          inputMedia: {
+            sourceVideoDurationSeconds: 9,
+            sourceVideoDimensions: { width: 1280, height: 720 },
+          },
+        }),
+      ).toBeNull();
+      expect(listedPriceFallbackQuote(route, explicitDurEdit, deployment)).toBeNull();
+      expect(adapter.preflight!(makeCtx(routeId, explicitDurEdit))).toMatch(/duration/i);
+    }
+
+    // Omitted duration on measured 9s 720p source reserves full bounded 10s output + 10s input = $1.10 on Omni 1.1
+    const measured9 = planGeneration(sourceFramed, {
+      executableRouteIds: [rwOmni11],
+      inputMedia: {
+        sourceVideoDurationSeconds: 9,
+        sourceVideoDimensions: { width: 1280, height: 720 },
+      },
+    });
+    expect(measured9.reservationMicros).toBe(1_100_000);
   });
 
   it('rejects 4K 1:1 square requests on Replicate GPT Image routes instead of falling back to 2048x2048', () => {
