@@ -37,8 +37,7 @@
 .actions button,
 .estimate > span,
 .estimate > div,
-.keyLink,
-.resources {
+.keyLink {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -157,14 +156,12 @@
   letter-spacing: -0.04em;
   font-variant-numeric: tabular-nums;
 }
-.estimate a,
-.resources {
+.estimate a {
   font-size: 13px;
   color: var(--subtle);
 }
 .section a:hover,
-.actions button:hover,
-.guideBar button:hover {
+.actions button:hover {
   color: var(--panel-stat);
 }
 .scope {
@@ -259,8 +256,7 @@
   background: var(--canvas);
 }
 .estimate a,
-.actions .show,
-.guideBar button {
+.actions .show {
   border: 1px solid #b8d1c05e;
   border-radius: 7px;
   background: var(--canvas);
@@ -272,7 +268,6 @@
 }
 .estimate a:hover,
 .actions .show:hover,
-.guideBar button:hover,
 .actions .show[aria-expanded='true'] {
   border-color: var(--panel-stat);
   color: var(--panel-stat);
@@ -385,7 +380,7 @@
   padding: 5px 12px;
 }
 .generate {
-  margin: 12px 0 16px;
+  margin: 12px 0 0;
   display: grid;
   gap: 10px;
 }
@@ -503,46 +498,40 @@
   padding: 0;
 }
 .resources {
-  display: block;
-  margin-top: 21px;
+  margin-top: 10px;
 }
-.guideBar,
-.guideBar a,
-.guideBar button,
+.guideToggle,
 .directory h4,
 .directory a {
   display: flex;
   align-items: center;
 }
-.guideBar {
-  gap: 10px 22px;
-  flex-wrap: wrap;
-}
-.guideBar a {
-  gap: 6px;
-  padding-block: 7px;
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--muted);
-}
-.guideBar a svg {
-  color: var(--subtle);
-}
-.guideBar button {
+.guideToggle {
+  width: 100%;
+  justify-content: center;
   gap: 10px;
-  margin-left: auto;
+  padding: 14px 18px;
+  min-height: 52px;
+  border: 1px solid #b8d1c05e;
+  border-radius: 12px;
   background: var(--surface);
-  padding: 10px 14px;
-  font-size: 14px;
+  color: var(--ink);
+  font: 600 16px/1.35 var(--sans);
+  cursor: pointer;
 }
-.guideBar button svg {
+.guideToggle svg:first-child {
+  color: var(--panel-stat);
+}
+.guideToggle svg:last-child {
   transform: rotate(90deg);
 }
-.guideBar button[aria-expanded='true'] {
+.guideToggle:hover,
+.guideToggle[aria-expanded='true'] {
+  background: var(--raised);
   border-color: var(--panel-stat);
   color: var(--panel-stat);
 }
-.guideBar button[aria-expanded='true'] svg {
+.guideToggle[aria-expanded='true'] svg:last-child {
   transform: rotate(-90deg);
 }
 .directory {
@@ -695,12 +684,6 @@
     padding-left: 0;
     border: 0;
   }
-  .guideBar {
-    gap: 6px 14px;
-  }
-  .guideBar button {
-    margin-left: 0;
-  }
   .keyLink {
     padding: 7px 10px;
     font-size: 13px;
@@ -751,16 +734,6 @@
   }
   .editorTools {
     gap: 6px;
-    font-size: 12px;
-  }
-  .guideBar button {
-    justify-content: space-between;
-    width: 100%;
-  }
-  .guideBar {
-    gap: 8px 12px;
-  }
-  .guideBar a {
     font-size: 12px;
   }
 }

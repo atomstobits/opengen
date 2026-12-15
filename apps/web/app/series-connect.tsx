@@ -284,32 +284,43 @@ function GuideLinks({
   guide: ModelConnectGuide;
   seriesLinks: readonly ModelConnectDocLink[];
 }) {
+  // Keep the current operation first and deduplicate series-wide guide links.
   const links = new Map([...guide.docLinks, ...seriesLinks].map((link) => [link.path, link]));
+  const current = links.get(guide.guidePath);
   links.delete(guide.guidePath);
-  const groups = [
+  const remaining = [...links.values()];
+  const setupPaths = new Set([
+    '/docs/quickstart',
+    '/docs/clients',
+    '/docs/mcp',
+    '/docs/authentication',
+  ]);
+  const groups: {
+    title: string;
+    icon: ReactNode;
+    items: Pick<ModelConnectDocLink, 'path' | 'label'>[];
+  }[] = [
     {
       title: 'Guides & reference',
       icon: <Icon name="layers" />,
-      items: [] as ModelConnectDocLink[],
+      items: [
+        current ?? { label: operationLabel(guide.operation) + ' guide', path: guide.guidePath },
+        ...remaining.filter((link) => link.kind === 'guide'),
+        { label: 'JSON Schema', path: guide.schemaPath },
+        { label: 'Model page in Markdown', path: guide.markdownPath },
+      ],
     },
-    { title: 'Get connected', icon: <Icon name="plug" />, items: [] as ModelConnectDocLink[] },
+    {
+      title: 'Get connected',
+      icon: <Icon name="plug" />,
+      items: remaining.filter((link) => setupPaths.has(link.path) || link.kind === 'api'),
+    },
     {
       title: 'Manage requests',
       icon: <Icon name="activity" />,
-      items: [] as ModelConnectDocLink[],
+      items: remaining.filter((link) => link.kind === 'doc' && !setupPaths.has(link.path)),
     },
   ];
-  for (const link of links.values()) {
-    const group =
-      link.kind === 'guide' || link.kind === 'api' || link.path === '/docs'
-        ? 0
-        : ['/docs/quickstart', '/docs/clients', '/docs/mcp', '/docs/authentication'].includes(
-              link.path,
-            )
-          ? 1
-          : 2;
-    groups[group]!.items.push(link);
-  }
   const id = useId();
   const [open, setOpen] = useState(false);
   return (
@@ -318,26 +329,17 @@ function GuideLinks({
       aria-label="Model documentation"
       data-testid="series-guides-links"
     >
-      <div className={styles.guideBar}>
-        <a href={guide.guidePath}>
-          {operationLabel(guide.operation)} guide <Icon name="external" size={13} />
-        </a>
-        <a href={guide.schemaPath}>
-          JSON Schema <Icon name="external" size={13} />
-        </a>
-        <a href={guide.markdownPath} aria-label="View as Markdown (.md) ↗">
-          Markdown <Icon name="external" size={13} />
-        </a>
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-controls={id}
-          onClick={() => setOpen(!open)}
-        >
-          {open ? 'Fewer guides' : 'More guides'}
-          <Icon name="chevron" size={16} />
-        </button>
-      </div>
+      <button
+        type="button"
+        className={styles.guideToggle}
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen(!open)}
+      >
+        <Icon name="layers" size={19} />
+        {open ? 'Hide guides' : 'Show guides'}
+        <Icon name="chevron" size={17} />
+      </button>
       <div hidden={!open} id={id}>
         <div className={styles.directory}>
           {groups
@@ -349,7 +351,7 @@ function GuideLinks({
                   {g.title}
                 </h4>
                 {g.items.map((link) => (
-                  <a key={link.path} href={link.path} title={link.description}>
+                  <a key={link.path} href={link.path}>
                     {link.label}
                     <Icon name="arrow" size={15} />
                   </a>

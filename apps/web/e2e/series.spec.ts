@@ -740,10 +740,23 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
     '/openai/gpt-image-2.md?operation=image-edit',
   );
   const docLinksNav = connect.getByTestId('series-guides-links');
-  await expect(docLinksNav.getByRole('link', { name: 'View as Markdown (.md) ↗' })).toHaveAttribute(
+  const guides = docLinksNav.getByRole('button', { name: 'Show guides', exact: true });
+  await expect(guides).toHaveAttribute('aria-expanded', 'false');
+  await expect(docLinksNav.getByRole('link')).toHaveCount(0);
+  await guides.click();
+  await expect(docLinksNav.getByRole('link', { name: 'Model page in Markdown' })).toHaveAttribute(
     'href',
     '/openai/gpt-image-2.md?operation=image-edit',
   );
+  await expect(docLinksNav.getByRole('link', { name: 'JSON Schema' })).toHaveAttribute(
+    'href',
+    '/v1/models/schema?modelId=openai%2Fgpt-image-2&operation=image-edit',
+  );
+  await expect(docLinksNav.locator('a[href="/docs/guides/image-edit"]')).toHaveCount(1);
+  const hrefs = await docLinksNav
+    .getByRole('link')
+    .evaluateAll((els) => els.map((el) => el.getAttribute('href')));
+  expect(new Set(hrefs).size).toBe(hrefs.length);
   const editMdRes = await page.request.get('/openai/gpt-image-2.md?operation=image-edit');
   expect(editMdRes.status()).toBe(200);
   const editMdText = await editMdRes.text();
@@ -751,10 +764,8 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
   expect(editMdText).toContain('/v1/assets');
 
   // Doc backlinks resolve cleanly and link back bidirectionally
-  const guides = docLinksNav.getByRole('button', { name: 'More guides' });
-  await guides.click();
   await expect(docLinksNav.getByRole('heading')).toHaveCount(3);
-  await expect(docLinksNav.getByRole('button', { name: 'Fewer guides' })).toHaveAttribute(
+  await expect(docLinksNav.getByRole('button', { name: 'Hide guides' })).toHaveAttribute(
     'aria-expanded',
     'true',
   );
@@ -810,6 +821,17 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
   await expect(seedanceConnect.getByTestId('agent-prompt-box')).toContainText(
     '"bytedance/seedance-2.5"',
   );
+  const directory = seedanceConnect.getByTestId('series-guides-links');
+  await directory.getByRole('button', { name: 'Show guides' }).click();
+  await expect(
+    directory.getByRole('link', { name: 'Text to video guide', exact: true }),
+  ).toBeVisible();
+  await expect(directory.getByRole('link', { name: 'JSON Schema' })).toHaveAttribute(
+    'href',
+    /bytedance%2Fseedance-2.5&operation=text-to-video/,
+  );
+  await directory.getByRole('button', { name: 'Hide guides' }).click();
+  await expect(directory.getByRole('link')).toHaveCount(0);
   await expect(page.locator('#estimate').getByLabel('Model', { exact: true })).toHaveText(
     'Seedance 2.5 Standard',
   );
