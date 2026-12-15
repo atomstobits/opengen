@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { catalog, planGeneration } from '@media-router/catalog';
 import { parseGenerationRequest } from '@media-router/contracts/generation';
 import type { GenerateInput, OutputAsset } from '@media-router/contracts';
+import { PGlite } from '@electric-sql/pglite';
+import type { Pool } from 'pg';
+import { privateStorageFixture } from './helpers/private-storage.js';
 import {
   createBflAdapter,
   createFalAdapter,
@@ -10,6 +13,8 @@ import {
   createPikaAdapter,
   createReplicateAdapter,
   createRunwayAdapter,
+  Engine,
+  inspectInputImageDimensions,
   isOpaqueBillingRoute,
   listedPriceFallbackQuote,
   SubmissionRejected,
@@ -155,8 +160,8 @@ describe('Milestone 1 — OpenAI TTS, fal utility & US Seedance 2.0, and active-
     const upscalePlan = planGeneration(upscaleCtx.input, {
       executableRouteIds: [upscaleCtx.route.id],
     });
-    // 4 MP base * 3^2 = 36 MP * $0.03 = $1.08
-    expect(upscalePlan.reservationMicros).toBe(1_080_000);
+    // 40 MP admission ceiling * 3^2 = 360 MP * $0.03 = $10.80 (tightens to measured input at admission)
+    expect(upscalePlan.reservationMicros).toBe(10_800_000);
     const upSub = await adapter.submit(upscaleCtx);
     expect(upSub.upstreamId).toBe('req-img-1');
     const upPoll = await adapter.poll({ ...upscaleCtx, upstreamId: 'req-img-1' });
@@ -1612,5 +1617,322 @@ describe('Milestone 4 — All 19 remaining Replicate routes and zero-gap catalog
       );
       expect(calls.at(-1)!.body.input).toMatchObject(c.inputMatch);
     }
+  });
+});
+
+describe('Conservative managed-billing bounds (image pixels, Runway multi-clip video, Replicate Omni duration)', () => {
+  function buildMinimalPng(width: number, height: number): Buffer {
+    const chunk = (type: string, data: Buffer) => {
+      const out = Buffer.alloc(12 + data.length);
+      out.writeUInt32BE(data.length, 0);
+      out.write(type, 4, 4, 'ascii');
+      data.copy(out, 8);
+      return out;
+    };
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(width, 0);
+    ihdr.writeUInt32BE(height, 4);
+    ihdr[8] = 8; // bit depth
+    ihdr[9] = 2; // RGB
+    return Buffer.concat([
+      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+      chunk('IHDR', ihdr),
+      chunk('IDAT', Buffer.from([0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01])),
+      chunk('IEND', Buffer.alloc(0)),
+    ]);
+  }
+
+  function buildMinimalJpeg(width: number, height: number): Buffer {
+    const sof0 = Buffer.alloc(11);
+    sof0[0] = 0xff;
+    sof0[1] = 0xc0;
+    sof0.writeUInt16BE(9, 2); // length
+    sof0[4] = 8; // precision
+    sof0.writeUInt16BE(height, 5);
+    sof0.writeUInt16BE(width, 7);
+    sof0[9] = 1; // components
+    const sos = Buffer.from([0xff, 0xda, 0x00, 0x06, 0x01, 0x01, 0x00, 0x00, 0x00]);
+    return Buffer.concat([Buffer.from([0xff, 0xd8]), sof0, sos, Buffer.from([0xff, 0xd9])]);
+  }
+
+  function buildMinimalWebpVp8l(width: number, height: number): Buffer {
+    const vp8lData = Buffer.alloc(5);
+    vp8lData[0] = 0x2f;
+    const packed = ((width - 1) & 0x3fff) | (((height - 1) & 0x3fff) << 14);
+    vp8lData.writeUInt32LE(packed >>> 0, 1);
+    const payload = Buffer.concat([
+      Buffer.from('WEBP', 'ascii'),
+      Buffer.from('VP8L', 'ascii'),
+      Buffer.from([5, 0, 0, 0]),
+      vp8lData,
+      Buffer.from([0]), // odd-byte RIFF padding
+    ]);
+    const header = Buffer.alloc(8);
+    header.write('RIFF', 0, 4, 'ascii');
+    header.writeUInt32LE(payload.length, 4);
+    return Buffer.concat([header, payload]);
+  }
+
+  it('probes PNG, JPEG, and WebP dimensions accurately and fails closed on invalid bytes', () => {
+    expect(inspectInputImageDimensions(buildMinimalPng(4096, 4096), 'image/png')).toEqual({
+      width: 4096,
+      height: 4096,
+    });
+    expect(inspectInputImageDimensions(buildMinimalJpeg(4096, 2160), 'image/jpeg')).toEqual({
+      width: 4096,
+      height: 2160,
+    });
+    expect(inspectInputImageDimensions(buildMinimalWebpVp8l(2048, 1024), 'image/webp')).toEqual({
+      width: 2048,
+      height: 1024,
+    });
+    expect(inspectInputImageDimensions(Buffer.from('bad'), 'image/png')).toBeNull();
+  });
+
+  it('measures input image megapixels for Clarity Upscaler and Replicate Grok image-edit and enforces the 40 MP ceiling at admission', async () => {
+    const clarityRouteId = 'fal-undisclosed/clarity-clarity-upscaler';
+    const grokRouteId = 'replicate-undisclosed/xai-grok-imagine-image-2.0';
+
+    // Stateless unmeasured Clarity 2x reserves conservative 40 MP * 4 = 160 MP ($4.80)
+    const unmeasuredClarity = planGeneration(
+      parseGenerationRequest({
+        modelId: 'clarity/clarity-upscaler',
+        operation: 'image-upscale',
+        routeId: clarityRouteId,
+        billing: 'managed',
+        input: { scale: 2, references: [{ type: 'image', asset: IMAGE_ASSET }] },
+      }),
+      { executableRouteIds: [clarityRouteId] },
+    );
+    expect(unmeasuredClarity.reservationMicros).toBe(4_800_000);
+
+    // Measured 4096x4096 (16.78 MP) at 2x reserves ceil(16.777216 * 4) = 68 MP ($2.04)
+    const measuredClarity4k = planGeneration(
+      parseGenerationRequest({
+        modelId: 'clarity/clarity-upscaler',
+        operation: 'image-upscale',
+        routeId: clarityRouteId,
+        billing: 'managed',
+        input: { scale: 2, references: [{ type: 'image', asset: IMAGE_ASSET }] },
+      }),
+      {
+        executableRouteIds: [clarityRouteId],
+        inputMedia: { referenceImageDimensions: [{ width: 4096, height: 4096 }] },
+      },
+    );
+    expect(measuredClarity4k.reservationMicros).toBe(2_040_000);
+
+    // Stateless unmeasured Replicate Grok image-edit 1K medium reserves $0.06 + 40 MP * $0.01 = $0.46
+    const unmeasuredGrok = planGeneration(
+      parseGenerationRequest({
+        modelId: 'xai/grok-imagine-image-2.0',
+        operation: 'image-edit',
+        routeId: grokRouteId,
+        billing: 'managed',
+        input: {
+          prompt: 'Warm lantern light',
+          resolution: '1K',
+          references: [{ type: 'image', asset: IMAGE_ASSET }],
+        },
+      }),
+      { executableRouteIds: [grokRouteId] },
+    );
+    expect(unmeasuredGrok.reservationMicros).toBe(460_000);
+
+    // Measured 4096x4096 reserves $0.06 + ceil(16.78) * $0.01 = $0.23 (covers $0.06 + $0.168)
+    const measuredGrok4k = planGeneration(
+      parseGenerationRequest({
+        modelId: 'xai/grok-imagine-image-2.0',
+        operation: 'image-edit',
+        routeId: grokRouteId,
+        billing: 'managed',
+        input: {
+          prompt: 'Warm lantern light',
+          resolution: '1K',
+          references: [{ type: 'image', asset: IMAGE_ASSET }],
+        },
+      }),
+      {
+        executableRouteIds: [grokRouteId],
+        inputMedia: { referenceImageDimensions: [{ width: 4096, height: 4096 }] },
+      },
+    );
+    expect(measuredGrok4k.reservationMicros).toBe(230_000);
+
+    // End-to-end PGlite admission: uploaded 4096x4096 PNG automatically tightens reservations to
+    // exact measured megapixels, and >40 MP (7000x7000 = 49 MP) is rejected before reserving.
+    const db = new PGlite();
+    const query = async (text: string, params?: unknown[]) => {
+      if (!params || params.length === 0) {
+        const results = await db.exec(text);
+        const last = results.at(-1);
+        return {
+          rows: last?.rows ?? [],
+          rowCount: last?.rows.length || last?.affectedRows || 0,
+        };
+      }
+      const result = await db.query(text, params);
+      return { rows: result.rows, rowCount: result.rows.length || result.affectedRows || 0 };
+    };
+    const pool = {
+      query,
+      connect: async () => ({ query, release() {} }),
+      end: async () => {
+        await db.close();
+      },
+    } as unknown as Pool;
+
+    const storage = privateStorageFixture();
+    const falAdapter = createFalAdapter({
+      env: { FAL_KEY: 'fal-synthetic' },
+      fetch: async () => jsonResponse({ request_id: 'fal-1' }),
+    });
+    const repAdapter = createReplicateAdapter({
+      env: { REPLICATE_API_TOKEN: 'rep-synthetic' },
+      captureOutputs: true,
+      fetch: async () => jsonResponse({ id: 'rep-1', status: 'starting' }),
+    });
+    const engine = new Engine({
+      pool,
+      storage,
+      adapters: [falAdapter, repAdapter],
+      catalog,
+      pollIntervalMs: 0,
+    });
+    await engine.initialize();
+    const wsId = 'ws_pixel_bounds';
+    await engine.ensureWorkspace(wsId, 50_000_000);
+
+    const uploaded4k = await engine.ownedAssets!.uploadDirect(wsId, buildMinimalPng(4096, 4096), {
+      mediaType: 'image/png',
+    });
+    const uploaded49mp = await engine.ownedAssets!.uploadDirect(wsId, buildMinimalPng(7000, 7000), {
+      mediaType: 'image/png',
+    });
+
+    const clarityJob = await engine.submit({
+      workspaceId: wsId,
+      idempotencyKey: 'clarity-1',
+      input: {
+        modelId: 'clarity/clarity-upscaler',
+        operation: 'image-upscale',
+        routeId: clarityRouteId,
+        billing: 'managed',
+        input: {
+          scale: 2,
+          references: [{ type: 'image', asset: { assetKey: uploaded4k.assetKey } }],
+        },
+      },
+    });
+    expect(clarityJob.reservedMicros).toBe(2_040_000);
+
+    const grokJob = await engine.submit({
+      workspaceId: wsId,
+      idempotencyKey: 'grok-1',
+      input: {
+        modelId: 'xai/grok-imagine-image-2.0',
+        operation: 'image-edit',
+        routeId: grokRouteId,
+        billing: 'managed',
+        input: {
+          prompt: 'Warm lantern light',
+          resolution: '1K',
+          references: [{ type: 'image', asset: { assetKey: uploaded4k.assetKey } }],
+        },
+      },
+    });
+    expect(grokJob.reservedMicros).toBe(230_000);
+
+    await expect(
+      engine.submit({
+        workspaceId: wsId,
+        idempotencyKey: 'clarity-oversized',
+        input: {
+          modelId: 'clarity/clarity-upscaler',
+          operation: 'image-upscale',
+          routeId: clarityRouteId,
+          billing: 'managed',
+          input: {
+            scale: 2,
+            references: [{ type: 'image', asset: { assetKey: uploaded49mp.assetKey } }],
+          },
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'input_image_too_large', statusCode: 422 });
+
+    await expect(
+      engine.submit({
+        workspaceId: wsId,
+        idempotencyKey: 'grok-oversized',
+        input: {
+          modelId: 'xai/grok-imagine-image-2.0',
+          operation: 'image-edit',
+          routeId: grokRouteId,
+          billing: 'managed',
+          input: {
+            prompt: 'Warm lantern light',
+            resolution: '1K',
+            references: [{ type: 'image', asset: { assetKey: uploaded49mp.assetKey } }],
+          },
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'input_image_too_large', statusCode: 422 });
+
+    await db.close();
+  });
+
+  it('reserves every accepted reference-video clip independently on Runway Gemini Omni, Hailuo 3, and Seedance 2.0', () => {
+    const runwayOmni11 = 'runway-undisclosed/google-gemini-omni-1.1-flash';
+    const threeVideoRefs = [
+      { type: 'video' as const, asset: VIDEO_ASSET },
+      { type: 'video' as const, asset: VIDEO_ASSET },
+      { type: 'video' as const, asset: VIDEO_ASSET },
+    ];
+    const req = parseGenerationRequest({
+      modelId: 'google/gemini-omni-1.1-flash',
+      operation: 'reference-to-video',
+      routeId: runwayOmni11,
+      billing: 'managed',
+      input: {
+        prompt: 'Blend all three reference clips',
+        resolution: '720p',
+        duration: 5,
+        aspectRatio: '16:9',
+        references: threeVideoRefs,
+      },
+    });
+    // Without measurements: 5s output ($0.50) + 3 * 10s unmeasured refs ($0.30) = $0.80 (never truncated to 1 clip!)
+    const unmeasured = planGeneration(req, { executableRouteIds: [runwayOmni11] });
+    expect(unmeasured.reservationMicros).toBe(800_000);
+    // With 3 measured 5s clips: 5s output ($0.50) + 3 * 6s bounded refs ($0.18) = $0.68
+    const measured = planGeneration(req, {
+      executableRouteIds: [runwayOmni11],
+      inputMedia: { referenceVideoDurationsSeconds: [5, 5, 5] },
+    });
+    expect(measured.reservationMicros).toBe(680_000);
+  });
+
+  it('reserves the full 10s dynamic-duration ceiling on Replicate Gemini Omni 1.1 Flash even when duration=5 is passed', () => {
+    const repOmni11 = 'replicate-undisclosed/google-gemini-omni-1.1-flash';
+    const { route, deployment } = routeAndDeployment(repOmni11);
+    const withDefault5 = parseGenerationRequest({
+      modelId: 'google/gemini-omni-1.1-flash',
+      operation: 'text-to-video',
+      routeId: repOmni11,
+      billing: 'managed',
+      input: { prompt: 'Ocean sunset', resolution: '720p', duration: 5, aspectRatio: '16:9' },
+    });
+    const withoutDuration = parseGenerationRequest({
+      modelId: 'google/gemini-omni-1.1-flash',
+      operation: 'text-to-video',
+      routeId: repOmni11,
+      billing: 'managed',
+      input: { prompt: 'Ocean sunset', resolution: '720p', aspectRatio: '16:9' },
+    });
+    const plan5 = planGeneration(withDefault5, { executableRouteIds: [repOmni11] });
+    const planOmitted = planGeneration(withoutDuration, { executableRouteIds: [repOmni11] });
+    expect(plan5.reservationMicros).toBe(1_500_000);
+    expect(planOmitted.reservationMicros).toBe(1_500_000);
+    expect(listedPriceFallbackQuote(route, withDefault5, deployment)?.amountMicros).toBe(1_500_000);
   });
 });

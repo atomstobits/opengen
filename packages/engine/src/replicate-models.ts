@@ -877,7 +877,7 @@ export function replicateExtendedInput(
     }
     if (args.audio === false)
       return { error: 'Gemini Omni 1.1 Flash native audio cannot be disabled.' };
-    if (op !== 'video-edit' && args.duration !== undefined && args.duration !== 5) {
+    if (args.duration !== undefined && args.duration !== 'auto' && args.duration !== 5) {
       return {
         error:
           'Replicate google/gemini-omni-1.1 uses model-determined duration; omit duration (or use the 5s default) or route via Google/fal/Runway for explicit duration.',

@@ -1021,13 +1021,33 @@ function replicateManagedQuote(
       return null;
     const res = (args.resolution ?? '720p').toLowerCase();
     const perSecond = { '360p': 50_000, '720p': 150_000, '1080p': 230_000, '4k': 450_000 }[res];
-    const dur = resolveOutputDuration(input, options?.inputMedia, 3, 10, true);
-    if (!perSecond || !dur) return null;
+    // Replicate google/gemini-omni-1.1 never sends duration upstream; output length is always
+    // model-determined up to 10s. Always reserve the full 10s ceiling regardless of any accepted
+    // 5s default placeholder so neither reservations nor fallback settlements understate usage.
+    if (
+      input.operation !== 'video-edit' &&
+      args.duration !== undefined &&
+      args.duration !== 'auto' &&
+      args.duration !== 5
+    ) {
+      return null;
+    }
+    const seconds =
+      input.operation === 'video-edit'
+        ? (resolveOutputDuration(
+            { ...input, input: { ...args, duration: undefined } },
+            options?.inputMedia,
+            3,
+            10,
+            true,
+          )?.seconds ?? 10)
+        : 10;
+    if (!perSecond) return null;
     return makeEstimate(
       route,
       input,
-      safeIntegerMicros(perSecond * dur.seconds * count),
-      `Published Replicate Gemini Omni 1.1 Flash tariff (${dur.seconds}s at ${res}).`,
+      safeIntegerMicros(perSecond * seconds * count),
+      `Published Replicate Gemini Omni 1.1 Flash tariff (${seconds}s ${input.operation === 'video-edit' ? 'edit' : 'dynamic-duration ceiling'} at ${res}).`,
     );
   }
 
@@ -1110,13 +1130,29 @@ function replicateManagedQuote(
       ? { '1K': 40_000, '2K': 60_000 }[tier]
       : { '1K': 60_000, '2K': 80_000 }[tier];
     if (!perImage) return null;
-    // Replicate adds $0.01 per input MP on image-edit; reserve conservative 4 MP ($0.04) ceiling.
-    const inputMpCeiling = input.operation === 'image-edit' ? 40_000 : 0;
+    // Replicate adds $0.01 per input MP on image-edit. Use container-probed input image dimensions
+    // when available; otherwise reserve the 40 MP maximum input ceiling enforced at admission.
+    let inputMp = 0;
+    if (input.operation === 'image-edit') {
+      const dims = options?.inputMedia?.referenceImageDimensions?.[0];
+      if (
+        dims &&
+        Number.isFinite(dims.width) &&
+        dims.width > 0 &&
+        Number.isFinite(dims.height) &&
+        dims.height > 0
+      ) {
+        inputMp = Math.max(1, Math.ceil((dims.width * dims.height) / 1_000_000));
+      } else {
+        inputMp = 40;
+      }
+    }
+    const inputMpMicros = inputMp * 10_000;
     return makeEstimate(
       route,
       input,
-      safeIntegerMicros((perImage + inputMpCeiling) * count),
-      `Published Replicate Grok Imagine Image 2.0 ${isLow ? 'low' : 'medium'} ${tier} tariff (${count} output${inputMpCeiling ? ' + 4 MP input ceiling' : ''}).`,
+      safeIntegerMicros((perImage + inputMpMicros) * count),
+      `Published Replicate Grok Imagine Image 2.0 ${isLow ? 'low' : 'medium'} ${tier} tariff (${count} output${inputMp ? ` + ${inputMp} MP input` : ''}).`,
     );
   }
 
@@ -1487,17 +1523,26 @@ function falNonTokenManagedQuote(
     );
   }
 
-  // 8. fal Clarity Upscaler ($0.03 / output MP; conservative 4 MP base × scale² upper bound)
+  // 8. fal Clarity Upscaler ($0.03 / output MP; measured input area × scale², or 40 MP admission ceiling)
   if (route.modelId === 'clarity/clarity-upscaler') {
     if (input.operation !== 'image-upscale') return null;
     const scale = args.scale ?? 2;
     if (!Number.isFinite(scale) || scale < 1 || scale > 4) return null;
-    const megapixels = Math.max(1, Math.ceil(4 * scale * scale));
+    const dims = options?.inputMedia?.referenceImageDimensions?.[0];
+    const inputMp =
+      dims &&
+      Number.isFinite(dims.width) &&
+      dims.width > 0 &&
+      Number.isFinite(dims.height) &&
+      dims.height > 0
+        ? (dims.width * dims.height) / 1_000_000
+        : 40;
+    const megapixels = Math.max(1, Math.ceil(inputMp * scale * scale));
     return makeEstimate(
       route,
       input,
       safeIntegerMicros(megapixels * 30_000 * count),
-      `Bounded fal Clarity Upscaler megapixel reservation (${megapixels} MP ceiling for ${scale}× upscale at $0.03/MP); settled against fal billing events when configured.`,
+      `Bounded fal Clarity Upscaler megapixel reservation (${megapixels} MP ${dims ? 'from measured input' : 'ceiling from 40 MP max input'} for ${scale}× upscale at $0.03/MP); settled against fal billing events when configured.`,
     );
   }
 
@@ -1786,7 +1831,7 @@ function runwayExtendedManagedQuote(
     if (!outRate || !inRate) return null;
     const dur = resolveOutputDuration(input, options?.inputMedia, 4, 15, true);
     if (!dur) return null;
-    const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 15, 15);
+    const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 15);
     const credits = Math.max(
       spec.minCredits,
       outRate * dur.seconds + inRate * videoIn.totalSeconds,
@@ -1825,7 +1870,7 @@ function runwayExtendedManagedQuote(
     const outCredits = { '768p': 10, '2k': 15 }[res];
     const dur = resolveOutputDuration(input, options?.inputMedia, 5, 15, false);
     if (!outCredits || !dur) return null;
-    const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 15, 15);
+    const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 15);
     const imgCount = countImageReferences(input);
     const credits = outCredits * (dur.seconds + videoIn.totalSeconds) + 2 * imgCount;
     return makeEstimate(
@@ -1861,7 +1906,7 @@ function runwayExtendedManagedQuote(
     const dur = resolveOutputDuration(input, options?.inputMedia, 3, maxDur, true);
     if (!perSecMicros || !dur) return null;
     const imgCount = countImageReferences(input);
-    const videoIn = computeInputVideoSeconds(input, options?.inputMedia, maxDur, maxDur);
+    const videoIn = computeInputVideoSeconds(input, options?.inputMedia, maxDur);
     const rawMicros =
       perSecMicros * dur.seconds + imgCount * 10_000 + videoIn.totalSeconds * 10_000;
     const totalMicros = is12 ? Math.max(60_000, rawMicros) : rawMicros;

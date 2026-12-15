@@ -18,6 +18,7 @@ import { AssetStore, type MultipartUploadSession } from './storage.js';
 import {
   createInputKey,
   inspectInputBytes,
+  inspectInputImageDimensions,
   inspectInputVideoDimensions,
   inspectInputVideoDurationSeconds,
 } from './input-media.js';
@@ -1057,41 +1058,53 @@ export class OwnedAssetService {
       const manifest: InputManifestEntry[] = [];
       // Sequential imports bound memory and preserve role/order. No transaction surrounds external I/O.
       const byPath = new Map<string, string>();
-      const videoFactsByAssetKey = new Map<
+      const mediaFactsByAssetKey = new Map<
         string,
         { durationSeconds: number | null; dimensions: { width: number; height: number } | null }
       >();
-      const probeReadyVideoFacts = async (
+      const probeReadyMediaFacts = async (
         assetKey: string,
         mediaType: string | null | undefined,
+        role: ReferenceType,
       ): Promise<{
         durationSeconds: number | null;
         dimensions: { width: number; height: number } | null;
       }> => {
         if (!mediaType) return { durationSeconds: null, dimensions: null };
-        const cached = videoFactsByAssetKey.get(assetKey);
+        const cacheKey = `${role}:${assetKey}`;
+        const cached = mediaFactsByAssetKey.get(cacheKey);
         if (cached) return cached;
         const existing = await this.storage.readInputIfExists(workspaceId, assetKey);
         const facts = existing
-          ? {
-              durationSeconds: inspectInputVideoDurationSeconds(existing.bytes, existing.mediaType),
-              dimensions: inspectInputVideoDimensions(existing.bytes, existing.mediaType),
-            }
+          ? role === 'video'
+            ? {
+                durationSeconds: inspectInputVideoDurationSeconds(
+                  existing.bytes,
+                  existing.mediaType,
+                ),
+                dimensions: inspectInputVideoDimensions(existing.bytes, existing.mediaType),
+              }
+            : role === 'image'
+              ? {
+                  durationSeconds: null,
+                  dimensions: inspectInputImageDimensions(existing.bytes, existing.mediaType),
+                }
+              : { durationSeconds: null, dimensions: null }
           : { durationSeconds: null, dimensions: null };
-        videoFactsByAssetKey.set(assetKey, facts);
+        mediaFactsByAssetKey.set(cacheKey, facts);
         return facts;
       };
       for (const { asset, path, type } of assets) {
         await this.refreshLease(workspaceId, preparationId, owner);
         let ready: OwnedAssetView;
         let probedVideoDurationSeconds: number | null = null;
-        let probedVideoDimensions: { width: number; height: number } | null = null;
+        let probedDimensions: { width: number; height: number } | null = null;
         if ('assetKey' in asset && asset.assetKey) {
           ready = await this.requireReady(workspaceId, asset.assetKey, type);
-          if (type === 'video') {
-            const facts = await probeReadyVideoFacts(ready.assetKey, ready.mediaType);
+          if (type === 'video' || type === 'image') {
+            const facts = await probeReadyMediaFacts(ready.assetKey, ready.mediaType, type);
             probedVideoDurationSeconds = facts.durationSeconds;
-            probedVideoDimensions = facts.dimensions;
+            probedDimensions = facts.dimensions;
           }
         } else if ('url' in asset && asset.url) {
           const candidateKey = createInputKey(workspaceId);
@@ -1110,10 +1123,10 @@ export class OwnedAssetService {
           ).rows[0]!;
           if (row.state === 'ready') {
             ready = await this.requireReady(workspaceId, row.asset_key, type);
-            if (type === 'video') {
-              const facts = await probeReadyVideoFacts(ready.assetKey, ready.mediaType);
+            if (type === 'video' || type === 'image') {
+              const facts = await probeReadyMediaFacts(ready.assetKey, ready.mediaType, type);
               probedVideoDurationSeconds = facts.durationSeconds;
-              probedVideoDimensions = facts.dimensions;
+              probedDimensions = facts.dimensions;
             }
           } else {
             const writeOwner = await this.claimWrite(workspaceId, row.asset_key);
@@ -1150,10 +1163,9 @@ export class OwnedAssetService {
                     source.bytes,
                     source.mediaType,
                   );
-                  probedVideoDimensions = inspectInputVideoDimensions(
-                    source.bytes,
-                    source.mediaType,
-                  );
+                  probedDimensions = inspectInputVideoDimensions(source.bytes, source.mediaType);
+                } else if (type === 'image') {
+                  probedDimensions = inspectInputImageDimensions(source.bytes, source.mediaType);
                 }
                 frozen = await this.storage.writeInput(
                   workspaceId,
@@ -1166,7 +1178,9 @@ export class OwnedAssetService {
                   frozen.bytes,
                   frozen.mediaType,
                 );
-                probedVideoDimensions = inspectInputVideoDimensions(frozen.bytes, frozen.mediaType);
+                probedDimensions = inspectInputVideoDimensions(frozen.bytes, frozen.mediaType);
+              } else if (type === 'image') {
+                probedDimensions = inspectInputImageDimensions(frozen.bytes, frozen.mediaType);
               }
               if (!matchesRole(frozen.mediaType, type))
                 throw new AssetError(
@@ -1211,8 +1225,8 @@ export class OwnedAssetService {
           ...(probedVideoDurationSeconds !== null
             ? { durationSeconds: probedVideoDurationSeconds }
             : {}),
-          ...(probedVideoDimensions !== null
-            ? { width: probedVideoDimensions.width, height: probedVideoDimensions.height }
+          ...(probedDimensions !== null
+            ? { width: probedDimensions.width, height: probedDimensions.height }
             : {}),
         });
       }

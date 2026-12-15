@@ -10,6 +10,8 @@ export interface InputMediaHints {
   sourceVideoDurationSeconds?: number | null;
   /** Container-probed pixel dimensions of `input.sourceVideo` (width × height). */
   sourceVideoDimensions?: { width: number; height: number } | null;
+  /** Container-probed pixel dimensions of image entries in `input.references` in reference order. */
+  referenceImageDimensions?: Array<{ width: number; height: number } | null>;
   /** Container-probed durations of video entries in `input.references` in reference order. */
   referenceVideoDurationsSeconds?: Array<number | null>;
   /** Container-probed durations of video entries in `input.elements` in element order. */
