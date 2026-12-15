@@ -127,8 +127,9 @@ const googleImageTokenNanoUsd: Record<string, readonly [bigint, bigint, bigint]>
   'gemini-3.1-flash-lite-image': [250n, 1_500n, 30_000n],
 };
 
+// Effective December 3, 2026, Google routes all gemini-omni-1.1-flash requests to gemini-omni-1.2-flash and bills at $12/1M video output.
 const googleVideoOutputNanoUsd: Record<string, bigint> = {
-  'gemini-omni-1.1-flash': 17_500n,
+  'gemini-omni-1.1-flash': 12_000n,
   'gemini-omni-1.2-flash': 12_000n,
 };
 
@@ -148,7 +149,7 @@ export function observedGoogleImageCostMicros(
   return nanoToMicrosCeil(nanoUsd);
 }
 
-/** Gemini Omni 1.1 ($17.50/1M video out) and 1.2 ($12/1M video out) standard token rates. */
+/** Gemini Omni 1.1 (routed to 1.2 effective Dec 3, 2026) and 1.2 standard token rates ($12/1M video out). */
 export function observedGoogleVideoCostMicros(
   body: Record<string, unknown>,
   upstreamModelId = 'gemini-omni-1.1-flash',

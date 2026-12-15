@@ -1,0 +1,85 @@
+name: Daily Provider Pricing Audit
+on:
+  schedule:
+    # 09:00 PST / 10:00 PDT (17:00 UTC) daily
+    - cron: '0 17 * * *'
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: 'Optional comma-separated provider filter (leave blank for all providers)'
+        required: false
+        type: string
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: daily-pricing-audit-${{ inputs.provider != '' && 'filtered' || 'full' }}
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.repository == 'atomstobits/opengen'
+    runs-on: ubuntu-latest
+    # 20-minute job timeout gives a 10-minute margin beyond the 600s (--deadline-ms 600000) fetch
+    # deadline for checkout, npm ci, report generation, artifact upload, and drift issue updates.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Run live primary-source provider pricing audit
+        id: audit
+        env:
+          PROVIDER_FILTER: ${{ inputs.provider }}
+        run: |
+          args=(--json "$RUNNER_TEMP/pricing-audit.json" --markdown "$RUNNER_TEMP/pricing-audit.md" --deadline-ms 600000 --fail-on-drift --fail-on-error)
+          if [ -n "${PROVIDER_FILTER:-}" ]; then
+            args+=(--provider "$PROVIDER_FILTER")
+          fi
+          set +e
+          npm run pricing:audit -- "${args[@]}"
+          rc=$?
+          set -e
+          if [ -f "$RUNNER_TEMP/pricing-audit.md" ]; then
+            cat "$RUNNER_TEMP/pricing-audit.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          has_errors="false"
+          if [ -f "$RUNNER_TEMP/pricing-audit.json" ]; then
+            has_errors=$(node -e "const r = JSON.parse(require('node:fs').readFileSync(process.argv[1], 'utf8')); console.log(r.summary.errorRoutes > 0 || r.summary.fetchErrors > 0 ? 'true' : 'false');" "$RUNNER_TEMP/pricing-audit.json")
+          fi
+          echo "exit_code=$rc" >> "$GITHUB_OUTPUT"
+          echo "has_errors=$has_errors" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: provider-pricing-audit
+          path: |
+            ${{ runner.temp }}/pricing-audit.json
+            ${{ runner.temp }}/pricing-audit.md
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Open or update pricing-drift issue when unfiltered audit detects drift
+        if: steps.audit.outputs.exit_code == '2' && inputs.provider == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh label create pricing-drift --repo "$REPO" --color B60205 --description "Automated daily provider pricing drift alert" --force || true
+          existing=$(gh issue list --repo "$REPO" --label pricing-drift --state open --json number --jq '.[0].number // empty')
+          body_file="$RUNNER_TEMP/pricing-issue.md"
+          {
+            cat "$RUNNER_TEMP/pricing-audit.md"
+            echo ""
+            echo "Workflow run: $RUN_URL"
+          } > "$body_file"
+          if [ -n "$existing" ]; then
+            gh issue edit "$existing" --repo "$REPO" --body-file "$body_file"
+            gh issue comment "$existing" --repo "$REPO" --body "Daily pricing audit detected drift again. Updated issue body from $RUN_URL."
+          else
+            gh issue create --repo "$REPO" --title "Daily pricing audit detected provider rate drift" --label pricing-drift --body-file "$body_file"
+          fi
+      - name: Fail job if audit errored, sources were unavailable, or filtered run detected drift
+        if: (steps.audit.outputs.exit_code != '0' && steps.audit.outputs.exit_code != '2') || steps.audit.outputs.has_errors == 'true' || (steps.audit.outputs.exit_code == '2' && inputs.provider != '')
+        run: exit 1

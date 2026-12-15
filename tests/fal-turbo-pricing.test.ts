@@ -26,9 +26,9 @@ describe('fal H3 Max Turbo scoped standard tariff', () => {
       expect(result.reservationMicros).toBe(cost);
       expect(result.candidates[0]).toMatchObject({
         estimatedCostMicros: cost,
-        source: { checkedAt: '2026-11-03' },
+        source: { checkedAt: '2026-12-15' },
       });
-      expect(result.candidates[0]!.notices.join(' ')).toContain('November 1–15, 2026');
+      expect(result.candidates[0]!.notices.join(' ')).toContain('Standard list estimate');
       expect(result.candidates[0]!.notices.join(' ')).toContain('0.7 seconds longer');
     },
   );
@@ -66,7 +66,7 @@ describe('fal H3 Max Turbo scoped standard tariff', () => {
     expect(i2vQuote.selectedRouteId).toBe(routeId);
     expect(i2vQuote.reservationMicros).toBe(150_000);
 
-    // Reference-to-video uses the higher $0.05/s 480p base tier (6s * $0.05 = $0.30)
+    // Reference-to-video uses the standard $0.025/s 480p base tier (6s * $0.025 = $0.15; 1 ref image <= 4,096 free tokens)
     const r2vQuote = quote(
       {
         ...input,
@@ -76,7 +76,7 @@ describe('fal H3 Max Turbo scoped standard tariff', () => {
       options,
     );
     expect(r2vQuote.selectedRouteId).toBe(routeId);
-    expect(r2vQuote.reservationMicros).toBe(300_000);
+    expect(r2vQuote.reservationMicros).toBe(150_000);
 
     const route = catalog.routes.find((value) => value.id === routeId)!;
     expect(route.operations).toEqual(['text-to-video', 'image-to-video', 'reference-to-video']);

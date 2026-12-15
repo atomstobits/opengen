@@ -664,11 +664,10 @@ function minimaxVideoManagedQuote(
 
   // fal H3 Max / H3 Max Turbo: output can run ~0.7s longer than requested -> +1s ceiling on media/expanded modes.
   const isTurbo = route.modelId === 'fal/h3-max-turbo';
-  const r2vRates: Record<string, number> = { '480p': 50_000, '768p': 80_000, '1080p': 160_000 };
   const baseRates: Record<string, number> = isTurbo
     ? { '480p': 25_000, '768p': 40_000, '1080p': 80_000 }
-    : r2vRates;
-  const perSecond = input.operation === 'reference-to-video' ? r2vRates[res] : baseRates[res];
+    : { '480p': 50_000, '768p': 80_000, '1080p': 160_000 };
+  const perSecond = baseRates[res];
   if (!perSecond) return null;
 
   const billedDuration = dur.seconds + 1;
@@ -676,7 +675,7 @@ function minimaxVideoManagedQuote(
   if (input.operation === 'reference-to-video') {
     const estimatedRefTokens = imageCount * 2_048 + videoIn.totalSeconds * 1_024;
     const billableRefTokens = Math.max(0, estimatedRefTokens - 4_096);
-    const per1kMicros = isTurbo ? 16_000 : 20_000;
+    const per1kMicros = isTurbo ? 24_000 : 20_000;
     refTokenSurchargeMicros = Math.ceil((billableRefTokens * per1kMicros) / 1_000);
     if (imageCount === 0 && !videoIn.hasVideoInput) {
       // Auto-generated reference image ceiling (~$0.04) when refs omitted.
@@ -996,7 +995,7 @@ function replicateManagedQuote(
     const res = (args.resolution ?? '1080p').toLowerCase();
     const perSecond = isPrime
       ? ({ '480p': 68_000, '720p': 140_000, '1080p': 280_000 }[res] ?? null)
-      : ({ '480p': 35_000, '720p': 70_000, '1080p': 140_000 }[res] ?? null);
+      : ({ '480p': 50_000, '720p': 100_000, '1080p': 200_000 }[res] ?? null);
     const dur = resolveOutputDuration(input, options?.inputMedia, 2, 30, false);
     if (!perSecond || !dur) return null;
     return makeEstimate(
@@ -1253,10 +1252,17 @@ function xaiManagedQuote(
         : args.quality === 'auto'
           ? 'medium'
           : args.quality;
-    const table: Record<string, Record<string, number>> = {
-      low: { '1K': 40_000, '1.5K': 50_000, '2K': 60_000 },
-      medium: { '1K': 60_000, '1.5K': 70_000, '2K': 80_000 },
-    };
+    const table: Record<string, Record<string, number>> = isFal
+      ? {
+          // fal publishes 1K ($0.04/$0.06) and 2K ($0.06/$0.08) without a separate 1.5K line;
+          // reserve the conservative 2K ceiling for fal 1.5K and settle against authoritative fal billing.
+          low: { '1K': 40_000, '1.5K': 60_000, '2K': 60_000 },
+          medium: { '1K': 60_000, '1.5K': 80_000, '2K': 80_000 },
+        }
+      : {
+          low: { '1K': 40_000, '1.5K': 50_000, '2K': 60_000 },
+          medium: { '1K': 60_000, '1.5K': 70_000, '2K': 80_000 },
+        };
     const perImage = table[effectiveQuality]?.[tier];
     if (!perImage) return null;
     if (isDirect && tier === '1.5K') return null;
@@ -1299,10 +1305,9 @@ function xaiManagedQuote(
     if (!dur) return null;
     const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 15);
     const res = (args.resolution ?? '720p').toLowerCase();
-    const outRate = isFal ? (res === '480p' ? 50_000 : 70_000) : 50_000;
-    // fal documents +$0.01/s input video; direct xAI omits an explicit input-video rate so
-    // conservatively reserve +$0.05/s headroom while xai.ts settles exact cost_in_usd_ticks.
-    const inRate = isFal ? 10_000 : 50_000;
+    const outRate = res === '480p' ? 50_000 : 70_000;
+    // Both xAI direct and fal publish +$0.01/s input video; xai.ts settles exact cost_in_usd_ticks.
+    const inRate = 10_000;
     const total = (dur.seconds * outRate + videoIn.totalSeconds * inRate) * count;
     return makeEstimate(
       route,
@@ -1354,45 +1359,72 @@ function falNonTokenManagedQuote(
     );
   }
 
-  // 2. fal BFL FLUX 3 Image ($0.048/MP) & FLUX 3 Klein ($0.009/MP)
+  // 2. fal BFL FLUX 3 Image ($0.041/$0.048/$0.07/$0.10/$0.607) & FLUX 3 Klein ($0.008/$0.009/$0.011/$0.014/$0.036)
   if (route.modelId === 'bfl/flux-3-image' || route.modelId === 'bfl/flux-3-klein') {
     if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
-    const perMpMicros = route.modelId === 'bfl/flux-3-klein' ? 9_000 : 48_000;
-    let megapixels: number;
-    if (args.size) {
-      const { width, height } = args.size;
-      if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0)
-        return null;
-      megapixels = Math.max(1, Math.ceil((width * height) / 1_000_000));
-    } else if (
-      route.modelId === 'bfl/flux-3-klein' &&
+    const isKlein = route.modelId === 'bfl/flux-3-klein';
+    const tierRates: Record<string, number> = isKlein
+      ? { '768SQ': 8_000, '1K': 9_000, '1.5K': 11_000, '2K': 14_000, '4K': 36_000 }
+      : { '768SQ': 41_000, '1K': 48_000, '1.5K': 70_000, '2K': 100_000, '4K': 607_000 };
+    const pixelBuckets: ReadonlyArray<readonly [string, number]> = [
+      ['768SQ', 768 * 768],
+      ['1K', 1024 * 1024],
+      ['1.5K', 1536 * 1536],
+      ['2K', 2048 * 2048],
+      ['4K', 4096 * 4096],
+    ];
+    let tier: string | null;
+    if (
+      isKlein &&
       input.operation === 'image-edit' &&
+      !args.size &&
       (args.aspectRatio === undefined ||
         args.aspectRatio === 'auto' ||
         args.aspectRatio === 'source') &&
       (args.resolution === undefined || args.resolution.toUpperCase() === '1K')
     ) {
-      // Adapter omits image_size for this shape; fal derives output from the reference image up to 4 MP.
-      megapixels = 4;
-    } else {
-      const tier = (args.resolution ?? '1K').toUpperCase();
-      // Conservative ceil(maxPixels / 1_000_000) per resolution tier (fal rounds up per megapixel).
-      const tierMp: Record<string, number> = {
-        '768SQ': 1,
-        '1K': 2,
-        '1.5K': 3,
-        '2K': 5,
-        '4K': 17,
+      // Adapter omits image_size for this shape; fal derives output dimensions from the reference image up to 4K.
+      tier = '4K';
+    } else if (isKlein && !args.size) {
+      // Mirror fal-images.ts fluxKleinImageSize() so resolution+aspectRatio and equivalent explicit size
+      // always resolve to the exact same pixel bucket and tariff.
+      const resKey = (args.resolution ?? '1K').toUpperCase();
+      if (!['1K', '2K', '4K'].includes(resKey)) return null;
+      const ratioStr =
+        args.aspectRatio === undefined ||
+        args.aspectRatio === 'auto' ||
+        args.aspectRatio === 'source'
+          ? '1:1'
+          : args.aspectRatio;
+      const ratioPairs: Record<string, readonly [number, number]> = {
+        '21:9': [21, 9],
+        '16:9': [16, 9],
+        '4:3': [4, 3],
+        '3:2': [3, 2],
+        '1:1': [1, 1],
+        '2:3': [2, 3],
+        '3:4': [3, 4],
+        '9:16': [9, 16],
       };
-      const mp = tierMp[tier];
-      if (!mp) return null;
-      megapixels = mp;
+      const pair = ratioPairs[ratioStr];
+      if (!pair) return null;
+      const [rw, rh] = pair;
+      const edge = resKey === '4K' ? 4096 : resKey === '2K' ? 2048 : 1024;
+      const width =
+        rw >= rh ? edge : Math.max(256, Math.min(4096, Math.round((edge * rw) / rh / 16) * 16));
+      const height =
+        rh >= rw ? edge : Math.max(256, Math.min(4096, Math.round((edge * rh) / rw / 16) * 16));
+      tier = sizeToPixelTier({ ...args, size: { width, height } }, pixelBuckets, '1K');
+    } else {
+      tier = sizeToPixelTier(args, pixelBuckets, '1K');
     }
+    const perImage = tier ? (tierRates[tier.toUpperCase()] ?? null) : null;
+    if (!perImage) return null;
     return makeEstimate(
       route,
       input,
-      safeIntegerMicros(megapixels * perMpMicros * count),
-      `Bounded fal ${route.modelId} megapixel reservation (${megapixels} MP ceiling × ${count} output at $${(perMpMicros / 1_000_000).toFixed(3)}/MP); settled against fal billing events when configured.`,
+      safeIntegerMicros(perImage * count),
+      `Published fal ${route.modelId} ${tier} tier tariff (${count} output image${count === 1 ? '' : 's'}; reference images add no extra fee).`,
     );
   }
 
@@ -1405,13 +1437,15 @@ function falNonTokenManagedQuote(
         args,
         [
           ['1K', 1_100_000],
-          ['1.5K', 2_610_000],
-          ['2K', 4_500_000],
+          ['1.5K', 2_601_123],
+          ['2K', 4_624_220],
+          ['4K', 8_294_400],
         ],
         '1K',
       );
       if (!tier) return null;
-      const base = tier.toUpperCase() === '2K' ? 40_500 : 30_000;
+      const tierKey = tier.toUpperCase();
+      const base = tierKey === '4K' ? 118_500 : tierKey === '2K' ? 52_500 : 30_000;
       return makeEstimate(
         route,
         input,
@@ -1482,11 +1516,14 @@ function falNonTokenManagedQuote(
   if (route.modelId === 'alibaba/happy-horse-1.1') {
     const dur = resolveOutputDuration(input, options?.inputMedia, 3, 15, false);
     if (!dur) return null;
+    const res = (args.resolution ?? '720p').toLowerCase();
+    const perSecond = { '720p': 140_000, '1080p': 180_000 }[res] ?? null;
+    if (!perSecond) return null;
     return makeEstimate(
       route,
       input,
-      safeIntegerMicros(140_000 * dur.seconds * count),
-      `Published fal HappyHorse 1.1 tariff ($0.14/s × ${dur.seconds}s).`,
+      safeIntegerMicros(perSecond * dur.seconds * count),
+      `Published fal HappyHorse 1.1 tariff ($${(perSecond / 1_000_000).toFixed(2)}/s at ${res} × ${dur.seconds}s).`,
     );
   }
   if (
@@ -1549,12 +1586,12 @@ function falNonTokenManagedQuote(
         true,
       );
       if (!dur) return null;
-      // Conservative upper bound above BFL direct $0.03/s (+33% partner headroom); settled via fal billing events.
+      // Published fal FLUX 3 Video Edit list rate ($0.03/s at 720p); settled via fal billing events.
       return makeEstimate(
         route,
         input,
-        safeIntegerMicros(40_000 * dur.seconds * count),
-        `Bounded fal FLUX 3 Video Edit reservation ($0.04/s conservative ceiling × ${dur.seconds}s); settled against fal billing events when configured.`,
+        safeIntegerMicros(30_000 * dur.seconds * count),
+        `Bounded fal FLUX 3 Video Edit reservation ($0.03/s × ${dur.seconds}s); settled against fal billing events when configured.`,
       );
     }
     const dur = resolveOutputDuration(input, options?.inputMedia, 5, 20, true);
@@ -1563,10 +1600,10 @@ function falNonTokenManagedQuote(
     const rate =
       input.operation === 'video-extend'
         ? ({
-            '720p': 265_000,
-            '1080p': 340_000,
-            '1440p': 390_000,
-            '2160p': 565_000,
+            '720p': 410_000,
+            '1080p': 530_000,
+            '1440p': 560_000,
+            '2160p': 710_000,
           }[res] ?? null)
         : ({
             '720p': 170_000,
@@ -1586,15 +1623,13 @@ function falNonTokenManagedQuote(
     const dur = resolveOutputDuration(input, options?.inputMedia, 5, 20, false);
     if (!dur) return null;
     const res = (args.resolution ?? '720p').toLowerCase();
-    // 720p ($0.17/s) and 1080p ($0.29/s) are published; 2K ($0.40/s) and 4K ($0.60/s) use
-    // conservative upper bounds strictly above FLUX 3 Video ($0.32/$0.47) while settled via fal billing.
-    const rate = { '720p': 170_000, '1080p': 290_000, '2k': 400_000, '4k': 600_000 }[res] ?? null;
+    const rate = { '720p': 170_000, '1080p': 290_000, '2k': 400_000, '4k': 800_000 }[res] ?? null;
     if (!rate) return null;
     return makeEstimate(
       route,
       input,
       safeIntegerMicros(rate * dur.seconds * count),
-      `Bounded fal FLUX 3 Max Video reservation (${dur.seconds}s at ${args.resolution ?? '720p'}); settled against fal billing events when configured.`,
+      `Published fal FLUX 3 Max Video tariff (${dur.seconds}s at ${args.resolution ?? '720p'}); settled against fal billing events when configured.`,
     );
   }
 

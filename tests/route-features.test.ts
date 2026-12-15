@@ -819,9 +819,10 @@ describe('cheapest route highlight per model variant', () => {
     ).toBe(true);
     expect(isDisplayedRateCheapest(allHighlights.get(routeB.id), displayedBAll)).toBe(true);
 
-    // Real catalog check on FLUX 3 Video: fal wins video-extend, not its displayed All (text-to-video) rate.
+    // Real catalog check on FLUX 3 Video: BFL direct ($0.15/s t2v, $0.21/s video-extend) beats fal ($0.17/s t2v, $0.41/s video-extend).
     const fluxVideo = getModel('bfl/flux-3-video')!;
     const fluxRoutes = catalog.routes.filter((route) => route.modelId === fluxVideo.id);
+    const bflFlux = getRoute('bfl-undisclosed/bfl-flux-3-video')!;
     const falFlux = getRoute('fal-undisclosed/bfl-flux-3-video')!;
     const fluxAll = computeCheapestRouteHighlights(fluxRoutes, fluxVideo, catalog);
     expect(
@@ -838,11 +839,18 @@ describe('cheapest route highlight per model variant', () => {
     );
     expect(
       isDisplayedRateCheapest(
+        fluxExtend.get(bflFlux.id),
+        resolveDisplayedRouteRate(bflFlux, '720p', 'video', 'video-extend'),
+        'video-extend',
+      ),
+    ).toBe(true);
+    expect(
+      isDisplayedRateCheapest(
         fluxExtend.get(falFlux.id),
         resolveDisplayedRouteRate(falFlux, '720p', 'video', 'video-extend'),
         'video-extend',
       ),
-    ).toBe(true);
+    ).toBe(false);
 
     // Same prices with mixed qualification (qualified T2V vs non-approximate published I2V) stay separated so usesPublishedEstimates remains true.
     const mixedA: Route = {
