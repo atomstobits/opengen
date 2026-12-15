@@ -239,6 +239,20 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
     expect(kling['kling/kling-4.0-flash']).toEqual({ '720p': 94_000 });
     expect(kling['kling/kling-image-4.0']).toEqual({ '2k': 63_000, '4k': 94_000 });
 
+    const klingWith480pHeader = extractKlingPricing(
+      '| Model | Features | Billing Type | Price (480p) | Price (720p) | Price (1080p) | Price (4K) |\n' +
+        '| --- | --- | --- | --- | --- | --- | --- |\n' +
+        '| Kling 4.5 Preview | No Input Video | Per second | 0.31 Units ($0.049) /s | - | 1.25 Units ($0.197) /s | - |\n' +
+        '| Kling 4.0 | No Input Video (Input videos include reference videos.) | Per second | - | 1.0 Unit ($0.157) /s | 1.5 Units ($0.235) /s | 3.5 Units ($0.549) /s |\n' +
+        '| Kling 4.0 Flash | No Input Video (Input videos include reference videos.) | Per second | - | 0.6 Units ($0.094) /s | - | - |',
+    );
+    expect(klingWith480pHeader['kling/kling-4.0']).toEqual({
+      '720p': 157_000,
+      '1080p': 235_000,
+      '4k': 549_000,
+    });
+    expect(klingWith480pHeader['kling/kling-4.0-flash']).toEqual({ '720p': 94_000 });
+
     // MiniMax clears active video model on excluded MiniMax-H3-Max-Turbo rows
     const mm = extractMiniMaxPricing(
       '<table><tr><td rowSpan="2">**MiniMax-H3-Max**</td><td>480P</td><td>$0.05/s</td></tr>' +

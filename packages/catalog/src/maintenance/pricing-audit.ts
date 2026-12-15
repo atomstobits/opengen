@@ -1883,26 +1883,67 @@ export function extractKlingPricing(
     'kling/kling-4.0-flash': {},
     'kling/kling-image-4.0': {},
   };
+  const parseUsdMicros = (cell: string | undefined): number | null => {
+    if (!cell) return null;
+    const m = cell.match(/\$(\d+(?:\.\d+)?)/);
+    return m?.[1] ? usdToMicros(Number(m[1])) : null;
+  };
+  let headerTierColumns: Map<number, string> | null = null;
   for (const line of videoMarkdown.split('\n')) {
-    if (!line.trim().startsWith('|')) continue;
-    const cells = line
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('|')) {
+      headerTierColumns = null;
+      continue;
+    }
+    const cells = trimmed
+      .replace(/^\|/, '')
+      .replace(/\|$/, '')
       .split('|')
-      .map((c) => c.trim())
-      .filter(Boolean);
+      .map((c) => c.trim());
     if (cells.length < 5) continue;
-    const modelCol = cells[0]!;
-    const descCol = cells[1]!;
+    if (cells.every((c) => /^:?-+:?$/.test(c))) continue;
+    const modelCol = cells[0] ?? '';
+    if (/^Model$/i.test(modelCol)) {
+      const cols = new Map<number, string>();
+      cells.forEach((cell, idx) => {
+        const m = cell.match(/\b(480p|720p|1080p|4k)\b/i);
+        if (m?.[1]) cols.set(idx, normalizeTierKey(m[1]));
+      });
+      headerTierColumns = cols.size > 0 ? cols : null;
+      continue;
+    }
+    const descCol = cells[1] ?? '';
     if (!/^No Input Video/i.test(descCol)) continue;
-    const usdMatches = cells.slice(3).map((c) => {
-      const m = c.match(/\$(\d+(?:\.\d+)?)/);
-      return m?.[1] ? usdToMicros(Number(m[1])) : null;
-    });
-    if (/^Kling 4\.0$/i.test(modelCol)) {
-      if (usdMatches[0]) result['kling/kling-4.0']!['720p'] = usdMatches[0];
-      if (usdMatches[1]) result['kling/kling-4.0']!['1080p'] = usdMatches[1];
-      if (usdMatches[2]) result['kling/kling-4.0']!['4k'] = usdMatches[2];
-    } else if (/^Kling 4\.0 Flash$/i.test(modelCol)) {
-      if (usdMatches[0]) result['kling/kling-4.0-flash']!['720p'] = usdMatches[0];
+    const targetModelId = /^Kling 4\.0$/i.test(modelCol)
+      ? 'kling/kling-4.0'
+      : /^Kling 4\.0 Flash$/i.test(modelCol)
+        ? 'kling/kling-4.0-flash'
+        : null;
+    if (!targetModelId) continue;
+
+    if (headerTierColumns) {
+      for (const [colIdx, tier] of headerTierColumns.entries()) {
+        const micros = parseUsdMicros(cells[colIdx]);
+        if (micros !== null) {
+          result[targetModelId]![tier] = micros;
+        }
+      }
+      continue;
+    }
+
+    const usdMatches = cells.slice(3).map((c) => parseUsdMicros(c));
+    if (targetModelId === 'kling/kling-4.0') {
+      if (usdMatches[0] !== null && usdMatches[0] !== undefined) {
+        result['kling/kling-4.0']!['720p'] = usdMatches[0];
+      }
+      if (usdMatches[1] !== null && usdMatches[1] !== undefined) {
+        result['kling/kling-4.0']!['1080p'] = usdMatches[1];
+      }
+      if (usdMatches[2] !== null && usdMatches[2] !== undefined) {
+        result['kling/kling-4.0']!['4k'] = usdMatches[2];
+      }
+    } else if (usdMatches[0] !== null && usdMatches[0] !== undefined) {
+      result['kling/kling-4.0-flash']!['720p'] = usdMatches[0];
     }
   }
 
