@@ -1143,7 +1143,7 @@ for (const region of regionalDefinitions) {
       modelId,
       deploymentId: `alibaba-model-studio-${region.code}`,
       upstreamModelId: prime ? 'wan3.0-video-prime' : 'wan3.0-video',
-      operations: [...videoOps],
+      operations: [...genVideoOps],
       resolutions: ['480p', '720p', '1080p'],
       durations: durations(2, 30),
       fidelity: 'unknown',
