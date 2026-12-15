@@ -1888,11 +1888,21 @@ export function extractKlingPricing(
     const m = cell.match(/\$(\d+(?:\.\d+)?)/);
     return m?.[1] ? usdToMicros(Number(m[1])) : null;
   };
+  const parseHeaderTierColumns = (headerCells: readonly string[]): Map<number, string> => {
+    const cols = new Map<number, string>();
+    headerCells.forEach((cell, idx) => {
+      const m = cell.match(/\b(480p|720p|1080p|4k)\b/i);
+      if (m?.[1]) cols.set(idx, normalizeTierKey(m[1]));
+    });
+    return cols;
+  };
   let headerTierColumns: Map<number, string> | null = null;
+  let previousTableCells: string[] | null = null;
   for (const line of videoMarkdown.split('\n')) {
     const trimmed = line.trim();
     if (!trimmed.startsWith('|')) {
       headerTierColumns = null;
+      previousTableCells = null;
       continue;
     }
     const cells = trimmed
@@ -1900,18 +1910,22 @@ export function extractKlingPricing(
       .replace(/\|$/, '')
       .split('|')
       .map((c) => c.trim());
-    if (cells.length < 5) continue;
-    if (cells.every((c) => /^:?-+:?$/.test(c))) continue;
-    const modelCol = cells[0] ?? '';
-    if (/^Model$/i.test(modelCol)) {
-      const cols = new Map<number, string>();
-      cells.forEach((cell, idx) => {
-        const m = cell.match(/\b(480p|720p|1080p|4k)\b/i);
-        if (m?.[1]) cols.set(idx, normalizeTierKey(m[1]));
-      });
-      headerTierColumns = cols.size > 0 ? cols : null;
+    if (cells.length === 0) continue;
+    if (cells.every((c) => /^:?-+:?$/.test(c))) {
+      if (headerTierColumns === null && previousTableCells) {
+        headerTierColumns = parseHeaderTierColumns(previousTableCells);
+      }
+      previousTableCells = null;
       continue;
     }
+    const modelCol = cells[0] ?? '';
+    if (/^Model$/i.test(modelCol)) {
+      headerTierColumns = parseHeaderTierColumns(cells);
+      previousTableCells = cells;
+      continue;
+    }
+    previousTableCells = cells;
+    if (cells.length < 5) continue;
     const descCol = cells[1] ?? '';
     if (!/^No Input Video/i.test(descCol)) continue;
     const targetModelId = /^Kling 4\.0$/i.test(modelCol)
@@ -1921,7 +1935,7 @@ export function extractKlingPricing(
         : null;
     if (!targetModelId) continue;
 
-    if (headerTierColumns) {
+    if (headerTierColumns !== null) {
       for (const [colIdx, tier] of headerTierColumns.entries()) {
         const micros = parseUsdMicros(cells[colIdx]);
         if (micros !== null) {
@@ -1931,6 +1945,7 @@ export function extractKlingPricing(
       continue;
     }
 
+    if (cells.length !== 6) continue;
     const usdMatches = cells.slice(3).map((c) => parseUsdMicros(c));
     if (targetModelId === 'kling/kling-4.0') {
       if (usdMatches[0] !== null && usdMatches[0] !== undefined) {
