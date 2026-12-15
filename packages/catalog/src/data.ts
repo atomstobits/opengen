@@ -3936,7 +3936,7 @@ for (const [modelId, upstream, ops, resolutions, allowedDurations] of [
     'google/gemini-omni-1.1',
     [...genVideoOps, 'video-edit'],
     ['360p', '720p', '1080p', '4K'],
-    durations(3, 10),
+    [5],
   ],
   ['google/nano-banana-2.1', 'google/nano-banana-2.1', imageOps, ['1K', '2K', '4K'], []],
   ['openai/gpt-image-2', 'openai/gpt-image-2', imageOps, ['1K', '2K', '4K'], []],
@@ -3974,7 +3974,20 @@ for (const [modelId, upstream, ops, resolutions, allowedDurations] of [
     [...resolutions],
     [...allowedDurations],
     {
-      pricingSource: unknownPrice(url, recheckedAt),
+      adapter: 'replicate',
+      ...(upstream === 'google/gemini-omni-1.1'
+        ? { operationCapabilities: { 'video-edit': { durations: [] } } }
+        : {}),
+      pricingSource: source(
+        url,
+        'Published Replicate per-output or per-second tariff; managed billing reserves and settles via verified-delivery tariff settlement.',
+        recheckedAt,
+      ),
+      source: source(
+        url,
+        'Official Replicate model endpoint with OpenAPI-verified adapter translation; live execution remains unverified.',
+        recheckedAt,
+      ),
     },
   );
 }
@@ -3988,8 +4001,15 @@ route(
   durations(2, 10),
   {
     id: 'replicate-undisclosed/xai-grok-imagine-video-extension',
-    pricingSource: unknownPrice(
+    adapter: 'replicate',
+    pricingSource: source(
       'https://replicate.com/xai/grok-imagine-video-extension',
+      'Published Replicate Grok Imagine Video extension tariff ($0.05/second); settled via verified-delivery tariff settlement.',
+      recheckedAt,
+    ),
+    source: source(
+      'https://replicate.com/xai/grok-imagine-video-extension',
+      'Official Replicate xai/grok-imagine-video-extension endpoint with OpenAPI-verified adapter translation; live execution remains unverified.',
       recheckedAt,
     ),
   },
@@ -4225,6 +4245,7 @@ route(
   [],
   [],
   {
+    adapter: 'replicate',
     status: 'documented',
     providerModelName: 'bria/remove-background',
     rates: [

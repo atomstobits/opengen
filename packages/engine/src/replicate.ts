@@ -25,6 +25,12 @@ import {
 } from './provider-http.js';
 import { captureProviderResult, type CaptureProviderOutputs } from './adapter-output.js';
 import { providerExecutionTimings, providerProgress } from './execution-telemetry.js';
+import {
+  isReplicateExtendedModel,
+  replicateExtendedFields,
+  replicateExtendedInput,
+  replicateExtendedOutputSpec,
+} from './replicate-models.js';
 
 const videoModel = 'bytedance/seedance-2.5';
 const imageModel = 'bytedance/seedream-5-pro';
@@ -76,6 +82,7 @@ export function createReplicateAdapter(
   const readAsset = options.readAsset ?? readPublicAsset;
   const fields = (context: Omit<AdapterContext, 'jobId'>): (keyof GenerationArguments)[] => {
     const upstream = resolveRouteUpstreamModelId(context.route, context.input.operation);
+    if (isReplicateExtendedModel(upstream)) return replicateExtendedFields(context);
     if (upstream === videoModel)
       return [
         'prompt',
@@ -110,6 +117,8 @@ export function createReplicateAdapter(
     const { route, deployment, input } = context;
     if (deployment.id !== 'replicate-undisclosed') return 'Unsupported Replicate deployment.';
     const upstream = resolveRouteUpstreamModelId(route, input.operation);
+    const extended = replicateExtendedInput(context);
+    if (extended) return 'error' in extended ? extended.error : null;
     const args = input.input;
     const issue =
       adapterInputIssue(context, fields(context)) ??
@@ -270,9 +279,12 @@ export function createReplicateAdapter(
     supportedOperations: [
       'text-to-image',
       'image-edit',
+      'background-remove',
       'text-to-video',
       'image-to-video',
       'reference-to-video',
+      'video-edit',
+      'video-extend',
       'text-to-speech',
     ],
     inputFields: fields,
@@ -283,7 +295,8 @@ export function createReplicateAdapter(
       routeUpstreamModelIds(route).some(
         (upstream) =>
           [videoModel, imageModel, nanoBanana3Model, qwenTtsModel].includes(upstream) ||
-          minimaxTtsModels.has(upstream),
+          minimaxTtsModels.has(upstream) ||
+          isReplicateExtendedModel(upstream),
       ) &&
       Boolean(env.REPLICATE_API_TOKEN && (options.captureOutputs || options.storeOutput)),
     async submit(context) {
@@ -291,6 +304,18 @@ export function createReplicateAdapter(
       if (issue) throw new SubmissionRejected(issue);
       const { input, route } = context;
       const upstream = resolveRouteUpstreamModelId(route, input.operation);
+      const extended = replicateExtendedInput(context);
+      if (extended && 'body' in extended) {
+        const body = await submitProviderJson(
+          request,
+          'Replicate',
+          `https://api.replicate.com/v1/models/${upstream}/predictions`,
+          auth(),
+          { input: extended.body },
+        );
+        if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
+        return { upstreamId: body.id };
+      }
       const references = referenceUrls(input);
       const args = input.input;
       const video = upstream === videoModel;
@@ -409,66 +434,106 @@ export function createReplicateAdapter(
           ...(timings ? { timings } : {}),
         };
       const upstream = resolveRouteUpstreamModelId(context.route, context.input.operation);
+      const extSpec = replicateExtendedOutputSpec(upstream, context.input.input);
       const video = upstream === videoModel;
       const isNanoBanana3 = upstream === nanoBanana3Model;
       const isQwenTts = upstream === qwenTtsModel;
       const isMiniMaxTts = minimaxTtsModels.has(upstream);
       const isTts = isQwenTts || isMiniMaxTts;
-      const url =
-        video || isNanoBanana3 || isTts
+      const expectArray = extSpec ? extSpec.isArray : !(video || isNanoBanana3 || isTts);
+      const expectedCount = extSpec ? extSpec.count : 1;
+      const urls = expectArray
+        ? Array.isArray(body.output)
           ? body.output
-          : Array.isArray(body.output) && body.output.length === 1
-            ? body.output[0]
-            : undefined;
-      if (body.status !== 'succeeded' || typeof url !== 'string' || !isPublicHttpsAssetUrl(url))
-        throw new Error('Replicate has not returned the expected single media output.');
-      const target = new URL(url);
+          : []
+        : typeof body.output === 'string'
+          ? [body.output]
+          : [];
       if (
-        !(
-          target.hostname === 'replicate.delivery' ||
-          target.hostname.endsWith('.replicate.delivery')
-        ) ||
-        (target.port && target.port !== '443')
+        body.status !== 'succeeded' ||
+        urls.length !== expectedCount ||
+        urls.some((u) => typeof u !== 'string' || !isPublicHttpsAssetUrl(u))
       )
-        throw new Error('Unrecognized Replicate output host. Credentials were not sent.');
-      const mediaType = video
-        ? 'video/mp4'
-        : isQwenTts
-          ? 'audio/wav'
-          : isMiniMaxTts
-            ? (context.input.input.outputFormat ?? 'mp3') === 'wav'
-              ? 'audio/wav'
-              : 'audio/mpeg'
-            : isNanoBanana3 && nanoBanana3OutputFormat(context.input.input) === 'jpeg'
-              ? 'image/jpeg'
-              : 'image/png';
+        throw new Error('Replicate has not returned the expected media outputs.');
+      for (const u of urls as string[]) {
+        const target = new URL(u);
+        if (
+          !(
+            target.hostname === 'replicate.delivery' ||
+            target.hostname.endsWith('.replicate.delivery')
+          ) ||
+          (target.port && target.port !== '443')
+        )
+          throw new Error('Unrecognized Replicate output host. Credentials were not sent.');
+      }
+      const explicitMediaType = extSpec
+        ? extSpec.mediaType
+        : video
+          ? 'video/mp4'
+          : isQwenTts
+            ? 'audio/wav'
+            : isMiniMaxTts
+              ? (context.input.input.outputFormat ?? 'mp3') === 'wav'
+                ? 'audio/wav'
+                : 'audio/mpeg'
+              : isNanoBanana3 && nanoBanana3OutputFormat(context.input.input) === 'jpeg'
+                ? 'image/jpeg'
+                : 'image/png';
+      const inferImageMediaType = (u: string) => {
+        const lower = u.split('?')[0]!.toLowerCase();
+        if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+        if (lower.endsWith('.webp')) return 'image/webp';
+        return 'image/png';
+      };
       // Persist this private host-checked descriptor before authenticated download. Recovery
       // uses the same prediction ID and attempt credential identity, never another submission.
       if (options.captureOutputs) {
-        const captured = await captureProviderResult(options.captureOutputs, context, [
-          { kind: 'url', url, mediaType, refreshable: true },
-        ]);
+        const captured = await captureProviderResult(
+          options.captureOutputs,
+          context,
+          (urls as string[]).map((u) => ({
+            kind: 'url' as const,
+            url: u,
+            mediaType: explicitMediaType ?? inferImageMediaType(u),
+            refreshable: true,
+          })),
+        );
         return {
           ...captured,
           ...(timings ? { timings } : {}),
         };
       }
-      const asset = await readAsset(url, {
-        headers: auth(),
-        credentialHosts: ['.replicate.delivery'],
-        maxBytes: outputLimitBytes,
-      });
-      if (asset.mediaType !== mediaType)
-        throw new Error('Replicate output did not match the requested media type.');
-      const stored = await options.storeOutput!({
-        jobId: context.jobId,
-        bytes: asset.bytes,
-        mediaType,
-      });
+      const storedOutputs = [];
+      for (const u of urls as string[]) {
+        const asset = await readAsset(u, {
+          headers: auth(),
+          credentialHosts: ['.replicate.delivery'],
+          maxBytes: outputLimitBytes,
+        });
+        const resolvedType = asset.mediaType as
+          | 'image/png'
+          | 'image/jpeg'
+          | 'image/webp'
+          | 'video/mp4'
+          | 'audio/mpeg'
+          | 'audio/wav';
+        if (explicitMediaType) {
+          if (resolvedType !== explicitMediaType)
+            throw new Error('Replicate output did not match the requested media type.');
+        } else if (!['image/png', 'image/jpeg', 'image/webp'].includes(resolvedType)) {
+          throw new Error('Replicate output did not return a supported image media type.');
+        }
+        const stored = await options.storeOutput!({
+          jobId: context.jobId,
+          bytes: asset.bytes,
+          mediaType: resolvedType,
+        });
+        storedOutputs.push({ ...stored, mediaType: resolvedType, fidelity: 'unverified' as const });
+      }
       return {
         status: 'succeeded',
         billedCostMicros: null,
-        outputs: [{ ...stored, mediaType, fidelity: 'unverified' }],
+        outputs: storedOutputs,
         ...(timings ? { timings } : {}),
       };
     },

@@ -8,6 +8,7 @@ import {
   createMiniMaxAdapter,
   createOpenAIAdapter,
   createPikaAdapter,
+  createReplicateAdapter,
   createRunwayAdapter,
   isOpaqueBillingRoute,
   listedPriceFallbackQuote,
@@ -1007,6 +1008,407 @@ describe('Milestone 3 — All 17 remaining Runway routes (11 video + 6 image)', 
       await adapter.submit(ctx);
       expect(calls.at(-1)!.url).toBe(`https://api.dev.runwayml.com/v1/${c.endpoint}`);
       expect(calls.at(-1)!.body).toMatchObject(c.bodyMatch);
+    }
+  });
+});
+
+describe('Milestone 4 — All 19 remaining Replicate routes and zero-gap catalog invariant', () => {
+  it('leaves zero unimplemented active routes across the entire catalog and configures every Replicate route', () => {
+    const unimplemented = catalog.routes.filter(
+      (r) => r.adapter === null && r.status !== 'retired',
+    );
+    expect(unimplemented).toHaveLength(0);
+
+    const repRoutes = catalog.routes.filter(
+      (r) => r.deploymentId === 'replicate-undisclosed' && r.status !== 'retired',
+    );
+    const storeOutput: StoreProviderOutput = async ({ jobId, mediaType, bytes }) => ({
+      url: `https://outputs.opengen.test/${jobId}`,
+      mediaType,
+      fidelity: 'unverified',
+      byteLength: bytes.byteLength,
+    });
+    const adapter = createReplicateAdapter({
+      env: { REPLICATE_API_TOKEN: 'rep-test' },
+      storeOutput,
+    });
+    const deployment = catalog.deployments.find((d) => d.id === 'replicate-undisclosed')!;
+    for (const route of repRoutes) {
+      expect(adapter.isConfigured(route, deployment), `expected configured: ${route.id}`).toBe(true);
+    }
+  });
+
+  it('executes all 7 new Replicate image/utility models including multi-output GPT Image arrays and BRIA background removal', async () => {
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const storeOutput: StoreProviderOutput = async ({ jobId, mediaType, bytes }) => ({
+      url: `https://outputs.opengen.test/${jobId}`,
+      mediaType,
+      fidelity: 'unverified',
+      byteLength: bytes.byteLength,
+    });
+    const adapter = createReplicateAdapter({
+      env: { REPLICATE_API_TOKEN: 'rep-test' },
+      storeOutput,
+      readAsset: async (url) => ({
+        bytes: Buffer.from('synthetic-image'),
+        mediaType: url.endsWith('.jpg') ? 'image/jpeg' : url.endsWith('.webp') ? 'image/webp' : 'image/png',
+        byteLength: 15,
+      }),
+      fetch: async (url, init) => {
+        if (init?.method === 'POST') {
+          calls.push({ url: String(url), body: JSON.parse(String(init.body)) });
+          return jsonResponse({ id: `rep-img-${calls.length}` });
+        }
+        return jsonResponse({
+          status: 'succeeded',
+          output: [
+            'https://replicate.delivery/pbxt/img-1.webp',
+            'https://replicate.delivery/pbxt/img-2.webp',
+          ],
+        });
+      },
+    });
+
+    // Multi-output GPT Image 2.5 Sunburst (output: array of 2 WebP URLs, no openai_api_key sent)
+    const gptCtx = makeCtx('replicate-undisclosed/openai-gpt-image-2.5-sunburst', {
+      modelId: 'openai/gpt-image-2.5-sunburst',
+      operation: 'image-edit',
+      routeId: 'replicate-undisclosed/openai-gpt-image-2.5-sunburst',
+      billing: 'managed',
+      input: {
+        prompt: 'Turn into a vintage lithograph poster',
+        resolution: '2K',
+        aspectRatio: '16:9',
+        quality: 'high',
+        outputFormat: 'webp',
+        count: 2,
+        references: [{ type: 'image', asset: IMAGE_ASSET }],
+      },
+    });
+    expect(adapter.preflight(gptCtx)).toBeNull();
+    const gptPlan = planGeneration(gptCtx.input, { executableRouteIds: [gptCtx.route.id] });
+    expect(gptPlan.reservationMicros).toBe(256_000); // 128k * 2
+    const gptSub = await adapter.submit(gptCtx);
+    expect(calls[0]!.url).toBe('https://api.replicate.com/v1/models/openai/gpt-image-2.5-sunburst/predictions');
+    expect(calls[0]!.body.input).toMatchObject({
+      quality: 'high',
+      aspect_ratio: '2048x1152',
+      output_format: 'webp',
+      number_of_images: 2,
+      input_images: [IMAGE_ASSET.url],
+    });
+    expect((calls[0]!.body.input as Record<string, unknown>).openai_api_key).toBeUndefined();
+    const gptPoll = await adapter.poll({ ...gptCtx, upstreamId: gptSub.upstreamId! });
+    expect(gptPoll.status).toBe('succeeded');
+    expect(gptPoll.outputs).toHaveLength(2);
+    expect(gptPoll.outputs?.[0]?.mediaType).toBe('image/webp');
+
+    // Remaining 6 Replicate image & utility models
+    const cases: Array<{
+      routeId: string;
+      req: GenerateInput;
+      expectedModel: string;
+      inputMatch: Record<string, unknown>;
+    }> = [
+      {
+        routeId: 'replicate-undisclosed/openai-gpt-image-2.5-flare',
+        req: {
+          modelId: 'openai/gpt-image-2.5-flare',
+          operation: 'text-to-image',
+          routeId: 'replicate-undisclosed/openai-gpt-image-2.5-flare',
+          billing: 'managed',
+          input: { prompt: 'Minimal clock', resolution: '1K', aspectRatio: '1:1', quality: 'low' },
+        },
+        expectedModel: 'openai/gpt-image-2.5-flare',
+        inputMatch: { quality: 'low', aspect_ratio: '1024x1024' },
+      },
+      {
+        routeId: 'replicate-undisclosed/openai-gpt-image-2',
+        req: {
+          modelId: 'openai/gpt-image-2',
+          operation: 'text-to-image',
+          routeId: 'replicate-undisclosed/openai-gpt-image-2',
+          billing: 'managed',
+          input: { prompt: 'Ceramic teacup', resolution: '4K', aspectRatio: '16:9', quality: 'medium' },
+        },
+        expectedModel: 'openai/gpt-image-2',
+        inputMatch: { quality: 'medium', aspect_ratio: '3840x2160' },
+      },
+      {
+        routeId: 'replicate-undisclosed/google-nano-banana-2.1',
+        req: {
+          modelId: 'google/nano-banana-2.1',
+          operation: 'text-to-image',
+          routeId: 'replicate-undisclosed/google-nano-banana-2.1',
+          billing: 'managed',
+          input: { prompt: 'Isometric treehouse', resolution: '2K', aspectRatio: '16:9', outputFormat: 'jpeg' },
+        },
+        expectedModel: 'google/nano-banana-2.1',
+        inputMatch: { resolution: '2K', aspect_ratio: '16:9', output_format: 'jpg' },
+      },
+      {
+        routeId: 'replicate-undisclosed/xai-grok-imagine-image-2.0',
+        req: {
+          modelId: 'xai/grok-imagine-image-2.0',
+          operation: 'image-edit',
+          routeId: 'replicate-undisclosed/xai-grok-imagine-image-2.0',
+          billing: 'managed',
+          input: {
+            prompt: 'Paint in oil impasto',
+            resolution: '2K',
+            aspectRatio: '1:1',
+            quality: 'low',
+            references: [{ type: 'image', asset: IMAGE_ASSET }],
+          },
+        },
+        expectedModel: 'xai/grok-imagine-image-2',
+        inputMatch: { resolution: '2k', quality: 'low', image: IMAGE_ASSET.url },
+      },
+      {
+        routeId: 'replicate-undisclosed/alibaba-qwen-image-3.0-pro',
+        req: {
+          modelId: 'alibaba/qwen-image-3.0-pro',
+          operation: 'image-edit',
+          routeId: 'replicate-undisclosed/alibaba-qwen-image-3.0-pro',
+          billing: 'managed',
+          input: {
+            prompt: 'Add calligraphy border',
+            resolution: '1K',
+            references: [{ type: 'image', asset: IMAGE_ASSET }],
+          },
+        },
+        expectedModel: 'alibaba/qwen-image-3-pro',
+        inputMatch: { image: IMAGE_ASSET.url, match_input_image: true },
+      },
+      {
+        routeId: 'replicate-undisclosed/bria-remove-background',
+        req: {
+          modelId: 'bria/remove-background',
+          operation: 'background-remove',
+          routeId: 'replicate-undisclosed/bria-remove-background',
+          billing: 'managed',
+          input: { references: [{ type: 'image', asset: IMAGE_ASSET }] },
+        },
+        expectedModel: 'bria/remove-background',
+        inputMatch: { image_url: IMAGE_ASSET.url, preserve_alpha: true },
+      },
+    ];
+    for (const c of cases) {
+      const ctx = makeCtx(c.routeId, c.req);
+      expect(adapter.preflight(ctx), `preflight failed for ${c.routeId}`).toBeNull();
+      const plan = planGeneration(ctx.input, { executableRouteIds: [ctx.route.id] });
+      expect(plan.selectedRouteId, `plan failed for ${c.routeId}`).toBe(ctx.route.id);
+      await adapter.submit(ctx);
+      expect(calls.at(-1)!.url).toBe(`https://api.replicate.com/v1/models/${c.expectedModel}/predictions`);
+      expect(calls.at(-1)!.body.input).toMatchObject(c.inputMatch);
+    }
+  });
+
+  it('executes all 12 new Replicate video routes including xai/grok-imagine-video-extension', async () => {
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const storeOutput: StoreProviderOutput = async ({ jobId, mediaType, bytes }) => ({
+      url: `https://outputs.opengen.test/${jobId}`,
+      mediaType,
+      fidelity: 'unverified',
+      byteLength: bytes.byteLength,
+    });
+    const adapter = createReplicateAdapter({
+      env: { REPLICATE_API_TOKEN: 'rep-test' },
+      storeOutput,
+      fetch: async (url, init) => {
+        calls.push({ url: String(url), body: JSON.parse(String(init?.body)) });
+        return jsonResponse({ id: `rep-vid-${calls.length}` });
+      },
+    });
+
+    const cases: Array<{
+      routeId: string;
+      req: GenerateInput;
+      expectedModel: string;
+      inputMatch: Record<string, unknown>;
+    }> = [
+      {
+        routeId: 'replicate-undisclosed/bytedance-seedance-2.0',
+        req: {
+          modelId: 'bytedance/seedance-2.0',
+          operation: 'reference-to-video',
+          routeId: 'replicate-undisclosed/bytedance-seedance-2.0',
+          billing: 'managed',
+          input: {
+            prompt: 'Train crossing snow bridge',
+            resolution: '1080p',
+            duration: 'auto',
+            references: [{ type: 'image', asset: IMAGE_ASSET }],
+          },
+        },
+        expectedModel: 'bytedance/seedance-2.0',
+        inputMatch: { resolution: '1080p', duration: -1, reference_images: [IMAGE_ASSET.url] },
+      },
+      {
+        routeId: 'replicate-undisclosed/bytedance-seedance-2.0-fast',
+        req: {
+          modelId: 'bytedance/seedance-2.0-fast',
+          operation: 'text-to-video',
+          routeId: 'replicate-undisclosed/bytedance-seedance-2.0-fast',
+          billing: 'managed',
+          input: { prompt: 'City skyline timelapse', resolution: '720p', duration: 5 },
+        },
+        expectedModel: 'bytedance/seedance-2.0-fast',
+        inputMatch: { resolution: '720p', duration: 5 },
+      },
+      {
+        routeId: 'replicate-undisclosed/bytedance-seedance-2.0-mini',
+        req: {
+          modelId: 'bytedance/seedance-2.0-mini',
+          operation: 'image-to-video',
+          routeId: 'replicate-undisclosed/bytedance-seedance-2.0-mini',
+          billing: 'managed',
+          input: { prompt: 'Gentle cloud motion', resolution: '480p', duration: 5, firstFrame: IMAGE_ASSET },
+        },
+        expectedModel: 'bytedance/seedance-2.0-mini',
+        inputMatch: { resolution: '480p', image: IMAGE_ASSET.url },
+      },
+      {
+        routeId: 'replicate-undisclosed/kling-kling-4.0',
+        req: {
+          modelId: 'kling/kling-4.0',
+          operation: 'reference-to-video',
+          routeId: 'replicate-undisclosed/kling-kling-4.0',
+          billing: 'managed',
+          input: {
+            prompt: 'Subject walks down marble stairs',
+            resolution: '1080p',
+            duration: 5,
+            references: [{ type: 'image', asset: IMAGE_ASSET }],
+          },
+        },
+        expectedModel: 'kwaivgi/kling-v4.0',
+        inputMatch: { resolution: '1080p', duration: 5, reference_images: [IMAGE_ASSET.url] },
+      },
+      {
+        routeId: 'replicate-undisclosed/alibaba-wan-3.0',
+        req: {
+          modelId: 'alibaba/wan-3.0',
+          operation: 'text-to-video',
+          routeId: 'replicate-undisclosed/alibaba-wan-3.0',
+          billing: 'managed',
+          input: { prompt: 'Bamboo forest in mist', resolution: '720p', duration: 5 },
+        },
+        expectedModel: 'alibaba/wan-3',
+        inputMatch: { resolution: '720p', duration: 5 },
+      },
+      {
+        routeId: 'replicate-undisclosed/alibaba-wan-3.0-prime',
+        req: {
+          modelId: 'alibaba/wan-3.0-prime',
+          operation: 'image-to-video',
+          routeId: 'replicate-undisclosed/alibaba-wan-3.0-prime',
+          billing: 'managed',
+          input: { prompt: 'Slow zoom in', resolution: '1080p', duration: 6, firstFrame: IMAGE_ASSET },
+        },
+        expectedModel: 'alibaba/wan-3-prime',
+        inputMatch: { resolution: '1080p', image: IMAGE_ASSET.url },
+      },
+      {
+        routeId: 'replicate-undisclosed/minimax-h3',
+        req: {
+          modelId: 'minimax/h3',
+          operation: 'reference-to-video',
+          routeId: 'replicate-undisclosed/minimax-h3',
+          billing: 'managed',
+          input: {
+            prompt: 'Character smiles under umbrellas',
+            resolution: '2K',
+            duration: 5,
+            references: [{ type: 'image', asset: IMAGE_ASSET }],
+          },
+        },
+        expectedModel: 'minimax/h3',
+        inputMatch: { resolution: '2K', reference_image_urls: [IMAGE_ASSET.url] },
+      },
+      {
+        routeId: 'replicate-undisclosed/minimax-h3-highspeed',
+        req: {
+          modelId: 'minimax/h3-highspeed',
+          operation: 'text-to-video',
+          routeId: 'replicate-undisclosed/minimax-h3-highspeed',
+          billing: 'managed',
+          input: { prompt: 'Fast drone pan', resolution: '768p', duration: 5 },
+        },
+        expectedModel: 'minimax/h3-highspeed',
+        inputMatch: { duration: 5 },
+      },
+      {
+        routeId: 'replicate-undisclosed/minimax-h3-lite',
+        req: {
+          modelId: 'minimax/h3-lite',
+          operation: 'text-to-video',
+          routeId: 'replicate-undisclosed/minimax-h3-lite',
+          billing: 'managed',
+          input: { prompt: 'Paper lantern floating', resolution: '480p', duration: 5 },
+        },
+        expectedModel: 'minimax/h3-lite',
+        inputMatch: { resolution: '480P', duration: 5 },
+      },
+      {
+        routeId: 'replicate-undisclosed/google-gemini-omni-1.1-flash',
+        req: {
+          modelId: 'google/gemini-omni-1.1-flash',
+          operation: 'video-edit',
+          routeId: 'replicate-undisclosed/google-gemini-omni-1.1-flash',
+          billing: 'managed',
+          input: { prompt: 'Add soft snowfall', resolution: '720p', sourceVideo: VIDEO_ASSET },
+        },
+        expectedModel: 'google/gemini-omni-1.1',
+        inputMatch: { resolution: '720p', video: VIDEO_ASSET.url },
+      },
+      {
+        routeId: 'replicate-undisclosed/xai-grok-imagine-video-1.5',
+        req: {
+          modelId: 'xai/grok-imagine-video-1.5',
+          operation: 'image-to-video',
+          routeId: 'replicate-undisclosed/xai-grok-imagine-video-1.5',
+          billing: 'managed',
+          input: { prompt: 'Animate ocean horizon', resolution: '720p', duration: 5, firstFrame: IMAGE_ASSET },
+        },
+        expectedModel: 'xai/grok-imagine-video-1.5',
+        inputMatch: { image: IMAGE_ASSET.url, resolution: '720p', duration: 5 },
+      },
+      {
+        routeId: 'replicate-undisclosed/xai-grok-imagine-video',
+        req: {
+          modelId: 'xai/grok-imagine-video',
+          operation: 'video-edit',
+          routeId: 'replicate-undisclosed/xai-grok-imagine-video',
+          billing: 'managed',
+          input: { prompt: 'Add warm film tint', sourceVideo: VIDEO_ASSET },
+        },
+        expectedModel: 'xai/grok-imagine-video',
+        inputMatch: { video: VIDEO_ASSET.url },
+      },
+      {
+        routeId: 'replicate-undisclosed/xai-grok-imagine-video',
+        req: {
+          modelId: 'xai/grok-imagine-video',
+          operation: 'video-extend',
+          routeId: 'replicate-undisclosed/xai-grok-imagine-video',
+          billing: 'managed',
+          input: { prompt: 'Continue walking down the pier', duration: 6, sourceVideo: VIDEO_ASSET },
+        },
+        expectedModel: 'xai/grok-imagine-video-extension',
+        inputMatch: { video: VIDEO_ASSET.url, duration: 6 },
+      },
+    ];
+
+    for (const c of cases) {
+      const ctx = makeCtx(c.routeId, c.req);
+      expect(adapter.preflight(ctx), `preflight failed for ${c.routeId} ${c.req.operation}`).toBeNull();
+      const plan = planGeneration(ctx.input, { executableRouteIds: [ctx.route.id] });
+      expect(plan.selectedRouteId, `plan failed for ${c.routeId} ${c.req.operation}`).toBe(ctx.route.id);
+      expect(plan.reservationMicros).toBeGreaterThan(0);
+      await adapter.submit(ctx);
+      expect(calls.at(-1)!.url).toBe(`https://api.replicate.com/v1/models/${c.expectedModel}/predictions`);
+      expect(calls.at(-1)!.body.input).toMatchObject(c.inputMatch);
     }
   });
 });

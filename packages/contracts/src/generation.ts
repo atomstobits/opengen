@@ -1660,22 +1660,22 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
       message: 'This provider prohibits combining strict frames with references.',
     });
   if (
-    route.adapter === 'runway' &&
+    (route.adapter === 'runway' || route.adapter === 'replicate') &&
     (request.modelId === 'alibaba/wan-3.0' || request.modelId === 'alibaba/wan-3.0-prime') &&
     args.duration === 'auto'
   ) {
     issues.push({
       code: 'unsupported_duration',
       field: 'input.duration',
-      message: 'Runway Wan 3.0 routes require an integer duration from 2 through 30 seconds.',
+      message: `${route.adapter === 'runway' ? 'Runway' : 'Replicate'} Wan 3.0 routes require an integer duration from 2 through 30 seconds.`,
       received: 'auto',
     });
   }
-  if (route.adapter === 'runway' && args.mask !== undefined) {
+  if ((route.adapter === 'runway' || route.adapter === 'replicate') && args.mask !== undefined) {
     issues.push({
       code: 'unsupported_argument',
       field: 'input.mask',
-      message: 'Runway image editing does not support mask images.',
+      message: `${route.adapter === 'runway' ? 'Runway' : 'Replicate'} image editing does not support mask images.`,
     });
   }
   if (isSeedance25(request.modelId) && route.adapter === 'pika') {

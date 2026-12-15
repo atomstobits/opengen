@@ -510,7 +510,8 @@ function klingManagedQuote(
     route.adapter !== 'kling' &&
     !(route.adapter === 'fal' && route.modelId.startsWith('kling/kling-4.0')) &&
     !(route.adapter === 'runway' && route.modelId.startsWith('kling/kling-4.0')) &&
-    !(route.adapter === 'pika' && route.modelId === 'kling/kling-4.0')
+    !(route.adapter === 'pika' && route.modelId === 'kling/kling-4.0') &&
+    !(route.adapter === 'replicate' && route.modelId === 'kling/kling-4.0')
   )
     return null;
 
@@ -926,6 +927,205 @@ function replicateManagedQuote(
       input,
       safeIntegerMicros(perSecond * dur.seconds * count),
       `Published Replicate Seedance 2.5 ${hasVideoInput ? 'video-input' : 'standard'} tariff (${dur.seconds}s at ${args.resolution}).`,
+    );
+  }
+
+  // Seedance 2.0 / 2.0 Fast / 2.0 Mini
+  if (
+    route.modelId === 'bytedance/seedance-2.0' ||
+    route.modelId === 'bytedance/seedance-2.0-fast' ||
+    route.modelId === 'bytedance/seedance-2.0-mini'
+  ) {
+    if (!['text-to-video', 'image-to-video', 'reference-to-video'].includes(input.operation))
+      return null;
+    const res = (args.resolution ?? '720p').toLowerCase();
+    const dur = resolveOutputDuration(input, options?.inputMedia, 4, 15, true);
+    if (!dur) return null;
+    const hasVideoInput = Boolean(
+      args.sourceVideo || (args.references ?? []).some((r) => r.type === 'video'),
+    );
+    const perSecond =
+      route.modelId === 'bytedance/seedance-2.0'
+        ? hasVideoInput
+          ? ({ '480p': 100_000, '720p': 220_000, '1080p': 550_000, '4k': 1_250_000 }[res] ?? null)
+          : ({ '480p': 80_000, '720p': 180_000, '1080p': 450_000, '4k': 1_000_000 }[res] ?? null)
+        : route.modelId === 'bytedance/seedance-2.0-fast'
+          ? hasVideoInput
+            ? ({ '480p': 80_000, '720p': 170_000 }[res] ?? null)
+            : ({ '480p': 70_000, '720p': 150_000 }[res] ?? null)
+          : hasVideoInput
+            ? ({ '480p': 50_000, '720p': 110_000 }[res] ?? null)
+            : ({ '480p': 40_000, '720p': 90_000 }[res] ?? null);
+    if (!perSecond) return null;
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(perSecond * dur.seconds * count),
+      `Published Replicate ${route.modelId} ${hasVideoInput ? 'video-input' : 'standard'} tariff (${dur.seconds}s at ${res}).`,
+    );
+  }
+
+  // Alibaba Wan 3.0 & Wan 3.0 Prime
+  if (route.modelId === 'alibaba/wan-3.0' || route.modelId === 'alibaba/wan-3.0-prime') {
+    if (input.operation !== 'text-to-video' && input.operation !== 'image-to-video') return null;
+    const isPrime = route.modelId === 'alibaba/wan-3.0-prime';
+    const res = (args.resolution ?? '1080p').toLowerCase();
+    const perSecond = isPrime
+      ? ({ '480p': 68_000, '720p': 140_000, '1080p': 280_000 }[res] ?? null)
+      : ({ '480p': 35_000, '720p': 70_000, '1080p': 140_000 }[res] ?? null);
+    const dur = resolveOutputDuration(input, options?.inputMedia, 2, 30, false);
+    if (!perSecond || !dur) return null;
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(perSecond * dur.seconds * count),
+      `Published Replicate ${route.modelId} tariff (${dur.seconds}s at ${res}).`,
+    );
+  }
+
+  // MiniMax H3 / H3 Highspeed / H3 Lite
+  if (
+    route.modelId === 'minimax/h3' ||
+    route.modelId === 'minimax/h3-highspeed' ||
+    route.modelId === 'minimax/h3-lite'
+  ) {
+    if (!['text-to-video', 'image-to-video', 'reference-to-video'].includes(input.operation))
+      return null;
+    const res = (args.resolution ?? '768p').toLowerCase();
+    const perSecond =
+      route.modelId === 'minimax/h3'
+        ? ({ '768p': 80_000, '2k': 130_000 }[res] ?? null)
+        : route.modelId === 'minimax/h3-highspeed'
+          ? res === '768p'
+            ? 30_000
+            : null
+          : ({ '480p': 12_500, '768p': 20_000 }[res] ?? null);
+    const dur = resolveOutputDuration(input, options?.inputMedia, 4, 15, false);
+    if (!perSecond || !dur) return null;
+    const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 15);
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros((dur.seconds + videoIn.totalSeconds) * perSecond * count),
+      `Published Replicate ${route.modelId} tariff (${dur.seconds}s output${videoIn.hasVideoInput ? ` + ${videoIn.totalSeconds}s input video` : ''} at ${res}).`,
+    );
+  }
+
+  // Google Gemini Omni 1.1 Flash
+  if (route.modelId === 'google/gemini-omni-1.1-flash') {
+    if (
+      !['text-to-video', 'image-to-video', 'reference-to-video', 'video-edit'].includes(
+        input.operation,
+      )
+    )
+      return null;
+    const res = (args.resolution ?? '720p').toLowerCase();
+    const perSecond = { '360p': 50_000, '720p': 150_000, '1080p': 230_000, '4k': 450_000 }[res];
+    const dur = resolveOutputDuration(input, options?.inputMedia, 3, 10, true);
+    if (!perSecond || !dur) return null;
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(perSecond * dur.seconds * count),
+      `Published Replicate Gemini Omni 1.1 Flash tariff (${dur.seconds}s at ${res}).`,
+    );
+  }
+
+  // xAI Grok Imagine Video 1.5 (i2v) & Grok Imagine Video (edit / extend)
+  if (route.modelId === 'xai/grok-imagine-video-1.5') {
+    if (input.operation !== 'image-to-video') return null;
+    const res = (args.resolution ?? '720p').toLowerCase();
+    if (res !== '480p' && res !== '720p') return null;
+    const dur = resolveOutputDuration(input, options?.inputMedia, 1, 15, false);
+    if (!dur) return null;
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(80_000 * dur.seconds * count),
+      `Published Replicate Grok Imagine Video 1.5 tariff ($0.08/s × ${dur.seconds}s at ${res}).`,
+    );
+  }
+  if (route.modelId === 'xai/grok-imagine-video') {
+    if (input.operation !== 'video-edit' && input.operation !== 'video-extend') return null;
+    const minOut = input.operation === 'video-extend' ? 2 : 1;
+    const maxOut = input.operation === 'video-extend' ? 10 : 15;
+    const dur = resolveOutputDuration(input, options?.inputMedia, minOut, maxOut, true);
+    if (!dur) return null;
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(50_000 * dur.seconds * count),
+      `Published Replicate Grok Imagine Video ${input.operation} tariff ($0.05/s × ${dur.seconds}s).`,
+    );
+  }
+
+  // OpenAI GPT Image 2 / 2.5 Flare / 2.5 Sunburst
+  if (
+    route.modelId === 'openai/gpt-image-2.5-sunburst' ||
+    route.modelId === 'openai/gpt-image-2.5-flare' ||
+    route.modelId === 'openai/gpt-image-2'
+  ) {
+    if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
+    const is2 = route.modelId === 'openai/gpt-image-2';
+    const quality = args.quality ?? 'auto';
+    const perImage = is2
+      ? ({ low: 12_000, medium: 47_000, high: 128_000, auto: 128_000 }[quality] ?? null)
+      : ({
+          low: 12_000,
+          medium: 47_000,
+          high: 128_000,
+          xhigh: 250_000,
+          auto: 250_000,
+          max: 500_000,
+        }[quality] ?? null);
+    if (!perImage) return null;
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(perImage * count),
+      `Published Replicate ${route.modelId} ${quality} tariff (${count} output image${count === 1 ? '' : 's'}).`,
+    );
+  }
+
+  // Google Nano Banana 2.1
+  if (route.modelId === 'google/nano-banana-2.1') {
+    if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
+    const tier = (args.resolution ?? '1K').toUpperCase();
+    const perImage = { '1K': 33_600, '2K': 50_400, '4K': 113_400 }[tier];
+    if (!perImage) return null;
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(perImage * count),
+      `Published Replicate Nano Banana 2.1 ${tier} tariff (${count} output image${count === 1 ? '' : 's'}).`,
+    );
+  }
+
+  // xAI Grok Imagine Image 2.0
+  if (route.modelId === 'xai/grok-imagine-image-2.0') {
+    if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
+    const tier = (args.resolution ?? '1K').toUpperCase();
+    const isLow = args.quality === 'low';
+    const perImage = isLow ? { '1K': 40_000, '2K': 60_000 }[tier] : { '1K': 60_000, '2K': 80_000 }[tier];
+    if (!perImage) return null;
+    // Replicate adds $0.01 per input MP on image-edit; reserve conservative 4 MP ($0.04) ceiling.
+    const inputMpCeiling = input.operation === 'image-edit' ? 40_000 : 0;
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros((perImage + inputMpCeiling) * count),
+      `Published Replicate Grok Imagine Image 2.0 ${isLow ? 'low' : 'medium'} ${tier} tariff (${count} output${inputMpCeiling ? ' + 4 MP input ceiling' : ''}).`,
+    );
+  }
+
+  // Alibaba Qwen Image 3.0 Pro
+  if (route.modelId === 'alibaba/qwen-image-3.0-pro') {
+    if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(40_000 * count),
+      `Published Replicate Qwen Image 3.0 Pro flat tariff ($0.04 × ${count} output).`,
     );
   }
 
