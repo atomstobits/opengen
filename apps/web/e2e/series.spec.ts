@@ -37,12 +37,12 @@ test('company pages expose every owned variant through its canonical series', as
   await expect(seedance10Card.getByTestId('card-price')).toHaveText(/From\s*≈\$0\.01\s*\/ sec/);
   await expect(seedance10Card.getByTestId('card-savings')).toHaveCount(0);
   for (const [name, href] of [
-    ['Seedance 2.5', '/bytedance/seedance-2.5'],
+    ['Seedance 2.5', '/bytedance/seedance-2.5?variant=bytedance%2Fseedance-2.5'],
     ['Seedance 2.5 Flash', '/bytedance/seedance-2.5?variant=bytedance%2Fseedance-2.5-flash'],
-    ['Seedance 2.0', '/bytedance/seedance-2.0'],
+    ['Seedance 2.0', '/bytedance/seedance-2.0?variant=bytedance%2Fseedance-2.0'],
     ['Seedance 2.0 Fast', '/bytedance/seedance-2.0?variant=bytedance%2Fseedance-2.0-fast'],
     ['Seedance 2.0 Mini', '/bytedance/seedance-2.0?variant=bytedance%2Fseedance-2.0-mini'],
-    ['Seedream 5.0 Pro', '/bytedance/seedream-5.0-pro'],
+    ['Seedream 5.0 Pro', '/bytedance/seedream-5.0-pro?variant=bytedance%2Fseedream-5.0-pro'],
   ] as const) {
     const link = page.locator(`a[href="${href}"]`).filter({ hasText: name }).first();
     await expect(link).toBeVisible();
@@ -226,7 +226,7 @@ test('Wan keeps Standard and Prime in separate provider tables with all regional
   );
   await expect(page.getByRole('columnheader', { name: 'Attempt completion' })).toHaveCount(0);
   await expect(page.getByRole('columnheader', { name: 'Success rate' })).toHaveCount(0);
-  await expect(page.getByRole('group', { name: 'Latency percentile' })).toHaveCount(0);
+  await expect(page.getByLabel('Completion percentile')).toHaveCount(0);
   await expect(page.getByRole('columnheader', { name: 'Uptime', exact: true })).toHaveCount(0);
 });
 
@@ -402,7 +402,7 @@ test('provider metrics stay regional and the percentile picker reads the selecte
   await expect(frankfurt.locator('.metric-cell')).toHaveText(['', '']);
   await expect(standard).not.toContainText('No observations');
   await expect(standard).not.toContainText(/\b0 samples\b/);
-  await page.getByRole('button', { name: 'P99', exact: true }).click();
+  await page.getByLabel('Completion percentile').selectOption('p99');
   await expect(singapore).toContainText(/9\.5\s?s/);
   await expect(frankfurt.locator('.metric-cell')).toHaveText(['', '']);
   await expect(page.getByRole('columnheader', { name: 'Uptime', exact: true })).toHaveCount(0);
@@ -494,11 +494,9 @@ test('unified official-standard routes filter by feature, switch operations clea
 }) => {
   await page.goto('/bytedance/seedance-2.5');
   const section = variant(page, 'bytedance/seedance-2.5');
-  const filter = section.getByRole('group', { name: 'Filter routes by feature' });
-  await expect(filter.getByRole('button', { name: 'All (5)' })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
+  const filter = page.getByLabel('Filter operations');
+  await expect(filter).toHaveValue('all');
+  await expect(section.locator('.route-table tbody tr')).toHaveCount(5);
   const falRow = section.locator('tr[data-route-id="fal-undisclosed/bytedance-seedance-2.5"]');
   const pikaRow = section.locator('tr[data-route-id="pika-undisclosed/bytedance-seedance-2.5"]');
   await expect(falRow).toHaveAttribute('data-route-group', 'single');
@@ -507,12 +505,12 @@ test('unified official-standard routes filter by feature, switch operations clea
   await expect(falRow).toContainText('Reference to video');
   await expect(pikaRow).toHaveAttribute('data-route-group', 'single');
 
-  await filter.getByRole('button', { name: 'Image to video', exact: true }).click();
+  await filter.selectOption('image-to-video');
   await expect(section.locator('.route-table tbody tr')).toHaveCount(5);
   await expect(falRow).toHaveAttribute('data-route-group', 'single');
   await expect(pikaRow).toHaveAttribute('data-route-group', 'single');
 
-  await filter.getByRole('button', { name: 'Video editing', exact: true }).click();
+  await filter.selectOption('video-edit');
   await expect(section.locator('.route-table tbody tr')).toHaveCount(2);
   await expect(
     section.locator('tr[data-route-id="pika-undisclosed/bytedance-seedance-2.5"]'),
@@ -521,7 +519,7 @@ test('unified official-standard routes filter by feature, switch operations clea
     section.locator('tr[data-route-id="runway-undisclosed/bytedance-seedance-2.5"]'),
   ).toHaveCount(1);
 
-  await filter.getByRole('button', { name: 'Image to video', exact: true }).click();
+  await filter.selectOption('image-to-video');
   await falRow
     .getByRole('link', { name: 'Playground for fal · Image to video', exact: true })
     .click();
@@ -558,10 +556,7 @@ test('unified official-standard routes filter by feature, switch operations clea
   await expect(flex.locator('.route-table tbody tr')).toHaveCount(1);
   const flexRow = flex.locator('tr[data-route-id="pika-undisclosed/pika-h3-flex"]');
   await expect(flexRow).toContainText('$0.01');
-  await flex
-    .getByRole('group', { name: 'Filter routes by feature' })
-    .getByRole('button', { name: 'Reference to video', exact: true })
-    .click();
+  await page.getByLabel('Filter operations').selectOption('reference-to-video');
   await expect(flex.locator('.route-table tbody tr')).toHaveCount(1);
   await expect(flexRow).toContainText('$0.03');
   await expect(flex.locator('.cheapest-trigger')).toHaveCount(0);
@@ -607,10 +602,7 @@ test('cheapest route highlight shows xx% off vs highest priced route with hover 
 
   // Switching to Video editing leaves Pika (selectable 480p/720p/1080p) and Runway
   // (source-derived resolution only) -> no apples-to-apples per-resolution cheapest badge is shown.
-  await seedance
-    .getByRole('group', { name: 'Filter routes by feature' })
-    .getByRole('button', { name: 'Video editing', exact: true })
-    .click();
+  await page.getByLabel('Filter operations').selectOption('video-edit');
   await expect(seedance.locator('.cheapest-trigger')).toHaveCount(0);
 
   await page.goto('/alibaba/wan-3.0');
@@ -623,9 +615,7 @@ test('cheapest route highlight shows xx% off vs highest priced route with hover 
   await expect(frankfurt.locator('.cheapest-trigger')).toHaveCount(0);
   await expect(singapore.locator('.cheapest-trigger')).toHaveCount(0);
   await expect(
-    wan
-      .getByRole('group', { name: 'Filter routes by feature' })
-      .getByRole('button', { name: 'Video editing', exact: true }),
+    page.getByLabel('Filter operations').locator('option[value="video-edit"]'),
   ).toHaveCount(0);
 
   await page.goto('/bfl/flux-3-video');
@@ -642,15 +632,9 @@ test('cheapest route highlight shows xx% off vs highest priced route with hover 
   await expect(falFluxRow.locator('.cheapest-tooltip')).toBeVisible();
   await expect(falFluxRow.locator('.cheapest-tooltip')).toContainText('Black Forest Labs');
   await page.keyboard.press('Escape');
-  await flux
-    .getByRole('group', { name: 'Filter routes by feature' })
-    .getByRole('button', { name: 'Video extension', exact: true })
-    .click();
+  await page.getByLabel('Filter operations').selectOption('video-extend');
   await expect(falFluxRow.locator('.price-details[data-cheapest="true"]')).toHaveCount(1);
-  await flux
-    .getByRole('group', { name: 'Filter routes by feature' })
-    .getByRole('button', { name: 'Text to video', exact: true })
-    .click();
+  await page.getByLabel('Filter operations').selectOption('text-to-video');
   await expect(bflFluxRow.locator('.cheapest-trigger')).toContainText('Up to 17% off');
   await expect(falFluxRow.locator('.cheapest-trigger')).toHaveCount(0);
 });
@@ -692,8 +676,12 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
 
   // Visible AgentPromptBox matches GET /openai/gpt-image-2.md verbatim
   const promptBox = connect.getByTestId('agent-prompt-box');
+  await expect(promptBox).toBeHidden();
+  await connect.getByText('Set up your agent', { exact: true }).click();
   await expect(promptBox).toBeVisible();
   const htmlPrompt = (await promptBox.locator('pre code').innerText()).trim();
+  await expect(connect.getByText('Copied instructions', { exact: true })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(htmlPrompt);
   expect(htmlPrompt).toContain('openai/gpt-image-2');
   expect(htmlPrompt).toContain('text-to-image');
   expect(htmlPrompt).toContain('/docs/guides/text-to-image.md');
@@ -719,6 +707,8 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
 
   // Synced 5-tab code examples exist and switch cleanly
   const codeTabs = connect.getByTestId('docs-code-tabs');
+  await expect(codeTabs).toBeHidden();
+  await connect.getByText('Code templates', { exact: true }).click();
   for (const label of ['cURL', 'TypeScript', 'Python', 'MCP', 'CLI'] as const) {
     const tab = codeTabs.getByRole('tab', { name: label, exact: true });
     await expect(tab).toBeVisible();
@@ -729,11 +719,29 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
     'opengen catalog get openai/gpt-image-2',
   );
 
+  await connect.getByText('Code templates', { exact: true }).click();
+  await expect(connect.getByText('Copied CLI template', { exact: true })).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe(await codeTabs.locator('pre code').innerText());
+  await connect.getByRole('button', { name: 'Hide Code templates', exact: true }).click();
+  await expect(codeTabs).toBeHidden();
+  await connect.getByRole('button', { name: 'Preview Code templates', exact: true }).click();
+  await expect(codeTabs).toBeVisible();
   // Switching operation to image-edit updates AgentPromptBox, asset upload step, raw .md links, and matches .md?operation=image-edit
-  const opGroup = connect.getByRole('group', {
-    name: 'Select operation for connection instructions',
-  });
-  await opGroup.getByRole('button', { name: /Image edit/i }).click();
+  await connect.getByLabel('Operation', { exact: true }).selectOption('image-edit');
+  await expect(connect.getByText('Upload your media')).toBeVisible();
+  await expect(connect.getByRole('link', { name: /Edit estimate/ })).toHaveCount(0);
+  await connect.getByRole('button', { name: 'Preview API request' }).click();
+  const template = connect.locator('pre[aria-label="API request"]');
+  await expect(template).toContainText('/v1/generations');
+  await expect(template).toContainText('"operation": "image-edit"');
+  await expect(template).toContainText('REPLACE_WITH_OWNED_ASSET_KEY');
+  await expect(template).toContainText('"maxCostMicros": 0');
+  await expect(template).not.toContainText('routeId');
+  await expect(connect.locator('pre[aria-label="API request"]')).not.toContainText(
+    'pricing/estimate',
+  );
   await expect(connect).toHaveAttribute('data-operation', 'image-edit');
   await expect(promptBox.locator('pre code')).toContainText('/v1/assets');
   await expect(promptBox.getByRole('link', { name: 'View raw .md ↗' })).toHaveAttribute(
@@ -741,10 +749,23 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
     '/openai/gpt-image-2.md?operation=image-edit',
   );
   const docLinksNav = connect.getByTestId('series-guides-links');
-  await expect(docLinksNav.getByRole('link', { name: 'View as Markdown (.md) ↗' })).toHaveAttribute(
+  const guides = docLinksNav.getByRole('button', { name: 'Show guides', exact: true });
+  await expect(guides).toHaveAttribute('aria-expanded', 'false');
+  await expect(docLinksNav.getByRole('link')).toHaveCount(0);
+  await guides.click();
+  await expect(docLinksNav.getByRole('link', { name: 'Model page in Markdown' })).toHaveAttribute(
     'href',
     '/openai/gpt-image-2.md?operation=image-edit',
   );
+  await expect(docLinksNav.getByRole('link', { name: 'JSON Schema' })).toHaveAttribute(
+    'href',
+    '/v1/models/schema?modelId=openai%2Fgpt-image-2&operation=image-edit',
+  );
+  await expect(docLinksNav.locator('a[href="/docs/guides/image-edit"]')).toHaveCount(1);
+  const hrefs = await docLinksNav
+    .getByRole('link')
+    .evaluateAll((els) => els.map((el) => el.getAttribute('href')));
+  expect(new Set(hrefs).size).toBe(hrefs.length);
   const editMdRes = await page.request.get('/openai/gpt-image-2.md?operation=image-edit');
   expect(editMdRes.status()).toBe(200);
   const editMdText = await editMdRes.text();
@@ -752,6 +773,11 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
   expect(editMdText).toContain('/v1/assets');
 
   // Doc backlinks resolve cleanly and link back bidirectionally
+  await expect(docLinksNav.getByRole('heading')).toHaveCount(3);
+  await expect(docLinksNav.getByRole('button', { name: 'Hide guides' })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
   await expect(docLinksNav.getByRole('link', { name: /Quickstart/i })).toHaveAttribute(
     'href',
     '/docs/quickstart',
@@ -770,10 +796,10 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/bytedance/seedance-2.5');
   const seedanceConnect = page.getByTestId('series-connect');
-  await expect(seedanceConnect).toHaveAttribute('data-model-id', 'bytedance/seedance-2.5');
+  await expect(seedanceConnect).toHaveAttribute('data-model-id', 'bytedance/seedance-2.5-flash');
   await expect(seedanceConnect).toHaveAttribute('data-operation', 'text-to-video');
 
-  // popstate query additions and removals sync and reset connection state while preserving later local pills
+  // popstate query additions and removals sync and reset connection state while preserving later local choices
   await page.evaluate(() => {
     window.history.pushState(
       null,
@@ -786,7 +812,7 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
   await expect(seedanceConnect).toHaveAttribute('data-operation', 'image-to-video');
 
   await page.evaluate(() => window.history.back());
-  await expect(seedanceConnect).toHaveAttribute('data-model-id', 'bytedance/seedance-2.5');
+  await expect(seedanceConnect).toHaveAttribute('data-model-id', 'bytedance/seedance-2.5-flash');
   await expect(seedanceConnect).toHaveAttribute('data-operation', 'text-to-video');
 
   // Operation-only query addition and removal also reset cleanly on popstate
@@ -798,167 +824,81 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
   await page.evaluate(() => window.history.back());
   await expect(seedanceConnect).toHaveAttribute('data-operation', 'text-to-video');
 
-  const variantGroup = seedanceConnect.getByRole('group', {
-    name: 'Select model variant for connection instructions',
-  });
-  await variantGroup.getByRole('button', { name: 'Seedance 2.5 Flash', exact: true }).click();
-  await expect(seedanceConnect).toHaveAttribute('data-model-id', 'bytedance/seedance-2.5-flash');
+  await seedanceConnect.getByRole('combobox', { name: 'Exact variant' }).click();
+  await seedanceConnect.getByRole('option', { name: 'Seedance 2.5', exact: true }).click();
+  await expect(seedanceConnect).toHaveAttribute('data-model-id', 'bytedance/seedance-2.5');
   await expect(seedanceConnect.getByTestId('agent-prompt-box')).toContainText(
-    'bytedance/seedance-2.5-flash',
+    '"bytedance/seedance-2.5"',
+  );
+  const directory = seedanceConnect.getByTestId('series-guides-links');
+  await directory.getByRole('button', { name: 'Show guides' }).click();
+  await expect(
+    directory.getByRole('link', { name: 'Text to video guide', exact: true }),
+  ).toBeVisible();
+  await expect(directory.getByRole('link', { name: 'JSON Schema' })).toHaveAttribute(
+    'href',
+    /bytedance%2Fseedance-2.5&operation=text-to-video/,
+  );
+  await directory.getByRole('button', { name: 'Hide guides' }).click();
+  await expect(directory.getByRole('link')).toHaveCount(0);
+  await expect(page.locator('#estimate').getByLabel('Model', { exact: true })).toHaveText(
+    'Seedance 2.5',
   );
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
-test('model detail hero, variant banner, and ProviderTable Agent prompt CTAs match heights and copy exact prompts', async ({
+test('series pricing links, MCP instructions and route prompts use the selected variant', async ({
   page,
   context,
 }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/bytedance/seedance-2.5');
 
-  // Hero: Get free API key + shared inline TryActionGroup (Agent prompt | Playground) + Connect & API align cleanly on one 46px row.
-  const heroActions = page.locator('.series-hero-actions');
-  const heroApiKey = heroActions.getByRole('link', { name: 'Get free API key', exact: true });
-  const heroTryGroup = heroActions.getByRole('group', { name: 'Try Seedance 2.5', exact: true });
-  const heroPlayground = heroTryGroup.getByRole('link', { name: 'Open playground', exact: true });
-  const heroCopy = heroTryGroup.getByRole('button', { name: 'Agent prompt', exact: true });
-  const heroConnect = heroActions.getByRole('link', { name: 'Connect & API', exact: true });
-  await expect(heroApiKey).toBeVisible();
-  await expect(heroApiKey).toHaveAttribute(
+  const hero = page.locator('.series-hero');
+  const estimate = hero.locator('#estimate');
+  await expect(hero.getByRole('link', { name: /Get free API key/ })).toBeVisible();
+  await expect(estimate.getByLabel('Model', { exact: true })).toHaveText('Seedance 2.5 Flash');
+  await expect(estimate.getByRole('link', { name: 'Playground' })).toHaveAttribute(
     'href',
-    /^(?:\/auth\/login\?returnTo=%2Fapp%2Fkeys|\/app\/keys)$/,
+    /model=bytedance%2Fseedance-2.5-flash/,
   );
-  await expect(heroTryGroup).toBeVisible();
-  await expect(heroPlayground).toBeVisible();
-  await expect(heroCopy).toBeVisible();
-  await expect(heroConnect).toBeVisible();
-  await expect(page.getByTestId('series-hero-reassurance')).toContainText('0% OpenGen markup');
-
-  const heroPrice = page.getByTestId('series-hero-price');
-  await expect(heroPrice).toBeVisible();
-  await expect(heroPrice).toContainText('From ≈$0.07/s');
-  await expect(heroPrice).toContainText('Up to 53% spread');
-  const heroStatItems = page.locator('.series-hero-stats-grid > div');
-  await expect(heroStatItems).toHaveCount(3);
-  const [stat0Box, stat2Box, heroPriceBox] = await Promise.all([
-    heroStatItems.nth(0).boundingBox(),
-    heroStatItems.nth(2).boundingBox(),
-    heroPrice.boundingBox(),
-  ]);
-  expect(stat0Box).not.toBeNull();
-  expect(stat2Box).not.toBeNull();
-  expect(heroPriceBox).not.toBeNull();
-  expect(Math.abs(stat0Box!.y - stat2Box!.y)).toBeLessThanOrEqual(2);
-  expect(stat2Box!.x).toBeGreaterThan(stat0Box!.x);
-  expect(heroPriceBox!.y).toBeGreaterThan(stat0Box!.y + stat0Box!.height - 1);
-  await expect(page.getByTestId('series-pricing-summary')).toHaveCount(0);
-  await expect(page.getByTestId('series-pricing-cta')).toHaveCount(0);
-
-  await expect(
-    page.locator('.series-canonical-id').getByRole('link', { name: 'Original model' }),
-  ).toBeVisible();
-  const [heroApiKeyBox, heroTryBox, heroConnectBox] = await Promise.all([
-    heroApiKey.boundingBox(),
-    heroTryGroup.boundingBox(),
-    heroConnect.boundingBox(),
-  ]);
-  expect(heroApiKeyBox).not.toBeNull();
-  expect(heroTryBox).not.toBeNull();
-  expect(heroConnectBox).not.toBeNull();
-  expect(Math.abs(heroApiKeyBox!.height - heroTryBox!.height)).toBeLessThanOrEqual(1);
-  expect(Math.abs(heroApiKeyBox!.height - heroConnectBox!.height)).toBeLessThanOrEqual(1);
-  expect(Math.abs(heroApiKeyBox!.y - heroConnectBox!.y)).toBeLessThanOrEqual(2);
-
-  // Left sidebar: top-level links share left edge, variants are nested cleanly under Providers & variants, and stay single-line.
-  const sidebar = page.getByRole('complementary', { name: 'Series navigation', exact: true });
+  await expect(estimate.getByRole('link', { name: 'MCP & API' })).toHaveAttribute(
+    'href',
+    '#connect',
+  );
+  await expect(hero).toContainText('No subscription');
+  const sidebar = page.getByRole('complementary', { name: 'Series navigation' });
   await expect(sidebar.locator('a[aria-current="location"]')).toHaveCount(1);
-  await expect(sidebar.locator('a[aria-current="location"]')).toContainText('Providers & variants');
-  await expect(
-    page.getByRole('heading', { level: 2, name: 'Providers & variants', exact: true }),
-  ).toBeVisible();
-  const topLinks = sidebar.locator('a.series-sidebar-top-link');
-  await expect(topLinks).toHaveCount(3);
-  const topBoxes = await Promise.all([
-    topLinks.nth(0).boundingBox(),
-    topLinks.nth(1).boundingBox(),
-    topLinks.nth(2).boundingBox(),
-  ]);
-  for (const box of topBoxes) {
-    expect(box).not.toBeNull();
-    expect(Math.abs(box!.x - topBoxes[0]!.x)).toBeLessThanOrEqual(1);
-  }
-  expect(Math.abs(topBoxes[0]!.height - topBoxes[1]!.height)).toBeLessThanOrEqual(2);
-  const nestedVariants = sidebar.locator('.series-sidebar-sublist a.series-sidebar-variant');
-  const nestedCount = await nestedVariants.count();
-  expect(nestedCount).toBeGreaterThanOrEqual(2);
-  const nestedBoxes = await Promise.all(
-    Array.from({ length: nestedCount }, (_, index) => nestedVariants.nth(index).boundingBox()),
-  );
-  for (const box of nestedBoxes) {
-    expect(box).not.toBeNull();
-    expect(box!.x).toBeGreaterThan(topBoxes[0]!.x + 8);
-    expect(Math.abs(box!.x - nestedBoxes[0]!.x)).toBeLessThanOrEqual(1);
-    expect(box!.y).toBeGreaterThan(topBoxes[0]!.y);
-    expect(box!.y).toBeLessThan(topBoxes[1]!.y);
-  }
-  const parentCountBadge = topLinks.nth(0).locator('.series-sidebar-count');
-  const variantCountBadges = nestedVariants.locator('.series-sidebar-count');
-  await expect(parentCountBadge).toHaveText('9');
-  await expect(variantCountBadges).toHaveText(['5', '4']);
-  const [parentBadgeBox, firstVariantBadgeBox] = await Promise.all([
-    parentCountBadge.boundingBox(),
-    variantCountBadges.nth(0).boundingBox(),
-  ]);
-  expect(parentBadgeBox).not.toBeNull();
-  expect(firstVariantBadgeBox).not.toBeNull();
-  expect(
-    Math.abs(
-      parentBadgeBox!.x +
-        parentBadgeBox!.width -
-        (firstVariantBadgeBox!.x + firstVariantBadgeBox!.width),
-    ),
-  ).toBeLessThanOrEqual(1);
-  await sidebar.getByRole('link', { name: /Connect & API/ }).click();
-  await expect(sidebar.locator('a[aria-current="location"]')).toHaveCount(1);
-  await expect(sidebar.locator('a[aria-current="location"]')).toContainText('Connect & API');
-  await sidebar.getByRole('link', { name: /Providers & variants/ }).click();
+  await expect(sidebar.getByRole('group', { name: 'Variants' }).getByRole('link')).toHaveCount(2);
+  await expect(sidebar).toContainText('$0.2688');
+  await expect(sidebar).toContainText('53% at 480p');
+  await sidebar.getByRole('link', { name: /MCP & API/ }).click();
+  await expect(sidebar.locator('a[aria-current="location"]')).toContainText('MCP & API');
+  await sidebar.getByRole('link', { name: /Variant pricing/ }).click();
 
-  await heroCopy.click();
-  await expect(heroActions.getByRole('button', { name: 'Copied', exact: true })).toHaveAttribute(
-    'data-copied',
-    'true',
-  );
-  const heroCopied = await page.evaluate(() => navigator.clipboard.readText());
-  expect(heroCopied).toContain('/llms.txt');
-  expect(heroCopied).toContain('"bytedance/seedance-2.5" (text-to-video)');
-
-  // Variant banner: Agent prompt and Try this variant match heights and copy exact model prompt.
   const seedance = variant(page, 'bytedance/seedance-2.5');
-  const bannerActions = seedance.locator('.variant-section-actions');
-  const bannerCopy = bannerActions.getByRole('button', {
-    name: 'Agent prompt',
-    exact: true,
-  });
-  const bannerTry = bannerActions.getByRole('link', { name: 'Try this variant', exact: true });
-  await expect(bannerCopy).toHaveAttribute('data-variant', 'banner');
-  const [bannerCopyBox, bannerTryBox] = await Promise.all([
-    bannerCopy.boundingBox(),
-    bannerTry.boundingBox(),
-  ]);
-  expect(bannerCopyBox).not.toBeNull();
-  expect(bannerTryBox).not.toBeNull();
-  expect(Math.abs(bannerCopyBox!.height - bannerTryBox!.height)).toBeLessThanOrEqual(1);
-
-  // Verify keyboard activation (focus + Enter) works cleanly on the banner button.
-  await bannerCopy.focus();
+  const actions = seedance.locator('.variant-section-actions');
+  const connect = actions.getByRole('link', { name: 'MCP & API' });
+  const play = actions.getByRole('link', { name: 'Try Seedance 2.5' });
+  await expect(play).toHaveAttribute('href', /model=bytedance%2Fseedance-2.5&/);
+  expect(
+    Math.abs((await connect.boundingBox())!.height - (await play.boundingBox())!.height),
+  ).toBeLessThanOrEqual(1);
+  await connect.click();
+  await expect(page.getByTestId('series-connect')).toHaveAttribute(
+    'data-model-id',
+    'bytedance/seedance-2.5',
+  );
+  const copy = seedance.getByRole('button', { name: 'Agent prompt', exact: true });
+  await copy.focus();
   await page.keyboard.press('Enter');
-  await expect(bannerActions.getByRole('button', { name: 'Copied', exact: true })).toHaveAttribute(
+  await expect(seedance.getByRole('button', { name: 'Copied', exact: true })).toHaveAttribute(
     'data-copied',
     'true',
   );
-  const bannerCopied = await page.evaluate(() => navigator.clipboard.readText());
-  expect(bannerCopied).toContain('/llms.txt');
-  expect(bannerCopied).toContain('"bytedance/seedance-2.5" (text-to-video)');
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toContain('/llms.txt');
+  expect(copied).toContain('"bytedance/seedance-2.5" (text-to-video)');
 
   // ProviderTable row (wide desktop = 1280px, 0 metric cols): expanded split-control shows Agent prompt + Playground inline.
   const byteplusRow = seedance.locator(
@@ -1007,10 +947,7 @@ test('model detail hero, variant banner, and ProviderTable Agent prompt CTAs mat
   );
 
   // Filtering by feature updates the copied operation and omits undisclosed regions cleanly.
-  await seedance
-    .getByRole('group', { name: 'Filter routes by feature' })
-    .getByRole('button', { name: 'Image to video', exact: true })
-    .click();
+  await page.getByLabel('Filter operations').selectOption('image-to-video');
   const falRow = seedance.locator('tr[data-route-id="fal-undisclosed/bytedance-seedance-2.5"]');
   await falRow
     .getByRole('button', { name: 'Agent prompt for fal · Image to video', exact: true })
@@ -1022,10 +959,7 @@ test('model detail hero, variant banner, and ProviderTable Agent prompt CTAs mat
 
   // Compact width (1080px with sidebar -> table container < 780px): collapses to Try menu trigger with full keyboard support.
   await page.setViewportSize({ width: 1080, height: 900 });
-  await seedance
-    .getByRole('group', { name: 'Filter routes by feature' })
-    .getByRole('button', { name: 'All (5)', exact: true })
-    .click();
+  await page.getByLabel('Filter operations').selectOption('all');
   await expect(byteplusGroup).toBeHidden();
   const byteplusTry = byteplusRow.getByRole('button', {
     name: 'Try BytePlus SG Text to video, Image to video, Reference to video route',
@@ -1071,31 +1005,18 @@ test('model detail hero, variant banner, and ProviderTable Agent prompt CTAs mat
   await expect(byteplusMenu).toHaveCount(0);
   await expect(byteplusGroup).toBeVisible();
 
-  // Deep-linking ?variant= targets that variant in the hero Agent prompt CTA.
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto('/bytedance/seedance-2.5?variant=bytedance%2Fseedance-2.5-flash');
-  await page
-    .locator('.series-hero-actions')
+  await page.goto('/bytedance/seedance-2.5?variant=bytedance%2Fseedance-2.5');
+  await expect(estimate.getByRole('combobox', { name: 'Model', exact: true })).toHaveText(
+    'Seedance 2.5',
+  );
+  await expect(page.getByTestId('agent-prompt-box')).toContainText('"bytedance/seedance-2.5"');
+  await page.goto('/openai/gpt-image-2');
+  await variant(page, 'openai/gpt-image-2')
     .getByRole('button', { name: 'Agent prompt', exact: true })
     .click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
-    '"bytedance/seedance-2.5-flash"',
-  );
-
-  // Image peach variant banner renders equal-height CTAs and copies image operation prompt.
-  await page.goto('/openai/gpt-image-2');
-  const gptBanner = variant(page, 'openai/gpt-image-2').locator('.variant-section-actions');
-  const gptCopy = gptBanner.getByRole('button', { name: 'Agent prompt', exact: true });
-  const gptTry = gptBanner.getByRole('link', { name: 'Try this variant', exact: true });
-  const [gptCopyBox, gptTryBox] = await Promise.all([gptCopy.boundingBox(), gptTry.boundingBox()]);
-  expect(gptCopyBox).not.toBeNull();
-  expect(gptTryBox).not.toBeNull();
-  expect(Math.abs(gptCopyBox!.height - gptTryBox!.height)).toBeLessThanOrEqual(1);
-  await gptCopy.click();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
     '"openai/gpt-image-2" (text-to-image)',
   );
-
   // Horizontal pill rail activates at <= 960px (tested at 920px).
   await page.setViewportSize({ width: 920, height: 900 });
   const railDirection = await page
@@ -1172,8 +1093,8 @@ test('series pages surface headline price in hero, lead straight into variant ta
   await expect(page.getByTestId('series-pricing-summary')).toHaveCount(0);
   const heroPrice = page.getByTestId('series-hero-price');
   await expect(heroPrice).toBeVisible();
-  await expect(heroPrice).toContainText('From ≈$0.07/s');
-  await expect(heroPrice).toContainText('Up to 53% spread');
+  await expect(heroPrice).toContainText('From $0.2688 per clip');
+  await expect(heroPrice).toContainText('Save up to 53%');
 
   // Verify the main column leads directly with Providers & variants (no duplicate summary block above it).
   const firstChildId = await page
@@ -1193,7 +1114,7 @@ test('series pages surface headline price in hero, lead straight into variant ta
     'Wan 3.0 API & MCP Pricing: From $0.033/s, Up to 35% Off | OpenGen',
   );
   await expect(page.getByTestId('series-pricing-summary')).toHaveCount(0);
-  await expect(page.getByTestId('series-hero-price')).toContainText('From $0.033/s');
+  await expect(page.getByTestId('series-hero-price')).toContainText('From $0.065 per clip');
   await expect(page.getByTestId('series-about-pricing-summary')).toContainText(
     'CN, SG, JP, DE, US, HK',
   );
@@ -1233,13 +1154,8 @@ test('series pages hide Get free API key signup ingress when signed in and prefi
   await expect(page.getByRole('link', { name: /Get free API key/ })).toHaveCount(0);
   await expect(page.getByTestId('series-pricing-cta')).toHaveCount(0);
   await expect(page.getByTestId('series-hero-reassurance')).toHaveCount(0);
-  const heroTryGroup = page
-    .locator('.series-hero-actions')
-    .getByRole('group', { name: 'Try Seedance 2.5', exact: true });
-  await expect(heroTryGroup).toBeVisible();
-  await expect(
-    heroTryGroup.getByRole('link', { name: 'Open playground', exact: true }),
-  ).toBeVisible();
+  await expect(page.locator('#estimate').getByRole('link', { name: 'Playground' })).toBeVisible();
+  await expect(page.locator('#estimate').getByRole('link', { name: 'MCP & API' })).toBeVisible();
 
   // Verify one-time Playground prompt prefill handoff from sessionStorage.
   const promptText = 'Slow dolly shot across misty bamboo forest at dawn';
@@ -1262,4 +1178,399 @@ test('series pages hide Get free API key signup ingress when signed in and prefi
       page.evaluate(() => window.sessionStorage.getItem('opengen.playground.v1:prompt-prefill')),
     )
     .toBeNull();
+});
+
+test('H3 picker, savings, guide and Playground share the exact managed sample', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('/minimax/h3');
+  const card = page.locator('#estimate');
+  const picker = card.getByRole('combobox', { name: 'Model', exact: true });
+  await expect(picker).toHaveText('MiniMax H3 Max');
+  await expect(card).toContainText('$0.046');
+  await expect(card.getByLabel('Duration')).toHaveValue('0.92');
+  await picker.click();
+  const options = card.getByRole('listbox').getByRole('option');
+  await expect(options).toHaveCount(6);
+  for (const row of await options.all()) {
+    await expect(row).toContainText('From $');
+    await expect(row.locator('img')).toHaveCount(1);
+  }
+  await expect(options.first()).toContainText('40% at 768p');
+  await picker.press('Home');
+  await picker.press('Enter');
+  await expect(card.getByLabel('Duration')).toHaveValue('4');
+  await expect(card).toContainText('$0.20');
+  const compare = page.getByRole('button', { name: /Compare .*H3 list rates, 40%/ });
+  await compare.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Runway');
+  await expect(dialog.getByRole('link')).toHaveCount(2);
+  await dialog.getByRole('button', { name: 'Estimate with fal' }).click();
+  await expect(card.getByLabel('Resolution')).toHaveValue('768p');
+  await card.getByLabel('Duration').selectOption('5');
+  await expect(card).toContainText('$0.30');
+  await card.getByRole('link', { name: 'MCP & API' }).click();
+  const connect = page.locator('#connect');
+  await expect(connect.getByRole('heading', { name: 'Generate with MCP & API' })).toBeVisible();
+  await expect(connect.getByText('Check the price')).toHaveCount(0);
+  await expect(connect.locator('pre[aria-label="MCP prompt"]')).toHaveCount(0);
+  await connect.getByRole('button', { name: 'Copy MCP prompt' }).click();
+  const mcp = connect.locator('pre[aria-label="MCP prompt"]');
+  await expect(mcp).toBeVisible();
+  const prompt = await mcp.innerText();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(prompt);
+  const call = JSON.parse(prompt.slice(prompt.indexOf('{')));
+  expect(call.tool).toBe('generate');
+  expect(prompt).toContain('Wait for my approval');
+  const { idempotencyKey, ...payload } = call.arguments;
+  expect(idempotencyKey).toBeTruthy();
+  expect(payload).toMatchObject({
+    modelId: 'minimax/h3',
+    routeId: 'fal-undisclosed/minimax-h3',
+    input: { duration: 5, resolution: '768p' },
+    billing: 'managed',
+    maxCostMicros: 300000,
+  });
+  await connect.getByRole('button', { name: 'Copy cURL', exact: true }).click();
+  await expect(mcp).toHaveCount(0);
+  const api = await connect.locator('pre[aria-label="API request"]').innerText();
+  expect(api).toContain('/v1/generations');
+  expect(api).toContain('Idempotency-Key: ' + idempotencyKey);
+  expect(api).toContain(JSON.stringify(payload, null, 2));
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(api);
+  await connect.getByRole('button', { name: 'Close preview' }).click();
+  await expect(connect.locator('pre[aria-label="API request"]')).toHaveCount(0);
+  await page.locator('.series-sidebar').getByRole('link', { name: 'Quick estimate' }).click();
+  await card.getByRole('button', { name: /Variant minimum/ }).click();
+  await card.getByRole('button', { name: /Lowest overall/ }).click();
+  await card.getByRole('link', { name: 'Playground' }).click();
+  await expect(page).toHaveURL(/route=fal-undisclosed%2Fminimax-h3-max/);
+  await expect(page.getByLabel('Provider route', { exact: true })).toHaveValue(
+    'fal-undisclosed/minimax-h3-max',
+  );
+  await expect(page.getByRole('spinbutton', { name: 'Duration' })).toHaveValue('0.92');
+});
+
+test('MCP and API show the exact model icon in the trigger, menu and selected variant', async ({
+  page,
+}) => {
+  await page.goto('/minimax/h3#connect');
+  const connect = page.getByTestId('series-connect');
+  const picker = connect.getByRole('combobox', { name: 'Exact variant' });
+  const options = connect.getByRole('listbox', { name: 'Model variants' }).getByRole('option');
+  const providers = ['minimax', 'minimax', 'minimax', 'minimax', 'fal', 'pika'];
+  await expect(picker.locator('img')).toHaveAttribute('src', '/provider-icons/minimax.svg');
+  await picker.click();
+  await expect(options).toHaveCount(providers.length);
+  for (const [index, provider] of providers.entries()) {
+    const icon = '/provider-icons/' + provider + '.svg';
+    await expect(options.nth(index).locator('img')).toHaveAttribute('src', icon);
+    await expect(page.getByTestId('series-variant').nth(index).locator('h3 img')).toHaveAttribute(
+      'src',
+      icon,
+    );
+  }
+  await expect(options.nth(3)).toHaveAttribute('aria-selected', 'true');
+  await picker.press('ArrowDown');
+  await picker.press('Enter');
+  await expect(connect).toHaveAttribute('data-model-id', 'fal/h3-max-turbo');
+  await expect(picker.locator('img')).toHaveAttribute('src', '/provider-icons/fal.svg');
+  await picker.click();
+  await options.last().click();
+  await expect(connect).toHaveAttribute('data-model-id', 'pika/h3-flex');
+  await expect(picker.locator('img')).toHaveAttribute('src', '/provider-icons/pika.svg');
+  await expect(page.locator('#estimate [role=combobox] img')).toHaveAttribute(
+    'src',
+    '/provider-icons/pika.svg',
+  );
+  await picker.press('Home');
+  await picker.press('Escape');
+  await expect(picker).toHaveAttribute('aria-expanded', 'false');
+  await expect(picker).toHaveText('H3 Flex · Pika');
+  await expect(picker).toBeFocused();
+});
+
+test('mobile pricing stays readable, without empty galleries on video, image, speech, and asset-only models', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  for (const slug of [
+    'minimax/h3',
+    'google/nano-banana-3',
+    'elevenlabs/eleven-v4',
+    'bria/remove-background',
+    'openai/gpt-image-2',
+    'qwen/image-2.1',
+  ]) {
+    await page.goto('/' + slug);
+    await expect(page.locator('#estimate')).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+      slug,
+    ).toBeLessThanOrEqual(320);
+    await expect(page.locator('#examples, a[href="#examples"]')).toHaveCount(0);
+    await expect(page.locator('#connect')).toBeVisible();
+    const variantPicker = page.getByRole('combobox', { name: 'Exact variant' });
+    await expect(variantPicker.locator('img')).toHaveCount(1);
+    if (slug === 'google/nano-banana-3') await expect(variantPicker).toBeDisabled();
+    if (slug === 'minimax/h3' || slug === 'qwen/image-2.1') {
+      await variantPicker.click();
+      const options = page.getByRole('listbox', { name: 'Model variants' });
+      await expect(options.getByRole('option').locator('img')).toHaveCount(
+        slug === 'minimax/h3' ? 6 : 3,
+      );
+      expect(await options.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
+      await page.keyboard.press('Escape');
+    }
+    if (slug === 'minimax/h3' || slug === 'google/nano-banana-3') {
+      await page.locator('#estimate').getByRole('combobox', { name: 'Model', exact: true }).click();
+      const menu = page.getByRole('listbox', { name: 'Models' });
+      await expect(menu).toBeVisible();
+      expect(await menu.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
+      await page.keyboard.press('Escape');
+    }
+    if (slug.startsWith('elevenlabs'))
+      await expect(page.getByLabel('Text length')).toHaveValue('100');
+    if (slug.startsWith('bria'))
+      await expect(page.locator('#estimate')).toContainText('no text-only estimate');
+  }
+});
+
+test('editing the generation prompt refreshes the exact route, previews and cap without spending', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const posts: string[] = [];
+  await page.route('**/v1/**', async (route) => {
+    const req = route.request();
+    if (req.method() !== 'POST') return route.continue();
+    const path = new URL(req.url()).pathname;
+    posts.push(path);
+    if (path !== '/v1/pricing/estimate') return route.abort();
+    const input = req.postDataJSON();
+    if (input.input.prompt === 'Network error') return route.fulfill({ status: 503, json: {} });
+    return route.fulfill({
+      json: {
+        modelId: input.modelId,
+        operation: input.operation,
+        selectedRouteId: input.routeId,
+        estimateOnly: true,
+        recommendedMaxCostMicros: 54000,
+        candidates: [
+          { routeId: input.routeId, executable: true, estimatedCostMicros: 51000, issues: [] },
+        ],
+      },
+    });
+  });
+  await page.goto('/minimax/h3#connect');
+  const c = page.locator('#connect');
+  const editor = c.getByRole('textbox', { name: 'Prompt', exact: true });
+  const reset = c.getByRole('button', { name: 'Reset sample' });
+  const copy = c.getByRole('button', { name: 'Copy MCP prompt', exact: true });
+  const curl = c.getByRole('button', { name: 'Copy cURL', exact: true });
+  const preview = c.locator('pre[aria-label="MCP prompt"]');
+  const sample = await editor.inputValue();
+  await copy.click();
+  const first = await preview.innerText();
+  const oldKey = JSON.parse(first.slice(first.indexOf('{'))).arguments.idempotencyKey;
+  await editor.fill('First draft');
+  const edited = 'Sunrise over a lake.\nA small boat called "Dawn" crosses the water.';
+  await editor.fill(edited);
+  await expect(curl).toBeDisabled();
+  await expect(c.getByText('$0.051', { exact: true })).toBeVisible();
+  await expect(c.getByText('$0.054', { exact: true })).toBeVisible();
+  await copy.click();
+  const prompt = await preview.innerText();
+  const call = JSON.parse(prompt.slice(prompt.indexOf('{')));
+  expect(call.arguments.idempotencyKey).not.toBe(oldKey);
+  expect(call.arguments).toMatchObject({
+    modelId: 'minimax/h3-max',
+    routeId: 'fal-undisclosed/minimax-h3-max',
+    input: { prompt: edited, duration: 0.92, resolution: '480p' },
+    maxCostMicros: 54000,
+  });
+  await curl.click();
+  const command = await c.locator('pre[aria-label="API request"]').innerText();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(command);
+  expect(command).toContain(JSON.stringify(edited));
+  expect(command).toContain(call.arguments.idempotencyKey);
+  expect(command).toContain('"maxCostMicros": 54000');
+  await editor.fill('   ');
+  await expect(copy).toBeDisabled();
+  await expect(curl).toBeDisabled();
+  await expect(c.locator('pre[aria-label="API request"]')).toHaveCount(0);
+  await editor.fill('Network error');
+  await expect(c.getByRole('button', { name: 'Retry estimate' })).toBeVisible();
+  await expect(copy).toBeDisabled();
+  await reset.click();
+  await expect(editor).toHaveValue(sample);
+  await expect(copy).toBeEnabled();
+  await expect(c).toContainText('$0.046');
+  expect(posts).toEqual(['/v1/pricing/estimate', '/v1/pricing/estimate']);
+});
+
+test('family defaults stay implicit while exact links, pricing, guides and selection agree', async ({
+  page,
+}) => {
+  const picker = page.locator('#estimate').getByRole('combobox', { name: 'Model', exact: true });
+  const selected = page.locator('.variant-highlighted');
+  const connect = page.getByTestId('series-connect');
+  await page.goto('/minimax/h3');
+  await expect(picker).toHaveText('MiniMax H3 Max');
+  await expect(page.locator('.selected-variant-label')).toHaveCount(0);
+  await page.goto('/minimax/h3?variant=minimax%2Fh3');
+  await expect(picker).toHaveText('MiniMax H3');
+  await expect(selected).toHaveAttribute('data-model-id', 'minimax/h3');
+  await expect(connect).toHaveAttribute('data-model-id', 'minimax/h3');
+  await picker.click();
+  await page.getByRole('option', { name: 'MiniMax H3 Lite', exact: true }).click();
+  await expect(selected).toHaveAttribute('data-model-id', 'minimax/h3-lite');
+  await expect(selected.locator('.selected-variant-label')).toHaveText('SELECTED');
+  await expect(connect).toHaveAttribute('data-model-id', 'minimax/h3-lite');
+  await expect(variant(page, 'minimax/h3').locator('.selected-variant-label')).toHaveCount(0);
+
+  await page.goto('/xai/grok-imagine-video#variant-xai-grok-imagine-video');
+  await expect(selected).toHaveAttribute('data-model-id', 'xai/grok-imagine-video');
+  const walkthrough = page.getByRole('link', { name: 'Follow the image-to-video walkthrough' });
+  await expect(walkthrough).toHaveCount(0);
+  await connect.getByRole('combobox', { name: 'Exact variant' }).click();
+  await connect.getByRole('option').first().click();
+  await expect(walkthrough).toBeVisible();
+});
+
+test('fastest sort falls back to official when no visible route has timing data', async ({
+  page,
+}) => {
+  await page.route('**/api/metrics', (r) =>
+    r.fulfill({
+      json: {
+        data: [
+          {
+            routeId: 'fal-undisclosed/bytedance-seedance-2.5',
+            sampleCount: 10,
+            p50CompletionMs: 1360,
+            technicalSuccessRate: 1,
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto('/bytedance/seedance-2.5');
+  const sort = page.getByLabel('Provider order');
+  const filter = page.getByLabel('Filter operations');
+  await sort.selectOption('latency');
+  const rows = variant(page, 'bytedance/seedance-2.5').locator('.route-table tbody tr');
+  await expect(rows.first()).toHaveAttribute(
+    'data-route-id',
+    'fal-undisclosed/bytedance-seedance-2.5',
+  );
+  await filter.selectOption('video-edit');
+  await expect(sort).toHaveValue('official');
+  await expect(sort.locator('option[value=latency]')).toHaveCount(0);
+  await expect(page.getByLabel('Completion percentile')).toHaveCount(0);
+  await filter.selectOption('all');
+  await expect(sort).toHaveValue('official');
+  await expect(rows.first()).toHaveAttribute(
+    'data-route-id',
+    'byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5',
+  );
+});
+
+test('opening a price sample directly in a fresh tab restores the pinned public preset', async ({
+  page,
+  context,
+}) => {
+  await page.goto('/minimax/h3');
+  const link = page.locator('#estimate').getByRole('link', { name: 'Playground' });
+  const href = await link.getAttribute('href');
+  const url = new URL(href!, page.url());
+  expect(url.searchParams.get('sample')).toBeTruthy();
+  expect(url.searchParams.has('prompt')).toBe(false);
+  const fresh = await context.newPage();
+  await fresh.addInitScript(() => {
+    sessionStorage.setItem(
+      'opengen.playground.v1:prompt-prefill',
+      JSON.stringify({
+        version: 1,
+        savedAt: Date.now(),
+        modelId: 'minimax/h3-max',
+        operation: 'text-to-video',
+        prompt: 'Stale prefill',
+      }),
+    );
+  });
+  await fresh.goto(url.toString());
+  await expect(fresh.getByRole('spinbutton', { name: 'Duration' })).toHaveValue('0.92');
+  await expect(fresh.getByLabel('Provider route', { exact: true })).toHaveValue(
+    'fal-undisclosed/minimax-h3-max',
+  );
+  await expect(fresh.getByLabel('Prompt', { exact: true })).toHaveValue(/blue ceramic mug/);
+  await expect(fresh.getByRole('link', { name: /Model details/ }).first()).toHaveAttribute(
+    'href',
+    '/minimax/h3?variant=minimax%2Fh3-max',
+  );
+  expect(
+    await fresh.evaluate(() => sessionStorage.getItem('opengen.playground.v1:prompt-prefill')),
+  ).toBeNull();
+  await fresh.close();
+  url.searchParams.set('sample', 'arbitrary-settings');
+  expect((await page.request.get(url.href)).status()).toBe(404);
+});
+
+test('Back restores the exact model after an anchor selection while section jumps keep it', async ({
+  page,
+}) => {
+  await page.goto('/minimax/h3?variant=minimax%2Fh3');
+  const connect = page.getByTestId('series-connect');
+  const chosen = page.locator('.variant-highlighted');
+  await expect(connect).toHaveAttribute('data-model-id', 'minimax/h3');
+  const nav = page.locator('.series-sidebar');
+  await nav.locator('a[href="#variant-minimax-h3-lite"]').click();
+  await expect(connect).toHaveAttribute('data-model-id', 'minimax/h3-lite');
+  await page.goBack();
+  await expect(chosen).toHaveAttribute('data-model-id', 'minimax/h3');
+  await expect(connect).toHaveAttribute('data-model-id', 'minimax/h3');
+  await expect(page.locator('#estimate').getByLabel('Model', { exact: true })).toHaveText(
+    'MiniMax H3',
+  );
+  await page.goForward();
+  await expect(chosen).toHaveAttribute('data-model-id', 'minimax/h3-lite');
+  await nav.locator('a[href="#connect"]').click();
+  await expect(connect).toHaveAttribute('data-model-id', 'minimax/h3-lite');
+});
+
+test('a speech edit separates published rate, total and cap and rejects unselected pins', async ({
+  page,
+}) => {
+  await page.route('**/v1/pricing/estimate', async (r) => {
+    const { modelId, operation, routeId, input } = r.request().postDataJSON();
+    const unavailable = input.prompt === 'Unavailable';
+    return r.fulfill({
+      json: {
+        modelId,
+        operation,
+        estimateOnly: true,
+        selectedRouteId: unavailable ? null : routeId,
+        recommendedMaxCostMicros: 450000,
+        candidates: [
+          { routeId, executable: !unavailable, estimatedCostMicros: 125000, issues: [] },
+        ],
+      },
+    });
+  });
+  await page.goto('/bytedance/seed-audio-1.5#connect');
+  const c = page.getByTestId('series-connect');
+  const text = c.getByRole('textbox', { name: 'Speech text' });
+  await text.fill('A new line of narration.');
+  await expect(c).toContainText('Published rate $0.0025/s');
+  await expect(c.getByText('$0.125', { exact: true })).toBeVisible();
+  await expect(c.getByText('$0.45', { exact: true })).toBeVisible();
+  await text.fill('Unavailable');
+  await expect(c.getByText(/No estimate for this prompt/)).toBeVisible();
+  await expect(c.getByRole('button', { name: 'Copy MCP prompt', exact: true })).toBeDisabled();
+  await expect(c.getByRole('button', { name: 'Copy cURL', exact: true })).toBeDisabled();
 });

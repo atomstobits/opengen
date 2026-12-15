@@ -55,6 +55,7 @@ import { CopyButton, Icon, useRouteMetrics } from './ui';
 import { playgroundHref } from './links';
 import {
   clearPlaygroundPrefill,
+  type PlaygroundPromptPrefill,
   consumePlaygroundPrefill,
   prefillInput,
 } from './playground-prefill';
@@ -417,6 +418,7 @@ export function Playground({
   initialRouteId,
   initialOperation,
   initialRegion,
+  initialSample,
   gatewayOrigin,
   transferredDraft,
   onSelectModel,
@@ -429,6 +431,7 @@ export function Playground({
   initialRouteId?: string;
   initialOperation?: Operation;
   initialRegion?: string;
+  initialSample?: PlaygroundPromptPrefill;
   gatewayOrigin: string;
   transferredDraft?: PlaygroundDraftTransfer;
   onSelectModel?: (modelId: string) => void;
@@ -446,6 +449,22 @@ export function Playground({
   );
   const initial = () =>
     initialPlaygroundRequest(model, routes, initialRouteId, initialOperation, initialRegion);
+  // Consume the server-validated URL sample once, after session resolution.
+  // It takes precedence over stale tab storage, including in a newly opened tab.
+  const urlSample = useRef(initialSample);
+  function takeSample(current: GenerateInput) {
+    const sample = urlSample.current;
+    urlSample.current = undefined;
+    if (
+      sample?.modelId === current.modelId &&
+      sample.operation === current.operation &&
+      sample.settings?.routeId === current.routeId
+    ) {
+      clearPlaygroundPrefill();
+      clearSignInHandoff();
+      return sample;
+    }
+  }
   const selectionEdited = useRef(false);
   const [draft, setDraft] = useState<GenerateInput>(initial);
   const draftRef = useRef(draft);
@@ -748,15 +767,18 @@ export function Playground({
     let restoredNotice = '';
     if (context && !explicit) {
       try {
-        const handoff = consumeSignInHandoff(model.id, activeDraft.operation);
-        const prefill = !handoff
-          ? consumePlaygroundPrefill(
-              model.id,
-              activeDraft.operation,
-              undefined,
-              activeDraft.routeId,
-            )
-          : null;
+        const sample = takeSample(activeDraft);
+        const handoff = sample ? null : consumeSignInHandoff(model.id, activeDraft.operation);
+        const prefill =
+          sample ??
+          (!handoff
+            ? consumePlaygroundPrefill(
+                model.id,
+                activeDraft.operation,
+                undefined,
+                activeDraft.routeId,
+              )
+            : null);
         const rawSaved =
           handoff ??
           (prefill
@@ -917,12 +939,9 @@ export function Playground({
     if (!sessionResolved || session.authenticated || authorityPending) return;
     const current = draftRef.current;
     if (current.modelId !== model.id) return;
-    const prefill = consumePlaygroundPrefill(
-      model.id,
-      current.operation,
-      undefined,
-      current.routeId,
-    );
+    const prefill =
+      takeSample(current) ??
+      consumePlaygroundPrefill(model.id, current.operation, undefined, current.routeId);
     if (!prefill) return;
     const updated: GenerateInput = {
       ...current,

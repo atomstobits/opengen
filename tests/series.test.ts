@@ -109,7 +109,9 @@ describe('public provider and model-series identity', () => {
       'qwen/qwen3-tts',
     ]);
     expect(getModelProviderModels('alibaba')).toHaveLength(14);
-    expect(seriesHref('alibaba/qwen-image-3.0-pro')).toBe('/qwen/image-3.0-pro');
+    expect(seriesHref('alibaba/qwen-image-3.0-pro')).toBe(
+      '/qwen/image-3.0-pro?variant=alibaba%2Fqwen-image-3.0-pro',
+    );
 
     const qwen = getModelProvider('qwen')!;
     const h3 = getSeries('minimax/h3')!;
@@ -128,7 +130,14 @@ describe('public provider and model-series identity', () => {
   });
 
   it('preserves exact variant selection in canonical links', () => {
-    expect(seriesHref('bytedance/seedance-2.5')).toBe('/bytedance/seedance-2.5');
+    for (const model of catalog.models) {
+      const link = new URL(seriesHref(model.id)!, 'https://opengen.dev');
+      expect(link.searchParams.get('variant')).toBe(model.id);
+      expect(link.pathname).toBe('/' + getSeriesForModel(model.id)!.id);
+    }
+    expect(seriesHref('bytedance/seedance-2.5')).toBe(
+      '/bytedance/seedance-2.5?variant=bytedance%2Fseedance-2.5',
+    );
     expect(seriesHref('bytedance/seedance-2.5-flash')).toBe(
       '/bytedance/seedance-2.5?variant=bytedance%2Fseedance-2.5-flash',
     );

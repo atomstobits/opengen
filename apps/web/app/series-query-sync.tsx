@@ -1,12 +1,12 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useState } from 'react';
 import { canonicalModelId, operationOrder } from '@media-router/contracts/route-helpers';
 import type { Operation } from '@media-router/contracts';
 import { buildLoginHref, useHeaderSession } from './header-session';
-import { playgroundHref } from './links';
-import { TryActionGroup } from './route-try-menu';
-import { Icon } from './ui';
+
+// Undefined means the page is showing the automatic family default.
+export const SelectedVariantContext = createContext<string | undefined>(undefined);
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
@@ -22,18 +22,28 @@ export function useSelectedVariantParam(
 
   useIsomorphicLayoutEffect(() => {
     if (initialVariant !== undefined || typeof window === 'undefined') return;
-    const sync = () => {
-      const raw = new URLSearchParams(window.location.search).get('variant')?.trim();
-      if (!raw) {
-        setSelectedVariant(undefined);
-        return;
-      }
-      const canonical = canonicalModelId(raw);
-      setSelectedVariant(validModelIds.includes(canonical) ? canonical : undefined);
+    let lastSearch: string | undefined;
+    const sync = (event?: Event) => {
+      const { hash, search } = window.location;
+      // Existing links in the operation guides use a section anchor.
+      const anchored = validModelIds.find((id) => hash === '#variant-' + id.replaceAll('/', '-'));
+      // Going back from a variant anchor to the original URL restores the
+      // query pin. Ordinary section jumps such as #connect keep the live choice.
+      if (!anchored && lastSearch === search && (hash || event?.type !== 'popstate')) return;
+      lastSearch = search;
+      const raw = new URLSearchParams(search).get('variant')?.trim();
+      const canonical = raw ? canonicalModelId(raw) : undefined;
+      setSelectedVariant(
+        anchored ?? (canonical && validModelIds.includes(canonical) ? canonical : undefined),
+      );
     };
     sync();
     window.addEventListener('popstate', sync);
-    return () => window.removeEventListener('popstate', sync);
+    window.addEventListener('hashchange', sync);
+    return () => {
+      window.removeEventListener('popstate', sync);
+      window.removeEventListener('hashchange', sync);
+    };
   }, [initialVariant, validModelIds]);
 
   return selectedVariant;
@@ -66,85 +76,34 @@ export function useSelectedOperationParam(initialOperation?: Operation): Operati
   return selectedOperation;
 }
 
-export function SeriesHeroActions({
-  defaultModelId,
-  validModelIds,
-  defaultOperationByModel,
-  agentPromptByModel,
-  modelNamesById,
-  selectedVariant: initialVariant,
-}: {
-  defaultModelId: string;
-  validModelIds: readonly string[];
-  defaultOperationByModel: Readonly<Record<string, Operation>>;
-  agentPromptByModel: Readonly<Record<string, string>>;
-  modelNamesById?: Readonly<Record<string, string>>;
-  selectedVariant?: string;
-}) {
+export function SeriesSignup() {
   const headerSession = useHeaderSession();
   const checkingAuthority = Boolean(headerSession?.checkingAuthority);
   const signedIn = Boolean(headerSession?.session?.authenticated && !checkingAuthority);
   const showSignupIngress = !signedIn && !checkingAuthority;
   const oidcDisabled = Boolean(headerSession?.session && !headerSession.session.oidcEnabled);
   const apiKeyHref = oidcDisabled ? '/app/keys' : buildLoginHref({ returnTo: '/app/keys' });
-  const selectedVariant = useSelectedVariantParam(validModelIds, initialVariant);
-  const heroModelId = selectedVariant ?? defaultModelId;
-  const heroOperation = defaultOperationByModel[heroModelId];
-  const heroModelName = modelNamesById?.[heroModelId] ?? heroModelId.split('/')[1] ?? heroModelId;
-
+  if (!showSignupIngress) return null;
   return (
-    <div className="series-hero-conversion">
-      <div className="series-hero-actions">
-        {showSignupIngress && (
-          <a
-            className="button button-dark series-api-key-action"
-            href={apiKeyHref}
-            rel={apiKeyHref.startsWith('/auth/login') ? 'nofollow' : undefined}
-          >
-            <Icon name="key" size={14} />
-            <span>Get free API key</span>
-            <Icon name="arrow" size={14} />
-          </a>
-        )}
-        <TryActionGroup
-          alwaysVisible
-          layout="inline"
-          size="hero"
-          playgroundTone={showSignupIngress ? 'default' : 'primary'}
-          headerLabel="Try"
-          groupAriaLabel={`Try ${heroModelName}`}
-          modelId={heroModelId}
-          operation={heroOperation}
-          agentPrompt={agentPromptByModel[heroModelId]}
-          playgroundHref={playgroundHref(heroModelId)}
-          playgroundLabel="Playground"
-          playgroundAriaLabel="Open playground"
-        />
-        <a className="series-connect-anchor" href="#connect">
-          <Icon name="code" size={15} />
-          <span>Connect &amp; API</span>
-          <span aria-hidden="true">↓</span>
-        </a>
-      </div>
-      {showSignupIngress && (
-        <p className="series-hero-reassurance" data-testid="series-hero-reassurance">
-          Free account · 0% OpenGen markup · Pay as you go or free BYOK
-        </p>
-      )}
-    </div>
+    <a
+      href={apiKeyHref}
+      rel={apiKeyHref.startsWith('/auth/login') ? 'nofollow' : undefined}
+      data-testid="series-hero-reassurance"
+    >
+      Get free API key ↗
+    </a>
   );
 }
 
 export function SeriesWalkthroughCallout({
-  validModelIds,
   firstFrameModelIds,
   selectedVariant: initialVariant,
 }: {
-  validModelIds: readonly string[];
   firstFrameModelIds: readonly string[];
   selectedVariant?: string;
 }) {
-  const selectedVariant = useSelectedVariantParam(validModelIds, initialVariant);
+  const liveSelection = useContext(SelectedVariantContext);
+  const selectedVariant = liveSelection ?? initialVariant;
   const visible = selectedVariant
     ? firstFrameModelIds.includes(selectedVariant)
     : firstFrameModelIds.length > 0;

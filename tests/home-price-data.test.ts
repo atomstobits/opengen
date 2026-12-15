@@ -18,7 +18,9 @@ it('compares only compatible exact routes, preserving pricing evidence, nulls an
     ]),
   );
   for (const model of models) {
-    const modality = catalog.models.find((m) => m.id === model.id)!.modality;
+    const exact = catalog.models.find((m) => m.id === model.id)!;
+    expect(model.name).toBe(exact.name);
+    const modality = exact.modality;
     for (const preset of model.presets) {
       const input = homePriceInput(model.sample, preset);
       const request = {

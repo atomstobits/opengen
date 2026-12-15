@@ -1,155 +1,400 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { operationLabel } from '@media-router/contracts/route-helpers';
 import type { Operation } from '@media-router/contracts';
 import type { ModelConnectDocLink, ModelConnectGuide } from '@media-router/docs';
-import { AgentPromptBox } from './docs/agent-prompt-box';
+import { McpIcon, ModelIcon, ProviderIcon } from './brand-icons';
+import { AgentPromptBox, resolveOriginPlaceholders } from './docs/agent-prompt-box';
 import { CodeTabs } from './docs/code-tabs';
 import { buildLoginHref, useHeaderSession } from './header-session';
-import { useSelectedOperationParam, useSelectedVariantParam } from './series-query-sync';
+import { ModelSelect } from './price-controls';
+import { generationRequests } from '@media-router/docs/generation-request';
+import { formatUsdMicros } from './route-pricing-comparison';
+import { usePublicOrigin } from './public-origin';
+import { quoteLabel, settingsLabel, type Estimate } from './series-estimates';
+import { useSeriesDraft } from './series-draft';
+import { useSeriesQuote } from './series-quote';
 import { CopyButton, Icon } from './ui';
 import styles from './series-connect.module.css';
 
 export interface SeriesConnectVariantOption {
-  modelId: string;
-  modelName: string;
+  id: string;
+  name: string;
   operations: readonly Operation[];
 }
 
 export interface SeriesConnectSectionProps {
-  seriesId: string;
-  initialModelId: string;
-  initialOperation?: Operation;
   variants: readonly SeriesConnectVariantOption[];
   guidesByKey: Record<string, ModelConnectGuide>;
   seriesGuideLinks: readonly ModelConnectDocLink[];
 }
 
-function modelConnectKey(modelId: string, operation: Operation): string {
-  return `${modelId}::${operation}`;
+function GenerationRequests({
+  guide,
+  estimate,
+  draft,
+}: {
+  guide: ModelConnectGuide;
+  estimate?: Estimate;
+  draft: ReturnType<typeof useSeriesDraft>;
+}) {
+  const origin = usePublicOrigin();
+  const previewId = useId();
+  const inputId = useId();
+  const { request, prompt, limit, pending, edited, error } = draft;
+  const [preview, setPreview] = useState<'prompt' | 'curl'>();
+  const panel = useRef<HTMLDivElement>(null);
+  // One ID per draft for both copy paths. Never bake an ID into cached HTML.
+  const [key, setKey] = useState('');
+  useEffect(() => {
+    setKey(
+      crypto.randomUUID?.() ??
+        Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+          b.toString(16).padStart(2, '0'),
+        ).join(''),
+    );
+  }, [request]);
+  useEffect(() => {
+    if (preview) panel.current?.scrollIntoView({ block: 'nearest' });
+  }, [preview]);
+  if (!request) return null;
+  const disabled = !key || pending || !!error;
+  const snippets = generationRequests(origin, { ...request, maxCostMicros: limit ?? 0 }, key);
+  const choices = [
+    {
+      id: 'prompt',
+      title: 'Generate with MCP',
+      icon: <McpIcon size={21} />,
+      copy: 'Copy MCP prompt',
+      label: 'MCP prompt',
+      description: 'Paste into an agent connected to OpenGen.',
+    },
+    {
+      id: 'curl',
+      title: 'Generate with the API',
+      icon: <Icon name="code" size={21} />,
+      copy: 'Copy cURL',
+      label: 'API request',
+      description: (
+        <>
+          Run in your terminal with <code>OPENGEN_API_KEY</code> set.
+        </>
+      ),
+    },
+  ] as const;
+  return (
+    <>
+      {prompt !== undefined && (
+        <div className={styles.sample}>
+          <div className={styles.line}>
+            <label htmlFor={inputId}>
+              {guide.operation === 'text-to-speech' ? 'Speech text' : 'Prompt'}
+            </label>
+            <div className={styles.editorTools}>
+              <span>{Array.from(prompt).length.toLocaleString('en-US')} characters</span>
+              <button type="button" disabled={!edited} onClick={() => draft.change()}>
+                Reset sample
+              </button>
+            </div>
+          </div>
+          <textarea
+            className="og-private-content ph-no-capture"
+            data-og-private="true"
+            id={inputId}
+            rows={3}
+            value={prompt}
+            aria-invalid={!!error}
+            aria-describedby={inputId + '-help'}
+            placeholder={
+              guide.operation === 'text-to-speech'
+                ? 'Enter the text to speak'
+                : 'Describe what you want to generate'
+            }
+            onChange={(event) => draft.change(event.target.value)}
+          />
+          <div
+            className={styles.editorNote}
+            id={inputId + '-help'}
+            role="status"
+            data-error={!!error}
+          >
+            {error ??
+              (pending
+                ? 'Updating estimate…'
+                : estimate
+                  ? 'OpenGen updates both requests and recalculates the price as you edit.'
+                  : 'Edits update both templates.')}
+            {draft.canRetry && (
+              <button type="button" onClick={draft.retry}>
+                Retry estimate
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {!estimate && (
+        <p className={styles.notice}>
+          <strong>Template</strong> ·{' '}
+          {guide.requiresAssetUpload && (
+            <>
+              <a href="/docs/assets">Upload your media</a> and replace the asset placeholders.{' '}
+            </>
+          )}
+          <a href="/docs/pricing-and-analytics">Estimate the cost</a> and replace the zero spending
+          limit before submitting.
+        </p>
+      )}
+      <div className={styles.choices}>
+        {choices.map(({ id, title, icon, copy, label, description }) => (
+          <div className={styles.choice} key={id}>
+            <h3>
+              {icon}
+              {title}
+            </h3>
+            <p>{description}</p>
+            <div className={styles.actions}>
+              <CopyButton
+                key={key}
+                text={snippets[id]}
+                disabled={disabled}
+                className={styles.copy}
+                label={copy}
+                onCopyStart={() => setPreview(id)}
+              />
+              <button
+                type="button"
+                className={styles.show}
+                disabled={disabled}
+                aria-expanded={preview === id}
+                aria-controls={previewId}
+                aria-label={(preview === id ? 'Hide ' : 'Preview ') + label}
+                onClick={() => setPreview(preview === id ? undefined : id)}
+              >
+                {preview === id ? 'Hide preview' : 'Preview'}
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div id={previewId} hidden={!preview} ref={panel} className={styles.preview}>
+        {preview && (
+          <>
+            <div className={styles.line}>
+              <strong>{preview === 'prompt' ? 'MCP prompt' : 'API request'}</strong>
+              <button
+                type="button"
+                aria-label="Close preview"
+                onClick={() => setPreview(undefined)}
+              >
+                <Icon name="close" size={16} />
+              </button>
+            </div>
+            {disabled ? (
+              <p>{error ?? 'Updating preview…'}</p>
+            ) : (
+              <>
+                <pre
+                  className="og-private-content ph-no-capture"
+                  data-og-private="true"
+                  tabIndex={0}
+                  aria-label={preview === 'prompt' ? 'MCP prompt' : 'API request'}
+                >
+                  <code>{snippets[preview]}</code>
+                </pre>
+                <p>
+                  Reuse the same request ID for retries. Save the returned job ID to check progress.
+                </p>
+              </>
+            )}
+          </>
+        )}
+      </div>
+      <p className={styles.hint}>
+        {limit && (
+          <>
+            Spending limit <strong>{formatUsdMicros(limit)}</strong> ·{' '}
+          </>
+        )}
+        Copying is free. Running a generation uses workspace credits.
+      </p>
+    </>
+  );
+}
+
+function SetupRow({
+  title,
+  subtitle,
+  icon,
+  text,
+  what,
+  children,
+}: {
+  title: string;
+  subtitle: string;
+  icon: ReactNode;
+  text: string;
+  what: string;
+  children: ReactNode;
+}) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={styles.setupRow}>
+      <div className={styles.setupBar}>
+        <CopyButton
+          key={text}
+          text={text}
+          label={'Copy ' + what}
+          className={styles.setupCopy}
+          onCopyStart={() => setOpen(true)}
+          copiedLabel={'Copied ' + what}
+          prefix={
+            <>
+              <span className={styles.setupIcon}>{icon}</span>
+              <span className={styles.setupTitle}>
+                <strong>{title}</strong>
+                <small>{subtitle}</small>
+              </span>
+            </>
+          }
+        />
+        <button
+          type="button"
+          className={styles.toggle}
+          aria-label={(open ? 'Hide ' : 'Preview ') + title}
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpen(!open)}
+        >
+          <Icon name={open ? 'close' : 'plus'} size={20} />
+        </button>
+      </div>
+      <div className={styles.setupBody} hidden={!open} id={id}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function GuideLinks({
+  guide,
+  seriesLinks,
+}: {
+  guide: ModelConnectGuide;
+  seriesLinks: readonly ModelConnectDocLink[];
+}) {
+  // Keep the current operation first and deduplicate series-wide guide links.
+  const links = new Map([...guide.docLinks, ...seriesLinks].map((link) => [link.path, link]));
+  const current = links.get(guide.guidePath);
+  links.delete(guide.guidePath);
+  const remaining = [...links.values()];
+  const setupPaths = new Set([
+    '/docs/quickstart',
+    '/docs/clients',
+    '/docs/mcp',
+    '/docs/authentication',
+  ]);
+  const groups: {
+    title: string;
+    icon: ReactNode;
+    items: Pick<ModelConnectDocLink, 'path' | 'label'>[];
+  }[] = [
+    {
+      title: 'Guides & reference',
+      icon: <Icon name="layers" />,
+      items: [
+        current ?? { label: operationLabel(guide.operation) + ' guide', path: guide.guidePath },
+        ...remaining.filter((link) => link.kind === 'guide'),
+        { label: 'JSON Schema', path: guide.schemaPath },
+        { label: 'Model page in Markdown', path: guide.markdownPath },
+      ],
+    },
+    {
+      title: 'Get connected',
+      icon: <Icon name="plug" />,
+      items: remaining.filter((link) => setupPaths.has(link.path) || link.kind === 'api'),
+    },
+    {
+      title: 'Manage requests',
+      icon: <Icon name="activity" />,
+      items: remaining.filter((link) => link.kind === 'doc' && !setupPaths.has(link.path)),
+    },
+  ];
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  return (
+    <nav
+      className={styles.resources}
+      aria-label="Model documentation"
+      data-testid="series-guides-links"
+    >
+      <button
+        type="button"
+        className={styles.guideToggle}
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen(!open)}
+      >
+        <Icon name="layers" size={19} />
+        {open ? 'Hide guides' : 'Show guides'}
+        <Icon name="chevron" size={17} />
+      </button>
+      <div hidden={!open} id={id}>
+        <div className={styles.directory}>
+          {groups
+            .filter((g) => g.items.length)
+            .map((g) => (
+              <div key={g.title}>
+                <h4>
+                  {g.icon}
+                  {g.title}
+                </h4>
+                {g.items.map((link) => (
+                  <a key={link.path} href={link.path}>
+                    {link.label}
+                    <Icon name="arrow" size={15} />
+                  </a>
+                ))}
+              </div>
+            ))}
+        </div>
+      </div>
+    </nav>
+  );
 }
 
 export function SeriesConnectSection({
-  seriesId,
-  initialModelId,
-  initialOperation,
   variants,
   guidesByKey,
   seriesGuideLinks,
 }: SeriesConnectSectionProps) {
-  const validModelIds = useMemo(() => variants.map((item) => item.modelId), [variants]);
-  const queryVariant = useSelectedVariantParam(validModelIds);
-  const queryOperation = useSelectedOperationParam(initialOperation);
-  const headerSession = useHeaderSession();
-  const checkingAuthority = Boolean(headerSession?.checkingAuthority);
-  const signedIn = Boolean(headerSession?.session?.authenticated && !checkingAuthority);
-  const showSignupIngress = !signedIn && !checkingAuthority;
-  const oidcDisabled = Boolean(headerSession?.session && !headerSession.session.oidcEnabled);
-  const apiKeyHref = oidcDisabled ? '/app/keys' : buildLoginHref({ returnTo: '/app/keys' });
+  const { modelId, operation, choose, quote } = useSeriesQuote();
+  const session = useHeaderSession();
+  const showSignup = !session?.checkingAuthority && !session?.session?.authenticated;
+  const apiKeyHref =
+    session?.session && !session.session.oidcEnabled
+      ? '/app/keys'
+      : buildLoginHref({ returnTo: '/app/keys' });
 
-  const initialVariant = variants.find((item) => item.modelId === initialModelId) ?? variants[0];
-  const defaultModelId = initialVariant?.modelId ?? initialModelId;
-  const defaultOperation =
-    initialOperation && initialVariant?.operations.includes(initialOperation)
-      ? initialOperation
-      : initialVariant?.operations[0];
-
-  const [selectedModelId, setSelectedModelId] = useState<string>(defaultModelId);
-  const [selectedOperation, setSelectedOperation] = useState<Operation | undefined>(
-    defaultOperation,
-  );
-  const selectedModelIdRef = useRef(selectedModelId);
-  selectedModelIdRef.current = selectedModelId;
-  const prevQueryRef = useRef<{
-    variant: string | undefined;
-    operation: Operation | undefined;
-  }>({ variant: undefined, operation: initialOperation });
-
-  useEffect(() => {
-    const prev = prevQueryRef.current;
-    const variantChanged = prev.variant !== queryVariant;
-    const operationChanged = prev.operation !== queryOperation;
-    prevQueryRef.current = { variant: queryVariant, operation: queryOperation };
-
-    if (!variantChanged && !operationChanged) return;
-
-    if (variantChanged) {
-      const targetModelId = queryVariant ?? defaultModelId;
-      const match = variants.find((item) => item.modelId === targetModelId) ?? variants[0];
-      if (!match) return;
-      const fallbackOperation =
-        match.modelId === defaultModelId &&
-        defaultOperation &&
-        match.operations.includes(defaultOperation)
-          ? defaultOperation
-          : match.operations[0];
-      setSelectedModelId(match.modelId);
-      setSelectedOperation((prevOp) => {
-        if (queryOperation && match.operations.includes(queryOperation)) {
-          return queryOperation;
-        }
-        if (operationChanged || queryVariant === undefined) {
-          return fallbackOperation;
-        }
-        return prevOp && match.operations.includes(prevOp) ? prevOp : match.operations[0];
-      });
-      return;
-    }
-
-    const current =
-      variants.find((item) => item.modelId === selectedModelIdRef.current) ?? variants[0];
-    if (!current) return;
-    if (queryOperation) {
-      if (current.operations.includes(queryOperation)) {
-        setSelectedOperation(queryOperation);
-      }
-      return;
-    }
-    // URL removed ?operation=; reset back to the default operation for the active variant.
-    setSelectedOperation(
-      current.modelId === defaultModelId &&
-        defaultOperation &&
-        current.operations.includes(defaultOperation)
-        ? defaultOperation
-        : current.operations[0],
-    );
-  }, [queryVariant, queryOperation, defaultModelId, defaultOperation, variants]);
-
-  const activeVariant = variants.find((item) => item.modelId === selectedModelId) ?? variants[0];
-  if (!activeVariant) return null;
-
-  const activeOperation =
-    selectedOperation && activeVariant.operations.includes(selectedOperation)
-      ? selectedOperation
-      : activeVariant.operations[0]!;
-
-  const activeKey = modelConnectKey(activeVariant.modelId, activeOperation);
-  const activeGuide = guidesByKey[activeKey] ?? Object.values(guidesByKey)[0];
-  if (!activeGuide) return null;
-
-  const seenPaths = new Set(activeGuide.docLinks.map((item) => item.path));
-  const extraGuideLinks = seriesGuideLinks.filter((link) => {
-    if (seenPaths.has(link.path)) return false;
-    seenPaths.add(link.path);
-    return true;
-  });
-  const activeGuideLinks = activeGuide.docLinks.filter((link) => link.kind === 'guide');
-  const otherDocLinks = activeGuide.docLinks.filter((link) => link.kind !== 'guide');
-  const mergedDocLinks: ModelConnectDocLink[] = [
-    ...activeGuideLinks,
-    ...extraGuideLinks,
-    ...otherDocLinks,
-  ];
-
-  function handleSelectVariant(nextModelId: string) {
-    const nextVariant = variants.find((item) => item.modelId === nextModelId);
-    if (!nextVariant) return;
-    setSelectedModelId(nextModelId);
-    if (!selectedOperation || !nextVariant.operations.includes(selectedOperation)) {
-      setSelectedOperation(nextVariant.operations[0]);
-    }
-  }
+  const variant = variants.find((item) => item.id === modelId);
+  const selectedOperation =
+    operation && variant?.operations.includes(operation)
+      ? operation
+      : (quote?.model.operation ?? variant?.operations[0]);
+  const activeKey = modelId + '::' + selectedOperation;
+  const activeGuide = guidesByKey[activeKey];
+  // Never attach a text-only price or payload to an edit, reference or different variant.
+  const estimate =
+    quote?.model.id === modelId && quote.model.operation === selectedOperation ? quote : undefined;
+  const draft = useSeriesDraft(activeGuide, estimate);
+  const origin = usePublicOrigin();
+  const [codeLabel, setCodeLabel] = useState('cURL');
+  if (!variant || !activeGuide) return null;
+  const selectedCode =
+    activeGuide.codeTabs.find((item) => item.label === codeLabel) ?? activeGuide.codeTabs[0]!;
+  const unitRate =
+    estimate?.model.operation === 'text-to-speech' && estimate.model.unit === 'output-second';
 
   return (
     <section
@@ -157,212 +402,167 @@ export function SeriesConnectSection({
       id="connect"
       aria-labelledby="series-connect-heading"
       data-testid="series-connect"
-      data-model-id={activeGuide.modelId}
-      data-operation={activeGuide.operation}
+      data-model-id={modelId}
+      data-operation={selectedOperation}
     >
-      <div className={styles.header}>
-        <div className={styles.headingBlock}>
-          <span className="eyebrow">CONNECT &amp; AGENT INSTRUCTIONS</span>
-          <h2 id="series-connect-heading" className={styles.title}>
-            Connect to {activeGuide.modelName}
-          </h2>
-          <div className={styles.metaRow}>
-            <code className={styles.modelCode}>{activeGuide.modelId}</code>
-            <CopyButton
-              key={activeGuide.modelId}
-              text={activeGuide.modelId}
-              label="Copy model ID"
+      <div className={styles.line}>
+        <h2 id="series-connect-heading">
+          {activeGuide.hasActiveRoutes ? 'Generate with ' : ''}MCP &amp; API
+        </h2>
+        {showSignup && activeGuide.hasActiveRoutes && (
+          <a
+            href={apiKeyHref}
+            className={styles.keyLink}
+            rel={apiKeyHref.startsWith('/auth/login') ? 'nofollow' : undefined}
+          >
+            <Icon name="key" size={15} />
+            Get free API key <Icon name="arrow" size={15} />
+          </a>
+        )}
+      </div>
+      <p className={styles.scope}>
+        The variant and operation apply to both requests, agent setup and code templates.
+      </p>
+      <div className={styles.workspace}>
+        <div className={styles.selection}>
+          <div className={styles.variant}>
+            <span>Exact variant</span>
+            <ModelSelect
+              model={variant}
+              options={variants}
+              label="Exact variant"
+              listLabel="Model variants"
+              disabled={variants.length === 1}
+              onChange={(next) => choose(next.id, selectedOperation)}
             />
           </div>
-        </div>
-        <div className={styles.headerLinks}>
-          {showSignupIngress && (
-            <>
-              <a
-                href={apiKeyHref}
-                className={styles.apiKeyLink}
-                rel={apiKeyHref.startsWith('/auth/login') ? 'nofollow' : undefined}
+          <label>
+            <span>Operation</span>
+            <span className={styles.field}>
+              <select
+                aria-label="Operation"
+                value={selectedOperation}
+                disabled={variant.operations.length === 1}
+                onChange={(e) => choose(modelId, e.target.value as Operation)}
               >
-                <Icon name="key" size={13} />
-                <span>Get free API key →</span>
-              </a>
-              <span className={styles.headerDivider} aria-hidden="true" />
-            </>
-          )}
-          <a href={activeGuide.guidePath} className={styles.headerLink}>
-            {operationLabel(activeGuide.operation)} guide ↗
-          </a>
-          <a href="/docs" className={styles.headerLink}>
-            All docs ↗
-          </a>
-          <a href={activeGuide.markdownPath} className={styles.headerLink}>
-            View .md ↗
-          </a>
-        </div>
-      </div>
-
-      <p className={styles.intro}>
-        Paste the agent prompt below into your coding agent or follow the canonical OpenGen HTTP,
-        MCP, and CLI workflow for <code>{activeGuide.modelId}</code>. Every endpoint, tool call, and
-        safety rule matches the{' '}
-        <a href={activeGuide.guidePath}>{operationLabel(activeGuide.operation)} guide</a>,{' '}
-        <a href="/docs/quickstart">Quickstart</a>, and{' '}
-        <a href="/docs/mcp">MCP &amp; CLI reference</a>.
-      </p>
-
-      {(variants.length > 1 || activeVariant.operations.length > 1) && (
-        <div className={styles.controls}>
-          {variants.length > 1 && (
-            <div className={styles.controlGroup}>
-              <span className={styles.controlLabel}>Exact variant</span>
-              <div
-                className={styles.pillRow}
-                role="group"
-                aria-label="Select model variant for connection instructions"
-              >
-                {variants.map((variant) => {
-                  const active = variant.modelId === activeVariant.modelId;
-                  return (
-                    <button
-                      key={variant.modelId}
-                      type="button"
-                      aria-pressed={active}
-                      className={`${styles.selectorPill} ${active ? styles.selectorPillActive : ''}`}
-                      onClick={() => handleSelectVariant(variant.modelId)}
-                    >
-                      <span>{variant.modelName}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-          {activeVariant.operations.length > 1 && (
-            <div className={styles.controlGroup}>
-              <span className={styles.controlLabel}>Operation</span>
-              <div
-                className={styles.pillRow}
-                role="group"
-                aria-label="Select operation for connection instructions"
-              >
-                {activeVariant.operations.map((op) => {
-                  const active = op === activeOperation;
-                  return (
-                    <button
-                      key={op}
-                      type="button"
-                      aria-pressed={active}
-                      className={`${styles.selectorPill} ${active ? styles.selectorPillActive : ''}`}
-                      onClick={() => setSelectedOperation(op)}
-                    >
-                      <span>{operationLabel(op)}</span>
-                      <span className={styles.selectorCode}>{op}</span>
-                    </button>
-                  );
-                })}
+                {variant.operations.map((op) => (
+                  <option key={op} value={op}>
+                    {operationLabel(op)}
+                  </option>
+                ))}
+              </select>
+              {variant.operations.length > 1 && <Icon name="chevron" size={16} />}
+            </span>
+          </label>
+          {estimate && (
+            <div className={styles.estimate}>
+              <span>
+                <ProviderIcon providerId={estimate.rate.provider} size={15} />
+                {estimate.rate.label} ·{' '}
+                {estimate.preset.characters && draft.edited
+                  ? Array.from(draft.prompt ?? '').length.toLocaleString('en-US') + ' chars'
+                  : unitRate && draft.edited
+                    ? 'Published rate ' + quoteLabel(estimate) + '/s'
+                    : settingsLabel(estimate.preset)}
+              </span>
+              <div>
+                {unitRate && draft.edited && <span>Estimated total</span>}
+                <b aria-live="polite">
+                  {draft.cost != null
+                    ? unitRate && !draft.edited
+                      ? quoteLabel(estimate) + '/s'
+                      : formatUsdMicros(draft.cost)
+                    : draft.pending
+                      ? '…'
+                      : '—'}
+                </b>
+                <a href="#estimate">Edit estimate ↑</a>
               </div>
             </div>
           )}
         </div>
-      )}
 
-      {!activeGuide.hasActiveRoutes && (
-        <div className={styles.noRouteNotice} role="note">
-          <strong>Catalog route status:</strong> <code>{activeGuide.modelId}</code> currently has{' '}
-          <code>0</code> active serving provider routes registered in this catalog. Inspect{' '}
-          <code>GET {activeGuide.apiDetailPath}</code> or select another variant in series{' '}
-          <code>{seriesId}</code> above before submitting live traffic.
-        </div>
-      )}
-
-      <div className={styles.promptWrap}>
-        <AgentPromptBox
-          key={activeKey}
-          prompt={activeGuide.agentPrompt}
-          markdownUrl={activeGuide.markdownPath}
-          label={`Agent instructions for ${activeGuide.modelId}`}
-        />
+        {activeGuide.hasActiveRoutes ? (
+          <GenerationRequests
+            key={JSON.stringify([
+              activeKey,
+              estimate?.rate.id,
+              estimate?.preset.resolution,
+              estimate?.preset.quality,
+              estimate?.preset.duration,
+              estimate?.preset.characters,
+            ])}
+            guide={activeGuide}
+            estimate={estimate}
+            draft={draft}
+          />
+        ) : (
+          <p role="note" className={styles.notice}>
+            No active provider serves this variant. Choose another variant to generate.
+          </p>
+        )}
       </div>
-
-      <ol className={styles.stepsGrid} aria-label={`Steps to connect to ${activeGuide.modelName}`}>
-        {activeGuide.steps.map((step) => (
-          <li key={step.number} className={styles.stepCard}>
-            <div className={styles.stepTop}>
-              <div className={styles.stepHeader}>
-                <span className={styles.stepNumber}>{String(step.number).padStart(2, '0')}</span>
-                <h3 className={styles.stepTitle}>{step.title}</h3>
-              </div>
-              <p className={styles.stepSummary}>{step.summary}</p>
-            </div>
-            <div className={styles.stepMeta}>
-              <div className={styles.stepBadges}>
-                <code className={styles.stepEndpoint}>{step.endpoint}</code>
-                {step.mcpTool && <code className={styles.stepMcp}>MCP: {step.mcpTool}</code>}
-              </div>
-              <a href={step.docPath} className={styles.stepDocLink}>
-                {step.docLabel} →
-              </a>
-            </div>
-          </li>
-        ))}
-      </ol>
-
-      <div className={styles.codeSection}>
-        <div className={styles.codeHeadingRow}>
-          <h3 className={styles.subTitle}>
-            Copy-paste examples ({activeGuide.modelId} · {activeGuide.operation})
-          </h3>
-          <a href={activeGuide.schemaPath} className={styles.schemaLink}>
-            Inspect live JSON Schema ↗
-          </a>
+      <div className={styles.line}>
+        <h3>Setup &amp; guides</h3>
+        <div className={styles.identity}>
+          <ModelIcon modelId={modelId} size={16} />
+          <code>{modelId}</code>
+          <CopyButton key={modelId} text={modelId} label="Copy model ID" />
         </div>
-        <p className={styles.templateNotice}>
-          Template only:{' '}
-          {activeGuide.requiresAssetUpload ? (
-            <>
-              upload private input media via <a href="/docs/assets">POST /v1/assets</a> and replace{' '}
-              <code>REPLACE_WITH_OWNED_ASSET_KEY</code>,{' '}
-            </>
-          ) : null}
-          check <a href="/docs/pricing-and-analytics">POST /v1/pricing/estimate</a> to set an
-          explicit <code>maxCostMicros</code> cap, and persist a unique{' '}
-          <a href="/docs/generations">Idempotency-Key</a> before submitting.
-        </p>
-        <CodeTabs
-          tabs={activeGuide.codeTabs}
-          ariaLabel={`Code examples for ${activeGuide.modelId} ${activeGuide.operation}`}
-        />
       </div>
-
-      <section
-        className={styles.docsPanel}
-        aria-labelledby="series-docs-heading"
-        data-testid="series-guides-links"
-      >
-        <div className={styles.docsPanelHeader}>
-          <div>
-            <span className="eyebrow">DOCUMENTATION &amp; WORKFLOW GUIDES</span>
-            <h3 id="series-docs-heading" className={styles.subTitle}>
-              Read the full OpenGen docs for this model
-            </h3>
-          </div>
-          <a href={activeGuide.markdownPath} className={styles.headerLink}>
-            View as Markdown (.md) ↗
-          </a>
-        </div>
-        <nav className={styles.linkList} aria-label="Matching operation and platform guides">
-          {mergedDocLinks.map((link) => (
-            <a key={link.path} href={link.path} className={styles.linkPill}>
-              <span>{link.label}</span>
-              {link.operation ? (
-                <span className={styles.opTag}>{link.operation}</span>
-              ) : (
-                <span aria-hidden="true">→</span>
+      <div className={styles.generate}>
+        <SetupRow
+          title="Set up your agent"
+          subtitle="Paste these instructions into your agent."
+          icon={<McpIcon size={24} />}
+          text={resolveOriginPlaceholders(activeGuide.agentPrompt, origin).trim()}
+          what="instructions"
+        >
+          <AgentPromptBox
+            key={activeKey}
+            prompt={activeGuide.agentPrompt}
+            markdownUrl={activeGuide.markdownPath}
+            label={'Agent instructions for ' + modelId}
+          />
+        </SetupRow>
+        {activeGuide.hasActiveRoutes && (
+          <SetupRow
+            title="Code templates"
+            subtitle={activeGuide.codeTabs.map((t) => t.label).join(' · ')}
+            icon={<Icon name="code" size={24} />}
+            text={resolveOriginPlaceholders(selectedCode.code, origin)}
+            what={selectedCode.label + ' template'}
+          >
+            <p className={styles.hint}>
+              These templates use default inputs for{' '}
+              <ModelIcon modelId={modelId} size={15} inline />
+              {activeGuide.modelName}.{' '}
+              {activeGuide.requiresAssetUpload && (
+                <>
+                  Upload <a href="/docs/assets">your own media</a> and replace{' '}
+                  <code>REPLACE_WITH_OWNED_ASSET_KEY</code>.{' '}
+                </>
               )}
-            </a>
-          ))}
-        </nav>
-      </section>
+              <a href="/docs/pricing-and-analytics">Estimate your request</a>, set{' '}
+              <code>maxCostMicros</code> and save a unique{' '}
+              <a href="/docs/generations">Idempotency-Key</a> before submitting.
+            </p>
+            <CodeTabs
+              tabs={activeGuide.codeTabs}
+              onActiveLabelChange={setCodeLabel}
+              ariaLabel={'Code examples for ' + modelId + ' ' + selectedOperation}
+            />
+            <ol className={styles.steps}>
+              {activeGuide.steps.map((step) => (
+                <li key={step.number}>
+                  <a href={step.docPath}>{step.title}</a>
+                </li>
+              ))}
+            </ol>
+          </SetupRow>
+        )}
+      </div>
+      <GuideLinks guide={activeGuide} seriesLinks={seriesGuideLinks} />
     </section>
   );
 }

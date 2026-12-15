@@ -753,6 +753,9 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
 
   it('keeps docs, model-connect guidance, and agent SKILL.md synchronized on Pricing at a Glance semantics', async () => {
     const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
+    const readme = await readFile(resolve(repoRoot, 'README.md'), 'utf8');
+    expect(readme).toMatch(/\*\*Quick estimate\*\*[^\n]+sample/i);
+    expect(readme).toMatch(/\*\*Pricing at a Glance\*\*[^\n]+Markdown[^\n]+list rates/i);
     const pricingDoc = getDocBySlug('pricing-and-analytics');
     const modelsDoc = getDocBySlug('models-and-catalog');
     expect(pricingDoc?.bodyMarkdown).toContain('## Interpreting series-page Pricing at a Glance');

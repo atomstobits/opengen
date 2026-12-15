@@ -6,7 +6,11 @@ test('homepage compares the exact video preset and preserves the route for MCP, 
   await page.goto('/');
   const panel = page.getByRole('region', { name: 'Compare prices' });
   const model = panel.getByRole('combobox', { name: 'Model' });
-  await expect(model).toHaveText('Seedance 2.5 Standard');
+  await expect(model).toHaveText('Seedance 2.5');
+  await expect(panel.getByRole('link', { name: 'Detailed pricing' })).toHaveAttribute(
+    'href',
+    '/bytedance/seedance-2.5?variant=bytedance%2Fseedance-2.5',
+  );
   await expect(panel.getByRole('button', { name: 'Select BytePlus · SG' })).toHaveAttribute(
     'aria-pressed',
     'true',

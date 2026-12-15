@@ -1,20 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSelectedVariantParam } from './series-query-sync';
-
-export interface SeriesSidebarVariant {
-  id: string;
-  name: string;
-  creator: string;
-  routeCount: number;
-}
-
-export interface SeriesSidebarProps {
-  routeCount: number;
-  variants: readonly SeriesSidebarVariant[];
-  selectedVariant?: string;
-}
+import { VariantLink, useSeriesQuote } from './series-quote';
+import { McpIcon } from './brand-icons';
+import { Icon } from './ui';
 
 const MANUAL_LOCK_MS = 450;
 
@@ -22,33 +11,20 @@ function variantAnchorId(modelId: string): string {
   return `variant-${modelId.replaceAll('/', '-')}`;
 }
 
-export function SeriesSidebar({
-  routeCount,
-  variants,
-  selectedVariant: initialSelectedVariant,
-}: SeriesSidebarProps) {
-  const validModelIds = useMemo(() => variants.map((variant) => variant.id), [variants]);
-  const selectedVariant = useSelectedVariantParam(validModelIds, initialSelectedVariant);
-  const validTargets = useMemo(() => {
-    const variantIds = variants.map((variant) => variantAnchorId(variant.id));
-    return ['providers', ...variantIds, 'connect', 'about'];
-  }, [variants]);
-
-  const initialActive =
-    selectedVariant && variants.some((variant) => variant.id === selectedVariant)
-      ? variantAnchorId(selectedVariant)
-      : 'providers';
-
-  const [activeId, setActiveId] = useState<string>(initialActive);
+export function SeriesSidebar({ variants }: { variants: readonly { id: string; name: string }[] }) {
+  const { lowest } = useSeriesQuote();
+  const validTargets = useMemo(
+    () => ['estimate', ...variants.map((v) => variantAnchorId(v.id)), 'connect', 'about'],
+    [variants],
+  );
+  const [activeId, setActiveId] = useState('estimate');
   const manualLockUntilRef = useRef<number>(0);
   const lockReconcileTimerRef = useRef<number | null>(null);
   const visibleIdsRef = useRef<Set<string>>(new Set());
 
   const reconcileFromVisible = useCallback(() => {
     if (Date.now() < manualLockUntilRef.current || visibleIdsRef.current.size === 0) return;
-    // Prefer the most specific visible section: variant > connect/about > providers wrapper.
-    const specificOrder = [...validTargets.filter((id) => id !== 'providers'), 'providers'];
-    const nextActive = specificOrder.find((id) => visibleIdsRef.current.has(id));
+    const nextActive = validTargets.find((id) => visibleIdsRef.current.has(id));
     if (nextActive) {
       setActiveId(nextActive);
     }
@@ -76,10 +52,6 @@ export function SeriesSidebar({
       }
     };
   }, []);
-
-  useEffect(() => {
-    setActiveId(initialActive);
-  }, [initialActive]);
 
   useEffect(() => {
     const syncFromHash = () => {
@@ -121,71 +93,50 @@ export function SeriesSidebar({
     return () => observer.disconnect();
   }, [validTargets, reconcileFromVisible]);
 
+  function jump(id: string, label: string, icon: React.ReactNode) {
+    return (
+      <a
+        href={'#' + id}
+        className={'series-sidebar-link' + (activeId === id ? ' selected' : '')}
+        aria-current={activeId === id ? 'location' : undefined}
+        onClick={() => lockManualSelection(id)}
+      >
+        {icon}
+        {label}
+      </a>
+    );
+  }
   return (
     <aside className="series-sidebar" aria-label="Series navigation">
       <span className="series-sidebar-heading">On this page</span>
       <nav className="series-sidebar-list" aria-label="Page sections">
-        <div className="series-sidebar-branch">
-          <a
-            className={`series-sidebar-link series-sidebar-top-link${activeId === 'providers' ? ' selected' : ''}`}
-            href="#providers"
-            aria-current={activeId === 'providers' ? 'location' : undefined}
-            onClick={() => lockManualSelection('providers')}
-          >
-            <span className="series-sidebar-label">Providers &amp; variants</span>
-            <span
-              className="series-sidebar-count"
-              title={`${routeCount} ${routeCount === 1 ? 'regional route' : 'regional routes'}`}
-            >
-              {routeCount}
-            </span>
-          </a>
-          <div className="series-sidebar-sublist" role="group" aria-label="Variants">
-            {variants.map((variant) => {
-              const targetId = variantAnchorId(variant.id);
-              const isActive = activeId === targetId;
-              return (
-                <a
-                  key={variant.id}
-                  href={`#${targetId}`}
-                  className={`series-sidebar-link series-sidebar-variant${isActive ? ' selected' : ''}`}
-                  aria-current={isActive ? 'location' : undefined}
-                  onClick={() => lockManualSelection(targetId)}
-                >
-                  <span className="series-sidebar-variant-copy">
-                    <strong>{variant.name}</strong>
-                    <small>by {variant.creator}</small>
-                  </span>
-                  <span
-                    className="series-sidebar-count"
-                    title={`${variant.routeCount} ${variant.routeCount === 1 ? 'regional route' : 'regional routes'}`}
-                  >
-                    {variant.routeCount}
-                  </span>
-                </a>
-              );
-            })}
-          </div>
+        {jump(
+          'estimate',
+          lowest ? 'Quick estimate' : 'Pricing details',
+          <Icon name="activity" size={16} />,
+        )}
+        <a className="series-index-title" href="#providers">
+          Variant pricing <small>From</small>
+        </a>
+        <div className="series-sidebar-sublist" role="group" aria-label="Variants">
+          {variants.map((v) => (
+            <VariantLink
+              key={v.id}
+              id={v.id}
+              name={v.name}
+              active={activeId === variantAnchorId(v.id)}
+              onClick={() => lockManualSelection(variantAnchorId(v.id))}
+            />
+          ))}
         </div>
-
-        <a
-          className={`series-sidebar-link series-sidebar-top-link${activeId === 'connect' ? ' selected' : ''}`}
-          href="#connect"
-          aria-current={activeId === 'connect' ? 'location' : undefined}
-          onClick={() => lockManualSelection('connect')}
-        >
-          <span className="series-sidebar-label">Connect &amp; API</span>
-          <span className="series-sidebar-count">5 tabs</span>
-        </a>
-
-        <a
-          className={`series-sidebar-link series-sidebar-top-link${activeId === 'about' ? ' selected' : ''}`}
-          href="#about"
-          aria-current={activeId === 'about' ? 'location' : undefined}
-          onClick={() => lockManualSelection('about')}
-        >
-          <span className="series-sidebar-label">About this series</span>
-        </a>
+        {lowest && (
+          <p>
+            Lowest estimates per variant.{' '}
+            {variants.length > 1 ? 'Select a variant to see its providers.' : ''}
+          </p>
+        )}
+        {jump('connect', 'MCP & API', <McpIcon size={16} />)}
+        {jump('about', 'About', <Icon name="layers" size={16} />)}
       </nav>
     </aside>
   );

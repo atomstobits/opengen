@@ -1,5 +1,6 @@
 import { canonicalModelId, type Operation } from '@media-router/contracts';
 import { generationOperations } from '@media-router/contracts/generation';
+import { resolvePriceSample } from '../home-price-data';
 import { playgroundHref } from '../links';
 import { notFound, permanentRedirect } from 'next/navigation';
 import { catalog, resolveRoute } from '@media-router/catalog';
@@ -28,8 +29,10 @@ export default async function PlaygroundPage({
     operation: operationQuery,
     region: regionQuery,
     route: routeQuery,
+    sample: sampleQuery,
   } = query;
-  if ([modelQuery, operationQuery, regionQuery, routeQuery].some(Array.isArray)) notFound();
+  if ([modelQuery, operationQuery, regionQuery, routeQuery, sampleQuery].some(Array.isArray))
+    notFound();
   const resolvedRoute = typeof routeQuery === 'string' ? resolveRoute(routeQuery) : undefined;
   const route =
     resolvedRoute && resolvedRoute.route.status !== 'retired' ? resolvedRoute.route : undefined;
@@ -67,16 +70,25 @@ export default async function PlaygroundPage({
     )
       notFound();
   }
+  const sample =
+    typeof sampleQuery === 'string' && modelId && route && effectiveOperation
+      ? resolvePriceSample(modelId, effectiveOperation, route.id, sampleQuery)
+      : undefined;
+  if (sampleQuery !== undefined && !sample) notFound();
   if (
     (typeof modelQuery === 'string' && modelQuery !== modelId) ||
     (typeof routeQuery === 'string' && route && routeQuery !== route.id)
   )
-    permanentRedirect(playgroundHref(modelId, route?.id, effectiveOperation, region));
+    permanentRedirect(
+      playgroundHref(modelId, route?.id, effectiveOperation, region) +
+        (typeof sampleQuery === 'string' ? '&sample=' + encodeURIComponent(sampleQuery) : ''),
+    );
   return (
     <>
       <SiteHeader active="playground" />
       <main className="playground-page page-width">
         <PlaygroundApp
+          initialSample={sample}
           initialModelId={modelId ?? DEFAULT_PLAYGROUND_MODEL_ID}
           initialRouteId={route?.id}
           initialOperation={effectiveOperation}

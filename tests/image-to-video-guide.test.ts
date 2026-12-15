@@ -162,7 +162,6 @@ describe('canonical image-to-video walkthrough', () => {
       ];
       const html = renderToStaticMarkup(
         createElement(SeriesWalkthroughCallout, {
-          validModelIds: series.modelIds,
           firstFrameModelIds,
           selectedVariant: variant,
         }),

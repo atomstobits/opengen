@@ -247,15 +247,24 @@ export function CopyButton({
   label = 'Copy',
   className,
   onCopied,
+  onCopyStart,
+  prefix,
+  copiedLabel = 'Copied',
+  disabled,
 }: {
   text: string;
   label?: string;
   className?: string;
   onCopied?: () => void;
+  onCopyStart?: () => void;
+  prefix?: React.ReactNode;
+  copiedLabel?: string;
+  disabled?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
   async function copy() {
+    onCopyStart?.();
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
@@ -271,10 +280,12 @@ export function CopyButton({
       type="button"
       className={className ? `copy-button ${className}` : 'copy-button'}
       onClick={copy}
+      disabled={disabled}
       title={failed ? 'Select and copy the text manually' : label}
     >
+      {prefix}
       <Icon name={copied ? 'check' : 'copy'} size={15} />
-      <span>{failed ? 'Select text' : copied ? 'Copied' : label}</span>
+      <span aria-live="polite">{failed ? 'Select text' : copied ? copiedLabel : label}</span>
     </button>
   );
 }
@@ -1591,7 +1602,11 @@ export function ProviderTable({
   tryHref,
   metrics,
   percentile,
+  feature,
+  order = 'official',
 }: {
+  feature?: Operation | 'all';
+  order?: 'official' | 'name' | 'latency';
   model: Model;
   routes: Route[];
   catalog: Catalog;
@@ -1608,7 +1623,8 @@ export function ProviderTable({
     pinned: boolean;
   } | null>(null);
   const [openTryMenuRouteId, setOpenTryMenuRouteId] = useState<string | null>(null);
-  const [selectedFeature, setSelectedFeature] = useState<Operation | 'all'>('all');
+  const [localFeature, setSelectedFeature] = useState<Operation | 'all'>('all');
+  const selectedFeature = feature ?? localFeature;
   useEffect(() => {
     if (!activeProviderTooltip && !activeCheapestTooltip) return;
     const dismiss = (event: KeyboardEvent) => {
@@ -1653,8 +1669,26 @@ export function ProviderTable({
   const sampledRoutes = new Map(
     observations.filter((item) => item.sampleCount > 0).map((item) => [item.routeId, item]),
   );
-  const showCompletion = routes.some((route) => hasCompletionSamples(sampledRoutes.get(route.id)));
-  const showSuccessRate = routes.some(
+  if (order !== 'official') {
+    // Sort whole deployments so sibling operations remain contiguous.
+    const names = new Map(catalog.providers.map((p) => [p.id, p.name]));
+    const rank = new Map<string, number>();
+    for (const r of visibleRoutes) {
+      const value = sampledRoutes.get(r.id)?.[`${selectedPercentile}CompletionMs`];
+      if (value != null)
+        rank.set(r.deploymentId, Math.min(rank.get(r.deploymentId) ?? Infinity, value));
+    }
+    const name = (id: string) => names.get(deployments.get(id)?.providerId ?? '') ?? id;
+    groupedRows.sort(({ route: a }, { route: b }) =>
+      order === 'name'
+        ? name(a.deploymentId).localeCompare(name(b.deploymentId), 'en')
+        : (rank.get(a.deploymentId) ?? Infinity) - (rank.get(b.deploymentId) ?? Infinity),
+    );
+  }
+  const showCompletion = visibleRoutes.some((route) =>
+    hasCompletionSamples(sampledRoutes.get(route.id)),
+  );
+  const showSuccessRate = visibleRoutes.some(
     (route) => sampledRoutes.get(route.id)?.technicalSuccessRate != null,
   );
   const metricColumnCount = Number(showCompletion) + Number(showSuccessRate);
@@ -1663,49 +1697,51 @@ export function ProviderTable({
   }, [metricColumnCount]);
   return (
     <div className="providers-view">
-      <div className="table-topline">
-        <div className="table-topline-summary">
-          <p>
-            {hasSplitDeployment
-              ? 'Every regional deployment and feature-specific route is listed separately; split routes are grouped by deployment.'
-              : 'Every regional deployment is its own route.'}
-          </p>
-          {availableOperations.length > 1 && (
-            <div className="feature-filter" role="group" aria-label="Filter routes by feature">
-              <button
-                type="button"
-                aria-pressed={activeOperation === undefined}
-                onClick={() => {
-                  setSelectedFeature('all');
-                  setActiveCheapestTooltip(null);
-                  setOpenTryMenuRouteId(null);
-                }}
-              >
-                All ({routes.length})
-              </button>
-              {availableOperations.map((operation) => (
+      {feature === undefined && (
+        <div className="table-topline">
+          <div className="table-topline-summary">
+            <p>
+              {hasSplitDeployment
+                ? 'Every regional deployment and feature-specific route is listed separately; split routes are grouped by deployment.'
+                : 'Every regional deployment is its own route.'}
+            </p>
+            {availableOperations.length > 1 && (
+              <div className="feature-filter" role="group" aria-label="Filter routes by feature">
                 <button
-                  key={operation}
                   type="button"
-                  aria-pressed={activeOperation === operation}
+                  aria-pressed={activeOperation === undefined}
                   onClick={() => {
-                    setSelectedFeature(operation);
+                    setSelectedFeature('all');
                     setActiveCheapestTooltip(null);
                     setOpenTryMenuRouteId(null);
                   }}
                 >
-                  {operationLabel(operation)}
+                  All ({routes.length})
                 </button>
-              ))}
+                {availableOperations.map((operation) => (
+                  <button
+                    key={operation}
+                    type="button"
+                    aria-pressed={activeOperation === operation}
+                    onClick={() => {
+                      setSelectedFeature(operation);
+                      setActiveCheapestTooltip(null);
+                      setOpenTryMenuRouteId(null);
+                    }}
+                  >
+                    {operationLabel(operation)}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          {percentile === undefined && showCompletion && (
+            <div className="table-controls">
+              <PercentileControl value={localPercentile} onChange={setLocalPercentile} />
             </div>
           )}
         </div>
-        {percentile === undefined && showCompletion && (
-          <div className="table-controls">
-            <PercentileControl value={localPercentile} onChange={setLocalPercentile} />
-          </div>
-        )}
-      </div>
+      )}
       <div className="route-table-wrap" data-metric-cols={metricColumnCount}>
         <table className="route-table">
           <thead>

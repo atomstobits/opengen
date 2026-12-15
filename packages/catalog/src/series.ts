@@ -99,7 +99,9 @@ export function seriesHref(modelId: string): string | undefined {
   modelId = canonicalModelId(modelId);
   const series = getSeriesForModel(modelId);
   if (!series) return undefined;
-  return `/${series.id}${series.modelIds[0] === modelId ? '' : `?variant=${encodeURIComponent(modelId)}`}`;
+  // Bare series URLs choose the lowest estimate. A model link always pins
+  // the canonical ID, even when the model shares the family's slug.
+  return `/${series.id}?variant=${encodeURIComponent(modelId)}`;
 }
 
 export function validateSeriesCatalog(): string[] {
