@@ -728,9 +728,7 @@ export function validateManagedBillingCoverage(sourceCatalog: Catalog = catalog)
       for (const resolution of resolutionTargets) {
         if (isDocumentedAdapterUnsupportedResolution(route, operation, resolution)) continue;
         const aspectRatioCandidates: Array<string | undefined> =
-          resolution && (resolution.toLowerCase() === '4k' || resolution.toLowerCase() === '2k')
-            ? [undefined, '16:9']
-            : [undefined];
+          definition.capabilities.aspectRatios.includes('16:9') ? [undefined, '16:9'] : [undefined];
 
         let outcome: 'valid' | 'invalid-input' | 'failed' = 'invalid-input';
         let matchedAspectRatio: string | undefined;

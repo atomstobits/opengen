@@ -12,7 +12,12 @@ test('homepage compares the exact video preset and preserves the route for MCP, 
     'true',
   );
   const dialog = page.getByRole('dialog');
-  await panel.getByRole('button', { name: 'About Pika list pricing' }).click();
+  await panel.getByRole('button', { name: 'Select Pika' }).click();
+  await expect(panel.getByRole('button', { name: 'Select Pika' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await panel.getByRole('button', { name: /Est\. cost/ }).click();
   await expect(dialog.getByRole('link', { name: /Pika/ })).toHaveAttribute('href', /^https:/);
   await page.keyboard.press('Escape');
   await panel.getByLabel('Duration').selectOption('10');

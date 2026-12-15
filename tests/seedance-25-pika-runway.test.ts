@@ -962,6 +962,62 @@ describe('Runway Seedance 2.5 & 2.5 Flash adapter protocol', () => {
       ),
     ).toMatch(/aspect ratio/i);
 
+    // Source / omitted / auto aspectRatio rejected on Runway image-to-video (cannot preserve source proportions)
+    for (const routeId of [RUNWAY_25, RUNWAY_FLASH] as const) {
+      for (const badRatio of ['source', 'auto', undefined] as const) {
+        expect(
+          adapter.preflight?.(
+            adapterContext(routeId, 'image-to-video', {
+              resolution: '720p',
+              duration: 5,
+              ...(badRatio ? { aspectRatio: badRatio } : {}),
+              firstFrame: { url: 'https://assets.example/portrait.png' },
+            }),
+          ),
+        ).toMatch(/explicit aspectRatio/i);
+        await expect(
+          adapter.submit(
+            adapterContext(routeId, 'image-to-video', {
+              resolution: '720p',
+              duration: 5,
+              ...(badRatio ? { aspectRatio: badRatio } : {}),
+              firstFrame: { url: 'https://assets.example/portrait.png' },
+            }),
+          ),
+        ).rejects.toBeInstanceOf(SubmissionRejected);
+      }
+      // auto aspectRatio rejected on text-to-video / reference-to-video
+      expect(
+        adapter.preflight?.(
+          adapterContext(routeId, 'text-to-video', {
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: 'auto',
+          }),
+        ),
+      ).toMatch(/explicit aspectRatio/i);
+    }
+
+    // Smart routing excludes Runway when default image-to-video aspectRatio ('source') is requested
+    const smartSourcePlan = planGeneration(
+      parseGenerationRequest({
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'image-to-video',
+        billing: 'managed',
+        input: {
+          prompt: 'Portrait subject blinks softly',
+          firstFrame: IMAGE_ASSET,
+          resolution: '720p',
+          duration: 5,
+        },
+      }),
+      { executableRouteIds: [PIKA_25, RUNWAY_25] },
+    );
+    expect(smartSourcePlan.selectedRouteId).toBe(PIKA_25);
+    expect(smartSourcePlan.candidates.find((c) => c.routeId === RUNWAY_25)?.issues?.[0]?.code).toBe(
+      'unsupported_aspect_ratio',
+    );
+
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
@@ -1267,7 +1323,7 @@ describe('End-to-end REST API & MCP parity for Seedance 2.5 & 2.5 Flash on Pika 
             firstFrame: IMAGE_ASSET,
             resolution: '720p',
             duration: 5,
-            aspectRatio: 'source',
+            aspectRatio: '9:16',
           },
         },
       },
@@ -1412,6 +1468,43 @@ describe('End-to-end REST API & MCP parity for Seedance 2.5 & 2.5 Flash on Pika 
           prompt: 'a'.repeat(16_000),
           resolution: '720p',
           duration: 5,
+        },
+      },
+      {
+        modelId: 'bytedance/seedance-2.5',
+        routeId: RUNWAY_25,
+        operation: 'image-to-video',
+        billing: 'managed',
+        input: {
+          prompt: 'Portrait source framing rejected on Runway',
+          firstFrame: IMAGE_ASSET,
+          resolution: '720p',
+          duration: 5,
+          aspectRatio: 'source',
+        },
+      },
+      {
+        modelId: 'bytedance/seedance-2.5-flash',
+        routeId: RUNWAY_FLASH,
+        operation: 'image-to-video',
+        billing: 'managed',
+        input: {
+          prompt: 'Omitted aspectRatio defaults to source and is rejected on Runway',
+          firstFrame: IMAGE_ASSET,
+          resolution: '720p',
+          duration: 5,
+        },
+      },
+      {
+        modelId: 'bytedance/seedance-2.5',
+        routeId: RUNWAY_25,
+        operation: 'text-to-video',
+        billing: 'managed',
+        input: {
+          prompt: 'Auto aspectRatio rejected on Runway',
+          resolution: '720p',
+          duration: 5,
+          aspectRatio: 'auto',
         },
       },
     ];

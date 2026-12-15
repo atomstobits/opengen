@@ -327,22 +327,17 @@ export function createRunwayAdapter(
         return `Runway Seedance 2.5 supports at most ${seedanceSpec.audioLimit} reference audio clips.`;
       if (input.operation === 'text-to-video') {
         if (args.aspectRatio === 'source') return 'Source aspect ratio requires input media.';
-        if (
-          args.aspectRatio &&
-          args.aspectRatio !== 'auto' &&
-          !RUNWAY_SEEDANCE25_RATIOS[res]?.[args.aspectRatio]
-        )
+        if (args.aspectRatio === 'auto')
+          return 'Runway Seedance 2.5 requires an explicit aspectRatio (21:9, 16:9, 4:3, 1:1, 3:4, or 9:16) rather than auto.';
+        if (args.aspectRatio && !RUNWAY_SEEDANCE25_RATIOS[res]?.[args.aspectRatio])
           return 'Unsupported Runway Seedance 2.5 aspect ratio.';
         return null;
       }
       if (input.operation === 'image-to-video') {
         if (!args.firstFrame) return 'Runway Seedance 2.5 image-to-video requires firstFrame.';
-        if (
-          args.aspectRatio &&
-          args.aspectRatio !== 'source' &&
-          args.aspectRatio !== 'auto' &&
-          !RUNWAY_SEEDANCE25_RATIOS[res]?.[args.aspectRatio]
-        )
+        if (!args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto')
+          return 'Runway Seedance 2.5 image-to-video requires an explicit aspectRatio (21:9, 16:9, 4:3, 1:1, 3:4, or 9:16) and cannot preserve arbitrary source framing.';
+        if (!RUNWAY_SEEDANCE25_RATIOS[res]?.[args.aspectRatio])
           return 'Unsupported Runway Seedance 2.5 aspect ratio.';
         return null;
       }
@@ -353,12 +348,11 @@ export function createRunwayAdapter(
           return `Runway Seedance 2.5 supports at most ${seedanceSpec.videoLimit} reference videos.`;
         if (args.references.length > seedanceSpec.totalLimit)
           return `Runway Seedance 2.5 supports at most ${seedanceSpec.totalLimit} combined reference assets.`;
-        if (
-          args.aspectRatio &&
-          args.aspectRatio !== 'source' &&
-          args.aspectRatio !== 'auto' &&
-          !RUNWAY_SEEDANCE25_RATIOS[res]?.[args.aspectRatio]
-        )
+        if (args.aspectRatio === 'source')
+          return 'Source aspect ratio is not supported on Runway Seedance 2.5 reference-to-video.';
+        if (args.aspectRatio === 'auto')
+          return 'Runway Seedance 2.5 requires an explicit aspectRatio (21:9, 16:9, 4:3, 1:1, 3:4, or 9:16) rather than auto.';
+        if (args.aspectRatio && !RUNWAY_SEEDANCE25_RATIOS[res]?.[args.aspectRatio])
           return 'Unsupported Runway Seedance 2.5 aspect ratio.';
         return null;
       }
@@ -483,11 +477,6 @@ export function createRunwayAdapter(
         const imageRefs = referenceUrls(input, 'image');
         const videoRefs = referenceUrls(input, 'video');
         const audioRefs = referenceUrls(input, 'audio');
-        const ratioKey =
-          !args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto'
-            ? '16:9'
-            : args.aspectRatio;
-        const ratio = RUNWAY_SEEDANCE25_RATIOS[res]![ratioKey]!;
         const commonOptional = {
           ...(promptText ? { promptText } : {}),
           audio: args.audio ?? true,
@@ -496,6 +485,11 @@ export function createRunwayAdapter(
           ...(seedanceSpec.supportsDraft && args.draft !== undefined ? { draft: args.draft } : {}),
         };
         if (input.operation === 'image-to-video') {
+          const ratio = args.aspectRatio ? RUNWAY_SEEDANCE25_RATIOS[res]?.[args.aspectRatio] : null;
+          if (!ratio)
+            throw new SubmissionRejected(
+              'Runway Seedance 2.5 image-to-video requires an explicit aspectRatio (21:9, 16:9, 4:3, 1:1, 3:4, or 9:16) and cannot preserve arbitrary source framing.',
+            );
           const promptImage = args.lastFrame
             ? [
                 { uri: frameUrl(input, 'first'), position: 'first' as const },
@@ -542,6 +536,8 @@ export function createRunwayAdapter(
           if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
           return { upstreamId: body.id };
         }
+        const ratio = RUNWAY_SEEDANCE25_RATIOS[res]?.[args.aspectRatio ?? '16:9'];
+        if (!ratio) throw new SubmissionRejected('Unsupported Runway Seedance 2.5 aspect ratio.');
         const body = await submitProviderJson(
           request,
           'Runway',

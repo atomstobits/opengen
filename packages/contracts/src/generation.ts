@@ -277,7 +277,7 @@ function operationDefinition(
     capabilities.aspectRatios = capabilities.aspectRatios.filter((ratio) => ratio !== 'auto');
   if (
     operation === 'image-to-video' &&
-    (modelId.startsWith('bytedance/seedance-') ||
+    ((modelId.startsWith('bytedance/seedance-') && !isSeedance25(modelId)) ||
       modelId.startsWith('kling/kling-4.0') ||
       modelId === 'alibaba/happy-horse-1.1' ||
       modelId.startsWith('minimax/h3') ||
@@ -285,6 +285,8 @@ function operationDefinition(
       modelId.startsWith('xai/grok-imagine-video-1.5'))
   )
     capabilities.aspectRatios = capabilities.aspectRatios.filter((ratio) => ratio === 'source');
+  if (operation === 'image-to-video' && isSeedance25(modelId))
+    capabilities.aspectRatios = capabilities.aspectRatios.filter((ratio) => ratio !== 'auto');
   if (isGoogleOmni(modelId) && operation === 'video-extend')
     capabilities.aspectRatios = capabilities.aspectRatios.filter((ratio) => ratio === 'source');
   if (
@@ -1679,6 +1681,21 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
         received: args.count,
       });
   }
+  if (
+    isSeedance25(request.modelId) &&
+    request.operation === 'image-to-video' &&
+    (route.adapter === 'byteplus' || route.adapter === 'fal' || route.adapter === 'replicate') &&
+    args.aspectRatio &&
+    args.aspectRatio !== 'source'
+  ) {
+    issues.push({
+      code: 'unsupported_aspect_ratio',
+      field: 'input.aspectRatio',
+      message: `${route.adapter} Seedance 2.5 image-to-video preserves source aspect ratio; use aspectRatio "source".`,
+      limit: 'source',
+      received: args.aspectRatio,
+    });
+  }
   if (isSeedance25(request.modelId) && route.adapter === 'runway') {
     for (const field of ['codec', 'bitrateMode', 'watermark'] as const) {
       if (args[field] !== undefined)
@@ -1688,6 +1705,30 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
           message: `Runway Seedance 2.5 does not support ${field}.`,
         });
     }
+    if (
+      request.operation === 'image-to-video' &&
+      (!args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto')
+    )
+      issues.push({
+        code: 'unsupported_aspect_ratio',
+        field: 'input.aspectRatio',
+        message:
+          'Runway Seedance 2.5 image-to-video requires an explicit aspectRatio (21:9, 16:9, 4:3, 1:1, 3:4, or 9:16) and cannot preserve arbitrary source framing.',
+        limit: '21:9,16:9,4:3,1:1,3:4,9:16',
+        received: args.aspectRatio ?? 'source',
+      });
+    if (
+      (request.operation === 'text-to-video' || request.operation === 'reference-to-video') &&
+      args.aspectRatio === 'auto'
+    )
+      issues.push({
+        code: 'unsupported_aspect_ratio',
+        field: 'input.aspectRatio',
+        message:
+          'Runway Seedance 2.5 requires an explicit aspectRatio (21:9, 16:9, 4:3, 1:1, 3:4, or 9:16) rather than auto.',
+        limit: '21:9,16:9,4:3,1:1,3:4,9:16',
+        received: args.aspectRatio,
+      });
     if ((args.prompt ?? '').length > 15_000)
       issues.push({
         code: 'invalid_value',
