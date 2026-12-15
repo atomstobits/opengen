@@ -79,7 +79,7 @@ export const modelProviders: ModelProvider[] = [
     name: 'ElevenLabs',
     website: 'https://elevenlabs.io/',
     description:
-      'Expressive multilingual text-to-speech synthesis models served through documented partner APIs.',
+      'Expressive multilingual text-to-speech synthesis models served directly via ElevenLabs API and through documented partner APIs.',
   },
 ];
 
@@ -435,7 +435,7 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'elevenlabs',
     name: 'Eleven v4',
     description:
-      'ElevenLabs’ Eleven v4 and Eleven v4 Turbo expressive speech synthesis variants compared across Runway, fal, and Pika.',
+      'ElevenLabs’ Eleven v4 and Eleven v4 Turbo expressive speech synthesis variants across official ElevenLabs API, Runway, fal, and Pika.',
     modelIds: ['elevenlabs/eleven-v4', 'elevenlabs/eleven-v4-turbo'],
   },
   {
@@ -443,7 +443,7 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'elevenlabs',
     name: 'Eleven v3',
     description:
-      'ElevenLabs’ Eleven v3 expressive speech synthesis model with inline audio tags across fal and Runway.',
+      'ElevenLabs’ Eleven v3 expressive speech synthesis model with inline audio tags across official ElevenLabs API, fal, and Runway.',
     modelIds: ['elevenlabs/eleven-v3'],
   },
   {
@@ -451,7 +451,7 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'elevenlabs',
     name: 'Eleven Multilingual v2',
     description:
-      'ElevenLabs’ Eleven Multilingual v2 lifelike multilingual text-to-speech model compared across fal, Pika, and Runway.',
+      'ElevenLabs’ Eleven Multilingual v2 lifelike multilingual text-to-speech model across official ElevenLabs API, fal, Pika, and Runway.',
     modelIds: ['elevenlabs/multilingual-v2'],
   },
   {
@@ -459,8 +459,16 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'elevenlabs',
     name: 'Eleven Turbo v2.5',
     description:
-      'ElevenLabs’ Turbo v2.5 low-latency multilingual text-to-speech model compared across fal and Pika.',
+      'ElevenLabs’ Turbo v2.5 low-latency multilingual text-to-speech model across official ElevenLabs API, fal, and Pika.',
     modelIds: ['elevenlabs/turbo-v2.5'],
+  },
+  {
+    id: 'elevenlabs/flash-v2.5',
+    providerId: 'elevenlabs',
+    name: 'Eleven Flash v2.5',
+    description:
+      'ElevenLabs’ Flash v2.5 ultra-low-latency (~75–100ms) multilingual text-to-speech model on official ElevenLabs API.',
+    modelIds: ['elevenlabs/flash-v2.5'],
   },
 ];
 

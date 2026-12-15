@@ -94,7 +94,7 @@ test('speech estimates and read-only examples use the exact same text and pinned
     'true',
   );
   await panel.getByLabel('Text length').selectOption('100');
-  await expect(panel.getByRole('button', { name: 'Select fal' })).toHaveAttribute(
+  await expect(panel.getByRole('button', { name: 'Select ElevenLabs' })).toHaveAttribute(
     'aria-pressed',
     'true',
   );

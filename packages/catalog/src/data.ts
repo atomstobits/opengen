@@ -22,6 +22,7 @@ const nanoBanana3CheckedAt = '2026-12-09';
 const ttsCatalogCheckedAt = '2026-12-09';
 const klingImage4VerifiedAt = '2026-12-10';
 const seedAudioCheckedAt = '2026-12-11';
+const elevenLabsCheckedAt = '2026-12-14';
 const source = (url: string, note?: string, checkedOn = checkedAt): Source => ({
   url,
   checkedAt: checkedOn,
@@ -47,6 +48,7 @@ const providers: Provider[] = [
   { id: 'openai', name: 'OpenAI', website: 'https://developers.openai.com/' },
   { id: 'xai', name: 'xAI', website: 'https://docs.x.ai/' },
   { id: 'bfl', name: 'Black Forest Labs', website: 'https://docs.bfl.ai/' },
+  { id: 'elevenlabs', name: 'ElevenLabs', website: 'https://elevenlabs.io/' },
 ];
 
 // Explicit author/service relationships, including BytePlus and the Qwen parent brand.
@@ -64,7 +66,7 @@ const modelAuthors = {
   'Black Forest Labs': ['bfl'],
   'Clarity AI': [],
   'BRIA AI': [],
-  ElevenLabs: [],
+  ElevenLabs: ['elevenlabs'],
 } as const;
 
 const wanGuide = 'https://help.aliyun.com/en/model-studio/wan3-video-generation-api-reference';
@@ -175,6 +177,7 @@ const providerEndpoints: Record<string, { endpoint: string; credential: string }
   openai: { endpoint: 'https://api.openai.com/v1', credential: 'OPENAI_API_KEY' },
   xai: { endpoint: 'https://api.x.ai/v1', credential: 'XAI_API_KEY' },
   bfl: { endpoint: 'https://api.bfl.ai/v1', credential: 'BFL_API_KEY' },
+  elevenlabs: { endpoint: 'https://api.elevenlabs.io/v1', credential: 'ELEVENLABS_API_KEY' },
   google: {
     endpoint: 'https://generativelanguage.googleapis.com/v1beta',
     credential: 'GEMINI_API_KEY',
@@ -1023,15 +1026,11 @@ const models: Model[] = [
     'ElevenLabs',
     'eleven-v4',
     'audio',
-    'https://fal.ai/models/elevenlabs/tts/eleven-v4',
-    'ElevenLabs expressive multilingual speech model with inline audio tags, served across Runway, fal, and Pika.',
+    'https://elevenlabs.io/docs/overview/models',
+    'ElevenLabs flagship expressive multilingual speech model with inline audio tags across 90+ languages, served directly via ElevenLabs API and across Runway, fal, and Pika.',
     {
       aliases: ['eleven_v4', 'ElevenLabs v4'],
-      source: source(
-        'https://fal.ai/models/elevenlabs/tts/eleven-v4',
-        undefined,
-        ttsCatalogCheckedAt,
-      ),
+      source: source('https://elevenlabs.io/docs/overview/models', undefined, elevenLabsCheckedAt),
     },
   ),
   model(
@@ -1040,15 +1039,11 @@ const models: Model[] = [
     'ElevenLabs',
     'eleven-v4',
     'audio',
-    'https://fal.ai/models/elevenlabs/tts/eleven-v4-turbo',
-    'Low-latency ElevenLabs Eleven v4 Turbo speech model with inline audio tags, served across Runway, fal, and Pika.',
+    'https://elevenlabs.io/docs/overview/models',
+    'Low-latency ElevenLabs Eleven v4 Turbo speech model with inline audio tags across 90+ languages, served directly via ElevenLabs API and across Runway, fal, and Pika.',
     {
       aliases: ['eleven_v4_turbo', 'ElevenLabs v4 Turbo'],
-      source: source(
-        'https://fal.ai/models/elevenlabs/tts/eleven-v4-turbo',
-        undefined,
-        ttsCatalogCheckedAt,
-      ),
+      source: source('https://elevenlabs.io/docs/overview/models', undefined, elevenLabsCheckedAt),
     },
   ),
   model(
@@ -1057,15 +1052,11 @@ const models: Model[] = [
     'ElevenLabs',
     'eleven-v3',
     'audio',
-    'https://fal.ai/models/fal-ai/elevenlabs/tts/eleven-v3',
-    'ElevenLabs Eleven v3 expressive speech synthesis model with inline audio tags, served across fal and Runway.',
+    'https://elevenlabs.io/docs/overview/models',
+    'ElevenLabs Eleven v3 expressive speech synthesis model with inline audio tags across 70+ languages, served directly via ElevenLabs API and across fal and Runway.',
     {
       aliases: ['eleven_v3', 'ElevenLabs v3'],
-      source: source(
-        'https://fal.ai/models/fal-ai/elevenlabs/tts/eleven-v3',
-        undefined,
-        ttsCatalogCheckedAt,
-      ),
+      source: source('https://elevenlabs.io/docs/overview/models', undefined, elevenLabsCheckedAt),
     },
   ),
   model(
@@ -1074,15 +1065,11 @@ const models: Model[] = [
     'ElevenLabs',
     'eleven-v2',
     'audio',
-    'https://fal.ai/models/fal-ai/elevenlabs/tts/multilingual-v2',
-    'ElevenLabs Multilingual v2 lifelike multilingual text-to-speech model, served across fal, Pika, and Runway.',
+    'https://elevenlabs.io/docs/overview/models',
+    'ElevenLabs Multilingual v2 lifelike multilingual text-to-speech model across 29 languages, served directly via ElevenLabs API and across fal, Pika, and Runway.',
     {
       aliases: ['eleven_multilingual_v2', 'ElevenLabs Multilingual v2'],
-      source: source(
-        'https://fal.ai/models/fal-ai/elevenlabs/tts/multilingual-v2',
-        undefined,
-        ttsCatalogCheckedAt,
-      ),
+      source: source('https://elevenlabs.io/docs/overview/models', undefined, elevenLabsCheckedAt),
     },
   ),
   model(
@@ -1091,15 +1078,24 @@ const models: Model[] = [
     'ElevenLabs',
     'eleven-v2',
     'audio',
-    'https://fal.ai/models/fal-ai/elevenlabs/tts/turbo-v2.5',
-    'ElevenLabs Turbo v2.5 fast multilingual text-to-speech model, served across fal and Pika.',
+    'https://elevenlabs.io/docs/overview/models',
+    'ElevenLabs Turbo v2.5 fast multilingual text-to-speech model across 32 languages, served directly via ElevenLabs API and across fal and Pika.',
     {
       aliases: ['eleven_turbo_v2_5', 'ElevenLabs Turbo v2.5'],
-      source: source(
-        'https://fal.ai/models/fal-ai/elevenlabs/tts/turbo-v2.5',
-        undefined,
-        ttsCatalogCheckedAt,
-      ),
+      source: source('https://elevenlabs.io/docs/overview/models', undefined, elevenLabsCheckedAt),
+    },
+  ),
+  model(
+    'elevenlabs/flash-v2.5',
+    'Eleven Flash v2.5',
+    'ElevenLabs',
+    'eleven-v2',
+    'audio',
+    'https://elevenlabs.io/docs/overview/models',
+    'Ultra-low-latency ElevenLabs Eleven Flash v2.5 multilingual text-to-speech model (~75–100ms) across 32 languages, served directly via ElevenLabs API.',
+    {
+      aliases: ['eleven_flash_v2_5', 'ElevenLabs Flash v2.5'],
+      source: source('https://elevenlabs.io/docs/overview/models', undefined, elevenLabsCheckedAt),
     },
   ),
 ];
@@ -1143,7 +1139,7 @@ for (const region of regionalDefinitions) {
       modelId,
       deploymentId: `alibaba-model-studio-${region.code}`,
       upstreamModelId: prime ? 'wan3.0-video-prime' : 'wan3.0-video',
-      operations: [...videoOps],
+      operations: [...genVideoOps],
       resolutions: ['480p', '720p', '1080p'],
       durations: durations(2, 30),
       fidelity: 'unknown',
@@ -4895,7 +4891,85 @@ route(
   },
 );
 
-// === ElevenLabs across Runway, fal, and Pika ===
+// === ElevenLabs across official ElevenLabs API, Runway, fal, and Pika ===
+const elevenLabsConvertUrl = 'https://elevenlabs.io/docs/api-reference/text-to-speech/convert';
+const elevenLabsPricingUrl = 'https://elevenlabs.io/pricing/api';
+for (const [modelId, upstreamModelId, providerModelName, usdMicros, maxChars, creditNote] of [
+  ['elevenlabs/eleven-v4', 'eleven_v4', 'Eleven v4', 80_000, '10,000', '1 credit/character'],
+  [
+    'elevenlabs/eleven-v4-turbo',
+    'eleven_v4_turbo',
+    'Eleven v4 Turbo',
+    40_000,
+    '10,000',
+    '0.5 credits/character',
+  ],
+  ['elevenlabs/eleven-v3', 'eleven_v3', 'Eleven v3', 80_000, '5,000', '1 credit/character'],
+  [
+    'elevenlabs/multilingual-v2',
+    'eleven_multilingual_v2',
+    'Eleven Multilingual v2',
+    80_000,
+    '10,000',
+    '1 credit/character',
+  ],
+  [
+    'elevenlabs/turbo-v2.5',
+    'eleven_turbo_v2_5',
+    'Eleven Turbo v2.5',
+    40_000,
+    '40,000',
+    '0.5 credits/character',
+  ],
+  [
+    'elevenlabs/flash-v2.5',
+    'eleven_flash_v2_5',
+    'Eleven Flash v2.5',
+    40_000,
+    '40,000',
+    '0.5 credits/character',
+  ],
+] as const) {
+  const usdPer1k = `$${(usdMicros / 1_000_000).toFixed(2)}`;
+  route(
+    modelId,
+    'elevenlabs-undisclosed',
+    upstreamModelId,
+    elevenLabsConvertUrl,
+    ['text-to-speech'],
+    [],
+    [],
+    {
+      adapter: 'elevenlabs',
+      status: 'live-verified',
+      liveVerification: {
+        checkedAt: elevenLabsCheckedAt,
+        operation: 'text-to-speech',
+        resolution: '',
+      },
+      providerModelName,
+      rates: [
+        {
+          resolution: '',
+          operation: 'text-to-speech',
+          unit: 'character-1k',
+          usdMicros,
+          note: `Published ElevenLabs API (ElevenAPI) ${providerModelName} tariff (${usdPer1k} / 1,000 characters; ${creditNote}).`,
+        },
+      ],
+      source: source(
+        elevenLabsConvertUrl,
+        `Live-verified official ElevenLabs POST /v1/text-to-speech/{voice_id} ${providerModelName} route on ${elevenLabsCheckedAt} (text-to-speech MP3 44.1 kHz / 128 kbps via George preset; up to ${maxChars} characters per request).`,
+        elevenLabsCheckedAt,
+      ),
+      pricingSource: source(
+        elevenLabsPricingUrl,
+        `Published ElevenLabs API (ElevenAPI) list tariff verified against elevenlabs.io/app/subscription/api on ${elevenLabsCheckedAt}: ${usdPer1k} per 1,000 characters (${creditNote}); verified MP3 delivery settles via published character tariff while supplier-invoice reconciliation remains independent.`,
+        elevenLabsCheckedAt,
+      ),
+    },
+  );
+}
 route(
   'elevenlabs/eleven-v4',
   'runway-undisclosed',

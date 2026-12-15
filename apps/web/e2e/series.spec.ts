@@ -612,22 +612,31 @@ test('cheapest route highlight shows xx% off vs highest priced route with hover 
   const pikaRow = wan.locator('tr[data-route-id="pika-undisclosed/alibaba-wan-3.0"]');
   await expect(pikaRow.locator('.cheapest-trigger')).toContainText('Cheapest');
   await expect(pikaRow.locator('.cheapest-trigger')).toContainText('35% off');
-  await expect(frankfurt.locator('.cheapest-trigger')).toContainText('Cheapest');
-  await expect(frankfurt.locator('.cheapest-trigger')).toContainText('17% off');
-  // Under All, Frankfurt displays its text-to-video qualified rate while winning only video-edit/extend -> not marked data-cheapest.
-  await expect(frankfurt.locator('.price-details[data-cheapest="true"]')).toHaveCount(0);
-  await expect(singapore.locator('.cheapest-trigger')).toHaveCount(0);
-  await frankfurt.locator('.cheapest-trigger').hover();
-  await expect(frankfurt.locator('.cheapest-tooltip')).toBeVisible();
-  await expect(frankfurt.locator('.cheapest-tooltip')).toContainText(
-    'Alibaba Cloud · Model Studio · SG',
-  );
-  await page.keyboard.press('Escape');
-  await page.getByLabel('Filter operations').selectOption('video-edit');
-  await expect(frankfurt.locator('.price-details[data-cheapest="true"]')).toHaveCount(3);
-  await page.getByLabel('Filter operations').selectOption('text-to-video');
-  await expect(pikaRow.locator('.cheapest-trigger')).toContainText('35% off');
   await expect(frankfurt.locator('.cheapest-trigger')).toHaveCount(0);
+  await expect(singapore.locator('.cheapest-trigger')).toHaveCount(0);
+  await expect(
+    page.getByLabel('Filter operations').locator('option[value="video-edit"]'),
+  ).toHaveCount(0);
+
+  await page.goto('/bfl/flux-3-video');
+  const flux = variant(page, 'bfl/flux-3-video');
+  const bflFluxRow = flux.locator('tr[data-route-id="bfl-undisclosed/bfl-flux-3-video"]');
+  const falFluxRow = flux.locator('tr[data-route-id="fal-undisclosed/bfl-flux-3-video"]');
+  await expect(bflFluxRow.locator('.cheapest-trigger')).toContainText('Cheapest');
+  await expect(bflFluxRow.locator('.cheapest-trigger')).toContainText('Up to 17% off');
+  await expect(falFluxRow.locator('.cheapest-trigger')).toContainText('Cheapest');
+  await expect(falFluxRow.locator('.cheapest-trigger')).toContainText('19% off');
+  // Under All, fal displays its text-to-video rate while winning only video-extend (720p) -> not marked data-cheapest.
+  await expect(falFluxRow.locator('.price-details[data-cheapest="true"]')).toHaveCount(0);
+  await falFluxRow.locator('.cheapest-trigger').hover();
+  await expect(falFluxRow.locator('.cheapest-tooltip')).toBeVisible();
+  await expect(falFluxRow.locator('.cheapest-tooltip')).toContainText('Black Forest Labs');
+  await page.keyboard.press('Escape');
+  await page.getByLabel('Filter operations').selectOption('video-extend');
+  await expect(falFluxRow.locator('.price-details[data-cheapest="true"]')).toHaveCount(1);
+  await page.getByLabel('Filter operations').selectOption('text-to-video');
+  await expect(bflFluxRow.locator('.cheapest-trigger')).toContainText('Up to 17% off');
+  await expect(falFluxRow.locator('.cheapest-trigger')).toHaveCount(0);
 });
 
 test('model series pages render SSR API inputs, limits, and schema links per variant', async ({

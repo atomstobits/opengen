@@ -1520,12 +1520,14 @@ defs['elevenlabs/eleven-v4'] = {
   promptMaximum: 10_000,
   verification: 'documented',
   sources: [
+    source('https://elevenlabs.io/docs/overview/models', '2026-12-14'),
+    source('https://elevenlabs.io/docs/api-reference/text-to-speech/convert', '2026-12-14'),
     source('https://docs.dev.runwayml.com/guides/models/', '2026-12-09'),
     source('https://fal.ai/models/elevenlabs/tts/eleven-v4', '2026-12-09'),
     source('https://dev.pika.art/models/elevenlabs/eleven-v4/text-to-speech', '2026-12-09'),
   ],
   notices: [
-    'Documented Eleven v4 schema across Runway ($0.05/1k; max 2,500 chars), fal ($0.08/1k; max 5,000 chars), and Pika ($0.084/1k; max 10,000 chars). Live execution and settled billing remain unverified.',
+    'Official ElevenLabs Eleven v4 route ($0.08/1k; max 10,000 chars; standard preset voices, MP3) is live-verified (2026-12-14); Runway ($0.05/1k; max 2,500 chars), fal ($0.08/1k; max 5,000 chars), and Pika ($0.084/1k; max 10,000 chars) remain documented.',
   ],
 };
 
@@ -1540,12 +1542,14 @@ defs['elevenlabs/eleven-v4-turbo'] = {
   promptMaximum: 10_000,
   verification: 'documented',
   sources: [
+    source('https://elevenlabs.io/docs/overview/models', '2026-12-14'),
+    source('https://elevenlabs.io/docs/api-reference/text-to-speech/convert', '2026-12-14'),
     source('https://docs.dev.runwayml.com/guides/models/', '2026-12-09'),
     source('https://fal.ai/models/elevenlabs/tts/eleven-v4-turbo', '2026-12-09'),
     source('https://dev.pika.art/models/elevenlabs/eleven-v4-turbo/text-to-speech', '2026-12-09'),
   ],
   notices: [
-    'Documented Eleven v4 Turbo schema across Runway ($0.03/1k; max 2,500 chars), fal ($0.04/1k; max 5,000 chars), and Pika ($0.042/1k; max 10,000 chars). Live execution and settled billing remain unverified.',
+    'Official ElevenLabs Eleven v4 Turbo route ($0.04/1k; max 10,000 chars; standard preset voices, MP3) is live-verified (2026-12-14); Runway ($0.03/1k; max 2,500 chars), fal ($0.04/1k; max 5,000 chars), and Pika ($0.042/1k; max 10,000 chars) remain documented.',
   ],
 };
 
@@ -1560,11 +1564,13 @@ defs['elevenlabs/eleven-v3'] = {
   promptMaximum: 5_000,
   verification: 'documented',
   sources: [
+    source('https://elevenlabs.io/docs/overview/models', '2026-12-14'),
+    source('https://elevenlabs.io/docs/api-reference/text-to-speech/convert', '2026-12-14'),
     source('https://fal.ai/models/fal-ai/elevenlabs/tts/eleven-v3', '2026-12-09'),
     source('https://docs.dev.runwayml.com/guides/models/', '2026-12-09'),
   ],
   notices: [
-    'Documented Eleven v3 schema across fal ($0.10/1k) and Runway ($0.20/1k). Live execution and settled billing remain unverified.',
+    'Official ElevenLabs Eleven v3 route ($0.08/1k; max 5,000 chars; standard preset voices, MP3) is live-verified (2026-12-14); fal ($0.10/1k) and Runway ($0.20/1k) remain documented.',
   ],
 };
 
@@ -1576,9 +1582,11 @@ defs['elevenlabs/multilingual-v2'] = {
   defaults: { outputFormat: 'mp3' },
   capabilities: structuredClone(audioCapabilities),
   promptRequired: true,
-  promptMaximum: 5_000,
+  promptMaximum: 10_000,
   verification: 'documented',
   sources: [
+    source('https://elevenlabs.io/docs/overview/models', '2026-12-14'),
+    source('https://elevenlabs.io/docs/api-reference/text-to-speech/convert', '2026-12-14'),
     source('https://fal.ai/models/fal-ai/elevenlabs/tts/multilingual-v2', '2026-12-09'),
     source(
       'https://dev.pika.art/models/elevenlabs/eleven-multilingual-v2/text-to-speech',
@@ -1587,7 +1595,7 @@ defs['elevenlabs/multilingual-v2'] = {
     source('https://docs.dev.runwayml.com/guides/models/', '2026-12-09'),
   ],
   notices: [
-    'Documented Eleven Multilingual v2 schema across fal ($0.10/1k), Pika ($0.105/1k), and Runway ($0.20/1k; max 1,000 chars). Live execution and settled billing remain unverified.',
+    'Official ElevenLabs Eleven Multilingual v2 route ($0.08/1k; max 10,000 chars; standard preset voices, MP3, speed 0.7–1.2) is live-verified (2026-12-14); fal ($0.10/1k; max 5,000 chars), Pika ($0.105/1k; max 10,000 chars), and Runway ($0.20/1k; max 1,000 chars) remain documented.',
   ],
 };
 
@@ -1599,14 +1607,36 @@ defs['elevenlabs/turbo-v2.5'] = {
   defaults: { outputFormat: 'mp3' },
   capabilities: structuredClone(audioCapabilities),
   promptRequired: true,
-  promptMaximum: 5_000,
+  promptMaximum: 40_000,
   verification: 'documented',
   sources: [
+    source('https://elevenlabs.io/docs/overview/models', '2026-12-14'),
+    source('https://elevenlabs.io/docs/api-reference/text-to-speech/convert', '2026-12-14'),
     source('https://fal.ai/models/fal-ai/elevenlabs/tts/turbo-v2.5', '2026-12-09'),
     source('https://dev.pika.art/models/elevenlabs/eleven-turbo-v2-5/text-to-speech', '2026-12-09'),
   ],
   notices: [
-    'Documented Eleven Turbo v2.5 schema across fal ($0.05/1k) and Pika ($0.053/1k). Live execution and settled billing remain unverified.',
+    'Official ElevenLabs Eleven Turbo v2.5 route ($0.04/1k; max 40,000 chars; standard preset voices, MP3, speed 0.7–1.2) is live-verified (2026-12-14); fal ($0.05/1k; max 5,000 chars) and Pika ($0.053/1k; max 40,000 chars) remain documented.',
+  ],
+};
+
+defs['elevenlabs/flash-v2.5'] = {
+  modality: 'audio',
+  operations: ['text-to-speech'],
+  commonArguments: ['prompt', 'outputFormat'],
+  modelSpecificArguments: ['voice', 'speed'],
+  defaults: { outputFormat: 'mp3' },
+  capabilities: structuredClone(audioCapabilities),
+  promptRequired: true,
+  promptMaximum: 40_000,
+  verification: 'documented',
+  sources: [
+    source('https://elevenlabs.io/docs/overview/models', '2026-12-14'),
+    source('https://elevenlabs.io/docs/api-reference/text-to-speech/convert', '2026-12-14'),
+    source('https://elevenlabs.io/pricing/api', '2026-12-14'),
+  ],
+  notices: [
+    'Official ElevenLabs Eleven Flash v2.5 ultra-low-latency text-to-speech route ($0.04/1k; max 40,000 chars; standard preset voices, MP3, speed 0.7–1.2) is live-verified (2026-12-14).',
   ],
 };
 

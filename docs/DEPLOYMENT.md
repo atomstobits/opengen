@@ -42,7 +42,7 @@ node scripts/container-smoke.mjs
 | `OPENGEN_PROVIDER_EXECUTION_ENABLED`                  | API, Worker      | Optional non-secret boolean (`true` by default; `false` pauses new provider dispatch while retaining existing jobs and ledger holds).                                            |
 | `OPENGEN_EXECUTION_SCOPE`                             | API, Worker      | Defaults to `unrestricted`.                                                                                                                                                      |
 
-Provider credentials (`OPENAI_API_KEY`, `FAL_KEY`, `FAL_BILLING_KEY`, `ALIBABA_*`, `BYTEDANCE_*`, `KLING_*`, `BFL_API_KEY`, `MINIMAX_API_KEY`, `GOOGLE_API_KEY`, `XAI_API_KEY`, `PIKA_API_KEY`, `REPLICATE_API_TOKEN`, `RUNWAYML_API_SECRET`) stay server-side on API/worker only. Endpoint region, processing scope, and data residency are independent; set only credentials for the exact regional endpoints you intend to operate.
+Provider credentials (`OPENAI_API_KEY`, `FAL_KEY`, `FAL_BILLING_KEY`, `ALIBABA_*`, `BYTEDANCE_*`, `KLING_*`, `BFL_API_KEY`, `MINIMAX_API_KEY`, `GOOGLE_API_KEY`, `XAI_API_KEY`, `ELEVENLABS_API_KEY`, `PIKA_API_KEY`, `REPLICATE_API_TOKEN`, `RUNWAYML_API_SECRET`) stay server-side on API/worker only. Endpoint region, processing scope, and data residency are independent; set only credentials for the exact regional endpoints you intend to operate.
 
 ## Updating and rollbacks
 

@@ -679,10 +679,19 @@ describe('cheapest route highlight per model variant', () => {
   it('handles regional ties, variable per-resolution savings, and quality-tier partitioning truthfully', () => {
     const wan = getModel('alibaba/wan-3.0')!;
     const wanRoutes = catalog.routes.filter((route) => route.modelId === wan.id);
-    const wanEditHighlights = computeCheapestRouteHighlights(wanRoutes, wan, catalog, 'video-edit');
-    expect(wanEditHighlights.size).toBe(5);
-    expect(wanEditHighlights.has('alibaba/ap-southeast-1/wan-3.0')).toBe(false);
-    const frankfurt = wanEditHighlights.get('alibaba/eu-central-1/wan-3.0')!;
+    const alibabaWanRoutes = wanRoutes.filter((route) => route.adapter === 'alibaba');
+    for (const route of alibabaWanRoutes) {
+      expect(route.operations).toEqual(['text-to-video', 'image-to-video', 'reference-to-video']);
+    }
+    const wanRegionalHighlights = computeCheapestRouteHighlights(
+      alibabaWanRoutes,
+      wan,
+      catalog,
+      'text-to-video',
+    );
+    expect(wanRegionalHighlights.size).toBe(5);
+    expect(wanRegionalHighlights.has('alibaba/ap-southeast-1/wan-3.0')).toBe(false);
+    const frankfurt = wanRegionalHighlights.get('alibaba/eu-central-1/wan-3.0')!;
     expect(frankfurt).toMatchObject({
       savingsLabel: '17% off',
       maxPercentOff: 17,
@@ -693,7 +702,7 @@ describe('cheapest route highlight per model variant', () => {
     expect(frankfurt.comparisons).toHaveLength(3);
     expect(frankfurt.comparisons[0]).toMatchObject({
       resolution: '480p',
-      operations: ['video-edit'],
+      operations: ['text-to-video'],
       mostExpensiveLabels: ['Alibaba Cloud · Model Studio · SG'],
       tiedCheapestCount: 5,
     });
@@ -713,11 +722,15 @@ describe('cheapest route highlight per model variant', () => {
 
     const prime = getModel('alibaba/wan-3.0-prime')!;
     const primeRoutes = catalog.routes.filter((route) => route.modelId === prime.id);
+    const alibabaPrimeRoutes = primeRoutes.filter((route) => route.adapter === 'alibaba');
+    for (const route of alibabaPrimeRoutes) {
+      expect(route.operations).toEqual(['text-to-video', 'image-to-video', 'reference-to-video']);
+    }
     const primeFrankfurt = computeCheapestRouteHighlights(
-      primeRoutes,
+      alibabaPrimeRoutes,
       prime,
       catalog,
-      'video-edit',
+      'text-to-video',
     ).get('alibaba/eu-central-1/wan-3.0-prime')!;
     expect(primeFrankfurt).toMatchObject({
       minPercentOff: 6,
@@ -806,23 +819,28 @@ describe('cheapest route highlight per model variant', () => {
     ).toBe(true);
     expect(isDisplayedRateCheapest(allHighlights.get(routeB.id), displayedBAll)).toBe(true);
 
-    // Real catalog check on Wan 3.0: Frankfurt wins video-edit/extend, not its displayed All (text-to-video) rate.
-    const wan = getModel('alibaba/wan-3.0')!;
-    const wanRoutes = catalog.routes.filter((route) => route.modelId === wan.id);
-    const frankfurt = getRoute('alibaba/eu-central-1/wan-3.0')!;
-    const wanAll = computeCheapestRouteHighlights(wanRoutes, wan, catalog);
+    // Real catalog check on FLUX 3 Video: fal wins video-extend, not its displayed All (text-to-video) rate.
+    const fluxVideo = getModel('bfl/flux-3-video')!;
+    const fluxRoutes = catalog.routes.filter((route) => route.modelId === fluxVideo.id);
+    const falFlux = getRoute('fal-undisclosed/bfl-flux-3-video')!;
+    const fluxAll = computeCheapestRouteHighlights(fluxRoutes, fluxVideo, catalog);
     expect(
       isDisplayedRateCheapest(
-        wanAll.get(frankfurt.id),
-        resolveDisplayedRouteRate(frankfurt, '480p', 'video'),
+        fluxAll.get(falFlux.id),
+        resolveDisplayedRouteRate(falFlux, '720p', 'video'),
       ),
     ).toBe(false);
-    const wanEdit = computeCheapestRouteHighlights(wanRoutes, wan, catalog, 'video-edit');
+    const fluxExtend = computeCheapestRouteHighlights(
+      fluxRoutes,
+      fluxVideo,
+      catalog,
+      'video-extend',
+    );
     expect(
       isDisplayedRateCheapest(
-        wanEdit.get(frankfurt.id),
-        resolveDisplayedRouteRate(frankfurt, '480p', 'video', 'video-edit'),
-        'video-edit',
+        fluxExtend.get(falFlux.id),
+        resolveDisplayedRouteRate(falFlux, '720p', 'video', 'video-extend'),
+        'video-extend',
       ),
     ).toBe(true);
 

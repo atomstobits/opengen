@@ -21,7 +21,14 @@ import { isMiniMaxTtsModel } from './minimax-tts.js';
  * settle the customer immediately at the agreed frozen published tariff while leaving
  * `upstream_cost_micros = null` for independent supplier-invoice reconciliation.
  */
-export const OPAQUE_TARIFF_ADAPTERS = new Set(['runway', 'replicate', 'minimax', 'fal', 'bfl']);
+export const OPAQUE_TARIFF_ADAPTERS = new Set([
+  'runway',
+  'replicate',
+  'minimax',
+  'fal',
+  'bfl',
+  'elevenlabs',
+]);
 
 /**
  * Catalog provider adapters eligible for verified-delivery listed-price fallback when exact
@@ -32,6 +39,7 @@ export const LISTED_PRICE_FALLBACK_ADAPTERS = new Set([
   'alibaba',
   'bfl',
   'byteplus',
+  'elevenlabs',
   'fal',
   'google',
   'kling',

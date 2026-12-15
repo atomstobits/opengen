@@ -5,8 +5,8 @@ section: concepts
 order: 1
 title: Models, Variants, Schemas & Collections | OpenGen
 h1: Models & Catalog
-description: Discover 72 exact image, video, and audio model variants, 9 curated collections, effective JSON input schemas, and 232 regional routes across 12 providers.
-summary: OpenGen catalogs 72 exact image, video, and audio model variants across 46 series, 12 serving providers, and 232 regional routes. Every variant retains its exact execution identity without merging derivatives by name. Discover models via compact GET /v1/models summaries, curated collections, or single-call GET /v1/models/{provider}/{model} detail responses.
+description: Discover 73 exact image, video, and audio model variants, 9 curated collections, effective JSON input schemas, and 238 regional routes across 13 providers.
+summary: OpenGen catalogs 73 exact image, video, and audio model variants across 47 series, 13 serving providers, and 238 regional routes. Every variant retains its exact execution identity without merging derivatives by name. Discover models via compact GET /v1/models summaries, curated collections, or single-call GET /v1/models/{provider}/{model} detail responses.
 agentPrompt: |
   Discover and inspect exact OpenGen model contracts using {{ORIGIN}}/docs/models-and-catalog:
   1. Search compact model summaries via GET {{ORIGIN}}/v1/models (filters: q, modality, providerId, region, familyId, operation, inputRole, collection; omit expand=schemas unless bulk schemas are needed) or MCP find_models on {{ORIGIN}}/mcp/readonly.
@@ -14,7 +14,7 @@ agentPrompt: |
   3. Never substitute a derivative or sibling variant by marketing name, and never assume a documented route is live-verified — inspect route.status and call POST {{ORIGIN}}/v1/pricing/estimate before asking the user to confirm spend and submitting with an Idempotency-Key.
 keywords: [models, catalog, collections, schemas, routes, variants, input roles, operations]
 schemaType: TechArticle
-reviewedAt: 2026-12-11
+reviewedAt: 2026-12-14
 mcpTopic: models
 ---
 
@@ -22,10 +22,10 @@ mcpTopic: models
 
 OpenGen separates four concepts so execution choices stay explicit and auditable:
 
-- **Exact model variant (`modelId`)**: A fixed `<creator>/<variant>` execution identity (for example `openai/gpt-image-2`, `bytedance/seedance-2.5`, `alibaba/wan-3.0`, `alibaba/happy-wan`, `google/nano-banana-3`, `kling/kling-image-4.0`, or `minimax/h3-max`). OpenGen catalogs **72** exact variants (**8** published with `open-weights`, each retaining its own license). Derivatives and speed tiers (`Fast`, `Flash`, `Lite`, `Mini`, `Turbo`, `Prime`, `Klein`) are never merged by marketing name. Where equivalence is explicitly confirmed — such as `minimax/h3-max` served by MiniMax and fal — legacy aliases (`fal/h3-max`) resolve cleanly without merging distinct derivatives (`fal/h3-max-turbo`, `pika/h3-flex`).
-- **Model series**: A public grouping of closely related variants for browsing (46 series across 12 model providers — for example [GPT Image 2](/openai/gpt-image-2), [Seedance 2.5](/bytedance/seedance-2.5), [HappyWan](/alibaba/happy-wan), [Wan 3.0](/alibaba/wan-3.0), [Kling 4.0](/kling/kling-4.0), [Kling Image 4](/kling/kling-image-4), [Nano Banana 3](/google/nano-banana-3), [FLUX 3 Image](/bfl/flux-3-image), [MiniMax H3](/minimax/h3), [Eleven v4](/elevenlabs/eleven-v4), [MiniMax Speech 2.8](/minimax/speech-2.8), [Seed TTS 3.0](/bytedance/seed-tts-3.0), [Seed Audio 1.5](/bytedance/seed-audio-1.5), and [GPT-4o mini TTS](/openai/gpt-4o-mini-tts)).
-- **Regional deployment (`deploymentId`)**: A serving provider's specific API endpoint region and scope (22 deployments across 12 serving providers: Alibaba Cloud, Black Forest Labs, BytePlus, fal, Google, Kling AI, MiniMax, OpenAI, Pika, Replicate, Runway, and xAI).
-- **Regional route (`routeId`)**: One exact `modelId` served on one `deploymentId` with explicit supported operations, resolutions, durations, single-source pricing, privacy disclosure, and verification status (232 total routes: **32** `live-verified` with scoped `liveVerification` metadata and **200** `documented`).
+- **Exact model variant (`modelId`)**: A fixed `<creator>/<variant>` execution identity (for example `openai/gpt-image-2`, `bytedance/seedance-2.5`, `alibaba/wan-3.0`, `alibaba/happy-wan`, `google/nano-banana-3`, `kling/kling-image-4.0`, or `minimax/h3-max`). OpenGen catalogs **73** exact variants (**8** published with `open-weights`, each retaining its own license). Derivatives and speed tiers (`Fast`, `Flash`, `Lite`, `Mini`, `Turbo`, `Prime`, `Klein`) are never merged by marketing name. Where equivalence is explicitly confirmed — such as `minimax/h3-max` served by MiniMax and fal — legacy aliases (`fal/h3-max`) resolve cleanly without merging distinct derivatives (`fal/h3-max-turbo`, `pika/h3-flex`).
+- **Model series**: A public grouping of closely related variants for browsing (47 series across 12 model providers — for example [GPT Image 2](/openai/gpt-image-2), [Seedance 2.5](/bytedance/seedance-2.5), [HappyWan](/alibaba/happy-wan), [Wan 3.0](/alibaba/wan-3.0), [Kling 4.0](/kling/kling-4.0), [Kling Image 4](/kling/kling-image-4), [Nano Banana 3](/google/nano-banana-3), [FLUX 3 Image](/bfl/flux-3-image), [MiniMax H3](/minimax/h3), [Eleven v4](/elevenlabs/eleven-v4), [Eleven Flash v2.5](/elevenlabs/flash-v2.5), [MiniMax Speech 2.8](/minimax/speech-2.8), [Seed TTS 3.0](/bytedance/seed-tts-3.0), [Seed Audio 1.5](/bytedance/seed-audio-1.5), and [GPT-4o mini TTS](/openai/gpt-4o-mini-tts)).
+- **Regional deployment (`deploymentId`)**: A serving provider's specific API endpoint region and scope (23 deployments across 13 serving providers: Alibaba Cloud, Black Forest Labs, BytePlus, ElevenLabs, fal, Google, Kling AI, MiniMax, OpenAI, Pika, Replicate, Runway, and xAI).
+- **Regional route (`routeId`)**: One exact `modelId` served on one `deploymentId` with explicit supported operations, resolutions, durations, single-source pricing, privacy disclosure, and verification status (238 total routes: **38** `live-verified` with scoped `liveVerification` metadata and **200** `documented`).
 
 > [!IMPORTANT]
 > A `documented` catalog listing is **not** a claim of live execution availability or live-verified behavior on `{{ORIGIN}}`. Check `route.status`, `route.liveVerification`, and `POST /v1/pricing/estimate` (`selectedRouteId`, `candidates[].executable`, and `workspaceEligibility`) before submitting.
