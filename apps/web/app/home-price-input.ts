@@ -12,12 +12,18 @@ export interface SampleSettings {
   resolution?: string;
   duration?: number;
   characters?: number;
+  quality?: string;
 }
 
 export function homePriceInput(
   sample: GenerateInput['input'] & { prompt: string },
-  { resolution, duration, characters }: SampleSettings,
+  { resolution, duration, characters, quality }: SampleSettings,
 ) {
   if (characters) return { ...sample, prompt: narration.slice(0, characters) };
-  return { ...sample, ...(resolution ? { resolution } : {}), ...(duration ? { duration } : {}) };
+  return {
+    ...sample,
+    ...(resolution ? { resolution } : {}),
+    ...(duration ? { duration } : {}),
+    ...(quality ? { quality } : {}),
+  };
 }

@@ -595,7 +595,7 @@ export function buildModelConnectGuideFromPages(
     );
   } else {
     promptSteps.push(
-      `2. Treat series-page Pricing at a Glance starting rates as catalog list rates (not an executable quote for specific resolutions, durations, audio tiers, or regions); run a stateless dry-run estimate via POST ${originToken}/v1/pricing/estimate or MCP estimate_cost using the exact canonical payload, and never assume unknown prices are $0.`,
+      `2. Quick estimate uses sample settings. Pricing at a Glance shows published unit rates. Run a stateless dry-run estimate via POST ${originToken}/v1/pricing/estimate or MCP estimate_cost using the exact canonical payload, and never assume unknown prices are $0.`,
     );
   }
 

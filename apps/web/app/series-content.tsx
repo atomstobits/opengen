@@ -2,15 +2,17 @@
 
 import { useMemo, useState } from 'react';
 import { selectModelRoutes } from '@media-router/catalog/route-order';
-import type { Catalog, Model } from '@media-router/contracts';
-import { ProviderIcon } from './brand-icons';
+import { operationLabel, sortOperations } from '@media-router/contracts/route-helpers';
+import type { Catalog, Model, Operation } from '@media-router/contracts';
+import { PlaygroundLink, useSeriesQuote } from './series-quote';
+import styles from './series-quote.module.css';
+import { ProviderIcon, McpIcon } from './brand-icons';
 import { CopyForAgentButton } from './agent-copy-button';
 import { useSelectedVariantParam } from './series-query-sync';
 import {
   CopyButton,
   hasCompletionSamples,
   Icon,
-  PercentileControl,
   ProviderTable,
   useRouteMetrics,
   type LatencyPercentile,
@@ -45,7 +47,11 @@ export function SeriesProviders({
 }) {
   const validModelIds = useMemo(() => models.map((model) => model.id), [models]);
   const selectedVariant = useSelectedVariantParam(validModelIds, initialSelectedVariant);
+  const { quote, starts, choose } = useSeriesQuote();
   const metrics = useRouteMetrics();
+  const [filter, setFilter] = useState<Operation | 'all'>('all');
+  const [sort, setSort] = useState<'official' | 'name' | 'latency'>('official');
+  const operations = sortOperations(catalog.routes.flatMap((route) => route.operations));
   const [percentile, setPercentile] = useState<LatencyPercentile>('p50');
   const variants = models.map((model) => ({
     model,
@@ -58,19 +64,63 @@ export function SeriesProviders({
   return (
     <section className="series-providers" id="providers" aria-labelledby="providers-title">
       <div className="series-section-heading">
-        <div>
-          <span className="eyebrow">COMPARE SERVING ROUTES</span>
-          <h2 id="providers-title">Providers &amp; variants</h2>
+        <h2 id="providers-title">Provider pricing</h2>
+        <div className={styles.filters}>
+          {operations.length > 1 && (
+            <select
+              aria-label="Filter operations"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value as typeof filter)}
+            >
+              <option value="all">All operations</option>
+              {operations.map((op) => (
+                <option key={op} value={op}>
+                  {operationLabel(op)}
+                </option>
+              ))}
+            </select>
+          )}
+          {showCompletionControl && (
+            <select
+              aria-label="Completion percentile"
+              value={percentile}
+              onChange={(e) => setPercentile(e.target.value as LatencyPercentile)}
+            >
+              {['p50', 'p75', 'p90', 'p95', 'p99'].map((p) => (
+                <option key={p} value={p}>
+                  {p.toUpperCase()}
+                </option>
+              ))}
+            </select>
+          )}
+          <select
+            aria-label="Provider order"
+            value={sort}
+            onChange={(e) => setSort(e.target.value as typeof sort)}
+          >
+            <option value="official">Official first</option>
+            <option value="name">Name A–Z</option>
+            {showCompletionControl && (
+              <option value="latency">Fastest {percentile.toUpperCase()}</option>
+            )}
+          </select>
         </div>
-        {showCompletionControl && <PercentileControl value={percentile} onChange={setPercentile} />}
       </div>
       <p className="series-section-intro">
-        Every variant, regional deployment and feature-specific route is listed separately. Choose
-        an exact variant when generating; provider routing never substitutes another variant.
+        Prices in USD. Savings compare published rates for the same variant, operation, and
+        settings. Extra inputs can change the final cost.
       </p>
       <div className="variant-sections">
         {variants.map(({ model, routes }) => {
           const agentPrompt = agentPromptByModel[model.id];
+          const sample = quote?.model.id === model.id ? quote : starts.get(model.id);
+          const available =
+            filter === 'all' || routes.some((route) => route.operations.includes(filter));
+          const operation = filter !== 'all' && available ? filter : sample?.model.operation;
+          const providerCount = new Set(
+            routes.map((r) => catalog.deployments.find((d) => d.id === r.deploymentId)?.providerId),
+          ).size;
+          const label = sample?.model.name ?? model.name;
           return (
             <section
               key={model.id}
@@ -83,37 +133,79 @@ export function SeriesProviders({
             >
               <div className="variant-section-heading">
                 <div>
-                  <div className="variant-attribution">
-                    <span className="provider-icon-tile small" aria-hidden="true">
-                      <ProviderIcon
-                        providerId={model.id.split('/')[0] ?? ''}
-                        fallback={model.creator.slice(0, 1)}
-                        size={14}
-                      />
+                  <div className={styles.heading}>
+                    <h3>{label}</h3>
+                    <span>
+                      {providerCount} {providerCount === 1 ? 'provider' : 'providers'}
                     </span>
-                    <span>VARIANT BY {model.creator}</span>
-                    <span className="official-tag" title="Original author of this exact variant">
-                      Official
-                    </span>
-                    {selectedVariant === model.id && (
-                      <span className="selected-variant-label">SELECTED</span>
-                    )}
                   </div>
-                  <h2>{model.name}</h2>
                   <div className="variant-api-id">
                     <code>{model.id}</code>
                     <CopyButton text={model.id} label="Copy model ID" />
                   </div>
                 </div>
                 <div className="variant-section-actions">
-                  <CopyForAgentButton variant="banner" modelId={model.id} prompt={agentPrompt} />
-                  <a className="button button-outline" href={playgroundHref(model.id)}>
-                    Try this variant <Icon name="arrow" size={14} />
+                  <a
+                    className={styles.secondary}
+                    href="#connect"
+                    onClick={() => choose(model.id, operation)}
+                  >
+                    <McpIcon size={15} />
+                    MCP &amp; API
                   </a>
+                  {routes.length > 0 &&
+                    available &&
+                    (sample && operation === sample.model.operation ? (
+                      <PlaygroundLink quote={sample}>Try {label}</PlaygroundLink>
+                    ) : (
+                      <a
+                        className={styles.primary}
+                        href={playgroundHref(model.id, undefined, operation)}
+                      >
+                        Try {label} <Icon name="arrow" size={14} />
+                      </a>
+                    ))}
                 </div>
               </div>
               <p className="variant-description">{model.description}</p>
+              {available ? (
+                <ProviderTable
+                  key={filter}
+                  model={model}
+                  routes={routes}
+                  catalog={catalog}
+                  metrics={metrics}
+                  percentile={percentile}
+                  feature={filter}
+                  order={sort}
+                  tryHref={(routeId, operation) => playgroundHref(model.id, routeId, operation)}
+                />
+              ) : (
+                <p>
+                  No matching providers.{' '}
+                  <button className={styles.reset} onClick={() => setFilter('all')}>
+                    Show all operations
+                  </button>
+                </p>
+              )}
               <div className="variant-facts">
+                <div className="variant-attribution">
+                  <span className="provider-icon-tile small" aria-hidden="true">
+                    <ProviderIcon
+                      providerId={model.id.split('/')[0] ?? ''}
+                      fallback={model.creator.slice(0, 1)}
+                      size={14}
+                    />
+                  </span>
+                  <span>By {model.creator}</span>
+                  <span className="official-tag" title="Original author of this exact variant">
+                    Official
+                  </span>
+                  {selectedVariant === model.id && (
+                    <span className="selected-variant-label">SELECTED</span>
+                  )}
+                </div>
+                <CopyForAgentButton variant="table" modelId={model.id} prompt={agentPrompt} />
                 <span className={model.openness === 'open-weights' ? 'weight-tag' : 'hosting-tag'}>
                   {model.openness === 'open-weights' ? 'Open weights' : 'Hosted model'}
                 </span>
@@ -204,14 +296,6 @@ export function SeriesProviders({
                   </details>
                 );
               })()}
-              <ProviderTable
-                model={model}
-                routes={routes}
-                catalog={catalog}
-                metrics={metrics}
-                percentile={percentile}
-                tryHref={(routeId, operation) => playgroundHref(model.id, routeId, operation)}
-              />
             </section>
           );
         })}

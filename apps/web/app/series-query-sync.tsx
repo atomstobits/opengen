@@ -4,9 +4,6 @@ import { useEffect, useLayoutEffect, useState } from 'react';
 import { canonicalModelId, operationOrder } from '@media-router/contracts/route-helpers';
 import type { Operation } from '@media-router/contracts';
 import { buildLoginHref, useHeaderSession } from './header-session';
-import { playgroundHref } from './links';
-import { TryActionGroup } from './route-try-menu';
-import { Icon } from './ui';
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
@@ -66,72 +63,22 @@ export function useSelectedOperationParam(initialOperation?: Operation): Operati
   return selectedOperation;
 }
 
-export function SeriesHeroActions({
-  defaultModelId,
-  validModelIds,
-  defaultOperationByModel,
-  agentPromptByModel,
-  modelNamesById,
-  selectedVariant: initialVariant,
-}: {
-  defaultModelId: string;
-  validModelIds: readonly string[];
-  defaultOperationByModel: Readonly<Record<string, Operation>>;
-  agentPromptByModel: Readonly<Record<string, string>>;
-  modelNamesById?: Readonly<Record<string, string>>;
-  selectedVariant?: string;
-}) {
+export function SeriesSignup() {
   const headerSession = useHeaderSession();
   const checkingAuthority = Boolean(headerSession?.checkingAuthority);
   const signedIn = Boolean(headerSession?.session?.authenticated && !checkingAuthority);
   const showSignupIngress = !signedIn && !checkingAuthority;
   const oidcDisabled = Boolean(headerSession?.session && !headerSession.session.oidcEnabled);
   const apiKeyHref = oidcDisabled ? '/app/keys' : buildLoginHref({ returnTo: '/app/keys' });
-  const selectedVariant = useSelectedVariantParam(validModelIds, initialVariant);
-  const heroModelId = selectedVariant ?? defaultModelId;
-  const heroOperation = defaultOperationByModel[heroModelId];
-  const heroModelName = modelNamesById?.[heroModelId] ?? heroModelId.split('/')[1] ?? heroModelId;
-
+  if (!showSignupIngress) return null;
   return (
-    <div className="series-hero-conversion">
-      <div className="series-hero-actions">
-        {showSignupIngress && (
-          <a
-            className="button button-dark series-api-key-action"
-            href={apiKeyHref}
-            rel={apiKeyHref.startsWith('/auth/login') ? 'nofollow' : undefined}
-          >
-            <Icon name="key" size={14} />
-            <span>Get free API key</span>
-            <Icon name="arrow" size={14} />
-          </a>
-        )}
-        <TryActionGroup
-          alwaysVisible
-          layout="inline"
-          size="hero"
-          playgroundTone={showSignupIngress ? 'default' : 'primary'}
-          headerLabel="Try"
-          groupAriaLabel={`Try ${heroModelName}`}
-          modelId={heroModelId}
-          operation={heroOperation}
-          agentPrompt={agentPromptByModel[heroModelId]}
-          playgroundHref={playgroundHref(heroModelId)}
-          playgroundLabel="Playground"
-          playgroundAriaLabel="Open playground"
-        />
-        <a className="series-connect-anchor" href="#connect">
-          <Icon name="code" size={15} />
-          <span>Connect &amp; API</span>
-          <span aria-hidden="true">↓</span>
-        </a>
-      </div>
-      {showSignupIngress && (
-        <p className="series-hero-reassurance" data-testid="series-hero-reassurance">
-          Free account · 0% OpenGen markup · Pay as you go or free BYOK
-        </p>
-      )}
-    </div>
+    <a
+      href={apiKeyHref}
+      rel={apiKeyHref.startsWith('/auth/login') ? 'nofollow' : undefined}
+      data-testid="series-hero-reassurance"
+    >
+      Get free API key ↗
+    </a>
   );
 }
 

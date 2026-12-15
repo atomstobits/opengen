@@ -71,8 +71,18 @@ export interface HomeModel {
 // Only this projection crosses the server/client boundary. Do not ship the
 // planner, the full catalog, or operator credentials to the marketing page.
 export function homePriceModels(): HomeModel[] {
+  return buildSampleModels(featured, false);
+}
+
+// Model pages can afford the complete duration grid for one family. The
+// homepage keeps its smaller, curated grid across the whole catalog.
+export function seriesPriceModels(ids: readonly string[]): HomeModel[] {
+  return buildSampleModels(ids, true);
+}
+
+function buildSampleModels(ids: readonly string[], series: boolean) {
   const result: HomeModel[] = [];
-  for (const id of featured) {
+  for (const id of ids) {
     const model = catalog.models.find((m) => m.id === id);
     const href = seriesHref(id);
     if (!model || !href) continue;
@@ -116,9 +126,17 @@ export function homePriceModels(): HomeModel[] {
       }
     } else {
       const durations = new Set([defaults.duration, 5, 10, 15, capabilities.duration?.minimum]);
-      for (const resolution of new Set([defaults.resolution, ...capabilities.resolutions])) {
+      if (series && capabilities.duration) {
+        const { minimum, maximum } = capabilities.duration;
+        for (let i = Math.ceil(minimum); i <= maximum; i++) durations.add(i);
+      }
+      for (const resolution of new Set(
+        series ? capabilities.resolutions : [defaults.resolution, ...capabilities.resolutions],
+      )) {
         if (!resolution) continue;
-        if (!video) settings.push({ resolution });
+        if (!video && series && capabilities.quality?.length) {
+          for (const quality of capabilities.quality) settings.push({ resolution, quality });
+        } else if (!video) settings.push({ resolution });
         else
           for (const duration of durations) {
             if (
@@ -131,6 +149,16 @@ export function homePriceModels(): HomeModel[] {
           }
       }
     }
+    const executableRouteIds = catalog.routes
+      .filter(
+        (r) =>
+          r.modelId === id &&
+          r.status !== 'retired' &&
+          r.adapter !== null &&
+          r.operations.includes(operation),
+      )
+      .map((r) => r.id);
+    if (series && executableRouteIds.length === 0) continue;
     const presets: HomePreset[] = [];
     const rates: HomeRate[] = [];
     // Send rate metadata once per route and resolution, even for multiple text lengths.
@@ -138,7 +166,10 @@ export function homePriceModels(): HomeModel[] {
     for (const setting of settings) {
       const resolution = setting.resolution ?? '';
       const input = homePriceInput(sample, setting);
-      const plan = planGeneration({ modelId: id, operation, billing: 'managed', input });
+      const plan = planGeneration(
+        { modelId: id, operation, billing: 'managed', input },
+        { executableRouteIds },
+      );
       const quotes: HomePreset['quotes'] = [];
       for (const candidate of plan.candidates) {
         const route = routes.get(candidate.routeId);
@@ -147,12 +178,12 @@ export function homePriceModels(): HomeModel[] {
         // For variable-duration audio, compare published units. The planner's
         // conservative maximum is not a sample clip cost.
         const estimate =
-          route.adapter === null || candidate.estimatedCostMicros === null
+          !candidate.executable || candidate.estimatedCostMicros === null
             ? null
             : audio && unit === 'output-second'
               ? (display?.rate.usdMicros ?? null)
               : candidate.estimatedCostMicros;
-        const key = route.id + '|' + resolution;
+        const key = [route.id, resolution, setting.quality].join('|');
         const existing = indices.get(key);
         if (existing !== undefined) {
           quotes.push([existing, estimate]);
@@ -169,7 +200,10 @@ export function homePriceModels(): HomeModel[] {
           provider: candidate.providerId,
           label: region ? provider + ' · ' + region : provider,
           official: model.authorProviderIds.includes(candidate.providerId),
-          list: display?.rate.unit === unit ? display.rate.usdMicros : null,
+          list:
+            display?.rate.unit === unit && (!setting.quality || display.quality === setting.quality)
+              ? display.rate.usdMicros
+              : null,
           approximate: display?.approximate ?? false,
           source: source.url,
           checked: source.checkedAt,
@@ -181,9 +215,17 @@ export function homePriceModels(): HomeModel[] {
           Number(rates[b]!.official) - Number(rates[a]!.official),
       );
       // Keep catalog-only audio visible without offering execution.
-      if (quotes.some(([, estimate]) => estimate !== null) || (audio && quotes.length > 0))
+      if (
+        quotes.some(([, estimate]) => estimate !== null) ||
+        (!series && audio && quotes.length > 0)
+      )
         presets.push({ ...setting, quotes });
     }
+    if (series)
+      presets.sort(
+        (a, b) =>
+          (a.duration ?? 0) - (b.duration ?? 0) || (a.characters ?? 0) - (b.characters ?? 0),
+      );
     if (presets.length)
       result.push({
         id,

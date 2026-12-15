@@ -29,7 +29,9 @@ OpenGen represents every price, reservation, settlement, and balance as an exact
 
 ## Interpreting series-page Pricing at a Glance
 
-Every model series page (`/[provider]/[series]`, such as `/bytedance/seedance-2.5` or `/alibaba/wan-3.0`) and its Markdown twin (`/[provider]/[series].md` / `Accept: text/markdown`) includes an above-the-fold **Pricing at a Glance** prose lead and `Provider | Unit Price | Cost per 1,000 ... | Region` summary table derived strictly from `@media-router/catalog`:
+On a model series page, **Quick estimate** compares supported text-only samples with the catalog planner. The starting price includes the displayed duration, resolution, quality or text length. Speech billed by duration shows a per-second rate. Models that require input media may have no sample estimate. The largest percentage saving can apply to different settings from the lowest sample. Open the percentage to see the exact providers and published rates.
+
+The Markdown page (`/[provider]/[series].md` or `Accept: text/markdown`) summarizes published list rates in **Pricing at a Glance**. Its `Provider | Unit Price | Cost per 1,000 ... | Region` table uses the following rules.
 
 - **Starting list rate per provider**: Each provider row reports that provider's lowest published starting rate across active (non-retired) routes in the series, labeled with the exact variant and default resolution/quality tier it represents. Rates marked with `≈` are approximate or token-derived estimates; providers with unpriced or mixed-unit routes show `Unknown` (`—` for per-1,000 cost) rather than `$0`.
 - **Exact-unit per-1,000 column**: The per-1,000 column (`Cost per 1,000 images`, `Cost per 1,000 sec`, `Cost per 1,000 MP`, or `Cost per 1,000 (1M chars)`) is computed only when all priced variants in the series share a common billing unit and the provider row matches that unit; mixed-unit or unpriced rows fall back to `Cost per 1,000` with `—` and are never cross-unit sorted.

@@ -1,9 +1,4 @@
-import {
-  canonicalModelId,
-  sortOperations,
-  type Model,
-  type Operation,
-} from '@media-router/contracts';
+import { canonicalModelId, sortOperations, type Model } from '@media-router/contracts';
 import { getGenerationDefinition } from '@media-router/contracts/generation';
 import {
   buildModelConnectGuide,
@@ -30,8 +25,12 @@ import { PreviewModelPage } from '../../preview-model-page';
 import { Footer, Icon, SiteHeader, CopyButton } from '../../ui';
 import { SeriesConnectSection, type SeriesConnectVariantOption } from '../../series-connect';
 import { SeriesProviders, type VariantCapabilitySummary } from '../../series-content';
-import { SeriesHeroActions, SeriesWalkthroughCallout } from '../../series-query-sync';
+import { SeriesSignup, SeriesWalkthroughCallout } from '../../series-query-sync';
 import { buildSeriesPricingSummary } from '../../series-pricing-summary';
+import { SeriesExamples, countExamples } from '../../series-examples';
+import { cheapest, quoteLabel } from '../../series-estimates';
+import { seriesPriceModels } from '../../home-price-data';
+import { SeriesPricing, SeriesHighlights, QuickEstimate } from '../../series-quote';
 import { SeriesSidebar } from '../../series-sidebar';
 import {
   JsonLd,
@@ -182,19 +181,24 @@ export default async function ModelSeriesPage({ params }: Props) {
   const first = models[0]!;
   const connectGuidesByKey: Record<string, ModelConnectGuide> = {};
   const agentPromptByModel: Record<string, string> = {};
-  const defaultOperationByModel: Record<string, Operation> = {};
-  const modelNamesById: Record<string, string> = {};
+  const priceModels = seriesPriceModels(series.modelIds);
+  const compareResolution = priceModels[0]?.sample.resolution;
+  const fiveSecondQuotes = priceModels.flatMap((model) => {
+    const estimate = cheapest(
+      model,
+      model.presets.filter((p) => p.duration === 5 && p.resolution === compareResolution),
+    );
+    return estimate ? [estimate] : [];
+  });
   const connectVariants: SeriesConnectVariantOption[] = [];
 
   for (const model of models) {
-    modelNamesById[model.id] = model.name;
     const defaultGuide = buildModelConnectGuide({
       modelId: model.id,
       origin: '{{ORIGIN}}',
       catalog: seriesCatalog,
     });
     agentPromptByModel[model.id] = defaultGuide.agentPrompt;
-    defaultOperationByModel[model.id] = defaultGuide.operation;
     connectVariants.push({
       modelId: model.id,
       modelName: model.name,
@@ -233,7 +237,7 @@ export default async function ModelSeriesPage({ params }: Props) {
     <>
       <JsonLd data={seriesStructuredData(series)} />
       <SiteHeader active="catalog" />
-      <main className="series-page page-width" data-media={first.modality}>
+      <main className="series-page series-pricing page-width" data-media={first.modality}>
         <div className="page-breadcrumb">
           <a href="/models">Models</a>
           <span>/</span>
@@ -241,175 +245,147 @@ export default async function ModelSeriesPage({ params }: Props) {
           <span>/</span>
           <span>{series.name}</span>
         </div>
-        <header className="series-hero">
-          <div className="series-hero-copy">
-            <div className="hero-kicker">
-              <span className="status-dot" />
-              <a className="hero-kicker-provider" href={`/${modelProvider.id}`}>
-                <ProviderIcon
-                  providerId={modelProvider.id}
-                  fallback={modelProvider.name.slice(0, 1)}
-                  size={14}
-                />
-                <span>{modelProvider.name}</span>
-              </a>
-              <span>/</span> MODEL SERIES
-            </div>
-            <div className="provider-hero-heading">
-              <span className="provider-hero-mark series-hero-mark" aria-hidden="true">
-                <ProviderIcon
-                  providerId={modelProvider.id}
-                  fallback={modelProvider.name.slice(0, 1)}
-                  size={28}
-                />
-              </span>
-              <h1>
-                {series.name}{' '}
-                <span className="series-hero-title-suffix">API &amp; MCP Pricing</span>
-              </h1>
-            </div>
-            <div className="series-canonical-id">
-              <code>{series.id}</code>
-              <CopyButton text={series.id} label="Copy series ID" />
-              <span className="series-meta-sep" aria-hidden="true">
-                ·
-              </span>
-              <a
-                className="series-source-link"
-                href={first.source.url}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Original model <Icon name="external" size={13} />
-              </a>
-            </div>
-            <p>{series.description}</p>
-            <SeriesHeroActions
-              defaultModelId={first.id}
-              validModelIds={series.modelIds}
-              defaultOperationByModel={defaultOperationByModel}
-              agentPromptByModel={agentPromptByModel}
-              modelNamesById={modelNamesById}
-            />
-          </div>
-          <div className="provider-stats series-hero-stats">
-            <div className="series-hero-stats-grid">
-              <div>
-                <strong>{models.length}</strong>
-                <span>{models.length === 1 ? 'exact variant' : 'exact variants'}</span>
-              </div>
-              <div>
-                <strong>{servingProviderIds.length}</strong>
-                <span>serving providers</span>
-              </div>
-              <div>
-                <strong>{routes.length}</strong>
-                <span>regional routes</span>
-              </div>
-            </div>
-            {pricingSummary.lowest && (
-              <div className="series-hero-price-foot" data-testid="series-hero-price">
-                <span
-                  title={
-                    pricingSummary.lowest.unit === 'megapixel'
-                      ? `1 MP standard image equivalent (${pricingSummary.lowest.unitPriceLabel})`
-                      : undefined
-                  }
-                >
-                  From <strong>{pricingSummary.lowest.compactUnitPrice}</strong>
+        <SeriesPricing key={series.id} ids={series.modelIds} models={priceModels}>
+          <header className="series-hero">
+            <div className="series-hero-copy">
+              <div className="provider-hero-heading">
+                <span className="provider-hero-mark series-hero-mark" aria-hidden="true">
+                  <ProviderIcon
+                    providerId={modelProvider.id}
+                    fallback={modelProvider.name.slice(0, 1)}
+                    size={30}
+                  />
                 </span>
-                {pricingSummary.savings && pricingSummary.savings.maxPercentOff > 0 && (
-                  <span className="series-hero-spread">
-                    Up to {pricingSummary.savings.maxPercentOff}% spread
-                  </span>
-                )}
+                <h1>
+                  {series.name} <span className="sr-only">API &amp; MCP </span>Pricing
+                </h1>
               </div>
-            )}
-          </div>
-        </header>
-        <div className="series-layout">
-          <SeriesSidebar
-            routeCount={routes.length}
-            variants={models.map((model) => ({
-              id: model.id,
-              name: model.name,
-              creator: model.creator,
-              routeCount: routesByModel.get(model.id)?.length ?? 0,
-            }))}
-          />
-          <div className="series-main">
-            <SeriesProviders
-              catalog={seriesCatalog}
-              models={models}
-              capabilitiesByModel={capabilitiesByModel}
-              agentPromptByModel={agentPromptByModel}
+              <SeriesHighlights fallback={pricingSummary.lowest?.compactUnitPrice} />
+              <div className="series-meta">
+                <span>
+                  {models.length} {models.length === 1 ? 'variant' : 'variants'}
+                </span>
+                <span>
+                  {servingProviderIds.length}{' '}
+                  {servingProviderIds.length === 1 ? 'provider' : 'providers'}
+                </span>
+                <span>No subscription</span>
+                <a href={first.source.url} target="_blank" rel="noreferrer">
+                  Model source <Icon name="external" size={12} />
+                </a>
+                <SeriesSignup />
+              </div>
+            </div>
+            <QuickEstimate />
+          </header>
+          <div className="series-layout">
+            <SeriesSidebar
+              exampleCount={countExamples(series.modelIds)}
+              variants={models.map((model) => ({ id: model.id, name: model.name }))}
             />
-            <SeriesConnectSection
-              key={series.id}
-              seriesId={series.id}
-              initialModelId={first.id}
-              variants={connectVariants}
-              guidesByKey={connectGuidesByKey}
-              seriesGuideLinks={seriesGuideLinks}
-            />
-            <section className="series-about" id="about">
-              <span className="eyebrow">MODEL IDENTITY & EVIDENCE</span>
-              <h2>About {series.name} API access</h2>
-              <p>
-                This series belongs to <a href={`/${modelProvider.id}`}>{modelProvider.name}</a>.
-                Each variant keeps its own API model ID, author, license and provider routes. A
-                provider switch preserves the selected variant.
-              </p>
-              <h3>Which variants are included?</h3>
-              <p>
-                {models.map((model) => model.name).join(', ')}. Their exact model IDs, authors and
-                licenses are listed separately above.
-              </p>
-              <h3>Which providers are listed?</h3>
-              <p>
-                {servingProviderIds
-                  .flatMap((providerId) => {
-                    const provider = seriesCatalog.providers.find((item) => item.id === providerId);
-                    return provider ? [provider.name] : [];
-                  })
-                  .join(', ')}
-                . Every documented regional deployment has its own provider row; a listed offering
-                is not a claim that credentials are configured or that a live generation was tested.
-              </p>
-              <h3>How are prices and performance compared?</h3>
-              <p data-testid="series-about-pricing-summary">
-                {pricingSummary.proseSentences.join(' ')}
-              </p>
-              <p>
-                The table lists supported resolutions and shows available prices per video second or
-                image. The price details include the provider&apos;s billing terms and source.
-                Latency percentiles and technical success rates use this installation&apos;s
-                observations. Missing measurements remain unknown, and generation success is not
-                provider uptime.
-              </p>
-              <SeriesWalkthroughCallout
-                validModelIds={series.modelIds}
-                firstFrameModelIds={firstFrameModelIds}
+            <div className="series-main">
+              <SeriesProviders
+                catalog={seriesCatalog}
+                models={models}
+                capabilitiesByModel={capabilitiesByModel}
+                agentPromptByModel={agentPromptByModel}
               />
-              <div className="series-license-list">
-                {models.map((model) => (
-                  <div key={model.id}>
-                    <strong>{model.name}</strong>
-                    <span>{model.license}</span>
-                    <a href={model.source.url} target="_blank" rel="noreferrer">
-                      Source ↗
-                    </a>
-                  </div>
-                ))}
-              </div>
-              <p className="detail-note">
-                Latest catalog source check: {seriesReviewDate(series)}. Documented offerings are
-                not live-verification claims. Published prices retain their own units; missing
-                prices and measurements remain unknown.
-              </p>
-            </section>
+              <SeriesConnectSection
+                key={series.id}
+                seriesId={series.id}
+                variants={connectVariants}
+                guidesByKey={connectGuidesByKey}
+                seriesGuideLinks={seriesGuideLinks}
+              />
+              <SeriesExamples models={models} />
+              <section className="series-about" id="about">
+                <span className="eyebrow">MODEL IDENTITY & EVIDENCE</span>
+                <h2>About {series.name} MCP &amp; API access</h2>
+                <p>
+                  This series belongs to <a href={`/${modelProvider.id}`}>{modelProvider.name}</a>.
+                  Each variant keeps its own API model ID, author, license and provider routes. A
+                  provider switch preserves the selected variant.
+                </p>
+                <p>{series.description}</p>
+                <div className="series-canonical-id">
+                  <code>{series.id}</code>
+                  <CopyButton text={series.id} label="Copy series ID" />
+                </div>
+                <h3>Which variants are included?</h3>
+                <p>
+                  {models.map((model) => model.name).join(', ')}. Their exact model IDs, authors and
+                  licenses are listed separately above.
+                </p>
+                <h3>Which providers are listed?</h3>
+                <p>
+                  {servingProviderIds
+                    .flatMap((providerId) => {
+                      const provider = seriesCatalog.providers.find(
+                        (item) => item.id === providerId,
+                      );
+                      return provider ? [provider.name] : [];
+                    })
+                    .join(', ')}
+                  . Each regional deployment has its own provider row. Check the verification status
+                  and configured credentials before generating.
+                </p>
+                <h3>How much does {series.name} cost?</h3>
+                {priceModels.length > 0 && (
+                  <p>
+                    Quick estimates use the lowest supported text-only sample for each variant at
+                    the displayed settings.{' '}
+                    {first.modality === 'audio' &&
+                      'Audio billed by time shows a rate per output second.'}
+                    Savings compare published unit prices across providers for matching inputs.
+                    Final charges depend on usage.
+                  </p>
+                )}
+                {fiveSecondQuotes.length > 1 && (
+                  <>
+                    <h3>How much is a 5-second {compareResolution} clip?</h3>
+                    <p>
+                      For text to video at these settings, the lowest estimated prices are{' '}
+                      {fiveSecondQuotes
+                        .map((q) => q.model.name + ' at ' + quoteLabel(q) + ' via ' + q.rate.label)
+                        .join(', ')}
+                      .
+                    </p>
+                  </>
+                )}
+                <h3>How do published rates compare?</h3>
+                <p data-testid="series-about-pricing-summary">
+                  {pricingSummary.proseSentences.join(' ')}
+                </p>
+                <p>
+                  The table shows the supported settings and published billing units. The price
+                  details include the provider&apos;s billing terms and source. Latency percentiles
+                  and technical success rates use this installation&apos;s observations. Missing
+                  measurements remain unknown, and generation success is not provider uptime.
+                </p>
+                <SeriesWalkthroughCallout
+                  validModelIds={series.modelIds}
+                  firstFrameModelIds={firstFrameModelIds}
+                />
+                <div className="series-license-list">
+                  {models.map((model) => (
+                    <div key={model.id}>
+                      <strong>{model.name}</strong>
+                      <span>{model.license}</span>
+                      <a href={model.source.url} target="_blank" rel="noreferrer">
+                        Source ↗
+                      </a>
+                    </div>
+                  ))}
+                </div>
+                <p className="detail-note">
+                  Latest catalog source check: {seriesReviewDate(series)}. Documented offerings are
+                  not live-verification claims. Published prices retain their own units; missing
+                  prices and measurements remain unknown.
+                </p>
+              </section>
+            </div>
           </div>
-        </div>
+        </SeriesPricing>
       </main>
       <Footer />
     </>

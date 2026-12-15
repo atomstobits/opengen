@@ -9,22 +9,35 @@ export interface PlaygroundPromptPrefill {
   modelId: string;
   operation?: Operation;
   prompt: string;
-  settings?: { routeId: string; resolution?: string; duration?: number; audio?: boolean };
+  settings?: {
+    routeId: string;
+    resolution?: string;
+    duration?: number;
+    audio?: boolean;
+    quality?: string;
+  };
 }
 
 // Only these public sample controls may accompany a prompt. Never carry
 // routing overrides, credentials, references or money fields from storage.
 function sampleSettings(value: unknown): PlaygroundPromptPrefill['settings'] {
   if (!value || typeof value !== 'object') return;
-  const { routeId, resolution, duration, audio } = value as Record<string, unknown>;
+  const { routeId, resolution, duration, audio, quality } = value as Record<string, unknown>;
   if (typeof routeId !== 'string') return;
   if (resolution === undefined) return { routeId }; // Speech uses the prompt alone.
   if (typeof resolution !== 'string') return;
   return {
     routeId,
     resolution,
-    ...(typeof duration === 'number' && Number.isSafeInteger(duration) && duration > 0
+    ...(typeof duration === 'number' &&
+    Number.isFinite(duration) &&
+    duration > 0 &&
+    duration <= Number.MAX_SAFE_INTEGER
       ? { duration }
+      : {}),
+    ...(typeof quality === 'string' &&
+    ['auto', 'low', 'medium', 'high', 'xhigh', 'max'].includes(quality)
+      ? { quality }
       : {}),
     ...(typeof audio === 'boolean' ? { audio } : {}),
   };

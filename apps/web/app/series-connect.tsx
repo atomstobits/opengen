@@ -1,13 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
 import { operationLabel } from '@media-router/contracts/route-helpers';
 import type { Operation } from '@media-router/contracts';
 import type { ModelConnectDocLink, ModelConnectGuide } from '@media-router/docs';
 import { AgentPromptBox } from './docs/agent-prompt-box';
 import { CodeTabs } from './docs/code-tabs';
 import { buildLoginHref, useHeaderSession } from './header-session';
-import { useSelectedOperationParam, useSelectedVariantParam } from './series-query-sync';
+import { useSeriesQuote, EstimateRequests } from './series-quote';
 import { CopyButton, Icon } from './ui';
 import styles from './series-connect.module.css';
 
@@ -19,8 +18,6 @@ export interface SeriesConnectVariantOption {
 
 export interface SeriesConnectSectionProps {
   seriesId: string;
-  initialModelId: string;
-  initialOperation?: Operation;
   variants: readonly SeriesConnectVariantOption[];
   guidesByKey: Record<string, ModelConnectGuide>;
   seriesGuideLinks: readonly ModelConnectDocLink[];
@@ -32,15 +29,16 @@ function modelConnectKey(modelId: string, operation: Operation): string {
 
 export function SeriesConnectSection({
   seriesId,
-  initialModelId,
-  initialOperation,
   variants,
   guidesByKey,
   seriesGuideLinks,
 }: SeriesConnectSectionProps) {
-  const validModelIds = useMemo(() => variants.map((item) => item.modelId), [variants]);
-  const queryVariant = useSelectedVariantParam(validModelIds);
-  const queryOperation = useSelectedOperationParam(initialOperation);
+  const {
+    modelId: selectedModelId,
+    operation: selectedOperation,
+    choose,
+    quote,
+  } = useSeriesQuote();
   const headerSession = useHeaderSession();
   const checkingAuthority = Boolean(headerSession?.checkingAuthority);
   const signedIn = Boolean(headerSession?.session?.authenticated && !checkingAuthority);
@@ -48,81 +46,13 @@ export function SeriesConnectSection({
   const oidcDisabled = Boolean(headerSession?.session && !headerSession.session.oidcEnabled);
   const apiKeyHref = oidcDisabled ? '/app/keys' : buildLoginHref({ returnTo: '/app/keys' });
 
-  const initialVariant = variants.find((item) => item.modelId === initialModelId) ?? variants[0];
-  const defaultModelId = initialVariant?.modelId ?? initialModelId;
-  const defaultOperation =
-    initialOperation && initialVariant?.operations.includes(initialOperation)
-      ? initialOperation
-      : initialVariant?.operations[0];
-
-  const [selectedModelId, setSelectedModelId] = useState<string>(defaultModelId);
-  const [selectedOperation, setSelectedOperation] = useState<Operation | undefined>(
-    defaultOperation,
-  );
-  const selectedModelIdRef = useRef(selectedModelId);
-  selectedModelIdRef.current = selectedModelId;
-  const prevQueryRef = useRef<{
-    variant: string | undefined;
-    operation: Operation | undefined;
-  }>({ variant: undefined, operation: initialOperation });
-
-  useEffect(() => {
-    const prev = prevQueryRef.current;
-    const variantChanged = prev.variant !== queryVariant;
-    const operationChanged = prev.operation !== queryOperation;
-    prevQueryRef.current = { variant: queryVariant, operation: queryOperation };
-
-    if (!variantChanged && !operationChanged) return;
-
-    if (variantChanged) {
-      const targetModelId = queryVariant ?? defaultModelId;
-      const match = variants.find((item) => item.modelId === targetModelId) ?? variants[0];
-      if (!match) return;
-      const fallbackOperation =
-        match.modelId === defaultModelId &&
-        defaultOperation &&
-        match.operations.includes(defaultOperation)
-          ? defaultOperation
-          : match.operations[0];
-      setSelectedModelId(match.modelId);
-      setSelectedOperation((prevOp) => {
-        if (queryOperation && match.operations.includes(queryOperation)) {
-          return queryOperation;
-        }
-        if (operationChanged || queryVariant === undefined) {
-          return fallbackOperation;
-        }
-        return prevOp && match.operations.includes(prevOp) ? prevOp : match.operations[0];
-      });
-      return;
-    }
-
-    const current =
-      variants.find((item) => item.modelId === selectedModelIdRef.current) ?? variants[0];
-    if (!current) return;
-    if (queryOperation) {
-      if (current.operations.includes(queryOperation)) {
-        setSelectedOperation(queryOperation);
-      }
-      return;
-    }
-    // URL removed ?operation=; reset back to the default operation for the active variant.
-    setSelectedOperation(
-      current.modelId === defaultModelId &&
-        defaultOperation &&
-        current.operations.includes(defaultOperation)
-        ? defaultOperation
-        : current.operations[0],
-    );
-  }, [queryVariant, queryOperation, defaultModelId, defaultOperation, variants]);
-
   const activeVariant = variants.find((item) => item.modelId === selectedModelId) ?? variants[0];
   if (!activeVariant) return null;
 
   const activeOperation =
     selectedOperation && activeVariant.operations.includes(selectedOperation)
       ? selectedOperation
-      : activeVariant.operations[0]!;
+      : (quote?.model.operation ?? activeVariant.operations[0]!);
 
   const activeKey = modelConnectKey(activeVariant.modelId, activeOperation);
   const activeGuide = guidesByKey[activeKey] ?? Object.values(guidesByKey)[0];
@@ -142,15 +72,6 @@ export function SeriesConnectSection({
     ...otherDocLinks,
   ];
 
-  function handleSelectVariant(nextModelId: string) {
-    const nextVariant = variants.find((item) => item.modelId === nextModelId);
-    if (!nextVariant) return;
-    setSelectedModelId(nextModelId);
-    if (!selectedOperation || !nextVariant.operations.includes(selectedOperation)) {
-      setSelectedOperation(nextVariant.operations[0]);
-    }
-  }
-
   return (
     <section
       className={styles.section}
@@ -162,7 +83,7 @@ export function SeriesConnectSection({
     >
       <div className={styles.header}>
         <div className={styles.headingBlock}>
-          <span className="eyebrow">CONNECT &amp; AGENT INSTRUCTIONS</span>
+          <span className="eyebrow">MCP &amp; API</span>
           <h2 id="series-connect-heading" className={styles.title}>
             Connect to {activeGuide.modelName}
           </h2>
@@ -213,29 +134,20 @@ export function SeriesConnectSection({
       {(variants.length > 1 || activeVariant.operations.length > 1) && (
         <div className={styles.controls}>
           {variants.length > 1 && (
-            <div className={styles.controlGroup}>
+            <label className={styles.controlGroup}>
               <span className={styles.controlLabel}>Exact variant</span>
-              <div
-                className={styles.pillRow}
-                role="group"
-                aria-label="Select model variant for connection instructions"
+              <select
+                className={styles.selectorPill}
+                value={selectedModelId}
+                onChange={(e) => choose(e.target.value, activeOperation)}
               >
-                {variants.map((variant) => {
-                  const active = variant.modelId === activeVariant.modelId;
-                  return (
-                    <button
-                      key={variant.modelId}
-                      type="button"
-                      aria-pressed={active}
-                      className={`${styles.selectorPill} ${active ? styles.selectorPillActive : ''}`}
-                      onClick={() => handleSelectVariant(variant.modelId)}
-                    >
-                      <span>{variant.modelName}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+                {variants.map((v) => (
+                  <option key={v.modelId} value={v.modelId}>
+                    {v.modelName}
+                  </option>
+                ))}
+              </select>
+            </label>
           )}
           {activeVariant.operations.length > 1 && (
             <div className={styles.controlGroup}>
@@ -253,7 +165,7 @@ export function SeriesConnectSection({
                       type="button"
                       aria-pressed={active}
                       className={`${styles.selectorPill} ${active ? styles.selectorPillActive : ''}`}
-                      onClick={() => setSelectedOperation(op)}
+                      onClick={() => choose(activeVariant.modelId, op)}
                     >
                       <span>{operationLabel(op)}</span>
                       <span className={styles.selectorCode}>{op}</span>
@@ -275,6 +187,7 @@ export function SeriesConnectSection({
         </div>
       )}
 
+      <EstimateRequests operation={activeOperation} />
       <div className={styles.promptWrap}>
         <AgentPromptBox
           key={activeKey}
