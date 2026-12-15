@@ -623,17 +623,17 @@ test('cheapest route highlight shows xx% off vs highest priced route with hover 
   const bflFluxRow = flux.locator('tr[data-route-id="bfl-undisclosed/bfl-flux-3-video"]');
   const falFluxRow = flux.locator('tr[data-route-id="fal-undisclosed/bfl-flux-3-video"]');
   await expect(bflFluxRow.locator('.cheapest-trigger')).toContainText('Cheapest');
-  await expect(bflFluxRow.locator('.cheapest-trigger')).toContainText('Up to 17% off');
-  await expect(falFluxRow.locator('.cheapest-trigger')).toContainText('Cheapest');
-  await expect(falFluxRow.locator('.cheapest-trigger')).toContainText('19% off');
-  // Under All, fal displays its text-to-video rate while winning only video-extend (720p) -> not marked data-cheapest.
+  await expect(bflFluxRow.locator('.cheapest-trigger')).toContainText('Up to 49% off');
+  await expect(falFluxRow.locator('.cheapest-trigger')).toHaveCount(0);
   await expect(falFluxRow.locator('.price-details[data-cheapest="true"]')).toHaveCount(0);
-  await falFluxRow.locator('.cheapest-trigger').hover();
-  await expect(falFluxRow.locator('.cheapest-tooltip')).toBeVisible();
-  await expect(falFluxRow.locator('.cheapest-tooltip')).toContainText('Black Forest Labs');
+  await bflFluxRow.locator('.cheapest-trigger').hover();
+  await expect(bflFluxRow.locator('.cheapest-tooltip')).toBeVisible();
+  await expect(bflFluxRow.locator('.cheapest-tooltip')).toContainText('fal');
   await page.keyboard.press('Escape');
   await page.getByLabel('Filter operations').selectOption('video-extend');
-  await expect(falFluxRow.locator('.price-details[data-cheapest="true"]')).toHaveCount(1);
+  await expect(bflFluxRow.locator('.cheapest-trigger')).toContainText('49% off');
+  await expect(bflFluxRow.locator('.price-details[data-cheapest="true"]')).toHaveCount(1);
+  await expect(falFluxRow.locator('.price-details[data-cheapest="true"]')).toHaveCount(0);
   await page.getByLabel('Filter operations').selectOption('text-to-video');
   await expect(bflFluxRow.locator('.cheapest-trigger')).toContainText('Up to 17% off');
   await expect(falFluxRow.locator('.cheapest-trigger')).toHaveCount(0);

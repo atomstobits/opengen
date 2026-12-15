@@ -531,6 +531,94 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
     expect(falEmpty.summary.errorRoutes).toBe(1);
     expect(falEmpty.summary.verifiedRoutes).toBe(0);
     expect(falEmpty.findings[0]?.kind).toBe('parse-error');
+
+    // 7. Multi-operation fal & Pika token routes compare every operation endpoint separately
+    // so unchanged text-to-image prices can never mask image-edit drift.
+    const falNb21 = catalog.routes.find((r) => r.id === 'fal-undisclosed/google-nano-banana-2.1')!;
+    const falEditDrift = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [falNb21] },
+      providers: ['fal'],
+      fetchImpl: async (url) => {
+        const isEdit = String(url).endsWith('/edit');
+        const ov = isEdit
+          ? 'Text/thinking tokens (per 1M): $17.64 input, $88.23 output. Image tokens (per 1M): $17.64 input, $352.94 output.'
+          : 'Text/thinking tokens (per 1M): $1.764 input, $8.823 output. Image tokens (per 1M): $1.764 input, $35.294 output.';
+        const rsc = `{"pricingInfoOverride":${JSON.stringify(ov)},"deprecated":false,"removed":false}`;
+        return new Response(`<script>self.__next_f.push([1,${JSON.stringify(rsc)}])</script>`, {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        });
+      },
+    });
+    expect(falEditDrift.summary.driftedRoutes).toBe(1);
+    expect(falEditDrift.findings.every((f) => f.operation === 'image-edit')).toBe(true);
+    expect(falEditDrift.findings.length).toBeGreaterThanOrEqual(3);
+
+    const pikaNb21 = catalog.routes.find(
+      (r) => r.id === 'pika-undisclosed/google-nano-banana-2.1',
+    )!;
+    const pikaEditDrift = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [pikaNb21] },
+      providers: ['pika'],
+      fetchImpl: async () =>
+        Response.json({
+          apis: [
+            {
+              api_id: pikaNb21.upstreamEndpoints!['text-to-image'],
+              display_pricing: {
+                components: [
+                  {
+                    role: 'input',
+                    name: 'input',
+                    unit: { type: 'input_token', quantity: 1_000_000 },
+                    price_tiers: [{ micro_usd: 1_500_000 }],
+                  },
+                  {
+                    role: 'output',
+                    name: 'text_output',
+                    unit: { type: 'text_output_token', quantity: 1_000_000 },
+                    price_tiers: [{ micro_usd: 7_500_000 }],
+                  },
+                  {
+                    role: 'output',
+                    name: 'image_output',
+                    unit: { type: 'image_output_token', quantity: 1_000_000 },
+                    price_tiers: [{ micro_usd: 30_000_000 }],
+                  },
+                ],
+              },
+            },
+            {
+              api_id: pikaNb21.upstreamEndpoints!['image-edit'],
+              display_pricing: {
+                components: [
+                  {
+                    role: 'input',
+                    name: 'input',
+                    unit: { type: 'input_token', quantity: 1_000_000 },
+                    price_tiers: [{ micro_usd: 15_000_000 }],
+                  },
+                  {
+                    role: 'output',
+                    name: 'text_output',
+                    unit: { type: 'text_output_token', quantity: 1_000_000 },
+                    price_tiers: [{ micro_usd: 75_000_000 }],
+                  },
+                  {
+                    role: 'output',
+                    name: 'image_output',
+                    unit: { type: 'image_output_token', quantity: 1_000_000 },
+                    price_tiers: [{ micro_usd: 300_000_000 }],
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+    });
+    expect(pikaEditDrift.summary.driftedRoutes).toBe(1);
+    expect(pikaEditDrift.findings.every((f) => f.operation === 'image-edit')).toBe(true);
+    expect(pikaEditDrift.findings.length).toBe(3);
   });
 
   it('keeps fal FLUX 3 Klein non-square aspect ratios and explicit sizes consistent without over-flooring settlements', () => {

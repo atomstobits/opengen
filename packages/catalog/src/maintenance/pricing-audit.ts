@@ -2278,6 +2278,7 @@ function verifySummaryNumbersAgainstLive(
   sourceUrl: string,
   liveDollars: readonly number[],
   overrideExpectedDollars?: readonly number[],
+  operation?: Operation,
 ): { checked: number; findings: PricingAuditFinding[] } {
   const findings: PricingAuditFinding[] = [];
   const expected = overrideExpectedDollars ?? catalogSummaryDollarNumbers(route);
@@ -2290,6 +2291,7 @@ function verifySummaryNumbersAgainstLive(
         providerId,
         routeId: route.id,
         modelId: route.modelId,
+        ...(operation ? { operation } : {}),
         kind: 'token-rate-drift',
         severity: 'drift',
         catalogValue: `$${usd}`,
@@ -2305,6 +2307,65 @@ function verifySummaryNumbersAgainstLive(
     }
   }
   return { checked, findings };
+}
+
+function isVideoInputTokenComponent(component: string): boolean {
+  return component === 'video:with-video' || component.endsWith(':with-video');
+}
+
+function isImageInputTokenComponent(component: string): boolean {
+  return component === 'image_input' || component === 'cached_image_input';
+}
+
+function isTokenComponentResolutionSupported(
+  supportedResolutions: ReadonlySet<string>,
+  component: string,
+): boolean {
+  const videoTierMatch = component.match(/^video:(480p|720p|1080p|4k):/);
+  if (videoTierMatch?.[1] && supportedResolutions.size > 0) {
+    return supportedResolutions.has(videoTierMatch[1]);
+  }
+  return true;
+}
+
+function selectTokenComponentsForEndpoint(
+  route: Route,
+  operation: Operation | undefined,
+  expectedComponents: ReadonlyArray<{ component: string; usdPerMillion: number; label: string }>,
+  liveComponents: Record<string, number>,
+  hasOperationOverride: boolean,
+): Array<{ component: string; usdPerMillion: number; label: string }> {
+  if (hasOperationOverride || !operation) return [...expectedComponents];
+  const hasVideoInputOp = route.operations.some(
+    (op) => op === 'reference-to-video' || op === 'video-edit' || op === 'video-extend',
+  );
+  const hasImageEditOp = route.operations.includes('image-edit');
+  const epResolutions = new Set(
+    routeResolutionsForOperation(route, operation).map((res) => normalizeTierKey(res)),
+  );
+  return expectedComponents.filter((ec) => {
+    // Only defer video-input surcharge components on non-video-input ops when absent from that op's endpoint
+    if (
+      isVideoInputTokenComponent(ec.component) &&
+      (operation === 'text-to-video' || operation === 'image-to-video') &&
+      hasVideoInputOp &&
+      liveComponents[ec.component] === undefined &&
+      liveComponents['video_with_input'] === undefined
+    ) {
+      return false;
+    }
+    // Only defer image-input components on text-to-image when absent from that op's endpoint and image-edit exists
+    if (
+      isImageInputTokenComponent(ec.component) &&
+      operation === 'text-to-image' &&
+      hasImageEditOp &&
+      liveComponents[ec.component] === undefined
+    ) {
+      return false;
+    }
+    // Skip resolution-specific video token components outside this operation's supported resolutions
+    return isTokenComponentResolutionSupported(epResolutions, ec.component);
+  });
 }
 
 function falEndpointUrlsForRoute(route: Route): Array<{ operation?: Operation; url: string }> {
@@ -3082,8 +3143,11 @@ export async function auditCatalogPricing(
         const endpoints = route.upstreamEndpoints
           ? Object.entries(route.upstreamEndpoints)
           : [[route.operations[0] ?? 'default', route.upstreamModelId] as const];
-        const pooledTokenComponents: Record<string, number> = {};
-        let hasTokenEndpoints = false;
+        const routeBaseTokenComponents = parseCatalogTokenComponentRates(
+          route.publishedPricing?.summary ?? '',
+        );
+        const verifiedPikaRouteTokenComponents = new Set<string>();
+        let checkedSharedPikaTokenEndpoint = false;
 
         for (const [op, apiId] of endpoints) {
           if (!apiId) continue;
@@ -3111,23 +3175,41 @@ export async function auditCatalogPricing(
           } else if (Object.keys(live.tokenRatesPerMillionUsd).length > 0) {
             const opSummary =
               route.operationCapabilities?.[op as Operation]?.publishedPricing?.summary;
-            if (opSummary) {
-              const expectedOpComponents = parseCatalogTokenComponentRates(opSummary);
-              if (expectedOpComponents.length > 0) {
-                const cmp = compareComponentTokenRates(
-                  route,
-                  providerId,
-                  url,
-                  expectedOpComponents,
-                  live.tokenRatesPerMillionUsd,
-                  op as Operation,
-                );
-                checkedRates += cmp.checked;
-                findings.push(...cmp.findings);
-              }
+            const hasOpOverride = Boolean(opSummary);
+            const expectedBase = opSummary
+              ? parseCatalogTokenComponentRates(opSummary)
+              : routeBaseTokenComponents;
+            const expectedForEp = selectTokenComponentsForEndpoint(
+              route,
+              op as Operation,
+              expectedBase,
+              live.tokenRatesPerMillionUsd,
+              hasOpOverride,
+            );
+            if (expectedForEp.length === 0) {
+              recordError(
+                url,
+                'parse-error',
+                `Could not parse expected token components from catalog summary for ${route.id} (${op}).`,
+                op as Operation,
+              );
             } else {
-              hasTokenEndpoints = true;
-              Object.assign(pooledTokenComponents, live.tokenRatesPerMillionUsd);
+              if (!hasOpOverride) checkedSharedPikaTokenEndpoint = true;
+              const cmp = compareComponentTokenRates(
+                route,
+                providerId,
+                url,
+                expectedForEp,
+                live.tokenRatesPerMillionUsd,
+                op as Operation,
+              );
+              checkedRates += cmp.checked;
+              findings.push(...cmp.findings);
+              for (const ec of expectedForEp) {
+                if (live.tokenRatesPerMillionUsd[ec.component] !== undefined) {
+                  verifiedPikaRouteTokenComponents.add(ec.component);
+                }
+              }
             }
           } else {
             recordError(
@@ -3139,25 +3221,30 @@ export async function auditCatalogPricing(
           }
         }
 
-        if (hasTokenEndpoints) {
-          const baseSummary = route.publishedPricing?.summary ?? '';
-          const expectedComponents = parseCatalogTokenComponentRates(baseSummary);
-          if (expectedComponents.length === 0) {
-            recordError(
-              url,
-              'parse-error',
-              `Could not parse expected token components from catalog summary for ${route.id}.`,
-            );
-          } else {
-            const cmp = compareComponentTokenRates(
-              route,
-              providerId,
-              url,
-              expectedComponents,
-              pooledTokenComponents,
-            );
-            checkedRates += cmp.checked;
-            findings.push(...cmp.findings);
+        // Ensure every shared route-level token component (including deferred with-video / image_input)
+        // was verified by at least one endpoint on this route.
+        if (checkedSharedPikaTokenEndpoint) {
+          const routeResolutions = new Set(
+            route.operations.flatMap((op) =>
+              routeResolutionsForOperation(route, op).map((res) => normalizeTierKey(res)),
+            ),
+          );
+          for (const ec of routeBaseTokenComponents) {
+            if (!isTokenComponentResolutionSupported(routeResolutions, ec.component)) continue;
+            if (!verifiedPikaRouteTokenComponents.has(ec.component)) {
+              findings.push({
+                providerId,
+                routeId: route.id,
+                modelId: route.modelId,
+                kind: 'parse-error',
+                severity: 'error',
+                tier: ec.label,
+                catalogValue: `$${ec.usdPerMillion}/1M`,
+                liveValue: '(missing)',
+                sourceUrl: url,
+                message: `Missing live Pika token rate for component "${ec.label}" (${ec.component}) across all endpoints.`,
+              });
+            }
           }
         }
       }
@@ -3305,9 +3392,11 @@ export async function auditCatalogPricing(
         }
       }
     } else if (providerId === 'fal') {
-      const pooledFalTokenComponents: Record<string, number> = {};
-      const pooledFalTokenRatesPerMillion: number[] = [];
-      let needsUnifiedFalTokenCheck = false;
+      const routeBaseTokenComponents = parseCatalogTokenComponentRates(
+        route.publishedPricing?.summary ?? '',
+      );
+      const verifiedFalRouteTokenComponents = new Set<string>();
+      let checkedSharedFalTokenEndpoint = false;
       let falPrimaryTokenUrl = '';
 
       for (const ep of falEndpointUrlsForRoute(route)) {
@@ -3452,52 +3541,64 @@ export async function auditCatalogPricing(
             }
           }
         } else if (extracted.denominatedTokenRates.length > 0) {
-          for (const tr of extracted.denominatedTokenRates) {
-            pooledFalTokenRatesPerMillion.push(tr.usdPerMillion);
-            if (pooledFalTokenComponents[tr.component] === undefined) {
-              pooledFalTokenComponents[tr.component] = tr.usdPerMillion;
-            }
-          }
+          // Compare EVERY fal token endpoint separately against its effective operation pricing
+          // so drift on one operation (e.g. /edit) can never be masked by unchanged generation prices.
           if (!falPrimaryTokenUrl) falPrimaryTokenUrl = ep.url;
-          if (opPublished) {
-            const expectedComponents = parseCatalogTokenComponentRates(opPublished.summary);
-            if (expectedComponents.length > 0) {
-              const allExplicitMatched = expectedComponents.every(
-                (ec) => extracted.tokenRatesPerMillionUsd[ec.component] !== undefined,
-              );
-              if (allExplicitMatched) {
-                const cmp = compareComponentTokenRates(
-                  route,
-                  providerId,
-                  ep.url,
-                  expectedComponents,
-                  extracted.tokenRatesPerMillionUsd,
-                  ep.operation,
-                );
-                checkedRates += cmp.checked;
-                findings.push(...cmp.findings);
-              } else {
-                const livePerM = extracted.denominatedTokenRates.map((r) => r.usdPerMillion);
-                const cmp = verifySummaryNumbersAgainstLive(
-                  route,
-                  providerId,
-                  ep.url,
-                  livePerM,
-                  expectedComponents.map((ec) => ec.usdPerMillion),
-                );
-                checkedRates += cmp.checked;
-                findings.push(...cmp.findings);
-              }
-            } else {
-              recordError(
+          const hasOpOverride = Boolean(opPublished);
+          const expectedBase = opPublished
+            ? parseCatalogTokenComponentRates(opPublished.summary)
+            : routeBaseTokenComponents;
+          const expectedForEp = selectTokenComponentsForEndpoint(
+            route,
+            ep.operation,
+            expectedBase,
+            extracted.tokenRatesPerMillionUsd,
+            hasOpOverride,
+          );
+          if (expectedForEp.length === 0) {
+            recordError(
+              ep.url,
+              'parse-error',
+              `Could not parse expected token rates from catalog summary for ${route.id}${ep.operation ? ` (${ep.operation})` : ''}.`,
+              ep.operation,
+            );
+          } else {
+            if (!hasOpOverride) checkedSharedFalTokenEndpoint = true;
+            const allExplicitMatched = expectedForEp.every(
+              (ec) => extracted.tokenRatesPerMillionUsd[ec.component] !== undefined,
+            );
+            if (allExplicitMatched) {
+              const cmp = compareComponentTokenRates(
+                route,
+                providerId,
                 ep.url,
-                'parse-error',
-                `Could not parse expected token rates from operation summary for ${route.id} (${ep.operation}).`,
+                expectedForEp,
+                extracted.tokenRatesPerMillionUsd,
                 ep.operation,
               );
+              checkedRates += cmp.checked;
+              findings.push(...cmp.findings);
+              for (const ec of expectedForEp) {
+                verifiedFalRouteTokenComponents.add(ec.component);
+              }
+            } else {
+              const livePerM = extracted.denominatedTokenRates.map((r) => r.usdPerMillion);
+              const cmp = verifySummaryNumbersAgainstLive(
+                route,
+                providerId,
+                ep.url,
+                livePerM,
+                expectedForEp.map((ec) => ec.usdPerMillion),
+                ep.operation,
+              );
+              checkedRates += cmp.checked;
+              findings.push(...cmp.findings);
+              for (const ec of expectedForEp) {
+                if (livePerM.some((v) => approxEqualUsd(ec.usdPerMillion, v))) {
+                  verifiedFalRouteTokenComponents.add(ec.component);
+                }
+              }
             }
-          } else {
-            needsUnifiedFalTokenCheck = true;
           }
         } else {
           // HTTP 200 without recognizable inline RSC pricing data must NOT mark a priced route verified.
@@ -3510,40 +3611,29 @@ export async function auditCatalogPricing(
         }
       }
 
-      if (needsUnifiedFalTokenCheck && pooledFalTokenRatesPerMillion.length > 0) {
-        const expectedComponents = parseCatalogTokenComponentRates(
-          route.publishedPricing?.summary ?? '',
+      // Ensure every shared route-level token component (including deferred video-input / image-input
+      // surcharges) was verified by at least one endpoint on this route.
+      if (checkedSharedFalTokenEndpoint) {
+        const routeResolutions = new Set(
+          route.operations.flatMap((op) =>
+            routeResolutionsForOperation(route, op).map((res) => normalizeTierKey(res)),
+          ),
         );
-        if (expectedComponents.length === 0) {
-          recordError(
-            falPrimaryTokenUrl,
-            'parse-error',
-            `Could not parse expected token components from catalog summary for ${route.id}.`,
-          );
-        } else {
-          const allExplicitMatched = expectedComponents.every(
-            (ec) => pooledFalTokenComponents[ec.component] !== undefined,
-          );
-          if (allExplicitMatched) {
-            const cmp = compareComponentTokenRates(
-              route,
+        for (const ec of routeBaseTokenComponents) {
+          if (!isTokenComponentResolutionSupported(routeResolutions, ec.component)) continue;
+          if (!verifiedFalRouteTokenComponents.has(ec.component)) {
+            findings.push({
               providerId,
-              falPrimaryTokenUrl,
-              expectedComponents,
-              pooledFalTokenComponents,
-            );
-            checkedRates += cmp.checked;
-            findings.push(...cmp.findings);
-          } else {
-            const cmp = verifySummaryNumbersAgainstLive(
-              route,
-              providerId,
-              falPrimaryTokenUrl,
-              pooledFalTokenRatesPerMillion,
-              expectedComponents.map((ec) => ec.usdPerMillion),
-            );
-            checkedRates += cmp.checked;
-            findings.push(...cmp.findings);
+              routeId: route.id,
+              modelId: route.modelId,
+              kind: 'parse-error',
+              severity: 'error',
+              tier: ec.label,
+              catalogValue: `$${ec.usdPerMillion}/1M`,
+              liveValue: '(missing)',
+              sourceUrl: falPrimaryTokenUrl || route.pricingSource.url,
+              message: `Missing live fal token rate for component "${ec.label}" (${ec.component}) across all endpoints.`,
+            });
           }
         }
       }
