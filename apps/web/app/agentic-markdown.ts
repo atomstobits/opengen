@@ -89,7 +89,13 @@ const NATIVE_APP_ROUTER_MD_ROUTES = new Set<string>([
 ]);
 
 /** Dedicated `/docs/*` static segments that must never be matched as generic `/docs/[slug]` pages. */
-const RESERVED_DOC_SLUGS = new Set<string>(['api', 'clients', 'guides', 'llms.txt']);
+const RESERVED_DOC_SLUGS = new Set<string>([
+  'api',
+  'clients',
+  'guides',
+  'llms.txt',
+  'search-index.json',
+]);
 
 export const KNOWN_STATIC_WEB_ROUTES = new Set<string>([
   '/',
@@ -114,6 +120,7 @@ export const KNOWN_STATIC_WEB_ROUTES = new Set<string>([
   '/docs/clients',
   '/docs/clients.md',
   '/docs/llms.txt',
+  '/docs/search-index.json',
   ...(webEdition.features.feedback ? ['/feedback'] : []),
   '/health',
   '/llms-full.txt',
