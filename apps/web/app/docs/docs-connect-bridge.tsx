@@ -265,16 +265,17 @@ export function DocsConnectBridge({
   const [codeCopied, setCodeCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
-  const latestCodeRef = useRef(activeCode);
+  const activeCopyKey = `${selectedSlug}\0${activeCode}`;
+  const latestCopyKeyRef = useRef(activeCopyKey);
 
   useEffect(() => {
-    latestCodeRef.current = activeCode;
+    latestCopyKeyRef.current = activeCopyKey;
     setCodeCopied(false);
     if (copyTimerRef.current) {
       clearTimeout(copyTimerRef.current);
       copyTimerRef.current = null;
     }
-  }, [activeCode]);
+  }, [activeCopyKey]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -286,6 +287,7 @@ export function DocsConnectBridge({
 
   const handleCodeBoxClick = useCallback(async () => {
     const copiedCode = activeCode;
+    const copiedKey = activeCopyKey;
     if (!copiedCode) return;
     if (typeof window !== 'undefined' && window.getSelection()?.toString()) return;
     try {
@@ -296,7 +298,7 @@ export function DocsConnectBridge({
         copy_kind: activeClient ? 'snippet' : 'agent_prompt',
         signed_in: signedIn,
       });
-      if (!mountedRef.current || latestCodeRef.current !== copiedCode) return;
+      if (!mountedRef.current || latestCopyKeyRef.current !== copiedKey) return;
       setCodeCopied(true);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       copyTimerRef.current = setTimeout(() => {
@@ -306,7 +308,7 @@ export function DocsConnectBridge({
     } catch {
       /* Clipboard API unavailable; users can still select text manually. */
     }
-  }, [activeClient, activeCode, selectedSlug, signedIn, variant]);
+  }, [activeClient, activeCode, activeCopyKey, selectedSlug, signedIn, variant]);
 
   function selectTab(nextSlug: string) {
     setSelectedSlug(nextSlug);

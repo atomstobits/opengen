@@ -126,7 +126,7 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
 
     expect(bridgeTsx).toContain('styles.copyablePre');
     expect(bridgeTsx).toContain('window.getSelection()?.toString()');
-    expect(bridgeTsx).toContain('latestCodeRef.current !== copiedCode');
+    expect(bridgeTsx).toContain('latestCopyKeyRef.current !== copiedKey');
     expect(bridgeTsx).toContain("data-copied={codeCopied ? 'true' : 'false'}");
     expect(bridgeTsx).toContain('copiedExternal={codeCopied}');
     expect(bridgeCss).toMatch(/\.copyablePre\s*\{[^}]*cursor:\s*copy;/s);
