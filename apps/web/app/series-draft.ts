@@ -58,7 +58,8 @@ export function useSeriesDraft(
   estimate: Estimate | undefined,
 ) {
   const [edits, setEdits] = useState<Record<string, string>>({});
-  const id = guide?.modelId + '::' + guide?.operation;
+  const id =
+    (guide?.modelId ?? estimate?.model.id) + '::' + (guide?.operation ?? estimate?.model.operation);
   const sample = useMemo(
     () => (estimate ? requestFor(estimate) : guide?.sampleRequest),
     [estimate, guide],

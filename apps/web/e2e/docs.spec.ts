@@ -813,15 +813,12 @@ test('guide example updates the price, MCP and API requests and Playground toget
   const curl = await page.evaluate(() => navigator.clipboard.readText());
   expect(curl).toContain('Idempotency-Key: ' + idempotencyKey);
   expect(JSON.parse(curl.split("<<'JSON'\n")[1]!.split('\nJSON')[0]!)).toEqual(request);
-  for (const label of ['Open in Playground', 'Edit prompt & settings']) {
-    const url = new URL(
-      (await guide.getByRole('link', { name: label }).getAttribute('href'))!,
-      page.url(),
-    );
-    expect(url.searchParams.get('route')).toBe(route);
-    expect(url.searchParams.get('sample')).toContain('720p:5');
-    expect(url.searchParams.get('operation')).toBe('text-to-video');
-  }
+  await expect(guide.getByRole('link', { name: 'Edit prompt & settings' })).toHaveCount(0);
+  const link = guide.getByRole('link', { name: 'Open in Playground' });
+  const url = new URL((await link.getAttribute('href'))!, page.url());
+  expect(url.searchParams.get('route')).toBe(route);
+  expect(url.searchParams.get('sample')).toContain('720p:5');
+  expect(url.searchParams.get('operation')).toBe('text-to-video');
   await guide.getByRole('combobox', { name: 'Model', exact: true }).click();
   await guide.getByRole('option', { name: 'MiniMax H3 Max', exact: true }).click();
   await expect(guide.locator('pre')).toHaveCount(0);
@@ -876,4 +873,111 @@ test('MCP directory filters tools, connects arguments to the API and restores a 
   await page.goBack();
   await expect(panel).toHaveAttribute('id', 'estimate_cost');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('an inline guide edit updates the exact request and opens a private Playground draft', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: baseURL! });
+  const edits: string[] = [];
+  const submitted: string[] = [];
+  await page.route('**/v1/generations', (r) => {
+    submitted.push(r.request().method());
+    return r.abort();
+  });
+  await page.route('**/v1/pricing/estimate', (r) => {
+    const { modelId, operation, routeId, input } = r.request().postDataJSON();
+    edits.push(input.prompt);
+    const rejected = input.prompt === 'bad route';
+    return r.fulfill({
+      json: {
+        estimateOnly: true,
+        modelId,
+        operation,
+        selectedRouteId: rejected ? null : routeId,
+        recommendedMaxCostMicros: rejected ? null : 465000,
+        candidates: [{ routeId, executable: !rejected, estimatedCostMicros: 423000, issues: [] }],
+      },
+    });
+  });
+  await page.goto('/docs/guides/text-to-video');
+  const guide = page.getByRole('region', { name: 'Choose an exact model' });
+  const field = guide.getByRole('textbox', { name: 'Prompt', exact: true });
+  const mcp = guide.getByRole('button', { name: 'Copy MCP prompt', exact: true });
+  const api = guide.getByRole('button', { name: 'Copy cURL', exact: true });
+  const initial = await field.inputValue();
+  await field.fill('bad route');
+  await expect(mcp).toBeDisabled();
+  await expect(guide).toContainText('No estimate');
+  await expect(api).toBeDisabled();
+  await guide.getByRole('button', { name: 'Reset sample' }).click();
+  await expect(field).toHaveValue(initial);
+  const text = 'An observatory dome opens to reveal the northern lights.';
+  await field.fill(text);
+  await expect(guide).toContainText('$0.423');
+  await expect(guide).toContainText('$0.465');
+  await guide
+    .getByRole('combobox', { name: 'Settings', exact: true })
+    .selectOption({ label: '720p · 5s' });
+  await expect(field).toHaveValue(text);
+  await mcp.click();
+  const prompt = await page.evaluate(() => navigator.clipboard.readText());
+  const { idempotencyKey, ...body } = JSON.parse(prompt.split('\n\n')[1]!).arguments;
+  expect(body).toMatchObject({
+    input: { prompt: text, resolution: '720p', duration: 5 },
+    maxCostMicros: 465000,
+  });
+  await api.click();
+  const curl = await page.evaluate(() => navigator.clipboard.readText());
+  expect(curl).toContain('Idempotency-Key: ' + idempotencyKey);
+  expect(JSON.parse(curl.split("<<'JSON'\n")[1]!.split('\nJSON')[0]!)).toEqual(body);
+  await expect(guide.locator('pre[data-og-private]')).toContainText(text);
+  await guide.getByRole('button', { name: 'Open in Playground' }).click();
+  await page.waitForURL('**/playground?**');
+  await expect(page.getByLabel('Prompt', { exact: true })).toHaveValue(text);
+  await expect(page.getByLabel('Provider route', { exact: true })).toHaveValue(body.routeId);
+  await expect(page.getByRole('combobox', { name: 'Duration', exact: true })).toHaveValue('5');
+  await expect(page.getByRole('combobox', { name: 'Resolution', exact: true })).toHaveValue('720p');
+  expect(page.url()).not.toContain('observatory');
+  expect(page.url()).not.toContain('#guide-');
+  expect(
+    await page.evaluate(() => sessionStorage.getItem('opengen.playground.v1:guide-text')),
+  ).toBeNull();
+  expect(submitted).toEqual([]);
+  expect(edits).toContain(text);
+});
+test('speech guides retain the edited text per model and use its own character count', async ({
+  page,
+}) => {
+  await page.route('**/v1/pricing/estimate', (r) => {
+    const { modelId, operation, routeId } = r.request().postDataJSON();
+    return r.fulfill({
+      json: {
+        estimateOnly: true,
+        modelId,
+        operation,
+        selectedRouteId: routeId,
+        recommendedMaxCostMicros: 9000,
+        candidates: [{ routeId, executable: true, estimatedCostMicros: 7500, issues: [] }],
+      },
+    });
+  });
+  await page.goto('/docs/guides/text-to-speech');
+  const guide = page.getByRole('region', { name: 'Choose an exact model' });
+  const field = guide.getByRole('textbox', { name: 'Speech text' });
+  const model = guide.getByRole('combobox', { name: 'Model', exact: true });
+  await field.fill('Hello!');
+  await expect(guide).toContainText('6 characters');
+  await expect(guide).toContainText('$0.0075');
+  await expect(guide.getByRole('combobox', { name: 'Text length' })).toHaveCount(0);
+  await model.click();
+  await guide.getByRole('option', { name: 'Eleven v4 Turbo', exact: true }).click();
+  await expect(field).not.toHaveValue('Hello!');
+  await model.click();
+  await guide.getByRole('option', { name: 'Eleven v4', exact: true }).click();
+  await expect(field).toHaveValue('Hello!');
+  await field.fill('  ');
+  await expect(guide.getByRole('button', { name: 'Copy cURL', exact: true })).toBeDisabled();
 });
