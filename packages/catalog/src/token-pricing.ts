@@ -1899,11 +1899,9 @@ function atlasCloudMiniMaxImageBoundedQuote(
   const args = input.input;
   const count = args.count ?? 1;
   if (!Number.isInteger(count) || count < 1 || count > 10) return null;
-  if (args.outputFormat && !['png', 'jpeg', 'webp'].includes(args.outputFormat)) return null;
-  if (
-    args.outputCompression !== undefined &&
-    (args.outputFormat === undefined || args.outputFormat === 'png')
-  ) {
+  const outputFormat = args.outputFormat ?? 'jpeg';
+  if (!['png', 'jpeg', 'webp'].includes(outputFormat)) return null;
+  if (args.outputCompression !== undefined && outputFormat === 'png') {
     return null;
   }
   const refImages = (args.references ?? []).filter((r) => r.type === 'image').length;

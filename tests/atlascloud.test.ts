@@ -1123,6 +1123,53 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
         devRoute,
       ),
     ).toContainEqual(expect.objectContaining({ code: 'invalid_value', field: 'input.size' }));
+
+    // Omitted outputFormat defaults to JPEG on Atlas Cloud MiniMax H3 Image, so outputCompression
+    // without outputFormat must retain managed-billing parity while explicit png+outputCompression is rejected.
+    for (const route of [
+      stdRoute,
+      findRoute('atlascloud-undisclosed/minimax-h3-image-highspeed'),
+      devRoute,
+    ]) {
+      const compressedDefaultReq = parseGenerationRequest({
+        modelId: route.modelId,
+        operation: 'text-to-image',
+        routeId: route.id,
+        billing: 'managed',
+        input: { prompt: 'Studio ceramic cup', outputCompression: 80 },
+      });
+      expect(validateRouteInput(compressedDefaultReq, route)).toEqual([]);
+      const compressedPlan = planGeneration(compressedDefaultReq, {
+        executableRouteIds: [route.id],
+      });
+      expect(compressedPlan.selectedRouteId).toBe(route.id);
+      expect(compressedPlan.reservationMicros).toBeGreaterThan(0);
+      await adapter.submit(
+        makeContext(route.id, 'text-to-image', {
+          prompt: 'Studio ceramic cup',
+          outputCompression: 80,
+        }),
+      );
+      expect(captured.at(-1)).toMatchObject({
+        output_format: 'jpeg',
+        output_compression: 80,
+      });
+
+      const pngCompressedReq = parseGenerationRequest({
+        modelId: route.modelId,
+        operation: 'text-to-image',
+        routeId: route.id,
+        billing: 'managed',
+        input: { prompt: 'Studio ceramic cup', outputFormat: 'png', outputCompression: 80 },
+      });
+      expect(validateRouteInput(pngCompressedReq, route)).toContainEqual(
+        expect.objectContaining({
+          code: 'incompatible_combination',
+          field: 'input.outputCompression',
+        }),
+      );
+      expect(boundedManagedRouteQuote(route, pngCompressedReq)).toBeNull();
+    }
   });
 
   it('settles Seed Audio 1.5 against delivered duration across Atlas Cloud, BytePlus, and fal (never 6-minute ceiling)', () => {

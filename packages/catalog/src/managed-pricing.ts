@@ -2691,6 +2691,9 @@ function atlasCloudManagedQuote(
   // 10. MiniMax H3 Image Developer (flat per-image by operation)
   if (isDev && route.modelId === 'minimax/h3-image') {
     if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
+    const outputFormat = args.outputFormat ?? 'jpeg';
+    if (!['png', 'jpeg', 'webp'].includes(outputFormat)) return null;
+    if (args.outputCompression !== undefined && outputFormat === 'png') return null;
     const resolvedSize = resolveAtlasCloudMiniMaxImageSize(args, input.operation, true);
     if (!resolvedSize.ok) return null;
     const rate = findRate(route, args.resolution ?? '1K', 'image', input.operation);

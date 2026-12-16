@@ -2436,6 +2436,15 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
         args.promptExpansion === false ||
         args.promptExpansion === 'none' ||
         args.promptExpansion === 'disabled';
+      if (args.outputCompression !== undefined && args.outputFormat === 'png') {
+        issues.push({
+          code: 'incompatible_combination',
+          field: 'input.outputCompression',
+          message:
+            'Atlas Cloud MiniMax H3 Image outputCompression applies only to jpeg (default) or webp outputs, not png.',
+          received: args.outputFormat,
+        });
+      }
       if (args.size && isDev && (args.size.width % 32 !== 0 || args.size.height % 32 !== 0)) {
         issues.push({
           code: 'invalid_value',
