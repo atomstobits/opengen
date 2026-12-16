@@ -1695,7 +1695,7 @@ export function Playground({
     ) : undefined;
 
   return (
-    <>
+    <div className={styles.workspaceShell}>
       {authorityPending && (
         <p className={styles.authorityStatus} role="status">
           Checking your authorized workspace…
@@ -2645,6 +2645,6 @@ export function Playground({
           />
         </div>
       </div>
-    </>
+    </div>
   );
 }

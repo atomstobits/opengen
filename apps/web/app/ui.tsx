@@ -1,6 +1,14 @@
 'use client';
 
-import { Suspense, useEffect, useId, useRef, useState, type ComponentProps } from 'react';
+import {
+  Suspense,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ComponentProps,
+  type MouseEvent,
+} from 'react';
 import { createPortal } from 'react-dom';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -13,6 +21,7 @@ import { usePublicOrigin } from './public-origin';
 import {
   buildLoginHref,
   formatRemainingUsd,
+  notifyBillingFocusTopUp,
   playgroundLocationEvent,
   safeReturnToPath,
   useHeaderSession,
@@ -402,6 +411,20 @@ export function SiteHeader({
     balanceAriaLabel = 'Checking remaining credit. Open billing';
   }
 
+  const handleBillingLinkClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    setAccountOpen(false);
+    closeMobileNav();
+    if (pathname === '/billing' && billingHref.startsWith('/billing')) {
+      event.preventDefault();
+      notifyBillingFocusTopUp();
+      const topUpInput = document.getElementById('personal-top-up-amount');
+      if (topUpInput instanceof HTMLElement) {
+        topUpInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        topUpInput.focus();
+      }
+    }
+  };
+
   const closeMobileNav = () => {
     if (mobileNavRef.current) mobileNavRef.current.open = false;
   };
@@ -597,6 +620,7 @@ export function SiteHeader({
                     data-testid="header-balance"
                     title={balanceTitle}
                     aria-label={balanceAriaLabel}
+                    onClick={handleBillingLinkClick}
                   >
                     <span className="header-balance-readout">
                       <span className="header-balance-icon" aria-hidden="true">
@@ -697,7 +721,7 @@ export function SiteHeader({
                             className="button button-dark button-sm header-menu-topup"
                             href={billingHref}
                             role="menuitem"
-                            onClick={() => setAccountOpen(false)}
+                            onClick={handleBillingLinkClick}
                           >
                             <Icon name="plus" size={13} />
                             <span>Add credit</span>

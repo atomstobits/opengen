@@ -861,6 +861,7 @@ export function PlaygroundPricing({
     : null;
 
   const matchRoutePromotion = webEditionClient.useRoutePromotionMatcher?.();
+  const promotionsPending = webEditionClient.usePromotionsPending?.() ?? false;
   const RoutePromotionBadge = webEditionClient.RoutePromotionBadge;
   const costSummary = computePlaygroundCostSummary({
     modelId: model.id,
@@ -911,7 +912,8 @@ export function PlaygroundPricing({
       ? applyWebPromotionDiscountMicros(costSummary.estimatedCostMicros, activePromotion)
       : costSummary.estimatedCostMicros;
   const effectiveCreditNotice =
-    creditNotice?.kind === 'zero-balance' && activePromotion?.coversFullCost
+    creditNotice?.kind === 'zero-balance' &&
+    (activePromotion?.coversFullCost || (promotionsPending && Boolean(activePromoTarget)))
       ? undefined
       : creditNotice;
 
@@ -1036,69 +1038,10 @@ export function PlaygroundPricing({
           {error}
         </p>
       )}
-      {effectiveCreditNotice && (
-        <div
-          className={styles.creditCallout}
-          data-testid="playground-credit-callout"
-          aria-live="polite"
-        >
-          <p>
-            <strong>
-              {effectiveCreditNotice.kind === 'insufficient-balance'
-                ? 'Insufficient workspace credit.'
-                : '$0.00 available credit.'}
-            </strong>{' '}
-            {effectiveCreditNotice.kind === 'insufficient-balance'
-              ? resolvedBillingHref
-                ? 'Top up your workspace credit, then try generating again.'
-                : 'Add workspace credit on your gateway or switch Pay with to BYOK, then try generating again.'
-              : resolvedBillingHref
-                ? effectiveCreditNotice.showByokOption
-                  ? 'Add prepaid credit or switch Pay with to your provider account.'
-                  : 'Add prepaid credit to generate with OpenGen.'
-                : effectiveCreditNotice.showByokOption
-                  ? 'Switch Pay with to your provider account (BYOK) or fund workspace credit on your gateway.'
-                  : 'Connect a provider key (BYOK) or fund workspace credit on your gateway.'}
-          </p>
-          {resolvedBillingHref ? (
-            <a className={styles.creditAction} href={resolvedBillingHref}>
-              Add workspace credit →
-            </a>
-          ) : (
-            <a className={styles.creditAction} href="/app/providers">
-              Configure provider keys (BYOK) →
-            </a>
-          )}
-        </div>
-      )}
-      {signInNotice && (
-        <div className={styles.signInCallout} data-testid="playground-signin-callout">
-          <p>
-            {signInNotice.billingEnabled ? (
-              <>
-                <strong>Pay as you go.</strong> Cheapest official &amp; aggregator routes
-                {startingRateLabel ? ` from ${startingRateLabel}` : ''}.{' '}
-                {signInNotice.hasDraft
-                  ? 'Your current draft is saved through sign-in.'
-                  : 'Your prompt and settings stay saved through sign-in.'}
-              </>
-            ) : (
-              <>
-                <strong>0% markup on official routes.</strong>{' '}
-                {signInNotice.hasDraft
-                  ? 'Your current draft is saved through sign-in.'
-                  : 'Your prompt and settings stay saved through sign-in.'}
-              </>
-            )}
-          </p>
-        </div>
-      )}
       <div className={styles.actionDock}>
-        {(!signInNotice || error) && (
-          <p className={styles.desktopStatus} role="status" aria-atomic="true">
-            {error ? 'Review the request error above.' : readiness}
-          </p>
-        )}
+        <p className={styles.desktopStatus} role="status" aria-atomic="true">
+          {error ? 'Review the request error above.' : readiness}
+        </p>
         <p className={styles.mobileStatus} role="status" aria-atomic="true">
           {error ? 'Review the request error above.' : mobileStatus}
         </p>
@@ -1221,6 +1164,63 @@ export function PlaygroundPricing({
           </a>
         </nav>
       </div>
+      {effectiveCreditNotice && (
+        <div
+          className={styles.creditCallout}
+          data-testid="playground-credit-callout"
+          aria-live="polite"
+        >
+          <p>
+            <strong>
+              {effectiveCreditNotice.kind === 'insufficient-balance'
+                ? 'Insufficient workspace credit.'
+                : '$0.00 available credit.'}
+            </strong>{' '}
+            {effectiveCreditNotice.kind === 'insufficient-balance'
+              ? resolvedBillingHref
+                ? 'Top up your workspace credit, then try generating again.'
+                : 'Add workspace credit on your gateway or switch Pay with to BYOK, then try generating again.'
+              : resolvedBillingHref
+                ? effectiveCreditNotice.showByokOption
+                  ? 'Add prepaid credit or switch Pay with to your provider account.'
+                  : 'Add prepaid credit to generate with OpenGen.'
+                : effectiveCreditNotice.showByokOption
+                  ? 'Switch Pay with to your provider account (BYOK) or fund workspace credit on your gateway.'
+                  : 'Connect a provider key (BYOK) or fund workspace credit on your gateway.'}
+          </p>
+          {resolvedBillingHref ? (
+            <a className={styles.creditAction} href={resolvedBillingHref}>
+              Add workspace credit →
+            </a>
+          ) : (
+            <a className={styles.creditAction} href="/app/providers">
+              Configure provider keys (BYOK) →
+            </a>
+          )}
+        </div>
+      )}
+      {signInNotice && (
+        <div className={styles.signInCallout} data-testid="playground-signin-callout">
+          <p>
+            {signInNotice.billingEnabled ? (
+              <>
+                <strong>Pay as you go.</strong> Cheapest official &amp; aggregator routes
+                {startingRateLabel ? ` from ${startingRateLabel}` : ''}.{' '}
+                {signInNotice.hasDraft
+                  ? 'Your current draft is saved through sign-in.'
+                  : 'Your prompt and settings stay saved through sign-in.'}
+              </>
+            ) : (
+              <>
+                <strong>0% markup on official routes.</strong>{' '}
+                {signInNotice.hasDraft
+                  ? 'Your current draft is saved through sign-in.'
+                  : 'Your prompt and settings stay saved through sign-in.'}
+              </>
+            )}
+          </p>
+        </div>
+      )}
     </section>
   );
 }
