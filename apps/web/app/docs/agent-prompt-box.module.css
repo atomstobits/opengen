@@ -69,6 +69,20 @@
   max-width: 100%;
 }
 
+.promptCopyable {
+  cursor: copy;
+  border-radius: 6px;
+  transition: background-color 0.14s ease;
+}
+
+.promptCopyable:hover {
+  background: rgba(246, 243, 236, 0.04);
+}
+
+.promptCopyable[data-copied='true'] {
+  background: rgba(230, 245, 152, 0.08);
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;

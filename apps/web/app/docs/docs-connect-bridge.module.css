@@ -217,6 +217,20 @@
   padding: 4px 0;
 }
 
+.copyablePre {
+  cursor: copy;
+  border-radius: 6px;
+  transition: background-color 0.14s ease;
+}
+
+.copyablePre:hover {
+  background: rgba(246, 243, 236, 0.04);
+}
+
+.copyablePre[data-copied='true'] {
+  background: rgba(230, 245, 152, 0.08);
+}
+
 .clientHint {
   margin: 0;
   font-size: 13px;

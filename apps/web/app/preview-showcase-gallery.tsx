@@ -80,6 +80,40 @@ function PromptAndInputsPanel({
 }) {
   const inputs = clip.inputs ?? [];
   const hasRef = inputs.length > 0;
+  const [promptCopied, setPromptCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setPromptCopied(false);
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  }, [clip.slug, clip.prompt]);
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    },
+    [],
+  );
+
+  const handlePromptBoxClick = useCallback(async () => {
+    if (!clip.prompt) return;
+    if (typeof window !== 'undefined' && window.getSelection()?.toString()) return;
+    try {
+      await navigator.clipboard.writeText(clip.prompt);
+      setPromptCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setPromptCopied(false);
+        copyTimerRef.current = null;
+      }, 1800);
+    } catch {
+      /* Clipboard API unavailable; users can still select text manually. */
+    }
+  }, [clip.prompt]);
+
   return (
     <div className={`${styles.promptDrawer} ${hasRef ? styles.promptDrawerWithRef : ''}`}>
       <div>
@@ -89,10 +123,19 @@ function PromptAndInputsPanel({
               ? `Source Prompt (${clip.promptLanguage === 'zh' ? 'Chinese' : clip.promptLanguage === 'en' ? 'English' : 'Verbatim'})`
               : 'Source Prompt'}
           </span>
-          {clip.prompt && <CopyButton text={clip.prompt} label="Copy prompt" />}
+          {clip.prompt && (
+            <CopyButton text={clip.prompt} label="Copy prompt" copiedExternal={promptCopied} />
+          )}
         </div>
         {clip.prompt ? (
-          <pre className={styles.promptBody}>{clip.prompt}</pre>
+          <pre
+            className={`${styles.promptBody} ${styles.promptBodyCopyable}`}
+            data-copied={promptCopied ? 'true' : 'false'}
+            title={promptCopied ? 'Copied prompt' : 'Click to copy prompt'}
+            onClick={() => void handlePromptBoxClick()}
+          >
+            {clip.prompt}
+          </pre>
         ) : (
           <p className={styles.promptBody}>
             Creator did not publish a text prompt for this showcase clip. Use the 480p Draft ↔ 1080p

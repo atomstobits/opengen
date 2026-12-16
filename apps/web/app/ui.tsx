@@ -259,6 +259,7 @@ export function CopyButton({
   onCopyStart,
   prefix,
   copiedLabel = 'Copied',
+  copiedExternal = false,
   disabled,
 }: {
   text: string;
@@ -268,10 +269,12 @@ export function CopyButton({
   onCopyStart?: () => void;
   prefix?: React.ReactNode;
   copiedLabel?: string;
+  copiedExternal?: boolean;
   disabled?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
+  const isCopied = copied || copiedExternal;
   async function copy() {
     onCopyStart?.();
     try {
@@ -293,8 +296,8 @@ export function CopyButton({
       title={failed ? 'Select and copy the text manually' : label}
     >
       {prefix}
-      <Icon name={copied ? 'check' : 'copy'} size={15} />
-      <span aria-live="polite">{failed ? 'Select text' : copied ? copiedLabel : label}</span>
+      <Icon name={isCopied ? 'check' : 'copy'} size={15} />
+      <span aria-live="polite">{isCopied ? copiedLabel : failed ? 'Select text' : label}</span>
     </button>
   );
 }
