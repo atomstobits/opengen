@@ -370,7 +370,7 @@ export function resolveCompareCheapestVsFastest({
         available: true,
         mode: 'fastest',
         label: 'Compare Cheapest vs. Fastest ↗',
-        title: `Open ${cheapestCandidate.routeId} (cheapest) vs. ${fastestDistinct.routeId} (fastest measured ${Math.round(fastestDistinct.p50CompletionMs)}ms p50) in side-by-side comparison.`,
+        title: `Compare the cheapest route with the fastest measured route (${Math.round(fastestDistinct.p50CompletionMs)}ms p50).`,
         href: buildCompareHref(cheapestCandidate.routeId, fastestDistinct.routeId, settingsSummary),
         cheapestRouteId: cheapestCandidate.routeId,
         fastestRouteId: fastestDistinct.routeId,

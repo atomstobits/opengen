@@ -5,7 +5,7 @@ import { catalog } from '@media-router/catalog';
 import { keyScopes as permissionScopes, type RoutingPolicy } from '@media-router/contracts';
 import { AppLink, Icon } from '../ui';
 import { notifyBrowserSessionChanged } from '../gateway-access';
-import { formatDisclosedRegion, isDisclosedRegion } from '../route-identity';
+import { formatDisclosedRegion, formatRegionList, isDisclosedRegion } from '../route-identity';
 import { readApiJson, ApiResponseError } from './api-response';
 import {
   hasWorkspaceAuthority,
@@ -862,10 +862,9 @@ function ApiKeysInner({
                       }))
                   ).map((profile) => {
                     const hasGov = govPolicies.some((g) => g.id === profile.id);
-                    const regionsLabel =
-                      profile.policy.endpointRegions
-                        ?.map((r) => formatDisclosedRegion(r) ?? r)
-                        .join(', ') ?? 'Any region';
+                    const regionsLabel = profile.policy.endpointRegions
+                      ? formatRegionList(profile.policy.endpointRegions)
+                      : 'Any region';
                     return (
                       <tr key={profile.id}>
                         <td>

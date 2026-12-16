@@ -269,7 +269,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       badgeLabel: 'Verified preview',
       notes:
-        'Verified OpenGen preview generated via fal-undisclosed/kling-kling-4.0-flash (2026-12-07) using explicit lens focal length and rig speed.',
+        'Verified OpenGen preview generated via fal (2026-12-07) using explicit lens focal length and rig speed.',
     },
     'alibaba/happy-horse-1.1:text-to-video': {
       title: 'Locked-off sunlit atelier window breeze',
@@ -487,7 +487,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       badgeLabel: 'Verified preview',
       notes:
-        'Verified OpenGen preview generated via minimax-undisclosed/minimax-h3-lite (2026-12-07) using the 6-block bracketed camera formula.',
+        'Verified OpenGen preview generated via MiniMax (2026-12-07) using the 6-block bracketed camera formula.',
     },
     'minimax/h3-max:text-to-video': {
       title: 'Sub-second precision studio perfume pour',
@@ -560,7 +560,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       badgeLabel: 'Verified preview',
       notes:
-        'Verified OpenGen preview generated via fal-undisclosed/google-gemini-omni-1.1-flash (2026-12-07) pairing handheld motion with ambient foley.',
+        'Verified OpenGen preview generated via fal (2026-12-07) pairing handheld motion with ambient foley.',
     },
     'bfl/flux-3-video:text-to-video': {
       title: 'Continuous dolly across brutalist gallery',
@@ -623,8 +623,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
         kind: 'video',
       },
       badgeLabel: 'Verified preview',
-      notes:
-        'Verified OpenGen preview generated via fal-undisclosed/xai-grok-imagine-video-1.5-lite (2026-12-07) at 480p with native audio.',
+      notes: 'Verified OpenGen preview generated via fal (2026-12-07) at 480p with native audio.',
     },
     'xai/grok-imagine-video:video-edit': {
       title: 'Blue-hour atmospheric re-light edit',
@@ -810,7 +809,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       badgeLabel: 'Verified preview',
       notes:
-        'Verified OpenGen preview generated via google-undisclosed/google-nano-banana-3 (2026-12-09) at 1K (3:2, PNG, minimal thinking).',
+        'Verified OpenGen preview generated via Google (2026-12-09) at 1K (3:2, PNG, minimal thinking).',
     },
     'google/nano-banana-3:image-edit': {
       title: 'Billboard winter twilight edit',
@@ -923,8 +922,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
         kind: 'image',
       },
       badgeLabel: 'Verified preview',
-      notes:
-        'Verified OpenGen preview generated via google-undisclosed/google-nano-banana-2-lite (2026-12-07).',
+      notes: 'Verified OpenGen preview generated via Google (2026-12-07).',
     },
     'minimax/h3-image:text-to-image': {
       title: 'Matte sage ceramic pour-over brief',
@@ -980,7 +978,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       badgeLabel: 'Verified preview',
       notes:
-        'Verified OpenGen preview generated via bfl-undisclosed/bfl-flux-3-klein (2026-12-07) with Hasselblad lens spec and quoted label typography.',
+        'Verified OpenGen preview generated via Black Forest Labs (2026-12-07) with Hasselblad lens spec and quoted label typography.',
     },
     'xai/grok-imagine-image-2.0:text-to-image': {
       title: 'Visual brief matte ceramic & fill flash',
@@ -1000,8 +998,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
         kind: 'image',
       },
       badgeLabel: 'Verified preview',
-      notes:
-        'Verified OpenGen preview generated via fal-undisclosed/xai-grok-imagine-image-2.0 (2026-12-07) at low quality tier.',
+      notes: 'Verified OpenGen preview generated via fal (2026-12-07) at low quality tier.',
     },
     'bytedance/seedream-5.5:text-to-image': {
       title: 'Editorial linen blazer studio portrait',
@@ -1186,7 +1183,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       badgeLabel: 'Verified preview',
       notes:
-        'Verified OpenGen preview generated via fal-undisclosed/fal-qwen-image-3 (2026-12-07) showcasing crisp signage and material grain.',
+        'Verified OpenGen preview generated via fal (2026-12-07) showcasing crisp signage and material grain.',
     },
 
     // === Enhancement & Utility Families ===

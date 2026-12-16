@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { formatDisclosedRegion } from '../route-identity';
+import { formatDisclosedRegion, hasPlaceholderRegion } from '../route-identity';
 import { readApiJson } from './api-response';
 import {
   activityQuery,
@@ -288,9 +288,16 @@ function AnalyticsRecords({
                     <tr key={`${cohort.routeId}:${cohort.configurationFingerprint}:${index}`}>
                       <td>
                         <strong>{cohort.modelId}</strong>
-                        <code>{cohort.routeId}</code>
+                        {!hasPlaceholderRegion(cohort.routeId) && <code>{cohort.routeId}</code>}
                         <small>
-                          {region ? `${cohort.deploymentId} · ${region}` : cohort.deploymentId}
+                          {[
+                            hasPlaceholderRegion(cohort.deploymentId)
+                              ? cohort.providerId
+                              : cohort.deploymentId,
+                            region,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
                         </small>
                         <small>
                           {cohort.operation} · {activityConfigurationLabel(cohort.configuration)}

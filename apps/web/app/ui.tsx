@@ -35,7 +35,12 @@ import {
   type WebRoutePromotionTarget,
 } from './edition-contract';
 import { buildProviderRouteRows } from './provider-order';
-import { formatDisclosedRegion, isDisclosedRegion, regionNames } from './route-identity';
+import {
+  formatDisclosedRegion,
+  hasPlaceholderRegion,
+  isDisclosedRegion,
+  regionNames,
+} from './route-identity';
 import {
   computeCheapestRouteHighlights,
   formatComparisonScope,
@@ -1823,20 +1828,12 @@ export function ProviderTable({
               const endpointKnown = disclosedRegion !== null;
               const scope =
                 deployment.scope === 'undisclosed' ? null : scopeNames[deployment.scope];
-              const regionTooltip = !endpointKnown
-                ? scope
-                  ? 'API endpoint region (where requests enter the provider) is not disclosed.'
-                  : 'API endpoint region and inference scope are not disclosed.'
-                : !scope
-                  ? 'Inference scope (where processing may occur) is not disclosed.'
-                  : null;
               const verification = route.liveVerification;
-              const statusTooltip = verification
+              const providerTooltip = verification
                 ? `Verified on ${verification.checkedAt} for ${(verification.operations ?? [verification.operation]).map((operation) => operationNames[operation].toLowerCase()).join(' and ')}${verification.resolution ? ` at ${verification.resolution}` : ''}${verification.duration === undefined ? '' : ` and ${verification.duration}s`}.`
                 : route.status === 'documented'
                   ? 'Documented by the provider.'
                   : null;
-              const providerTooltip = [statusTooltip, regionTooltip].filter(Boolean).join(' ');
               const providerTooltipId = `${providerTooltipPrefix}-${route.id}`;
               const opResolutions = routeResolutionsForOperation(route, activeOperation);
               const resolutions = opResolutions.length ? opResolutions : [''];
@@ -1997,9 +1994,13 @@ export function ProviderTable({
                         {route.feature?.summary && (
                           <span className="route-feature-summary">{route.feature.summary}</span>
                         )}
-                        <code className="route-id" title={route.id}>
-                          {route.id}
-                        </code>
+                        {hasPlaceholderRegion(route.id) ? (
+                          <CopyButton text={route.id} label="Copy route ID" />
+                        ) : (
+                          <code className="route-id" title={route.id}>
+                            {route.id}
+                          </code>
+                        )}
                       </div>
                     ) : (
                       <>
@@ -2013,9 +2014,13 @@ export function ProviderTable({
                         {route.feature?.summary && (
                           <span className="route-feature-summary">{route.feature.summary}</span>
                         )}
-                        <code className="route-id" title={route.id}>
-                          {route.id}
-                        </code>
+                        {hasPlaceholderRegion(route.id) ? (
+                          <CopyButton text={route.id} label="Copy route ID" />
+                        ) : (
+                          <code className="route-id" title={route.id}>
+                            {route.id}
+                          </code>
+                        )}
                       </>
                     )}
                   </td>

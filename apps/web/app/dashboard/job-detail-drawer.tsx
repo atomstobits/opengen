@@ -2,6 +2,7 @@
 
 import { useRef } from 'react';
 import type { Job } from '@media-router/contracts';
+import { hasPlaceholderRegion } from '../route-identity';
 import { CopyButton, Icon } from '../ui';
 import { moneyMicros } from './activity-view';
 import { useDialogFocus } from './dialog-focus';
@@ -106,7 +107,11 @@ export function JobDetailDrawer({ jobId, job, loading, error, onClose }: JobDeta
                 <div>
                   <dt>Route</dt>
                   <dd>
-                    <code>{job.routeId}</code>
+                    {hasPlaceholderRegion(job.routeId) ? (
+                      <CopyButton label="Copy route ID" text={job.routeId} />
+                    ) : (
+                      <code>{job.routeId}</code>
+                    )}
                   </dd>
                 </div>
                 <div>

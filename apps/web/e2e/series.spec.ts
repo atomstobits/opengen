@@ -230,9 +230,7 @@ test('Wan keeps Standard and Prime in separate provider tables with all regional
   await expect(page.getByRole('columnheader', { name: 'Uptime', exact: true })).toHaveCount(0);
 });
 
-test('provider region labels show only disclosed fields and explain missing details', async ({
-  page,
-}) => {
+test('provider region labels and tooltips only show known locations', async ({ page }) => {
   await page.goto('/bytedance/seedance-2.5');
   const row = (route: string) => page.locator(`[data-route-id="${route}"] .provider-region`);
   const unknown = row('fal-undisclosed/bytedance-seedance-2.5');
@@ -244,8 +242,8 @@ test('provider region labels show only disclosed fields and explain missing deta
   await expect(tooltip).toBeHidden();
   await provider.hover();
   await expect(tooltip).toBeVisible();
-  await expect(tooltip).toContainText('Documented by the provider.');
-  await expect(tooltip).toHaveText(/endpoint region.*inference scope.*not disclosed/i);
+  await expect(tooltip).toHaveText('Documented by the provider.');
+  await expect(unknown).not.toContainText(/undisclosed/i);
   await page.keyboard.press('Escape');
   await expect(tooltip).toBeHidden();
   await page.mouse.move(1, 1);

@@ -23,8 +23,19 @@ export function formatDisclosedRegion(region: string | null | undefined): string
   return regionNames[region] ?? region;
 }
 
+export function formatRegionList(values: readonly string[]): string {
+  return values.map(formatDisclosedRegion).filter(Boolean).join(', ');
+}
+
+// Hide location placeholders in labels, without changing IDs used for execution or copying.
+export function hasPlaceholderRegion(id: string): boolean {
+  return /-undisclosed(?:\/|$)/i.test(id);
+}
+
 export function formatRouteLabel(identity: { label: string; region: string | null }): string {
-  return identity.region ? `${identity.label} · ${identity.region}` : identity.label;
+  return isDisclosedRegion(identity.region)
+    ? `${identity.label} · ${identity.region}`
+    : identity.label;
 }
 
 export function formatDeploymentLabel(
