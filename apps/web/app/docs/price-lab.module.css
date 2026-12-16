@@ -401,7 +401,7 @@
 .generate h3 {
   font-size: 20px;
 }
-.generationTitle span {
+.generationTitle > span {
   font-size: 13px;
   color: var(--soft);
 }
@@ -440,7 +440,7 @@
 .actions button > svg:nth-child(2) {
   display: none;
 }
-.actions a {
+.actions .playground {
   background: var(--accent);
   border-color: var(--accent);
   color: white;
@@ -655,7 +655,7 @@
     padding: 10px 6px;
     gap: 6px;
   }
-  .actions a {
+  .actions .playground {
     grid-column: 1/-1;
   }
   .generationRow {
@@ -726,5 +726,41 @@
   }
   .summary {
     margin-top: 7px;
+  }
+}
+
+.generationTitle[data-priced='true'] {
+  display: grid;
+  gap: 5px;
+}
+.summary .copyId {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.copyId code {
+  font: 12px var(--mono);
+}
+.copyId button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--raised);
+  font-size: 13px;
+}
+.copyId button:hover {
+  background: var(--raised-hover);
+}
+@container (max-width:850px) {
+  .generationTitle[data-priced='true'] {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 5px;
   }
 }

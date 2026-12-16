@@ -53,6 +53,7 @@ import { formatDisclosedRegion, formatRouteLabel, isDisclosedRegion } from './ro
 import type { AssetPreviewMap } from './structured-inputs';
 import { CopyButton, Icon, useRouteMetrics } from './ui';
 import { playgroundHref } from './links';
+import { takeGuideText } from './guide-transfer';
 import {
   clearPlaygroundPrefill,
   type PlaygroundPromptPrefill,
@@ -460,8 +461,21 @@ export function Playground({
       sample.operation === current.operation &&
       sample.settings?.routeId === current.routeId
     ) {
-      clearPlaygroundPrefill();
       clearSignInHandoff();
+      if (window.location.hash.startsWith('#guide-')) {
+        const { pathname, search, hash } = window.location;
+        let prompt;
+        try {
+          prompt = takeGuideText(pathname + search + hash, session, window.sessionStorage);
+        } catch {
+          // Storage may be blocked after leaving the guide.
+        }
+        clearPlaygroundPrefill();
+        if (!prompt)
+          setError('Your edited prompt could not be restored. Enter it again before generating.');
+        return { ...sample, prompt: prompt ?? '' };
+      }
+      clearPlaygroundPrefill();
       return sample;
     }
   }
@@ -1318,12 +1332,14 @@ export function Playground({
     }
   };
   useEffect(() => {
-    if (authorityPending || loadedKey !== contextKey) return;
+    // Let the sample consumer validate the one-time guide fragment against the
+    // resolved workspace before normalizing the URL to the public selection.
+    if (!sessionResolved || authorityPending || loadedKey !== contextKey) return;
     if (window.location.pathname + window.location.search !== selectionHref) {
       window.history.replaceState(null, '', selectionHref);
       notifyPlaygroundLocationChanged();
     }
-  }, [selectionHref, authorityPending, loadedKey, contextKey]);
+  }, [selectionHref, sessionResolved, authorityPending, loadedKey, contextKey]);
   const byokIds = hasSessionByokList
     ? session.byokDeploymentIds!
     : byokConnections.boundary === boundary

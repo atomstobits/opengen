@@ -7,7 +7,7 @@ import { generationLimit, requestFor, type Estimate } from './series-estimates';
 
 type Pricing =
   | { request: GenerateInput; cost: number; limit: number }
-  | { request: GenerateInput; error: string };
+  | { request: GenerateInput; error: string; catalogCost?: number };
 
 async function refreshPrice(request: GenerateInput, signal: AbortSignal): Promise<Pricing> {
   const response = await fetch('/v1/pricing/estimate', {
@@ -33,12 +33,20 @@ async function refreshPrice(request: GenerateInput, signal: AbortSignal): Promis
     plan.estimateOnly !== true ||
     plan.modelId !== request.modelId ||
     plan.operation !== request.operation ||
-    plan.selectedRouteId !== request.routeId ||
-    !candidate?.executable ||
+    !candidate ||
     candidate.issues?.length ||
     !cost ||
     !Number.isSafeInteger(cost) ||
-    cost < 0 ||
+    cost < 0
+  ) {
+    return {
+      request,
+      error: 'No estimate for this prompt on the selected route. Edit it or reset the sample.',
+    };
+  }
+  if (
+    plan.selectedRouteId !== request.routeId ||
+    !candidate.executable ||
     !limit ||
     !Number.isSafeInteger(limit) ||
     limit < cost
@@ -46,6 +54,10 @@ async function refreshPrice(request: GenerateInput, signal: AbortSignal): Promis
     return {
       request,
       error: 'No estimate for this prompt on the selected route. Edit it or reset the sample.',
+      // A catalog-only gateway can return a price even when it cannot authorize a job.
+      ...(plan.selectedRouteId === null && candidate.executable === false && limit === null
+        ? { catalogCost: cost }
+        : {}),
     };
   }
   return { request, cost, limit };
@@ -58,7 +70,8 @@ export function useSeriesDraft(
   estimate: Estimate | undefined,
 ) {
   const [edits, setEdits] = useState<Record<string, string>>({});
-  const id = guide?.modelId + '::' + guide?.operation;
+  const id =
+    (guide?.modelId ?? estimate?.model.id) + '::' + (guide?.operation ?? estimate?.model.operation);
   const sample = useMemo(
     () => (estimate ? requestFor(estimate) : guide?.sampleRequest),
     [estimate, guide],
@@ -121,6 +134,7 @@ export function useSeriesDraft(
     prompt,
     edited,
     cost,
+    catalogCost: match && 'error' in match ? match.catalogCost : undefined,
     limit,
     change,
     pending,

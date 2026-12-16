@@ -1,3 +1,4 @@
+import { GUIDE_TRANSFER, storeGuideText, takeGuideText } from '../apps/web/app/guide-transfer';
 import { describe, expect, it, vi } from 'vitest';
 import {
   clearPlaygroundPrefill,
@@ -111,4 +112,60 @@ it('matches a homepage preset only to the selected route and drops untrusted set
     settings,
   );
   expect(consumePlaygroundPrefill(modelId, operation, storage, 'pinned')).toBeNull();
+});
+
+describe('inline docs editor to Playground', () => {
+  const session = {
+    authenticated: true,
+    workspaceId: 'one',
+    recoveryScope: 'owner',
+    scopes: ['generate', 'read'],
+  };
+  const path = '/playground?model=openai%2Fgpt-image-2&operation=text-to-image&sample=v1%3A1K';
+  const text = '  A private 🌿\nsecond line  ';
+  it('keeps the prompt out of the URL, preserves exact input and accepts it once', () => {
+    const storage = new MemoryStorage();
+    const target = storeGuideText(path, text, session, storage)!;
+    expect(target).toMatch(/#guide-[0-9a-f]{32}$/);
+    expect(target).not.toContain('private');
+    expect(takeGuideText(target, { ...session, scopes: ['read', 'generate'] }, storage)).toBe(text);
+    expect(takeGuideText(target, session, storage)).toBeUndefined();
+    expect(storage.length).toBe(0);
+  });
+  it('rejects a different workspace, session, permission set, public sample, or expired marker', () => {
+    const storage = new MemoryStorage();
+    for (const other of [
+      { ...session, workspaceId: 'two' },
+      { ...session, recoveryScope: 'other' },
+      { ...session, scopes: ['read'] },
+      { authenticated: false },
+    ]) {
+      const target = storeGuideText(path, text, session, storage)!;
+      expect(takeGuideText(target, other, storage)).toBeUndefined();
+      expect(storage.length).toBe(0);
+    }
+    const target = storeGuideText(path, text, session, storage)!;
+    expect(takeGuideText(target.replace('1K', '2K'), session, storage)).toBeUndefined();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1000);
+    try {
+      const value = storeGuideText(path, text, session, storage)!;
+      now.mockReturnValue(62000);
+      expect(takeGuideText(value, session, storage)).toBeUndefined();
+    } finally {
+      now.mockRestore();
+    }
+  });
+  it('ignores invalid state, incomplete sessions and blank text and clears abandoned edits on sign-out', () => {
+    const storage = new MemoryStorage();
+    expect(storeGuideText(path, text, { authenticated: true }, storage)).toBeUndefined();
+    expect(
+      storeGuideText(path, text, { ...session, checkingAuthority: true }, storage),
+    ).toBeUndefined();
+    expect(storeGuideText(path, '  ', session, storage)).toBeUndefined();
+    storage.setItem(GUIDE_TRANSFER, '{bad-json');
+    expect(takeGuideText(path, session, storage)).toBeUndefined();
+    const target = storeGuideText(path, text, { authenticated: false }, storage)!;
+    clearPlaygroundPrefill(storage);
+    expect(takeGuideText(target, { authenticated: false }, storage)).toBeUndefined();
+  });
 });
