@@ -541,6 +541,67 @@ function falSeedanceSpec(
   }
 }
 
+/**
+ * Authoritative Atlas Cloud Seedance 2.x postpaid video-token rate in nano-USD per token
+ * (1,000 nano-USD = $1.00 / 1M tokens). Shared by bounded managed quotes and adapter settlement.
+ */
+export function atlasCloudSeedanceTokenRateNano(
+  modelId: string,
+  deploymentId: string,
+  resolution: '480p' | '720p' | '1080p' | '4k',
+  hasVideoInput: boolean,
+): bigint | null {
+  const isUs = deploymentId === 'atlascloud-us';
+  switch (modelId) {
+    case 'bytedance/seedance-2.5': {
+      if (resolution === '4k') return null;
+      if (isUs) {
+        return hasVideoInput ? 11_520n : resolution === '1080p' ? 21_186n : 19_260n;
+      }
+      return hasVideoInput ? 7_800n : resolution === '1080p' ? 14_345n : 13_041n;
+    }
+    case 'bytedance/seedance-2.5-flash': {
+      if (isUs || (resolution !== '480p' && resolution !== '720p')) return null;
+      return hasVideoInput ? 4_816n : 7_840n;
+    }
+    case 'bytedance/seedance-2.0': {
+      if (isUs) {
+        if (hasVideoInput) return 7_740n;
+        return resolution === '4k' ? 7_502n : resolution === '1080p' ? 13_860n : 12_600n;
+      }
+      if (hasVideoInput) return 5_160n;
+      return resolution === '4k' ? 4_688n : resolution === '1080p' ? 9_240n : 8_400n;
+    }
+    case 'bytedance/seedance-2.0-fast': {
+      if (isUs || (resolution !== '480p' && resolution !== '720p')) return null;
+      return hasVideoInput ? 4_224n : 7_168n;
+    }
+    case 'bytedance/seedance-2.0-mini': {
+      if (isUs || (resolution !== '480p' && resolution !== '720p')) return null;
+      return hasVideoInput ? 2_688n : 4_480n;
+    }
+    default:
+      return null;
+  }
+}
+
+function atlasCloudSeedanceSpec(
+  modelId: string,
+  deploymentId: string,
+  resolution: '480p' | '720p' | '1080p' | '4k',
+  hasVideoInput: boolean,
+): { nanoPerToken: bigint; maxDuration: number; minDuration: number; is1x: boolean } | null {
+  const nanoPerToken = atlasCloudSeedanceTokenRateNano(
+    modelId,
+    deploymentId,
+    resolution,
+    hasVideoInput,
+  );
+  if (nanoPerToken === null) return null;
+  const is25 = modelId === 'bytedance/seedance-2.5' || modelId === 'bytedance/seedance-2.5-flash';
+  return { nanoPerToken, maxDuration: is25 ? 30 : 15, minDuration: 4, is1x: false };
+}
+
 export function nanoToMicrosCeil(nanoUsd: bigint): number | null {
   if (nanoUsd < 0n) return null;
   const micros = (nanoUsd + NANO_PER_MICRO - 1n) / NANO_PER_MICRO;
@@ -671,6 +732,16 @@ const pikaGptImageRatios = new Set([
   '16:9',
   '21:9',
 ]);
+const atlasCloudGptImageRatios = new Set([
+  '1:1',
+  '2:3',
+  '3:2',
+  '3:4',
+  '4:3',
+  '9:16',
+  '16:9',
+  '21:9',
+]);
 
 function openAICeilingTable(modelId: string) {
   if (modelId === 'gpt-image-2' || modelId === 'openai/gpt-image-2') return gptImage2OutputCeiling;
@@ -697,21 +768,35 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
     route.adapter === 'pika' &&
     route.deploymentId === 'pika-undisclosed' &&
     route.modelId.startsWith('openai/gpt-image-');
-  if (!isDirect && !isFal && !isPika) return null;
+  const isAtlasCloud =
+    route.adapter === 'atlascloud' &&
+    route.modelId.startsWith('openai/gpt-image-') &&
+    (route.deploymentId === 'atlascloud-undisclosed' ||
+      (route.deploymentId === 'atlascloud-developer-undisclosed' &&
+        route.modelId === 'openai/gpt-image-2'));
+  if (!isDirect && !isFal && !isPika && !isAtlasCloud) return null;
   if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
 
   const args = input.input;
-  const tier = openAITierFromArgs(args, isPika ? pikaGptImageRatios : undefined);
+  const tier = openAITierFromArgs(
+    args,
+    isPika ? pikaGptImageRatios : isAtlasCloud ? atlasCloudGptImageRatios : undefined,
+  );
   if (!tier) return null;
 
   const count = args.count ?? 1;
-  if (!Number.isInteger(count) || count < 1 || count > 10) return null;
-  if (args.outputFormat && !['png', 'jpeg', 'webp'].includes(args.outputFormat)) return null;
+  const isAtlasGpt2 = isAtlasCloud && route.modelId === 'openai/gpt-image-2';
+  if (!Number.isInteger(count) || count < 1 || count > (isAtlasGpt2 ? 1 : 10)) return null;
+  if (args.outputFormat) {
+    const allowedFormats = isAtlasGpt2 ? ['png', 'jpeg'] : ['png', 'jpeg', 'webp'];
+    if (!allowedFormats.includes(args.outputFormat)) return null;
+  }
   if (
     args.outputCompression !== undefined &&
-    (isPika || args.outputFormat === undefined || args.outputFormat === 'png')
+    (isPika || isAtlasCloud || args.outputFormat === undefined || args.outputFormat === 'png')
   )
     return null;
+  if (isAtlasGpt2 && (args.background !== undefined || args.mask !== undefined)) return null;
   if (args.background === 'transparent' && args.outputFormat === 'jpeg') return null;
   if (args.complexity !== undefined) {
     if (!route.modelId.includes('2.6')) return null;
@@ -731,30 +816,56 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
   const inputImageTokens = imageInputs * OPENAI_IMAGE_INPUT_TOKEN_CEILING;
   const outputTokens = count * perImageOutputTokens;
   const falTextOutNano = isFal ? BigInt(FAL_GPT_TEXT_OUTPUT_TOKEN_CEILING) * 10_000n : 0n;
+  const atlasReasoningNano =
+    isAtlasCloud && route.modelId !== 'openai/gpt-image-2' ? 8_192n * 6_500n : 0n;
   // Standard rates per 1M tokens:
   // Direct/fal: $5 text input, $8 image input, $30 image output (+ $10 text out on fal).
   // Pika 2.5: $4.75 text input, $7.60 image input, $28.50 image output.
   // Pika GPT Image 2: $3.75 text / $22.50 out on t2i; $5.00 text / $8.00 image / $30.00 out on edit.
-  const textInNano = isPika
+  // Atlas Cloud: GPT Image 2 ($5/$8/$30 std, $2.50/$4/$15 dev); GPT Image 2.5/2.6 ($3.25/$5.20/$19.50 + $6.50 reasoning).
+  const textInNano = isAtlasCloud
     ? route.modelId === 'openai/gpt-image-2'
-      ? input.operation === 'image-edit'
-        ? 5_000n
-        : 3_750n
-      : 4_750n
-    : 5_000n;
-  const imageInNano = isPika ? (route.modelId === 'openai/gpt-image-2' ? 8_000n : 7_600n) : 8_000n;
-  const imageOutNano = isPika
+      ? route.deploymentId === 'atlascloud-developer-undisclosed'
+        ? 2_500n
+        : 5_000n
+      : 3_250n
+    : isPika
+      ? route.modelId === 'openai/gpt-image-2'
+        ? input.operation === 'image-edit'
+          ? 5_000n
+          : 3_750n
+        : 4_750n
+      : 5_000n;
+  const imageInNano = isAtlasCloud
     ? route.modelId === 'openai/gpt-image-2'
-      ? input.operation === 'image-edit'
-        ? 30_000n
-        : 22_500n
-      : 28_500n
-    : 30_000n;
+      ? route.deploymentId === 'atlascloud-developer-undisclosed'
+        ? 4_000n
+        : 8_000n
+      : 5_200n
+    : isPika
+      ? route.modelId === 'openai/gpt-image-2'
+        ? 8_000n
+        : 7_600n
+      : 8_000n;
+  const imageOutNano = isAtlasCloud
+    ? route.modelId === 'openai/gpt-image-2'
+      ? route.deploymentId === 'atlascloud-developer-undisclosed'
+        ? 15_000n
+        : 30_000n
+      : 19_500n
+    : isPika
+      ? route.modelId === 'openai/gpt-image-2'
+        ? input.operation === 'image-edit'
+          ? 30_000n
+          : 22_500n
+        : 28_500n
+      : 30_000n;
   const reserveNanoUsd =
     BigInt(promptTokens) * textInNano +
     BigInt(inputImageTokens) * imageInNano +
     BigInt(outputTokens) * imageOutNano +
-    falTextOutNano;
+    falTextOutNano +
+    atlasReasoningNano;
   let reservationMicros = nanoToMicrosCeil(reserveNanoUsd);
   if (reservationMicros === null) return null;
   if (isFal) {
@@ -777,26 +888,30 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
   const estimatedCostMicros = Math.min(normalMicros, reservationMicros);
 
   const upstream = resolveRouteUpstreamModelId(route, input.operation);
-  const url = isPika
-    ? `https://dev.pika.art/models/${upstream}`
-    : isFal
-      ? `https://fal.ai/models/${upstream}`
-      : route.upstreamModelId === 'gpt-image-2'
-        ? 'https://developers.openai.com/api/docs/pricing#image-generation-models'
-        : `https://developers.openai.com/api/docs/models/${route.upstreamModelId}`;
+  const url = isAtlasCloud
+    ? 'https://www.atlascloud.ai/pricing/models'
+    : isPika
+      ? `https://dev.pika.art/models/${upstream}`
+      : isFal
+        ? `https://fal.ai/models/${upstream}`
+        : route.upstreamModelId === 'gpt-image-2'
+          ? 'https://developers.openai.com/api/docs/pricing#image-generation-models'
+          : `https://developers.openai.com/api/docs/models/${route.upstreamModelId}`;
 
   return {
     estimatedCostMicros,
     reservationMicros,
     source: {
       url,
-      checkedAt: PRICING_AUDIT_DATE,
-      note: isPika
-        ? `Token-billed Pika ${input.operation} ($${(Number(textInNano) / 1000).toFixed(2)}/1M text input, $${(Number(imageInNano) / 1000).toFixed(2)}/1M image input, $${(Number(imageOutNano) / 1000).toFixed(2)}/1M image output).`
-        : `Token-billed ${input.operation} ($5/1M text input, $8/1M image input, $30/1M image output${isFal ? ', $10/1M text output' : ''}).`,
+      checkedAt: isAtlasCloud ? '2026-12-16' : PRICING_AUDIT_DATE,
+      note: isAtlasCloud
+        ? `Token-billed Atlas Cloud ${input.operation} ($${(Number(textInNano) / 1000).toFixed(2)}/1M text input, $${(Number(imageInNano) / 1000).toFixed(2)}/1M image input, $${(Number(imageOutNano) / 1000).toFixed(2)}/1M image output).`
+        : isPika
+          ? `Token-billed Pika ${input.operation} ($${(Number(textInNano) / 1000).toFixed(2)}/1M text input, $${(Number(imageInNano) / 1000).toFixed(2)}/1M image input, $${(Number(imageOutNano) / 1000).toFixed(2)}/1M image output).`
+          : `Token-billed ${input.operation} ($5/1M text input, $8/1M image input, $30/1M image output${isFal ? ', $10/1M text output' : ''}).`,
     },
     notices: [
-      `Estimated token cost (~${normalPromptTokens} prompt${normalInputImageTokens > 0 ? ` + ~${normalInputImageTokens} image-input` : ''} + ~${normalOutputTokens} ${tier} ${quality} image-output tokens at standard ${isPika ? 'Pika GPT Image' : isFal ? 'fal GPT Image' : 'OpenAI'} token rates); settled against ${isPika ? 'authoritative Pika billing.charge_micro_usd' : 'exact reported usage'} on completion.`,
+      `Estimated token cost (~${normalPromptTokens} prompt${normalInputImageTokens > 0 ? ` + ~${normalInputImageTokens} image-input` : ''} + ~${normalOutputTokens} ${tier} ${quality} image-output tokens at standard ${isAtlasCloud ? 'Atlas Cloud GPT Image' : isPika ? 'Pika GPT Image' : isFal ? 'fal GPT Image' : 'OpenAI'} token rates); settled against ${isAtlasCloud ? 'agreed published/bounded tariff' : isPika ? 'authoritative Pika billing.charge_micro_usd' : 'exact reported usage'} on completion.`,
     ],
   };
 }
@@ -1467,6 +1582,108 @@ function minimaxImageBoundedQuote(route: Route, input: GenerateInput): BoundedTo
   };
 }
 
+function atlasCloudMiniMaxImageBoundedQuote(
+  route: Route,
+  input: GenerateInput,
+): BoundedTokenEstimate | null {
+  if (
+    route.adapter !== 'atlascloud' ||
+    route.deploymentId !== 'atlascloud-undisclosed' ||
+    (route.modelId !== 'minimax/h3-image' && route.modelId !== 'minimax/h3-image-highspeed')
+  ) {
+    return null;
+  }
+  if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
+
+  const args = input.input;
+  const count = args.count ?? 1;
+  if (!Number.isInteger(count) || count < 1 || count > 10) return null;
+  if (args.outputFormat && !['png', 'jpeg', 'webp'].includes(args.outputFormat)) return null;
+  if (
+    args.outputCompression !== undefined &&
+    (args.outputFormat === undefined || args.outputFormat === 'png')
+  ) {
+    return null;
+  }
+  const refImages = (args.references ?? []).filter((r) => r.type === 'image').length;
+  if (input.operation === 'image-edit' && refImages < 1) return null;
+  if (args.references && refImages !== args.references.length) return null;
+
+  const isHighspeed = route.modelId === 'minimax/h3-image-highspeed';
+  const basePerPicMicros =
+    input.operation === 'image-edit'
+      ? isHighspeed
+        ? 41_184
+        : 23_922
+      : isHighspeed
+        ? 32_598
+        : 20_997;
+  const extraMpMicros = isHighspeed ? 6_687 : 3_348;
+  const extraRefMicros = isHighspeed ? 7_110 : 4_545;
+
+  let extraMp = 0;
+  let tierLabel = '2K';
+  if (args.size) {
+    const { width, height } = args.size;
+    if (
+      !Number.isInteger(width) ||
+      !Number.isInteger(height) ||
+      width < 468 ||
+      height < 468 ||
+      width > 7745 ||
+      height > 7745
+    ) {
+      return null;
+    }
+    const pixels = width * height;
+    extraMp = Math.max(0, (pixels - 2048 * 2048) / 1_000_000);
+    tierLabel = `${width}x${height}`;
+  } else {
+    const res = (args.resolution ?? '2K').toUpperCase();
+    if (!['1K', '2K', '4K'].includes(res)) return null;
+    tierLabel = res;
+    extraMp = res === '4K' ? (4096 * 4096 - 2048 * 2048) / 1_000_000 : 0;
+  }
+
+  const expansionDisabled =
+    input.operation === 'image-edit' ||
+    args.promptExpansion === false ||
+    args.promptExpansion === 'none' ||
+    args.promptExpansion === 'disabled';
+  const extraRefs = input.operation === 'image-edit' ? Math.max(0, refImages - 1) : 0;
+  const imageMicros = (basePerPicMicros + Math.ceil(extraMp * extraMpMicros)) * count;
+  const refMicros = extraRefs * extraRefMicros;
+
+  const maxTokens =
+    maxTextTokens(args.prompt) + (expansionDisabled ? 0 : MINIMAX_PROMPT_ENHANCE_CEILING);
+  const typicalTokens =
+    typicalTextTokens(args.prompt) + (expansionDisabled ? 0 : MINIMAX_PROMPT_ENHANCE_TYPICAL);
+  const reserveTextMicros = nanoToMicrosCeil(BigInt(maxTokens) * 2_070n);
+  const typicalTextMicros = nanoToMicrosCeil(BigInt(typicalTokens) * 2_070n);
+  if (reserveTextMicros === null || typicalTextMicros === null) return null;
+
+  const reservationMicros = imageMicros + refMicros + reserveTextMicros;
+  const estimatedCostMicros = Math.min(
+    imageMicros + refMicros + typicalTextMicros,
+    reservationMicros,
+  );
+  if (!Number.isSafeInteger(reservationMicros) || !Number.isSafeInteger(estimatedCostMicros)) {
+    return null;
+  }
+  return {
+    estimatedCostMicros,
+    reservationMicros,
+    source: {
+      url: 'https://www.atlascloud.ai/pricing/models',
+      checkedAt: '2026-12-16',
+      note: `Published Atlas Cloud ${isHighspeed ? 'MiniMax H3 Image Highspeed' : 'MiniMax H3 Image'} hybrid tariff (-10%: $${(basePerPicMicros / 1_000_000).toFixed(6)}/pic <=2K, +$${(extraMpMicros / 1_000_000).toFixed(6)}/MP above 2K, +$2.07/1M text input tokens).`,
+    },
+    notices: [
+      `Estimated Atlas Cloud MiniMax H3 Image cost (${count} ${tierLabel} output${count === 1 ? '' : 's'}${extraRefs > 0 ? ` + ${extraRefs} extra ref image(s)` : ''} + ~${typicalTokens} text tokens at $2.07/1M).`,
+    ],
+  };
+}
+
 function seedanceVideoBoundedQuote(
   route: Route,
   input: GenerateInput,
@@ -1483,14 +1700,23 @@ function seedanceVideoBoundedQuote(
     route.adapter === 'pika' &&
     route.deploymentId === 'pika-undisclosed' &&
     route.modelId.startsWith('bytedance/seedance-');
-  if (!isBytePlus && !isFal && !isPika) return null;
+  const isAtlasCloud =
+    route.adapter === 'atlascloud' &&
+    (route.deploymentId === 'atlascloud-undisclosed' || route.deploymentId === 'atlascloud-us') &&
+    route.modelId.startsWith('bytedance/seedance-2.');
+  if (!isBytePlus && !isFal && !isPika && !isAtlasCloud) return null;
   const isPika25 =
     isPika &&
     (route.modelId === 'bytedance/seedance-2.5' ||
       route.modelId === 'bytedance/seedance-2.5-flash');
-  const allowedOps = isPika25
-    ? ['text-to-video', 'image-to-video', 'reference-to-video', 'video-edit', 'video-extend']
-    : ['text-to-video', 'image-to-video', 'reference-to-video'];
+  const isAtlas25 =
+    isAtlasCloud &&
+    (route.modelId === 'bytedance/seedance-2.5' ||
+      route.modelId === 'bytedance/seedance-2.5-flash');
+  const allowedOps =
+    isPika25 || isAtlas25
+      ? ['text-to-video', 'image-to-video', 'reference-to-video', 'video-edit', 'video-extend']
+      : ['text-to-video', 'image-to-video', 'reference-to-video'];
   if (!allowedOps.includes(input.operation)) {
     return null;
   }
@@ -1498,7 +1724,14 @@ function seedanceVideoBoundedQuote(
   const args = input.input;
   if ((args.count ?? 1) !== 1) return null;
   if (args.outputFormat && args.outputFormat !== 'mp4') return null;
-  if (!isPika && args.sourceVideo) return null;
+  if (!isPika && !isAtlas25 && args.sourceVideo) return null;
+  if (
+    isAtlasCloud &&
+    (args.draft || args.draftJobId) &&
+    !(route.modelId === 'bytedance/seedance-2.5' && route.deploymentId === 'atlascloud-undisclosed')
+  ) {
+    return null;
+  }
   if (args.references?.some((ref) => ref.type === 'document')) return null;
 
   const videoRefCount = (args.references ?? []).filter((ref) => ref.type === 'video').length;
@@ -1535,6 +1768,23 @@ function seedanceVideoBoundedQuote(
     if (isDraftFinalization) {
       withVideoNanoPerToken =
         pikaSeedanceSpec(route.upstreamModelId, normalizedRes, true)?.nanoPerToken ?? null;
+    }
+  } else if (isAtlasCloud) {
+    const spec = atlasCloudSeedanceSpec(
+      route.modelId,
+      route.deploymentId,
+      normalizedRes,
+      hasVideoInput,
+    );
+    if (!spec) return null;
+    nanoPerToken = spec.nanoPerToken;
+    maxDuration = spec.maxDuration;
+    minDuration = spec.minDuration;
+    is1x = spec.is1x;
+    if (isDraftFinalization) {
+      withVideoNanoPerToken =
+        atlasCloudSeedanceSpec(route.modelId, route.deploymentId, normalizedRes, true)
+          ?.nanoPerToken ?? null;
     }
   } else {
     const spec = falSeedanceSpec(route.modelId, normalizedRes, hasVideoInput, route.deploymentId);
@@ -1659,27 +1909,33 @@ function seedanceVideoBoundedQuote(
 
   const perMillionUsd = (Number(nanoPerToken) / 1_000).toFixed(2);
   const upstream = resolveRouteUpstreamModelId(route, input.operation);
-  const providerLabel = isFal ? 'fal' : isPika ? 'Pika' : 'ModelArk';
+  const providerLabel = isAtlasCloud ? 'Atlas Cloud' : isFal ? 'fal' : isPika ? 'Pika' : 'ModelArk';
   return {
     estimatedCostMicros,
     reservationMicros,
-    source: isFal
+    source: isAtlasCloud
       ? {
-          url: `https://fal.ai/models/${upstream}`,
-          checkedAt: PRICING_AUDIT_DATE,
-          note: `Token-billed fal Seedance ${input.operation} ($${perMillionUsd}/1M tokens at ${normalizedRes}${hasVideoInput ? ', video-input rate on combined input+output video tokens' : ''}).`,
+          url: 'https://www.atlascloud.ai/pricing/models',
+          checkedAt: '2026-12-16',
+          note: `Token-billed Atlas Cloud Seedance ${input.operation} ($${perMillionUsd}/1M tokens at ${normalizedRes}${hasVideoInput ? ', video-input rate on combined input+output video tokens' : ''}); settled from reported completion_tokens.`,
         }
-      : isPika
+      : isFal
         ? {
-            url: `https://dev.pika.art/models/${upstream}`,
+            url: `https://fal.ai/models/${upstream}`,
             checkedAt: PRICING_AUDIT_DATE,
-            note: `Token-billed Pika Seedance ${input.operation} ($${perMillionUsd}/1M tokens at ${normalizedRes}${hasVideoInput ? ', video-input rate on combined input+output video tokens' : ''}); settled against authoritative Pika billing.charge_micro_usd.`,
+            note: `Token-billed fal Seedance ${input.operation} ($${perMillionUsd}/1M tokens at ${normalizedRes}${hasVideoInput ? ', video-input rate on combined input+output video tokens' : ''}).`,
           }
-        : {
-            url: 'https://docs.byteplus.com/en/docs/modelark/model-pricing',
-            checkedAt: PRICING_AUDIT_DATE,
-            note: `Token-billed ModelArk Seedance ${input.operation} ($${perMillionUsd}/1M tokens at ${normalizedRes}${hasVideoInput ? ', video-input rate on combined input+output video tokens' : ''}).`,
-          },
+        : isPika
+          ? {
+              url: `https://dev.pika.art/models/${upstream}`,
+              checkedAt: PRICING_AUDIT_DATE,
+              note: `Token-billed Pika Seedance ${input.operation} ($${perMillionUsd}/1M tokens at ${normalizedRes}${hasVideoInput ? ', video-input rate on combined input+output video tokens' : ''}); settled against authoritative Pika billing.charge_micro_usd.`,
+            }
+          : {
+              url: 'https://docs.byteplus.com/en/docs/modelark/model-pricing',
+              checkedAt: PRICING_AUDIT_DATE,
+              note: `Token-billed ModelArk Seedance ${input.operation} ($${perMillionUsd}/1M tokens at ${normalizedRes}${hasVideoInput ? ', video-input rate on combined input+output video tokens' : ''}).`,
+            },
     notices: [
       `Estimated token cost (~${normalTokens} ${normalizedRes} 24fps video tokens for ${normalTotalSeconds}s${hasVideoInput ? ` combined output (${normalOutputDuration}s) + input video (${normalInputSeconds}s)` : ''} at $${perMillionUsd}/1M ${providerLabel} tokens); settled against reported usage on completion.`,
     ],
@@ -1757,6 +2013,7 @@ export function boundedTokenEstimate(
     googleOmniBoundedQuote(route, input, options) ??
     falGoogleOmni12BoundedQuote(route, input, options) ??
     minimaxImageBoundedQuote(route, input) ??
+    atlasCloudMiniMaxImageBoundedQuote(route, input) ??
     seedanceVideoBoundedQuote(route, input, options)
   );
 }

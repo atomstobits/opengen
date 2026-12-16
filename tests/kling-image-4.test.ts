@@ -65,7 +65,11 @@ describe('Kling Image 4.0 onboarding across official Kling AI Singapore and fal'
 
     const series = getSeriesDetail('kling/kling-image-4');
     expect(series?.models.map((m) => m.id)).toEqual(['kling/kling-image-4.0']);
-    expect(series?.routes.map((r) => r.id)).toEqual([OFFICIAL_ROUTE_ID, FAL_ROUTE_ID]);
+    expect(series?.routes.map((r) => r.id)).toEqual([
+      OFFICIAL_ROUTE_ID,
+      FAL_ROUTE_ID,
+      'atlascloud-undisclosed/kling-kling-image-4.0',
+    ]);
 
     const official = catalog.routes.find((r) => r.id === OFFICIAL_ROUTE_ID)!;
     const fal = catalog.routes.find((r) => r.id === FAL_ROUTE_ID)!;
@@ -95,8 +99,8 @@ describe('Kling Image 4.0 onboarding across official Kling AI Singapore and fal'
     });
 
     const pricing = listRoutePricing({ modelId: 'kling/kling-image-4.0' }, catalog);
-    expect(pricing).toHaveLength(2);
-    for (const row of pricing) {
+    expect(pricing).toHaveLength(3);
+    for (const row of pricing.filter((entry) => entry.providerId !== 'atlascloud')) {
       expect(row.rates).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
@@ -207,7 +211,11 @@ describe('Kling Image 4.0 onboarding across official Kling AI Singapore and fal'
       },
       {
         sourceCatalog: catalog,
-        executableRouteIds: [OFFICIAL_ROUTE_ID, FAL_ROUTE_ID],
+        executableRouteIds: [
+          OFFICIAL_ROUTE_ID,
+          FAL_ROUTE_ID,
+          'atlascloud-undisclosed/kling-kling-image-4.0',
+        ],
       },
     );
     expect(plan.candidates.every((c) => c.executable)).toBe(true);
@@ -227,7 +235,11 @@ describe('Kling Image 4.0 onboarding across official Kling AI Singapore and fal'
       },
       {
         sourceCatalog: catalog,
-        executableRouteIds: [OFFICIAL_ROUTE_ID, FAL_ROUTE_ID],
+        executableRouteIds: [
+          OFFICIAL_ROUTE_ID,
+          FAL_ROUTE_ID,
+          'atlascloud-undisclosed/kling-kling-image-4.0',
+        ],
       },
     );
     expect(pinnedOfficial.selectedRouteId).toBe(OFFICIAL_ROUTE_ID);

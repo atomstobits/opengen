@@ -52,6 +52,7 @@ const FULL_TTS_ENV: NodeJS.ProcessEnv = {
   ALIBABA_AP_SOUTHEAST_1_ENDPOINT: 'https://ws-sg.ap-southeast-1.maas.aliyuncs.com/api/v1',
   ALIBABA_CN_BEIJING_API_KEY: 'ali-bj-key',
   ALIBABA_CN_BEIJING_ENDPOINT: 'https://ws-bj.cn-beijing.maas.aliyuncs.com/api/v1',
+  ATLASCLOUD_API_KEY: 'atlascloud-key',
   BYTEPLUS_API_KEY: 'bp-ark-key',
   BYTEPLUS_VOICE_AP_SOUTHEAST_1_API_KEY: 'bp-voice-sg-key',
   BYTEPLUS_VOICE_EU_WEST_API_KEY: 'bp-voice-eu-key',
@@ -117,20 +118,20 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-describe('All 44 executable TTS routes — catalog, configuration, and tariff parity', () => {
+describe('All 51 executable TTS routes — catalog, configuration, and tariff parity', () => {
   const ttsRoutes = catalog.routes.filter(
     (r) => r.operations.includes('text-to-speech') && r.status !== 'retired',
   );
   const executableTtsRoutes = ttsRoutes.filter((r) => r.adapter !== null);
   const comparisonOnlyTtsRoutes = ttsRoutes.filter((r) => r.adapter === null);
 
-  it('wires adapters for all 44 executable TTS routes with zero comparison-only gaps', () => {
-    expect(ttsRoutes).toHaveLength(44);
-    expect(executableTtsRoutes).toHaveLength(44);
+  it('wires adapters for all 51 executable TTS routes with zero comparison-only gaps', () => {
+    expect(ttsRoutes).toHaveLength(51);
+    expect(executableTtsRoutes).toHaveLength(51);
     expect(comparisonOnlyTtsRoutes).toHaveLength(0);
   });
 
-  it('configures, preflights, quotes, and matches listed-price fallback identically on all 44 executable TTS routes', () => {
+  it('configures, preflights, quotes, and matches listed-price fallback identically on all 51 executable TTS routes', () => {
     const { storeOutput } = makeStoreOutput();
     const configuredAdapters = createDefaultAdapters({ env: FULL_TTS_ENV, storeOutput });
     const unconfiguredAdapters = createDefaultAdapters({ env: {}, storeOutput });
@@ -201,7 +202,7 @@ describe('All 44 executable TTS routes — catalog, configuration, and tariff pa
 
       const expectOpaque =
         (route.adapter === 'byteplus' && route.modelId === 'bytedance/seed-tts-3.0') ||
-        ['xai', 'fal', 'runway', 'replicate', 'elevenlabs'].includes(route.adapter!);
+        ['xai', 'fal', 'runway', 'replicate', 'elevenlabs', 'atlascloud'].includes(route.adapter!);
       expect(isOpaqueBillingRoute(route), `opaque billing check for ${route.id}`).toBe(
         expectOpaque,
       );

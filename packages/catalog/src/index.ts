@@ -70,6 +70,7 @@ export { expectedRateUnitsForModality, listRoutePricing, validateCatalogPricing 
 export { listCollections, getCollection, getCollectionDetail, validateCollectionsCatalog };
 export { getRoutePrivacyDisclosure, withRoutePrivacyDisclosure, validatePrivacyDisclosures };
 export {
+  atlasCloudSeedanceTokenRateNano,
   boundedTokenEstimate,
   boundedVideoInputSeconds,
   type BoundedTokenEstimate,
@@ -141,7 +142,7 @@ export function billableCharacterCount(
     }
     return total;
   }
-  if (route.deploymentId === 'runway-undisclosed') {
+  if (route.deploymentId === 'runway-undisclosed' || route.deploymentId.startsWith('atlascloud-')) {
     let total = 0;
     for (const _ of prompt) {
       total += 1;
@@ -1046,7 +1047,18 @@ export function planGeneration(
           route.modelId === 'bfl/flux-3-klein' &&
           args.aspectRatio !== undefined &&
           args.aspectRatio !== 'auto' &&
-          args.aspectRatio !== '1:1'),
+          args.aspectRatio !== '1:1') ||
+        (route.adapter === 'atlascloud' &&
+          route.modelId === 'xai/grok-imagine-image-2.0' &&
+          ![undefined, 'low'].includes(args.quality)) ||
+        (route.adapter === 'atlascloud' &&
+          (route.modelId === 'minimax/h3' || route.modelId === 'minimax/h3-max') &&
+          ![undefined, false, 'none', 'disabled'].includes(args.promptExpansion)) ||
+        (route.adapter === 'atlascloud' &&
+          route.deploymentId === 'atlascloud-developer-undisclosed' &&
+          (route.modelId === 'openai/gpt-image-2.5-sunburst' ||
+            route.modelId === 'openai/gpt-image-2.5-flare') &&
+          ![undefined, 'auto', 'medium'].includes(args.quality)),
       );
       const characterEstimate =
         rate?.unit === 'character-1k' && typeof args.prompt === 'string'

@@ -516,7 +516,7 @@ describe('WS 4.2 — Supplier Privacy Disclosures on Routes & Catalog', () => {
     });
     expect(routesRes.statusCode).toBe(200);
     const routesBody = routesRes.json() as { data: Route[] };
-    expect(routesBody.data).toHaveLength(2);
+    expect(routesBody.data).toHaveLength(3);
     for (const route of routesBody.data) {
       expect(route.privacyDisclosure).toEqual(getRoutePrivacyDisclosure(route, catalog));
     }
@@ -588,7 +588,7 @@ describe('WS 4.2 — Supplier Privacy Disclosures on Routes & Catalog', () => {
         routes: Route[];
       };
       expect(seriesPayload.series.id).toBe('bria/remove-background');
-      expect(seriesPayload.routes).toHaveLength(2);
+      expect(seriesPayload.routes).toHaveLength(3);
       for (const route of seriesPayload.routes) {
         expect(route.privacyDisclosure).toEqual(getRoutePrivacyDisclosure(route, catalog));
       }
@@ -769,8 +769,15 @@ describe('WS 4.3 — Modality & Operation Expansion + Audio Delivery', () => {
     });
     expect(bgEstimate.statusCode).toBe(200);
     const bgBody = bgEstimate.json() as PricingEstimateResponse;
-    expect(bgBody.candidates).toHaveLength(2);
-    expect(bgBody.candidates.every((c) => c.estimatedCostMicros === 18_000)).toBe(true);
+    expect(bgBody.candidates).toHaveLength(3);
+    expect(
+      bgBody.candidates
+        .filter((c) => c.providerId !== 'atlascloud')
+        .every((c) => c.estimatedCostMicros === 18_000),
+    ).toBe(true);
+    expect(bgBody.candidates.find((c) => c.providerId === 'atlascloud')?.estimatedCostMicros).toBe(
+      19_800,
+    );
     expect(bgBody.lowestEstimatedCostMicros).toBe(18_000);
 
     // Character-1k pricing: minimax/speech-02-hd = $0.10 / 1,000 chars (100_000 micro-USD)

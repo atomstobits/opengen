@@ -173,21 +173,21 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     expect(seedanceSummary.proseSentences.join(' ')).toContain('up to 53%');
     expect(seedanceSummary.proseSentences.join(' ')).toContain('≈$70.00 per 1,000 sec');
 
-    // Single-variant image with 3-way tie at lowest rate and exact 16% savings.
+    // Single-variant image led by Atlas Cloud Developer ($0.0175/img, up to 63% off at 4K).
     const nano = getSeries('google/nano-banana-2.1')!;
     const nanoSummary = buildSeriesPricingSummary(nano);
     expect(seriesMetadata(nano).title).toBe(
-      'Nano Banana 2.1 API & MCP Pricing: $0.034/img, Save 16% | OpenGen',
+      'Nano Banana 2.1 API & MCP Pricing: From $0.018/img | OpenGen',
     );
     expect(nanoSummary.multiProviderSavings).toMatchObject({
-      maxPercentOff: 16,
-      isExact: true,
-      label: 'Save 16%',
+      maxPercentOff: 63,
+      isExact: false,
+      label: 'Up to 63% off',
     });
     expect(nanoSummary.costPer1kColumnHeader).toBe('Cost per 1,000 images');
     const nanoLowest = nanoSummary.rows.filter((r) => r.isLowestForVariant);
-    expect(nanoLowest.map((r) => r.providerId).sort()).toEqual(['google', 'pika', 'replicate']);
-    expect(nanoLowest[0]!.costPer1kLabel).toBe('$33.60');
+    expect(nanoLowest.map((r) => r.providerId).sort()).toEqual(['atlascloud']);
+    expect(nanoLowest[0]!.costPer1kLabel).toBe('$17.50');
 
     // Multi-region Alibaba Cloud with higher Singapore rate explicitly disclosed.
     const wan = getSeries('alibaba/wan-3.0')!;
@@ -225,15 +225,17 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     const h3Summary = buildSeriesPricingSummary(h3);
     expect(h3Summary.rows.some((r) => r.isLowestForVariant)).toBe(false);
     expect(seriesMetadata(h3).title).toBe(
-      'MiniMax H3 API & MCP Pricing: $0.01/s, Up to 50% Off | OpenGen',
+      'MiniMax H3 API & MCP Pricing: $0.01/s, Up to 76% Off | OpenGen',
     );
 
-    // Tied cheapest variant on Kling 4.0 Flash must NOT mark lowest against Kling 4.0.
+    // Atlas Cloud leads Kling 4.0 Flash at $0.06594/s with up to 42% off on Kling 4.0.
     const kling = getSeries('kling/kling-4.0')!;
     const klingSummary = buildSeriesPricingSummary(kling);
-    expect(klingSummary.rows.some((r) => r.isLowestForVariant)).toBe(false);
+    expect(klingSummary.rows.filter((r) => r.isLowestForVariant).map((r) => r.providerId)).toEqual([
+      'atlascloud',
+    ]);
     expect(seriesMetadata(kling).title).toBe(
-      'Kling 4.0 API & MCP Pricing: From $0.094/s | OpenGen',
+      'Kling 4.0 API & MCP Pricing: $0.066/s, Up to 42% Off | OpenGen',
     );
 
     // Single-provider multi-region image series avoids duplicate provider wording and omits % off.
@@ -245,12 +247,15 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     );
     expect(qwen21Summary.proseSentences[0]).not.toMatch(/via Alibaba Cloud.*on Alibaba Cloud/);
 
-    // Sub-5% spread (4.76%: $0.04 vs $0.042) omits % off cleanly.
+    // Long series title omits % off to stay under 65 chars while multiProviderSavings reflects Atlas Cloud Developer ($0.014, 67% off).
     const grokImg = getSeries('xai/grok-imagine-image-2.0')!;
     const grokImgSummary = buildSeriesPricingSummary(grokImg);
-    expect(grokImgSummary.multiProviderSavings).toBeNull();
+    expect(grokImgSummary.multiProviderSavings).toMatchObject({
+      maxPercentOff: 67,
+      label: 'Up to 67% off',
+    });
     expect(seriesMetadata(grokImg).title).toBe(
-      'Grok Imagine Image 2.0 API & MCP Pricing: $0.04/img | OpenGen',
+      'Grok Imagine Image 2.0 API & MCP Pricing: $0.014/img | OpenGen',
     );
 
     // Non-standard units: megapixel (1 MP image equivalent in headline, / MP in tables),

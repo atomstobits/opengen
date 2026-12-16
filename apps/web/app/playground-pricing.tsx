@@ -430,6 +430,9 @@ function routeDefaultQuality(
 ): PublishedQuality | undefined {
   if (modelId.startsWith('openai/gpt-image-')) return 'medium';
   if (modelId === 'xai/grok-imagine-image-2.0') {
+    if (route.adapter === 'atlascloud') {
+      return 'low';
+    }
     if (route.deploymentId === 'xai-undisclosed' || route.deploymentId === 'fal-undisclosed') {
       return operation === 'image-edit' ? 'medium' : 'low';
     }
@@ -485,6 +488,29 @@ function routeSupportsDraft(route: Route, modelId: string, draft: GenerateInput)
     (args.prompt ?? '').length > 20_000
   ) {
     return false;
+  }
+  if (route.adapter === 'atlascloud') {
+    if (modelId === 'bfl/flux-3-video' && args.duration === 'auto') return false;
+    if (route.deploymentId === 'atlascloud-us' && (args.draft || args.draftJobId)) return false;
+    if (modelId === 'bytedance/seed-audio-1.5' && args.watermark !== undefined) return false;
+    if (
+      route.deploymentId === 'atlascloud-developer-undisclosed' &&
+      (modelId === 'openai/gpt-image-2.5-sunburst' || modelId === 'openai/gpt-image-2.5-flare') &&
+      args.quality !== undefined &&
+      args.quality !== 'auto' &&
+      args.quality !== 'medium'
+    ) {
+      return false;
+    }
+    if (
+      args.mask !== undefined &&
+      (modelId === 'openai/gpt-image-2' ||
+        (route.deploymentId === 'atlascloud-developer-undisclosed' &&
+          (modelId === 'openai/gpt-image-2.5-sunburst' ||
+            modelId === 'openai/gpt-image-2.5-flare')))
+    ) {
+      return false;
+    }
   }
   return true;
 }
@@ -564,7 +590,8 @@ function findPlaygroundRate(
   const targetQuality = args.quality ?? routeDefaultQuality(route, model.id, draft.operation);
   const grokLowOnly =
     upstream === 'grok-imagine-image-2.0' ||
-    upstream === 'xai/grok-imagine-image/v2.0/text-to-image';
+    upstream === 'xai/grok-imagine-image/v2.0/text-to-image' ||
+    (route.adapter === 'atlascloud' && model.id === 'xai/grok-imagine-image-2.0');
   const qualified =
     args.duration !== 'auto' &&
     (!grokLowOnly ||

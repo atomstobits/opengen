@@ -67,7 +67,12 @@ describe('public provider and model-series identity', () => {
             .map((route) => route.deploymentId),
         ),
       ).sort(),
-    ).toEqual(['fal-undisclosed', 'minimax-undisclosed', 'runway-undisclosed']);
+    ).toEqual([
+      'atlascloud-undisclosed',
+      'fal-undisclosed',
+      'minimax-undisclosed',
+      'runway-undisclosed',
+    ]);
     expect(catalog.models.find((model) => model.id === 'pika/h3-flex')?.creator).toBe('Pika');
     for (const id of h3.modelIds)
       expect(catalog.routes.some((route) => route.modelId === id)).toBe(true);
@@ -286,7 +291,7 @@ describe('models page variant grouping', () => {
     ).toBe('Endpoints: CN, DE, HK, JP, SG, US');
     const seedance = entries.find((entry) => entry.model.id === 'bytedance/seedance-2.5')!;
     expect(describeEndpointRegions(seedance.routes.length, seedance.deployments)).toBe(
-      'Endpoint: SG',
+      'Endpoints: SG, US',
     );
     const gptImage = entries.find((entry) => entry.model.id === 'openai/gpt-image-2')!;
     expect(describeEndpointRegions(gptImage.routes.length, gptImage.deployments)).toBeNull();

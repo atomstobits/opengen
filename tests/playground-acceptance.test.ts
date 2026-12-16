@@ -643,7 +643,7 @@ describe('Black-box acceptance: R1 smart-routing, schema parity, TTS, Wan 3.0 & 
     );
     expect(h3MaxHtml).toContain('type="range"');
     expect(h3MaxHtml).toContain('aria-label="Duration slider"');
-    expect(h3MaxHtml).toContain('1 of 2 routes support keyframes');
+    expect(h3MaxHtml).toContain('1 of 3 routes support keyframes');
 
     const gptImageHtml = renderToStaticMarkup(
       createElement(web.CanonicalControls, {
@@ -669,7 +669,7 @@ describe('Black-box acceptance: R1 smart-routing, schema parity, TTS, Wan 3.0 & 
         onChange: () => {},
       }),
     );
-    expect(seedreamHtml).toContain('1 of 5 routes support prompt expansion');
+    expect(seedreamHtml).toContain('2 of 6 routes support prompt expansion');
   });
 });
 

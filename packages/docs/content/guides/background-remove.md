@@ -17,18 +17,18 @@ agentPrompt: |
 keywords: [background-remove API, BRIA RMBG 2.0, transparent PNG cutout, segmentation, OpenGen]
 schemaType: HowTo
 supportedOperation: background-remove
-reviewedAt: 2026-12-02
+reviewedAt: 2026-12-16
 mcpTopic: generation
 ---
 
 OpenGen models transparent foreground segmentation under the dedicated `background-remove` operation. Because background removal does not use text prompts or opaque JPEG outputs, each model's `generationProfiles` schema (inspectable via `GET /v1/models/{provider}/{model}?operation=background-remove` or MCP `get_model`) enforces those guardrails before any credit reservation or upstream call occurs.
 
 > [!NOTE]
-> Check route executability before promising live dispatch. `fal-undisclosed/bria-remove-background` (`fal-ai/bria/background/remove`) and `replicate-undisclosed/bria-remove-background` (`bria/remove-background`) both carry active execution adapters supporting `"billing": "managed"` and `"billing": "byok"` with `status: "documented"` (live execution remains unverified until configured and smoke-tested on your target gateway). Also note the licensing distinction: BRIA RMBG 2.0 open weights carry a `CC BY-NC 4.0` non-commercial license, while partner API routes include commercial usage under each provider's terms.
+> Check route executability before promising live dispatch. `fal-undisclosed/bria-remove-background` (`fal-ai/bria/background/remove`), `replicate-undisclosed/bria-remove-background` (`bria/remove-background`), and `atlascloud-undisclosed/bria-remove-background` (`bria/rmbg-2.0/remove-background`, PNG only) all carry active execution adapters supporting `"billing": "managed"` and `"billing": "byok"` with `status: "documented"` (live execution remains unverified until configured and smoke-tested on your target gateway). Also note the licensing distinction: BRIA RMBG 2.0 open weights carry a `CC BY-NC 4.0` non-commercial license, while partner API routes include commercial usage under each provider's terms.
 
 ## 1. Inspect `bria/remove-background` schema and pricing
 
-[BRIA RMBG 2.0](/bria/remove-background) (`bria/remove-background`) is documented across fal (`$0.018` per output image) and Replicate. Inspect its live schema and routes in one call:
+[BRIA RMBG 2.0](/bria/remove-background) (`bria/remove-background`) is documented across fal (`$0.018` per output image), Atlas Cloud (`$0.018` per output image, PNG only), and Replicate. Inspect its live schema and routes in one call:
 
 ```bash tab="cURL"
 curl --fail-with-body \

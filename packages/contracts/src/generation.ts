@@ -2300,7 +2300,10 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
   }
   if (
     route.modelId.startsWith('openai/gpt-image-') &&
-    (route.adapter === 'openai' || route.adapter === 'fal' || route.adapter === 'replicate') &&
+    (route.adapter === 'openai' ||
+      route.adapter === 'fal' ||
+      route.adapter === 'replicate' ||
+      route.adapter === 'atlascloud') &&
     args.resolution?.toUpperCase() === '4K' &&
     args.aspectRatio !== '16:9' &&
     args.aspectRatio !== '9:16'
@@ -2329,14 +2332,75 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
   }
   if (
     request.modelId === 'bytedance/seed-audio-1.5' &&
-    route.deploymentId === 'fal-undisclosed' &&
+    (route.deploymentId === 'fal-undisclosed' || route.adapter === 'atlascloud') &&
     args.watermark !== undefined
   ) {
     issues.push({
       code: 'unsupported_argument',
       field: 'input.watermark',
-      message: 'fal Seed Audio 1.5 does not support watermark configuration.',
+      message: `${route.adapter === 'atlascloud' ? 'Atlas Cloud' : 'fal'} Seed Audio 1.5 does not support watermark configuration.`,
     });
+  }
+  if (route.adapter === 'atlascloud') {
+    if (route.modelId === 'bfl/flux-3-video' && args.duration === 'auto') {
+      issues.push({
+        code: 'unsupported_duration',
+        field: 'input.duration',
+        message:
+          'Atlas Cloud FLUX 3 Video requires an explicit integer duration from 5 through 20 seconds.',
+        received: args.duration,
+      });
+    }
+    if (
+      args.mask !== undefined &&
+      (route.modelId === 'openai/gpt-image-2' ||
+        (route.deploymentId === 'atlascloud-developer-undisclosed' &&
+          (route.modelId === 'openai/gpt-image-2.5-sunburst' ||
+            route.modelId === 'openai/gpt-image-2.5-flare')))
+    ) {
+      issues.push({
+        code: 'unsupported_argument',
+        field: 'input.mask',
+        message: 'This Atlas Cloud GPT Image route does not support mask images.',
+      });
+    }
+    if (
+      route.deploymentId === 'atlascloud-developer-undisclosed' &&
+      (route.modelId === 'openai/gpt-image-2.5-sunburst' ||
+        route.modelId === 'openai/gpt-image-2.5-flare') &&
+      args.quality !== undefined &&
+      args.quality !== 'auto' &&
+      args.quality !== 'medium'
+    ) {
+      issues.push({
+        code: 'invalid_value',
+        field: 'input.quality',
+        message:
+          'Atlas Cloud GPT Image 2.5 Developer uses fixed default quality; omit quality or pass auto/medium.',
+        limit: 'auto,medium',
+        received: args.quality,
+      });
+    }
+    if (
+      route.modelId === 'bria/remove-background' &&
+      args.outputFormat !== undefined &&
+      args.outputFormat !== 'png'
+    ) {
+      issues.push({
+        code: 'invalid_value',
+        field: 'input.outputFormat',
+        message: 'Atlas Cloud BRIA background removal outputs PNG only.',
+        limit: 'png',
+        received: args.outputFormat,
+      });
+    }
+    if (route.deploymentId === 'atlascloud-us' && (args.draft || args.draftJobId)) {
+      issues.push({
+        code: 'unsupported_argument',
+        field: args.draft ? 'input.draft' : 'input.draftJobId',
+        message: 'Atlas Cloud US-hosted Seedance 2.5 does not support draft mode.',
+      });
+    }
   }
   if (request.operation === 'text-to-speech' && typeof args.prompt === 'string') {
     const routePromptLimit =
@@ -2359,7 +2423,10 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
                 ? { limit: 5_000, label: 'fal Eleven Turbo v2.5' }
                 : request.modelId === 'xai/grok-tts' && route.deploymentId === 'fal-undisclosed'
                   ? { limit: 15_000, label: 'fal xAI TTS v1' }
-                  : null;
+                  : request.modelId === 'xai/grok-tts' &&
+                      route.deploymentId === 'atlascloud-undisclosed'
+                    ? { limit: 15_000, label: 'Atlas Cloud xAI TTS v1' }
+                    : null;
     const promptChars =
       route.deploymentId === 'runway-undisclosed'
         ? unicodeCharacterCount(args.prompt)

@@ -409,8 +409,8 @@ describe('1. Exhaustive 74-model / 172-pair schema, UI field, duration, source, 
       routes: catalog.routes,
       args: { prompt: 'A crystal cube', aspectRatio: 'auto' },
     });
-    expect(nanoAutoCompat.totalEligible).toBe(2);
-    expect(nanoAutoCompat.byField.aspectRatio?.supportedCount).toBe(1);
+    expect(nanoAutoCompat.totalEligible).toBe(4);
+    expect(nanoAutoCompat.byField.aspectRatio?.supportedCount).toBe(3);
 
     const seedreamAutoCompat = computeControlRouteCompatibility({
       modelId: 'bytedance/seedream-5.0-pro',
@@ -418,8 +418,8 @@ describe('1. Exhaustive 74-model / 172-pair schema, UI field, duration, source, 
       routes: catalog.routes,
       args: { prompt: 'A crystal cube', aspectRatio: 'auto' },
     });
-    expect(seedreamAutoCompat.totalEligible).toBe(5);
-    expect(seedreamAutoCompat.byField.aspectRatio?.supportedCount).toBe(4);
+    expect(seedreamAutoCompat.totalEligible).toBe(6);
+    expect(seedreamAutoCompat.byField.aspectRatio?.supportedCount).toBe(5);
   });
 });
 

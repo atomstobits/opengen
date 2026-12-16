@@ -35,15 +35,19 @@ describe('series quick estimates', () => {
     });
     expect(starts.get('minimax/h3')).toMatchObject({
       preset: { duration: 4, resolution: '480p' },
-      cost: 200000,
+      cost: 60000,
     });
     expect(discounts.get('minimax/h3')).toMatchObject({
-      percent: 40,
+      percent: 76,
       preset: { resolution: '768p' },
-      low: { provider: 'fal' },
+      low: { provider: 'atlascloud' },
       high: { provider: 'runway' },
     });
-    expect(discounts.has('minimax/h3-max')).toBe(false);
+    expect(discounts.get('minimax/h3-max')).toMatchObject({
+      percent: 5,
+      low: { provider: 'atlascloud' },
+      high: { provider: 'minimax' },
+    });
     expect(starts.get('fal/h3-max-turbo')?.rate.id).not.toBe(lowest?.rate.id);
     expect(starts.get('minimax/h3-lite')).toMatchObject({
       rate: { provider: 'replicate' },

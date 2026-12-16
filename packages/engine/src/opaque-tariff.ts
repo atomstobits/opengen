@@ -28,6 +28,7 @@ export const OPAQUE_TARIFF_ADAPTERS = new Set([
   'fal',
   'bfl',
   'elevenlabs',
+  'atlascloud',
 ]);
 
 /**
@@ -37,6 +38,7 @@ export const OPAQUE_TARIFF_ADAPTERS = new Set([
  */
 export const LISTED_PRICE_FALLBACK_ADAPTERS = new Set([
   'alibaba',
+  'atlascloud',
   'bfl',
   'byteplus',
   'elevenlabs',
@@ -103,6 +105,9 @@ export function isOpaqueBillingRoute(route: Pick<Route, 'adapter' | 'upstreamMod
   // First-party BFL FLUX 3 Video returns exact settled credits in get_result.cost; only BFL
   // image endpoints (flux-3-image, flux-3-image-klein) omit cost on poll responses.
   if (route.adapter === 'bfl' && !BFL_OPAQUE_IMAGE_MODELS.has(route.upstreamModelId)) return false;
+  // Atlas Cloud Seedance 2.x routes return exact completion_tokens on prediction completion.
+  if (route.adapter === 'atlascloud' && route.upstreamModelId.startsWith('bytedance/seedance-2.'))
+    return false;
   return true;
 }
 
@@ -155,7 +160,18 @@ function hasUnpricedModelExtras(route: Route, input: GenerateInput): boolean {
       route.modelId === 'bfl/flux-3-klein' &&
       args.aspectRatio !== undefined &&
       args.aspectRatio !== 'auto' &&
-      args.aspectRatio !== '1:1'),
+      args.aspectRatio !== '1:1') ||
+    (route.adapter === 'atlascloud' &&
+      route.modelId === 'xai/grok-imagine-image-2.0' &&
+      ![undefined, 'low'].includes(args.quality)) ||
+    (route.adapter === 'atlascloud' &&
+      (route.modelId === 'minimax/h3' || route.modelId === 'minimax/h3-max') &&
+      ![undefined, false, 'none', 'disabled'].includes(args.promptExpansion)) ||
+    (route.adapter === 'atlascloud' &&
+      route.deploymentId === 'atlascloud-developer-undisclosed' &&
+      (route.modelId === 'openai/gpt-image-2.5-sunburst' ||
+        route.modelId === 'openai/gpt-image-2.5-flare') &&
+      ![undefined, 'auto', 'medium'].includes(args.quality)),
   );
 }
 

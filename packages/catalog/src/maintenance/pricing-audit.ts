@@ -13,6 +13,7 @@ import { catalog as defaultCatalog } from '../data';
  */
 export const PRICING_AUDIT_ALLOWED_HOSTS = Object.freeze([
   'www.alibabacloud.com',
+  'www.atlascloud.ai',
   'bfl.ai',
   'docs.bfl.ai',
   'docs.byteplus.com',
@@ -163,6 +164,18 @@ export interface PikaExtractedModel {
   inputImageSurchargeMicros: number | null;
   tokenRatesPerMillionUsd: Record<string, number>;
   allMicroUsd: number[];
+}
+
+export interface AtlasCloudExtractedModel {
+  id: string;
+  discount: number | null;
+  resolutionRatesMicros: Record<string, number>;
+  qualityResolutionRatesMicros: Record<string, number>;
+  withVideoTokenRatePerMillionUsd: number | null;
+  textTokenRatePerMillionUsd: number | null;
+  extraMpMicros: number | null;
+  flatPriceMicros: number | null;
+  hasRuntimeOnlyRows: boolean;
 }
 
 export function assertAllowedPricingUrl(rawUrl: string): URL {
@@ -1154,6 +1167,372 @@ export function extractReplicateModelPricing(html: string): ReplicateExtractedPr
   }
 
   return { tiers, flatPriceMicros, flatMetric, deprecated };
+}
+
+/**
+ * Extracts per-endpoint pricing from Atlas Cloud's public `/pricing/models` HTML
+ * (embedded Next.js RSC payload) or directly from a JSON array of model entries.
+ */
+export function extractAtlasCloudCatalogPricing(
+  htmlOrJson: string,
+): Map<string, AtlasCloudExtractedModel> {
+  const result = new Map<string, AtlasCloudExtractedModel>();
+
+  let rawModels: unknown[] = [];
+  const trimmed = htmlOrJson.trim();
+  if (trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) rawModels = parsed;
+    } catch {
+      rawModels = [];
+    }
+  } else {
+    let combined = '';
+    const rscPattern = /self\.__next_f\.push\(\[1,"((?:\\.|[^"\\])*)"\]\)/g;
+    for (const match of htmlOrJson.matchAll(rscPattern)) {
+      try {
+        combined += JSON.parse(`"${match[1]}"`) as string;
+      } catch {
+        // Ignore malformed flight chunks
+      }
+    }
+    const marker = '"models":[';
+    const startIdx = combined.indexOf(marker);
+    if (startIdx >= 0) {
+      const arrStart = startIdx + marker.length - 1;
+      let depth = 0;
+      let inStr = false;
+      let escaped = false;
+      let endIdx = -1;
+      for (let i = arrStart; i < combined.length; i++) {
+        const ch = combined[i]!;
+        if (inStr) {
+          if (escaped) {
+            escaped = false;
+          } else if (ch === '\\') {
+            escaped = true;
+          } else if (ch === '"') {
+            inStr = false;
+          }
+          continue;
+        }
+        if (ch === '"') {
+          inStr = true;
+        } else if (ch === '[') {
+          depth += 1;
+        } else if (ch === ']') {
+          depth -= 1;
+          if (depth === 0) {
+            endIdx = i;
+            break;
+          }
+        }
+      }
+      if (endIdx > arrStart) {
+        try {
+          const parsed = JSON.parse(combined.slice(arrStart, endIdx + 1));
+          if (Array.isArray(parsed)) rawModels = parsed;
+        } catch {
+          rawModels = [];
+        }
+      }
+    }
+  }
+
+  const normalizeAtlasTier = (raw: string): string | null => {
+    const cleaned = raw.trim().toLowerCase();
+    if (cleaned === '768sq') return '768sq';
+    if (cleaned === '480p' || cleaned === '720p' || cleaned === '768p' || cleaned === '1080p') {
+      return cleaned;
+    }
+    if (
+      cleaned === '1k' ||
+      cleaned === '1.5k' ||
+      cleaned === '2k' ||
+      cleaned === '3k' ||
+      cleaned === '4k' ||
+      cleaned === '8k'
+    ) {
+      return cleaned;
+    }
+    return null;
+  };
+
+  for (const item of rawModels) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const id = typeof rec.id === 'string' ? rec.id : '';
+    if (!id) continue;
+
+    let discount: number | null =
+      rec.discount !== undefined && rec.discount !== null && Number.isFinite(Number(rec.discount))
+        ? Number(rec.discount)
+        : null;
+    const resolutionRatesMicros: Record<string, number> = {};
+    const qualityResolutionRatesMicros: Record<string, number> = {};
+    let withVideoTokenRatePerMillionUsd: number | null = null;
+    let textTokenRatePerMillionUsd: number | null = null;
+    let extraMpMicros: number | null = null;
+    let flatPriceMicros: number | null = null;
+
+    // 1. Parse pricing.resolutions first (authoritative per-second rates for MiniMax H3/Max/Dev and Gemini Omni)
+    const pricingObj =
+      rec.pricing && typeof rec.pricing === 'object'
+        ? (rec.pricing as Record<string, unknown>)
+        : null;
+    const pricingRes = Array.isArray(pricingObj?.resolutions)
+      ? (pricingObj.resolutions as Array<Record<string, unknown>>)
+      : [];
+    for (const r of pricingRes) {
+      const resRaw = typeof r.resolution === 'string' ? r.resolution.toLowerCase() : '';
+      const descRaw = typeof r.description === 'string' ? r.description.toLowerCase() : '';
+      if (resRaw.includes('-esr') || resRaw.includes('-sr') || /\b(?:esr|sr)\b/.test(descRaw)) {
+        continue;
+      }
+      const tier = normalizeAtlasTier(resRaw);
+      if (!tier) continue;
+      const rawPrice = Number(r.video ?? r.image ?? r.request);
+      if (Number.isFinite(rawPrice) && rawPrice > 0) {
+        resolutionRatesMicros[tier] = usdToMicros(rawPrice);
+      }
+    }
+
+    // 2. Parse price_rows (authoritative display & per-tier rates)
+    const priceRows = Array.isArray(rec.price_rows)
+      ? (rec.price_rows as Array<Record<string, unknown>>)
+      : [];
+    const nonRuntimeRows = priceRows.filter((row) => String(row.row_id ?? '') !== 'runtime');
+    const hasRuntimeOnlyRows = priceRows.length > 0 && nonRuntimeRows.length === 0;
+
+    for (const row of nonRuntimeRows) {
+      const rowId = String(row.row_id ?? '').toLowerCase();
+      const label = String(row.model_label ?? '');
+      const unit = String(row.billing_unit ?? '').toLowerCase();
+      const ourUsd = Number(row.our_price);
+      const officialUsd = Number(row.official_price);
+      if (!Number.isFinite(ourUsd) || ourUsd <= 0) continue;
+
+      if (
+        discount === null &&
+        Number.isFinite(officialUsd) &&
+        officialUsd > 0 &&
+        (rowId === 'low-1024x1024' || rowId === 'medium-1024x1024')
+      ) {
+        discount = Number((ourUsd / officialUsd).toFixed(4));
+      }
+
+      if (rowId === 'video-tokens-with-video' && unit.includes('1m')) {
+        withVideoTokenRatePerMillionUsd = ourUsd;
+        continue;
+      }
+      if (rowId.startsWith('token-') && unit.includes('1m')) {
+        textTokenRatePerMillionUsd = ourUsd;
+        continue;
+      }
+      if (unit === '/minute') {
+        const perSecMicros = Math.round((ourUsd * 1_000_000) / 60);
+        resolutionRatesMicros[''] = perSecMicros;
+        flatPriceMicros = perSecMicros;
+        continue;
+      }
+      if (unit.includes('1k char')) {
+        const micros = usdToMicros(ourUsd);
+        resolutionRatesMicros[''] = micros;
+        flatPriceMicros = micros;
+        continue;
+      }
+
+      const role = String(row.price_role ?? '').toLowerCase();
+      if (role === 'addon') continue;
+      if (rowId === 'prompt-expansion' || rowId === 'total-prompt_expansion') continue;
+      if (
+        rowId === 'base' &&
+        (id.startsWith('minimax/h3') || id.startsWith('google/gemini-omni-'))
+      ) {
+        continue;
+      }
+      if (
+        rowId.startsWith('total-reference_') ||
+        rowId.includes('-enable_web_search') ||
+        rowId.includes('-enable_image_search')
+      ) {
+        continue;
+      }
+
+      const xaiTierMatch = rowId.match(/^tier-(low|medium)-(1k|2k)$/);
+      if (xaiTierMatch) {
+        const q = xaiTierMatch[1]!;
+        const t = xaiTierMatch[2]!;
+        qualityResolutionRatesMicros[`${t}/${q}`] = usdToMicros(ourUsd);
+        if (q === 'low') {
+          resolutionRatesMicros[t] = usdToMicros(ourUsd);
+        }
+        continue;
+      }
+
+      const nbUpscaleMatch = rowId.match(/^resolution-(2k|4k|8k)-reference_images-total$/);
+      if (nbUpscaleMatch && id.endsWith('/upscale')) {
+        resolutionRatesMicros[nbUpscaleMatch[1]!] = usdToMicros(ourUsd);
+        continue;
+      }
+
+      const nbBaseMatch = rowId.match(/^resolution-(1k|2k|4k|8k)-total$/);
+      if (nbBaseMatch) {
+        const qd =
+          row.quote_defaults && typeof row.quote_defaults === 'object'
+            ? (row.quote_defaults as Record<string, unknown>)
+            : null;
+        if (qd?.resolution && String(qd.resolution).toLowerCase() !== nbBaseMatch[1]!) {
+          continue;
+        }
+        resolutionRatesMicros[nbBaseMatch[1]!] = usdToMicros(ourUsd);
+        continue;
+      }
+
+      const tierMatch = rowId.match(/^tier-(768sq|1k|2k|4k|8k)$/);
+      if (tierMatch) {
+        resolutionRatesMicros[tierMatch[1]!] = usdToMicros(ourUsd);
+        continue;
+      }
+
+      if (rowId === '1-5k') {
+        resolutionRatesMicros['1k'] = usdToMicros(ourUsd);
+        resolutionRatesMicros['1.5k'] = usdToMicros(ourUsd);
+        continue;
+      }
+
+      if (rowId === 'pixel-0' && /1k/i.test(label)) {
+        resolutionRatesMicros['1k'] = usdToMicros(ourUsd);
+        continue;
+      }
+      if (rowId === 'pixel-1' && /2k/i.test(label)) {
+        resolutionRatesMicros['2k'] = usdToMicros(ourUsd);
+        continue;
+      }
+      if (rowId === 'pixel-2' && /4k/i.test(label)) {
+        resolutionRatesMicros['4k'] = usdToMicros(ourUsd);
+        continue;
+      }
+
+      const qwenMatch = label.match(/@(1k|2k)\b/i);
+      if (rowId.startsWith('image-') && qwenMatch) {
+        resolutionRatesMicros[qwenMatch[1]!.toLowerCase()] = usdToMicros(ourUsd);
+        continue;
+      }
+
+      if (id.startsWith('minimax/h3-image')) {
+        if (rowId === 'base-0') {
+          resolutionRatesMicros['1k'] = usdToMicros(ourUsd);
+          resolutionRatesMicros['2k'] = usdToMicros(ourUsd);
+          continue;
+        }
+        if (rowId === 'base-1') {
+          extraMpMicros = usdToMicros(ourUsd);
+          continue;
+        }
+      }
+
+      if (id === 'bria/rmbg-2.0/remove-background' && rowId === 'base-0') {
+        resolutionRatesMicros[''] = usdToMicros(ourUsd);
+        flatPriceMicros = usdToMicros(ourUsd);
+        continue;
+      }
+
+      if (rowId === 'total_input_second') {
+        resolutionRatesMicros['720p'] = usdToMicros(ourUsd);
+        continue;
+      }
+      if (rowId === 'sku_720p' && resolutionRatesMicros['720p'] === undefined) {
+        resolutionRatesMicros['720p'] = usdToMicros(ourUsd);
+        continue;
+      }
+
+      if (rowId === 'input-duration-0' && id === 'black-forest-labs/flux-3/edit-video') {
+        resolutionRatesMicros[''] = usdToMicros(ourUsd);
+        flatPriceMicros = usdToMicros(ourUsd);
+        continue;
+      }
+
+      if (rowId === 'standard') {
+        flatPriceMicros = usdToMicros(ourUsd);
+        resolutionRatesMicros['*'] = flatPriceMicros;
+        continue;
+      }
+
+      const directTier = normalizeAtlasTier(rowId);
+      if (directTier) {
+        resolutionRatesMicros[directTier] = usdToMicros(ourUsd);
+        continue;
+      }
+
+      if (rowId.startsWith('output-duration-')) {
+        const qd =
+          row.quote_defaults && typeof row.quote_defaults === 'object'
+            ? (row.quote_defaults as Record<string, unknown>)
+            : null;
+        const fromQd =
+          typeof qd?.resolution === 'string' ? normalizeAtlasTier(qd.resolution) : null;
+        const fromLabel =
+          label.match(/\b(480p|720p|768p|1080p|2k|4k)\b/i)?.[1]?.toLowerCase() ?? null;
+        const inferred =
+          fromQd ??
+          fromLabel ??
+          (id.startsWith('xai/grok-imagine-video')
+            ? rowId === 'output-duration-0'
+              ? '480p'
+              : rowId === 'output-duration-1'
+                ? '720p'
+                : rowId === 'output-duration-2'
+                  ? '1080p'
+                  : null
+            : null);
+        if (inferred) {
+          resolutionRatesMicros[inferred] = usdToMicros(ourUsd);
+        }
+      }
+    }
+
+    if (
+      id.startsWith('minimax/h3-image') &&
+      resolutionRatesMicros['2k'] !== undefined &&
+      extraMpMicros !== null
+    ) {
+      resolutionRatesMicros['4k'] =
+        resolutionRatesMicros['2k'] + Math.round(12.582912 * extraMpMicros);
+    }
+
+    if (
+      id.startsWith('google/nano-banana-pro/') &&
+      !id.endsWith('-ultra') &&
+      resolutionRatesMicros['1k'] !== undefined &&
+      resolutionRatesMicros['2k'] === undefined
+    ) {
+      resolutionRatesMicros['2k'] = resolutionRatesMicros['1k'];
+    }
+
+    if (
+      id.startsWith('xai/grok-imagine-image-2.0') &&
+      qualityResolutionRatesMicros['1k/medium'] !== undefined
+    ) {
+      // pricing.resolutions holds medium defaults; low/2k matches medium/1k ($0.06 std, $0.021 dev)
+      resolutionRatesMicros['2k'] = qualityResolutionRatesMicros['1k/medium'];
+    }
+
+    result.set(id, {
+      id,
+      discount,
+      resolutionRatesMicros,
+      qualityResolutionRatesMicros,
+      withVideoTokenRatePerMillionUsd,
+      textTokenRatePerMillionUsd,
+      extraMpMicros,
+      flatPriceMicros,
+      hasRuntimeOnlyRows,
+    });
+  }
+
+  return result;
 }
 
 /**
@@ -3484,6 +3863,12 @@ export async function auditCatalogPricing(
         accept: 'text/markdown, text/html;q=0.9',
       },
     ],
+    atlascloud: [
+      {
+        url: 'https://www.atlascloud.ai/pricing/models',
+        accept: 'text/html,application/xhtml+xml',
+      },
+    ],
     pika: [{ url: 'https://api.dev.pika.art/catalog/apis', accept: 'application/json' }],
     runway: [
       {
@@ -3574,6 +3959,12 @@ export async function auditCatalogPricing(
   );
   const alibabaParsed =
     alibabaDoc && !alibabaDoc.error ? extractAlibabaPricing(alibabaDoc.body) : null;
+
+  const atlasCloudDoc = sourceBodies.get('https://www.atlascloud.ai/pricing/models');
+  const atlasCloudParsed =
+    atlasCloudDoc && !atlasCloudDoc.error
+      ? extractAtlasCloudCatalogPricing(atlasCloudDoc.body)
+      : null;
 
   const bflDoc = sourceBodies.get('https://bfl.ai/pricing');
   const bflParsed = bflDoc && !bflDoc.error ? extractBflPricing(bflDoc.body) : null;
@@ -4118,6 +4509,228 @@ export async function auditCatalogPricing(
               });
             }
           }
+        }
+      }
+    } else if (providerId === 'atlascloud') {
+      const url = 'https://www.atlascloud.ai/pricing/models';
+      checkedUrls.push(url);
+      if (!atlasCloudParsed || atlasCloudParsed.size === 0) {
+        recordError(
+          url,
+          'fetch-error',
+          atlasCloudDoc?.error ?? 'Failed to fetch/parse Atlas Cloud pricing catalog HTML.',
+        );
+      } else if (route.modelId === 'bytedance/seedance-1.0-pro') {
+        const liveMap: Record<string, number> = {};
+        for (const res of ['480p', '720p', '1080p'] as const) {
+          const t2v = atlasCloudParsed.get(`bytedance/seedance-v1-pro-t2v-${res}`);
+          const i2v = atlasCloudParsed.get(`bytedance/seedance-v1-pro-i2v-${res}`);
+          if (!t2v || !i2v || t2v.flatPriceMicros === null || i2v.flatPriceMicros === null) {
+            recordError(
+              url,
+              'parse-error',
+              `Atlas Cloud catalog missing Seedance 1.0 Pro ${res} t2v/i2v endpoint.`,
+            );
+          } else {
+            liveMap[res] = t2v.flatPriceMicros;
+            if (!approxEqualMicros(t2v.flatPriceMicros, i2v.flatPriceMicros)) {
+              findings.push({
+                providerId,
+                routeId: route.id,
+                modelId: route.modelId,
+                kind: 'rate-drift',
+                severity: 'drift',
+                tier: `${res} (i2v vs t2v)`,
+                catalogValue: formatMicrosUsd(t2v.flatPriceMicros),
+                liveValue: formatMicrosUsd(i2v.flatPriceMicros),
+                sourceUrl: url,
+                message: `Atlas Cloud Seedance 1.0 Pro i2v rate differs from t2v rate at ${res}.`,
+              });
+            }
+          }
+        }
+        const ratesToCheck = collectExpectedExactRates(route);
+        const cmp = compareResolutionRateMaps(route, providerId, url, liveMap, { ratesToCheck });
+        checkedRates += cmp.checked;
+        findings.push(...cmp.findings);
+      } else if (route.modelId.startsWith('openai/gpt-image-') && route.rates.length === 0) {
+        const expectedDiscount =
+          route.modelId === 'openai/gpt-image-2'
+            ? route.deploymentId === 'atlascloud-developer-undisclosed'
+              ? 0.5
+              : 1.0
+            : 0.65;
+        const endpoints = route.upstreamEndpoints
+          ? Object.entries(route.upstreamEndpoints)
+          : [[route.operations[0] ?? 'text-to-image', route.upstreamModelId] as const];
+        for (const [op, epId] of endpoints) {
+          if (!epId) continue;
+          const live = atlasCloudParsed.get(epId);
+          if (!live) {
+            recordError(
+              url,
+              'parse-error',
+              `Atlas Cloud pricing catalog missing endpoint "${epId}".`,
+              op as Operation,
+            );
+            continue;
+          }
+          checkedRates += 1;
+          if (live.discount === null || Math.abs(live.discount - expectedDiscount) > 0.001) {
+            findings.push({
+              providerId,
+              routeId: route.id,
+              modelId: route.modelId,
+              operation: op as Operation,
+              kind: 'token-rate-drift',
+              severity: 'drift',
+              tier: 'discount-factor',
+              catalogValue: `${Math.round(expectedDiscount * 100)}%`,
+              liveValue:
+                live.discount === null ? '(missing)' : `${Math.round(live.discount * 100)}%`,
+              sourceUrl: url,
+              message: `Atlas Cloud ${epId} token discount factor drifted from ${expectedDiscount} to ${live.discount}.`,
+            });
+          }
+        }
+      } else if (route.modelId.startsWith('bytedance/seedance-2.')) {
+        const t2vId = route.upstreamEndpoints?.['text-to-video'] ?? route.upstreamModelId;
+        const r2vId = route.upstreamEndpoints?.['reference-to-video'];
+        const liveT2v = atlasCloudParsed.get(t2vId);
+        if (!liveT2v) {
+          recordError(url, 'parse-error', `Atlas Cloud pricing catalog missing "${t2vId}".`);
+        } else {
+          const approxRates = (route.publishedPricing?.outputRates ?? []).map((r) => ({
+            resolution: r.resolution,
+            usdMicros: r.usdMicros,
+            unit: r.unit,
+          }));
+          const cmp = compareResolutionRateMaps(
+            route,
+            providerId,
+            url,
+            liveT2v.resolutionRatesMicros,
+            { ratesToCheck: approxRates },
+          );
+          checkedRates += cmp.checked;
+          findings.push(...cmp.findings);
+        }
+        if (r2vId) {
+          const liveR2v = atlasCloudParsed.get(r2vId);
+          const summaryMatch = route.publishedPricing?.summary.match(
+            /\$([0-9.]+)\/1M\s+with\s+reference\s+video/i,
+          );
+          if (!liveR2v) {
+            recordError(url, 'parse-error', `Atlas Cloud pricing catalog missing "${r2vId}".`);
+          } else if (summaryMatch && liveR2v.withVideoTokenRatePerMillionUsd !== null) {
+            const expectedUsd = Number(summaryMatch[1]);
+            checkedRates += 1;
+            if (Math.abs(expectedUsd - liveR2v.withVideoTokenRatePerMillionUsd) > 0.005) {
+              findings.push({
+                providerId,
+                routeId: route.id,
+                modelId: route.modelId,
+                operation: 'reference-to-video',
+                kind: 'token-rate-drift',
+                severity: 'drift',
+                tier: 'video-tokens-with-video',
+                catalogValue: `$${expectedUsd}/1M`,
+                liveValue: `$${liveR2v.withVideoTokenRatePerMillionUsd}/1M`,
+                sourceUrl: url,
+                message: `Atlas Cloud ${r2vId} with-reference-video token rate drifted.`,
+              });
+            }
+          }
+        }
+      } else if (
+        (route.modelId === 'minimax/h3-image' || route.modelId === 'minimax/h3-image-highspeed') &&
+        route.rates.length === 0
+      ) {
+        const t2iId = route.upstreamEndpoints?.['text-to-image'] ?? route.upstreamModelId;
+        const liveT2i = atlasCloudParsed.get(t2iId);
+        if (!liveT2i) {
+          recordError(url, 'parse-error', `Atlas Cloud pricing catalog missing "${t2iId}".`);
+        } else {
+          const approxRates = (route.publishedPricing?.outputRates ?? []).map((r) => ({
+            resolution: r.resolution,
+            usdMicros: r.usdMicros,
+            unit: r.unit,
+          }));
+          const cmp = compareResolutionRateMaps(
+            route,
+            providerId,
+            url,
+            liveT2i.resolutionRatesMicros,
+            { ratesToCheck: approxRates },
+          );
+          checkedRates += cmp.checked;
+          findings.push(...cmp.findings);
+          if (liveT2i.textTokenRatePerMillionUsd !== null) {
+            checkedRates += 1;
+            if (Math.abs(liveT2i.textTokenRatePerMillionUsd - 2.07) > 0.005) {
+              findings.push({
+                providerId,
+                routeId: route.id,
+                modelId: route.modelId,
+                kind: 'token-rate-drift',
+                severity: 'drift',
+                tier: 'text-input-tokens',
+                catalogValue: '$2.07/1M',
+                liveValue: `$${liveT2i.textTokenRatePerMillionUsd}/1M`,
+                sourceUrl: url,
+                message: `Atlas Cloud ${t2iId} text input token rate drifted.`,
+              });
+            }
+          }
+        }
+      } else {
+        const endpoints = route.upstreamEndpoints
+          ? Object.entries(route.upstreamEndpoints)
+          : [[route.operations[0] ?? 'default', route.upstreamModelId] as const];
+        const checkedEndpointIds = new Set<string>();
+        for (const [op, epId] of endpoints) {
+          if (!epId || checkedEndpointIds.has(`${op}|${epId}`)) continue;
+          checkedEndpointIds.add(`${op}|${epId}`);
+          const live = atlasCloudParsed.get(epId);
+          if (!live) {
+            recordError(
+              url,
+              'parse-error',
+              `Atlas Cloud pricing catalog missing endpoint "${epId}".`,
+              op as Operation,
+            );
+            continue;
+          }
+          const opPublished = route.operationCapabilities?.[op as Operation]?.publishedPricing;
+          const ratesToCheck = collectExpectedExactRates(route, op as Operation, opPublished);
+          if (ratesToCheck.length === 0) continue;
+          if (live.hasRuntimeOnlyRows) {
+            continue;
+          }
+          const filteredRates =
+            epId === 'minimax/h3/reference-to-video'
+              ? ratesToCheck.filter((r) => r.resolution.toLowerCase() !== '480p')
+              : ratesToCheck;
+          const combinedLive: Record<string, number> = {
+            ...live.resolutionRatesMicros,
+            ...live.qualityResolutionRatesMicros,
+          };
+          if (Object.keys(live.qualityResolutionRatesMicros).length === 0) {
+            for (const r of filteredRates) {
+              if (r.quality === 'medium') {
+                const tier = r.resolution.toLowerCase();
+                if (live.resolutionRatesMicros[tier] !== undefined) {
+                  combinedLive[`${tier}/medium`] = live.resolutionRatesMicros[tier]!;
+                }
+              }
+            }
+          }
+          const cmp = compareResolutionRateMaps(route, providerId, url, combinedLive, {
+            operation: op as Operation,
+            ratesToCheck: filteredRates,
+          });
+          checkedRates += cmp.checked;
+          findings.push(...cmp.findings);
         }
       }
     } else if (providerId === 'pika') {
