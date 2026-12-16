@@ -82,37 +82,45 @@ function PromptAndInputsPanel({
   const hasRef = inputs.length > 0;
   const [promptCopied, setPromptCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  const activeClipKey = `${clip.slug}\0${clip.prompt ?? ''}`;
+  const latestClipKeyRef = useRef(activeClipKey);
 
   useEffect(() => {
+    latestClipKeyRef.current = activeClipKey;
     setPromptCopied(false);
     if (copyTimerRef.current) {
       clearTimeout(copyTimerRef.current);
       copyTimerRef.current = null;
     }
-  }, [clip.slug, clip.prompt]);
+  }, [activeClipKey]);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-    },
-    [],
-  );
+    };
+  }, []);
 
   const handlePromptBoxClick = useCallback(async () => {
-    if (!clip.prompt) return;
+    const copiedPrompt = clip.prompt;
+    const copiedClipKey = activeClipKey;
+    if (!copiedPrompt) return;
     if (typeof window !== 'undefined' && window.getSelection()?.toString()) return;
     try {
-      await navigator.clipboard.writeText(clip.prompt);
+      await navigator.clipboard.writeText(copiedPrompt);
+      if (!mountedRef.current || latestClipKeyRef.current !== copiedClipKey) return;
       setPromptCopied(true);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       copyTimerRef.current = setTimeout(() => {
-        setPromptCopied(false);
+        if (mountedRef.current) setPromptCopied(false);
         copyTimerRef.current = null;
       }, 1800);
     } catch {
       /* Clipboard API unavailable; users can still select text manually. */
     }
-  }, [clip.prompt]);
+  }, [activeClipKey, clip.prompt]);
 
   return (
     <div className={`${styles.promptDrawer} ${hasRef ? styles.promptDrawerWithRef : ''}`}>

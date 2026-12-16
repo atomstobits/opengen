@@ -227,7 +227,14 @@ describe('Kling 4.5 Preview catalog, series graduation, and aliases', () => {
     const routes = catalog.routes.filter((r) => r.modelId === MODEL_ID);
     expect(routes.map((r) => r.id)).toEqual([...ALL_KLING45_ROUTES]);
     for (const route of routes) {
-      expect(route.status).toBe('documented');
+      expect(route.status).toBe('live-verified');
+      expect(route.liveVerification).toEqual({
+        checkedAt: '2026-12-16',
+        operation: 'text-to-video',
+        resolution: '480p',
+        duration: 3,
+      });
+      expect(route.source.note).not.toContain('not yet live-verified');
       expect(route.operations).toEqual(['text-to-video', 'image-to-video']);
       expect(route.publishedPricing?.source.checkedAt).toBe('2026-12-15');
     }

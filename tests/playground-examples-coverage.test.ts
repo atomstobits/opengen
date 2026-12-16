@@ -106,6 +106,10 @@ describe('74-model starter examples coverage & asset verification', () => {
     expect(getPlaygroundExample('kling/kling-image-4.0', 'text-to-image')?.result?.src).toBe(
       '/playground-examples/kling-image-4-coffee-pour.webp',
     );
+    const kling45T2v = getPlaygroundExample('kling/kling-4.5-preview', 'text-to-video');
+    expect(kling45T2v?.result?.src).toBe('/playground-examples/kling-4-5-preview-bridge.mp4');
+    expect(kling45T2v?.badgeLabel).toBe('Verified preview');
+    expect(kling45T2v?.input.duration).toBe(3);
   });
 
   it('passes parseGenerationRequest for every starter entry in playgroundExamples', () => {
