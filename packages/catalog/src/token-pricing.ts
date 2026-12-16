@@ -42,6 +42,13 @@ export interface BoundedTokenEstimate {
 
 export interface ManagedQuoteOptions {
   inputMedia?: InputMediaHints;
+  /**
+   * `'reservation'` (default) adds conservative headroom (`+1s` clip padding, max duration / 4K
+   * ceilings when unmeasured) for admission holds. `'settlement'` uses unpadded measured durations
+   * and fails closed (`null`) when required measurements are absent so verified-delivery fallback
+   * never bills hold headroom or unmeasured ceilings.
+   */
+  settlementMode?: 'reservation' | 'settlement';
 }
 
 const NANO_PER_MICRO = 1_000n;
@@ -743,6 +750,98 @@ const atlasCloudGptImageRatios = new Set([
   '21:9',
 ]);
 
+const ATLAS_GPT_IMAGE_EXPLICIT_SIZES = new Set([
+  '1024x1024',
+  '1024x768',
+  '768x1024',
+  '1024x1536',
+  '1536x1024',
+  '2048x2048',
+  '2048x1152',
+  '1152x2048',
+  '2560x1088',
+  '1088x2560',
+  '2880x2160',
+  '2160x2880',
+  '3840x2160',
+  '2160x3840',
+]);
+
+const ATLAS_GPT_IMAGE_TIER_SIZES: Record<string, Record<string, string>> = {
+  '1K': {
+    '1:1': '1024x1024',
+    '4:3': '1024x768',
+    '3:4': '768x1024',
+    '2:3': '1024x1536',
+    '3:2': '1536x1024',
+    '16:9': '1536x1024',
+    '9:16': '1024x1536',
+  },
+  '2K': {
+    '1:1': '2048x2048',
+    '16:9': '2048x1152',
+    '9:16': '1152x2048',
+    '4:3': '2880x2160',
+    '3:4': '2160x2880',
+    '21:9': '2560x1088',
+    '3:2': '2048x1152',
+    '2:3': '1152x2048',
+  },
+  '4K': {
+    '16:9': '3840x2160',
+    '9:16': '2160x3840',
+    '4:3': '2880x2160',
+    '3:4': '2160x2880',
+  },
+};
+
+export interface AtlasCloudGptImageResolvedSize {
+  size: string;
+  width: number | null;
+  height: number | null;
+  dynamic: boolean;
+}
+
+/**
+ * Single source of truth for Atlas Cloud GPT Image output dimensions shared across wire payload
+ * building, standard token-ceiling reservations, and Developer pixel-tier reservation/settlement.
+ */
+export function resolveAtlasCloudGptImageSize(
+  args: GenerateInput['input'],
+  isGpt2: boolean,
+): AtlasCloudGptImageResolvedSize | null {
+  if (args.size) {
+    const key = `${args.size.width}x${args.size.height}`;
+    if (isGpt2) {
+      if (key !== '1024x1024' && key !== '1024x1536' && key !== '1536x1024') return null;
+      return { size: key, width: args.size.width, height: args.size.height, dynamic: false };
+    }
+    if (!ATLAS_GPT_IMAGE_EXPLICIT_SIZES.has(key)) return null;
+    return { size: key, width: args.size.width, height: args.size.height, dynamic: false };
+  }
+  const ratio = args.aspectRatio ?? '1:1';
+  if (ratio === 'auto' || ratio === 'source') {
+    return { size: 'auto', width: null, height: null, dynamic: true };
+  }
+  if (isGpt2) {
+    if (ratio === '1:1') return { size: '1024x1024', width: 1024, height: 1024, dynamic: false };
+    if (ratio === '3:2' || ratio === '16:9' || ratio === '4:3') {
+      return { size: '1536x1024', width: 1536, height: 1024, dynamic: false };
+    }
+    if (ratio === '2:3' || ratio === '9:16' || ratio === '3:4') {
+      return { size: '1024x1536', width: 1024, height: 1536, dynamic: false };
+    }
+    return null;
+  }
+  const res = (args.resolution ?? '1K').toUpperCase();
+  const mapped = ATLAS_GPT_IMAGE_TIER_SIZES[res]?.[ratio];
+  if (!mapped) return null;
+  const [wStr, hStr] = mapped.split('x');
+  const width = Number(wStr);
+  const height = Number(hStr);
+  return { size: mapped, width, height, dynamic: false };
+}
+
 function openAICeilingTable(modelId: string) {
   if (modelId === 'gpt-image-2' || modelId === 'openai/gpt-image-2') return gptImage2OutputCeiling;
   if (modelId.includes('2.6')) return gptImage26OutputCeiling;
@@ -778,14 +877,30 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
   if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
 
   const args = input.input;
-  const tier = openAITierFromArgs(
+  const isAtlasGpt2 = isAtlasCloud && route.modelId === 'openai/gpt-image-2';
+  let tier = openAITierFromArgs(
     args,
     isPika ? pikaGptImageRatios : isAtlasCloud ? atlasCloudGptImageRatios : undefined,
   );
+  if (isAtlasCloud) {
+    const resolvedAtlasSize = resolveAtlasCloudGptImageSize(args, isAtlasGpt2);
+    if (!resolvedAtlasSize) return null;
+    if (resolvedAtlasSize.dynamic) {
+      tier = isAtlasGpt2 ? '2K' : '4K';
+    } else if (
+      !args.size &&
+      resolvedAtlasSize.width !== null &&
+      resolvedAtlasSize.height !== null &&
+      resolvedAtlasSize.width * resolvedAtlasSize.height > 4_194_304
+    ) {
+      // Shorthand dimensions that exceed 2K area (e.g. 2K 4:3 -> 2880x2160 = 6.22 MP) must receive
+      // the same 4K token ceiling as passing size: { width: 2880, height: 2160 } explicitly.
+      tier = '4K';
+    }
+  }
   if (!tier) return null;
 
   const count = args.count ?? 1;
-  const isAtlasGpt2 = isAtlasCloud && route.modelId === 'openai/gpt-image-2';
   if (!Number.isInteger(count) || count < 1 || count > (isAtlasGpt2 ? 1 : 10)) return null;
   if (args.outputFormat) {
     const allowedFormats = isAtlasGpt2 ? ['png', 'jpeg'] : ['png', 'jpeg', 'webp'];

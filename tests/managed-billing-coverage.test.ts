@@ -442,11 +442,59 @@ describe('managed billing platform invariant across all executable routes, REST,
           expect(estimate.lowestEstimatedCostMicros).toBe(candidate.estimatedCostMicros);
           expect(estimate.recommendedMaxCostMicros).toBe(candidateReserve);
 
-          const fallback = listedPriceFallbackQuote(route, parsed, deployment);
-          expect(
-            fallback?.amountMicros,
-            `listedPriceFallbackQuote must stay in parity with planGeneration for ${route.id} (${operation}, ${resolution})`,
-          ).toBe(candidate.estimatedCostMicros);
+          const billsInputVideoSecondsOnAtlas = new Set([
+            'kling/kling-4.0',
+            'kling/kling-4.0-flash',
+            'alibaba/happy-wan',
+            'alibaba/happy-wan-prime',
+            'alibaba/wan-3.0',
+            'alibaba/wan-3.0-prime',
+            'minimax/h3',
+            'minimax/h3-max',
+          ]);
+          const hasVideoMediaInput =
+            Boolean(parsed.input.sourceVideo) ||
+            (parsed.input.references ?? []).some((ref) => ref.type === 'video');
+          const needsMeasuredSettlement =
+            route.modelId === 'bytedance/seed-audio-1.5' ||
+            (route.adapter === 'atlascloud' &&
+              !route.modelId.startsWith('bytedance/seedance-2.') &&
+              (operation === 'video-edit' ||
+                (typeof parsed.input.duration !== 'number' &&
+                  [
+                    'text-to-video',
+                    'image-to-video',
+                    'reference-to-video',
+                    'video-extend',
+                  ].includes(operation)) ||
+                (billsInputVideoSecondsOnAtlas.has(route.modelId) && hasVideoMediaInput) ||
+                (route.modelId === 'xai/grok-imagine-video' && operation === 'video-extend')));
+          if (needsMeasuredSettlement) {
+            expect(
+              listedPriceFallbackQuote(route, parsed, deployment),
+              `${route.id} (${operation}, ${resolution}) must fail closed without measured media at settlement`,
+            ).toBeNull();
+            const measuredFallback = listedPriceFallbackQuote(route, parsed, deployment, {
+              inputMedia: {
+                sourceVideoDurationSeconds: 5,
+                sourceVideoDimensions: { width: 1280, height: 720 },
+                referenceVideoDurationsSeconds: [5],
+                deliveredOutputDurationSeconds: 10,
+                deliveredOutputVideoDimensions: { width: 1280, height: 720 },
+              },
+            });
+            expect(
+              measuredFallback?.amountMicros,
+              `measured listedPriceFallbackQuote must succeed for ${route.id} (${operation}, ${resolution})`,
+            ).toBeGreaterThan(0);
+            expect(measuredFallback!.amountMicros).toBeLessThanOrEqual(candidateReserve);
+          } else {
+            const fallback = listedPriceFallbackQuote(route, parsed, deployment);
+            expect(
+              fallback?.amountMicros,
+              `listedPriceFallbackQuote must stay in parity with planGeneration for ${route.id} (${operation}, ${resolution})`,
+            ).toBe(candidate.estimatedCostMicros);
+          }
         }
         expect(
           routeOpValidCount,

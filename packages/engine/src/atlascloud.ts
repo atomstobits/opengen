@@ -19,6 +19,40 @@ import { pollProviderJson, providerObject, submitProviderJson } from './provider
 
 const ATLASCLOUD_API_BASE = 'https://api.atlascloud.ai/api/v1';
 
+function resolveAtlasCloudOutputMeta(context: AdapterContext): {
+  expectedMediaKind: 'video' | 'image' | 'audio';
+  expectedOutputFormat?: string;
+  isSeedance2x: boolean;
+  isDraft: boolean;
+} {
+  const { route, input } = context;
+  const op = input.operation;
+  const isImageOp =
+    op === 'text-to-image' ||
+    op === 'image-edit' ||
+    op === 'image-upscale' ||
+    op === 'background-remove';
+  const isAudioOp = op === 'text-to-speech';
+  const expectedMediaKind: 'video' | 'image' | 'audio' = isImageOp
+    ? 'image'
+    : isAudioOp
+      ? 'audio'
+      : 'video';
+  const expectedOutputFormat = isImageOp
+    ? route.modelId === 'bria/remove-background'
+      ? 'png'
+      : input.input.outputFormat
+    : isAudioOp
+      ? (input.input.outputFormat ?? (route.modelId === 'bytedance/seed-audio-1.5' ? 'wav' : 'mp3'))
+      : 'mp4';
+  return {
+    expectedMediaKind,
+    expectedOutputFormat,
+    isSeedance2x: route.modelId.startsWith('bytedance/seedance-2.'),
+    isDraft: Boolean(input.input.draft),
+  };
+}
+
 function inferOutputMediaType(
   url: string,
   expectedKind: 'video' | 'image' | 'audio',
@@ -237,6 +271,8 @@ export function createAtlasCloudAdapter(
           errorCode === 1039 ||
           errorCode === '1039' ||
           /nsfw|moderation|safety|content.?policy/i.test(rawError);
+        // Atlas Cloud documents that failed, timed-out, and moderation-blocked predictions are
+        // unbilled and release balance holds (https://www.atlascloud.ai/docs/billing/refunds).
         return {
           status: 'failed',
           failureCategory: isPolicy ? 'policy' : status === 'timeout' ? 'technical' : 'unknown',
@@ -245,7 +281,8 @@ export function createAtlasCloudAdapter(
             : status === 'timeout'
               ? 'Atlas Cloud prediction timed out.'
               : 'Atlas Cloud generation failed. Failed predictions release provider holds.',
-          billedCostMicros: null,
+          billedCostMicros: 0,
+          supplierCostMicros: 0,
         };
       }
 
@@ -265,37 +302,22 @@ export function createAtlasCloudAdapter(
           status: 'failed',
           failureCategory: 'policy',
           error: 'Atlas Cloud blocked the output under content moderation.',
-          billedCostMicros: null,
-        };
-      }
-      if (rawOutputs.length === 0 || rawOutputs.some((url) => !isPublicHttpsAssetUrl(url))) {
-        return {
-          status: 'failed',
-          failureCategory: 'unknown',
-          error: 'Atlas Cloud returned no usable public HTTPS output URLs.',
-          billedCostMicros: null,
+          billedCostMicros: 0,
+          supplierCostMicros: 0,
         };
       }
 
-      const built = buildAtlasCloudPayload(context);
-      const expectedKind = built.ok ? built.spec.expectedMediaKind : 'video';
-      const expectedFormat = built.ok ? built.spec.expectedOutputFormat : undefined;
-      const isSeedance2x = built.ok
-        ? built.spec.isSeedance2x
-        : context.route.modelId.startsWith('bytedance/seedance-2.');
-      const isDraft = built.ok ? built.spec.isDraft : Boolean(context.input.input.draft);
-
-      const outputs = rawOutputs.map((url) => ({
-        url,
-        mediaType: inferOutputMediaType(url, expectedKind, expectedFormat),
-        fidelity: 'unverified' as const,
-      }));
+      // Derive output metadata strictly from route + canonical arguments so polling owned-input
+      // operations (e.g. BRIA background-remove / image-edit) never depends on signed input URLs.
+      const { expectedMediaKind, expectedOutputFormat, isSeedance2x, isDraft } =
+        resolveAtlasCloudOutputMeta(context);
 
       const rawDraftId =
         typeof data.draft_id === 'string' && data.draft_id.trim() ? data.draft_id.trim() : null;
       const providerDraftId = isDraft ? (rawDraftId ?? context.upstreamId) : undefined;
 
-      if (isSeedance2x) {
+      const settledSeedance = (() => {
+        if (!isSeedance2x) return null;
         const usage = providerObject(data.usage);
         const tokenCandidates = [
           data.completion_tokens,
@@ -307,15 +329,36 @@ export function createAtlasCloudAdapter(
           tokenCandidates.find(
             (v): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0,
           ) ?? null;
-        if (completionTokens !== null) {
-          const settled = seedanceObservedCost(context, completionTokens);
-          return {
-            status: 'succeeded',
-            outputs,
-            ...settled,
-            ...(providerDraftId ? { providerDraftId } : {}),
-          };
-        }
+        return completionTokens !== null ? seedanceObservedCost(context, completionTokens) : null;
+      })();
+
+      if (rawOutputs.length === 0 || rawOutputs.some((url) => !isPublicHttpsAssetUrl(url))) {
+        // Keep a completed upstream render distinct from a provider failure so billable usage
+        // (e.g. Seedance completion_tokens) is preserved while delivery fails safely and unsafe
+        // URLs are rejected. Without authoritative usage, billedCostMicros stays null and missing
+        // delivery prevents listed-price auto-settlement.
+        return {
+          status: 'succeeded',
+          outputs: [],
+          error: 'Atlas Cloud returned no usable public HTTPS output URLs.',
+          ...(settledSeedance ?? { billedCostMicros: null }),
+          ...(providerDraftId ? { providerDraftId } : {}),
+        };
+      }
+
+      const outputs = rawOutputs.map((url) => ({
+        url,
+        mediaType: inferOutputMediaType(url, expectedMediaKind, expectedOutputFormat),
+        fidelity: 'unverified' as const,
+      }));
+
+      if (settledSeedance) {
+        return {
+          status: 'succeeded',
+          outputs,
+          ...settledSeedance,
+          ...(providerDraftId ? { providerDraftId } : {}),
+        };
       }
 
       return {

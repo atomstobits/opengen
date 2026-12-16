@@ -999,6 +999,140 @@ export function inspectInputVideoDurationSeconds(
   return null;
 }
 
+function inspectWavDurationSeconds(bytes: Buffer): number | null {
+  if (bytes.length < 44) return null;
+  if (bytes.toString('ascii', 0, 4) !== 'RIFF' || bytes.toString('ascii', 8, 12) !== 'WAVE') {
+    return null;
+  }
+  const riffEnd = Math.min(bytes.length, 8 + bytes.readUInt32LE(4));
+  let offset = 12;
+  let byteRate = 0;
+  let dataBytes = 0;
+  let chunks = 0;
+  while (offset + 8 <= riffEnd) {
+    if (++chunks > 4_096) return null;
+    const chunkId = bytes.toString('ascii', offset, offset + 4);
+    const chunkSize = bytes.readUInt32LE(offset + 4);
+    const dataStart = offset + 8;
+    const dataEnd = dataStart + chunkSize;
+    if (dataEnd > bytes.length) return null;
+    if (chunkId === 'fmt ') {
+      if (chunkSize < 16) return null;
+      const numChannels = bytes.readUInt16LE(dataStart + 2);
+      const sampleRate = bytes.readUInt32LE(dataStart + 4);
+      const avgByteRate = bytes.readUInt32LE(dataStart + 8);
+      if (numChannels <= 0 || sampleRate <= 0 || avgByteRate <= 0) return null;
+      byteRate = avgByteRate;
+    } else if (chunkId === 'data') {
+      dataBytes += chunkSize;
+    }
+    offset = dataEnd + (chunkSize & 1);
+  }
+  if (byteRate <= 0 || dataBytes <= 0) return null;
+  const seconds = dataBytes / byteRate;
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+}
+
+const MP3_SAMPLE_RATES: Record<number, readonly [number, number, number]> = {
+  3: [44_100, 48_000, 32_000], // MPEG 1
+  2: [22_050, 24_000, 16_000], // MPEG 2
+  0: [11_025, 12_000, 8_000], // MPEG 2.5
+};
+
+const MP3_BITRATES_KBPS: Record<string, readonly number[]> = {
+  '3-3': [0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448], // V1 L1
+  '3-2': [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384], // V1 L2
+  '3-1': [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320], // V1 L3
+  '2-3': [0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256], // V2/2.5 L1
+  '2-2': [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160], // V2/2.5 L2/L3
+};
+
+function inspectMp3DurationSeconds(bytes: Buffer): number | null {
+  if (bytes.length < 4) return null;
+  let offset = 0;
+  let end = bytes.length;
+  // Skip optional ID3v2 header
+  if (bytes.length >= 10 && bytes.toString('ascii', 0, 3) === 'ID3') {
+    const flags = bytes[5]!;
+    const b6 = bytes[6]!;
+    const b7 = bytes[7]!;
+    const b8 = bytes[8]!;
+    const b9 = bytes[9]!;
+    if ((b6 | b7 | b8 | b9) & 0x80) return null;
+    const tagSize = (b6 << 21) | (b7 << 14) | (b8 << 7) | b9;
+    offset = 10 + tagSize + (flags & 0x10 ? 10 : 0);
+    if (offset >= end) return null;
+  }
+  // Exclude optional trailing ID3v1 tag
+  if (end - offset >= 128 && bytes.toString('ascii', end - 128, end - 125) === 'TAG') {
+    end -= 128;
+  }
+  let totalSeconds = 0;
+  let frameCount = 0;
+  while (offset + 4 <= end) {
+    if (frameCount > 200_000) return null;
+    if (
+      frameCount > 0 &&
+      ((offset + 3 <= end && bytes.toString('ascii', offset, offset + 3) === 'TAG') ||
+        (offset + 8 <= end && bytes.toString('ascii', offset, offset + 8) === 'APETAGEX'))
+    ) {
+      break;
+    }
+    const b0 = bytes[offset]!;
+    const b1 = bytes[offset + 1]!;
+    const b2 = bytes[offset + 2]!;
+    if (b0 !== 0xff || (b1 & 0xe0) !== 0xe0) {
+      if (frameCount > 0) return null;
+      return null;
+    }
+    const versionBits = (b1 >> 3) & 0x03;
+    const layerBits = (b1 >> 1) & 0x03;
+    const bitrateIdx = (b2 >> 4) & 0x0f;
+    const sampleRateIdx = (b2 >> 2) & 0x03;
+    const padding = (b2 >> 1) & 0x01;
+    if (versionBits === 1 || layerBits === 0 || bitrateIdx === 0 || bitrateIdx === 15) return null;
+    if (sampleRateIdx === 3) return null;
+    const sampleRates = MP3_SAMPLE_RATES[versionBits];
+    if (!sampleRates) return null;
+    const sampleRate = sampleRates[sampleRateIdx]!;
+    const vKey = versionBits === 3 ? '3' : '2';
+    const lKey = versionBits === 3 ? String(layerBits) : layerBits === 3 ? '3' : '2';
+    const bitrateKbps = MP3_BITRATES_KBPS[`${vKey}-${lKey}`]?.[bitrateIdx];
+    if (!bitrateKbps) return null;
+    const bitrate = bitrateKbps * 1_000;
+    const samplesPerFrame =
+      layerBits === 3 ? 384 : layerBits === 2 ? 1_152 : versionBits === 3 ? 1_152 : 576;
+    const frameLength =
+      layerBits === 3
+        ? Math.floor(((12 * bitrate) / sampleRate + padding) * 4)
+        : Math.floor(((samplesPerFrame / 8) * bitrate) / sampleRate) + padding;
+    if (frameLength < 4 || offset + frameLength > end) return null;
+    totalSeconds += samplesPerFrame / sampleRate;
+    frameCount += 1;
+    offset += frameLength;
+  }
+  if (frameCount < 1 || !Number.isFinite(totalSeconds) || totalSeconds <= 0) return null;
+  return totalSeconds;
+}
+
+/**
+ * Pure-JS, bounded container/frame audio duration probe for delivered WAV and MP3 audio outputs
+ * (used for duration-billed audio settlement such as Seed Audio 1.5). Fails closed to `null`
+ * on malformed, truncated, or unsupported containers.
+ */
+export function inspectAudioDurationSeconds(
+  value: Uint8Array,
+  mediaType: string,
+  options?: { maxBytes?: number },
+): number | null {
+  const maxBytes = resolveProbeMaxBytes(options?.maxBytes);
+  if (maxBytes === null || !value.byteLength || value.byteLength > maxBytes) return null;
+  const bytes = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+  if (mediaType === 'audio/wav') return inspectWavDurationSeconds(bytes);
+  if (mediaType === 'audio/mpeg') return inspectMp3DurationSeconds(bytes);
+  return null;
+}
+
 const MAX_VIDEO_DIMENSION = 16_384;
 
 function inspectMp4VideoDimensions(

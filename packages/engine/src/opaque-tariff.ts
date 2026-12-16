@@ -334,12 +334,48 @@ const RUNWAY_CREDIT_MICROS = 10_000;
  * so only complete, fixed-tariff configurations qualify; returns null for token-billed routes,
  * variable-input edits/references, custom sizes, or special unpriced modes.
  */
+function seedAudioDeliveredTariffQuote(
+  route: Route,
+  input: GenerateInput,
+  options?: { inputMedia?: InputMediaHints },
+): OpaquePublishedTariffQuote | null {
+  if (
+    route.modelId !== 'bytedance/seed-audio-1.5' ||
+    input.operation !== 'text-to-speech' ||
+    (route.adapter !== 'byteplus' && route.adapter !== 'fal' && route.adapter !== 'atlascloud')
+  ) {
+    return null;
+  }
+  if ((input.billing ?? 'managed') !== 'managed') return null;
+  const rawDelivered = options?.inputMedia?.deliveredOutputDurationSeconds;
+  if (typeof rawDelivered !== 'number' || !Number.isFinite(rawDelivered) || rawDelivered <= 0) {
+    return null;
+  }
+  const rate = publishedRateForRoute(route, 'text-to-speech', '');
+  if (!rate || rate.unit !== 'output-second') return null;
+  const billedSeconds = Math.min(360, rawDelivered);
+  const amountMicros = Math.ceil(Number((billedSeconds * rate.usdMicros).toFixed(6)));
+  if (!Number.isSafeInteger(amountMicros) || amountMicros <= 0) return null;
+  return {
+    routeId: route.id,
+    operation: input.operation,
+    resolution: null,
+    unit: 'output-second',
+    unitRateMicros: rate.usdMicros,
+    quantity: billedSeconds,
+    amountMicros,
+  };
+}
+
 export function opaquePublishedTariffQuote(
   route: Route,
   input: GenerateInput,
   options?: { inputMedia?: InputMediaHints },
 ): OpaquePublishedTariffQuote | null {
   if (!isOpaqueBillingRoute(route)) return null;
+  if (route.modelId === 'bytedance/seed-audio-1.5') {
+    return seedAudioDeliveredTariffQuote(route, input, options);
+  }
   if (route.modelId === 'kling/kling-4.5-preview') {
     if ((input.billing ?? 'managed') !== 'managed') return null;
     if (input.operation !== 'text-to-video' && input.operation !== 'image-to-video') return null;
@@ -573,8 +609,18 @@ export function listedPriceFallbackQuote(
       if (!hasDelivered && !hasUnambiguousSource) return null;
     }
   }
+  if (route.modelId === 'bytedance/seed-audio-1.5' && input.operation === 'text-to-speech') {
+    const seedAudioTariff = seedAudioDeliveredTariffQuote(route, input, options);
+    if (!seedAudioTariff) return null;
+    return {
+      kind: 'published-tariff',
+      tariff: seedAudioTariff,
+      amountMicros: seedAudioTariff.amountMicros,
+    };
+  }
   const bounded =
-    boundedTokenEstimate(route, input, options) ?? boundedManagedRouteQuote(route, input, options);
+    boundedTokenEstimate(route, input, options) ??
+    boundedManagedRouteQuote(route, input, { ...options, settlementMode: 'settlement' });
   if (
     !bounded ||
     !Number.isSafeInteger(bounded.estimatedCostMicros) ||

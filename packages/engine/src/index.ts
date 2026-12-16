@@ -158,12 +158,14 @@ export * from './notifications.js';
 export * from './owned-output-access.js';
 export * from './owned-assets.js';
 import {
+  inspectAudioDurationSeconds,
   inspectInputImageDimensions,
   inspectInputVideoDimensions,
   inspectInputVideoDurationSeconds,
 } from './input-media.js';
 import { outputLimitBytes } from './output-limits.js';
 export {
+  inspectAudioDurationSeconds,
   inspectInputImageDimensions,
   inspectInputVideoDimensions,
   inspectInputVideoDurationSeconds,
@@ -2687,17 +2689,24 @@ export class Engine {
     if ((!dimensions || !durationSeconds) && this.storage) {
       const storageKey = row.outputs?.[0]?.storageKey ?? receiptStorageKey;
       const mediaType = row.outputs?.[0]?.mediaType ?? receiptMediaType;
-      if (storageKey && mediaType?.startsWith('video/')) {
+      if (storageKey && (mediaType?.startsWith('video/') || mediaType?.startsWith('audio/'))) {
         try {
           const obj = await this.storage.readOwnedOutput(row.id, storageKey);
-          if (!dimensions) {
-            const probedDims = inspectInputVideoDimensions(obj.bytes, obj.mediaType, {
-              maxBytes: outputLimitBytes,
-            });
-            if (probedDims) dimensions = probedDims;
-          }
-          if (!durationSeconds) {
-            const probedDur = inspectInputVideoDurationSeconds(obj.bytes, obj.mediaType, {
+          if (mediaType.startsWith('video/')) {
+            if (!dimensions) {
+              const probedDims = inspectInputVideoDimensions(obj.bytes, obj.mediaType, {
+                maxBytes: outputLimitBytes,
+              });
+              if (probedDims) dimensions = probedDims;
+            }
+            if (!durationSeconds) {
+              const probedDur = inspectInputVideoDurationSeconds(obj.bytes, obj.mediaType, {
+                maxBytes: outputLimitBytes,
+              });
+              if (probedDur !== null) durationSeconds = probedDur;
+            }
+          } else if (!durationSeconds) {
+            const probedDur = inspectAudioDurationSeconds(obj.bytes, obj.mediaType, {
               maxBytes: outputLimitBytes,
             });
             if (probedDur !== null) durationSeconds = probedDur;
@@ -5024,6 +5033,17 @@ export class Engine {
       row.input.modelId === 'kling/kling-4.5-preview' &&
       !row.input.input.draftJobId &&
       typeof row.input.input.duration !== 'number';
+    const isSeedAudio =
+      row.input.modelId === 'bytedance/seed-audio-1.5' &&
+      row.input.operation === 'text-to-speech' &&
+      (row.route_snapshot.adapter === 'byteplus' ||
+        row.route_snapshot.adapter === 'fal' ||
+        row.route_snapshot.adapter === 'atlascloud');
+    const isAtlasDeliveredVideoProbe =
+      row.route_snapshot.adapter === 'atlascloud' &&
+      (row.input.operation === 'video-edit' ||
+        row.input.operation === 'video-extend' ||
+        typeof row.input.input.duration !== 'number');
     const resolveFallbackInputMedia = async (): Promise<InputMediaHints | undefined> => {
       let fallbackInputMedia: InputMediaHints | undefined;
       try {
@@ -5058,7 +5078,9 @@ export class Engine {
           (typeof row.input.input.duration !== 'number' ||
             row.input.operation === 'video-edit' ||
             row.input.operation === 'video-extend')) ||
-        isAutoDurationKling45
+        isAutoDurationKling45 ||
+        isSeedAudio ||
+        isAtlasDeliveredVideoProbe
       ) {
         const deliveredHints = await this.resolveDeliveredVideoHints(client, row, {
           useSavepoint: true,
@@ -5082,8 +5104,9 @@ export class Engine {
       if (!feePolicy) return false;
       if (!isOpaqueBillingRoute(row.route_snapshot)) return false;
       const feeInputMedia =
-        row.route_snapshot.modelId === 'kling/kling-4.5-preview' &&
-        (row.input.input.draftJobId || typeof row.input.input.duration !== 'number')
+        (row.route_snapshot.modelId === 'kling/kling-4.5-preview' &&
+          (row.input.input.draftJobId || typeof row.input.input.duration !== 'number')) ||
+        isSeedAudio
           ? await resolveFallbackInputMedia()
           : undefined;
       const tariff = opaquePublishedTariffQuote(

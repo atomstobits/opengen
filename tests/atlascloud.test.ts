@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   atlasCloudSeedanceTokenRateNano,
+  boundedManagedRouteQuote,
   catalog,
   getRoutePrivacyDisclosure,
   planGeneration,
@@ -15,7 +16,7 @@ import {
   parseGenerationRequest,
   validateRouteInput,
 } from '@media-router/contracts/generation';
-import { createEngine } from '@media-router/engine';
+import { createEngine, inspectAudioDurationSeconds } from '@media-router/engine';
 import {
   SubmissionRejected,
   SubmissionUnknown,
@@ -264,7 +265,29 @@ describe('Atlas Cloud aggregator catalog, privacy, credentials, and managed bill
         expect(candidate.executable, `${route.id} ${operation}`).toBe(true);
         expect(candidate.estimatedCostMicros, `${route.id} ${operation}`).toBeGreaterThan(0);
 
-        const fallback = listedPriceFallbackQuote(route, parsed, deployment);
+        const requiresMeasuredMedia =
+          route.modelId === 'bytedance/seed-audio-1.5' ||
+          operation === 'video-edit' ||
+          operation === 'video-extend' ||
+          (input.references as Array<{ type: string }> | undefined)?.some(
+            (r) => r.type === 'video',
+          ) === true;
+        const fallback = listedPriceFallbackQuote(
+          route,
+          parsed,
+          deployment,
+          requiresMeasuredMedia
+            ? {
+                inputMedia: {
+                  sourceVideoDurationSeconds: 5,
+                  sourceVideoDimensions: { width: 1280, height: 720 },
+                  referenceVideoDurationsSeconds: [5],
+                  deliveredOutputDurationSeconds: 10,
+                  deliveredOutputVideoDimensions: { width: 1280, height: 720 },
+                },
+              }
+            : undefined,
+        );
         expect(
           fallback?.amountMicros,
           `fallback quote for ${route.id} ${operation}`,
@@ -878,7 +901,8 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
     expect(modPoll).toMatchObject({
       status: 'failed',
       failureCategory: 'policy',
-      billedCostMicros: null,
+      billedCostMicros: 0,
+      supplierCostMicros: 0,
     });
 
     const adapterPending = createAtlasCloudAdapter({
@@ -1100,7 +1124,357 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
       ),
     ).toContainEqual(expect.objectContaining({ code: 'invalid_value', field: 'input.size' }));
   });
+
+  it('settles Seed Audio 1.5 against delivered duration across Atlas Cloud, BytePlus, and fal (never 6-minute ceiling)', () => {
+    for (const [routeId, expectedCeiling, expected10s] of [
+      ['atlascloud-undisclosed/bytedance-seed-audio-1.5', 1_152_000, 32_000],
+      ['byteplus-modelark-ap-southeast-1/bytedance-seed-audio-1.5', 900_000, 25_000],
+      ['fal-undisclosed/bytedance-seed-audio-1.5', 900_000, 25_000],
+    ] as const) {
+      const route = findRoute(routeId);
+      const deployment = deploymentsById.get(route.deploymentId)!;
+      const req = parseGenerationRequest({
+        modelId: 'bytedance/seed-audio-1.5',
+        operation: 'text-to-speech',
+        routeId: route.id,
+        billing: 'managed',
+        input: { prompt: 'Short studio voiceover line.' },
+      });
+      // Admission still reserves the conservative 6-minute ceiling
+      expect(planGeneration(req, { executableRouteIds: [route.id] }).reservationMicros).toBe(
+        expectedCeiling,
+      );
+      // Without delivered audio duration, neither fee-bearing nor non-fee fallback settles at the ceiling
+      expect(opaquePublishedTariffQuote(route, req)).toBeNull();
+      expect(listedPriceFallbackQuote(route, req, deployment)).toBeNull();
+      // With verified 10-second delivered audio duration, opaque routes (Atlas Cloud, fal) settle via
+      // opaquePublishedTariffQuote and all three routes (including BytePlus) settle via listedPriceFallbackQuote
+      const delivered = { inputMedia: { deliveredOutputDurationSeconds: 10 } };
+      if (isOpaqueBillingRoute(route)) {
+        expect(opaquePublishedTariffQuote(route, req, delivered)).toMatchObject({
+          amountMicros: expected10s,
+          quantity: 10,
+        });
+      } else {
+        expect(opaquePublishedTariffQuote(route, req, delivered)).toBeNull();
+      }
+      expect(listedPriceFallbackQuote(route, req, deployment, delivered)).toMatchObject({
+        kind: 'published-tariff',
+        amountMicros: expected10s,
+      });
+    }
+  });
+
+  it('derives Gemini Omni video-edit pricing from source dimensions, rejects resolution overrides, and keeps duration padding out of settlement', () => {
+    for (const [routeId, modelId, rate4k, rate720] of [
+      [
+        'atlascloud-undisclosed/google-gemini-omni-1.1-flash',
+        'google/gemini-omni-1.1-flash',
+        279_000,
+        99_000,
+      ],
+      [
+        'atlascloud-undisclosed/google-gemini-omni-1.2-flash',
+        'google/gemini-omni-1.2-flash',
+        170_842,
+        59_635,
+      ],
+    ] as const) {
+      const route = findRoute(routeId);
+      const deployment = deploymentsById.get(route.deploymentId)!;
+      // Omitting resolution works cleanly (no default 720p injected on video-edit)
+      const omitted = parseGenerationRequest({
+        modelId,
+        operation: 'video-edit',
+        routeId: route.id,
+        billing: 'managed',
+        input: { prompt: 'Add snow', sourceVideo: { url: TEST_VIDEO_URL } },
+      });
+      expect(omitted.input.resolution).toBeUndefined();
+      expect(validateRouteInput(omitted, route)).toEqual([]);
+      // 4K source clip (5s) -> reservation reserves 4K with +1s headroom (6s), settlement uses unpadded 5s
+      const hints4k = {
+        inputMedia: {
+          sourceVideoDimensions: { width: 3840, height: 2160 },
+          sourceVideoDurationSeconds: 5,
+        },
+      };
+      expect(boundedManagedRouteQuote(route, omitted, hints4k)?.estimatedCostMicros).toBe(
+        6 * rate4k,
+      );
+      expect(listedPriceFallbackQuote(route, omitted, deployment, hints4k)?.amountMicros).toBe(
+        5 * rate4k,
+      );
+      // 720p source clip settles at unpadded 5s * 720p rate; unmeasured source fails closed at settlement
+      const hints720 = {
+        inputMedia: {
+          sourceVideoDimensions: { width: 1280, height: 720 },
+          sourceVideoDurationSeconds: 5,
+        },
+      };
+      expect(listedPriceFallbackQuote(route, omitted, deployment, hints720)?.amountMicros).toBe(
+        5 * rate720,
+      );
+      expect(listedPriceFallbackQuote(route, omitted, deployment)).toBeNull();
+      // Explicit resolution override is rejected by contract, adapter preflight, and managed pricing
+      const explicit720: GenerateInput = {
+        ...omitted,
+        input: { ...omitted.input, resolution: '720p' },
+      };
+      expect(validateRouteInput(explicit720, route)).toContainEqual(
+        expect.objectContaining({ code: 'unsupported_resolution', field: 'input.resolution' }),
+      );
+      expect(boundedManagedRouteQuote(route, explicit720, hints4k)).toBeNull();
+      const adapter = createAtlasCloudAdapter({
+        env: { ATLASCLOUD_API_KEY: 'ac-key' },
+        fetch: async () => jsonResponse({ code: 200, data: { id: 'never' } }),
+      });
+      expect(adapter.preflight!(makeContext(routeId, 'video-edit', explicit720.input))).toMatch(
+        /resolution/i,
+      );
+    }
+
+    // FLUX 3 Video Edit: 5s measured source reserves 6s ($0.18), settles unpadded 5s ($0.15), and fails closed if unmeasured
+    const fluxRoute = findRoute('atlascloud-undisclosed/bfl-flux-3-video');
+    const fluxDep = deploymentsById.get(fluxRoute.deploymentId)!;
+    const fluxEdit = parseGenerationRequest({
+      modelId: 'bfl/flux-3-video',
+      operation: 'video-edit',
+      routeId: fluxRoute.id,
+      billing: 'managed',
+      input: { prompt: 'Warm sunset light', sourceVideo: { url: TEST_VIDEO_URL } },
+    });
+    expect(
+      boundedManagedRouteQuote(fluxRoute, fluxEdit, {
+        inputMedia: { sourceVideoDurationSeconds: 5 },
+      })?.estimatedCostMicros,
+    ).toBe(180_000);
+    expect(
+      listedPriceFallbackQuote(fluxRoute, fluxEdit, fluxDep, {
+        inputMedia: { sourceVideoDurationSeconds: 5 },
+      })?.amountMicros,
+    ).toBe(150_000);
+    expect(listedPriceFallbackQuote(fluxRoute, fluxEdit, fluxDep)).toBeNull();
+
+    // Grok Imagine Video Extend: 5s output + 5s measured source reserves 6s input ($0.41), settles 5s input ($0.40)
+    const grokExtRoute = findRoute('atlascloud-undisclosed/xai-grok-imagine-video');
+    const grokExtDep = deploymentsById.get(grokExtRoute.deploymentId)!;
+    const grokExt = parseGenerationRequest({
+      modelId: 'xai/grok-imagine-video',
+      operation: 'video-extend',
+      routeId: grokExtRoute.id,
+      billing: 'managed',
+      input: { prompt: 'Continue shot', sourceVideo: { url: TEST_VIDEO_URL }, duration: 5 },
+    });
+    expect(
+      boundedManagedRouteQuote(grokExtRoute, grokExt, {
+        inputMedia: { sourceVideoDurationSeconds: 5 },
+      })?.estimatedCostMicros,
+    ).toBe(410_000);
+    expect(
+      listedPriceFallbackQuote(grokExtRoute, grokExt, grokExtDep, {
+        inputMedia: { sourceVideoDurationSeconds: 5 },
+      })?.amountMicros,
+    ).toBe(400_000);
+    expect(listedPriceFallbackQuote(grokExtRoute, grokExt, grokExtDep)).toBeNull();
+  });
+
+  it('aligns standard GPT Image 2.5 Flare 2K 4:3 token ceilings with explicit 2880x2160 and rejects Seedance draft finalization overrides', () => {
+    // 1. GPT Image 2.5 Flare standard: 2K 4:3 sends 2880x2160 -> identical 4K token ceiling as explicit size: 2880x2160
+    const flareRoute = findRoute('atlascloud-undisclosed/openai-gpt-image-2.5-flare');
+    const shorthand2k43 = planGeneration(
+      parseGenerationRequest({
+        modelId: 'openai/gpt-image-2.5-flare',
+        operation: 'text-to-image',
+        routeId: flareRoute.id,
+        billing: 'managed',
+        input: { prompt: 'Ceramic vase', resolution: '2K', aspectRatio: '4:3', quality: 'medium' },
+      }),
+      { executableRouteIds: [flareRoute.id] },
+    );
+    const explicit2880 = planGeneration(
+      parseGenerationRequest({
+        modelId: 'openai/gpt-image-2.5-flare',
+        operation: 'text-to-image',
+        routeId: flareRoute.id,
+        billing: 'managed',
+        input: {
+          prompt: 'Ceramic vase',
+          size: { width: 2880, height: 2160 },
+          quality: 'medium',
+        },
+      }),
+      { executableRouteIds: [flareRoute.id] },
+    );
+    const shorthand2k169 = planGeneration(
+      parseGenerationRequest({
+        modelId: 'openai/gpt-image-2.5-flare',
+        operation: 'text-to-image',
+        routeId: flareRoute.id,
+        billing: 'managed',
+        input: { prompt: 'Ceramic vase', resolution: '2K', aspectRatio: '16:9', quality: 'medium' },
+      }),
+      { executableRouteIds: [flareRoute.id] },
+    );
+    expect(shorthand2k43.reservationMicros).toBe(explicit2880.reservationMicros);
+    expect(shorthand2k43.reservationMicros!).toBeGreaterThan(shorthand2k169.reservationMicros!);
+
+    // 2. Seedance 2.5 draftJobId finalization rejects audio/prompt/duration/references overrides while allowing ID-only and ordinary audio:false
+    const seedanceRoute = findRoute('atlascloud-undisclosed/bytedance-seedance-2.5');
+    const adapter = createAtlasCloudAdapter({
+      env: { ATLASCLOUD_API_KEY: 'ac-key' },
+      fetch: async () => jsonResponse({ code: 200, data: { id: 'ok' } }),
+    });
+    const draftId = randomUUID();
+    expect(
+      adapter.preflight!(
+        makeContext(seedanceRoute.id, 'text-to-video', { draftJobId: draftId, audio: false }),
+      ),
+    ).toMatch(/draft finalization/i);
+    expect(
+      adapter.preflight!(
+        makeContext(seedanceRoute.id, 'text-to-video', { draftJobId: draftId, prompt: 'override' }),
+      ),
+    ).toMatch(/draft finalization/i);
+    expect(
+      validateRouteInput(
+        {
+          modelId: 'bytedance/seedance-2.5',
+          operation: 'text-to-video',
+          input: { draftJobId: draftId, prompt: 'override', audio: false },
+        },
+        seedanceRoute,
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 'incompatible_combination', field: 'input.prompt' }),
+        expect.objectContaining({ code: 'incompatible_combination', field: 'input.audio' }),
+      ]),
+    );
+    expect(
+      adapter.preflight!(
+        makeContext(seedanceRoute.id, 'text-to-video', {
+          draftJobId: draftId,
+          resolution: '1080p',
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      adapter.preflight!(
+        makeContext(seedanceRoute.id, 'text-to-video', {
+          prompt: 'Silent ocean waves',
+          resolution: '720p',
+          duration: 5,
+          audio: false,
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it('resolves owned-input image mediaType without signed URLs and preserves completed Seedance usage on missing output URLs', async () => {
+    // 1. Owned-input BRIA background-remove polling (stored assetKey, no signed URL) resolves image/png, not video/mp4
+    const briaAdapter = createAtlasCloudAdapter({
+      env: { ATLASCLOUD_API_KEY: 'ac-key' },
+      fetch: async () =>
+        jsonResponse({
+          code: 200,
+          data: {
+            id: 'pred-bria-1',
+            status: 'completed',
+            outputs: ['https://cdn.atlascloud.ai/cutout-result-without-ext'],
+          },
+        }),
+    });
+    const briaPoll = await briaAdapter.poll({
+      ...makeContext('atlascloud-undisclosed/bria-remove-background', 'background-remove', {
+        references: [{ type: 'image', asset: { assetKey: 'inputs/ws-1/photo.png' } }],
+      }),
+      upstreamId: 'pred-bria-1',
+    });
+    expect(briaPoll.status).toBe('succeeded');
+    expect(briaPoll.outputs?.[0]?.mediaType).toBe('image/png');
+
+    // 2. Completed Seedance prediction with completion_tokens and missing/unsafe URL stays succeeded with preserved usage
+    const seedanceNoUrlAdapter = createAtlasCloudAdapter({
+      env: { ATLASCLOUD_API_KEY: 'ac-key' },
+      fetch: async () =>
+        jsonResponse({
+          code: 200,
+          data: {
+            id: 'pred-sd-nourl',
+            status: 'completed',
+            outputs: ['http://169.254.169.254/unsafe.mp4'],
+            usage: { completion_tokens: 100_000 },
+          },
+        }),
+    });
+    const seedanceNoUrlPoll = await seedanceNoUrlAdapter.poll({
+      ...makeContext('atlascloud-undisclosed/bytedance-seedance-2.5', 'text-to-video', {
+        prompt: 'Sunset waves',
+        resolution: '720p',
+        duration: 5,
+      }),
+      upstreamId: 'pred-sd-nourl',
+      costEvidenceScope: {
+        workspaceId: 'ws-1',
+        jobId: 'job-1',
+        attemptId: 'att-1',
+        providerId: 'atlascloud',
+        deploymentId: 'atlascloud-undisclosed',
+        routeId: 'atlascloud-undisclosed/bytedance-seedance-2.5',
+        upstreamReference: 'pred-sd-nourl',
+        credentialIdentity: 'env:ATLASCLOUD_API_KEY',
+      },
+    });
+    expect(seedanceNoUrlPoll.status).toBe('succeeded');
+    expect(seedanceNoUrlPoll.outputs).toEqual([]);
+    expect(seedanceNoUrlPoll.billedCostMicros).toBe(1_304_100);
+    expect(seedanceNoUrlPoll.costEvidence?.evidence.basis).toBe('qualified-actual-usage');
+
+    // 3. Confirmed failed/timeout release hold (billedCostMicros: 0), while cancelled stays unresolved (null)
+    for (const [remoteStatus, expectedCost] of [
+      ['failed', 0],
+      ['timeout', 0],
+      ['cancelled', null],
+    ] as const) {
+      const statusAdapter = createAtlasCloudAdapter({
+        env: { ATLASCLOUD_API_KEY: 'ac-key' },
+        fetch: async () =>
+          jsonResponse({ code: 200, data: { id: `pred-${remoteStatus}`, status: remoteStatus } }),
+      });
+      const polled = await statusAdapter.poll({
+        ...makeContext('atlascloud-undisclosed/bfl-flux-3-image', 'text-to-image', {
+          prompt: 'Apple',
+          resolution: '1K',
+        }),
+        upstreamId: `pred-${remoteStatus}`,
+      });
+      expect(polled.billedCostMicros).toBe(expectedCost);
+    }
+  });
 });
+
+function makePcmWav(durationSeconds: number, sampleRate = 8_000): Buffer {
+  const numChannels = 1;
+  const bitsPerSample = 16;
+  const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
+  const dataBytes = Math.round(durationSeconds * byteRate);
+  const buf = Buffer.alloc(44 + dataBytes);
+  buf.write('RIFF', 0, 'ascii');
+  buf.writeUInt32LE(36 + dataBytes, 4);
+  buf.write('WAVE', 8, 'ascii');
+  buf.write('fmt ', 12, 'ascii');
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(numChannels, 22);
+  buf.writeUInt32LE(sampleRate, 24);
+  buf.writeUInt32LE(byteRate, 28);
+  buf.writeUInt16LE(numChannels * (bitsPerSample / 8), 32);
+  buf.writeUInt16LE(bitsPerSample, 34);
+  buf.write('data', 36, 'ascii');
+  buf.writeUInt32LE(dataBytes, 40);
+  return buf;
+}
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -1261,6 +1635,114 @@ describe.runIf(Boolean(databaseUrl))(
           (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
         );
         expect(settledGptDev.settledMicros).toBe(80_000);
+
+        // 4. Seed Audio 1.5 reserves 6-minute ceiling ($1.152) and settles against delivered 10s WAV ($0.032), releasing $1.120
+        const wav10s = makePcmWav(10);
+        expect(inspectAudioDurationSeconds(wav10s, 'audio/wav')).toBe(10);
+        const seedAudioEngine = isolated.bind(
+          createEngine({
+            databaseUrl: isolated.databaseUrl,
+            storage,
+            pollIntervalMs: 0,
+            providerEnv: { ATLASCLOUD_API_KEY: 'ac-engine-key' },
+            delivery: {
+              maxAttempts: 1,
+              download: async () => wav10s,
+            },
+            adapters: [
+              createAtlasCloudAdapter({
+                env: { ATLASCLOUD_API_KEY: 'ac-engine-key' },
+                fetch: async (input, init) => {
+                  const url =
+                    typeof input === 'string'
+                      ? input
+                      : input instanceof URL
+                        ? input.href
+                        : input.url;
+                  if ((init?.method ?? 'GET') === 'POST') {
+                    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+                    if (body.model === 'bytedance/seed-audio-1.5/text-to-audio') {
+                      return jsonResponse({ code: 200, data: { id: 'ac-seed-audio-1' } });
+                    }
+                    return jsonResponse({ code: 200, data: { id: 'ac-fail-1' } });
+                  }
+                  if (url.endsWith('/prediction/ac-seed-audio-1')) {
+                    return jsonResponse({
+                      code: 200,
+                      data: {
+                        id: 'ac-seed-audio-1',
+                        status: 'completed',
+                        outputs: ['https://cdn.atlascloud.ai/speech.wav'],
+                      },
+                    });
+                  }
+                  return jsonResponse({
+                    code: 200,
+                    data: { id: 'ac-fail-1', status: 'failed', error: 'Upstream failure' },
+                  });
+                },
+              }),
+            ],
+          }),
+        );
+        try {
+          await seedAudioEngine.initialize();
+          const audioWs = `ac-audio-ws-${randomUUID()}`;
+          await seedAudioEngine.ensureWorkspace(audioWs, 5_000_000);
+          const audioJob = await seedAudioEngine.submit({
+            workspaceId: audioWs,
+            idempotencyKey: `ac-audio-${randomUUID()}`,
+            input: {
+              modelId: 'bytedance/seed-audio-1.5',
+              operation: 'text-to-speech',
+              routeId: 'atlascloud-undisclosed/bytedance-seed-audio-1.5',
+              routing: { fallback: false },
+              billing: 'managed',
+              input: { prompt: 'Ten second delivered audio clip.', outputFormat: 'wav' },
+            },
+          });
+          expect(audioJob.reservedMicros).toBe(1_152_000);
+          const settledAudio = await workUntilJob(
+            seedAudioEngine,
+            audioWs,
+            audioJob.id,
+            (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+          );
+          expect(settledAudio.settledMicros).toBe(32_000);
+          expect(await seedAudioEngine.getBalance(audioWs)).toEqual({
+            availableMicros: 5_000_000 - 32_000,
+            reservedMicros: 0,
+            currency: 'USD',
+          });
+
+          // 5. Provider-confirmed failed prediction releases the workspace reservation completely
+          const failJob = await seedAudioEngine.submit({
+            workspaceId: audioWs,
+            idempotencyKey: `ac-fail-${randomUUID()}`,
+            input: {
+              modelId: 'bfl/flux-3-image',
+              operation: 'text-to-image',
+              routeId: 'atlascloud-undisclosed/bfl-flux-3-image',
+              routing: { fallback: false },
+              billing: 'managed',
+              input: { prompt: 'Trigger failure', resolution: '1K' },
+            },
+          });
+          const failedDone = await workUntilJob(
+            seedAudioEngine,
+            audioWs,
+            failJob.id,
+            (j) => j.status === 'failed',
+          );
+          expect(failedDone.settledMicros).toBe(0);
+          expect(await seedAudioEngine.getBalance(audioWs)).toEqual({
+            availableMicros: 5_000_000 - 32_000,
+            reservedMicros: 0,
+            currency: 'USD',
+          });
+        } finally {
+          await seedAudioEngine.close();
+        }
       } finally {
         await engine.close();
         await isolated.close();

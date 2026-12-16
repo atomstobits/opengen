@@ -1,4 +1,7 @@
-import { resolveAtlasCloudMiniMaxImageSize } from '@media-router/catalog';
+import {
+  resolveAtlasCloudGptImageSize,
+  resolveAtlasCloudMiniMaxImageSize,
+} from '@media-router/catalog';
 import {
   resolveRouteUpstreamModelId,
   type GenerationArguments,
@@ -168,51 +171,6 @@ const NB_STD_RATIOS = new Set([
   '21:9',
 ]);
 const OMNI_RATIOS = new Set(['16:9', '9:16']);
-
-const GPT_IMAGE_VALID_SIZES = new Set([
-  '1024x1024',
-  '1024x768',
-  '768x1024',
-  '1024x1536',
-  '1536x1024',
-  '2048x2048',
-  '2048x1152',
-  '1152x2048',
-  '2560x1088',
-  '1088x2560',
-  '2880x2160',
-  '2160x2880',
-  '3840x2160',
-  '2160x3840',
-]);
-
-const GPT_IMAGE_TIER_SIZE: Record<string, Record<string, string>> = {
-  '1K': {
-    '1:1': '1024x1024',
-    '4:3': '1024x768',
-    '3:4': '768x1024',
-    '2:3': '1024x1536',
-    '3:2': '1536x1024',
-    '16:9': '1536x1024',
-    '9:16': '1024x1536',
-  },
-  '2K': {
-    '1:1': '2048x2048',
-    '16:9': '2048x1152',
-    '9:16': '1152x2048',
-    '4:3': '2880x2160',
-    '3:4': '2160x2880',
-    '21:9': '2560x1088',
-    '3:2': '2048x1152',
-    '2:3': '1152x2048',
-  },
-  '4K': {
-    '16:9': '3840x2160',
-    '9:16': '2160x3840',
-    '4:3': '2880x2160',
-    '3:4': '2160x2880',
-  },
-};
 
 const SEEDREAM_55_SIZES: Record<string, Record<string, string>> = {
   '1K': {
@@ -1198,32 +1156,29 @@ function resolveGptImageSize(
   args: GenerationArguments,
   allowAuto: boolean,
 ): { ok: true; size: string } | { ok: false; error: string } {
-  if (args.size) {
-    const candidate = `${args.size.width}x${args.size.height}`;
-    if (!GPT_IMAGE_VALID_SIZES.has(candidate)) {
-      return { ok: false, error: `Atlas Cloud GPT Image does not support size ${candidate}.` };
-    }
-    return { ok: true, size: candidate };
-  }
-  const ratio = args.aspectRatio ?? '1:1';
-  if (ratio === 'auto' || ratio === 'source') {
-    if (!allowAuto) {
+  const isGpt2 = !allowAuto;
+  const resolved = resolveAtlasCloudGptImageSize(args, isGpt2);
+  if (!resolved) {
+    if (args.size) {
       return {
         ok: false,
-        error: 'Atlas Cloud GPT Image 2 requires an explicit aspect ratio or size.',
+        error: `Atlas Cloud GPT Image does not support size ${args.size.width}x${args.size.height}.`,
       };
     }
-    return { ok: true, size: 'auto' };
-  }
-  const tier = (args.resolution ?? '1K').toUpperCase();
-  const mapped = GPT_IMAGE_TIER_SIZE[tier]?.[ratio];
-  if (!mapped) {
+    const tier = (args.resolution ?? '1K').toUpperCase();
+    const ratio = args.aspectRatio ?? '1:1';
     return {
       ok: false,
       error: `Atlas Cloud GPT Image does not support resolution ${tier} with aspectRatio ${ratio}.`,
     };
   }
-  return { ok: true, size: mapped };
+  if (resolved.dynamic && !allowAuto) {
+    return {
+      ok: false,
+      error: 'Atlas Cloud GPT Image 2 requires an explicit aspect ratio or size.',
+    };
+  }
+  return { ok: true, size: resolved.size };
 }
 
 function resolveSeedreamSize(
@@ -1403,6 +1358,27 @@ export function buildAtlasCloudPayload(
       return fail('Atlas Cloud draft mode is supported only on standard bytedance/seedance-2.5.');
     }
     if (args.draftJobId) {
+      for (const disallowed of [
+        'prompt',
+        'duration',
+        'aspectRatio',
+        'audio',
+        'firstFrame',
+        'lastFrame',
+        'keyframes',
+        'sourceVideo',
+        'references',
+        'elements',
+        'seed',
+        'codec',
+        'bitrateMode',
+      ] as const) {
+        if (args[disallowed] !== undefined) {
+          return fail(
+            `Atlas Cloud Seedance 2.5 draft finalization inherits ${disallowed} from the source draft and cannot override it.`,
+          );
+        }
+      }
       if (args.resolution && args.resolution.toLowerCase() !== '1080p') {
         return fail('Atlas Cloud Seedance 2.5 draft finalization targets 1080p.');
       }
@@ -2218,6 +2194,11 @@ export function buildAtlasCloudPayload(
       prompt: args.prompt,
     };
     if (op === 'video-edit') {
+      if (args.resolution !== undefined) {
+        return fail(
+          'Atlas Cloud Gemini Omni video-edit derives output resolution from sourceVideo and does not accept resolution overrides.',
+        );
+      }
       const srcVid = sourceVideoUrl(input);
       if (!srcVid) return fail('Gemini Omni video-edit requires sourceVideo.');
       if (args.aspectRatio && args.aspectRatio !== 'auto' && args.aspectRatio !== 'source') {

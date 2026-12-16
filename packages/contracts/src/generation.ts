@@ -430,8 +430,8 @@ function operationDefinition(
             ...(forbidden.has('resolution') ||
             xaiVideoEdit ||
             seedance25VideoTransform ||
-            (modelId === 'google/gemini-omni-1.1-flash' &&
-              (operation === 'video-edit' || operation === 'video-extend'))
+            omniVideoEdit ||
+            (modelId === 'google/gemini-omni-1.1-flash' && operation === 'video-extend')
               ? {}
               : { resolution: model.defaults.resolution }),
             ...(video &&
@@ -2400,6 +2400,35 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
         field: args.draft ? 'input.draft' : 'input.draftJobId',
         message: 'Atlas Cloud US-hosted Seedance 2.5 does not support draft mode.',
       });
+    }
+    if (
+      route.modelId === 'bytedance/seedance-2.5' &&
+      route.deploymentId !== 'atlascloud-us' &&
+      args.draftJobId
+    ) {
+      for (const field of [
+        'prompt',
+        'duration',
+        'aspectRatio',
+        'audio',
+        'firstFrame',
+        'lastFrame',
+        'keyframes',
+        'sourceVideo',
+        'references',
+        'elements',
+        'seed',
+        'codec',
+        'bitrateMode',
+      ] as const) {
+        if (args[field] !== undefined) {
+          issues.push({
+            code: 'incompatible_combination',
+            field: `input.${field}`,
+            message: `Atlas Cloud Seedance 2.5 draft finalization inherits ${field} from the source draft and only accepts resolution ("1080p"), outputFormat ("mp4"), and watermark.`,
+          });
+        }
+      }
     }
     if (route.modelId === 'minimax/h3-image' || route.modelId === 'minimax/h3-image-highspeed') {
       const isDev = route.deploymentId === 'atlascloud-developer-undisclosed';

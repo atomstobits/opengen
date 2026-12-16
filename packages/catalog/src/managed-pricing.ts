@@ -6,6 +6,7 @@ import {
 } from '@media-router/contracts';
 import {
   boundedVideoInputSeconds,
+  resolveAtlasCloudGptImageSize,
   resolveAtlasCloudMiniMaxImageSize,
   type BoundedTokenEstimate,
   type InputMediaHints,
@@ -15,34 +16,21 @@ import {
 /**
  * Resolves the billed Atlas Cloud pixel tier for `openai/gpt-image-2.5-{sunburst,flare}-developer`
  * (`<=2 MP` -> `1K` $0.03, `<=5 MP` -> `2K` $0.05, `<=8.29 MP` -> `4K` $0.08).
- * Matches `resolveGptImageSize()` so `2K` + `4:3` (`2880x2160`) / `3:4` (`2160x2880`) (6.22 MP)
- * and `aspectRatio: "auto" | "source"` (`size: "auto"`, up to 4K) reserve and settle in the 4K tier.
+ * Uses `resolveAtlasCloudGptImageSize()` so `2K` + `4:3` (`2880x2160`) / `3:4` (`2160x2880`)
+ * (6.22 MP) and `aspectRatio: "auto" | "source"` (`size: "auto"`, up to 4K) reserve and settle
+ * consistently with the exact wire dimensions submitted.
  */
 export function resolveAtlasCloudGptImage25DeveloperTier(
   args: GenerateInput['input'],
 ): { tier: '1K' | '2K' | '4K'; dynamic: boolean } | null {
-  if (args.size) {
-    const { width, height } = args.size;
-    if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
-      return null;
-    }
-    const pixels = width * height;
-    if (pixels <= 2_000_000) return { tier: '1K', dynamic: false };
-    if (pixels <= 5_000_000) return { tier: '2K', dynamic: false };
-    if (pixels <= 8_294_400) return { tier: '4K', dynamic: false };
-    return null;
-  }
-  const ratio = args.aspectRatio ?? '1:1';
-  if (ratio === 'auto' || ratio === 'source') {
-    return { tier: '4K', dynamic: true };
-  }
-  const requested = (args.resolution ?? '1K').toUpperCase();
-  if (requested === '1K') return { tier: '1K', dynamic: false };
-  if (requested === '2K') {
-    if (ratio === '4:3' || ratio === '3:4') return { tier: '4K', dynamic: false };
-    return { tier: '2K', dynamic: false };
-  }
-  if (requested === '4K') return { tier: '4K', dynamic: false };
+  const resolved = resolveAtlasCloudGptImageSize(args, false);
+  if (!resolved) return null;
+  if (resolved.dynamic) return { tier: '4K', dynamic: true };
+  const pixels = (resolved.width ?? 0) * (resolved.height ?? 0);
+  if (pixels <= 0) return null;
+  if (pixels <= 2_000_000) return { tier: '1K', dynamic: false };
+  if (pixels <= 5_000_000) return { tier: '2K', dynamic: false };
+  if (pixels <= 8_294_400) return { tier: '4K', dynamic: false };
   return null;
 }
 
@@ -2346,6 +2334,60 @@ function atlasCloudManagedQuote(
 
   const isDev = route.deploymentId === 'atlascloud-developer-undisclosed';
   const isUltra = route.deploymentId === 'atlascloud-ultra-undisclosed';
+  const isSettlement = options?.settlementMode === 'settlement';
+
+  // Reservation mode uses padded/ceiling bounds (`+1s` headroom, max duration when unmeasured);
+  // settlement mode uses unpadded tariff-rounded measured seconds and fails closed (`null`) if
+  // required measurements are missing so fallback settlement never charges hold headroom.
+  const resolveAtlasOutputDuration = (
+    targetInput: GenerateInput,
+    minSeconds: number,
+    maxSeconds: number,
+    allowAutoOrOmitted: boolean,
+  ): { seconds: number; bounded: boolean } | null => {
+    if (!isSettlement) {
+      return resolveOutputDuration(
+        targetInput,
+        options?.inputMedia,
+        minSeconds,
+        maxSeconds,
+        allowAutoOrOmitted,
+      );
+    }
+    const raw = targetInput.input.duration;
+    if (typeof raw === 'number') {
+      if (!Number.isFinite(raw) || raw < minSeconds || raw > maxSeconds) return null;
+      return { seconds: raw, bounded: false };
+    }
+    const delivered = options?.inputMedia?.deliveredOutputDurationSeconds;
+    if (typeof delivered === 'number' && Number.isFinite(delivered) && delivered > 0) {
+      return {
+        seconds: Math.min(maxSeconds, Math.max(minSeconds, Math.ceil(delivered))),
+        bounded: false,
+      };
+    }
+    if (targetInput.operation === 'video-edit' && raw === undefined) {
+      const source = options?.inputMedia?.sourceVideoDurationSeconds;
+      if (typeof source === 'number' && Number.isFinite(source) && source > 0) {
+        return {
+          seconds: Math.min(maxSeconds, Math.max(minSeconds, Math.ceil(source))),
+          bounded: false,
+        };
+      }
+    }
+    return null;
+  };
+
+  const resolveAtlasInputVideoSeconds = (
+    maxPerClipSeconds: number,
+  ): { totalSeconds: number; hasVideoInput: boolean } | null => {
+    if (!isSettlement) {
+      return computeInputVideoSeconds(input, options?.inputMedia, maxPerClipSeconds);
+    }
+    const exact = computeExactMeasuredInputVideoSeconds(input, options?.inputMedia);
+    if (exact.hasVideoInput && !exact.allMeasured) return null;
+    return { totalSeconds: exact.totalSeconds, hasVideoInput: exact.hasVideoInput };
+  };
 
   // 1. Kling 4.0 & Kling 4.0 Flash (t2v, i2v, r2v, video-edit)
   if (route.modelId === 'kling/kling-4.0' || route.modelId === 'kling/kling-4.0-flash') {
@@ -2358,15 +2400,10 @@ function atlasCloudManagedQuote(
     const isFlash = route.modelId === 'kling/kling-4.0-flash';
     const maxDur = isFlash ? 20 : 30;
     const rate = findRate(route, args.resolution, 'output-second', input.operation);
-    const dur = resolveOutputDuration(
-      input,
-      options?.inputMedia,
-      3,
-      maxDur,
-      input.operation === 'video-edit',
-    );
+    const dur = resolveAtlasOutputDuration(input, 3, maxDur, input.operation === 'video-edit');
     if (!rate || !dur) return null;
-    const videoIn = computeInputVideoSeconds(input, options?.inputMedia, maxDur);
+    const videoIn = resolveAtlasInputVideoSeconds(maxDur);
+    if (!videoIn) return null;
     const total = safeIntegerMicros((dur.seconds + videoIn.totalSeconds) * rate.usdMicros * count);
     return makeEstimate(
       route,
@@ -2381,7 +2418,7 @@ function atlasCloudManagedQuote(
     if (!['text-to-video', 'image-to-video', 'reference-to-video'].includes(input.operation))
       return null;
     const rate = findRate(route, args.resolution, 'output-second');
-    const dur = resolveOutputDuration(input, options?.inputMedia, 3, 15, false);
+    const dur = resolveAtlasOutputDuration(input, 3, 15, false);
     if (!rate || !dur) return null;
     return makeEstimate(
       route,
@@ -2405,9 +2442,10 @@ function atlasCloudManagedQuote(
       return null;
     if (input.operation === 'video-edit' && args.duration !== undefined) return null;
     const rate = findRate(route, args.resolution, 'output-second');
-    const dur = resolveOutputDuration(input, options?.inputMedia, 2, 45, true);
+    const dur = resolveAtlasOutputDuration(input, 2, 45, true);
     if (!rate || !dur) return null;
-    const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 45);
+    const videoIn = resolveAtlasInputVideoSeconds(45);
+    if (!videoIn) return null;
     const total = safeIntegerMicros((dur.seconds + videoIn.totalSeconds) * rate.usdMicros * count);
     return makeEstimate(
       route,
@@ -2422,9 +2460,10 @@ function atlasCloudManagedQuote(
     if (!['text-to-video', 'image-to-video', 'reference-to-video'].includes(input.operation))
       return null;
     const rate = findRate(route, args.resolution, 'output-second');
-    const dur = resolveOutputDuration(input, options?.inputMedia, 2, 30, true);
+    const dur = resolveAtlasOutputDuration(input, 2, 30, true);
     if (!rate || !dur) return null;
-    const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 30);
+    const videoIn = resolveAtlasInputVideoSeconds(30);
+    if (!videoIn) return null;
     const total = safeIntegerMicros((dur.seconds + videoIn.totalSeconds) * rate.usdMicros * count);
     return makeEstimate(
       route,
@@ -2440,9 +2479,10 @@ function atlasCloudManagedQuote(
       return null;
     const isMax = route.modelId === 'minimax/h3-max';
     const rate = findRate(route, args.resolution, 'output-second');
-    const dur = resolveOutputDuration(input, options?.inputMedia, isMax ? 5 : 4, 15, false);
+    const dur = resolveAtlasOutputDuration(input, isMax ? 5 : 4, 15, false);
     if (!rate || !dur) return null;
-    const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 15);
+    const videoIn = resolveAtlasInputVideoSeconds(15);
+    if (!videoIn) return null;
     const refImages = (args.references ?? []).filter((r) => r.type === 'image').length;
     const extraImages = Math.max(0, refImages - 5);
     const extraImageMicros = isDev ? 12_000 : isMax ? 38_000 : 40_000;
@@ -2480,9 +2520,15 @@ function atlasCloudManagedQuote(
     const is12 = route.modelId === 'google/gemini-omni-1.2-flash';
     const maxDur = input.operation === 'video-extend' ? 10 : is12 ? 15 : 10;
     if (input.operation === 'video-edit' && args.duration !== undefined) return null;
-    let res = args.resolution;
-    if (input.operation === 'video-edit' && !res) {
-      const dims = options?.inputMedia?.sourceVideoDimensions;
+    let res: string | undefined = args.resolution;
+    if (input.operation === 'video-edit') {
+      // Atlas Cloud Gemini Omni video-edit endpoints do not accept a resolution override; always
+      // derive the edit tier from measured video dimensions (never from a supplied/default arg).
+      if (args.resolution !== undefined) return null;
+      const dims = isSettlement
+        ? (options?.inputMedia?.deliveredOutputVideoDimensions ??
+          options?.inputMedia?.sourceVideoDimensions)
+        : options?.inputMedia?.sourceVideoDimensions;
       if (
         dims &&
         Number.isFinite(dims.width) &&
@@ -2499,15 +2545,15 @@ function atlasCloudManagedQuote(
               ? '1080p'
               : '4K';
       } else {
+        if (isSettlement) return null;
         res = '4K';
       }
     }
     const rate = findRate(route, res ?? '720p', 'output-second');
-    const dur = resolveOutputDuration(
+    const dur = resolveAtlasOutputDuration(
       input.operation === 'video-edit'
         ? { ...input, input: { ...args, duration: undefined } }
         : input,
-      options?.inputMedia,
       3,
       maxDur,
       input.operation === 'video-edit',
@@ -2532,9 +2578,8 @@ function atlasCloudManagedQuote(
   if (route.modelId === 'bfl/flux-3-video') {
     if (input.operation === 'video-edit') {
       if (args.duration !== undefined) return null;
-      const dur = resolveOutputDuration(
+      const dur = resolveAtlasOutputDuration(
         { ...input, input: { ...args, duration: undefined } },
-        options?.inputMedia,
         1,
         15,
         true,
@@ -2549,7 +2594,7 @@ function atlasCloudManagedQuote(
     }
     if (!['text-to-video', 'image-to-video', 'video-extend'].includes(input.operation)) return null;
     const rate = findRate(route, args.resolution, 'output-second', input.operation);
-    const dur = resolveOutputDuration(input, options?.inputMedia, 5, 20, false);
+    const dur = resolveAtlasOutputDuration(input, 5, 20, false);
     if (!rate || !dur) return null;
     return makeEstimate(
       route,
@@ -2566,7 +2611,7 @@ function atlasCloudManagedQuote(
   ) {
     if (!route.operations.includes(input.operation)) return null;
     const rate = findRate(route, args.resolution, 'output-second', input.operation);
-    const dur = resolveOutputDuration(input, options?.inputMedia, 1, 15, false);
+    const dur = resolveAtlasOutputDuration(input, 1, 15, false);
     if (!rate || !dur) return null;
     return makeEstimate(
       route,
@@ -2578,9 +2623,8 @@ function atlasCloudManagedQuote(
   if (route.modelId === 'xai/grok-imagine-video') {
     if (input.operation === 'video-edit') {
       if (args.duration !== undefined) return null;
-      const dur = resolveOutputDuration(
+      const dur = resolveAtlasOutputDuration(
         { ...input, input: { ...args, duration: undefined } },
-        options?.inputMedia,
         1,
         15,
         true,
@@ -2594,9 +2638,10 @@ function atlasCloudManagedQuote(
       );
     }
     if (input.operation === 'video-extend') {
-      const dur = resolveOutputDuration(input, options?.inputMedia, 2, 10, false);
+      const dur = resolveAtlasOutputDuration(input, 2, 10, false);
       if (!dur) return null;
-      const videoIn = computeInputVideoSeconds(input, options?.inputMedia, 15);
+      const videoIn = resolveAtlasInputVideoSeconds(15);
+      if (!videoIn) return null;
       const total = safeIntegerMicros(
         (70_000 * dur.seconds + 10_000 * videoIn.totalSeconds) * count,
       );
@@ -2611,7 +2656,7 @@ function atlasCloudManagedQuote(
       return null;
     const maxDur = input.operation === 'reference-to-video' ? 10 : 15;
     const rate = findRate(route, args.resolution, 'output-second', input.operation);
-    const dur = resolveOutputDuration(input, options?.inputMedia, 1, maxDur, false);
+    const dur = resolveAtlasOutputDuration(input, 1, maxDur, false);
     if (!rate || !dur) return null;
     return makeEstimate(
       route,
@@ -2632,6 +2677,7 @@ function atlasCloudManagedQuote(
       return null;
     const resolved = resolveAtlasCloudGptImage25DeveloperTier(args);
     if (!resolved) return null;
+    if (isSettlement && resolved.dynamic) return null;
     const rate = findRate(route, resolved.tier, 'image');
     if (!rate) return null;
     return makeEstimate(

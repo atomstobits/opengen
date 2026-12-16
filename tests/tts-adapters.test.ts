@@ -198,7 +198,18 @@ describe('All 51 executable TTS routes — catalog, configuration, and tariff pa
       }
 
       const fallback = listedPriceFallbackQuote(route, parsed, deployment);
-      expect(fallback?.amountMicros).toBe(candidate.estimatedCostMicros);
+      if (route.modelId === 'bytedance/seed-audio-1.5') {
+        // Seed Audio 1.5 reserves the 6-minute ceiling at admission, fails closed without
+        // delivered audio duration, and settles against exact verified delivered seconds.
+        expect(fallback).toBeNull();
+        const deliveredFallback = listedPriceFallbackQuote(route, parsed, deployment, {
+          inputMedia: { deliveredOutputDurationSeconds: 10 },
+        });
+        expect(deliveredFallback?.amountMicros).toBeGreaterThan(0);
+        expect(deliveredFallback!.amountMicros).toBeLessThan(candidate.estimatedCostMicros!);
+      } else {
+        expect(fallback?.amountMicros).toBe(candidate.estimatedCostMicros);
+      }
 
       const expectOpaque =
         (route.adapter === 'byteplus' && route.modelId === 'bytedance/seed-tts-3.0') ||
