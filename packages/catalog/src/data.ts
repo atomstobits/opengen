@@ -24,6 +24,7 @@ const klingImage4VerifiedAt = '2026-12-10';
 const seedAudioCheckedAt = '2026-12-11';
 const elevenLabsCheckedAt = '2026-12-14';
 const pricingAuditDate = '2026-12-15';
+const kling45VerifiedAt = '2026-12-16';
 const source = (url: string, note?: string, checkedOn = checkedAt): Source => ({
   url,
   checkedAt: checkedOn,
@@ -1381,6 +1382,13 @@ route(
   durations(3, 45),
   {
     adapter: 'kling',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: kling45VerifiedAt,
+      operation: 'text-to-video',
+      resolution: '480p',
+      duration: 3,
+    },
     upstreamEndpoints: {
       'text-to-video': '/text-to-video/kling-4.5-preview',
       'image-to-video': '/image-to-video/kling-4.5-preview',
@@ -1408,8 +1416,8 @@ route(
     ),
     source: source(
       'https://kling.ai/document-api/api/video/4-5-preview/text-to-video',
-      'Official Kling AI Singapore API (/text-to-video/kling-4.5-preview, /image-to-video/kling-4.5-preview, /draft-to-video/kling-4.5-preview); 480p Draft Mode and 1080p final cut, 3–45s or prompt-inferred auto duration, always-on native audio, optional watermark_info.enabled; not yet live-verified.',
-      pricingAuditDate,
+      'Official Kling AI Singapore API (/text-to-video/kling-4.5-preview, /image-to-video/kling-4.5-preview, /draft-to-video/kling-4.5-preview); hosted live-verified on 2026-12-16 for 480p 3s 16:9 text-to-video (watermark: false) and 480p->1080p draftJobId finalization with always-on native audio; direct 1080p, image-to-video, auto duration, and longer durations remain documented.',
+      kling45VerifiedAt,
     ),
   },
 );
@@ -1423,6 +1431,13 @@ route(
   durations(3, 45),
   {
     adapter: 'runway',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: kling45VerifiedAt,
+      operation: 'text-to-video',
+      resolution: '480p',
+      duration: 3,
+    },
     pricingSource: source(
       'https://docs.dev.runwayml.com/guides/pricing/',
       'Runway charges 6.6 credits ($0.066)/s at 480p (draft previews, 20-credit minimum at 3s) and 24.6 credits ($0.246)/s at 1080p (direct or draft enhancement, 74-credit minimum at 3s), rounded up to the next whole credit; exact whole-credit rounding is applied in managed quotes.',
@@ -1430,8 +1445,8 @@ route(
     ),
     source: source(
       'https://docs.dev.runwayml.com/guides/models/',
-      'Runway Dev API for Kling 4.5 Preview (kling_4_5 on /v1/text_to_video and /v1/image_to_video, plus 14-day draft enhancement via draftTaskId on /v1/text_to_video); 480p/1080p, 3–45s or auto, first/last frames, always-on native audio; not yet live-verified.',
-      pricingAuditDate,
+      'Runway Dev API for Kling 4.5 Preview (kling_4_5 on /v1/text_to_video and /v1/image_to_video, plus 14-day draft enhancement via draftTaskId on /v1/text_to_video); hosted live-verified on 2026-12-16 for 480p 3s 16:9 text-to-video with always-on native audio and draftFinalizable capture; 1080p, draftJobId finalization, image-to-video, auto duration, and longer durations remain documented.',
+      kling45VerifiedAt,
     ),
   },
 );
@@ -1440,6 +1455,7 @@ for (const [operation, suffix] of [
   ['image-to-video', 'image-to-video'],
 ] as const) {
   const upstream = `kling/v4.5-preview/${suffix}`;
+  const isVerifiedFalKling45 = operation === 'text-to-video';
   routes.push({
     id: `fal-undisclosed/${upstream}`,
     modelId: 'kling/kling-4.5-preview',
@@ -1450,7 +1466,17 @@ for (const [operation, suffix] of [
     durations: durations(3, 45),
     fidelity: 'unknown',
     adapter: 'fal',
-    status: 'documented',
+    status: isVerifiedFalKling45 ? 'live-verified' : 'documented',
+    ...(isVerifiedFalKling45
+      ? {
+          liveVerification: {
+            checkedAt: kling45VerifiedAt,
+            operation: 'text-to-video' as const,
+            resolution: '480p',
+            duration: 3,
+          },
+        }
+      : {}),
     rates: [
       {
         operation,
@@ -1474,8 +1500,10 @@ for (const [operation, suffix] of [
     ),
     source: source(
       `https://fal.ai/models/${upstream}/api`,
-      'Explicit fal Kling 4.5 Preview queue endpoint schema checked (plus kling/v4.5-preview/draft-to-video for 14-day 1080p finalization); not yet live-verified.',
-      pricingAuditDate,
+      isVerifiedFalKling45
+        ? 'Official fal Kling 4.5 Preview text-to-video queue endpoint (plus kling/v4.5-preview/draft-to-video for 14-day 1080p finalization); hosted live-verified on 2026-12-16 for 480p 3s 16:9 text-to-video with always-on native audio and draftFinalizable capture; 1080p, draftJobId finalization, image-to-video, auto duration, and longer durations remain documented.'
+        : 'Explicit fal Kling 4.5 Preview image-to-video queue endpoint schema checked (plus kling/v4.5-preview/draft-to-video for 14-day 1080p finalization); not yet live-verified.',
+      isVerifiedFalKling45 ? kling45VerifiedAt : pricingAuditDate,
     ),
   });
 }
@@ -3911,6 +3939,7 @@ for (const [slug, operation] of [
   ['image-to-video', 'image-to-video'],
 ] as const) {
   const upstream = `kling/kling-4.5-preview/${slug}`;
+  const isVerifiedPikaKling45 = operation === 'text-to-video';
   routes.push({
     id: `pika-undisclosed/${upstream}`,
     modelId: 'kling/kling-4.5-preview',
@@ -3921,7 +3950,17 @@ for (const [slug, operation] of [
     durations: durations(3, 45),
     fidelity: 'unknown',
     adapter: 'pika',
-    status: 'documented',
+    status: isVerifiedPikaKling45 ? 'live-verified' : 'documented',
+    ...(isVerifiedPikaKling45
+      ? {
+          liveVerification: {
+            checkedAt: kling45VerifiedAt,
+            operation: 'text-to-video' as const,
+            resolution: '480p',
+            duration: 3,
+          },
+        }
+      : {}),
     rates: [
       {
         operation,
@@ -3945,8 +3984,10 @@ for (const [slug, operation] of [
     ),
     source: source(
       `https://dev.pika.art/models/${upstream}`,
-      'Official Pika Kling 4.5 Preview endpoint (3–45s, 480p/1080p, watermark toggle, plus 14-day draft-to-video finalization); not yet live-verified.',
-      pricingAuditDate,
+      isVerifiedPikaKling45
+        ? 'Official Pika Kling 4.5 Preview text-to-video endpoint (3–45s, 480p/1080p, watermark toggle, plus 14-day draft-to-video finalization); hosted live-verified on 2026-12-16 for 480p 3s 16:9 text-to-video (watermark: false) with always-on native audio and draftFinalizable capture; 1080p, draftJobId finalization, image-to-video, and longer durations remain documented.'
+        : 'Official Pika Kling 4.5 Preview image-to-video endpoint (3–45s, 480p/1080p, watermark toggle, plus 14-day draft-to-video finalization); not yet live-verified.',
+      isVerifiedPikaKling45 ? kling45VerifiedAt : pricingAuditDate,
     ),
   });
 }
@@ -4107,6 +4148,13 @@ route(
   durations(3, 45),
   {
     adapter: 'replicate',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: kling45VerifiedAt,
+      operation: 'text-to-video',
+      resolution: '480p',
+      duration: 3,
+    },
     rates: (['text-to-video', 'image-to-video'] as const).flatMap((operation) => [
       {
         operation,
@@ -4130,8 +4178,8 @@ route(
     ),
     source: source(
       'https://replicate.com/kwaivgi/kling-v4.5-preview',
-      'Official Replicate kwaivgi/kling-v4.5-preview endpoint (3–45s, 480p/1080p, 16:9/9:16/1:1/21:9, start_image + optional end_image, always-on native audio); not yet live-verified.',
-      pricingAuditDate,
+      'Official Replicate kwaivgi/kling-v4.5-preview endpoint (3–45s, 480p/1080p, 16:9/9:16/1:1/21:9, start_image + optional end_image, always-on native audio); hosted live-verified on 2026-12-16 for 480p 3s 16:9 text-to-video with always-on native audio; 1080p, image-to-video, and longer durations remain documented.',
+      kling45VerifiedAt,
     ),
   },
 );

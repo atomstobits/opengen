@@ -166,18 +166,25 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       notes: 'Fast 720p tracking-shot preset for Seedance 1.0 Pro Fast.',
     },
     'kling/kling-4.5-preview:text-to-video': {
-      title: 'Two-shot coastal train bridge tracking draft',
-      settings: '480p · 5 seconds · 16:9 · Native audio · Draft Mode',
+      title: 'Dusk commuter train crossing misty iron bridge',
+      settings: '480p Draft -> 1080p final · 3 seconds · 16:9 · Native audio',
       input: {
         prompt:
-          '[0-3s] Wide tracking shot of a commuter train gliding across a misty iron bridge at dusk, warm carriage windows reflecting off dark river ripples. [3-5s] Smooth cut inside a quiet window seat as rain streaks past the glass; low rhythmic rail clatter and distant harbor horn.',
+          'Wide tracking shot of a commuter train gliding across a misty iron bridge at dusk, warm carriage windows reflecting off dark river ripples; low rhythmic rail clatter and distant harbor horn.',
         resolution: '480p',
-        duration: 5,
+        duration: 3,
         aspectRatio: '16:9',
         count: 1,
       },
+      result: {
+        src: '/playground-examples/kling-4-5-preview-bridge.mp4',
+        description:
+          'Verified Kling 4.5 Preview 1080p draft-finalized 3-second native-audio video of a commuter train crossing a misty iron bridge at dusk',
+        kind: 'video',
+      },
+      badgeLabel: 'Verified preview',
       notes:
-        'Original OpenGen starter prompt sized to Kling 4.5 Preview 480p Draft Mode (upgradeable to 1080p within 14 days on Kling AI, fal, Pika, or Runway). No preview clip is fabricated; review settings before generating.',
+        'Verified OpenGen preview generated via kling-ap-southeast-1/kling-kling-4.5-preview (2026-12-16) at 480p Draft Mode (3s, 16:9, watermark: false) and finalized to 1080p via draftJobId.',
     },
     'kling/kling-4.5-preview:image-to-video': {
       title: 'Sunset billboard camera push with native ambience',

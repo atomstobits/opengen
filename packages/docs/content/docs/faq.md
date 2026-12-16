@@ -14,7 +14,7 @@ agentPrompt: |
   3. Direct zero-auth model discovery and cost estimation to {{ORIGIN}}/mcp/readonly or POST {{ORIGIN}}/v1/pricing/estimate, and require explicit spend confirmation before calling POST {{ORIGIN}}/v1/generations.
 keywords: [faq, privacy, submission-unknown, settledMicros, byok, zdr, webhooks, mcp]
 schemaType: FAQPage
-reviewedAt: 2026-12-15
+reviewedAt: 2026-12-16
 mcpTopic: quickstart
 ---
 
@@ -72,4 +72,4 @@ Standalone third-party SDK distribution and language-specific framework adapters
 
 ## Are all 243 routes in the catalog live-verified on opengen.dev?
 
-No. OpenGen explicitly distinguishes `live-verified` routes (`38` routes across `13` providers carrying scoped `liveVerification` operation, resolution, duration, and date metadata) from `documented` routes (`205` catalog routes documented from primary provider sources across `12` providers). Always inspect `route.status`, `route.liveVerification`, and `POST /v1/pricing/estimate` (`selectedRouteId`, `candidates[].executable`, and `workspaceEligibility`) before submitting paid traffic on a route.
+No. OpenGen explicitly distinguishes `live-verified` routes (`43` routes across `13` providers carrying scoped `liveVerification` operation, resolution, duration, and date metadata) from `documented` routes (`200` catalog routes documented from primary provider sources across `10` providers). Always inspect `route.status`, `route.liveVerification`, and `POST /v1/pricing/estimate` (`selectedRouteId`, `candidates[].executable`, and `workspaceEligibility`) before submitting paid traffic on a route.
