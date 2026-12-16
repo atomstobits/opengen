@@ -463,7 +463,7 @@ describe('regional quote selection', () => {
       catalog.deployments.map((deployment) => [deployment.id, deployment]),
     );
     const liveRoutes = catalog.routes.filter((route) => route.status === 'live-verified');
-    expect(liveRoutes).toHaveLength(38);
+    expect(liveRoutes).toHaveLength(43);
     const verifiedProviders = new Set(
       liveRoutes.map((route) => deployments.get(route.deploymentId)?.providerId),
     );
@@ -682,6 +682,46 @@ describe('regional quote selection', () => {
         operation: 'text-to-speech',
         resolution: '',
         expectedNotice: 'Live verification covered text-to-speech.',
+      },
+      {
+        id: 'kling-ap-southeast-1/kling-kling-4.5-preview',
+        checkedAt: '2026-12-16',
+        operation: 'text-to-video',
+        resolution: '480p',
+        duration: 3,
+        expectedNotice: 'Live verification covered text-to-video at 480p for 3s.',
+      },
+      {
+        id: 'runway-undisclosed/kling-kling-4.5-preview',
+        checkedAt: '2026-12-16',
+        operation: 'text-to-video',
+        resolution: '480p',
+        duration: 3,
+        expectedNotice: 'Live verification covered text-to-video at 480p for 3s.',
+      },
+      {
+        id: 'fal-undisclosed/kling-kling-4.5-preview',
+        checkedAt: '2026-12-16',
+        operation: 'text-to-video',
+        resolution: '480p',
+        duration: 3,
+        expectedNotice: 'Live verification covered text-to-video at 480p for 3s.',
+      },
+      {
+        id: 'pika-undisclosed/kling-kling-4.5-preview',
+        checkedAt: '2026-12-16',
+        operation: 'text-to-video',
+        resolution: '480p',
+        duration: 3,
+        expectedNotice: 'Live verification covered text-to-video at 480p for 3s.',
+      },
+      {
+        id: 'replicate-undisclosed/kling-kling-4.5-preview',
+        checkedAt: '2026-12-16',
+        operation: 'text-to-video',
+        resolution: '480p',
+        duration: 3,
+        expectedNotice: 'Live verification covered text-to-video at 480p for 3s.',
       },
     ];
 
