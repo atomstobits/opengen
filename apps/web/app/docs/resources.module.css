@@ -1,6 +1,5 @@
 .bar,
 .line,
-.cta,
 .models a,
 .jump,
 .toolName,
@@ -76,11 +75,6 @@
 .line + .line {
   margin-top: 16px;
 }
-.picker {
-  flex: 1 1 230px;
-  min-width: 0;
-  display: grid;
-}
 .badge {
   font-size: 14px;
   font-weight: 600;
@@ -88,20 +82,6 @@
   border-radius: 7px;
   background: var(--raised);
   color: var(--muted);
-}
-.guide .cta,
-.resource .cta {
-  justify-content: center;
-  color: var(--on-light);
-  background: var(--panel-stat);
-  padding: 12px 16px;
-  border-radius: 9px;
-  font-weight: 600;
-  font-size: 15px;
-  text-decoration: none;
-}
-.cta:hover {
-  filter: brightness(1.08);
 }
 .guide input {
   display: block;
@@ -158,53 +138,6 @@
   display: inline-flex;
   font-size: 14px;
 }
-.tools {
-  display: grid;
-  gap: 10px;
-  margin-top: 17px;
-}
-.tools details {
-  border: 1px solid var(--line);
-  padding: 0 16px;
-  border-radius: 10px;
-  background: var(--surface);
-  scroll-margin-top: 18px;
-}
-.tools details[open] {
-  padding-bottom: 16px;
-}
-.tools summary {
-  cursor: pointer;
-  padding: 14px 0;
-  font: 600 15px var(--mono);
-  overflow-wrap: anywhere;
-}
-.tools summary::marker {
-  color: var(--panel-stat);
-}
-.tools small {
-  font: 13px var(--sans);
-  color: var(--subtle);
-  margin-left: 12px;
-}
-.tools p {
-  margin: 6px 0 15px;
-  font-size: 15px;
-  color: var(--muted);
-  line-height: 1.6;
-}
-.tools a {
-  color: var(--panel-stat);
-  font-size: 14px;
-  text-decoration: none;
-}
-.toolName {
-  font-family: var(--mono);
-  color: var(--panel-stat);
-}
-.tools h2 {
-  font: 700 22px var(--heading);
-}
 @media (max-width: 680px) {
   .line {
     gap: 10px;
@@ -223,11 +156,11 @@
     font-size: 14px;
     padding: 12px;
   }
-  .tools small {
-    display: block;
-    margin: 4px 0 0 18px;
-  }
-  .picker {
-    flex-basis: 100%;
-  }
+}
+.walkthrough {
+  font: 700 24px var(--heading);
+  letter-spacing: -0.03em;
+  margin: 32px 0 4px;
+  padding-top: 22px;
+  border-top: 1px solid var(--line-subtle);
 }

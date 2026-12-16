@@ -766,5 +766,114 @@ test('a section link preserves a changed sample and a same-page MCP search opens
     page.getByTestId('docs-search-modal').locator('[data-result-index="0"] a'),
   ).toHaveAttribute('href', '/docs/mcp#job_get');
   await input.press('Enter');
-  await expect(page.locator('details#job_get')).toHaveJSProperty('open', true);
+  await expect(page.locator('article#job_get')).toBeVisible();
+  await expect(page.locator('article#job_get')).toContainText('idempotencyKey');
+});
+
+test('guide example updates the price, MCP and API requests and Playground together', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: baseURL! });
+  const posts: string[] = [];
+  await page.route('**/v1/**', (route) => {
+    if (route.request().method() === 'POST') {
+      posts.push(route.request().url());
+      return route.abort();
+    }
+    return route.continue();
+  });
+  await page.goto('/docs/guides/text-to-video');
+  const guide = page.getByRole('region', { name: 'Choose an exact model' });
+  await expect(guide.getByRole('combobox', { name: 'Model', exact: true })).toHaveText(
+    'Seedance 2.5',
+  );
+  await guide
+    .getByRole('combobox', { name: 'Settings', exact: true })
+    .selectOption({ label: '720p · 5s' });
+  const provider = guide.getByRole('combobox', { name: 'Provider' });
+  const route = await provider
+    .locator('option')
+    .filter({ hasText: 'Replicate' })
+    .first()
+    .getAttribute('value');
+  await provider.selectOption(route!);
+  await guide.getByRole('button', { name: 'Copy MCP prompt', exact: true }).click();
+  const prompt = await page.evaluate(() => navigator.clipboard.readText());
+  const { idempotencyKey, ...request } = JSON.parse(prompt.split('\n\n')[1]!).arguments;
+  expect(request).toMatchObject({
+    modelId: 'bytedance/seedance-2.5',
+    routeId: route,
+    operation: 'text-to-video',
+    input: { duration: 5, resolution: '720p' },
+  });
+  expect(request.maxCostMicros).toBeGreaterThan(0);
+  await guide.getByRole('button', { name: 'Copy cURL', exact: true }).click();
+  const curl = await page.evaluate(() => navigator.clipboard.readText());
+  expect(curl).toContain('Idempotency-Key: ' + idempotencyKey);
+  expect(JSON.parse(curl.split("<<'JSON'\n")[1]!.split('\nJSON')[0]!)).toEqual(request);
+  for (const label of ['Open in Playground', 'Edit prompt & settings']) {
+    const url = new URL(
+      (await guide.getByRole('link', { name: label }).getAttribute('href'))!,
+      page.url(),
+    );
+    expect(url.searchParams.get('route')).toBe(route);
+    expect(url.searchParams.get('sample')).toContain('720p:5');
+    expect(url.searchParams.get('operation')).toBe('text-to-video');
+  }
+  await guide.getByRole('combobox', { name: 'Model', exact: true }).click();
+  await guide.getByRole('option', { name: 'MiniMax H3 Max', exact: true }).click();
+  await expect(guide.locator('pre')).toHaveCount(0);
+  await expect(guide.getByRole('combobox', { name: 'Settings', exact: true })).toHaveValue(/\d+/);
+  await expect(guide).toContainText('0.92s');
+  await expect(guide).toContainText('minimax/h3-max');
+  await page.goto('/docs/guides/image-to-video?model=minimax%2Fh3-max');
+  await guide.getByRole('button', { name: 'Copy cURL template' }).click();
+  const template = await page.evaluate(() => navigator.clipboard.readText());
+  expect(template).toContain('REPLACE_WITH_OWNED_ASSET_KEY');
+  expect(template).toContain('"maxCostMicros": 0');
+  expect(template).toContain('"operation": "image-to-video"');
+  expect(template).toContain('"modelId": "minimax/h3-max"');
+  expect(posts).toEqual([]);
+});
+
+test('MCP directory filters tools, connects arguments to the API and restores a deep link', async ({
+  page,
+}) => {
+  await page.goto('/docs/mcp#find_models');
+  const tools = page.getByRole('region', { name: 'MCP tool directory' });
+  const panel = tools.locator('article:visible');
+  await expect(panel).toHaveAttribute('id', 'find_models');
+  await expect(panel).toContainText('listCollections');
+  await expect(panel.getByRole('link', { name: /GET.*v1\/models/ })).toHaveAttribute(
+    'href',
+    '/docs/api#models.list',
+  );
+  await tools.getByLabel('Search MCP tools').fill('idempotencyKey');
+  const nav = tools.getByRole('navigation', { name: 'MCP tools' });
+  await nav.getByRole('link', { name: /job_get/ }).click();
+  await expect(panel).toHaveAttribute('id', 'job_get');
+  await expect(panel).toContainText('idempotencyKey');
+  await page.reload();
+  await expect(panel).toHaveAttribute('id', 'job_get');
+  await tools.getByLabel('Filter by access').selectOption('Destructive');
+  await expect(nav.getByRole('link')).toHaveCount(2);
+  await expect(panel).toHaveCount(1);
+  await expect(panel).toContainText('generate');
+  await tools.getByLabel('Search MCP tools').fill('nonexistent');
+  await expect(tools.getByText('No matching tools.', { exact: false })).toBeVisible();
+  await tools.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(nav.getByRole('link')).toHaveCount(16);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await nav.getByRole('link', { name: /Start a generation/ }).click();
+  await expect(panel).toHaveAttribute('id', 'generate');
+  await expect(panel).toContainText('maxCostMicros');
+  await expect(panel.getByRole('link', { name: /Build a generation/ })).toHaveAttribute(
+    'href',
+    '/docs/quickstart#compare',
+  );
+  await page.goBack();
+  await expect(panel).toHaveAttribute('id', 'estimate_cost');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });

@@ -19,8 +19,7 @@ export const MCP_TOOLS: readonly {
 }[] = [
   {
     name: 'find_models',
-    summary:
-      'Discover exact image, video, and audio models and curated capability collections. Public and read-only on /mcp/readonly.',
+    summary: 'Find models by task, provider or region, or browse a collection.',
     keywords: ['mcp', 'catalog', 'models', 'collections', 'search', 'readonly', 'public'],
     access: 'MCP Tool · Public Read-Only',
   },
@@ -33,8 +32,7 @@ export const MCP_TOOLS: readonly {
   },
   {
     name: 'estimate_cost',
-    summary:
-      'Stateless dry-run cost and route-eligibility estimator without reserving credits or calling upstream providers.',
+    summary: 'Check the cost and available routes for an exact request. No credits are reserved.',
     keywords: ['mcp', 'estimate', 'cost', 'pricing', 'dry-run', 'readonly', 'public'],
     access: 'MCP Tool · Public Read-Only',
   },
@@ -61,7 +59,7 @@ export const MCP_TOOLS: readonly {
   {
     name: 'job_get',
     summary:
-      'Headless status check, long-poll (waitMs), idempotencyKey recovery, or signed output URL refresh for an existing generation job.',
+      'Check job status, recover an uncertain submission or refresh a private download link.',
     keywords: ['mcp', 'job', 'status', 'poll', 'recover', 'idempotency', 'outputs', 'readonly'],
     access: 'MCP Tool · Read-Only',
   },
@@ -115,8 +113,7 @@ export const MCP_TOOLS: readonly {
   },
   {
     name: 'upload_attachment',
-    summary:
-      'Ingest a hosted-chat attached file via SSRF-safe public HTTPS import into private workspace storage returning a reusable assetKey.',
+    summary: 'Save a chat attachment to the workspace and get a reusable asset key.',
     keywords: ['mcp', 'attachment', 'upload', 'chat', 'chatgpt', 'claude', 'asset'],
     access: 'MCP Tool · Write',
   },

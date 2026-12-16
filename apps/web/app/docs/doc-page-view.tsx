@@ -1,4 +1,4 @@
-import { catalog, seriesHref } from '@media-router/catalog';
+import { catalog, generationProfiles, seriesHref } from '@media-router/catalog';
 import { docsPriceModels } from '../home-price-data';
 import { PriceLab } from './price-lab';
 import { GuidePicker, ModelDirectory } from './guide-picker';
@@ -37,6 +37,9 @@ export function DocPageView({
     'text-to-speech': 'elevenlabs/eleven-v4',
   };
   const leading = supportedOperation ? recommended[supportedOperation] : undefined;
+  const textSamples = supportedOperation?.startsWith('text-to-')
+    ? docsPriceModels(models.map((m) => m.modelId))
+    : [];
 
   const cleanOrigin = origin.replace(/\/$/, '');
 
@@ -95,11 +98,13 @@ export function DocPageView({
 
           <h1>{page.frontmatter.h1}</h1>
           <p className="docs-intro">
-            {slug === 'quickstart'
-              ? 'Try a free price estimate, then use the same request with your agent or in your code. Sign in when you’re ready to generate.'
-              : slug === 'pricing-and-analytics'
-                ? 'Compare the same model and settings across providers. An estimate is free. Generation uses your workspace or provider balance.'
-                : page.frontmatter.description.replaceAll('{{ORIGIN}}', cleanOrigin)}
+            {slug === 'mcp'
+              ? 'Find a tool by task or name. Public tools work without a key. Connect your workspace to use private files and start generations.'
+              : slug === 'quickstart'
+                ? 'Try a free price estimate, then use the same request with your agent or in your code. Sign in when you’re ready to generate.'
+                : slug === 'pricing-and-analytics'
+                  ? 'Compare the same model and settings across providers. An estimate is free. Generation uses your workspace or provider balance.'
+                  : page.frontmatter.description.replaceAll('{{ORIGIN}}', cleanOrigin)}
           </p>
           {prices && <PriceLab models={docsPriceModels()} quickstart={slug === 'quickstart'} />}
           {slug === 'models-and-catalog' && (
@@ -115,7 +120,23 @@ export function DocPageView({
             <GuidePicker
               operation={supportedOperation}
               models={models
-                .map((m) => ({ id: m.modelId, name: m.name, href: m.seriesPath }))
+                .map((m) => {
+                  const profile = generationProfiles(m.modelId).find(
+                    (p) => p.operation === supportedOperation,
+                  );
+                  return {
+                    id: m.modelId,
+                    name: m.name,
+                    href: m.seriesPath,
+                    sample: textSamples.find(
+                      (s) => s.id === m.modelId && s.operation === supportedOperation,
+                    ),
+                    template: profile?.examples.placeholders.length
+                      ? profile.examples.request
+                      : undefined,
+                    routes: m.routeCount,
+                  };
+                })
                 .sort((a, b) => Number(b.id === leading) - Number(a.id === leading))}
             />
           )}
@@ -135,12 +156,8 @@ export function DocPageView({
               </div>
             </section>
           )}
+          {supportedOperation && <h2 className={resources.walkthrough}>Step-by-step guide</h2>}
           <div className={styles.metaBar}>
-            {page.frontmatter.supportedOperation && (
-              <span className={styles.opPill}>
-                operation: {page.frontmatter.supportedOperation}
-              </span>
-            )}
             <span>Reviewed {page.frontmatter.reviewedAt}</span>
           </div>
 

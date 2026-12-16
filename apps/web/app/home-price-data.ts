@@ -119,13 +119,8 @@ export function resolvePriceSample(
   };
 }
 
-export function docsPriceModels() {
-  return buildSampleModels(
-    catalog.models.map((model) => model.id),
-    true,
-    undefined,
-    true,
-  );
+export function docsPriceModels(ids: readonly string[] = catalog.models.map((model) => model.id)) {
+  return buildSampleModels(ids, true, undefined, true);
 }
 
 function buildSampleModels(
