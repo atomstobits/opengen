@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePublicOrigin } from '../public-origin';
 import { CopyButton, Icon } from '../ui';
 import styles from './agent-prompt-box.module.css';
@@ -125,6 +125,39 @@ export function AgentPromptBox({
   const resolvedPrompt = resolveOriginPlaceholders(prompt, origin).trim();
   const resolvedMarkdown =
     pageMarkdown !== undefined ? resolveOriginPlaceholders(pageMarkdown, origin) : undefined;
+  const [promptCopied, setPromptCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setPromptCopied(false);
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  }, [resolvedPrompt]);
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    },
+    [],
+  );
+
+  const handlePromptClick = useCallback(async () => {
+    if (!resolvedPrompt) return;
+    if (typeof window !== 'undefined' && window.getSelection()?.toString()) return;
+    try {
+      await navigator.clipboard.writeText(resolvedPrompt);
+      setPromptCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setPromptCopied(false);
+        copyTimerRef.current = null;
+      }, 1800);
+    } catch {
+      /* Clipboard API unavailable; users can still select text manually. */
+    }
+  }, [resolvedPrompt]);
 
   return (
     <section className={styles.box} data-testid="agent-prompt-box" aria-label={label}>
@@ -135,11 +168,21 @@ export function AgentPromptBox({
         </span>
       </div>
       <div className={styles.body}>
-        <pre className={styles.prompt}>
+        <pre
+          className={`${styles.prompt} ${styles.promptCopyable}`}
+          data-copied={promptCopied ? 'true' : 'false'}
+          title={promptCopied ? 'Copied prompt' : 'Click to copy prompt'}
+          onClick={() => void handlePromptClick()}
+        >
           <code>{resolvedPrompt}</code>
         </pre>
         <div className={styles.actions}>
-          <CopyButton text={resolvedPrompt} label="Copy prompt" className={styles.primaryAction} />
+          <CopyButton
+            text={resolvedPrompt}
+            label="Copy prompt"
+            copiedExternal={promptCopied}
+            className={styles.primaryAction}
+          />
           <div className={styles.utilities}>
             {resolvedMarkdown !== undefined ? (
               <CopyButton

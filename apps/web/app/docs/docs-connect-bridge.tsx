@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { trackClientEvent } from '../edition-analytics';
 import { AgentIcon } from '../brand-icons';
 import { buildLoginHref, useHeaderSession } from '../header-session';
@@ -262,6 +262,45 @@ export function DocsConnectBridge({
     ? composeClientAgentPrompt(activeClient.slug, cleanOrigin, agentPrompt.prompt, signInEnabled)
     : null;
   const activeHint = activeClient ? activeClient.hint(signInEnabled) : presentation.promptTabHint;
+  const [codeCopied, setCodeCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setCodeCopied(false);
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  }, [activeCode]);
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    },
+    [],
+  );
+
+  const handleCodeBoxClick = useCallback(async () => {
+    if (!activeCode) return;
+    if (typeof window !== 'undefined' && window.getSelection()?.toString()) return;
+    try {
+      await navigator.clipboard.writeText(activeCode);
+      setCodeCopied(true);
+      trackClientEvent('docs_bridge_copy_clicked', {
+        variant,
+        tab: selectedSlug,
+        copy_kind: activeClient ? 'snippet' : 'agent_prompt',
+        signed_in: signedIn,
+      });
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setCodeCopied(false);
+        copyTimerRef.current = null;
+      }, 1800);
+    } catch {
+      /* Clipboard API unavailable; users can still select text manually. */
+    }
+  }, [activeClient, activeCode, selectedSlug, signedIn, variant]);
 
   function selectTab(nextSlug: string) {
     setSelectedSlug(nextSlug);
@@ -436,7 +475,12 @@ export function DocsConnectBridge({
           aria-labelledby={`${baseId}-tab-${selectedSlug}`}
           className={styles.panelBody}
         >
-          <pre className={activeClient ? styles.snippetPre : styles.promptPre}>
+          <pre
+            className={`${activeClient ? styles.snippetPre : styles.promptPre} ${styles.copyablePre}`}
+            data-copied={codeCopied ? 'true' : 'false'}
+            title={codeCopied ? 'Copied' : `Click to ${activeCopyLabel.toLowerCase()}`}
+            onClick={() => void handleCodeBoxClick()}
+          >
             <code>{activeCode}</code>
           </pre>
 
@@ -477,6 +521,7 @@ export function DocsConnectBridge({
                 key={activeCode}
                 text={activeCode}
                 label={activeCopyLabel}
+                copiedExternal={codeCopied}
                 className={styles.primaryCopyBtn}
                 onCopied={() =>
                   trackClientEvent('docs_bridge_copy_clicked', {

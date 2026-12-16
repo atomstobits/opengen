@@ -76,6 +76,51 @@ function authorityKeyFor(session: BrowserSession | null): string {
   );
 }
 
+function WorkspaceLoadingSkeleton({ variant }: { variant: 'team' | 'members' }) {
+  const isMembers = variant === 'members';
+  return (
+    <div
+      className={consoleStyles.workspaceSkeletonStack}
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+      data-testid={isMembers ? 'members-loading-skeleton' : 'workspace-loading-skeleton'}
+    >
+      <span className="sr-only">{isMembers ? 'Loading team members…' : 'Loading workspace…'}</span>
+      {!isMembers && (
+        <section className={consoleStyles.workspaceSkeletonCard} aria-hidden="true">
+          <div className={consoleStyles.workspaceSkeletonTitleRow}>
+            <span className={consoleStyles.workspaceSkeletonHeading} />
+            <span className={consoleStyles.workspaceSkeletonPill} />
+          </div>
+          <div className={consoleStyles.workspaceSkeletonHero}>
+            <span className={consoleStyles.workspaceSkeletonAvatar} />
+            <div className={consoleStyles.workspaceSkeletonLines}>
+              <span className={consoleStyles.workspaceSkeletonLineLg} />
+              <span className={consoleStyles.workspaceSkeletonLineSm} />
+            </div>
+          </div>
+          <div className={consoleStyles.workspaceSkeletonFields}>
+            <span className={consoleStyles.workspaceSkeletonField} />
+            <span className={consoleStyles.workspaceSkeletonField} />
+            <span className={consoleStyles.workspaceSkeletonField} />
+          </div>
+        </section>
+      )}
+      <section className={consoleStyles.workspaceSkeletonCard} aria-hidden="true">
+        <div className={consoleStyles.workspaceSkeletonTitleRow}>
+          <span className={consoleStyles.workspaceSkeletonHeading} />
+          <span className={consoleStyles.workspaceSkeletonPill} />
+        </div>
+        <div className={consoleStyles.workspaceSkeletonRows}>
+          <span className={consoleStyles.workspaceSkeletonRow} />
+          <span className={consoleStyles.workspaceSkeletonRow} />
+        </div>
+      </section>
+    </div>
+  );
+}
+
 export function Dashboard({
   appMode = true,
   initialView,
@@ -459,20 +504,30 @@ export function Dashboard({
     </p>
   );
 
+  const checkingWorkspaceTab = appMode && session === null && (tab === 'team' || tab === 'members');
+
   return (
     <>
       <SiteHeader active="dashboard" />
       <main
         className={`workspace-page page-width ${onboarding.workspace}${appMode ? ' account-page' : ''}`}
       >
-        <div className={appMode && authenticated && session ? 'account-layout' : undefined}>
-          {appMode && authenticated && session && (
+        <div
+          className={
+            appMode && ((authenticated && session) || checkingWorkspaceTab)
+              ? 'account-layout'
+              : undefined
+          }
+        >
+          {appMode && authenticated && session ? (
             <WorkspaceSidebar
               activeSection={sidebarSectionFor(tab)}
               session={session}
               resolvedWorkspaceName={resolvedWorkspaceName}
             />
-          )}
+          ) : checkingWorkspaceTab ? (
+            <aside className="account-sidebar" aria-hidden="true" />
+          ) : null}
           <div className={appMode ? 'account-content' : undefined}>
             <header className={appMode ? 'account-view-header' : 'workspace-heading'}>
               <div>
@@ -548,7 +603,11 @@ export function Dashboard({
               onChange={setAuthenticated}
               onSession={setSession}
               hideConnectedBar={appMode}
+              hideWhileChecking={checkingWorkspaceTab}
             />
+            {checkingWorkspaceTab && (
+              <WorkspaceLoadingSkeleton variant={tab === 'members' ? 'members' : 'team'} />
+            )}
             {authenticated && (canLoadSummary || isActivityTab) && error && (
               <p className="error-notice" role="alert">
                 {error}
@@ -571,13 +630,7 @@ export function Dashboard({
                 />
               ) : tab === 'team' ? (
                 TeamAdministration ? (
-                  <Suspense
-                    fallback={
-                      <p role="status" aria-live="polite" className="detail-note">
-                        Loading workspace…
-                      </p>
-                    }
-                  >
+                  <Suspense fallback={<WorkspaceLoadingSkeleton variant="team" />}>
                     <TeamAdministration
                       section="account"
                       includeSettings={false}
@@ -620,13 +673,7 @@ export function Dashboard({
                   </section>
                 )
               ) : tab === 'members' && TeamAdministration ? (
-                <Suspense
-                  fallback={
-                    <p role="status" aria-live="polite" className="detail-note">
-                      Loading team members…
-                    </p>
-                  }
-                >
+                <Suspense fallback={<WorkspaceLoadingSkeleton variant="members" />}>
                   <TeamAdministration
                     section="members"
                     includeSettings={false}

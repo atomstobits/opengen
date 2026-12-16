@@ -95,4 +95,57 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(galleryTsx).toContain('onClick={handleVideoClick}');
     expect(galleryTsx).toContain('event.clientY - rect.top > rect.height - 52');
   });
+
+  it('supports click-to-copy on showcase, agent-prompt, and model-connect prompt boxes without clobbering text selection', () => {
+    const galleryTsx = readFileSync(join(webAppDir, 'preview-showcase-gallery.tsx'), 'utf8');
+    const galleryCss = readFileSync(join(webAppDir, 'preview-model-page.module.css'), 'utf8');
+    const agentBoxTsx = readFileSync(join(webAppDir, 'docs', 'agent-prompt-box.tsx'), 'utf8');
+    const agentBoxCss = readFileSync(
+      join(webAppDir, 'docs', 'agent-prompt-box.module.css'),
+      'utf8',
+    );
+    const bridgeTsx = readFileSync(join(webAppDir, 'docs', 'docs-connect-bridge.tsx'), 'utf8');
+    const bridgeCss = readFileSync(
+      join(webAppDir, 'docs', 'docs-connect-bridge.module.css'),
+      'utf8',
+    );
+
+    expect(galleryTsx).toContain('styles.promptBodyCopyable');
+    expect(galleryTsx).toContain('window.getSelection()?.toString()');
+    expect(galleryTsx).toContain("data-copied={promptCopied ? 'true' : 'false'}");
+    expect(galleryTsx).toContain('copiedExternal={promptCopied}');
+    expect(galleryCss).toMatch(/\.promptBodyCopyable\s*\{[^}]*cursor:\s*copy;/s);
+
+    expect(agentBoxTsx).toContain('styles.promptCopyable');
+    expect(agentBoxTsx).toContain('window.getSelection()?.toString()');
+    expect(agentBoxTsx).toContain("data-copied={promptCopied ? 'true' : 'false'}");
+    expect(agentBoxTsx).toContain('copiedExternal={promptCopied}');
+    expect(agentBoxCss).toMatch(/\.promptCopyable\s*\{[^}]*cursor:\s*copy;/s);
+
+    expect(bridgeTsx).toContain('styles.copyablePre');
+    expect(bridgeTsx).toContain('window.getSelection()?.toString()');
+    expect(bridgeTsx).toContain("data-copied={codeCopied ? 'true' : 'false'}");
+    expect(bridgeTsx).toContain('copiedExternal={codeCopied}');
+    expect(bridgeCss).toMatch(/\.copyablePre\s*\{[^}]*cursor:\s*copy;/s);
+  });
+
+  it('renders stable workspace/members loading skeletons and preserves account-layout before session and lazy TeamAdministration resolve', () => {
+    const workspaceTsx = readFileSync(join(webAppDir, 'dashboard', 'workspace.tsx'), 'utf8');
+    const consoleCss = readFileSync(join(webAppDir, 'dashboard', 'console.module.css'), 'utf8');
+    const gatewayTsx = readFileSync(join(webAppDir, 'gateway-access.tsx'), 'utf8');
+
+    expect(gatewayTsx).toContain('hideWhileChecking = false');
+    expect(gatewayTsx).toContain('if (hideWhileChecking && !session && !error)');
+    expect(workspaceTsx).toMatch(
+      /const checkingWorkspaceTab\s*=\s*appMode && session === null && \(tab === 'team' \|\| tab === 'members'\);/,
+    );
+    expect(workspaceTsx).toContain('hideWhileChecking={checkingWorkspaceTab}');
+    expect(workspaceTsx).toContain('<WorkspaceLoadingSkeleton variant="team" />');
+    expect(workspaceTsx).toContain('<WorkspaceLoadingSkeleton variant="members" />');
+    expect(workspaceTsx).toContain(
+      "data-testid={isMembers ? 'members-loading-skeleton' : 'workspace-loading-skeleton'}",
+    );
+    expect(consoleCss).toContain('.workspaceSkeletonStack');
+    expect(consoleCss).toContain('.workspaceSkeletonCard');
+  });
 });

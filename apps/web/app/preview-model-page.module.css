@@ -436,6 +436,23 @@
   overflow-y: auto;
 }
 
+.promptBodyCopyable {
+  cursor: copy;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease;
+}
+
+.promptBodyCopyable:hover {
+  border-color: var(--control-line-hover);
+  background: rgba(246, 243, 236, 0.04);
+}
+
+.promptBodyCopyable[data-copied='true'] {
+  border-color: var(--panel-stat);
+  background: rgba(230, 245, 152, 0.06);
+}
+
 .refCard {
   display: flex;
   flex-direction: column;

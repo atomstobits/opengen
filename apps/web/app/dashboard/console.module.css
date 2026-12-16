@@ -980,6 +980,98 @@
   }
 }
 
+.workspaceSkeletonStack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  min-width: 0;
+}
+
+.workspaceSkeletonCard {
+  display: grid;
+  gap: 18px;
+  padding: 20px 22px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.workspaceSkeletonTitleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.workspaceSkeletonHeading,
+.workspaceSkeletonPill,
+.workspaceSkeletonAvatar,
+.workspaceSkeletonLineLg,
+.workspaceSkeletonLineSm,
+.workspaceSkeletonField,
+.workspaceSkeletonRow {
+  display: block;
+  border-radius: 6px;
+  background: rgba(246, 243, 236, 0.06);
+}
+
+.workspaceSkeletonHeading {
+  width: 150px;
+  height: 20px;
+}
+
+.workspaceSkeletonPill {
+  width: 72px;
+  height: 24px;
+}
+
+.workspaceSkeletonHero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.workspaceSkeletonAvatar {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+}
+
+.workspaceSkeletonLines {
+  display: grid;
+  gap: 6px;
+  flex: 1 1 auto;
+}
+
+.workspaceSkeletonLineLg {
+  width: min(220px, 70%);
+  height: 18px;
+}
+
+.workspaceSkeletonLineSm {
+  width: min(160px, 50%);
+  height: 14px;
+}
+
+.workspaceSkeletonFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 14px 20px;
+}
+
+.workspaceSkeletonField {
+  height: 44px;
+}
+
+.workspaceSkeletonRows {
+  display: grid;
+  gap: 10px;
+}
+
+.workspaceSkeletonRow {
+  height: 68px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .searchBarRow,
   .searchModalityBtn,

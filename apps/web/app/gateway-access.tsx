@@ -175,6 +175,7 @@ export function GatewayAccess({
   returnTo,
   compact = false,
   hideConnectedBar = false,
+  hideWhileChecking = false,
 }: {
   onChange: (authenticated: boolean) => void;
   onSession?: (session: BrowserSession) => void;
@@ -182,6 +183,7 @@ export function GatewayAccess({
   returnTo?: string;
   compact?: boolean;
   hideConnectedBar?: boolean;
+  hideWhileChecking?: boolean;
 }) {
   const legal = useLegalPresentation();
   const [session, setSession] = useState<BrowserSession | null>(() => readCachedBrowserSession());
@@ -488,6 +490,10 @@ export function GatewayAccess({
         )}
       </section>
     );
+  }
+
+  if (hideWhileChecking && !session && !error) {
+    return null;
   }
 
   if (hideConnectedBar && session?.authenticated && !error) {
