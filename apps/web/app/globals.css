@@ -5364,6 +5364,35 @@ select option {
   padding: 26px;
   box-shadow: 5px 5px 0 rgba(4, 19, 14, 0.55);
 }
+.model-directory-card {
+  position: relative;
+}
+.model-directory-card:has(.model-card-primary-link) {
+  cursor: pointer;
+}
+.model-card-primary-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+}
+.model-directory-card .model-directory-provider a,
+.model-directory-card .model-directory-source > a,
+.model-directory-card .model-directory-offerings > a {
+  position: relative;
+  z-index: 2;
+}
+.model-directory-card:has(.model-card-primary-link:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.model-series-group.single-variant:has(.model-card-primary-link) {
+  transition: border-color 0.15s;
+}
+.model-series-group.single-variant:has(.model-card-primary-link):hover {
+  border-color: var(--control-line);
+}
 .model-series-header,
 .model-series-group.single-variant .model-directory-card {
   display: grid;
@@ -6032,16 +6061,47 @@ select option {
 }
 .account-context {
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
+  flex-direction: column;
+  gap: 8px;
   padding: 2px 2px 14px;
   border-bottom: 1px solid var(--line-subtle);
   min-width: 0;
 }
+.account-context-identity {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
 .account-switcher-trigger {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px;
+  margin: -6px -6px 0;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
+}
+.account-switcher-trigger:hover,
+.account-switcher-trigger[aria-expanded='true'] {
+  background: var(--raised);
+  border-color: var(--control-line);
+}
+.account-switcher-chevron {
   flex-shrink: 0;
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
+  margin-top: 2px;
   border-radius: 5px;
   border: 1px solid var(--line-subtle);
   background: rgba(246, 243, 236, 0.04);
@@ -6053,13 +6113,12 @@ select option {
     border-color 0.14s ease,
     color 0.14s ease;
 }
-.account-switcher-trigger:hover,
-.account-switcher-trigger[aria-expanded='true'] {
-  background: var(--raised);
+.account-switcher-trigger:hover .account-switcher-chevron,
+.account-switcher-trigger[aria-expanded='true'] .account-switcher-chevron {
   border-color: var(--control-line);
   color: var(--ink);
 }
-.account-switcher-trigger svg {
+.account-switcher-chevron svg {
   transform: rotate(90deg);
 }
 .account-switcher-menu {
@@ -6221,6 +6280,7 @@ select option {
   align-items: center;
   gap: 6px;
   min-width: 0;
+  padding-left: 44px;
 }
 .account-context-id-row code {
   min-width: 0;
@@ -6260,6 +6320,8 @@ select option {
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+  user-select: none;
+  cursor: default;
 }
 .account-nav-team-badge {
   display: inline-block;

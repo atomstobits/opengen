@@ -1,6 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type PointerEvent,
+} from 'react';
 import type { Operation, PreviewModelSeries, PreviewShowcaseCase } from '@media-router/contracts';
 import { resolvePreviewMediaUrl } from '@media-router/catalog/preview-models';
 import { CopyButton, Icon } from './ui';
@@ -120,13 +128,16 @@ export function PreviewShowcaseGallery({
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [featuredSlug, setFeaturedSlug] = useState<string>(preview.featuredCaseSlug);
   const [stagePlaying, setStagePlaying] = useState<boolean>(false);
+  const [stageVideoActive, setStageVideoActive] = useState<boolean>(false);
   const [stageUseDraft, setStageUseDraft] = useState<boolean>(false);
   const [stagePromptOpen, setStagePromptOpen] = useState<boolean>(false);
   const [modalSlug, setModalSlug] = useState<string | null>(null);
+  const [modalVideoActive, setModalVideoActive] = useState<boolean>(false);
   const [modalUseDraft, setModalUseDraft] = useState<boolean>(false);
 
   const stageVideoRef = useRef<HTMLVideoElement | null>(null);
   const modalVideoRef = useRef<HTMLVideoElement | null>(null);
+  const videoPausedAtPointerDownRef = useRef<WeakMap<HTMLVideoElement, boolean>>(new WeakMap());
   const modalDialogRef = useRef<HTMLDialogElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
@@ -295,6 +306,31 @@ export function PreviewShowcaseGallery({
     }
   };
 
+  const handleVideoPointerDown = useCallback((event: PointerEvent<HTMLVideoElement>) => {
+    const video = event.currentTarget;
+    videoPausedAtPointerDownRef.current.set(video, video.paused);
+  }, []);
+
+  const handleVideoClick = useCallback((event: MouseEvent<HTMLVideoElement>) => {
+    const video = event.currentTarget;
+    const rect = video.getBoundingClientRect();
+    // Ignore clicks in the native bottom controls bar.
+    if (rect.height > 0 && event.clientY - rect.top > rect.height - 52) return;
+    const pausedBefore = videoPausedAtPointerDownRef.current.get(video);
+    videoPausedAtPointerDownRef.current.delete(video);
+    if (pausedBefore === undefined) return;
+    // Defer one microtask/frame so browsers that natively toggle <video controls> on click
+    // flip `video.paused` first and never get double-toggled.
+    window.requestAnimationFrame(() => {
+      if (!video.isConnected || video.paused !== pausedBefore) return;
+      if (video.paused) {
+        void video.play().catch(() => {});
+      } else {
+        video.pause();
+      }
+    });
+  }, []);
+
   const handleLoadedMetadata = (target: 'stage' | 'modal', slug: string) => {
     const pending = pendingSeekRef.current;
     const videoEl = target === 'stage' ? stageVideoRef.current : modalVideoRef.current;
@@ -385,6 +421,12 @@ export function PreviewShowcaseGallery({
                 autoPlay
                 playsInline
                 preload="metadata"
+                data-playing={stageVideoActive ? 'true' : 'false'}
+                onPointerDown={handleVideoPointerDown}
+                onClick={handleVideoClick}
+                onPlay={() => setStageVideoActive(true)}
+                onPause={() => setStageVideoActive(false)}
+                onEnded={() => setStageVideoActive(false)}
                 onLoadedMetadata={() => handleLoadedMetadata('stage', featuredClip.slug)}
               />
             ) : (
@@ -733,6 +775,12 @@ export function PreviewShowcaseGallery({
                   autoPlay
                   playsInline
                   preload="metadata"
+                  data-playing={modalVideoActive ? 'true' : 'false'}
+                  onPointerDown={handleVideoPointerDown}
+                  onClick={handleVideoClick}
+                  onPlay={() => setModalVideoActive(true)}
+                  onPause={() => setModalVideoActive(false)}
+                  onEnded={() => setModalVideoActive(false)}
                   onLoadedMetadata={() => handleLoadedMetadata('modal', modalClip.slug)}
                 />
               </div>

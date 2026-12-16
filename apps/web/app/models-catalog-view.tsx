@@ -386,7 +386,7 @@ export function ModelsCatalogView({
                       )}
                     </div>
                     <h2>
-                      <a href={href}>
+                      <a className="model-card-primary-link" href={href}>
                         {model.name}
                         <Icon name="arrow" size={20} />
                       </a>
@@ -521,7 +521,7 @@ export function ModelsCatalogView({
                         )}
                       </div>
                       <h3>
-                        <a href={href}>
+                        <a className="model-card-primary-link" href={href}>
                           {model.name}
                           <Icon name="arrow" size={17} />
                         </a>
