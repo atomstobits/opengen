@@ -1,20 +1,7 @@
 'use client';
 
-import { useEffect, type ReactNode } from 'react';
+import { type ReactNode } from 'react';
 
-export function ToolDetails({ name, children }: { name: string; children: ReactNode }) {
-  useEffect(() => {
-    const expand = () => {
-      if (window.location.hash !== '#' + name) return;
-      const target = document.getElementById(name);
-      if (target instanceof HTMLDetailsElement) target.open = true;
-    };
-    expand();
-    window.addEventListener('hashchange', expand);
-    return () => window.removeEventListener('hashchange', expand);
-  }, [name]);
-  return <details id={name}>{children}</details>;
-}
 export function MobileMenu({ children, label }: { children: ReactNode; label: ReactNode }) {
   return (
     <details

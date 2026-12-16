@@ -6,7 +6,7 @@ order: 6
 title: Image-to-Video API — Frame Controls & Schemas | OpenGen
 h1: Animate an owned image into video
 description: Upload a private first frame to OpenGen, inspect Seedance 2.5 or Wan 3.0 frame limits, cap spend, submit safely, and recover jobs read-only.
-summary: OpenGen image-to-video animates workspace-private start and optional end frames across 27 video models without publishing your source media. Upload your image through POST /v1/assets until state is ready, place its assetKey in input.firstFrame, run POST /v1/pricing/estimate to verify route capabilities and cost, submit once with a persisted Idempotency-Key, and resume or recover read-only until private video delivery is available.
+summary: OpenGen image-to-video animates workspace-private start and optional end frames across supported video models without publishing your source media. Upload your image through POST /v1/assets until state is ready, place its assetKey in input.firstFrame, run POST /v1/pricing/estimate to verify route capabilities and cost, submit once with a persisted Idempotency-Key, and resume or recover read-only until private video delivery is available.
 agentPrompt: |
   Walk me through an image-to-video generation on OpenGen ({{ORIGIN}}):
   1. Discover image-to-video models with GET {{ORIGIN}}/v1/models?operation=image-to-video&inputRole=firstFrame (or MCP find_models with operation="image-to-video", inputRole="firstFrame").

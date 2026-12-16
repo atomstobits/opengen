@@ -6,7 +6,7 @@ order: 5
 title: Text-to-Video API — Model Schemas & Pricing | OpenGen
 h1: Generate video from text prompts
 description: Compare model-specific text-to-video schemas across Seedance 2.5, Kling 4.0, Wan 3.0, and MiniMax H3 with regional routing, spend caps, and safe polling.
-summary: OpenGen exposes per-model text-to-video schemas across 27 exact video variants inside a shared request envelope—resolution tiers, duration rules, audio policies, and model-specific fields (Seedance draft/codec controls, Kling multi-shot shots, Wan promptExpansion/thinking, MiniMax targetAudio) differ by model and provider. Inspect each model's exact generationProfiles, regional endpoints, and published per-second or token pricing via GET /v1/models/{provider}/{model} (or MCP get_model), verify spend with POST /v1/pricing/estimate, submit once with a persisted Idempotency-Key, and stream or poll private delivery progress without risking duplicate charges.
+summary: OpenGen exposes per-model text-to-video schemas across supported video variants inside a shared request envelope—resolution tiers, duration rules, audio policies, and model-specific fields (Seedance draft/codec controls, Kling multi-shot shots, Wan promptExpansion/thinking, MiniMax targetAudio) differ by model and provider. Inspect each model's exact generationProfiles, regional endpoints, and published per-second or token pricing via GET /v1/models/{provider}/{model} (or MCP get_model), verify spend with POST /v1/pricing/estimate, submit once with a persisted Idempotency-Key, and stream or poll private delivery progress without risking duplicate charges.
 agentPrompt: |
   Walk me through a text-to-video generation on OpenGen ({{ORIGIN}}):
   1. Discover video models via GET {{ORIGIN}}/v1/models?operation=text-to-video (or MCP find_models with operation="text-to-video").
@@ -21,7 +21,7 @@ reviewedAt: 2026-12-14
 mcpTopic: generation
 ---
 
-OpenGen `text-to-video` turns a text prompt into a private MP4 clip across 27 exact video variants while keeping each model's **distinct generation schema**, regional endpoints, native audio policy, and per-second or token pricing explicit before you spend.
+OpenGen `text-to-video` turns a text prompt into a private MP4 clip across supported video variants while keeping each model's **distinct generation schema**, regional endpoints, native audio policy, and per-second or token pricing explicit before you spend.
 
 While every job uses the same top-level `{ modelId, operation: "text-to-video", input }` envelope, **there is no single fixed `input` schema across video models**. Accepted resolutions, integer vs. fractional duration bounds, `"auto"` duration support, audio toggles, and model-specific controls vary by model and serving provider. Always inspect the target variant's live `generationProfiles` via `GET /v1/models/{provider}/{model}?operation=text-to-video` (or MCP `get_model`, or `GET /v1/models/schema?modelId=...&operation=text-to-video`) before constructing a payload—OpenGen rejects unsupported fields upfront instead of silently ignoring them.
 

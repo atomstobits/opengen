@@ -6,7 +6,7 @@ order: 1
 title: Text-to-Image API — Model Schemas & Pricing | OpenGen
 h1: Generate images from text prompts
 description: Compare model-specific text-to-image schemas across GPT Image 2, Nano Banana 3, FLUX 3, and Seedream with dry-run cost estimates and safe retries.
-summary: OpenGen exposes per-model text-to-image generationProfiles across 25 exact variants inside a shared request envelope—resolution tiers, quality controls, transparency, and model-specific fields vary by model. Discover models with GET /v1/models?operation=text-to-image, inspect exact schemas and published pricing via GET /v1/models/{provider}/{model} (or MCP get_model), verify spend with POST /v1/pricing/estimate, and submit once with a persisted Idempotency-Key. All generated outputs stay private to your workspace and download through short-lived first-party capability URLs.
+summary: OpenGen exposes per-model text-to-image generationProfiles across supported variants inside a shared request envelope—resolution tiers, quality controls, transparency, and model-specific fields vary by model. Discover models with GET /v1/models?operation=text-to-image, inspect exact schemas and published pricing via GET /v1/models/{provider}/{model} (or MCP get_model), verify spend with POST /v1/pricing/estimate, and submit once with a persisted Idempotency-Key. All generated outputs stay private to your workspace and download through short-lived first-party capability URLs.
 agentPrompt: |
   Walk me through a text-to-image generation on OpenGen ({{ORIGIN}}):
   1. Discover image models with GET {{ORIGIN}}/v1/models?operation=text-to-image (or MCP find_models with operation="text-to-image").
