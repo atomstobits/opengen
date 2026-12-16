@@ -168,7 +168,7 @@ export interface PikaExtractedModel {
 }
 
 export type AtlasCloudNormalizedUnit =
-  'output-second' | 'image' | 'character-1k' | 'request' | 'unknown';
+  'output-second' | 'image' | 'megapixel' | 'character-1k' | 'request' | 'unsupported' | 'unknown';
 
 export interface AtlasCloudExtractedModel {
   id: string;
@@ -179,6 +179,8 @@ export interface AtlasCloudExtractedModel {
   qualityResolutionUnits: Record<string, AtlasCloudNormalizedUnit>;
   withVideoTokenRatePerMillionUsd: number | null;
   textTokenRatePerMillionUsd: number | null;
+  base0Micros: number | null;
+  base0Unit: AtlasCloudNormalizedUnit | null;
   extraMpMicros: number | null;
   extraRefMicros: number | null;
   flatPriceMicros: number | null;
@@ -1268,16 +1270,39 @@ export function extractAtlasCloudCatalogPricing(
     return null;
   };
 
+  const parseFinitePrimitiveNumber = (value: unknown): number | null => {
+    if (typeof value === 'number') {
+      return Number.isFinite(value) ? value : null;
+    }
+    if (typeof value === 'string') {
+      const s = value.trim();
+      if (!s) return null;
+      const n = Number(s);
+      return Number.isFinite(n) ? n : null;
+    }
+    return null;
+  };
+
+  const asString = (value: unknown): string => (typeof value === 'string' ? value : '');
+
   const normalizeAtlasCloudUnit = (
     rawUnit: string,
-    fallback: AtlasCloudNormalizedUnit = 'unknown',
-  ): AtlasCloudNormalizedUnit => {
+    omittedFallback: AtlasCloudNormalizedUnit = 'unknown',
+  ): { unit: AtlasCloudNormalizedUnit; perMinute: boolean } => {
     const cleaned = rawUnit.trim().toLowerCase();
-    if (!cleaned) return fallback;
-    if (cleaned.includes('1k char') || cleaned.includes('1000 char')) return 'character-1k';
+    if (!cleaned) return { unit: omittedFallback, perMinute: false };
+    if (cleaned.includes('1k char') || cleaned.includes('1000 char')) {
+      return { unit: 'character-1k', perMinute: false };
+    }
     if (
       cleaned === '/minute' ||
       cleaned === 'minute' ||
+      cleaned === '/min' ||
+      cleaned.includes('per minute')
+    ) {
+      return { unit: 'output-second', perMinute: true };
+    }
+    if (
       cleaned === 'second' ||
       cleaned === '/s' ||
       cleaned === '/sec' ||
@@ -1286,34 +1311,38 @@ export function extractAtlasCloudCatalogPricing(
       cleaned.includes('per second') ||
       cleaned.includes('/second')
     ) {
-      return 'output-second';
+      return { unit: 'output-second', perMinute: false };
+    }
+    if (cleaned === '/mp' || cleaned === 'mp' || cleaned.includes('megapixel')) {
+      return { unit: 'megapixel', perMinute: false };
     }
     if (
       cleaned === '/pic' ||
       cleaned === '/image' ||
       cleaned === 'image' ||
-      cleaned === '/mp' ||
       cleaned.includes('image') ||
       cleaned.includes('pic')
     ) {
-      return 'image';
+      return { unit: 'image', perMinute: false };
     }
     if (cleaned === '/request' || cleaned === 'request' || cleaned === '/generation') {
-      return 'request';
+      return { unit: 'request', perMinute: false };
     }
-    return fallback;
+    // Explicit unrecognized label: keep distinct from omitted labels so handlers never infer
+    // a compatible unit over an unsupported unit string (e.g. `/frame`).
+    return { unit: 'unsupported', perMinute: false };
   };
+
+  const toAtlasMicros = (usd: number, perMinute: boolean): number =>
+    perMinute ? Math.round((usd * 1_000_000) / 60) : usdToMicros(usd);
 
   for (const item of rawModels) {
     if (!item || typeof item !== 'object') continue;
     const rec = item as Record<string, unknown>;
-    const id = typeof rec.id === 'string' ? rec.id : '';
+    const id = asString(rec.id);
     if (!id) continue;
 
-    let discount: number | null =
-      rec.discount !== undefined && rec.discount !== null && Number.isFinite(Number(rec.discount))
-        ? Number(rec.discount)
-        : null;
+    let discount: number | null = parseFinitePrimitiveNumber(rec.discount);
     const resolutionRatesMicros: Record<string, number> = {};
     const resolutionUnits: Record<string, AtlasCloudNormalizedUnit> = {};
     const qualityResolutionRatesMicros: Record<string, number> = {};
@@ -1321,6 +1350,8 @@ export function extractAtlasCloudCatalogPricing(
     const gptImageSampleRowsMicros: Record<string, number> = {};
     let withVideoTokenRatePerMillionUsd: number | null = null;
     let textTokenRatePerMillionUsd: number | null = null;
+    let base0Micros: number | null = null;
+    let base0Unit: AtlasCloudNormalizedUnit | null = null;
     let extraMpMicros: number | null = null;
     let extraRefMicros: number | null = null;
     let flatPriceMicros: number | null = null;
@@ -1342,27 +1373,31 @@ export function extractAtlasCloudCatalogPricing(
         ? (rec.pricing as Record<string, unknown>)
         : null;
     const pricingRes = Array.isArray(pricingObj?.resolutions) ? pricingObj.resolutions : [];
-    const defaultPricingUnit = typeof pricingObj?.unit === 'string' ? pricingObj.unit : '';
+    const defaultPricingUnit = asString(pricingObj?.unit);
     if (!id.startsWith('xai/grok-imagine-image-2.0')) {
       for (const rawEntry of pricingRes) {
         if (!rawEntry || typeof rawEntry !== 'object') continue;
         const r = rawEntry as Record<string, unknown>;
-        const resRaw = typeof r.resolution === 'string' ? r.resolution.toLowerCase() : '';
-        const descRaw = typeof r.description === 'string' ? r.description.toLowerCase() : '';
+        const resRaw = asString(r.resolution).toLowerCase();
+        const descRaw = asString(r.description).toLowerCase();
         if (resRaw.includes('-esr') || resRaw.includes('-sr') || /\b(?:esr|sr)\b/.test(descRaw)) {
           continue;
         }
         const tier = normalizeAtlasTier(resRaw);
         if (!tier) continue;
-        const rawPrice = Number(r.video ?? r.image ?? r.request);
-        if (Number.isFinite(rawPrice) && rawPrice > 0) {
-          const fallbackUnit: AtlasCloudNormalizedUnit =
-            r.video !== undefined ? 'output-second' : r.image !== undefined ? 'image' : 'request';
-          const rowUnit = normalizeAtlasCloudUnit(
-            typeof r.unit === 'string' ? r.unit : defaultPricingUnit,
+        const [rawVal, fallbackUnit]: [unknown, AtlasCloudNormalizedUnit] =
+          r.video != null
+            ? [r.video, 'output-second']
+            : r.image != null
+              ? [r.image, 'image']
+              : [r.request, 'request'];
+        const rawPrice = parseFinitePrimitiveNumber(rawVal);
+        if (rawPrice !== null && rawPrice > 0) {
+          const norm = normalizeAtlasCloudUnit(
+            asString(r.unit) || defaultPricingUnit,
             fallbackUnit,
           );
-          setResRate(tier, usdToMicros(rawPrice), rowUnit);
+          setResRate(tier, toAtlasMicros(rawPrice, norm.perMinute), norm.unit);
         }
       }
     }
@@ -1372,16 +1407,16 @@ export function extractAtlasCloudCatalogPricing(
     const validPriceRows = rawPriceRows.filter((row): row is Record<string, unknown> =>
       Boolean(row && typeof row === 'object'),
     );
-    const nonRuntimeRows = validPriceRows.filter((row) => String(row.row_id ?? '') !== 'runtime');
+    const nonRuntimeRows = validPriceRows.filter((row) => asString(row.row_id) !== 'runtime');
     const hasRuntimeOnlyRows = validPriceRows.length > 0 && nonRuntimeRows.length === 0;
 
     for (const row of nonRuntimeRows) {
-      const rowId = String(row.row_id ?? '').toLowerCase();
-      const label = String(row.model_label ?? '');
-      const unitRaw = String(row.billing_unit ?? '').toLowerCase();
-      const ourUsd = Number(row.our_price);
-      const officialUsd = Number(row.official_price);
-      if (!Number.isFinite(ourUsd) || ourUsd <= 0) continue;
+      const rowId = asString(row.row_id).toLowerCase();
+      const label = asString(row.model_label);
+      const unitRaw = asString(row.billing_unit).toLowerCase();
+      const ourUsd = parseFinitePrimitiveNumber(row.our_price);
+      const officialUsd = parseFinitePrimitiveNumber(row.official_price);
+      if (ourUsd === null || ourUsd <= 0) continue;
 
       if (
         id.startsWith('openai/gpt-image-') &&
@@ -1392,38 +1427,53 @@ export function extractAtlasCloudCatalogPricing(
 
       if (
         discount === null &&
-        Number.isFinite(officialUsd) &&
+        officialUsd !== null &&
         officialUsd > 0 &&
         (rowId === 'low-1024x1024' || rowId === 'medium-1024x1024')
       ) {
         discount = Number((ourUsd / officialUsd).toFixed(4));
       }
 
-      if (rowId === 'video-tokens-with-video' && unitRaw.includes('1m')) {
+      const unitTrimmed = unitRaw.trim();
+      if (
+        rowId === 'video-tokens-with-video' &&
+        /^\/?\s*1m\s+(?:video\s+)?tokens?$/i.test(unitTrimmed)
+      ) {
         withVideoTokenRatePerMillionUsd = ourUsd;
         continue;
       }
-      if (rowId.startsWith('token-') && unitRaw.includes('1m')) {
+      if (
+        id.startsWith('minimax/h3-image') &&
+        rowId.startsWith('token-') &&
+        /^\/?\s*1m\s+(?:text\s+(?:input\s+)?)?tokens?$/i.test(unitTrimmed) &&
+        (label.trim()
+          ? /\btext\s+input\b|\bprompt\b/i.test(label)
+          : id.endsWith('/edit')
+            ? rowId === 'token-3'
+            : rowId === 'token-2')
+      ) {
         textTokenRatePerMillionUsd = ourUsd;
         continue;
       }
-      if (unitRaw === '/minute') {
-        const perSecMicros = Math.round((ourUsd * 1_000_000) / 60);
-        setResRate('', perSecMicros, 'output-second');
-        flatPriceMicros = perSecMicros;
+
+      const norm = normalizeAtlasCloudUnit(unitRaw);
+      const normUnit = norm.unit;
+      const rowMicros = toAtlasMicros(ourUsd, norm.perMinute);
+
+      if (norm.perMinute && !normalizeAtlasTier(rowId)) {
+        setResRate('', rowMicros, 'output-second');
+        flatPriceMicros = rowMicros;
         flatPriceUnit = 'output-second';
         continue;
       }
-      if (unitRaw.includes('1k char')) {
-        const micros = usdToMicros(ourUsd);
-        setResRate('', micros, 'character-1k');
-        flatPriceMicros = micros;
+      if (normUnit === 'character-1k') {
+        setResRate('', rowMicros, 'character-1k');
+        flatPriceMicros = rowMicros;
         flatPriceUnit = 'character-1k';
         continue;
       }
 
-      const normUnit = normalizeAtlasCloudUnit(unitRaw);
-      const role = String(row.price_role ?? '').toLowerCase();
+      const role = asString(row.price_role).toLowerCase();
       if (role === 'addon') continue;
       if (rowId === 'prompt-expansion' || rowId === 'total-prompt_expansion') continue;
       if (
@@ -1445,20 +1495,16 @@ export function extractAtlasCloudCatalogPricing(
         const q = xaiTierMatch[1]!;
         const t = xaiTierMatch[2]!;
         const xaiUnit = normUnit === 'unknown' ? 'image' : normUnit;
-        setQualityRate(`${t}/${q}`, usdToMicros(ourUsd), xaiUnit);
+        setQualityRate(`${t}/${q}`, rowMicros, xaiUnit);
         if (q === 'low') {
-          setResRate(t, usdToMicros(ourUsd), xaiUnit);
+          setResRate(t, rowMicros, xaiUnit);
         }
         continue;
       }
 
       const nbUpscaleMatch = rowId.match(/^resolution-(2k|4k|8k)-reference_images-total$/);
       if (nbUpscaleMatch && id.endsWith('/upscale')) {
-        setResRate(
-          nbUpscaleMatch[1]!,
-          usdToMicros(ourUsd),
-          normUnit === 'unknown' ? 'image' : normUnit,
-        );
+        setResRate(nbUpscaleMatch[1]!, rowMicros, normUnit === 'unknown' ? 'image' : normUnit);
         continue;
       }
 
@@ -1468,40 +1514,45 @@ export function extractAtlasCloudCatalogPricing(
           row.quote_defaults && typeof row.quote_defaults === 'object'
             ? (row.quote_defaults as Record<string, unknown>)
             : null;
-        if (qd?.resolution && String(qd.resolution).toLowerCase() !== nbBaseMatch[1]!) {
+        const qdRes = asString(qd?.resolution).toLowerCase();
+        if (qdRes && qdRes !== nbBaseMatch[1]!) {
           continue;
         }
-        setResRate(
-          nbBaseMatch[1]!,
-          usdToMicros(ourUsd),
-          normUnit === 'unknown' ? 'image' : normUnit,
-        );
+        setResRate(nbBaseMatch[1]!, rowMicros, normUnit === 'unknown' ? 'image' : normUnit);
         continue;
       }
 
       const tierMatch = rowId.match(/^tier-(768sq|1k|2k|4k|8k)$/);
       if (tierMatch) {
-        setResRate(tierMatch[1]!, usdToMicros(ourUsd), normUnit === 'unknown' ? 'image' : normUnit);
+        setResRate(tierMatch[1]!, rowMicros, normUnit === 'unknown' ? 'image' : normUnit);
         continue;
       }
 
       if (rowId === '1-5k') {
         const u = normUnit === 'unknown' ? 'image' : normUnit;
-        setResRate('1k', usdToMicros(ourUsd), u);
-        setResRate('1.5k', usdToMicros(ourUsd), u);
+        setResRate('1k', rowMicros, u);
+        setResRate('1.5k', rowMicros, u);
         continue;
       }
 
+      // Atlas Cloud GPT Image 2.5 Developer publishes fixed per-image pixel-bucket tiers
+      // (`model_label: "Per image, 1K (total pixels <= 2 MP)"`) tagged with `billing_unit: "/MP"`.
+      // Treat `/mp` as `image` ONLY for these explicit `"Per image, ..."` pixel-bucket rows,
+      // keeping generic `/mp` rows distinct as `'megapixel'` everywhere else.
+      const pixelBucketUnit: AtlasCloudNormalizedUnit =
+        normUnit === 'unknown' || (normUnit === 'megapixel' && /^per\s+image\b/i.test(label.trim()))
+          ? 'image'
+          : normUnit;
       if (rowId === 'pixel-0' && /1k/i.test(label)) {
-        setResRate('1k', usdToMicros(ourUsd), normUnit === 'unknown' ? 'image' : normUnit);
+        setResRate('1k', rowMicros, pixelBucketUnit);
         continue;
       }
       if (rowId === 'pixel-1' && /2k/i.test(label)) {
-        setResRate('2k', usdToMicros(ourUsd), normUnit === 'unknown' ? 'image' : normUnit);
+        setResRate('2k', rowMicros, pixelBucketUnit);
         continue;
       }
       if (rowId === 'pixel-2' && /4k/i.test(label)) {
-        setResRate('4k', usdToMicros(ourUsd), normUnit === 'unknown' ? 'image' : normUnit);
+        setResRate('4k', rowMicros, pixelBucketUnit);
         continue;
       }
 
@@ -1509,7 +1560,7 @@ export function extractAtlasCloudCatalogPricing(
       if (rowId.startsWith('image-') && qwenMatch) {
         setResRate(
           qwenMatch[1]!.toLowerCase(),
-          usdToMicros(ourUsd),
+          rowMicros,
           normUnit === 'unknown' ? 'image' : normUnit,
         );
         continue;
@@ -1518,55 +1569,49 @@ export function extractAtlasCloudCatalogPricing(
       if (id.startsWith('minimax/h3-image')) {
         if (rowId === 'base-0') {
           const u = normUnit === 'unknown' ? 'image' : normUnit;
-          setResRate('1k', usdToMicros(ourUsd), u);
-          setResRate('2k', usdToMicros(ourUsd), u);
+          base0Micros = rowMicros;
+          base0Unit = u;
+          setResRate('1k', rowMicros, u);
+          setResRate('2k', rowMicros, u);
           continue;
         }
         if (rowId === 'base-1') {
-          extraMpMicros = usdToMicros(ourUsd);
+          extraMpMicros = rowMicros;
           continue;
         }
         if (rowId === 'base-2') {
-          extraRefMicros = usdToMicros(ourUsd);
+          extraRefMicros = rowMicros;
           continue;
         }
       }
 
       if (id === 'bria/rmbg-2.0/remove-background' && rowId === 'base-0') {
         const u = normUnit === 'unknown' ? 'image' : normUnit;
-        setResRate('', usdToMicros(ourUsd), u);
-        flatPriceMicros = usdToMicros(ourUsd);
+        setResRate('', rowMicros, u);
+        flatPriceMicros = rowMicros;
         flatPriceUnit = u;
         continue;
       }
 
       if (rowId === 'total_input_second') {
-        setResRate(
-          '720p',
-          usdToMicros(ourUsd),
-          normUnit === 'unknown' ? 'output-second' : normUnit,
-        );
+        setResRate('720p', rowMicros, normUnit === 'unknown' ? 'output-second' : normUnit);
         continue;
       }
       if (rowId === 'sku_720p' && resolutionRatesMicros['720p'] === undefined) {
-        setResRate(
-          '720p',
-          usdToMicros(ourUsd),
-          normUnit === 'unknown' ? 'output-second' : normUnit,
-        );
+        setResRate('720p', rowMicros, normUnit === 'unknown' ? 'output-second' : normUnit);
         continue;
       }
 
       if (rowId === 'input-duration-0' && id === 'black-forest-labs/flux-3/edit-video') {
         const u = normUnit === 'unknown' ? 'output-second' : normUnit;
-        setResRate('', usdToMicros(ourUsd), u);
-        flatPriceMicros = usdToMicros(ourUsd);
+        setResRate('', rowMicros, u);
+        flatPriceMicros = rowMicros;
         flatPriceUnit = u;
         continue;
       }
 
       if (rowId === 'standard') {
-        flatPriceMicros = usdToMicros(ourUsd);
+        flatPriceMicros = rowMicros;
         flatPriceUnit = normUnit;
         setResRate('*', flatPriceMicros, normUnit);
         continue;
@@ -1574,7 +1619,7 @@ export function extractAtlasCloudCatalogPricing(
 
       const directTier = normalizeAtlasTier(rowId);
       if (directTier) {
-        setResRate(directTier, usdToMicros(ourUsd), normUnit);
+        setResRate(directTier, rowMicros, normUnit);
         continue;
       }
 
@@ -1583,8 +1628,9 @@ export function extractAtlasCloudCatalogPricing(
           row.quote_defaults && typeof row.quote_defaults === 'object'
             ? (row.quote_defaults as Record<string, unknown>)
             : null;
-        const fromQd =
-          typeof qd?.resolution === 'string' ? normalizeAtlasTier(qd.resolution) : null;
+        const fromQd = asString(qd?.resolution)
+          ? normalizeAtlasTier(asString(qd?.resolution))
+          : null;
         const fromLabel =
           label.match(/\b(480p|720p|768p|1080p|2k|4k)\b/i)?.[1]?.toLowerCase() ?? null;
         const inferred =
@@ -1600,25 +1646,13 @@ export function extractAtlasCloudCatalogPricing(
                   : null
             : null);
         if (inferred) {
-          setResRate(
-            inferred,
-            usdToMicros(ourUsd),
-            normUnit === 'unknown' ? 'output-second' : normUnit,
-          );
+          setResRate(inferred, rowMicros, normUnit === 'unknown' ? 'output-second' : normUnit);
         }
       }
     }
 
-    if (
-      id.startsWith('minimax/h3-image') &&
-      resolutionRatesMicros['2k'] !== undefined &&
-      extraMpMicros !== null
-    ) {
-      setResRate(
-        '4k',
-        resolutionRatesMicros['2k'] + Math.round(12.582912 * extraMpMicros),
-        resolutionUnits['2k'] ?? 'image',
-      );
+    if (id.startsWith('minimax/h3-image') && base0Micros !== null && extraMpMicros !== null) {
+      setResRate('4k', base0Micros + Math.round(12.582912 * extraMpMicros), base0Unit ?? 'image');
     }
 
     if (
@@ -1639,6 +1673,8 @@ export function extractAtlasCloudCatalogPricing(
       qualityResolutionUnits,
       withVideoTokenRatePerMillionUsd,
       textTokenRatePerMillionUsd,
+      base0Micros,
+      base0Unit,
       extraMpMicros,
       extraRefMicros,
       flatPriceMicros,
@@ -3679,9 +3715,10 @@ function isAtlasCloudUnitCompatibleWithCatalog(
   atlasUnit: AtlasCloudNormalizedUnit | undefined,
   catalogUnit: string,
 ): boolean {
-  if (!atlasUnit || atlasUnit === 'unknown') return false;
+  if (!atlasUnit || atlasUnit === 'unknown' || atlasUnit === 'unsupported') return false;
   if (catalogUnit === 'output-second') return atlasUnit === 'output-second';
   if (catalogUnit === 'image') return atlasUnit === 'image' || atlasUnit === 'request';
+  if (catalogUnit === 'megapixel') return atlasUnit === 'megapixel';
   if (catalogUnit === 'character-1k') return atlasUnit === 'character-1k';
   return false;
 }
@@ -4088,10 +4125,17 @@ export async function auditCatalogPricing(
     alibabaDoc && !alibabaDoc.error ? extractAlibabaPricing(alibabaDoc.body) : null;
 
   const atlasCloudDoc = sourceBodies.get('https://www.atlascloud.ai/pricing/models');
-  const atlasCloudParsed =
-    atlasCloudDoc && !atlasCloudDoc.error
-      ? extractAtlasCloudCatalogPricing(atlasCloudDoc.body)
-      : null;
+  let atlasCloudParsed: Map<string, AtlasCloudExtractedModel> | null = null;
+  let atlasCloudParseError: string | null = null;
+  if (atlasCloudDoc && !atlasCloudDoc.error) {
+    try {
+      atlasCloudParsed = extractAtlasCloudCatalogPricing(atlasCloudDoc.body);
+    } catch (err) {
+      atlasCloudParsed = null;
+      atlasCloudParseError =
+        err instanceof Error ? err.message : 'Unexpected Atlas Cloud pricing parse error.';
+    }
+  }
 
   const bflDoc = sourceBodies.get('https://bfl.ai/pricing');
   const bflParsed = bflDoc && !bflDoc.error ? extractBflPricing(bflDoc.body) : null;
@@ -4644,8 +4688,10 @@ export async function auditCatalogPricing(
       if (!atlasCloudParsed || atlasCloudParsed.size === 0) {
         recordError(
           url,
-          'fetch-error',
-          atlasCloudDoc?.error ?? 'Failed to fetch/parse Atlas Cloud pricing catalog HTML.',
+          atlasCloudParseError ? 'parse-error' : 'fetch-error',
+          atlasCloudParseError ??
+            atlasCloudDoc?.error ??
+            'Failed to fetch/parse Atlas Cloud pricing catalog HTML.',
         );
       } else if (route.modelId === 'bytedance/seedance-1.0-pro') {
         const liveMap: Record<string, number> = {};
@@ -4940,9 +4986,24 @@ export async function auditCatalogPricing(
         (route.modelId === 'minimax/h3-image' || route.modelId === 'minimax/h3-image-highspeed') &&
         route.rates.length === 0
       ) {
-        const isHighspeed = route.modelId === 'minimax/h3-image-highspeed';
         const t2iId = route.upstreamEndpoints?.['text-to-image'] ?? route.upstreamModelId;
         const editId = route.upstreamEndpoints?.['image-edit'];
+        const summary = route.publishedPricing?.summary ?? '';
+        const parseCatalogUsd = (pattern: RegExp): number | null => {
+          const m = summary.match(pattern);
+          if (!m?.[1]) return null;
+          const n = Number(m[1]);
+          return Number.isFinite(n) && n > 0 ? n : null;
+        };
+        const expectedTextPer1MUsd = parseCatalogUsd(
+          /\$([0-9.]+)\s*\/\s*1M\s+text\s+input\s+tokens/i,
+        );
+        const expectedEditBaseUsd = parseCatalogUsd(/\$([0-9.]+)\s*\/\s*pic\s*\([^)]*edit[^)]*\)/i);
+        const expectedT2iExtraMpUsd = parseCatalogUsd(/\+?\$([0-9.]+)\s*\/\s*MP\b/i);
+        const expectedEditExtraMpUsd =
+          parseCatalogUsd(/\(\+?\$([0-9.]+)\s*\/\s*MP\s+edit\)/i) ?? expectedT2iExtraMpUsd;
+        const expectedEditExtraRefUsd = parseCatalogUsd(/\+?\$([0-9.]+)\s*\/\s*extra\s+ref/i);
+
         const liveT2i = atlasCloudParsed.get(t2iId);
         if (!liveT2i) {
           recordError(
@@ -4957,16 +5018,71 @@ export async function auditCatalogPricing(
             usdMicros: r.usdMicros,
             unit: r.unit,
           }));
-          const cmp = compareResolutionRateMaps(
-            route,
-            providerId,
-            url,
-            liveT2i.resolutionRatesMicros,
-            { operation: 'text-to-image', ratesToCheck: approxRates },
-          );
+          const compatibleT2i: Record<string, number> = {};
+          const t2iRatesToCompare: TargetRateEntry[] = [];
+          for (const r of approxRates) {
+            const tierKey = normalizeTierKey(r.resolution);
+            const liveVal = liveT2i.resolutionRatesMicros[tierKey];
+            const liveUnit = liveT2i.resolutionUnits[tierKey];
+            if (liveVal !== undefined && !isAtlasCloudUnitCompatibleWithCatalog(liveUnit, r.unit)) {
+              recordError(
+                url,
+                'parse-error',
+                `Atlas Cloud ${t2iId} tier "${tierKey}" uses incompatible billing unit "${liveUnit ?? 'unknown'}" (expected ${r.unit}).`,
+                'text-to-image',
+              );
+            } else {
+              if (liveVal !== undefined) compatibleT2i[tierKey] = liveVal;
+              t2iRatesToCompare.push(r);
+            }
+          }
+          const cmp = compareResolutionRateMaps(route, providerId, url, compatibleT2i, {
+            operation: 'text-to-image',
+            ratesToCheck: t2iRatesToCompare,
+          });
           checkedRates += cmp.checked;
           findings.push(...cmp.findings);
-          if (liveT2i.textTokenRatePerMillionUsd === null) {
+          if (expectedT2iExtraMpUsd === null) {
+            recordError(
+              url,
+              'parse-error',
+              `Catalog publishedPricing.summary missing extra-MP charge for ${route.id}.`,
+              'text-to-image',
+            );
+          } else if (liveT2i.extraMpMicros === null) {
+            recordError(
+              url,
+              'parse-error',
+              `Atlas Cloud ${t2iId} missing extra-MP price row (base-1).`,
+              'text-to-image',
+            );
+          } else {
+            checkedRates += 1;
+            const expMp = usdToMicros(expectedT2iExtraMpUsd);
+            if (!approxEqualMicros(expMp, liveT2i.extraMpMicros)) {
+              findings.push({
+                providerId,
+                routeId: route.id,
+                modelId: route.modelId,
+                operation: 'text-to-image',
+                kind: 'rate-drift',
+                severity: 'drift',
+                tier: 't2i extra-MP',
+                catalogValue: formatMicrosUsd(expMp),
+                liveValue: formatMicrosUsd(liveT2i.extraMpMicros),
+                sourceUrl: url,
+                message: `Atlas Cloud ${t2iId} extra-MP charge drifted.`,
+              });
+            }
+          }
+          if (expectedTextPer1MUsd === null) {
+            recordError(
+              url,
+              'parse-error',
+              `Catalog publishedPricing.summary missing text input token rate for ${route.id}.`,
+              'text-to-image',
+            );
+          } else if (liveT2i.textTokenRatePerMillionUsd === null) {
             recordError(
               url,
               'parse-error',
@@ -4975,7 +5091,7 @@ export async function auditCatalogPricing(
             );
           } else {
             checkedRates += 1;
-            if (Math.abs(liveT2i.textTokenRatePerMillionUsd - 2.07) > 0.005) {
+            if (Math.abs(liveT2i.textTokenRatePerMillionUsd - expectedTextPer1MUsd) > 0.005) {
               findings.push({
                 providerId,
                 routeId: route.id,
@@ -4984,7 +5100,7 @@ export async function auditCatalogPricing(
                 kind: 'token-rate-drift',
                 severity: 'drift',
                 tier: 'text-input-tokens',
-                catalogValue: '$2.07/1M',
+                catalogValue: `$${expectedTextPer1MUsd}/1M`,
                 liveValue: `$${liveT2i.textTokenRatePerMillionUsd}/1M`,
                 sourceUrl: url,
                 message: `Atlas Cloud ${t2iId} text input token rate drifted.`,
@@ -5002,11 +5118,17 @@ export async function auditCatalogPricing(
               'image-edit',
             );
           } else {
-            const expectedEditBaseMicros = isHighspeed ? 41_184 : 23_922;
-            const expectedEditExtraMpMicros = isHighspeed ? 6_680 : 3_348;
-            const expectedEditExtraRefMicros = isHighspeed ? 7_110 : 4_545;
-            const liveEditBase = liveEdit.resolutionRatesMicros['2k'];
-            if (liveEditBase === undefined) {
+            if (expectedEditBaseUsd === null) {
+              recordError(
+                url,
+                'parse-error',
+                `Catalog publishedPricing.summary missing base 1-reference edit price for ${route.id}.`,
+                'image-edit',
+              );
+            } else if (
+              liveEdit.base0Micros === null ||
+              !isAtlasCloudUnitCompatibleWithCatalog(liveEdit.base0Unit ?? undefined, 'image')
+            ) {
               recordError(
                 url,
                 'parse-error',
@@ -5015,7 +5137,8 @@ export async function auditCatalogPricing(
               );
             } else {
               checkedRates += 1;
-              if (!approxEqualMicros(expectedEditBaseMicros, liveEditBase)) {
+              const expectedEditBaseMicros = usdToMicros(expectedEditBaseUsd);
+              if (!approxEqualMicros(expectedEditBaseMicros, liveEdit.base0Micros)) {
                 findings.push({
                   providerId,
                   routeId: route.id,
@@ -5025,13 +5148,20 @@ export async function auditCatalogPricing(
                   severity: 'drift',
                   tier: 'edit base (<=2K, 1 ref)',
                   catalogValue: formatMicrosUsd(expectedEditBaseMicros),
-                  liveValue: formatMicrosUsd(liveEditBase),
+                  liveValue: formatMicrosUsd(liveEdit.base0Micros),
                   sourceUrl: url,
                   message: `Atlas Cloud ${editId} base edit charge drifted.`,
                 });
               }
             }
-            if (liveEdit.extraMpMicros === null) {
+            if (expectedEditExtraMpUsd === null) {
+              recordError(
+                url,
+                'parse-error',
+                `Catalog publishedPricing.summary missing edit extra-MP price for ${route.id}.`,
+                'image-edit',
+              );
+            } else if (liveEdit.extraMpMicros === null) {
               recordError(
                 url,
                 'parse-error',
@@ -5040,6 +5170,7 @@ export async function auditCatalogPricing(
               );
             } else {
               checkedRates += 1;
+              const expectedEditExtraMpMicros = usdToMicros(expectedEditExtraMpUsd);
               if (!approxEqualMicros(expectedEditExtraMpMicros, liveEdit.extraMpMicros)) {
                 findings.push({
                   providerId,
@@ -5056,7 +5187,14 @@ export async function auditCatalogPricing(
                 });
               }
             }
-            if (liveEdit.extraRefMicros === null) {
+            if (expectedEditExtraRefUsd === null) {
+              recordError(
+                url,
+                'parse-error',
+                `Catalog publishedPricing.summary missing extra reference image price for ${route.id}.`,
+                'image-edit',
+              );
+            } else if (liveEdit.extraRefMicros === null) {
               recordError(
                 url,
                 'parse-error',
@@ -5065,6 +5203,7 @@ export async function auditCatalogPricing(
               );
             } else {
               checkedRates += 1;
+              const expectedEditExtraRefMicros = usdToMicros(expectedEditExtraRefUsd);
               if (!approxEqualMicros(expectedEditExtraRefMicros, liveEdit.extraRefMicros)) {
                 findings.push({
                   providerId,
@@ -5081,7 +5220,14 @@ export async function auditCatalogPricing(
                 });
               }
             }
-            if (liveEdit.textTokenRatePerMillionUsd === null) {
+            if (expectedTextPer1MUsd === null) {
+              recordError(
+                url,
+                'parse-error',
+                `Catalog publishedPricing.summary missing edit text input token rate for ${route.id}.`,
+                'image-edit',
+              );
+            } else if (liveEdit.textTokenRatePerMillionUsd === null) {
               recordError(
                 url,
                 'parse-error',
@@ -5090,7 +5236,7 @@ export async function auditCatalogPricing(
               );
             } else {
               checkedRates += 1;
-              if (Math.abs(liveEdit.textTokenRatePerMillionUsd - 2.07) > 0.005) {
+              if (Math.abs(liveEdit.textTokenRatePerMillionUsd - expectedTextPer1MUsd) > 0.005) {
                 findings.push({
                   providerId,
                   routeId: route.id,
@@ -5099,7 +5245,7 @@ export async function auditCatalogPricing(
                   kind: 'token-rate-drift',
                   severity: 'drift',
                   tier: 'edit text-input-tokens',
-                  catalogValue: '$2.07/1M',
+                  catalogValue: `$${expectedTextPer1MUsd}/1M`,
                   liveValue: `$${liveEdit.textTokenRatePerMillionUsd}/1M`,
                   sourceUrl: url,
                   message: `Atlas Cloud ${editId} text input token rate drifted.`,
@@ -5167,26 +5313,58 @@ export async function auditCatalogPricing(
               }
             }
           }
-          // Preserve and enforce billing-unit parity so e.g. /minute ($/output-second) cannot
-          // satisfy a character-1k catalog rate even when numeric amounts match.
+          // Preserve and enforce billing-unit parity per expected tier so an exact live row with
+          // an incompatible unit is reported as contradicting evidence rather than silently masked
+          // by a flat `*` fallback rate.
           const compatibleLive: Record<string, number> = {};
-          const expectedUnitSet = new Set(
-            filteredRates.map((r) => r.unit).filter((u): u is string => Boolean(u)),
-          );
-          for (const [key, micros] of Object.entries(rawCombined)) {
-            const unit = rawUnits[key];
-            const compatible =
-              expectedUnitSet.size === 0 ||
-              Array.from(expectedUnitSet).every((cu) =>
-                isAtlasCloudUnitCompatibleWithCatalog(unit, cu),
-              );
-            if (compatible) {
-              compatibleLive[key] = micros;
+          const ratesForMapCompare: TargetRateEntry[] = [];
+          for (const rate of filteredRates) {
+            const tier = normalizeTierKey(rate.resolution);
+            const qualityKey = rate.quality ? `${tier}/${rate.quality.toLowerCase()}` : null;
+            const qualityOnlyKey = rate.quality ? `*/${rate.quality.toLowerCase()}` : null;
+            const exactKey = qualityKey ?? tier;
+            const exactVal = rawCombined[exactKey];
+            if (exactVal !== undefined) {
+              const exactUnit = rawUnits[exactKey];
+              if (rate.unit && !isAtlasCloudUnitCompatibleWithCatalog(exactUnit, rate.unit)) {
+                recordError(
+                  url,
+                  'parse-error',
+                  `Atlas Cloud endpoint "${epId}" live tier "${exactKey || 'flat'}" uses incompatible billing unit "${exactUnit ?? 'unknown'}" (expected ${rate.unit}).`,
+                  op as Operation,
+                );
+                continue;
+              }
+              compatibleLive[exactKey] = exactVal;
+              ratesForMapCompare.push(rate);
+              continue;
             }
+            if (qualityOnlyKey && rawCombined[qualityOnlyKey] !== undefined) {
+              const qUnit = rawUnits[qualityOnlyKey];
+              if (rate.unit && !isAtlasCloudUnitCompatibleWithCatalog(qUnit, rate.unit)) {
+                recordError(
+                  url,
+                  'parse-error',
+                  `Atlas Cloud endpoint "${epId}" live tier "${qualityOnlyKey}" uses incompatible billing unit "${qUnit ?? 'unknown'}" (expected ${rate.unit}).`,
+                  op as Operation,
+                );
+                continue;
+              }
+              compatibleLive[qualityOnlyKey] = rawCombined[qualityOnlyKey]!;
+              ratesForMapCompare.push(rate);
+              continue;
+            }
+            if (
+              rawCombined['*'] !== undefined &&
+              (!rate.unit || isAtlasCloudUnitCompatibleWithCatalog(rawUnits['*'], rate.unit))
+            ) {
+              compatibleLive['*'] = rawCombined['*']!;
+            }
+            ratesForMapCompare.push(rate);
           }
           const cmp = compareResolutionRateMaps(route, providerId, url, compatibleLive, {
             operation: op as Operation,
-            ratesToCheck: filteredRates,
+            ratesToCheck: ratesForMapCompare,
           });
           checkedRates += cmp.checked;
           findings.push(...cmp.findings);

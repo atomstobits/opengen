@@ -2119,6 +2119,46 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       expect.objectContaining({
         operation: 'reference-to-video',
         kind: 'parse-error',
+        message: expect.stringMatching(/video-tokens-with-video/i),
+      }),
+    );
+
+    // Control: supplying valid video-tokens-with-video clears the R2V parse-error while I2V drift remains
+    const seedanceWithTokenPayload = JSON.stringify({
+      models: [
+        ...JSON.parse(seedanceDriftPayload).models.slice(0, 2),
+        {
+          id: 'bytedance/seedance-2.5/reference-to-video',
+          price_rows: [
+            { row_id: '480p', billing_unit: '/s (estimated)', our_price: '0.1309800375' },
+            { row_id: '720p', billing_unit: '/s (estimated)', our_price: '0.2816775' },
+            { row_id: '1080p', billing_unit: '/s (estimated)', our_price: '0.6971518125' },
+            {
+              row_id: 'video-tokens-with-video',
+              billing_unit: '/1M video tokens',
+              our_price: '7.80',
+            },
+          ],
+        },
+      ],
+    });
+    const seedanceControlAudit = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [atlasSeedance25] },
+      providers: ['atlascloud'],
+      fetchImpl: async () =>
+        new Response(
+          `<script>self.__next_f.push([1,${JSON.stringify(seedanceWithTokenPayload)}])</script>`,
+          { status: 200, headers: { 'content-type': 'text/html' } },
+        ),
+    });
+    expect(
+      seedanceControlAudit.findings.filter((f) => f.operation === 'reference-to-video'),
+    ).toEqual([]);
+    expect(seedanceControlAudit.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'image-to-video',
+        kind: 'token-rate-drift',
+        tier: '1080p no-video tokens',
       }),
     );
 
@@ -2141,7 +2181,12 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
             { row_id: 'base-0', billing_unit: '/pic', our_price: '0.035000' },
             { row_id: 'base-1', billing_unit: '/pic', our_price: '0.003348' },
             { row_id: 'base-2', billing_unit: '/pic', our_price: '0.009000' },
-            { row_id: 'token-3', billing_unit: '/1M tokens', our_price: '2.07' },
+            {
+              row_id: 'token-3',
+              model_label: 'Per 1M text input tokens (prompt)',
+              billing_unit: '/1M tokens',
+              our_price: '2.07',
+            },
           ],
         },
       ],
@@ -2156,7 +2201,11 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
         ),
     });
     expect(h3ImgAudit.findings).toContainEqual(
-      expect.objectContaining({ operation: 'text-to-image', kind: 'parse-error' }),
+      expect.objectContaining({
+        operation: 'text-to-image',
+        kind: 'parse-error',
+        message: expect.stringMatching(/text input token/i),
+      }),
     );
     expect(h3ImgAudit.findings).toContainEqual(
       expect.objectContaining({
@@ -2226,5 +2275,176 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
     });
     expect(xaiUnitSwapAudit.routes[0]?.status).not.toBe('verified');
     expect(xaiUnitSwapAudit.summary.errorRoutes).toBe(1);
+
+    // 18h. Unit hardening: /mp distinct from image, explicit unsupported /frame rejected,
+    // null video falls back to image, minute normalized in resolutions & price_rows,
+    // /1M characters rejected, malformed object fields skipped safely, exact-tier unit mismatch
+    // not masked by flat `*`, MiniMax catalog-only tariff change triggers drift, and missing base-0
+    // is not masked by pricing.resolutions 2k.
+    const unitHardeningExtracted = extractAtlasCloudCatalogPricing(
+      JSON.stringify([
+        {
+          id: 'test/unit-checks',
+          discount: { toString: null },
+          pricing: {
+            resolutions: [
+              { resolution: '2K', video: null, image: '0.06' },
+              { resolution: '480p', video: '0.90', unit: '/minute' },
+              { resolution: '720p', video: { toString: null } },
+            ],
+          },
+          price_rows: [
+            { row_id: 'tier-1k', billing_unit: '/mp', our_price: '0.0275' },
+            { row_id: 'tier-4k', billing_unit: '/frame', our_price: '0.4411' },
+            { row_id: '1080p', billing_unit: 'minute', our_price: '1.20' },
+            { row_id: 'tier-2k', billing_unit: '/pic', our_price: { toString: null } },
+            {
+              row_id: 'video-tokens-with-video',
+              billing_unit: '/1M characters',
+              our_price: '7.812',
+            },
+          ],
+        },
+        {
+          id: 'minimax/h3-image/text-to-image',
+          price_rows: [
+            {
+              row_id: 'token-9',
+              model_label: 'Per 1M image output tokens',
+              billing_unit: '/1M tokens',
+              our_price: '2.07',
+            },
+          ],
+        },
+      ]),
+    );
+    const unitCheck = unitHardeningExtracted.get('test/unit-checks')!;
+    expect(unitCheck.discount).toBeNull();
+    expect(unitCheck.resolutionRatesMicros['2k']).toBe(60_000);
+    expect(unitCheck.resolutionUnits['2k']).toBe('image');
+    expect(unitCheck.resolutionRatesMicros['480p']).toBe(15_000);
+    expect(unitCheck.resolutionUnits['480p']).toBe('output-second');
+    expect(unitCheck.resolutionRatesMicros['1080p']).toBe(20_000);
+    expect(unitCheck.resolutionUnits['1080p']).toBe('output-second');
+    expect(unitCheck.resolutionUnits['1k']).toBe('megapixel');
+    expect(unitCheck.resolutionUnits['4k']).toBe('unsupported');
+    expect(unitCheck.withVideoTokenRatePerMillionUsd).toBeNull();
+    expect(
+      unitHardeningExtracted.get('minimax/h3-image/text-to-image')?.textTokenRatePerMillionUsd,
+    ).toBeNull();
+
+    // Exact-tier incompatible unit (/mp or /s) must NOT be masked by flat `standard` (/pic) rate
+    const fluxUnitMaskedPayload = JSON.stringify({
+      models: [
+        {
+          id: 'black-forest-labs/flux-3/text-to-image',
+          price_rows: [
+            { row_id: 'standard', billing_unit: '/pic', our_price: '0.0275' },
+            { row_id: 'tier-768sq', billing_unit: '/pic', our_price: '0.02255' },
+            { row_id: 'tier-1k', billing_unit: '/mp', our_price: '0.0275' },
+            { row_id: 'tier-2k', billing_unit: '/pic', our_price: '0.1111' },
+            { row_id: 'tier-4k', billing_unit: '/frame', our_price: '0.4411' },
+          ],
+        },
+        {
+          id: 'black-forest-labs/flux-3/edit',
+          price_rows: [
+            { row_id: 'tier-768sq', billing_unit: '/pic', our_price: '0.02255' },
+            { row_id: 'tier-1k', billing_unit: '/pic', our_price: '0.0275' },
+            { row_id: 'tier-2k', billing_unit: '/pic', our_price: '0.1111' },
+            { row_id: 'tier-4k', billing_unit: '/pic', our_price: '0.4411' },
+          ],
+        },
+      ],
+    });
+    const fluxUnitMaskedAudit = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [atlasFlux] },
+      providers: ['atlascloud'],
+      fetchImpl: async () =>
+        new Response(
+          `<script>self.__next_f.push([1,${JSON.stringify(fluxUnitMaskedPayload)}])</script>`,
+          { status: 200, headers: { 'content-type': 'text/html' } },
+        ),
+    });
+    expect(fluxUnitMaskedAudit.routes[0]?.status).not.toBe('verified');
+    expect(fluxUnitMaskedAudit.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'text-to-image',
+        kind: 'parse-error',
+        message: expect.stringMatching(/incompatible billing unit "megapixel"/i),
+      }),
+    );
+    expect(fluxUnitMaskedAudit.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'text-to-image',
+        kind: 'parse-error',
+        message: expect.stringMatching(/incompatible billing unit "unsupported"/i),
+      }),
+    );
+
+    // MiniMax catalog-only tariff change with live fixture fixed triggers drift, AND missing base-0
+    // with matching pricing.resolutions 2k still reports missing base-0 parse-error.
+    const h3CleanLivePayload = JSON.stringify({
+      models: [
+        {
+          id: 'minimax/h3-image/text-to-image',
+          price_rows: [
+            { row_id: 'base-0', billing_unit: '/pic', our_price: '0.020997' },
+            { row_id: 'base-1', billing_unit: '/pic', our_price: '0.003348' },
+            {
+              row_id: 'token-2',
+              model_label: 'Per 1M text input tokens (prompt)',
+              billing_unit: '/1M tokens',
+              our_price: '2.07',
+            },
+          ],
+        },
+        {
+          id: 'minimax/h3-image/edit',
+          pricing: { resolutions: [{ resolution: '2K', image: '0.023922' }] },
+          price_rows: [
+            { row_id: 'base-1', billing_unit: '/pic', our_price: '0.003348' },
+            { row_id: 'base-2', billing_unit: '/pic', our_price: '0.004545' },
+            {
+              row_id: 'token-3',
+              model_label: 'Per 1M text input tokens (prompt)',
+              billing_unit: '/1M tokens',
+              our_price: '2.07',
+            },
+          ],
+        },
+      ],
+    });
+    const mutatedH3Route = {
+      ...atlasH3Image,
+      publishedPricing: {
+        ...atlasH3Image.publishedPricing!,
+        summary: atlasH3Image.publishedPricing!.summary.replace('$2.07/1M', '$3.00/1M'),
+      },
+    };
+    const h3CatalogMutationAudit = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [mutatedH3Route] },
+      providers: ['atlascloud'],
+      fetchImpl: async () =>
+        new Response(
+          `<script>self.__next_f.push([1,${JSON.stringify(h3CleanLivePayload)}])</script>`,
+          { status: 200, headers: { 'content-type': 'text/html' } },
+        ),
+    });
+    expect(h3CatalogMutationAudit.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'text-to-image',
+        kind: 'token-rate-drift',
+        catalogValue: '$3/1M',
+        liveValue: '$2.07/1M',
+      }),
+    );
+    expect(h3CatalogMutationAudit.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'image-edit',
+        kind: 'parse-error',
+        message: expect.stringMatching(/base-0/i),
+      }),
+    );
   });
 });

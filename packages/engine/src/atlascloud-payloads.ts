@@ -1148,6 +1148,56 @@ export function atlasCloudInputFields(
   }
 }
 
+export function resolveAtlasCloudOutputMeta(context: Pick<AdapterContext, 'route' | 'input'>): {
+  expectedMediaKind: 'video' | 'image' | 'audio';
+  expectedOutputFormat?: string;
+  isSeedance2x: boolean;
+  isDraft: boolean;
+} {
+  const { route, input } = context;
+  const op = input.operation;
+  const isImageOp =
+    op === 'text-to-image' ||
+    op === 'image-edit' ||
+    op === 'image-upscale' ||
+    op === 'background-remove';
+  const isAudioOp = op === 'text-to-speech';
+  const expectedMediaKind: 'video' | 'image' | 'audio' = isImageOp
+    ? 'image'
+    : isAudioOp
+      ? 'audio'
+      : 'video';
+  let expectedOutputFormat: string | undefined;
+  if (isImageOp) {
+    if (route.modelId === 'bria/remove-background') {
+      expectedOutputFormat = 'png';
+    } else if (
+      route.modelId === 'minimax/h3-image' ||
+      route.modelId === 'minimax/h3-image-highspeed'
+    ) {
+      expectedOutputFormat = input.input.outputFormat ?? 'jpeg';
+    } else if (
+      route.modelId.startsWith('openai/gpt-image-') ||
+      route.modelId === 'bfl/flux-3-image'
+    ) {
+      expectedOutputFormat = input.input.outputFormat ?? 'png';
+    } else {
+      expectedOutputFormat = input.input.outputFormat;
+    }
+  } else if (isAudioOp) {
+    expectedOutputFormat =
+      input.input.outputFormat ?? (route.modelId === 'bytedance/seed-audio-1.5' ? 'wav' : 'mp3');
+  } else {
+    expectedOutputFormat = 'mp4';
+  }
+  return {
+    expectedMediaKind,
+    expectedOutputFormat,
+    isSeedance2x: route.modelId.startsWith('bytedance/seedance-2.'),
+    isDraft: Boolean(input.input.draft),
+  };
+}
+
 function fail(error: string): AtlasCloudPayloadResult {
   return { ok: false, error };
 }
@@ -2446,7 +2496,7 @@ export function buildAtlasCloudPayload(
       prompt: args.prompt,
       duration: dur,
       resolution: res,
-      ...(args.aspectRatio && XAI_VIDEO_RATIOS.has(args.aspectRatio)
+      ...(args.aspectRatio && allowedRatios.has(args.aspectRatio)
         ? { aspect_ratio: args.aspectRatio }
         : {}),
       ...(isLite && !isDev && args.audio !== undefined ? { generate_audio: args.audio } : {}),
@@ -2738,7 +2788,7 @@ export function buildAtlasCloudPayload(
   if (route.modelId === 'minimax/h3-image' || route.modelId === 'minimax/h3-image-highspeed') {
     if (!args.prompt?.trim()) return fail('Atlas Cloud MiniMax H3 Image requires a prompt.');
     if (count < 1 || count > 10) return fail('MiniMax H3 Image supports 1–10 images.');
-    const outFmt = args.outputFormat ?? 'jpeg';
+    const outFmt = resolveAtlasCloudOutputMeta({ route, input }).expectedOutputFormat ?? 'jpeg';
     if (!['jpeg', 'png', 'webp'].includes(outFmt)) {
       return fail('MiniMax H3 Image supports jpeg, png, or webp.');
     }

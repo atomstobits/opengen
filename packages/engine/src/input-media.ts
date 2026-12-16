@@ -1004,7 +1004,8 @@ function inspectWavDurationSeconds(bytes: Buffer): number | null {
   if (bytes.toString('ascii', 0, 4) !== 'RIFF' || bytes.toString('ascii', 8, 12) !== 'WAVE') {
     return null;
   }
-  const riffEnd = Math.min(bytes.length, 8 + bytes.readUInt32LE(4));
+  const riffEnd = 8 + bytes.readUInt32LE(4);
+  if (riffEnd > bytes.length) return null;
   let offset = 12;
   let byteRate = 0;
   let dataBytes = 0;
@@ -1015,7 +1016,7 @@ function inspectWavDurationSeconds(bytes: Buffer): number | null {
     const chunkSize = bytes.readUInt32LE(offset + 4);
     const dataStart = offset + 8;
     const dataEnd = dataStart + chunkSize;
-    if (dataEnd > bytes.length) return null;
+    if (dataEnd > riffEnd) return null;
     if (chunkId === 'fmt ') {
       if (chunkSize < 16) return null;
       const numChannels = bytes.readUInt16LE(dataStart + 2);
@@ -1028,6 +1029,7 @@ function inspectWavDurationSeconds(bytes: Buffer): number | null {
     }
     offset = dataEnd + (chunkSize & 1);
   }
+  if (offset < riffEnd) return null;
   if (byteRate <= 0 || dataBytes <= 0) return null;
   const seconds = dataBytes / byteRate;
   return Number.isFinite(seconds) && seconds > 0 ? seconds : null;

@@ -1366,6 +1366,57 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
     expect(shorthand2k43.reservationMicros).toBe(explicit2880.reservationMicros);
     expect(shorthand2k43.reservationMicros!).toBeGreaterThan(shorthand2k169.reservationMicros!);
 
+    // 1b. Standard GPT Image 2.5 Flare & GPT Image 2: 1K 16:9 resolves to 1536x1024 -> same 2K token ceiling as explicit 1536x1024,
+    // and GPT Image 2 maps 1K/2K/4K tiers to distinct upstream wire sizes.
+    const shorthand1k169 = planGeneration(
+      parseGenerationRequest({
+        modelId: 'openai/gpt-image-2.5-flare',
+        operation: 'text-to-image',
+        routeId: flareRoute.id,
+        billing: 'managed',
+        input: { prompt: 'Ceramic vase', resolution: '1K', aspectRatio: '16:9', quality: 'medium' },
+      }),
+      { executableRouteIds: [flareRoute.id] },
+    );
+    const explicit1536 = planGeneration(
+      parseGenerationRequest({
+        modelId: 'openai/gpt-image-2.5-flare',
+        operation: 'text-to-image',
+        routeId: flareRoute.id,
+        billing: 'managed',
+        input: {
+          prompt: 'Ceramic vase',
+          size: { width: 1536, height: 1024 },
+          quality: 'medium',
+        },
+      }),
+      { executableRouteIds: [flareRoute.id] },
+    );
+    expect(shorthand1k169.reservationMicros).toBe(explicit1536.reservationMicros);
+
+    const gpt2Route = findRoute('atlascloud-undisclosed/openai-gpt-image-2');
+    const gpt2Shorthand1k169 = planGeneration(
+      parseGenerationRequest({
+        modelId: 'openai/gpt-image-2',
+        operation: 'text-to-image',
+        routeId: gpt2Route.id,
+        billing: 'managed',
+        input: { prompt: 'Ceramic vase', resolution: '1K', aspectRatio: '16:9', quality: 'medium' },
+      }),
+      { executableRouteIds: [gpt2Route.id] },
+    );
+    const gpt2Explicit1536 = planGeneration(
+      parseGenerationRequest({
+        modelId: 'openai/gpt-image-2',
+        operation: 'text-to-image',
+        routeId: gpt2Route.id,
+        billing: 'managed',
+        input: { prompt: 'Ceramic vase', size: { width: 1536, height: 1024 }, quality: 'medium' },
+      }),
+      { executableRouteIds: [gpt2Route.id] },
+    );
+    expect(gpt2Shorthand1k169.reservationMicros).toBe(gpt2Explicit1536.reservationMicros);
+
     // 2. Seedance 2.5 draftJobId finalization rejects audio/prompt/duration/references overrides while allowing ID-only and ordinary audio:false
     const seedanceRoute = findRoute('atlascloud-undisclosed/bytedance-seedance-2.5');
     const adapter = createAtlasCloudAdapter({
@@ -1440,6 +1491,87 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
     });
     expect(briaPoll.status).toBe('succeeded');
     expect(briaPoll.outputs?.[0]?.mediaType).toBe('image/png');
+
+    // 1b. MiniMax H3 Image (std, highspeed, developer) defaults to JPEG in BOTH submission and polling (even for extensionless URLs)
+    for (const routeId of [
+      'atlascloud-undisclosed/minimax-h3-image',
+      'atlascloud-undisclosed/minimax-h3-image-highspeed',
+      'atlascloud-developer-undisclosed/minimax-h3-image',
+    ]) {
+      const mmPoll = await briaAdapter.poll({
+        ...makeContext(routeId, 'text-to-image', { prompt: 'Minimal stoneware bowl' }),
+        upstreamId: 'pred-mm-1',
+      });
+      expect(mmPoll.status).toBe('succeeded');
+      expect(mmPoll.outputs?.[0]?.mediaType).toBe('image/jpeg');
+    }
+
+    // 1c. Grok Imagine Video 1.5 Lite serializes accepted Lite-specific 21:9 aspect ratio, and GPT Image 2 maps 1K/2K/4K to distinct sizes
+    const wireBodies: Record<string, unknown>[] = [];
+    const wireAdapter = createAtlasCloudAdapter({
+      env: { ATLASCLOUD_API_KEY: 'ac-key' },
+      fetch: async (_url, init) => {
+        wireBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+        return jsonResponse({ code: 200, data: { id: `pred-${wireBodies.length}` } });
+      },
+    });
+    await wireAdapter.submit(
+      makeContext('atlascloud-undisclosed/xai-grok-imagine-video-1.5-lite', 'text-to-video', {
+        prompt: 'Wide cinema pan',
+        resolution: '720p',
+        duration: 5,
+        aspectRatio: '21:9',
+      }),
+    );
+    expect(wireBodies[0]).toMatchObject({ aspect_ratio: '21:9' });
+
+    await wireAdapter.submit(
+      makeContext('atlascloud-undisclosed/openai-gpt-image-2', 'text-to-image', {
+        prompt: 'Landscape 1K',
+        resolution: '1K',
+        aspectRatio: '16:9',
+      }),
+    );
+    await wireAdapter.submit(
+      makeContext('atlascloud-undisclosed/openai-gpt-image-2', 'text-to-image', {
+        prompt: 'Landscape 2K',
+        resolution: '2K',
+        aspectRatio: '16:9',
+      }),
+    );
+    await wireAdapter.submit(
+      makeContext('atlascloud-undisclosed/openai-gpt-image-2', 'text-to-image', {
+        prompt: 'Landscape 4K',
+        resolution: '4K',
+        aspectRatio: '16:9',
+      }),
+    );
+    expect(wireBodies[1]).toMatchObject({ size: '1536x1024' });
+    expect(wireBodies[2]).toMatchObject({ size: '2048x1152' });
+    expect(wireBodies[3]).toMatchObject({ size: '3840x2160' });
+
+    // 1d. WAV duration probe fails closed on truncated RIFF sizes and incomplete trailing chunk headers
+    const validWav = Buffer.alloc(44 + 16_000);
+    validWav.write('RIFF', 0, 'ascii');
+    validWav.writeUInt32LE(validWav.length - 8, 4);
+    validWav.write('WAVE', 8, 'ascii');
+    validWav.write('fmt ', 12, 'ascii');
+    validWav.writeUInt32LE(16, 16);
+    validWav.writeUInt16LE(1, 20);
+    validWav.writeUInt16LE(1, 22);
+    validWav.writeUInt32LE(8_000, 24);
+    validWav.writeUInt32LE(16_000, 28);
+    validWav.writeUInt16LE(2, 32);
+    validWav.writeUInt16LE(16, 34);
+    validWav.write('data', 36, 'ascii');
+    validWav.writeUInt32LE(16_000, 40);
+    expect(inspectAudioDurationSeconds(validWav, 'audio/wav')).toBe(1);
+    const oversizedRiff = Buffer.from(validWav);
+    oversizedRiff.writeUInt32LE(validWav.length + 100, 4);
+    expect(inspectAudioDurationSeconds(oversizedRiff, 'audio/wav')).toBeNull();
+    const trailingTruncatedHeader = Buffer.concat([validWav, Buffer.from('LIST', 'ascii')]);
+    trailingTruncatedHeader.writeUInt32LE(trailingTruncatedHeader.length - 8, 4);
+    expect(inspectAudioDurationSeconds(trailingTruncatedHeader, 'audio/wav')).toBeNull();
 
     // 2. Completed Seedance prediction with completion_tokens and missing/unsafe URL stays succeeded with preserved usage
     const seedanceNoUrlAdapter = createAtlasCloudAdapter({

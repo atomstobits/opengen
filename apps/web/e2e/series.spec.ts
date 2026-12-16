@@ -32,8 +32,8 @@ test('company pages expose every owned variant through its canonical series', as
   await expect(seedream5ProCard.getByTestId('card-price')).toHaveText(/From\s*\$0\.036\s*\/ image/);
   await expect(seedream5ProCard.getByTestId('card-savings')).toHaveText('Up to 47% off');
   const seedance10Card = page.locator('[data-series-id="bytedance/seedance-1.0"]');
-  await expect(seedance10Card.getByTestId('card-price')).toHaveText(/From\s*≈\$0\.01\s*\/ sec/);
-  await expect(seedance10Card.getByTestId('card-savings')).toHaveCount(0);
+  await expect(seedance10Card.getByTestId('card-price')).toHaveText(/From\s*\$0\.009\s*\/ sec/);
+  await expect(seedance10Card.getByTestId('card-savings')).toHaveText('Up to 20% off');
   for (const [name, href] of [
     ['Seedance 2.5', '/bytedance/seedance-2.5?variant=bytedance%2Fseedance-2.5'],
     ['Seedance 2.5 Flash', '/bytedance/seedance-2.5?variant=bytedance%2Fseedance-2.5-flash'],
@@ -431,8 +431,8 @@ test.describe('phone series pages', () => {
     );
     await expect(seedream5ProCard.getByTestId('card-savings')).toHaveText('Up to 47% off');
     const seedance10Card = page.locator('[data-series-id="bytedance/seedance-1.0"]');
-    await expect(seedance10Card.getByTestId('card-price')).toHaveText(/From\s*≈\$0\.01\s*\/ sec/);
-    await expect(seedance10Card.getByTestId('card-savings')).toHaveCount(0);
+    await expect(seedance10Card.getByTestId('card-price')).toHaveText(/From\s*\$0\.009\s*\/ sec/);
+    await expect(seedance10Card.getByTestId('card-savings')).toHaveText('Up to 20% off');
     const companyOverflow = await page.evaluate(() => ({
       page: document.documentElement.scrollWidth,
       viewport: innerWidth,
@@ -605,12 +605,12 @@ test('cheapest route highlight shows xx% off vs highest priced route with hover 
   await expect(byteplusTooltip).toBeHidden();
 
   // Switching to Video editing compares Pika, Atlas Cloud (standard), and Atlas Cloud US
-  // (selectable 480p/720p/1080p) while excluding Runway's source-derived resolution -> Atlas Cloud standard is cheapest.
+  // (selectable 480p/720p/1080p) while excluding Runway's source-derived resolution -> Pika is cheapest.
   await page.getByLabel('Filter operations').selectOption('video-edit');
   await expect(seedance.locator('.cheapest-trigger')).toHaveCount(1);
   await expect(
     seedance.locator(
-      'tr[data-route-id="atlascloud-undisclosed/bytedance-seedance-2.5"] .cheapest-trigger',
+      'tr[data-route-id="pika-undisclosed/bytedance-seedance-2.5"] .cheapest-trigger',
     ),
   ).toContainText('Cheapest');
 

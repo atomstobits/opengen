@@ -812,26 +812,13 @@ export function resolveAtlasCloudGptImageSize(
 ): AtlasCloudGptImageResolvedSize | null {
   if (args.size) {
     const key = `${args.size.width}x${args.size.height}`;
-    if (isGpt2) {
-      if (key !== '1024x1024' && key !== '1024x1536' && key !== '1536x1024') return null;
-      return { size: key, width: args.size.width, height: args.size.height, dynamic: false };
-    }
     if (!ATLAS_GPT_IMAGE_EXPLICIT_SIZES.has(key)) return null;
     return { size: key, width: args.size.width, height: args.size.height, dynamic: false };
   }
   const ratio = args.aspectRatio ?? '1:1';
   if (ratio === 'auto' || ratio === 'source') {
+    if (isGpt2) return null;
     return { size: 'auto', width: null, height: null, dynamic: true };
-  }
-  if (isGpt2) {
-    if (ratio === '1:1') return { size: '1024x1024', width: 1024, height: 1024, dynamic: false };
-    if (ratio === '3:2' || ratio === '16:9' || ratio === '4:3') {
-      return { size: '1536x1024', width: 1536, height: 1024, dynamic: false };
-    }
-    if (ratio === '2:3' || ratio === '9:16' || ratio === '3:4') {
-      return { size: '1024x1536', width: 1024, height: 1536, dynamic: false };
-    }
-    return null;
   }
   const res = (args.resolution ?? '1K').toUpperCase();
   const mapped = ATLAS_GPT_IMAGE_TIER_SIZES[res]?.[ratio];
@@ -886,16 +873,12 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
     const resolvedAtlasSize = resolveAtlasCloudGptImageSize(args, isAtlasGpt2);
     if (!resolvedAtlasSize) return null;
     if (resolvedAtlasSize.dynamic) {
-      tier = isAtlasGpt2 ? '2K' : '4K';
-    } else if (
-      !args.size &&
-      resolvedAtlasSize.width !== null &&
-      resolvedAtlasSize.height !== null &&
-      resolvedAtlasSize.width * resolvedAtlasSize.height > 4_194_304
-    ) {
-      // Shorthand dimensions that exceed 2K area (e.g. 2K 4:3 -> 2880x2160 = 6.22 MP) must receive
-      // the same 4K token ceiling as passing size: { width: 2880, height: 2160 } explicitly.
       tier = '4K';
+    } else if (resolvedAtlasSize.width !== null && resolvedAtlasSize.height !== null) {
+      // Derive the token tier from every resolved Atlas Cloud output dimension so shorthand
+      // requests (e.g. 1K 16:9 -> 1536x1024 = 2K, 2K 4:3 -> 2880x2160 = 4K) match explicit size.
+      const area = resolvedAtlasSize.width * resolvedAtlasSize.height;
+      tier = area <= 1_048_576 ? '1K' : area <= 4_194_304 ? '2K' : '4K';
     }
   }
   if (!tier) return null;

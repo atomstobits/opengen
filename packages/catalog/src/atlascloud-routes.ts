@@ -1720,7 +1720,7 @@ export const atlasCloudRoutes: Route[] = [
     resolutions: ['1K', '2K', '4K'],
     rates: [],
     publishedPricing: tariff(
-      'Hybrid pixel + text-token (-10% off official): $0.032598/pic (<=2K t2i) or $0.041184/pic (<=2K edit with 1 ref), +$0.006687/MP above 2K, +$0.00711/extra ref image, +$2.07/1M text input tokens.',
+      'Hybrid pixel + text-token (-10% off official): $0.032598/pic (<=2K t2i) or $0.041184/pic (<=2K edit with 1 ref), +$0.006687/MP above 2K (+$0.00668/MP edit), +$0.00711/extra ref image, +$2.07/1M text input tokens.',
       atlasCloudPricingUrl,
       [
         'Smaller sizes such as 1K are billed at the <=2K floor ($0.032598); 4K (4096x4096) adds ~12.58 MP ($0.084143).',

@@ -12,46 +12,13 @@ import {
   atlasCloudInputFields,
   buildAtlasCloudPayload,
   isAtlasCloudRouteSupported,
+  resolveAtlasCloudOutputMeta,
 } from './atlascloud-payloads.js';
 import { providerProgress } from './execution-telemetry.js';
 import { customerTariffFloorMicros } from './opaque-tariff.js';
 import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
 
 const ATLASCLOUD_API_BASE = 'https://api.atlascloud.ai/api/v1';
-
-function resolveAtlasCloudOutputMeta(context: AdapterContext): {
-  expectedMediaKind: 'video' | 'image' | 'audio';
-  expectedOutputFormat?: string;
-  isSeedance2x: boolean;
-  isDraft: boolean;
-} {
-  const { route, input } = context;
-  const op = input.operation;
-  const isImageOp =
-    op === 'text-to-image' ||
-    op === 'image-edit' ||
-    op === 'image-upscale' ||
-    op === 'background-remove';
-  const isAudioOp = op === 'text-to-speech';
-  const expectedMediaKind: 'video' | 'image' | 'audio' = isImageOp
-    ? 'image'
-    : isAudioOp
-      ? 'audio'
-      : 'video';
-  const expectedOutputFormat = isImageOp
-    ? route.modelId === 'bria/remove-background'
-      ? 'png'
-      : input.input.outputFormat
-    : isAudioOp
-      ? (input.input.outputFormat ?? (route.modelId === 'bytedance/seed-audio-1.5' ? 'wav' : 'mp3'))
-      : 'mp4';
-  return {
-    expectedMediaKind,
-    expectedOutputFormat,
-    isSeedance2x: route.modelId.startsWith('bytedance/seedance-2.'),
-    isDraft: Boolean(input.input.draft),
-  };
-}
 
 function inferOutputMediaType(
   url: string,
