@@ -910,7 +910,9 @@ test('an inline guide edit updates the exact request and opens a private Playgro
   const initial = await field.inputValue();
   await field.fill('bad route');
   await expect(mcp).toBeDisabled();
-  await expect(guide).toContainText('No estimate');
+  await expect(guide).toContainText('Catalog estimate');
+  await expect(guide).toContainText('Limit unavailable');
+  await expect(guide.getByRole('button', { name: 'Open in Playground' })).toBeEnabled();
   await expect(api).toBeDisabled();
   await guide.getByRole('button', { name: 'Reset sample' }).click();
   await expect(field).toHaveValue(initial);

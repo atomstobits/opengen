@@ -259,7 +259,7 @@ function GuideForm({
             className="og-private-content ph-no-capture"
             data-og-private="true"
             id={promptId}
-            aria-invalid={!!draft.error}
+            aria-invalid={!!draft.error && !draft.catalogCost}
             aria-describedby={promptId + '-status'}
             rows={speech ? 4 : 2}
             value={draft.prompt ?? ''}
@@ -267,13 +267,19 @@ function GuideForm({
             placeholder={speech ? 'Enter the text to speak' : 'Describe what you want to generate'}
           />
           <div className={css.feedback}>
-            <div role="status" id={promptId + '-status'} data-error={!!draft.error}>
-              {draft.error ??
-                (draft.pending
-                  ? 'Updating estimate…'
-                  : draft.edited
-                    ? 'Estimate updated.'
-                    : 'Changes update the estimate, MCP prompt and cURL.')}
+            <div
+              role="status"
+              id={promptId + '-status'}
+              data-error={!!draft.error && !draft.catalogCost}
+            >
+              {draft.catalogCost
+                ? 'This gateway has no active route for this request. You can still edit in Playground.'
+                : (draft.error ??
+                  (draft.pending
+                    ? 'Updating estimate…'
+                    : draft.edited
+                      ? 'Estimate updated.'
+                      : 'Changes update the estimate, MCP prompt and cURL.'))}
               {draft.canRetry && (
                 <button type="button" onClick={draft.retry}>
                   Retry estimate
@@ -295,13 +301,15 @@ function GuideForm({
           limit={draft.limit ?? null}
           estimateLabel={
             <div className={css.total} aria-live="polite">
-              <span>{rateOnly ? 'Rate' : 'Estimate'}</span>
+              <span>{draft.catalogCost ? 'Catalog estimate' : rateOnly ? 'Rate' : 'Estimate'}</span>
               <strong>
-                {draft.cost == null
-                  ? '—'
-                  : draft.edited
-                    ? formatUsdMicros(draft.cost)
-                    : quoteLabel(quote)}
+                {draft.catalogCost
+                  ? formatUsdMicros(draft.catalogCost)
+                  : draft.cost == null
+                    ? '—'
+                    : draft.edited
+                      ? formatUsdMicros(draft.cost)
+                      : quoteLabel(quote)}
               </strong>
               {draft.cost != null && (!speech || rateOnly) && ' / ' + unit}
             </div>
