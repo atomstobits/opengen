@@ -11,8 +11,9 @@ import {
 import { hasWorkspaceAuthority, privateWorkspaceHeaders } from './dashboard/activity-view';
 import { clearPlaygroundPrefill } from './playground-prefill';
 import { subscribeBroadcastChannel } from './session-broadcast';
+import { billingFocusTopUpEvent, notifyBillingFocusTopUp } from './billing-events';
 
-export { buildLoginHref, safeReturnToPath };
+export { billingFocusTopUpEvent, buildLoginHref, notifyBillingFocusTopUp, safeReturnToPath };
 
 export type WorkspaceBalance = {
   availableMicros: number;

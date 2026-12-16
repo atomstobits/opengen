@@ -154,6 +154,7 @@ export interface WebEditionClient {
   readonly useRoutePromotionMatcher?: () => (
     target: WebRoutePromotionTarget,
   ) => WebRoutePromotionPreview | null;
+  readonly usePromotionsPending?: () => boolean;
   readonly WorkspaceAdministration: ComponentType<{
     section?: 'all' | 'account' | 'members';
     includeSettings?: boolean;
