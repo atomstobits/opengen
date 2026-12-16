@@ -222,7 +222,11 @@ function GuideForm({
   const rateOnly = unit === 'output second' && !draft.edited;
   const detailHref = model.href.split('#')[0] + '#connect';
   return (
-    <section className={lab.lab + ' ' + css.example} aria-label="Choose an exact model">
+    <section
+      id="guide-example"
+      className={lab.lab + ' ' + css.example}
+      aria-label="Choose an exact model"
+    >
       <div className={css.heading}>
         <h2>{quote ? 'Try this example' : 'Use your own media'}</h2>
         {models.length > 1 && <a href="#supported-models">Compare {models.length} models ↓</a>}

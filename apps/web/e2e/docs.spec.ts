@@ -983,3 +983,64 @@ test('speech guides retain the edited text per model and use its own character c
   await field.fill('  ');
   await expect(guide.getByRole('button', { name: 'Copy cURL', exact: true })).toBeDisabled();
 });
+
+test('the guide outline is immediately visible and follows section links, scrolling and Back', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/docs/guides/text-to-image');
+  const rail = page.getByRole('complementary', { name: 'Page sections' });
+  const nav = rail.getByRole('navigation', { name: 'On this page' });
+  const prereq = nav.getByRole('link', { name: 'Prerequisites', exact: true });
+  const fields = nav.getByRole('link', {
+    name: 'Canonical text-to-image input fields',
+    exact: true,
+  });
+  const example = nav.locator('a[href="#guide-example"]');
+  await expect(prereq).toBeInViewport();
+  await expect(fields).toHaveAttribute('data-level', '3');
+  await expect(example).toHaveAttribute('aria-current', 'location');
+  const old = page.getByRole('complementary', { name: 'Documentation navigation' });
+  await expect(old.getByText('On this page')).toHaveCount(0);
+  await page.getByLabel('Prompt', { exact: true }).fill('A marble arch at dawn.');
+  await prereq.click();
+  await expect(page).toHaveURL(/#prerequisites$/);
+  await expect(prereq).toHaveAttribute('aria-current', 'location');
+  await fields.click();
+  await expect(fields).toHaveAttribute('aria-current', 'location');
+  await expect(page.locator('h3#canonical-text-to-image-input-fields')).toBeInViewport();
+  await page.goBack();
+  await expect(prereq).toHaveAttribute('aria-current', 'location');
+  await page
+    .locator('#supported-models')
+    .evaluate((el) => el.scrollIntoView({ behavior: 'instant' }));
+  await expect(nav.locator('[aria-current="location"]')).toHaveText('Supported Models');
+  await example.click();
+  await expect(example).toHaveAttribute('aria-current', 'location');
+  await expect(page.getByLabel('Prompt', { exact: true })).toHaveValue('A marble arch at dawn.');
+});
+
+test('the mobile section selector stays visible and scrolls to nested headings below the bar', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/docs/guides/text-to-image#prerequisites');
+  const toggle = page.locator('summary').filter({ hasText: 'On this page' });
+  await expect(toggle).toBeInViewport();
+  await expect(toggle).toContainText('Prerequisites');
+  await toggle.click();
+  const menu = page.getByRole('navigation', { name: 'On this page' });
+  await menu.getByRole('link', { name: 'Canonical text-to-image input fields' }).click();
+  await expect(menu).not.toBeVisible();
+  await expect(toggle).toContainText('Canonical text-to-image input fields');
+  await expect(toggle).toBeInViewport();
+  await expect
+    .poll(() =>
+      page
+        .locator('h3#canonical-text-to-image-input-fields')
+        .evaluate((el) => el.getBoundingClientRect().top),
+    )
+    .toBeGreaterThan(63);
+  await expect(page.locator('h3#canonical-text-to-image-input-fields')).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});

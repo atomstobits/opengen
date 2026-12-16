@@ -15,6 +15,7 @@ import { AgentPromptBox } from './agent-prompt-box';
 import { DocsConnectBridge, type DocsConnectBridgeVariant } from './docs-connect-bridge';
 import { buildDocPageJsonLd, type BreadcrumbItem } from './docs-jsonld';
 import { DocsShell } from './docs-shell';
+import type { SectionLink } from './page-outline';
 import { MarkdownArticle } from './markdown-article';
 import styles from './markdown-article.module.css';
 
@@ -46,15 +47,20 @@ export function DocPageView({
   const markdownUrl = `${page.frontmatter.path}.md`;
   const pageMarkdown = renderDocPageMarkdown(page, origin);
 
-  const tocEntries: (readonly [string, string])[] = [
-    ...(prices ? ([['compare', 'Compare prices']] as const) : []),
-    ...page.headings
-      .filter((heading) => heading.level === 2)
-      .map((heading) => [heading.id, heading.text] as const),
-    ...(page.frontmatter.supportedOperation
-      ? ([['supported-models', 'Supported Models']] as const)
-      : []),
-  ];
+  const tocEntries: SectionLink[] = [];
+  if (prices) tocEntries.push(['compare', 'Compare prices']);
+  if (supportedOperation) {
+    tocEntries.push(
+      ['guide-example', textSamples.length ? 'Try this example' : 'Use your own media'],
+      ['walkthrough', 'Step-by-step guide'],
+    );
+  }
+  if (slug === 'mcp') tocEntries.push(['tools', 'MCP tool directory']);
+  if (slug === 'errors') tocEntries.push(['429', '429 · Rate limited']);
+  for (const heading of page.headings) {
+    tocEntries.push([heading.id, heading.text, heading.level]);
+  }
+  if (supportedOperation) tocEntries.push(['supported-models', 'Supported Models']);
 
   const howToSteps =
     page.frontmatter.schemaType === 'HowTo'
@@ -156,7 +162,11 @@ export function DocPageView({
               </div>
             </section>
           )}
-          {supportedOperation && <h2 className={resources.walkthrough}>Step-by-step guide</h2>}
+          {supportedOperation && (
+            <h2 id="walkthrough" className={resources.walkthrough}>
+              Step-by-step guide
+            </h2>
+          )}
           <div className={styles.metaBar}>
             <span>Reviewed {page.frontmatter.reviewedAt}</span>
           </div>
