@@ -1726,16 +1726,21 @@ export class Engine {
             [row.id],
           );
         } else {
+          const rowWithRecoveredDelivery: JobRow = {
+            ...row,
+            outputs: result.outputs,
+            output_evidence: result.outputEvidence,
+          };
           const settled = await this.trySettleVerifiedDeliveryListedPrice(
             client,
-            row,
+            rowWithRecoveredDelivery,
             result.deliveryStatus,
             row.billing_poll_pending || deferredBilling !== 'disabled',
           );
           if (
             !settled &&
             !row.billing_poll_pending &&
-            !row.fee_admission &&
+            (!row.fee_admission || row.route_snapshot.modelId === 'kling/kling-4.5-preview') &&
             (row.input.billing ?? 'managed') === 'managed' &&
             deferredBilling === 'disabled' &&
             row.upstream_id &&
@@ -2233,6 +2238,7 @@ export class Engine {
         Boolean(previousDraft) && previousDraft!.input.operation === input.operation;
       const draftNotExpired =
         !previousDraft || !validKling45Draft || !isKling45DraftExpired(previousDraft);
+      let credentialMatches = true;
       if (
         previousDraft &&
         previousDraft.status === 'succeeded' &&
@@ -2241,6 +2247,32 @@ export class Engine {
         (validSeedanceDraft || validKling45Draft) &&
         billingMatches &&
         draftNotExpired &&
+        previousDraft.provider_draft_id
+      ) {
+        const sourceCred = (
+          await this.pool.query<{ identity: string }>(
+            'SELECT identity FROM mr_job_credentials WHERE job_id=$1 AND workspace_id=$2 AND deployment_id=$3',
+            [previousDraft.id, workspaceId, previousDraft.deployment_snapshot.id],
+          )
+        ).rows[0];
+        if (sourceCred) {
+          const currentIdentity = await this.attemptCredentials.currentIdentity(
+            workspaceId,
+            previousDraft.deployment_snapshot,
+            input.billing,
+          );
+          credentialMatches = currentIdentity === sourceCred.identity;
+        }
+      }
+      if (
+        previousDraft &&
+        previousDraft.status === 'succeeded' &&
+        previousDraft.input.modelId === input.modelId &&
+        operationMatches &&
+        (validSeedanceDraft || validKling45Draft) &&
+        billingMatches &&
+        draftNotExpired &&
+        credentialMatches &&
         previousDraft.provider_draft_id
       ) {
         previousUpstreamId = previousDraft.provider_draft_id;
@@ -4978,11 +5010,81 @@ export class Engine {
       return false;
     if (hasBillingPollPending && (row.fee_admission || !this.isDeferredBillingFallbackDue(row)))
       return false;
+    const isRunwaySeedance25 =
+      row.route_snapshot.adapter === 'runway' &&
+      (row.route_snapshot.upstreamModelId === 'seedance2_5' ||
+        row.route_snapshot.upstreamModelId === 'seedance2_5_flash');
+    const isAutoDurationKling45 =
+      row.input.modelId === 'kling/kling-4.5-preview' &&
+      !row.input.input.draftJobId &&
+      typeof row.input.input.duration !== 'number';
+    const resolveFallbackInputMedia = async (): Promise<InputMediaHints | undefined> => {
+      let fallbackInputMedia: InputMediaHints | undefined;
+      try {
+        await client.query('SAVEPOINT fallback_input_media');
+        const prep = await client.query<{
+          manifest: import('./owned-assets.js').InputManifestEntry[] | null;
+        }>(
+          'SELECT manifest FROM mr_input_preparations WHERE workspace_id=$1 AND job_id=$2 LIMIT 1',
+          [row.workspace_id, row.id],
+        );
+        await client.query('RELEASE SAVEPOINT fallback_input_media');
+        fallbackInputMedia = this.inputMediaHintsFromManifest(prep.rows[0]?.manifest);
+      } catch {
+        await client.query('ROLLBACK TO SAVEPOINT fallback_input_media').catch(() => {});
+        await client.query('RELEASE SAVEPOINT fallback_input_media').catch(() => {});
+        fallbackInputMedia = undefined;
+      }
+      if (row.input.input.draftJobId) {
+        const draftHints = await this.resolveOwnedDraftMediaHints(
+          client,
+          row.workspace_id,
+          row.input.input.draftJobId,
+          { allowOutputDurationProbe: true, finalizedRow: row, useSavepoint: true },
+        );
+        if (Object.keys(draftHints).length > 0) {
+          fallbackInputMedia = { ...fallbackInputMedia, ...draftHints };
+        }
+      }
+      if (
+        (isRunwaySeedance25 &&
+          !row.input.input.draftJobId &&
+          (typeof row.input.input.duration !== 'number' ||
+            row.input.operation === 'video-edit' ||
+            row.input.operation === 'video-extend')) ||
+        isAutoDurationKling45
+      ) {
+        const deliveredHints = await this.resolveDeliveredVideoHints(client, row, {
+          useSavepoint: true,
+        });
+        if (deliveredHints.dimensions || deliveredHints.durationSeconds !== undefined) {
+          fallbackInputMedia = {
+            ...fallbackInputMedia,
+            ...(deliveredHints.dimensions
+              ? { deliveredOutputVideoDimensions: deliveredHints.dimensions }
+              : {}),
+            ...(deliveredHints.durationSeconds !== undefined
+              ? { deliveredOutputDurationSeconds: deliveredHints.durationSeconds }
+              : {}),
+          };
+        }
+      }
+      return fallbackInputMedia;
+    };
     if (row.fee_admission) {
       const feePolicy = this.commercialHooks?.feePolicy;
       if (!feePolicy) return false;
       if (!isOpaqueBillingRoute(row.route_snapshot)) return false;
-      const tariff = opaquePublishedTariffQuote(row.route_snapshot, row.input);
+      const feeInputMedia =
+        row.route_snapshot.modelId === 'kling/kling-4.5-preview' &&
+        (row.input.input.draftJobId || typeof row.input.input.duration !== 'number')
+          ? await resolveFallbackInputMedia()
+          : undefined;
+      const tariff = opaquePublishedTariffQuote(
+        row.route_snapshot,
+        row.input,
+        feeInputMedia ? { inputMedia: feeInputMedia } : undefined,
+      );
       if (!tariff) return false;
       if (await this.commercialHooks?.agedCostRelief?.hasRelief(client, row.workspace_id, row.id))
         return false;
@@ -5048,64 +5150,7 @@ export class Engine {
       return true;
     }
     if (!isListedPriceFallbackRoute(row.route_snapshot, row.deployment_snapshot)) return false;
-    let fallbackInputMedia: InputMediaHints | undefined;
-    try {
-      await client.query('SAVEPOINT fallback_input_media');
-      const prep = await client.query<{
-        manifest: import('./owned-assets.js').InputManifestEntry[] | null;
-      }>('SELECT manifest FROM mr_input_preparations WHERE workspace_id=$1 AND job_id=$2 LIMIT 1', [
-        row.workspace_id,
-        row.id,
-      ]);
-      await client.query('RELEASE SAVEPOINT fallback_input_media');
-      fallbackInputMedia = this.inputMediaHintsFromManifest(prep.rows[0]?.manifest);
-    } catch {
-      await client.query('ROLLBACK TO SAVEPOINT fallback_input_media').catch(() => {});
-      await client.query('RELEASE SAVEPOINT fallback_input_media').catch(() => {});
-      fallbackInputMedia = undefined;
-    }
-    if (row.input.input.draftJobId) {
-      const draftHints = await this.resolveOwnedDraftMediaHints(
-        client,
-        row.workspace_id,
-        row.input.input.draftJobId,
-        { allowOutputDurationProbe: true, finalizedRow: row, useSavepoint: true },
-      );
-      if (Object.keys(draftHints).length > 0) {
-        fallbackInputMedia = { ...fallbackInputMedia, ...draftHints };
-      }
-    }
-    const isRunwaySeedance25 =
-      row.route_snapshot.adapter === 'runway' &&
-      (row.route_snapshot.upstreamModelId === 'seedance2_5' ||
-        row.route_snapshot.upstreamModelId === 'seedance2_5_flash');
-    const isAutoDurationKling45 =
-      row.input.modelId === 'kling/kling-4.5-preview' &&
-      !row.input.input.draftJobId &&
-      typeof row.input.input.duration !== 'number';
-    if (
-      (isRunwaySeedance25 &&
-        !row.input.input.draftJobId &&
-        (typeof row.input.input.duration !== 'number' ||
-          row.input.operation === 'video-edit' ||
-          row.input.operation === 'video-extend')) ||
-      isAutoDurationKling45
-    ) {
-      const deliveredHints = await this.resolveDeliveredVideoHints(client, row, {
-        useSavepoint: true,
-      });
-      if (deliveredHints.dimensions || deliveredHints.durationSeconds !== undefined) {
-        fallbackInputMedia = {
-          ...fallbackInputMedia,
-          ...(deliveredHints.dimensions
-            ? { deliveredOutputVideoDimensions: deliveredHints.dimensions }
-            : {}),
-          ...(deliveredHints.durationSeconds !== undefined
-            ? { deliveredOutputDurationSeconds: deliveredHints.durationSeconds }
-            : {}),
-        };
-      }
-    }
+    const fallbackInputMedia = await resolveFallbackInputMedia();
     const fallback = listedPriceFallbackQuote(
       row.route_snapshot,
       row.input,
@@ -5801,6 +5846,9 @@ export class Engine {
             ? 'confirmed'
             : (row.cancellation_state ?? 'none')
         : (row.cancellation_state ?? 'none');
+      const rowWithDelivery: JobRow = delivery
+        ? { ...row, outputs: delivery.outputs, output_evidence: delivery.outputEvidence }
+        : row;
       let feeSettled = false;
       let settledByFallback = false;
       if (row.fee_admission && isTerminal) {
@@ -5820,7 +5868,7 @@ export class Engine {
         ) {
           feeSettled = await this.trySettleVerifiedDeliveryListedPrice(
             client,
-            row,
+            rowWithDelivery,
             delivery?.deliveryStatus,
             Boolean(result.retryAfterMs) || deferredBilling !== 'disabled',
           );
@@ -5866,7 +5914,7 @@ export class Engine {
       ) {
         settledByFallback = await this.trySettleVerifiedDeliveryListedPrice(
           client,
-          row,
+          rowWithDelivery,
           delivery?.deliveryStatus,
           Boolean(result.retryAfterMs) || deferredBilling !== 'disabled',
         );

@@ -340,6 +340,28 @@ export class AttemptCredentialStore {
   private context(scope: AttemptCredentialScope) {
     return `provider-job:${scope.workspaceId}:${scope.jobId}:${scope.deployment.id}`;
   }
+  /** Read-only current credential revision identity matching freezeAdmission(), without writing rows. */
+  async currentIdentity(
+    workspaceId: string,
+    deployment: Deployment,
+    billing: AttemptCredentialScope['billing'],
+  ): Promise<string | null> {
+    if (billing === 'byok') {
+      const connection = (
+        await this.pool.query<{ ciphertext: string }>(
+          'SELECT ciphertext FROM mr_connections WHERE workspace_id=$1 AND deployment_id=$2',
+          [workspaceId, deployment.id],
+        )
+      ).rows[0];
+      if (!connection) return null;
+      return `byok:${digest(connection.ciphertext)}`;
+    }
+    if (this.options.injected) {
+      return `injected:${digest([this.options.injectedIdentity ?? 'fixture', deployment.providerId])}`;
+    }
+    const env = snapshotCredentialEnvironment(deployment, this.options.env);
+    return `managed:${digest(env)}`;
+  }
   /** Same caller-owned transaction as attempt intent, before any provider submit. */
   async freezeAdmission(client: PoolClient, scope: AttemptCredentialScope): Promise<string> {
     let row: CredentialRow;

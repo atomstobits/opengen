@@ -29,8 +29,11 @@ import {
   createRunwayAdapter,
   Engine,
   listedPriceFallbackQuote,
+  loadCoreMigrations,
+  opaquePublishedTariffQuote,
   publishedTariffQuote,
   type AdapterContext,
+  type EngineCommercialHooks,
 } from '@media-router/engine';
 import { PGlite } from '@electric-sql/pglite';
 import type { Pool } from 'pg';
@@ -617,6 +620,42 @@ describe('Kling 4.5 Preview managed pricing, Runway whole-credit rounding, and s
       expect(listedPriceFallbackQuote(runwayRoute, req, runwayDep)?.amountMicros).toBe(
         expectedMicros,
       );
+      const opaque = opaquePublishedTariffQuote(runwayRoute, req);
+      expect(opaque).not.toBeNull();
+      expect(opaque!.amountMicros).toBe(expectedMicros);
+      expect(opaque!.unitRateMicros * opaque!.quantity).toBe(expectedMicros);
+    }
+
+    // opaquePublishedTariffQuote requires measured duration for Runway/fal auto-duration and draftJobId
+    for (const opRouteId of [ROUTE_RUNWAY, ROUTE_FAL]) {
+      const { route } = getRoute(opRouteId);
+      const autoReq = parseGenerationRequest({
+        modelId: MODEL_ID,
+        routeId: opRouteId,
+        operation: 'text-to-video',
+        billing: 'managed',
+        input: { prompt: 'Opaque auto', resolution: '1080p', duration: 'auto' },
+      });
+      expect(opaquePublishedTariffQuote(route, autoReq)).toBeNull();
+      const autoQuoted = opaquePublishedTariffQuote(route, autoReq, {
+        inputMedia: { deliveredOutputDurationSeconds: 6.1 },
+      })!;
+      expect(autoQuoted.amountMicros).toBe(opRouteId === ROUTE_RUNWAY ? 1_510_000 : 1_182_000);
+      expect(autoQuoted.unitRateMicros * autoQuoted.quantity).toBe(autoQuoted.amountMicros);
+
+      const draftReq = parseGenerationRequest({
+        modelId: MODEL_ID,
+        routeId: opRouteId,
+        operation: 'text-to-video',
+        billing: 'managed',
+        input: { draftJobId: DRAFT_JOB_ID, resolution: '1080p' },
+      });
+      expect(opaquePublishedTariffQuote(route, draftReq)).toBeNull();
+      const draftQuoted = opaquePublishedTariffQuote(route, draftReq, {
+        inputMedia: { draftOutputDurationSeconds: 6.1 },
+      })!;
+      expect(draftQuoted.amountMicros).toBe(opRouteId === ROUTE_RUNWAY ? 1_510_000 : 1_182_000);
+      expect(draftQuoted.unitRateMicros * draftQuoted.quantity).toBe(draftQuoted.amountMicros);
     }
 
     // Kling AI & fal round measured fractional durations to nearest whole second (recovering integer target
@@ -1249,6 +1288,34 @@ describe('Kling 4.5 Preview end-to-end Engine draft finalization and auto-durati
       );
       expect(opMismatchEst.candidates.filter((c) => c.executable)).toEqual([]);
 
+      // Credential rotation between draft and finalization makes authenticated estimate non-executable
+      const origCred = (
+        await pool.query<{ identity: string }>(
+          'SELECT identity FROM mr_job_credentials WHERE job_id=$1 AND workspace_id=$2',
+          [draftJob.id, wsId],
+        )
+      ).rows[0]!;
+      const rotatedIdentity = `${origCred.identity.slice(0, -1)}${origCred.identity.endsWith('0') ? '1' : '0'}`;
+      await pool.query(
+        'UPDATE mr_job_credentials SET identity=$3 WHERE job_id=$1 AND workspace_id=$2',
+        [draftJob.id, wsId, rotatedIdentity],
+      );
+      const rotatedEst = await engine.estimateGeneration(
+        {
+          modelId: MODEL_ID,
+          routeId: ROUTE_RUNWAY,
+          operation: 'text-to-video',
+          billing: 'managed',
+          input: { draftJobId: draftJob.id, resolution: '1080p' },
+        },
+        { workspaceId: wsId, keyId: 'k1', scopes: ['generate', 'read'] },
+      );
+      expect(rotatedEst.candidates.filter((c) => c.executable)).toEqual([]);
+      await pool.query(
+        'UPDATE mr_job_credentials SET identity=$3 WHERE job_id=$1 AND workspace_id=$2',
+        [draftJob.id, wsId, origCred.identity],
+      );
+
       // 3. Finalize draft -> settles at exact $1.23 (1,230,000 micros)
       const finalJob = await engine.submit({
         workspaceId: wsId,
@@ -1496,6 +1563,279 @@ describe('Kling 4.5 Preview end-to-end Engine draft finalization and auto-durati
       expect(ftRow.delivery_status).toBe('available');
       expect(ftRow.settled_micros).toBeNull();
       expect(ftRow.billing_poll_pending).toBe(true);
+    } finally {
+      await db.close();
+    }
+  });
+
+  it('settles fee-bearing Runway Kling 4.5 Preview jobs across explicit-duration, auto-duration, and draft-finalization paths', async () => {
+    const db = new PGlite();
+    const query = async (text: string, params?: unknown[]) => {
+      if (!params || params.length === 0) {
+        const results = await db.exec(text);
+        const last = results.at(-1);
+        return {
+          rows: last?.rows ?? [],
+          rowCount: last?.rows.length || last?.affectedRows || 0,
+        };
+      }
+      const result = await db.query(text, params);
+      return { rows: result.rows, rowCount: result.rows.length || result.affectedRows || 0 };
+    };
+    const pool = {
+      query,
+      connect: async () => ({ query, release() {} }),
+      end: async () => db.close(),
+    } as unknown as Pool;
+
+    const mp4_6s = syntheticMp4(6, 1920, 1080);
+    const mp4_6_1s = syntheticMp4(6.1, 1920, 1080);
+    const mp4_7s = syntheticMp4(7, 854, 480);
+    const storage = privateStorageFixture();
+    let seq = 0;
+
+    const runwayAdapter = createRunwayAdapter({
+      env: { RUNWAYML_API_SECRET: 'rw-fee-test' },
+      fetch: async (url, init) => {
+        const u = String(url);
+        if (init?.method === 'POST') {
+          seq += 1;
+          return jsonResponse({ id: `rw-fee-${seq}` });
+        }
+        const taskId = u.split('/').pop()!;
+        const videoUrl =
+          taskId === 'rw-fee-1'
+            ? 'https://cdn.runwayml.com/fee-7s.mp4'
+            : taskId === 'rw-fee-2'
+              ? 'https://cdn.runwayml.com/fee-6s.mp4'
+              : 'https://cdn.runwayml.com/fee-6_1s.mp4';
+        return jsonResponse({ id: taskId, status: 'SUCCEEDED', output: [videoUrl] });
+      },
+    });
+
+    const policyId = 'k45-fee-test';
+    const policyVersion = 1;
+    const basisPoints = 500;
+    const commercialHooks: EngineCommercialHooks = {
+      hasActiveBillingHold: async () => false,
+      applyPlanFee(input, options, basePlan) {
+        const plan = basePlan(input, options);
+        if (plan.reservationMicros === null || (input.billing ?? 'managed') !== 'managed') {
+          return { plan, snapshot: null };
+        }
+        const feeOf = (m: number) => Number((BigInt(m) * BigInt(basisPoints) + 9999n) / 10000n);
+        const grossMicros = plan.reservationMicros + feeOf(plan.reservationMicros);
+        return {
+          plan: {
+            ...plan,
+            reservationMicros: grossMicros,
+            candidates: plan.candidates.map((c) =>
+              c.estimatedCostMicros === null
+                ? c
+                : {
+                    ...c,
+                    billing: {
+                      providerEstimateMicros: c.estimatedCostMicros,
+                      nominalFeeEstimateMicros: feeOf(c.estimatedCostMicros),
+                      customerEstimateMicros: c.estimatedCostMicros + feeOf(c.estimatedCostMicros),
+                    },
+                  },
+            ),
+          },
+          snapshot: {
+            policy: { id: policyId, version: policyVersion },
+            service: 'direct',
+            appliedBasisPoints: basisPoints,
+          },
+        };
+      },
+      feePolicy: {
+        id: policyId,
+        version: policyVersion,
+        settleVerifiedCost(
+          snapshot,
+          { reservedMicros, customerCeilingMicros, evidence, expected },
+        ) {
+          for (const key of [
+            'attemptId',
+            'providerId',
+            'deploymentId',
+            'upstreamReference',
+          ] as const) {
+            if (evidence[key] !== expected[key]) return { status: 'pending' };
+          }
+          if (
+            evidence.basis !== 'verified-delivery-published-tariff' ||
+            evidence.deliveryVerified !== true ||
+            evidence.currency !== 'USD' ||
+            evidence.unit !== 'output-second'
+          ) {
+            return { status: 'pending' };
+          }
+          const unitRate = Number(evidence.unitRateMicros);
+          const qty = Number(evidence.quantity);
+          const amt = Number(evidence.amountMicros);
+          if (
+            !Number.isSafeInteger(unitRate) ||
+            !Number.isSafeInteger(qty) ||
+            qty < 1 ||
+            BigInt(unitRate) * BigInt(qty) !== BigInt(amt)
+          ) {
+            return { status: 'pending' };
+          }
+          const ceiling = Math.min(reservedMicros, customerCeilingMicros);
+          const nominalFeeMicros = Number(
+            (BigInt(amt) * BigInt(snapshot.appliedBasisPoints) + 9999n) / 10000n,
+          );
+          const customerProviderDebitMicros = Math.min(amt, ceiling);
+          const collectedFeeMicros = Math.min(
+            nominalFeeMicros,
+            Math.max(0, ceiling - customerProviderDebitMicros),
+          );
+          return {
+            status: 'settled',
+            statement: {
+              providerCostMicros: amt,
+              customerProviderDebitMicros,
+              nominalFeeMicros,
+              collectedFeeMicros,
+              waivedFeeMicros: nominalFeeMicros - collectedFeeMicros,
+              operatorOverrunMicros: Math.max(0, amt - customerProviderDebitMicros),
+              customerTotalMicros: customerProviderDebitMicros + collectedFeeMicros,
+              evidence: evidence as { readonly basis: string; readonly [key: string]: unknown },
+            },
+          };
+        },
+      },
+    };
+
+    const engine = new Engine({
+      pool,
+      storage,
+      adapters: [runwayAdapter],
+      catalog,
+      vaultKey: 'b'.repeat(64),
+      pollIntervalMs: 0,
+      commercialHooks,
+      migrationProvider: async () => [
+        ...(await loadCoreMigrations()),
+        {
+          name: '999-k45-fee-cols.sql',
+          sql: 'ALTER TABLE mr_jobs ADD COLUMN IF NOT EXISTS fee_admission jsonb, ADD COLUMN IF NOT EXISTS fee_settlement jsonb, ADD COLUMN IF NOT EXISTS fee_cost_evidence jsonb;',
+        },
+      ],
+      delivery: {
+        maxAttempts: 1,
+        download: async (source) =>
+          source.url.includes('fee-7s')
+            ? mp4_7s
+            : source.url.includes('fee-6s')
+              ? mp4_6s
+              : mp4_6_1s,
+      },
+    });
+    await engine.initialize();
+    const wsId = 'ws-k45-fee';
+    await engine.ensureWorkspace(wsId, 50_000_000);
+
+    const drive = async (jobId: string): Promise<Job> => {
+      for (let i = 0; i < 20; i++) {
+        const cur = await engine.getJob(wsId, jobId);
+        if (
+          cur?.status === 'succeeded' &&
+          cur.deliveryStatus === 'available' &&
+          cur.settledMicros !== null
+        ) {
+          return cur;
+        }
+        await engine.workOnce();
+      }
+      throw new Error(`Fee job ${jobId} did not settle`);
+    };
+
+    try {
+      // 1. Explicit duration: 7s 480p -> 47 credits ($0.47) + 5% fee ($0.0235) = $0.4935
+      const explicitJob = await engine.submit({
+        workspaceId: wsId,
+        idempotencyKey: 'k45-fee-exp',
+        input: {
+          modelId: MODEL_ID,
+          routeId: ROUTE_RUNWAY,
+          operation: 'text-to-video',
+          billing: 'managed',
+          feeAcceptance: { policyId, policyVersion },
+          input: { prompt: 'Fee explicit', resolution: '480p', duration: 7, aspectRatio: '16:9' },
+        },
+      });
+      const doneExplicit = await drive(explicitJob.id);
+      expect(doneExplicit.settledMicros).toBe(493_500);
+      expect(doneExplicit.billing).toMatchObject({
+        costStatus: 'published-tariff',
+        providerCostMicros: 470_000,
+        collectedFeeMicros: 23_500,
+        customerTotalMicros: 493_500,
+      });
+
+      // 2. Auto duration: 1080p delivering 6s -> 148 credits ($1.48) + 5% fee ($0.074) = $1.554
+      const autoJob = await engine.submit({
+        workspaceId: wsId,
+        idempotencyKey: 'k45-fee-auto',
+        input: {
+          modelId: MODEL_ID,
+          routeId: ROUTE_RUNWAY,
+          operation: 'text-to-video',
+          billing: 'managed',
+          feeAcceptance: { policyId, policyVersion },
+          input: { prompt: 'Fee auto', resolution: '1080p', duration: 'auto', aspectRatio: '16:9' },
+        },
+      });
+      const doneAuto = await drive(autoJob.id);
+      expect(doneAuto.settledMicros).toBe(1_554_000);
+      expect(doneAuto.billing).toMatchObject({
+        costStatus: 'published-tariff',
+        providerCostMicros: 1_480_000,
+        collectedFeeMicros: 74_000,
+        customerTotalMicros: 1_554_000,
+      });
+
+      // 3. Auto-duration 480p draft delivering 6.1s -> 41 credits ($0.41) + 5% fee = $0.4305,
+      //    then 1080p draft finalization -> 151 credits ($1.51) + 5% fee ($0.0755) = $1.5855
+      const draftJob = await engine.submit({
+        workspaceId: wsId,
+        idempotencyKey: 'k45-fee-d1',
+        input: {
+          modelId: MODEL_ID,
+          routeId: ROUTE_RUNWAY,
+          operation: 'text-to-video',
+          billing: 'managed',
+          feeAcceptance: { policyId, policyVersion },
+          input: { prompt: 'Fee draft', resolution: '480p', duration: 'auto', aspectRatio: '16:9' },
+        },
+      });
+      const doneDraft = await drive(draftJob.id);
+      expect(doneDraft.settledMicros).toBe(430_500);
+      expect(doneDraft.draftFinalizable).toBe(true);
+
+      const finalJob = await engine.submit({
+        workspaceId: wsId,
+        idempotencyKey: 'k45-fee-f1',
+        input: {
+          modelId: MODEL_ID,
+          routeId: ROUTE_RUNWAY,
+          operation: 'text-to-video',
+          billing: 'managed',
+          feeAcceptance: { policyId, policyVersion },
+          input: { draftJobId: draftJob.id, resolution: '1080p' },
+        },
+      });
+      const doneFinal = await drive(finalJob.id);
+      expect(doneFinal.settledMicros).toBe(1_585_500);
+      expect(doneFinal.billing).toMatchObject({
+        costStatus: 'published-tariff',
+        providerCostMicros: 1_510_000,
+        collectedFeeMicros: 75_500,
+        customerTotalMicros: 1_585_500,
+      });
     } finally {
       await db.close();
     }

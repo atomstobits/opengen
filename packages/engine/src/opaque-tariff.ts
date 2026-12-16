@@ -296,6 +296,8 @@ export function customerTariffFloorMicros(
   };
 }
 
+const RUNWAY_CREDIT_MICROS = 10_000;
+
 /**
  * Computes the deterministic customer charge breakdown for an opaque-provider job whose output
  * delivery has been verified (`delivery_status === 'available'`). Mirrors `quote()` exclusions
@@ -305,8 +307,109 @@ export function customerTariffFloorMicros(
 export function opaquePublishedTariffQuote(
   route: Route,
   input: GenerateInput,
+  options?: { inputMedia?: InputMediaHints },
 ): OpaquePublishedTariffQuote | null {
   if (!isOpaqueBillingRoute(route)) return null;
+  if (route.modelId === 'kling/kling-4.5-preview') {
+    if ((input.billing ?? 'managed') !== 'managed') return null;
+    if (input.operation !== 'text-to-video' && input.operation !== 'image-to-video') return null;
+    const args = input.input;
+    const count = args.count ?? 1;
+    if (!Number.isInteger(count) || count !== 1) return null;
+    if (route.adapter === 'runway') {
+      if (args.draftJobId) {
+        if (args.draft) return null;
+        if (args.resolution && args.resolution.toLowerCase() !== '1080p') return null;
+        const rawDraftOut = options?.inputMedia?.draftOutputDurationSeconds;
+        if (typeof rawDraftOut !== 'number' || !Number.isFinite(rawDraftOut) || rawDraftOut <= 0)
+          return null;
+        const clamped = Math.min(45, Math.max(3, rawDraftOut));
+        const credits = Math.max(74, Math.ceil(24.6 * clamped));
+        const amountMicros = credits * RUNWAY_CREDIT_MICROS;
+        if (!Number.isSafeInteger(amountMicros) || amountMicros <= 0) return null;
+        return {
+          routeId: route.id,
+          operation: input.operation,
+          resolution: '1080p',
+          unit: 'output-second',
+          unitRateMicros: RUNWAY_CREDIT_MICROS,
+          quantity: credits,
+          amountMicros,
+        };
+      }
+      const res = (args.resolution ?? '1080p').toLowerCase();
+      if (res !== '480p' && res !== '1080p') return null;
+      if (args.draft && res !== '480p') return null;
+      let clamped: number;
+      if (typeof args.duration === 'number') {
+        if (!Number.isInteger(args.duration) || args.duration < 3 || args.duration > 45)
+          return null;
+        clamped = args.duration;
+      } else {
+        const rawDelivered = options?.inputMedia?.deliveredOutputDurationSeconds;
+        if (typeof rawDelivered !== 'number' || !Number.isFinite(rawDelivered) || rawDelivered <= 0)
+          return null;
+        clamped = Math.min(45, Math.max(3, rawDelivered));
+      }
+      const rateCredits = res === '480p' ? 6.6 : 24.6;
+      const minCredits = res === '480p' ? 20 : 74;
+      const credits = Math.max(minCredits, Math.ceil(rateCredits * clamped));
+      const amountMicros = credits * RUNWAY_CREDIT_MICROS;
+      if (!Number.isSafeInteger(amountMicros) || amountMicros <= 0) return null;
+      return {
+        routeId: route.id,
+        operation: input.operation,
+        resolution: res,
+        unit: 'output-second',
+        unitRateMicros: RUNWAY_CREDIT_MICROS,
+        quantity: credits,
+        amountMicros,
+      };
+    }
+    if (route.adapter === 'fal') {
+      if (args.draftJobId) {
+        if (args.draft) return null;
+        if (args.resolution && args.resolution.toLowerCase() !== '1080p') return null;
+        const rawDraftOut = options?.inputMedia?.draftOutputDurationSeconds;
+        if (typeof rawDraftOut !== 'number' || !Number.isFinite(rawDraftOut) || rawDraftOut <= 0)
+          return null;
+        const seconds = Math.min(45, Math.max(3, Math.round(rawDraftOut)));
+        return {
+          routeId: route.id,
+          operation: input.operation,
+          resolution: '1080p',
+          unit: 'output-second',
+          unitRateMicros: 197_000,
+          quantity: seconds,
+          amountMicros: 197_000 * seconds,
+        };
+      }
+      const res = (args.resolution ?? '1080p').toLowerCase();
+      if (res !== '480p' && res !== '1080p') return null;
+      if (args.draft && res !== '480p') return null;
+      let seconds: number;
+      if (typeof args.duration === 'number') {
+        if (!Number.isInteger(args.duration) || args.duration < 3 || args.duration > 45)
+          return null;
+        seconds = args.duration;
+      } else {
+        const rawDelivered = options?.inputMedia?.deliveredOutputDurationSeconds;
+        if (typeof rawDelivered !== 'number' || !Number.isFinite(rawDelivered) || rawDelivered <= 0)
+          return null;
+        seconds = Math.min(45, Math.max(3, Math.round(rawDelivered)));
+      }
+      const unitRateMicros = res === '480p' ? 49_000 : 197_000;
+      return {
+        routeId: route.id,
+        operation: input.operation,
+        resolution: res,
+        unit: 'output-second',
+        unitRateMicros,
+        quantity: seconds,
+        amountMicros: unitRateMicros * seconds,
+      };
+    }
+  }
   return publishedTariffQuote(route, input);
 }
 
