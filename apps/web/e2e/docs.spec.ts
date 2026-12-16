@@ -1016,6 +1016,22 @@ test('the guide outline is immediately visible and follows section links, scroll
   await expect(page.locator('h3#canonical-text-to-image-input-fields')).toBeInViewport();
   await page.goBack();
   await expect(prereq).toHaveAttribute('aria-current', 'location');
+  await expect(page.locator('h2#prerequisites')).toBeInViewport();
+  // Wait for smooth scroll from Back navigation to settle so compositor momentum
+  // cannot pull #supported-models past the 64px outline threshold after scrollIntoView.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          new Promise<number>((resolve) => {
+            const start = window.scrollY;
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() => resolve(Math.abs(window.scrollY - start))),
+            );
+          }),
+      ),
+    )
+    .toBe(0);
   await page
     .locator('#supported-models')
     .evaluate((el) => el.scrollIntoView({ behavior: 'instant' }));
