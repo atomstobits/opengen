@@ -170,6 +170,7 @@ function DocsSearchModal({
     return scored.slice(0, 30).map((entry) => entry.item);
   }, [items, query, kindFilter]);
 
+  const showResults = !loading && !failed && results.length > 0;
   const safeActiveIndex = results.length > 0 ? Math.min(activeIndex, results.length - 1) : -1;
 
   useEffect(() => {
@@ -182,6 +183,15 @@ function DocsSearchModal({
 
   function navigateTo(item: DocsSearchItem) {
     onClearOpener();
+    const url = new URL(item.path, window.location.origin);
+    if (url.pathname === window.location.pathname && url.hash) {
+      // Native hash navigation also notifies the MCP and OpenAPI disclosures.
+      if (url.hash === window.location.hash) {
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+        document.getElementById(url.hash.slice(1))?.scrollIntoView();
+      } else window.location.hash = url.hash;
+      return;
+    }
     router.push(item.path);
   }
 
@@ -228,10 +238,12 @@ function DocsSearchModal({
             className={styles.input}
             data-testid="docs-search-input"
             role="combobox"
-            aria-expanded="true"
-            aria-controls={listId}
+            aria-expanded={showResults}
+            aria-controls={showResults ? listId : undefined}
             aria-activedescendant={
-              safeActiveIndex >= 0 ? `${listId}-option-${safeActiveIndex}` : undefined
+              showResults && safeActiveIndex >= 0
+                ? `${listId}-option-${safeActiveIndex}`
+                : undefined
             }
             aria-label="Search docs, guides, clients, API endpoints, MCP tools, and models"
             placeholder="Search docs, guides, clients, endpoints, MCP tools, or models…"

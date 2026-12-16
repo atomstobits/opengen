@@ -114,7 +114,7 @@ For full details on collections, filters, and exact variant identity, see [Model
 No account or key is needed for an estimate. Omit the Authorization header entirely when signed out. Before spending credit, run a stateless dry-run estimate against `POST /v1/pricing/estimate`. It validates the exact request payload against the canonical schema, computes per-route `estimatedCostMicros` and `recommendedMaxCostMicros` (in integer micro-USD, where `1 USD = 1,000,000 micro-USD`), and reports `workspaceEligibility` when authenticated — without reserving funds or contacting upstream providers.
 
 ```bash tab="cURL"
-curl --fail-with-body -X POST "{{ORIGIN}}/v1/pricing/estimate" \
+curl --fail-with-body -X POST "${OPENGEN_API_URL:-{{ORIGIN}}}/v1/pricing/estimate" \
   -H "Content-Type: application/json" \
   -d '{
     "modelId": "openai/gpt-image-2",

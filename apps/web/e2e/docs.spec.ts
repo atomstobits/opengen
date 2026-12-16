@@ -614,7 +614,7 @@ test('a free comparison carries exact settings and selected provider into MCP, A
     .getByRole('group', { name: 'Provider estimates' })
     .getByRole('button', { name: /Replicate/ })
     .click();
-  await lab.getByRole('button', { name: 'Copy cURL' }).click();
+  await lab.getByRole('button', { name: 'Copy cURL estimate' }).click();
   const curl = await page.evaluate(() => navigator.clipboard.readText());
   expect(curl).toContain('/v1/pricing/estimate');
   expect(curl).not.toMatch(/Authorization|OPENGEN_API_KEY/);
@@ -622,7 +622,7 @@ test('a free comparison carries exact settings and selected provider into MCP, A
   const body = JSON.parse(curl.split("<<'JSON'\n")[1]!.split('\nJSON')[0]!);
   expect(body.routeId).toContain('replicate');
   expect(body.input).toMatchObject({ duration: 5, resolution: '720p' });
-  await lab.getByRole('button', { name: 'Copy MCP prompt' }).click();
+  await lab.getByRole('button', { name: 'Copy MCP estimate' }).click();
   const prompt = await page.evaluate(() => navigator.clipboard.readText());
   expect(prompt).toContain('/mcp/readonly');
   expect(JSON.parse(prompt.split('\n\n')[1]!)).toEqual(body);
@@ -685,4 +685,86 @@ test('docs search puts exact model names first and links to fields, tools and er
     ).toHaveAttribute('href', path);
     await page.keyboard.press('Escape');
   }
+});
+
+test('one click copies a capped generation for the selected route, previews it and never submits it', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: baseURL! });
+  const writes: string[] = [];
+  await page.route('**/v1/**', (route) => {
+    if (route.request().method() === 'POST') {
+      writes.push(route.request().url());
+      return route.abort();
+    }
+    return route.continue();
+  });
+  await page.goto('/docs');
+  const lab = page.getByTestId('docs-price-lab');
+  const generate = lab.getByRole('region', { name: 'Generate with MCP and API' });
+  await lab.getByRole('button', { name: 'Video', exact: true }).click();
+  await lab.getByLabel('Sample settings').selectOption({ label: '720p · 5s' });
+  await lab
+    .getByRole('group', { name: 'Provider estimates' })
+    .getByRole('button', { name: /Replicate/ })
+    .click();
+  const preview = generate.locator('pre');
+  await generate.getByRole('button', { name: 'Copy MCP prompt', exact: true }).click();
+  const prompt = await page.evaluate(() => navigator.clipboard.readText());
+  await expect(preview).toHaveText(prompt);
+  expect(prompt).toContain('Wait for my approval');
+  const call = JSON.parse(prompt.split('\n\n')[1]!);
+  expect(call.tool).toBe('generate');
+  const { idempotencyKey, ...body } = call.arguments;
+  expect(idempotencyKey).toBeTruthy();
+  expect(body).toMatchObject({
+    operation: 'text-to-video',
+    modelId: 'bytedance/seedance-2.5',
+    billing: 'managed',
+    input: { duration: 5, resolution: '720p' },
+  });
+  expect(body.maxCostMicros).toBeGreaterThan(0);
+  expect(body.routeId).toContain('replicate');
+  await generate.getByRole('button', { name: 'Copy cURL', exact: true }).click();
+  const curl = await page.evaluate(() => navigator.clipboard.readText());
+  await expect(preview).toHaveText(curl);
+  expect(curl).toContain('/v1/generations');
+  expect(curl).toContain('Idempotency-Key: ' + idempotencyKey);
+  expect(JSON.parse(curl.split("<<'JSON'\n")[1]!.split('\nJSON')[0]!)).toEqual(body);
+  const play = generate.getByRole('link', { name: 'Open in Playground' });
+  const params = new URL((await play.getAttribute('href'))!, page.url()).searchParams;
+  expect(params.get('model')).toBe(body.modelId);
+  expect(params.get('route')).toBe(body.routeId);
+  expect(params.get('sample')).toContain('720p:5');
+  expect(params.has('prompt')).toBe(false);
+  await lab.getByRole('button', { name: 'Speech', exact: true }).click();
+  await expect(preview).toHaveCount(0);
+  await generate.getByRole('button', { name: 'Copy cURL', exact: true }).click();
+  await expect(preview).toContainText('"text-to-speech"');
+  await expect(preview).not.toContainText(idempotencyKey);
+  expect(writes).toEqual([]);
+});
+
+test('a section link preserves a changed sample and a same-page MCP search opens its answer', async ({
+  page,
+}) => {
+  await page.goto('/docs');
+  const lab = page.getByTestId('docs-price-lab');
+  await lab.getByRole('button', { name: 'Video', exact: true }).click();
+  await lab.getByRole('link', { name: 'Quickstart', exact: true }).click();
+  await expect(lab.getByLabel('Model', { exact: true })).toHaveText('Seedance 2.5');
+  await lab.getByRole('button', { name: 'Image', exact: true }).click();
+  await page.locator('aside a[href="#prerequisites"]').click();
+  await expect(lab.getByLabel('Model', { exact: true })).toHaveText('GPT Image 2');
+  await page.goto('/docs/mcp');
+  await page.keyboard.press('Control+k');
+  const input = page.getByTestId('docs-search-input');
+  await input.fill('job_get');
+  await expect(
+    page.getByTestId('docs-search-modal').locator('[data-result-index="0"] a'),
+  ).toHaveAttribute('href', '/docs/mcp#job_get');
+  await input.press('Enter');
+  await expect(page.locator('details#job_get')).toHaveJSProperty('open', true);
 });

@@ -162,13 +162,13 @@ test('home onboarding uses the configured public origin and the setup dialog kee
     .origin;
   if (
     !(await page
-      .getByRole('button', { name: /Connect an agent/ })
+      .getByRole('button', { name: 'Connect agent', exact: true })
       .filter({ visible: true })
       .count())
   )
     await page.locator('.mobile-nav summary').click();
   await page
-    .getByRole('button', { name: /Connect an agent/ })
+    .getByRole('button', { name: 'Connect agent', exact: true })
     .filter({ visible: true })
     .first()
     .click();

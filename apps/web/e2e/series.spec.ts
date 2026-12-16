@@ -789,7 +789,9 @@ test('model series pages render single-source connect docs, AgentPromptBox, doc 
   await expect(page).toHaveURL(/\/docs\/guides\/image-edit$/);
   await expect(page.locator('#supported-models')).toBeVisible();
   await expect(
-    page.locator('a[href="/openai/gpt-image-2#variant-openai-gpt-image-2"]'),
+    page.locator(
+      'a[href="/openai/gpt-image-2?variant=openai%2Fgpt-image-2&operation=image-edit#variant-openai-gpt-image-2"]',
+    ),
   ).toBeVisible();
 
   // Multi-variant switching updates modelId across prompt & code tabs + zero mobile overflow

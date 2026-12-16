@@ -7,9 +7,9 @@
   padding: 28px 0 64px;
 }
 .search {
-  width: min(26vw, 400px);
+  width: clamp(195px, calc(100vw - 1020px), 380px);
   margin-inline: auto;
-  min-width: 200px;
+  min-width: 0;
 }
 .sidebar,
 .drawer {
@@ -126,7 +126,7 @@
 .mobileNav {
   display: none;
 }
-@media (max-width: 1120px) {
+@media (max-width: 1220px) {
   .search,
   .sidebar {
     display: none;
@@ -202,5 +202,19 @@
   }
   .shell {
     gap: 14px;
+  }
+}
+
+@media (min-width: 1000px) and (max-height: 830px) {
+  .shell {
+    padding-top: 14px;
+  }
+  .main main h1 {
+    font-size: 36px;
+    margin: 10px 0;
+  }
+  .main :global(.docs-intro) {
+    font-size: 17px;
+    max-width: none;
   }
 }

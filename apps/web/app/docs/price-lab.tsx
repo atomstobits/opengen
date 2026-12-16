@@ -11,7 +11,8 @@ import {
   resolveSampleQuote,
 } from '../series-estimates';
 import { formatUsdMicros } from '../route-pricing-comparison';
-import { samplePlaygroundHref } from '../links';
+import { buildLoginHref, useHeaderSession } from '../header-session';
+import { GenerateActions } from './generate-actions';
 import { usePublicOrigin } from '../public-origin';
 import { ModelSelect } from '../price-controls';
 import { CopyButton, Icon } from '../ui';
@@ -50,6 +51,12 @@ export function PriceLab({
   quickstart?: boolean;
 }) {
   const origin = usePublicOrigin();
+  const { session, checkingAuthority } = useHeaderSession();
+  const signedIn = session?.authenticated && !checkingAuthority;
+  const keyHref =
+    signedIn || (session && !session.oidcEnabled)
+      ? '/app/keys'
+      : buildLoginHref({ returnTo: '/app/keys' });
   const [quote, setQuote] = useState(() => {
     const initial = models.find((m) => m.id === modes[0][3]) ?? models[0];
     return initial && cheapest(initial);
@@ -59,8 +66,11 @@ export function PriceLab({
   const [lang, setLang] = useState<Language>('cURL');
   const details = useRef<HTMLDialogElement>(null);
   useEffect(() => {
+    let lastSearch: string | undefined;
     const read = () => {
-      const query = new URLSearchParams(window.location.search);
+      if (lastSearch === window.location.search) return;
+      lastSearch = window.location.search;
+      const query = new URLSearchParams(lastSearch);
       const model = models.find((m) => m.id === query.get('variant'));
       const q = resolveSampleQuote(model, query);
       if (q) {
@@ -252,22 +262,28 @@ export function PriceLab({
             </div>
             <div className={styles.copies} key={sample.query + lang}>
               <CopyButton
-                label="Copy MCP prompt"
+                label="Copy MCP estimate"
                 text={sample.prompt}
                 onCopyStart={() => setPanel('MCP prompt')}
               />
               <CopyButton
-                label={'Copy ' + lang}
+                label={'Copy ' + lang + ' estimate'}
                 text={sample.code}
                 onCopyStart={() => setPanel('API request')}
               />
             </div>
           </div>
+          <GenerateActions quote={quote} limit={sample.limit} key={sample.query} />
         </div>
         <div className={styles.bottom}>
           <span>
-            <Icon name="activity" size={14} /> Catalog sample · No spend
+            <Icon name="key" size={14} /> Setup
           </span>
+          <a href="/docs/clients">Connect agent</a>
+          <a href={keyHref} rel="nofollow">
+            {signedIn ? 'Manage API keys' : 'Get an API key'}
+          </a>
+          {!quickstart && <a href={'/docs/quickstart?' + sample.query}>Quickstart</a>}
           <button type="button" onClick={() => details.current?.showModal()}>
             Pricing details
           </button>
@@ -311,37 +327,6 @@ export function PriceLab({
             Provider source · checked {rate.checked} ↗
           </a>
         </dialog>
-      </section>
-      <section className={styles.next}>
-        <h2>Generate with MCP &amp; API</h2>
-        <p>
-          Keep the same model and settings. Confirm the route and spending limit before generating.
-          Generation requires workspace access.
-        </p>
-        <div className={styles.actions}>
-          <a href="/docs/clients">
-            <McpIcon />
-            Connect an agent <Icon name="arrow" size={16} />
-          </a>
-          <a href="/docs/authentication">
-            <Icon name="key" />
-            Get an API key <Icon name="arrow" size={16} />
-          </a>
-        </div>
-        <div className={styles.handoff}>
-          <a href={href}>
-            <ModelIcon modelId={model.id} size={16} /> {model.name} · {settingsLabel(preset)} ·{' '}
-            {rate.label}
-          </a>
-          <a href={samplePlaygroundHref(model.id, rate.id, model.operation, preset)}>
-            Open in Playground <Icon name="external" size={14} />
-          </a>
-          {!quickstart && (
-            <a href={'/docs/quickstart?' + sample.query}>
-              Quickstart <Icon name="arrow" size={16} />
-            </a>
-          )}
-        </div>
       </section>
     </>
   );
