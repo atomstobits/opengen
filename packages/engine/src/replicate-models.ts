@@ -30,6 +30,7 @@ const GPT_IMAGE_MODELS = new Set([
 
 const EXTENDED_MODELS = new Set([
   ...SEEDANCE2_MODELS,
+  'kwaivgi/kling-v4.5-preview',
   'kwaivgi/kling-v4.0',
   ...WAN3_MODELS,
   ...MINIMAX_H3_MODELS,
@@ -187,6 +188,18 @@ export function replicateExtendedFields(
       'outputFormat',
       ...(op === 'image-to-video' ? ['firstFrame' as const, 'lastFrame' as const] : []),
       ...(op === 'reference-to-video' ? ['references' as const] : []),
+    ];
+  }
+  if (upstream === 'kwaivgi/kling-v4.5-preview') {
+    return [
+      'prompt',
+      'resolution',
+      'duration',
+      'aspectRatio',
+      'audio',
+      'count',
+      'outputFormat',
+      ...(op === 'image-to-video' ? ['firstFrame' as const, 'lastFrame' as const] : []),
     ];
   }
   if (upstream === 'kwaivgi/kling-v4.0') {
@@ -672,6 +685,73 @@ export function replicateExtendedInput(
             }
           : {}),
       },
+    };
+  }
+
+  // Video 2a: Kling 4.5 Preview
+  if (upstream === 'kwaivgi/kling-v4.5-preview') {
+    if (op !== 'text-to-video' && op !== 'image-to-video') {
+      return {
+        error: 'Replicate kwaivgi/kling-v4.5-preview supports text-to-video and image-to-video.',
+      };
+    }
+    if (args.audio === false)
+      return { error: 'Kling 4.5 Preview native audio is always on and cannot be disabled.' };
+    const res = (args.resolution ?? '1080p').toLowerCase();
+    if (res !== '480p' && res !== '1080p')
+      return { error: 'Replicate Kling 4.5 Preview supports 480p and 1080p.' };
+    if (
+      !Number.isInteger(args.duration) ||
+      numericDuration(input) < 3 ||
+      numericDuration(input) > 45
+    ) {
+      return {
+        error:
+          'Replicate Kling 4.5 Preview requires an integer duration from 3 through 45 seconds.',
+      };
+    }
+    if (!prompt.trim()) {
+      return { error: `Replicate Kling 4.5 Preview ${op} requires a non-empty prompt.` };
+    }
+    let asciiCount = 0;
+    let nonAsciiCount = 0;
+    for (const ch of prompt) {
+      if (ch.codePointAt(0)! <= 0x7f) asciiCount += 1;
+      else nonAsciiCount += 1;
+    }
+    if (asciiCount / 52_000 + nonAsciiCount / 22_000 > 1) {
+      return {
+        error: 'Kling 4.5 Preview prompts must satisfy English/52,000 + non-English/22,000 <= 1.',
+      };
+    }
+    if (op === 'image-to-video') {
+      if (!args.firstFrame) {
+        return { error: 'Replicate Kling 4.5 Preview image-to-video requires firstFrame.' };
+      }
+      if (args.aspectRatio && args.aspectRatio !== 'source') {
+        return {
+          error: 'Replicate Kling 4.5 Preview image-to-video inherits input frame aspect ratio.',
+        };
+      }
+      return {
+        body: {
+          prompt,
+          duration: args.duration,
+          resolution: res,
+          start_image: frameUrl(input, 'first'),
+          ...(args.lastFrame ? { end_image: frameUrl(input, 'last') } : {}),
+        },
+      };
+    }
+    const aspectRatio = args.aspectRatio ?? '16:9';
+    if (!kling4Ratios.has(aspectRatio)) {
+      return {
+        error:
+          'Replicate Kling 4.5 Preview text-to-video supports 16:9, 9:16, 1:1, and 21:9 aspect ratios.',
+      };
+    }
+    return {
+      body: { prompt, duration: args.duration, resolution: res, aspect_ratio: aspectRatio },
     };
   }
 

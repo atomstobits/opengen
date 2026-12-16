@@ -17,6 +17,7 @@ import {
   validatePreviewModels,
 } from '@media-router/catalog';
 import { previewModelSeries as subpathPreviewSeries } from '@media-router/catalog/preview-models';
+import type { PreviewModelSeries } from '@media-router/contracts';
 import { buildPreviewModelAgentPrompt } from '@media-router/docs';
 import {
   isKnownWebRoute,
@@ -34,7 +35,75 @@ import {
 
 const rootDir = resolve(import.meta.dirname, '..');
 
-describe('preview model system and Kling 4.5 Preview', () => {
+const syntheticPreviewSeries: PreviewModelSeries = {
+  id: 'kling/kling-5.0-preview',
+  providerId: 'kling',
+  companyId: 'kling',
+  name: 'Kling 5.0 Preview',
+  badgeLabel: 'Preview · API Coming Soon',
+  status: 'preview',
+  apiAvailability: 'coming-soon',
+  modality: 'video',
+  tagline: 'Synthetic pre-launch showcase entry for verifying preview rendering contracts.',
+  description:
+    'Synthetic pre-launch preview fixture used to verify Markdown twin, agent prompt, SEO metadata, and JSON-LD rendering while no preview-only series are queued.',
+  availabilityNote: 'Official public API endpoints and tariffs have not been published yet.',
+  observedOperations: ['text-to-video', 'image-to-video'],
+  observedCapabilities: [
+    { label: 'Resolutions', value: '480p draft / 1080p final' },
+    { label: 'Duration', value: '3–45 s' },
+  ],
+  featuredCaseSlug: 'draft-upgrade-showcase',
+  categories: [
+    {
+      id: 'draft-workflow',
+      label: 'Draft workflow',
+      description: '480p draft preview to 1080p finalized render.',
+    },
+  ],
+  showcase: [
+    {
+      slug: 'draft-upgrade-showcase',
+      title: 'Draft to 1080p showcase',
+      categoryId: 'draft-workflow',
+      summary: 'Synthetic 480p draft upgraded to 1080p final output.',
+      operation: 'text-to-video',
+      prompt: 'A quiet lantern gliding down a misty canal at twilight.',
+      promptLanguage: 'en',
+      highlights: ['480p draft upgrade', 'Synchronized audio'],
+      durationSec: 10,
+      width: 1440,
+      height: 614,
+      aspectRatioLabel: '21:9',
+      resolutionLabel: '1440×614 (21:9, 1080p source)',
+      fps: 24,
+      hasAudio: true,
+      audioNote: 'Native synchronized ambient audio',
+      shotCountLabel: 'Multi-shot',
+      videoPath: 'previews/kling-5.0/v1/draft-upgrade/video.mp4',
+      posterWebpPath: 'previews/kling-5.0/v1/draft-upgrade/poster.webp',
+      draftVariant: {
+        label: '480p draft',
+        resolutionLabel: '480p',
+        videoPath: 'previews/kling-5.0/v1/draft-upgrade/draft.mp4',
+        posterWebpPath: 'previews/kling-5.0/v1/draft-upgrade/draft.webp',
+        width: 854,
+        height: 480,
+      },
+      creator: {
+        name: '@synthetic-creator',
+        external: true,
+      },
+    },
+  ],
+  relatedSeriesIds: ['kling/kling-4.5', 'kling/kling-4.0'],
+  source: {
+    url: 'https://kling.ai/document-api',
+    checkedAt: '2026-12-15',
+  },
+};
+
+describe('preview model system and Kling 4.5 Preview graduation', () => {
   it('validates cleanly and keeps @media-router/catalog/preview-models free of runtime imports', async () => {
     expect(subpathPreviewSeries).toBe(previewModelSeries);
     expect(validatePreviewModels(modelProviders, modelSeries, catalog.models)).toEqual([]);
@@ -54,28 +123,26 @@ describe('preview model system and Kling 4.5 Preview', () => {
     }
   });
 
-  it('registers kling/kling-4.5 with 12 showcase clips, draft comparison, and mandatory creator attributions', () => {
-    const preview = getPreviewModelSeries('kling/kling-4.5');
-    expect(preview).toBeDefined();
-    expect(preview!.status).toBe('preview');
-    expect(preview!.apiAvailability).toBe('coming-soon');
-    expect(preview!.showcase).toHaveLength(12);
-    expect(preview!.categories).toHaveLength(6);
-    expect(getModelProviderPreviewSeries('kling').map((item) => item.id)).toContain(
-      'kling/kling-4.5',
+  it('graduates kling/kling-4.5 out of previewModelSeries into the live executable catalog', () => {
+    expect(previewModelSeries).toHaveLength(0);
+    expect(getPreviewModelSeries('kling/kling-4.5')).toBeUndefined();
+    expect(getModelProviderPreviewSeries('kling')).toEqual([]);
+
+    const liveSeries = getSeries('kling/kling-4.5');
+    expect(liveSeries).toBeDefined();
+    expect(liveSeries?.modelIds).toEqual(['kling/kling-4.5-preview']);
+    expect(getModel('kling/kling-4.5-preview')?.name).toBe('Kling 4.5 Preview');
+    expect(searchCatalog('kling-4.5').map((model) => model.id)).toContain(
+      'kling/kling-4.5-preview',
     );
 
-    const draftCase = preview!.showcase.find((clip) => clip.slug === 'draft-upgrade-showcase');
-    expect(draftCase?.draftVariant?.resolutionLabel).toBe('480p');
-    expect(draftCase?.creator.name).toBe('@ironstrawinc');
-    expect(draftCase?.creator.external).toBe(true);
-
-    const externalCreators = preview!.showcase
-      .filter((clip) => clip.creator.external)
-      .map((clip) => clip.creator.name);
-    expect(externalCreators).toEqual(
-      expect.arrayContaining(['@ironstrawinc', '清 / Aria', 'Stevie Mac', '希希叔叔 / xixisusu']),
-    );
+    // /kling/kling-4.5 remains a known live series route across Markdown twins and sitemap
+    expect(isKnownWebRoute('/kling/kling-4.5')).toBe(true);
+    expect(isKnownWebRoute('/kling/kling-4.5.md')).toBe(true);
+    const resolved = resolveMarkdownRoute('/kling/kling-4.5.md');
+    expect(resolved?.explicitMd).toBe(true);
+    expect(resolved?.canonicalPath).toBe('/kling/kling-4.5');
+    expect(sitemapPaths()).toContain('/kling/kling-4.5');
 
     expect(
       resolvePreviewMediaUrl(
@@ -85,57 +152,46 @@ describe('preview model system and Kling 4.5 Preview', () => {
     ).toBe('https://media.opengen.dev/previews/kling-4.5/v1/volcano-duel/video.mp4');
   });
 
-  it('keeps preview models strictly excluded from executable catalog models, series, and search', () => {
+  it('keeps any queued preview models excluded from executable catalog models, series, and search', () => {
     for (const preview of previewModelSeries) {
       expect(getModel(preview.id)).toBeUndefined();
       expect(getSeries(preview.id)).toBeUndefined();
       expect(catalog.models.some((model) => model.id === preview.id)).toBe(false);
       expect(catalog.routes.some((route) => route.modelId === preview.id)).toBe(false);
     }
-    expect(searchCatalog('kling-4.5')).toEqual([]);
   });
 
-  it('exposes /kling/kling-4.5 across Markdown twins, SEO metadata, sitemap, and llms.txt', async () => {
-    const preview = getPreviewModelSeries('kling/kling-4.5')!;
+  it('omits empty Preview Models sections from live indices while preserving preview Markdown/SEO helpers', async () => {
     const klingProvider = getModelProvider('kling')!;
 
-    expect(isKnownWebRoute('/kling/kling-4.5')).toBe(true);
-    expect(isKnownWebRoute('/kling/kling-4.5.md')).toBe(true);
+    const modelsMd = renderModelsCatalogMarkdown('https://opengen.dev');
+    expect(modelsMd).toContain(`## Model Series (${modelSeries.length})`);
+    expect(modelsMd).not.toContain('## Preview Models (');
+    expect(modelsMd).toContain('/kling/kling-4.5.md');
 
-    const resolved = resolveMarkdownRoute('/kling/kling-4.5.md');
-    expect(resolved?.explicitMd).toBe(true);
-    expect(resolved?.canonicalPath).toBe('/kling/kling-4.5');
+    const klingMd = renderProviderMarkdown(klingProvider, 'https://opengen.dev');
+    expect(klingMd).not.toContain('## Preview Models (');
+    expect(klingMd).toContain('/kling/kling-4.5.md');
 
-    const md = renderPreviewSeriesMarkdown(preview, 'https://opengen.dev');
-    const agentPrompt = buildPreviewModelAgentPrompt(preview, 'https://opengen.dev');
+    const llmsTxt = await (await getLlmsTxt()).text();
+    expect(llmsTxt).not.toContain('## Preview models (API coming soon)');
+    expect(llmsTxt).toContain('/kling/kling-4.5.md');
+
+    // Preview rendering, agent prompt, SEO metadata, and JSON-LD remain covered via synthetic fixture
+    const md = renderPreviewSeriesMarkdown(syntheticPreviewSeries, 'https://opengen.dev');
+    const agentPrompt = buildPreviewModelAgentPrompt(syntheticPreviewSeries, 'https://opengen.dev');
     expect(agentPrompt).toContain('POST /v1/generations');
     expect(agentPrompt).not.toContain('POST /v1/generate`');
     expect(md).toContain(agentPrompt);
     expect(md).toContain('Preview only — API coming soon');
     expect(md).toContain('TBA (not announced)');
     expect(md).toContain('1440×614 (21:9, 1080p source)');
-    expect(md).toContain('Stevie Mac');
-    expect(md).toContain('@ironstrawinc');
-    expect(md).toContain('kling/kling-4.0');
+    expect(md).toContain('@synthetic-creator');
+    expect(md).toContain('kling/kling-4.5');
 
-    const modelsMd = renderModelsCatalogMarkdown('https://opengen.dev');
-    expect(modelsMd).toContain(`## Model Series (${modelSeries.length})`);
-    expect(modelsMd).toContain(`## Preview Models (${previewModelSeries.length})`);
-    expect(modelsMd).toContain('/kling/kling-4.5.md');
-
-    const klingMd = renderProviderMarkdown(klingProvider, 'https://opengen.dev');
-    expect(klingMd).toContain('## Preview Models (1)');
-    expect(klingMd).toContain('/kling/kling-4.5.md');
-
-    const llmsTxt = await (await getLlmsTxt()).text();
-    expect(llmsTxt).toContain('## Preview models (API coming soon)');
-    expect(llmsTxt).toContain('/kling/kling-4.5.md');
-
-    expect(sitemapPaths()).toContain('/kling/kling-4.5');
-
-    const meta = previewSeriesMetadata(preview, klingProvider);
-    expect(String(meta.title)).toContain('Kling 4.5 Preview');
-    const jsonLd = previewSeriesStructuredData(preview, klingProvider);
+    const meta = previewSeriesMetadata(syntheticPreviewSeries, klingProvider);
+    expect(String(meta.title)).toContain('Kling 5.0 Preview');
+    const jsonLd = previewSeriesStructuredData(syntheticPreviewSeries, klingProvider);
     expect(JSON.stringify(jsonLd)).not.toContain('"Offer"');
   });
 });

@@ -329,6 +329,20 @@ const xaiVideoEndpoints = new Map<
     { operation: 'video-extend', minDuration: 2, maxDuration: 10 },
   ],
 ]);
+const kling45Endpoints = new Map<string, 'text-to-video' | 'image-to-video'>([
+  ['kling/v4.5-preview/text-to-video', 'text-to-video'],
+  ['kling/v4.5-preview/image-to-video', 'image-to-video'],
+]);
+const kling45Ratios = new Set(['auto', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16']);
+function kling45PromptExceedsLimit(prompt: string): boolean {
+  let asciiCount = 0;
+  let nonAsciiCount = 0;
+  for (const ch of prompt) {
+    if (ch.codePointAt(0)! <= 0x7f) asciiCount += 1;
+    else nonAsciiCount += 1;
+  }
+  return asciiCount / 52_000 + nonAsciiCount / 22_000 > 1;
+}
 const klingEndpoints = new Map<
   string,
   {
@@ -505,6 +519,21 @@ export function createFalAdapter(
           ? ['sourceVideo' as const]
           : []),
       ];
+    const kling45Op = kling45Endpoints.get(model);
+    if (kling45Op) {
+      return [
+        'prompt',
+        'resolution',
+        'duration',
+        'aspectRatio',
+        'audio',
+        'draft',
+        'draftJobId',
+        'count',
+        'outputFormat',
+        ...(kling45Op === 'image-to-video' ? (['firstFrame', 'lastFrame'] as const) : []),
+      ];
+    }
     const kling = klingEndpoints.get(model);
     if (kling) {
       const base: (keyof GenerationArguments)[] = [
@@ -849,6 +878,62 @@ export function createFalAdapter(
         if (referenceTypeIssue(context.input, ['image']) || refs.length < 1 || refs.length > 7)
           return 'Fal Grok Imagine Video reference-to-video requires 1–7 image references.';
       }
+      return null;
+    }
+    const kling45Op = kling45Endpoints.get(model);
+    if (kling45Op) {
+      if (operation !== kling45Op)
+        return 'The chosen fal Kling 4.5 Preview endpoint does not implement this operation.';
+      if (args.draftJobId) {
+        if (args.draft) return 'Cannot combine draft and draftJobId.';
+        if (args.resolution !== undefined && args.resolution.toLowerCase() !== '1080p')
+          return 'Draft finalization outputs 1080p only.';
+        for (const field of [
+          'duration',
+          'aspectRatio',
+          'audio',
+          'firstFrame',
+          'lastFrame',
+          'references',
+          'sourceVideo',
+        ] as const) {
+          if (args[field] !== undefined) {
+            return `Draft finalization inherits ${field} from the source draft and only configures resolution (1080p).`;
+          }
+        }
+        return null;
+      }
+      if (args.audio === false)
+        return 'Kling 4.5 Preview native audio is always on and cannot be disabled.';
+      const res = (args.resolution ?? '1080p').toLowerCase();
+      if (res !== '480p' && res !== '1080p')
+        return 'fal Kling 4.5 Preview supports 480p and 1080p resolution.';
+      if (args.draft && res !== '480p')
+        return 'Kling 4.5 Preview draft mode requires 480p resolution.';
+      if (
+        args.duration !== undefined &&
+        args.duration !== 'auto' &&
+        (!Number.isInteger(numericDuration(context.input)) ||
+          numericDuration(context.input) < 3 ||
+          numericDuration(context.input) > 45)
+      ) {
+        return 'fal Kling 4.5 Preview requires an integer duration from 3 through 45 seconds or auto.';
+      }
+      if (args.prompt && kling45PromptExceedsLimit(args.prompt))
+        return 'Kling 4.5 Preview prompts must satisfy English/52,000 + non-English/22,000 <= 1.';
+      if (operation === 'text-to-video') {
+        if (!(args.prompt ?? '').trim())
+          return 'fal Kling 4.5 Preview text-to-video requires a prompt.';
+        if (args.firstFrame || args.lastFrame || args.references?.length)
+          return 'Text-to-video does not accept media inputs.';
+        if (args.aspectRatio && !kling45Ratios.has(args.aspectRatio))
+          return 'Unsupported fal Kling 4.5 Preview aspect ratio.';
+        return null;
+      }
+      if (!args.firstFrame && !args.lastFrame)
+        return 'fal Kling 4.5 Preview image-to-video requires firstFrame, lastFrame, or both.';
+      if (args.aspectRatio && args.aspectRatio !== 'source')
+        return 'fal Kling 4.5 Preview image-to-video preserves source aspect ratio.';
       return null;
     }
     const kling = klingEndpoints.get(model);
@@ -1309,6 +1394,7 @@ export function createFalAdapter(
     wanEndpoints.has(endpoint) ||
     geminiOmniEndpoints.has(endpoint) ||
     xaiVideoEndpoints.has(endpoint) ||
+    kling45Endpoints.has(endpoint) ||
     klingEndpoints.has(endpoint) ||
     fluxVideoEndpoints.has(endpoint) ||
     happyHorseEndpoints.has(endpoint) ||
@@ -1358,6 +1444,7 @@ export function createFalAdapter(
       const wanOp = wanEndpoints.get(model);
       const omni = geminiOmniEndpoints.get(model);
       const xaiSpec = xaiVideoEndpoints.get(model);
+      const kling45Op = kling45Endpoints.get(model);
       const kling = klingEndpoints.get(model);
       const fluxVideo = fluxVideoEndpoints.get(model);
       const happyHorseOp = happyHorseEndpoints.get(model);
@@ -1530,6 +1617,38 @@ export function createFalAdapter(
                     ? { reference_image_urls: referenceUrls(context.input, 'image') }
                     : {}),
                 };
+      } else if (kling45Op) {
+        if (args.draftJobId) {
+          if (!context.previousUpstreamId) {
+            throw new SubmissionRejected(
+              'Draft finalization requires an owned completed draft job with a provider draft ID.',
+            );
+          }
+          payload = {
+            draft_id: context.previousUpstreamId,
+          };
+        } else {
+          const duration =
+            args.duration === undefined || args.duration === 'auto' ? null : args.duration;
+          const res = (args.resolution ?? '1080p').toLowerCase();
+          payload =
+            operation === 'text-to-video'
+              ? {
+                  prompt: args.prompt,
+                  resolution: res,
+                  duration,
+                  aspect_ratio: args.aspectRatio ?? '16:9',
+                  enable_safety_checker: true,
+                }
+              : {
+                  ...(args.prompt?.trim() ? { prompt: args.prompt } : {}),
+                  ...(args.firstFrame ? { start_image_url: frameUrl(context.input, 'first') } : {}),
+                  ...(args.lastFrame ? { end_image_url: frameUrl(context.input, 'last') } : {}),
+                  resolution: res,
+                  duration,
+                  enable_safety_checker: true,
+                };
+        }
       } else if (kling) {
         const mappedElements = mapKlingElements(args.elements);
         if ('error' in mappedElements) throw new SubmissionRejected(mappedElements.error);
@@ -1695,7 +1814,9 @@ export function createFalAdapter(
       const submitUrl =
         seedance && args.draftJobId
           ? 'https://queue.fal.run/bytedance/seedance-2.5/draft/complete'
-          : `https://queue.fal.run/${model}`;
+          : kling45Op && args.draftJobId
+            ? 'https://queue.fal.run/kling/v4.5-preview/draft-to-video'
+            : `https://queue.fal.run/${model}`;
       const body = await submitProviderJson(
         request,
         'fal',
@@ -1921,9 +2042,13 @@ export function createFalAdapter(
         true,
       );
       const seedancePoll = seedanceEndpoints.get(upstreamModel);
+      const isKling45DraftPoll =
+        kling45Endpoints.has(upstreamModel) &&
+        !context.input.input.draftJobId &&
+        (context.input.input.draft === true ||
+          context.input.input.resolution?.toLowerCase() === '480p');
       const providerDraftId =
-        seedancePoll?.draft &&
-        context.input.input.draft === true &&
+        ((seedancePoll?.draft && context.input.input.draft === true) || isKling45DraftPoll) &&
         typeof output.draft_id === 'string' &&
         output.draft_id.trim().length > 0 &&
         output.draft_id.trim().length <= 8192

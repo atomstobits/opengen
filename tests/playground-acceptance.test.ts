@@ -401,7 +401,7 @@ describe('Black-box acceptance: R1 smart-routing, schema parity, TTS, Wan 3.0 & 
         ).toBe(true);
       }
     }
-    expect(activeVideoDurationPairs).toBe(85);
+    expect(activeVideoDurationPairs).toBe(87);
 
     let textOnlyAspectPairs = 0;
     for (const modelId of generationModelIds) {
@@ -416,7 +416,7 @@ describe('Black-box acceptance: R1 smart-routing, schema parity, TTS, Wan 3.0 & 
         expect(field?.choices).not.toContain('source');
       }
     }
-    expect(textOnlyAspectPairs).toBe(54);
+    expect(textOnlyAspectPairs).toBe(55);
   });
 
   it('derives promptExpansion from effective schemas, renders Native audio included pill, and promotes TTS controls', () => {
@@ -1056,8 +1056,8 @@ describe('Black-box acceptance: R3 Cost/Savings Pill, Compare Cheapest vs. Faste
     );
   });
 
-  it('covers 73/73 models in starter examples with zero fabricated preview files and <= $25 budget cap', async () => {
-    expect(catalog.models).toHaveLength(73);
+  it('covers 74/74 models in starter examples with zero fabricated preview files and <= $25 budget cap', async () => {
+    expect(catalog.models).toHaveLength(74);
 
     // Every catalog model resolves via getPlaygroundExample and passes parseGenerationRequest
     for (const model of catalog.models) {

@@ -80,9 +80,9 @@ function primaryOperationForModel(modelId: string): Operation {
   return 'text-to-image';
 }
 
-describe('73-model starter examples coverage & asset verification', () => {
-  it('covers 100% of all 73 catalog models via getPlaygroundExample', () => {
-    expect(catalog.models).toHaveLength(73);
+describe('74-model starter examples coverage & asset verification', () => {
+  it('covers 100% of all 74 catalog models via getPlaygroundExample', () => {
+    expect(catalog.models).toHaveLength(74);
     for (const model of catalog.models) {
       const op = primaryOperationForModel(model.id);
       const example = getPlaygroundExample(model.id, op);
@@ -96,6 +96,9 @@ describe('73-model starter examples coverage & asset verification', () => {
     }
     for (const op of ['text-to-image', 'image-edit'] as const) {
       expect(getPlaygroundExample('kling/kling-image-4.0', op)).toBeDefined();
+    }
+    for (const op of ['text-to-video', 'image-to-video'] as const) {
+      expect(getPlaygroundExample('kling/kling-4.5-preview', op)).toBeDefined();
     }
     expect(getPlaygroundExample('google/nano-banana-3', 'text-to-image')?.result?.src).toBe(
       '/playground-examples/nano-banana-3-astrolabe.webp',

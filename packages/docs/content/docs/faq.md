@@ -70,6 +70,6 @@ Through the unified `POST /v1/assets` endpoint, single-step `multipart/form-data
 
 Standalone third-party SDK distribution and language-specific framework adapters are deferred. Instead, OpenGen maintains an authoritative OpenAPI `3.1.0` contract (`GET /openapi.json`), raw HTTP examples using standard `curl`, `fetch`, and Python `httpx`, Streamable HTTP MCP servers (`/mcp` and `/mcp/readonly`), and a published zero-dependency portable CLI ([`@opengen-dev/cli`](https://www.npmjs.com/package/@opengen-dev/cli) on npm).
 
-## Are all 238 routes in the catalog live-verified on opengen.dev?
+## Are all 243 routes in the catalog live-verified on opengen.dev?
 
-No. OpenGen explicitly distinguishes `live-verified` routes (`38` routes across `13` providers carrying scoped `liveVerification` operation, resolution, duration, and date metadata) from `documented` routes (`200` catalog routes documented from primary provider sources across `12` providers). Always inspect `route.status`, `route.liveVerification`, and `POST /v1/pricing/estimate` (`selectedRouteId`, `candidates[].executable`, and `workspaceEligibility`) before submitting paid traffic on a route.
+No. OpenGen explicitly distinguishes `live-verified` routes (`38` routes across `13` providers carrying scoped `liveVerification` operation, resolution, duration, and date metadata) from `documented` routes (`205` catalog routes documented from primary provider sources across `12` providers). Always inspect `route.status`, `route.liveVerification`, and `POST /v1/pricing/estimate` (`selectedRouteId`, `candidates[].executable`, and `workspaceEligibility`) before submitting paid traffic on a route.

@@ -828,17 +828,19 @@ export function PlaygroundResult({
     if (!job) return;
     const finalRequest = buildSeedanceDraftFinalizationRequest(job, catalog);
     if (!finalRequest) return;
+    const draftModelName =
+      job.input.modelId === 'kling/kling-4.5-preview' ? 'Kling 4.5 Preview' : 'Seedance 2.5';
     if (onDraftFinalize) {
       onDraftFinalize(finalRequest);
     } else if (onChainAction) {
       onChainAction(
         finalRequest,
-        `Finalizing Seedance 2.5 draft ${job.id}.`,
+        `Finalizing ${draftModelName} draft ${job.id}.`,
         { assetKey: '', expiresAt: null },
         finalRequest.modelId,
       );
     } else if (onReuse) {
-      onReuse(finalRequest, 0, `Finalizing Seedance 2.5 draft ${job.id}.`, {
+      onReuse(finalRequest, 0, `Finalizing ${draftModelName} draft ${job.id}.`, {
         assetKey: '',
         expiresAt: null,
       });

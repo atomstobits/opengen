@@ -1879,13 +1879,15 @@ export function extractKlingPricing(
   imageMarkdown = '',
 ): Record<string, Record<string, number>> {
   const result: Record<string, Record<string, number>> = {
+    'kling/kling-4.5-preview': {},
     'kling/kling-4.0': {},
     'kling/kling-4.0-flash': {},
     'kling/kling-image-4.0': {},
   };
   const parseUsdMicros = (cell: string | undefined): number | null => {
     if (!cell) return null;
-    const m = cell.match(/\$(\d+(?:\.\d+)?)/);
+    const cleaned = cell.replace(/~~[^~]*~~/g, '');
+    const m = cleaned.match(/\$(\d+(?:\.\d+)?)/);
     return m?.[1] ? usdToMicros(Number(m[1])) : null;
   };
   const parseHeaderTierColumns = (headerCells: readonly string[]): Map<number, string> => {
@@ -1928,11 +1930,13 @@ export function extractKlingPricing(
     if (cells.length < 5) continue;
     const descCol = cells[1] ?? '';
     if (!/^No Input Video/i.test(descCol)) continue;
-    const targetModelId = /^Kling 4\.0$/i.test(modelCol)
-      ? 'kling/kling-4.0'
-      : /^Kling 4\.0 Flash$/i.test(modelCol)
-        ? 'kling/kling-4.0-flash'
-        : null;
+    const targetModelId = /^Kling 4\.5 Preview$/i.test(modelCol)
+      ? 'kling/kling-4.5-preview'
+      : /^Kling 4\.0$/i.test(modelCol)
+        ? 'kling/kling-4.0'
+        : /^Kling 4\.0 Flash$/i.test(modelCol)
+          ? 'kling/kling-4.0-flash'
+          : null;
     if (!targetModelId) continue;
 
     if (headerTierColumns !== null) {
@@ -1957,7 +1961,11 @@ export function extractKlingPricing(
       if (usdMatches[2] !== null && usdMatches[2] !== undefined) {
         result['kling/kling-4.0']!['4k'] = usdMatches[2];
       }
-    } else if (usdMatches[0] !== null && usdMatches[0] !== undefined) {
+    } else if (
+      targetModelId === 'kling/kling-4.0-flash' &&
+      usdMatches[0] !== null &&
+      usdMatches[0] !== undefined
+    ) {
       result['kling/kling-4.0-flash']!['720p'] = usdMatches[0];
     }
   }

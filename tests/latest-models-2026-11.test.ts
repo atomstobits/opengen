@@ -55,11 +55,11 @@ function ctx(routeKey: string, operation: Operation, input: GenerationArguments)
 }
 
 describe('November 2026 frontier models & provider routes', () => {
-  it('catalogs 73 exact variants, 13 providers, 23 deployments and 238 unified documented/live routes without merging derivatives', () => {
-    expect(catalog.models).toHaveLength(73);
+  it('catalogs 74 exact variants, 13 providers, 23 deployments and 243 unified documented/live routes without merging derivatives', () => {
+    expect(catalog.models).toHaveLength(74);
     expect(catalog.providers).toHaveLength(13);
     expect(catalog.deployments).toHaveLength(23);
-    expect(catalog.routes).toHaveLength(238);
+    expect(catalog.routes).toHaveLength(243);
 
     for (const distinctPair of [
       ['bytedance/seedance-2.5', 'bytedance/seedance-2.5-flash'],
@@ -69,6 +69,7 @@ describe('November 2026 frontier models & provider routes', () => {
       ['google/nano-banana-pro', 'google/nano-banana-2'],
       ['google/nano-banana-2', 'google/nano-banana-2-lite'],
       ['minimax/h3-image', 'minimax/h3-image-highspeed'],
+      ['kling/kling-4.5-preview', 'kling/kling-4.0'],
       ['kling/kling-4.0', 'kling/kling-4.0-flash'],
       ['bfl/flux-3-video', 'fal/flux-3-max-video'],
       ['bfl/flux-3-image', 'bfl/flux-3-klein'],

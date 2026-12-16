@@ -513,6 +513,105 @@ function klingManagedQuote(
     );
   }
 
+  if (route.modelId === 'kling/kling-4.5-preview') {
+    if (
+      route.adapter !== 'kling' &&
+      route.adapter !== 'fal' &&
+      route.adapter !== 'pika' &&
+      route.adapter !== 'runway' &&
+      route.adapter !== 'replicate'
+    ) {
+      return null;
+    }
+    if (input.operation !== 'text-to-video' && input.operation !== 'image-to-video') return null;
+    const args = input.input;
+    const count = args.count ?? 1;
+    if (!Number.isInteger(count) || count !== 1) return null;
+
+    if (args.draftJobId) {
+      if (route.adapter === 'replicate' || args.draft) return null;
+      if (args.resolution && args.resolution.toLowerCase() !== '1080p') return null;
+      const rawDraftOut = options?.inputMedia?.draftOutputDurationSeconds;
+      const hasKnownDuration =
+        typeof rawDraftOut === 'number' && Number.isFinite(rawDraftOut) && rawDraftOut > 0;
+      if (route.adapter === 'runway') {
+        const runwaySeconds = hasKnownDuration ? Math.min(45, Math.max(3, rawDraftOut)) : 45;
+        const credits = Math.max(74, Math.ceil(24.6 * runwaySeconds));
+        return makeEstimate(
+          route,
+          input,
+          safeIntegerMicros(credits * 10_000),
+          hasKnownDuration
+            ? `Published Runway Kling 4.5 Preview 1080p draft-enhancement tariff (${credits} credits = $${(credits / 100).toFixed(2)} for ${runwaySeconds}s inherited from draft, 74-credit minimum).`
+            : `Bounded Runway Kling 4.5 Preview 1080p draft-enhancement reservation (${credits} credits = $${(credits / 100).toFixed(2)} covering up to 45s at 24.6 credits/s, rounded up); settled at actual draft duration.`,
+        );
+      }
+      const seconds = hasKnownDuration ? Math.min(45, Math.max(3, Math.ceil(rawDraftOut))) : 45;
+      const totalMicros = 197_000 * seconds;
+      return makeEstimate(
+        route,
+        input,
+        safeIntegerMicros(totalMicros),
+        hasKnownDuration
+          ? `Published ${route.adapter === 'kling' ? 'Kling AI' : route.adapter} Kling 4.5 Preview 1080p draft-to-video tariff (${seconds}s inherited from draft at $0.197/s).`
+          : `Bounded ${route.adapter === 'kling' ? 'Kling AI' : route.adapter} Kling 4.5 Preview 1080p draft-to-video reservation (up to 45s at $0.197/s); settled against actual draft duration and unused credit is released.`,
+      );
+    }
+
+    const res = (args.resolution ?? '1080p').toLowerCase();
+    if (res !== '480p' && res !== '1080p') return null;
+    if (args.draft) {
+      if (route.adapter === 'replicate' || res !== '480p') return null;
+    }
+
+    const allowAuto =
+      route.adapter === 'kling' || route.adapter === 'fal' || route.adapter === 'runway';
+    let seconds: number;
+    let runwaySeconds: number;
+    let bounded = false;
+    if (typeof args.duration === 'number') {
+      if (!Number.isInteger(args.duration) || args.duration < 3 || args.duration > 45) return null;
+      seconds = args.duration;
+      runwaySeconds = args.duration;
+    } else if (allowAuto && (args.duration === 'auto' || args.duration === undefined)) {
+      const rawDelivered = options?.inputMedia?.deliveredOutputDurationSeconds;
+      if (typeof rawDelivered === 'number' && Number.isFinite(rawDelivered) && rawDelivered > 0) {
+        runwaySeconds = Math.min(45, Math.max(3, rawDelivered));
+        seconds = Math.min(45, Math.max(3, Math.ceil(rawDelivered)));
+      } else {
+        seconds = 45;
+        runwaySeconds = 45;
+        bounded = true;
+      }
+    } else {
+      return null;
+    }
+
+    if (route.adapter === 'runway') {
+      const rateCredits = res === '480p' ? 6.6 : 24.6;
+      const minCredits = res === '480p' ? 20 : 74;
+      const credits = Math.max(minCredits, Math.ceil(rateCredits * runwaySeconds));
+      return makeEstimate(
+        route,
+        input,
+        safeIntegerMicros(credits * 10_000),
+        bounded
+          ? `Bounded Runway Kling 4.5 Preview auto-duration reservation (${credits} credits = $${(credits / 100).toFixed(2)} covering up to 45s at ${res}, ${rateCredits} credits/s rounded up); settled on actual delivered output length.`
+          : `Published Runway Kling 4.5 Preview tariff (${credits} credits = $${(credits / 100).toFixed(2)} for ${runwaySeconds}s at ${res}, ${minCredits}-credit minimum).`,
+      );
+    }
+
+    const unitRate = res === '480p' ? 49_000 : 197_000;
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(unitRate * seconds),
+      bounded
+        ? `Bounded Kling 4.5 Preview auto-duration reservation (up to 45s at ${res}, $${(unitRate / 1_000_000).toFixed(3)}/s); settled against actual output duration and unused credit is released.`
+        : `Published Kling 4.5 Preview tariff (${seconds}s at ${res}${args.draft ? ', Draft Mode' : ''}).`,
+    );
+  }
+
   if (
     route.adapter !== 'kling' &&
     !(route.adapter === 'fal' && route.modelId.startsWith('kling/kling-4.0')) &&

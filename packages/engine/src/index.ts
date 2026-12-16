@@ -618,6 +618,18 @@ interface JobRow {
   cancellation_requested_at?: Date | null;
 }
 
+const KLING45_DRAFT_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+
+function isKling45DraftExpired(
+  row: Pick<JobRow, 'completed_at' | 'updated_at' | 'created_at'>,
+  nowMs: number = Date.now(),
+): boolean {
+  const raw = row.completed_at ?? row.updated_at ?? row.created_at;
+  if (!raw) return false;
+  const completedMs = raw instanceof Date ? raw.getTime() : Date.parse(String(raw));
+  return Number.isFinite(completedMs) && nowMs - completedMs > KLING45_DRAFT_TTL_MS;
+}
+
 type ExecutionScopeJob = Pick<JobRow, 'id' | 'workspace_id' | 'request_hash' | 'input'> & {
   route_snapshot: Pick<Route, 'id' | 'modelId' | 'deploymentId'>;
 };
@@ -2186,19 +2198,41 @@ export class Engine {
       return [];
     const firstFrameVerified = await this.qualificationFrameMatches(workspaceId, scopeInput);
     let previousUpstreamId: string | undefined;
+    let draftPinnedRouteId: string | undefined;
     if (input.previousJobId) {
       previousUpstreamId =
         (await this.internalJob(workspaceId, input.previousJobId))?.upstreamId ?? undefined;
     } else if (input.input.draftJobId) {
       const previousDraft = await this.privateJobRow(workspaceId, input.input.draftJobId);
+      const validSeedanceDraft =
+        previousDraft?.input.modelId === 'bytedance/seedance-2.5' &&
+        previousDraft.input.input.draft === true;
+      const validKling45Draft =
+        previousDraft?.input.modelId === 'kling/kling-4.5-preview' &&
+        !previousDraft.input.input.draftJobId &&
+        (previousDraft.input.input.draft === true ||
+          previousDraft.input.input.resolution?.toLowerCase() === '480p');
+      const billingMatches =
+        Boolean(previousDraft) &&
+        (previousDraft!.input.billing ?? 'managed') === (input.billing ?? 'managed');
+      const draftNotExpired =
+        !previousDraft || !validKling45Draft || !isKling45DraftExpired(previousDraft);
       if (
         previousDraft &&
         previousDraft.status === 'succeeded' &&
-        previousDraft.input.modelId === 'bytedance/seedance-2.5' &&
-        previousDraft.input.input.draft === true &&
+        previousDraft.input.modelId === input.modelId &&
+        (validSeedanceDraft || validKling45Draft) &&
+        billingMatches &&
+        draftNotExpired &&
         previousDraft.provider_draft_id
       ) {
         previousUpstreamId = previousDraft.provider_draft_id;
+        draftPinnedRouteId =
+          resolveCatalogRoute(this.catalog, previousDraft.route_snapshot.id)?.route.id ??
+          previousDraft.route_snapshot.id;
+        if (input.routeId && input.routeId !== draftPinnedRouteId) {
+          return [];
+        }
       }
     }
     const ids = new Set(
@@ -2212,7 +2246,9 @@ export class Engine {
             firstFrameVerified,
           ),
     );
-    if (input.billing !== 'byok') return [...ids];
+    if (input.billing !== 'byok') {
+      return draftPinnedRouteId ? [...ids].filter((id) => id === draftPinnedRouteId) : [...ids];
+    }
     const deployments = this.catalog.deployments.filter((deployment) =>
       this.catalog.routes.some(
         (route) => route.modelId === input.modelId && route.deploymentId === deployment.id,
@@ -2235,7 +2271,7 @@ export class Engine {
           ids.add(id);
       }
     }
-    return [...ids];
+    return draftPinnedRouteId ? [...ids].filter((id) => id === draftPinnedRouteId) : [...ids];
   }
 
   async resolveInput(
@@ -2301,19 +2337,40 @@ export class Engine {
           'invalid_continuation',
           'Draft finalization requires a completed generation in this workspace with a provider draft ID.',
         );
-      if (
-        input.modelId !== 'bytedance/seedance-2.5' ||
-        previous.input.modelId !== 'bytedance/seedance-2.5' ||
-        previous.input.input.draft !== true
-      )
+      const validSeedanceDraft =
+        input.modelId === 'bytedance/seedance-2.5' &&
+        previous.input.modelId === 'bytedance/seedance-2.5' &&
+        previous.input.input.draft === true;
+      const validKling45Draft =
+        input.modelId === 'kling/kling-4.5-preview' &&
+        previous.input.modelId === 'kling/kling-4.5-preview' &&
+        !previous.input.input.draftJobId &&
+        (previous.input.input.draft === true ||
+          previous.input.input.resolution?.toLowerCase() === '480p');
+      if (!validSeedanceDraft && !validKling45Draft)
         throw new EngineError(
           'invalid_continuation',
-          'Draft finalization is only supported for completed bytedance/seedance-2.5 draft jobs.',
+          'Draft finalization is only supported for completed bytedance/seedance-2.5 or kling/kling-4.5-preview 480p draft jobs of the same model.',
+        );
+      if ((previous.input.billing ?? 'managed') !== (input.billing ?? 'managed'))
+        throw new EngineError(
+          'invalid_continuation',
+          'Draft finalization must use the same billing mode and provider account as the source draft.',
+        );
+      if (!options.forDispatch && validKling45Draft && isKling45DraftExpired(previous))
+        throw new EngineError(
+          'invalid_continuation',
+          'Kling 4.5 Preview drafts expire after 14 days and can no longer be finalized.',
         );
       if (input.operation !== previous.input.operation)
         throw new EngineError(
           'invalid_continuation',
           'Draft finalization must use the same operation as the source draft.',
+        );
+      if (input.modelId === 'kling/kling-4.5-preview' && input.input.prompt !== undefined)
+        throw new EngineError(
+          'invalid_continuation',
+          'Kling 4.5 Preview draft finalization reuses the source draft and does not accept a new prompt.',
         );
       const immutableDraftFields = [
         'duration',
@@ -2330,7 +2387,9 @@ export class Engine {
         if (input.input[field] !== undefined) {
           throw new EngineError(
             'invalid_continuation',
-            `Draft finalization inherits ${field} from the source draft and only configures resolution (1080p) and codec.`,
+            input.modelId === 'kling/kling-4.5-preview'
+              ? `Draft finalization inherits ${field} from the source draft and only configures resolution (1080p) and watermark.`
+              : `Draft finalization inherits ${field} from the source draft and only configures resolution (1080p) and codec.`,
           );
         }
       }
@@ -2629,13 +2688,18 @@ export class Engine {
       }
       return {};
     }
-    if (
-      !draftRow ||
-      draftRow.input.modelId !== 'bytedance/seedance-2.5' ||
-      draftRow.input.input.draft !== true
-    ) {
+    const isSeedanceDraftRow =
+      draftRow?.input.modelId === 'bytedance/seedance-2.5' && draftRow.input.input.draft === true;
+    const isKling45DraftRow =
+      draftRow?.input.modelId === 'kling/kling-4.5-preview' &&
+      !draftRow.input.input.draftJobId &&
+      (draftRow.input.input.draft === true ||
+        draftRow.input.input.resolution?.toLowerCase() === '480p');
+    if (!draftRow || (!isSeedanceDraftRow && !isKling45DraftRow)) {
       return {};
     }
+    const minDraftSeconds = isKling45DraftRow ? 3 : 4;
+    const maxDraftSeconds = isKling45DraftRow ? 45 : 30;
 
     const draftArgs = draftRow.input.input;
     const videoRefCount = (draftArgs.references ?? []).filter((ref) => ref.type === 'video').length;
@@ -2695,11 +2759,15 @@ export class Engine {
     if (
       typeof draftArgs.duration === 'number' &&
       Number.isInteger(draftArgs.duration) &&
-      draftArgs.duration >= 4 &&
-      draftArgs.duration <= 30
+      draftArgs.duration >= minDraftSeconds &&
+      draftArgs.duration <= maxDraftSeconds
     ) {
       draftOutputDurationSeconds = draftArgs.duration;
     } else if (options.allowOutputDurationProbe) {
+      const normalizeProbedDuration = (seconds: number): number =>
+        isKling45DraftRow
+          ? Math.min(maxDraftSeconds, Math.max(minDraftSeconds, seconds))
+          : Math.min(maxDraftSeconds, Math.max(minDraftSeconds, Math.ceil(seconds)));
       if (options.finalizedRow) {
         const finalizedHints = await this.resolveDeliveredVideoHints(
           queryable,
@@ -2707,10 +2775,7 @@ export class Engine {
           { useSavepoint: options.useSavepoint },
         );
         if (finalizedHints.durationSeconds !== undefined) {
-          draftOutputDurationSeconds = Math.min(
-            30,
-            Math.max(4, Math.ceil(finalizedHints.durationSeconds)),
-          );
+          draftOutputDurationSeconds = normalizeProbedDuration(finalizedHints.durationSeconds);
         }
       }
       if (draftOutputDurationSeconds === undefined) {
@@ -2718,10 +2783,7 @@ export class Engine {
           useSavepoint: options.useSavepoint,
         });
         if (draftHints.durationSeconds !== undefined) {
-          draftOutputDurationSeconds = Math.min(
-            30,
-            Math.max(4, Math.ceil(draftHints.durationSeconds)),
-          );
+          draftOutputDurationSeconds = normalizeProbedDuration(draftHints.durationSeconds);
         }
       }
       if (
@@ -2894,6 +2956,30 @@ export class Engine {
         );
       } else {
         throw error;
+      }
+    }
+
+    if (effectiveInput.input.draftJobId) {
+      const previousDraft = await this.privateJobRow(
+        principal.workspaceId,
+        effectiveInput.input.draftJobId,
+      );
+      if (
+        previousDraft &&
+        previousDraft.status === 'succeeded' &&
+        previousDraft.input.modelId === effectiveInput.modelId &&
+        previousDraft.provider_draft_id
+      ) {
+        const previousRouteId =
+          resolveCatalogRoute(this.catalog, previousDraft.route_snapshot.id)?.route.id ??
+          previousDraft.route_snapshot.id;
+        if (effectiveInput.routeId && effectiveInput.routeId !== previousRouteId) {
+          throw new EngineError(
+            'continuation_route_mismatch',
+            'Finalize on the original deployment; cross-provider draft finalization is not supported.',
+          );
+        }
+        effectiveInput = { ...effectiveInput, routeId: previousRouteId };
       }
     }
 
@@ -3607,14 +3693,29 @@ export class Engine {
             webhookEvents ? JSON.stringify(webhookEvents) : null,
           ],
         );
-    for (const { deployment: frozenDeployment } of fallbackRoutes)
-      await this.attemptCredentials.freezeAdmission(client, {
+    for (const { deployment: frozenDeployment } of fallbackRoutes) {
+      const frozenIdentity = await this.attemptCredentials.freezeAdmission(client, {
         workspaceId,
         jobId: id,
         attempt: 0,
         deployment: frozenDeployment,
         billing: input.billing,
       });
+      if (prepared.input.draftJobId) {
+        const sourceCred = (
+          await client.query<{ identity: string }>(
+            'SELECT identity FROM mr_job_credentials WHERE job_id=$1 AND workspace_id=$2 AND deployment_id=$3',
+            [prepared.input.draftJobId, workspaceId, frozenDeployment.id],
+          )
+        ).rows[0];
+        if (sourceCred && sourceCred.identity !== frozenIdentity) {
+          throw new EngineError(
+            'invalid_continuation',
+            'Draft finalization must use the same provider account credentials that created the source draft.',
+          );
+        }
+      }
+    }
     await enqueueDispatchInTransaction(client, {
       ...dispatches[0]!,
       jobId: id,
@@ -4958,12 +5059,17 @@ export class Engine {
       row.route_snapshot.adapter === 'runway' &&
       (row.route_snapshot.upstreamModelId === 'seedance2_5' ||
         row.route_snapshot.upstreamModelId === 'seedance2_5_flash');
-    if (
-      isRunwaySeedance25 &&
+    const isAutoDurationKling45 =
+      row.input.modelId === 'kling/kling-4.5-preview' &&
       !row.input.input.draftJobId &&
-      (typeof row.input.input.duration !== 'number' ||
-        row.input.operation === 'video-edit' ||
-        row.input.operation === 'video-extend')
+      typeof row.input.input.duration !== 'number';
+    if (
+      (isRunwaySeedance25 &&
+        !row.input.input.draftJobId &&
+        (typeof row.input.input.duration !== 'number' ||
+          row.input.operation === 'video-edit' ||
+          row.input.operation === 'video-extend')) ||
+      isAutoDurationKling45
     ) {
       const deliveredHints = await this.resolveDeliveredVideoHints(client, row, {
         useSavepoint: true,
@@ -6518,11 +6624,20 @@ export class Engine {
             candidate.workspace_id,
             candidate.input.input.draftJobId,
           );
+          const validSeedanceDraft =
+            previousDraft?.input.modelId === 'bytedance/seedance-2.5' &&
+            previousDraft.input.input.draft === true;
+          const validKling45Draft =
+            previousDraft?.input.modelId === 'kling/kling-4.5-preview' &&
+            !previousDraft.input.input.draftJobId &&
+            (previousDraft.input.input.draft === true ||
+              previousDraft.input.input.resolution?.toLowerCase() === '480p');
           if (
             previousDraft &&
             previousDraft.status === 'succeeded' &&
-            previousDraft.input.modelId === 'bytedance/seedance-2.5' &&
-            previousDraft.input.input.draft === true &&
+            previousDraft.input.modelId === candidate.input.modelId &&
+            (validSeedanceDraft || validKling45Draft) &&
+            (!validKling45Draft || !isKling45DraftExpired(previousDraft)) &&
             previousDraft.provider_draft_id
           ) {
             previousUpstreamId = previousDraft.provider_draft_id;

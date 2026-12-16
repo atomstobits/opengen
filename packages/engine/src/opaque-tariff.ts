@@ -338,7 +338,18 @@ export function listedPriceFallbackQuote(
   const isRunwaySeedance25 =
     route.adapter === 'runway' &&
     (route.upstreamModelId === 'seedance2_5' || route.upstreamModelId === 'seedance2_5_flash');
-  if (isRunwaySeedance25 && input.input.draftJobId) {
+  const isKling45Preview = route.modelId === 'kling/kling-4.5-preview';
+  if (isKling45Preview && input.input.draftJobId) {
+    const outSec = options?.inputMedia?.draftOutputDurationSeconds;
+    if (typeof outSec !== 'number' || !Number.isFinite(outSec) || outSec <= 0) {
+      return null;
+    }
+  } else if (isKling45Preview && typeof input.input.duration !== 'number') {
+    const outSec = options?.inputMedia?.deliveredOutputDurationSeconds;
+    if (typeof outSec !== 'number' || !Number.isFinite(outSec) || outSec <= 0) {
+      return null;
+    }
+  } else if (isRunwaySeedance25 && input.input.draftJobId) {
     const outSec = options?.inputMedia?.draftOutputDurationSeconds;
     const inSec = options?.inputMedia?.draftInputVideoSeconds;
     if (
