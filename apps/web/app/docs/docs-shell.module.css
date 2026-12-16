@@ -214,7 +214,6 @@
     margin: 10px 0;
   }
   .main :global(.docs-intro) {
-    font-size: 17px;
     max-width: none;
   }
 }
