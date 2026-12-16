@@ -1,3 +1,4 @@
+import { GUIDE_TRANSFER } from './guide-transfer';
 import type { Operation } from '@media-router/contracts';
 import { canonicalModelId } from '@media-router/contracts/route-helpers';
 
@@ -96,6 +97,7 @@ export function clearPlaygroundPrefill(storage: Storage | null = defaultStorage(
   if (!storage) return;
   try {
     storage.removeItem(PLAYGROUND_PREFILL_KEY);
+    storage.removeItem(GUIDE_TRANSFER);
   } catch {
     /* Storage is optional. */
   }

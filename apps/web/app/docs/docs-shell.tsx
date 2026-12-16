@@ -1,6 +1,7 @@
 import type { ReactNode, ComponentProps } from 'react';
 import { McpIcon } from '../brand-icons';
 import { MobileMenu } from './disclosures';
+import { PageOutline, type SectionLink } from './page-outline';
 import { DocsSearch, DocsSearchTrigger } from './docs-search';
 
 import { AppLink, Icon, SiteHeader } from '../ui';
@@ -8,7 +9,7 @@ import styles from './docs-shell.module.css';
 
 export interface DocsShellProps {
   activePath: string;
-  onThisPage?: readonly (readonly [string, string])[];
+  onThisPage: readonly SectionLink[];
   children: ReactNode;
 }
 type Item = readonly [
@@ -137,15 +138,6 @@ function Navigation({ activePath }: { activePath: string }) {
 }
 
 export function DocsShell({ activePath, onThisPage, children }: DocsShellProps) {
-  const toc = onThisPage && onThisPage.length > 0 && (
-    <nav aria-label="On this page" className={styles.group}>
-      {onThisPage.map(([id, name]) => (
-        <a href={'#' + id} key={id}>
-          {name}
-        </a>
-      ))}
-    </nav>
-  );
   return (
     <>
       <SiteHeader
@@ -158,7 +150,7 @@ export function DocsShell({ activePath, onThisPage, children }: DocsShellProps) 
       />
       <div className={styles.shell}>
         <DocsSearch />
-        <div className={styles.mobileNav}>
+        <PageOutline key={activePath} entries={onThisPage}>
           <MobileMenu
             label={
               <>
@@ -171,26 +163,9 @@ export function DocsShell({ activePath, onThisPage, children }: DocsShellProps) 
             </nav>
           </MobileMenu>
           <DocsSearchTrigger variant="mobile" />
-          {toc && (
-            <MobileMenu
-              label={
-                <>
-                  On this page <Icon name="chevron" size={13} />
-                </>
-              }
-            >
-              <div className={styles.drawer}>{toc}</div>
-            </MobileMenu>
-          )}
-        </div>
+        </PageOutline>
         <aside className={styles.sidebar} aria-label="Documentation navigation">
           <Navigation activePath={activePath} />
-          {toc && (
-            <div>
-              <span className={styles.groupTitle}>On this page</span>
-              {toc}
-            </div>
-          )}
         </aside>
         <div className={styles.main}>{children}</div>
       </div>

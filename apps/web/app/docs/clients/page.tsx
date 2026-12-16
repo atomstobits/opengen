@@ -19,9 +19,9 @@ export const metadata = pageMetadata({
 });
 
 const onThisPage = [
+  ['choose-agent', 'Choose your client'],
   ['connection-paths', 'Connection paths'],
   ['verification-note', 'Verification scope'],
-  ['choose-agent', 'Choose your client'],
   ['support-matrix', 'Support evidence matrix'],
 ] as const;
 

@@ -302,8 +302,11 @@ export function WorkspaceSidebar({
   }
 
   async function selectWorkspace(targetId: string) {
-    if (!canSwitch || targetId === workspaceId || switchingTo || switchControllerRef.current)
+    if (targetId === workspaceId) {
+      setSwitcherOpen(false);
       return;
+    }
+    if (!canSwitch || switchingTo || switchControllerRef.current) return;
     const controller = new AbortController();
     switchControllerRef.current = controller;
     const requestAuthority = authorityKey;
@@ -370,32 +373,7 @@ export function WorkspaceSidebar({
     <aside className="account-sidebar">
       <div className="account-context-wrap" ref={switcherRef}>
         <div className="account-context">
-          <UserAvatar
-            avatarUrl={accountDisplay.isPersonal ? accountDisplay.avatarUrl : null}
-            monogram={accountDisplay.monogram}
-            size={36}
-            className={`account-context-mark account-context-mark-${wsInfo.kind}`}
-          />
-          <div className="account-context-meta">
-            <div className="account-context-title">
-              <strong>{displayName}</strong>
-              {session.role && (
-                <span className="account-role-tag">{session.role.toUpperCase()}</span>
-              )}
-            </div>
-            {accountDisplay.sidebarSecondary && (
-              <span className="account-context-email">{accountDisplay.sidebarSecondary}</span>
-            )}
-            {workspaceId && (
-              <div className="account-context-id-row">
-                {accountDisplay.showWorkspaceCode && wsInfo.shortId !== displayName && (
-                  <code title={workspaceId}>{wsInfo.shortId}</code>
-                )}
-                <CopyButton text={workspaceId} label="Copy ID" />
-              </div>
-            )}
-          </div>
-          {canSwitch && (
+          {canSwitch ? (
             <button
               ref={switcherTriggerRef}
               type="button"
@@ -406,8 +384,55 @@ export function WorkspaceSidebar({
               title="Switch workspace"
               onClick={() => void toggleSwitcher()}
             >
-              <Icon name="chevron" size={14} />
+              <UserAvatar
+                avatarUrl={accountDisplay.isPersonal ? accountDisplay.avatarUrl : null}
+                monogram={accountDisplay.monogram}
+                size={36}
+                className={`account-context-mark account-context-mark-${wsInfo.kind}`}
+              />
+              <span className="account-context-meta">
+                <span className="account-context-title">
+                  <strong>{displayName}</strong>
+                  {session.role && (
+                    <span className="account-role-tag">{session.role.toUpperCase()}</span>
+                  )}
+                </span>
+                {accountDisplay.sidebarSecondary && (
+                  <span className="account-context-email">{accountDisplay.sidebarSecondary}</span>
+                )}
+              </span>
+              <span className="account-switcher-chevron" aria-hidden="true">
+                <Icon name="chevron" size={14} />
+              </span>
             </button>
+          ) : (
+            <div className="account-context-identity">
+              <UserAvatar
+                avatarUrl={accountDisplay.isPersonal ? accountDisplay.avatarUrl : null}
+                monogram={accountDisplay.monogram}
+                size={36}
+                className={`account-context-mark account-context-mark-${wsInfo.kind}`}
+              />
+              <div className="account-context-meta">
+                <div className="account-context-title">
+                  <strong>{displayName}</strong>
+                  {session.role && (
+                    <span className="account-role-tag">{session.role.toUpperCase()}</span>
+                  )}
+                </div>
+                {accountDisplay.sidebarSecondary && (
+                  <span className="account-context-email">{accountDisplay.sidebarSecondary}</span>
+                )}
+              </div>
+            </div>
+          )}
+          {workspaceId && (
+            <div className="account-context-id-row">
+              {accountDisplay.showWorkspaceCode && wsInfo.shortId !== displayName && (
+                <code title={workspaceId}>{wsInfo.shortId}</code>
+              )}
+              <CopyButton text={workspaceId} label="Copy ID" />
+            </div>
           )}
         </div>
         {switcherOpen && (
@@ -449,6 +474,11 @@ export function WorkspaceSidebar({
                   );
                 })}
               </div>
+            )}
+            {!loadingWorkspaces && !switchError && workspaces && workspaces.length <= 1 && (
+              <p className="account-switcher-note">
+                Only your active workspace is available here. Create a team below to switch.
+              </p>
             )}
             <AppLink
               href="/app/workspaces"
