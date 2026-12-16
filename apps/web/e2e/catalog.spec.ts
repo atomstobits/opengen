@@ -103,7 +103,7 @@ test('the model catalog filters discovery while model pages preserve every regio
   await card(page, 'alibaba/wan-3.0').getByRole('link', { name: 'Wan 3.0', exact: true }).click();
   await expect(page).toHaveURL(/\/alibaba\/wan-3\.0\?variant=alibaba%2Fwan-3\.0$/);
   const standard = page.locator('[data-testid="series-variant"][data-model-id="alibaba/wan-3.0"]');
-  await expect(standard.locator('.route-table tbody tr')).toHaveCount(10);
+  await expect(standard.locator('.route-table tbody tr')).toHaveCount(11);
   for (const region of [
     'Endpoint: CN',
     'Endpoint: SG',
@@ -202,7 +202,7 @@ test('the separate playground displays published route pricing and preserves a s
     .getByLabel('Prompt', { exact: true })
     .fill('A quiet coastal road at sunrise, filmed in a slow tracking shot.');
   const pricing = page.getByRole('region', { name: 'Wan 3.0 pricing' });
-  await expect(pricing.getByText('View 10 regional route prices')).toBeVisible();
+  await expect(pricing.getByText('View 11 regional route prices')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Generate', exact: true })).toBeDisabled();
   await page
     .getByLabel('Provider route', { exact: true })
@@ -272,11 +272,11 @@ test('home keeps the agent-first hero and curated discovery while provider pages
   await expect(homeSeedance.getByTestId('card-price')).toHaveText(/From\s*≈\$0\.07\s*\/ sec/);
   await expect(homeSeedance.getByTestId('card-savings')).toHaveText('Up to 53% off');
   const homeNanoBanana = page.locator('.home-discovery [data-series-id="google/nano-banana-2.1"]');
-  await expect(homeNanoBanana.getByTestId('card-price')).toHaveText(/From\s*\$0\.0336\s*\/ image/);
-  await expect(homeNanoBanana.getByTestId('card-savings')).toHaveText('Up to 16% off');
+  await expect(homeNanoBanana.getByTestId('card-price')).toHaveText(/From\s*\$0\.0175\s*\/ image/);
+  await expect(homeNanoBanana.getByTestId('card-savings')).toHaveText('Up to 63% off');
   const homeH3 = page.locator('.home-discovery [data-series-id="minimax/h3"]');
   await expect(homeH3.getByTestId('card-price')).toHaveText(/From\s*\$0\.01\s*\/ sec/);
-  await expect(homeH3.getByTestId('card-savings')).toHaveText('Up to 50% off');
+  await expect(homeH3.getByTestId('card-savings')).toHaveText('Up to 76% off');
   await expect(cards(page)).toHaveCount(0);
   await expect(page.getByLabel('Prompt', { exact: true })).toHaveCount(0);
   await mkdir(evidenceDir, { recursive: true });

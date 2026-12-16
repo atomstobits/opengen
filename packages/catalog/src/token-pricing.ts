@@ -1582,6 +1582,192 @@ function minimaxImageBoundedQuote(route: Route, input: GenerateInput): BoundedTo
   };
 }
 
+export type AtlasCloudMiniMaxImageSizeResult =
+  | {
+      ok: true;
+      size: string;
+      pixels: number;
+      reservationPixels: number;
+      tierLabel: string;
+      isAuto: boolean;
+    }
+  | { ok: false; error: string };
+
+/**
+ * Resolves exact Atlas Cloud MiniMax H3 Image / Highspeed / Developer `size` (`width*height` or `"auto"`),
+ * honoring `args.aspectRatio`, `args.resolution`, `args.size`, and Atlas Cloud's documented pixel/ratio/32px bounds.
+ * Shared across `atlasCloudMiniMaxImageBoundedQuote()`, `managed-pricing.ts`, and `atlascloud-payloads.ts`
+ * so submitted dimensions and reserved pixel surcharges always agree.
+ */
+export function resolveAtlasCloudMiniMaxImageSize(
+  args: GenerateInput['input'],
+  operation: 'text-to-image' | 'image-edit',
+  isDeveloper: boolean,
+): AtlasCloudMiniMaxImageSizeResult {
+  const minDim = isDeveloper ? 480 : 468;
+  const maxDim = isDeveloper ? 7712 : 7745;
+
+  if (args.size) {
+    const { width, height } = args.size;
+    if (
+      !Number.isInteger(width) ||
+      !Number.isInteger(height) ||
+      width < minDim ||
+      height < minDim ||
+      width > maxDim ||
+      height > maxDim
+    ) {
+      return { ok: false, error: `MiniMax H3 Image dimensions must be ${minDim}–${maxDim}.` };
+    }
+    if (isDeveloper && (width % 32 !== 0 || height % 32 !== 0)) {
+      return {
+        ok: false,
+        error: 'Atlas Cloud MiniMax H3 Image Developer dimensions must be multiples of 32.',
+      };
+    }
+    const pixels = width * height;
+    const ratio = width / height;
+    if (pixels < 655_360 || pixels > 20_000_000) {
+      return {
+        ok: false,
+        error: 'MiniMax H3 Image area must be between 655,360 and 20,000,000 pixels.',
+      };
+    }
+    if (ratio < 1 / 3 || ratio > 3) {
+      return { ok: false, error: 'MiniMax H3 Image aspect ratio must be between 1:3 and 3:1.' };
+    }
+    return {
+      ok: true,
+      size: `${width}*${height}`,
+      pixels,
+      reservationPixels: pixels,
+      tierLabel: `${width}x${height}`,
+      isAuto: false,
+    };
+  }
+
+  const expansionDisabled =
+    args.promptExpansion === false ||
+    args.promptExpansion === 'none' ||
+    args.promptExpansion === 'disabled';
+
+  if (args.aspectRatio === 'source') {
+    if (operation === 'text-to-image') {
+      return { ok: false, error: 'Source aspect ratio requires an input image.' };
+    }
+    if (args.resolution && args.resolution.toUpperCase() !== '4K') {
+      return {
+        ok: false,
+        error:
+          'Atlas Cloud MiniMax H3 Image source aspect ratio ("auto") renders at 4K only; omit resolution, select 4K, or specify an explicit aspectRatio or size.',
+      };
+    }
+    return {
+      ok: true,
+      size: 'auto',
+      pixels: 4096 * 4096,
+      reservationPixels: 20_000_000,
+      tierLabel: '4K (auto)',
+      isAuto: true,
+    };
+  }
+
+  if (args.aspectRatio === 'auto') {
+    if (operation === 'text-to-image') {
+      if (isDeveloper) {
+        return {
+          ok: false,
+          error:
+            'Atlas Cloud MiniMax H3 Image Developer text-to-image does not support aspectRatio "auto"; omit aspectRatio or pass an explicit ratio or size.',
+        };
+      }
+      if (expansionDisabled) {
+        return {
+          ok: false,
+          error:
+            'Atlas Cloud MiniMax H3 Image aspectRatio "auto" requires promptExpansion enabled; pass an explicit aspectRatio or size.',
+        };
+      }
+    }
+    if (args.resolution && args.resolution.toUpperCase() !== '4K') {
+      return {
+        ok: false,
+        error:
+          'Atlas Cloud MiniMax H3 Image aspectRatio "auto" renders at 4K only; omit resolution, select 4K, or specify an explicit aspectRatio or size.',
+      };
+    }
+    return {
+      ok: true,
+      size: 'auto',
+      pixels: 4096 * 4096,
+      reservationPixels: 20_000_000,
+      tierLabel: '4K (auto)',
+      isAuto: true,
+    };
+  }
+
+  const res = (args.resolution ?? '2K').toUpperCase();
+  if (!['1K', '2K', '4K'].includes(res)) {
+    return { ok: false, error: 'MiniMax H3 Image supports 1K, 2K, 4K.' };
+  }
+  const targetSide = res === '1K' ? 1024 : res === '4K' ? 4096 : 2048;
+
+  if (!args.aspectRatio || args.aspectRatio === '1:1') {
+    const pixels = targetSide * targetSide;
+    return {
+      ok: true,
+      size: `${targetSide}*${targetSide}`,
+      pixels,
+      reservationPixels: pixels,
+      tierLabel: res,
+      isAuto: false,
+    };
+  }
+
+  const match = /^(\d+):(\d+)$/.exec(args.aspectRatio);
+  if (!match) {
+    return { ok: false, error: `Unsupported MiniMax H3 Image aspectRatio ${args.aspectRatio}.` };
+  }
+  const rw = Number(match[1]);
+  const rh = Number(match[2]);
+  if (!Number.isInteger(rw) || !Number.isInteger(rh) || rw <= 0 || rh <= 0) {
+    return { ok: false, error: `Unsupported MiniMax H3 Image aspectRatio ${args.aspectRatio}.` };
+  }
+  if (rw / rh < 1 / 3 || rw / rh > 3) {
+    return { ok: false, error: 'MiniMax H3 Image aspect ratio must be between 1:3 and 3:1.' };
+  }
+
+  const targetArea = targetSide * targetSide;
+  let w = Math.round(Math.sqrt(targetArea * (rw / rh)) / 32) * 32;
+  let h = Math.round(Math.sqrt(targetArea * (rh / rw)) / 32) * 32;
+  if (w > h * 3) w = h * 3;
+  if (h > w * 3) h = w * 3;
+  const pixels = w * h;
+  if (
+    w < minDim ||
+    h < minDim ||
+    w > maxDim ||
+    h > maxDim ||
+    pixels < 655_360 ||
+    pixels > 20_000_000 ||
+    w / h < 1 / 3 ||
+    w / h > 3
+  ) {
+    return {
+      ok: false,
+      error: `MiniMax H3 Image ${res} at ${args.aspectRatio} exceeds supported dimension bounds.`,
+    };
+  }
+  return {
+    ok: true,
+    size: `${w}*${h}`,
+    pixels,
+    reservationPixels: pixels,
+    tierLabel: `${res} (${w}x${h})`,
+    isAuto: false,
+  };
+}
+
 function atlasCloudMiniMaxImageBoundedQuote(
   route: Route,
   input: GenerateInput,
@@ -1609,6 +1795,9 @@ function atlasCloudMiniMaxImageBoundedQuote(
   if (input.operation === 'image-edit' && refImages < 1) return null;
   if (args.references && refImages !== args.references.length) return null;
 
+  const resolvedSize = resolveAtlasCloudMiniMaxImageSize(args, input.operation, false);
+  if (!resolvedSize.ok) return null;
+
   const isHighspeed = route.modelId === 'minimax/h3-image-highspeed';
   const basePerPicMicros =
     input.operation === 'image-edit'
@@ -1621,29 +1810,9 @@ function atlasCloudMiniMaxImageBoundedQuote(
   const extraMpMicros = isHighspeed ? 6_687 : 3_348;
   const extraRefMicros = isHighspeed ? 7_110 : 4_545;
 
-  let extraMp = 0;
-  let tierLabel = '2K';
-  if (args.size) {
-    const { width, height } = args.size;
-    if (
-      !Number.isInteger(width) ||
-      !Number.isInteger(height) ||
-      width < 468 ||
-      height < 468 ||
-      width > 7745 ||
-      height > 7745
-    ) {
-      return null;
-    }
-    const pixels = width * height;
-    extraMp = Math.max(0, (pixels - 2048 * 2048) / 1_000_000);
-    tierLabel = `${width}x${height}`;
-  } else {
-    const res = (args.resolution ?? '2K').toUpperCase();
-    if (!['1K', '2K', '4K'].includes(res)) return null;
-    tierLabel = res;
-    extraMp = res === '4K' ? (4096 * 4096 - 2048 * 2048) / 1_000_000 : 0;
-  }
+  const typicalExtraMp = Math.max(0, (resolvedSize.pixels - 2048 * 2048) / 1_000_000);
+  const reserveExtraMp = Math.max(0, (resolvedSize.reservationPixels - 2048 * 2048) / 1_000_000);
+  const tierLabel = resolvedSize.tierLabel;
 
   const expansionDisabled =
     input.operation === 'image-edit' ||
@@ -1651,7 +1820,8 @@ function atlasCloudMiniMaxImageBoundedQuote(
     args.promptExpansion === 'none' ||
     args.promptExpansion === 'disabled';
   const extraRefs = input.operation === 'image-edit' ? Math.max(0, refImages - 1) : 0;
-  const imageMicros = (basePerPicMicros + Math.ceil(extraMp * extraMpMicros)) * count;
+  const typicalImageMicros = (basePerPicMicros + Math.ceil(typicalExtraMp * extraMpMicros)) * count;
+  const reserveImageMicros = (basePerPicMicros + Math.ceil(reserveExtraMp * extraMpMicros)) * count;
   const refMicros = extraRefs * extraRefMicros;
 
   const maxTokens =
@@ -1662,9 +1832,9 @@ function atlasCloudMiniMaxImageBoundedQuote(
   const typicalTextMicros = nanoToMicrosCeil(BigInt(typicalTokens) * 2_070n);
   if (reserveTextMicros === null || typicalTextMicros === null) return null;
 
-  const reservationMicros = imageMicros + refMicros + reserveTextMicros;
+  const reservationMicros = reserveImageMicros + refMicros + reserveTextMicros;
   const estimatedCostMicros = Math.min(
-    imageMicros + refMicros + typicalTextMicros,
+    typicalImageMicros + refMicros + typicalTextMicros,
     reservationMicros,
   );
   if (!Number.isSafeInteger(reservationMicros) || !Number.isSafeInteger(estimatedCostMicros)) {

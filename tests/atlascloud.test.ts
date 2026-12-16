@@ -1,9 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   atlasCloudSeedanceTokenRateNano,
   catalog,
   getRoutePrivacyDisclosure,
   planGeneration,
+  resolveAtlasCloudGptImage25DeveloperTier,
   validateCatalog,
   validateManagedBillingCoverage,
 } from '@media-router/catalog';
@@ -13,6 +15,7 @@ import {
   parseGenerationRequest,
   validateRouteInput,
 } from '@media-router/contracts/generation';
+import { createEngine } from '@media-router/engine';
 import {
   SubmissionRejected,
   SubmissionUnknown,
@@ -26,8 +29,16 @@ import { createAtlasCloudAdapter } from '../packages/engine/src/atlascloud.js';
 import {
   isOpaqueBillingRoute,
   listedPriceFallbackQuote,
+  opaquePublishedTariffQuote,
+  publishedTariffQuote,
 } from '../packages/engine/src/opaque-tariff.js';
 import { createDefaultAdapters } from '../packages/engine/src/providers.js';
+import { isolatedEngineDatabase, workUntilJob } from './helpers/isolated-engine.js';
+import {
+  privateInputBytesFixture,
+  privateReadyInputFixture,
+  privateStorageFixture,
+} from './helpers/private-storage.js';
 
 const TEST_IMAGE_URL = 'https://media.example.com/frame.png';
 const TEST_IMAGE_2_URL = 'https://media.example.com/frame-2.png';
@@ -187,7 +198,7 @@ describe('Atlas Cloud aggregator catalog, privacy, credentials, and managed bill
       expect(disclosure.maxDataRetentionSeconds).toEqual({ value: null, evidence: null });
 
       if (route.deploymentId === 'atlascloud-us') {
-        expect(disclosure.endpointRegion.value).toBe('us');
+        expect(disclosure.endpointRegion).toEqual({ value: null, evidence: null });
         expect(disclosure.inferenceScope.value).toBe('regional');
         expect(disclosure.processingRegions.value).toEqual(['US']);
         expect(disclosure.processingRegions.evidence?.source).toMatch(
@@ -477,12 +488,12 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
       { quantity: 185_000, unitRateMicros: Number(rate480), ratePerUnits: 1_000 },
     ]);
 
-    // 2. Seedance 2.5 draft-complete finalization
+    // 2. Seedance 2.5 draft-complete finalization (text-only draft -> $14.345/1M)
     const completeCtx = makeContext(
       'atlascloud-undisclosed/bytedance-seedance-2.5',
       'text-to-video',
       { draftJobId: '00000000-0000-4000-8000-000000000001', resolution: '1080p' },
-      { previousUpstreamId: 'pred-draft-1' },
+      { previousUpstreamId: 'pred-draft-1', draftHasVideoInput: false },
     );
     const completedSub = await adapter.submit(completeCtx);
     expect(completedSub).toEqual({ upstreamId: 'pred-final-1' });
@@ -501,6 +512,50 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
       false,
     )!;
     expect(finalPoll.billedCostMicros).toBe(Number((600_000n * rate1080 + 999n) / 1_000n));
+
+    // 2b. Seedance 2.5 draft-complete finalizing a video-input draft uses $7.80/1M (7,800 nano/token),
+    // and fails closed to billedCostMicros: null when draftHasVideoInput is omitted.
+    const videoDraftCompleteCtx = makeContext(
+      'atlascloud-undisclosed/bytedance-seedance-2.5',
+      'reference-to-video',
+      { draftJobId: '00000000-0000-4000-8000-000000000002', resolution: '1080p' },
+      {
+        previousUpstreamId: 'pred-draft-vid-1',
+        draftHasVideoInput: true,
+        costEvidenceScope: {
+          workspaceId: 'ws-1',
+          jobId: 'job-final-vid',
+          attemptId: 'att-final-vid',
+          providerId: 'atlascloud',
+          deploymentId: 'atlascloud-undisclosed',
+          routeId: 'atlascloud-undisclosed/bytedance-seedance-2.5',
+          credentialIdentity: 'managed:atlascloud',
+          upstreamReference: 'pred-final-1',
+        },
+      },
+    );
+    const videoFinalPoll = await adapter.poll({
+      ...videoDraftCompleteCtx,
+      upstreamId: 'pred-final-1',
+    });
+    expect(videoFinalPoll.status).toBe('succeeded');
+    expect(videoFinalPoll.billedCostMicros).toBe(Number((600_000n * 7_800n + 999n) / 1_000n));
+    expect(videoFinalPoll.costEvidence?.evidence.lines).toEqual([
+      { quantity: 600_000, unitRateMicros: 7_800, ratePerUnits: 1_000 },
+    ]);
+
+    const unknownDraftPoll = await adapter.poll({
+      ...makeContext(
+        'atlascloud-undisclosed/bytedance-seedance-2.5',
+        'reference-to-video',
+        { draftJobId: '00000000-0000-4000-8000-000000000002', resolution: '1080p' },
+        { previousUpstreamId: 'pred-draft-vid-1' },
+      ),
+      upstreamId: 'pred-final-1',
+    });
+    expect(unknownDraftPoll.status).toBe('succeeded');
+    expect(unknownDraftPoll.billedCostMicros).toBeNull();
+    expect(unknownDraftPoll.costEvidence).toBeUndefined();
 
     // 3. US-hosted Seedance 2.5 token rate verification ($19.26/1M 720p, $21.186/1M 1080p, $11.52/1M with video)
     expect(
@@ -840,4 +895,376 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
     });
     expect(pendingPoll.status).toBe('running');
   });
+
+  it('aligns GPT Image 2.5 Developer reservation and settlement with resolved output pixels (2K 4:3/3:4 -> $0.08, auto -> $0.08 ceiling)', () => {
+    for (const modelId of [
+      'openai/gpt-image-2.5-sunburst',
+      'openai/gpt-image-2.5-flare',
+    ] as const) {
+      const route = findRoute(`atlascloud-developer-undisclosed/${modelId.replace('/', '-')}`);
+
+      // 2K 4:3 (2880x2160 = 6.22 MP > 5 MP) and 3:4 (2160x2880) reserve and settle at $0.08 (4K tier)
+      for (const ratio of ['4:3', '3:4'] as const) {
+        const parsed = parseGenerationRequest({
+          modelId,
+          operation: 'text-to-image',
+          routeId: route.id,
+          billing: 'managed',
+          input: { prompt: 'Studio ceramic', resolution: '2K', aspectRatio: ratio },
+        });
+        const plan = planGeneration(parsed, { executableRouteIds: [route.id] });
+        expect(plan.candidates[0]?.estimatedCostMicros, `${modelId} 2K ${ratio} estimate`).toBe(
+          80_000,
+        );
+        expect(plan.reservationMicros, `${modelId} 2K ${ratio} reserve`).toBe(80_000);
+        expect(publishedTariffQuote(route, parsed)?.amountMicros).toBe(80_000);
+        expect(opaquePublishedTariffQuote(route, parsed)?.amountMicros).toBe(80_000);
+      }
+
+      // 2K 16:9 (2048x1152 = 2.36 MP <= 5 MP) stays in the $0.05 2K tier
+      const parsed169 = parseGenerationRequest({
+        modelId,
+        operation: 'text-to-image',
+        routeId: route.id,
+        billing: 'managed',
+        input: { prompt: 'Studio ceramic', resolution: '2K', aspectRatio: '16:9' },
+      });
+      expect(
+        planGeneration(parsed169, { executableRouteIds: [route.id] }).candidates[0]
+          ?.estimatedCostMicros,
+      ).toBe(50_000);
+      expect(publishedTariffQuote(route, parsed169)?.amountMicros).toBe(50_000);
+
+      // Defense-in-depth: dynamic aspectRatio ('auto'/'source') classifies as 4K ceiling (dynamic: true)
+      expect(
+        resolveAtlasCloudGptImage25DeveloperTier({ resolution: '1K', aspectRatio: 'auto' }),
+      ).toEqual({ tier: '4K', dynamic: true });
+      const rawAuto: GenerateInput = {
+        modelId,
+        operation: 'text-to-image',
+        routeId: route.id,
+        billing: 'managed',
+        input: { prompt: 'Studio ceramic', resolution: '1K', aspectRatio: 'auto' },
+      };
+      expect(publishedTariffQuote(route, rawAuto)).toBeNull();
+      expect(opaquePublishedTariffQuote(route, rawAuto)).toBeNull();
+
+      // Explicit size 2880x2160 reserves and settles at $0.08
+      const parsedExplicit = parseGenerationRequest({
+        modelId,
+        operation: 'image-edit',
+        routeId: route.id,
+        billing: 'managed',
+        input: {
+          prompt: 'Relight ceramic',
+          references: [{ type: 'image', asset: { url: TEST_IMAGE_URL } }],
+          size: { width: 2880, height: 2160 },
+        },
+      });
+      expect(
+        planGeneration(parsedExplicit, { executableRouteIds: [route.id] }).candidates[0]
+          ?.estimatedCostMicros,
+      ).toBe(80_000);
+      expect(opaquePublishedTariffQuote(route, parsedExplicit)?.amountMicros).toBe(80_000);
+    }
+  });
+
+  it('honors MiniMax H3 Image aspect ratios, adaptive auto sizing, pixel surcharges, and explicit rejections', async () => {
+    const captured: Array<Record<string, unknown>> = [];
+    const adapter = createAtlasCloudAdapter({
+      env: { ATLASCLOUD_API_KEY: 'ac-key' },
+      fetch: async (_input, init) => {
+        captured.push(JSON.parse(String(init?.body)));
+        return jsonResponse({ code: 200, data: { id: `mm-${captured.length}` } });
+      },
+    });
+
+    // 2K 16:9 -> 2720*1536, 2K 4:3 -> 2368*1760, 4K 16:9 -> 5472*3072
+    await adapter.submit(
+      makeContext('atlascloud-undisclosed/minimax-h3-image', 'text-to-image', {
+        prompt: 'Wide landscape',
+        resolution: '2K',
+        aspectRatio: '16:9',
+      }),
+    );
+    expect(captured[0]).toMatchObject({ size: '2720*1536' });
+
+    await adapter.submit(
+      makeContext('atlascloud-undisclosed/minimax-h3-image-highspeed', 'text-to-image', {
+        prompt: 'Classic portrait',
+        resolution: '2K',
+        aspectRatio: '4:3',
+      }),
+    );
+    expect(captured[1]).toMatchObject({ size: '2368*1760' });
+
+    await adapter.submit(
+      makeContext('atlascloud-developer-undisclosed/minimax-h3-image', 'text-to-image', {
+        prompt: 'Ultra wide',
+        resolution: '4K',
+        aspectRatio: '16:9',
+      }),
+    );
+    expect(captured[2]).toMatchObject({ size: '5472*3072' });
+
+    // Edit with aspectRatio 'source' at 4K preserves adaptive framing via size: 'auto'
+    await adapter.submit(
+      makeContext('atlascloud-undisclosed/minimax-h3-image', 'image-edit', {
+        prompt: 'Add dramatic sunset light',
+        references: [{ type: 'image', asset: { url: TEST_IMAGE_URL } }],
+        resolution: '4K',
+        aspectRatio: 'source',
+      }),
+    );
+    expect(captured[3]).toMatchObject({ size: 'auto' });
+
+    // Managed quote for 2K 21:9 (3136*1344 = 4,214,784 px > 2048*2048) includes extra-MP surcharge,
+    // and edit with 4K aspectRatio: 'source' reserves conservatively up to the 20 MP 'auto' ceiling.
+    const stdRoute = findRoute('atlascloud-undisclosed/minimax-h3-image');
+    const qSquare2k = planGeneration(
+      parseGenerationRequest({
+        modelId: 'minimax/h3-image',
+        operation: 'text-to-image',
+        routeId: stdRoute.id,
+        billing: 'managed',
+        input: { prompt: 'Test', resolution: '2K', aspectRatio: '1:1' },
+      }),
+      { executableRouteIds: [stdRoute.id] },
+    );
+    const qUltraWide2k = planGeneration(
+      parseGenerationRequest({
+        modelId: 'minimax/h3-image',
+        operation: 'text-to-image',
+        routeId: stdRoute.id,
+        billing: 'managed',
+        input: { prompt: 'Test', resolution: '2K', aspectRatio: '21:9' },
+      }),
+      { executableRouteIds: [stdRoute.id] },
+    );
+    expect(qUltraWide2k.reservationMicros!).toBeGreaterThan(qSquare2k.reservationMicros!);
+
+    const qAutoEdit = planGeneration(
+      parseGenerationRequest({
+        modelId: 'minimax/h3-image',
+        operation: 'image-edit',
+        routeId: stdRoute.id,
+        billing: 'managed',
+        input: {
+          prompt: 'Test',
+          references: [{ type: 'image', asset: { url: TEST_IMAGE_URL } }],
+          resolution: '4K',
+          aspectRatio: 'source',
+        },
+      }),
+      { executableRouteIds: [stdRoute.id] },
+    );
+    expect(qAutoEdit.reservationMicros!).toBeGreaterThan(
+      qAutoEdit.candidates[0]!.estimatedCostMicros!,
+    );
+
+    // Explicit rejections for unsupported auto/resolution/developer combinations
+    expect(
+      validateRouteInput(
+        {
+          modelId: 'minimax/h3-image',
+          operation: 'text-to-image',
+          input: { prompt: 'Test', resolution: '2K', aspectRatio: 'auto' },
+        },
+        stdRoute,
+      ),
+    ).toContainEqual(
+      expect.objectContaining({ code: 'incompatible_combination', field: 'input.aspectRatio' }),
+    );
+
+    const devRoute = findRoute('atlascloud-developer-undisclosed/minimax-h3-image');
+    expect(
+      validateRouteInput(
+        {
+          modelId: 'minimax/h3-image',
+          operation: 'text-to-image',
+          input: { prompt: 'Test', aspectRatio: 'auto' },
+        },
+        devRoute,
+      ),
+    ).toContainEqual(
+      expect.objectContaining({ code: 'unsupported_aspect_ratio', field: 'input.aspectRatio' }),
+    );
+    expect(
+      validateRouteInput(
+        {
+          modelId: 'minimax/h3-image',
+          operation: 'text-to-image',
+          input: { prompt: 'Test', size: { width: 1000, height: 1000 } },
+        },
+        devRoute,
+      ),
+    ).toContainEqual(expect.objectContaining({ code: 'invalid_value', field: 'input.size' }));
+  });
 });
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+
+describe.runIf(Boolean(databaseUrl))(
+  'Atlas Cloud engine settlement integration (Seedance 2.5 video-input draft inheritance & GPT 2.5 Developer 2K 4:3)',
+  () => {
+    it('carries inherited draftHasVideoInput from owned Seedance 2.5 draft into draft-complete settlement and reserves/settles GPT 2.5 Dev 2K 4:3 at $0.08', async () => {
+      const isolated = await isolatedEngineDatabase(databaseUrl!, 'atlascloud_engine_settle');
+      const storage = privateStorageFixture();
+      const validMp4 = privateInputBytesFixture('video/mp4').bytes;
+      const validPng = privateInputBytesFixture('image/png').bytes;
+      const atlasAdapter = createAtlasCloudAdapter({
+        env: { ATLASCLOUD_API_KEY: 'ac-engine-key' },
+        fetch: async (input, init) => {
+          const url =
+            typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+          const method = init?.method ?? 'GET';
+          if (method === 'POST') {
+            const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+            if (body.model === 'bytedance/seedance-2.5/reference-to-video') {
+              return jsonResponse({ code: 200, data: { id: 'ac-draft-vid-1', status: 'created' } });
+            }
+            if (body.model === 'bytedance/seedance-2.5/draft-complete') {
+              return jsonResponse({ code: 200, data: { id: 'ac-final-vid-1', status: 'created' } });
+            }
+            if (body.model === 'openai/gpt-image-2.5-sunburst-developer/text-to-image') {
+              expect(body.size).toBe('2880x2160');
+              return jsonResponse({ code: 200, data: { id: 'ac-gpt-dev-1', status: 'created' } });
+            }
+          }
+          if (url.endsWith('/prediction/ac-draft-vid-1')) {
+            return jsonResponse({
+              code: 200,
+              data: {
+                id: 'ac-draft-vid-1',
+                status: 'completed',
+                outputs: ['https://cdn.atlascloud.ai/draft-vid.mp4'],
+                usage: { completion_tokens: 50_000 },
+              },
+            });
+          }
+          if (url.endsWith('/prediction/ac-final-vid-1')) {
+            return jsonResponse({
+              code: 200,
+              data: {
+                id: 'ac-final-vid-1',
+                status: 'completed',
+                outputs: ['https://cdn.atlascloud.ai/final-vid.mp4'],
+                usage: { completion_tokens: 250_000 },
+              },
+            });
+          }
+          if (url.endsWith('/prediction/ac-gpt-dev-1')) {
+            return jsonResponse({
+              code: 200,
+              data: {
+                id: 'ac-gpt-dev-1',
+                status: 'completed',
+                outputs: ['https://cdn.atlascloud.ai/gpt-dev.png'],
+              },
+            });
+          }
+          return jsonResponse({ code: 404, message: 'not found' }, 404);
+        },
+      });
+      const engine = isolated.bind(
+        createEngine({
+          databaseUrl: isolated.databaseUrl,
+          storage,
+          pollIntervalMs: 0,
+          providerEnv: { ATLASCLOUD_API_KEY: 'ac-engine-key' },
+          delivery: {
+            maxAttempts: 1,
+            download: async (source) => (source.url.endsWith('.png') ? validPng : validMp4),
+          },
+          adapters: [atlasAdapter],
+        }),
+      );
+      try {
+        await engine.initialize();
+        const ws = `ac-engine-ws-${randomUUID()}`;
+        await engine.ensureWorkspace(ws, 100_000_000);
+        const readyVideo = await privateReadyInputFixture(engine, ws, 'video/mp4');
+
+        // 1. Seedance 2.5 draft with video reference -> settles at $7.80/1M (50,000 * 7,800n / 1000 = 390,000)
+        const draftJob = await engine.submit({
+          workspaceId: ws,
+          idempotencyKey: `ac-draft-${randomUUID()}`,
+          input: {
+            modelId: 'bytedance/seedance-2.5',
+            operation: 'reference-to-video',
+            routeId: 'atlascloud-undisclosed/bytedance-seedance-2.5',
+            routing: { fallback: false },
+            billing: 'managed',
+            input: {
+              prompt: 'Continue the motion from @Video1',
+              references: [{ type: 'video', asset: { assetKey: readyVideo.assetKey } }],
+              resolution: '480p',
+              duration: 5,
+              draft: true,
+            },
+          },
+        });
+        const settledDraft = await workUntilJob(
+          engine,
+          ws,
+          draftJob.id,
+          (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+        );
+        expect(settledDraft.settledMicros).toBe(390_000);
+
+        // 2. Finalize draft via draftJobId only (no references re-sent) -> inherits video-input rate ($7.80/1M = 1,950,000, NOT $14.345/1M = 3,586,250)
+        const finalJob = await engine.submit({
+          workspaceId: ws,
+          idempotencyKey: `ac-final-${randomUUID()}`,
+          input: {
+            modelId: 'bytedance/seedance-2.5',
+            operation: 'reference-to-video',
+            routeId: 'atlascloud-undisclosed/bytedance-seedance-2.5',
+            routing: { fallback: false },
+            billing: 'managed',
+            input: {
+              draftJobId: draftJob.id,
+              resolution: '1080p',
+            },
+          },
+        });
+        const settledFinal = await workUntilJob(
+          engine,
+          ws,
+          finalJob.id,
+          (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+        );
+        expect(settledFinal.settledMicros).toBe(1_950_000);
+
+        // 3. GPT Image 2.5 Developer 2K 4:3 (2880x2160 = 6.22 MP) reserves $0.08 (80,000) and settles $0.08 (80,000)
+        const gptDevJob = await engine.submit({
+          workspaceId: ws,
+          idempotencyKey: `ac-gpt-dev-${randomUUID()}`,
+          input: {
+            modelId: 'openai/gpt-image-2.5-sunburst',
+            operation: 'text-to-image',
+            routeId: 'atlascloud-developer-undisclosed/openai-gpt-image-2.5-sunburst',
+            routing: { fallback: false },
+            billing: 'managed',
+            input: {
+              prompt: 'Warm studio ceramics',
+              resolution: '2K',
+              aspectRatio: '4:3',
+            },
+          },
+        });
+        expect(gptDevJob.reservedMicros).toBe(80_000);
+        const settledGptDev = await workUntilJob(
+          engine,
+          ws,
+          gptDevJob.id,
+          (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+        );
+        expect(settledGptDev.settledMicros).toBe(80_000);
+      } finally {
+        await engine.close();
+        await isolated.close();
+      }
+    });
+  },
+);

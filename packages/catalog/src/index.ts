@@ -73,11 +73,16 @@ export {
   atlasCloudSeedanceTokenRateNano,
   boundedTokenEstimate,
   boundedVideoInputSeconds,
+  resolveAtlasCloudMiniMaxImageSize,
+  type AtlasCloudMiniMaxImageSizeResult,
   type BoundedTokenEstimate,
   type InputMediaHints,
   type ManagedQuoteOptions,
 } from './token-pricing';
-export { boundedManagedRouteQuote } from './managed-pricing';
+export {
+  boundedManagedRouteQuote,
+  resolveAtlasCloudGptImage25DeveloperTier,
+} from './managed-pricing';
 export {
   DEFAULT_PREVIEW_MEDIA_BASE_URL,
   previewModelSeries,
@@ -1058,7 +1063,11 @@ export function planGeneration(
           route.deploymentId === 'atlascloud-developer-undisclosed' &&
           (route.modelId === 'openai/gpt-image-2.5-sunburst' ||
             route.modelId === 'openai/gpt-image-2.5-flare') &&
-          ![undefined, 'auto', 'medium'].includes(args.quality)),
+          (![undefined, 'auto', 'medium'].includes(args.quality) ||
+            args.aspectRatio === 'auto' ||
+            args.aspectRatio === 'source' ||
+            (args.resolution?.toUpperCase() === '2K' &&
+              (args.aspectRatio === '4:3' || args.aspectRatio === '3:4')))),
       );
       const characterEstimate =
         rate?.unit === 'character-1k' && typeof args.prompt === 'string'

@@ -50,8 +50,20 @@ function seedanceObservedCost(
   costEvidence?: AdapterCostEvidence;
 } {
   const args = context.input.input;
-  const hasVideoInput =
-    Boolean(args.sourceVideo) || (args.references ?? []).some((ref) => ref.type === 'video');
+  let hasVideoInput: boolean;
+  if (args.draftJobId) {
+    if (typeof context.draftHasVideoInput !== 'boolean') {
+      // Cannot establish whether the finalized owned draft inherited video inputs ($7.80/M vs $14.345/M);
+      // fail closed to pending reconciliation rather than recording an unverified authoritative bill.
+      return { billedCostMicros: null };
+    }
+    hasVideoInput = context.draftHasVideoInput;
+  } else {
+    hasVideoInput =
+      Boolean(args.sourceVideo) ||
+      (args.references ?? []).some((ref) => ref.type === 'video') ||
+      (args.elements ?? []).some((el) => el.video !== undefined);
+  }
   const normalizedRes = (
     args.draft ? '480p' : args.draftJobId ? '1080p' : (args.resolution ?? '720p')
   ).toLowerCase() as '480p' | '720p' | '1080p' | '4k';

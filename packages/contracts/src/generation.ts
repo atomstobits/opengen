@@ -2401,6 +2401,52 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
         message: 'Atlas Cloud US-hosted Seedance 2.5 does not support draft mode.',
       });
     }
+    if (route.modelId === 'minimax/h3-image' || route.modelId === 'minimax/h3-image-highspeed') {
+      const isDev = route.deploymentId === 'atlascloud-developer-undisclosed';
+      const expansionDisabled =
+        args.promptExpansion === false ||
+        args.promptExpansion === 'none' ||
+        args.promptExpansion === 'disabled';
+      if (args.size && isDev && (args.size.width % 32 !== 0 || args.size.height % 32 !== 0)) {
+        issues.push({
+          code: 'invalid_value',
+          field: 'input.size',
+          message: 'Atlas Cloud MiniMax H3 Image Developer dimensions must be multiples of 32.',
+        });
+      }
+      if (!args.size && (args.aspectRatio === 'auto' || args.aspectRatio === 'source')) {
+        if (request.operation === 'text-to-image' && isDev) {
+          issues.push({
+            code: 'unsupported_aspect_ratio',
+            field: 'input.aspectRatio',
+            message:
+              'Atlas Cloud MiniMax H3 Image Developer text-to-image does not support aspectRatio "auto"; omit aspectRatio or pass an explicit ratio or size.',
+            received: args.aspectRatio,
+          });
+        } else if (
+          request.operation === 'text-to-image' &&
+          args.aspectRatio === 'auto' &&
+          expansionDisabled
+        ) {
+          issues.push({
+            code: 'incompatible_combination',
+            field: 'input.aspectRatio',
+            message:
+              'Atlas Cloud MiniMax H3 Image aspectRatio "auto" requires promptExpansion enabled; pass an explicit aspectRatio or size.',
+            received: args.aspectRatio,
+          });
+        } else if (args.resolution && args.resolution.toUpperCase() !== '4K') {
+          issues.push({
+            code: 'incompatible_combination',
+            field: 'input.aspectRatio',
+            message:
+              'Atlas Cloud MiniMax H3 Image auto/source aspect ratio renders at 4K only; omit resolution, select 4K, or specify an explicit aspectRatio or size.',
+            limit: '4K',
+            received: `${args.resolution}/${args.aspectRatio}`,
+          });
+        }
+      }
+    }
   }
   if (request.operation === 'text-to-speech' && typeof args.prompt === 'string') {
     const routePromptLimit =

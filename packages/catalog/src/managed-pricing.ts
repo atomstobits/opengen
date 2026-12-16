@@ -6,10 +6,45 @@ import {
 } from '@media-router/contracts';
 import {
   boundedVideoInputSeconds,
+  resolveAtlasCloudMiniMaxImageSize,
   type BoundedTokenEstimate,
   type InputMediaHints,
   type ManagedQuoteOptions,
 } from './token-pricing';
+
+/**
+ * Resolves the billed Atlas Cloud pixel tier for `openai/gpt-image-2.5-{sunburst,flare}-developer`
+ * (`<=2 MP` -> `1K` $0.03, `<=5 MP` -> `2K` $0.05, `<=8.29 MP` -> `4K` $0.08).
+ * Matches `resolveGptImageSize()` so `2K` + `4:3` (`2880x2160`) / `3:4` (`2160x2880`) (6.22 MP)
+ * and `aspectRatio: "auto" | "source"` (`size: "auto"`, up to 4K) reserve and settle in the 4K tier.
+ */
+export function resolveAtlasCloudGptImage25DeveloperTier(
+  args: GenerateInput['input'],
+): { tier: '1K' | '2K' | '4K'; dynamic: boolean } | null {
+  if (args.size) {
+    const { width, height } = args.size;
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
+      return null;
+    }
+    const pixels = width * height;
+    if (pixels <= 2_000_000) return { tier: '1K', dynamic: false };
+    if (pixels <= 5_000_000) return { tier: '2K', dynamic: false };
+    if (pixels <= 8_294_400) return { tier: '4K', dynamic: false };
+    return null;
+  }
+  const ratio = args.aspectRatio ?? '1:1';
+  if (ratio === 'auto' || ratio === 'source') {
+    return { tier: '4K', dynamic: true };
+  }
+  const requested = (args.resolution ?? '1K').toUpperCase();
+  if (requested === '1K') return { tier: '1K', dynamic: false };
+  if (requested === '2K') {
+    if (ratio === '4:3' || ratio === '3:4') return { tier: '4K', dynamic: false };
+    return { tier: '2K', dynamic: false };
+  }
+  if (requested === '4K') return { tier: '4K', dynamic: false };
+  return null;
+}
 
 function safeIntegerMicros(value: number): number | null {
   if (!Number.isFinite(value) || value < 0) return null;
@@ -2595,29 +2630,23 @@ function atlasCloudManagedQuote(
     if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
     if (args.quality !== undefined && args.quality !== 'auto' && args.quality !== 'medium')
       return null;
-    const tier = sizeToPixelTier(
-      args,
-      [
-        ['1K', 2_000_000],
-        ['2K', 5_000_000],
-        ['4K', 8_294_400],
-      ],
-      '1K',
-    );
-    if (!tier) return null;
-    const rate = findRate(route, tier, 'image');
+    const resolved = resolveAtlasCloudGptImage25DeveloperTier(args);
+    if (!resolved) return null;
+    const rate = findRate(route, resolved.tier, 'image');
     if (!rate) return null;
     return makeEstimate(
       route,
       input,
       safeIntegerMicros(rate.usdMicros * count),
-      `Published Atlas Cloud GPT Image 2.5 Developer ${tier} tariff (${count} output image${count === 1 ? '' : 's'}).`,
+      `Published Atlas Cloud GPT Image 2.5 Developer ${resolved.tier}${resolved.dynamic ? ' ceiling (size: auto)' : ''} tariff (${count} output image${count === 1 ? '' : 's'}).`,
     );
   }
 
   // 10. MiniMax H3 Image Developer (flat per-image by operation)
   if (isDev && route.modelId === 'minimax/h3-image') {
     if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
+    const resolvedSize = resolveAtlasCloudMiniMaxImageSize(args, input.operation, true);
+    if (!resolvedSize.ok) return null;
     const rate = findRate(route, args.resolution ?? '1K', 'image', input.operation);
     if (!rate) return null;
     return makeEstimate(

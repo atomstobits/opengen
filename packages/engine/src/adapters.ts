@@ -53,6 +53,8 @@ export interface AdapterContext {
   workspaceId?: string;
   /** Engine-verified continuation ID from the same workspace and pinned regional route. */
   previousUpstreamId?: string;
+  /** Engine-verified flag indicating whether the owned source draft (`input.draftJobId`) included video inputs (sourceVideo or video references/elements). */
+  draftHasVideoInput?: boolean;
   /**
    * Durably records private temporary provider asset IDs against the current attempt
    * BEFORE a billable upstream submission request is sent, so cleanup still succeeds

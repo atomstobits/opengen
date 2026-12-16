@@ -291,7 +291,7 @@ describe('models page variant grouping', () => {
     ).toBe('Endpoints: CN, DE, HK, JP, SG, US');
     const seedance = entries.find((entry) => entry.model.id === 'bytedance/seedance-2.5')!;
     expect(describeEndpointRegions(seedance.routes.length, seedance.deployments)).toBe(
-      'Endpoints: SG, US',
+      'Endpoint: SG',
     );
     const gptImage = entries.find((entry) => entry.model.id === 'openai/gpt-image-2')!;
     expect(describeEndpointRegions(gptImage.routes.length, gptImage.deployments)).toBeNull();

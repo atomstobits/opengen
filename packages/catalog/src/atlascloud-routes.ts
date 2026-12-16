@@ -77,7 +77,7 @@ export const atlasCloudDeployments: Deployment[] = [
     id: 'atlascloud-us',
     providerId: 'atlascloud',
     name: 'Atlas Cloud · US-hosted',
-    endpointRegion: 'us',
+    endpointRegion: 'undisclosed',
     scope: 'regional',
     processingRegions: ['US'],
     storageRegions: null,
@@ -85,7 +85,7 @@ export const atlasCloudDeployments: Deployment[] = [
     credentialEnv: 'ATLASCLOUD_API_KEY',
     source: src(
       'https://www.atlascloud.ai/models/bytedance/seedance-2.5-us/text-to-video',
-      'Dedicated US-hosted Seedance 2.0/2.5 endpoints on Atlas Cloud ("all data and servers are located in the United States only"). Uses standard ATLASCLOUD_API_KEY; storage residency and ZDR remain unestablished.',
+      'Dedicated US-hosted Seedance 2.0/2.5 endpoints on Atlas Cloud ("all data and servers are located in the United States only"). Uses the global api.atlascloud.ai hostname with standard ATLASCLOUD_API_KEY; endpoint termination region, storage residency, and ZDR remain unestablished.',
     ),
   },
   {

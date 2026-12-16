@@ -10,6 +10,7 @@ import {
   boundedManagedRouteQuote,
   boundedTokenEstimate,
   estimateCharacterCostMicros,
+  resolveAtlasCloudGptImage25DeveloperTier,
   type InputMediaHints,
 } from '@media-router/catalog';
 import { isMiniMaxImageModel } from './minimax-image.js';
@@ -171,7 +172,9 @@ function hasUnpricedModelExtras(route: Route, input: GenerateInput): boolean {
       route.deploymentId === 'atlascloud-developer-undisclosed' &&
       (route.modelId === 'openai/gpt-image-2.5-sunburst' ||
         route.modelId === 'openai/gpt-image-2.5-flare') &&
-      ![undefined, 'auto', 'medium'].includes(args.quality)),
+      (![undefined, 'auto', 'medium'].includes(args.quality) ||
+        args.aspectRatio === 'auto' ||
+        args.aspectRatio === 'source')),
   );
 }
 
@@ -188,7 +191,18 @@ export function publishedTariffQuote(
 ): OpaquePublishedTariffQuote | null {
   if ((input.billing ?? 'managed') !== 'managed') return null;
   const args = input.input;
-  const rate = publishedRateForRoute(route, input.operation, args.resolution);
+  const isAtlasGpt25Dev =
+    route.adapter === 'atlascloud' &&
+    route.deploymentId === 'atlascloud-developer-undisclosed' &&
+    (route.modelId === 'openai/gpt-image-2.5-sunburst' ||
+      route.modelId === 'openai/gpt-image-2.5-flare');
+  const gptDevTier = isAtlasGpt25Dev ? resolveAtlasCloudGptImage25DeveloperTier(args) : null;
+  if (isAtlasGpt25Dev && (!gptDevTier || gptDevTier.dynamic)) return null;
+  const rate = publishedRateForRoute(
+    route,
+    input.operation,
+    gptDevTier ? gptDevTier.tier : args.resolution,
+  );
   if (!rate) return null;
 
   const singleUtilityImageInput =
@@ -425,6 +439,36 @@ export function opaquePublishedTariffQuote(
         amountMicros: unitRateMicros * seconds,
       };
     }
+  }
+  if (
+    route.adapter === 'atlascloud' &&
+    route.deploymentId === 'atlascloud-developer-undisclosed' &&
+    (route.modelId === 'openai/gpt-image-2.5-sunburst' ||
+      route.modelId === 'openai/gpt-image-2.5-flare')
+  ) {
+    if ((input.billing ?? 'managed') !== 'managed') return null;
+    if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
+    const args = input.input;
+    if (args.quality !== undefined && args.quality !== 'auto' && args.quality !== 'medium') {
+      return null;
+    }
+    const count = args.count ?? 1;
+    if (!Number.isInteger(count) || count < 1 || count > 10) return null;
+    const resolved = resolveAtlasCloudGptImage25DeveloperTier(args);
+    if (!resolved || resolved.dynamic) return null;
+    const rate = publishedRateForRoute(route, input.operation, resolved.tier);
+    if (!rate || rate.unit !== 'image') return null;
+    const total = rate.usdMicros * count;
+    if (!Number.isSafeInteger(total) || total < 0) return null;
+    return {
+      routeId: route.id,
+      operation: input.operation,
+      resolution: resolved.tier,
+      unit: 'image',
+      unitRateMicros: rate.usdMicros,
+      quantity: count,
+      amountMicros: total,
+    };
   }
   return publishedTariffQuote(route, input);
 }

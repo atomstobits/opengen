@@ -1576,6 +1576,11 @@ export class Engine {
     const adapter = adapters.find((value) => value.id === row.route_snapshot.adapter);
     if (!adapter) throw new Error('Original provider unavailable.');
     this.assertProviderExecutionEnabled();
+    const draftHasVideoInput = row.input.input.draftJobId
+      ? this.draftHasVideoInputFromRow(
+          await this.privateJobRow(row.workspace_id, row.input.input.draftJobId),
+        )
+      : undefined;
     const result = await adapter.poll({
       jobId: row.id,
       workspaceId: row.workspace_id,
@@ -1586,6 +1591,7 @@ export class Engine {
       route: row.route_snapshot,
       deployment: row.deployment_snapshot,
       upstreamId: scope.upstreamId,
+      ...(draftHasVideoInput !== undefined ? { draftHasVideoInput } : {}),
     });
     if (result.status !== 'succeeded') throw new Error('Original output is unavailable.');
     const source =
@@ -6694,9 +6700,25 @@ export class Engine {
     return false;
   }
 
+  private draftHasVideoInputFromRow(draft: JobRow | null | undefined): boolean | undefined {
+    const draftArgs = draft?.input.input;
+    if (!draftArgs) return undefined;
+    return Boolean(
+      draftArgs.sourceVideo ||
+      (draftArgs.references ?? []).some((ref) => ref.type === 'video') ||
+      (draftArgs.elements ?? []).some((el) => el.video !== undefined),
+    );
+  }
+
   private async claimGenerationWork(): Promise<
     | { row: JobRow; isSubmit: false }
-    | { row: JobRow; isSubmit: true; preparedInput: GenerateInput; previousUpstreamId?: string }
+    | {
+        row: JobRow;
+        isSubmit: true;
+        preparedInput: GenerateInput;
+        previousUpstreamId?: string;
+        draftHasVideoInput?: boolean;
+      }
     | { expired: true }
     | null
   > {
@@ -6748,6 +6770,7 @@ export class Engine {
       if (await this.expireBeforePreparation(candidate)) return { expired: true };
       let preparedInput: GenerateInput;
       let previousUpstreamId: string | undefined;
+      let draftHasVideoInput: boolean | undefined;
       let expiredKling45Draft = false;
       try {
         // This can read storage/sign capabilities. It deliberately runs with NO
@@ -6789,6 +6812,7 @@ export class Engine {
             previousDraft.provider_draft_id
           ) {
             previousUpstreamId = previousDraft.provider_draft_id;
+            draftHasVideoInput = this.draftHasVideoInputFromRow(previousDraft);
           }
         }
       } catch {
@@ -6962,6 +6986,7 @@ export class Engine {
           isSubmit: true as const,
           preparedInput,
           previousUpstreamId,
+          ...(draftHasVideoInput !== undefined ? { draftHasVideoInput } : {}),
         };
       });
       if (claim) return claim;
@@ -7160,6 +7185,9 @@ export class Engine {
           ...context,
           input: claimed.preparedInput,
           previousUpstreamId: claimed.previousUpstreamId,
+          ...(claimed.draftHasVideoInput !== undefined
+            ? { draftHasVideoInput: claimed.draftHasVideoInput }
+            : {}),
           ...(costEvidenceScope ? { costEvidenceScope } : {}),
           renewSubmissionLease,
           recordProviderAssetIds: async (assetIds: readonly string[]) => {
@@ -7357,11 +7385,17 @@ export class Engine {
           : null;
         const attemptStartedAt = await this.attemptStartedAt(row);
         attemptStartedAtMs = Date.parse(attemptStartedAt);
+        const draftHasVideoInput = row.input.input.draftJobId
+          ? this.draftHasVideoInputFromRow(
+              await this.privateJobRow(row.workspace_id, row.input.input.draftJobId),
+            )
+          : undefined;
         this.assertProviderExecutionEnabled();
         const pollContext = {
           ...context,
           upstreamId: row.upstream_id,
           attemptStartedAt,
+          ...(draftHasVideoInput !== undefined ? { draftHasVideoInput } : {}),
           ...(costEvidenceScope ? { costEvidenceScope } : {}),
         };
         let cancelOutcome: ProviderCancelResult | null = null;

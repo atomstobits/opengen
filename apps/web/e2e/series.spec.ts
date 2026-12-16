@@ -29,10 +29,8 @@ test('company pages expose every owned variant through its canonical series', as
   await expect(seedance25Card.getByTestId('card-price')).toHaveText(/From\s*≈\$0\.07\s*\/ sec/);
   await expect(seedance25Card.getByTestId('card-savings')).toHaveText('Up to 53% off');
   const seedream5ProCard = page.locator('[data-series-id="bytedance/seedream-5.0-pro"]');
-  await expect(seedream5ProCard.getByTestId('card-price')).toHaveText(
-    /From\s*\$0\.03825\s*\/ image/,
-  );
-  await expect(seedream5ProCard.getByTestId('card-savings')).toHaveText('Up to 43% off');
+  await expect(seedream5ProCard.getByTestId('card-price')).toHaveText(/From\s*\$0\.036\s*\/ image/);
+  await expect(seedream5ProCard.getByTestId('card-savings')).toHaveText('Up to 47% off');
   const seedance10Card = page.locator('[data-series-id="bytedance/seedance-1.0"]');
   await expect(seedance10Card.getByTestId('card-price')).toHaveText(/From\s*≈\$0\.01\s*\/ sec/);
   await expect(seedance10Card.getByTestId('card-savings')).toHaveCount(0);
@@ -138,7 +136,7 @@ test('MiniMax H3 groups one Max variant across providers and retains the other v
     );
   }
   const max = variant(page, 'minimax/h3-max');
-  await expect(max.locator('.route-table tbody tr')).toHaveCount(3);
+  await expect(max.locator('.route-table tbody tr')).toHaveCount(4);
   await expect(max.locator('.route-table tbody tr').first()).toHaveAttribute(
     'data-route-id',
     'minimax-undisclosed/minimax-h3-max',
@@ -195,7 +193,7 @@ test('Wan keeps Standard and Prime in separate provider tables with all regional
   const prime = variant(page, 'alibaba/wan-3.0-prime');
   await expect(page.getByTestId('series-variant')).toHaveCount(2);
   for (const section of [standard, prime]) {
-    await expect(section.locator('.route-table tbody tr')).toHaveCount(10);
+    await expect(section.locator('.route-table tbody tr')).toHaveCount(11);
     await expect(section.locator('.provider-name .official-tag')).toHaveCount(6);
     await expect(section.locator('.unknown-price')).toHaveCount(0);
     for (const location of [
@@ -429,9 +427,9 @@ test.describe('phone series pages', () => {
     await expect(seedance25Card.getByTestId('card-savings')).toHaveText('Up to 53% off');
     const seedream5ProCard = page.locator('[data-series-id="bytedance/seedream-5.0-pro"]');
     await expect(seedream5ProCard.getByTestId('card-price')).toHaveText(
-      /From\s*\$0\.03825\s*\/ image/,
+      /From\s*\$0\.036\s*\/ image/,
     );
-    await expect(seedream5ProCard.getByTestId('card-savings')).toHaveText('Up to 43% off');
+    await expect(seedream5ProCard.getByTestId('card-savings')).toHaveText('Up to 47% off');
     const seedance10Card = page.locator('[data-series-id="bytedance/seedance-1.0"]');
     await expect(seedance10Card.getByTestId('card-price')).toHaveText(/From\s*≈\$0\.01\s*\/ sec/);
     await expect(seedance10Card.getByTestId('card-savings')).toHaveCount(0);
@@ -496,7 +494,7 @@ test('unified official-standard routes filter by feature, switch operations clea
   const section = variant(page, 'bytedance/seedance-2.5');
   const filter = page.getByLabel('Filter operations');
   await expect(filter).toHaveValue('all');
-  await expect(section.locator('.route-table tbody tr')).toHaveCount(5);
+  await expect(section.locator('.route-table tbody tr')).toHaveCount(7);
   const falRow = section.locator('tr[data-route-id="fal-undisclosed/bytedance-seedance-2.5"]');
   const pikaRow = section.locator('tr[data-route-id="pika-undisclosed/bytedance-seedance-2.5"]');
   await expect(falRow).toHaveAttribute('data-route-group', 'single');
@@ -506,17 +504,23 @@ test('unified official-standard routes filter by feature, switch operations clea
   await expect(pikaRow).toHaveAttribute('data-route-group', 'single');
 
   await filter.selectOption('image-to-video');
-  await expect(section.locator('.route-table tbody tr')).toHaveCount(5);
+  await expect(section.locator('.route-table tbody tr')).toHaveCount(7);
   await expect(falRow).toHaveAttribute('data-route-group', 'single');
   await expect(pikaRow).toHaveAttribute('data-route-group', 'single');
 
   await filter.selectOption('video-edit');
-  await expect(section.locator('.route-table tbody tr')).toHaveCount(2);
+  await expect(section.locator('.route-table tbody tr')).toHaveCount(4);
   await expect(
     section.locator('tr[data-route-id="pika-undisclosed/bytedance-seedance-2.5"]'),
   ).toHaveCount(1);
   await expect(
     section.locator('tr[data-route-id="runway-undisclosed/bytedance-seedance-2.5"]'),
+  ).toHaveCount(1);
+  await expect(
+    section.locator('tr[data-route-id="atlascloud-undisclosed/bytedance-seedance-2.5"]'),
+  ).toHaveCount(1);
+  await expect(
+    section.locator('tr[data-route-id="atlascloud-us/bytedance-seedance-2.5"]'),
   ).toHaveCount(1);
 
   await filter.selectOption('image-to-video');
@@ -600,10 +604,15 @@ test('cheapest route highlight shows xx% off vs highest priced route with hover 
   await page.keyboard.press('Escape');
   await expect(byteplusTooltip).toBeHidden();
 
-  // Switching to Video editing leaves Pika (selectable 480p/720p/1080p) and Runway
-  // (source-derived resolution only) -> no apples-to-apples per-resolution cheapest badge is shown.
+  // Switching to Video editing compares Pika, Atlas Cloud (standard), and Atlas Cloud US
+  // (selectable 480p/720p/1080p) while excluding Runway's source-derived resolution -> Atlas Cloud standard is cheapest.
   await page.getByLabel('Filter operations').selectOption('video-edit');
-  await expect(seedance.locator('.cheapest-trigger')).toHaveCount(0);
+  await expect(seedance.locator('.cheapest-trigger')).toHaveCount(1);
+  await expect(
+    seedance.locator(
+      'tr[data-route-id="atlascloud-undisclosed/bytedance-seedance-2.5"] .cheapest-trigger',
+    ),
+  ).toContainText('Cheapest');
 
   await page.goto('/alibaba/wan-3.0');
   const wan = variant(page, 'alibaba/wan-3.0');
@@ -1200,20 +1209,20 @@ test('H3 picker, savings, guide and Playground share the exact managed sample', 
     await expect(row).toContainText('From $');
     await expect(row.locator('img')).toHaveCount(1);
   }
-  await expect(options.first()).toContainText('40% at 768p');
+  await expect(options.first()).toContainText('76% at 768p');
   await picker.press('Home');
   await picker.press('Enter');
   await expect(card.getByLabel('Duration')).toHaveValue('4');
-  await expect(card).toContainText('$0.20');
-  const compare = page.getByRole('button', { name: /Compare .*H3 list rates, 40%/ });
+  await expect(card).toContainText('$0.06');
+  const compare = page.getByRole('button', { name: /Compare .*H3 list rates, 76%/ });
   await compare.click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('Runway');
   await expect(dialog.getByRole('link')).toHaveCount(2);
-  await dialog.getByRole('button', { name: 'Estimate with fal' }).click();
+  await dialog.getByRole('button', { name: 'Estimate with Atlas Cloud' }).click();
   await expect(card.getByLabel('Resolution')).toHaveValue('768p');
   await card.getByLabel('Duration').selectOption('5');
-  await expect(card).toContainText('$0.30');
+  await expect(card).toContainText('$0.12');
   await card.getByRole('link', { name: 'MCP & API' }).click();
   const connect = page.locator('#connect');
   await expect(connect.getByRole('heading', { name: 'Generate with MCP & API' })).toBeVisible();
@@ -1231,10 +1240,10 @@ test('H3 picker, savings, guide and Playground share the exact managed sample', 
   expect(idempotencyKey).toBeTruthy();
   expect(payload).toMatchObject({
     modelId: 'minimax/h3',
-    routeId: 'fal-undisclosed/minimax-h3',
+    routeId: 'atlascloud-developer-undisclosed/minimax-h3',
     input: { duration: 5, resolution: '768p' },
     billing: 'managed',
-    maxCostMicros: 300000,
+    maxCostMicros: 120000,
   });
   await connect.getByRole('button', { name: 'Copy cURL', exact: true }).click();
   await expect(mcp).toHaveCount(0);

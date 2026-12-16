@@ -1,3 +1,4 @@
+import { resolveAtlasCloudMiniMaxImageSize } from '@media-router/catalog';
 import {
   resolveRouteUpstreamModelId,
   type GenerationArguments,
@@ -2763,25 +2764,12 @@ export function buildAtlasCloudPayload(
     if (args.outputCompression !== undefined && outFmt === 'png') {
       return fail('outputCompression applies only to jpeg or webp output.');
     }
-    let sizeStr: string;
-    if (args.size) {
-      const minDim = isDev ? 480 : 468;
-      const maxDim = isDev ? 7712 : 7745;
-      if (
-        args.size.width < minDim ||
-        args.size.height < minDim ||
-        args.size.width > maxDim ||
-        args.size.height > maxDim
-      ) {
-        return fail(`MiniMax H3 Image dimensions must be ${minDim}–${maxDim}.`);
-      }
-      sizeStr = `${args.size.width}*${args.size.height}`;
-    } else {
-      const res = (args.resolution ?? '2K').toUpperCase();
-      if (!['1K', '2K', '4K'].includes(res)) return fail('MiniMax H3 Image supports 1K, 2K, 4K.');
-      const side = res === '1K' ? 1024 : res === '4K' ? 4096 : 2048;
-      sizeStr = `${side}*${side}`;
+    if (op !== 'text-to-image' && op !== 'image-edit') {
+      return fail(`Atlas Cloud MiniMax H3 Image does not support operation ${op}.`);
     }
+    const resolvedSize = resolveAtlasCloudMiniMaxImageSize(args, op, isDev);
+    if (!resolvedSize.ok) return fail(resolvedSize.error);
+    const sizeStr = resolvedSize.size;
     const body: Record<string, unknown> = {
       model: upstream,
       prompt: args.prompt,
