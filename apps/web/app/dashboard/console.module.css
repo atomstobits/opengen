@@ -1005,7 +1005,9 @@
 
 .workspaceSkeletonHeading,
 .workspaceSkeletonPill,
+.workspaceSkeletonAction,
 .workspaceSkeletonAvatar,
+.workspaceSkeletonContextAvatar,
 .workspaceSkeletonLineLg,
 .workspaceSkeletonLineSm,
 .workspaceSkeletonField,
@@ -1013,6 +1015,38 @@
   display: block;
   border-radius: 6px;
   background: rgba(246, 243, 236, 0.06);
+}
+
+.workspaceSkeletonContext {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 16px 20px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.workspaceSkeletonContextLead {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.workspaceSkeletonContextAvatar {
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+}
+
+.workspaceSkeletonAction {
+  flex: 0 0 auto;
+  width: 124px;
+  height: 32px;
 }
 
 .workspaceSkeletonHeading {

@@ -87,6 +87,18 @@ function WorkspaceLoadingSkeleton({ variant }: { variant: 'team' | 'members' }) 
       data-testid={isMembers ? 'members-loading-skeleton' : 'workspace-loading-skeleton'}
     >
       <span className="sr-only">{isMembers ? 'Loading team members…' : 'Loading workspace…'}</span>
+      {isMembers && (
+        <section className={consoleStyles.workspaceSkeletonContext} aria-hidden="true">
+          <div className={consoleStyles.workspaceSkeletonContextLead}>
+            <span className={consoleStyles.workspaceSkeletonContextAvatar} />
+            <div className={consoleStyles.workspaceSkeletonLines}>
+              <span className={consoleStyles.workspaceSkeletonLineLg} />
+              <span className={consoleStyles.workspaceSkeletonLineSm} />
+            </div>
+          </div>
+          <span className={consoleStyles.workspaceSkeletonAction} />
+        </section>
+      )}
       {!isMembers && (
         <section className={consoleStyles.workspaceSkeletonCard} aria-hidden="true">
           <div className={consoleStyles.workspaceSkeletonTitleRow}>
