@@ -507,7 +507,9 @@ describe('API, MCP, catalog, and single-source docs conformance', () => {
         ).toBe(true);
         const series = getSeriesForModel(item.modelId);
         expect(series, `Model "${item.modelId}" must belong to a catalog series`).toBeDefined();
-        expect(item.seriesPath).toBe(`/${series!.id}#variant-${item.modelId.replaceAll('/', '-')}`);
+        expect(item.seriesPath).toBe(
+          `/${series!.id}?variant=${encodeURIComponent(item.modelId)}&operation=${operation}#variant-${item.modelId.replaceAll('/', '-')}`,
+        );
         expect(item.lowestPriceLabel.toLowerCase()).not.toMatch(/^\$0(?:\.0+)?$|^free$/);
         expect(
           rendered,
@@ -1905,7 +1907,7 @@ describe('Model page connect docs, agent instructions, and HTML/.md single-sourc
             `Guide /docs/guides/${operation} must list ${model.id} in Supported Models`,
           ).toBeDefined();
           expect(matchingRow!.seriesPath).toBe(
-            `/${series!.id}#variant-${model.id.replaceAll('/', '-')}`,
+            `/${series!.id}?variant=${encodeURIComponent(model.id)}&operation=${operation}#variant-${model.id.replaceAll('/', '-')}`,
           );
         }
 

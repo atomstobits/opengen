@@ -16,7 +16,7 @@ agentPrompt: |
   5. Persist a unique Idempotency-Key before calling POST {{ORIGIN}}/v1/generations with Prefer: wait=20 (or MCP generate with waitMs=20000). Never blind-retry on timeout; recover with GET {{ORIGIN}}/v1/generations/lookup?idempotencyKey=... or job_get({ idempotencyKey }).
 keywords: [quickstart, raw http, curl, typescript, python, mcp, cli, idempotency-key]
 schemaType: HowTo
-reviewedAt: 2026-12-06
+reviewedAt: 2026-12-15
 mcpTopic: quickstart
 ---
 
@@ -45,7 +45,7 @@ Choose the fastest path to get connected:
 
 ## 1. Check gateway liveness and discover models
 
-Catalog discovery endpoints are unauthenticated, CORS-enabled (`Access-Control-Allow-Origin: *`), and CDN-cacheable (`Cache-Control: public, max-age=60, s-maxage=300`). By default, `GET /v1/models` returns compact summaries (~31 KB across all 71 catalog variants) without embedded input schemas. Use `GET /v1/models/{provider}/{model}` to fetch one exact variant's full schemas, regional routes, privacy disclosures, deployments, and published pricing in a single call.
+Catalog discovery endpoints are unauthenticated, CORS-enabled (`Access-Control-Allow-Origin: *`), and CDN-cacheable (`Cache-Control: public, max-age=60, s-maxage=300`). By default, `GET /v1/models` returns compact summaries without embedded input schemas. Use `GET /v1/models/{provider}/{model}` to fetch one exact variant's full schemas, regional routes, privacy disclosures, deployments, and published pricing in a single call.
 
 ```bash tab="cURL"
 export OPENGEN_API_URL="{{ORIGIN}}"
@@ -111,11 +111,10 @@ For full details on collections, filters, and exact variant identity, see [Model
 
 ## 2. Estimate cost and check workspace balance
 
-Before spending credit, run a stateless dry-run estimate against `POST /v1/pricing/estimate`. It validates the exact request payload against the canonical schema, computes per-route `estimatedCostMicros` and `recommendedMaxCostMicros` (in integer micro-USD, where `1 USD = 1,000,000 micro-USD`), and reports `workspaceEligibility` when authenticated — without reserving funds or contacting upstream providers.
+No account or key is needed for an estimate. Omit the Authorization header entirely when signed out. Before spending credit, run a stateless dry-run estimate against `POST /v1/pricing/estimate`. It validates the exact request payload against the canonical schema, computes per-route `estimatedCostMicros` and `recommendedMaxCostMicros` (in integer micro-USD, where `1 USD = 1,000,000 micro-USD`), and reports `workspaceEligibility` when authenticated — without reserving funds or contacting upstream providers.
 
 ```bash tab="cURL"
-curl --fail-with-body -X POST "$OPENGEN_API_URL/v1/pricing/estimate" \
-  -H "Authorization: Bearer $OPENGEN_API_KEY" \
+curl --fail-with-body -X POST "${OPENGEN_API_URL:-{{ORIGIN}}}/v1/pricing/estimate" \
   -H "Content-Type: application/json" \
   -d '{
     "modelId": "openai/gpt-image-2",
@@ -129,16 +128,11 @@ curl --fail-with-body -X POST "$OPENGEN_API_URL/v1/pricing/estimate" \
     "billing": "managed",
     "maxCostMicros": 50000
   }'
-
-# Verify available and reserved workspace credit (requires read scope)
-curl --fail-with-body "$OPENGEN_API_URL/v1/balance" \
-  -H "Authorization: Bearer $OPENGEN_API_KEY"
 ```
 
 ```ts tab="TypeScript"
 const baseUrl = process.env.OPENGEN_API_URL ?? '{{ORIGIN}}';
 const headers = {
-  Authorization: `Bearer ${process.env.OPENGEN_API_KEY}`,
   'Content-Type': 'application/json',
 };
 
@@ -161,8 +155,7 @@ const estimate = await fetch(`${baseUrl}/v1/pricing/estimate`, {
   body: JSON.stringify(requestBody),
 }).then((r) => r.json());
 
-const balance = await fetch(`${baseUrl}/v1/balance`, { headers }).then((r) => r.json());
-console.log(estimate.recommendedMaxCostMicros, balance.availableMicros);
+console.log(estimate.selectedRouteId, estimate.recommendedMaxCostMicros);
 ```
 
 ```python tab="Python"
@@ -170,7 +163,6 @@ import os
 import httpx
 
 base_url = os.environ.get("OPENGEN_API_URL", "{{ORIGIN}}")
-headers = {"Authorization": f"Bearer {os.environ['OPENGEN_API_KEY']}"}
 
 payload = {
     "modelId": "openai/gpt-image-2",
@@ -185,11 +177,10 @@ payload = {
     "maxCostMicros": 50000,
 }
 
-with httpx.Client(base_url=base_url, headers=headers, timeout=30.0) as client:
+with httpx.Client(base_url=base_url, timeout=30.0) as client:
     estimate = client.post("/v1/pricing/estimate", json=payload).raise_for_status().json()
-    balance = client.get("/v1/balance").raise_for_status().json()
 
-print(estimate["recommendedMaxCostMicros"], balance["availableMicros"])
+print(estimate["selectedRouteId"], estimate["recommendedMaxCostMicros"])
 ```
 
 ```json tab="MCP"
@@ -211,9 +202,6 @@ print(estimate["recommendedMaxCostMicros"], balance["availableMicros"])
 ```
 
 ```bash tab="CLI"
-opengen login
-opengen balance
-
 umask 077
 rm -f request.json
 cat <<'EOF' > request.json
@@ -237,6 +225,17 @@ opengen pricing estimate --input request.json
 
 > [!TIP]
 > Inspect published list rates across all serving providers for [GPT Image 2](/openai/gpt-image-2) via `GET /v1/pricing?modelId=openai/gpt-image-2` or [Pricing & Analytics](/docs/pricing-and-analytics). Unknown prices always remain `null` or omitted, never `$0`.
+
+> [!IMPORTANT]
+> Check that the selected route is executable and review its estimate and recommended limit. A missing recommendation is not a zero price. Before generating, sign in, check your available credit and ask for approval of the exact input, provider and maximum charge.
+
+### Check your balance after signing in
+
+Use a key with read access, MCP `balance` or `opengen balance` after `opengen login`. This private step is separate from the free estimate.
+
+```bash
+curl --fail-with-body "$OPENGEN_API_URL/v1/balance" -H "Authorization: Bearer $OPENGEN_API_KEY"
+```
 
 ## 3. Submit once with an Idempotency-Key
 

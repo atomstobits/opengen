@@ -5,7 +5,7 @@ section: guides
 order: 2
 title: Image Editing API — Masks, Refs & Schemas | OpenGen
 h1: Edit images with private references and masks
-description: Upload private source images and optional masks to OpenGen, inspect per-model edit schemas and cost estimates, and edit images across 25 variants safely.
+description: Upload private source images and optional masks to OpenGen, inspect per-model edit schemas and cost estimates, and edit images across supported variants safely.
 summary: OpenGen image editing pairs workspace-private uploaded assets with per-model generationProfiles schemas across 25 image models. Upload your source image via POST /v1/assets to receive a ready assetKey, inspect each model's reference caps, mask support, and model-specific fields via GET /v1/models/{provider}/{model}?operation=image-edit (or MCP get_model), check pricing with POST /v1/pricing/estimate, and submit once with a persisted Idempotency-Key so retries never double-bill.
 agentPrompt: |
   Walk me through an image-edit generation on OpenGen ({{ORIGIN}}):
@@ -17,7 +17,7 @@ agentPrompt: |
 keywords: [image-edit API, AI image editing, inpainting mask, GPT Image 2, Seedream, OpenGen]
 schemaType: HowTo
 supportedOperation: image-edit
-reviewedAt: 2026-12-08
+reviewedAt: 2026-12-15
 mcpTopic: generation
 ---
 

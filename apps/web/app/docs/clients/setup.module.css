@@ -518,6 +518,7 @@
   margin: 16px 0 12px;
 }
 .aside p {
+  overflow-wrap: anywhere;
   font-size: 15px;
   line-height: 1.6;
   color: var(--muted);

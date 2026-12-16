@@ -1,0 +1,233 @@
+.bar,
+.line,
+.cta,
+.models a,
+.jump,
+.toolName,
+.clientList a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.bar,
+.line {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.bar {
+  font-size: 14px;
+  color: var(--subtle);
+  margin-bottom: 14px;
+}
+.bar a,
+.jump,
+.line a,
+.models a,
+.clientList a {
+  text-decoration: none;
+  font-weight: 600;
+  color: var(--panel-stat);
+}
+.line a:hover,
+.jump:hover,
+.bar a:hover {
+  text-decoration: underline;
+}
+.guide,
+.resource {
+  margin: 22px 0;
+  border: 1px solid #36584b;
+  border-radius: 14px;
+  background: linear-gradient(126deg, #103028, #09241c);
+  padding: 20px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.guide h2,
+.resource h2 {
+  margin: 0 0 12px;
+  font: 700 22px var(--heading);
+  letter-spacing: -0.03em;
+}
+.guide p,
+.resource p {
+  font-size: 16px;
+  line-height: 1.56;
+  color: var(--subtle);
+  margin: 10px 0 16px;
+}
+.resource code,
+.line code,
+.resource pre {
+  font-family: var(--mono);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.line code {
+  margin-right: auto;
+}
+.line {
+  justify-content: flex-start;
+  gap: 16px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.line + .line {
+  margin-top: 16px;
+}
+.picker {
+  flex: 1 1 230px;
+  min-width: 0;
+  display: grid;
+}
+.badge {
+  font-size: 14px;
+  font-weight: 600;
+  padding: 7px 11px;
+  border-radius: 7px;
+  background: var(--raised);
+  color: var(--muted);
+}
+.guide .cta,
+.resource .cta {
+  justify-content: center;
+  color: var(--on-light);
+  background: var(--panel-stat);
+  padding: 12px 16px;
+  border-radius: 9px;
+  font-weight: 600;
+  font-size: 15px;
+  text-decoration: none;
+}
+.cta:hover {
+  filter: brightness(1.08);
+}
+.guide input {
+  display: block;
+  width: 100%;
+  border: 1px solid #547665;
+  border-radius: 8px;
+  padding: 12px;
+  font: 16px var(--sans);
+  color: var(--ink);
+  background: var(--surface-code);
+}
+.models,
+.clientList {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 8px;
+  margin-top: 14px;
+  max-height: 330px;
+  overflow: auto;
+}
+.models a,
+.clientList a {
+  font-size: 15px;
+  line-height: 1.35;
+  color: var(--ink);
+  padding: 12px;
+  overflow-wrap: anywhere;
+  border-radius: 9px;
+  border: 1px solid var(--line-subtle);
+}
+.models a:hover,
+.clientList a:hover {
+  background: var(--raised-hover);
+  border-color: var(--control-line);
+}
+.models small {
+  display: block;
+  color: var(--subtle);
+  font-weight: 400;
+  font-size: 12px;
+  margin-top: 4px;
+}
+.clientList {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  max-height: none;
+  overflow: visible;
+}
+.clientList a {
+  background: var(--surface);
+  border-color: var(--line);
+  padding: 16px;
+}
+.jump {
+  display: inline-flex;
+  font-size: 14px;
+}
+.tools {
+  display: grid;
+  gap: 10px;
+  margin-top: 17px;
+}
+.tools details {
+  border: 1px solid var(--line);
+  padding: 0 16px;
+  border-radius: 10px;
+  background: var(--surface);
+  scroll-margin-top: 18px;
+}
+.tools details[open] {
+  padding-bottom: 16px;
+}
+.tools summary {
+  cursor: pointer;
+  padding: 14px 0;
+  font: 600 15px var(--mono);
+  overflow-wrap: anywhere;
+}
+.tools summary::marker {
+  color: var(--panel-stat);
+}
+.tools small {
+  font: 13px var(--sans);
+  color: var(--subtle);
+  margin-left: 12px;
+}
+.tools p {
+  margin: 6px 0 15px;
+  font-size: 15px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.tools a {
+  color: var(--panel-stat);
+  font-size: 14px;
+  text-decoration: none;
+}
+.toolName {
+  font-family: var(--mono);
+  color: var(--panel-stat);
+}
+.tools h2 {
+  font: 700 22px var(--heading);
+}
+@media (max-width: 680px) {
+  .line {
+    gap: 10px;
+  }
+  .guide,
+  .resource {
+    padding: 14px;
+  }
+  .line a {
+    font-size: 13px;
+  }
+  .clientList {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .clientList a {
+    font-size: 14px;
+    padding: 12px;
+  }
+  .tools small {
+    display: block;
+    margin: 4px 0 0 18px;
+  }
+  .picker {
+    flex-basis: 100%;
+  }
+}

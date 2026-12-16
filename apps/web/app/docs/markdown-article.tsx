@@ -5,6 +5,7 @@ import {
   type DocCalloutKind,
   type DocPage,
 } from '@media-router/docs';
+import { ModelIcon } from '../brand-icons';
 import { CodeSample } from './code-sample';
 import { CodeTabs } from './code-tabs';
 import styles from './markdown-article.module.css';
@@ -314,6 +315,7 @@ export function MarkdownArticle({ page, origin }: { page: DocPage; origin: strin
                       <div className={styles.modelCell}>
                         <div className={styles.modelNameRow}>
                           <a href={model.seriesPath} className={styles.modelNameLink}>
+                            <ModelIcon modelId={model.modelId} size={16} inline />
                             {model.name}
                           </a>
                           {model.openWeights && (

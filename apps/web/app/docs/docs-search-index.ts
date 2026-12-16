@@ -11,7 +11,7 @@ const SECTION_LABELS: Record<DocSection, string> = {
   reference: 'Reference',
 };
 
-const MCP_TOOLS: readonly {
+export const MCP_TOOLS: readonly {
   name: string;
   summary: string;
   keywords: readonly string[];
@@ -164,6 +164,53 @@ export function buildDocsSearchIndex(): DocsSearchItem[] {
     },
   ];
 
+  for (const [title, path, summary, aliases] of [
+    [
+      '429',
+      '/docs/errors#429',
+      'Rate limited. Check Retry-After before retrying a read.',
+      'rate limits rate_limited',
+    ],
+    [
+      'maxCostMicros',
+      '/docs/pricing-and-analytics#what-do-the-estimate-and-spending-limit-mean',
+      'Set a spending limit in micro-USD.',
+      'recommendedMaxCostMicros spending cap',
+    ],
+    [
+      'Compare providers',
+      '/docs/pricing-and-analytics#compare',
+      'Compare image, video and speech prices for the same input.',
+      'cheapest video pricing provider pricing',
+    ],
+    [
+      'API key',
+      '/docs/authentication',
+      'Get a workspace key and choose scopes.',
+      'api keys access',
+    ],
+    [
+      'Insufficient credits',
+      '/docs/errors#http-status-codes-and-api-error-codes',
+      'Check the workspace balance and approved spending limit.',
+      '402 insufficient_balance budget_exceeded',
+    ],
+    [
+      'Migration guides',
+      '/docs/faq#how-do-i-migrate-an-existing-integration',
+      'Prepare to move from fal.ai, Replicate or OpenRouter.',
+      'migrate fal replicate openrouter',
+    ],
+  ] as const)
+    items.push({
+      id: 'answer:' + title,
+      kind: 'doc',
+      title,
+      path,
+      summary,
+      section: 'Quick answers',
+      keywords: [aliases],
+    });
   for (const page of DOC_PAGES) {
     const isGuide = page.frontmatter.section === 'guides';
     items.push({
@@ -175,6 +222,7 @@ export function buildDocsSearchIndex(): DocsSearchItem[] {
       summary: page.frontmatter.summary.replaceAll('{{ORIGIN}}', cleanOrigin),
       keywords: [
         ...page.frontmatter.keywords,
+        ...new Set(page.bodyMarkdown.toLowerCase().match(/[a-z0-9_][a-z0-9_.-]{2,}/g) ?? []),
         page.frontmatter.slug,
         page.frontmatter.mcpTopic,
         ...(page.frontmatter.supportedOperation ? [page.frontmatter.supportedOperation] : []),
@@ -225,7 +273,7 @@ export function buildDocsSearchIndex(): DocsSearchItem[] {
       id: `mcp:${tool.name}`,
       kind: 'mcp',
       title: tool.name,
-      path: '/docs/mcp',
+      path: '/docs/mcp#' + tool.name,
       section: tool.access,
       summary: tool.summary,
       keywords: [tool.name, ...tool.keywords],

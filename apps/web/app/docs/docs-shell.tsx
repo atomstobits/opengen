@@ -1,10 +1,9 @@
-import type { ReactNode } from 'react';
-import { listDocsBySection, type DocPage } from '@media-router/docs';
-import { AgentIcon } from '../brand-icons';
-import { agentClients } from './clients/clients';
+import type { ReactNode, ComponentProps } from 'react';
+import { McpIcon } from '../brand-icons';
+import { MobileMenu } from './disclosures';
 import { DocsSearch, DocsSearchTrigger } from './docs-search';
-import { buildDocsSearchIndex } from './docs-search-index';
-import { AppLink } from '../ui';
+
+import { AppLink, Icon, SiteHeader } from '../ui';
 import styles from './docs-shell.module.css';
 
 export interface DocsShellProps {
@@ -12,288 +11,189 @@ export interface DocsShellProps {
   onThisPage?: readonly (readonly [string, string])[];
   children: ReactNode;
 }
+type Item = readonly [
+  slug: string,
+  title: string,
+  icon: ComponentProps<typeof Icon>['name'] | 'mcp',
+];
+const groups: readonly (readonly [string, readonly Item[]])[] = [
+  [
+    'Get started',
+    [
+      ['', 'Overview', 'grid'],
+      ['quickstart', 'Quickstart', 'spark'],
+      ['clients', 'Connect an agent', 'mcp'],
+      ['authentication', 'API keys & access', 'key'],
+    ],
+  ],
+  [
+    'Models & pricing',
+    [
+      ['models-and-catalog', 'Browse models', 'layers'],
+      ['pricing-and-analytics', 'Compare prices', 'wallet'],
+      ['regional-routing', 'Routing & privacy', 'globe'],
+    ],
+  ],
+  [
+    'Generation guides',
+    [
+      ['text-to-image', 'Text to image', 'grid'],
+      ['image-edit', 'Edit an image', 'grid'],
+      ['image-upscale', 'Upscale an image', 'grid'],
+      ['background-remove', 'Remove a background', 'grid'],
+      ['text-to-video', 'Text to video', 'play'],
+      ['image-to-video', 'Image to video', 'play'],
+      ['reference-to-video', 'Reference to video', 'play'],
+      ['video-edit', 'Edit a video', 'play'],
+      ['video-extend', 'Extend a video', 'play'],
+      ['text-to-speech', 'Text to speech', 'activity'],
+    ],
+  ],
+  [
+    'Reference',
+    [
+      ['mcp', 'MCP tools', 'mcp'],
+      ['api', 'API reference', 'code'],
+      ['errors', 'Errors & recovery', 'shield'],
+    ],
+  ],
+  [
+    'Build & ship',
+    [
+      ['generations', 'Job lifecycle', 'activity'],
+      ['assets', 'Private files', 'layers'],
+      ['webhooks', 'Webhooks', 'link'],
+      ['guides/webhooks-nextjs', 'Next.js webhooks', 'code'],
+      ['guides/self-hosting', 'Self-hosting', 'plug'],
+      ['faq#how-do-i-migrate-an-existing-integration', 'Migration guides', 'arrow'],
+    ],
+  ],
+  [
+    'Resources',
+    [
+      ['faq', 'Common questions', 'users'],
+      ['versioning', 'API versions', 'code'],
+    ],
+  ],
+];
+function NavItem({
+  item,
+  activePath,
+  guide = false,
+}: {
+  item: Item;
+  activePath: string;
+  guide?: boolean;
+}) {
+  const [slug, title, icon] = item;
+  const href = '/docs' + (slug ? '/' : '') + (guide ? 'guides/' : '') + slug;
+  const active =
+    activePath === href || (slug === 'clients' && activePath.startsWith('/docs/clients/'));
+  return (
+    <AppLink href={href} aria-current={active ? 'page' : undefined} className={styles.navLink}>
+      {icon === 'mcp' ? <McpIcon size={17} /> : <Icon name={icon} size={17} />}
+      {title}
+    </AppLink>
+  );
+}
 
-const quickMobileLinks = [
-  { href: '/docs', label: 'Docs Hub' },
-  { href: '/docs/quickstart', label: 'Quickstart' },
-  { href: '/docs/api', label: 'API' },
-  { href: '/docs/mcp', label: 'MCP' },
-  { href: '/docs/guides/image-to-video', label: 'Guides' },
-  { href: '/docs/clients', label: 'Clients' },
-] as const;
-
-function docNavLabel(page: DocPage): string {
-  return page.frontmatter.h1.replace(/\.$/, '');
+function Navigation({ activePath }: { activePath: string }) {
+  return (
+    <>
+      {groups.map(([name, items]) => (
+        <div key={name} className={styles.group}>
+          <span className={styles.groupTitle}>{name}</span>
+          {name === 'Generation guides'
+            ? (['grid', 'play', 'activity'] as const).map((icon, i) => {
+                const children = items.filter((row) => row[2] === icon);
+                return (
+                  <details
+                    key={icon}
+                    open={children.some(([slug]) => activePath === '/docs/guides/' + slug)}
+                  >
+                    <summary className={styles.navLink}>
+                      <Icon name={icon} size={17} />
+                      {['Image', 'Video', 'Speech'][i]}
+                      <Icon name="chevron" size={15} />
+                    </summary>
+                    <div className={styles.nested}>
+                      {children.map((item) => (
+                        <NavItem item={item} key={item[0]} activePath={activePath} guide />
+                      ))}
+                    </div>
+                  </details>
+                );
+              })
+            : items.map((item) => <NavItem item={item} key={item[0]} activePath={activePath} />)}
+        </div>
+      ))}
+      <div className={styles.group}>
+        <a href="/openapi.json">OpenAPI 3.1 ↗</a>
+        <a href="/docs/llms.txt">Docs index ↗</a>
+        <a href="/llms-full.txt">Full corpus ↗</a>
+      </div>
+    </>
+  );
 }
 
 export function DocsShell({ activePath, onThisPage, children }: DocsShellProps) {
-  const gettingStartedPages = listDocsBySection('getting-started');
-  const conceptPages = listDocsBySection('concepts');
-  const guidePages = listDocsBySection('guides');
-  const referencePages = listDocsBySection('reference');
-  const searchItems = buildDocsSearchIndex();
-
+  const toc = onThisPage && onThisPage.length > 0 && (
+    <nav aria-label="On this page" className={styles.group}>
+      {onThisPage.map(([id, name]) => (
+        <a href={'#' + id} key={id}>
+          {name}
+        </a>
+      ))}
+    </nav>
+  );
   return (
-    <div className={`${styles.shell} page-width`}>
-      <DocsSearch items={searchItems} />
-      <div className={styles.mobileNav}>
-        <nav className={styles.mobileBar} aria-label="Documentation sections">
-          <DocsSearchTrigger variant="mobile" />
-          {quickMobileLinks.map((item) => (
-            <AppLink
-              key={item.href}
-              href={item.href}
-              aria-current={activePath === item.href ? 'page' : undefined}
-            >
-              {item.label}
-            </AppLink>
-          ))}
-        </nav>
-        <details className={styles.mobileSections}>
-          <summary className={styles.mobileSectionsSummary}>Browse all docs &amp; guides</summary>
-          <nav className={styles.mobileSectionsList} aria-label="All documentation pages">
-            <span className={styles.mobileGroupHeading}>Getting Started</span>
-            <AppLink
-              href="/docs"
-              className={styles.mobileSectionLink}
-              aria-current={activePath === '/docs' ? 'page' : undefined}
-            >
-              Docs Hub
-            </AppLink>
-            {gettingStartedPages.map((page) => (
-              <AppLink
-                key={page.frontmatter.path}
-                href={page.frontmatter.path}
-                className={styles.mobileSectionLink}
-                aria-current={activePath === page.frontmatter.path ? 'page' : undefined}
-              >
-                {docNavLabel(page)}
-              </AppLink>
-            ))}
-
-            {conceptPages.length > 0 && (
+    <>
+      <SiteHeader
+        active="docs"
+        docsSearch={
+          <div className={styles.search}>
+            <DocsSearchTrigger />
+          </div>
+        }
+      />
+      <div className={styles.shell}>
+        <DocsSearch />
+        <div className={styles.mobileNav}>
+          <MobileMenu
+            label={
               <>
-                <span className={styles.mobileGroupHeading}>Core Concepts</span>
-                {conceptPages.map((page) => (
-                  <AppLink
-                    key={page.frontmatter.path}
-                    href={page.frontmatter.path}
-                    className={styles.mobileSectionLink}
-                    aria-current={activePath === page.frontmatter.path ? 'page' : undefined}
-                  >
-                    {docNavLabel(page)}
-                  </AppLink>
-                ))}
+                <Icon name="menu" size={16} /> Menu
               </>
-            )}
-
-            {guidePages.length > 0 && (
-              <>
-                <span className={styles.mobileGroupHeading}>Guides</span>
-                {guidePages.map((page) => (
-                  <AppLink
-                    key={page.frontmatter.path}
-                    href={page.frontmatter.path}
-                    className={styles.mobileSectionLink}
-                    aria-current={activePath === page.frontmatter.path ? 'page' : undefined}
-                  >
-                    {docNavLabel(page)}
-                  </AppLink>
-                ))}
-              </>
-            )}
-
-            <span className={styles.mobileGroupHeading}>Agent Clients</span>
-            <AppLink
-              href="/docs/clients"
-              className={styles.mobileSectionLink}
-              aria-current={activePath === '/docs/clients' ? 'page' : undefined}
-            >
-              All clients &amp; matrix
-            </AppLink>
-            {agentClients.map((client) => {
-              const href = `/docs/clients/${client.slug}`;
-              return (
-                <AppLink
-                  key={client.slug}
-                  href={href}
-                  className={styles.mobileSectionLink}
-                  aria-current={activePath === href ? 'page' : undefined}
-                >
-                  <span>{client.name}</span>
-                  {client.verification?.badge === 'LIVE GENERATION VERIFIED' && (
-                    <span className={styles.liveDot} title="Live generation verified" />
-                  )}
-                </AppLink>
-              );
-            })}
-
-            <span className={styles.mobileGroupHeading}>Reference</span>
-            <AppLink
-              href="/docs/api"
-              className={styles.mobileSectionLink}
-              aria-current={activePath === '/docs/api' ? 'page' : undefined}
-            >
-              Interactive API Reference
-            </AppLink>
-            {referencePages.map((page) => (
-              <AppLink
-                key={page.frontmatter.path}
-                href={page.frontmatter.path}
-                className={styles.mobileSectionLink}
-                aria-current={activePath === page.frontmatter.path ? 'page' : undefined}
-              >
-                {docNavLabel(page)}
-              </AppLink>
-            ))}
-          </nav>
-        </details>
-        {onThisPage && onThisPage.length > 0 && (
-          <details className={styles.mobileSections}>
-            <summary className={styles.mobileSectionsSummary}>On this page</summary>
-            <nav className={styles.mobileSectionsList} aria-label="On this page">
-              {onThisPage.map(([id, label]) => (
-                <a key={id} href={`#${id}`} className={styles.mobileSectionLink}>
-                  {label}
-                </a>
-              ))}
+            }
+          >
+            <nav aria-label="All documentation pages" className={styles.drawer}>
+              <Navigation activePath={activePath} />
             </nav>
-          </details>
-        )}
+          </MobileMenu>
+          <DocsSearchTrigger variant="mobile" />
+          {toc && (
+            <MobileMenu
+              label={
+                <>
+                  On this page <Icon name="chevron" size={13} />
+                </>
+              }
+            >
+              <div className={styles.drawer}>{toc}</div>
+            </MobileMenu>
+          )}
+        </div>
+        <aside className={styles.sidebar} aria-label="Documentation navigation">
+          <Navigation activePath={activePath} />
+          {toc && (
+            <div>
+              <span className={styles.groupTitle}>On this page</span>
+              {toc}
+            </div>
+          )}
+        </aside>
+        <div className={styles.main}>{children}</div>
       </div>
-
-      <aside className={styles.sidebar} aria-label="Documentation navigation">
-        <div className={styles.searchSlot}>
-          <DocsSearchTrigger variant="sidebar" />
-        </div>
-
-        <div className={styles.group}>
-          <span className={styles.groupTitle}>Getting Started</span>
-          <AppLink
-            href="/docs"
-            className={styles.navLink}
-            aria-current={activePath === '/docs' ? 'page' : undefined}
-          >
-            Docs Hub
-          </AppLink>
-          {gettingStartedPages.map((page) => (
-            <AppLink
-              key={page.frontmatter.path}
-              href={page.frontmatter.path}
-              className={styles.navLink}
-              aria-current={activePath === page.frontmatter.path ? 'page' : undefined}
-            >
-              {docNavLabel(page)}
-            </AppLink>
-          ))}
-        </div>
-
-        {conceptPages.length > 0 && (
-          <div className={styles.group}>
-            <span className={styles.groupTitle}>Core Concepts</span>
-            {conceptPages.map((page) => (
-              <AppLink
-                key={page.frontmatter.path}
-                href={page.frontmatter.path}
-                className={styles.navLink}
-                aria-current={activePath === page.frontmatter.path ? 'page' : undefined}
-              >
-                {docNavLabel(page)}
-              </AppLink>
-            ))}
-          </div>
-        )}
-
-        {guidePages.length > 0 && (
-          <div className={styles.group}>
-            <span className={styles.groupTitle}>Guides</span>
-            {guidePages.map((page) => (
-              <AppLink
-                key={page.frontmatter.path}
-                href={page.frontmatter.path}
-                className={styles.navLink}
-                aria-current={activePath === page.frontmatter.path ? 'page' : undefined}
-              >
-                {docNavLabel(page)}
-              </AppLink>
-            ))}
-          </div>
-        )}
-
-        <div className={styles.group}>
-          <span className={styles.groupTitle}>Agent Clients</span>
-          <AppLink
-            href="/docs/clients"
-            className={styles.navLink}
-            aria-current={activePath === '/docs/clients' ? 'page' : undefined}
-          >
-            All clients &amp; matrix
-          </AppLink>
-          <div className={styles.clientList}>
-            {agentClients.map((client) => {
-              const href = `/docs/clients/${client.slug}`;
-              return (
-                <AppLink
-                  key={client.slug}
-                  href={href}
-                  className={styles.navLink}
-                  aria-current={activePath === href ? 'page' : undefined}
-                >
-                  <span className={styles.clientLabel}>
-                    <AgentIcon slug={client.slug} fallback={client.monogram} size={15} />
-                    <span>{client.name}</span>
-                  </span>
-                  {client.verification?.badge === 'LIVE GENERATION VERIFIED' && (
-                    <span className={styles.liveDot} title="Live generation verified" />
-                  )}
-                </AppLink>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className={styles.group}>
-          <span className={styles.groupTitle}>Reference</span>
-          <AppLink
-            href="/docs/api"
-            className={styles.navLink}
-            aria-current={activePath === '/docs/api' ? 'page' : undefined}
-          >
-            Interactive API Reference
-          </AppLink>
-          {referencePages.map((page) => (
-            <AppLink
-              key={page.frontmatter.path}
-              href={page.frontmatter.path}
-              className={styles.navLink}
-              aria-current={activePath === page.frontmatter.path ? 'page' : undefined}
-            >
-              {docNavLabel(page)}
-            </AppLink>
-          ))}
-          <a href="/openapi.json" className={styles.externalLink}>
-            OpenAPI 3.1 (JSON) ↗
-          </a>
-          <a href="/docs/llms.txt" className={styles.externalLink}>
-            Docs index (/docs/llms.txt) ↗
-          </a>
-          <a href="/llms-full.txt" className={styles.externalLink}>
-            Full corpus (/llms-full.txt) ↗
-          </a>
-        </div>
-
-        {onThisPage && onThisPage.length > 0 && (
-          <nav className={styles.onThisPage} aria-label="On this page">
-            <span className={styles.groupTitle}>On this page</span>
-            {onThisPage.map(([id, label]) => (
-              <a key={id} href={`#${id}`} className={styles.anchorLink}>
-                {label}
-              </a>
-            ))}
-          </nav>
-        )}
-      </aside>
-      <div className={styles.main}>{children}</div>
-    </div>
+    </>
   );
 }

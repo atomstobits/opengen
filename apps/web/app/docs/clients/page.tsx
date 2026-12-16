@@ -1,6 +1,6 @@
 import { webEdition } from '@opengen/web-edition';
 import { AgentIcon } from '../../brand-icons';
-import { Footer, SiteHeader } from '../../ui';
+import { Footer } from '../../ui';
 import { JsonLd, pageMetadata, siteOrigin } from '../../seo';
 import { AgentPromptBox } from '../agent-prompt-box';
 import { buildCollectionPageJsonLd } from '../docs-jsonld';
@@ -8,6 +8,8 @@ import { DocsShell } from '../docs-shell';
 import { buildClientsHubAgentPrompt, renderClientsHubMarkdown } from './client-markdown';
 import { AGENT_EVIDENCE_DATE, AGENT_REVIEW_DATE, agentClients } from './clients';
 import styles from './setup.module.css';
+import resources from '../resources.module.css';
+import { CopyButton } from '../../ui';
 
 export const metadata = pageMetadata({
   title: 'Connect MCP, CLI & API to AI Agents | OpenGen',
@@ -45,7 +47,6 @@ export default function DocsClientsPage() {
           })),
         })}
       />
-      <SiteHeader active="docs" />
       <DocsShell activePath="/docs/clients" onThisPage={onThisPage}>
         <main className={styles.page}>
           <nav className={styles.breadcrumb} aria-label="Breadcrumb">
@@ -56,21 +57,25 @@ export default function DocsClientsPage() {
             <span>Agent clients</span>
           </nav>
           <header className={styles.hero}>
-            <span className="eyebrow">AGENT / CLI / API</span>
-            <h1>
-              Connect OpenGen MCP &amp; CLI <br />
-              to your AI coding agents.
-            </h1>
+            <h1>Connect an agent</h1>
             <p>
-              Find an image, video, or audio model, inspect its options and published rates, and
-              generate from the place you already work.
+              Try public tools without signing in. For private files and generation, authorize a
+              workspace in your client.
             </p>
-            <AgentPromptBox
-              prompt={buildClientsHubAgentPrompt()}
-              markdownUrl="/docs/clients.md"
-              pageMarkdown={renderClientsHubMarkdown(origin)}
-              label="OpenGen agent clients hub prompt"
-            />
+            <div className={resources.resource}>
+              <h2>Give this to your agent</h2>
+              <div className={resources.line}>
+                <code>Set up OpenGen - {origin}/llms.txt</code>
+                <CopyButton
+                  text={`Set up OpenGen - ${origin}/llms.txt`}
+                  label="Copy setup prompt"
+                />
+              </div>
+              <div className={resources.line}>
+                <code>{origin}/mcp/readonly</code>
+                <CopyButton text={`${origin}/mcp/readonly`} label="Copy read-only URL" />
+              </div>
+            </div>
             <div className={styles.actions}>
               <a className="button button-dark" href="/app">
                 Start with your workspace ↗
@@ -80,6 +85,23 @@ export default function DocsClientsPage() {
               </a>
             </div>
           </header>
+          <section aria-labelledby="choose-agent">
+            <h2 id="choose-agent">Choose your client</h2>
+            <div className={resources.clientList}>
+              {agentClients.map((client) => (
+                <a key={client.slug} href={`/docs/clients/${client.slug}`}>
+                  <AgentIcon slug={client.slug} fallback={client.monogram} size={22} />
+                  {client.name}
+                </a>
+              ))}
+            </div>
+          </section>{' '}
+          <AgentPromptBox
+            prompt={buildClientsHubAgentPrompt()}
+            markdownUrl="/docs/clients.md"
+            pageMarkdown={renderClientsHubMarkdown(origin)}
+            label="OpenGen agent clients hub prompt"
+          />
           <section
             id="connection-paths"
             className={styles.routes}
@@ -157,39 +179,6 @@ export default function DocsClientsPage() {
               Ready to use a private reference?{' '}
               <a href="/docs/guides/image-to-video">Follow the image-to-video walkthrough →</a>
             </p>
-          </section>
-          <section aria-labelledby="choose-agent">
-            <div className={styles.sectionHeading}>
-              <h2 id="choose-agent">Where do you want to create?</h2>
-              <span>Choose your setup</span>
-            </div>
-            <div className={styles.clients}>
-              {agentClients.map((client) => (
-                <a
-                  className={styles.client}
-                  href={`/docs/clients/${client.slug}`}
-                  key={client.slug}
-                >
-                  <span className={styles.monogram} aria-hidden="true">
-                    <AgentIcon slug={client.slug} fallback={client.monogram} size={24} />
-                  </span>
-                  <div>
-                    <span className={styles.kind}>{client.kind}</span>
-                    <h3>{client.name}</h3>
-                    <p>{client.summary}</p>
-                    <span className={styles.clientStatus}>
-                      {client.verification?.cardLabel ??
-                        (client.slug === 'cli'
-                          ? 'Local protocol fixtures'
-                          : 'Client verification pending')}
-                    </span>
-                  </div>
-                  <span className={styles.arrow} aria-hidden="true">
-                    ↗
-                  </span>
-                </a>
-              ))}
-            </div>
           </section>
           <section
             className={styles.matrixSection}

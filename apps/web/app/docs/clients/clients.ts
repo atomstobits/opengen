@@ -309,7 +309,7 @@ export const agentClients: AgentClient[] = [
     steps: [
       'In Grok Bot, open Connect apps (bottom-left), scroll to the bottom, and select Add a custom connector → Add MCP Server.',
       'Enter OpenGen as the Name and https://opengen.dev/mcp (or your self-hosted gateway’s /mcp URL) as the Server URL. Leave Headers blank on web (or choose Remote HTTPS with blank Client ID / Client secret on desktop) to use OAuth dynamic client registration, then select Add MCP.',
-      'Complete OpenGen browser sign-in and workspace consent, verify OpenGen appears Connected with its 15 MCP tools, and check balance and get_model before approving a bounded generation.',
+      'Complete OpenGen browser sign-in and workspace consent, verify OpenGen appears Connected with the expected MCP tools, and check balance and get_model before approving a bounded generation.',
     ],
     caution:
       'No OpenGen marketplace plugin is published for Grok Bot. Grok Bot web completed live OAuth DCR + PKCE workspace consent, live refresh-token rotation (POST /oauth/token 200, balance succeeded >6h later without manual re-auth on 484d99f), 6/6 MCP tool discovery, balance and catalog_get, a live bounded openai/gpt-image-2 text-to-image generation (1K, low quality; $0.006 settled from a $0.03 hold), and clickable first-party /media PNG fallback link delivery against https://opengen.dev/mcp on 2026-11-30. Other models and operations, the Grok desktop app, and Grok CLI remain separately unverified.',

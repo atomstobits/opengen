@@ -1,4 +1,5 @@
-import { Footer, SiteHeader } from '../../ui';
+import { EstimateCall } from '../reference';
+import { Footer } from '../../ui';
 import { JsonLd, pageMetadata, siteOrigin } from '../../seo';
 import { AgentPromptBox } from '../agent-prompt-box';
 import { buildDocPageJsonLd } from '../docs-jsonld';
@@ -86,7 +87,6 @@ export default function OpenApiDocsPage() {
           ],
         })}
       />
-      <SiteHeader active="docs" />
       <DocsShell activePath="/docs/api" onThisPage={onThisPage}>
         <main className={styles.page}>
           <nav className={styles.breadcrumb} aria-label="Breadcrumb">
@@ -104,28 +104,29 @@ export default function OpenApiDocsPage() {
               estimates, private asset uploads, generations, Ed25519 webhooks, and workspace
               analytics. Zero external CDN dependencies or SDK required.
             </p>
-            <AgentPromptBox
-              prompt={API_AGENT_PROMPT}
-              markdownUrl="/docs/api.md"
-              pageMarkdown={buildApiReferenceMarkdown(origin, initialEndpoints)}
-              label="OpenAPI reference agent prompt"
-            />
-            <div className={styles.heroActions}>
-              <a className="button button-outline" href="/docs/quickstart">
-                ← Quickstart guide
-              </a>
-              <a className="button button-outline" href="/openapi.json">
-                Raw /openapi.json ↗
-              </a>
-              <a className="button button-outline" href="/docs/versioning">
-                Versioning &amp; deprecation policy →
-              </a>
-              <a className="button button-outline" href="/docs/llms.txt">
-                Docs index (/docs/llms.txt) ↗
-              </a>
-            </div>
           </header>
-          <OpenApiExplorer initialEndpoints={initialEndpoints} />
+          <EstimateCall origin={origin} />
+          <OpenApiExplorer initialEndpoints={initialEndpoints} />{' '}
+          <AgentPromptBox
+            prompt={API_AGENT_PROMPT}
+            markdownUrl="/docs/api.md"
+            pageMarkdown={buildApiReferenceMarkdown(origin, initialEndpoints)}
+            label="OpenAPI reference agent prompt"
+          />
+          <div className={styles.heroActions}>
+            <a className="button button-outline" href="/docs/quickstart">
+              ← Quickstart guide
+            </a>
+            <a className="button button-outline" href="/openapi.json">
+              Raw /openapi.json ↗
+            </a>
+            <a className="button button-outline" href="/docs/versioning">
+              Versioning &amp; deprecation policy →
+            </a>
+            <a className="button button-outline" href="/docs/llms.txt">
+              Docs index (/docs/llms.txt) ↗
+            </a>
+          </div>
         </main>
       </DocsShell>
       <Footer />

@@ -89,7 +89,13 @@ const NATIVE_APP_ROUTER_MD_ROUTES = new Set<string>([
 ]);
 
 /** Dedicated `/docs/*` static segments that must never be matched as generic `/docs/[slug]` pages. */
-const RESERVED_DOC_SLUGS = new Set<string>(['api', 'clients', 'guides', 'llms.txt']);
+const RESERVED_DOC_SLUGS = new Set<string>([
+  'api',
+  'clients',
+  'guides',
+  'llms.txt',
+  'search-index.json',
+]);
 
 export const KNOWN_STATIC_WEB_ROUTES = new Set<string>([
   '/',
@@ -114,6 +120,7 @@ export const KNOWN_STATIC_WEB_ROUTES = new Set<string>([
   '/docs/clients',
   '/docs/clients.md',
   '/docs/llms.txt',
+  '/docs/search-index.json',
   ...(webEdition.features.feedback ? ['/feedback'] : []),
   '/health',
   '/llms-full.txt',
@@ -870,12 +877,20 @@ export function renderDocsHubMarkdown(origin?: string): string {
 
   return `# OpenGen Documentation
 
-> Single-source developer documentation for OpenGen’s 24-endpoint Public Developer REST API, 15-tool MCP server (plus zero-auth \`/mcp/readonly\`), all 10 catalog media operations, Ed25519 webhooks, and self-hosting. Every documentation page has a clean \`.md\` twin and supports \`Accept: text/markdown\`.
+> Single-source developer documentation for OpenGen’s 24-endpoint Public Developer REST API, MCP server (plus zero-auth \`/mcp/readonly\`), all 10 catalog media operations, Ed25519 webhooks, and self-hosting. Every documentation page has a clean \`.md\` twin and supports \`Accept: text/markdown\`.
 
 ## Agent Prompt
 
 \`\`\`text
 Read the OpenGen documentation index at ${base}/docs/llms.txt (or the full single-file corpus at ${base}/llms-full.txt) and the OpenAPI 3.1 spec at ${base}/openapi.json. For task workflows, fetch the matching /docs/guides/<operation>.md guide first, inspect the exact model with GET ${base}/v1/models/{provider}/{model} or MCP get_model, verify spend with estimate_cost, and confirm the route and maxCostMicros budget before submitting with a persisted Idempotency-Key.
+\`\`\`
+
+## Try a free estimate
+
+Use MCP \`estimate_cost\` at ${base}/mcp/readonly or run this request without an API key. Compare only eligible routes for the same settings. The suggested cap is separate from the estimated cost.
+
+\`\`\`bash
+curl -sS ${base}/v1/pricing/estimate -H 'Content-Type: application/json' -d '{"modelId":"openai/gpt-image-2","operation":"text-to-image","input":{"prompt":"A blue ceramic mug on a wooden table.","resolution":"1K","aspectRatio":"1:1","quality":"low"},"billing":"managed"}'
 \`\`\`
 
 ## Machine-Readable Indexes
@@ -1529,7 +1544,7 @@ Summarize OpenGen's architecture, license (Apache-2.0), privacy model (private w
 - **Single-source, source-linked pricing:** Published tariffs live strictly in \`@media-router/catalog\` with positive integer micro-USD rates and dated HTTPS provider sources. Unknown prices remain \`Unknown\`, never \`$0\` or free.
 - **Transactional execution & money safety:** Every paid generation requires an explicit \`Idempotency-Key\`. Durable job IDs, upstream task IDs, and micro-USD ledger holds are persisted transactionally so timeouts trigger read-only recovery instead of blind duplicate paid retries.
 - **Private by default:** All user prompts, uploaded inputs, generated outputs, and receipts remain private to the owning workspace and authorized scopes. There is no public generation gallery, public share toggle, or private-content SEO.
-- **Agent-native open standards:** OpenGen ships a 24-endpoint OpenAPI 3.1 REST API, a 15-tool OAuth 2.1 MCP server (\`/mcp\`) plus zero-auth read-only MCP (\`/mcp/readonly\`), portable \`@opengen-dev/cli\`, Markdown twins (\`.md\` and \`Accept: text/markdown\`), and \`/llms.txt\` / \`/docs/llms.txt\` / \`/llms-full.txt\`.
+- **Agent-native open standards:** OpenGen ships a 24-endpoint OpenAPI 3.1 REST API, an OAuth 2.1 MCP server (\`/mcp\`) plus zero-auth read-only MCP (\`/mcp/readonly\`), portable \`@opengen-dev/cli\`, Markdown twins (\`.md\` and \`Accept: text/markdown\`), and \`/llms.txt\` / \`/docs/llms.txt\` / \`/llms-full.txt\`.
 
 ## Key Links
 

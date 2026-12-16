@@ -15,7 +15,7 @@ agentPrompt: |
   4. Follow progress via GET {{ORIGIN}}/v1/generations/{id}/events (SSE), GET {{ORIGIN}}/v1/generations/{id}/status?afterRevision=...&waitMs=25000, or webhooks, then fetch fresh signed output links via GET {{ORIGIN}}/v1/generations/{id} (or job_get).
 keywords: [generations, prefer wait, sse, long polling, idempotency, lookup, cancel, purge]
 schemaType: TechArticle
-reviewedAt: 2026-12-02
+reviewedAt: 2026-12-15
 mcpTopic: generation
 ---
 
@@ -36,7 +36,7 @@ Every endpoint under the `generations` OpenAPI tag is strictly workspace-private
 
 ## Canonical request envelope
 
-Every generation request uses one consistent envelope across all 71 models and 10 operations:
+Every generation request uses one consistent envelope across all supported models and operations:
 
 ```json
 {

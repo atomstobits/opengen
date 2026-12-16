@@ -4,6 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import type { DocsSearchItem } from '@media-router/docs';
+import { ModelIcon } from '../brand-icons';
 import { Icon } from '../ui';
 import styles from './docs-search.module.css';
 
@@ -60,7 +61,13 @@ function scoreItem(item: DocsSearchItem, needle: string, tokens: readonly string
   }
 
   let score = 0;
-  if (title === needle || path === needle) score += 220;
+  // An exact variant ID or display name must beat a derivative with more keyword hits.
+  if (
+    title === needle ||
+    path === needle ||
+    (item.kind === 'model' && item.id.toLowerCase() === 'model:' + needle)
+  )
+    return 10000;
   else if (title.startsWith(needle)) score += 140;
   else if (title.includes(needle)) score += 95;
 
@@ -117,10 +124,14 @@ export function DocsSearchTrigger({ variant = 'sidebar' }: { variant?: 'sidebar'
 
 function DocsSearchModal({
   items,
+  loading,
+  failed,
   onClose,
   onClearOpener,
 }: {
   items: readonly DocsSearchItem[];
+  loading: boolean;
+  failed: boolean;
   onClose: () => void;
   onClearOpener: () => void;
 }) {
@@ -159,6 +170,7 @@ function DocsSearchModal({
     return scored.slice(0, 30).map((entry) => entry.item);
   }, [items, query, kindFilter]);
 
+  const showResults = !loading && !failed && results.length > 0;
   const safeActiveIndex = results.length > 0 ? Math.min(activeIndex, results.length - 1) : -1;
 
   useEffect(() => {
@@ -171,6 +183,15 @@ function DocsSearchModal({
 
   function navigateTo(item: DocsSearchItem) {
     onClearOpener();
+    const url = new URL(item.path, window.location.origin);
+    if (url.pathname === window.location.pathname && url.hash) {
+      // Native hash navigation also notifies the MCP and OpenAPI disclosures.
+      if (url.hash === window.location.hash) {
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+        document.getElementById(url.hash.slice(1))?.scrollIntoView();
+      } else window.location.hash = url.hash;
+      return;
+    }
     router.push(item.path);
   }
 
@@ -217,10 +238,12 @@ function DocsSearchModal({
             className={styles.input}
             data-testid="docs-search-input"
             role="combobox"
-            aria-expanded="true"
-            aria-controls={listId}
+            aria-expanded={showResults}
+            aria-controls={showResults ? listId : undefined}
             aria-activedescendant={
-              safeActiveIndex >= 0 ? `${listId}-option-${safeActiveIndex}` : undefined
+              showResults && safeActiveIndex >= 0
+                ? `${listId}-option-${safeActiveIndex}`
+                : undefined
             }
             aria-label="Search docs, guides, clients, API endpoints, MCP tools, and models"
             placeholder="Search docs, guides, clients, endpoints, MCP tools, or models…"
@@ -257,9 +280,19 @@ function DocsSearchModal({
           ))}
         </div>
 
-        {results.length === 0 ? (
+        {loading || failed ? (
+          <div role="status" className={styles.empty}>
+            {loading ? (
+              'Loading docs…'
+            ) : (
+              <>
+                Search unavailable. <a href="/docs">Browse docs</a>
+              </>
+            )}
+          </div>
+        ) : results.length === 0 ? (
           <div className={styles.empty} role="status">
-            No matching docs, endpoints, MCP tools, or models for “{query}”.
+            No matches for “{query}”. Try a model ID, an operation or a status code.
           </div>
         ) : (
           <ul
@@ -299,7 +332,12 @@ function DocsSearchModal({
                     }}
                   >
                     <div className={styles.resultTop}>
-                      <span className={styles.resultTitle}>{item.title}</span>
+                      <span className={styles.resultTitle}>
+                        {item.kind === 'model' && (
+                          <ModelIcon modelId={item.id.slice('model:'.length)} size={17} inline />
+                        )}
+                        {item.title}
+                      </span>
                       <span className={`${styles.kindBadge} ${KIND_CLASS[item.kind]}`}>
                         {KIND_LABEL[item.kind]}
                       </span>
@@ -331,7 +369,9 @@ function DocsSearchModal({
   );
 }
 
-export function DocsSearch({ items }: { items: readonly DocsSearchItem[] }) {
+export function DocsSearch() {
+  const [items, setItems] = useState<DocsSearchItem[]>();
+  const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState(false);
   const openerRef = useRef<HTMLElement | null>(null);
 
@@ -384,7 +424,31 @@ export function DocsSearch({ items }: { items: readonly DocsSearchItem[] }) {
     };
   }, []);
 
+  useEffect(() => {
+    if (!open || items) return;
+    const request = new AbortController();
+    setFailed(false);
+    fetch('/docs/search-index.json', { signal: request.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error('Search index unavailable');
+        const data: DocsSearchItem[] = await response.json();
+        if (!Array.isArray(data)) throw new Error('Invalid index');
+        if (!request.signal.aborted) setItems(data);
+      })
+      .catch(() => {
+        if (!request.signal.aborted) setFailed(true);
+      });
+    return () => request.abort();
+  }, [open, items]);
   if (!open || typeof document === 'undefined') return null;
 
-  return <DocsSearchModal items={items} onClose={closeModal} onClearOpener={clearOpenerAndClose} />;
+  return (
+    <DocsSearchModal
+      loading={!items && !failed}
+      failed={failed}
+      items={items ?? []}
+      onClose={closeModal}
+      onClearOpener={clearOpenerAndClose}
+    />
+  );
 }

@@ -294,7 +294,7 @@ test('dedicated agent setup and evidence remain usable on this viewport', async 
   page,
 }, testInfo) => {
   await page.goto('/docs/clients');
-  await expect(page.getByRole('heading', { name: 'Where do you want to create?' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Choose your client' })).toBeVisible();
   await expect(page.getByRole('table')).toContainText('None recorded');
   await page.goto('/docs/clients/cli');
   const evidenceAside = page.getByRole('complementary', { name: 'Setup evidence and permissions' });

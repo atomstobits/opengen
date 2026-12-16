@@ -1,0 +1,22 @@
+// Related operations. Some tools combine several REST endpoints.
+export const apiTools: Readonly<Record<string, string>> = {
+  'models.list': 'find_models',
+  'models.get': 'get_model',
+  'models.schema': 'get_model',
+  'collections.get': 'find_models',
+  'collections.list': 'find_models',
+  'pricing.estimate': 'estimate_cost',
+  'media.generate': 'generate',
+  'jobs.list': 'jobs_list',
+  'jobs.lookup': 'job_get',
+  'jobs.status': 'job_get',
+  'jobs.get': 'job_get',
+  'jobs.cancel': 'job_cancel',
+  'jobs.purgeOutputs': 'purge_job_outputs',
+  'assets.create': 'upload_asset',
+  'assets.complete': 'upload_asset',
+  'assets.get': 'assets_list',
+  'assets.delete': 'delete_asset',
+  'analytics.get': 'analytics',
+  'balance.get': 'balance',
+};

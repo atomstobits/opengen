@@ -1,6 +1,6 @@
 'use client';
 
-import { useContext, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { selectModelRoutes } from '@media-router/catalog/route-order';
 import { operationLabel, sortOperations } from '@media-router/contracts/route-helpers';
 import type { Catalog, Model, Operation } from '@media-router/contracts';
@@ -8,7 +8,7 @@ import { PlaygroundLink, useSeriesQuote } from './series-quote';
 import styles from './series-quote.module.css';
 import { ModelIcon, McpIcon } from './brand-icons';
 import { CopyForAgentButton } from './agent-copy-button';
-import { SelectedVariantContext } from './series-query-sync';
+import { SelectedVariantContext, useSelectedOperationParam } from './series-query-sync';
 import {
   CopyButton,
   hasCompletionSamples,
@@ -44,9 +44,23 @@ export function SeriesProviders({
   agentPromptByModel: Record<string, string>;
 }) {
   const selectedVariant = useContext(SelectedVariantContext);
-  const { quote, starts, choose } = useSeriesQuote();
+  const {
+    quote,
+    starts,
+    choose,
+    modelId: selectedId,
+    operation: selectedOperation,
+  } = useSeriesQuote();
   const metrics = useRouteMetrics();
+  const operationParam = useSelectedOperationParam();
   const [filter, setFilter] = useState<Operation | 'all'>('all');
+  useEffect(() => {
+    setFilter(
+      operationParam && catalog.routes.some((route) => route.operations.includes(operationParam))
+        ? operationParam
+        : 'all',
+    );
+  }, [operationParam, catalog]);
   const [sort, setSort] = useState<'official' | 'name' | 'latency'>('official');
   const operations = sortOperations(catalog.routes.flatMap((route) => route.operations));
   const [percentile, setPercentile] = useState<LatencyPercentile>('p50');
@@ -134,7 +148,14 @@ export function SeriesProviders({
           const sample = quote?.model.id === model.id ? quote : starts.get(model.id);
           const available =
             filter === 'all' || routes.some((route) => route.operations.includes(filter));
-          const operation = filter !== 'all' && available ? filter : sample?.model.operation;
+          const requested =
+            model.id === selectedId &&
+            selectedOperation &&
+            routes.some((route) => route.operations.includes(selectedOperation))
+              ? selectedOperation
+              : undefined;
+          const operation =
+            filter !== 'all' && available ? filter : (requested ?? sample?.model.operation);
           const providerCount = new Set(
             routes.map((r) => catalog.deployments.find((d) => d.id === r.deploymentId)?.providerId),
           ).size;
