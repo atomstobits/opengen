@@ -759,8 +759,13 @@ test('a section link preserves a changed sample and a same-page MCP search opens
   await page.locator('aside a[href="#prerequisites"]').click();
   await expect(lab.getByLabel('Model', { exact: true })).toHaveText('GPT Image 2');
   await page.goto('/docs/mcp');
-  await page.keyboard.press('Control+k');
   const input = page.getByTestId('docs-search-input');
+  await expect(async () => {
+    if (!(await input.isVisible())) {
+      await page.keyboard.press('Control+k');
+    }
+    await expect(input).toBeVisible({ timeout: 500 });
+  }).toPass({ timeout: 10_000 });
   await input.fill('job_get');
   await expect(
     page.getByTestId('docs-search-modal').locator('[data-result-index="0"] a'),

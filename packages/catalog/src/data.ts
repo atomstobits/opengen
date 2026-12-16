@@ -303,6 +303,28 @@ const models: Model[] = [
     'Lower-cost fast sibling in the Seedance 1.0 silent video series.',
   ),
   model(
+    'kling/kling-4.5-preview',
+    'Kling 4.5 Preview',
+    'Kling AI',
+    'kling',
+    'video',
+    'https://kling.ai/document-api/api/video/4-5-preview/text-to-video',
+    '3–45s native-audio video generation with 480p Draft Mode and 1080p draft-to-video finalization.',
+    {
+      aliases: [
+        'kling/kling-v4.5-preview',
+        'kling/v4.5-preview',
+        'kling-4.5-preview',
+        'kwaivgi/kling-v4.5-preview',
+      ],
+      source: source(
+        'https://kling.ai/document-api/api/video/4-5-preview/text-to-video',
+        'Official Kling 4.5 Preview API (3–45s, 480p Draft Mode and 1080p final cut, always-on native audio, text-to-video, image-to-video, and 14-day draft-to-video conversion).',
+        pricingAuditDate,
+      ),
+    },
+  ),
+  model(
     'kling/kling-4.0',
     'Kling 4.0',
     'Kling AI',
@@ -1349,6 +1371,114 @@ route(
   durations(4, 30),
   { adapter: 'replicate' },
 );
+route(
+  'kling/kling-4.5-preview',
+  'kling-ap-southeast-1',
+  'kling-4.5-preview',
+  'https://kling.ai/document-api/api/video/4-5-preview/text-to-video',
+  ['text-to-video', 'image-to-video'],
+  ['480p', '1080p'],
+  durations(3, 45),
+  {
+    adapter: 'kling',
+    upstreamEndpoints: {
+      'text-to-video': '/text-to-video/kling-4.5-preview',
+      'image-to-video': '/image-to-video/kling-4.5-preview',
+    },
+    rates: (['text-to-video', 'image-to-video'] as const).flatMap((operation) => [
+      {
+        operation,
+        resolution: '480p',
+        unit: 'output-second' as const,
+        usdMicros: 49_000,
+        note: 'Official Kling 4.5 Preview 480p Draft Mode Balance USD limited-time offer ($0.049/sec; list price $0.066/sec).',
+      },
+      {
+        operation,
+        resolution: '1080p',
+        unit: 'output-second' as const,
+        usdMicros: 197_000,
+        note: 'Official Kling 4.5 Preview 1080p direct & draft-to-video Balance USD limited-time offer ($0.197/sec; list price $0.246/sec).',
+      },
+    ]),
+    pricingSource: source(
+      'https://kling.ai/document-api/pricing/base/video',
+      'Official Kling 4.5 Preview Balance USD limited-time offer ($0.049/s at 480p Draft Mode, $0.197/s at 1080p direct or draft-to-video; list prices $0.066/s and $0.246/s). duration="auto" and draftJobId finalization use bounded managed reservations up to 45s and settle against authoritative Kling billing.',
+      pricingAuditDate,
+    ),
+    source: source(
+      'https://kling.ai/document-api/api/video/4-5-preview/text-to-video',
+      'Official Kling AI Singapore API (/text-to-video/kling-4.5-preview, /image-to-video/kling-4.5-preview, /draft-to-video/kling-4.5-preview); 480p Draft Mode and 1080p final cut, 3–45s or prompt-inferred auto duration, always-on native audio, optional watermark_info.enabled; not yet live-verified.',
+      pricingAuditDate,
+    ),
+  },
+);
+route(
+  'kling/kling-4.5-preview',
+  'runway-undisclosed',
+  'kling_4_5',
+  'https://docs.dev.runwayml.com/guides/models/',
+  ['text-to-video', 'image-to-video'],
+  ['480p', '1080p'],
+  durations(3, 45),
+  {
+    adapter: 'runway',
+    pricingSource: source(
+      'https://docs.dev.runwayml.com/guides/pricing/',
+      'Runway charges 6.6 credits ($0.066)/s at 480p (draft previews, 20-credit minimum at 3s) and 24.6 credits ($0.246)/s at 1080p (direct or draft enhancement, 74-credit minimum at 3s), rounded up to the next whole credit; exact whole-credit rounding is applied in managed quotes.',
+      pricingAuditDate,
+    ),
+    source: source(
+      'https://docs.dev.runwayml.com/guides/models/',
+      'Runway Dev API for Kling 4.5 Preview (kling_4_5 on /v1/text_to_video and /v1/image_to_video, plus 14-day draft enhancement via draftTaskId on /v1/text_to_video); 480p/1080p, 3–45s or auto, first/last frames, always-on native audio; not yet live-verified.',
+      pricingAuditDate,
+    ),
+  },
+);
+for (const [operation, suffix] of [
+  ['text-to-video', 'text-to-video'],
+  ['image-to-video', 'image-to-video'],
+] as const) {
+  const upstream = `kling/v4.5-preview/${suffix}`;
+  routes.push({
+    id: `fal-undisclosed/${upstream}`,
+    modelId: 'kling/kling-4.5-preview',
+    deploymentId: 'fal-undisclosed',
+    upstreamModelId: upstream,
+    operations: [operation],
+    resolutions: ['480p', '1080p'],
+    durations: durations(3, 45),
+    fidelity: 'unknown',
+    adapter: 'fal',
+    status: 'documented',
+    rates: [
+      {
+        operation,
+        resolution: '480p',
+        unit: 'output-second' as const,
+        usdMicros: 49_000,
+        note: 'Published fal Kling 4.5 Preview 480p Draft Mode rate ($0.049/sec).',
+      },
+      {
+        operation,
+        resolution: '1080p',
+        unit: 'output-second' as const,
+        usdMicros: 197_000,
+        note: 'Published fal Kling 4.5 Preview 1080p rate ($0.197/sec; draft-to-video also $0.197/sec).',
+      },
+    ],
+    pricingSource: source(
+      `https://fal.ai/models/${upstream}`,
+      'Exact fal Kling 4.5 Preview output-second pricing ($0.049/s at 480p Draft Mode, $0.197/s at 1080p direct or via /draft-to-video); duration="auto" and draftJobId use bounded managed reservations.',
+      pricingAuditDate,
+    ),
+    source: source(
+      `https://fal.ai/models/${upstream}/api`,
+      'Explicit fal Kling 4.5 Preview queue endpoint schema checked (plus kling/v4.5-preview/draft-to-video for 14-day 1080p finalization); not yet live-verified.',
+      pricingAuditDate,
+    ),
+  });
+}
 route(
   'kling/kling-4.0',
   'kling-ap-southeast-1',
@@ -3779,6 +3909,50 @@ for (const [modelId, prefix, maximumDuration, resolutions] of [
 for (const [slug, operation] of [
   ['text-to-video', 'text-to-video'],
   ['image-to-video', 'image-to-video'],
+] as const) {
+  const upstream = `kling/kling-4.5-preview/${slug}`;
+  routes.push({
+    id: `pika-undisclosed/${upstream}`,
+    modelId: 'kling/kling-4.5-preview',
+    deploymentId: 'pika-undisclosed',
+    upstreamModelId: upstream,
+    operations: [operation],
+    resolutions: ['480p', '1080p'],
+    durations: durations(3, 45),
+    fidelity: 'unknown',
+    adapter: 'pika',
+    status: 'documented',
+    rates: [
+      {
+        operation,
+        resolution: '480p',
+        unit: 'output-second' as const,
+        usdMicros: 49_000,
+        note: 'Published Pika Kling 4.5 Preview 480p Draft Mode rate ($0.049/sec).',
+      },
+      {
+        operation,
+        resolution: '1080p',
+        unit: 'output-second' as const,
+        usdMicros: 197_000,
+        note: 'Published Pika Kling 4.5 Preview 1080p rate ($0.197/sec; draft-to-video also $0.197/sec).',
+      },
+    ],
+    pricingSource: source(
+      `https://dev.pika.art/models/${upstream}`,
+      'Published Pika Kling 4.5 Preview output-second pricing ($0.049/s at 480p Draft Mode, $0.197/s at 1080p direct or via kling/kling-4.5-preview/draft-to-video); settled against authoritative Pika billing.charge_micro_usd.',
+      pricingAuditDate,
+    ),
+    source: source(
+      `https://dev.pika.art/models/${upstream}`,
+      'Official Pika Kling 4.5 Preview endpoint (3–45s, 480p/1080p, watermark toggle, plus 14-day draft-to-video finalization); not yet live-verified.',
+      pricingAuditDate,
+    ),
+  });
+}
+for (const [slug, operation] of [
+  ['text-to-video', 'text-to-video'],
+  ['image-to-video', 'image-to-video'],
   ['omni-video', 'reference-to-video'],
 ] as const) {
   pikaDocRoute(
@@ -3920,6 +4094,44 @@ route(
       'https://replicate.com/google/nano-banana-3',
       'Official Replicate google/nano-banana-3 endpoint; hosted live-verified on 2026-12-09 via BYOK for 1K 1:1 JPEG text-to-image (minimal thinking); opaque PNG requests currently return JPEG bytes upstream on Replicate and are guarded in preflight; image-edit and higher resolutions remain documented.',
       nanoBanana3CheckedAt,
+    ),
+  },
+);
+route(
+  'kling/kling-4.5-preview',
+  'replicate-undisclosed',
+  'kwaivgi/kling-v4.5-preview',
+  'https://replicate.com/kwaivgi/kling-v4.5-preview',
+  ['text-to-video', 'image-to-video'],
+  ['480p', '1080p'],
+  durations(3, 45),
+  {
+    adapter: 'replicate',
+    rates: (['text-to-video', 'image-to-video'] as const).flatMap((operation) => [
+      {
+        operation,
+        resolution: '480p',
+        unit: 'output-second' as const,
+        usdMicros: 49_000,
+        note: 'Published Replicate Kling 4.5 Preview 480p output-second rate ($0.049/sec).',
+      },
+      {
+        operation,
+        resolution: '1080p',
+        unit: 'output-second' as const,
+        usdMicros: 197_000,
+        note: 'Published Replicate Kling 4.5 Preview 1080p output-second rate ($0.197/sec).',
+      },
+    ]),
+    pricingSource: source(
+      'https://replicate.com/kwaivgi/kling-v4.5-preview',
+      'Published Replicate Kling 4.5 Preview output-second pricing ($0.049/s at 480p, $0.197/s at 1080p). Replicate supports direct 480p runs without draft-to-video finalization.',
+      pricingAuditDate,
+    ),
+    source: source(
+      'https://replicate.com/kwaivgi/kling-v4.5-preview',
+      'Official Replicate kwaivgi/kling-v4.5-preview endpoint (3–45s, 480p/1080p, 16:9/9:16/1:1/21:9, start_image + optional end_image, always-on native audio); not yet live-verified.',
+      pricingAuditDate,
     ),
   },
 );

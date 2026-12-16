@@ -322,6 +322,8 @@ export interface Job {
   deliveryStatus?: import('./core-types').DeliveryStatus;
   deliveryErrors?: { index: number; code: string }[];
   outputsPurgedAt?: string | null;
+  /** Customer-safe indicator that a provider draft token is recorded and eligible for draftJobId finalization (never exposes the raw provider token). */
+  draftFinalizable?: boolean;
   cancellationState?: import('./core-types').CancellationState;
   cancellationRequestedAt?: string | null;
   id: string;

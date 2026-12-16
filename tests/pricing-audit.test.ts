@@ -230,11 +230,15 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
     });
 
     const kling = extractKlingPricing(
-      '| Kling 4.0 | No Input Video | Per second | 1.0 Unit ($0.157) /s | 1.5 Units ($0.235) /s | 3.5 Units ($0.549) /s |\n' +
-        '| Kling 4.0 Flash | No Input Video | Per second | 0.6 Units ($0.094) /s | - | - |',
+      '| Model | Input Video | Unit | Price (480p) | Price (720p) | Price (1080p) | Price (4K) |\n' +
+        '| --- | --- | --- | --- | --- | --- | --- |\n' +
+        '| Kling 4.5 Preview | No Input Video | Per second | ~~0.42~~ 0.31 Units (~~$0.066~~ $0.049) /s | - | ~~1.57~~ 1.26 Units (~~$0.246~~ $0.197) /s | - |\n' +
+        '| Kling 4.0 | No Input Video | Per second | - | 1.0 Unit ($0.157) /s | 1.5 Units ($0.235) /s | 3.5 Units ($0.549) /s |\n' +
+        '| Kling 4.0 Flash | No Input Video | Per second | - | 0.6 Units ($0.094) /s | - | - |',
       '| Kling Image 4.0 | Image Generation | Per image | Standard | 2K | $0.063 |\n' +
         '| Kling Image 4.0 | Image Generation | Per image | Standard | 4K | $0.094 |',
     );
+    expect(kling['kling/kling-4.5-preview']).toEqual({ '480p': 49_000, '1080p': 197_000 });
     expect(kling['kling/kling-4.0']).toEqual({ '720p': 157_000, '1080p': 235_000, '4k': 549_000 });
     expect(kling['kling/kling-4.0-flash']).toEqual({ '720p': 94_000 });
     expect(kling['kling/kling-image-4.0']).toEqual({ '2k': 63_000, '4k': 94_000 });
@@ -246,6 +250,10 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
         '| Kling 4.0 | No Input Video (Input videos include reference videos.) | Per second | - | 1.0 Unit ($0.157) /s | 1.5 Units ($0.235) /s | 3.5 Units ($0.549) /s |\n' +
         '| Kling 4.0 Flash | No Input Video (Input videos include reference videos.) | Per second | - | 0.6 Units ($0.094) /s | - | - |',
     );
+    expect(klingWith480pHeader['kling/kling-4.5-preview']).toEqual({
+      '480p': 49_000,
+      '1080p': 197_000,
+    });
     expect(klingWith480pHeader['kling/kling-4.0']).toEqual({
       '720p': 157_000,
       '1080p': 235_000,
@@ -364,8 +372,11 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       now: () => new Date('2026-12-15T17:00:00Z'),
       fetchImpl: async () =>
         new Response(
-          '| Kling 4.0 | No Input Video | Per second | 1.0 Unit ($0.157) /s | 1.9 Units ($0.299) /s | 3.5 Units ($0.549) /s |\n' +
-            '| Kling 4.0 Flash | No Input Video | Per second | 0.6 Units ($0.094) /s | - | - |',
+          '| Model | Input Video | Unit | Price (480p) | Price (720p) | Price (1080p) | Price (4K) |\n' +
+            '| --- | --- | --- | --- | --- | --- | --- |\n' +
+            '| Kling 4.5 Preview | No Input Video | Per second | ~~0.42~~ 0.31 Units (~~$0.066~~ $0.049) /s | - | ~~1.57~~ 1.26 Units (~~$0.246~~ $0.197) /s | - |\n' +
+            '| Kling 4.0 | No Input Video | Per second | - | 1.0 Unit ($0.157) /s | 1.9 Units ($0.299) /s | 3.5 Units ($0.549) /s |\n' +
+            '| Kling 4.0 Flash | No Input Video | Per second | - | 0.6 Units ($0.094) /s | - | - |',
           { status: 200, headers: { 'content-type': 'text/markdown' } },
         ),
     });
@@ -389,8 +400,11 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
       providers: ['kling'],
       fetchImpl: async () =>
         new Response(
-          '| Kling 4.0 | No Input Video | Per second | 1.0 Unit ($0.157) /s | 1.5 Units ($0.235) /s | - |\n' +
-            '| Kling 4.0 Flash | No Input Video | Per second | 0.6 Units ($0.094) /s | - | - |',
+          '| Model | Input Video | Unit | Price (480p) | Price (720p) | Price (1080p) | Price (4K) |\n' +
+            '| --- | --- | --- | --- | --- | --- | --- |\n' +
+            '| Kling 4.5 Preview | No Input Video | Per second | ~~0.42~~ 0.31 Units (~~$0.066~~ $0.049) /s | - | ~~1.57~~ 1.26 Units (~~$0.246~~ $0.197) /s | - |\n' +
+            '| Kling 4.0 | No Input Video | Per second | - | 1.0 Unit ($0.157) /s | 1.5 Units ($0.235) /s | - |\n' +
+            '| Kling 4.0 Flash | No Input Video | Per second | - | 0.6 Units ($0.094) /s | - | - |',
           { status: 200, headers: { 'content-type': 'text/markdown' } },
         ),
     });

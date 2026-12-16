@@ -115,6 +115,14 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     modelIds: ['bytedance/seedance-1.0-pro', 'bytedance/seedance-1.0-pro-fast'],
   },
   {
+    id: 'kling/kling-4.5',
+    providerId: 'kling',
+    name: 'Kling 4.5',
+    description:
+      'Kling AI’s Kling 4.5 Preview 3–45s native-audio video release across official Kling AI Singapore, fal, Pika, Runway, and Replicate, with 480p Draft Mode and 1080p draft-to-video finalization on Kling AI Singapore, fal, Pika, and Runway.',
+    modelIds: ['kling/kling-4.5-preview'],
+  },
+  {
     id: 'kling/kling-4.0',
     providerId: 'kling',
     name: 'Kling 4.0',

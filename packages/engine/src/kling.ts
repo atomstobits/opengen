@@ -22,6 +22,7 @@ import { providerProgress } from './execution-telemetry.js';
 
 const baseUrl = 'https://api-singapore.klingai.com';
 const klingModels = new Set(['kling-4.0', 'kling-4.0-flash']);
+const kling45Models = new Set(['kling-4.5-preview']);
 const klingImageModels = new Set(['kling-image-4.0']);
 const t2vRatios = new Set(['21:9', '16:9', '9:16', '1:1', '4:3', '3:4']);
 const omniRatios = new Set([...t2vRatios, 'auto']);
@@ -48,6 +49,16 @@ function klingImagePromptExceedsLimit(prompt: string, refCount: number): boolean
   return asciiCount / enMax + nonAsciiCount / nonEnMax > 1;
 }
 
+function kling45PromptExceedsLimit(prompt: string): boolean {
+  let asciiCount = 0;
+  let nonAsciiCount = 0;
+  for (const ch of prompt) {
+    if (ch.codePointAt(0)! <= 0x7f) asciiCount += 1;
+    else nonAsciiCount += 1;
+  }
+  return asciiCount / 52_000 + nonAsciiCount / 22_000 > 1;
+}
+
 function inferImageMediaType(url: string): string {
   try {
     const pathname = new URL(url).pathname.toLowerCase();
@@ -63,6 +74,11 @@ function expectedEndpointPath(upstreamModelId: string, operation: Operation): st
   if (klingImageModels.has(upstreamModelId)) {
     if (operation === 'text-to-image' || operation === 'image-edit')
       return '/image-generation/kling-4.0';
+    return null;
+  }
+  if (kling45Models.has(upstreamModelId)) {
+    if (operation === 'text-to-video') return '/text-to-video/kling-4.5-preview';
+    if (operation === 'image-to-video') return '/image-to-video/kling-4.5-preview';
     return null;
   }
   if (!klingModels.has(upstreamModelId)) return null;
@@ -115,20 +131,36 @@ export function createKlingAdapter(
   const fields = (context: Omit<AdapterContext, 'jobId'>): (keyof GenerationArguments)[] =>
     klingImageModels.has(context.route.upstreamModelId)
       ? ['prompt', 'resolution', 'aspectRatio', 'references', 'watermark', 'count']
-      : [
-          'prompt',
-          'resolution',
-          'duration',
-          'aspectRatio',
-          'firstFrame',
-          ...(context.route.upstreamModelId === 'kling-4.0' ? (['lastFrame'] as const) : []),
-          'references',
-          'sourceVideo',
-          'audio',
-          'watermark',
-          'count',
-          'outputFormat',
-        ];
+      : kling45Models.has(context.route.upstreamModelId)
+        ? [
+            'prompt',
+            'resolution',
+            'duration',
+            'aspectRatio',
+            ...(context.input.operation === 'image-to-video'
+              ? (['firstFrame', 'lastFrame'] as const)
+              : []),
+            'audio',
+            'draft',
+            'draftJobId',
+            'watermark',
+            'count',
+            'outputFormat',
+          ]
+        : [
+            'prompt',
+            'resolution',
+            'duration',
+            'aspectRatio',
+            'firstFrame',
+            ...(context.route.upstreamModelId === 'kling-4.0' ? (['lastFrame'] as const) : []),
+            'references',
+            'sourceVideo',
+            'audio',
+            'watermark',
+            'count',
+            'outputFormat',
+          ];
 
   function preflight(context: Omit<AdapterContext, 'jobId'>): string | null {
     const { deployment, route, input } = context;
@@ -165,6 +197,69 @@ export function createKlingAdapter(
         return imageRefs.length >= 8
           ? 'Kling Image 4.0 prompts with 8–10 references must satisfy English/10,000 + non-English/4,200 <= 1.'
           : 'Kling Image 4.0 prompts must satisfy English/50,000 + non-English/21,000 <= 1.';
+      return null;
+    }
+
+    if (kling45Models.has(route.upstreamModelId)) {
+      if (input.previousJobId)
+        return 'Kling 4.5 Preview uses draftJobId rather than previousJobId.';
+      const issue = adapterInputIssue(context, fields(context));
+      if (issue) return issue;
+      if (args.count !== undefined && args.count !== 1)
+        return 'Kling AI produces one video per job.';
+      if (args.outputFormat !== undefined && args.outputFormat !== 'mp4')
+        return 'Kling AI produces MP4 output only.';
+      if (args.draftJobId) {
+        if (args.draft) return 'Cannot combine draft and draftJobId.';
+        if (args.resolution !== undefined && args.resolution.toLowerCase() !== '1080p')
+          return 'Draft finalization outputs 1080p only.';
+        for (const field of [
+          'duration',
+          'aspectRatio',
+          'audio',
+          'firstFrame',
+          'lastFrame',
+          'references',
+          'sourceVideo',
+        ] as const) {
+          if (args[field] !== undefined) {
+            return `Draft finalization inherits ${field} from the source draft and only configures resolution (1080p) and watermark.`;
+          }
+        }
+        return null;
+      }
+      const res = (args.resolution ?? '1080p').toLowerCase();
+      if (res !== '480p' && res !== '1080p')
+        return 'Kling 4.5 Preview supports 480p and 1080p resolution.';
+      if (args.draft && res !== '480p')
+        return 'Kling 4.5 Preview draft mode requires 480p resolution.';
+      if (args.audio === false)
+        return 'Kling 4.5 Preview generates native audio and does not expose an audio-off switch.';
+      if (
+        args.duration !== undefined &&
+        args.duration !== 'auto' &&
+        (!Number.isInteger(numericDuration(input)) ||
+          numericDuration(input) < 3 ||
+          numericDuration(input) > 45)
+      ) {
+        return 'Kling 4.5 Preview duration must be an integer from 3 through 45 seconds or auto.';
+      }
+      const prompt = args.prompt ?? '';
+      if (!prompt.trim())
+        return `Kling 4.5 Preview ${input.operation} requires a non-empty prompt.`;
+      if (kling45PromptExceedsLimit(prompt))
+        return 'Kling 4.5 Preview prompts must satisfy English/52,000 + non-English/22,000 <= 1.';
+      if (input.operation === 'text-to-video') {
+        if (args.firstFrame || args.lastFrame || args.references?.length || args.sourceVideo)
+          return 'Text-to-video does not accept media inputs.';
+        if (args.aspectRatio && !omniRatios.has(args.aspectRatio))
+          return 'Unsupported Kling 4.5 Preview text-to-video aspect ratio.';
+      } else {
+        if (!args.firstFrame || args.references?.length || args.sourceVideo)
+          return 'Kling 4.5 Preview image-to-video requires firstFrame without references or sourceVideo.';
+        if (args.aspectRatio && args.aspectRatio !== 'source')
+          return 'Kling 4.5 Preview image-to-video inherits frame ratio; omit aspectRatio or use source.';
+      }
       return null;
     }
 
@@ -245,21 +340,69 @@ export function createKlingAdapter(
       route.adapter === 'kling' &&
       deployment.providerId === 'kling' &&
       deployment.id === 'kling-ap-southeast-1' &&
-      (klingModels.has(route.upstreamModelId) || klingImageModels.has(route.upstreamModelId)) &&
+      (klingModels.has(route.upstreamModelId) ||
+        kling45Models.has(route.upstreamModelId) ||
+        klingImageModels.has(route.upstreamModelId)) &&
       Boolean(env.KLING_API_KEY),
     async submit(context) {
       const issue = preflight(context);
       if (issue) throw new SubmissionRejected(issue);
       const { input, route } = context;
       const args = input.input;
-      const endpointPath = resolveRouteUpstreamModelId(route, input.operation);
+      let endpointPath = resolveRouteUpstreamModelId(route, input.operation);
       const optionsPayload = {
         external_task_id: context.jobId,
         ...(args.watermark === undefined ? {} : { watermark_info: { enabled: args.watermark } }),
       };
 
       let payload: Record<string, unknown>;
-      if (klingImageModels.has(route.upstreamModelId)) {
+      if (kling45Models.has(route.upstreamModelId)) {
+        if (args.draftJobId) {
+          if (!context.previousUpstreamId) {
+            throw new SubmissionRejected(
+              'Draft finalization requires an owned completed draft job with a provider draft ID.',
+            );
+          }
+          endpointPath = '/draft-to-video/kling-4.5-preview';
+          payload = {
+            draft_id: context.previousUpstreamId,
+            settings: {
+              resolution: '1080p',
+            },
+            options: optionsPayload,
+          };
+        } else {
+          const resolution = (args.resolution ?? '1080p').toLowerCase();
+          if (input.operation === 'text-to-video') {
+            const ratio = args.aspectRatio === 'auto' ? 'adaptive' : args.aspectRatio;
+            payload = {
+              prompt: args.prompt,
+              settings: {
+                resolution,
+                ...(typeof args.duration === 'number' ? { duration: args.duration } : {}),
+                ...(ratio ? { aspect_ratio: ratio } : {}),
+              },
+              options: optionsPayload,
+            };
+          } else {
+            const first = frameUrl(input, 'first');
+            const last = frameUrl(input, 'last');
+            const contents: Record<string, unknown>[] = [
+              { type: 'prompt', text: args.prompt },
+              { type: 'first_frame', url: first, id: 'image_1' },
+              ...(last ? [{ type: 'last_frame', url: last, id: 'image_2' }] : []),
+            ];
+            payload = {
+              contents,
+              settings: {
+                resolution,
+                ...(typeof args.duration === 'number' ? { duration: args.duration } : {}),
+              },
+              options: optionsPayload,
+            };
+          }
+        }
+      } else if (klingImageModels.has(route.upstreamModelId)) {
         const imageRefs = referenceUrls(input, 'image');
         const contents: Record<string, unknown>[] = [
           { type: 'prompt', text: args.prompt },
@@ -443,9 +586,22 @@ export function createKlingAdapter(
       const video = outputs.find((item) => item.type === 'video' && typeof item.url === 'string');
       if (!video || typeof video.url !== 'string' || !isPublicHttpsAssetUrl(video.url))
         throw new Error('Kling AI has not returned a supported video output.');
+      const isKling45Draft =
+        kling45Models.has(context.route.upstreamModelId) &&
+        !context.input.input.draftJobId &&
+        (context.input.input.draft === true ||
+          context.input.input.resolution?.toLowerCase() === '480p');
+      const providerDraftId =
+        isKling45Draft &&
+        typeof video.id === 'string' &&
+        video.id.trim().length > 0 &&
+        video.id.trim().length <= 8192
+          ? video.id.trim()
+          : undefined;
       return {
         status: 'succeeded',
         ...settleCost(true),
+        ...(providerDraftId ? { providerDraftId } : {}),
         outputs: [{ url: video.url, mediaType: 'video/mp4', fidelity: 'unverified' }],
       };
     },

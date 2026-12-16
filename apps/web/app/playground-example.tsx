@@ -165,6 +165,42 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       notes: 'Fast 720p tracking-shot preset for Seedance 1.0 Pro Fast.',
     },
+    'kling/kling-4.5-preview:text-to-video': {
+      title: 'Two-shot coastal train bridge tracking draft',
+      settings: '480p · 5 seconds · 16:9 · Native audio · Draft Mode',
+      input: {
+        prompt:
+          '[0-3s] Wide tracking shot of a commuter train gliding across a misty iron bridge at dusk, warm carriage windows reflecting off dark river ripples. [3-5s] Smooth cut inside a quiet window seat as rain streaks past the glass; low rhythmic rail clatter and distant harbor horn.',
+        resolution: '480p',
+        duration: 5,
+        aspectRatio: '16:9',
+        count: 1,
+      },
+      notes:
+        'Original OpenGen starter prompt sized to Kling 4.5 Preview 480p Draft Mode (upgradeable to 1080p within 14 days on Kling AI, fal, Pika, or Runway). No preview clip is fabricated; review settings before generating.',
+    },
+    'kling/kling-4.5-preview:image-to-video': {
+      title: 'Sunset billboard camera push with native ambience',
+      settings: '480p · 5 seconds · Source aspect · Native audio',
+      input: {
+        prompt:
+          'Start on @image_1 and push slowly forward along the desert shoulder as warm sunset light deepens across the billboard, tall dry grass sways in the evening breeze, and distant highway wind hums softly.',
+        firstFrame: { url: billboardInput },
+        resolution: '480p',
+        duration: 5,
+        aspectRatio: 'source',
+        count: 1,
+      },
+      reference: {
+        src: '/playground-examples/billboard-sunset.webp',
+        alt: 'A roadside shampoo billboard in warm sunset light',
+        role: 'First frame (@image_1)',
+        kind: 'image',
+      },
+      source: { label: 'OpenAI Cookbook reference image', url: gptSource },
+      notes:
+        'First-frame image-to-video starter for Kling 4.5 Preview at 480p Draft Mode using an MIT-licensed reference image.',
+    },
     'kling/kling-4.0:text-to-video': {
       title: 'Lantern-lit stone alley after rain',
       settings: '720p · 5 seconds · 16:9 · Native audio',

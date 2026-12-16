@@ -66,6 +66,17 @@ const RUNWAY_SEEDANCE25_RATIOS: Record<string, Record<string, string>> = {
   },
 };
 
+const RUNWAY_KLING45_MODEL = 'kling_4_5';
+function kling45PromptExceedsLimit(prompt: string): boolean {
+  let asciiCount = 0;
+  let nonAsciiCount = 0;
+  for (const ch of prompt) {
+    if (ch.codePointAt(0)! <= 0x7f) asciiCount += 1;
+    else nonAsciiCount += 1;
+  }
+  return asciiCount / 52_000 + nonAsciiCount / 22_000 > 1;
+}
+
 interface RunwaySeedance25Spec {
   resolutions: readonly string[];
   imageLimit: number;
@@ -192,6 +203,22 @@ export function createRunwayAdapter(
     if (isRunwayExtendedVideoModel(context.route.upstreamModelId)) {
       return runwayExtendedVideoFields(context);
     }
+    if (context.route.upstreamModelId === RUNWAY_KLING45_MODEL) {
+      return [
+        'prompt',
+        'resolution',
+        'duration',
+        'aspectRatio',
+        'audio',
+        'draft',
+        'draftJobId',
+        'count',
+        'outputFormat',
+        ...(context.input.operation === 'image-to-video'
+          ? (['firstFrame', 'lastFrame'] as const)
+          : []),
+      ];
+    }
     const seedance = RUNWAY_SEEDANCE25_MODELS.get(context.route.upstreamModelId);
     if (seedance) {
       return [
@@ -252,6 +279,75 @@ export function createRunwayAdapter(
     if (imageRes) return 'error' in imageRes ? imageRes.error : null;
     const extVideoRes = runwayExtendedVideoInput({ input, route, deployment });
     if (extVideoRes) return 'error' in extVideoRes ? extVideoRes.error : null;
+    if (route.upstreamModelId === RUNWAY_KLING45_MODEL) {
+      if (input.operation !== 'text-to-video' && input.operation !== 'image-to-video')
+        return 'Runway Kling 4.5 Preview supports text-to-video and image-to-video only.';
+      if (input.previousJobId)
+        return 'Runway Kling 4.5 Preview uses draftJobId rather than previousJobId.';
+      const args = input.input;
+      const unsupported = adapterInputIssue(
+        { input, route, deployment },
+        fields({ input, route, deployment }),
+      );
+      if (unsupported) return unsupported;
+      if (args.count !== undefined && args.count !== 1) return 'Runway returns one video per job.';
+      if (args.outputFormat !== undefined && args.outputFormat !== 'mp4')
+        return 'Runway Kling 4.5 Preview outputs MP4.';
+      if (args.draftJobId) {
+        if (args.draft) return 'Cannot combine draft and draftJobId.';
+        if (args.resolution !== undefined && args.resolution.toLowerCase() !== '1080p')
+          return 'Draft finalization outputs 1080p only.';
+        for (const field of [
+          'duration',
+          'aspectRatio',
+          'audio',
+          'firstFrame',
+          'lastFrame',
+          'references',
+          'sourceVideo',
+        ] as const) {
+          if (args[field] !== undefined) {
+            return `Draft finalization inherits ${field} from the source draft and only configures resolution (1080p).`;
+          }
+        }
+        return null;
+      }
+      const res = (args.resolution ?? '1080p').toLowerCase();
+      if (res !== '480p' && res !== '1080p')
+        return 'Runway Kling 4.5 Preview supports 480p and 1080p resolution.';
+      if (args.draft && res !== '480p')
+        return 'Kling 4.5 Preview draft mode requires 480p resolution.';
+      if (args.audio === false)
+        return 'Runway Kling 4.5 Preview native audio is always on and cannot be disabled.';
+      if (
+        args.duration !== undefined &&
+        args.duration !== 'auto' &&
+        (!Number.isInteger(numericDuration(input)) ||
+          numericDuration(input) < 3 ||
+          numericDuration(input) > 45)
+      ) {
+        return 'Runway Kling 4.5 Preview duration must be an integer from 3 through 45 seconds or auto.';
+      }
+      if (args.prompt && kling45PromptExceedsLimit(args.prompt))
+        return 'Kling 4.5 Preview prompts must satisfy English/52,000 + non-English/22,000 <= 1.';
+      if (input.operation === 'text-to-video') {
+        if (!(args.prompt ?? '').trim())
+          return 'Runway Kling 4.5 Preview text-to-video requires a prompt.';
+        if (
+          args.aspectRatio &&
+          args.aspectRatio !== 'auto' &&
+          !RUNWAY_SEEDANCE25_RATIOS[res]?.[args.aspectRatio]
+        ) {
+          return 'Unsupported Runway Kling 4.5 Preview aspect ratio.';
+        }
+        return null;
+      }
+      if (!args.firstFrame && !args.lastFrame)
+        return 'Runway Kling 4.5 Preview image-to-video requires firstFrame, lastFrame, or both.';
+      if (args.aspectRatio && args.aspectRatio !== 'source')
+        return 'Runway Kling 4.5 Preview image-to-video preserves input frame aspect ratio.';
+      return null;
+    }
     const seedanceSpec = RUNWAY_SEEDANCE25_MODELS.get(route.upstreamModelId);
     if (seedanceSpec) {
       if (
@@ -477,6 +573,7 @@ export function createRunwayAdapter(
       route.adapter === 'runway' &&
       (route.upstreamModelId === 'kling_4' ||
         route.upstreamModelId === 'kling_4_flash' ||
+        route.upstreamModelId === RUNWAY_KLING45_MODEL ||
         RUNWAY_SEEDANCE25_MODELS.has(route.upstreamModelId) ||
         RUNWAY_TTS_MODELS.has(route.upstreamModelId) ||
         isRunwayImageModel(route.upstreamModelId) ||
@@ -522,6 +619,80 @@ export function createRunwayAdapter(
           `https://api.dev.runwayml.com/v1/${extVideoRes.endpoint}`,
           auth(),
           extVideoRes.body,
+        );
+        if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
+        return { upstreamId: body.id };
+      }
+      if (route.upstreamModelId === RUNWAY_KLING45_MODEL) {
+        const args = input.input;
+        if (args.draftJobId) {
+          if (!context.previousUpstreamId) {
+            throw new SubmissionRejected(
+              'Draft finalization requires an owned completed draft job with a provider draft ID.',
+            );
+          }
+          const body = await submitProviderJson(
+            request,
+            'Runway',
+            'https://api.dev.runwayml.com/v1/text_to_video',
+            auth(),
+            {
+              model: RUNWAY_KLING45_MODEL,
+              draftTaskId: context.previousUpstreamId,
+            },
+          );
+          if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
+          return { upstreamId: body.id };
+        }
+        const res = (args.resolution ?? '1080p').toLowerCase();
+        const promptText = args.prompt?.trim() ? args.prompt : undefined;
+        if (input.operation === 'image-to-video') {
+          const promptImage =
+            args.firstFrame && args.lastFrame
+              ? [
+                  { uri: frameUrl(input, 'first'), position: 'first' as const },
+                  { uri: frameUrl(input, 'last'), position: 'last' as const },
+                ]
+              : args.lastFrame
+                ? [{ uri: frameUrl(input, 'last'), position: 'last' as const }]
+                : frameUrl(input, 'first');
+          const body = await submitProviderJson(
+            request,
+            'Runway',
+            'https://api.dev.runwayml.com/v1/image_to_video',
+            auth(),
+            {
+              model: RUNWAY_KLING45_MODEL,
+              promptImage,
+              ratio: res === '480p' ? 'auto_480p' : 'auto_1080p',
+              ...(promptText ? { promptText } : {}),
+              ...(args.duration !== undefined ? { duration: args.duration } : {}),
+              ...(args.draft === true ? { draft: true } : {}),
+            },
+          );
+          if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
+          return { upstreamId: body.id };
+        }
+        const ratio =
+          args.aspectRatio === 'auto'
+            ? res === '480p'
+              ? 'auto_480p'
+              : 'auto_1080p'
+            : RUNWAY_SEEDANCE25_RATIOS[res]?.[args.aspectRatio ?? '16:9'];
+        if (!ratio)
+          throw new SubmissionRejected('Unsupported Runway Kling 4.5 Preview aspect ratio.');
+        const body = await submitProviderJson(
+          request,
+          'Runway',
+          'https://api.dev.runwayml.com/v1/text_to_video',
+          auth(),
+          {
+            model: RUNWAY_KLING45_MODEL,
+            promptText: args.prompt,
+            ratio,
+            ...(args.duration !== undefined ? { duration: args.duration } : {}),
+            ...(args.draft === true ? { draft: true } : {}),
+          },
         );
         if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
         return { upstreamId: body.id };
@@ -738,8 +909,14 @@ export function createRunwayAdapter(
               : 'Runway has not returned one supported video asset.',
         );
       // Task estimatedCost is an estimate, not an authoritative charge or refund.
+      const isKling45Draft =
+        context.route.upstreamModelId === RUNWAY_KLING45_MODEL &&
+        !context.input.input.draftJobId &&
+        (context.input.input.draft === true ||
+          context.input.input.resolution?.toLowerCase() === '480p');
       const providerDraftId =
-        context.route.upstreamModelId === 'seedance2_5' && context.input.input.draft === true
+        (context.route.upstreamModelId === 'seedance2_5' && context.input.input.draft === true) ||
+        isKling45Draft
           ? context.upstreamId
           : undefined;
       const imageMediaType = (url: string) => {

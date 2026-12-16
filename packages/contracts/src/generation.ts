@@ -251,6 +251,12 @@ function isHappyWan(modelId: string): boolean {
 function isSeedance25(modelId: string): boolean {
   return modelId === 'bytedance/seedance-2.5' || modelId === 'bytedance/seedance-2.5-flash';
 }
+function isKling45Preview(modelId: string): boolean {
+  return modelId === 'kling/kling-4.5-preview';
+}
+function supportsDraftFinalizationModel(modelId: string): boolean {
+  return modelId === 'bytedance/seedance-2.5' || isKling45Preview(modelId);
+}
 function operationDefinition(
   modelId: string,
   operation: Operation,
@@ -279,6 +285,7 @@ function operationDefinition(
     operation === 'image-to-video' &&
     ((modelId.startsWith('bytedance/seedance-') && !modelId.startsWith('bytedance/seedance-2.')) ||
       modelId.startsWith('kling/kling-4.0') ||
+      isKling45Preview(modelId) ||
       modelId === 'alibaba/happy-horse-1.1' ||
       modelId.startsWith('minimax/h3') ||
       modelId === 'fal/h3-max-turbo' ||
@@ -491,7 +498,7 @@ function inputIssues(
       );
   const refs = args.references ?? [];
   const draftFinalizationPromptExempt =
-    request.modelId === 'bytedance/seedance-2.5' &&
+    supportsDraftFinalizationModel(request.modelId) &&
     Boolean(args.draftJobId) &&
     (request.operation === 'text-to-video' ||
       request.operation === 'video-edit' ||
@@ -551,7 +558,7 @@ function inputIssues(
     !args.sourceVideo &&
     !args.keyframes?.length &&
     !request.previousJobId &&
-    !(request.modelId === 'bytedance/seedance-2.5' && args.draftJobId) &&
+    !(supportsDraftFinalizationModel(request.modelId) && args.draftJobId) &&
     !refs.length
   )
     issue(
@@ -576,6 +583,23 @@ function inputIssues(
           ? 'Kling Image 4.0 prompts with 8–10 references must satisfy English/10,000 + non-English/4,200 <= 1.'
           : 'Kling Image 4.0 prompts must satisfy English/50,000 + non-English/21,000 <= 1.',
         enMax,
+        args.prompt.length,
+      );
+    }
+  }
+  if (isKling45Preview(request.modelId) && typeof args.prompt === 'string') {
+    let asciiCount = 0;
+    let nonAsciiCount = 0;
+    for (const ch of args.prompt) {
+      if (ch.codePointAt(0)! <= 0x7f) asciiCount += 1;
+      else nonAsciiCount += 1;
+    }
+    if (asciiCount / 52_000 + nonAsciiCount / 22_000 > 1) {
+      issue(
+        'invalid_value',
+        'prompt',
+        'Kling 4.5 Preview prompts must satisfy English/52,000 + non-English/22,000 <= 1.',
+        52_000,
         args.prompt.length,
       );
     }
@@ -782,7 +806,7 @@ function inputIssues(
         'Cannot combine a voice preset/ID with reference audio voice cloning in the same request.',
       );
   } else if (request.operation === 'image-to-video') {
-    if (!hasFrames && !(request.modelId === 'bytedance/seedance-2.5' && args.draftJobId))
+    if (!hasFrames && !(supportsDraftFinalizationModel(request.modelId) && args.draftJobId))
       issue(
         'required_argument',
         'firstFrame',
@@ -876,10 +900,26 @@ function inputIssues(
       'draft',
       'Qualified draft generation requires 480p and cannot promise native audio.',
     );
-  if (request.modelId === 'bytedance/seedance-2.5' && args.draft && args.draftJobId)
-    issue('incompatible_combination', 'draftJobId', 'Cannot combine draft and draftJobId.');
+  if (isKling45Preview(request.modelId) && args.draft && args.resolution !== '480p')
+    issue(
+      'incompatible_combination',
+      'draft',
+      'Kling 4.5 Preview draft mode requires 480p resolution.',
+    );
   if (
-    request.modelId === 'bytedance/seedance-2.5' &&
+    supportsDraftFinalizationModel(request.modelId) &&
+    args.draft !== undefined &&
+    args.draftJobId
+  )
+    issue('incompatible_combination', 'draftJobId', 'Cannot combine draft and draftJobId.');
+  if (request.previousJobId && args.draftJobId)
+    issue(
+      'incompatible_combination',
+      'draftJobId',
+      'Cannot combine previousJobId and input.draftJobId.',
+    );
+  if (
+    supportsDraftFinalizationModel(request.modelId) &&
     args.draftJobId &&
     args.resolution &&
     args.resolution !== '1080p'
@@ -891,7 +931,14 @@ function inputIssues(
       '1080p',
       args.resolution,
     );
-  if (request.modelId === 'bytedance/seedance-2.5' && args.draftJobId) {
+  if (supportsDraftFinalizationModel(request.modelId) && args.draftJobId) {
+    if (isKling45Preview(request.modelId) && args.prompt !== undefined) {
+      issue(
+        'incompatible_combination',
+        'prompt',
+        'Kling 4.5 Preview draft finalization reuses the source draft and does not accept a new prompt.',
+      );
+    }
     for (const field of [
       'duration',
       'aspectRatio',
@@ -907,7 +954,9 @@ function inputIssues(
         issue(
           'incompatible_combination',
           field,
-          `Draft finalization inherits ${field} from the source draft and only configures resolution (1080p) and codec.`,
+          isKling45Preview(request.modelId)
+            ? `Draft finalization inherits ${field} from the source draft and only configures resolution (1080p) and watermark (on Kling AI and Pika).`
+            : `Draft finalization inherits ${field} from the source draft and only configures resolution (1080p) and codec.`,
         );
       }
     }
@@ -1281,7 +1330,7 @@ const argumentDescriptions: Partial<Record<keyof GenerationArguments, string>> =
   audio: 'Generate synchronized native audio alongside video.',
   draft: 'Generate a lower-cost 480p preview draft before 1080p finalization.',
   draftJobId:
-    'Owned completed Seedance 2.5 draft job ID to finalize at 1080p (inherits duration, aspectRatio, audio, bitrateMode, seed, and source media from the draft; only resolution="1080p" and codec may be configured).',
+    'Owned completed draft job ID (Seedance 2.5 or Kling 4.5 Preview) to finalize at 1080p (inherits duration, aspectRatio, audio, and source media from the draft).',
   codec: 'Video encoding codec (auto, H264, or H265).',
   bitrateMode: 'Video bitrate target mode (standard or high).',
   promptExpansion: 'Prompt enhancement setting to expand or enrich the input prompt.',
@@ -1331,7 +1380,7 @@ export function getGenerationSchema(
     ]),
   );
   const supportsDraftJobContinuation =
-    modelId === 'bytedance/seedance-2.5' && keys.has('draftJobId');
+    supportsDraftFinalizationModel(modelId) && keys.has('draftJobId');
   const conditionalDraftPrompt =
     supportsDraftJobContinuation &&
     definition.promptRequired &&
@@ -1475,8 +1524,17 @@ export function getGenerationSchema(
           }),
     };
   }
+  if (isKling45Preview(modelId)) {
+    if (properties.audio) {
+      properties.audio = { ...properties.audio, const: true };
+    }
+    if (properties.count) {
+      properties.count = { ...properties.count, const: 1, minimum: 1, maximum: 1 };
+    }
+  }
   if (supportsDraftJobContinuation) {
     const immutableWhenFinalizing = [
+      ...(isKling45Preview(modelId) ? ['prompt'] : []),
       'draft',
       'duration',
       'aspectRatio',
@@ -1503,6 +1561,18 @@ export function getGenerationSchema(
           : {}),
       },
     });
+    if (isKling45Preview(modelId) && keys.has('draft')) {
+      allOf.push({
+        if: {
+          required: ['draft'],
+          properties: { draft: { const: true } },
+        },
+        then: {
+          required: ['resolution'],
+          properties: { resolution: { enum: ['480p'] } },
+        },
+      });
+    }
   }
   if (operation === 'image-to-video') {
     if (
@@ -2104,6 +2174,99 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
           field: 'input.references',
           message: 'Replicate Nano Banana 3 accepts image references only.',
         });
+    }
+  }
+  if (isKling45Preview(request.modelId)) {
+    if (args.watermark !== undefined && route.adapter !== 'kling' && route.adapter !== 'pika') {
+      issues.push({
+        code: 'unsupported_argument',
+        field: 'input.watermark',
+        message: `${route.adapter ?? 'This'} Kling 4.5 Preview route does not support watermark configuration.`,
+      });
+    }
+    if (route.adapter === 'replicate') {
+      if (args.draft) {
+        issues.push({
+          code: 'unsupported_argument',
+          field: 'input.draft',
+          message:
+            'Replicate Kling 4.5 Preview supports 480p direct runs without draft-to-video finalization; omit draft or route via Kling AI, fal, Pika, or Runway.',
+        });
+      }
+      if (args.draftJobId) {
+        issues.push({
+          code: 'unsupported_argument',
+          field: 'input.draftJobId',
+          message:
+            'Replicate Kling 4.5 Preview does not support draft-to-video finalization; finalize on the original Kling AI, fal, Pika, or Runway deployment.',
+        });
+      }
+    }
+    if (
+      !args.draftJobId &&
+      args.duration === 'auto' &&
+      (route.adapter === 'pika' || route.adapter === 'replicate')
+    ) {
+      issues.push({
+        code: 'unsupported_duration',
+        field: 'input.duration',
+        message: `${route.adapter === 'pika' ? 'Pika' : 'Replicate'} Kling 4.5 Preview requires an explicit integer duration from 3 through 45 seconds rather than auto.`,
+        limit: '3–45',
+        received: 'auto',
+      });
+    }
+    if (!args.draftJobId && request.operation === 'text-to-video' && args.aspectRatio) {
+      if (route.adapter === 'pika' && args.aspectRatio === 'auto') {
+        issues.push({
+          code: 'unsupported_aspect_ratio',
+          field: 'input.aspectRatio',
+          message:
+            'Pika Kling 4.5 Preview text-to-video requires an explicit aspectRatio (21:9, 16:9, 4:3, 1:1, 3:4, or 9:16) rather than auto.',
+          limit: '21:9,16:9,4:3,1:1,3:4,9:16',
+          received: args.aspectRatio,
+        });
+      } else if (
+        route.adapter === 'replicate' &&
+        !['16:9', '9:16', '1:1', '21:9'].includes(args.aspectRatio)
+      ) {
+        issues.push({
+          code: 'unsupported_aspect_ratio',
+          field: 'input.aspectRatio',
+          message:
+            'Replicate Kling 4.5 Preview text-to-video supports 16:9, 9:16, 1:1, and 21:9 aspect ratios only.',
+          limit: '16:9,9:16,1:1,21:9',
+          received: args.aspectRatio,
+        });
+      }
+    }
+    if (
+      !args.draftJobId &&
+      request.operation === 'image-to-video' &&
+      (route.adapter === 'kling' || route.adapter === 'replicate')
+    ) {
+      if (!args.firstFrame) {
+        issues.push({
+          code: 'required_argument',
+          field: 'input.firstFrame',
+          message: `${route.adapter === 'kling' ? 'Kling AI' : 'Replicate'} Kling 4.5 Preview image-to-video requires firstFrame (standalone lastFrame is supported on fal, Pika, and Runway).`,
+        });
+      }
+      if (!(args.prompt ?? '').trim()) {
+        issues.push({
+          code: 'required_argument',
+          field: 'input.prompt',
+          message: `${route.adapter === 'kling' ? 'Kling AI' : 'Replicate'} Kling 4.5 Preview image-to-video requires a non-empty prompt.`,
+        });
+      }
+    }
+    if (args.count !== undefined && args.count !== 1) {
+      issues.push({
+        code: 'invalid_value',
+        field: 'input.count',
+        message: 'Kling 4.5 Preview returns one video per job.',
+        limit: 1,
+        received: args.count,
+      });
     }
   }
   if (

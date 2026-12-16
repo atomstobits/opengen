@@ -264,6 +264,35 @@ video('bytedance/seedance-1.0-pro-fast', {
   ],
 });
 defs['bytedance/seedance-1.0-pro-fast']!.capabilities.frames.last = false;
+video('kling/kling-4.5-preview', {
+  sources: [
+    'https://kling.ai/document-api/api/video/4-5-preview/text-to-video',
+    'https://kling.ai/document-api/api/video/4-5-preview/image-to-video',
+    'https://kling.ai/document-api/api/video/4-5-preview/draft-to-video',
+    'https://fal.ai/models/kling/v4.5-preview/text-to-video/api',
+    'https://dev.pika.art/models/kling/kling-4.5-preview/text-to-video',
+    'https://docs.dev.runwayml.com/guides/models/',
+    'https://replicate.com/kwaivgi/kling-v4.5-preview',
+  ],
+  checkedAt: '2026-12-15',
+  resolutions: ['480p', '1080p'],
+  defaultResolution: '1080p',
+  minimum: 3,
+  maximum: 45,
+  auto: true,
+  lastOnly: true,
+  referenceMaximum: {},
+  audio: 'always-on',
+  operations: ['text-to-video', 'image-to-video'],
+  extra: ['draft', 'draftJobId', 'watermark'],
+  promptMax: 52_000,
+  notices: [
+    'Kling 4.5 Preview generates 3–45s video with always-on native synchronized audio at 480p (Draft Mode) or 1080p across text-to-video and image-to-video. Prompts follow English/52,000 + non-English/22,000 <= 1. Completed 480p drafts on official Kling AI, fal, Pika, and Runway can be finalized to 1080p within 14 days via draftJobId on the same deployment; Replicate supports 480p direct runs without draft-to-video finalization. Standalone lastFrame and optional image-to-video prompts are supported on fal, Pika, and Runway (Kling AI and Replicate require firstFrame and prompt). duration="auto" is supported on Kling AI, fal, and Runway (defaulting to 30s if unstated in the prompt); watermark is supported on Kling AI and Pika only.',
+  ],
+});
+defs['kling/kling-4.5-preview']!.commonArguments = defs[
+  'kling/kling-4.5-preview'
+]!.commonArguments.filter((field) => field !== 'seed');
 video('kling/kling-4.0', {
   sources: [
     'https://kling.ai/document-api/api/usage-guide/kling-4-0',

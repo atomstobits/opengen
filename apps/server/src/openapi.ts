@@ -244,6 +244,11 @@ const job = object(
     },
     deliveryErrors: array(object({ index: integer, code: string })),
     outputsPurgedAt: { type: ['string', 'null'], format: 'date-time' },
+    draftFinalizable: {
+      type: 'boolean',
+      description:
+        'Customer-safe indicator that a provider draft token is recorded for draftJobId finalization (never exposes the raw provider draft token).',
+    },
     cancellationState: cancellationStateSchema,
     cancellationRequestedAt: { type: ['string', 'null'], format: 'date-time' },
   },

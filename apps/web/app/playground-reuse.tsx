@@ -653,24 +653,54 @@ export function buildExtractedFrameDraft({
   return nextRequest;
 }
 
-export function isSeedanceDraftFinalizable(job: Job, catalog?: Catalog): boolean {
-  if (
-    job.input.modelId !== 'bytedance/seedance-2.5' ||
-    job.input.input.draft !== true ||
-    job.status !== 'succeeded'
-  ) {
+const KLING45_DRAFT_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+
+export function isSeedanceDraftFinalizable(
+  job: Job,
+  catalog?: Catalog,
+  nowMs: number = Date.now(),
+): boolean {
+  if (job.status !== 'succeeded' || job.input.input.draftJobId) {
     return false;
+  }
+  const isSeedance =
+    job.input.modelId === 'bytedance/seedance-2.5' && job.input.input.draft === true;
+  const isKling45 =
+    job.input.modelId === 'kling/kling-4.5-preview' &&
+    (job.input.input.draft === true || job.input.input.resolution?.toLowerCase() === '480p');
+  if (!isSeedance && !isKling45) {
+    return false;
+  }
+  if (job.draftFinalizable === false || (isKling45 && job.draftFinalizable !== true)) {
+    return false;
+  }
+  if (isKling45) {
+    const completedRaw = job.updatedAt || job.createdAt;
+    const completedMs = completedRaw ? Date.parse(completedRaw) : NaN;
+    if (Number.isFinite(completedMs) && nowMs - completedMs > KLING45_DRAFT_TTL_MS) {
+      return false;
+    }
   }
   if (catalog) {
     const resolved = resolveCatalogRoute(catalog, job.routeId);
-    if (resolved)
+    if (resolved) {
+      if (isKling45) {
+        return (
+          resolved.route.adapter === 'kling' ||
+          resolved.route.adapter === 'fal' ||
+          resolved.route.adapter === 'pika' ||
+          resolved.route.adapter === 'runway'
+        );
+      }
       return (
         resolved.route.adapter === 'fal' ||
         resolved.route.adapter === 'pika' ||
         resolved.route.adapter === 'runway'
       );
+    }
   }
   return (
+    (isKling45 && (job.deploymentId.startsWith('kling-') || job.routeId.startsWith('kling-'))) ||
     job.deploymentId.startsWith('fal-') ||
     job.routeId.startsWith('fal-') ||
     job.routeId.startsWith('fal/') ||
@@ -684,23 +714,40 @@ export function isSeedanceDraftFinalizable(job: Job, catalog?: Catalog): boolean
 export function buildSeedanceDraftFinalizationRequest(
   job: Job,
   catalog?: Catalog,
+  nowMs: number = Date.now(),
 ): GenerateInput | null {
-  if (!isSeedanceDraftFinalizable(job, catalog)) return null;
+  if (!isSeedanceDraftFinalizable(job, catalog, nowMs)) return null;
   const operation = job.input.operation;
-  // Seedance 2.5 draft/complete inherits duration, aspectRatio, audio, seed, bitrateMode,
-  // and source media from the persisted draft_id; only resolution ("1080p") and codec apply.
+  const isKling45 = job.input.modelId === 'kling/kling-4.5-preview';
+  // Draft finalization inherits prompt (for Kling 4.5 Preview), duration, aspectRatio, audio,
+  // seed, bitrateMode, and source media from the persisted draft ID; Seedance 2.5 keeps
+  // resolution ("1080p") and optional codec, while Kling 4.5 Preview keeps resolution ("1080p")
+  // and optional watermark on Kling AI / Pika routes.
+  const resolved = catalog ? resolveCatalogRoute(catalog, job.routeId)?.route : undefined;
+  const keepKlingWatermark =
+    isKling45 &&
+    job.input.input.watermark !== undefined &&
+    (resolved
+      ? resolved.adapter === 'kling' || resolved.adapter === 'pika'
+      : job.deploymentId.startsWith('kling-') ||
+        job.routeId.startsWith('kling-') ||
+        job.deploymentId.startsWith('pika-') ||
+        job.routeId.startsWith('pika-'));
   const input: GenerationArguments = {
-    ...(job.input.input.prompt !== undefined ? { prompt: job.input.input.prompt } : {}),
+    ...(!isKling45 && job.input.input.prompt !== undefined
+      ? { prompt: job.input.input.prompt }
+      : {}),
     draftJobId: job.id,
     resolution: '1080p',
-    ...(job.input.input.codec ? { codec: job.input.input.codec } : {}),
+    ...(!isKling45 && job.input.input.codec ? { codec: job.input.input.codec } : {}),
+    ...(keepKlingWatermark ? { watermark: job.input.input.watermark } : {}),
   };
   const { maxCostMicros: _ignoredCap, billing: rawBilling, ...restRequest } = job.input;
   const payMode = normalizePayMode(rawBilling);
   return {
     ...restRequest,
     ...(payMode ? { billing: payMode } : {}),
-    modelId: 'bytedance/seedance-2.5',
+    modelId: job.input.modelId,
     operation,
     input,
     routeId: job.routeId,
@@ -710,6 +757,9 @@ export function buildSeedanceDraftFinalizationRequest(
     },
   };
 }
+
+export const isDraftFinalizable = isSeedanceDraftFinalizable;
+export const buildDraftFinalizationRequest = buildSeedanceDraftFinalizationRequest;
 
 /** Output URLs and storage keys never enter this registration request or canonical inputs. */
 export function OutputReuse({

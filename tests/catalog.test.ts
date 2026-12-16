@@ -62,8 +62,8 @@ describe('source-backed catalog', () => {
         }),
       ]),
     );
-    expect(catalog.models).toHaveLength(73);
-    expect(catalog.routes).toHaveLength(238);
+    expect(catalog.models).toHaveLength(74);
+    expect(catalog.routes).toHaveLength(243);
   });
   it('resolves Omni Flash as a search alias without creating duplicate live releases', () => {
     expect(searchCatalog('Gemini Omni Flash').map((model) => model.id)).toEqual([
@@ -77,6 +77,7 @@ describe('source-backed catalog', () => {
     expect(getModel('fal/h3-max')?.authorProviderIds).toEqual(['minimax']);
     expect(getModel('fal/h3-max-turbo')?.authorProviderIds).toEqual(['fal']);
     expect(getModel('pika/h3-flex')?.authorProviderIds).toEqual(['pika']);
+    expect(getModel('kling/kling-4.5-preview')?.authorProviderIds).toEqual(['kling']);
     expect(getModel('kling/kling-4.0')?.authorProviderIds).toEqual(['kling']);
     // Authorship does not invent an author-hosted offering.
     expect(catalog.routes.filter((route) => route.modelId === 'qwen/image-2.1')).toHaveLength(0);

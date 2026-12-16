@@ -18,6 +18,7 @@ const featured = [
   'bytedance/seedance-2.5',
   'google/nano-banana-3',
   'bytedance/seedance-2.5-flash',
+  'kling/kling-4.5-preview',
   'kling/kling-image-4.0',
   'alibaba/happy-wan-prime',
   'bytedance/seedream-5.5',

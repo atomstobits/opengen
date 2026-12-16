@@ -60,6 +60,19 @@ interface PikaSeedance25Spec {
   totalLimit: number;
   supportsDraft: boolean;
 }
+const kling45Endpoints = new Map<string, 'text-to-video' | 'image-to-video'>([
+  ['kling/kling-4.5-preview/text-to-video', 'text-to-video'],
+  ['kling/kling-4.5-preview/image-to-video', 'image-to-video'],
+]);
+function kling45PromptExceedsLimit(prompt: string): boolean {
+  let asciiCount = 0;
+  let nonAsciiCount = 0;
+  for (const ch of prompt) {
+    if (ch.codePointAt(0)! <= 0x7f) asciiCount += 1;
+    else nonAsciiCount += 1;
+  }
+  return asciiCount / 52_000 + nonAsciiCount / 22_000 > 1;
+}
 const seedance25Ratios = new Set(['1:1', '4:3', '3:4', '16:9', '9:16', '21:9']);
 const seedance25Endpoints = new Map<string, PikaSeedance25Spec>([
   [
@@ -278,6 +291,22 @@ export function createPikaAdapter(
         ...(nb3Op === 'image-edit' ? ['references' as const] : []),
       ];
     }
+    const kling45Op = kling45Endpoints.get(upstream);
+    if (kling45Op) {
+      return [
+        'prompt',
+        'resolution',
+        'duration',
+        'aspectRatio',
+        'audio',
+        'draft',
+        'draftJobId',
+        'watermark',
+        'count',
+        'outputFormat',
+        ...(kling45Op === 'image-to-video' ? (['firstFrame', 'lastFrame'] as const) : []),
+      ];
+    }
     const seedanceSpec = seedance25Endpoints.get(upstream);
     if (seedanceSpec) {
       return [
@@ -387,6 +416,69 @@ export function createPikaAdapter(
         !nanoBanana3Ratios.has(args.aspectRatio)
       )
         return 'Unsupported Pika Nano Banana 3 aspect ratio.';
+      return null;
+    }
+    const kling45Op = kling45Endpoints.get(upstream);
+    if (kling45Op) {
+      if (deployment.providerId !== 'pika' || kling45Op !== input.operation)
+        return 'Unsupported Pika Kling 4.5 Preview route or operation.';
+      if (input.previousJobId)
+        return 'Pika Kling 4.5 Preview uses draftJobId rather than previousJobId.';
+      const args = input.input;
+      const issue = adapterInputIssue(
+        { input, route, deployment },
+        fieldsFor({ input, route, deployment }),
+      );
+      if (issue) return issue;
+      if (args.count !== undefined && args.count !== 1) return 'Pika returns one video per job.';
+      if (args.outputFormat !== undefined && args.outputFormat !== 'mp4')
+        return 'Pika returns MP4.';
+      if (args.draftJobId) {
+        if (args.draft) return 'Cannot combine draft and draftJobId.';
+        if (args.resolution !== undefined && args.resolution.toLowerCase() !== '1080p')
+          return 'Draft finalization outputs 1080p only.';
+        for (const field of [
+          'duration',
+          'aspectRatio',
+          'audio',
+          'firstFrame',
+          'lastFrame',
+          'references',
+          'sourceVideo',
+        ] as const) {
+          if (args[field] !== undefined) {
+            return `Draft finalization inherits ${field} from the source draft and only configures resolution (1080p) and watermark.`;
+          }
+        }
+        return null;
+      }
+      const res = (args.resolution ?? '1080p').toLowerCase();
+      if (res !== '480p' && res !== '1080p')
+        return 'Pika Kling 4.5 Preview supports 480p and 1080p resolution.';
+      if (args.draft && res !== '480p')
+        return 'Kling 4.5 Preview draft mode requires 480p resolution.';
+      if (args.audio === false)
+        return 'Pika Kling 4.5 Preview native audio is always on and cannot be disabled.';
+      if (
+        !Number.isInteger(args.duration) ||
+        numericDuration(input) < 3 ||
+        numericDuration(input) > 45
+      ) {
+        return 'Pika Kling 4.5 Preview requires an integer duration from 3 through 45 seconds.';
+      }
+      if (args.prompt && kling45PromptExceedsLimit(args.prompt))
+        return 'Kling 4.5 Preview prompts must satisfy English/52,000 + non-English/22,000 <= 1.';
+      if (input.operation === 'text-to-video') {
+        if (!(args.prompt ?? '').trim())
+          return 'Pika Kling 4.5 Preview text-to-video requires a prompt.';
+        if (args.aspectRatio && !seedance25Ratios.has(args.aspectRatio))
+          return 'Pika Kling 4.5 Preview text-to-video requires an explicit aspectRatio (21:9, 16:9, 4:3, 1:1, 3:4, or 9:16).';
+        return null;
+      }
+      if (!args.firstFrame && !args.lastFrame)
+        return 'Pika Kling 4.5 Preview image-to-video requires firstFrame, lastFrame, or both.';
+      if (args.aspectRatio && args.aspectRatio !== 'source')
+        return 'Pika Kling 4.5 Preview image-to-video preserves source aspect ratio.';
       return null;
     }
     const seedanceSpec = seedance25Endpoints.get(upstream);
@@ -677,6 +769,7 @@ export function createPikaAdapter(
       routeUpstreamModelIds(route).some(
         (upstream) =>
           endpoints.has(upstream) ||
+          kling45Endpoints.has(upstream) ||
           seedance25Endpoints.has(upstream) ||
           happyWanEndpoints.has(upstream) ||
           nanoBanana3Endpoints.has(upstream) ||
@@ -694,6 +787,7 @@ export function createPikaAdapter(
       let endpointPath = upstream;
       let payload: Record<string, unknown>;
       const ttsSpec = pikaTtsEndpoints.get(upstream);
+      const kling45Op = kling45Endpoints.get(upstream);
       const seedanceSpec = seedance25Endpoints.get(upstream);
       const pikaImage = pikaImageInput(context);
       const pikaExtVideo = pikaExtendedVideoInput(context);
@@ -736,6 +830,36 @@ export function createPikaAdapter(
             ? { image_urls: referenceUrls(input, 'image') }
             : {}),
         };
+      } else if (kling45Op && args.draftJobId) {
+        if (!context.previousUpstreamId) {
+          throw new SubmissionRejected(
+            'Draft finalization requires an owned completed draft job with a provider draft ID.',
+          );
+        }
+        endpointPath = 'kling/kling-4.5-preview/draft-to-video';
+        payload = {
+          draft_job_id: context.previousUpstreamId,
+          ...(args.watermark !== undefined ? { watermark: args.watermark } : {}),
+        };
+      } else if (kling45Op) {
+        const res = (args.resolution ?? '1080p').toLowerCase();
+        payload =
+          kling45Op === 'text-to-video'
+            ? {
+                prompt: args.prompt,
+                resolution: res,
+                aspect_ratio: args.aspectRatio ?? '16:9',
+                duration: numericDuration(input),
+                ...(args.watermark !== undefined ? { watermark: args.watermark } : {}),
+              }
+            : {
+                ...(args.firstFrame ? { image_url: frameUrl(input, 'first') } : {}),
+                ...(args.lastFrame ? { last_frame_url: frameUrl(input, 'last') } : {}),
+                ...(args.prompt?.trim() ? { prompt: args.prompt } : {}),
+                resolution: res,
+                duration: numericDuration(input),
+                ...(args.watermark !== undefined ? { watermark: args.watermark } : {}),
+              };
       } else if (seedanceSpec && args.draftJobId) {
         if (!context.previousUpstreamId)
           throw new SubmissionRejected(
@@ -1033,8 +1157,13 @@ export function createPikaAdapter(
       )
         throw new Error('Pika has not returned a supported video asset.');
       const seedanceSpec = seedance25Endpoints.get(upstream);
+      const isKling45Draft =
+        kling45Endpoints.has(upstream) &&
+        !context.input.input.draftJobId &&
+        (context.input.input.draft === true ||
+          context.input.input.resolution?.toLowerCase() === '480p');
       const providerDraftId =
-        seedanceSpec?.supportsDraft && context.input.input.draft === true
+        (seedanceSpec?.supportsDraft && context.input.input.draft === true) || isKling45Draft
           ? context.upstreamId
           : undefined;
       return {

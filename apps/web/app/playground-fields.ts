@@ -313,6 +313,13 @@ function routeSupportsField(
     ) {
       return false;
     }
+    if (
+      args.duration === 'auto' &&
+      canonical === 'kling/kling-4.5-preview' &&
+      (route.adapter === 'pika' || route.adapter === 'replicate')
+    ) {
+      return false;
+    }
     if (typeof args.duration !== 'number') return true;
     if (canonical === 'minimax/h3-max' && route.adapter === 'fal') return true;
     return routeDurationsForOperation(route, operation).includes(args.duration);
@@ -384,7 +391,19 @@ function routeSupportsField(
     ) {
       return false;
     }
-    if (canonical.startsWith('kling/') && route.adapter === 'runway' && field === 'lastFrame') {
+    if (
+      canonical.startsWith('kling/kling-4.0') &&
+      route.adapter === 'runway' &&
+      field === 'lastFrame'
+    ) {
+      return false;
+    }
+    if (
+      canonical === 'kling/kling-4.5-preview' &&
+      field === 'lastFrame' &&
+      !args.firstFrame &&
+      (route.adapter === 'kling' || route.adapter === 'replicate')
+    ) {
       return false;
     }
     if (
@@ -413,12 +432,25 @@ function routeSupportsField(
     return true;
   }
   if (field === 'draft') {
-    if (canonical === 'bytedance/seedance-2.5' && route.adapter === 'replicate') return false;
+    if (
+      (canonical === 'bytedance/seedance-2.5' || canonical === 'kling/kling-4.5-preview') &&
+      route.adapter === 'replicate'
+    )
+      return false;
     return true;
   }
   if (field === 'draftJobId') {
     if (
       canonical === 'bytedance/seedance-2.5' &&
+      route.adapter !== 'fal' &&
+      route.adapter !== 'pika' &&
+      route.adapter !== 'runway'
+    ) {
+      return false;
+    }
+    if (
+      canonical === 'kling/kling-4.5-preview' &&
+      route.adapter !== 'kling' &&
       route.adapter !== 'fal' &&
       route.adapter !== 'pika' &&
       route.adapter !== 'runway'
@@ -537,7 +569,17 @@ function routeSupportsField(
     ) {
       return args.aspectRatio === '16:9' || args.aspectRatio === '9:16';
     }
-    if (route.adapter === 'runway' && canonical.startsWith('kling/')) {
+    if (canonical === 'kling/kling-4.5-preview') {
+      if (operation === 'image-to-video') return args.aspectRatio === 'source';
+      if (route.adapter === 'pika') {
+        return ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'].includes(args.aspectRatio);
+      }
+      if (route.adapter === 'replicate') {
+        return ['16:9', '9:16', '1:1', '21:9'].includes(args.aspectRatio);
+      }
+      return ['auto', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'].includes(args.aspectRatio);
+    }
+    if (route.adapter === 'runway' && canonical.startsWith('kling/kling-4.0')) {
       if (operation === 'image-to-video') return args.aspectRatio === 'source';
       return ['16:9', '9:16', '1:1', '21:9', 'auto'].includes(args.aspectRatio);
     }
@@ -611,6 +653,9 @@ function routeSupportsField(
     }
   }
   if (field === 'watermark') {
+    if (canonical === 'kling/kling-4.5-preview') {
+      return route.adapter === 'kling' || route.adapter === 'pika';
+    }
     if (canonical.startsWith('bytedance/seedance-2.5') && route.adapter === 'runway') {
       return false;
     }
@@ -626,6 +671,15 @@ function routeSupportsField(
     return true;
   }
   if (field === 'prompt') {
+    if (
+      canonical === 'kling/kling-4.5-preview' &&
+      operation === 'image-to-video' &&
+      !args.draftJobId &&
+      (route.adapter === 'kling' || route.adapter === 'replicate') &&
+      !(args.prompt ?? '').trim()
+    ) {
+      return false;
+    }
     if (
       (canonical === 'alibaba/happy-wan' || canonical === 'alibaba/happy-wan-prime') &&
       (route.adapter === 'fal' || route.adapter === 'pika')

@@ -618,6 +618,18 @@ interface JobRow {
   cancellation_requested_at?: Date | null;
 }
 
+const KLING45_DRAFT_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+
+function isKling45DraftExpired(
+  row: Pick<JobRow, 'completed_at' | 'updated_at' | 'created_at'>,
+  nowMs: number = Date.now(),
+): boolean {
+  const raw = row.completed_at ?? row.updated_at ?? row.created_at;
+  if (!raw) return false;
+  const completedMs = raw instanceof Date ? raw.getTime() : Date.parse(String(raw));
+  return Number.isFinite(completedMs) && nowMs - completedMs > KLING45_DRAFT_TTL_MS;
+}
+
 type ExecutionScopeJob = Pick<JobRow, 'id' | 'workspace_id' | 'request_hash' | 'input'> & {
   route_snapshot: Pick<Route, 'id' | 'modelId' | 'deploymentId'>;
 };
@@ -775,6 +787,14 @@ function engineFeeTerms(snapshot: EngineFeeAdmissionSnapshot): GenerationFeeTerm
   };
 }
 function job(row: JobRow): Job {
+  const isKling45Draft =
+    row.input.modelId === 'kling/kling-4.5-preview' &&
+    (row.input.input.draft === true || row.input.input.resolution?.toLowerCase() === '480p');
+  const isDraftJob =
+    row.status === 'succeeded' &&
+    !row.input.input.draftJobId &&
+    ((row.input.modelId === 'bytedance/seedance-2.5' && row.input.input.draft === true) ||
+      isKling45Draft);
   return {
     id: row.id,
     attribution: row.attribution ?? null,
@@ -785,6 +805,12 @@ function job(row: JobRow): Job {
     deliveryStatus: row.delivery_status ?? undefined,
     deliveryErrors: row.delivery_errors,
     ...(row.outputs_purged_at ? { outputsPurgedAt: row.outputs_purged_at.toISOString() } : {}),
+    ...(isDraftJob
+      ? {
+          draftFinalizable:
+            Boolean(row.provider_draft_id) && (!isKling45Draft || !isKling45DraftExpired(row)),
+        }
+      : {}),
     cancellationState: row.cancellation_state ?? 'none',
     cancellationRequestedAt: row.cancellation_requested_at
       ? row.cancellation_requested_at.toISOString()
@@ -1700,16 +1726,21 @@ export class Engine {
             [row.id],
           );
         } else {
+          const rowWithRecoveredDelivery: JobRow = {
+            ...row,
+            outputs: result.outputs,
+            output_evidence: result.outputEvidence,
+          };
           const settled = await this.trySettleVerifiedDeliveryListedPrice(
             client,
-            row,
+            rowWithRecoveredDelivery,
             result.deliveryStatus,
             row.billing_poll_pending || deferredBilling !== 'disabled',
           );
           if (
             !settled &&
             !row.billing_poll_pending &&
-            !row.fee_admission &&
+            (!row.fee_admission || row.route_snapshot.modelId === 'kling/kling-4.5-preview') &&
             (row.input.billing ?? 'managed') === 'managed' &&
             deferredBilling === 'disabled' &&
             row.upstream_id &&
@@ -2186,19 +2217,73 @@ export class Engine {
       return [];
     const firstFrameVerified = await this.qualificationFrameMatches(workspaceId, scopeInput);
     let previousUpstreamId: string | undefined;
+    let draftPinnedRouteId: string | undefined;
     if (input.previousJobId) {
       previousUpstreamId =
         (await this.internalJob(workspaceId, input.previousJobId))?.upstreamId ?? undefined;
     } else if (input.input.draftJobId) {
       const previousDraft = await this.privateJobRow(workspaceId, input.input.draftJobId);
+      const validSeedanceDraft =
+        previousDraft?.input.modelId === 'bytedance/seedance-2.5' &&
+        previousDraft.input.input.draft === true;
+      const validKling45Draft =
+        previousDraft?.input.modelId === 'kling/kling-4.5-preview' &&
+        !previousDraft.input.input.draftJobId &&
+        (previousDraft.input.input.draft === true ||
+          previousDraft.input.input.resolution?.toLowerCase() === '480p');
+      const billingMatches =
+        Boolean(previousDraft) &&
+        (previousDraft!.input.billing ?? 'managed') === (input.billing ?? 'managed');
+      const operationMatches =
+        Boolean(previousDraft) && previousDraft!.input.operation === input.operation;
+      const draftNotExpired =
+        !previousDraft || !validKling45Draft || !isKling45DraftExpired(previousDraft);
+      let credentialMatches = true;
       if (
         previousDraft &&
         previousDraft.status === 'succeeded' &&
-        previousDraft.input.modelId === 'bytedance/seedance-2.5' &&
-        previousDraft.input.input.draft === true &&
+        previousDraft.input.modelId === input.modelId &&
+        operationMatches &&
+        (validSeedanceDraft || validKling45Draft) &&
+        billingMatches &&
+        draftNotExpired &&
+        previousDraft.provider_draft_id
+      ) {
+        const sourceCred = (
+          await this.pool.query<{ identity: string }>(
+            'SELECT identity FROM mr_job_credentials WHERE job_id=$1 AND workspace_id=$2 AND deployment_id=$3',
+            [previousDraft.id, workspaceId, previousDraft.deployment_snapshot.id],
+          )
+        ).rows[0];
+        if (sourceCred) {
+          const currentIdentity = await this.attemptCredentials.currentIdentity(
+            workspaceId,
+            previousDraft.deployment_snapshot,
+            input.billing,
+          );
+          credentialMatches = currentIdentity === sourceCred.identity;
+        }
+      }
+      if (
+        previousDraft &&
+        previousDraft.status === 'succeeded' &&
+        previousDraft.input.modelId === input.modelId &&
+        operationMatches &&
+        (validSeedanceDraft || validKling45Draft) &&
+        billingMatches &&
+        draftNotExpired &&
+        credentialMatches &&
         previousDraft.provider_draft_id
       ) {
         previousUpstreamId = previousDraft.provider_draft_id;
+        draftPinnedRouteId =
+          resolveCatalogRoute(this.catalog, previousDraft.route_snapshot.id)?.route.id ??
+          previousDraft.route_snapshot.id;
+        if (input.routeId && input.routeId !== draftPinnedRouteId) {
+          return [];
+        }
+      } else {
+        return [];
       }
     }
     const ids = new Set(
@@ -2212,7 +2297,9 @@ export class Engine {
             firstFrameVerified,
           ),
     );
-    if (input.billing !== 'byok') return [...ids];
+    if (input.billing !== 'byok') {
+      return draftPinnedRouteId ? [...ids].filter((id) => id === draftPinnedRouteId) : [...ids];
+    }
     const deployments = this.catalog.deployments.filter((deployment) =>
       this.catalog.routes.some(
         (route) => route.modelId === input.modelId && route.deploymentId === deployment.id,
@@ -2235,7 +2322,7 @@ export class Engine {
           ids.add(id);
       }
     }
-    return [...ids];
+    return draftPinnedRouteId ? [...ids].filter((id) => id === draftPinnedRouteId) : [...ids];
   }
 
   async resolveInput(
@@ -2301,19 +2388,40 @@ export class Engine {
           'invalid_continuation',
           'Draft finalization requires a completed generation in this workspace with a provider draft ID.',
         );
-      if (
-        input.modelId !== 'bytedance/seedance-2.5' ||
-        previous.input.modelId !== 'bytedance/seedance-2.5' ||
-        previous.input.input.draft !== true
-      )
+      const validSeedanceDraft =
+        input.modelId === 'bytedance/seedance-2.5' &&
+        previous.input.modelId === 'bytedance/seedance-2.5' &&
+        previous.input.input.draft === true;
+      const validKling45Draft =
+        input.modelId === 'kling/kling-4.5-preview' &&
+        previous.input.modelId === 'kling/kling-4.5-preview' &&
+        !previous.input.input.draftJobId &&
+        (previous.input.input.draft === true ||
+          previous.input.input.resolution?.toLowerCase() === '480p');
+      if (!validSeedanceDraft && !validKling45Draft)
         throw new EngineError(
           'invalid_continuation',
-          'Draft finalization is only supported for completed bytedance/seedance-2.5 draft jobs.',
+          'Draft finalization is only supported for completed bytedance/seedance-2.5 or kling/kling-4.5-preview 480p draft jobs of the same model.',
+        );
+      if ((previous.input.billing ?? 'managed') !== (input.billing ?? 'managed'))
+        throw new EngineError(
+          'invalid_continuation',
+          'Draft finalization must use the same billing mode and provider account as the source draft.',
+        );
+      if (!options.forDispatch && validKling45Draft && isKling45DraftExpired(previous))
+        throw new EngineError(
+          'invalid_continuation',
+          'Kling 4.5 Preview drafts expire after 14 days and can no longer be finalized.',
         );
       if (input.operation !== previous.input.operation)
         throw new EngineError(
           'invalid_continuation',
           'Draft finalization must use the same operation as the source draft.',
+        );
+      if (input.modelId === 'kling/kling-4.5-preview' && input.input.prompt !== undefined)
+        throw new EngineError(
+          'invalid_continuation',
+          'Kling 4.5 Preview draft finalization reuses the source draft and does not accept a new prompt.',
         );
       const immutableDraftFields = [
         'duration',
@@ -2330,7 +2438,9 @@ export class Engine {
         if (input.input[field] !== undefined) {
           throw new EngineError(
             'invalid_continuation',
-            `Draft finalization inherits ${field} from the source draft and only configures resolution (1080p) and codec.`,
+            input.modelId === 'kling/kling-4.5-preview'
+              ? `Draft finalization inherits ${field} from the source draft and only configures resolution (1080p) and watermark.`
+              : `Draft finalization inherits ${field} from the source draft and only configures resolution (1080p) and codec.`,
           );
         }
       }
@@ -2629,13 +2739,18 @@ export class Engine {
       }
       return {};
     }
-    if (
-      !draftRow ||
-      draftRow.input.modelId !== 'bytedance/seedance-2.5' ||
-      draftRow.input.input.draft !== true
-    ) {
+    const isSeedanceDraftRow =
+      draftRow?.input.modelId === 'bytedance/seedance-2.5' && draftRow.input.input.draft === true;
+    const isKling45DraftRow =
+      draftRow?.input.modelId === 'kling/kling-4.5-preview' &&
+      !draftRow.input.input.draftJobId &&
+      (draftRow.input.input.draft === true ||
+        draftRow.input.input.resolution?.toLowerCase() === '480p');
+    if (!draftRow || (!isSeedanceDraftRow && !isKling45DraftRow)) {
       return {};
     }
+    const minDraftSeconds = isKling45DraftRow ? 3 : 4;
+    const maxDraftSeconds = isKling45DraftRow ? 45 : 30;
 
     const draftArgs = draftRow.input.input;
     const videoRefCount = (draftArgs.references ?? []).filter((ref) => ref.type === 'video').length;
@@ -2695,11 +2810,15 @@ export class Engine {
     if (
       typeof draftArgs.duration === 'number' &&
       Number.isInteger(draftArgs.duration) &&
-      draftArgs.duration >= 4 &&
-      draftArgs.duration <= 30
+      draftArgs.duration >= minDraftSeconds &&
+      draftArgs.duration <= maxDraftSeconds
     ) {
       draftOutputDurationSeconds = draftArgs.duration;
     } else if (options.allowOutputDurationProbe) {
+      const normalizeProbedDuration = (seconds: number): number =>
+        isKling45DraftRow
+          ? Math.min(maxDraftSeconds, Math.max(minDraftSeconds, seconds))
+          : Math.min(maxDraftSeconds, Math.max(minDraftSeconds, Math.ceil(seconds)));
       if (options.finalizedRow) {
         const finalizedHints = await this.resolveDeliveredVideoHints(
           queryable,
@@ -2707,10 +2826,7 @@ export class Engine {
           { useSavepoint: options.useSavepoint },
         );
         if (finalizedHints.durationSeconds !== undefined) {
-          draftOutputDurationSeconds = Math.min(
-            30,
-            Math.max(4, Math.ceil(finalizedHints.durationSeconds)),
-          );
+          draftOutputDurationSeconds = normalizeProbedDuration(finalizedHints.durationSeconds);
         }
       }
       if (draftOutputDurationSeconds === undefined) {
@@ -2718,10 +2834,7 @@ export class Engine {
           useSavepoint: options.useSavepoint,
         });
         if (draftHints.durationSeconds !== undefined) {
-          draftOutputDurationSeconds = Math.min(
-            30,
-            Math.max(4, Math.ceil(draftHints.durationSeconds)),
-          );
+          draftOutputDurationSeconds = normalizeProbedDuration(draftHints.durationSeconds);
         }
       }
       if (
@@ -2894,6 +3007,31 @@ export class Engine {
         );
       } else {
         throw error;
+      }
+    }
+
+    if (effectiveInput.input.draftJobId) {
+      const previousDraft = await this.privateJobRow(
+        principal.workspaceId,
+        effectiveInput.input.draftJobId,
+      );
+      if (
+        previousDraft &&
+        previousDraft.status === 'succeeded' &&
+        previousDraft.input.modelId === effectiveInput.modelId &&
+        previousDraft.input.operation === effectiveInput.operation &&
+        previousDraft.provider_draft_id
+      ) {
+        const previousRouteId =
+          resolveCatalogRoute(this.catalog, previousDraft.route_snapshot.id)?.route.id ??
+          previousDraft.route_snapshot.id;
+        if (effectiveInput.routeId && effectiveInput.routeId !== previousRouteId) {
+          throw new EngineError(
+            'continuation_route_mismatch',
+            'Finalize on the original deployment; cross-provider draft finalization is not supported.',
+          );
+        }
+        effectiveInput = { ...effectiveInput, routeId: previousRouteId };
       }
     }
 
@@ -3607,14 +3745,29 @@ export class Engine {
             webhookEvents ? JSON.stringify(webhookEvents) : null,
           ],
         );
-    for (const { deployment: frozenDeployment } of fallbackRoutes)
-      await this.attemptCredentials.freezeAdmission(client, {
+    for (const { deployment: frozenDeployment } of fallbackRoutes) {
+      const frozenIdentity = await this.attemptCredentials.freezeAdmission(client, {
         workspaceId,
         jobId: id,
         attempt: 0,
         deployment: frozenDeployment,
         billing: input.billing,
       });
+      if (prepared.input.draftJobId) {
+        const sourceCred = (
+          await client.query<{ identity: string }>(
+            'SELECT identity FROM mr_job_credentials WHERE job_id=$1 AND workspace_id=$2 AND deployment_id=$3',
+            [prepared.input.draftJobId, workspaceId, frozenDeployment.id],
+          )
+        ).rows[0];
+        if (sourceCred && sourceCred.identity !== frozenIdentity) {
+          throw new EngineError(
+            'invalid_continuation',
+            'Draft finalization must use the same provider account credentials that created the source draft.',
+          );
+        }
+      }
+    }
     await enqueueDispatchInTransaction(client, {
       ...dispatches[0]!,
       jobId: id,
@@ -4857,11 +5010,81 @@ export class Engine {
       return false;
     if (hasBillingPollPending && (row.fee_admission || !this.isDeferredBillingFallbackDue(row)))
       return false;
+    const isRunwaySeedance25 =
+      row.route_snapshot.adapter === 'runway' &&
+      (row.route_snapshot.upstreamModelId === 'seedance2_5' ||
+        row.route_snapshot.upstreamModelId === 'seedance2_5_flash');
+    const isAutoDurationKling45 =
+      row.input.modelId === 'kling/kling-4.5-preview' &&
+      !row.input.input.draftJobId &&
+      typeof row.input.input.duration !== 'number';
+    const resolveFallbackInputMedia = async (): Promise<InputMediaHints | undefined> => {
+      let fallbackInputMedia: InputMediaHints | undefined;
+      try {
+        await client.query('SAVEPOINT fallback_input_media');
+        const prep = await client.query<{
+          manifest: import('./owned-assets.js').InputManifestEntry[] | null;
+        }>(
+          'SELECT manifest FROM mr_input_preparations WHERE workspace_id=$1 AND job_id=$2 LIMIT 1',
+          [row.workspace_id, row.id],
+        );
+        await client.query('RELEASE SAVEPOINT fallback_input_media');
+        fallbackInputMedia = this.inputMediaHintsFromManifest(prep.rows[0]?.manifest);
+      } catch {
+        await client.query('ROLLBACK TO SAVEPOINT fallback_input_media').catch(() => {});
+        await client.query('RELEASE SAVEPOINT fallback_input_media').catch(() => {});
+        fallbackInputMedia = undefined;
+      }
+      if (row.input.input.draftJobId) {
+        const draftHints = await this.resolveOwnedDraftMediaHints(
+          client,
+          row.workspace_id,
+          row.input.input.draftJobId,
+          { allowOutputDurationProbe: true, finalizedRow: row, useSavepoint: true },
+        );
+        if (Object.keys(draftHints).length > 0) {
+          fallbackInputMedia = { ...fallbackInputMedia, ...draftHints };
+        }
+      }
+      if (
+        (isRunwaySeedance25 &&
+          !row.input.input.draftJobId &&
+          (typeof row.input.input.duration !== 'number' ||
+            row.input.operation === 'video-edit' ||
+            row.input.operation === 'video-extend')) ||
+        isAutoDurationKling45
+      ) {
+        const deliveredHints = await this.resolveDeliveredVideoHints(client, row, {
+          useSavepoint: true,
+        });
+        if (deliveredHints.dimensions || deliveredHints.durationSeconds !== undefined) {
+          fallbackInputMedia = {
+            ...fallbackInputMedia,
+            ...(deliveredHints.dimensions
+              ? { deliveredOutputVideoDimensions: deliveredHints.dimensions }
+              : {}),
+            ...(deliveredHints.durationSeconds !== undefined
+              ? { deliveredOutputDurationSeconds: deliveredHints.durationSeconds }
+              : {}),
+          };
+        }
+      }
+      return fallbackInputMedia;
+    };
     if (row.fee_admission) {
       const feePolicy = this.commercialHooks?.feePolicy;
       if (!feePolicy) return false;
       if (!isOpaqueBillingRoute(row.route_snapshot)) return false;
-      const tariff = opaquePublishedTariffQuote(row.route_snapshot, row.input);
+      const feeInputMedia =
+        row.route_snapshot.modelId === 'kling/kling-4.5-preview' &&
+        (row.input.input.draftJobId || typeof row.input.input.duration !== 'number')
+          ? await resolveFallbackInputMedia()
+          : undefined;
+      const tariff = opaquePublishedTariffQuote(
+        row.route_snapshot,
+        row.input,
+        feeInputMedia ? { inputMedia: feeInputMedia } : undefined,
+      );
       if (!tariff) return false;
       if (await this.commercialHooks?.agedCostRelief?.hasRelief(client, row.workspace_id, row.id))
         return false;
@@ -4927,59 +5150,7 @@ export class Engine {
       return true;
     }
     if (!isListedPriceFallbackRoute(row.route_snapshot, row.deployment_snapshot)) return false;
-    let fallbackInputMedia: InputMediaHints | undefined;
-    try {
-      await client.query('SAVEPOINT fallback_input_media');
-      const prep = await client.query<{
-        manifest: import('./owned-assets.js').InputManifestEntry[] | null;
-      }>('SELECT manifest FROM mr_input_preparations WHERE workspace_id=$1 AND job_id=$2 LIMIT 1', [
-        row.workspace_id,
-        row.id,
-      ]);
-      await client.query('RELEASE SAVEPOINT fallback_input_media');
-      fallbackInputMedia = this.inputMediaHintsFromManifest(prep.rows[0]?.manifest);
-    } catch {
-      await client.query('ROLLBACK TO SAVEPOINT fallback_input_media').catch(() => {});
-      await client.query('RELEASE SAVEPOINT fallback_input_media').catch(() => {});
-      fallbackInputMedia = undefined;
-    }
-    if (row.input.input.draftJobId) {
-      const draftHints = await this.resolveOwnedDraftMediaHints(
-        client,
-        row.workspace_id,
-        row.input.input.draftJobId,
-        { allowOutputDurationProbe: true, finalizedRow: row, useSavepoint: true },
-      );
-      if (Object.keys(draftHints).length > 0) {
-        fallbackInputMedia = { ...fallbackInputMedia, ...draftHints };
-      }
-    }
-    const isRunwaySeedance25 =
-      row.route_snapshot.adapter === 'runway' &&
-      (row.route_snapshot.upstreamModelId === 'seedance2_5' ||
-        row.route_snapshot.upstreamModelId === 'seedance2_5_flash');
-    if (
-      isRunwaySeedance25 &&
-      !row.input.input.draftJobId &&
-      (typeof row.input.input.duration !== 'number' ||
-        row.input.operation === 'video-edit' ||
-        row.input.operation === 'video-extend')
-    ) {
-      const deliveredHints = await this.resolveDeliveredVideoHints(client, row, {
-        useSavepoint: true,
-      });
-      if (deliveredHints.dimensions || deliveredHints.durationSeconds !== undefined) {
-        fallbackInputMedia = {
-          ...fallbackInputMedia,
-          ...(deliveredHints.dimensions
-            ? { deliveredOutputVideoDimensions: deliveredHints.dimensions }
-            : {}),
-          ...(deliveredHints.durationSeconds !== undefined
-            ? { deliveredOutputDurationSeconds: deliveredHints.durationSeconds }
-            : {}),
-        };
-      }
-    }
+    const fallbackInputMedia = await resolveFallbackInputMedia();
     const fallback = listedPriceFallbackQuote(
       row.route_snapshot,
       row.input,
@@ -5456,9 +5627,10 @@ export class Engine {
             const keepRetry =
               !settled &&
               row.delivery_status === 'available' &&
-              row.route_snapshot.adapter === 'runway' &&
-              (row.route_snapshot.upstreamModelId === 'seedance2_5' ||
-                row.route_snapshot.upstreamModelId === 'seedance2_5_flash') &&
+              ((row.route_snapshot.adapter === 'runway' &&
+                (row.route_snapshot.upstreamModelId === 'seedance2_5' ||
+                  row.route_snapshot.upstreamModelId === 'seedance2_5_flash')) ||
+                row.route_snapshot.modelId === 'kling/kling-4.5-preview') &&
               !(await this.commercialHooks?.agedCostRelief?.hasRelief(
                 client,
                 row.workspace_id,
@@ -5559,9 +5731,10 @@ export class Engine {
             const keepRetry =
               !settled &&
               row.delivery_status === 'available' &&
-              row.route_snapshot.adapter === 'runway' &&
-              (row.route_snapshot.upstreamModelId === 'seedance2_5' ||
-                row.route_snapshot.upstreamModelId === 'seedance2_5_flash') &&
+              ((row.route_snapshot.adapter === 'runway' &&
+                (row.route_snapshot.upstreamModelId === 'seedance2_5' ||
+                  row.route_snapshot.upstreamModelId === 'seedance2_5_flash')) ||
+                row.route_snapshot.modelId === 'kling/kling-4.5-preview') &&
               !(await this.commercialHooks?.agedCostRelief?.hasRelief(
                 client,
                 row.workspace_id,
@@ -5673,7 +5846,11 @@ export class Engine {
             ? 'confirmed'
             : (row.cancellation_state ?? 'none')
         : (row.cancellation_state ?? 'none');
+      const rowWithDelivery: JobRow = delivery
+        ? { ...row, outputs: delivery.outputs, output_evidence: delivery.outputEvidence }
+        : row;
       let feeSettled = false;
+      let settledByFallback = false;
       if (row.fee_admission && isTerminal) {
         feeSettled = await this.settleFeeObservation(
           client,
@@ -5691,7 +5868,7 @@ export class Engine {
         ) {
           feeSettled = await this.trySettleVerifiedDeliveryListedPrice(
             client,
-            row,
+            rowWithDelivery,
             delivery?.deliveryStatus,
             Boolean(result.retryAfterMs) || deferredBilling !== 'disabled',
           );
@@ -5735,21 +5912,33 @@ export class Engine {
         status === 'succeeded' &&
         (result.billedCostMicros === undefined || result.billedCostMicros === null)
       ) {
-        await this.trySettleVerifiedDeliveryListedPrice(
+        settledByFallback = await this.trySettleVerifiedDeliveryListedPrice(
           client,
-          row,
+          rowWithDelivery,
           delivery?.deliveryStatus,
           Boolean(result.retryAfterMs) || deferredBilling !== 'disabled',
         );
       }
-      const needsDeferredBillingPoll = Boolean(
+      const needsKling45UnmeasuredRetry = Boolean(
         isTerminal &&
-        (result.retryAfterMs ||
-          (status === 'succeeded' && deferredBilling !== 'disabled' && row.upstream_id)) &&
-        (row.fee_admission
-          ? !feeSettled && row.upstream_id
-          : (result.billedCostMicros === undefined || result.billedCostMicros === null) &&
-            row.input.billing !== 'byok'),
+        status === 'succeeded' &&
+        (row.fee_admission ? !feeSettled : !settledByFallback) &&
+        (row.input.billing ?? 'managed') === 'managed' &&
+        (result.billedCostMicros === undefined || result.billedCostMicros === null) &&
+        delivery?.deliveryStatus === 'available' &&
+        row.route_snapshot.modelId === 'kling/kling-4.5-preview' &&
+        row.upstream_id &&
+        !(await this.commercialHooks?.agedCostRelief?.hasRelief(client, row.workspace_id, row.id)),
+      );
+      const needsDeferredBillingPoll = Boolean(
+        needsKling45UnmeasuredRetry ||
+        (isTerminal &&
+          (result.retryAfterMs ||
+            (status === 'succeeded' && deferredBilling !== 'disabled' && row.upstream_id)) &&
+          (row.fee_admission
+            ? !feeSettled && row.upstream_id
+            : (result.billedCostMicros === undefined || result.billedCostMicros === null) &&
+              row.input.billing !== 'byok')),
       );
       let pendingCancelDispatch = false;
       if (!isTerminal && status === 'running' && row.cancellation_state === 'requested') {
@@ -6404,6 +6593,63 @@ export class Engine {
     });
   }
 
+  /** Close a queued Kling 4.5 Preview finalization whose source draft expired before submission
+   * without creating a provider attempt or looping in preparation retries. */
+  private async closeExpiredDraftBeforePreparation(candidate: JobRow): Promise<boolean> {
+    return this.transaction(async (client) => {
+      await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [
+        candidate.workspace_id,
+      ]);
+      const row = (
+        await client.query<JobRow>(
+          "SELECT * FROM mr_jobs WHERE workspace_id=$1 AND id=$2 AND status='queued' AND (lease_until IS NULL OR lease_until<clock_timestamp()) FOR UPDATE SKIP LOCKED",
+          [candidate.workspace_id, candidate.id],
+        )
+      ).rows[0];
+      if (
+        !row ||
+        row.attempt_count !== candidate.attempt_count ||
+        row.request_hash !== candidate.request_hash
+      )
+        return false;
+      if (!(await this.scopeAllowsQueued(client, row))) return false;
+      let identity = await this.currentDispatch(client, row, row.attempt_count + 1);
+      if (!identity) {
+        const values = await this.configureDispatchPools(
+          client,
+          row.workspace_id,
+          [{ route: row.route_snapshot, deployment: row.deployment_snapshot }],
+          row.input.billing,
+        );
+        identity = { ...values[0]!, jobId: row.id, attemptNumber: row.attempt_count + 1 };
+        await enqueueDispatchInTransaction(client, {
+          ...identity,
+          startDeadlineAt: row.queue_start_deadline_at?.toISOString() ?? null,
+        });
+      }
+      if (!(await cancelQueuedDispatchInTransaction(client, identity))) return false;
+      await this.settleNeverDispatched(client, row, true, 'failed');
+      const error = jobError('draft_expired');
+      await client.query(
+        "UPDATE mr_jobs SET status='failed',delivery_status='failed',error=$2,execution_error=$3,execution_progress=$4,lease_until=NULL,completed_at=now(),updated_at=now() WHERE id=$1",
+        [
+          row.id,
+          error.message,
+          JSON.stringify(error),
+          JSON.stringify({
+            phase: 'complete',
+            percent: null,
+            source: 'gateway',
+            observedAt: new Date().toISOString(),
+          }),
+        ],
+      );
+      await this.ownedAssets?.releaseJobPins(client, row.workspace_id, row.id);
+      await this.emitJobTerminalInTransaction(client, row, 'failed', 'failed');
+      return true;
+    });
+  }
+
   /** Inspect due deadlines independently of polling pressure and queue backoff.
    * Actual closure still revalidates/locks one existing never-submitted job. */
   private async expireDueQueuedOnce(): Promise<boolean> {
@@ -6502,6 +6748,7 @@ export class Engine {
       if (await this.expireBeforePreparation(candidate)) return { expired: true };
       let preparedInput: GenerateInput;
       let previousUpstreamId: string | undefined;
+      let expiredKling45Draft = false;
       try {
         // This can read storage/sign capabilities. It deliberately runs with NO
         // workspace/job/pool lock and BEFORE capacity or submit intent exists.
@@ -6518,11 +6765,27 @@ export class Engine {
             candidate.workspace_id,
             candidate.input.input.draftJobId,
           );
+          const validSeedanceDraft =
+            previousDraft?.input.modelId === 'bytedance/seedance-2.5' &&
+            previousDraft.input.input.draft === true;
+          const validKling45Draft =
+            previousDraft?.input.modelId === 'kling/kling-4.5-preview' &&
+            !previousDraft.input.input.draftJobId &&
+            (previousDraft.input.input.draft === true ||
+              previousDraft.input.input.resolution?.toLowerCase() === '480p');
           if (
             previousDraft &&
             previousDraft.status === 'succeeded' &&
-            previousDraft.input.modelId === 'bytedance/seedance-2.5' &&
-            previousDraft.input.input.draft === true &&
+            previousDraft.input.modelId === candidate.input.modelId &&
+            validKling45Draft &&
+            isKling45DraftExpired(previousDraft)
+          ) {
+            expiredKling45Draft = true;
+          } else if (
+            previousDraft &&
+            previousDraft.status === 'succeeded' &&
+            previousDraft.input.modelId === candidate.input.modelId &&
+            (validSeedanceDraft || validKling45Draft) &&
             previousDraft.provider_draft_id
           ) {
             previousUpstreamId = previousDraft.provider_draft_id;
@@ -6549,6 +6812,10 @@ export class Engine {
             JSON.stringify(error),
           ],
         );
+        continue;
+      }
+      if (expiredKling45Draft) {
+        if (await this.closeExpiredDraftBeforePreparation(candidate)) return { expired: true };
         continue;
       }
       const claim = await this.transaction(async (client) => {
