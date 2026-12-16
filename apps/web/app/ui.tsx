@@ -344,9 +344,11 @@ function ConnectCard() {
 }
 
 export function SiteHeader({
+  docsSearch,
   active,
   overlay = false,
 }: {
+  docsSearch?: React.ReactNode;
   active?: 'catalog' | 'providers' | 'companies' | 'playground' | 'docs' | 'dashboard' | 'pricing';
   overlay?: boolean;
 }) {
@@ -567,19 +569,20 @@ export function SiteHeader({
               Docs
             </AppLink>
           </div>
+          {docsSearch}
           <div className="header-actions">
             <button
               type="button"
               className={`header-action header-connect ${signedIn ? 'header-connect-compact' : ''}`}
-              aria-label={overlay ? 'Connect agent' : 'Connect an agent'}
-              title={overlay ? 'Connect agent' : 'Connect an agent'}
+              aria-label={overlay || docsSearch ? 'Connect agent' : 'Connect an agent'}
+              title={overlay || docsSearch ? 'Connect agent' : 'Connect an agent'}
               onClick={(event) => openSetup(event.currentTarget)}
             >
               <span className="header-connect-icon" aria-hidden="true">
-                {overlay ? <McpIcon /> : <Icon name="spark" size={14} />}
+                {overlay || docsSearch ? <McpIcon /> : <Icon name="spark" size={14} />}
               </span>
               <span className="header-connect-full">
-                {overlay ? 'Connect agent' : 'Connect an agent'}
+                {overlay || docsSearch ? 'Connect agent' : 'Connect an agent'}
               </span>
               <span className="header-connect-short" aria-hidden="true">
                 Agent
@@ -883,7 +886,7 @@ export function SiteHeader({
                   type="button"
                   onClick={() => openSetup(mobileNavRef.current?.querySelector('summary') ?? null)}
                 >
-                  {overlay ? 'Connect agent' : 'Connect an agent'}
+                  {overlay || docsSearch ? 'Connect agent' : 'Connect an agent'}
                 </button>
               </div>
             </details>
@@ -906,7 +909,7 @@ export function SiteHeader({
         )
       ) : (
         <>
-          {TopPromotionBanner && <TopPromotionBanner />}
+          {!docsSearch && TopPromotionBanner && <TopPromotionBanner />}
           {headerElement}
         </>
       )}

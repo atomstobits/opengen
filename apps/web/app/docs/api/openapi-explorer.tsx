@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePublicOrigin } from '../../public-origin';
+import { apiTools } from '../tool-links';
 import { CopyButton } from '../../ui';
 import { CodeTabs } from '../code-tabs';
 import { API_TAG_LABELS, API_TAG_ORDER, endpointAnchor } from './baseline';
@@ -58,6 +59,9 @@ function EndpointCard({
       <div className={styles.endpointBody}>
         {endpoint.description && <p className={styles.description}>{endpoint.description}</p>}
         <div className={styles.badgesRow}>
+          {apiTools[anchorId] && (
+            <a href={'/docs/mcp#' + apiTools[anchorId]}>MCP · {apiTools[anchorId]} →</a>
+          )}
           <span>
             Auth:{' '}
             <code>

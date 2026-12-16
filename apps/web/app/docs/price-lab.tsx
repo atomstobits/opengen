@@ -1,0 +1,348 @@
+'use client';
+import { useEffect, useState, useRef } from 'react';
+import { McpIcon, ProviderIcon, ModelIcon } from '../brand-icons';
+import type { HomeModel } from '../home-price-data';
+import {
+  cheapest,
+  quoteLabel,
+  settingsLabel,
+  unitLabel,
+  type Estimate,
+  resolveSampleQuote,
+} from '../series-estimates';
+import { formatUsdMicros } from '../route-pricing-comparison';
+import { samplePlaygroundHref } from '../links';
+import { usePublicOrigin } from '../public-origin';
+import { ModelSelect } from '../price-controls';
+import { CopyButton, Icon } from '../ui';
+import { estimateExample, languages, quoteAt, type Language } from './estimate-example';
+import styles from './price-lab.module.css';
+
+const modes = [
+  ['text-to-image', 'Image', 'grid', 'openai/gpt-image-2'],
+  ['text-to-video', 'Video', 'play', 'bytedance/seedance-2.5'],
+  ['text-to-speech', 'Speech', 'activity', 'elevenlabs/eleven-v4'],
+] as const;
+const panels = ['MCP prompt', 'API request', 'Response'] as const;
+type Panel = (typeof panels)[number];
+
+function CodePreview({ text }: { text: string }) {
+  return (
+    <pre tabIndex={0} className={styles.code}>
+      {text.split(/("[^"\n]+"|https?:\/\/[^\s]+|\bestimate_cost\b|\bcurl\b)/g).map((token, i) =>
+        i % 2 ? (
+          <span key={i} className={token.startsWith('"') ? styles.literal : styles.highlight}>
+            {token}
+          </span>
+        ) : (
+          token
+        ),
+      )}
+    </pre>
+  );
+}
+
+export function PriceLab({
+  models,
+  quickstart = false,
+}: {
+  models: HomeModel[];
+  quickstart?: boolean;
+}) {
+  const origin = usePublicOrigin();
+  const [quote, setQuote] = useState(() => {
+    const initial = models.find((m) => m.id === modes[0][3]) ?? models[0];
+    return initial && cheapest(initial);
+  });
+  const [pinned, setPinned] = useState(false);
+  const [panel, setPanel] = useState<Panel>(quickstart ? 'API request' : 'MCP prompt');
+  const [lang, setLang] = useState<Language>('cURL');
+  const details = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const read = () => {
+      const query = new URLSearchParams(window.location.search);
+      const model = models.find((m) => m.id === query.get('variant'));
+      const q = resolveSampleQuote(model, query);
+      if (q) {
+        setQuote(q);
+        setPinned(true);
+      }
+    };
+    read();
+    window.addEventListener('popstate', read);
+    return () => window.removeEventListener('popstate', read);
+  }, [models]);
+  if (!quote)
+    return (
+      <p>
+        Sample estimate unavailable. <a href="/models">Browse models</a>
+      </p>
+    );
+  const { model, preset, rate, cost } = quote;
+  const unit = unitLabel(model);
+  const sample = estimateExample(origin, quote, pinned || !!preset.pinFirst, lang);
+  const high = preset.quotes.reduce((a, b) => ((b[1] ?? 0) > (a[1] ?? 0) ? b : a));
+  const expensive = model.rates[high[0]]!;
+  const saving =
+    high[1] && expensive.provider !== rate.provider
+      ? Math.min(99, Math.round(100 * (1 - cost / high[1])))
+      : 0;
+  const href = model.href.split('?')[0] + '?' + sample.query + '#connect';
+  function choose(next: Estimate | undefined, pin = false) {
+    if (!next) return;
+    setQuote(next);
+    setPinned(pin);
+  }
+  return (
+    <>
+      <section
+        className={styles.lab}
+        aria-label="Compare provider prices"
+        id="compare"
+        data-testid="docs-price-lab"
+      >
+        <div className={styles.toolbar}>
+          <h2>
+            <svg
+              aria-hidden="true"
+              width="21"
+              height="21"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.8"
+              strokeLinecap="round"
+            >
+              <path d="M3 5h18M3 12h13M3 19h7" />
+            </svg>
+            Compare prices
+          </h2>
+          <div className={styles.modes} role="group" aria-label="Media type">
+            {modes.map(([op, label, icon, id]) => {
+              const first =
+                models.find((m) => m.id === id) ?? models.find((m) => m.operation === op);
+              return (
+                first && (
+                  <button
+                    type="button"
+                    key={op}
+                    aria-pressed={model.operation === op}
+                    onClick={() => choose(cheapest(first))}
+                  >
+                    <Icon name={icon} size={16} />
+                    {label}
+                  </button>
+                )
+              );
+            })}
+          </div>
+        </div>
+        <div className={styles.studio}>
+          <div className={styles.quote}>
+            <div className={styles.selects}>
+              <ModelSelect
+                model={model}
+                options={models.filter((m) => m.operation === model.operation)}
+                onChange={(m) => choose(cheapest(m))}
+              />
+              <label className={styles.settings}>
+                <select
+                  aria-label="Sample settings"
+                  value={model.presets.indexOf(preset)}
+                  onChange={(e) =>
+                    choose(quoteAt(model, model.presets[Number(e.target.value)]!, 0))
+                  }
+                >
+                  {model.presets.map((p, i) => (
+                    <option key={i} value={i}>
+                      {settingsLabel(p)}
+                    </option>
+                  ))}
+                </select>
+                <Icon name="chevron" size={16} />
+              </label>
+            </div>
+            <div className={styles.prices} role="group" aria-label="Provider estimates">
+              <div className={styles.labels}>
+                <span>Provider</span>
+                <span>{unit === 'output second' ? 'Rate / sec' : 'Estimate'}</span>
+              </div>
+              {preset.quotes.map(([idx, value], i) => {
+                const provider = model.rates[idx]!;
+                return (
+                  <button
+                    type="button"
+                    key={provider.id}
+                    className={styles.rate}
+                    aria-pressed={provider.id === rate.id}
+                    disabled={value === null}
+                    onClick={() => choose(quoteAt(model, preset, i), true)}
+                  >
+                    <ProviderIcon providerId={provider.provider} size={16} />
+                    <span>{provider.label}</span>
+                    {provider.official ? (
+                      <small>Official</small>
+                    ) : i === 0 && value !== null ? (
+                      <small>Lowest</small>
+                    ) : null}
+                    <strong>{value === null ? 'List only' : formatUsdMicros(value)}</strong>
+                  </button>
+                );
+              })}
+            </div>
+            <div className={styles.money} aria-live="polite">
+              <div>
+                <b>{quoteLabel(quote)}</b> / {unit} via {rate.label}
+              </div>
+              {saving > 0 ? (
+                <span>
+                  <strong>≈{saving}% less</strong> than {expensive.label} at these settings
+                </span>
+              ) : (
+                <span>Same model and settings across providers</span>
+              )}
+            </div>
+          </div>
+          <div className={styles.request}>
+            <div className={styles.panels} role="group" aria-label="Request preview">
+              {panels.map((name, i) => (
+                <button
+                  key={name}
+                  type="button"
+                  aria-pressed={panel === name}
+                  onClick={() => setPanel(name)}
+                >
+                  {i === 0 ? (
+                    <McpIcon size={16} />
+                  ) : i === 1 ? (
+                    <Icon name="code" size={16} />
+                  ) : null}
+                  {name}
+                </button>
+              ))}
+            </div>
+            <div className={styles.payload}>
+              {panel === 'API request' ? (
+                <div className={styles.languages} role="group" aria-label="API language">
+                  {languages.map((l) => (
+                    <button
+                      type="button"
+                      aria-pressed={lang === l}
+                      key={l}
+                      onClick={() => setLang(l)}
+                    >
+                      {l}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <span>
+                  {panel === 'Response' ? 'Example · selected fields' : 'MCP · free estimate'}
+                </span>
+              )}
+              <CodePreview
+                text={
+                  panel === 'MCP prompt'
+                    ? sample.prompt
+                    : panel === 'Response'
+                      ? sample.result
+                      : sample.code
+                }
+              />
+            </div>
+            <div className={styles.copies} key={sample.query + lang}>
+              <CopyButton
+                label="Copy MCP prompt"
+                text={sample.prompt}
+                onCopyStart={() => setPanel('MCP prompt')}
+              />
+              <CopyButton
+                label={'Copy ' + lang}
+                text={sample.code}
+                onCopyStart={() => setPanel('API request')}
+              />
+            </div>
+          </div>
+        </div>
+        <div className={styles.bottom}>
+          <span>
+            <Icon name="activity" size={14} /> Catalog sample · No spend
+          </span>
+          <button type="button" onClick={() => details.current?.showModal()}>
+            Pricing details
+          </button>
+          <a href={href}>
+            Model &amp; settings <Icon name="arrow" size={15} />
+          </a>
+        </div>
+        <dialog ref={details} className={styles.details} aria-label="Pricing details">
+          <div className={styles.toolbar}>
+            <h3>
+              <ModelIcon modelId={model.id} inline />
+              {model.name}
+            </h3>
+            <button
+              type="button"
+              aria-label="Close pricing details"
+              onClick={() => details.current?.close()}
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+          <p>
+            {rate.label} · {settingsLabel(preset)}
+          </p>
+          <p>
+            {unit === 'output second' ? 'Published rate' : 'Estimate'}{' '}
+            <b>
+              {quoteLabel(quote)} / {unit}
+            </b>
+          </p>
+          <p>
+            Suggested spending cap{' '}
+            {sample.limit === null ? 'unavailable' : formatUsdMicros(sample.limit)}. Recheck the
+            route and limit before approving generation. Actual charges can vary.
+          </p>
+          <p>
+            Comparisons use the same inputs. List-only routes have no executable estimate. A listed
+            price does not confirm availability for your workspace.
+          </p>
+          <a href={rate.source} target="_blank" rel="noreferrer">
+            Provider source · checked {rate.checked} ↗
+          </a>
+        </dialog>
+      </section>
+      <section className={styles.next}>
+        <h2>Generate with MCP &amp; API</h2>
+        <p>
+          Keep the same model and settings. Confirm the route and spending limit before generating.
+          Generation requires workspace access.
+        </p>
+        <div className={styles.actions}>
+          <a href="/docs/clients">
+            <McpIcon />
+            Connect an agent <Icon name="arrow" size={16} />
+          </a>
+          <a href="/docs/authentication">
+            <Icon name="key" />
+            Get an API key <Icon name="arrow" size={16} />
+          </a>
+        </div>
+        <div className={styles.handoff}>
+          <a href={href}>
+            <ModelIcon modelId={model.id} size={16} /> {model.name} · {settingsLabel(preset)} ·{' '}
+            {rate.label}
+          </a>
+          <a href={samplePlaygroundHref(model.id, rate.id, model.operation, preset)}>
+            Open in Playground <Icon name="external" size={14} />
+          </a>
+          {!quickstart && (
+            <a href={'/docs/quickstart?' + sample.query}>
+              Quickstart <Icon name="arrow" size={16} />
+            </a>
+          )}
+        </div>
+      </section>
+    </>
+  );
+}

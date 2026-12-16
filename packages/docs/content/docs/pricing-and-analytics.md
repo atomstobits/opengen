@@ -14,10 +14,19 @@ agentPrompt: |
   3. Pass maxCostMicros and private metadata ({ project, tags }) on POST {{ORIGIN}}/v1/generations (with a persisted Idempotency-Key), then monitor settledMicros, heldMicros, byKey, byTag, and p50Ms/p95Ms latency cohorts via GET {{ORIGIN}}/v1/analytics or MCP analytics.
 keywords: [pricing, micro-usd, estimate_cost, balance, analytics, cohorts, byok, spend cap]
 schemaType: TechArticle
-reviewedAt: 2026-12-03
+reviewedAt: 2026-12-15
 mcpTopic: analytics
 mcpTopics: [pricing, analytics]
 ---
+
+## What do the estimate and spending limit mean?
+
+Compare providers for the same model, operation and settings through MCP `estimate_cost` or `POST /v1/pricing/estimate`. Neither reserves credit. For a public estimate, omit the Authorization header entirely.
+
+- `estimatedCostMicros` is the estimated cost of one route. Check its `executable` flag and notices before relying on it.
+- `recommendedMaxCostMicros` is the suggested spending limit for this request. It can exceed the estimated cost when usage varies. If it is missing, stop and check route eligibility.
+- `maxCostMicros` is the limit you approve before submitting. For example, `50000` allows up to $0.05.
+- `settledMicros` is the final charge once available. A pending settlement is not a free generation.
 
 ## Single-source micro-USD pricing
 
@@ -53,13 +62,14 @@ If you pin a provider route, check that `selectedRouteId` matches it and the can
 ### Querying published tariffs and running dry-run estimates
 
 ```bash tab="cURL"
+export OPENGEN_API_URL="{{ORIGIN}}"
+
 # Inspect published pricing across all serving providers for one exact variant
 curl --fail-with-body \
   "$OPENGEN_API_URL/v1/pricing?modelId=openai%2Fgpt-image-2&operation=text-to-image"
 
 # Stateless dry-run cost and route-eligibility estimate (no credit hold)
 curl --fail-with-body -X POST "$OPENGEN_API_URL/v1/pricing/estimate" \
-  -H "Authorization: Bearer $OPENGEN_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "modelId": "openai/gpt-image-2",
@@ -83,7 +93,6 @@ const tariffs = await fetch(
 const estimate = await fetch(`${baseUrl}/v1/pricing/estimate`, {
   method: 'POST',
   headers: {
-    Authorization: `Bearer ${process.env.OPENGEN_API_KEY}`,
     'Content-Type': 'application/json',
   },
   body: JSON.stringify({
@@ -110,7 +119,6 @@ import os
 import httpx
 
 base_url = os.environ.get("OPENGEN_API_URL", "{{ORIGIN}}")
-headers = {"Authorization": f"Bearer {os.environ['OPENGEN_API_KEY']}"}
 
 with httpx.Client(base_url=base_url, timeout=30.0) as client:
     tariffs = client.get(
@@ -120,7 +128,6 @@ with httpx.Client(base_url=base_url, timeout=30.0) as client:
 
     estimate = client.post(
         "/v1/pricing/estimate",
-        headers=headers,
         json={
             "modelId": "openai/gpt-image-2",
             "operation": "text-to-image",

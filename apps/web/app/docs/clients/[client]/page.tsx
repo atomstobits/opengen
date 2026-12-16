@@ -2,7 +2,7 @@ import { notFound } from 'next/navigation';
 import { webEdition } from '@opengen/web-edition';
 import { AgentIcon } from '../../../brand-icons';
 import { JsonLd, pageMetadata, siteOrigin } from '../../../seo';
-import { CopyButton, Footer, SiteHeader } from '../../../ui';
+import { CopyButton, Footer } from '../../../ui';
 import { AgentPromptBox } from '../../agent-prompt-box';
 import { buildDocPageJsonLd } from '../../docs-jsonld';
 import { DocsShell } from '../../docs-shell';
@@ -75,7 +75,6 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
           })),
         })}
       />
-      <SiteHeader active="docs" />
       <DocsShell activePath={`/docs/clients/${client.slug}`} onThisPage={onThisPage}>
         <main className={styles.page}>
           <nav className={styles.breadcrumb} aria-label="Breadcrumb">
@@ -94,12 +93,6 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
             <span className="eyebrow">{client.kind.toUpperCase()}</span>
             <h1>Create with {client.name}.</h1>
             <p>{client.summary}</p>
-            <AgentPromptBox
-              prompt={buildClientAgentPrompt(client)}
-              markdownUrl={`/docs/clients/${client.slug}.md`}
-              pageMarkdown={renderClientPageMarkdown(client, origin)}
-              label={`${client.name} setup agent prompt`}
-            />
             <div className={styles.actions}>
               <a className="button button-dark" href="/app">
                 Open your workspace ↗
@@ -307,6 +300,12 @@ export default async function ClientSetupPage({ params }: { params: Promise<{ cl
               </p>
             </details>
           </section>
+          <AgentPromptBox
+            prompt={buildClientAgentPrompt(client)}
+            markdownUrl={`/docs/clients/${client.slug}.md`}
+            pageMarkdown={renderClientPageMarkdown(client, origin)}
+            label={`${client.name} setup agent prompt`}
+          />
         </main>
       </DocsShell>
       <Footer />

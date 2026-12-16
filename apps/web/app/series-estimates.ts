@@ -1,5 +1,5 @@
 import type { HomeModel, HomePreset, HomeRate } from './home-price-data';
-import { homePriceInput } from './home-price-input';
+import { homePriceInput, priceSampleId } from './home-price-input';
 import { formatUsdMicros } from './route-pricing-comparison';
 
 export type Estimate = { model: HomeModel; preset: HomePreset; rate: HomeRate; cost: number };
@@ -108,4 +108,20 @@ export function seriesEstimates(models: HomeModel[]) {
     if (!diff.listOnly && (!biggest || diff.percent > biggest.percent)) biggest = diff;
   }
   return { starts, discounts, lowest, biggest };
+}
+
+/** Resolve only a catalog-owned preset. No prompt, price or spending limit comes from the URL. */
+export function resolveSampleQuote(
+  model: HomeModel | undefined,
+  query: URLSearchParams,
+): Estimate | undefined {
+  if (!model || query.get('variant') !== model.id || query.get('operation') !== model.operation)
+    return;
+  const key = query.get('sample'),
+    route = query.get('route');
+  if (!key || !route) return;
+  const preset = model.presets.find((p) => priceSampleId(p) === key);
+  const match = preset?.quotes.find(([i]) => model.rates[i]?.id === route);
+  if (!preset || !match || !match[1] || !match[2]) return;
+  return { model, preset, rate: model.rates[match[0]]!, cost: match[1] };
 }

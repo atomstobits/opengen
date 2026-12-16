@@ -97,7 +97,9 @@ describe('canonical image-to-video walkthrough', () => {
     expect(html).toContain('data-testid="agent-prompt-box"');
     expect(html).toContain('href="/docs/guides/image-to-video.md"');
     expect(html).toContain('data-testid="supported-models-section"');
-    expect(html).toContain('href="/bytedance/seedance-2.5#variant-bytedance-seedance-2.5"');
+    expect(html).toContain(
+      'href="/bytedance/seedance-2.5?variant=bytedance%2Fseedance-2.5&amp;operation=image-to-video#variant-bytedance-seedance-2.5"',
+    );
     expect(html).toContain('opengen job recover --idempotency-key');
     expect(html).not.toContain('docs/AGENT-QUALIFICATION');
 

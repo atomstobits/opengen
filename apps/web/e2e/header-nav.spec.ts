@@ -101,7 +101,7 @@ for (const viewport of [
         await page.goto(path);
         const nav = page.getByRole('navigation', { name: 'Main navigation' });
         const connect = nav.getByRole('button', {
-          name: path === '/' ? 'Connect agent' : 'Connect an agent',
+          name: path === '/' || path === '/docs' ? 'Connect agent' : 'Connect an agent',
           exact: true,
         });
         const signIn = nav.getByRole('link', { name: 'Sign in', exact: true });
@@ -184,7 +184,10 @@ for (const viewport of [
         await page.goto(path);
         const nav = page.getByRole('navigation', { name: 'Main navigation' });
         await expect(
-          nav.getByRole('button', { name: 'Connect an agent', exact: true }),
+          nav.getByRole('button', {
+            name: path === '/docs' ? 'Connect agent' : 'Connect an agent',
+            exact: true,
+          }),
         ).toBeVisible();
         await expect(nav.getByRole('link', { name: 'Workspace', exact: true })).toHaveCount(0);
         const balancePill = page.getByTestId('header-balance');

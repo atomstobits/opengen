@@ -1,7 +1,6 @@
 import {
   catalog as defaultCatalog,
   expectedRateUnitsForModality,
-  getSeriesForModel,
   listRoutePricing,
   seriesHref,
 } from '@media-router/catalog';
@@ -83,12 +82,11 @@ function resolveLowestPriceLabel(model: Model, entries: readonly RoutePricing[])
   return best ? formatLowestPrice(best.usdMicros, best.unit, best.approximate) : 'Unknown';
 }
 
-function buildSeriesPath(modelId: string): string {
-  const series = getSeriesForModel(modelId);
-  if (series) {
-    return `/${series.id}#variant-${modelId.replaceAll('/', '-')}`;
-  }
-  return seriesHref(modelId) ?? '/models';
+function buildSeriesPath(modelId: string, operation: Operation): string {
+  const path = seriesHref(modelId);
+  return path
+    ? `${path}&operation=${operation}#variant-${modelId.replaceAll('/', '-')}`
+    : '/models';
 }
 
 function buildApiDetailPath(modelId: string, operation: Operation): string {
@@ -126,7 +124,7 @@ export function getSupportedModelsForOperation(
         name: model.name,
         creator: model.creator,
         modality: model.modality,
-        seriesPath: buildSeriesPath(model.id),
+        seriesPath: buildSeriesPath(model.id, operation),
         apiDetailPath: buildApiDetailPath(model.id, operation),
         routeCount: entries.length,
         lowestPriceLabel: resolveLowestPriceLabel(model, entries),

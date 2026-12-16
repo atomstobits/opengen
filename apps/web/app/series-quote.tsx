@@ -26,6 +26,7 @@ import {
   quoteLabel,
   savings,
   seriesEstimates,
+  resolveSampleQuote,
   settingsLabel,
   unitLabel,
   type Estimate,
@@ -71,12 +72,26 @@ export function SeriesPricing({
   const [diff, setDiff] = useState<Saving>();
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    setSelection({
-      modelId: queryId ?? defaultId,
-      operation: queryOperation,
-      explicit: queryId !== undefined,
-    });
-  }, [queryId, queryOperation, defaultId]);
+    // A section jump can emit popstate. Only restore on a new query, so a
+    // click on #connect keeps the variant, operation and settings just chosen.
+    let previousSearch: string | undefined;
+    const restore = () => {
+      if (previousSearch === window.location.search) return;
+      previousSearch = window.location.search;
+      setSelection({
+        quote: resolveSampleQuote(
+          models.find((m) => m.id === queryId),
+          new URLSearchParams(window.location.search),
+        ),
+        modelId: queryId ?? defaultId,
+        operation: queryOperation,
+        explicit: queryId !== undefined,
+      });
+    };
+    restore();
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
+  }, [queryId, queryOperation, defaultId, models]);
   useEffect(() => {
     if (diff) dialog.current?.showModal();
   }, [diff]);
@@ -283,13 +298,14 @@ export function PlaygroundLink({ quote, children }: { quote: Estimate; children:
 }
 
 export function QuickEstimate() {
-  const { models, modelId, quote, starts, discounts, lowest, compare, choose } = useSeriesQuote();
-  if (!quote || !lowest)
+  const { models, modelId, operation, quote, starts, discounts, lowest, compare, choose } =
+    useSeriesQuote();
+  if (!quote || !lowest || (operation && operation !== quote.model.operation))
     return (
       <div id="estimate" className={styles.card}>
         <h2>Pricing details</h2>
         <p>
-          This variant has no text-only estimate. Check its supported inputs and provider rates
+          This operation has no text-only estimate. Check its supported inputs and provider rates
           below.
         </p>
         {lowest && (

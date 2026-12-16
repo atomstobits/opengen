@@ -1,9 +1,12 @@
+import { docsPriceModels } from '../home-price-data';
+import { PriceLab } from './price-lab';
+import resources from './resources.module.css';
 import { DOC_PAGES, listDocsBySection, type DocPage } from '@media-router/docs';
 import { webEdition } from '@opengen/web-edition';
-import { Footer, SiteHeader } from '../ui';
+import { Footer } from '../ui';
 import { JsonLd, pageMetadata, siteOrigin } from '../seo';
-import { AgentPromptBox } from './agent-prompt-box';
-import { buildDocsMarkdown } from './docs-markdown';
+import { AgentPromptBox, CopyRemoteMarkdownButton } from './agent-prompt-box';
+import { renderDocsHubMarkdown } from '../agentic-markdown';
 import { buildCollectionPageJsonLd } from './docs-jsonld';
 import { DocsShell } from './docs-shell';
 import styles from './page.module.css';
@@ -40,7 +43,7 @@ function TopicCards({ pages, origin }: { pages: readonly DocPage[]; origin: stri
               <span className={styles.topicBadge}>{page.frontmatter.supportedOperation}</span>
             )}
           </div>
-          <p>{page.frontmatter.summary.replaceAll('{{ORIGIN}}', cleanOrigin)}</p>
+          <p>{page.frontmatter.description.replaceAll('{{ORIGIN}}', cleanOrigin)}</p>
           <span className={styles.topicPath}>{page.frontmatter.path}</span>
         </a>
       ))}
@@ -80,78 +83,26 @@ export default function DocsPage() {
           items: collectionItems,
         })}
       />
-      <SiteHeader active="docs" />
       <DocsShell activePath="/docs" onThisPage={hubSections}>
         <main className="docs-page">
-          <div className={styles.hero}>
-            <span className="eyebrow">API / MCP / CLI / SELF-HOST</span>
-            <h1>OpenGen API, MCP &amp; self-hosting docs.</h1>
-            <p className="docs-intro">
-              Compare available published prices to find the cheapest provider for Seedance, Nano
-              Banana, GPT Image, MiniMax, Kling, Wan, and other supported exact models across
-              regional routes — purely pay-as-you-go with no subscription, zero-spend dry-run
-              estimates, and durable jobs over raw HTTP, MCP, or CLI.
-            </p>
+          <div className={resources.bar}>
+            <a href="/docs/quickstart">Quickstart →</a>
+            <CopyRemoteMarkdownButton markdownUrl="/docs.md" />
           </div>
-
+          <h1>Start with OpenGen</h1>
+          <p className="docs-intro">
+            Compare image, video and speech prices across providers. Try a free estimate with MCP or
+            the API. No key or subscription required.
+          </p>
+          <section id="workflows" aria-label="Choose your workflow">
+            <PriceLab models={docsPriceModels()} />
+          </section>
           <AgentPromptBox
             prompt={HUB_AGENT_PROMPT}
             markdownUrl="/docs.md"
-            pageMarkdown={buildDocsMarkdown(origin)}
+            pageMarkdown={renderDocsHubMarkdown(origin)}
             label="OpenGen documentation hub agent prompt"
           />
-
-          <section id="workflows" aria-label="Choose your workflow" className={styles.workflowGrid}>
-            <a href="/docs/quickstart" className={`${styles.workflowCard} ${styles.toneStat}`}>
-              <span className={styles.workflowKicker}>01 · QUICKSTART</span>
-              <h2>First generation in 5 minutes</h2>
-              <p>
-                Discover a model, inspect its JSON schema, estimate cost, and submit once with an{' '}
-                <code>Idempotency-Key</code>.
-              </p>
-              <span className={styles.workflowArrow}>Read quickstart →</span>
-            </a>
-
-            <a href="/docs/api" className={`${styles.workflowCard} ${styles.toneVideo}`}>
-              <span className={styles.workflowKicker}>02 · OPENAPI 3.1</span>
-              <h2>Interactive API explorer</h2>
-              <p>
-                Browse all 24 public REST endpoints across 6 groups with schemas and copyable cURL,
-                TypeScript, and Python calls.
-              </p>
-              <span className={styles.workflowArrow}>Explore 24 endpoints →</span>
-            </a>
-
-            <a href="/docs/clients" className={`${styles.workflowCard} ${styles.toneAgent}`}>
-              <span className={styles.workflowKicker}>03 · MCP &amp; CLI</span>
-              <h2>Connect an agent or CLI</h2>
-              <p>
-                Dated OAuth MCP setup and explicit verification evidence for ChatGPT, Claude, Claude
-                Code, Codex, Cursor, Grok Bot, Muse, and CLI.
-              </p>
-              <span className={styles.workflowArrow}>Browse 12 clients →</span>
-            </a>
-
-            <a href="#guides" className={`${styles.workflowCard} ${styles.toneImage}`}>
-              <span className={styles.workflowKicker}>04 · WALKTHROUGHS</span>
-              <h2>Operation &amp; platform guides</h2>
-              <p>
-                End-to-end recipes for all 10 image, video, and speech operations plus Ed25519
-                Next.js webhooks and self-hosting.
-              </p>
-              <span className={styles.workflowArrow}>Jump to guides ↓</span>
-            </a>
-
-            <a href="/playground" className={`${styles.workflowCard} ${styles.toneAccent}`}>
-              <span className={styles.workflowKicker}>05 · BROWSER</span>
-              <h2>Try in Playground</h2>
-              <p>
-                Select an exact variant, compare regional routes, inspect live schema controls, and
-                copy equivalent raw-HTTP or MCP payloads.
-              </p>
-              <span className={styles.workflowArrow}>Open Playground ↗</span>
-            </a>
-          </section>
 
           <div className={styles.directory}>
             <section id="getting-started" className={styles.dirSection}>

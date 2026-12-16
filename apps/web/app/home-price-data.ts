@@ -1,5 +1,6 @@
 import {
   catalog,
+  buildPricingEstimate,
   estimateGenerationPricing,
   planGeneration,
   seriesHref,
@@ -60,6 +61,7 @@ export interface HomeRate {
   checked: string;
 }
 export interface HomePreset extends SampleSettings {
+  pinFirst?: boolean;
   quotes: [rateIndex: number, estimate: number | null, recommendedMaxCostMicros?: number | null][];
 }
 export interface HomeModel {
@@ -117,7 +119,21 @@ export function resolvePriceSample(
   };
 }
 
-function buildSampleModels(ids: readonly string[], series: boolean, sampleId?: string) {
+export function docsPriceModels() {
+  return buildSampleModels(
+    catalog.models.map((model) => model.id),
+    true,
+    undefined,
+    true,
+  );
+}
+
+function buildSampleModels(
+  ids: readonly string[],
+  series: boolean,
+  sampleId?: string,
+  docs = false,
+) {
   const result: HomeModel[] = [];
   for (const id of ids) {
     const model = catalog.models.find((m) => m.id === id);
@@ -163,7 +179,7 @@ function buildSampleModels(ids: readonly string[], series: boolean, sampleId?: s
       }
     } else {
       const durations = new Set([defaults.duration, 5, 10, 15, capabilities.duration?.minimum]);
-      if (series && capabilities.duration) {
+      if (series && !docs && capabilities.duration) {
         const { minimum, maximum } = capabilities.duration;
         for (let i = Math.ceil(minimum); i <= maximum; i++) durations.add(i);
       }
@@ -262,8 +278,17 @@ function buildSampleModels(ids: readonly string[], series: boolean, sampleId?: s
       if (
         quotes.some(([, estimate]) => estimate !== null) ||
         (!series && audio && quotes.length > 0)
-      )
-        presets.push({ ...setting, quotes });
+      ) {
+        const first = quotes[0]!;
+        // The UI breaks price ties in favor of official routes. Pin when the planner would
+        // otherwise choose a different deployment or cap for the same input.
+        const pinFirst =
+          docs &&
+          (plan.selectedRouteId !== rates[first[0]]!.id ||
+            buildPricingEstimate(plan, { billing: 'managed' }).recommendedMaxCostMicros !==
+              first[2]);
+        presets.push({ ...setting, quotes, ...(pinFirst ? { pinFirst } : {}) });
+      }
     }
     if (series)
       presets.sort(

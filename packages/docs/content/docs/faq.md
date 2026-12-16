@@ -14,7 +14,7 @@ agentPrompt: |
   3. Direct zero-auth model discovery and cost estimation to {{ORIGIN}}/mcp/readonly or POST {{ORIGIN}}/v1/pricing/estimate, and require explicit spend confirmation before calling POST {{ORIGIN}}/v1/generations.
 keywords: [faq, privacy, submission-unknown, settledMicros, byok, zdr, webhooks, mcp]
 schemaType: FAQPage
-reviewedAt: 2026-12-14
+reviewedAt: 2026-12-15
 mcpTopic: quickstart
 ---
 
@@ -45,6 +45,14 @@ Pass a public HTTPS `webhookUrl` (port 443) and optional `webhookEvents` on `POS
 ## Can AI agents and IDEs inspect OpenGen models over MCP without signing in?
 
 Yes. OpenGen serves a read-only Streamable HTTP MCP endpoint at `/mcp/readonly` where `initialize`, `tools/list`, `resources/*`, `prompts/*`, public `opengen://` resources, and four discovery tools (`find_models`, `get_model`, `estimate_cost`, and `search_docs`) work with zero authentication, wildcard CORS (`Access-Control-Allow-Origin: *`), and standard `curl`/`fetch` `Accept` headers without `406` errors. Unauthenticated `tools/list` on `/mcp/readonly` exposes only those four public discovery tools; supplying `read` auth unlocks the six workspace-private read tools (`balance`, `analytics`, `job_get`, `job_preview`, `jobs_list`, `assets_list`), while unauthenticated calls to workspace-private read tools return HTTP `401` with RFC 9728 `WWW-Authenticate` metadata pointing to `/.well-known/oauth-protected-resource/mcp/readonly` (and under-scoped tokens receive HTTP `403` `insufficient_scope`). Write and billable tools require `/mcp` with `generate` scope.
+
+## How do I migrate an existing integration?
+
+- **From fal.ai** · Match the endpoint to the [exact model](/docs/models-and-catalog) and operation. Check file roles and keep the new job ID separate from the original queue ID.
+- **From Replicate** · Confirm the model version and map polling and webhooks to the [generation lifecycle](/docs/generations). Refresh temporary delivery links by job ID.
+- **From OpenRouter** · Build the request with `modelId`, `operation` and `input`. Check [routing constraints](/docs/regional-routing) and confirm the spending limit before switching traffic.
+
+Compare a public [estimate](/docs/quickstart) through MCP and the API before moving a paid workflow. Do not send an existing provider key as your OpenGen credential.
 
 ## How does OpenGen differ from fal.ai and Replicate?
 
