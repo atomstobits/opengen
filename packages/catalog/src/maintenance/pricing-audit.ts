@@ -1549,49 +1549,113 @@ export function extractBytePlusPricing(htmlOrMarkdown: string): BytePlusExtracte
   if (videoSectionMatch?.[0]) {
     const videoPricingBlock =
       videoSectionMatch[0].split(/\n###\s+Billing examples/i)[0] ?? videoSectionMatch[0];
+    const parseModelColIdx = (cells: readonly string[]): number =>
+      cells.findIndex((c) => {
+        const normalized = c.replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim();
+        return /^model(?:\s+(?:id|name|version))?$/i.test(normalized);
+      });
+
+    const parseVideoTierColumns = (
+      headerCells: readonly string[],
+      modelColIdx: number,
+      excludedCols: ReadonlySet<number>,
+    ): Map<number, string[]> => {
+      const tierColumns = new Map<number, string[]>();
+      headerCells.forEach((cell, idx) => {
+        if (idx === modelColIdx || excludedCols.has(idx)) return;
+        const normalized = cell.replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim();
+        if (/\boffline\b/i.test(normalized)) return;
+        const tiers = Array.from(
+          new Set(
+            [...normalized.matchAll(/(?<![a-z0-9])(480p|720p|1080p|4k)(?![a-z0-9])/gi)].map((m) =>
+              normalizeTierKey(m[1]!),
+            ),
+          ),
+        );
+        if (tiers.length > 0) {
+          tierColumns.set(idx, tiers);
+        }
+      });
+      return tierColumns;
+    };
+
     let mode: 'no-video' | 'with-video' | null = null;
+    let modelColIdx = -1;
+    let tierColumns: Map<number, string[]> | null = null;
+    let excludedCols = new Set<number>();
+    const resetTableState = () => {
+      modelColIdx = -1;
+      tierColumns = null;
+      excludedCols = new Set<number>();
+    };
     for (const line of videoPricingBlock.split('\n')) {
       const t = line.trim();
       if (/^\*\*Input without video\*\*/i.test(t)) {
         mode = 'no-video';
+        resetTableState();
         continue;
       }
       if (/^\*\*Input with video\*\*/i.test(t)) {
         mode = 'with-video';
+        resetTableState();
         continue;
       }
-      if (!mode || !t.startsWith('|')) continue;
+      if (!mode || !t.startsWith('|')) {
+        resetTableState();
+        continue;
+      }
       const cells = splitBytePlusMarkdownRow(t);
-      if (cells.length < 4) continue;
-      const modelId = cells[0]!.replace(/\s+/g, '').toLowerCase();
+      if (cells.length === 0) continue;
+      if (cells.every((c) => /^:?-+:?$/.test(c))) continue;
+
+      const detectedModelCol = parseModelColIdx(cells);
+      if (detectedModelCol >= 0) {
+        modelColIdx = detectedModelCol;
+        excludedCols = new Set<number>();
+        cells.forEach((cell, idx) => {
+          if (idx !== modelColIdx && /\boffline\b/i.test(cell.replace(/[*_`]/g, ''))) {
+            excludedCols.add(idx);
+          }
+        });
+        const detectedTiers = parseVideoTierColumns(cells, modelColIdx, excludedCols);
+        tierColumns = detectedTiers.size > 0 ? detectedTiers : null;
+        continue;
+      }
+
+      if (modelColIdx >= 0 && tierColumns === null) {
+        const candidateModel = (cells[modelColIdx] ?? '').replace(/\s+/g, '').toLowerCase();
+        if (!/^(?:dreamina-)?seedance-[a-z0-9-]+$/.test(candidateModel)) {
+          const detectedTiers = parseVideoTierColumns(cells, modelColIdx, excludedCols);
+          if (detectedTiers.size > 0) {
+            tierColumns = detectedTiers;
+            continue;
+          }
+        }
+      }
+
+      if (modelColIdx < 0 || tierColumns === null) continue;
+      const modelId = (cells[modelColIdx] ?? '').replace(/\s+/g, '').toLowerCase();
       if (!/^(?:dreamina-)?seedance-[a-z0-9-]+$/.test(modelId)) continue;
       if (!videoTokenComponents[modelId]) videoTokenComponents[modelId] = {};
       const bucket = videoTokenComponents[modelId]!;
-      const c480_720 = parseFirstUsdFromCell(cells[1] ?? '');
-      const c1080 = parseFirstUsdFromCell(cells[2] ?? '');
-      const c4k = parseFirstUsdFromCell(cells[3] ?? '');
-      // Note: cells[4] is "Offline inference" and is intentionally never attributed to Online rates.
-      if (mode === 'no-video') {
-        if (c480_720 !== null) {
-          if (modelId.startsWith('seedance-1-0-')) {
-            bucket['video_token'] = c480_720;
-            bucket['video:480p:no-video'] = c480_720;
-            bucket['video:720p:no-video'] = c480_720;
-            bucket['video:1080p:no-video'] = c480_720;
-          } else {
-            bucket['video:480p:no-video'] = c480_720;
-            bucket['video:720p:no-video'] = c480_720;
-          }
+      const modeSuffix = mode === 'no-video' ? 'no-video' : 'with-video';
+      for (const [colIdx, tiers] of tierColumns.entries()) {
+        const usd = parseFirstUsdFromCell(cells[colIdx] ?? '');
+        if (usd === null) continue;
+        for (const tier of tiers) {
+          bucket[`video:${tier}:${modeSuffix}`] = usd;
         }
-        if (c1080 !== null) bucket['video:1080p:no-video'] = c1080;
-        if (c4k !== null) bucket['video:4k:no-video'] = c4k;
-      } else {
-        if (c480_720 !== null) {
-          bucket['video:480p:with-video'] = c480_720;
-          bucket['video:720p:with-video'] = c480_720;
+      }
+      if (mode === 'no-video' && modelId.startsWith('seedance-1-0-')) {
+        const seedance10Rates = (['480p', '720p', '1080p'] as const)
+          .map((tier) => bucket[`video:${tier}:no-video`])
+          .filter((rate): rate is number => rate !== undefined);
+        if (
+          seedance10Rates.length > 0 &&
+          seedance10Rates.every((rate) => approxEqualUsd(rate, seedance10Rates[0]!))
+        ) {
+          bucket['video_token'] = seedance10Rates[0]!;
         }
-        if (c1080 !== null) bucket['video:1080p:with-video'] = c1080;
-        if (c4k !== null) bucket['video:4k:with-video'] = c4k;
       }
     }
   }
