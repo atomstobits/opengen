@@ -1826,7 +1826,7 @@ describe.runIf(Boolean(databaseUrl))(
             providerEnv: { ATLASCLOUD_API_KEY: 'ac-engine-key' },
             delivery: {
               maxAttempts: 1,
-              download: async () => wav10s,
+              download: async (source) => (source.url.endsWith('.png') ? validPng : wav10s),
             },
             adapters: [
               createAtlasCloudAdapter({
@@ -1843,6 +1843,9 @@ describe.runIf(Boolean(databaseUrl))(
                     if (body.model === 'bytedance/seed-audio-1.5/text-to-audio') {
                       return jsonResponse({ code: 200, data: { id: 'ac-seed-audio-1' } });
                     }
+                    if (body.model === 'bytedance/seedream-v5.0-lite/sequential') {
+                      return jsonResponse({ code: 200, data: { id: 'ac-seedream-seq-1' } });
+                    }
                     return jsonResponse({ code: 200, data: { id: 'ac-fail-1' } });
                   }
                   if (url.endsWith('/prediction/ac-seed-audio-1')) {
@@ -1852,6 +1855,17 @@ describe.runIf(Boolean(databaseUrl))(
                         id: 'ac-seed-audio-1',
                         status: 'completed',
                         outputs: ['https://cdn.atlascloud.ai/speech.wav'],
+                      },
+                    });
+                  }
+                  if (url.endsWith('/prediction/ac-seedream-seq-1')) {
+                    return jsonResponse({
+                      code: 200,
+                      data: {
+                        id: 'ac-seedream-seq-1',
+                        status: 'completed',
+                        // Requested max_images: 3, provider returned only 1 image
+                        outputs: ['https://cdn.atlascloud.ai/seq-1.png'],
                       },
                     });
                   }
@@ -1916,6 +1930,71 @@ describe.runIf(Boolean(databaseUrl))(
           expect(failedDone.settledMicros).toBe(0);
           expect(await seedAudioEngine.getBalance(audioWs)).toEqual({
             availableMicros: 5_000_000 - 32_000,
+            reservedMicros: 0,
+            currency: 'USD',
+          });
+
+          // 6. Sequential Seedream (max_images: 3) reserves 3x ($0.0945) but settles 1x ($0.0315) when 1 image is returned,
+          //    and both fee-bearing (opaquePublishedTariffQuote) and non-fee fallback fail closed without deliveredOutputCount
+          for (const [routeId, modelId, unitRate] of [
+            [
+              'atlascloud-undisclosed/bytedance-seedream-5.0-lite',
+              'bytedance/seedream-5.0-lite',
+              31_500,
+            ],
+            ['atlascloud-undisclosed/bytedance-seedream-4.5', 'bytedance/seedream-4.5', 36_000],
+            ['atlascloud-undisclosed/bytedance-seedream-4.0', 'bytedance/seedream-4.0', 27_000],
+          ] as const) {
+            const seqRoute = findRoute(routeId);
+            const seqDep = deploymentsById.get(seqRoute.deploymentId)!;
+            const seqReq = parseGenerationRequest({
+              modelId,
+              operation: 'text-to-image',
+              routeId: seqRoute.id,
+              billing: 'managed',
+              input: { prompt: 'Three-panel storyboard', resolution: '2K', count: 3 },
+            });
+            expect(
+              planGeneration(seqReq, { executableRouteIds: [seqRoute.id] }).reservationMicros,
+            ).toBe(unitRate * 3);
+            expect(opaquePublishedTariffQuote(seqRoute, seqReq)).toBeNull();
+            expect(listedPriceFallbackQuote(seqRoute, seqReq, seqDep)).toBeNull();
+            expect(
+              opaquePublishedTariffQuote(seqRoute, seqReq, {
+                inputMedia: { deliveredOutputCount: 1 },
+              }),
+            ).toMatchObject({ quantity: 1, unitRateMicros: unitRate, amountMicros: unitRate });
+            expect(
+              listedPriceFallbackQuote(seqRoute, seqReq, seqDep, {
+                inputMedia: { deliveredOutputCount: 2 },
+              }),
+            ).toMatchObject({ kind: 'published-tariff', amountMicros: unitRate * 2 });
+          }
+
+          const seqJob = await seedAudioEngine.submit({
+            workspaceId: audioWs,
+            idempotencyKey: `ac-seq-${randomUUID()}`,
+            input: {
+              modelId: 'bytedance/seedream-5.0-lite',
+              operation: 'text-to-image',
+              routeId: 'atlascloud-undisclosed/bytedance-seedream-5.0-lite',
+              routing: { fallback: false },
+              billing: 'managed',
+              input: { prompt: 'Three-panel storyboard', resolution: '2K', count: 3 },
+            },
+          });
+          expect(seqJob.reservedMicros).toBe(94_500);
+          const settledSeq = await workUntilJob(
+            seedAudioEngine,
+            audioWs,
+            seqJob.id,
+            (j) => j.status === 'succeeded' && j.settledMicros !== null,
+          );
+          expect(settledSeq.deliveryStatus).toBe('partial');
+          expect(settledSeq.outputs).toHaveLength(1);
+          expect(settledSeq.settledMicros).toBe(31_500);
+          expect(await seedAudioEngine.getBalance(audioWs)).toEqual({
+            availableMicros: 5_000_000 - 32_000 - 31_500,
             reservedMicros: 0,
             currency: 'USD',
           });

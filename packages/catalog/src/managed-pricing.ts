@@ -2322,6 +2322,52 @@ function runwayExtendedManagedQuote(
   return null;
 }
 
+export function resolveAtlasCloudSeedreamTier(
+  modelId: string,
+  args: GenerateInput['input'],
+): string | null {
+  if (modelId === 'bytedance/seedream-5.0-lite') {
+    return sizeToPixelTier(
+      args,
+      [
+        ['2K', 4_500_000],
+        ['3K', 10_000_000],
+      ],
+      '2K',
+    );
+  }
+  if (modelId === 'bytedance/seedream-4.5') {
+    return sizeToPixelTier(
+      args,
+      [
+        ['2K', 4_500_000],
+        ['4K', 20_000_000],
+      ],
+      '2K',
+    );
+  }
+  if (modelId === 'bytedance/seedream-4.0') {
+    return sizeToPixelTier(
+      args,
+      [
+        ['1K', 1_100_000],
+        ['2K', 4_500_000],
+        ['4K', 20_000_000],
+      ],
+      '2K',
+    );
+  }
+  return sizeToPixelTier(
+    args,
+    [
+      ['1K', 1_100_000],
+      ['1.5K', 2_610_000],
+      ['2K', 4_500_000],
+    ],
+    '2K',
+  );
+}
+
 function atlasCloudManagedQuote(
   route: Route,
   input: GenerateInput,
@@ -2823,58 +2869,39 @@ function atlasCloudManagedQuote(
   // 15. ByteDance Seedream family (5.5, 5.0 Pro, 5.0 Flash, 5.0 Lite, 4.5, 4.0)
   if (route.modelId.startsWith('bytedance/seedream-')) {
     if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
-    const tier =
-      route.modelId === 'bytedance/seedream-5.0-lite'
-        ? sizeToPixelTier(
-            args,
-            [
-              ['2K', 4_500_000],
-              ['3K', 10_000_000],
-            ],
-            '2K',
-          )
-        : route.modelId === 'bytedance/seedream-4.5'
-          ? sizeToPixelTier(
-              args,
-              [
-                ['2K', 4_500_000],
-                ['4K', 20_000_000],
-              ],
-              '2K',
-            )
-          : route.modelId === 'bytedance/seedream-4.0'
-            ? sizeToPixelTier(
-                args,
-                [
-                  ['1K', 1_100_000],
-                  ['2K', 4_500_000],
-                  ['4K', 20_000_000],
-                ],
-                '2K',
-              )
-            : sizeToPixelTier(
-                args,
-                [
-                  ['1K', 1_100_000],
-                  ['1.5K', 2_610_000],
-                  ['2K', 4_500_000],
-                ],
-                '2K',
-              );
+    const tier = resolveAtlasCloudSeedreamTier(route.modelId, args);
     if (!tier) return null;
     const rate = findRate(route, tier, 'image', input.operation);
     if (!rate) return null;
+    const isSequentialMaxImages =
+      count > 1 &&
+      (route.modelId === 'bytedance/seedream-5.0-lite' ||
+        route.modelId === 'bytedance/seedream-4.5' ||
+        route.modelId === 'bytedance/seedream-4.0');
+    let billableCount = count;
+    if (isSettlement && isSequentialMaxImages) {
+      const delivered = options?.inputMedia?.deliveredOutputCount;
+      if (
+        typeof delivered !== 'number' ||
+        !Number.isInteger(delivered) ||
+        delivered < 1 ||
+        delivered > count
+      ) {
+        return null;
+      }
+      billableCount = delivered;
+    }
     const refImages = (args.references ?? []).filter((r) => r.type === 'image').length;
     const extraRefs =
       route.modelId === 'bytedance/seedream-5.0-pro' && input.operation === 'image-edit'
         ? Math.max(0, refImages - 1)
         : 0;
-    const total = safeIntegerMicros(rate.usdMicros * count + extraRefs * 2_400);
+    const total = safeIntegerMicros(rate.usdMicros * billableCount + extraRefs * 2_400);
     return makeEstimate(
       route,
       input,
       total,
-      `Published Atlas Cloud ${route.providerModelName ?? route.modelId} ${tier} tariff (${count} output image${count === 1 ? '' : 's'}${extraRefs > 0 ? ` + ${extraRefs} extra ref image(s)` : ''}).`,
+      `Published Atlas Cloud ${route.providerModelName ?? route.modelId} ${tier} tariff (${billableCount} output image${billableCount === 1 ? '' : 's'}${extraRefs > 0 ? ` + ${extraRefs} extra ref image(s)` : ''}).`,
     );
   }
 

@@ -5044,6 +5044,12 @@ export class Engine {
       (row.input.operation === 'video-edit' ||
         row.input.operation === 'video-extend' ||
         typeof row.input.input.duration !== 'number');
+    const isAtlasSequentialSeedream =
+      row.route_snapshot.adapter === 'atlascloud' &&
+      (row.route_snapshot.modelId === 'bytedance/seedream-5.0-lite' ||
+        row.route_snapshot.modelId === 'bytedance/seedream-4.5' ||
+        row.route_snapshot.modelId === 'bytedance/seedream-4.0') &&
+      (row.input.input.count ?? 1) > 1;
     const resolveFallbackInputMedia = async (): Promise<InputMediaHints | undefined> => {
       let fallbackInputMedia: InputMediaHints | undefined;
       try {
@@ -5097,6 +5103,12 @@ export class Engine {
           };
         }
       }
+      if (isAtlasSequentialSeedream && Array.isArray(row.outputs) && row.outputs.length > 0) {
+        fallbackInputMedia = {
+          ...fallbackInputMedia,
+          deliveredOutputCount: row.outputs.length,
+        };
+      }
       return fallbackInputMedia;
     };
     if (row.fee_admission) {
@@ -5106,7 +5118,8 @@ export class Engine {
       const feeInputMedia =
         (row.route_snapshot.modelId === 'kling/kling-4.5-preview' &&
           (row.input.input.draftJobId || typeof row.input.input.duration !== 'number')) ||
-        isSeedAudio
+        isSeedAudio ||
+        isAtlasSequentialSeedream
           ? await resolveFallbackInputMedia()
           : undefined;
       const tariff = opaquePublishedTariffQuote(

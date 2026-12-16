@@ -24,8 +24,10 @@ export interface InputMediaHints {
   draftInputVideoReservationSeconds?: number | null;
   /** Container-probed pixel dimensions of the delivered output video (for source-derived resolution settlement). */
   deliveredOutputVideoDimensions?: { width: number; height: number } | null;
-  /** Container-probed duration of the delivered output video in seconds (for auto/edit settlement). */
+  /** Container-probed duration of the delivered output video/audio in seconds (for auto/edit/audio settlement). */
   deliveredOutputDurationSeconds?: number | null;
+  /** Verified count of delivered output artifacts (for variable-count sequential image batch settlement). */
+  deliveredOutputCount?: number | null;
 }
 
 export interface BoundedTokenEstimate {

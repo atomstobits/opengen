@@ -11,6 +11,7 @@ import {
   boundedTokenEstimate,
   estimateCharacterCostMicros,
   resolveAtlasCloudGptImage25DeveloperTier,
+  resolveAtlasCloudSeedreamTier,
   type InputMediaHints,
 } from '@media-router/catalog';
 import { isMiniMaxImageModel } from './minimax-image.js';
@@ -127,6 +128,19 @@ function publishedRateForRoute(
   );
 }
 
+function isAtlasSequentialSeedream(
+  route: Pick<Route, 'adapter' | 'modelId'>,
+  input: GenerateInput,
+): boolean {
+  return (
+    route.adapter === 'atlascloud' &&
+    (route.modelId === 'bytedance/seedream-5.0-lite' ||
+      route.modelId === 'bytedance/seedream-4.5' ||
+      route.modelId === 'bytedance/seedream-4.0') &&
+    (input.input.count ?? 1) > 1
+  );
+}
+
 function hasUnpricedModelExtras(route: Route, input: GenerateInput): boolean {
   const args = input.input;
   const upstream = resolveRouteUpstreamModelId(route, input.operation);
@@ -174,7 +188,8 @@ function hasUnpricedModelExtras(route: Route, input: GenerateInput): boolean {
         route.modelId === 'openai/gpt-image-2.5-flare') &&
       (![undefined, 'auto', 'medium'].includes(args.quality) ||
         args.aspectRatio === 'auto' ||
-        args.aspectRatio === 'source')),
+        args.aspectRatio === 'source')) ||
+    isAtlasSequentialSeedream(route, input),
   );
 }
 
@@ -367,6 +382,42 @@ function seedAudioDeliveredTariffQuote(
   };
 }
 
+function atlasSequentialSeedreamTariffQuote(
+  route: Route,
+  input: GenerateInput,
+  options?: { inputMedia?: InputMediaHints },
+): OpaquePublishedTariffQuote | null {
+  if (!isAtlasSequentialSeedream(route, input)) return null;
+  if ((input.billing ?? 'managed') !== 'managed') return null;
+  if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
+  const maxCount = input.input.count ?? 1;
+  if (!Number.isInteger(maxCount) || maxCount <= 1) return null;
+  const delivered = options?.inputMedia?.deliveredOutputCount;
+  if (
+    typeof delivered !== 'number' ||
+    !Number.isInteger(delivered) ||
+    delivered < 1 ||
+    delivered > maxCount
+  ) {
+    return null;
+  }
+  const tier = resolveAtlasCloudSeedreamTier(route.modelId, input.input);
+  if (!tier) return null;
+  const rate = publishedRateForRoute(route, input.operation, tier);
+  if (!rate || rate.unit !== 'image') return null;
+  const amountMicros = rate.usdMicros * delivered;
+  if (!Number.isSafeInteger(amountMicros) || amountMicros <= 0) return null;
+  return {
+    routeId: route.id,
+    operation: input.operation,
+    resolution: tier,
+    unit: 'image',
+    unitRateMicros: rate.usdMicros,
+    quantity: delivered,
+    amountMicros,
+  };
+}
+
 export function opaquePublishedTariffQuote(
   route: Route,
   input: GenerateInput,
@@ -375,6 +426,9 @@ export function opaquePublishedTariffQuote(
   if (!isOpaqueBillingRoute(route)) return null;
   if (route.modelId === 'bytedance/seed-audio-1.5') {
     return seedAudioDeliveredTariffQuote(route, input, options);
+  }
+  if (isAtlasSequentialSeedream(route, input)) {
+    return atlasSequentialSeedreamTariffQuote(route, input, options);
   }
   if (route.modelId === 'kling/kling-4.5-preview') {
     if ((input.billing ?? 'managed') !== 'managed') return null;
@@ -616,6 +670,15 @@ export function listedPriceFallbackQuote(
       kind: 'published-tariff',
       tariff: seedAudioTariff,
       amountMicros: seedAudioTariff.amountMicros,
+    };
+  }
+  if (isAtlasSequentialSeedream(route, input)) {
+    const seqTariff = atlasSequentialSeedreamTariffQuote(route, input, options);
+    if (!seqTariff) return null;
+    return {
+      kind: 'published-tariff',
+      tariff: seqTariff,
+      amountMicros: seqTariff.amountMicros,
     };
   }
   const bounded =

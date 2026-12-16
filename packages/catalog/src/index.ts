@@ -84,6 +84,7 @@ export {
 export {
   boundedManagedRouteQuote,
   resolveAtlasCloudGptImage25DeveloperTier,
+  resolveAtlasCloudSeedreamTier,
 } from './managed-pricing';
 export {
   DEFAULT_PREVIEW_MEDIA_BASE_URL,
