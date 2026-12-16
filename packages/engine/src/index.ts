@@ -787,12 +787,14 @@ function engineFeeTerms(snapshot: EngineFeeAdmissionSnapshot): GenerationFeeTerm
   };
 }
 function job(row: JobRow): Job {
+  const isKling45Draft =
+    row.input.modelId === 'kling/kling-4.5-preview' &&
+    (row.input.input.draft === true || row.input.input.resolution?.toLowerCase() === '480p');
   const isDraftJob =
     row.status === 'succeeded' &&
     !row.input.input.draftJobId &&
     ((row.input.modelId === 'bytedance/seedance-2.5' && row.input.input.draft === true) ||
-      (row.input.modelId === 'kling/kling-4.5-preview' &&
-        (row.input.input.draft === true || row.input.input.resolution?.toLowerCase() === '480p')));
+      isKling45Draft);
   return {
     id: row.id,
     attribution: row.attribution ?? null,
@@ -803,7 +805,12 @@ function job(row: JobRow): Job {
     deliveryStatus: row.delivery_status ?? undefined,
     deliveryErrors: row.delivery_errors,
     ...(row.outputs_purged_at ? { outputsPurgedAt: row.outputs_purged_at.toISOString() } : {}),
-    ...(isDraftJob ? { draftFinalizable: Boolean(row.provider_draft_id) } : {}),
+    ...(isDraftJob
+      ? {
+          draftFinalizable:
+            Boolean(row.provider_draft_id) && (!isKling45Draft || !isKling45DraftExpired(row)),
+        }
+      : {}),
     cancellationState: row.cancellation_state ?? 'none',
     cancellationRequestedAt: row.cancellation_requested_at
       ? row.cancellation_requested_at.toISOString()
@@ -5795,6 +5802,7 @@ export class Engine {
             : (row.cancellation_state ?? 'none')
         : (row.cancellation_state ?? 'none');
       let feeSettled = false;
+      let settledByFallback = false;
       if (row.fee_admission && isTerminal) {
         feeSettled = await this.settleFeeObservation(
           client,
@@ -5856,21 +5864,33 @@ export class Engine {
         status === 'succeeded' &&
         (result.billedCostMicros === undefined || result.billedCostMicros === null)
       ) {
-        await this.trySettleVerifiedDeliveryListedPrice(
+        settledByFallback = await this.trySettleVerifiedDeliveryListedPrice(
           client,
           row,
           delivery?.deliveryStatus,
           Boolean(result.retryAfterMs) || deferredBilling !== 'disabled',
         );
       }
-      const needsDeferredBillingPoll = Boolean(
+      const needsKling45UnmeasuredRetry = Boolean(
         isTerminal &&
-        (result.retryAfterMs ||
-          (status === 'succeeded' && deferredBilling !== 'disabled' && row.upstream_id)) &&
-        (row.fee_admission
-          ? !feeSettled && row.upstream_id
-          : (result.billedCostMicros === undefined || result.billedCostMicros === null) &&
-            row.input.billing !== 'byok'),
+        status === 'succeeded' &&
+        (row.fee_admission ? !feeSettled : !settledByFallback) &&
+        (row.input.billing ?? 'managed') === 'managed' &&
+        (result.billedCostMicros === undefined || result.billedCostMicros === null) &&
+        delivery?.deliveryStatus === 'available' &&
+        row.route_snapshot.modelId === 'kling/kling-4.5-preview' &&
+        row.upstream_id &&
+        !(await this.commercialHooks?.agedCostRelief?.hasRelief(client, row.workspace_id, row.id)),
+      );
+      const needsDeferredBillingPoll = Boolean(
+        needsKling45UnmeasuredRetry ||
+        (isTerminal &&
+          (result.retryAfterMs ||
+            (status === 'succeeded' && deferredBilling !== 'disabled' && row.upstream_id)) &&
+          (row.fee_admission
+            ? !feeSettled && row.upstream_id
+            : (result.billedCostMicros === undefined || result.billedCostMicros === null) &&
+              row.input.billing !== 'byok')),
       );
       let pendingCancelDispatch = false;
       if (!isTerminal && status === 'running' && row.cancellation_state === 'requested') {

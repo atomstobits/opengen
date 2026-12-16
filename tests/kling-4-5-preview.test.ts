@@ -1137,6 +1137,7 @@ describe('Kling 4.5 Preview end-to-end Engine draft finalization and auto-durati
     const mp4_5s = syntheticMp4(5, 1920, 1080);
     const mp4_6s = syntheticMp4(6, 1920, 1080);
     const mp4_6_1s = syntheticMp4(6.1, 1920, 1080);
+    const mp4_no_duration = syntheticMp4(0, 1920, 1080);
     const storage = privateStorageFixture();
     let seq = 0;
 
@@ -1150,11 +1151,13 @@ describe('Kling 4.5 Preview end-to-end Engine draft finalization and auto-durati
         }
         const taskId = u.split('/').pop()!;
         const videoUrl =
-          taskId === 'rw-k45-4' || taskId === 'rw-k45-5'
-            ? 'https://cdn.runwayml.com/video-6_1s.mp4'
-            : taskId === 'rw-k45-3'
-              ? 'https://cdn.runwayml.com/video-6s.mp4'
-              : 'https://cdn.runwayml.com/video-5s.mp4';
+          taskId === 'rw-k45-6'
+            ? 'https://cdn.runwayml.com/ft-nodur.mp4'
+            : taskId === 'rw-k45-4' || taskId === 'rw-k45-5'
+              ? 'https://cdn.runwayml.com/video-6_1s.mp4'
+              : taskId === 'rw-k45-3'
+                ? 'https://cdn.runwayml.com/video-6s.mp4'
+                : 'https://cdn.runwayml.com/video-5s.mp4';
         return jsonResponse({ id: taskId, status: 'SUCCEEDED', output: [videoUrl] });
       },
     });
@@ -1169,7 +1172,13 @@ describe('Kling 4.5 Preview end-to-end Engine draft finalization and auto-durati
       delivery: {
         maxAttempts: 1,
         download: async (source) =>
-          source.url.includes('6_1s') ? mp4_6_1s : source.url.includes('6s') ? mp4_6s : mp4_5s,
+          source.url.includes('ft-nodur')
+            ? mp4_no_duration
+            : source.url.includes('6_1s')
+              ? mp4_6_1s
+              : source.url.includes('6s')
+                ? mp4_6s
+                : mp4_5s,
       },
     });
     await engine.initialize();
@@ -1328,6 +1337,8 @@ describe('Kling 4.5 Preview end-to-end Engine draft finalization and auto-durati
       await expect(engine.resolveInput(wsId, expiredReq)).rejects.toMatchObject({
         code: 'invalid_continuation',
       });
+      const expiredDraftView = await engine.getJob(wsId, expiredDraftId);
+      expect(expiredDraftView?.draftFinalizable).toBe(false);
       await expect(
         engine.submit({
           workspaceId: wsId,
@@ -1445,6 +1456,46 @@ describe('Kling 4.5 Preview end-to-end Engine draft finalization and auto-durati
       ).rows[0]!;
       expect(unmeasuredRow.settled_micros).toBeNull();
       expect(unmeasuredRow.billing_poll_pending).toBe(true);
+      await pool.query('DELETE FROM mr_jobs WHERE id=$1', [unmeasuredId]);
+
+      // 11. First terminal transition of an auto-duration Kling 4.5 Preview job whose delivered
+      //     output has no measurable duration schedules billing_poll_pending = true immediately.
+      const firstTransJob = await engine.submit({
+        workspaceId: wsId,
+        idempotencyKey: 'k45-ft-1',
+        input: {
+          modelId: MODEL_ID,
+          routeId: ROUTE_RUNWAY,
+          operation: 'text-to-video',
+          billing: 'managed',
+          input: {
+            prompt: 'First transition unmeasured',
+            resolution: '1080p',
+            duration: 'auto',
+            aspectRatio: '16:9',
+          },
+        },
+      });
+      for (let i = 0; i < 20; i++) {
+        await engine.workOnce();
+        const cur = await engine.getJob(wsId, firstTransJob.id);
+        if (cur?.status === 'succeeded' && cur.deliveryStatus === 'available') break;
+      }
+      const ftRow = (
+        await pool.query<{
+          status: string;
+          billing_poll_pending: boolean;
+          settled_micros: string | null;
+          delivery_status: string | null;
+        }>(
+          'SELECT status, billing_poll_pending, settled_micros, delivery_status FROM mr_jobs WHERE id=$1',
+          [firstTransJob.id],
+        )
+      ).rows[0]!;
+      expect(ftRow.status).toBe('succeeded');
+      expect(ftRow.delivery_status).toBe('available');
+      expect(ftRow.settled_micros).toBeNull();
+      expect(ftRow.billing_poll_pending).toBe(true);
     } finally {
       await db.close();
     }
@@ -1550,11 +1601,7 @@ describe('Kling 4.5 Preview Playground field compatibility and 1-click draft fin
         isDraftFinalizable(makeJob(routeId, '480p', 'text-to-video', false), undefined, freshNowMs),
       ).toBe(false);
       expect(
-        isDraftFinalizable(
-          makeJob(routeId, '480p', 'text-to-video', null),
-          undefined,
-          freshNowMs,
-        ),
+        isDraftFinalizable(makeJob(routeId, '480p', 'text-to-video', null), undefined, freshNowMs),
       ).toBe(false);
       expect(
         buildDraftFinalizationRequest(
