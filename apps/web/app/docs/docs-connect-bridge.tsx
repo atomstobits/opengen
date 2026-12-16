@@ -264,8 +264,11 @@ export function DocsConnectBridge({
   const activeHint = activeClient ? activeClient.hint(signInEnabled) : presentation.promptTabHint;
   const [codeCopied, setCodeCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  const latestCodeRef = useRef(activeCode);
 
   useEffect(() => {
+    latestCodeRef.current = activeCode;
     setCodeCopied(false);
     if (copyTimerRef.current) {
       clearTimeout(copyTimerRef.current);
@@ -273,28 +276,31 @@ export function DocsConnectBridge({
     }
   }, [activeCode]);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-    },
-    [],
-  );
+    };
+  }, []);
 
   const handleCodeBoxClick = useCallback(async () => {
-    if (!activeCode) return;
+    const copiedCode = activeCode;
+    if (!copiedCode) return;
     if (typeof window !== 'undefined' && window.getSelection()?.toString()) return;
     try {
-      await navigator.clipboard.writeText(activeCode);
-      setCodeCopied(true);
+      await navigator.clipboard.writeText(copiedCode);
       trackClientEvent('docs_bridge_copy_clicked', {
         variant,
         tab: selectedSlug,
         copy_kind: activeClient ? 'snippet' : 'agent_prompt',
         signed_in: signedIn,
       });
+      if (!mountedRef.current || latestCodeRef.current !== copiedCode) return;
+      setCodeCopied(true);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       copyTimerRef.current = setTimeout(() => {
-        setCodeCopied(false);
+        if (mountedRef.current) setCodeCopied(false);
         copyTimerRef.current = null;
       }, 1800);
     } catch {

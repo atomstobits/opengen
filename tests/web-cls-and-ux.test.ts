@@ -112,18 +112,21 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
 
     expect(galleryTsx).toContain('styles.promptBodyCopyable');
     expect(galleryTsx).toContain('window.getSelection()?.toString()');
+    expect(galleryTsx).toContain('latestClipKeyRef.current !== copiedClipKey');
     expect(galleryTsx).toContain("data-copied={promptCopied ? 'true' : 'false'}");
     expect(galleryTsx).toContain('copiedExternal={promptCopied}');
     expect(galleryCss).toMatch(/\.promptBodyCopyable\s*\{[^}]*cursor:\s*copy;/s);
 
     expect(agentBoxTsx).toContain('styles.promptCopyable');
     expect(agentBoxTsx).toContain('window.getSelection()?.toString()');
+    expect(agentBoxTsx).toContain('latestPromptRef.current !== copiedPrompt');
     expect(agentBoxTsx).toContain("data-copied={promptCopied ? 'true' : 'false'}");
     expect(agentBoxTsx).toContain('copiedExternal={promptCopied}');
     expect(agentBoxCss).toMatch(/\.promptCopyable\s*\{[^}]*cursor:\s*copy;/s);
 
     expect(bridgeTsx).toContain('styles.copyablePre');
     expect(bridgeTsx).toContain('window.getSelection()?.toString()');
+    expect(bridgeTsx).toContain('latestCodeRef.current !== copiedCode');
     expect(bridgeTsx).toContain("data-copied={codeCopied ? 'true' : 'false'}");
     expect(bridgeTsx).toContain('copiedExternal={codeCopied}');
     expect(bridgeCss).toMatch(/\.copyablePre\s*\{[^}]*cursor:\s*copy;/s);
@@ -142,10 +145,12 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(workspaceTsx).toContain('hideWhileChecking={checkingWorkspaceTab}');
     expect(workspaceTsx).toContain('<WorkspaceLoadingSkeleton variant="team" />');
     expect(workspaceTsx).toContain('<WorkspaceLoadingSkeleton variant="members" />');
+    expect(workspaceTsx).toContain('consoleStyles.workspaceSkeletonContext');
     expect(workspaceTsx).toContain(
       "data-testid={isMembers ? 'members-loading-skeleton' : 'workspace-loading-skeleton'}",
     );
     expect(consoleCss).toContain('.workspaceSkeletonStack');
     expect(consoleCss).toContain('.workspaceSkeletonCard');
+    expect(consoleCss).toContain('.workspaceSkeletonContext');
   });
 });

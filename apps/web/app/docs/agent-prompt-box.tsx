@@ -127,8 +127,11 @@ export function AgentPromptBox({
     pageMarkdown !== undefined ? resolveOriginPlaceholders(pageMarkdown, origin) : undefined;
   const [promptCopied, setPromptCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  const latestPromptRef = useRef(resolvedPrompt);
 
   useEffect(() => {
+    latestPromptRef.current = resolvedPrompt;
     setPromptCopied(false);
     if (copyTimerRef.current) {
       clearTimeout(copyTimerRef.current);
@@ -136,22 +139,25 @@ export function AgentPromptBox({
     }
   }, [resolvedPrompt]);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-    },
-    [],
-  );
+    };
+  }, []);
 
   const handlePromptClick = useCallback(async () => {
-    if (!resolvedPrompt) return;
+    const copiedPrompt = resolvedPrompt;
+    if (!copiedPrompt) return;
     if (typeof window !== 'undefined' && window.getSelection()?.toString()) return;
     try {
-      await navigator.clipboard.writeText(resolvedPrompt);
+      await navigator.clipboard.writeText(copiedPrompt);
+      if (!mountedRef.current || latestPromptRef.current !== copiedPrompt) return;
       setPromptCopied(true);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       copyTimerRef.current = setTimeout(() => {
-        setPromptCopied(false);
+        if (mountedRef.current) setPromptCopied(false);
         copyTimerRef.current = null;
       }, 1800);
     } catch {
