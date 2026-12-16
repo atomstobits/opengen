@@ -322,6 +322,9 @@ export async function projectCustomerJob(
     status: value.status,
     deliveryStatus,
     ...(purgedAt ? { outputsPurgedAt: purgedAt } : {}),
+    ...(typeof value.draftFinalizable === 'boolean'
+      ? { draftFinalizable: value.draftFinalizable }
+      : {}),
     cancellationState: cancellationState(value.cancellationState),
     cancellationRequestedAt:
       value.cancellationRequestedAt && date(value.cancellationRequestedAt)

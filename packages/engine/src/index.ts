@@ -787,6 +787,12 @@ function engineFeeTerms(snapshot: EngineFeeAdmissionSnapshot): GenerationFeeTerm
   };
 }
 function job(row: JobRow): Job {
+  const isDraftJob =
+    row.status === 'succeeded' &&
+    !row.input.input.draftJobId &&
+    ((row.input.modelId === 'bytedance/seedance-2.5' && row.input.input.draft === true) ||
+      (row.input.modelId === 'kling/kling-4.5-preview' &&
+        (row.input.input.draft === true || row.input.input.resolution?.toLowerCase() === '480p')));
   return {
     id: row.id,
     attribution: row.attribution ?? null,
@@ -797,6 +803,7 @@ function job(row: JobRow): Job {
     deliveryStatus: row.delivery_status ?? undefined,
     deliveryErrors: row.delivery_errors,
     ...(row.outputs_purged_at ? { outputsPurgedAt: row.outputs_purged_at.toISOString() } : {}),
+    ...(isDraftJob ? { draftFinalizable: Boolean(row.provider_draft_id) } : {}),
     cancellationState: row.cancellation_state ?? 'none',
     cancellationRequestedAt: row.cancellation_requested_at
       ? row.cancellation_requested_at.toISOString()
@@ -2215,12 +2222,15 @@ export class Engine {
       const billingMatches =
         Boolean(previousDraft) &&
         (previousDraft!.input.billing ?? 'managed') === (input.billing ?? 'managed');
+      const operationMatches =
+        Boolean(previousDraft) && previousDraft!.input.operation === input.operation;
       const draftNotExpired =
         !previousDraft || !validKling45Draft || !isKling45DraftExpired(previousDraft);
       if (
         previousDraft &&
         previousDraft.status === 'succeeded' &&
         previousDraft.input.modelId === input.modelId &&
+        operationMatches &&
         (validSeedanceDraft || validKling45Draft) &&
         billingMatches &&
         draftNotExpired &&
@@ -2233,6 +2243,8 @@ export class Engine {
         if (input.routeId && input.routeId !== draftPinnedRouteId) {
           return [];
         }
+      } else {
+        return [];
       }
     }
     const ids = new Set(
@@ -2968,6 +2980,7 @@ export class Engine {
         previousDraft &&
         previousDraft.status === 'succeeded' &&
         previousDraft.input.modelId === effectiveInput.modelId &&
+        previousDraft.input.operation === effectiveInput.operation &&
         previousDraft.provider_draft_id
       ) {
         const previousRouteId =
@@ -5562,9 +5575,10 @@ export class Engine {
             const keepRetry =
               !settled &&
               row.delivery_status === 'available' &&
-              row.route_snapshot.adapter === 'runway' &&
-              (row.route_snapshot.upstreamModelId === 'seedance2_5' ||
-                row.route_snapshot.upstreamModelId === 'seedance2_5_flash') &&
+              ((row.route_snapshot.adapter === 'runway' &&
+                (row.route_snapshot.upstreamModelId === 'seedance2_5' ||
+                  row.route_snapshot.upstreamModelId === 'seedance2_5_flash')) ||
+                row.route_snapshot.modelId === 'kling/kling-4.5-preview') &&
               !(await this.commercialHooks?.agedCostRelief?.hasRelief(
                 client,
                 row.workspace_id,
@@ -5665,9 +5679,10 @@ export class Engine {
             const keepRetry =
               !settled &&
               row.delivery_status === 'available' &&
-              row.route_snapshot.adapter === 'runway' &&
-              (row.route_snapshot.upstreamModelId === 'seedance2_5' ||
-                row.route_snapshot.upstreamModelId === 'seedance2_5_flash') &&
+              ((row.route_snapshot.adapter === 'runway' &&
+                (row.route_snapshot.upstreamModelId === 'seedance2_5' ||
+                  row.route_snapshot.upstreamModelId === 'seedance2_5_flash')) ||
+                row.route_snapshot.modelId === 'kling/kling-4.5-preview') &&
               !(await this.commercialHooks?.agedCostRelief?.hasRelief(
                 client,
                 row.workspace_id,
@@ -6510,6 +6525,63 @@ export class Engine {
     });
   }
 
+  /** Close a queued Kling 4.5 Preview finalization whose source draft expired before submission
+   * without creating a provider attempt or looping in preparation retries. */
+  private async closeExpiredDraftBeforePreparation(candidate: JobRow): Promise<boolean> {
+    return this.transaction(async (client) => {
+      await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [
+        candidate.workspace_id,
+      ]);
+      const row = (
+        await client.query<JobRow>(
+          "SELECT * FROM mr_jobs WHERE workspace_id=$1 AND id=$2 AND status='queued' AND (lease_until IS NULL OR lease_until<clock_timestamp()) FOR UPDATE SKIP LOCKED",
+          [candidate.workspace_id, candidate.id],
+        )
+      ).rows[0];
+      if (
+        !row ||
+        row.attempt_count !== candidate.attempt_count ||
+        row.request_hash !== candidate.request_hash
+      )
+        return false;
+      if (!(await this.scopeAllowsQueued(client, row))) return false;
+      let identity = await this.currentDispatch(client, row, row.attempt_count + 1);
+      if (!identity) {
+        const values = await this.configureDispatchPools(
+          client,
+          row.workspace_id,
+          [{ route: row.route_snapshot, deployment: row.deployment_snapshot }],
+          row.input.billing,
+        );
+        identity = { ...values[0]!, jobId: row.id, attemptNumber: row.attempt_count + 1 };
+        await enqueueDispatchInTransaction(client, {
+          ...identity,
+          startDeadlineAt: row.queue_start_deadline_at?.toISOString() ?? null,
+        });
+      }
+      if (!(await cancelQueuedDispatchInTransaction(client, identity))) return false;
+      await this.settleNeverDispatched(client, row, true, 'failed');
+      const error = jobError('draft_expired');
+      await client.query(
+        "UPDATE mr_jobs SET status='failed',delivery_status='failed',error=$2,execution_error=$3,execution_progress=$4,lease_until=NULL,completed_at=now(),updated_at=now() WHERE id=$1",
+        [
+          row.id,
+          error.message,
+          JSON.stringify(error),
+          JSON.stringify({
+            phase: 'complete',
+            percent: null,
+            source: 'gateway',
+            observedAt: new Date().toISOString(),
+          }),
+        ],
+      );
+      await this.ownedAssets?.releaseJobPins(client, row.workspace_id, row.id);
+      await this.emitJobTerminalInTransaction(client, row, 'failed', 'failed');
+      return true;
+    });
+  }
+
   /** Inspect due deadlines independently of polling pressure and queue backoff.
    * Actual closure still revalidates/locks one existing never-submitted job. */
   private async expireDueQueuedOnce(): Promise<boolean> {
@@ -6608,6 +6680,7 @@ export class Engine {
       if (await this.expireBeforePreparation(candidate)) return { expired: true };
       let preparedInput: GenerateInput;
       let previousUpstreamId: string | undefined;
+      let expiredKling45Draft = false;
       try {
         // This can read storage/sign capabilities. It deliberately runs with NO
         // workspace/job/pool lock and BEFORE capacity or submit intent exists.
@@ -6636,8 +6709,15 @@ export class Engine {
             previousDraft &&
             previousDraft.status === 'succeeded' &&
             previousDraft.input.modelId === candidate.input.modelId &&
+            validKling45Draft &&
+            isKling45DraftExpired(previousDraft)
+          ) {
+            expiredKling45Draft = true;
+          } else if (
+            previousDraft &&
+            previousDraft.status === 'succeeded' &&
+            previousDraft.input.modelId === candidate.input.modelId &&
             (validSeedanceDraft || validKling45Draft) &&
-            (!validKling45Draft || !isKling45DraftExpired(previousDraft)) &&
             previousDraft.provider_draft_id
           ) {
             previousUpstreamId = previousDraft.provider_draft_id;
@@ -6664,6 +6744,10 @@ export class Engine {
             JSON.stringify(error),
           ],
         );
+        continue;
+      }
+      if (expiredKling45Draft) {
+        if (await this.closeExpiredDraftBeforePreparation(candidate)) return { expired: true };
         continue;
       }
       const claim = await this.transaction(async (client) => {

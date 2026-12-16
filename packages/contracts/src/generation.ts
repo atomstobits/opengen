@@ -1524,6 +1524,14 @@ export function getGenerationSchema(
           }),
     };
   }
+  if (isKling45Preview(modelId)) {
+    if (properties.audio) {
+      properties.audio = { ...properties.audio, const: true };
+    }
+    if (properties.count) {
+      properties.count = { ...properties.count, const: 1, minimum: 1, maximum: 1 };
+    }
+  }
   if (supportsDraftJobContinuation) {
     const immutableWhenFinalizing = [
       ...(isKling45Preview(modelId) ? ['prompt'] : []),

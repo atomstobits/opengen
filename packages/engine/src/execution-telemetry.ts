@@ -111,6 +111,12 @@ const errorDefinitions = {
     retryable: false,
     recovery: 'none',
   },
+  draft_expired: {
+    category: 'invalid_input',
+    message: 'The source draft expired before provider submission and can no longer be finalized.',
+    retryable: false,
+    recovery: 'none',
+  },
 } as const satisfies Record<
   string,
   { category: JobErrorCategory; message: string; retryable: boolean; recovery: JobRecovery }

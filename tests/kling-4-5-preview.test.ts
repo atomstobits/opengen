@@ -29,6 +29,7 @@ import {
   createRunwayAdapter,
   Engine,
   listedPriceFallbackQuote,
+  publishedTariffQuote,
   type AdapterContext,
 } from '@media-router/engine';
 import { PGlite } from '@electric-sql/pglite';
@@ -295,6 +296,18 @@ describe('Kling 4.5 Preview canonical contracts and per-route validation', () =>
       false,
     );
     expect(validateT2v({ draftJobId: DRAFT_JOB_ID, resolution: '1080p', draft: false })).toBe(
+      false,
+    );
+    expect(validateT2v({ prompt: 'Audio ok', resolution: '1080p', duration: 5, audio: true })).toBe(
+      true,
+    );
+    expect(
+      validateT2v({ prompt: 'Audio off', resolution: '1080p', duration: 5, audio: false }),
+    ).toBe(false);
+    expect(validateT2v({ prompt: 'Count 1', resolution: '1080p', duration: 5, count: 1 })).toBe(
+      true,
+    );
+    expect(validateT2v({ prompt: 'Count 2', resolution: '1080p', duration: 5, count: 2 })).toBe(
       false,
     );
 
@@ -597,8 +610,48 @@ describe('Kling 4.5 Preview managed pricing, Runway whole-credit rounding, and s
       });
       const q = planGeneration(req, { executableRouteIds: [ROUTE_RUNWAY] });
       const est = estimateGenerationPricing(req, { executableRouteIds: [ROUTE_RUNWAY] });
+      const { route: runwayRoute, deployment: runwayDep } = getRoute(ROUTE_RUNWAY);
       expect(est.lowestEstimatedCostMicros).toBe(expectedMicros);
       expect(q.reservationMicros).toBe(expectedMicros);
+      expect(publishedTariffQuote(runwayRoute, req)).toBeNull();
+      expect(listedPriceFallbackQuote(runwayRoute, req, runwayDep)?.amountMicros).toBe(
+        expectedMicros,
+      );
+    }
+
+    // Kling AI & fal round measured fractional durations to nearest whole second (recovering integer target
+    // duration despite AAC/container padding) on both auto-duration and draft finalization.
+    for (const nonRwId of [ROUTE_KLING, ROUTE_FAL]) {
+      const { route, deployment } = getRoute(nonRwId);
+      const autoReq = parseGenerationRequest({
+        modelId: MODEL_ID,
+        routeId: nonRwId,
+        operation: 'text-to-video',
+        billing: 'managed',
+        input: { prompt: 'Auto clip', resolution: '1080p', duration: 'auto' },
+      });
+      expect(
+        listedPriceFallbackQuote(route, autoReq, deployment, {
+          inputMedia: { deliveredOutputDurationSeconds: 6.1 },
+        })?.amountMicros,
+      ).toBe(1_182_000); // round(6.1) = 6s * $0.197
+      expect(
+        listedPriceFallbackQuote(route, autoReq, deployment, {
+          inputMedia: { deliveredOutputDurationSeconds: 6.6 },
+        })?.amountMicros,
+      ).toBe(1_379_000); // round(6.6) = 7s * $0.197
+      const draftReq = parseGenerationRequest({
+        modelId: MODEL_ID,
+        routeId: nonRwId,
+        operation: 'text-to-video',
+        billing: 'managed',
+        input: { draftJobId: DRAFT_JOB_ID, resolution: '1080p' },
+      });
+      expect(
+        listedPriceFallbackQuote(route, draftReq, deployment, {
+          inputMedia: { draftOutputDurationSeconds: 6.1 },
+        })?.amountMicros,
+      ).toBe(1_182_000); // round(6.1) = 6s * $0.197
     }
 
     // Every variable-duration Kling 4.5 Preview route (Kling AI, fal, Pika, Runway) must refuse
@@ -1159,8 +1212,12 @@ describe('Kling 4.5 Preview end-to-end Engine draft finalization and auto-durati
       });
       const completedDraft = await driveJob(draftJob.id);
       expect(completedDraft.settledMicros).toBe(330_000);
+      expect(completedDraft.draftFinalizable).toBe(true);
+      expect(completedDraft).not.toHaveProperty('providerDraftId');
+      expect(completedDraft).not.toHaveProperty('provider_draft_id');
 
-      // 2. Authenticated estimate resolves owned 5s 480p draft -> $1.23 (123 credits), NOT 45s cap ($11.07)
+      // 2. Authenticated estimate resolves owned 5s 480p draft -> $1.23 (123 credits), NOT 45s cap ($11.07),
+      //    and refuses a mismatched operation (image-to-video against a text-to-video draft) as non-executable.
       const est = await engine.estimateGeneration(
         {
           modelId: MODEL_ID,
@@ -1172,6 +1229,16 @@ describe('Kling 4.5 Preview end-to-end Engine draft finalization and auto-durati
         { workspaceId: wsId, keyId: 'k1', scopes: ['generate', 'read'] },
       );
       expect(est.lowestEstimatedCostMicros).toBe(1_230_000);
+      const opMismatchEst = await engine.estimateGeneration(
+        {
+          modelId: MODEL_ID,
+          operation: 'image-to-video',
+          billing: 'managed',
+          input: { draftJobId: draftJob.id, resolution: '1080p' },
+        },
+        { workspaceId: wsId, keyId: 'k1', scopes: ['generate', 'read'] },
+      );
+      expect(opMismatchEst.candidates.filter((c) => c.executable)).toEqual([]);
 
       // 3. Finalize draft -> settles at exact $1.23 (1,230,000 micros)
       const finalJob = await engine.submit({
@@ -1324,6 +1391,60 @@ describe('Kling 4.5 Preview end-to-end Engine draft finalization and auto-durati
       });
       const completedAutoFinal = await driveJob(autoFinalJob.id);
       expect(completedAutoFinal.settledMicros).toBe(1_510_000); // ceil(24.6 * 6.1) = 151 credits
+
+      // 9. Queued Kling 4.5 finalization whose source draft expires before worker dispatch closes cleanly
+      //    via settleNeverDispatched without creating a provider attempt or entering preparation retry.
+      const queuedFinal = await engine.submit({
+        workspaceId: wsId,
+        idempotencyKey: 'k45-qexp-1',
+        input: {
+          modelId: MODEL_ID,
+          routeId: ROUTE_RUNWAY,
+          operation: 'text-to-video',
+          billing: 'managed',
+          input: { draftJobId: draftJob.id, resolution: '1080p' },
+        },
+      });
+      await pool.query(
+        "UPDATE mr_jobs SET completed_at=now()-interval '15 days',updated_at=now()-interval '15 days' WHERE id=$1",
+        [draftJob.id],
+      );
+      await engine.workOnce();
+      const closedExpired = await engine.getJob(wsId, queuedFinal.id);
+      expect(closedExpired?.status).toBe('failed');
+      expect(closedExpired?.attemptCount).toBe(0);
+      expect(closedExpired?.settledMicros).toBe(0);
+      expect(closedExpired?.structuredError?.code).toBe('draft_expired');
+
+      // 10. Delivered Kling 4.5 Preview output whose duration is temporarily unmeasurable retains
+      //     billing_poll_pending = true across polls instead of stranding the hold unsettled.
+      const unmeasuredId = '00000000-0000-4000-8000-000000000460';
+      await pool.query(
+        `INSERT INTO mr_jobs(id,workspace_id,idempotency_key,request_hash,input,route_snapshot,deployment_snapshot,status,delivery_status,reserved_micros,upstream_id,attempt_count,billing_poll_pending,next_poll_at)
+         VALUES($1,$2,'k45-unm-1','hash-unm',$3,$4,$5,'succeeded','available',11070000,'rw-unmeasured',1,true,now()-interval '1 minute')`,
+        [
+          unmeasuredId,
+          wsId,
+          JSON.stringify({
+            modelId: MODEL_ID,
+            routeId: ROUTE_RUNWAY,
+            operation: 'text-to-video',
+            billing: 'managed',
+            input: { prompt: 'Unmeasured clip', resolution: '1080p', duration: 'auto' },
+          }),
+          JSON.stringify(getRoute(ROUTE_RUNWAY).route),
+          JSON.stringify(getRoute(ROUTE_RUNWAY).deployment),
+        ],
+      );
+      await engine.workOnce();
+      const unmeasuredRow = (
+        await pool.query<{ billing_poll_pending: boolean; settled_micros: string | null }>(
+          'SELECT billing_poll_pending, settled_micros FROM mr_jobs WHERE id=$1',
+          [unmeasuredId],
+        )
+      ).rows[0]!;
+      expect(unmeasuredRow.settled_micros).toBeNull();
+      expect(unmeasuredRow.billing_poll_pending).toBe(true);
     } finally {
       await db.close();
     }
@@ -1389,6 +1510,7 @@ describe('Kling 4.5 Preview Playground field compatibility and 1-click draft fin
       routeId: string,
       resolution: '480p' | '1080p',
       operation: Operation = 'text-to-video',
+      draftFinalizable: boolean | null = resolution === '480p' && routeId !== ROUTE_REPLICATE,
     ): Job => {
       const { route } = getRoute(routeId);
       return {
@@ -1400,6 +1522,7 @@ describe('Kling 4.5 Preview Playground field compatibility and 1-click draft fin
         deploymentId: route.deploymentId,
         operation,
         billing: 'managed',
+        ...(draftFinalizable !== null ? { draftFinalizable } : {}),
         input: {
           modelId: MODEL_ID,
           routeId,
@@ -1421,6 +1544,25 @@ describe('Kling 4.5 Preview Playground field compatibility and 1-click draft fin
       expect(isDraftFinalizable(job, undefined, freshNowMs)).toBe(true);
       expect(isSeedanceDraftFinalizable(job, undefined, freshNowMs)).toBe(true);
       expect(isDraftFinalizable(job, undefined, expiredNowMs)).toBe(false);
+      // Missing or false draftFinalizable capability flag (e.g. recovered 480p job without provider_draft_id)
+      // must hide the finalization action and return null from the request builder.
+      expect(
+        isDraftFinalizable(makeJob(routeId, '480p', 'text-to-video', false), undefined, freshNowMs),
+      ).toBe(false);
+      expect(
+        isDraftFinalizable(
+          makeJob(routeId, '480p', 'text-to-video', null),
+          undefined,
+          freshNowMs,
+        ),
+      ).toBe(false);
+      expect(
+        buildDraftFinalizationRequest(
+          makeJob(routeId, '480p', 'text-to-video', false),
+          undefined,
+          freshNowMs,
+        ),
+      ).toBeNull();
       const finalized = buildDraftFinalizationRequest(job, undefined, freshNowMs);
       expect(finalized).toEqual({
         operation: 'text-to-video',

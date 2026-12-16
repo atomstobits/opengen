@@ -237,7 +237,14 @@ export function publishedTariffQuote(
   }
   if (quantity === null) return null;
 
-  const total = Math.ceil(rate.usdMicros * quantity);
+  const rawTotal = Math.ceil(rate.usdMicros * quantity);
+  const RUNWAY_CREDIT_MICROS = 10_000;
+  const total =
+    route.adapter === 'runway' &&
+    route.modelId === 'kling/kling-4.5-preview' &&
+    unit === 'output-second'
+      ? Math.ceil(rawTotal / RUNWAY_CREDIT_MICROS) * RUNWAY_CREDIT_MICROS
+      : rawTotal;
   if (!Number.isSafeInteger(total) || total < 0) return null;
   return {
     routeId: route.id,

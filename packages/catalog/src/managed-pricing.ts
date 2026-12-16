@@ -546,7 +546,7 @@ function klingManagedQuote(
             : `Bounded Runway Kling 4.5 Preview 1080p draft-enhancement reservation (${credits} credits = $${(credits / 100).toFixed(2)} covering up to 45s at 24.6 credits/s, rounded up); settled at actual draft duration.`,
         );
       }
-      const seconds = hasKnownDuration ? Math.min(45, Math.max(3, Math.ceil(rawDraftOut))) : 45;
+      const seconds = hasKnownDuration ? Math.min(45, Math.max(3, Math.round(rawDraftOut))) : 45;
       const totalMicros = 197_000 * seconds;
       return makeEstimate(
         route,
@@ -577,7 +577,7 @@ function klingManagedQuote(
       const rawDelivered = options?.inputMedia?.deliveredOutputDurationSeconds;
       if (typeof rawDelivered === 'number' && Number.isFinite(rawDelivered) && rawDelivered > 0) {
         runwaySeconds = Math.min(45, Math.max(3, rawDelivered));
-        seconds = Math.min(45, Math.max(3, Math.ceil(rawDelivered)));
+        seconds = Math.min(45, Math.max(3, Math.round(rawDelivered)));
       } else {
         seconds = 45;
         runwaySeconds = 45;

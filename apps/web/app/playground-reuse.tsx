@@ -671,6 +671,9 @@ export function isSeedanceDraftFinalizable(
   if (!isSeedance && !isKling45) {
     return false;
   }
+  if (job.draftFinalizable === false || (isKling45 && job.draftFinalizable !== true)) {
+    return false;
+  }
   if (isKling45) {
     const completedRaw = job.updatedAt || job.createdAt;
     const completedMs = completedRaw ? Date.parse(completedRaw) : NaN;
