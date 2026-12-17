@@ -220,8 +220,9 @@ export function PromptDialog({
         <PromptIdeas
           items={items}
           apply={(text) => {
-            apply(text);
+            dialog.current?.close();
             close();
+            apply(text);
           }}
           disable={false}
         />

@@ -265,6 +265,7 @@ export function CopyButton({
   prefix,
   copiedLabel = 'Copied',
   copiedExternal = false,
+  manualCopyLabel,
   disabled,
 }: {
   text: string;
@@ -275,6 +276,7 @@ export function CopyButton({
   prefix?: React.ReactNode;
   copiedLabel?: string;
   copiedExternal?: boolean;
+  manualCopyLabel?: string;
   disabled?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
@@ -289,21 +291,35 @@ export function CopyButton({
       onCopied?.();
       setTimeout(() => setCopied(false), 1800);
     } catch {
+      setCopied(false);
       setFailed(true);
     }
   }
   return (
-    <button
-      type="button"
-      className={className ? `copy-button ${className}` : 'copy-button'}
-      onClick={copy}
-      disabled={disabled}
-      title={failed ? 'Select and copy the text manually' : label}
-    >
-      {prefix}
-      <Icon name={isCopied ? 'check' : 'copy'} size={15} />
-      <span aria-live="polite">{isCopied ? copiedLabel : failed ? 'Select text' : label}</span>
-    </button>
+    <>
+      <button
+        type="button"
+        className={className ? `copy-button ${className}` : 'copy-button'}
+        onClick={copy}
+        disabled={disabled}
+        title={failed ? 'Select and copy the text manually' : label}
+      >
+        {prefix}
+        <Icon name={isCopied ? 'check' : 'copy'} size={15} />
+        <span aria-live="polite">{isCopied ? copiedLabel : failed ? 'Select text' : label}</span>
+      </button>
+      {failed && manualCopyLabel && (
+        <input
+          type="text"
+          aria-label={manualCopyLabel}
+          readOnly
+          autoFocus
+          value={text}
+          onFocus={(event) => event.currentTarget.select()}
+          onClick={(event) => event.currentTarget.select()}
+        />
+      )}
+    </>
   );
 }
 
@@ -1995,7 +2011,11 @@ export function ProviderTable({
                           <span className="route-feature-summary">{route.feature.summary}</span>
                         )}
                         {hasPlaceholderRegion(route.id) ? (
-                          <CopyButton text={route.id} label="Copy route ID" />
+                          <CopyButton
+                            text={route.id}
+                            label="Copy route ID"
+                            manualCopyLabel="Route ID"
+                          />
                         ) : (
                           <code className="route-id" title={route.id}>
                             {route.id}
@@ -2015,7 +2035,11 @@ export function ProviderTable({
                           <span className="route-feature-summary">{route.feature.summary}</span>
                         )}
                         {hasPlaceholderRegion(route.id) ? (
-                          <CopyButton text={route.id} label="Copy route ID" />
+                          <CopyButton
+                            text={route.id}
+                            label="Copy route ID"
+                            manualCopyLabel="Route ID"
+                          />
                         ) : (
                           <code className="route-id" title={route.id}>
                             {route.id}

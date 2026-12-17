@@ -56,11 +56,13 @@ test('operation help is read-only and route savings agree with the estimate', as
   await expect(route).toHaveValue(pin);
   const price = page.getByTestId('playground-cost-pill');
   await expect(price).toContainText(/\d+% off/);
+  await expect(price).toContainText('Estimated hold');
   const discount = (await price.innerText()).match(/\d+% off/)![0]!;
   await page.getByRole('button', { name: 'Compare providers', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Compare providers' });
   await expect(dialog.locator('button[aria-pressed="true"]')).toContainText(discount);
-  await expect(dialog).not.toContainText(/undisclosed|% off vs/i);
+  await expect(dialog).toContainText('Estimated credit hold');
+  await expect(dialog).not.toContainText(/undisclosed|% off vs|spending limit/i);
   await dialog.getByRole('button', { name: /Pika/ }).click();
   await expect(route).not.toHaveValue(pin);
   await expect(page.getByRole('button', { name: 'Compare providers', exact: true })).toContainText(
@@ -84,4 +86,37 @@ test('phone picker switches modalities and hides galleries for operations withou
   await expect(page.locator('[data-operation-help="text-to-speech"]')).toBeVisible();
   await expect(page.getByTestId('playground-signin-cta')).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('prompt dialog returns focus to the prompt and a full preset can be undone', async ({
+  page,
+}) => {
+  await page.goto('/playground');
+  await expect(page.getByTestId('playground-signin-cta')).toBeVisible();
+  const prompt = page.locator('textarea[name="prompt"]');
+  await prompt.fill('Preserve this composition');
+  await page.getByRole('button', { name: 'Prompt ideas', exact: true }).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: /Use prompt from/ })
+    .first()
+    .click();
+  await expect(prompt).toBeFocused();
+  const undo = page.getByRole('button', { name: 'Undo', exact: true });
+  await undo.click();
+  const resolution = page.getByLabel('Resolution', { exact: true });
+  await resolution.selectOption({ index: 0 });
+  const changed = await resolution.inputValue();
+  const example = page
+    .locator('details')
+    .filter({ hasText: 'Ceramic studio coffee pour editorial still' });
+  await example.locator('summary').click();
+  await example.getByRole('button', { name: 'Use this prompt' }).click();
+  await expect(resolution).toHaveValue(changed);
+  await undo.click();
+  await example.getByRole('button', { name: 'Load all example inputs' }).click();
+  await expect(prompt).toHaveValue(/Kyoto ceramics/);
+  await undo.click();
+  await expect(prompt).toHaveValue('Preserve this composition');
+  await expect(resolution).toHaveValue(changed);
 });

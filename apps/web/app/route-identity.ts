@@ -24,7 +24,10 @@ export function formatDisclosedRegion(region: string | null | undefined): string
 }
 
 export function formatRegionList(values: readonly string[]): string {
-  return values.map(formatDisclosedRegion).filter(Boolean).join(', ');
+  const names = values.map(formatDisclosedRegion).filter(Boolean);
+  if (names.length === values.length) return names.join(', ');
+  if (!names.length) return 'Restricted';
+  return `${names.join(', ')} + ${values.length - names.length} more`;
 }
 
 // Hide location placeholders in labels, without changing IDs used for execution or copying.

@@ -108,7 +108,11 @@ export function JobDetailDrawer({ jobId, job, loading, error, onClose }: JobDeta
                   <dt>Route</dt>
                   <dd>
                     {hasPlaceholderRegion(job.routeId) ? (
-                      <CopyButton label="Copy route ID" text={job.routeId} />
+                      <CopyButton
+                        label="Copy route ID"
+                        text={job.routeId}
+                        manualCopyLabel="Route ID"
+                      />
                     ) : (
                       <code>{job.routeId}</code>
                     )}

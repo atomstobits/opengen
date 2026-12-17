@@ -1527,11 +1527,13 @@ export function PlaygroundExample({
   operation,
   onLoad,
   onTryStarterPrompt,
+  disabled,
 }: {
   modelId: string;
   operation: Operation;
   onLoad: (input: GenerateInput['input']) => void;
-  onTryStarterPrompt?: (prompt: string, input: GenerateInput['input']) => void;
+  onTryStarterPrompt?: (prompt: string) => void;
+  disabled?: boolean;
 }) {
   // Only attach media or a verified example label to its original operation.
   const example = playgroundExamples[`${modelId}:${operation}`];
@@ -1542,6 +1544,7 @@ export function PlaygroundExample({
       example={example}
       onLoad={onLoad}
       onTryStarterPrompt={onTryStarterPrompt}
+      disabled={disabled}
     />
   );
 }
@@ -1585,10 +1588,12 @@ function ExampleDisclosure({
   example,
   onLoad,
   onTryStarterPrompt,
+  disabled,
 }: {
   example: PlaygroundExampleEntry;
   onLoad: (input: GenerateInput['input']) => void;
-  onTryStarterPrompt?: (prompt: string, input: GenerateInput['input']) => void;
+  onTryStarterPrompt?: (prompt: string) => void;
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const badge =
@@ -1650,25 +1655,27 @@ function ExampleDisclosure({
             )}
           </p>
           <div className={styles.action}>
-            <button
-              type="button"
-              className="button button-outline"
-              onClick={() => onLoad(structuredClone(example.input))}
-            >
-              Use example in draft
-            </button>
             {promptText && onTryStarterPrompt && (
               <button
                 type="button"
                 className="button button-outline"
-                onClick={() => onTryStarterPrompt(promptText, structuredClone(example.input))}
+                disabled={disabled}
+                onClick={() => onTryStarterPrompt(promptText)}
               >
-                Try starter prompt
+                Use this prompt
               </button>
             )}
+            <button
+              type="button"
+              className="button button-outline"
+              disabled={disabled}
+              onClick={() => onLoad(structuredClone(example.input))}
+            >
+              Load all example inputs
+            </button>
             <p>
-              Replaces your inputs for this operation. You can review the settings before
-              generating.
+              Loading all inputs replaces your settings and references. You can undo this before
+              editing.
             </p>
           </div>
         </div>

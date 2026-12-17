@@ -104,6 +104,7 @@ function operationFacts(model: Model, operation: Operation, route: Route) {
     (required ? inputs : optional).push(operation === 'text-to-speech' ? 'Script' : 'Prompt');
   }
   if (image && seedance && route.adapter === 'runway') inputs.push('Explicit aspect ratio');
+  if (operation === 'reference-to-video' && field('firstFrame')) optional.push('First frame');
   if (field('lastFrame') && image) optional.push('Ending frame');
   if (field('references')) {
     const imageOnly = model.id === 'google/nano-banana-3' && route.adapter !== 'fal';
@@ -293,7 +294,7 @@ export function PlaygroundOperationSelector(props: Props) {
         <div key={op} data-active={op === value}>
           <button
             type="button"
-            aria-label={operationLabels[op]}
+            title={operationLabels[op]}
             aria-pressed={op === value}
             data-operation={op}
             onClick={() => {

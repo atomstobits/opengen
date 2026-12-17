@@ -515,6 +515,9 @@ export function Playground({
     () => readCachedBrowserSession() ?? { authenticated: false },
   );
   const [sessionResolved, setSessionResolved] = useState(() => Boolean(readCachedBrowserSession()));
+  // Only this immutable public seed can survive the first cold session resolution.
+  // Later authority changes always start from defaults before scoped recovery.
+  const welcomeDraft = useRef(startWithExample && !sessionResolved ? draft : null);
   const [byokConnections, setByokConnections] = useState<{
     boundary: string;
     loaded: boolean;
@@ -645,6 +648,8 @@ export function Playground({
         signedOutEdited.current = false;
       }
       wasAuthenticated.current = next.authenticated;
+      const seed = welcomeDraft.current;
+      welcomeDraft.current = null;
       setSessionResolved(true);
       const nextBoundary = JSON.stringify([
         next.authenticated,
@@ -656,14 +661,17 @@ export function Playground({
         live.current.version++;
         resultEpoch.current++;
         setDraft((current) =>
-          initialPlaygroundRequest(
-            model,
-            routes,
-            current.routeId,
-            current.operation,
-            singleRegion(current),
-          ),
+          seed === current && next.authenticated
+            ? seed
+            : initialPlaygroundRequest(
+                model,
+                routes,
+                current.routeId,
+                current.operation,
+                singleRegion(current),
+              ),
         );
+        pendingRouteSwitch.current = null;
         setJob(null);
         setJson('');
         setJsonDirty(false);
@@ -872,7 +880,7 @@ export function Playground({
             : initialRegion &&
               (saved.routeId || singleRegion(saved) !== initialRegion || savedFiltersConflict);
           if (!selectionEdited.current && selectionChanged) {
-            const { routeId: _savedRouteId, maxCostMicros: _savedMaxCost, ...rest } = saved;
+            const { routeId: _savedRouteId, ...rest } = saved;
             const {
               endpointRegions: _savedRegions,
               providerIds: _savedProviders,
@@ -881,11 +889,7 @@ export function Playground({
             } = saved.routing ?? {};
             next = {
               ...rest,
-              ...(initialRouteId
-                ? { routeId: initialRouteId }
-                : _savedMaxCost !== undefined
-                  ? { maxCostMicros: _savedMaxCost }
-                  : {}),
+              ...(initialRouteId ? { routeId: initialRouteId } : {}),
               routing: {
                 ...routing,
                 fallback: false,
@@ -910,7 +914,18 @@ export function Playground({
         : null;
     pendingRouteSwitch.current = null;
     if (switched) {
-      const baseDraft = next ?? activeDraft;
+      // Never relax an explicit cap when restoring a different operation's draft.
+      const restored = next ?? activeDraft;
+      const baseDraft =
+        activeDraft.maxCostMicros === undefined
+          ? restored
+          : {
+              ...restored,
+              maxCostMicros: Math.min(
+                activeDraft.maxCostMicros,
+                restored.maxCostMicros ?? activeDraft.maxCostMicros,
+              ),
+            };
       const switchedRoute = switched.routeId
         ? routes.find((entry) => entry.id === switched.routeId)
         : undefined;
@@ -920,6 +935,7 @@ export function Playground({
       ) {
         const switchedLabel =
           switched.label ?? routeIdentity(catalog, switchedRoute, switched.operation, routes).label;
+        next = baseDraft;
         setPendingSiblingConflict({
           routeId: switchedRoute.id,
           label: switchedLabel,
@@ -929,18 +945,10 @@ export function Playground({
           `Your saved ${names[switched.operation]} draft restricts routing in a way that excludes ${switchedLabel}. Choose whether to switch to ${switchedLabel} or keep your saved routing filters.`,
         );
       } else {
-        const {
-          routeId: _restoredRouteId,
-          maxCostMicros: _restoredMaxCost,
-          ...withoutRoute
-        } = baseDraft;
+        const { routeId: _restoredRouteId, ...withoutRoute } = baseDraft;
         next = {
           ...withoutRoute,
-          ...(switched.routeId
-            ? { routeId: switched.routeId }
-            : _restoredMaxCost !== undefined
-              ? { maxCostMicros: _restoredMaxCost }
-              : {}),
+          ...(switched.routeId ? { routeId: switched.routeId } : {}),
           routing: { ...withoutRoute.routing, fallback: false },
         };
         setNotice(
@@ -1506,14 +1514,11 @@ export function Playground({
     ...(draft.routing?.fallback ? ['Fallback'] : []),
   ].join(' · ');
 
-  function selectProvider(routeId?: string, preserveLimit = false) {
-    const { routeId: _, maxCostMicros: previousCap, ...rest } = draft;
+  function selectProvider(routeId?: string) {
+    const { routeId: _, ...rest } = draft;
     update({
       ...rest,
       ...(routeId ? { routeId } : {}),
-      ...((!routeId || preserveLimit) && previousCap !== undefined
-        ? { maxCostMicros: previousCap }
-        : {}),
       routing: { ...draft.routing, fallback: false },
     });
   }
@@ -1563,15 +1568,10 @@ export function Playground({
       siblingRouteRoutingConflict(model, targetRoute, catalog.deployments, nextDraftBase),
     );
     const willPinRoute = Boolean(!hasRoutingConflict && resolution.routeId);
-    const { maxCostMicros: _keptMaxCost, ...draftWithoutCap } = nextDraftBase;
     update(
       {
-        ...draftWithoutCap,
-        ...(willPinRoute
-          ? { routeId: resolution.routeId }
-          : _keptMaxCost !== undefined
-            ? { maxCostMicros: _keptMaxCost }
-            : {}),
+        ...nextDraftBase,
+        ...(willPinRoute ? { routeId: resolution.routeId } : {}),
         routing: {
           ...nextRouting,
           ...(willPinRoute ? { fallback: false } : {}),
@@ -1717,12 +1717,20 @@ export function Playground({
   const [undo, setUndo] = useState<{
     boundary: string;
     applied: GenerateInput;
-    prompt?: string;
+    previous: GenerateInput;
+    full: boolean;
   } | null>(null);
+  const canUndo = undo?.boundary === boundary && draft === undo.applied;
+  function undoExample() {
+    if (!canUndo || !allowPrompt) return;
+    update(undo.previous);
+    if (undo.full) setControlsRevision((revision) => revision + 1);
+    setUndo(null);
+  }
   function applyPrompt(text: string) {
     if (!allowPrompt || text === draft.input.prompt) return;
     const applied = { ...draft, input: { ...draft.input, prompt: text } };
-    setUndo({ boundary, applied, prompt: draft.input.prompt });
+    setUndo({ boundary, applied, previous: draft, full: false });
     update(applied);
     const field = document.querySelector<HTMLTextAreaElement>(
       '#playground-input-form textarea[name="prompt"]',
@@ -1741,16 +1749,10 @@ export function Playground({
     starterPromptFromExample ||
     assetShortcuts.length > 0 ? (
       <div className={styles.promptFooterStack}>
-        {undo?.boundary === boundary && draft === undo.applied && (
+        {canUndo && !undo.full && (
           <div className={studio.undo}>
             Prompt applied{' '}
-            <button
-              type="button"
-              onClick={() => {
-                update({ ...draft, input: { ...draft.input, prompt: undo.prompt } });
-                setUndo(null);
-              }}
-            >
+            <button type="button" disabled={!allowPrompt} onClick={undoExample}>
               Undo
             </button>
           </div>
@@ -2033,9 +2035,8 @@ export function Playground({
                         setPendingSiblingConflict(null);
                         return;
                       }
-                      const { routeId: _oldRouteId, maxCostMicros: _oldMaxCost, ...rest } = draft;
                       update({
-                        ...rest,
+                        ...draft,
                         routeId: target.id,
                         routing: {
                           ...clearConflictingRoutingFilters(
@@ -2201,7 +2202,7 @@ export function Playground({
                           </div>
                           <p className="fallback-note">
                             {draft.routeId
-                              ? 'Optional cap from JSON. Clear it to use the pinned route rate directly.'
+                              ? 'Your spending cap applies to this pinned route.'
                               : 'Optional ceiling for smart routing and fallback. Workspace and key caps still apply.'}
                           </p>
                         </>
@@ -2236,7 +2237,7 @@ export function Playground({
                           </label>
                           <p className="fallback-note">
                             {draft.routeId
-                              ? 'Optional cap from JSON. Clear it to use the pinned route rate directly.'
+                              ? 'Your spending cap applies to this pinned route.'
                               : 'Optional ceiling for smart routing and fallback. Workspace and key caps still apply.'}
                           </p>
                         </>
@@ -2322,21 +2323,25 @@ export function Playground({
                   <PlaygroundExample
                     modelId={model.id}
                     operation={draft.operation}
+                    disabled={!allowPrompt}
                     onLoad={(input) => {
+                      if (!allowPrompt) return;
                       const { previousJobId: _, ...fresh } = draft;
-                      update({ ...fresh, input });
-                      setJsonDirty(false);
+                      const applied = { ...fresh, input };
+                      setUndo({ boundary, applied, previous: draft, full: true });
+                      update(applied);
                       setControlsRevision((revision) => revision + 1);
-                      setControlsValid(true);
-                      setNotice(
-                        'Example loaded into the draft. Review its settings before generating.',
-                      );
                     }}
-                    onTryStarterPrompt={(prompt) => {
-                      update({ ...draft, input: { ...draft.input, prompt } });
-                      setNotice('Starter prompt loaded. Review settings before generating.');
-                    }}
+                    onTryStarterPrompt={applyPrompt}
                   />
+                  {canUndo && undo.full && (
+                    <div className={studio.undo} role="status">
+                      Example inputs applied{' '}
+                      <button type="button" disabled={!allowPrompt} onClick={undoExample}>
+                        Undo
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2473,7 +2478,7 @@ export function Playground({
                 creditNotice={creditNotice}
                 signInNotice={signInNotice}
                 metrics={routeMetrics}
-                onSelectProvider={(id) => selectProvider(id, true)}
+                onSelectProvider={selectProvider}
                 showResult={showResult || showHistory}
                 onGenerate={() => void submitGeneration()}
               />
@@ -2674,6 +2679,8 @@ export function Playground({
                           );
                         }}
                         onSelectHistoryJob={(selectedJob) => {
+                          resultEpoch.current++;
+                          setResultError('');
                           setJob(selectedJob);
                           setResultView('preview');
                           setResultTab('output');
@@ -2739,7 +2746,10 @@ export function Playground({
                                   )
                                     return;
                                   if (!response.ok) throw new Error(message(body));
-                                  setJob(checkJob(body, context, resultReceipt(job)));
+                                  const cancelled = checkJob(body, context, resultReceipt(job));
+                                  setJob((current) =>
+                                    current?.id === job.id ? cancelled : current,
+                                  );
                                 } catch (cause) {
                                   if (
                                     epoch === resultEpoch.current &&

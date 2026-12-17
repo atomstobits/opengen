@@ -107,7 +107,7 @@ for (const viewport of [
     );
     await expect(example.getByText('Published result', { exact: true })).toHaveCount(0);
     await expect(example.locator('video')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Use example in draft' }).click();
+    await page.getByRole('button', { name: 'Load all example inputs' }).click();
     await expect(page.getByRole('textbox', { name: 'First frame URL', exact: false })).toHaveValue(
       cookbookInput,
     );
@@ -203,7 +203,7 @@ for (const viewport of [
       'src',
       '/playground-examples/billboard-winter.webp',
     );
-    await page.getByRole('button', { name: 'Use example in draft' }).click();
+    await page.getByRole('button', { name: 'Load all example inputs' }).click();
     await expect(page.getByRole('textbox', { name: 'Prompt', exact: true })).toHaveValue(
       'Make it look like a winter evening with snowfall.',
     );
@@ -404,7 +404,7 @@ for (const viewport of [
     await expect(imageExample.locator('summary')).toContainText('Starter example');
     await expect(imageExample.getByRole('img')).toHaveCount(0);
     await expect(imageExample.locator('video')).toHaveCount(0);
-    await imageExample.getByRole('button', { name: 'Use example in draft' }).click();
+    await imageExample.getByRole('button', { name: 'Use this prompt' }).click();
     await expect(prompt).toHaveValue(/travertine plinth/i);
     await expect(generate).toBeEnabled();
     expect(gateway.submissions).toEqual([]);
@@ -431,7 +431,7 @@ for (const viewport of [
       await disclosure.locator('summary').click();
       await expect(disclosure.getByRole('img')).toHaveCount(0);
       await expect(disclosure.locator('video')).toHaveCount(0);
-      await disclosure.getByRole('button', { name: 'Use example in draft' }).click();
+      await disclosure.getByRole('button', { name: 'Use this prompt' }).click();
       await expect(prompt).toHaveValue(target.expectedPrompt);
       await expect(generate).toBeEnabled();
     }

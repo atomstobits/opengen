@@ -61,7 +61,7 @@ export interface PlaygroundCostSummary {
   estimates?: {
     routeId: string;
     price: number | null;
-    limit: number | null;
+    hold: number | null;
     issue: string | null;
   }[];
 }
@@ -195,7 +195,7 @@ export function computePlaygroundCostSummary({
     estimates: (comparisonPlan ?? plan).candidates.map((candidate) => ({
       routeId: candidate.routeId,
       price: candidate.estimatedCostMicros,
-      limit:
+      hold:
         billing === 'byok'
           ? null
           : ((comparisonPlan ?? plan).candidateReservationMicros?.[candidate.routeId] ?? null),
@@ -931,11 +931,11 @@ export function PlaygroundPricing({
       const list = item?.issue ? null : (item?.price ?? null);
       const price =
         promotion && list !== null ? applyWebPromotionDiscountMicros(list, promotion) : list;
-      const limit =
-        promotion && item?.limit != null
-          ? applyWebPromotionDiscountMicros(item.limit, promotion)
-          : item?.limit;
-      return { route, identity, official, target, promotion, price, limit, issue: item?.issue };
+      const hold =
+        promotion && item?.hold != null
+          ? applyWebPromotionDiscountMicros(item.hold, promotion)
+          : item?.hold;
+      return { route, identity, official, target, promotion, price, hold, issue: item?.issue };
     })
     .sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
   const selected = offers.find((item) => item.route.id === resolvedTargetRoute?.id);
@@ -1132,8 +1132,8 @@ export function PlaygroundPricing({
                   </strong>
                 </span>
                 <small>
-                  {selected?.limit != null && selected.limit > discountedEstimatedCostMicros
-                    ? `Limit ${usd(selected.limit)}`
+                  {selected?.hold != null && selected.hold > discountedEstimatedCostMicros
+                    ? `Estimated hold ${usd(selected.hold)}`
                     : 'Estimated cost'}
                 </small>
               </>
@@ -1231,10 +1231,10 @@ export function PlaygroundPricing({
                 {item.issue ? (
                   <small className={studio.full}>{item.issue}</small>
                 ) : (
-                  item.limit != null &&
+                  item.hold != null &&
                   item.price != null &&
-                  item.limit > item.price && (
-                    <small className={studio.full}>Spending limit {usd(item.limit)}</small>
+                  item.hold > item.price && (
+                    <small className={studio.full}>Estimated credit hold {usd(item.hold)}</small>
                   )
                 )}
               </button>

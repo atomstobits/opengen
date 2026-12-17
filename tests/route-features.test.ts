@@ -487,9 +487,10 @@ describe('UI grouping, SSR table markup, and Playground operation switching', ()
     });
     expect(formatRouteLabel(falIdentity)).toBe('fal');
     expect(formatRouteLabel({ label: 'fal', region: ' Undisclosed ' })).toBe('fal');
-    expect(formatRegionList(['undisclosed', 'unknown'])).toBe('');
+    expect(formatRegionList(['undisclosed', 'unknown'])).toBe('Restricted');
+    expect(formatRegionList(['ap-southeast-1', 'eu-central-1'])).toBe('SG, DE');
     expect(formatRegionList(['undisclosed', 'ap-southeast-1', 'unknown', 'eu-central-1'])).toBe(
-      'SG, DE',
+      'SG, DE + 2 more',
     );
     expect(hasPlaceholderRegion(falSeedance.id)).toBe(true);
     expect(hasPlaceholderRegion(falSeedance.deploymentId)).toBe(true);

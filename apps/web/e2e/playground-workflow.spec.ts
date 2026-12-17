@@ -131,12 +131,12 @@ test('API & Agent tab exports the pinned image-to-video request and updates with
   await expect(prioritySelect).toHaveCount(0);
   await expect(
     page.getByRole('spinbutton', { name: 'Maximum spend, USD', exact: true }),
-  ).toHaveCount(0);
+  ).toHaveValue('0.42');
   await page.getByRole('tab', { name: 'MCP & API', exact: true }).click();
   await codeTabs.getByRole('tab', { name: 'Request JSON', exact: true }).click();
   const repinned = JSON.parse(await codeTabs.locator('pre code').innerText()) as GenerateInput;
   expect(repinned.routeId).toBe('alibaba/ap-southeast-1/wan-3.0');
-  expect(repinned.maxCostMicros).toBeUndefined();
+  expect(repinned.maxCostMicros).toBe(420000);
   expect(gateway.submissions).toEqual([]);
 });
 
