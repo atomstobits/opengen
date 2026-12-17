@@ -92,6 +92,50 @@ function makeMetric(
 }
 
 describe('Live Cost & Savings Pill (catalog-derived only)', () => {
+  it('uses the full managed plan hold in the pill and individual holds in the provider dialog', () => {
+    const model = catalog.models.find((m) => m.id === 'bytedance/seedance-2.5-flash')!;
+    const routes = catalog.routes.filter((r) => r.modelId === model.id && r.status !== 'retired');
+    const input = { prompt: 'Morning fog', resolution: '720p', duration: 5, aspectRatio: '16:9' };
+    const draft = {
+      modelId: model.id,
+      operation: 'text-to-video',
+      input,
+      billing: 'managed',
+      routing: { preference: 'cost', fallback: true },
+    } as const;
+    const plan = planGeneration(draft, {
+      executableRouteIds: routes.filter((r) => r.adapter !== null).map((r) => r.id),
+    });
+    const primary = plan.candidateReservationMicros![plan.selectedRouteId!]!;
+    expect(plan.reservationMicros).toBeGreaterThan(primary);
+    const summary = computePlaygroundCostSummary({ catalog, routes, ...draft });
+    expect(summary.reservationMicros).toBe(plan.reservationMicros);
+    expect(summary.estimates?.find((item) => item.routeId === plan.selectedRouteId)?.hold).toBe(
+      primary,
+    );
+    const html = renderToStaticMarkup(
+      createElement(PlaygroundPricing, {
+        catalog,
+        model,
+        routes,
+        draft,
+        job: null,
+        readiness: 'Ready',
+        mobileStatus: 'Ready',
+        busy: false,
+        canGenerate: true,
+        onGenerate: () => {},
+        error: '',
+      }),
+    );
+    expect(html).toContain('Estimated hold $' + plan.reservationMicros! / 1_000_000);
+    expect(html).toContain('Estimated credit hold $' + primary / 1_000_000);
+    expect(
+      computePlaygroundCostSummary({ ...draft, catalog, routes, billing: 'byok' })
+        .reservationMicros,
+    ).toBeNull();
+  });
+
   it('matches planGeneration estimatedCostMicros and computes cross-provider savings percentage', () => {
     const wanRoutes = catalog.routes.filter(
       (route) => route.modelId === 'alibaba/wan-3.0' && route.status !== 'retired',

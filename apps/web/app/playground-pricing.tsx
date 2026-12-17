@@ -49,6 +49,7 @@ export function formatEstimatedCostUsd(micros: number): string {
 }
 
 export interface PlaygroundCostSummary {
+  reservationMicros: number | null;
   estimatedCostMicros: number | null;
   selectedRouteId: string | null;
   selectedProviderId: string | null;
@@ -133,6 +134,7 @@ export function computePlaygroundCostSummary({
 
   if (!plan) {
     return {
+      reservationMicros: null,
       estimatedCostMicros: null,
       selectedRouteId: route?.id ?? null,
       selectedProviderId: null,
@@ -188,6 +190,7 @@ export function computePlaygroundCostSummary({
       : null;
 
   return {
+    reservationMicros: billing === 'byok' ? null : (plan.reservationMicros ?? null),
     estimatedCostMicros,
     selectedRouteId: selectedCandidate?.routeId ?? null,
     selectedProviderId,
@@ -942,6 +945,14 @@ export function PlaygroundPricing({
   const activePromotion = selected?.promotion ?? null;
   const activePromoTarget = selected?.target;
   const discountedEstimatedCostMicros = selected?.price ?? null;
+  // A fallback may need a larger hold and may not qualify for the primary promotion.
+  // Keep the planner's full list-price reservation separate from per-route previews.
+  const fallback = draft.routing?.fallback === true;
+  const holdBeforePromotions = fallback && offers.some((offer) => offer.promotion);
+  const draftHold =
+    fallback || !activePromotion || costSummary.reservationMicros == null
+      ? costSummary.reservationMicros
+      : applyWebPromotionDiscountMicros(costSummary.reservationMicros, activePromotion);
   const highest = Math.max(0, ...offers.map((item) => item.price ?? 0));
   function savings(item: (typeof offers)[number] | undefined) {
     if (!item || item.price === null || item.price <= 0 || item.issue) return null;
@@ -1132,8 +1143,8 @@ export function PlaygroundPricing({
                   </strong>
                 </span>
                 <small>
-                  {selected?.hold != null && selected.hold > discountedEstimatedCostMicros
-                    ? `Estimated hold ${usd(selected.hold)}`
+                  {draftHold != null && draftHold > discountedEstimatedCostMicros
+                    ? `Estimated hold${holdBeforePromotions ? ' before promotions' : ''} ${usd(draftHold)}`
                     : 'Estimated cost'}
                 </small>
               </>
