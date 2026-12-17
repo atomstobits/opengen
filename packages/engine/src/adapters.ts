@@ -56,6 +56,8 @@ export interface AdapterContext {
   attemptStartedAt?: string;
   providerConnectionId?: string | null;
   costEvidenceScope?: AdapterCostScope;
+  /** Distinguishes worker status/billing polls from read-only output URL refreshes. */
+  pollPurpose?: 'worker' | 'refresh';
   /** Stable caller identity for providers that require a privacy-preserving end-user ID. */
   workspaceId?: string;
   /** Engine-verified continuation ID from the same workspace and pinned regional route. */

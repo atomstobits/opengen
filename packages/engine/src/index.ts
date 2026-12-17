@@ -1674,6 +1674,7 @@ export class Engine {
       route: row.route_snapshot,
       deployment: row.deployment_snapshot,
       upstreamId: scope.upstreamId,
+      pollPurpose: 'refresh',
       ...(draftHasVideoInput !== undefined ? { draftHasVideoInput } : {}),
     });
     if (result.status !== 'succeeded') throw new Error('Original output is unavailable.');
@@ -5603,7 +5604,12 @@ export class Engine {
       return refuse();
     if (!audit && !result.costEvidence) return false;
     const evidenceBasis = result.costEvidence?.evidence?.basis;
-    if (!audit && !this.injectedAdapters && evidenceBasis !== 'qualified-actual-usage')
+    if (
+      !audit &&
+      !this.injectedAdapters &&
+      evidenceBasis !== 'qualified-actual-usage' &&
+      evidenceBasis !== 'provider-billed-usd'
+    )
       return false;
     const scope = await this.generationCostScope(row, client, {
       allowMissingUpstreamId:
@@ -7095,7 +7101,7 @@ export class Engine {
       claimAcceptedWorkInTransaction<JobRow>(
         client,
         this.leaseMs,
-        !this.injectedAdapters && hasFeeColumns,
+        !this.injectedAdapters && !this.commercialHooks?.feePolicy && hasFeeColumns,
       ),
     );
     if (accepted) return { row: accepted, isSubmit: false };
@@ -7793,6 +7799,7 @@ export class Engine {
           ...context,
           upstreamId: row.upstream_id,
           attemptStartedAt,
+          pollPurpose: 'worker' as const,
           ...(draftHasVideoInput !== undefined ? { draftHasVideoInput } : {}),
           ...(costEvidenceScope ? { costEvidenceScope } : {}),
         };

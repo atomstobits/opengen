@@ -3253,8 +3253,10 @@ export function buildAtlasCloudPayload(
     const codec = args.outputFormat ?? 'mp3';
     if (!['mp3', 'wav'].includes(codec)) return fail('Atlas Cloud xAI TTS supports mp3 or wav.');
     const voice = (args.voice ?? XAI_TTS_DEFAULT_VOICE).trim().toLowerCase();
-    if (!XAI_TTS_PRESET_VOICES.has(voice) && !/^[a-z0-9]{6,20}$/.test(voice)) {
-      return fail('Unsupported xAI TTS voice_id.');
+    if (!XAI_TTS_PRESET_VOICES.has(voice)) {
+      return fail(
+        'Atlas Cloud xAI TTS supports the universal multilingual preset voices: ara, eve, leo, rex, sal.',
+      );
     }
     if (args.speed !== undefined && (args.speed < 0.5 || args.speed > 2)) {
       return fail('Atlas Cloud xAI TTS speed must be between 0.5 and 2.0.');
@@ -3268,6 +3270,7 @@ export function buildAtlasCloudPayload(
           model: upstream,
           text: args.prompt,
           voice_id: voice,
+          language: 'auto',
           codec,
           ...(args.speed !== undefined ? { speed: args.speed } : {}),
         },

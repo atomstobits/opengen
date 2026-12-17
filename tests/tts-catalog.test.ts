@@ -54,9 +54,12 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
       expect(detail!.routes.length).toBeGreaterThanOrEqual(1);
       for (const route of detail!.routes) {
         const deployment = deploymentsById.get(route.deploymentId)!;
-        expect(route.status).toBe(
-          deployment.id === 'elevenlabs-undisclosed' ? 'live-verified' : 'documented',
-        );
+        const expectedStatus =
+          deployment.id === 'elevenlabs-undisclosed' ||
+          route.id === 'atlascloud-undisclosed/xai-grok-tts'
+            ? 'live-verified'
+            : 'documented';
+        expect(route.status).toBe(expectedStatus);
         expect(route.adapter).toBe(deployment.providerId);
         expect(route.rates).toHaveLength(1);
         expect(route.rates[0]!.unit).toBe('character-1k');

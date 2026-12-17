@@ -72,4 +72,4 @@ Standalone third-party SDK distribution and language-specific framework adapters
 
 ## Are all 312 routes in the catalog live-verified on opengen.dev?
 
-No. OpenGen explicitly distinguishes `live-verified` routes (`45` routes across `14` providers carrying scoped `liveVerification` operation, resolution, duration, and date metadata) from `documented` routes (`267` catalog routes documented from primary provider sources across `11` providers). Always inspect `route.status`, `route.liveVerification`, and `POST /v1/pricing/estimate` (`selectedRouteId`, `candidates[].executable`, and `workspaceEligibility`) before submitting paid traffic on a route.
+No. OpenGen explicitly distinguishes `live-verified` routes (`52` routes across all `15` serving providers carrying scoped `liveVerification` operation, resolution, duration, and date metadata) from `documented` routes (`260` catalog routes documented from primary provider sources across `11` providers). Always inspect `route.status`, `route.liveVerification`, and `POST /v1/pricing/estimate` (`selectedRouteId`, `candidates[].executable`, and `workspaceEligibility`) before submitting paid traffic on a route.
