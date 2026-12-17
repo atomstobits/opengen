@@ -2094,11 +2094,11 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
     expect(seedanceNoUrlPoll.billedCostMicros).toBe(1_304_100);
     expect(seedanceNoUrlPoll.costEvidence?.evidence.basis).toBe('qualified-actual-usage');
 
-    // 3. Confirmed failed/timeout release hold (billedCostMicros: 0), while cancelled stays unresolved (null)
-    for (const [remoteStatus, expectedCost] of [
-      ['failed', 0],
-      ['timeout', 0],
-      ['cancelled', null],
+    // 3. Confirmed failed/timeout release hold with verifiedZeroBill + structuredError (while cancelled stays unresolved, and failed with usage stays fail-closed)
+    for (const [remoteStatus, expectedCost, expectedVerifiedZero] of [
+      ['failed', 0, true],
+      ['timeout', 0, true],
+      ['cancelled', null, undefined],
     ] as const) {
       const statusAdapter = createAtlasCloudAdapter({
         env: { ATLASCLOUD_API_KEY: 'ac-key' },
@@ -2113,7 +2113,34 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
         upstreamId: `pred-${remoteStatus}`,
       });
       expect(polled.billedCostMicros).toBe(expectedCost);
+      expect(polled.verifiedZeroBill).toBe(expectedVerifiedZero);
+      if (remoteStatus !== 'cancelled') {
+        expect(polled.structuredError).toBeDefined();
+      }
     }
+    // Failed response with non-zero usage stays fail-closed (never claims verifiedZeroBill)
+    const failedWithUsageAdapter = createAtlasCloudAdapter({
+      env: { ATLASCLOUD_API_KEY: 'ac-key' },
+      fetch: async () =>
+        jsonResponse({
+          code: 200,
+          data: {
+            id: 'pred-failed-usage',
+            status: 'failed',
+            usage: { completion_tokens: 1_000 },
+          },
+        }),
+    });
+    const failedWithUsagePoll = await failedWithUsageAdapter.poll({
+      ...makeContext('atlascloud-undisclosed/bytedance-seedance-2.5', 'text-to-video', {
+        prompt: 'Sunset',
+        resolution: '720p',
+        duration: 5,
+      }),
+      upstreamId: 'pred-failed-usage',
+    });
+    expect(failedWithUsagePoll.billedCostMicros).toBeNull();
+    expect(failedWithUsagePoll.verifiedZeroBill).toBeUndefined();
   });
 });
 

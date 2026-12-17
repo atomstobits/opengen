@@ -1,7 +1,6 @@
 import { atlasCloudSeedanceTokenRateNano } from '@media-router/catalog';
 import {
   isPublicHttpsAssetUrl,
-  SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
   type AdapterCostEvidence,
@@ -14,7 +13,15 @@ import {
   isAtlasCloudRouteSupported,
   resolveAtlasCloudOutputMeta,
 } from './atlascloud-payloads.js';
-import { providerProgress } from './execution-telemetry.js';
+import { providerFailureError, providerProgress } from './execution-telemetry.js';
+import {
+  classifyHttpRejection,
+  classifyProviderErrorBody,
+  credentialsRejected,
+  hasNonEmptyOrMalformedArray,
+  hasNonZeroUsage,
+  preflightRejected,
+} from './failure-classification.js';
 import { customerTariffFloorMicros } from './opaque-tariff.js';
 import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
 
@@ -141,7 +148,7 @@ export function createAtlasCloudAdapter(
 
   function auth(): Record<string, string> {
     if (!env.ATLASCLOUD_API_KEY) {
-      throw new SubmissionRejected('Configure ATLASCLOUD_API_KEY for Atlas Cloud.');
+      throw credentialsRejected('Configure ATLASCLOUD_API_KEY for Atlas Cloud.');
     }
     return { Authorization: `Bearer ${env.ATLASCLOUD_API_KEY}` };
   }
@@ -172,7 +179,7 @@ export function createAtlasCloudAdapter(
     },
     async submit(context) {
       const built = buildAtlasCloudPayload(context, { requireDraftUpstreamId: true });
-      if (!built.ok) throw new SubmissionRejected(built.error);
+      if (!built.ok) throw preflightRejected(built.error);
 
       const response = await submitProviderJson(
         request,
@@ -185,7 +192,7 @@ export function createAtlasCloudAdapter(
         if (response.code === 408) {
           throw new SubmissionUnknown('Atlas Cloud submission timed out before confirmation.');
         }
-        throw new SubmissionRejected(`Atlas Cloud rejected submission (code ${response.code}).`);
+        throw classifyHttpRejection('Atlas Cloud', response.code, response);
       }
       if (typeof response.code === 'number' && response.code >= 500) {
         throw new SubmissionUnknown('Atlas Cloud submission acceptance could not be confirmed.');
@@ -238,18 +245,43 @@ export function createAtlasCloudAdapter(
           errorCode === 1039 ||
           errorCode === '1039' ||
           /nsfw|moderation|safety|content.?policy/i.test(rawError);
-        // Atlas Cloud documents that failed, timed-out, and moderation-blocked predictions are
-        // unbilled and release balance holds (https://www.atlascloud.ai/docs/billing/refunds).
+        const classified = isPolicy
+          ? {
+              failureCategory: 'policy' as const,
+              structuredError: providerFailureError('policy', {
+                providerCode: 'content_policy_violation',
+              }),
+              error: 'Atlas Cloud blocked this generation under content moderation.',
+            }
+          : status === 'timeout'
+            ? {
+                failureCategory: 'technical' as const,
+                structuredError: providerFailureError('technical', { providerCode: 'timeout' }),
+                error: 'Atlas Cloud prediction timed out.',
+              }
+            : classifyProviderErrorBody({
+                ...(typeof response.code === 'number' && response.code !== 200
+                  ? { code: response.code }
+                  : {}),
+                ...(typeof response.message === 'string' && response.message.trim()
+                  ? { message: response.message }
+                  : {}),
+                ...data,
+              });
+        const hasBillableUsage =
+          hasNonEmptyOrMalformedArray(data.outputs) ||
+          hasNonZeroUsage(data.usage, ['completion_tokens', 'total_tokens', 'output_tokens']) ||
+          hasNonZeroUsage(data, ['completion_tokens', 'total_tokens', 'output_tokens']);
+        // Atlas Cloud documents that failed, timed-out, and moderation-blocked predictions without
+        // delivered outputs or billable usage release balance holds (https://www.atlascloud.ai/docs/billing/refunds).
         return {
           status: 'failed',
-          failureCategory: isPolicy ? 'policy' : status === 'timeout' ? 'technical' : 'unknown',
-          error: isPolicy
-            ? 'Atlas Cloud blocked this generation under content moderation.'
-            : status === 'timeout'
-              ? 'Atlas Cloud prediction timed out.'
-              : 'Atlas Cloud generation failed. Failed predictions release provider holds.',
-          billedCostMicros: 0,
-          supplierCostMicros: 0,
+          failureCategory: classified.failureCategory,
+          structuredError: classified.structuredError,
+          error: classified.error,
+          ...(hasBillableUsage
+            ? { billedCostMicros: null }
+            : { billedCostMicros: 0, supplierCostMicros: 0, verifiedZeroBill: true }),
         };
       }
 
@@ -265,12 +297,19 @@ export function createAtlasCloudAdapter(
         : [];
       const nsfwFlags = Array.isArray(data.has_nsfw_contents) ? data.has_nsfw_contents : [];
       if (rawOutputs.length === 0 && nsfwFlags.some((flag) => flag === true)) {
+        const hasBillableUsage =
+          hasNonZeroUsage(data.usage, ['completion_tokens', 'total_tokens', 'output_tokens']) ||
+          hasNonZeroUsage(data, ['completion_tokens', 'total_tokens', 'output_tokens']);
         return {
           status: 'failed',
           failureCategory: 'policy',
+          structuredError: providerFailureError('policy', {
+            providerCode: 'content_policy_violation',
+          }),
           error: 'Atlas Cloud blocked the output under content moderation.',
-          billedCostMicros: 0,
-          supplierCostMicros: 0,
+          ...(hasBillableUsage
+            ? { billedCostMicros: null }
+            : { billedCostMicros: 0, supplierCostMicros: 0, verifiedZeroBill: true }),
         };
       }
 
