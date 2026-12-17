@@ -245,11 +245,31 @@ function ActivityRecords({
           </div>
         </div>
       )}
-      <div className={styles.tableWrap} aria-busy={loading}>
-        <table className={styles.table}>
+      <div
+        className={`${styles.tableWrap} ${styles.activityTableWrap}`}
+        aria-busy={loading}
+        data-loading={loading ? 'true' : 'false'}
+      >
+        {loading && (
+          <span className={styles.srOnly} role="status" aria-live="polite">
+            Loading activity…
+          </span>
+        )}
+        <table className={`${styles.table} ${styles.activityTable}`}>
           <caption className={styles.srOnly}>
             Private workspace generation history, newest first
           </caption>
+          <colgroup>
+            <col className={onSelectJob ? styles.activityColModel : styles.activityColModelWide} />
+            <col
+              className={onSelectJob ? styles.activityColStatus : styles.activityColStatusWide}
+            />
+            <col className={onSelectJob ? styles.activityColCost : styles.activityColCostWide} />
+            <col
+              className={onSelectJob ? styles.activityColIdentity : styles.activityColIdentityWide}
+            />
+            {onSelectJob && <col className={styles.activityColDetails} />}
+          </colgroup>
           <thead>
             <tr>
               <th>Model &amp; route</th>
@@ -260,16 +280,15 @@ function ActivityRecords({
             </tr>
           </thead>
           <tbody>
-            {items.map((item) => (
-              <ActivityRow key={item.id} item={item} onSelectJob={onSelectJob} />
-            ))}
+            {loading
+              ? [0, 1, 2].map((index) => (
+                  <ActivitySkeletonRow key={index} hasDetails={Boolean(onSelectJob)} />
+                ))
+              : items.map((item) => (
+                  <ActivityRow key={item.id} item={item} onSelectJob={onSelectJob} />
+                ))}
           </tbody>
         </table>
-        {loading && (
-          <p className={styles.empty} role="status">
-            Loading activity…
-          </p>
-        )}
         {!loading && page && !items.length && (
           <div className={styles.empty}>
             <h3>No generations in this view.</h3>
@@ -335,6 +354,43 @@ function ActivityRecords({
         />
       )}
     </section>
+  );
+}
+function ActivitySkeletonRow({ hasDetails }: { hasDetails: boolean }) {
+  return (
+    <tr aria-hidden="true" data-testid="activity-skeleton-row">
+      <td>
+        <div className={styles.activitySkeletonStack}>
+          <span className={styles.activitySkeletonLineLg} />
+          <span className={styles.activitySkeletonLineMd} />
+          <span className={styles.activitySkeletonLineMd} />
+          <span className={styles.activitySkeletonLineSm} />
+        </div>
+      </td>
+      <td>
+        <div className={styles.activitySkeletonStack}>
+          <span className={styles.activitySkeletonPill} />
+          <span className={styles.activitySkeletonLineMd} />
+        </div>
+      </td>
+      <td>
+        <div className={styles.activitySkeletonStack}>
+          <span className={styles.activitySkeletonLineSm} />
+        </div>
+      </td>
+      <td>
+        <div className={styles.activitySkeletonStack}>
+          <span className={styles.activitySkeletonLineMd} />
+          <span className={styles.activitySkeletonLineSm} />
+          <span className={styles.activitySkeletonLineLg} />
+        </div>
+      </td>
+      {hasDetails && (
+        <td>
+          <span className={styles.activitySkeletonLineSm} />
+        </td>
+      )}
+    </tr>
   );
 }
 function ActivityRow({

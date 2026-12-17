@@ -2220,3 +2220,133 @@ test('dashboard search scrolls all models, shows user profile/avatar, consistent
   await page.locator('[data-operation="image-to-video"]').click();
   await expect(opTrigger).toHaveAttribute('data-value', 'image-to-video');
 });
+
+test('cold /app/activity load preserves account-layout, avoids signed-out flash, and stays below CLS 0.05 for populated and empty history', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1512, height: 982 });
+  await page.addInitScript(() => {
+    const target = window as unknown as { __ogCls?: number };
+    target.__ogCls = 0;
+    try {
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries() as Array<
+          PerformanceEntry & { hadRecentInput?: boolean; value?: number }
+        >) {
+          if (!entry.hadRecentInput && typeof entry.value === 'number') {
+            target.__ogCls = (target.__ogCls ?? 0) + entry.value;
+          }
+        }
+      }).observe({ type: 'layout-shift', buffered: true });
+    } catch {
+      // LayoutShift observer unsupported in browser build.
+    }
+  });
+
+  const membershipId = '00000000-0000-4000-8000-000000000201';
+  const workspaceId = 'studio-a';
+  const recoveryScope = createHash('sha256')
+    .update(JSON.stringify([workspaceId, membershipId, [...adminScopes].sort()]))
+    .digest('hex');
+
+  const populatedItems: ActivityItem[] = Array.from({ length: 15 }, (_, index) => ({
+    ...compactActivity(studioJobs['studio-a']!),
+    id: `00000000-0000-4000-8000-00000000${String(1000 + index)}`,
+    modelId: index % 2 === 0 ? 'bytedance/seedance-2.5' : 'alibaba/wan-3.0',
+    routeId:
+      index % 2 === 0
+        ? 'byteplus-modelark-ap-southeast-1/seedance-2.5'
+        : 'alibaba/ap-southeast-1/wan-3.0',
+    deploymentId: index % 2 === 0 ? 'byteplus-modelark-ap-southeast-1' : 'alibaba/ap-southeast-1',
+    createdAt: `2026-12-16T22:${String(40 - index).padStart(2, '0')}:00Z`,
+    updatedAt: `2026-12-16T22:${String(40 - index).padStart(2, '0')}:30Z`,
+  }));
+
+  for (const mode of ['populated', 'empty'] as const) {
+    let releaseSession!: () => void;
+    let releaseActivity!: () => void;
+    const sessionGate = new Promise<void>((resolve) => {
+      releaseSession = resolve;
+    });
+    const activityGate = new Promise<void>((resolve) => {
+      releaseActivity = resolve;
+    });
+    let sessionRequested = false;
+    let activityRequested = false;
+
+    await page.unroute('**/api/**');
+    await page.route('**/api/**', async (route) => {
+      const reqPath = new URL(route.request().url()).pathname;
+      if (reqPath === '/api/session') {
+        sessionRequested = true;
+        await sessionGate;
+        await route.fulfill({
+          json: {
+            authenticated: true,
+            workspaceId,
+            membershipId,
+            recoveryScope,
+            scopes: adminScopes,
+            oidcEnabled: true,
+            canSwitchWorkspace: false,
+            role: 'admin',
+            profile: { email: 'creator@example.com', handle: 'creator' },
+          },
+        });
+        return;
+      }
+      if (reqPath === '/api/balance') {
+        await route.fulfill({ json: { availableMicros: 12_500_000, reservedMicros: 0 } });
+        return;
+      }
+      if (reqPath === '/api/activity') {
+        activityRequested = true;
+        await activityGate;
+        await route.fulfill({
+          json: {
+            workspaceId,
+            items: mode === 'populated' ? populatedItems : [],
+            nextCursor: null,
+          },
+        });
+        return;
+      }
+      await route.fulfill({ json: { data: [] } });
+    });
+
+    await page.goto('/app/activity', { waitUntil: 'domcontentloaded' });
+    await expect.poll(() => sessionRequested).toBe(true);
+
+    // Phase 1: account-layout + activity skeleton stay mounted while /api/session is in flight.
+    await expect(page.getByTestId('activity-loading-skeleton')).toBeVisible();
+    await expect(page.locator('.account-layout')).toBeVisible();
+    await expect(page.locator('.account-sidebar')).toBeVisible();
+    await expect(page.getByText('Welcome to OpenGen.')).toHaveCount(0);
+    await expect(page.getByText('Checking available sign-in…')).toHaveCount(0);
+    const headerBefore = await page.locator('.account-view-header').boundingBox();
+    expect(headerBefore).not.toBeNull();
+
+    // Release /api/session -> Phase 2 activity table skeleton mounts while /api/activity is in flight.
+    releaseSession();
+    await expect.poll(() => activityRequested).toBe(true);
+    await expect(page.getByTestId('activity-skeleton-row')).toHaveCount(3);
+    const headerDuringActivityLoad = await page.locator('.account-view-header').boundingBox();
+    expect(Math.abs((headerDuringActivityLoad?.x ?? 0) - (headerBefore?.x ?? 0))).toBeLessThan(1);
+
+    // Release /api/activity -> final rows or empty state render with near-zero CLS.
+    releaseActivity();
+    if (mode === 'populated') {
+      await expect(page.locator('tbody tr')).toHaveCount(15);
+    } else {
+      await expect(
+        page.getByRole('heading', { name: 'No generations in this view.' }),
+      ).toBeVisible();
+    }
+    const headerAfter = await page.locator('.account-view-header').boundingBox();
+    expect(Math.abs((headerAfter?.x ?? 0) - (headerBefore?.x ?? 0))).toBeLessThan(1);
+
+    await page.waitForTimeout(150);
+    const cls = await page.evaluate(() => (window as unknown as { __ogCls?: number }).__ogCls ?? 0);
+    expect(cls).toBeLessThan(0.05);
+  }
+});

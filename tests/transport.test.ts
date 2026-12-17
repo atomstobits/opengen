@@ -642,6 +642,27 @@ describe('direct OAuth /auth/start/:provider proxy route', () => {
       }),
     ).toBe('198.51.100.77');
 
+    // /auth/login forwards prefetch headers (sec-purpose / purpose) so the backend can reject
+    // speculative prefetches without mutating cookies, while withholding sec-fetch-site / referer.
+    await forward(
+      new Request('https://opengen.example/auth/login?returnTo=%2Fapp%2Fkeys', {
+        method: 'GET',
+        headers: {
+          cookie: 'og_login_intent=signed',
+          'sec-fetch-site': 'same-origin',
+          'sec-purpose': 'prefetch',
+          purpose: 'prefetch',
+          referer: 'https://opengen.example/playground',
+        },
+      }),
+      '/auth/login?returnTo=%2Fapp%2Fkeys',
+    );
+    expect(calls[1]!.url).toBe(`${backend}/auth/login?returnTo=%2Fapp%2Fkeys`);
+    expect(calls[1]!.headers.get('sec-purpose')).toBe('prefetch');
+    expect(calls[1]!.headers.get('purpose')).toBe('prefetch');
+    expect(calls[1]!.headers.has('sec-fetch-site')).toBe(false);
+    expect(calls[1]!.headers.has('referer')).toBe(false);
+
     // Navigation guard headers are not forwarded on unrelated routes.
     await forward(
       new Request('https://opengen.example/v1/session', {
@@ -654,10 +675,10 @@ describe('direct OAuth /auth/start/:provider proxy route', () => {
       }),
       '/v1/session',
     );
-    expect(calls[1]!.headers.has('sec-fetch-site')).toBe(false);
-    expect(calls[1]!.headers.has('sec-purpose')).toBe(false);
-    expect(calls[1]!.headers.has('purpose')).toBe(false);
-    expect(calls[1]!.headers.has('referer')).toBe(false);
+    expect(calls[2]!.headers.has('sec-fetch-site')).toBe(false);
+    expect(calls[2]!.headers.has('sec-purpose')).toBe(false);
+    expect(calls[2]!.headers.has('purpose')).toBe(false);
+    expect(calls[2]!.headers.has('referer')).toBe(false);
   });
 
   it('blocks known automated crawlers on /auth/login and /auth/start/* before forwarding to the backend', async () => {
