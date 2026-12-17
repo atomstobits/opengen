@@ -320,6 +320,7 @@ export function Dashboard({
   const canLoadSummary = hasPrivateDataAuthority && (!appMode || (hashReady && tab === 'start'));
   const canLoadSelectedJob = hasPrivateDataAuthority && (!appMode || (hashReady && isActivityTab));
   const currentData = hasPrivateDataAuthority && loadedWorkspaceId === authority;
+  const summaryLoading = loading || (canLoadSummary && !currentData && !error);
   const currentBalance = currentData ? balance : null;
   const currentRecent = currentData ? recentActivity : [];
   const selectedJob =
@@ -754,7 +755,7 @@ export function Dashboard({
                   hasReadPermission={hasReadPermission}
                   recentActivity={currentRecent}
                   hasMoreActivity={hasMoreActivity}
-                  loading={loading}
+                  loading={summaryLoading}
                 />
               ) : tab === 'team' ? (
                 TeamAdministration ? (

@@ -180,6 +180,10 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(operationsCss).toMatch(/\.activityTable\s*\{[^}]*table-layout:\s*fixed;/s);
 
     // Phase 2: sibling /app/* panels reserve height during async data fetch
+    expect(workspaceTsx).toMatch(
+      /const summaryLoading\s*=\s*loading \|\| \(canLoadSummary && !currentData && !error\);/,
+    );
+    expect(workspaceTsx).toContain('loading={summaryLoading}');
     expect(overviewTsx).toContain('data-testid="overview-recent-loading"');
     expect(overviewTsx).toContain('styles.recentBody');
     expect(apiKeysTsx).toContain('data-testid="keys-panel-loading"');
