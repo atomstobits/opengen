@@ -557,7 +557,8 @@ test('signed-out sign-in CTA passes returnTo and restores the sanitized draft on
   });
 
   const isOss = process.env.OPENGEN_EDITION === 'oss';
-  const targetHref = '/playground?model=openai%2Fgpt-image-2&operation=text-to-image';
+  // Exercise the no-output layout in both the standalone and hosted galleries.
+  const targetHref = '/playground?model=openai%2Fgpt-image-2.5-sunburst&operation=text-to-image';
   const expectedLoginHref = `/auth/login?returnTo=${encodeURIComponent(targetHref)}`;
   await page.goto(targetHref);
   // Signed-out primary CTA replaces the disabled Generate button with an active register/sign-in link.
