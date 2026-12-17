@@ -1,4 +1,5 @@
 import { Readable } from 'node:stream';
+import { outputLimitBytes } from '../packages/engine/src/output-limits.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AbortMultipartUploadCommand,
@@ -620,6 +621,36 @@ it('binds private no-store response policy into each owned read capability', asy
         store.sign(key, 'image/png', 300, { responseContentDisposition: invalid }),
       ).rejects.toMatchObject({ statusCode: 400 });
     }
+  } finally {
+    store.client.destroy();
+  }
+});
+
+it('stores outputs through the output limit without raising the input or reuse limit', async () => {
+  const store = fixtureStore();
+  const jobId = '00000000-0000-4000-8000-000000000001';
+  const write = vi.spyOn(store, 'writeCreateOnly').mockResolvedValue(undefined);
+  const mediaType = 'video/mp4';
+  try {
+    // Views share one backing store. No network transfer or body copy is necessary.
+    const bytes = new Uint8Array(outputLimitBytes + 1);
+    const output = await store.putOutput({
+      jobId,
+      mediaType,
+      bytes: bytes.subarray(0, outputLimitBytes),
+    });
+    await expect(store.putOutput({ jobId, mediaType, bytes })).rejects.toThrow(/oversized/);
+    expect(write).toHaveBeenCalledTimes(1);
+    await expect(
+      store.prepareUpload('fixture', mediaType, maxInputBytes + 1),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    vi.spyOn(store.client, 'send').mockResolvedValueOnce({
+      ContentLength: maxInputBytes + 1,
+      ContentType: mediaType,
+    } as never);
+    await expect(store.readOwnedOutput(jobId, output.storageKey!)).rejects.toThrow(
+      /unsupported size/,
+    );
   } finally {
     store.client.destroy();
   }

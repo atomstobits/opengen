@@ -21,6 +21,7 @@ import {
   maxInputBytes,
   validateInputMedia,
 } from './input-media.js';
+import { outputLimitBytes } from './output-limits.js';
 export { createInputKey } from './input-media.js';
 
 export interface InputObjectFacts {
@@ -300,7 +301,7 @@ export class AssetStore {
       if (
         !Number.isSafeInteger(value.ContentLength) ||
         value.ContentLength! < 1 ||
-        value.ContentLength! > maxInputBytes ||
+        value.ContentLength! > outputLimitBytes ||
         (expectedBytes !== undefined && value.ContentLength !== expectedBytes) ||
         declared !== mediaType
       )
@@ -319,7 +320,7 @@ export class AssetStore {
     mediaType: string;
   }): Promise<OutputAsset> {
     const extension = inputMediaExtension(mediaType);
-    if (!extension || bytes.byteLength > maxInputBytes || !bytes.byteLength)
+    if (!extension || bytes.byteLength > outputLimitBytes || !bytes.byteLength)
       throw new Error('Unsupported or oversized output asset.');
     const key = `outputs/${jobId}/${randomUUID()}.${extension}`;
     await inputDeadline((signal) => this.writeCreateOnly(key, bytes, mediaType, signal));
