@@ -1,57 +1,13 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import type { Catalog, Model, Operation } from '@media-router/contracts';
+import type { Model } from '@media-router/contracts';
 import { ModelIcon } from './brand-icons';
-import { playgroundExamples, type PlaygroundExampleEntry } from './playground-example';
+import type { GalleryExample, promptIdeas } from './example-library';
+import { ExampleMedia, ExampleThumbnail, ExampleDialog } from './gallery-media';
 import { Icon } from './ui';
 import styles from './playground-studio.module.css';
 
-export function exactMedia(modelId: string, operation: Operation) {
-  const item = playgroundExamples[`${modelId}:${operation}`];
-  return item?.result ? item : undefined;
-}
-
-function Media({ example }: { example: PlaygroundExampleEntry }) {
-  const media = example.result!;
-  if (media.kind === 'video')
-    return (
-      <video
-        key={media.src}
-        aria-label={media.description}
-        src={media.src}
-        controls
-        playsInline
-        preload="metadata"
-      />
-    );
-  if (media.kind === 'audio')
-    return (
-      <audio
-        key={media.src}
-        aria-label={media.description}
-        src={media.src}
-        controls
-        preload="metadata"
-      />
-    );
-  return <img src={media.src} alt={media.description} />;
-}
-
-export function promptIdeas(catalog: Catalog, modelId: string, operation: Operation) {
-  return catalog.models.flatMap((model) => {
-    if (
-      model.id === modelId ||
-      !catalog.routes.some(
-        (r) => r.modelId === model.id && r.status !== 'retired' && r.operations.includes(operation),
-      )
-    )
-      return [];
-    const sample = exactMedia(model.id, operation);
-    const text = sample?.input.prompt;
-    return text && sample?.result ? [{ model, text, item: sample.result }] : [];
-  });
-}
 export function PromptIdeas({
   items,
   apply,
@@ -66,7 +22,7 @@ export function PromptIdeas({
   return (
     <div className={styles.ideas}>
       <div>
-        <strong>Use a prompt</strong>
+        <strong>{items[0]?.example.kind === 'audio' ? 'More scripts' : 'More prompts'}</strong>
         <small>Other models</small>
         {items.length > 4 && (
           <button type="button" onClick={() => setAll(!all)} aria-expanded={all}>
@@ -75,20 +31,22 @@ export function PromptIdeas({
         )}
       </div>
       <div className={styles.thumbs}>
-        {items.slice(0, all ? undefined : 4).map(({ model, text, item }) => (
+        {items.slice(0, all ? undefined : 4).map(({ model, text, example }, index) => (
           <button
             type="button"
-            key={model.id}
-            aria-label={'Use prompt from ' + model.name}
-            title={text}
+            key={example.id}
+            aria-label={
+              'Use prompt from ' +
+              model.name +
+              (items.findIndex((row) => row.model.id === model.id) === index
+                ? ''
+                : ' · ' + example.title)
+            }
+            title={example.title}
             disabled={disable}
             onClick={() => apply(text)}
           >
-            {item.kind === 'video' ? (
-              <video src={item.src} preload="metadata" muted playsInline aria-hidden="true" />
-            ) : (
-              <img src={item.src} loading="lazy" alt="" />
-            )}
+            <ExampleThumbnail example={example} />
             <span>
               <ModelIcon modelId={model.id} size={15} />
               <span>{model.name}</span>
@@ -102,24 +60,63 @@ export function PromptIdeas({
 
 export function ExampleGallery({
   example,
+  examples,
+  onSelect,
+  expanded,
+  setExpanded,
   model,
   items,
   apply,
   disabled,
 }: {
-  example: PlaygroundExampleEntry;
+  example: GalleryExample;
+  examples: GalleryExample[];
+  onSelect: (example: GalleryExample) => void;
+  expanded: boolean;
+  setExpanded: (open: boolean) => void;
   model: Model;
   items: ReturnType<typeof promptIdeas>;
   apply: (text: string) => void;
   disabled: boolean;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const stage = useRef<HTMLDivElement>(null);
-  const [expanded, expand] = useState(false);
+  useEffect(() => {
+    if (expanded) stage.current?.querySelector<HTMLMediaElement>('video, audio')?.pause();
+  }, [expanded]);
+  const picker = examples.length > 1 && (
+    <div className={styles.picker} role="group" aria-label={'Examples for ' + model.name}>
+      {examples.map((item) => (
+        <button
+          type="button"
+          key={item.id}
+          aria-pressed={example.id === item.id}
+          aria-label={item.title}
+          title={item.title}
+          onClick={() => onSelect(item)}
+        >
+          <ExampleThumbnail example={item} />
+        </button>
+      ))}
+    </div>
+  );
+  const prompt = example.prompt;
+  const usePrompt = prompt && (
+    <button
+      type="button"
+      className={styles.apply}
+      disabled={disabled}
+      onClick={() => {
+        setExpanded(false);
+        apply(prompt);
+      }}
+    >
+      {example.kind === 'audio' ? 'Use script' : 'Use prompt'} <Icon name="arrow" size={15} />
+    </button>
+  );
   return (
     <div className={styles.gallery} data-testid="playground-gallery">
       <div className={styles.stage} ref={stage}>
-        <Media example={example} />
+        <ExampleMedia example={example} />
         <span className={styles.exampleLabel}>
           <ModelIcon modelId={model.id} size={16} />
           Example · {model.name}
@@ -128,60 +125,30 @@ export function ExampleGallery({
           className={styles.expand}
           aria-label="Expand example"
           type="button"
-          onClick={() => {
-            stage.current?.querySelector('video')?.pause();
-            expand(true);
-            dialog.current?.showModal();
-          }}
+          onClick={() => setExpanded(true)}
         >
           <Icon name="external" />
         </button>
       </div>
+      <div className={styles.caption}>
+        <div>
+          <strong>{example.title}</strong>
+          <small>{example.settings}</small>
+        </div>
+        {usePrompt}
+      </div>
+      {picker}
       <PromptIdeas items={items} apply={apply} disable={disabled} />
-      <dialog
-        ref={dialog}
-        className={styles.modal}
-        aria-label={example.title}
-        onClose={() => expand(false)}
-        onClick={(e) => {
-          if (e.target === dialog.current) dialog.current?.close();
-        }}
-      >
-        <header>
-          <h2>{example.title}</h2>
-          <button type="button" onClick={() => dialog.current?.close()} aria-label="Close example">
-            <Icon name="close" />
-          </button>
-        </header>
-        {expanded && (
-          <div className={styles.body}>
-            <Media example={example} />
-            <p>{example.input.prompt}</p>
-            <p>{example.settings}</p>
-            <small>{example.notes}</small>
-            {example.source && (
-              <p>
-                <a href={example.source.url} target="_blank" rel="noreferrer">
-                  {example.source.label} ↗
-                </a>
-              </p>
-            )}
-            {example.input.prompt && (
-              <button
-                type="button"
-                className="button button-outline"
-                disabled={disabled}
-                onClick={() => {
-                  dialog.current?.close();
-                  apply(example.input.prompt!);
-                }}
-              >
-                Use this prompt
-              </button>
-            )}
-          </div>
-        )}
-      </dialog>
+      {expanded && (
+        <ExampleDialog
+          example={example}
+          modelName={model.name}
+          close={() => setExpanded(false)}
+          picker={picker}
+        >
+          {usePrompt}
+        </ExampleDialog>
+      )}
     </div>
   );
 }

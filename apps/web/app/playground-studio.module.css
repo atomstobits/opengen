@@ -193,11 +193,8 @@
 .stage > video {
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  display: block;
-}
-.stage > video {
   object-fit: contain;
+  display: block;
 }
 .exampleLabel,
 .stage .expand {
@@ -258,6 +255,7 @@
   color: var(--subtle);
 }
 .thumbs button > img,
+.thumbs button > div,
 .thumbs button > video {
   width: 100%;
   aspect-ratio: 1.8;
@@ -655,6 +653,7 @@
     justify-content: center;
   }
   .mobileExample img,
+  .mobileExample > div,
   .mobileExample video {
     width: 100%;
     height: 100%;
@@ -686,5 +685,83 @@
   }
   .modal .thumbs {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.caption {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+  min-width: 0;
+}
+.caption strong {
+  font: 650 19px/1.25 var(--heading);
+  letter-spacing: -0.02em;
+}
+.caption small {
+  display: block;
+  color: var(--subtle);
+  font-size: 13px;
+  margin-top: 4px;
+}
+.apply {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 8px;
+  flex-shrink: 0;
+  color: var(--on-light);
+  background: var(--panel-stat);
+  cursor: pointer;
+  font: 630 14px var(--sans);
+}
+.apply:hover {
+  filter: brightness(1.06);
+}
+.apply:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.picker {
+  display: flex;
+  gap: 9px;
+  margin-top: 12px;
+}
+.picker button {
+  flex: 0 1 104px;
+  background: var(--surface-code);
+  border: 1px solid var(--line);
+  overflow: hidden;
+  aspect-ratio: 1.45;
+  border-radius: 8px;
+  min-width: 0;
+  cursor: pointer;
+  padding: 0;
+}
+.picker button[aria-pressed='true'] {
+  outline: 2px solid var(--panel-stat);
+  outline-offset: 2px;
+}
+.picker button > * {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+@media (max-width: 960px) {
+  .gallery .caption,
+  .gallery > .picker {
+    display: none;
+  }
+  .apply {
+    font-size: 13px;
+    padding: 10px;
+  }
+  .gallery .ideas {
+    margin: 3px 0 20px;
   }
 }

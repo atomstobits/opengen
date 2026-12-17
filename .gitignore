@@ -33,3 +33,6 @@ backups/
 # Standalone CLI release bundles (generated locally; never source assets)
 artifacts/cli/
 *.tgz
+
+# Optional, build-staged example assets
+/apps/web/public/curated-examples/

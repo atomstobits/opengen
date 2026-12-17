@@ -120,3 +120,25 @@ test('prompt dialog returns focus to the prompt and a full preset can be undone'
   await expect(prompt).toHaveValue('Preserve this composition');
   await expect(resolution).toHaveValue(changed);
 });
+
+test('a model page example transfers only its matching prompt and rejects unrelated IDs', async ({
+  page,
+}) => {
+  await page.goto('/google/nano-banana-3#examples');
+  const item = page.locator('#examples article').filter({ hasText: 'astrolabe' }).first();
+  await item.getByRole('button', { name: 'View prompt' }).click();
+  const dialog = page.getByRole('dialog');
+  const text = await dialog.locator('p').innerText();
+  const link = dialog.getByRole('link', { name: 'Try in Playground' });
+  const target = new URL((await link.getAttribute('href'))!, page.url());
+  expect(target.searchParams.has('prompt')).toBe(false);
+  await link.click();
+  await expectPlaygroundModel(page, 'google/nano-banana-3');
+  await expectPlaygroundOperation(page, 'text-to-image');
+  await expect(page.locator('textarea[name="prompt"]')).toHaveValue(text);
+  target.searchParams.set('model', 'openai/gpt-image-2');
+  expect((await page.request.get(target.href)).status()).toBe(404);
+  await page.goto('/elevenlabs/flash-v2.5');
+  await expect(page.locator('#estimate')).toBeVisible();
+  await expect(page.locator('#examples, a[href="#examples"]')).toHaveCount(0);
+});

@@ -5,12 +5,15 @@ import { catalog as defaultCatalog } from '@media-router/catalog/data';
 import { selectModelRoutes } from '@media-router/catalog/route-order';
 import type { Catalog, Operation } from '@media-router/contracts';
 import type { PlaygroundPromptPrefill } from './playground-prefill';
+import type { GalleryExample } from './example-library';
 import { Playground, type PlaygroundDraftTransfer } from './private-playground';
 
 export function PlaygroundApp({
   catalog = defaultCatalog,
   initialModelId,
   initialSample,
+  initialExampleId,
+  extraExamples,
   startWithExample,
   initialRouteId,
   initialOperation,
@@ -19,6 +22,8 @@ export function PlaygroundApp({
 }: {
   catalog?: Catalog;
   initialModelId?: string;
+  initialExampleId?: string;
+  extraExamples?: readonly GalleryExample[];
   initialSample?: PlaygroundPromptPrefill;
   startWithExample?: boolean;
   initialRouteId?: string;
@@ -58,6 +63,8 @@ export function PlaygroundApp({
         routes={routes}
         initialRouteId={selection.routeId}
         initialSample={selection.sample}
+        extraExamples={extraExamples}
+        initialExampleId={selection.modelId === defaultModel.id ? initialExampleId : undefined}
         initialOperation={selection.operation}
         initialRegion={selection.region}
         transferredDraft={transfer}

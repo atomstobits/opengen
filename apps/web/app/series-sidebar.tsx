@@ -11,11 +11,23 @@ function variantAnchorId(modelId: string): string {
   return `variant-${modelId.replaceAll('/', '-')}`;
 }
 
-export function SeriesSidebar({ variants }: { variants: readonly { id: string; name: string }[] }) {
+export function SeriesSidebar({
+  variants,
+  exampleCount,
+}: {
+  exampleCount: number;
+  variants: readonly { id: string; name: string }[];
+}) {
   const { lowest } = useSeriesQuote();
   const validTargets = useMemo(
-    () => ['estimate', ...variants.map((v) => variantAnchorId(v.id)), 'connect', 'about'],
-    [variants],
+    () => [
+      'estimate',
+      ...variants.map((v) => variantAnchorId(v.id)),
+      ...(exampleCount ? ['examples'] : []),
+      'connect',
+      'about',
+    ],
+    [variants, exampleCount],
   );
   const [activeId, setActiveId] = useState('estimate');
   const manualLockUntilRef = useRef<number>(0);
@@ -135,6 +147,7 @@ export function SeriesSidebar({ variants }: { variants: readonly { id: string; n
             {variants.length > 1 ? 'Select a variant to see its providers.' : ''}
           </p>
         )}
+        {exampleCount > 0 && jump('examples', 'Examples', <Icon name="grid" size={16} />)}
         {jump('connect', 'MCP & API', <McpIcon size={16} />)}
         {jump('about', 'About', <Icon name="layers" size={16} />)}
       </nav>

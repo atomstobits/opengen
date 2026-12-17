@@ -30,6 +30,9 @@ import { buildSeriesPricingSummary } from '../../series-pricing-summary';
 import { cheapest, quoteLabel } from '../../series-estimates';
 import { seriesPriceModels } from '../../home-price-data';
 import { SeriesPricing, SeriesHighlights, QuickEstimate } from '../../series-quote';
+import { webEdition } from '@opengen/web-edition';
+import { collectExamples } from '../../example-library';
+import { SeriesExamples } from '../../series-examples';
 import { SeriesSidebar } from '../../series-sidebar';
 import {
   JsonLd,
@@ -162,6 +165,7 @@ export default async function ModelSeriesPage({ params }: Props) {
   );
   const routes = models.flatMap((model) => routesByModel.get(model.id) ?? []);
   const seriesCatalog = sliceCatalogForModels(catalog, models, routes);
+  const examples = collectExamples(seriesCatalog, await webEdition.getGalleryExamples?.());
   const pricingSummary = buildSeriesPricingSummary(series, seriesCatalog);
   const servingProviderIds = [
     ...new Set(
@@ -272,6 +276,11 @@ export default async function ModelSeriesPage({ params }: Props) {
                   {servingProviderIds.length === 1 ? 'provider' : 'providers'}
                 </span>
                 <span>No subscription</span>
+                {examples.length > 0 && (
+                  <a href="#examples">
+                    {examples.length} {examples.length === 1 ? 'example' : 'examples'}
+                  </a>
+                )}
                 <a href={first.source.url} target="_blank" rel="noreferrer">
                   Model source <Icon name="external" size={12} />
                 </a>
@@ -281,7 +290,10 @@ export default async function ModelSeriesPage({ params }: Props) {
             <QuickEstimate />
           </header>
           <div className="series-layout">
-            <SeriesSidebar variants={models.map((model) => ({ id: model.id, name: model.name }))} />
+            <SeriesSidebar
+              exampleCount={examples.length}
+              variants={models.map((model) => ({ id: model.id, name: model.name }))}
+            />
             <div className="series-main">
               <SeriesProviders
                 catalog={seriesCatalog}
@@ -289,6 +301,12 @@ export default async function ModelSeriesPage({ params }: Props) {
                 capabilitiesByModel={capabilitiesByModel}
                 agentPromptByModel={agentPromptByModel}
               />
+              {examples.length > 0 && (
+                <SeriesExamples
+                  examples={examples}
+                  models={models.map(({ id, name }) => ({ id, name }))}
+                />
+              )}
               <SeriesConnectSection
                 key={series.id}
                 variants={connectVariants}
