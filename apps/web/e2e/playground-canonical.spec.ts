@@ -758,6 +758,52 @@ test('phone uploads and pasted images append ordered, named private references',
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
 
+test('operation picker and asset shortcuts protect pending JSON and structured edits', async ({
+  page,
+}) => {
+  await page.route('**/api/session', (route) => route.fulfill({ json: authorizedSession }));
+  await page.route('**/v1/generations', (route) => route.abort());
+  await page.goto(imagePlayground);
+  const picker = page.locator('button[data-operation="image-edit"]');
+  const shortcut = page
+    .getByRole('group', { name: 'Add assets' })
+    .getByRole('button', { name: /Edit/ });
+  const editor = await jsonEditor(page);
+  const pending = '{ "modelId": "openai/gpt-image-2", "input":';
+  await editor.fill(pending);
+  await picker.click();
+  await expectPlaygroundOperation(page, 'text-to-image');
+  await expect(
+    page.getByText('Apply or discard your JSON edits before switching operations.'),
+  ).toBeVisible();
+  await expect(editor).toHaveValue(pending);
+  await page.getByRole('button', { name: 'Form', exact: true }).click();
+  await shortcut.click();
+  await expectPlaygroundOperation(page, 'text-to-image');
+  await page.getByRole('button', { name: 'JSON', exact: true }).click();
+  await expect(editor).toHaveValue(pending);
+  await page.getByRole('button', { name: 'Discard JSON edits' }).click();
+  await page.getByRole('button', { name: 'Form', exact: true }).click();
+  await page
+    .locator('details')
+    .filter({ hasText: 'Additional settings' })
+    .locator('summary')
+    .click();
+  const width = page.getByRole('spinbutton', { name: 'Width (px)', exact: true });
+  await width.fill('1024');
+  for (const action of [shortcut, picker]) {
+    await action.click();
+    await expectPlaygroundOperation(page, 'text-to-image');
+    await expect(
+      page.getByText('Apply or discard the structured field edits before switching operations.'),
+    ).toBeVisible();
+    await expect(width).toHaveValue('1024');
+  }
+  await page.getByRole('button', { name: 'Discard edit', exact: true }).click();
+  await shortcut.click();
+  await expectPlaygroundOperation(page, 'image-edit');
+});
+
 test('members without connections:write can select configured BYOK and pending structured edits survive tab switches', async ({
   page,
 }) => {
