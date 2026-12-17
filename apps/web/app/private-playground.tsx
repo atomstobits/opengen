@@ -1689,7 +1689,16 @@ export function Playground({
     });
   }
 
+  const [blockedOperationChange, setBlockedOperationChange] = useState(false);
+  useEffect(() => {
+    if (!jsonDirty && controlsValid) setBlockedOperationChange(false);
+  }, [jsonDirty, controlsValid]);
   const handleOperationChange = (operation: Operation) => {
+    // Both the operation picker and asset shortcuts replace the current editor.
+    if (jsonDirty || !controlsValid) {
+      setBlockedOperationChange(true);
+      return;
+    }
     const { routeId, ...rest } = draft;
     const { endpointRegions, ...routing } = rest.routing ?? {};
     const available = routes.filter((route) => route.operations.includes(operation));
@@ -2012,6 +2021,13 @@ export function Playground({
         value={draft.operation}
         onChange={handleOperationChange}
       />
+      {blockedOperationChange && (jsonDirty || !controlsValid) && (
+        <p className={styles.incompatibility} role="alert">
+          {jsonDirty
+            ? 'Apply or discard your JSON edits before switching operations.'
+            : 'Apply or discard the structured field edits before switching operations.'}
+        </p>
+      )}
     </div>
   );
   return (
