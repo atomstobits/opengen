@@ -16,7 +16,7 @@ import { detectedMediaType, readPublicAsset, outputLimitBytes } from './output.j
 import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
 import { captureProviderResult, type CaptureProviderOutputs } from './adapter-output.js';
 import { observedGoogleVideoCostMicros } from './google-usage.js';
-import { providerProgress } from './execution-telemetry.js';
+import { providerFailureError, providerProgress } from './execution-telemetry.js';
 import {
   classifyProviderErrorBody,
   configurationRejected,
@@ -272,13 +272,19 @@ export function createGoogleVideoAdapter(
           progress: providerProgress({ providerPhase: 'processing' }),
         };
       const billedCostMicros = observedGoogleVideoCostMicros(body, context.route.upstreamModelId);
-      if (body.status === 'cancelled')
+      if (body.status === 'cancelled') {
+        const classified = classifyProviderErrorBody(body, { provider: 'google' });
+        const structuredError =
+          classified.failureCategory !== 'unknown'
+            ? classified.structuredError
+            : providerFailureError('technical', 'cancelled');
         return {
           status: 'cancelled',
-          error:
-            'Google cancelled the video interaction without delivered media. Billing requires reconciliation.',
+          structuredError,
+          error: structuredError.message,
           billedCostMicros,
         };
+      }
       if (body.status === 'failed') {
         const classified = classifyProviderErrorBody(body, { provider: 'google' });
         return {

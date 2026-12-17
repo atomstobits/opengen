@@ -118,6 +118,55 @@ function collectSignalStrings(body: JsonObject): {
       }
     }
   }
+  if (Array.isArray(body.steps)) {
+    for (const rawStep of body.steps.slice(0, 20)) {
+      if (!rawStep || typeof rawStep !== 'object' || Array.isArray(rawStep)) continue;
+      const step = rawStep as JsonObject;
+      const stepType = typeof step.type === 'string' ? step.type.trim().toLowerCase() : '';
+      // Never inspect user input or thought prose so prompt text cannot skew classification.
+      if (stepType === 'user_input' || stepType === 'thought') continue;
+      if (stepType === 'error') {
+        inspectObject(step);
+      } else {
+        pushCode(step.code);
+        pushCode(step.error_code);
+        pushCode(step.errorCode);
+        pushCode(step.reason);
+        pushCode(step.block_reason);
+        pushCode(step.blockReason);
+        pushCode(step.finish_reason);
+        pushCode(step.finishReason);
+        const stepStatus = typeof step.status === 'string' ? step.status.trim().toLowerCase() : '';
+        if (
+          stepStatus &&
+          stepStatus !== 'completed' &&
+          stepStatus !== 'in_progress' &&
+          stepStatus !== 'ok'
+        ) {
+          pushCode(step.status);
+        }
+      }
+      if (step.error && typeof step.error === 'object' && !Array.isArray(step.error)) {
+        inspectObject(step.error as JsonObject);
+      } else if (typeof step.error === 'string') {
+        pushMessage(step.error);
+      }
+      const safetyRatings = Array.isArray(step.safety_ratings)
+        ? step.safety_ratings
+        : Array.isArray(step.safetyRatings)
+          ? step.safetyRatings
+          : null;
+      if (safetyRatings) {
+        for (const rating of safetyRatings.slice(0, 10)) {
+          if (rating && typeof rating === 'object' && !Array.isArray(rating)) {
+            if ((rating as JsonObject).blocked === true) {
+              pushCode('safety');
+            }
+          }
+        }
+      }
+    }
+  }
 
   return { codes, params, messages, numericCodes };
 }
@@ -239,7 +288,7 @@ const OUTPUT_MODERATION_RE =
   /(?:output[_\s-]?(?:video|image|audio|content)?[_\s-]?(?:sensitive|moderated|blocked|filtered)|safety\.output|content[_\s-]?moderated|nsfw[_\s-]?output|has_nsfw_concepts)/i;
 
 const POLICY_CODE_RE =
-  /(?:content_policy|policy_violation|moderation|safety|nsfw|sensitive_?content|sensitivecontent|datainspection|contentinspection|prohibited_content|blocklist|flagged|harmful|risk_control|image_safety|e005)/i;
+  /(?:content_policy|policy_violation|moderation|safety|nsfw|sensitive_?content|sensitivecontent|datainspection|contentinspection|prohibited_content|blocklist|jailbreak|flagged|harmful|risk_control|image_safety|e005)/i;
 
 const POLICY_MESSAGE_RE =
   /(?:content\s*policy|policy\s*violation|safety\s*(?:system|checker|filter|policy|violation)|nsfw|moderated|sensitive\s*(?:content|information|text|image|video|audio)|violat(?:es|ed|ing)\s+(?:our\s+)?(?:usage|content|safety)\s*polic|prohibited\s*content|risk\s*control|data\s*inspection\s*failed|blocked\s*by\s*(?:safety|moderation|policy)|inappropriate\s*content)/i;
@@ -469,6 +518,39 @@ export function classifyProviderErrorBody(
   }
   if (INTERNAL_CODE_RE.test(combined)) {
     return buildClassified('technical', 'internal_error');
+  }
+
+  // Google Interactions API bare gRPC status codes (e.g. INTERNAL, CANCELLED) that omit
+  // "_ERROR" suffixes or carry generic messages. Check specific gRPC error codes before
+  // generic CANCELLED so a top-level status="cancelled" never shadows a concrete error.code.
+  if (options.provider === 'google') {
+    const upperCodes = new Set(codes.map((rawCode) => rawCode.trim().toUpperCase()));
+    if (upperCodes.has('INTERNAL') || upperCodes.has('ABORTED') || upperCodes.has('DATA_LOSS')) {
+      return buildClassified('technical', 'internal_error');
+    }
+    if (upperCodes.has('DEADLINE_EXCEEDED')) {
+      return buildClassified('technical', 'timeout');
+    }
+    if (upperCodes.has('UNAVAILABLE')) {
+      return buildClassified('technical', 'provider_overloaded');
+    }
+    if (upperCodes.has('RESOURCE_EXHAUSTED')) {
+      if (QUOTA_CODE_RE.test(combined)) {
+        return buildClassified('technical', 'insufficient_quota');
+      }
+      return buildClassified('technical', 'provider_rate_limited');
+    }
+    if (
+      upperCodes.has('INVALID_ARGUMENT') ||
+      upperCodes.has('FAILED_PRECONDITION') ||
+      upperCodes.has('OUT_OF_RANGE')
+    ) {
+      const details = classifyInvalidDetails(combined, field, options.httpStatus);
+      return buildClassified('invalid', details.providerCode, details.field);
+    }
+    if (upperCodes.has('CANCELLED')) {
+      return buildClassified('technical', 'cancelled');
+    }
   }
 
   // Invalid input checks (specific signals or HTTP 400/404/413/415/422).

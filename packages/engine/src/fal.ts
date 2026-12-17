@@ -1633,7 +1633,7 @@ export function createFalAdapter(
       } else if (kling45Op) {
         if (args.draftJobId) {
           if (!context.previousUpstreamId) {
-            throw new SubmissionRejected(
+            throw preflightRejected(
               'Draft finalization requires an owned completed draft job with a provider draft ID.',
             );
           }

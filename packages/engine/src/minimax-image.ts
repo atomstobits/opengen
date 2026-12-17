@@ -282,6 +282,8 @@ export function createMiniMaxImageAdapter(
           'output_tokens',
           'total_tokens',
           'generated_images',
+          'input_tokens_details',
+          'output_tokens_details',
         ]);
         const billedCostMicros =
           observedCost !== null

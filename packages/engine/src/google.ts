@@ -14,6 +14,7 @@ import type { StoreProviderImage } from './openai.js';
 import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
 import { captureProviderResult, type CaptureProviderOutputs } from './adapter-output.js';
 import { observedGoogleImageCostMicros } from './google-usage.js';
+import { providerFailureError } from './execution-telemetry.js';
 import {
   classifyProviderErrorBody,
   configurationRejected,
@@ -344,13 +345,19 @@ export function createGoogleImageAdapter(
       );
       if (body.status === 'in_progress') return { status: 'running' };
       const billedCostMicros = observedGoogleImageCostMicros(body, context.route.upstreamModelId);
-      if (body.status === 'cancelled')
+      if (body.status === 'cancelled') {
+        const classified = classifyProviderErrorBody(body, { provider: 'google' });
+        const structuredError =
+          classified.failureCategory !== 'unknown'
+            ? classified.structuredError
+            : providerFailureError('technical', 'cancelled');
         return {
           status: 'cancelled',
-          error:
-            'Google cancelled this interaction without a delivered image. Billing requires reconciliation.',
+          structuredError,
+          error: structuredError.message,
           billedCostMicros,
         };
+      }
       if (body.status === 'failed') {
         const classified = classifyProviderErrorBody(body, { provider: 'google' });
         return {

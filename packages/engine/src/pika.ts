@@ -836,7 +836,7 @@ export function createPikaAdapter(
         };
       } else if (kling45Op && args.draftJobId) {
         if (!context.previousUpstreamId) {
-          throw new SubmissionRejected(
+          throw preflightRejected(
             'Draft finalization requires an owned completed draft job with a provider draft ID.',
           );
         }
@@ -866,7 +866,7 @@ export function createPikaAdapter(
               };
       } else if (seedanceSpec && args.draftJobId) {
         if (!context.previousUpstreamId)
-          throw new SubmissionRejected(
+          throw preflightRejected(
             'Draft finalization requires an owned completed draft job with a provider draft ID.',
           );
         endpointPath = 'bytedance/seedance-2.5/draft-to-video';

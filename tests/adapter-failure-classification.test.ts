@@ -16,8 +16,13 @@ import {
   type AdapterContext,
   type EngineCommercialHooks,
   type ProviderAdapter,
+  type TerminalFailureObservation,
 } from '@media-router/engine';
 import { normalizeJobError } from '../packages/engine/src/execution-telemetry.js';
+import {
+  observedGoogleImageCostMicros,
+  observedGoogleVideoCostMicros,
+} from '../packages/engine/src/google-usage.js';
 import { privateStorageFixture } from './helpers/private-storage.js';
 import { createBytePlusAdapter } from '../packages/engine/src/byteplus.js';
 import { createBytePlusVideoAdapter } from '../packages/engine/src/byteplus-video.js';
@@ -37,6 +42,7 @@ import { createQwenImageAdapter } from '../packages/engine/src/qwen.js';
 import { createRunwayAdapter } from '../packages/engine/src/runway.js';
 import { createXaiAdapter } from '../packages/engine/src/xai.js';
 import { createAlibabaTtsAdapter } from '../packages/engine/src/alibaba-tts.js';
+import { createElevenLabsAdapter } from '../packages/engine/src/elevenlabs.js';
 import { createFalAdapter } from '../packages/engine/src/fal.js';
 
 const SECRET_SENTINEL = 'sk-live-secret-prompt-do-not-leak-9911';
@@ -738,7 +744,7 @@ describe('Flagship adapters: failure classification, leak-free structuredError, 
       fetch: async () =>
         jsonResponse({
           status: 'FAILED',
-          failureCode: 'SAFETY.INPUT.TEXT',
+          failureCode: 'INPUT_PREPROCESSING.ASSET_DOWNLOAD',
           output: { url: 'https://cdn.example/unexpected.mp4' },
         }),
     }).poll({
@@ -750,9 +756,76 @@ describe('Flagship adapters: failure classification, leak-free structuredError, 
     });
     expect(runwayMalformedOutput).toMatchObject({
       status: 'failed',
-      failureCategory: 'policy',
+      failureCategory: 'invalid',
       billedCostMicros: null,
     });
+    expect(runwayMalformedOutput.verifiedZeroBill).toBeUndefined();
+
+    // MiniMax image error responses carrying nonzero or incomplete token-detail containers MUST stay null.
+    const minimaxImgCtx = routeContext('minimax', 'MiniMax-H3-Image', {
+      operation: 'text-to-image',
+      input: { resolution: '2K', aspectRatio: '1:1' },
+    });
+    const minimaxDetailUsageErr = await createMiniMaxImageAdapter({
+      env: { MINIMAX_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          error: { code: '1000', message: `Internal error ${SECRET_SENTINEL}` },
+          usage: {
+            input_tokens: 0,
+            output_tokens: 0,
+            total_tokens: 0,
+            input_tokens_details: { text_tokens: 50, image_tokens: 0 },
+          },
+        }),
+    }).submit(minimaxImgCtx);
+    expect(minimaxDetailUsageErr.immediateResult).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      billedCostMicros: null,
+    });
+    expect(minimaxDetailUsageErr.immediateResult?.verifiedZeroBill).toBeUndefined();
+    assertNoLeak(minimaxDetailUsageErr);
+
+    const minimaxOutputDetailOnlyErr = await createMiniMaxImageAdapter({
+      env: { MINIMAX_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          error: { code: '1000', message: `Internal error ${SECRET_SENTINEL}` },
+          usage: {
+            output_tokens_details: { image_tokens: 120 },
+          },
+        }),
+    }).submit(minimaxImgCtx);
+    expect(minimaxOutputDetailOnlyErr.immediateResult).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      billedCostMicros: null,
+    });
+    expect(minimaxOutputDetailOnlyErr.immediateResult?.verifiedZeroBill).toBeUndefined();
+    assertNoLeak(minimaxOutputDetailOnlyErr);
+
+    const minimaxConservedZeroErr = await createMiniMaxImageAdapter({
+      env: { MINIMAX_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          error: { code: '1002', message: `Rate limited ${SECRET_SENTINEL}` },
+          usage: {
+            input_tokens: 0,
+            output_tokens: 0,
+            total_tokens: 0,
+            input_tokens_details: { text_tokens: 0, image_tokens: 0 },
+            output_tokens_details: { text_tokens: 0, image_tokens: 0 },
+          },
+        }),
+    }).submit(minimaxImgCtx);
+    expect(minimaxConservedZeroErr.immediateResult).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      billedCostMicros: 0,
+      verifiedZeroBill: true,
+    });
+    assertNoLeak(minimaxConservedZeroErr);
 
     const openaiCtx = routeContext('openai', 'gpt-image-2.5-flare', {
       operation: 'text-to-image',
@@ -964,7 +1037,208 @@ describe('Remaining adapters: failure classification and billing safety', () => 
       billedCostMicros: null,
       structuredError: { code: 'provider_failed', providerCode: 'provider_rate_limited' },
     });
+    expect(vidFailed.verifiedZeroBill).toBeUndefined();
     assertNoLeak(vidFailed);
+
+    // Bare Google gRPC codes (including INTERNAL / CANCELLED with generic messages) and jailbreak
+    for (const [grpcCode, expectedCategory, expectedCode, expectedProviderCode] of [
+      ['INTERNAL', 'technical', 'provider_failed', 'internal_error'],
+      ['ABORTED', 'technical', 'provider_failed', 'internal_error'],
+      ['DEADLINE_EXCEEDED', 'technical', 'provider_failed', 'timeout'],
+      ['UNAVAILABLE', 'technical', 'provider_failed', 'provider_overloaded'],
+      ['RESOURCE_EXHAUSTED', 'technical', 'provider_failed', 'provider_rate_limited'],
+      ['FAILED_PRECONDITION', 'invalid', 'provider_invalid_input', 'invalid_request'],
+      ['INVALID_ARGUMENT', 'invalid', 'provider_invalid_input', 'invalid_request'],
+      ['CANCELLED', 'technical', 'provider_failed', 'cancelled'],
+      ['jailbreak', 'policy', 'provider_policy_rejected', 'content_policy_violation'],
+    ] as const) {
+      const res = await createGoogleVideoAdapter({
+        env: { GEMINI_API_KEY: 'fixture' },
+        storeOutput: dummyStoreOutput,
+        fetch: async () =>
+          jsonResponse({
+            status: 'failed',
+            error: {
+              code: grpcCode,
+              message: `There was a problem processing your request. ${SECRET_SENTINEL}`,
+            },
+          }),
+      }).poll(vidCtx);
+      expect(res).toMatchObject({
+        status: 'failed',
+        failureCategory: expectedCategory,
+        billedCostMicros: null,
+        structuredError: {
+          code: expectedCode,
+          providerCode: expectedProviderCode,
+        },
+      });
+      expect(res.verifiedZeroBill).toBeUndefined();
+      assertNoLeak(res);
+    }
+
+    // body.steps[] inspection: extract model_output finish_reason/safety_ratings while ignoring user_input prose
+    const stepSafetyFail = await createGoogleVideoAdapter({
+      env: { GEMINI_API_KEY: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () =>
+        jsonResponse({
+          status: 'failed',
+          steps: [
+            { type: 'user_input', content: [{ type: 'text', text: `timeout ${SECRET_SENTINEL}` }] },
+            { type: 'model_output', finish_reason: 'SAFETY' },
+          ],
+        }),
+    }).poll(vidCtx);
+    expect(stepSafetyFail).toMatchObject({
+      status: 'failed',
+      failureCategory: 'policy',
+      billedCostMicros: null,
+      structuredError: {
+        code: 'provider_policy_rejected',
+        providerCode: 'content_policy_violation',
+      },
+    });
+    assertNoLeak(stepSafetyFail);
+
+    const stepBlockedRatingFail = await createGoogleVideoAdapter({
+      env: { GEMINI_API_KEY: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () =>
+        jsonResponse({
+          status: 'failed',
+          steps: [{ type: 'model_output', safety_ratings: [{ category: 'HARM', blocked: true }] }],
+        }),
+    }).poll(vidCtx);
+    expect(stepBlockedRatingFail).toMatchObject({
+      status: 'failed',
+      failureCategory: 'policy',
+      structuredError: {
+        code: 'provider_policy_rejected',
+        providerCode: 'content_policy_violation',
+      },
+    });
+
+    // User prompt keywords alone MUST NOT skew classification or leak.
+    const userPromptOnlyFail = await createGoogleVideoAdapter({
+      env: { GEMINI_API_KEY: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () =>
+        jsonResponse({
+          status: 'failed',
+          steps: [
+            {
+              type: 'user_input',
+              content: [{ type: 'text', text: `internal timeout safety ${SECRET_SENTINEL}` }],
+            },
+          ],
+        }),
+    }).poll(vidCtx);
+    expect(userPromptOnlyFail).toMatchObject({
+      status: 'failed',
+      failureCategory: 'unknown',
+      billedCostMicros: null,
+      structuredError: { code: 'provider_outcome_unknown' },
+    });
+    assertNoLeak(userPromptOnlyFail);
+
+    // Cancelled Google interactions return closed-set structuredError (not provider_outcome_unknown)
+    const vidCancelled = await createGoogleVideoAdapter({
+      env: { GEMINI_API_KEY: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () => jsonResponse({ status: 'cancelled' }),
+    }).poll(vidCtx);
+    expect(vidCancelled).toMatchObject({
+      status: 'cancelled',
+      billedCostMicros: null,
+      structuredError: { code: 'provider_failed', providerCode: 'cancelled' },
+    });
+
+    // Specific error.code inside a cancelled interaction is not shadowed by top-level status="cancelled"
+    const vidCancelledInvalid = await createGoogleVideoAdapter({
+      env: { GEMINI_API_KEY: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () =>
+        jsonResponse({
+          status: 'cancelled',
+          error: { code: 'INVALID_ARGUMENT', message: `Unsupported duration ${SECRET_SENTINEL}` },
+        }),
+    }).poll(vidCtx);
+    expect(vidCancelledInvalid).toMatchObject({
+      status: 'cancelled',
+      billedCostMicros: null,
+      structuredError: {
+        code: 'provider_invalid_input',
+        providerCode: 'unsupported_duration',
+        field: 'input.duration',
+      },
+    });
+    assertNoLeak(vidCancelledInvalid);
+
+    // google-usage.ts: omitted/null output_tokens_by_modality with conserved outputTokens === 0 settles cleanly,
+    // while absent usage, malformed modality containers, or non-zero outputTokens without breakdown fail closed.
+    const vidZeroTokenOmittedModality = await createGoogleVideoAdapter({
+      env: { GEMINI_API_KEY: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () =>
+        jsonResponse({
+          status: 'failed',
+          error: { code: 'INTERNAL', message: SECRET_SENTINEL },
+          usage: {
+            total_tokens: 0,
+            total_input_tokens: 0,
+            total_output_tokens: 0,
+          },
+        }),
+    }).poll(vidCtx);
+    expect(vidZeroTokenOmittedModality).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      billedCostMicros: 0,
+      verifiedZeroBill: true,
+      structuredError: { code: 'provider_failed', providerCode: 'internal_error' },
+    });
+    assertNoLeak(vidZeroTokenOmittedModality);
+
+    expect(
+      observedGoogleVideoCostMicros(
+        {
+          usage: {
+            total_tokens: 150,
+            total_input_tokens: 100,
+            total_output_tokens: 0,
+            total_thought_tokens: 50,
+            output_tokens_by_modality: null,
+          },
+        },
+        'gemini-omni-1.2-flash',
+      ),
+    ).toBe(600);
+    expect(
+      observedGoogleVideoCostMicros(
+        {
+          usage: {
+            total_tokens: 0,
+            total_input_tokens: 0,
+            total_output_tokens: 0,
+            output_tokens_by_modality: 'malformed',
+          },
+        },
+        'gemini-omni-1.2-flash',
+      ),
+    ).toBeNull();
+    expect(
+      observedGoogleImageCostMicros(
+        {
+          usage: {
+            total_tokens: 100,
+            total_input_tokens: 0,
+            total_output_tokens: 100,
+          },
+        },
+        'gemini-nano-banana-3',
+      ),
+    ).toBeNull();
   });
 
   it('minimax video, image, and tts classify MiniMax numeric error codes with zero-bill safety', async () => {
@@ -1108,7 +1382,7 @@ describe('Remaining adapters: failure classification and billing safety', () => 
     });
   });
 
-  it('runway classifies failureCode and proves $0 only on pre-compute INPUT_PREPROCESSING / SAFETY.INPUT failures', async () => {
+  it('runway classifies failureCode and proves $0 only on non-safety pre-compute INPUT_PREPROCESSING failures', async () => {
     const ctx = {
       ...routeContext('runway', 'kling_4', {
         operation: 'text-to-video',
@@ -1130,12 +1404,38 @@ describe('Remaining adapters: failure classification and billing safety', () => 
       status: 'failed',
       failureCategory: 'invalid',
       billedCostMicros: 0,
+      verifiedZeroBill: true,
       structuredError: {
         code: 'provider_invalid_input',
         providerCode: 'media_download_failed',
       },
     });
     assertNoLeak(preComputeInput);
+
+    // Runway documents SAFETY.INPUT.* and INPUT_PREPROCESSING.SAFETY.* as non-refundable;
+    // keep billedCostMicros: null (no verifiedZeroBill) so OpenGen never under-bills.
+    for (const safetyCode of ['SAFETY.INPUT.TEXT', 'INPUT_PREPROCESSING.SAFETY.TEXT'] as const) {
+      const inputSafety = await createRunwayAdapter({
+        env: { RUNWAYML_API_SECRET: 'fixture' },
+        fetch: async () =>
+          jsonResponse({
+            status: 'FAILED',
+            failureCode: safetyCode,
+            failure: SECRET_SENTINEL,
+          }),
+      }).poll(ctx);
+      expect(inputSafety).toMatchObject({
+        status: 'failed',
+        failureCategory: 'policy',
+        billedCostMicros: null,
+        structuredError: {
+          code: 'provider_policy_rejected',
+          providerCode: 'content_policy_violation',
+        },
+      });
+      expect(inputSafety.verifiedZeroBill).toBeUndefined();
+      assertNoLeak(inputSafety);
+    }
 
     const outputSafety = await createRunwayAdapter({
       env: { RUNWAYML_API_SECRET: 'fixture' },
@@ -1155,6 +1455,7 @@ describe('Remaining adapters: failure classification and billing safety', () => 
         providerCode: 'output_moderated',
       },
     });
+    expect(outputSafety.verifiedZeroBill).toBeUndefined();
     assertNoLeak(outputSafety);
   });
 
@@ -1297,6 +1598,89 @@ describe('Remaining adapters: failure classification and billing safety', () => 
       failureCategory: 'invalid',
       providerCode: 'unsupported_media_format',
       field: 'input.outputFormat',
+      verifiedZeroBill: true,
+    });
+
+    // Kling 4.5 Preview draft finalization without previousUpstreamId must throw classified verifiedZeroBill.
+    const badKling45Draft = routeContext('fal', 'kling/v4.5-preview/text-to-video', {
+      operation: 'text-to-video',
+      input: {
+        prompt: 'A quiet paper boat.',
+        draftJobId: '00000000-0000-4000-8000-000000000077',
+        resolution: '1080p',
+        duration: undefined,
+        aspectRatio: undefined,
+      },
+    });
+    const badKling45DraftErr = await createFalAdapter({
+      env: { FAL_KEY: 'fal-key' },
+      fetch: async () => {
+        throw new Error('should not fetch before draft validation');
+      },
+    })
+      .submit(badKling45Draft)
+      .catch((e) => e);
+    expect(badKling45DraftErr).toBeInstanceOf(SubmissionRejected);
+    expect(badKling45DraftErr.message).toContain('provider draft ID');
+    expect(badKling45DraftErr).toMatchObject({
+      failureCategory: 'invalid',
+      providerCode: 'invalid_request',
+      field: 'input.draft',
+      verifiedZeroBill: true,
+    });
+  });
+
+  it('elevenlabs classifies preflight, missing credentials, and missing output store with verifiedZeroBill=true', async () => {
+    const validCtx = routeContext('elevenlabs', 'eleven_v4', {
+      operation: 'text-to-speech',
+      input: { prompt: 'Hello from ElevenLabs.', voice: 'Rachel' },
+    });
+    const badVoiceCtx = routeContext('elevenlabs', 'eleven_v4', {
+      operation: 'text-to-speech',
+      input: { prompt: 'Hello from ElevenLabs.', voice: 'not-a-real-voice' },
+    });
+    const noFetch = async () => {
+      throw new Error('should not invoke upstream HTTP before preflight/config validation');
+    };
+
+    const voiceErr = await createElevenLabsAdapter({
+      env: { ELEVENLABS_API_KEY: 'xi-key' },
+      storeOutput: dummyStoreOutput,
+      fetch: noFetch,
+    })
+      .submit(badVoiceCtx)
+      .catch((e) => e);
+    expect(voiceErr).toBeInstanceOf(SubmissionRejected);
+    expect(voiceErr).toMatchObject({
+      failureCategory: 'invalid',
+      providerCode: 'unsupported_voice',
+      field: 'input.voice',
+      verifiedZeroBill: true,
+    });
+
+    const missingKeyErr = await createElevenLabsAdapter({
+      env: {},
+      storeOutput: dummyStoreOutput,
+      fetch: noFetch,
+    })
+      .submit(validCtx)
+      .catch((e) => e);
+    expect(missingKeyErr).toBeInstanceOf(SubmissionRejected);
+    expect(missingKeyErr).toMatchObject({
+      failureCategory: 'technical',
+      providerCode: 'authentication_error',
+      verifiedZeroBill: true,
+    });
+
+    const missingStoreErr = await createElevenLabsAdapter({
+      env: { ELEVENLABS_API_KEY: 'xi-key' },
+      fetch: noFetch,
+    })
+      .submit(validCtx)
+      .catch((e) => e);
+    expect(missingStoreErr).toBeInstanceOf(SubmissionRejected);
+    expect(missingStoreErr).toMatchObject({
+      failureCategory: 'technical',
       verifiedZeroBill: true,
     });
   });
@@ -2408,6 +2792,159 @@ describe('Engine integration: SubmissionRejected structuredError, verifiedZeroBi
         availableMicros: openingMicros - unverifiedJob.reservedMicros,
         reservedMicros: unverifiedJob.reservedMicros,
       });
+    } finally {
+      await engine.close();
+      await pg.close();
+    }
+  }, 30_000);
+
+  it('emits leak-free closed-set onTerminalFailure observations once per transition without disrupting settlement', async () => {
+    const pg = new PGlite();
+    const pool = createSerializedPglitePool(pg);
+    const storage = privateStorageFixture();
+    const observations: TerminalFailureObservation[] = [];
+    let shouldThrow = false;
+    let pollMode: 'internal_no_usage' | 'internal_zero_usage' = 'internal_no_usage';
+
+    const googleRoute = catalog.routes.find(
+      (r) => r.id === 'google-undisclosed/google-gemini-omni-1.2-flash',
+    )!;
+    const googleAdapter = createGoogleVideoAdapter({
+      env: { GEMINI_API_KEY: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async (input) => {
+        const url = String(input);
+        if (url.endsWith('/v1beta/interactions')) {
+          return jsonResponse({ id: `int-${pollMode}`, status: 'in_progress' });
+        }
+        if (pollMode === 'internal_no_usage') {
+          return jsonResponse({
+            id: 'int-internal_no_usage',
+            status: 'failed',
+            error: {
+              code: 'INTERNAL',
+              message: `There was a problem processing your request. ${SECRET_SENTINEL}`,
+            },
+          });
+        }
+        return jsonResponse({
+          id: 'int-internal_zero_usage',
+          status: 'failed',
+          error: {
+            code: 'INTERNAL',
+            message: `There was a problem processing your request. ${SECRET_SENTINEL}`,
+          },
+          usage: {
+            total_tokens: 0,
+            total_input_tokens: 0,
+            total_output_tokens: 0,
+          },
+        });
+      },
+    });
+
+    const engine = createEngine({
+      databaseUrl: 'postgres://pglite/test',
+      pool,
+      vaultKey: 'ab'.repeat(32),
+      storage,
+      adapters: [googleAdapter],
+      pollIntervalMs: 0,
+      onTerminalFailure: (obs) => {
+        observations.push(obs);
+        if (shouldThrow) throw new Error('observer failure must be isolated');
+      },
+    });
+
+    try {
+      await engine.initialize();
+      const ws = `ws-obs-${randomUUID()}`;
+      await engine.ensureWorkspace(ws, 10_000_000);
+
+      // 1. Unsettled Google INTERNAL failure (absent usage -> reserved credit held, settled=false, hasCostEvidence=false)
+      pollMode = 'internal_no_usage';
+      const heldJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'obs-google-held',
+        input: {
+          modelId: 'google/gemini-omni-1.2-flash',
+          operation: 'text-to-video',
+          routeId: googleRoute.id,
+          input: {
+            prompt: `Secret prompt ${SECRET_SENTINEL}`,
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: '16:9',
+          },
+        },
+      });
+      await engine.workOnce(); // submit -> running
+      await engine.workOnce(); // poll -> failed (INTERNAL, no usage)
+      expect(observations).toHaveLength(1);
+      expect(observations[0]).toEqual({
+        jobId: heldJob.id,
+        routeId: googleRoute.id,
+        adapter: 'google',
+        status: 'failed',
+        failureCategory: 'technical',
+        errorCode: 'provider_failed',
+        providerCode: 'internal_error',
+        settled: false,
+        hasCostEvidence: false,
+        billingPollPending: false,
+      });
+      assertNoLeak(observations[0]);
+
+      // Idempotent replay on already-terminal job MUST NOT re-emit onTerminalFailure.
+      await engine.applyProviderResult(ws, heldJob.id, {
+        status: 'failed',
+        failureCategory: 'technical',
+        billedCostMicros: null,
+      });
+      expect(observations).toHaveLength(1);
+
+      // 2. Zero-token Google INTERNAL failure with throwing observer -> settles cleanly at $0 & emits settled=true
+      pollMode = 'internal_zero_usage';
+      shouldThrow = true;
+      const settledJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'obs-google-zero',
+        input: {
+          modelId: 'google/gemini-omni-1.2-flash',
+          operation: 'text-to-video',
+          routeId: googleRoute.id,
+          input: {
+            prompt: `Another prompt ${SECRET_SENTINEL}`,
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: '16:9',
+          },
+        },
+      });
+      await engine.workOnce(); // submit -> running
+      await engine.workOnce(); // poll -> failed (INTERNAL, zero usage -> settled at 0 despite throwing observer)
+      expect(await engine.getJob(ws, settledJob.id)).toMatchObject({
+        status: 'failed',
+        settledMicros: 0,
+        structuredError: {
+          code: 'provider_failed',
+          providerCode: 'internal_error',
+        },
+      });
+      expect(observations).toHaveLength(2);
+      expect(observations[1]).toEqual({
+        jobId: settledJob.id,
+        routeId: googleRoute.id,
+        adapter: 'google',
+        status: 'failed',
+        failureCategory: 'technical',
+        errorCode: 'provider_failed',
+        providerCode: 'internal_error',
+        settled: true,
+        hasCostEvidence: true,
+        billingPollPending: false,
+      });
+      assertNoLeak(observations[1]);
     } finally {
       await engine.close();
       await pg.close();

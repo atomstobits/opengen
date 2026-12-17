@@ -260,6 +260,8 @@ const technicalProviderCodeMessages: Record<string, string> = {
   invalid_api_key: 'The provider rejected authentication for this route connection.',
   internal_error: 'The provider reported an internal execution error.',
   INTERNAL_ERROR: 'The provider reported an internal execution error.',
+  cancelled: 'The provider cancelled this execution before returning a completed output.',
+  CANCELLED: 'The provider cancelled this execution before returning a completed output.',
   asset_ingestion_failed:
     'The provider failed to ingest temporary input media assets before generation started.',
 };

@@ -51,6 +51,7 @@ import {
   normalizeJobProgress,
   normalizeJobTimings,
   gatewayJobTimings,
+  type JobErrorCode,
 } from './execution-telemetry.js';
 import { AssetError, OwnedAssetService, type InputManifestEntry } from './owned-assets.js';
 import {
@@ -463,6 +464,24 @@ export interface EngineCommercialHooks {
   promotions?: EnginePromotionHooks;
 }
 
+/**
+ * Leak-free, strictly closed-set observation emitted after a generation job commits a
+ * transition to terminal `failed` or `cancelled`. Contains zero prompts, credentials,
+ * URLs, or raw upstream provider strings.
+ */
+export interface TerminalFailureObservation {
+  readonly jobId: string;
+  readonly routeId: string;
+  readonly adapter: string | null;
+  readonly status: 'failed' | 'cancelled';
+  readonly failureCategory: 'technical' | 'policy' | 'invalid' | 'unknown' | null;
+  readonly errorCode: JobErrorCode | null;
+  readonly providerCode: string | null;
+  readonly settled: boolean;
+  readonly hasCostEvidence: boolean;
+  readonly billingPollPending: boolean;
+}
+
 export interface EngineOptions {
   databaseUrl: string;
   /** Optional pre-constructed PostgreSQL pool (e.g. for isolated PGlite harnesses). */
@@ -514,6 +533,8 @@ export interface EngineOptions {
   webhookKeyRing?: WebhookKeyRing;
   webhookResolve?: PublicResolver;
   webhookSend?: WebhookSender;
+  /** Optional leak-free observer invoked after a job commits a terminal `failed` or `cancelled` state. */
+  onTerminalFailure?: (observation: TerminalFailureObservation) => void;
   execution?: {
     workspaceMaxActive?: number;
     workspaceMaxQueued?: number;
@@ -579,6 +600,8 @@ interface NormalizedProviderAssetEntry {
 interface JobRow {
   fee_admission?: EngineFeeAdmission | null;
   fee_settlement?: GenerationFeeSettlement | null;
+  fee_cost_evidence?: unknown;
+  failure_category?: 'technical' | 'policy' | 'invalid' | 'unknown' | null;
   billing_poll_pending: boolean;
   lease_until: Date | null;
   attribution: Job['attribution'];
@@ -967,6 +990,7 @@ export class Engine {
   private readonly deferredBillingFallbackMs: number;
   private readonly publicOrigin: string | null;
   private readonly hostedBillingEnabled: boolean;
+  private readonly onTerminalFailure?: EngineOptions['onTerminalFailure'];
   private readonly execution: NonNullable<EngineOptions['execution']>;
   /** Process-local cadence only; durable work identity remains in PostgreSQL. */
   private workerTurn = 0;
@@ -1049,6 +1073,7 @@ export class Engine {
       options.publicUrl ?? process.env.OPENGEN_PUBLIC_URL,
     );
     this.hostedBillingEnabled = options.hostedBillingEnabled ?? Boolean(options.commercialHooks);
+    this.onTerminalFailure = options.onTerminalFailure;
     this.mcpOAuth = new McpOAuthStore(this.pool, this.accounts, {
       issuer: options.publicUrl ?? process.env.OPENGEN_PUBLIC_URL ?? 'http://localhost:4320',
     });
@@ -1202,6 +1227,40 @@ export class Engine {
           'Invalid dispatch capacity configuration.',
           503,
         );
+  }
+
+  private buildTerminalFailureObservation(
+    row: JobRow,
+    status: 'failed' | 'cancelled',
+    hasProviderCostEvidence: boolean,
+  ): TerminalFailureObservation {
+    const structured = normalizeJobError(row.execution_error);
+    const derivedCategory =
+      structured?.category === 'invalid_input' ? 'invalid' : (structured?.category ?? 'unknown');
+    return {
+      jobId: row.id,
+      routeId: row.route_snapshot.id,
+      adapter: row.route_snapshot.adapter ?? null,
+      status,
+      failureCategory: status === 'failed' ? (row.failure_category ?? derivedCategory) : null,
+      errorCode: structured?.code ?? null,
+      providerCode: structured?.providerCode ?? null,
+      settled: row.settled_micros !== undefined && row.settled_micros !== null,
+      hasCostEvidence:
+        hasProviderCostEvidence ||
+        (row.fee_cost_evidence !== undefined && row.fee_cost_evidence !== null) ||
+        (row.upstream_cost_micros !== undefined && row.upstream_cost_micros !== null),
+      billingPollPending: Boolean(row.billing_poll_pending),
+    };
+  }
+
+  private emitTerminalFailure(observation: TerminalFailureObservation | null): void {
+    if (!observation || !this.onTerminalFailure) return;
+    try {
+      this.onTerminalFailure(observation);
+    } catch {
+      // Non-critical failure observability must never disrupt job persistence or worker loops.
+    }
   }
 
   private resolvePollDelayMs(attemptStartedAtMs?: number | null): number {
@@ -5542,7 +5601,8 @@ export class Engine {
       (result.billedCostMicros === undefined || result.billedCostMicros === null)
         ? await this.attemptDeferredBillingIntent(existing)
         : 'disabled';
-    return this.transaction(async (client) => {
+    let terminalFailureObservation: TerminalFailureObservation | null = null;
+    const committed = await this.transaction(async (client) => {
       await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [workspaceId]);
       const { rows } = await client.query<JobRow>(
         'SELECT * FROM mr_jobs WHERE workspace_id=$1 AND id=$2 FOR UPDATE',
@@ -6160,9 +6220,18 @@ export class Engine {
             finalDeliveryStatus,
           );
         }
+        if (status === 'failed' || status === 'cancelled') {
+          terminalFailureObservation = this.buildTerminalFailureObservation(
+            updated.rows[0]!,
+            status,
+            Boolean(result.costEvidence),
+          );
+        }
       }
       return job(updated.rows[0]!);
-    }).then((value) => this.withFreshAssets(value));
+    });
+    this.emitTerminalFailure(terminalFailureObservation);
+    return this.withFreshAssets(committed);
   }
 
   private async cleanupReconciledProviderAssets(workspaceId: string, id: string): Promise<void> {
@@ -6675,7 +6744,8 @@ export class Engine {
    * provider attempt. A permanently unavailable input cannot defeat expiry. */
   private async expireBeforePreparation(candidate: JobRow): Promise<boolean> {
     if (!candidate.queue_start_deadline_at) return false;
-    return this.transaction(async (client) => {
+    let terminalFailureObservation: TerminalFailureObservation | null = null;
+    const expired = await this.transaction(async (client) => {
       await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [
         candidate.workspace_id,
       ]);
@@ -6709,8 +6779,8 @@ export class Engine {
       if (!(await expireQueuedDispatchInTransaction(client, identity))) return false;
       await this.settleNeverDispatched(client, row, true);
       const error = jobError('start_deadline_exceeded');
-      await client.query(
-        "UPDATE mr_jobs SET status='failed',delivery_status='failed',error=$2,execution_error=$3,execution_progress=$4,lease_until=NULL,completed_at=now(),updated_at=now() WHERE id=$1",
+      const updated = await client.query<JobRow>(
+        "UPDATE mr_jobs SET status='failed',delivery_status='failed',error=$2,execution_error=$3,execution_progress=$4,lease_until=NULL,completed_at=now(),updated_at=now() WHERE id=$1 RETURNING *",
         [
           row.id,
           error.message,
@@ -6725,14 +6795,22 @@ export class Engine {
       );
       await this.ownedAssets?.releaseJobPins(client, row.workspace_id, row.id);
       await this.emitJobTerminalInTransaction(client, row, 'failed', 'failed');
+      terminalFailureObservation = this.buildTerminalFailureObservation(
+        updated.rows[0]!,
+        'failed',
+        false,
+      );
       return true;
     });
+    this.emitTerminalFailure(terminalFailureObservation);
+    return expired;
   }
 
   /** Close a queued Kling 4.5 Preview finalization whose source draft expired before submission
    * without creating a provider attempt or looping in preparation retries. */
   private async closeExpiredDraftBeforePreparation(candidate: JobRow): Promise<boolean> {
-    return this.transaction(async (client) => {
+    let terminalFailureObservation: TerminalFailureObservation | null = null;
+    const closed = await this.transaction(async (client) => {
       await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [
         candidate.workspace_id,
       ]);
@@ -6766,8 +6844,8 @@ export class Engine {
       if (!(await cancelQueuedDispatchInTransaction(client, identity))) return false;
       await this.settleNeverDispatched(client, row, true, 'failed');
       const error = jobError('draft_expired');
-      await client.query(
-        "UPDATE mr_jobs SET status='failed',delivery_status='failed',error=$2,execution_error=$3,execution_progress=$4,lease_until=NULL,completed_at=now(),updated_at=now() WHERE id=$1",
+      const updated = await client.query<JobRow>(
+        "UPDATE mr_jobs SET status='failed',delivery_status='failed',error=$2,execution_error=$3,execution_progress=$4,lease_until=NULL,completed_at=now(),updated_at=now() WHERE id=$1 RETURNING *",
         [
           row.id,
           error.message,
@@ -6782,8 +6860,15 @@ export class Engine {
       );
       await this.ownedAssets?.releaseJobPins(client, row.workspace_id, row.id);
       await this.emitJobTerminalInTransaction(client, row, 'failed', 'failed');
+      terminalFailureObservation = this.buildTerminalFailureObservation(
+        updated.rows[0]!,
+        'failed',
+        false,
+      );
       return true;
     });
+    this.emitTerminalFailure(terminalFailureObservation);
+    return closed;
   }
 
   /** Inspect due deadlines independently of polling pressure and queue backoff.
@@ -6954,6 +7039,7 @@ export class Engine {
         if (await this.closeExpiredDraftBeforePreparation(candidate)) return { expired: true };
         continue;
       }
+      let claimFailureObservation: TerminalFailureObservation | null = null;
       const claim = await this.transaction(async (client) => {
         await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [
           candidate.workspace_id,
@@ -7001,8 +7087,8 @@ export class Engine {
         if (await expireQueuedDispatchInTransaction(client, identity)) {
           await this.settleNeverDispatched(client, row, true);
           const error = jobError('start_deadline_exceeded');
-          await client.query(
-            "UPDATE mr_jobs SET status='failed',delivery_status='failed',error=$2,execution_error=$3,execution_progress=$4,lease_until=NULL,completed_at=now(),updated_at=now() WHERE id=$1",
+          const updatedExpired = await client.query<JobRow>(
+            "UPDATE mr_jobs SET status='failed',delivery_status='failed',error=$2,execution_error=$3,execution_progress=$4,lease_until=NULL,completed_at=now(),updated_at=now() WHERE id=$1 RETURNING *",
             [
               row.id,
               error.message,
@@ -7017,6 +7103,11 @@ export class Engine {
           );
           await this.ownedAssets?.releaseJobPins(client, row.workspace_id, row.id);
           await this.emitJobTerminalInTransaction(client, row, 'failed', 'failed');
+          claimFailureObservation = this.buildTerminalFailureObservation(
+            updatedExpired.rows[0]!,
+            'failed',
+            false,
+          );
           return { expired: true as const };
         }
         // A fence after expiry allows due never-submitted jobs to release their
@@ -7043,8 +7134,8 @@ export class Engine {
           // beginDispatch can cross the boundary while waiting for pool locks.
           await this.settleNeverDispatched(client, row, true);
           const error = jobError('start_deadline_exceeded');
-          await client.query(
-            "UPDATE mr_jobs SET status='failed',delivery_status='failed',error=$2,execution_error=$3,execution_progress=$4,lease_until=NULL,completed_at=now(),updated_at=now() WHERE id=$1",
+          const updatedExpired = await client.query<JobRow>(
+            "UPDATE mr_jobs SET status='failed',delivery_status='failed',error=$2,execution_error=$3,execution_progress=$4,lease_until=NULL,completed_at=now(),updated_at=now() WHERE id=$1 RETURNING *",
             [
               row.id,
               error.message,
@@ -7059,6 +7150,11 @@ export class Engine {
           );
           await this.ownedAssets?.releaseJobPins(client, row.workspace_id, row.id);
           await this.emitJobTerminalInTransaction(client, row, 'failed', 'failed');
+          claimFailureObservation = this.buildTerminalFailureObservation(
+            updatedExpired.rows[0]!,
+            'failed',
+            false,
+          );
           return { expired: true as const };
         }
         if (permit !== 'acquired') return null; // A replayed intent never authorizes submit.
@@ -7100,6 +7196,7 @@ export class Engine {
           previousUpstreamId,
         };
       });
+      this.emitTerminalFailure(claimFailureObservation);
       if (claim) return claim;
     }
     return null;

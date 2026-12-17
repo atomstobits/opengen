@@ -632,7 +632,7 @@ export function createRunwayAdapter(
         const args = input.input;
         if (args.draftJobId) {
           if (!context.previousUpstreamId) {
-            throw new SubmissionRejected(
+            throw preflightRejected(
               'Draft finalization requires an owned completed draft job with a provider draft ID.',
             );
           }
@@ -684,8 +684,7 @@ export function createRunwayAdapter(
               ? 'auto_480p'
               : 'auto_1080p'
             : RUNWAY_SEEDANCE25_RATIOS[res]?.[args.aspectRatio ?? '16:9'];
-        if (!ratio)
-          throw new SubmissionRejected('Unsupported Runway Kling 4.5 Preview aspect ratio.');
+        if (!ratio) throw preflightRejected('Unsupported Runway Kling 4.5 Preview aspect ratio.');
         const body = await submitProviderJson(
           request,
           'Runway',
@@ -707,7 +706,7 @@ export function createRunwayAdapter(
         const args = input.input;
         if (args.draftJobId) {
           if (!context.previousUpstreamId)
-            throw new SubmissionRejected(
+            throw preflightRejected(
               'Draft finalization requires an owned completed draft job with a provider draft ID.',
             );
           const body = await submitProviderJson(
@@ -738,7 +737,7 @@ export function createRunwayAdapter(
         if (input.operation === 'image-to-video') {
           const ratio = args.aspectRatio ? RUNWAY_SEEDANCE25_RATIOS[res]?.[args.aspectRatio] : null;
           if (!ratio)
-            throw new SubmissionRejected(
+            throw preflightRejected(
               'Runway Seedance 2.5 image-to-video requires an explicit aspectRatio (21:9, 16:9, 4:3, 1:1, 3:4, or 9:16) and cannot preserve arbitrary source framing.',
             );
           const promptImage = args.lastFrame
@@ -788,7 +787,7 @@ export function createRunwayAdapter(
           return { upstreamId: body.id };
         }
         const ratio = RUNWAY_SEEDANCE25_RATIOS[res]?.[args.aspectRatio ?? '16:9'];
-        if (!ratio) throw new SubmissionRejected('Unsupported Runway Seedance 2.5 aspect ratio.');
+        if (!ratio) throw preflightRejected('Unsupported Runway Seedance 2.5 aspect ratio.');
         const body = await submitProviderJson(
           request,
           'Runway',
@@ -901,13 +900,15 @@ export function createRunwayAdapter(
         const rawFailureCode =
           typeof body.failureCode === 'string' ? body.failureCode.trim().toUpperCase() : '';
         const hasOutputs = hasNonEmptyOrMalformedArray(body.output);
-        // Pre-compute Runway failures (INPUT_PREPROCESSING.* / SAFETY.INPUT.*) reject before
-        // generation begins; output moderation or internal/unknown failures remain null for reconciliation.
+        // Only non-safety INPUT_PREPROCESSING.* failures reject before generation/credit deduction.
+        // Runway documents SAFETY.INPUT.* (and INPUT_PREPROCESSING.SAFETY.*) as non-refundable, so
+        // safety/policy, output moderation, and internal/unknown failures remain null for reconciliation.
         const confirmedPreComputeZero =
           !hasOutputs &&
           classified.failureCategory !== 'unknown' &&
-          (rawFailureCode.startsWith('INPUT_PREPROCESSING.') ||
-            rawFailureCode.startsWith('SAFETY.INPUT.'));
+          classified.failureCategory !== 'policy' &&
+          rawFailureCode.startsWith('INPUT_PREPROCESSING.') &&
+          !rawFailureCode.includes('SAFETY');
         return {
           status: 'failed',
           failureCategory: classified.failureCategory,

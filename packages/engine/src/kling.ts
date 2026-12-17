@@ -365,7 +365,7 @@ export function createKlingAdapter(
       if (kling45Models.has(route.upstreamModelId)) {
         if (args.draftJobId) {
           if (!context.previousUpstreamId) {
-            throw new SubmissionRejected(
+            throw preflightRejected(
               'Draft finalization requires an owned completed draft job with a provider draft ID.',
             );
           }

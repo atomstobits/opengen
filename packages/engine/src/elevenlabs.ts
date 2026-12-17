@@ -1,12 +1,16 @@
 import type { GenerationArguments } from '@media-router/contracts';
 import {
   adapterInputIssue,
-  SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
   type ProviderAdapter,
 } from './adapters.js';
 import { persistInlineOutput, type CaptureProviderOutputs } from './adapter-output.js';
+import {
+  configurationRejected,
+  credentialsRejected,
+  preflightRejected,
+} from './failure-classification.js';
 import type { StoreProviderOutput } from './openai.js';
 import { detectedMediaType } from './output.js';
 import { submitProviderBytes } from './provider-http.js';
@@ -198,18 +202,17 @@ export function createElevenLabsAdapter(
       Boolean(env.ELEVENLABS_API_KEY && (options.captureOutputs || options.storeOutput)),
     async submit(context) {
       const issue = preflight(context);
-      if (issue) throw new SubmissionRejected(issue);
+      if (issue) throw preflightRejected(issue);
       const apiKey = env.ELEVENLABS_API_KEY;
-      if (!apiKey || !(options.captureOutputs || options.storeOutput)) {
-        throw new SubmissionRejected(
-          'Configure ELEVENLABS_API_KEY and a private output store for ElevenLabs.',
-        );
+      if (!apiKey) throw credentialsRejected('Configure ELEVENLABS_API_KEY for ElevenLabs.');
+      if (!(options.captureOutputs || options.storeOutput)) {
+        throw configurationRejected('Configure a private output store for ElevenLabs.');
       }
 
       const { route, input } = context;
       const args = input.input;
       const voice = resolveElevenLabsVoiceId(args.voice);
-      if (!voice.ok) throw new SubmissionRejected(voice.error);
+      if (!voice.ok) throw preflightRejected(voice.error);
 
       const bytes = await submitProviderBytes(
         request,
