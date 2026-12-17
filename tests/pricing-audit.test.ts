@@ -21,6 +21,7 @@ import {
   extractFalModelPricing,
   extractGooglePricing,
   extractKlingPricing,
+  extractMetaPricing,
   extractMiniMaxPricing,
   extractOpenAIPricing,
   extractPikaCatalogPricing,
@@ -37,6 +38,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
     expect(PRICING_AUDIT_ALLOWED_HOSTS).toContain('api.dev.pika.art');
     expect(PRICING_AUDIT_ALLOWED_HOSTS).toContain('elevenlabs.io');
     expect(PRICING_AUDIT_ALLOWED_HOSTS).toContain('www.atlascloud.ai');
+    expect(PRICING_AUDIT_ALLOWED_HOSTS).toContain('dev.meta.ai');
     expect(assertAllowedPricingUrl('https://fal.ai/models/kling/v4/text-to-video').hostname).toBe(
       'fal.ai',
     );
@@ -121,7 +123,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
     });
   });
 
-  it('extracts structured tiers across all 14 providers without leaking derivative models or collapsing endpoints', () => {
+  it('extracts structured tiers across all 15 providers without leaking derivative models or collapsing endpoints', () => {
     const repHtml = `<script type="application/json">${JSON.stringify({
       billingConfig: {
         current_tiers: [
@@ -2613,5 +2615,69 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
         tier: '720p video-tokens-with-video',
       }),
     );
+
+    // 20. Official Meta Muse Video 2 output + input-video rates are audited cleanly and fail closed on drift/missing tables
+    const metaMuse = catalog.routes.find((r) => r.id === 'meta-undisclosed/meta-muse-video-2')!;
+    const metaDocDrift = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [metaMuse] },
+      providers: ['meta'],
+      fetchImpl: async () =>
+        new Response(
+          [
+            '### Muse Video',
+            '',
+            'Model: `muse-video-2.0`',
+            '',
+            '| Component | Price |',
+            '| --- | --- |',
+            '| Generated video | $0.08 per second |',
+            '| Input video | $0.12 per second |',
+          ].join('\n'),
+          { status: 200, headers: { 'content-type': 'text/markdown' } },
+        ),
+    });
+    expect(metaDocDrift.summary.driftedRoutes).toBe(1);
+    expect(metaDocDrift.findings).toEqual([
+      expect.objectContaining({
+        kind: 'rate-drift',
+        tier: 'input-video surcharge',
+        catalogValue: '$0.08/s',
+        liveValue: '$0.12/s',
+      }),
+    ]);
+
+    const metaDocMissing = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [metaMuse] },
+      providers: ['meta'],
+      fetchImpl: async () =>
+        new Response('# Pricing\nNo video table present.', {
+          status: 200,
+          headers: { 'content-type': 'text/markdown' },
+        }),
+    });
+    expect(metaDocMissing.summary.errorRoutes).toBe(1);
+    expect(metaDocMissing.findings).toContainEqual(
+      expect.objectContaining({
+        kind: 'parse-error',
+      }),
+    );
+
+    expect(
+      extractMetaPricing(
+        [
+          '### Muse Video',
+          'Model: `muse-video-2.0`',
+          '| Component | Price |',
+          '| --- | --- |',
+          '| Generated video | $0.08 per second |',
+          '| Input video | $0.08 per second |',
+        ].join('\n'),
+      ),
+    ).toEqual({
+      'muse-video-2.0': {
+        outputRatesMicros: { '720p': 80_000 },
+        inputVideoSecondMicros: 80_000,
+      },
+    });
   });
 });

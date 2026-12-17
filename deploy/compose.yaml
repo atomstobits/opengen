@@ -44,6 +44,7 @@ x-provider-env: &provider-env
   BFL_API_KEY: ${BFL_API_KEY:-}
   ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
   ATLASCLOUD_API_KEY: ${ATLASCLOUD_API_KEY:-}
+  META_API_KEY: ${META_API_KEY:-}
   FAL_END_USER_ID: ${FAL_END_USER_ID:-}
   MR_VAULT_KEY: ${MR_VAULT_KEY:?Run npm run setup:local first}
   S3_BUCKET: ${S3_BUCKET:-}

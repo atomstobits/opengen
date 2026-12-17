@@ -396,6 +396,16 @@ const happyWanEndpoints = new Map<
   ['alibaba/happy-wan/edit-video', 'video-edit'],
   ['alibaba/happy-wan/extend-video', 'video-extend'],
 ]);
+const museVideo2Endpoints = new Map<
+  string,
+  'text-to-video' | 'image-to-video' | 'reference-to-video' | 'video-edit' | 'video-extend'
+>([
+  ['meta/muse-video-2/text-to-video', 'text-to-video'],
+  ['meta/muse-video-2/image-to-video', 'image-to-video'],
+  ['meta/muse-video-2/reference-to-video', 'reference-to-video'],
+  ['meta/muse-video-2/video-to-video', 'video-edit'],
+  ['meta/muse-video-2/continue-video', 'video-extend'],
+]);
 
 function mapKlingElements(
   elements: GenerationArguments['elements'],
@@ -619,6 +629,22 @@ export function createFalAdapter(
         ...(happyWan === 'image-to-video' ? ['firstFrame' as const, 'lastFrame' as const] : []),
         ...(happyWan === 'reference-to-video' ? ['references' as const] : []),
         ...(happyWan === 'video-edit' || happyWan === 'video-extend'
+          ? ['sourceVideo' as const, 'references' as const]
+          : []),
+      ];
+    const museVideo2 = museVideo2Endpoints.get(model);
+    if (museVideo2)
+      return [
+        'prompt',
+        'resolution',
+        'duration',
+        'aspectRatio',
+        'audio',
+        'count',
+        'outputFormat',
+        ...(museVideo2 === 'image-to-video' ? ['firstFrame' as const] : []),
+        ...(museVideo2 === 'reference-to-video' ? ['references' as const] : []),
+        ...(museVideo2 === 'video-edit' || museVideo2 === 'video-extend'
           ? ['sourceVideo' as const, 'references' as const]
           : []),
       ];
@@ -1180,6 +1206,69 @@ export function createFalAdapter(
         return 'Fal Happy Wan edit/extend preserves source aspect ratio.';
       return null;
     }
+    const museVideo2Op = museVideo2Endpoints.get(model);
+    if (museVideo2Op) {
+      if (museVideo2Op !== operation) return 'Unsupported fal Muse Video 2 endpoint/operation.';
+      if (!(args.prompt ?? '').trim()) return 'Fal Muse Video 2 requires a non-empty prompt.';
+      const maxPrompt = operation === 'image-to-video' ? 9_964 : 10_000;
+      if ((args.prompt ?? '').length > maxPrompt)
+        return `Fal Muse Video 2 ${operation} prompt exceeds ${maxPrompt.toLocaleString('en-US')} characters; it will not be truncated.`;
+      if ((args.resolution ?? '720p').toLowerCase() !== '720p')
+        return 'Fal Muse Video 2 supports 720p resolution only.';
+      const duration = numericDuration(context.input);
+      if (!Number.isInteger(duration) || duration < 4 || duration > 30)
+        return 'Fal Muse Video 2 duration must be 4–30 integer seconds.';
+      if (args.audio === false)
+        return 'Fal Muse Video 2 generates always-on native audio and does not support disabling audio.';
+      if (operation === 'text-to-video') {
+        if (args.aspectRatio && !ratios.has(args.aspectRatio))
+          return 'Unsupported fal Muse Video 2 aspect ratio.';
+        return null;
+      }
+      if (operation === 'image-to-video') {
+        if (!args.firstFrame) return 'Fal Muse Video 2 image-to-video requires firstFrame.';
+        if (
+          args.aspectRatio &&
+          args.aspectRatio !== 'source' &&
+          args.aspectRatio !== 'auto' &&
+          !ratios.has(args.aspectRatio)
+        )
+          return 'Unsupported fal Muse Video 2 aspect ratio.';
+        return null;
+      }
+      if (
+        args.references?.length &&
+        referenceTypeIssue(
+          context.input,
+          operation === 'video-edit' ? ['image', 'video', 'audio'] : ['image', 'audio'],
+        )
+      )
+        return operation === 'video-edit'
+          ? 'Fal Muse Video 2 video-to-video supports image, video, and audio references only.'
+          : 'Fal Muse Video 2 reference-to-video and continue-video accept image and audio references only.';
+      if (referenceUrls(context.input, 'image').length > 20)
+        return 'Fal Muse Video 2 supports at most 20 reference images.';
+      if (referenceUrls(context.input, 'audio').length > 5)
+        return 'Fal Muse Video 2 supports at most 5 reference audio clips.';
+      if (operation === 'reference-to-video') {
+        if (!args.references?.length)
+          return 'Fal Muse Video 2 reference-to-video requires at least one image or audio reference.';
+        if (args.aspectRatio && !ratios.has(args.aspectRatio))
+          return 'Unsupported fal Muse Video 2 aspect ratio.';
+        return null;
+      }
+      if (!args.sourceVideo) return `Fal Muse Video 2 ${operation} requires sourceVideo.`;
+      if (operation === 'video-edit' && referenceUrls(context.input, 'video').length > 4)
+        return 'Fal Muse Video 2 video-to-video supports at most 4 additional reference videos (5 total including sourceVideo).';
+      if (
+        args.aspectRatio &&
+        args.aspectRatio !== 'source' &&
+        args.aspectRatio !== 'auto' &&
+        !ratios.has(args.aspectRatio)
+      )
+        return 'Unsupported fal Muse Video 2 aspect ratio.';
+      return null;
+    }
     if (h3Endpoints.get(model) !== operation) return 'Unsupported fal H3 endpoint/operation.';
     const isBaseH3 = model.startsWith('minimax/h3/');
     if (args.prompt && args.prompt.length > 50000)
@@ -1406,6 +1495,7 @@ export function createFalAdapter(
     fluxVideoEndpoints.has(endpoint) ||
     happyHorseEndpoints.has(endpoint) ||
     happyWanEndpoints.has(endpoint) ||
+    museVideo2Endpoints.has(endpoint) ||
     isFalImageEndpoint(endpoint) ||
     isFalTtsEndpoint(endpoint);
   const supportedOperations: Operation[] = [
@@ -1456,6 +1546,7 @@ export function createFalAdapter(
       const fluxVideo = fluxVideoEndpoints.get(model);
       const happyHorseOp = happyHorseEndpoints.get(model);
       const happyWanOp = happyWanEndpoints.get(model);
+      const museVideo2Op = museVideo2Endpoints.get(model);
       const tts = falTtsInput(context),
         image = falImageInput(context),
         args = context.input.input,
@@ -1785,6 +1876,39 @@ export function createFalAdapter(
             ? {
                 ...(imageRefs.length ? { reference_image_urls: imageRefs } : {}),
                 ...(videoRefs.length ? { reference_video_urls: videoRefs } : {}),
+                ...(audioRefs.length ? { reference_audio_urls: audioRefs } : {}),
+              }
+            : {}),
+        };
+      } else if (museVideo2Op) {
+        const imageRefs = referenceUrls(context.input, 'image');
+        const videoRefs = referenceUrls(context.input, 'video');
+        const audioRefs = referenceUrls(context.input, 'audio');
+        const explicitAspectRatio =
+          args.aspectRatio && args.aspectRatio !== 'source' && args.aspectRatio !== 'auto'
+            ? args.aspectRatio
+            : undefined;
+        payload = {
+          prompt: args.prompt,
+          duration: numericDuration(context.input),
+          resolution: '720p',
+          ...(operation === 'text-to-video' || operation === 'reference-to-video'
+            ? { aspect_ratio: explicitAspectRatio ?? '16:9' }
+            : explicitAspectRatio
+              ? { aspect_ratio: explicitAspectRatio }
+              : {}),
+          ...(operation === 'image-to-video'
+            ? { image_url: frameUrl(context.input, 'first') }
+            : {}),
+          ...(operation === 'video-edit'
+            ? { video_urls: [sourceVideoUrl(context.input), ...videoRefs] }
+            : {}),
+          ...(operation === 'video-extend' ? { video_url: sourceVideoUrl(context.input) } : {}),
+          ...(operation === 'reference-to-video' ||
+          operation === 'video-edit' ||
+          operation === 'video-extend'
+            ? {
+                ...(imageRefs.length ? { reference_image_urls: imageRefs } : {}),
                 ...(audioRefs.length ? { reference_audio_urls: audioRefs } : {}),
               }
             : {}),

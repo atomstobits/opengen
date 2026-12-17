@@ -530,7 +530,7 @@ for (const width of [1440, 390]) {
         name: 'Provider keys (BYOK)',
         exact: true,
       });
-      await expect(providersSection).toContainText('0 / 14 providers connected');
+      await expect(providersSection).toContainText('0 / 15 providers connected');
       await providersSection.getByRole('button', { name: /Configure Alibaba/ }).click();
       const providerDialog = page.getByRole('dialog', { name: /Alibaba/ });
       await providerDialog

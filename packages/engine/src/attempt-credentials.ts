@@ -44,6 +44,7 @@ const providerFields: Record<string, readonly string[]> = {
   bfl: ['BFL_API_KEY'],
   elevenlabs: ['ELEVENLABS_API_KEY'],
   atlascloud: ['ATLASCLOUD_API_KEY'],
+  meta: ['META_API_KEY', 'MODEL_API_KEY'],
 };
 /** Only this deployment's configured credentials, never the complete process environment. */
 export function snapshotCredentialEnvironment(
@@ -136,6 +137,12 @@ function assignKnownCredentialEnv(
       return;
     case 'ATLASCLOUD_API_KEY':
       env.ATLASCLOUD_API_KEY = apiKey;
+      return;
+    case 'META_API_KEY':
+      env.META_API_KEY = apiKey;
+      return;
+    case 'MODEL_API_KEY':
+      env.MODEL_API_KEY = apiKey;
       return;
     case 'DASHSCOPE_API_KEY':
       env.DASHSCOPE_API_KEY = apiKey;
