@@ -1937,11 +1937,11 @@ export function Playground({
         {ideasOpen && (
           <PromptDialog items={ideas} close={() => setIdeasOpen(false)} apply={applyPrompt} />
         )}
-        {!exactExample && (starterPrompts.length > 0 || starterPromptFromExample) && (
+        {(starterPrompts.length > 0 || (!exactExample && starterPromptFromExample)) && (
           <div className={styles.starterBar} role="group" aria-label="Starter prompts">
             <span className={styles.starterLabel}>Try:</span>
             <div className={styles.starterChips}>
-              {starterPromptFromExample && (
+              {!exactExample && starterPromptFromExample && (
                 <button
                   type="button"
                   className={styles.starterChip}
@@ -1972,7 +1972,7 @@ export function Playground({
             </div>
           </div>
         )}
-        {!exactExample && assetShortcuts.length > 0 && (
+        {assetShortcuts.length > 0 && (
           <div className={styles.assetShortcutBar} role="group" aria-label="Add assets">
             <span className={styles.starterLabel}>Add assets:</span>
             <div className={styles.starterChips}>
