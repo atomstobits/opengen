@@ -11,7 +11,6 @@ import {
   referenceTypeIssue,
   referenceUrls,
   sourceVideoUrl,
-  SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
   type ProviderAdapter,
@@ -19,6 +18,13 @@ import {
 import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
 import { customerTariffFloorMicros } from './opaque-tariff.js';
 import { providerProgress } from './execution-telemetry.js';
+import {
+  classifyProviderErrorBody,
+  credentialsRejected,
+  hasNonEmptyOrMalformedArray,
+  hasNonZeroUsage,
+  preflightRejected,
+} from './failure-classification.js';
 
 const baseUrl = 'https://api-singapore.klingai.com';
 const klingModels = new Set(['kling-4.0', 'kling-4.0-flash']);
@@ -327,7 +333,7 @@ export function createKlingAdapter(
   }
 
   function auth() {
-    if (!env.KLING_API_KEY) throw new SubmissionRejected('Configure KLING_API_KEY for Kling AI.');
+    if (!env.KLING_API_KEY) throw credentialsRejected('Configure KLING_API_KEY for Kling AI.');
     return { Authorization: `Bearer ${env.KLING_API_KEY}` };
   }
 
@@ -346,7 +352,7 @@ export function createKlingAdapter(
       Boolean(env.KLING_API_KEY),
     async submit(context) {
       const issue = preflight(context);
-      if (issue) throw new SubmissionRejected(issue);
+      if (issue) throw preflightRejected(issue);
       const { input, route } = context;
       const args = input.input;
       let endpointPath = resolveRouteUpstreamModelId(route, input.operation);
@@ -359,7 +365,7 @@ export function createKlingAdapter(
       if (kling45Models.has(route.upstreamModelId)) {
         if (args.draftJobId) {
           if (!context.previousUpstreamId) {
-            throw new SubmissionRejected(
+            throw preflightRejected(
               'Draft finalization requires an owned completed draft job with a provider draft ID.',
             );
           }
@@ -555,13 +561,39 @@ export function createKlingAdapter(
             : {}),
         };
       };
-      if (task.status === 'failed')
+      if (task.status === 'failed') {
+        const classified = classifyProviderErrorBody(task, { provider: 'kling' });
+        const cost = settleCost(false);
+        const hasBillingEntries = hasNonEmptyOrMalformedArray(task.billing);
+        const hasOutputs = hasNonEmptyOrMalformedArray(task.outputs);
+        const hasUsage =
+          observedQuantity !== null ||
+          hasNonZeroUsage(task.usage, [
+            'output_duration',
+            'duration',
+            'image_count',
+            'video_count',
+            'total_tokens',
+          ]);
+        const confirmedZeroBill =
+          cost.billedCostMicros === null &&
+          classified.failureCategory !== 'unknown' &&
+          !hasBillingEntries &&
+          !hasOutputs &&
+          !hasUsage;
         return {
           status: 'failed',
-          failureCategory: 'unknown',
-          error: 'Kling AI generation failed; billing requires reconciliation.',
-          ...settleCost(false),
+          failureCategory: classified.failureCategory,
+          structuredError: classified.structuredError,
+          error: classified.error,
+          ...(confirmedZeroBill
+            ? { billedCostMicros: 0, verifiedZeroBill: true }
+            : {
+                ...cost,
+                ...(cost.billedCostMicros === 0 ? { verifiedZeroBill: true } : {}),
+              }),
         };
+      }
       if (task.status !== 'succeeded')
         throw new Error('Kling AI returned an unrecognized task status.');
       const outputs = Array.isArray(task.outputs) ? task.outputs.map(providerObject) : [];

@@ -12,7 +12,6 @@ import {
   frameUrl,
   sourceVideoUrl,
   numericDuration,
-  SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
   type AdapterCostEvidence,
@@ -27,6 +26,11 @@ import {
   pikaExtendedVideoFields,
   pikaExtendedVideoInput,
 } from './pika-videos.js';
+import {
+  classifyProviderErrorBody,
+  credentialsRejected,
+  preflightRejected,
+} from './failure-classification.js';
 
 const endpoints = new Map([
   ['pika/pika-h3-flex/text-to-video', 'text-to-video'],
@@ -746,7 +750,7 @@ export function createPikaAdapter(
     return null;
   }
   function auth() {
-    if (!env.PIKA_API_KEY) throw new SubmissionRejected('Configure PIKA_API_KEY for Pika.');
+    if (!env.PIKA_API_KEY) throw credentialsRejected('Configure PIKA_API_KEY for Pika.');
     return { 'X-API-Key': env.PIKA_API_KEY };
   }
   return {
@@ -780,7 +784,7 @@ export function createPikaAdapter(
       Boolean(env.PIKA_API_KEY),
     async submit(context) {
       const issue = preflight(context);
-      if (issue) throw new SubmissionRejected(issue);
+      if (issue) throw preflightRejected(issue);
       const { input, route } = context;
       const upstream = resolveRouteUpstreamModelId(route, input.operation);
       const args = input.input;
@@ -832,7 +836,7 @@ export function createPikaAdapter(
         };
       } else if (kling45Op && args.draftJobId) {
         if (!context.previousUpstreamId) {
-          throw new SubmissionRejected(
+          throw preflightRejected(
             'Draft finalization requires an owned completed draft job with a provider draft ID.',
           );
         }
@@ -862,7 +866,7 @@ export function createPikaAdapter(
               };
       } else if (seedanceSpec && args.draftJobId) {
         if (!context.previousUpstreamId)
-          throw new SubmissionRejected(
+          throw preflightRejected(
             'Draft finalization requires an owned completed draft job with a provider draft ID.',
           );
         endpointPath = 'bytedance/seedance-2.5/draft-to-video';
@@ -1003,13 +1007,23 @@ export function createPikaAdapter(
           }),
         };
       const billing = providerObject(body.billing);
+      const releasedZero =
+        (billing.state === 'released' ||
+          billing.state === 'void' ||
+          billing.state === 'unbilled' ||
+          billing.state === 'refunded') &&
+        (billing.charge_micro_usd === 0 ||
+          billing.charge_micro_usd === undefined ||
+          billing.charge_micro_usd === null);
       const charge =
         billing.state === 'settled' &&
         typeof billing.charge_micro_usd === 'number' &&
         Number.isSafeInteger(billing.charge_micro_usd) &&
         billing.charge_micro_usd >= 0
           ? billing.charge_micro_usd
-          : null;
+          : releasedZero
+            ? 0
+            : null;
       const retry = charge === null ? { retryAfterMs: 30_000 } : {};
       const settleCost = (succeeded: boolean) => {
         const cost = customerTariffFloorMicros(context.route, context.input, charge, { succeeded });
@@ -1051,14 +1065,19 @@ export function createPikaAdapter(
           ...settleCost(false),
           ...retry,
         };
-      if (body.status === 'failed')
+      if (body.status === 'failed') {
+        const classified = classifyProviderErrorBody(body);
+        const settled = settleCost(false);
         return {
           status: 'failed',
-          failureCategory: 'unknown',
-          error: 'Pika generation failed. The final provider charge is tracked separately.',
-          ...settleCost(false),
+          failureCategory: classified.failureCategory,
+          structuredError: classified.structuredError,
+          error: classified.error,
+          ...settled,
+          ...(settled.billedCostMicros === 0 ? { verifiedZeroBill: true } : {}),
           ...retry,
         };
+      }
       const output = providerObject(body.output);
       const upstream = resolveRouteUpstreamModelId(context.route, context.input.operation);
       if (pikaTtsEndpoints.has(upstream)) {

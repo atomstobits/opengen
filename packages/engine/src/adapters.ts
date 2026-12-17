@@ -17,7 +17,14 @@ import {
   assertHandledArguments,
   collectGenerationAssets,
 } from '@media-router/contracts/generation';
-import { providerProgress } from './execution-telemetry.js';
+import { providerFailureError, providerProgress, type JobError } from './execution-telemetry.js';
+import {
+  classifyHttpRejection,
+  classifyProviderErrorBody,
+  credentialsRejected,
+  preflightRejected,
+  readBoundedErrorBody,
+} from './failure-classification.js';
 
 export interface AdapterCostScope {
   attemptId: string;
@@ -88,6 +95,11 @@ export interface ProviderResult {
   supplierCostMicros?: number | null;
   /** Private typed observation from a trusted adapter. The engine checks the attempt binding. */
   costEvidence?: AdapterCostEvidence;
+  /**
+   * True ONLY when the adapter explicitly proves $0 upstream charge for a terminal failed attempt
+   * (e.g. documented unbilled failed task with zero usage and no outputs, or pre-compute rejection).
+   */
+  verifiedZeroBill?: boolean;
   /** Private provider-issued draft continuation token (e.g. fal Seedance 2.5 draft_id); never projected to public Job DTOs. */
   providerDraftId?: string | null;
 }
@@ -131,6 +143,7 @@ export interface ProviderAdapter {
     supplierCostMicros?: number | null;
     retryAfterMs?: number;
     costEvidence?: AdapterCostEvidence;
+    verifiedZeroBill?: boolean;
   }>;
 }
 
@@ -191,13 +204,31 @@ export type ProviderSubmission =
       providerAssetIds?: readonly string[];
     };
 
+export type SubmissionFailureCategory = 'invalid' | 'policy' | 'technical';
+
+export interface SubmissionRejectedOptions {
+  remainingProviderAssetIds?: readonly string[];
+  failureCategory?: SubmissionFailureCategory;
+  field?: string;
+  providerCode?: string;
+  verifiedZeroBill?: boolean;
+}
+
 export class SubmissionRejected extends Error {
   readonly remainingProviderAssetIds?: readonly string[];
+  readonly failureCategory?: SubmissionFailureCategory;
+  readonly field?: string;
+  readonly providerCode?: string;
+  readonly verifiedZeroBill?: boolean;
 
-  constructor(message: string, options?: { remainingProviderAssetIds?: readonly string[] }) {
+  constructor(message: string, options?: SubmissionRejectedOptions) {
     super(message);
     this.name = 'SubmissionRejected';
     this.remainingProviderAssetIds = options?.remainingProviderAssetIds;
+    this.failureCategory = options?.failureCategory;
+    this.field = options?.field;
+    this.providerCode = options?.providerCode;
+    this.verifiedZeroBill = options?.verifiedZeroBill;
   }
 }
 
@@ -326,15 +357,63 @@ const ALIBABA_BILLABLE_USAGE_FIELDS = [
   'video_duration',
   'video_count',
   'image_count',
+  'output_image_count',
+  'characters',
   'total_tokens',
   'input_tokens',
   'output_tokens',
 ] as const;
 
+function hasAlibabaOutputMedia(output: JsonObject): boolean {
+  if (
+    output.video_url !== undefined &&
+    output.video_url !== null &&
+    (typeof output.video_url !== 'string' || output.video_url.trim().length > 0)
+  )
+    return true;
+  if (
+    output.audio_url !== undefined &&
+    output.audio_url !== null &&
+    (typeof output.audio_url !== 'string' || output.audio_url.trim().length > 0)
+  )
+    return true;
+  if (output.audio !== undefined && output.audio !== null) {
+    if (typeof output.audio !== 'object' || Array.isArray(output.audio)) return true;
+    const audio = output.audio as JsonObject;
+    if (
+      audio.url !== undefined &&
+      audio.url !== null &&
+      (typeof audio.url !== 'string' || audio.url.trim().length > 0)
+    )
+      return true;
+  }
+  if (output.choices !== undefined && output.choices !== null) {
+    if (!Array.isArray(output.choices)) return true;
+    for (const rawChoice of output.choices) {
+      if (rawChoice === undefined || rawChoice === null) continue;
+      if (typeof rawChoice !== 'object' || Array.isArray(rawChoice)) return true;
+      const rawMessage = (rawChoice as JsonObject).message;
+      if (rawMessage === undefined || rawMessage === null) continue;
+      if (typeof rawMessage !== 'object' || Array.isArray(rawMessage)) return true;
+      const rawContent = (rawMessage as JsonObject).content;
+      if (rawContent === undefined || rawContent === null) continue;
+      if (!Array.isArray(rawContent)) return true;
+      for (const item of rawContent) {
+        if (item === undefined || item === null) continue;
+        if (typeof item !== 'object' || Array.isArray(item)) return true;
+        const img = (item as JsonObject).image;
+        if (img !== undefined && img !== null && (typeof img !== 'string' || img.trim().length > 0))
+          return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
- * Classify documented Alibaba DashScope async task failures without echoing raw provider text.
- * Alibaba Cloud Model Studio does not charge failed video synthesis tasks that produce no output;
- * unrecognized codes or responses with any video URL or non-zero usage fail closed (`null`) for
+ * Classify documented Alibaba DashScope async/sync task failures without echoing raw provider text.
+ * Alibaba Cloud Model Studio does not charge failed synthesis tasks that produce no output;
+ * unrecognized codes or responses with any media URL or non-zero usage fail closed (`null`) for
  * operator reconciliation.
  */
 export function classifyAlibabaTaskFailure(
@@ -343,8 +422,10 @@ export function classifyAlibabaTaskFailure(
 ): {
   status: 'failed';
   failureCategory: 'policy' | 'invalid' | 'technical' | 'unknown';
+  structuredError: JobError;
   error: string;
   billedCostMicros: 0 | null;
+  verifiedZeroBill?: true;
 } {
   const rawCode =
     typeof output.code === 'string' && output.code.trim()
@@ -385,12 +466,13 @@ export function classifyAlibabaTaskFailure(
     rawCode === 'TaskTimeout' ||
     rawCode === 'Throttling' ||
     rawCode.startsWith('Throttling.') ||
-    rawCode === 'ModelUnavailable'
+    rawCode === 'ModelUnavailable' ||
+    rawCode === 'Arrearage'
   ) {
     failureCategory = 'technical';
   }
 
-  const hasVideoUrl = typeof output.video_url === 'string' && output.video_url.trim().length > 0;
+  const hasOutputUrl = hasAlibabaOutputMedia(output);
   let hasBillableOrUnknownUsage = false;
   if (body.usage !== undefined && body.usage !== null) {
     if (typeof body.usage !== 'object' || Array.isArray(body.usage)) {
@@ -407,24 +489,41 @@ export function classifyAlibabaTaskFailure(
     }
   }
 
-  if (failureCategory !== 'unknown' && !hasVideoUrl && !hasBillableOrUnknownUsage) {
-    const error =
-      failureCategory === 'policy'
-        ? 'The provider rejected this request under its content policy.'
-        : failureCategory === 'invalid'
-          ? 'The provider rejected the request inputs.'
-          : 'Provider generation failed before producing output.';
+  if (failureCategory !== 'unknown' && !hasOutputUrl && !hasBillableOrUnknownUsage) {
+    const detail = classifyProviderErrorBody({
+      code: rawCode,
+      message:
+        typeof output.message === 'string'
+          ? output.message
+          : typeof body.message === 'string'
+            ? body.message
+            : undefined,
+    });
+    const providerCode =
+      detail.failureCategory === failureCategory
+        ? detail.providerCode
+        : failureCategory === 'policy'
+          ? 'content_policy_violation'
+          : failureCategory === 'invalid'
+            ? 'invalid_request'
+            : 'internal_error';
+    const field = detail.failureCategory === failureCategory ? detail.field : undefined;
+    const structuredError = providerFailureError(failureCategory, providerCode, field);
     return {
       status: 'failed',
       failureCategory,
-      error,
+      structuredError,
+      error: structuredError.message,
       billedCostMicros: 0,
+      verifiedZeroBill: true,
     };
   }
 
+  const unknownError = providerFailureError('unknown');
   return {
     status: 'failed',
     failureCategory: 'unknown',
+    structuredError: unknownError,
     error: 'Provider generation failed; billing requires reconciliation.',
     billedCostMicros: null,
   };
@@ -528,7 +627,7 @@ export function createAlibabaAdapter(
   function credentials(context: AdapterContext) {
     const value = alibabaCredentials(context.deployment, env);
     if (!value)
-      throw new SubmissionRejected(
+      throw credentialsRejected(
         `Configure credentials and workspace endpoint for Alibaba ${context.deployment.endpointRegion}.`,
       );
     // The workspace endpoint comes from explicit server/connection configuration, never a generation request.
@@ -546,7 +645,7 @@ export function createAlibabaAdapter(
       route.adapter === 'alibaba' && alibabaCredentials(deployment, env) !== null,
     async submit(context) {
       const issue = preflight(context);
-      if (issue) throw new SubmissionRejected(issue);
+      if (issue) throw preflightRejected(issue);
       const auth = credentials(context);
       const args = context.input.input;
       const media = [
@@ -593,13 +692,16 @@ export function createAlibabaAdapter(
           signal: AbortSignal.timeout(30_000),
         });
       } catch (error) {
-        if (error instanceof PublicTargetRejectedError) throw new SubmissionRejected(error.message);
+        if (error instanceof PublicTargetRejectedError)
+          throw new SubmissionRejected(error.message, {
+            failureCategory: 'invalid',
+            verifiedZeroBill: true,
+          });
         throw new SubmissionUnknown();
       }
       if (response.status >= 400 && response.status < 500 && response.status !== 408) {
-        throw new SubmissionRejected(
-          `Alibaba rejected submission (HTTP ${response.status}). No automatic retry was sent.`,
-        );
+        const errorBody = await readBoundedErrorBody(response);
+        throw classifyHttpRejection('Alibaba', response.status, errorBody);
       }
       if (!response.ok)
         throw new SubmissionUnknown(

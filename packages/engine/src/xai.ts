@@ -7,7 +7,6 @@ import {
   frameUrl,
   sourceVideoUrl,
   numericDuration,
-  SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
   type ProviderAdapter,
@@ -23,7 +22,13 @@ import { persistInlineOutput, type CaptureProviderOutputs } from './adapter-outp
 import type { StoreProviderOutput } from './openai.js';
 import { detectedMediaType } from './output.js';
 import { customerTariffFloorMicros } from './opaque-tariff.js';
-import { providerProgress } from './execution-telemetry.js';
+import { providerFailureError, providerProgress } from './execution-telemetry.js';
+import {
+  classifyProviderErrorBody,
+  configurationRejected,
+  credentialsRejected,
+  preflightRejected,
+} from './failure-classification.js';
 
 const imageModel = 'grok-imagine-image-2.0';
 const ttsModel = 'grok-tts';
@@ -209,7 +214,7 @@ export function createXaiAdapter(
     return null;
   }
   function auth() {
-    if (!env.XAI_API_KEY) throw new SubmissionRejected('Configure XAI_API_KEY for xAI.');
+    if (!env.XAI_API_KEY) throw credentialsRejected('Configure XAI_API_KEY for xAI.');
     return { Authorization: `Bearer ${env.XAI_API_KEY}` };
   }
   return {
@@ -235,12 +240,12 @@ export function createXaiAdapter(
         : route.upstreamModelId === imageModel || videoModels.has(route.upstreamModelId)),
     async submit(context) {
       const issue = preflight(context);
-      if (issue) throw new SubmissionRejected(issue);
+      if (issue) throw preflightRejected(issue);
       const { input, route } = context;
       const args = input.input;
       if (input.operation === 'text-to-speech') {
         if (!(options.captureOutputs || options.storeOutput))
-          throw new SubmissionRejected('Configure a private output store for xAI text-to-speech.');
+          throw configurationRejected('Configure a private output store for xAI text-to-speech.');
         const format = args.outputFormat ?? 'mp3';
         const expectedMediaType = format === 'wav' ? 'audio/wav' : 'audio/mpeg';
         const bytes = await submitProviderBytes(
@@ -376,26 +381,36 @@ export function createXaiAdapter(
             : {}),
         };
       };
-      if (body.status === 'failed')
+      if (body.status === 'failed') {
+        const classified = classifyProviderErrorBody(body);
+        const settled = settleCost(false);
         return {
           status: 'failed',
-          failureCategory: 'unknown',
-          error: 'xAI generation failed.',
-          ...settleCost(false),
+          failureCategory: classified.failureCategory,
+          structuredError: classified.structuredError,
+          error: classified.error,
+          ...settled,
+          ...(settled.billedCostMicros === 0 ? { verifiedZeroBill: true } : {}),
         };
+      }
       if (body.status !== 'done') throw new Error('Unrecognized xAI generation status.');
       const asset = image
         ? Array.isArray(body.data) && body.data.length === 1
           ? providerObject(body.data[0])
           : {}
         : providerObject(body.video);
-      if (asset.respect_moderation === false || body.respect_moderation === false)
+      if (asset.respect_moderation === false || body.respect_moderation === false) {
+        const structuredError = providerFailureError('policy', 'output_moderated');
+        const settled = settleCost(false);
         return {
           status: 'failed',
           failureCategory: 'policy',
-          error: 'The provider withheld this output following moderation.',
-          ...settleCost(false),
+          structuredError,
+          error: structuredError.message,
+          ...settled,
+          ...(settled.billedCostMicros === 0 ? { verifiedZeroBill: true } : {}),
         };
+      }
       if (typeof asset.url !== 'string' || !isPublicHttpsAssetUrl(asset.url))
         throw new Error('xAI has not returned a supported output asset.');
       const result: ProviderResult = {

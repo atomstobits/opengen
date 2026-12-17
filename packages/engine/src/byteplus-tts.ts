@@ -1,7 +1,6 @@
 import type { Deployment, GenerationArguments } from '@media-router/contracts';
 import {
   adapterInputIssue,
-  SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
   type ProviderAdapter,
@@ -10,6 +9,13 @@ import { persistInlineOutput, type CaptureProviderOutputs } from './adapter-outp
 import type { StoreProviderOutput } from './openai.js';
 import { detectedMediaType } from './output.js';
 import { providerObject, submitProviderBytes } from './provider-http.js';
+import {
+  classifyProviderErrorBody,
+  configurationRejected,
+  credentialsRejected,
+  hasNonZeroUsage,
+  preflightRejected,
+} from './failure-classification.js';
 
 const BYTEPLUS_TTS_MODEL = 'dola-seed-tts-3.0';
 const BYTEPLUS_DEFAULT_VOICE = 'multi_female_stokie_v3_uranus_bigtts';
@@ -163,13 +169,15 @@ export function createBytePlusTtsAdapter(
       ),
     async submit(context) {
       const issue = preflight(context);
-      if (issue) throw new SubmissionRejected(issue);
+      if (issue) throw preflightRejected(issue);
       const config = BYTEPLUS_VOICE_DEPLOYMENTS[context.deployment.id];
       const apiKey = byteplusVoiceApiKey(context.deployment, env);
-      if (!config || !apiKey || !(options.captureOutputs || options.storeOutput))
-        throw new SubmissionRejected(
-          `Configure ${config?.credentialEnv ?? 'a regional BytePlus Voice API key'} and a private output store for BytePlus Voice.`,
+      if (!config || !apiKey)
+        throw credentialsRejected(
+          `Configure ${config?.credentialEnv ?? 'a regional BytePlus Voice API key'} for BytePlus Voice.`,
         );
+      if (!(options.captureOutputs || options.storeOutput))
+        throw configurationRejected('Configure a private output store for BytePlus Voice.');
       const baseUrl = config.baseUrl;
       const args = context.input.input;
       const voiceId = resolveBytePlusSeedTts3Voice(args.voice);
@@ -225,12 +233,22 @@ export function createBytePlusTtsAdapter(
           }
           audioChunks.push(Buffer.from(parsed.audio, 'base64'));
         } else if (parsed.event === 'error') {
+          const classified = classifyProviderErrorBody(parsed, { provider: 'byteplus' });
+          const hasUsage = hasNonZeroUsage(parsed.usage, [
+            'characters',
+            'duration_ms',
+            'total_tokens',
+          ]);
+          const confirmedZeroBill =
+            audioChunks.length === 0 && classified.failureCategory !== 'unknown' && !hasUsage;
           return {
             immediateResult: {
               status: 'failed',
-              failureCategory: 'unknown',
-              error: 'BytePlus Voice generation failed. Billing requires provider reconciliation.',
-              billedCostMicros: null,
+              failureCategory: classified.failureCategory,
+              structuredError: classified.structuredError,
+              error: classified.error,
+              billedCostMicros: confirmedZeroBill ? 0 : null,
+              ...(confirmedZeroBill ? { verifiedZeroBill: true } : {}),
             },
           };
         } else if (parsed.event === 'final') {

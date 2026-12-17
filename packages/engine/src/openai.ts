@@ -5,7 +5,6 @@ import {
   referenceUrls,
   referenceTypeIssue,
   assetReferenceUrl,
-  SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
   type ProviderAdapter,
@@ -18,6 +17,14 @@ import {
   type CaptureProviderOutputs,
 } from './adapter-output.js';
 import type { DeliverySource } from './delivery.js';
+import {
+  classifyProviderErrorBody,
+  configurationRejected,
+  credentialsRejected,
+  hasNonEmptyOrMalformedArray,
+  hasNonZeroUsage,
+  preflightRejected,
+} from './failure-classification.js';
 
 const models = new Set([
   'gpt-image-2',
@@ -345,9 +352,10 @@ export function createOpenAIAdapter(
       Boolean(env.OPENAI_API_KEY && (options.captureOutputs || options.storeOutput)),
     async submit(context) {
       const issue = preflight(context);
-      if (issue) throw new SubmissionRejected(issue);
-      if (!env.OPENAI_API_KEY || !(options.captureOutputs || options.storeOutput))
-        throw new SubmissionRejected('Configure OPENAI_API_KEY and a private output store.');
+      if (issue) throw preflightRejected(issue);
+      if (!env.OPENAI_API_KEY) throw credentialsRejected('Configure OPENAI_API_KEY for OpenAI.');
+      if (!(options.captureOutputs || options.storeOutput))
+        throw configurationRejected('Configure a private output store for OpenAI.');
       if (context.route.upstreamModelId === OPENAI_TTS_MODEL) {
         const args = context.input.input;
         const format = args.outputFormat ?? 'mp3';
@@ -416,6 +424,36 @@ export function createOpenAIAdapter(
         },
         { timeoutMs: 90_000, maxBytes: 32_000_000 },
       );
+      const topError = providerObject(body.error);
+      if (typeof topError.code === 'string' || typeof topError.message === 'string') {
+        const classified = classifyProviderErrorBody({ error: topError });
+        const observedCost = observedOpenAICostMicros(body);
+        const hasImages = hasNonEmptyOrMalformedArray(body.data);
+        const hasSvgUsage = body.svg_usage !== undefined && body.svg_usage !== null;
+        const hasUsage = hasNonZeroUsage(body.usage, [
+          'input_tokens',
+          'output_tokens',
+          'total_tokens',
+          'input_tokens_details',
+          'output_tokens_details',
+        ]);
+        const billedCostMicros =
+          observedCost !== null
+            ? observedCost
+            : classified.failureCategory !== 'unknown' && !hasImages && !hasSvgUsage && !hasUsage
+              ? 0
+              : null;
+        return {
+          immediateResult: {
+            status: 'failed',
+            failureCategory: classified.failureCategory,
+            structuredError: classified.structuredError,
+            error: classified.error,
+            billedCostMicros,
+            ...(billedCostMicros === 0 ? { verifiedZeroBill: true } : {}),
+          },
+        };
+      }
       if (!Array.isArray(body.data) || body.data.length !== (context.input.input.count ?? 1))
         throw new SubmissionUnknown();
       const expected = `image/${context.input.input.outputFormat ?? 'png'}` as

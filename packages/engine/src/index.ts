@@ -51,6 +51,7 @@ import {
   normalizeJobProgress,
   normalizeJobTimings,
   gatewayJobTimings,
+  type JobErrorCode,
 } from './execution-telemetry.js';
 import { AssetError, OwnedAssetService, type InputManifestEntry } from './owned-assets.js';
 import {
@@ -463,6 +464,24 @@ export interface EngineCommercialHooks {
   promotions?: EnginePromotionHooks;
 }
 
+/**
+ * Leak-free, strictly closed-set observation emitted after a generation job commits a
+ * transition to terminal `failed` or `cancelled`. Contains zero prompts, credentials,
+ * URLs, or raw upstream provider strings.
+ */
+export interface TerminalFailureObservation {
+  readonly jobId: string;
+  readonly routeId: string;
+  readonly adapter: string | null;
+  readonly status: 'failed' | 'cancelled';
+  readonly failureCategory: 'technical' | 'policy' | 'invalid' | 'unknown' | null;
+  readonly errorCode: JobErrorCode | null;
+  readonly providerCode: string | null;
+  readonly settled: boolean;
+  readonly hasCostEvidence: boolean;
+  readonly billingPollPending: boolean;
+}
+
 export interface EngineOptions {
   databaseUrl: string;
   /** Optional pre-constructed PostgreSQL pool (e.g. for isolated PGlite harnesses). */
@@ -514,6 +533,8 @@ export interface EngineOptions {
   webhookKeyRing?: WebhookKeyRing;
   webhookResolve?: PublicResolver;
   webhookSend?: WebhookSender;
+  /** Optional leak-free observer invoked after a job commits a terminal `failed` or `cancelled` state. */
+  onTerminalFailure?: (observation: TerminalFailureObservation) => void | Promise<void>;
   execution?: {
     workspaceMaxActive?: number;
     workspaceMaxQueued?: number;
@@ -579,6 +600,8 @@ interface NormalizedProviderAssetEntry {
 interface JobRow {
   fee_admission?: EngineFeeAdmission | null;
   fee_settlement?: GenerationFeeSettlement | null;
+  fee_cost_evidence?: unknown;
+  failure_category?: 'technical' | 'policy' | 'invalid' | 'unknown' | null;
   billing_poll_pending: boolean;
   lease_until: Date | null;
   attribution: Job['attribution'];
@@ -967,6 +990,7 @@ export class Engine {
   private readonly deferredBillingFallbackMs: number;
   private readonly publicOrigin: string | null;
   private readonly hostedBillingEnabled: boolean;
+  private readonly onTerminalFailure?: EngineOptions['onTerminalFailure'];
   private readonly execution: NonNullable<EngineOptions['execution']>;
   /** Process-local cadence only; durable work identity remains in PostgreSQL. */
   private workerTurn = 0;
@@ -1049,6 +1073,7 @@ export class Engine {
       options.publicUrl ?? process.env.OPENGEN_PUBLIC_URL,
     );
     this.hostedBillingEnabled = options.hostedBillingEnabled ?? Boolean(options.commercialHooks);
+    this.onTerminalFailure = options.onTerminalFailure;
     this.mcpOAuth = new McpOAuthStore(this.pool, this.accounts, {
       issuer: options.publicUrl ?? process.env.OPENGEN_PUBLIC_URL ?? 'http://localhost:4320',
     });
@@ -1202,6 +1227,49 @@ export class Engine {
           'Invalid dispatch capacity configuration.',
           503,
         );
+  }
+
+  private buildTerminalFailureObservation(
+    row: JobRow,
+    status: 'failed' | 'cancelled',
+    hasProviderCostEvidence: boolean,
+  ): TerminalFailureObservation {
+    const structured = normalizeJobError(row.execution_error);
+    const derivedCategory =
+      structured?.category === 'invalid_input' ? 'invalid' : (structured?.category ?? 'unknown');
+    return {
+      jobId: row.id,
+      routeId: row.route_snapshot.id,
+      adapter: row.route_snapshot.adapter ?? null,
+      status,
+      failureCategory: status === 'failed' ? (row.failure_category ?? derivedCategory) : null,
+      errorCode: structured?.code ?? null,
+      providerCode: structured?.providerCode ?? null,
+      settled: row.settled_micros !== undefined && row.settled_micros !== null,
+      hasCostEvidence:
+        hasProviderCostEvidence ||
+        (row.fee_cost_evidence !== undefined && row.fee_cost_evidence !== null) ||
+        (row.upstream_cost_micros !== undefined && row.upstream_cost_micros !== null),
+      billingPollPending: Boolean(row.billing_poll_pending),
+    };
+  }
+
+  private emitTerminalFailure(observation: TerminalFailureObservation | null): void {
+    if (!observation || !this.onTerminalFailure) return;
+    try {
+      const result: unknown = this.onTerminalFailure(observation);
+      if (
+        result !== null &&
+        (typeof result === 'object' || typeof result === 'function') &&
+        typeof (result as PromiseLike<unknown>).then === 'function'
+      ) {
+        void Promise.resolve(result).catch(() => {
+          // Non-critical failure observability must never cause unhandled rejections.
+        });
+      }
+    } catch {
+      // Non-critical failure observability must never disrupt job persistence or worker loops.
+    }
   }
 
   private resolvePollDelayMs(attemptStartedAtMs?: number | null): number {
@@ -4470,7 +4538,8 @@ export class Engine {
 
   async cancel(workspaceId: string, id: string): Promise<Job> {
     validateId(id);
-    return this.transaction(async (client) => {
+    let terminalFailureObservation: TerminalFailureObservation | null = null;
+    const committed = await this.transaction(async (client) => {
       await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [workspaceId]);
       const { rows } = await client.query<JobRow>(
         'SELECT * FROM mr_jobs WHERE workspace_id=$1 AND id=$2 FOR UPDATE',
@@ -4509,6 +4578,11 @@ export class Engine {
         );
         await this.ownedAssets?.releaseJobPins(client, workspaceId, id);
         await this.emitJobTerminalInTransaction(client, row, 'cancelled', 'failed');
+        terminalFailureObservation = this.buildTerminalFailureObservation(
+          updated.rows[0]!,
+          'cancelled',
+          false,
+        );
         return job(updated.rows[0]!);
       }
       const adapter = this.adapters.find((value) => value.id === row.route_snapshot.adapter);
@@ -4547,7 +4621,9 @@ export class Engine {
         'This job has reached the provider. Cancellation and a refund cannot be guaranteed; no local cancellation was applied.',
         409,
       );
-    }).then((value) => this.withFreshAssets(value));
+    });
+    this.emitTerminalFailure(terminalFailureObservation);
+    return this.withFreshAssets(committed);
   }
 
   private async emitJobStartedInTransaction(client: PoolClient, row: JobRow): Promise<void> {
@@ -5117,7 +5193,7 @@ export class Engine {
         evidence,
         expected: scope,
         outcome: 'succeeded',
-        billableAttemptCount: row.attempt_count,
+        billableAttemptCount: await this.billableAttemptCount(client, row),
       });
       if (decision.status !== 'settled') return false;
       const amount = (decision as Extract<typeof decision, { status: 'settled' }>).statement;
@@ -5216,30 +5292,18 @@ export class Engine {
     });
   }
 
-  private async settleNeverDispatched(
+  private async settleNoUpstreamChargeFee(
     client: PoolClient,
     row: JobRow,
-    slotClosed: boolean,
-    outcome: 'failed' | 'cancelled' = 'failed',
-  ) {
-    // Closing a queued fallback says nothing about its earlier supplier bill.
-    // The same durable-intent checks apply to legacy and fee-bearing jobs.
-    if (row.attempt_count !== 0 || row.upstream_id) return;
-    const prior = await client.query(
-      'SELECT 1 FROM mr_attempts WHERE job_id=$1 UNION ALL SELECT 1 FROM mr_dispatch_slots WHERE job_id=$1 AND submission_intent_at IS NOT NULL LIMIT 1',
-      [row.id],
-    );
-    if (prior.rowCount) return;
-    if (!row.fee_admission)
-      return this.settle(client, row, 0, 0, undefined, undefined, undefined, outcome);
-    if (!slotClosed) return;
+    outcome: 'failed' | 'cancelled',
+  ): Promise<void> {
     await this.settle(
       client,
       row,
       0,
       0,
-      {
-        ...engineFeeTerms(row.fee_admission.snapshot),
+      generationFeeSettlementView({
+        ...engineFeeTerms(row.fee_admission!.snapshot),
         costStatus: 'no-upstream-charge',
         providerCostMicros: 0,
         customerProviderDebitMicros: 0,
@@ -5248,11 +5312,112 @@ export class Engine {
         waivedFeeMicros: 0,
         operatorOverrunMicros: 0,
         customerTotalMicros: 0,
-      },
+      }),
       undefined,
       undefined,
       outcome,
     );
+  }
+
+  private async hasAllPredecessorsDurablyRejected(
+    client: PoolClient,
+    row: JobRow,
+    predecessorCount: number,
+    options: { forbidExtraAttempts?: boolean } = {},
+  ): Promise<boolean> {
+    if (predecessorCount < 0) return false;
+    const attempts = await client.query<{ total: string; rejected: string }>(
+      options.forbidExtraAttempts
+        ? `SELECT count(*)::text AS total,
+                  count(*) FILTER (WHERE number <= $2 AND state = 'rejected')::text AS rejected
+             FROM mr_attempts
+            WHERE job_id=$1`
+        : `SELECT count(*)::text AS total,
+                  count(*) FILTER (WHERE state = 'rejected')::text AS rejected
+             FROM mr_attempts
+            WHERE job_id=$1 AND number <= $2`,
+      [row.id, predecessorCount],
+    );
+    const totalAttempts = Number(attempts.rows[0]?.total ?? 0);
+    const rejectedAttempts = Number(attempts.rows[0]?.rejected ?? 0);
+    if (totalAttempts !== predecessorCount || rejectedAttempts !== predecessorCount) return false;
+    const slots = await client.query<{ total: string; rejected: string }>(
+      `SELECT count(*)::text AS total,
+              count(*) FILTER (WHERE state = 'released' AND release_evidence = 'explicit_rejection')::text AS rejected
+         FROM mr_dispatch_slots
+        WHERE job_id=$1 AND attempt_number <= $2`,
+      [row.id, predecessorCount],
+    );
+    const totalSlots = Number(slots.rows[0]?.total ?? 0);
+    const rejectedSlots = Number(slots.rows[0]?.rejected ?? 0);
+    return totalSlots === predecessorCount && rejectedSlots === predecessorCount;
+  }
+
+  private async settleNeverDispatched(
+    client: PoolClient,
+    row: JobRow,
+    slotClosed: boolean,
+    outcome: 'failed' | 'cancelled' = 'failed',
+  ) {
+    if (row.upstream_id) return;
+    if (row.attempt_count === 0) {
+      const prior = await client.query(
+        'SELECT 1 FROM mr_attempts WHERE job_id=$1 UNION ALL SELECT 1 FROM mr_dispatch_slots WHERE job_id=$1 AND submission_intent_at IS NOT NULL LIMIT 1',
+        [row.id],
+      );
+      if (prior.rowCount) return;
+      if (!row.fee_admission)
+        return this.settle(client, row, 0, 0, undefined, undefined, undefined, outcome);
+      if (!slotClosed) return;
+      await this.settleNoUpstreamChargeFee(client, row, outcome);
+      return;
+    }
+
+    // Closing a queued fallback on a non-fee job says nothing about its earlier supplier bill
+    // (legacy unverified SubmissionRejected can fall back without zero-bill proof).
+    // On fee-bearing jobs, safeFallback() ONLY queues a successor when the rejected predecessor
+    // proved verifiedZeroBill === true. When the queued successor closes before submission intent
+    // and every predecessor attempt + dispatch slot is durably explicitly rejected, settle at $0.
+    if (!row.fee_admission || !slotClosed) return;
+    const relief = await this.commercialHooks?.agedCostRelief?.hasRelief(
+      client,
+      row.workspace_id,
+      row.id,
+    );
+    if (relief) return;
+    const successorIntent = await client.query(
+      'SELECT 1 FROM mr_dispatch_slots WHERE job_id=$1 AND attempt_number > $2 AND submission_intent_at IS NOT NULL LIMIT 1',
+      [row.id, row.attempt_count],
+    );
+    if (successorIntent.rowCount) return;
+    if (
+      !(await this.hasAllPredecessorsDurablyRejected(client, row, row.attempt_count, {
+        forbidExtraAttempts: true,
+      }))
+    )
+      return;
+    await this.settleNoUpstreamChargeFee(client, row, outcome);
+  }
+
+  private async settleVerifiedZeroBillFailure(
+    client: PoolClient,
+    row: JobRow,
+    options: { requireNoUpstreamId?: boolean } = {},
+  ): Promise<boolean> {
+    if (!row.fee_admission) return false;
+    if (options.requireNoUpstreamId && row.upstream_id !== null) return false;
+    const relief = await this.commercialHooks?.agedCostRelief?.hasRelief(
+      client,
+      row.workspace_id,
+      row.id,
+    );
+    if (relief) return false;
+    // On fee-bearing jobs, safeFallback() only marks predecessor attempts 'rejected' when
+    // verifiedZeroBill === true. Confirm every earlier attempt + dispatch slot is durably rejected.
+    if (!(await this.hasAllPredecessorsDurablyRejected(client, row, row.attempt_count - 1)))
+      return false;
+    await this.settleNoUpstreamChargeFee(client, row, 'failed');
+    return true;
   }
 
   private async generationCostScope(
@@ -5289,6 +5454,17 @@ export class Engine {
       deploymentId: row.deployment_snapshot.id,
       upstreamReference: row.upstream_id ?? `no-upstream-id:${attempt.id}`,
     };
+  }
+
+  private async billableAttemptCount(client: PoolClient, row: JobRow): Promise<number> {
+    // On fee-bearing jobs, safeFallback() only marks a predecessor attempt 'rejected' when
+    // verifiedZeroBill === true, so non-rejected attempts are the exact potentially billable attempts.
+    const { rows } = await client.query<{ count: string }>(
+      "SELECT count(*)::text AS count FROM mr_attempts WHERE job_id=$1 AND state <> 'rejected'",
+      [row.id],
+    );
+    const parsed = Number(rows[0]?.count ?? row.attempt_count);
+    return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : Math.max(1, row.attempt_count);
   }
 
   private async settleFeeObservation(
@@ -5359,8 +5535,7 @@ export class Engine {
       evidence: observation.evidence,
       expected: scope,
       outcome: result.status as 'succeeded' | 'failed' | 'cancelled',
-      // The first fixture slice cannot establish unbilled predecessor attempts.
-      billableAttemptCount: row.attempt_count,
+      billableAttemptCount: await this.billableAttemptCount(client, row),
     });
     if (decision.status !== 'settled') return refuse();
     const amount = (decision as Extract<typeof decision, { status: 'settled' }>).statement;
@@ -5401,6 +5576,10 @@ export class Engine {
       attemptStartedAtMs?: number | null;
       /** Internal worker provenance, distinct from actual provider usage evidence. */
       unverifiedSubmissionRejection?: boolean;
+      /** Internal worker provenance: adapter proved $0 upstream charge on this failed attempt. */
+      verifiedZeroBillFailure?: boolean;
+      /** Internal worker provenance: require upstream_id IS NULL (pre-acceptance rejection). */
+      requireNoUpstreamIdForZeroBill?: boolean;
     },
     authority?: { operatorId: string },
   ): Promise<Job> {
@@ -5439,7 +5618,8 @@ export class Engine {
       (result.billedCostMicros === undefined || result.billedCostMicros === null)
         ? await this.attemptDeferredBillingIntent(existing)
         : 'disabled';
-    return this.transaction(async (client) => {
+    let terminalFailureObservation: TerminalFailureObservation | null = null;
+    const committed = await this.transaction(async (client) => {
       await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [workspaceId]);
       const { rows } = await client.query<JobRow>(
         'SELECT * FROM mr_jobs WHERE workspace_id=$1 AND id=$2 FOR UPDATE',
@@ -5604,6 +5784,20 @@ export class Engine {
           if (
             result.status === row.status &&
             (await this.settleFeeObservation(client, row, result, reconciliation, authority))
+          ) {
+            const refreshed = await client.query<JobRow>('SELECT * FROM mr_jobs WHERE id=$1', [id]);
+            return job(refreshed.rows[0]!);
+          }
+          if (
+            !reconciliation &&
+            expectedAttempt?.verifiedZeroBillFailure === true &&
+            row.status === 'failed' &&
+            result.status === 'failed' &&
+            result.billedCostMicros === 0 &&
+            (result.supplierCostMicros === undefined || result.supplierCostMicros === 0) &&
+            (await this.settleVerifiedZeroBillFailure(client, row, {
+              requireNoUpstreamId: expectedAttempt.requireNoUpstreamIdForZeroBill,
+            }))
           ) {
             const refreshed = await client.query<JobRow>('SELECT * FROM mr_jobs WHERE id=$1', [id]);
             return job(refreshed.rows[0]!);
@@ -5862,6 +6056,18 @@ export class Engine {
         if (
           !feeSettled &&
           !reconciliation &&
+          expectedAttempt?.verifiedZeroBillFailure === true &&
+          status === 'failed' &&
+          result.billedCostMicros === 0 &&
+          (result.supplierCostMicros === undefined || result.supplierCostMicros === 0)
+        ) {
+          feeSettled = await this.settleVerifiedZeroBillFailure(client, row, {
+            requireNoUpstreamId: expectedAttempt.requireNoUpstreamIdForZeroBill,
+          });
+        }
+        if (
+          !feeSettled &&
+          !reconciliation &&
           !result.costEvidence &&
           status === 'succeeded' &&
           (result.billedCostMicros === undefined || result.billedCostMicros === null)
@@ -6031,9 +6237,18 @@ export class Engine {
             finalDeliveryStatus,
           );
         }
+        if (status === 'failed' || status === 'cancelled') {
+          terminalFailureObservation = this.buildTerminalFailureObservation(
+            updated.rows[0]!,
+            status,
+            Boolean(result.costEvidence),
+          );
+        }
       }
       return job(updated.rows[0]!);
-    }).then((value) => this.withFreshAssets(value));
+    });
+    this.emitTerminalFailure(terminalFailureObservation);
+    return this.withFreshAssets(committed);
   }
 
   private async cleanupReconciledProviderAssets(workspaceId: string, id: string): Promise<void> {
@@ -6327,11 +6542,18 @@ export class Engine {
   private async safeFallback(
     row: JobRow,
     providerAssetIds?: StoredProviderAssetEntry[] | null,
+    options: { verifiedZeroBill?: boolean } = {},
   ): Promise<boolean> {
     if (!this.providerExecutionEnabled) return false;
     if (this.executionScope.profile !== 'unrestricted') return false;
-    // The legacy rejection signal establishes acceptance, not a verified zero bill.
-    if (row.fee_admission) return false;
+    // A fee-bearing job can fall back ONLY when the rejected attempt has a verified zero bill
+    // (no billable upstream task was accepted) and candidate ceilings are bounded by reserved_micros.
+    if (row.fee_admission && !options.verifiedZeroBill) return false;
+    if (
+      row.fee_admission &&
+      micros(row.fee_admission.customerCeilingMicros) > micros(row.reserved_micros)
+    )
+      return false;
     const next = row.fallback_routes?.[row.attempt_count];
     if (!next) return false;
     // Recheck adapter/credential capability, while preserving admission-time model/region/policy snapshots.
@@ -6539,7 +6761,8 @@ export class Engine {
    * provider attempt. A permanently unavailable input cannot defeat expiry. */
   private async expireBeforePreparation(candidate: JobRow): Promise<boolean> {
     if (!candidate.queue_start_deadline_at) return false;
-    return this.transaction(async (client) => {
+    let terminalFailureObservation: TerminalFailureObservation | null = null;
+    const expired = await this.transaction(async (client) => {
       await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [
         candidate.workspace_id,
       ]);
@@ -6573,8 +6796,8 @@ export class Engine {
       if (!(await expireQueuedDispatchInTransaction(client, identity))) return false;
       await this.settleNeverDispatched(client, row, true);
       const error = jobError('start_deadline_exceeded');
-      await client.query(
-        "UPDATE mr_jobs SET status='failed',delivery_status='failed',error=$2,execution_error=$3,execution_progress=$4,lease_until=NULL,completed_at=now(),updated_at=now() WHERE id=$1",
+      const updated = await client.query<JobRow>(
+        "UPDATE mr_jobs SET status='failed',delivery_status='failed',error=$2,execution_error=$3,execution_progress=$4,lease_until=NULL,completed_at=now(),updated_at=now() WHERE id=$1 RETURNING *",
         [
           row.id,
           error.message,
@@ -6589,14 +6812,22 @@ export class Engine {
       );
       await this.ownedAssets?.releaseJobPins(client, row.workspace_id, row.id);
       await this.emitJobTerminalInTransaction(client, row, 'failed', 'failed');
+      terminalFailureObservation = this.buildTerminalFailureObservation(
+        updated.rows[0]!,
+        'failed',
+        false,
+      );
       return true;
     });
+    this.emitTerminalFailure(terminalFailureObservation);
+    return expired;
   }
 
   /** Close a queued Kling 4.5 Preview finalization whose source draft expired before submission
    * without creating a provider attempt or looping in preparation retries. */
   private async closeExpiredDraftBeforePreparation(candidate: JobRow): Promise<boolean> {
-    return this.transaction(async (client) => {
+    let terminalFailureObservation: TerminalFailureObservation | null = null;
+    const closed = await this.transaction(async (client) => {
       await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [
         candidate.workspace_id,
       ]);
@@ -6630,8 +6861,8 @@ export class Engine {
       if (!(await cancelQueuedDispatchInTransaction(client, identity))) return false;
       await this.settleNeverDispatched(client, row, true, 'failed');
       const error = jobError('draft_expired');
-      await client.query(
-        "UPDATE mr_jobs SET status='failed',delivery_status='failed',error=$2,execution_error=$3,execution_progress=$4,lease_until=NULL,completed_at=now(),updated_at=now() WHERE id=$1",
+      const updated = await client.query<JobRow>(
+        "UPDATE mr_jobs SET status='failed',delivery_status='failed',error=$2,execution_error=$3,execution_progress=$4,lease_until=NULL,completed_at=now(),updated_at=now() WHERE id=$1 RETURNING *",
         [
           row.id,
           error.message,
@@ -6646,8 +6877,15 @@ export class Engine {
       );
       await this.ownedAssets?.releaseJobPins(client, row.workspace_id, row.id);
       await this.emitJobTerminalInTransaction(client, row, 'failed', 'failed');
+      terminalFailureObservation = this.buildTerminalFailureObservation(
+        updated.rows[0]!,
+        'failed',
+        false,
+      );
       return true;
     });
+    this.emitTerminalFailure(terminalFailureObservation);
+    return closed;
   }
 
   /** Inspect due deadlines independently of polling pressure and queue backoff.
@@ -6818,6 +7056,7 @@ export class Engine {
         if (await this.closeExpiredDraftBeforePreparation(candidate)) return { expired: true };
         continue;
       }
+      let claimFailureObservation: TerminalFailureObservation | null = null;
       const claim = await this.transaction(async (client) => {
         await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [
           candidate.workspace_id,
@@ -6865,8 +7104,8 @@ export class Engine {
         if (await expireQueuedDispatchInTransaction(client, identity)) {
           await this.settleNeverDispatched(client, row, true);
           const error = jobError('start_deadline_exceeded');
-          await client.query(
-            "UPDATE mr_jobs SET status='failed',delivery_status='failed',error=$2,execution_error=$3,execution_progress=$4,lease_until=NULL,completed_at=now(),updated_at=now() WHERE id=$1",
+          const updatedExpired = await client.query<JobRow>(
+            "UPDATE mr_jobs SET status='failed',delivery_status='failed',error=$2,execution_error=$3,execution_progress=$4,lease_until=NULL,completed_at=now(),updated_at=now() WHERE id=$1 RETURNING *",
             [
               row.id,
               error.message,
@@ -6881,6 +7120,11 @@ export class Engine {
           );
           await this.ownedAssets?.releaseJobPins(client, row.workspace_id, row.id);
           await this.emitJobTerminalInTransaction(client, row, 'failed', 'failed');
+          claimFailureObservation = this.buildTerminalFailureObservation(
+            updatedExpired.rows[0]!,
+            'failed',
+            false,
+          );
           return { expired: true as const };
         }
         // A fence after expiry allows due never-submitted jobs to release their
@@ -6907,8 +7151,8 @@ export class Engine {
           // beginDispatch can cross the boundary while waiting for pool locks.
           await this.settleNeverDispatched(client, row, true);
           const error = jobError('start_deadline_exceeded');
-          await client.query(
-            "UPDATE mr_jobs SET status='failed',delivery_status='failed',error=$2,execution_error=$3,execution_progress=$4,lease_until=NULL,completed_at=now(),updated_at=now() WHERE id=$1",
+          const updatedExpired = await client.query<JobRow>(
+            "UPDATE mr_jobs SET status='failed',delivery_status='failed',error=$2,execution_error=$3,execution_progress=$4,lease_until=NULL,completed_at=now(),updated_at=now() WHERE id=$1 RETURNING *",
             [
               row.id,
               error.message,
@@ -6923,6 +7167,11 @@ export class Engine {
           );
           await this.ownedAssets?.releaseJobPins(client, row.workspace_id, row.id);
           await this.emitJobTerminalInTransaction(client, row, 'failed', 'failed');
+          claimFailureObservation = this.buildTerminalFailureObservation(
+            updatedExpired.rows[0]!,
+            'failed',
+            false,
+          );
           return { expired: true as const };
         }
         if (permit !== 'acquired') return null; // A replayed intent never authorizes submit.
@@ -6964,6 +7213,7 @@ export class Engine {
           previousUpstreamId,
         };
       });
+      this.emitTerminalFailure(claimFailureObservation);
       if (claim) return claim;
     }
     return null;
@@ -6995,14 +7245,25 @@ export class Engine {
     const adapter = adapters.find((value) => value.id === row.route_snapshot.adapter);
     if (!adapter) {
       if (isSubmit)
-        await this.applyProviderResult(row.workspace_id, row.id, {
-          status: 'failed',
-          failureCategory: 'invalid',
-          structuredError: jobError('credentials_unavailable'),
-          error:
-            'Credentials or adapter unavailable before submission; no provider request was sent.',
-          billedCostMicros: 0,
-        });
+        await this.applyProviderResult(
+          row.workspace_id,
+          row.id,
+          {
+            status: 'failed',
+            failureCategory: 'invalid',
+            structuredError: jobError('credentials_unavailable'),
+            error:
+              'Credentials or adapter unavailable before submission; no provider request was sent.',
+            billedCostMicros: 0,
+            verifiedZeroBill: true,
+          },
+          undefined,
+          {
+            ...this.resultAttempt(row),
+            verifiedZeroBillFailure: true,
+            requireNoUpstreamIdForZeroBill: true,
+          },
+        );
       else if (!(
         row.status === 'succeeded' &&
         row.billing_poll_pending &&
@@ -7219,7 +7480,12 @@ export class Engine {
             row.id,
             submitted.immediateResult,
             undefined,
-            this.resultAttempt(row),
+            {
+              ...this.resultAttempt(row),
+              verifiedZeroBillFailure:
+                submitted.immediateResult.status === 'failed' &&
+                submitted.immediateResult.verifiedZeroBill === true,
+            },
           );
           if (
             existingAssetEntries.length ||
@@ -7300,6 +7566,7 @@ export class Engine {
           const fellBack = await this.safeFallback(
             row,
             serializeProviderAssetEntries(mergedOnReject, row.attempt_count + 1),
+            { verifiedZeroBill: error.verifiedZeroBill === true },
           );
           if (fellBack) return true;
           const serializedOnFailure = serializeProviderAssetEntries(
@@ -7324,15 +7591,24 @@ export class Engine {
             );
           }
         }
+        const rejectedStructuredError =
+          error instanceof SubmissionRejected
+            ? error.failureCategory
+              ? providerFailureError(error.failureCategory, error.providerCode, error.field)
+              : jobError('submission_rejected', {
+                  field: error.field,
+                  providerCode: error.providerCode,
+                })
+            : null;
         await this.applyProviderResult(
           row.workspace_id,
           row.id,
           error instanceof SubmissionRejected
             ? {
                 status: 'failed',
-                failureCategory: 'unknown',
-                structuredError: jobError('submission_rejected'),
-                error: error.message,
+                failureCategory: error.failureCategory ?? 'unknown',
+                structuredError: rejectedStructuredError,
+                error: rejectedStructuredError!.message,
                 billedCostMicros: 0,
               }
             : {
@@ -7343,7 +7619,11 @@ export class Engine {
           undefined,
           {
             ...this.resultAttempt(row),
-            unverifiedSubmissionRejection: error instanceof SubmissionRejected,
+            unverifiedSubmissionRejection:
+              error instanceof SubmissionRejected && error.verifiedZeroBill !== true,
+            verifiedZeroBillFailure:
+              error instanceof SubmissionRejected && error.verifiedZeroBill === true,
+            requireNoUpstreamIdForZeroBill: true,
           },
         );
       }
@@ -7433,6 +7713,7 @@ export class Engine {
           ...this.resultAttempt(row),
           leaseUntil: row.lease_until,
           attemptStartedAtMs,
+          verifiedZeroBillFailure: result.status === 'failed' && result.verifiedZeroBill === true,
         });
         if (result.status !== 'unknown' && terminal.has(result.status)) {
           const fresh = await this.privateJobRow(row.workspace_id, row.id);

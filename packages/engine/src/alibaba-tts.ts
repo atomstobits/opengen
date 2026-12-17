@@ -2,6 +2,7 @@ import type { GenerationArguments } from '@media-router/contracts';
 import {
   adapterInputIssue,
   alibabaCredentials,
+  classifyAlibabaTaskFailure,
   isPublicHttpsAssetUrl,
   referenceTypeIssue,
   referenceUrls,
@@ -10,8 +11,15 @@ import {
   SubmissionUnknown,
   type AdapterContext,
   type ProviderAdapter,
+  type SubmissionRejectedOptions,
 } from './adapters.js';
 import { providerJson, providerObject, submitProviderJson } from './provider-http.js';
+import {
+  classifyProviderErrorBody,
+  credentialsRejected,
+  preflightRejected,
+  readBoundedErrorBody,
+} from './failure-classification.js';
 import {
   createPublicPinnedFetch,
   PublicTargetRejectedError,
@@ -82,15 +90,36 @@ async function callVoiceEnrollment(
       signal: AbortSignal.timeout(Math.max(1, timeoutMs)),
     });
   } catch (error) {
-    if (error instanceof PublicTargetRejectedError) throw new SubmissionRejected(error.message);
+    if (error instanceof PublicTargetRejectedError)
+      throw new SubmissionRejected(error.message, {
+        failureCategory: 'invalid',
+        verifiedZeroBill: true,
+      });
     throw new SubmissionRejected(
       'Alibaba Model Studio voice enrollment request failed before speech synthesis.',
+      {
+        failureCategory: 'technical',
+        providerCode: 'asset_ingestion_failed',
+        verifiedZeroBill: true,
+      },
     );
   }
   if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
+    const errorBody = await readBoundedErrorBody(response);
+    const classified = classifyProviderErrorBody(errorBody, { httpStatus: response.status });
     throw new SubmissionRejected(
       `Alibaba Model Studio voice enrollment failed (HTTP ${response.status}) before speech synthesis.`,
+      {
+        failureCategory:
+          classified.failureCategory === 'unknown'
+            ? response.status >= 500
+              ? 'technical'
+              : 'invalid'
+            : classified.failureCategory,
+        providerCode: classified.providerCode ?? 'asset_ingestion_failed',
+        ...(classified.field ? { field: classified.field } : {}),
+        verifiedZeroBill: true,
+      },
     );
   }
   let body: Record<string, unknown>;
@@ -99,11 +128,24 @@ async function callVoiceEnrollment(
   } catch {
     throw new SubmissionRejected(
       'Alibaba Model Studio voice enrollment returned an unreadable response before speech synthesis.',
+      {
+        failureCategory: 'technical',
+        providerCode: 'asset_ingestion_failed',
+        verifiedZeroBill: true,
+      },
     );
   }
   if (typeof body.code === 'string' && body.code.length > 0) {
+    const classified = classifyProviderErrorBody(body);
     throw new SubmissionRejected(
       'Alibaba Model Studio rejected voice enrollment before speech synthesis.',
+      {
+        failureCategory:
+          classified.failureCategory === 'unknown' ? 'invalid' : classified.failureCategory,
+        providerCode: classified.providerCode ?? 'asset_ingestion_failed',
+        ...(classified.field ? { field: classified.field } : {}),
+        verifiedZeroBill: true,
+      },
     );
   }
   return body;
@@ -234,10 +276,10 @@ export function createAlibabaTtsAdapter(options: AlibabaTtsAdapterOptions = {}):
       alibabaCredentials(deployment, env) !== null,
     async submit(context) {
       const issue = preflight(context);
-      if (issue) throw new SubmissionRejected(issue);
+      if (issue) throw preflightRejected(issue);
       const creds = alibabaCredentials(context.deployment, env);
       if (!creds)
-        throw new SubmissionRejected(
+        throw credentialsRejected(
           `Configure Alibaba Cloud credentials and workspace endpoint for ${context.deployment.endpointRegion}.`,
         );
 
@@ -255,7 +297,14 @@ export function createAlibabaTtsAdapter(options: AlibabaTtsAdapterOptions = {}):
       let persistedVoiceId = false;
       const enrollmentDeadlineAt = audioRefs.length === 1 ? now() + enrollmentDeadlineMs : 0;
 
-      const reclaimOnReject = async (message: string): Promise<never> => {
+      const reclaimOnReject = async (
+        message: string,
+        rejectionOptions: SubmissionRejectedOptions = {},
+      ): Promise<never> => {
+        const merged: SubmissionRejectedOptions = {
+          verifiedZeroBill: true,
+          ...rejectionOptions,
+        };
         if (enrolledVoiceId) {
           const deleted = await deleteEnrolledVoice(
             request,
@@ -265,11 +314,12 @@ export function createAlibabaTtsAdapter(options: AlibabaTtsAdapterOptions = {}):
           );
           if (!deleted) {
             throw new SubmissionRejected(message, {
+              ...merged,
               remainingProviderAssetIds: [enrolledVoiceId],
             });
           }
         }
-        throw new SubmissionRejected(message);
+        throw new SubmissionRejected(message, merged);
       };
 
       const reclaimOnLeaseLoss = async (
@@ -297,7 +347,7 @@ export function createAlibabaTtsAdapter(options: AlibabaTtsAdapterOptions = {}):
           if (error instanceof SubmissionLeaseLost) {
             throw await reclaimOnLeaseLoss(error);
           }
-          await reclaimOnReject(stageMessage);
+          await reclaimOnReject(stageMessage, { failureCategory: 'technical' });
         }
       };
 
@@ -322,6 +372,11 @@ export function createAlibabaTtsAdapter(options: AlibabaTtsAdapterOptions = {}):
         if (typeof voiceId !== 'string' || !voiceId.trim()) {
           throw new SubmissionRejected(
             'Alibaba Model Studio voice enrollment did not return a voice_id before speech synthesis.',
+            {
+              failureCategory: 'technical',
+              providerCode: 'asset_ingestion_failed',
+              verifiedZeroBill: true,
+            },
           );
         }
         enrolledVoiceId = voiceId.trim();
@@ -333,6 +388,7 @@ export function createAlibabaTtsAdapter(options: AlibabaTtsAdapterOptions = {}):
           } catch {
             await reclaimOnReject(
               'Could not persist temporary Alibaba voice enrollment reference before speech synthesis.',
+              { failureCategory: 'technical' },
             );
           }
         }
@@ -342,6 +398,7 @@ export function createAlibabaTtsAdapter(options: AlibabaTtsAdapterOptions = {}):
           if (remaining <= 0) {
             await reclaimOnReject(
               'Alibaba Model Studio voice enrollment timed out before speech synthesis.',
+              { failureCategory: 'technical', providerCode: 'timeout' },
             );
           }
           await verifyLease(
@@ -359,7 +416,12 @@ export function createAlibabaTtsAdapter(options: AlibabaTtsAdapterOptions = {}):
             );
           } catch (error) {
             if (error instanceof SubmissionRejected) {
-              await reclaimOnReject(error.message);
+              await reclaimOnReject(error.message, {
+                failureCategory: error.failureCategory,
+                providerCode: error.providerCode,
+                field: error.field,
+                verifiedZeroBill: error.verifiedZeroBill,
+              });
             }
             throw error;
           }
@@ -368,12 +430,18 @@ export function createAlibabaTtsAdapter(options: AlibabaTtsAdapterOptions = {}):
           if (status !== 'DEPLOYING') {
             await reclaimOnReject(
               'Alibaba Model Studio rejected the reference audio during voice enrollment.',
+              {
+                failureCategory: 'invalid',
+                providerCode: 'asset_ingestion_failed',
+                field: 'input.references',
+              },
             );
           }
           const sleepMs = Math.min(enrollmentPollMs, Math.max(0, enrollmentDeadlineAt - now()));
           if (sleepMs <= 0) {
             await reclaimOnReject(
               'Alibaba Model Studio voice enrollment timed out before speech synthesis.',
+              { failureCategory: 'technical', providerCode: 'timeout' },
             );
           }
           await sleep(sleepMs);
@@ -417,7 +485,12 @@ export function createAlibabaTtsAdapter(options: AlibabaTtsAdapterOptions = {}):
         );
       } catch (error) {
         if (error instanceof SubmissionRejected) {
-          await reclaimOnReject(error.message);
+          await reclaimOnReject(error.message, {
+            failureCategory: error.failureCategory,
+            providerCode: error.providerCode,
+            field: error.field,
+            verifiedZeroBill: error.verifiedZeroBill,
+          });
         }
         if (enrolledVoiceId && !persistedVoiceId) {
           await deleteEnrolledVoice(request, creds.endpoint, creds.apiKey, enrolledVoiceId);
@@ -431,13 +504,7 @@ export function createAlibabaTtsAdapter(options: AlibabaTtsAdapterOptions = {}):
         }
         return {
           ...(enrolledVoiceId && persistedVoiceId ? { providerAssetIds: [enrolledVoiceId] } : {}),
-          immediateResult: {
-            status: 'failed',
-            failureCategory: 'unknown',
-            error:
-              'Alibaba Model Studio TTS generation failed. Billing requires provider reconciliation.',
-            billedCostMicros: null,
-          },
+          immediateResult: classifyAlibabaTaskFailure(providerObject(body.output), body),
         };
       }
 

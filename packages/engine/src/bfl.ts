@@ -11,14 +11,18 @@ import {
   referenceTypeIssue,
   referenceUrls,
   sourceVideoUrl,
-  SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
   type ProviderAdapter,
 } from './adapters.js';
 import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
 import { customerTariffFloorMicros } from './opaque-tariff.js';
-import { providerProgress } from './execution-telemetry.js';
+import { providerFailureError, providerProgress } from './execution-telemetry.js';
+import {
+  classifyProviderErrorBody,
+  credentialsRejected,
+  preflightRejected,
+} from './failure-classification.js';
 
 const bflSubmitBase = 'https://api.bfl.ai/v1';
 const bflPollHostPattern = /^api(?:\.[a-z0-9-]+)?\.bfl\.ai$/i;
@@ -248,8 +252,7 @@ export function createBflAdapter(
   }
 
   function auth() {
-    if (!env.BFL_API_KEY)
-      throw new SubmissionRejected('Configure BFL_API_KEY for Black Forest Labs.');
+    if (!env.BFL_API_KEY) throw credentialsRejected('Configure BFL_API_KEY for Black Forest Labs.');
     return { 'x-key': env.BFL_API_KEY };
   }
 
@@ -266,7 +269,7 @@ export function createBflAdapter(
       Boolean(env.BFL_API_KEY),
     async submit(context) {
       const issue = preflight(context);
-      if (issue) throw new SubmissionRejected(issue);
+      if (issue) throw preflightRejected(issue);
       const { input, route } = context;
       const args = input.input;
       const upstream = resolveRouteUpstreamModelId(route, input.operation);
@@ -365,20 +368,47 @@ export function createBflAdapter(
             : {}),
         };
       };
-      if (status === 'Request Moderated' || status === 'Content Moderated')
+      if (status === 'Request Moderated' || status === 'Content Moderated') {
+        const providerCode =
+          status === 'Content Moderated' ? 'output_moderated' : 'content_policy_violation';
+        const structuredError = providerFailureError('policy', providerCode);
+        const cost = settleCost(false);
+        const confirmedPreComputeZero =
+          status === 'Request Moderated' &&
+          cost.billedCostMicros === null &&
+          (body.cost === undefined || body.cost === null || body.cost === 0) &&
+          (body.result === undefined || body.result === null);
         return {
           status: 'failed',
           failureCategory: 'policy',
-          error: 'Black Forest Labs moderated this request.',
-          ...settleCost(false),
+          structuredError,
+          error: structuredError.message,
+          ...(confirmedPreComputeZero
+            ? { billedCostMicros: 0, verifiedZeroBill: true }
+            : {
+                ...cost,
+                ...(cost.billedCostMicros === 0 ? { verifiedZeroBill: true } : {}),
+              }),
         };
-      if (status === 'Error' || status === 'No Card Generated')
+      }
+      if (status === 'Error' || status === 'No Card Generated') {
+        const classified = classifyProviderErrorBody(body);
+        const failureCategory =
+          classified.failureCategory === 'unknown' ? 'technical' : classified.failureCategory;
+        const structuredError =
+          classified.failureCategory === 'unknown'
+            ? providerFailureError('technical', 'internal_error')
+            : classified.structuredError;
+        const cost = settleCost(false);
         return {
           status: 'failed',
-          failureCategory: 'unknown',
-          error: 'Black Forest Labs generation failed; billing requires reconciliation.',
-          ...settleCost(false),
+          failureCategory,
+          structuredError,
+          error: structuredError.message,
+          ...cost,
+          ...(cost.billedCostMicros === 0 ? { verifiedZeroBill: true } : {}),
         };
+      }
       if (status !== 'Ready')
         throw new Error('Black Forest Labs returned an unrecognized task status.');
       const sample = providerObject(body.result).sample;

@@ -2,10 +2,10 @@ import type { GenerationArguments } from '@media-router/contracts';
 import {
   alibabaCredentials,
   adapterInputIssue,
+  classifyAlibabaTaskFailure,
   referenceUrls,
   referenceTypeIssue,
   isPublicHttpsAssetUrl,
-  SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
   type ProviderAdapter,
@@ -13,6 +13,7 @@ import {
 import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
 import { createPublicPinnedFetch, type PublicResolver } from './public-network.js';
 import { providerProgress } from './execution-telemetry.js';
+import { credentialsRejected, preflightRejected } from './failure-classification.js';
 
 const models = new Set(['qwen-image-2.1-turbo', 'qwen-image-2.1-pro', 'qwen-image-3.0-pro']);
 export const isQwenImageModel = (model: string) => models.has(model);
@@ -171,7 +172,7 @@ export function createQwenImageAdapter(
   function auth(context: AdapterContext) {
     const credentials = alibabaCredentials(context.deployment, env);
     if (!credentials)
-      throw new SubmissionRejected(
+      throw credentialsRejected(
         `Configure matching Alibaba ${context.deployment.endpointRegion} credentials and workspace endpoint.`,
       );
     return {
@@ -193,7 +194,7 @@ export function createQwenImageAdapter(
       alibabaCredentials(deployment, env) !== null,
     async submit(context) {
       const issue = preflight(context);
-      if (issue) throw new SubmissionRejected(issue);
+      if (issue) throw preflightRejected(issue);
       const { input, route } = context;
       const credentials = auth(context);
       const body = await submitProviderJson(
@@ -252,13 +253,14 @@ export function createQwenImageAdapter(
           status: 'unknown',
           error: 'Qwen task cannot be resolved; billing requires reconciliation.',
         };
-      if (output.task_status === 'FAILED' || output.task_status === 'CANCELED')
+      if (output.task_status === 'CANCELED')
         return {
-          status: output.task_status === 'CANCELED' ? 'cancelled' : 'failed',
-          failureCategory: 'unknown',
-          error: 'Qwen ended this task without a delivered image. Billing requires reconciliation.',
+          status: 'cancelled',
+          error:
+            'Qwen cancelled this task without a delivered image. Billing requires reconciliation.',
           billedCostMicros: null,
         };
+      if (output.task_status === 'FAILED') return classifyAlibabaTaskFailure(output, body);
       const choices = Array.isArray(output.choices) ? output.choices : [];
       const message =
         choices.length === 1 ? providerObject(providerObject(choices[0]).message) : {};

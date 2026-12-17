@@ -8,7 +8,6 @@ import {
   frameUrl,
   sourceVideoUrl,
   numericDuration,
-  SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
   type ProviderAdapter,
@@ -21,6 +20,12 @@ import {
   runwayExtendedVideoFields,
   runwayExtendedVideoInput,
 } from './runway-videos.js';
+import {
+  classifyProviderErrorBody,
+  credentialsRejected,
+  hasNonEmptyOrMalformedArray,
+  preflightRejected,
+} from './failure-classification.js';
 
 const ratios: Record<string, Record<string, string>> = {
   '720p': {
@@ -552,7 +557,7 @@ export function createRunwayAdapter(
   }
   function auth() {
     if (!env.RUNWAYML_API_SECRET)
-      throw new SubmissionRejected('Configure RUNWAYML_API_SECRET for Runway.');
+      throw credentialsRejected('Configure RUNWAYML_API_SECRET for Runway.');
     return { Authorization: `Bearer ${env.RUNWAYML_API_SECRET}`, 'X-Runway-Version': '2024-11-06' };
   }
   return {
@@ -582,7 +587,7 @@ export function createRunwayAdapter(
       Boolean(env.RUNWAYML_API_SECRET),
     async submit(context) {
       const issue = preflight(context);
-      if (issue) throw new SubmissionRejected(issue);
+      if (issue) throw preflightRejected(issue);
       const { input, route } = context;
       if (RUNWAY_TTS_MODELS.has(route.upstreamModelId)) {
         const body = await submitProviderJson(
@@ -627,7 +632,7 @@ export function createRunwayAdapter(
         const args = input.input;
         if (args.draftJobId) {
           if (!context.previousUpstreamId) {
-            throw new SubmissionRejected(
+            throw preflightRejected(
               'Draft finalization requires an owned completed draft job with a provider draft ID.',
             );
           }
@@ -679,8 +684,7 @@ export function createRunwayAdapter(
               ? 'auto_480p'
               : 'auto_1080p'
             : RUNWAY_SEEDANCE25_RATIOS[res]?.[args.aspectRatio ?? '16:9'];
-        if (!ratio)
-          throw new SubmissionRejected('Unsupported Runway Kling 4.5 Preview aspect ratio.');
+        if (!ratio) throw preflightRejected('Unsupported Runway Kling 4.5 Preview aspect ratio.');
         const body = await submitProviderJson(
           request,
           'Runway',
@@ -702,7 +706,7 @@ export function createRunwayAdapter(
         const args = input.input;
         if (args.draftJobId) {
           if (!context.previousUpstreamId)
-            throw new SubmissionRejected(
+            throw preflightRejected(
               'Draft finalization requires an owned completed draft job with a provider draft ID.',
             );
           const body = await submitProviderJson(
@@ -733,7 +737,7 @@ export function createRunwayAdapter(
         if (input.operation === 'image-to-video') {
           const ratio = args.aspectRatio ? RUNWAY_SEEDANCE25_RATIOS[res]?.[args.aspectRatio] : null;
           if (!ratio)
-            throw new SubmissionRejected(
+            throw preflightRejected(
               'Runway Seedance 2.5 image-to-video requires an explicit aspectRatio (21:9, 16:9, 4:3, 1:1, 3:4, or 9:16) and cannot preserve arbitrary source framing.',
             );
           const promptImage = args.lastFrame
@@ -783,7 +787,7 @@ export function createRunwayAdapter(
           return { upstreamId: body.id };
         }
         const ratio = RUNWAY_SEEDANCE25_RATIOS[res]?.[args.aspectRatio ?? '16:9'];
-        if (!ratio) throw new SubmissionRejected('Unsupported Runway Seedance 2.5 aspect ratio.');
+        if (!ratio) throw preflightRejected('Unsupported Runway Seedance 2.5 aspect ratio.');
         const body = await submitProviderJson(
           request,
           'Runway',
@@ -884,14 +888,36 @@ export function createRunwayAdapter(
           }),
         };
       }
-      if (body.status === 'FAILED' || body.status === 'CANCELLED')
+      if (body.status === 'CANCELLED')
         return {
-          status: body.status === 'FAILED' ? 'failed' : 'cancelled',
-          failureCategory: 'unknown',
+          status: 'cancelled',
           error:
-            'Runway ended this task without a delivered asset. Billing requires reconciliation.',
+            'Runway cancelled this task without a delivered asset. Billing requires reconciliation.',
           billedCostMicros: null,
         };
+      if (body.status === 'FAILED') {
+        const classified = classifyProviderErrorBody(body, { provider: 'runway' });
+        const rawFailureCode =
+          typeof body.failureCode === 'string' ? body.failureCode.trim().toUpperCase() : '';
+        const hasOutputs = hasNonEmptyOrMalformedArray(body.output);
+        // Only non-safety INPUT_PREPROCESSING.* failures reject before generation/credit deduction.
+        // Runway documents SAFETY.INPUT.* (and INPUT_PREPROCESSING.SAFETY.*) as non-refundable, so
+        // safety/policy, output moderation, and internal/unknown failures remain null for reconciliation.
+        const confirmedPreComputeZero =
+          !hasOutputs &&
+          classified.failureCategory !== 'unknown' &&
+          classified.failureCategory !== 'policy' &&
+          rawFailureCode.startsWith('INPUT_PREPROCESSING.') &&
+          !rawFailureCode.includes('SAFETY');
+        return {
+          status: 'failed',
+          failureCategory: classified.failureCategory,
+          structuredError: classified.structuredError,
+          error: classified.error,
+          billedCostMicros: confirmedPreComputeZero ? 0 : null,
+          ...(confirmedPreComputeZero ? { verifiedZeroBill: true } : {}),
+        };
+      }
       const isTts = RUNWAY_TTS_MODELS.has(context.route.upstreamModelId);
       const isImage = isRunwayImageModel(context.route.upstreamModelId);
       const expectedCount = isImage ? (context.input.input.count ?? 1) : 1;

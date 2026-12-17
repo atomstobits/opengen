@@ -84,6 +84,14 @@ function parseGoogleInteractionTokens(
   // Require strict token conservation across the interaction response.
   if (inputTokens + outputTokens + thoughtTokens !== totalTokens) return null;
 
+  if (usage.output_tokens_by_modality === undefined || usage.output_tokens_by_modality === null) {
+    if (outputTokens !== 0) return null;
+    return {
+      inputTokens,
+      textAndThoughtTokens: thoughtTokens,
+      mediaOutputTokens: 0,
+    };
+  }
   if (!Array.isArray(usage.output_tokens_by_modality)) return null;
   let textOutputTokens = 0;
   let mediaOutputTokens = 0;
