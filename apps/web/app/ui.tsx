@@ -35,7 +35,12 @@ import {
   type WebRoutePromotionTarget,
 } from './edition-contract';
 import { buildProviderRouteRows } from './provider-order';
-import { formatDisclosedRegion, isDisclosedRegion, regionNames } from './route-identity';
+import {
+  formatDisclosedRegion,
+  hasPlaceholderRegion,
+  isDisclosedRegion,
+  regionNames,
+} from './route-identity';
 import {
   computeCheapestRouteHighlights,
   formatComparisonScope,
@@ -260,6 +265,7 @@ export function CopyButton({
   prefix,
   copiedLabel = 'Copied',
   copiedExternal = false,
+  manualCopyLabel,
   disabled,
 }: {
   text: string;
@@ -270,6 +276,7 @@ export function CopyButton({
   prefix?: React.ReactNode;
   copiedLabel?: string;
   copiedExternal?: boolean;
+  manualCopyLabel?: string;
   disabled?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
@@ -284,21 +291,35 @@ export function CopyButton({
       onCopied?.();
       setTimeout(() => setCopied(false), 1800);
     } catch {
+      setCopied(false);
       setFailed(true);
     }
   }
   return (
-    <button
-      type="button"
-      className={className ? `copy-button ${className}` : 'copy-button'}
-      onClick={copy}
-      disabled={disabled}
-      title={failed ? 'Select and copy the text manually' : label}
-    >
-      {prefix}
-      <Icon name={isCopied ? 'check' : 'copy'} size={15} />
-      <span aria-live="polite">{isCopied ? copiedLabel : failed ? 'Select text' : label}</span>
-    </button>
+    <>
+      <button
+        type="button"
+        className={className ? `copy-button ${className}` : 'copy-button'}
+        onClick={copy}
+        disabled={disabled}
+        title={failed ? 'Select and copy the text manually' : label}
+      >
+        {prefix}
+        <Icon name={isCopied ? 'check' : 'copy'} size={15} />
+        <span aria-live="polite">{isCopied ? copiedLabel : failed ? 'Select text' : label}</span>
+      </button>
+      {failed && manualCopyLabel && (
+        <input
+          type="text"
+          aria-label={manualCopyLabel}
+          readOnly
+          autoFocus
+          value={text}
+          onFocus={(event) => event.currentTarget.select()}
+          onClick={(event) => event.currentTarget.select()}
+        />
+      )}
+    </>
   );
 }
 
@@ -1823,20 +1844,12 @@ export function ProviderTable({
               const endpointKnown = disclosedRegion !== null;
               const scope =
                 deployment.scope === 'undisclosed' ? null : scopeNames[deployment.scope];
-              const regionTooltip = !endpointKnown
-                ? scope
-                  ? 'API endpoint region (where requests enter the provider) is not disclosed.'
-                  : 'API endpoint region and inference scope are not disclosed.'
-                : !scope
-                  ? 'Inference scope (where processing may occur) is not disclosed.'
-                  : null;
               const verification = route.liveVerification;
-              const statusTooltip = verification
+              const providerTooltip = verification
                 ? `Verified on ${verification.checkedAt} for ${(verification.operations ?? [verification.operation]).map((operation) => operationNames[operation].toLowerCase()).join(' and ')}${verification.resolution ? ` at ${verification.resolution}` : ''}${verification.duration === undefined ? '' : ` and ${verification.duration}s`}.`
                 : route.status === 'documented'
                   ? 'Documented by the provider.'
                   : null;
-              const providerTooltip = [statusTooltip, regionTooltip].filter(Boolean).join(' ');
               const providerTooltipId = `${providerTooltipPrefix}-${route.id}`;
               const opResolutions = routeResolutionsForOperation(route, activeOperation);
               const resolutions = opResolutions.length ? opResolutions : [''];
@@ -1997,9 +2010,17 @@ export function ProviderTable({
                         {route.feature?.summary && (
                           <span className="route-feature-summary">{route.feature.summary}</span>
                         )}
-                        <code className="route-id" title={route.id}>
-                          {route.id}
-                        </code>
+                        {hasPlaceholderRegion(route.id) ? (
+                          <CopyButton
+                            text={route.id}
+                            label="Copy route ID"
+                            manualCopyLabel="Route ID"
+                          />
+                        ) : (
+                          <code className="route-id" title={route.id}>
+                            {route.id}
+                          </code>
+                        )}
                       </div>
                     ) : (
                       <>
@@ -2013,9 +2034,17 @@ export function ProviderTable({
                         {route.feature?.summary && (
                           <span className="route-feature-summary">{route.feature.summary}</span>
                         )}
-                        <code className="route-id" title={route.id}>
-                          {route.id}
-                        </code>
+                        {hasPlaceholderRegion(route.id) ? (
+                          <CopyButton
+                            text={route.id}
+                            label="Copy route ID"
+                            manualCopyLabel="Route ID"
+                          />
+                        ) : (
+                          <code className="route-id" title={route.id}>
+                            {route.id}
+                          </code>
+                        )}
                       </>
                     )}
                   </td>

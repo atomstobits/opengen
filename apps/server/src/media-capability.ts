@@ -192,6 +192,7 @@ export async function registerMediaCapabilityRoutes(
     request: FastifyRequest<{ Params: { token: string } }>,
     reply: FastifyReply,
     isHead: boolean,
+    asAttachment: boolean,
   ) => {
     applyBaseMediaHeaders(reply);
     if (!options.secret || !options.storage) {
@@ -285,7 +286,8 @@ export async function registerMediaCapabilityRoutes(
     }
 
     const storage = options.storage;
-    const disposition = `inline; filename="opengen-${verified.jobId.slice(0, 8)}.${verified.ext}"`;
+    const dispositionType = asAttachment ? 'attachment' : 'inline';
+    const disposition = `${dispositionType}; filename="opengen-${verified.jobId.slice(0, 8)}.${verified.ext}"`;
     const hasStorageClient = Boolean(storage.bucket) && typeof storage.client?.send === 'function';
 
     // Handle all HEAD probes directly from object metadata instead of redirecting to a GET-signed URL.
@@ -455,7 +457,11 @@ export async function registerMediaCapabilityRoutes(
     // cleanly to a fresh short-lived private storage URL without any caller-appended query params.
     try {
       const ttl = Math.max(1, Math.min(MAX_REDIRECT_TTL_SECONDS, verified.remainingSeconds));
-      const signed = await storage.sign(verified.key, verified.mediaType, ttl);
+      const signed = asAttachment
+        ? await storage.sign(verified.key, verified.mediaType, ttl, {
+            responseContentDisposition: disposition,
+          })
+        : await storage.sign(verified.key, verified.mediaType, ttl);
       if (!isValidHttpsTarget(signed.url)) {
         return sendError(
           request,
@@ -482,9 +488,17 @@ export async function registerMediaCapabilityRoutes(
   app.get<{ Params: { token: string } }>(
     '/media/:token',
     { exposeHeadRoute: false },
-    async (request, reply) => handle(request, reply, false),
+    async (request, reply) => handle(request, reply, false, false),
   );
   app.head<{ Params: { token: string } }>('/media/:token', async (request, reply) =>
-    handle(request, reply, true),
+    handle(request, reply, true, false),
+  );
+  app.get<{ Params: { token: string } }>(
+    '/media/:token/download',
+    { exposeHeadRoute: false },
+    async (request, reply) => handle(request, reply, false, true),
+  );
+  app.head<{ Params: { token: string } }>('/media/:token/download', async (request, reply) =>
+    handle(request, reply, true, true),
   );
 }

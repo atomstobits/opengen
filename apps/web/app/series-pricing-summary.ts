@@ -62,7 +62,7 @@ export interface SeriesProviderPricingRow {
   costPer1kLabel: string;
   /** True when this provider offers the lowest starting rate among >= 2 priced providers serving the same exact variant with a price spread. */
   isLowestForVariant: boolean;
-  /** Disclosed endpoint regions (or "Undisclosed"), noting higher-priced regions when a provider varies by region. */
+  /** Disclosed endpoint regions, noting higher-priced regions when a provider varies by region. */
   regionLabel: string;
   /** Distinct disclosed region codes where this provider serves routes in the series. */
   disclosedRegions: string[];
@@ -507,14 +507,12 @@ export function buildSeriesPricingSummary(
       official: boolean;
       routeCount: number;
       disclosedRegions: Set<string>;
-      hasUndisclosedRegion: boolean;
       candidates: ProviderRateCandidate[];
     }
   >();
 
   let hasApproximateRates = false;
   const allDisclosedRegionsSet = new Set<string>();
-  let hasAnyUndisclosedRegion = false;
 
   for (const route of routes) {
     const modelEntry = modelById.get(route.modelId);
@@ -525,7 +523,6 @@ export function buildSeriesPricingSummary(
     const { model, index: modelIndex } = modelEntry;
     const region = formatDisclosedRegion(deployment.endpointRegion);
     if (region) allDisclosedRegionsSet.add(region);
-    else hasAnyUndisclosedRegion = true;
 
     let bucket = providerBuckets.get(provider.id);
     if (!bucket) {
@@ -535,7 +532,6 @@ export function buildSeriesPricingSummary(
         official: false,
         routeCount: 0,
         disclosedRegions: new Set<string>(),
-        hasUndisclosedRegion: false,
         candidates: [],
       };
       providerBuckets.set(provider.id, bucket);
@@ -543,7 +539,6 @@ export function buildSeriesPricingSummary(
     bucket.routeCount += 1;
     if (model.authorProviderIds.includes(provider.id)) bucket.official = true;
     if (region) bucket.disclosedRegions.add(region);
-    else bucket.hasUndisclosedRegion = true;
 
     const allowedUnits = expectedRateUnitsForModality(model.modality);
     for (const operation of route.operations) {
@@ -585,14 +580,8 @@ export function buildSeriesPricingSummary(
     }
 
     const disclosedRegions = sortRegions(bucket.disclosedRegions);
-    let regionLabel: string;
-    if (disclosedRegions.length === 0) {
-      regionLabel = 'Undisclosed';
-    } else if (!best) {
-      regionLabel = bucket.hasUndisclosedRegion
-        ? `${disclosedRegions.join(', ')} (+Undisclosed)`
-        : disclosedRegions.join(', ');
-    } else {
+    let regionLabel = disclosedRegions.join(', ');
+    if (best && disclosedRegions.length) {
       const lowestRegions = sortRegions(
         bucket.candidates
           .filter(
@@ -603,13 +592,6 @@ export function buildSeriesPricingSummary(
               c.region !== null,
           )
           .map((c) => c.region!),
-      );
-      const lowestHasUndisclosed = bucket.candidates.some(
-        (c) =>
-          c.modelId === best.modelId &&
-          c.unit === best.unit &&
-          c.usdMicros === best.usdMicros &&
-          c.region === null,
       );
       const lowestRegionSet = new Set(lowestRegions);
       const higherRegions = sortRegions(
@@ -634,20 +616,16 @@ export function buildSeriesPricingSummary(
       const otherVariantRegions = remainingRegions.filter((r) => anyPricedRegions.has(r));
       const unpricedRegions = remainingRegions.filter((r) => !anyPricedRegions.has(r));
 
-      const baseLabel =
-        lowestRegions.length > 0 && lowestHasUndisclosed
-          ? `${lowestRegions.join(', ')}, Undisclosed`
-          : lowestRegions.length > 0
-            ? lowestRegions.join(', ')
-            : 'Undisclosed';
+      const baseLabel = lowestRegions.join(', ');
       const notes: string[] = [];
       if (higherRegions.length > 0) notes.push(`+${higherRegions.join(', ')} higher`);
       if (otherVariantRegions.length > 0) {
         notes.push(`+${otherVariantRegions.join(', ')} other variants`);
       }
       if (unpricedRegions.length > 0) notes.push(`+${unpricedRegions.join(', ')} unpriced`);
-      if (bucket.hasUndisclosedRegion && !lowestHasUndisclosed) notes.push('+Undisclosed');
-      regionLabel = notes.length > 0 ? `${baseLabel} (${notes.join('; ')})` : baseLabel;
+      regionLabel = [baseLabel, notes.length ? '(' + notes.join('; ') + ')' : '']
+        .filter(Boolean)
+        .join(' ');
     }
 
     const tierText = best ? formatTierText(best.resolution, best.quality) : null;
@@ -785,7 +763,6 @@ export function buildSeriesPricingSummary(
     rows: rawRows,
     costPer1kProseUnit,
     allDisclosedRegions,
-    hasAnyUndisclosedRegion,
     hasApproximateRates,
   });
 
@@ -828,7 +805,6 @@ function buildProseSentences({
   rows,
   costPer1kProseUnit,
   allDisclosedRegions,
-  hasAnyUndisclosedRegion,
   hasApproximateRates,
 }: {
   seriesName: string;
@@ -841,7 +817,6 @@ function buildProseSentences({
   rows: readonly SeriesProviderPricingRow[];
   costPer1kProseUnit: string;
   allDisclosedRegions: readonly string[];
-  hasAnyUndisclosedRegion: boolean;
   hasApproximateRates: boolean;
 }): string[] {
   const sentences: string[] = [];
@@ -922,18 +897,12 @@ function buildProseSentences({
   const approxSentence = hasApproximateRates
     ? ' Figures marked ≈ are provider-documented estimates rather than guaranteed final charges.'
     : '';
-  if (allDisclosedRegions.length > 0) {
-    const otherClause = hasAnyUndisclosedRegion
-      ? ' (other listed routes have undisclosed endpoints)'
-      : '';
-    sentences.push(
-      `Disclosed endpoint regions include ${allDisclosedRegions.join(', ')}${otherClause}; endpoint location does not establish data residency, and unknown tariffs remain omitted rather than zero.${approxSentence}`,
-    );
-  } else {
-    sentences.push(
-      `All listed routes currently have undisclosed endpoint regions; rates are primary-sourced directly from each provider, and unknown tariffs remain omitted rather than zero.${approxSentence}`,
-    );
-  }
+  const location = allDisclosedRegions.length
+    ? `Endpoint regions include ${allDisclosedRegions.join(', ')}. Endpoint location does not establish data residency. `
+    : '';
+  sentences.push(
+    `${location}Published rates come from provider sources. Unknown tariffs are omitted.${approxSentence}`,
+  );
 
   return sentences;
 }

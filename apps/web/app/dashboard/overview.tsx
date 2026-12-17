@@ -187,73 +187,99 @@ export function WorkspaceOverview({
             Your workspace permissions do not include activity access. Ask a workspace administrator
             for read permission.
           </p>
-        ) : hasRuns ? (
-          <>
-            <ul className={styles.activityList}>
-              {recentActivity.slice(0, 5).map((item) => {
-                const region = formatDisclosedRegion(item.endpointRegion);
-                const cost = resolvedCostLabel(item);
-                return (
-                  <li className={styles.activityRow} key={item.id}>
-                    <div className={styles.activityMain}>
-                      <div className={styles.activityTitleRow}>
-                        <strong>{item.modelId}</strong>
-                        <span className={styles.opTag}>{item.operation}</span>
-                      </div>
-                      <span className={styles.activityMeta}>
-                        {[item.providerId ?? 'Unknown provider', region, shortDate(item.createdAt)]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </span>
-                    </div>
-                    <div className={styles.activityCost}>
-                      <span className={statusClass(item.status)}>
-                        {item.status.replaceAll('-', ' ')}
-                      </span>
-                      <span className={cost.settled ? styles.costSettled : styles.costPending}>
-                        {cost.text}
-                      </span>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-            <AppLink className={styles.activityFooterRow} href="/app/activity">
-              <span>View activity</span>
-              <Icon name="arrow" size={14} />
-            </AppLink>
-          </>
         ) : (
-          <>
-            <div className={styles.emptyRecent}>
-              <p>
-                {loading
-                  ? 'Loading recent generations…'
-                  : 'No generations yet. Search a model above, open Playground, or copy setup instructions for your agent.'}
-              </p>
-              {!loading && (
-                <div className={styles.emptyRecentActions}>
-                  <AppLink className="button button-dark button-sm" href="/playground">
-                    Open Playground <Icon name="arrow" size={14} />
-                  </AppLink>
-                  <CopyForAgentButton variant="inline" className={styles.inlineMatchSm} />
-                </div>
-              )}
-            </div>
-            <div className={styles.cliStrip}>
-              <div className={styles.cliCommand}>
-                <span className={styles.cliPrompt} aria-hidden="true">
-                  $
+          <div className={styles.recentBody}>
+            {hasRuns ? (
+              <>
+                <ul className={styles.activityList}>
+                  {recentActivity.slice(0, 5).map((item) => {
+                    const region = formatDisclosedRegion(item.endpointRegion);
+                    const cost = resolvedCostLabel(item);
+                    return (
+                      <li className={styles.activityRow} key={item.id}>
+                        <div className={styles.activityMain}>
+                          <div className={styles.activityTitleRow}>
+                            <strong>{item.modelId}</strong>
+                            <span className={styles.opTag}>{item.operation}</span>
+                          </div>
+                          <span className={styles.activityMeta}>
+                            {[
+                              item.providerId ?? 'Unknown provider',
+                              region,
+                              shortDate(item.createdAt),
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </span>
+                        </div>
+                        <div className={styles.activityCost}>
+                          <span className={statusClass(item.status)}>
+                            {item.status.replaceAll('-', ' ')}
+                          </span>
+                          <span className={cost.settled ? styles.costSettled : styles.costPending}>
+                            {cost.text}
+                          </span>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <AppLink className={styles.activityFooterRow} href="/app/activity">
+                  <span>View activity</span>
+                  <Icon name="arrow" size={14} />
+                </AppLink>
+              </>
+            ) : loading ? (
+              <>
+                <span className="sr-only" role="status" aria-live="polite">
+                  Loading recent generations…
                 </span>
-                <code>{cliCommand}</code>
-              </div>
-              <CopyButton text={cliCommand} label="Copy CLI login command" />
-            </div>
-            <AppLink className={styles.activityFooterRow} href="/app/activity">
-              <span>View activity</span>
-              <Icon name="arrow" size={14} />
-            </AppLink>
-          </>
+                <ul
+                  className={styles.activityList}
+                  aria-hidden="true"
+                  data-testid="overview-recent-loading"
+                >
+                  {[0, 1, 2].map((index) => (
+                    <li className={styles.activityRow} key={index}>
+                      <span className={styles.recentSkeletonRow} />
+                    </li>
+                  ))}
+                </ul>
+                <AppLink className={styles.activityFooterRow} href="/app/activity">
+                  <span>View activity</span>
+                  <Icon name="arrow" size={14} />
+                </AppLink>
+              </>
+            ) : (
+              <>
+                <div className={styles.emptyRecent}>
+                  <p>
+                    No generations yet. Search a model above, open Playground, or copy setup
+                    instructions for your agent.
+                  </p>
+                  <div className={styles.emptyRecentActions}>
+                    <AppLink className="button button-dark button-sm" href="/playground">
+                      Open Playground <Icon name="arrow" size={14} />
+                    </AppLink>
+                    <CopyForAgentButton variant="inline" className={styles.inlineMatchSm} />
+                  </div>
+                </div>
+                <div className={styles.cliStrip}>
+                  <div className={styles.cliCommand}>
+                    <span className={styles.cliPrompt} aria-hidden="true">
+                      $
+                    </span>
+                    <code>{cliCommand}</code>
+                  </div>
+                  <CopyButton text={cliCommand} label="Copy CLI login command" />
+                </div>
+                <AppLink className={styles.activityFooterRow} href="/app/activity">
+                  <span>View activity</span>
+                  <Icon name="arrow" size={14} />
+                </AppLink>
+              </>
+            )}
+          </div>
         )}
       </section>
     </div>

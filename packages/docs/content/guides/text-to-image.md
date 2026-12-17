@@ -416,7 +416,7 @@ opengen job get "$JOB_ID"
 ```
 
 > [!IMPORTANT]
-> Never create a second `Idempotency-Key` if a `POST /v1/generations` call times out or disconnects. Run read-only recovery with `GET {{ORIGIN}}/v1/generations/lookup?idempotencyKey=$IDEMPOTENCY_KEY` (MCP `job_get` with `{ "idempotencyKey": "..." }`, CLI `opengen job recover --idempotency-key "$IDEMPOTENCY_KEY"`). Signed first-party `/media/...` URLs expire after roughly 15 minutes; call `GET /v1/generations/{id}` again to refresh them while the object is retained.
+> Never create a second `Idempotency-Key` if a `POST /v1/generations` call times out or disconnects. Run read-only recovery with `GET {{ORIGIN}}/v1/generations/lookup?idempotencyKey=$IDEMPOTENCY_KEY` (MCP `job_get` with `{ "idempotencyKey": "..." }`, CLI `opengen job recover --idempotency-key "$IDEMPOTENCY_KEY"`). Signed first-party `/media/...` URLs expire after roughly 1 hour; call `GET /v1/generations/{id}` again to refresh them while the object is retained.
 
 ## Next steps
 

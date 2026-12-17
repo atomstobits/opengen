@@ -6,7 +6,11 @@ import type { Deployment, Provider } from '@media-router/contracts';
 import { ProviderIcon } from '../brand-icons';
 import { Icon } from '../ui';
 import { notifyBrowserSessionChanged } from '../gateway-access';
-import { formatDeploymentLabel, formatDisclosedRegion } from '../route-identity';
+import {
+  formatDeploymentLabel,
+  formatDisclosedRegion,
+  hasPlaceholderRegion,
+} from '../route-identity';
 import { readApiJson } from './api-response';
 import {
   hasWorkspaceAuthority,
@@ -14,6 +18,7 @@ import {
   type PrivateWorkspaceAuthority,
 } from './activity-view';
 import { useDialogFocus } from './dialog-focus';
+import consoleStyles from './console.module.css';
 import styles from './settings-console.module.css';
 
 type Connection = {
@@ -83,7 +88,8 @@ function buildProviderGroups(): ProviderGroup[] {
     const provider = providerIndex.get(providerId);
     const name = provider?.name ?? providerId;
     const regionTerms = deployments
-      .map((item) => formatDisclosedRegion(item.endpointRegion) ?? item.endpointRegion)
+      .map((item) => formatDisclosedRegion(item.endpointRegion))
+      .filter(Boolean)
       .join(' ');
     const deploymentIds = deployments.map((item) => item.id).join(' ');
     return {
@@ -485,8 +491,17 @@ function ProviderKeysRecords({
         </div>
 
         {loading && connections.length === 0 ? (
-          <div className={styles.emptyState}>
-            <p role="status">Loading provider connections…</p>
+          <div
+            className={consoleStyles.providerLoadingList}
+            role="status"
+            aria-live="polite"
+            aria-busy="true"
+            data-testid="providers-panel-loading"
+          >
+            <span className="sr-only">Loading provider connections…</span>
+            {[0, 1, 2, 3, 4, 5, 6, 7].map((index) => (
+              <span key={index} className={consoleStyles.providerLoadingRow} aria-hidden="true" />
+            ))}
           </div>
         ) : visibleGroups.length > 0 ? (
           <ul className={styles.providerList}>
@@ -543,11 +558,14 @@ function ProviderKeysRecords({
                       </span>
                     ) : isConnected ? (
                       isMultiRegion ? (
-                        connectedDeployments.map((item) => (
-                          <span key={item.id} className={styles.regionChip}>
-                            {formatDisclosedRegion(item.endpointRegion) ?? item.endpointRegion}
-                          </span>
-                        ))
+                        connectedDeployments.map((item) => {
+                          const label = formatDisclosedRegion(item.endpointRegion);
+                          return label ? (
+                            <span key={item.id} className={styles.regionChip}>
+                              {label}
+                            </span>
+                          ) : null;
+                        })
                       ) : (
                         <span className={`${styles.statusBadge} ${styles.statusActive}`}>
                           <span className={styles.statusDot} aria-hidden="true" />
@@ -714,10 +732,17 @@ function ProviderKeysRecords({
                         >
                           <div className={styles.cellMain}>
                             <strong>{label}</strong>
-                            <span className={styles.cellSub}>
-                              <code>{item.id}</code>
-                              {saved ? ` · Saved ${shortDate(saved.created_at)}` : ''}
-                            </span>
+                            {(!hasPlaceholderRegion(item.id) || saved) && (
+                              <span className={styles.cellSub}>
+                                {!hasPlaceholderRegion(item.id) && <code>{item.id}</code>}
+                                {saved && (
+                                  <>
+                                    {!hasPlaceholderRegion(item.id) && ' · '}Saved{' '}
+                                    {shortDate(saved.created_at)}
+                                  </>
+                                )}
+                              </span>
+                            )}
                           </div>
                         </button>
                         <div className={styles.rowActions}>
@@ -762,8 +787,12 @@ function ProviderKeysRecords({
                   <div className={styles.cellMain}>
                     <strong>{formatDeploymentLabel(activeDeployment, activeGroup.provider)}</strong>
                     <span className={styles.cellSub}>
-                      <code>{activeDeployment.id}</code> · Saved{' '}
-                      {shortDate(connectionMap.get(activeDeployment.id)!.created_at)}
+                      {!hasPlaceholderRegion(activeDeployment.id) && (
+                        <>
+                          <code>{activeDeployment.id}</code> ·{' '}
+                        </>
+                      )}
+                      Saved {shortDate(connectionMap.get(activeDeployment.id)!.created_at)}
                     </span>
                   </div>
                   <button
@@ -822,8 +851,13 @@ function ProviderKeysRecords({
               >
                 {activeGroup.deployments.length > 1 && (
                   <p className={styles.cellSub} style={{ margin: 0 }}>
-                    Target: {formatDeploymentLabel(activeDeployment, activeGroup.provider)} (
-                    <code>{activeDeployment.id}</code>)
+                    Target: {formatDeploymentLabel(activeDeployment, activeGroup.provider)}
+                    {!hasPlaceholderRegion(activeDeployment.id) && (
+                      <>
+                        {' '}
+                        (<code>{activeDeployment.id}</code>)
+                      </>
+                    )}
                   </p>
                 )}
                 <label>

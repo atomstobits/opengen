@@ -5,7 +5,7 @@ import { catalog } from '@media-router/catalog';
 import { keyScopes as permissionScopes, type RoutingPolicy } from '@media-router/contracts';
 import { AppLink, Icon } from '../ui';
 import { notifyBrowserSessionChanged } from '../gateway-access';
-import { formatDisclosedRegion, isDisclosedRegion } from '../route-identity';
+import { formatDisclosedRegion, formatRegionList, isDisclosedRegion } from '../route-identity';
 import { readApiJson, ApiResponseError } from './api-response';
 import {
   hasWorkspaceAuthority,
@@ -17,6 +17,7 @@ import { KeyGovernanceEditor, type GovernanceKey } from '../governance/key-edito
 import { PolicyGovernanceEditor, type GovernancePolicy } from '../governance/policy-editor';
 import { CreatedKeyDialog } from './created-key-dialog';
 import { isTimestampExpired, useDialogFocus } from './dialog-focus';
+import consoleStyles from './console.module.css';
 import styles from './settings-console.module.css';
 
 type ApiKey = {
@@ -677,148 +678,160 @@ function ApiKeysInner({
                   {govKeysError}
                 </p>
               )}
-              {loading && !keys.length ? (
-                <p className="detail-note" style={{ padding: '18px' }} role="status">
-                  Loading API keys…
-                </p>
-              ) : keys.length > 0 ? (
-                <div className={styles.tableWrap}>
-                  <table className={styles.table}>
-                    <thead>
-                      <tr>
-                        <th>Name</th>
-                        <th>Permissions</th>
-                        <th>Monthly cap</th>
-                        <th>Status</th>
-                        <th className={styles.alignRight}>Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {keys.map((item) => {
-                        const gov = govKeys[item.id];
-                        const isRevoked = Boolean(item.revoked_at);
-                        const isExpired = !isRevoked && isTimestampExpired(item.expires_at, nowMs);
-                        return (
-                          <tr key={item.id}>
-                            <td>
-                              <div className={styles.cellMain}>
-                                <strong>{item.name}</strong>
-                                <code className={styles.cellMono}>{item.id}</code>
-                              </div>
-                            </td>
-                            <td>
-                              <div className={styles.scopeList}>
-                                {summarizeScopes(item.scopes).map((scope) => (
-                                  <span key={scope} className={styles.scopePill}>
-                                    {scope}
-                                  </span>
-                                ))}
-                              </div>
-                            </td>
-                            <td>
-                              <div className={styles.cellMain}>
-                                <span>
-                                  {gov
-                                    ? gov.monthlyCapMicros !== null
-                                      ? `${moneyMicros(gov.monthlyCapMicros)} / mo`
-                                      : 'No cap'
-                                    : govKeysState === 'loading'
-                                      ? 'Loading…'
-                                      : 'Unavailable'}
-                                </span>
-                                {gov?.month && (
-                                  <span className={styles.cellSub}>
-                                    {moneyMicros(gov.month.settledMicros)} spent (
-                                    {gov.month.utcMonth})
-                                  </span>
-                                )}
-                                {!gov && govKeysState !== 'loading' && (
-                                  <span className={styles.cellSub}>Cap metadata unavailable</span>
-                                )}
-                              </div>
-                            </td>
-                            <td>
-                              <div className={styles.cellMain}>
-                                <span
-                                  className={`${styles.statusBadge} ${isRevoked || isExpired ? styles.statusMuted : styles.statusActive}`}
-                                >
-                                  <span className={styles.statusDot} aria-hidden="true" />
-                                  {isRevoked ? 'Revoked' : isExpired ? 'Expired' : 'Active'}
-                                </span>
-                                {!isRevoked && (
-                                  <span className={styles.cellSub}>
-                                    {item.expires_at
-                                      ? `${isExpired ? 'Expired' : 'Expires'} ${shortDate(item.expires_at)}`
-                                      : 'No expiry'}
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-                            <td>
-                              <div className={styles.rowActions}>
-                                {!isRevoked && gov && (
-                                  <button
-                                    type="button"
-                                    className="button button-outline button-sm"
-                                    disabled={busy}
-                                    onClick={() => setManagingKeyId(item.id)}
-                                  >
-                                    Manage
-                                  </button>
-                                )}
-                                {!isRevoked && (
-                                  <button
-                                    type="button"
-                                    className="button button-outline button-sm"
-                                    disabled={busy}
-                                    onClick={() =>
-                                      void act(async () => {
-                                        await request(
-                                          `/api/keys/${encodeURIComponent(item.id)}`,
-                                          'DELETE',
-                                        );
-                                        if (item.id === createdKeyId) {
-                                          setCreatedKey('');
-                                          setCreatedKeyId('');
-                                          setCreatedKeyName('');
-                                        }
-                                        setNotice(
-                                          'Key revoked. Sessions using that key also lose access.',
-                                        );
-                                      })
-                                    }
-                                  >
-                                    Revoke
-                                  </button>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <div className={styles.emptyState}>
-                  <h3>No API keys yet</h3>
-                  <p>
-                    Create a scoped API key to call <code>/v1/generations</code> from your
-                    application, or connect an editor with OAuth in Agents &amp; AI Tools.
-                  </p>
-                  <button
-                    type="button"
-                    className="button button-dark button-sm"
-                    disabled={busy || Boolean(createdKey)}
-                    onClick={() => {
-                      setModalError('');
-                      setCreateKeyOpen(true);
-                    }}
+              <div className={consoleStyles.panelBodyReserve}>
+                {loading && !keys.length ? (
+                  <div
+                    className={consoleStyles.panelLoadingRows}
+                    role="status"
+                    aria-live="polite"
+                    aria-busy="true"
+                    data-testid="keys-panel-loading"
                   >
-                    <Icon name="plus" size={14} /> Add key
-                  </button>
-                </div>
-              )}
+                    <span className="sr-only">Loading API keys…</span>
+                    <span className={consoleStyles.panelLoadingRow} aria-hidden="true" />
+                    <span className={consoleStyles.panelLoadingRow} aria-hidden="true" />
+                    <span className={consoleStyles.panelLoadingRow} aria-hidden="true" />
+                  </div>
+                ) : keys.length > 0 ? (
+                  <div className={styles.tableWrap}>
+                    <table className={styles.table}>
+                      <thead>
+                        <tr>
+                          <th>Name</th>
+                          <th>Permissions</th>
+                          <th>Monthly cap</th>
+                          <th>Status</th>
+                          <th className={styles.alignRight}>Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {keys.map((item) => {
+                          const gov = govKeys[item.id];
+                          const isRevoked = Boolean(item.revoked_at);
+                          const isExpired =
+                            !isRevoked && isTimestampExpired(item.expires_at, nowMs);
+                          return (
+                            <tr key={item.id}>
+                              <td>
+                                <div className={styles.cellMain}>
+                                  <strong>{item.name}</strong>
+                                  <code className={styles.cellMono}>{item.id}</code>
+                                </div>
+                              </td>
+                              <td>
+                                <div className={styles.scopeList}>
+                                  {summarizeScopes(item.scopes).map((scope) => (
+                                    <span key={scope} className={styles.scopePill}>
+                                      {scope}
+                                    </span>
+                                  ))}
+                                </div>
+                              </td>
+                              <td>
+                                <div className={styles.cellMain}>
+                                  <span>
+                                    {gov
+                                      ? gov.monthlyCapMicros !== null
+                                        ? `${moneyMicros(gov.monthlyCapMicros)} / mo`
+                                        : 'No cap'
+                                      : govKeysState === 'loading'
+                                        ? 'Loading…'
+                                        : 'Unavailable'}
+                                  </span>
+                                  {gov?.month && (
+                                    <span className={styles.cellSub}>
+                                      {moneyMicros(gov.month.settledMicros)} spent (
+                                      {gov.month.utcMonth})
+                                    </span>
+                                  )}
+                                  {!gov && govKeysState !== 'loading' && (
+                                    <span className={styles.cellSub}>Cap metadata unavailable</span>
+                                  )}
+                                </div>
+                              </td>
+                              <td>
+                                <div className={styles.cellMain}>
+                                  <span
+                                    className={`${styles.statusBadge} ${isRevoked || isExpired ? styles.statusMuted : styles.statusActive}`}
+                                  >
+                                    <span className={styles.statusDot} aria-hidden="true" />
+                                    {isRevoked ? 'Revoked' : isExpired ? 'Expired' : 'Active'}
+                                  </span>
+                                  {!isRevoked && (
+                                    <span className={styles.cellSub}>
+                                      {item.expires_at
+                                        ? `${isExpired ? 'Expired' : 'Expires'} ${shortDate(item.expires_at)}`
+                                        : 'No expiry'}
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td>
+                                <div className={styles.rowActions}>
+                                  {!isRevoked && gov && (
+                                    <button
+                                      type="button"
+                                      className="button button-outline button-sm"
+                                      disabled={busy}
+                                      onClick={() => setManagingKeyId(item.id)}
+                                    >
+                                      Manage
+                                    </button>
+                                  )}
+                                  {!isRevoked && (
+                                    <button
+                                      type="button"
+                                      className="button button-outline button-sm"
+                                      disabled={busy}
+                                      onClick={() =>
+                                        void act(async () => {
+                                          await request(
+                                            `/api/keys/${encodeURIComponent(item.id)}`,
+                                            'DELETE',
+                                          );
+                                          if (item.id === createdKeyId) {
+                                            setCreatedKey('');
+                                            setCreatedKeyId('');
+                                            setCreatedKeyName('');
+                                          }
+                                          setNotice(
+                                            'Key revoked. Sessions using that key also lose access.',
+                                          );
+                                        })
+                                      }
+                                    >
+                                      Revoke
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div className={styles.emptyState}>
+                    <h3>No API keys yet</h3>
+                    <p>
+                      Create a scoped API key to call <code>/v1/generations</code> from your
+                      application, or connect an editor with OAuth in Agents &amp; AI Tools.
+                    </p>
+                    <button
+                      type="button"
+                      className="button button-dark button-sm"
+                      disabled={busy || Boolean(createdKey)}
+                      onClick={() => {
+                        setModalError('');
+                        setCreateKeyOpen(true);
+                      }}
+                    >
+                      <Icon name="plus" size={14} /> Add key
+                    </button>
+                  </div>
+                )}
+              </div>
             </section>
           )}
         </>
@@ -862,10 +875,9 @@ function ApiKeysInner({
                       }))
                   ).map((profile) => {
                     const hasGov = govPolicies.some((g) => g.id === profile.id);
-                    const regionsLabel =
-                      profile.policy.endpointRegions
-                        ?.map((r) => formatDisclosedRegion(r) ?? r)
-                        .join(', ') ?? 'Any region';
+                    const regionsLabel = profile.policy.endpointRegions
+                      ? formatRegionList(profile.policy.endpointRegions)
+                      : 'Any region';
                     return (
                       <tr key={profile.id}>
                         <td>
