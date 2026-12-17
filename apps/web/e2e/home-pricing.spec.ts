@@ -61,15 +61,19 @@ test('phone model picker shows provider icons, supports keyboard selection and s
   const picker = panel.getByRole('combobox', { name: 'Model' });
   await picker.click();
   const list = panel.getByRole('listbox');
+  await expect(list.getByRole('option', { name: 'Muse Video 2' }).locator('img')).toHaveAttribute(
+    'src',
+    '/provider-icons/meta.svg',
+  );
   await expect(
     list.getByRole('option', { name: 'Seedance 2.5 Flash' }).locator('img'),
   ).toHaveAttribute('src', '/provider-icons/bytedance.svg');
   await picker.press('ArrowDown');
   await picker.press('Enter');
-  await expect(picker).toHaveText('Seedance 2.5 Flash');
+  await expect(picker).toHaveText('Muse Video 2');
   await expect(panel.getByRole('link', { name: 'Detailed pricing' })).toHaveAttribute(
     'href',
-    /variant=bytedance%2Fseedance-2.5-flash/,
+    /variant=meta%2Fmuse-video-2/,
   );
   await panel.getByRole('button', { name: 'Image', exact: true }).click();
   await expect(picker).toHaveText('Nano Banana 3');

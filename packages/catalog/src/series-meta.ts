@@ -81,6 +81,13 @@ export const modelProviders: ModelProvider[] = [
     description:
       'Expressive multilingual text-to-speech synthesis models served directly via ElevenLabs API and through documented partner APIs.',
   },
+  {
+    id: 'meta',
+    name: 'Meta',
+    website: 'https://dev.meta.ai/',
+    description:
+      'Muse Video generative media models served directly via Meta Model API and documented partner APIs.',
+  },
 ];
 
 /** @deprecated Use modelProviders. */
@@ -477,6 +484,14 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     description:
       'ElevenLabs’ Flash v2.5 ultra-low-latency (~75–100ms) multilingual text-to-speech model on official ElevenLabs API.',
     modelIds: ['elevenlabs/flash-v2.5'],
+  },
+  {
+    id: 'meta/muse-video-2',
+    providerId: 'meta',
+    name: 'Muse Video 2',
+    description:
+      'Meta’s 720p 4–30s native-audio video generation, multimodal referencing, editing, and continuation model across official Meta Model API and fal.',
+    modelIds: ['meta/muse-video-2'],
   },
 ];
 

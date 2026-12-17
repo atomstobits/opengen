@@ -16,6 +16,7 @@ import { resolveDisplayedRouteRate } from './route-pricing-comparison';
 // remain the source for every operation, resolution and regional deployment.
 const featured = [
   'bytedance/seedance-2.5',
+  'meta/muse-video-2',
   'google/nano-banana-3',
   'bytedance/seedance-2.5-flash',
   'kling/kling-4.5-preview',

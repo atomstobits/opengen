@@ -22,6 +22,7 @@ export const PRICING_AUDIT_ALLOWED_HOSTS = Object.freeze([
   'fal.ai',
   'aistudio.google.com',
   'kling.ai',
+  'dev.meta.ai',
   'platform.minimax.io',
   'developers.openai.com',
   'api.dev.pika.art',
@@ -2282,6 +2283,56 @@ export function extractBytePlusVoicePricing(html: string): {
   return { tts3Per1kCharsMicros: null };
 }
 
+export function extractMetaPricing(
+  markdown: string,
+): Record<string, { outputRatesMicros: Record<string, number>; inputVideoSecondMicros?: number }> {
+  const result: Record<
+    string,
+    { outputRatesMicros: Record<string, number>; inputVideoSecondMicros?: number }
+  > = {};
+  const videoSection = markdown.match(/###\s+Muse Video\b([\s\S]*?)(?:\n###\s+|\n##\s+|$)/i)?.[1];
+  if (!videoSection) return result;
+  const modelMatch = videoSection.match(/Model:\s*`([a-z0-9._-]+)`/i);
+  const modelId = modelMatch?.[1]?.trim().toLowerCase();
+  if (!modelId) return result;
+
+  let generatedMicros: number | null = null;
+  let inputVideoMicros: number | null = null;
+  for (const rawLine of videoSection.split('\n')) {
+    const line = rawLine.trim();
+    if (!line.startsWith('|')) continue;
+    const cells = line
+      .split('|')
+      .slice(1, -1)
+      .map((c) => c.trim());
+    if (cells.length < 2) continue;
+    const label = cells[0]!.toLowerCase();
+    const priceCell = cells[1]!;
+    if (/^:?-+:?$/.test(label)) continue;
+    const nums = parseUsdNumbers(priceCell);
+    const usd = nums[0];
+    if (
+      usd === undefined ||
+      usd <= 0 ||
+      !/\bper\s+second\b|\/\s*s(?:ec(?:ond)?)?\b/i.test(priceCell)
+    )
+      continue;
+    if (label.includes('generated video')) {
+      generatedMicros = usdToMicros(usd);
+    } else if (label.includes('input video')) {
+      inputVideoMicros = usdToMicros(usd);
+    }
+  }
+
+  if (generatedMicros !== null) {
+    result[modelId] = {
+      outputRatesMicros: { '720p': generatedMicros },
+      ...(inputVideoMicros !== null ? { inputVideoSecondMicros: inputVideoMicros } : {}),
+    };
+  }
+  return result;
+}
+
 /**
  * Extracts ElevenLabs API Text-to-Speech per-1,000-character rates from `https://elevenlabs.io/pricing/api`.
  */
@@ -4009,6 +4060,12 @@ export async function auditCatalogPricing(
         accept: 'text/markdown, text/plain;q=0.9',
       },
     ],
+    meta: [
+      {
+        url: 'https://dev.meta.ai/docs/pricing-rate-limits.md',
+        accept: 'text/markdown, text/plain;q=0.9',
+      },
+    ],
     minimax: [
       {
         url: 'https://platform.minimax.io/docs/pricing/overview.md',
@@ -4186,6 +4243,9 @@ export async function auditCatalogPricing(
   const minimaxDoc = sourceBodies.get('https://platform.minimax.io/docs/pricing/overview.md');
   const minimaxParsed =
     minimaxDoc && !minimaxDoc.error ? extractMiniMaxPricing(minimaxDoc.body) : null;
+
+  const metaDoc = sourceBodies.get('https://dev.meta.ai/docs/pricing-rate-limits.md');
+  const metaParsed = metaDoc && !metaDoc.error ? extractMetaPricing(metaDoc.body) : null;
 
   const openaiPricingDoc = sourceBodies.get('https://developers.openai.com/api/docs/pricing');
   const openaiModelPages: Record<string, string> = {};
@@ -4566,6 +4626,73 @@ export async function auditCatalogPricing(
           const cmp = compareResolutionRateMaps(route, providerId, url, live);
           checkedRates += cmp.checked;
           findings.push(...cmp.findings);
+        }
+      }
+    } else if (providerId === 'meta') {
+      const url = 'https://dev.meta.ai/docs/pricing-rate-limits.md';
+      checkedUrls.push(url);
+      if (!metaParsed) {
+        recordError(url, 'fetch-error', metaDoc?.error ?? 'Failed to fetch Meta pricing');
+      } else {
+        const live = metaParsed[route.upstreamModelId.toLowerCase()];
+        if (!live || Object.keys(live.outputRatesMicros).length === 0) {
+          recordError(
+            url,
+            'parse-error',
+            `Could not parse ${route.upstreamModelId} rates from Meta pricing docs.`,
+          );
+        } else {
+          const cmp = compareResolutionRateMaps(route, providerId, url, live.outputRatesMicros);
+          checkedRates += cmp.checked;
+          findings.push(...cmp.findings);
+
+          const metaTexts = [
+            route.publishedPricing?.summary ?? '',
+            ...(route.publishedPricing?.conditions ?? []),
+          ];
+          let expectedInputVideoMicros: number | null = null;
+          for (const text of metaTexts) {
+            const vm = text.match(/\$(\d+(?:\.\d+)?)\s*(?:per|\/)\s*second\s+of\s+input\s+video/i);
+            if (vm?.[1]) {
+              const usd = Number(vm[1]);
+              if (Number.isFinite(usd) && usd > 0) {
+                expectedInputVideoMicros = usdToMicros(usd);
+                break;
+              }
+            }
+          }
+          if (expectedInputVideoMicros !== null) {
+            if (live.inputVideoSecondMicros === undefined) {
+              findings.push({
+                providerId,
+                routeId: route.id,
+                modelId: route.modelId,
+                kind: 'parse-error',
+                severity: 'error',
+                tier: 'input-video surcharge',
+                catalogValue: formatMicrosUsd(expectedInputVideoMicros),
+                liveValue: '(missing)',
+                sourceUrl: url,
+                message: `Missing live Meta input-video rate for ${route.upstreamModelId}.`,
+              });
+            } else {
+              checkedRates += 1;
+              if (!approxEqualMicros(expectedInputVideoMicros, live.inputVideoSecondMicros)) {
+                findings.push({
+                  providerId,
+                  routeId: route.id,
+                  modelId: route.modelId,
+                  kind: 'rate-drift',
+                  severity: 'drift',
+                  tier: 'input-video surcharge',
+                  catalogValue: `${formatMicrosUsd(expectedInputVideoMicros)}/s`,
+                  liveValue: `${formatMicrosUsd(live.inputVideoSecondMicros)}/s`,
+                  sourceUrl: url,
+                  message: `Meta input-video rate drift for ${route.upstreamModelId}: catalog ${formatMicrosUsd(expectedInputVideoMicros)}/s vs live ${formatMicrosUsd(live.inputVideoSecondMicros)}/s.`,
+                });
+              }
+            }
+          }
         }
       }
     } else if (providerId === 'minimax') {

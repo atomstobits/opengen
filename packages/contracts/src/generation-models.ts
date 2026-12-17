@@ -356,6 +356,38 @@ video('alibaba/happy-horse-1.1', {
   ],
 });
 defs['alibaba/happy-horse-1.1']!.capabilities.frames.last = false;
+video('meta/muse-video-2', {
+  sources: [
+    'https://dev.meta.ai/docs/muse-video',
+    'https://dev.meta.ai/docs/api-reference/videos/create-video',
+    'https://dev.meta.ai/docs/pricing-rate-limits',
+    'https://fal.ai/models/meta/muse-video-2/text-to-video/api',
+    'https://fal.ai/models/meta/muse-video-2/image-to-video/api',
+    'https://fal.ai/models/meta/muse-video-2/reference-to-video/api',
+    'https://fal.ai/models/meta/muse-video-2/video-to-video/api',
+    'https://fal.ai/models/meta/muse-video-2/continue-video/api',
+  ],
+  checkedAt: '2026-12-16',
+  resolutions: ['720p'],
+  defaultResolution: '720p',
+  minimum: 4,
+  maximum: 30,
+  integer: true,
+  auto: false,
+  referenceMaximum: { image: 20, video: 5, audio: 5 },
+  totalMaximum: 30,
+  audio: 'always-on',
+  operations: [...videoOps, 'video-edit', 'video-extend'],
+  promptMax: 32_000,
+  aspectRatios: ['source', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'],
+  notices: [
+    'Muse Video 2 generates 720p (24 fps H.264/AAC MP4) 4–30s video with always-on native synchronized audio across text-to-video, image-to-video (first frame only; no end-frame parameter), reference-to-video, video-edit, and video-extend. Supports up to 20 reference images (@Image1..@Image20), up to 5 reference videos (@Video1..@Video5; total input video capped at 30s, each clip >= 4s), and up to 5 reference audio clips (@Audio1..@Audio5). Official Meta Model API supports prompts up to 32,000 characters and video references across reference-to-video, video-edit, and video-extend; fal supports prompts up to 10,000 characters (9,964 on image-to-video), source aspect-ratio matching on image-to-video/video-edit/video-extend, and limits reference-to-video and video-extend to image/audio references (up to 5 total videos on video-edit).',
+  ],
+});
+defs['meta/muse-video-2']!.commonArguments = defs['meta/muse-video-2']!.commonArguments.filter(
+  (field) => field !== 'seed',
+);
+defs['meta/muse-video-2']!.capabilities.frames.last = false;
 for (const [id, modelDoc] of [
   ['alibaba/happy-wan', 'https://www.alibabacloud.com/help/en/model-studio/happywan'],
   ['alibaba/happy-wan-prime', 'https://www.alibabacloud.com/help/en/model-studio/happywan-prime'],

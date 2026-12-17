@@ -90,6 +90,10 @@ function disclosureNotes(deployment: Deployment): string[] {
     notes.push(
       'Atlas Cloud documents optional per-request X-AtlasCloud-Request-Retention-Hours (0–336h, 0 deletes request records after settlement) and X-AtlasCloud-Object-Expiration-Hours (1–336h) headers, primarily US-hosted infrastructure, and forwarding to upstream model providers. Neither header disables all operational logs or establishes Zero Data Retention (ZDR) or storage residency; unestablished fields remain null.',
     );
+  } else if (deployment.providerId === 'meta') {
+    notes.push(
+      'Meta Model API operates in Standard mode (API content is not used to train Meta models), while Muse Video 2 is excluded from Zero Data Retention (ZDR) and retains inputs and finished videos for 30 days for download; processing/storage residency, deployment logs, comprehensive retention, and ZDR remain null.',
+    );
   } else {
     notes.push(
       'Processing/storage residency, payload history, deployment logs, comprehensive retention, and Zero Data Retention (ZDR) are unestablished at the public catalog level and remain null.',

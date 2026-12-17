@@ -2191,14 +2191,14 @@ test('dashboard search scrolls all models, shows user profile/avatar, consistent
   );
   await page.keyboard.press('Escape');
 
-  // 4. Provider keys uses SVG icons for all 14 BYOK providers.
+  // 4. Provider keys uses SVG icons for all 15 BYOK providers.
   await page
     .getByRole('navigation', { name: 'Account navigation', exact: true })
     .getByRole('link', { name: 'Provider keys', exact: true })
     .click();
   await expect(page).toHaveURL(/\/app\/providers$/);
   const providerImgs = page.locator('li img[src^="/provider-icons/"]');
-  await expect(providerImgs).toHaveCount(14);
+  await expect(providerImgs).toHaveCount(15);
 
   // 5. Playground custom searchable model selector & feature selector work cleanly.
   await page.goto('/playground?model=openai%2Fgpt-image-2');

@@ -1672,6 +1672,58 @@ function falNonTokenManagedQuote(
     );
   }
 
+  // 5b. fal Meta Muse Video 2 (720p 4–30s: $0.08/s output + $0.08/s input video on edit/extend)
+  if (route.modelId === 'meta/muse-video-2') {
+    if (
+      ![
+        'text-to-video',
+        'image-to-video',
+        'reference-to-video',
+        'video-edit',
+        'video-extend',
+      ].includes(input.operation)
+    )
+      return null;
+    if ((args.resolution ?? '720p').toLowerCase() !== '720p') return null;
+    const dur = resolveOutputDuration(input, options?.inputMedia, 4, 30, false);
+    if (!dur) return null;
+    const perSecond = 80_000;
+    const hasVideoInputs =
+      input.operation === 'video-edit' ||
+      input.operation === 'video-extend' ||
+      Boolean(args.sourceVideo) ||
+      (args.references ?? []).some((ref) => ref.type === 'video');
+    if (!hasVideoInputs) {
+      return makeEstimate(
+        route,
+        input,
+        safeIntegerMicros(perSecond * dur.seconds * count),
+        `Published fal Muse Video 2 tariff ($0.08/s at 720p × ${dur.seconds}s; native audio, reference images, and reference audio unbilled).`,
+      );
+    }
+    const reserveVideoIn = computeInputVideoSeconds(input, options?.inputMedia, 30, 30);
+    const reserveInputSeconds = Math.min(30, reserveVideoIn.totalSeconds);
+    const measuredVideoIn = computeExactMeasuredInputVideoSeconds(input, options?.inputMedia, 30);
+    const exactInputSeconds = measuredVideoIn.allMeasured
+      ? Math.min(30, measuredVideoIn.totalSeconds)
+      : reserveInputSeconds;
+    const estimatedMicros = safeIntegerMicros(
+      (dur.seconds + exactInputSeconds) * perSecond * count,
+    );
+    const reservationMicros = safeIntegerMicros(
+      (dur.seconds + reserveInputSeconds) * perSecond * count,
+    );
+    if (estimatedMicros === null || reservationMicros === null) return null;
+    return {
+      estimatedCostMicros: estimatedMicros,
+      ...(reservationMicros > estimatedMicros ? { reservationMicros } : {}),
+      source: routePricingSourceForOperation(route, input.operation),
+      notices: [
+        `Bounded fal Muse Video 2 reservation (${dur.seconds}s output + ${exactInputSeconds}s input video at $0.08/s, 720p${!measuredVideoIn.allMeasured ? '; bounded by 30s max input video until uploaded video is inspected' : ''}); settled against fal billing events when configured.`,
+      ],
+    };
+  }
+
   // 6. fal Google Gemini Omni 1.1 Flash (r2v, video-edit)
   if (route.modelId === 'google/gemini-omni-1.1-flash') {
     if (input.operation === 'video-edit' && args.duration !== undefined) return null;
@@ -2946,6 +2998,58 @@ function atlasCloudManagedQuote(
   return null;
 }
 
+function metaManagedQuote(
+  route: Route,
+  input: GenerateInput,
+  options?: ManagedQuoteOptions,
+): BoundedTokenEstimate | null {
+  if (route.adapter !== 'meta' || route.modelId !== 'meta/muse-video-2') return null;
+  if (
+    ![
+      'text-to-video',
+      'image-to-video',
+      'reference-to-video',
+      'video-edit',
+      'video-extend',
+    ].includes(input.operation)
+  )
+    return null;
+  const args = input.input;
+  const count = args.count ?? 1;
+  if (!Number.isInteger(count) || count < 1) return null;
+  if ((args.resolution ?? '720p').toLowerCase() !== '720p') return null;
+  const dur = resolveOutputDuration(input, options?.inputMedia, 4, 30, false);
+  if (!dur) return null;
+  const perSecond = 80_000;
+  const reserveVideoIn = computeInputVideoSeconds(input, options?.inputMedia, 30, 30);
+  if (!reserveVideoIn.hasVideoInput) {
+    return makeEstimate(
+      route,
+      input,
+      safeIntegerMicros(perSecond * dur.seconds * count),
+      `Published Meta Model API Muse Video 2 tariff ($0.08/s at 720p × ${dur.seconds}s; native audio, reference images, and reference audio included).`,
+    );
+  }
+  const reserveInputSeconds = Math.min(30, reserveVideoIn.totalSeconds);
+  const measuredVideoIn = computeExactMeasuredInputVideoSeconds(input, options?.inputMedia, 30);
+  const exactInputSeconds = measuredVideoIn.allMeasured
+    ? Math.min(30, measuredVideoIn.totalSeconds)
+    : reserveInputSeconds;
+  const estimatedMicros = safeIntegerMicros((dur.seconds + exactInputSeconds) * perSecond * count);
+  const reservationMicros = safeIntegerMicros(
+    (dur.seconds + reserveInputSeconds) * perSecond * count,
+  );
+  if (estimatedMicros === null || reservationMicros === null) return null;
+  return {
+    estimatedCostMicros: estimatedMicros,
+    ...(reservationMicros > estimatedMicros ? { reservationMicros } : {}),
+    source: routePricingSourceForOperation(route, input.operation),
+    notices: [
+      `Bounded Meta Model API Muse Video 2 reservation (${dur.seconds}s output + ${exactInputSeconds}s input video at $0.08/s, 720p${!measuredVideoIn.allMeasured ? '; bounded by 30s max input video until uploaded video is inspected' : ''}); settled against published output and verified input durations on delivery.`,
+    ],
+  };
+}
+
 function seedAudioManagedQuote(route: Route, input: GenerateInput): BoundedTokenEstimate | null {
   if (route.modelId !== 'bytedance/seed-audio-1.5' || input.operation !== 'text-to-speech') {
     return null;
@@ -3007,6 +3111,7 @@ export function boundedManagedRouteQuote(
     pikaManagedQuote(route, input, options) ??
     replicateManagedQuote(route, input, options) ??
     xaiManagedQuote(route, input, options) ??
+    metaManagedQuote(route, input, options) ??
     falNonTokenManagedQuote(route, input, options) ??
     atlasCloudManagedQuote(route, input, options)
   );
