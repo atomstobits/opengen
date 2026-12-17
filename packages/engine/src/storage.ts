@@ -45,6 +45,11 @@ export interface UploadedInputPart {
   etag: string;
   size: number;
 }
+export interface SignObjectOptions {
+  /** Optional `Content-Disposition` response header bound into the presigned GET URL. */
+  responseContentDisposition?: string;
+}
+const defaultCapabilityTtlSeconds = 3600;
 const inputOperationTimeoutMs = 30_000;
 /** Keep private object work inside the lifecycle writer lease, including SDK retries. */
 async function inputDeadline<T>(operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -230,9 +235,26 @@ export class AssetStore {
         $metadata: { httpStatusCode: response.status },
       });
   }
-  async sign(key: string, mediaType: string, expiresIn = 900): Promise<OutputAsset> {
+  async sign(
+    key: string,
+    mediaType: string,
+    expiresIn = defaultCapabilityTtlSeconds,
+    options?: SignObjectOptions,
+  ): Promise<OutputAsset> {
     if (!Number.isSafeInteger(expiresIn) || expiresIn < 1 || expiresIn > 3600)
       throw bad('Media read capability must expire within one hour.');
+    let responseContentDisposition: string | undefined;
+    if (options?.responseContentDisposition !== undefined) {
+      const rawDisposition = options.responseContentDisposition;
+      const trimmedDisposition = rawDisposition.trim();
+      if (
+        !trimmedDisposition ||
+        trimmedDisposition.length > 256 ||
+        /[\u0000-\u001f\u007f]/.test(rawDisposition)
+      )
+        throw bad('Invalid media response content disposition.');
+      responseContentDisposition = trimmedDisposition;
+    }
     return {
       storageKey: key,
       url: await getSignedUrl(
@@ -241,6 +263,9 @@ export class AssetStore {
           Bucket: this.bucket,
           Key: key,
           ResponseCacheControl: 'private, no-store',
+          ...(responseContentDisposition
+            ? { ResponseContentDisposition: responseContentDisposition }
+            : {}),
         }),
         { expiresIn },
       ),
