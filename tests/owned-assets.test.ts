@@ -148,6 +148,74 @@ it('freezes each distinct URL once and preserves roles, order, hashes across mut
     }),
   ).rejects.toMatchObject({ code: 'idempotency_conflict' });
 });
+it.each(['mp4', 'webm'])(
+  'persists a video URL under the inspected %s suffix before writing, even after a crash',
+  async (ext) => {
+    const url = 'https://public.example/misleading.jpg';
+    const request: GenerateInput = {
+      modelId: 'xai/grok-imagine-video',
+      operation: 'video-edit',
+      input: { prompt: 'Synthetic edit', sourceVideo: { url } },
+    };
+    const mediaType = 'video/' + ext;
+    const bytes = Buffer.from('synthetic video fixture');
+    download.mockResolvedValueOnce({
+      bytes,
+      mediaType,
+      byteLength: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    });
+    const options = { workspaceId: 'a', idempotencyKey: 'video-url-' + ext, input: request };
+    const prepared = await service.prepare(options);
+    const key = prepared.manifest[0]!.assetKey;
+    expect(key.startsWith('inputs/a/')).toBe(true);
+    expect(key.endsWith('.' + ext)).toBe(true);
+    expect(prepared.input.input.sourceVideo).toEqual({ assetKey: key });
+    expect([...objects.keys()]).toEqual([key]);
+    expect(objects.get(key)?.bytes.equals(bytes)).toBe(true);
+    await db.query(
+      "UPDATE mr_input_preparations SET state='processing', input=NULL, manifest='[]', lease_until=now()-interval '1 second' WHERE id=$1",
+      [prepared.id],
+    );
+    await db.query(
+      "UPDATE mr_owned_assets SET state='processing', media_type=NULL, byte_length=NULL, sha256=NULL WHERE preparation_id=$1",
+      [prepared.id],
+    );
+    await expect(service.prepare(options)).resolves.toEqual(prepared);
+    expect(download).toHaveBeenCalledTimes(1);
+    expect(store.writeInput).toHaveBeenCalledTimes(1);
+  },
+);
+
+it('does not write an imported video if the asset was deleted while downloading', async () => {
+  download.mockImplementationOnce(async () => {
+    const row = await db.query<{ asset_key: string }>(
+      "SELECT asset_key FROM mr_owned_assets WHERE workspace_id='a' AND import_started",
+    );
+    await service.delete('a', row.rows[0]!.asset_key);
+    const bytes = Buffer.from('synthetic video fixture');
+    return {
+      bytes,
+      mediaType: 'video/mp4',
+      byteLength: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    };
+  });
+  await expect(
+    service.prepare({
+      workspaceId: 'a',
+      idempotencyKey: 'deleted-video',
+      input: {
+        modelId: 'xai/grok-imagine-video',
+        operation: 'video-edit',
+        input: { prompt: 'Synthetic edit', sourceVideo: { url: 'https://public.example/clip' } },
+      },
+    }),
+  ).rejects.toMatchObject({ code: 'input_preparation_failed' });
+  expect(store.writeInput).not.toHaveBeenCalled();
+  expect(objects.size).toBe(0);
+});
+
 it('claims concurrent preparation without holding a transaction while downloading', async () => {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
