@@ -14,6 +14,7 @@ import {
   type PrivateWorkspaceAuthority,
 } from './activity-view';
 import { useDialogFocus } from './dialog-focus';
+import consoleStyles from './console.module.css';
 import styles from './settings-console.module.css';
 
 type Connection = {
@@ -486,8 +487,17 @@ function ProviderKeysRecords({
         </div>
 
         {loading && connections.length === 0 ? (
-          <div className={styles.emptyState}>
-            <p role="status">Loading provider connections…</p>
+          <div
+            className={consoleStyles.providerLoadingList}
+            role="status"
+            aria-live="polite"
+            aria-busy="true"
+            data-testid="providers-panel-loading"
+          >
+            <span className="sr-only">Loading provider connections…</span>
+            {[0, 1, 2, 3, 4, 5, 6, 7].map((index) => (
+              <span key={index} className={consoleStyles.providerLoadingRow} aria-hidden="true" />
+            ))}
           </div>
         ) : visibleGroups.length > 0 ? (
           <ul className={styles.providerList}>
