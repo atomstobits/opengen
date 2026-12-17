@@ -1166,6 +1166,26 @@ export class OwnedAssetService {
                     400,
                   );
                 if (type === 'video') {
+                  // Some providers reject signed video URLs ending in .bin. Use only
+                  // the inspected container, never the URL suffix. Record the final
+                  // key before PUT so crash recovery finds the same immutable bytes.
+                  const typedKey = createInputKey(workspaceId, source.mediaType);
+                  const assigned = await this.pool.query(
+                    `UPDATE mr_owned_assets SET asset_key=$6,updated_at=now()
+                     WHERE workspace_id=$1 AND asset_key=$2 AND preparation_id=$3
+                     AND import_started AND state='processing' AND delete_requested_at IS NULL
+                     AND write_owner_token=$4 AND write_lease_until>now() AND EXISTS(
+                       SELECT 1 FROM mr_input_preparations WHERE workspace_id=$1 AND id=$3
+                       AND owner_token=$5 AND state='processing' AND lease_until>now())
+                     RETURNING asset_key`,
+                    [workspaceId, row.asset_key, preparationId, writeOwner, owner, typedKey],
+                  );
+                  if (!assigned.rowCount)
+                    throw new AssetError(
+                      'preparation_lease_lost',
+                      'Input import ownership changed.',
+                    );
+                  row.asset_key = typedKey;
                   probedVideoDurationSeconds = inspectInputVideoDurationSeconds(
                     source.bytes,
                     source.mediaType,
