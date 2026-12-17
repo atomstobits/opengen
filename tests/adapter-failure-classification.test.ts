@@ -2382,12 +2382,14 @@ describe('Engine integration: SubmissionRejected structuredError, verifiedZeroBi
       poll: async () => ({ status: 'running' }),
     };
 
+    const observations: TerminalFailureObservation[] = [];
     const engine = createEngine({
       pool,
       vaultKey: 'cd'.repeat(32),
       storage,
       adapters: [primaryAdapter, fallbackAdapter],
       commercialHooks: createFeeHooks(500),
+      onTerminalFailure: (obs) => observations.push(obs),
       migrationProvider: async () => [
         ...(await loadCoreMigrations()),
         {
@@ -2457,6 +2459,22 @@ describe('Engine integration: SubmissionRejected structuredError, verifiedZeroBi
           customerTotalMicros: 0,
         },
       });
+      expect(observations).toHaveLength(1);
+      expect(observations[0]).toEqual({
+        jobId: cancelJob.id,
+        routeId: cancelled.routeId,
+        adapter: 'fal',
+        status: 'cancelled',
+        failureCategory: null,
+        errorCode: null,
+        providerCode: null,
+        settled: true,
+        hasCostEvidence: true,
+        billingPollPending: false,
+      });
+      // Re-cancelling an already-cancelled queued fallback must not re-emit onTerminalFailure.
+      await engine.cancel(ws, cancelJob.id);
+      expect(observations).toHaveLength(1);
       expect(await engine.getBalance(ws)).toMatchObject({
         availableMicros: openingMicros,
         reservedMicros: 0,
@@ -2502,6 +2520,19 @@ describe('Engine integration: SubmissionRejected structuredError, verifiedZeroBi
           collectedFeeMicros: 0,
           customerTotalMicros: 0,
         },
+      });
+      expect(observations).toHaveLength(2);
+      expect(observations[1]).toEqual({
+        jobId: expireJob.id,
+        routeId: expired.routeId,
+        adapter: 'fal',
+        status: 'failed',
+        failureCategory: 'technical',
+        errorCode: 'start_deadline_exceeded',
+        providerCode: null,
+        settled: true,
+        hasCostEvidence: true,
+        billingPollPending: false,
       });
       expect(await engine.getBalance(ws)).toMatchObject({
         availableMicros: openingMicros,
@@ -2945,6 +2976,42 @@ describe('Engine integration: SubmissionRejected structuredError, verifiedZeroBi
         billingPollPending: false,
       });
       assertNoLeak(observations[1]);
+
+      // 3. Initial queued job cancelled via Engine.cancel() emits once (settled=true) and ignores replay.
+      shouldThrow = false;
+      const queuedCancelJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'obs-queued-cancel',
+        input: {
+          modelId: 'google/gemini-omni-1.2-flash',
+          operation: 'text-to-video',
+          routeId: googleRoute.id,
+          input: {
+            prompt: `Cancel prompt ${SECRET_SENTINEL}`,
+            resolution: '720p',
+            duration: 5,
+            aspectRatio: '16:9',
+          },
+        },
+      });
+      const cancelledQueued = await engine.cancel(ws, queuedCancelJob.id);
+      expect(cancelledQueued).toMatchObject({ status: 'cancelled', settledMicros: 0 });
+      expect(observations).toHaveLength(3);
+      expect(observations[2]).toEqual({
+        jobId: queuedCancelJob.id,
+        routeId: googleRoute.id,
+        adapter: 'google',
+        status: 'cancelled',
+        failureCategory: null,
+        errorCode: null,
+        providerCode: null,
+        settled: true,
+        hasCostEvidence: true,
+        billingPollPending: false,
+      });
+      assertNoLeak(observations[2]);
+      await engine.cancel(ws, queuedCancelJob.id);
+      expect(observations).toHaveLength(3);
     } finally {
       await engine.close();
       await pg.close();

@@ -4529,7 +4529,8 @@ export class Engine {
 
   async cancel(workspaceId: string, id: string): Promise<Job> {
     validateId(id);
-    return this.transaction(async (client) => {
+    let terminalFailureObservation: TerminalFailureObservation | null = null;
+    const committed = await this.transaction(async (client) => {
       await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [workspaceId]);
       const { rows } = await client.query<JobRow>(
         'SELECT * FROM mr_jobs WHERE workspace_id=$1 AND id=$2 FOR UPDATE',
@@ -4568,6 +4569,11 @@ export class Engine {
         );
         await this.ownedAssets?.releaseJobPins(client, workspaceId, id);
         await this.emitJobTerminalInTransaction(client, row, 'cancelled', 'failed');
+        terminalFailureObservation = this.buildTerminalFailureObservation(
+          updated.rows[0]!,
+          'cancelled',
+          false,
+        );
         return job(updated.rows[0]!);
       }
       const adapter = this.adapters.find((value) => value.id === row.route_snapshot.adapter);
@@ -4606,7 +4612,9 @@ export class Engine {
         'This job has reached the provider. Cancellation and a refund cannot be guaranteed; no local cancellation was applied.',
         409,
       );
-    }).then((value) => this.withFreshAssets(value));
+    });
+    this.emitTerminalFailure(terminalFailureObservation);
+    return this.withFreshAssets(committed);
   }
 
   private async emitJobStartedInTransaction(client: PoolClient, row: JobRow): Promise<void> {
