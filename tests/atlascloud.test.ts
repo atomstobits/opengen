@@ -2955,23 +2955,29 @@ describe.runIf(Boolean(databaseUrl))(
               ] as const) {
                 if (evidence[key] !== expected[key]) return { status: 'pending' };
               }
-              if (
-                evidence.basis !== 'verified-delivery-published-tariff' ||
-                evidence.deliveryVerified !== true ||
-                evidence.currency !== 'USD' ||
-                (evidence.unit !== 'image' && evidence.unit !== 'output-second')
+              let amt: number;
+              if (evidence.basis === 'provider-billed-usd') {
+                if (evidence.currency !== 'USD') return { status: 'pending' };
+                amt = Number(evidence.amountMicros);
+                if (!Number.isSafeInteger(amt) || amt < 0) return { status: 'pending' };
+              } else if (
+                evidence.basis === 'verified-delivery-published-tariff' &&
+                evidence.deliveryVerified === true &&
+                evidence.currency === 'USD' &&
+                (evidence.unit === 'image' || evidence.unit === 'output-second')
               ) {
-                return { status: 'pending' };
-              }
-              const unitRate = Number(evidence.unitRateMicros);
-              const qty = Number(evidence.quantity);
-              const amt = Number(evidence.amountMicros);
-              if (
-                !Number.isSafeInteger(unitRate) ||
-                !Number.isSafeInteger(qty) ||
-                qty < 1 ||
-                BigInt(unitRate) * BigInt(qty) !== BigInt(amt)
-              ) {
+                const unitRate = Number(evidence.unitRateMicros);
+                const qty = Number(evidence.quantity);
+                amt = Number(evidence.amountMicros);
+                if (
+                  !Number.isSafeInteger(unitRate) ||
+                  !Number.isSafeInteger(qty) ||
+                  qty < 1 ||
+                  BigInt(unitRate) * BigInt(qty) !== BigInt(amt)
+                ) {
+                  return { status: 'pending' };
+                }
+              } else {
                 return { status: 'pending' };
               }
               const ceiling = Math.min(reservedMicros, customerCeilingMicros);
@@ -2994,6 +3000,7 @@ describe.runIf(Boolean(databaseUrl))(
                   operatorOverrunMicros: Math.max(0, amt - customerProviderDebitMicros),
                   customerTotalMicros: customerProviderDebitMicros + collectedFeeMicros,
                   basis: evidence.basis,
+                  evidence,
                 },
               };
             },
@@ -3358,6 +3365,223 @@ describe.runIf(Boolean(databaseUrl))(
           });
         } finally {
           await feeEngine.close();
+        }
+
+        // Default (non-injected) adapters with fee_admission: verify provider-billed-usd settles
+        // automatically for Seed Audio 1.5 (pending -> charged re-read), US Seedance 2.0, and
+        // fixed-tariff Seedream 5.0 Flash without leaving holds stuck.
+        let defaultSubmitCount = 0;
+        let defaultAudioPolls = 0;
+        const defaultSubmitById = new Map<string, string>();
+        const defaultFeeEngine = isolated.bind(
+          createEngine({
+            databaseUrl: isolated.databaseUrl,
+            storage,
+            pollIntervalMs: 0,
+            vaultKey: '0'.repeat(64),
+            providerEnv: { ATLASCLOUD_API_KEY: 'ac-default-key' },
+            delivery: {
+              download: async (source) => {
+                if (source.mediaType === 'audio/wav') {
+                  return {
+                    bytes: makePcmWav(2.06),
+                    mediaType: 'audio/wav',
+                    sourceUrl: source.url,
+                  };
+                }
+                if (source.mediaType === 'video/mp4') {
+                  return {
+                    bytes: privateInputBytesFixture('video/mp4').bytes,
+                    mediaType: 'video/mp4',
+                    sourceUrl: source.url,
+                  };
+                }
+                return {
+                  bytes: privateInputBytesFixture('image/png').bytes,
+                  mediaType: 'image/png',
+                  sourceUrl: source.url,
+                };
+              },
+            },
+            commercialHooks: feeHooks,
+            providerFetch: async (url, init) => {
+              const href = String(url);
+              if (init?.method === 'POST') {
+                const body = JSON.parse(String(init.body ?? '{}')) as { model?: string };
+                const id = `pred-default-${++defaultSubmitCount}`;
+                defaultSubmitById.set(id, body.model ?? '');
+                return jsonResponse({ code: 200, data: { id, status: 'processing' } });
+              }
+              const predId = decodeURIComponent(href.split('/prediction/')[1] ?? '');
+              const model = defaultSubmitById.get(predId) ?? '';
+              if (model === 'bytedance/seed-audio-1.5/text-to-audio') {
+                defaultAudioPolls += 1;
+                if (defaultAudioPolls === 1) {
+                  return jsonResponse({
+                    code: 200,
+                    data: {
+                      id: predId,
+                      status: 'completed',
+                      outputs: ['https://cdn.atlascloud.ai/default/audio.wav'],
+                      charge_status: 'pending',
+                      duration: 2.06,
+                    },
+                  });
+                }
+                return jsonResponse({
+                  code: 200,
+                  data: {
+                    id: predId,
+                    status: 'completed',
+                    outputs: ['https://cdn.atlascloud.ai/default/audio.wav'],
+                    charge_status: 'charged',
+                    price: '0.0096',
+                    duration: 2.06,
+                    billed_duration: 3,
+                  },
+                });
+              }
+              if (model === 'bytedance/seedance-2.0-us/text-to-video') {
+                return jsonResponse({
+                  code: 200,
+                  data: {
+                    id: predId,
+                    status: 'completed',
+                    outputs: ['https://cdn.atlascloud.ai/default/us-seedance.mp4'],
+                    completion_tokens: 40_594,
+                    charge_status: 'charged',
+                    price: '0.5114844',
+                  },
+                });
+              }
+              return jsonResponse({
+                code: 200,
+                data: {
+                  id: predId,
+                  status: 'completed',
+                  outputs: ['https://cdn.atlascloud.ai/default/mug.png'],
+                  charge_status: 'charged',
+                  price: '0.0198',
+                },
+              });
+            },
+          }),
+        );
+        try {
+          await defaultFeeEngine.initialize();
+          const defaultWs = `ac-default-fee-ws-${randomUUID()}`;
+          await defaultFeeEngine.ensureWorkspace(defaultWs, 5_000_000);
+
+          const defAudio = await defaultFeeEngine.submit({
+            workspaceId: defaultWs,
+            idempotencyKey: `ac-def-audio-${randomUUID()}`,
+            input: {
+              modelId: 'bytedance/seed-audio-1.5',
+              operation: 'text-to-speech',
+              routeId: 'atlascloud-undisclosed/bytedance-seed-audio-1.5',
+              routing: { fallback: false },
+              billing: 'managed',
+              feeAcceptance: { policyId, policyVersion },
+              input: { prompt: 'OpenGen live check.', outputFormat: 'wav' },
+            },
+          });
+          const defAudioDone = await workUntilJob(
+            defaultFeeEngine,
+            defaultWs,
+            defAudio.id,
+            (j) => j.status === 'succeeded' && j.settledMicros !== null,
+          );
+          expect(defaultAudioPolls).toBeGreaterThanOrEqual(2);
+          expect(defAudioDone).toMatchObject({
+            settledMicros: 10_080, // 9,600 + 5% (480)
+            billing: {
+              costStatus: 'verified',
+              providerCostMicros: 9_600,
+              collectedFeeMicros: 480,
+            },
+          });
+
+          const defSeedance = await defaultFeeEngine.submit({
+            workspaceId: defaultWs,
+            idempotencyKey: `ac-def-sd-${randomUUID()}`,
+            input: {
+              modelId: 'bytedance/seedance-2.0',
+              operation: 'text-to-video',
+              routeId: 'atlascloud-us/bytedance-seedance-2.0',
+              routing: { fallback: false },
+              billing: 'managed',
+              feeAcceptance: { policyId, policyVersion },
+              input: {
+                prompt: 'Ocean ripples',
+                resolution: '480p',
+                duration: 4,
+                aspectRatio: '16:9',
+                audio: false,
+              },
+            },
+          });
+          const defSeedanceDone = await workUntilJob(
+            defaultFeeEngine,
+            defaultWs,
+            defSeedance.id,
+            (j) => j.status === 'succeeded' && j.settledMicros !== null,
+          );
+          expect(defSeedanceDone).toMatchObject({
+            settledMicros: 537_060, // 511,485 + 5% (25,575)
+            billing: {
+              costStatus: 'verified',
+              providerCostMicros: 511_485,
+              collectedFeeMicros: 25_575,
+            },
+          });
+
+          const defImg = await defaultFeeEngine.submit({
+            workspaceId: defaultWs,
+            idempotencyKey: `ac-def-img-${randomUUID()}`,
+            input: {
+              modelId: 'bytedance/seedream-5.0-flash',
+              operation: 'text-to-image',
+              routeId: 'atlascloud-undisclosed/bytedance-seedream-5.0-flash',
+              routing: { fallback: false },
+              billing: 'managed',
+              feeAcceptance: { policyId, policyVersion },
+              input: { prompt: 'Red ceramic mug', resolution: '2K', aspectRatio: '1:1' },
+            },
+          });
+          const defImgDone = await workUntilJob(
+            defaultFeeEngine,
+            defaultWs,
+            defImg.id,
+            (j) => j.status === 'succeeded' && j.settledMicros !== null,
+          );
+          expect(defImgDone).toMatchObject({
+            settledMicros: 20_790, // 19,800 + 5% (990)
+            billing: {
+              costStatus: 'verified',
+              providerCostMicros: 19_800,
+              collectedFeeMicros: 990,
+            },
+          });
+
+          expect(await defaultFeeEngine.getBalance(defaultWs)).toEqual({
+            availableMicros: 5_000_000 - 10_080 - 537_060 - 20_790,
+            reservedMicros: 0,
+            currency: 'USD',
+          });
+          const upstreamRows = (
+            await defaultFeeEngine.pool.query<{ id: string; upstream_cost_micros: string }>(
+              'SELECT id, upstream_cost_micros FROM mr_jobs WHERE id = ANY($1::text[])',
+              [[defAudio.id, defSeedance.id, defImg.id]],
+            )
+          ).rows;
+          const upstreamById = new Map(
+            upstreamRows.map((r) => [r.id, Number(r.upstream_cost_micros)]),
+          );
+          expect(upstreamById.get(defAudio.id)).toBe(9_600);
+          expect(upstreamById.get(defSeedance.id)).toBe(511_485);
+          expect(upstreamById.get(defImg.id)).toBe(19_800);
+        } finally {
+          await defaultFeeEngine.close();
         }
       } finally {
         await engine.close();

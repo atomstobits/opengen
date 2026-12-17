@@ -5586,7 +5586,12 @@ export class Engine {
       return refuse();
     if (!audit && !result.costEvidence) return false;
     const evidenceBasis = result.costEvidence?.evidence?.basis;
-    if (!audit && !this.injectedAdapters && evidenceBasis !== 'qualified-actual-usage')
+    if (
+      !audit &&
+      !this.injectedAdapters &&
+      evidenceBasis !== 'qualified-actual-usage' &&
+      evidenceBasis !== 'provider-billed-usd'
+    )
       return false;
     const scope = await this.generationCostScope(row, client, {
       allowMissingUpstreamId:
@@ -7078,7 +7083,7 @@ export class Engine {
       claimAcceptedWorkInTransaction<JobRow>(
         client,
         this.leaseMs,
-        !this.injectedAdapters && hasFeeColumns,
+        !this.injectedAdapters && !this.commercialHooks?.feePolicy && hasFeeColumns,
       ),
     );
     if (accepted) return { row: accepted, isSubmit: false };
