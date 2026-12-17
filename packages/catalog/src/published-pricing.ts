@@ -1730,6 +1730,16 @@ const published: Record<string, PublishedPricing> = {
     museVideoCheckedAt,
     outputRates('output-second', [['720p', 80_000]]),
   ),
+  'pika-undisclosed|meta/muse-video-2': tariff(
+    'Output video: $0.088 / second at 720p (+$0.088 / second of input video on video-to-video and video-extension).',
+    'https://dev.pika.art/models/meta/muse-video-2.0/text-to-video/pricing',
+    [
+      'Text-to-video, image-to-video, and reference-to-video bill $0.088 per generated second at 720p (4–30s); native audio, reference images (up to 20), and reference audio clips (up to 5) incur no additional charge.',
+      'Video-to-video (video-edit) and video-extension (video-extend) also bill $0.088 per second of input video processed (up to 30s total), reserved conservatively under managed billing and settled against authoritative Pika billing.charge_micro_usd.',
+    ],
+    '2026-12-17',
+    outputRates('output-second', [['720p', 88_000]]),
+  ),
   'fal-undisclosed|alibaba/happy-horse-1.1': tariff(
     'Output video: $0.14 / second at 720p; $0.18 at 1080p.',
     'https://fal.ai/models/alibaba/happy-horse/v1.1/text-to-video',

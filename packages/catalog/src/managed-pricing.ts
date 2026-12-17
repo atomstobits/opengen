@@ -1000,6 +1000,60 @@ function pikaManagedQuote(
     );
   }
 
+  // 8. Pika Meta Muse Video 2 (720p 4–30s: $0.088/s output + $0.088/s input video on video-edit and video-extend)
+  if (route.modelId === 'meta/muse-video-2') {
+    if (
+      ![
+        'text-to-video',
+        'image-to-video',
+        'reference-to-video',
+        'video-edit',
+        'video-extend',
+      ].includes(input.operation)
+    )
+      return null;
+    if ((args.resolution ?? '720p').toLowerCase() !== '720p') return null;
+    const dur = resolveOutputDuration(input, options?.inputMedia, 4, 30, false);
+    if (!dur) return null;
+    const perSecond = 88_000;
+    const hasVideoInputs =
+      input.operation === 'video-edit' ||
+      input.operation === 'video-extend' ||
+      Boolean(args.sourceVideo) ||
+      (args.references ?? []).some((ref) => ref.type === 'video');
+    if (!hasVideoInputs) {
+      return makeEstimate(
+        route,
+        input,
+        safeIntegerMicros(perSecond * dur.seconds * count),
+        `Published Pika Muse Video 2 tariff ($0.088/s at 720p × ${dur.seconds}s; native audio, reference images, and reference audio unbilled); settled against authoritative Pika billing.charge_micro_usd.`,
+      );
+    }
+    const reserveVideoIn = computeInputVideoSeconds(input, options?.inputMedia, 30, 30);
+    const reserveInputSeconds = Math.min(30, reserveVideoIn.totalSeconds);
+    const measuredVideoIn = computeExactMeasuredInputVideoSeconds(input, options?.inputMedia, 30);
+    const exactInputSeconds = measuredVideoIn.allMeasured
+      ? Math.min(30, measuredVideoIn.totalSeconds)
+      : reserveInputSeconds;
+    const estimatedMicros = safeIntegerMicros(
+      (dur.seconds + exactInputSeconds) * perSecond * count,
+    );
+    const reservationMicros = safeIntegerMicros(
+      (dur.seconds + reserveInputSeconds) * perSecond * count,
+    );
+    if (estimatedMicros === null || reservationMicros === null) return null;
+    return {
+      estimatedCostMicros: estimatedMicros,
+      ...(reservationMicros > estimatedMicros ? { reservationMicros } : {}),
+      source: routePricingSourceForOperation(route, input.operation),
+      notices: [
+        measuredVideoIn.allMeasured
+          ? `Published Pika Muse Video 2 tariff (${dur.seconds}s output + ${exactInputSeconds}s measured input video at $0.088/s, 720p; settled against authoritative Pika billing.charge_micro_usd).`
+          : `Bounded Pika Muse Video 2 reservation (${dur.seconds}s output + up to ${reserveInputSeconds}s input video ceiling at $0.088/s, 720p; settled against authoritative Pika billing.charge_micro_usd and unused credit is released).`,
+      ],
+    };
+  }
+
   return null;
 }
 

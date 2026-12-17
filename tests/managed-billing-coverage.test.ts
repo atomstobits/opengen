@@ -403,7 +403,10 @@ describe('managed billing platform invariant across all executable routes, REST,
             (route.modelId.startsWith('openai/gpt-image-') && resolution?.toUpperCase() === '4K') ||
             (route.adapter === 'runway' &&
               route.modelId.startsWith('bytedance/seedance-') &&
-              operation === 'image-to-video')
+              operation === 'image-to-video') ||
+            (route.adapter === 'pika' &&
+              route.modelId === 'meta/muse-video-2' &&
+              (operation === 'video-edit' || operation === 'video-extend'))
               ? '16:9'
               : undefined;
           const req = buildCanonicalRequest(route, operation, definition, {

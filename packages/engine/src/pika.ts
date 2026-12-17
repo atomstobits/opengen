@@ -68,6 +68,17 @@ const kling45Endpoints = new Map<string, 'text-to-video' | 'image-to-video'>([
   ['kling/kling-4.5-preview/text-to-video', 'text-to-video'],
   ['kling/kling-4.5-preview/image-to-video', 'image-to-video'],
 ]);
+const museVideo2Endpoints = new Map<
+  string,
+  'text-to-video' | 'image-to-video' | 'reference-to-video' | 'video-edit' | 'video-extend'
+>([
+  ['meta/muse-video-2.0/text-to-video', 'text-to-video'],
+  ['meta/muse-video-2.0/image-to-video', 'image-to-video'],
+  ['meta/muse-video-2.0/reference-to-video', 'reference-to-video'],
+  ['meta/muse-video-2.0/video-to-video', 'video-edit'],
+  ['meta/muse-video-2.0/video-extension', 'video-extend'],
+]);
+const museVideo2Ratios = new Set(['16:9', '9:16', '4:3', '3:4', '1:1', '21:9']);
 function kling45PromptExceedsLimit(prompt: string): boolean {
   let asciiCount = 0;
   let nonAsciiCount = 0;
@@ -335,19 +346,36 @@ export function createPikaAdapter(
       ];
     }
     const happyWanOp = happyWanEndpoints.get(upstream);
-    if (!happyWanOp) return fields;
+    if (happyWanOp) {
+      return [
+        'prompt',
+        'resolution',
+        'aspectRatio',
+        'audio',
+        'watermark',
+        'count',
+        'outputFormat',
+        ...(happyWanOp === 'video-edit' ? [] : ['duration' as const]),
+        ...(happyWanOp === 'image-to-video' ? ['firstFrame' as const, 'lastFrame' as const] : []),
+        ...(happyWanOp === 'reference-to-video' ? ['references' as const] : []),
+        ...(happyWanOp === 'video-edit' || happyWanOp === 'video-extend'
+          ? ['sourceVideo' as const, 'references' as const]
+          : []),
+      ];
+    }
+    const museVideo2Op = museVideo2Endpoints.get(upstream);
+    if (!museVideo2Op) return fields;
     return [
       'prompt',
       'resolution',
+      'duration',
       'aspectRatio',
       'audio',
-      'watermark',
       'count',
       'outputFormat',
-      ...(happyWanOp === 'video-edit' ? [] : ['duration' as const]),
-      ...(happyWanOp === 'image-to-video' ? ['firstFrame' as const, 'lastFrame' as const] : []),
-      ...(happyWanOp === 'reference-to-video' ? ['references' as const] : []),
-      ...(happyWanOp === 'video-edit' || happyWanOp === 'video-extend'
+      ...(museVideo2Op === 'image-to-video' ? ['firstFrame' as const] : []),
+      ...(museVideo2Op === 'reference-to-video' ? ['references' as const] : []),
+      ...(museVideo2Op === 'video-edit' || museVideo2Op === 'video-extend'
         ? ['sourceVideo' as const, 'references' as const]
         : []),
     ];
@@ -693,6 +721,77 @@ export function createPikaAdapter(
         return 'Pika HappyWan video-edit and video-extend preserve source aspect ratio.';
       return null;
     }
+    const museVideo2Op = museVideo2Endpoints.get(upstream);
+    if (museVideo2Op) {
+      if (deployment.providerId !== 'pika' || museVideo2Op !== input.operation)
+        return 'Unsupported Pika Muse Video 2 route or operation.';
+      if (input.previousJobId)
+        return 'Pika Muse Video 2 requires an explicit sourceVideo asset rather than previousJobId.';
+      const args = input.input;
+      const issue = adapterInputIssue(
+        { input, route, deployment },
+        fieldsFor({ input, route, deployment }),
+      );
+      if (issue) return issue;
+      if (!(args.prompt ?? '').trim()) return 'Pika Muse Video 2 requires a prompt.';
+      if ((args.prompt ?? '').length > 32_000)
+        return 'Pika Muse Video 2 prompt exceeds 32,000 characters; it will not be truncated.';
+      if ((args.resolution ?? '720p').toLowerCase() !== '720p')
+        return 'Pika Muse Video 2 supports 720p output resolution only.';
+      const duration = numericDuration(input);
+      if (!Number.isInteger(duration) || duration < 4 || duration > 30)
+        return 'Pika Muse Video 2 duration must be an integer from 4 through 30 seconds.';
+      if (args.count !== undefined && args.count !== 1) return 'Pika returns one video per job.';
+      if (args.outputFormat !== undefined && args.outputFormat !== 'mp4')
+        return 'Pika returns MP4.';
+      if (args.audio === false)
+        return 'Pika Muse Video 2 generates always-on native audio and does not support disabling audio.';
+      if (args.aspectRatio && !museVideo2Ratios.has(args.aspectRatio))
+        return 'Pika Muse Video 2 requires an explicit aspectRatio (16:9, 9:16, 4:3, 3:4, 1:1, or 21:9).';
+
+      const imageRefs = referenceUrls(input, 'image');
+      const videoRefs = referenceUrls(input, 'video');
+      const audioRefs = referenceUrls(input, 'audio');
+      const first = frameUrl(input, 'first');
+      const source = sourceVideoUrl(input);
+      const allMediaUrls = [
+        ...(first ? [first] : []),
+        ...(source ? [source] : []),
+        ...imageRefs,
+        ...videoRefs,
+        ...audioRefs,
+      ];
+      if (allMediaUrls.some((url) => !isPublicHttpsAssetUrl(url)))
+        return 'Pika Muse Video 2 media inputs must use public HTTPS URLs without embedded credentials.';
+
+      if (input.operation === 'text-to-video') return null;
+      if (input.operation === 'image-to-video') {
+        if (!first) return 'Pika Muse Video 2 image-to-video requires firstFrame.';
+        return null;
+      }
+      if (
+        args.references?.length &&
+        referenceTypeIssue(
+          input,
+          input.operation === 'video-edit' ? ['image', 'video', 'audio'] : ['image', 'audio'],
+        )
+      )
+        return input.operation === 'video-edit'
+          ? 'Pika Muse Video 2 video-to-video supports image, video, and audio references only.'
+          : 'Pika Muse Video 2 reference-to-video and video-extension accept image and audio references only.';
+      if (imageRefs.length > 20) return 'Pika Muse Video 2 supports at most 20 reference images.';
+      if (audioRefs.length > 5)
+        return 'Pika Muse Video 2 supports at most 5 reference audio clips.';
+      if (input.operation === 'reference-to-video') {
+        if (!args.references?.length)
+          return 'Pika Muse Video 2 reference-to-video requires at least one image or audio reference.';
+        return null;
+      }
+      if (!source) return `Pika Muse Video 2 ${input.operation} requires sourceVideo.`;
+      if (input.operation === 'video-edit' && videoRefs.length > 4)
+        return 'Pika Muse Video 2 video-to-video supports at most 4 additional reference videos (5 total including sourceVideo).';
+      return null;
+    }
     if (deployment.providerId !== 'pika' || endpoints.get(upstream) !== input.operation)
       return 'Unsupported Pika H3 Flex route or operation.';
     if (!resolutions.has((input.input.resolution ?? '').toLowerCase()))
@@ -774,6 +873,7 @@ export function createPikaAdapter(
         (upstream) =>
           endpoints.has(upstream) ||
           kling45Endpoints.has(upstream) ||
+          museVideo2Endpoints.has(upstream) ||
           seedance25Endpoints.has(upstream) ||
           happyWanEndpoints.has(upstream) ||
           nanoBanana3Endpoints.has(upstream) ||
@@ -807,6 +907,31 @@ export function createPikaAdapter(
           payload = {
             text: args.prompt,
             voice: args.voice ?? 'darian',
+          };
+        } else if (museVideo2Endpoints.has(upstream)) {
+          const imageRefs = referenceUrls(input, 'image');
+          const videoRefs = referenceUrls(input, 'video');
+          const audioRefs = referenceUrls(input, 'audio');
+          payload = {
+            prompt: args.prompt,
+            duration: numericDuration(input),
+            resolution: '720p',
+            aspect_ratio: args.aspectRatio ?? '16:9',
+            ...(input.operation === 'image-to-video'
+              ? { image_url: frameUrl(input, 'first') }
+              : {}),
+            ...(input.operation === 'video-edit'
+              ? { video_urls: [sourceVideoUrl(input), ...videoRefs] }
+              : {}),
+            ...(input.operation === 'video-extend' ? { video_url: sourceVideoUrl(input) } : {}),
+            ...(input.operation === 'reference-to-video' ||
+            input.operation === 'video-edit' ||
+            input.operation === 'video-extend'
+              ? {
+                  ...(imageRefs.length ? { image_urls: imageRefs } : {}),
+                  ...(audioRefs.length ? { audio_urls: audioRefs } : {}),
+                }
+              : {}),
           };
         } else {
           payload = {
@@ -963,6 +1088,29 @@ export function createPikaAdapter(
                 ...(imageRefs.length ? { reference_image_urls: imageRefs } : {}),
                 ...(videoRefs.length ? { reference_video_urls: videoRefs } : {}),
                 ...(audioRefs.length ? { reference_audio_urls: audioRefs } : {}),
+              }
+            : {}),
+        };
+      } else if (museVideo2Endpoints.has(upstream)) {
+        const imageRefs = referenceUrls(input, 'image');
+        const videoRefs = referenceUrls(input, 'video');
+        const audioRefs = referenceUrls(input, 'audio');
+        payload = {
+          prompt: args.prompt,
+          duration: numericDuration(input),
+          resolution: '720p',
+          aspect_ratio: args.aspectRatio ?? '16:9',
+          ...(input.operation === 'image-to-video' ? { image_url: frameUrl(input, 'first') } : {}),
+          ...(input.operation === 'video-edit'
+            ? { video_urls: [sourceVideoUrl(input), ...videoRefs] }
+            : {}),
+          ...(input.operation === 'video-extend' ? { video_url: sourceVideoUrl(input) } : {}),
+          ...(input.operation === 'reference-to-video' ||
+          input.operation === 'video-edit' ||
+          input.operation === 'video-extend'
+            ? {
+                ...(imageRefs.length ? { image_urls: imageRefs } : {}),
+                ...(audioRefs.length ? { audio_urls: audioRefs } : {}),
               }
             : {}),
         };

@@ -164,6 +164,7 @@ export interface PikaExtractedModel {
   qualityResolutionRatesMicros: Record<string, number>;
   qualityResolutionUnits: Record<string, PikaNormalizedUnit>;
   inputImageSurchargeMicros: number | null;
+  inputVideoSurchargeMicros: number | null;
   tokenRatesPerMillionUsd: Record<string, number>;
   allMicroUsd: number[];
 }
@@ -1724,6 +1725,7 @@ export function extractPikaCatalogPricing(payload: unknown): Map<string, PikaExt
     const qualityResolutionRatesMicros: Record<string, number> = {};
     const qualityResolutionUnits: Record<string, PikaNormalizedUnit> = {};
     let inputImageSurchargeMicros: number | null = null;
+    let inputVideoSurchargeMicros: number | null = null;
     const tokenRatesPerMillionUsd: Record<string, number> = {};
     const allMicroUsd: number[] = [];
 
@@ -1788,6 +1790,13 @@ export function extractPikaCatalogPricing(payload: unknown): Map<string, PikaExt
         } else if (role === 'input' && unitType === 'input_image') {
           if (Number.isFinite(unitQty) && unitQty > 0 && inputImageSurchargeMicros === null) {
             inputImageSurchargeMicros = unitQty === 1 ? microUsd : Math.round(microUsd / unitQty);
+          }
+        } else if (
+          role === 'input' &&
+          (unitType === 'video_input_second' || unitType === 'input_video_second')
+        ) {
+          if (Number.isFinite(unitQty) && unitQty > 0 && inputVideoSurchargeMicros === null) {
+            inputVideoSurchargeMicros = unitQty === 1 ? microUsd : Math.round(microUsd / unitQty);
           }
         } else if (unitType === 'character' && unitQty > 0) {
           // Flat character-billed TTS routes normalized to per 1,000 characters
@@ -1859,6 +1868,7 @@ export function extractPikaCatalogPricing(payload: unknown): Map<string, PikaExt
       qualityResolutionRatesMicros,
       qualityResolutionUnits,
       inputImageSurchargeMicros,
+      inputVideoSurchargeMicros,
       tokenRatesPerMillionUsd,
       allMicroUsd,
     });
@@ -5656,6 +5666,45 @@ export async function auditCatalogPricing(
                     liveValue: formatMicrosUsd(live.inputImageSurchargeMicros),
                     sourceUrl: url,
                     message: `Catalog input-image surcharge ${formatMicrosUsd(expectedInputSurcharges.inputImageMicros)} differs from live Pika rate ${formatMicrosUsd(live.inputImageSurchargeMicros)} on ${apiId}.`,
+                  });
+                }
+              }
+            }
+            if (expectedInputSurcharges.inputVideoSecondMicros !== null) {
+              if (live.inputVideoSurchargeMicros === null) {
+                findings.push({
+                  providerId,
+                  routeId: route.id,
+                  modelId: route.modelId,
+                  operation: op as Operation,
+                  kind: 'parse-error',
+                  severity: 'error',
+                  tier: 'input-video surcharge',
+                  catalogValue: `${formatMicrosUsd(expectedInputSurcharges.inputVideoSecondMicros)}/s`,
+                  liveValue: '(missing)',
+                  sourceUrl: url,
+                  message: `Missing live Pika input-video surcharge for ${apiId}.`,
+                });
+              } else {
+                checkedRates += 1;
+                if (
+                  !approxEqualMicros(
+                    expectedInputSurcharges.inputVideoSecondMicros,
+                    live.inputVideoSurchargeMicros,
+                  )
+                ) {
+                  findings.push({
+                    providerId,
+                    routeId: route.id,
+                    modelId: route.modelId,
+                    operation: op as Operation,
+                    kind: 'rate-drift',
+                    severity: 'drift',
+                    tier: 'input-video surcharge',
+                    catalogValue: `${formatMicrosUsd(expectedInputSurcharges.inputVideoSecondMicros)}/s`,
+                    liveValue: `${formatMicrosUsd(live.inputVideoSurchargeMicros)}/s`,
+                    sourceUrl: url,
+                    message: `Catalog input-video surcharge ${formatMicrosUsd(expectedInputSurcharges.inputVideoSecondMicros)}/s differs from live Pika rate ${formatMicrosUsd(live.inputVideoSurchargeMicros)}/s on ${apiId}.`,
                   });
                 }
               }

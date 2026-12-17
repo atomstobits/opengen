@@ -11,7 +11,11 @@ import {
   searchCatalog,
   withRoutePrivacyDisclosure,
 } from '@media-router/catalog';
-import { extractMetaPricing } from '../packages/catalog/src/maintenance/pricing-audit';
+import {
+  auditCatalogPricing,
+  extractMetaPricing,
+  extractPikaCatalogPricing,
+} from '../packages/catalog/src/maintenance/pricing-audit';
 import type { GenerateInput, Operation } from '@media-router/contracts';
 import {
   GenerationValidationError,
@@ -22,6 +26,7 @@ import {
 import {
   createFalAdapter,
   createMetaAdapter,
+  createPikaAdapter,
   Engine,
   isListedPriceFallbackRoute,
   isOpaqueBillingRoute,
@@ -45,6 +50,7 @@ import {
 const MODEL_ID = 'meta/muse-video-2';
 const ROUTE_META = 'meta-undisclosed/meta-muse-video-2';
 const ROUTE_FAL = 'fal-undisclosed/meta-muse-video-2';
+const ROUTE_PIKA = 'pika-undisclosed/meta-muse-video-2';
 
 const IMG_1 = { url: 'https://assets.example.com/character.png' } as const;
 const IMG_2 = { url: 'https://assets.example.com/location.png' } as const;
@@ -120,9 +126,11 @@ describe('Meta Muse Video 2 catalog, contracts, adapters, billing, and pricing a
     expect(getSeries('meta/muse-video-2')?.modelIds).toEqual([MODEL_ID]);
 
     const routes = catalog.routes.filter((r) => r.modelId === MODEL_ID);
-    expect(routes.map((r) => r.id)).toEqual([ROUTE_META, ROUTE_FAL]);
-    expect(routes.every((r) => r.status === 'live-verified')).toBe(true);
-    for (const r of routes) {
+    expect(routes.map((r) => r.id)).toEqual([ROUTE_META, ROUTE_FAL, ROUTE_PIKA]);
+    expect(routes[0]?.status).toBe('live-verified');
+    expect(routes[1]?.status).toBe('live-verified');
+    expect(routes[2]?.status).toBe('documented');
+    for (const r of routes.slice(0, 2)) {
       expect(r.liveVerification).toEqual({
         checkedAt: '2026-12-16',
         operation: 'text-to-video',
@@ -130,6 +138,7 @@ describe('Meta Muse Video 2 catalog, contracts, adapters, billing, and pricing a
         duration: 4,
       });
     }
+    expect(routes[2]?.liveVerification).toBeUndefined();
     expect(routes[0]?.upstreamModelId).toBe('muse-video-2.0');
     expect(routes[1]?.upstreamEndpoints).toEqual({
       'text-to-video': 'meta/muse-video-2/text-to-video',
@@ -138,11 +147,21 @@ describe('Meta Muse Video 2 catalog, contracts, adapters, billing, and pricing a
       'video-edit': 'meta/muse-video-2/video-to-video',
       'video-extend': 'meta/muse-video-2/continue-video',
     });
+    expect(routes[2]?.upstreamEndpoints).toEqual({
+      'text-to-video': 'meta/muse-video-2.0/text-to-video',
+      'image-to-video': 'meta/muse-video-2.0/image-to-video',
+      'reference-to-video': 'meta/muse-video-2.0/reference-to-video',
+      'video-edit': 'meta/muse-video-2.0/video-to-video',
+      'video-extend': 'meta/muse-video-2.0/video-extension',
+    });
 
-    // Aliases resolve cleanly to canonical unified fal route
+    // Aliases resolve cleanly to canonical unified fal and Pika routes
     expect(getRoute('fal-undisclosed/meta/muse-video-2/text-to-video')?.id).toBe(ROUTE_FAL);
     expect(getRoute('fal-undisclosed/meta/muse-video-2/video-to-video')?.id).toBe(ROUTE_FAL);
     expect(getRoute('fal-undisclosed/meta/muse-video-2/continue-video')?.id).toBe(ROUTE_FAL);
+    expect(getRoute('pika-undisclosed/meta/muse-video-2.0/text-to-video')?.id).toBe(ROUTE_PIKA);
+    expect(getRoute('pika-undisclosed/meta/muse-video-2.0/video-to-video')?.id).toBe(ROUTE_PIKA);
+    expect(getRoute('pika-undisclosed/meta/muse-video-2.0/video-extension')?.id).toBe(ROUTE_PIKA);
 
     // Search and curated collections include Muse Video 2
     expect(searchCatalog('muse video').some((m) => m.id === MODEL_ID)).toBe(true);
@@ -1149,7 +1168,7 @@ Model: \`muse-video-2.0\`.
     });
     expect(r2vCompat.byField.references?.supportedRouteIds).toEqual([ROUTE_META]);
 
-    // Image-to-video with aspectRatio='source' is compatible with fal only (1 of 2 routes)
+    // Image-to-video with aspectRatio='source' is compatible with fal only (1 of 3 routes)
     const i2vCompat = computeControlRouteCompatibility({
       modelId: MODEL_ID,
       operation: 'image-to-video',
@@ -1163,5 +1182,316 @@ Model: \`muse-video-2.0\`.
       routes,
     });
     expect(i2vCompat.byField.aspectRatio?.supportedRouteIds).toEqual([ROUTE_FAL]);
+
+    // Video-edit with aspectRatio='source' is compatible with Meta and fal, excluding Pika (2 of 3 routes)
+    const editSourceCompat = computeControlRouteCompatibility({
+      modelId: MODEL_ID,
+      operation: 'video-edit',
+      args: {
+        prompt: 'Restyle @Video1',
+        sourceVideo: VID_1,
+        duration: 5,
+        resolution: '720p',
+        aspectRatio: 'source',
+      },
+      routes,
+    });
+    expect(editSourceCompat.byField.aspectRatio?.supportedRouteIds).toEqual([
+      ROUTE_META,
+      ROUTE_FAL,
+    ]);
+  });
+
+  it('submits, polls, quotes, and audits all five Muse Video 2 operations through Pika', async () => {
+    const pikaRoute = getRoute(ROUTE_PIKA)!;
+    const pikaDeployment = catalog.deployments.find((d) => d.id === pikaRoute.deploymentId)!;
+
+    // Route-specific contract rules for Pika: no source aspectRatio; no video refs on reference-to-video / video-extend
+    expect(
+      validateRouteInput(
+        {
+          modelId: MODEL_ID,
+          operation: 'video-edit',
+          input: {
+            prompt: 'Restyle @Video1',
+            sourceVideo: VID_1,
+            duration: 5,
+            resolution: '720p',
+            aspectRatio: 'source',
+          },
+        },
+        pikaRoute,
+      ).some((i) => i.field === 'input.aspectRatio'),
+    ).toBe(true);
+    expect(
+      validateRouteInput(
+        {
+          modelId: MODEL_ID,
+          operation: 'reference-to-video',
+          input: {
+            prompt: 'Follow @Video1',
+            references: [{ type: 'video', asset: VID_1 }],
+            duration: 5,
+            resolution: '720p',
+            aspectRatio: '16:9',
+          },
+        },
+        pikaRoute,
+      ).some((i) => i.code === 'unsupported_reference_type'),
+    ).toBe(true);
+
+    // Managed billing quotes ($0.088/s output + $0.088/s input video)
+    const t2vQuote = boundedManagedRouteQuote(pikaRoute, {
+      modelId: MODEL_ID,
+      operation: 'text-to-video',
+      routeId: ROUTE_PIKA,
+      billing: 'managed',
+      input: { prompt: 'A boat', duration: 5, resolution: '720p', aspectRatio: '16:9' },
+    });
+    expect(t2vQuote?.estimatedCostMicros).toBe(440_000);
+
+    const editUnmeasured = boundedManagedRouteQuote(pikaRoute, {
+      modelId: MODEL_ID,
+      operation: 'video-edit',
+      routeId: ROUTE_PIKA,
+      billing: 'managed',
+      input: {
+        prompt: 'Restyle @Video1',
+        sourceVideo: VID_1,
+        duration: 5,
+        resolution: '720p',
+        aspectRatio: '16:9',
+      },
+    });
+    expect(editUnmeasured?.estimatedCostMicros).toBe(3_080_000);
+
+    const editMeasured = boundedManagedRouteQuote(
+      pikaRoute,
+      {
+        modelId: MODEL_ID,
+        operation: 'video-edit',
+        routeId: ROUTE_PIKA,
+        billing: 'managed',
+        input: {
+          prompt: 'Restyle @Video1',
+          sourceVideo: VID_1,
+          duration: 5,
+          resolution: '720p',
+          aspectRatio: '16:9',
+        },
+      },
+      { inputMedia: { sourceVideoDurationSeconds: 6.2 } },
+    );
+    // 5s output + ceil(6.2)=7s measured input = 12s * 88,000 = 1,056,000; reservation adds +1s margin -> 1,144,000
+    expect(editMeasured?.estimatedCostMicros).toBe(1_056_000);
+    expect(editMeasured?.reservationMicros).toBe(1_144_000);
+
+    // Adapter submit + poll across all 5 endpoints
+    const calls: Array<{ url: string; method: string; body?: unknown }> = [];
+    const adapter = createPikaAdapter({
+      env: { PIKA_API_KEY: 'pika-fixture-key' },
+      fetch: async (input, init) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        calls.push({ url, method, body });
+        if (method === 'POST') return jsonResponse({ id: 'media_pika_muse_1', status: 'queued' });
+        return jsonResponse({
+          id: 'media_pika_muse_1',
+          status: 'completed',
+          output: {
+            media_type: 'video',
+            video: {
+              url: 'https://api.dev.pika.art/v1/files/muse_out.mp4',
+              content_type: 'video/mp4',
+            },
+          },
+          billing: { state: 'settled', charge_micro_usd: 440_000 },
+        });
+      },
+    });
+    expect(adapter.isConfigured(pikaRoute, pikaDeployment)).toBe(true);
+
+    // 1. text-to-video
+    await adapter.submit(
+      makeContext(ROUTE_PIKA, 'text-to-video', {
+        prompt: 'A glowing paper lantern drifts over a canal.',
+        duration: 5,
+        resolution: '720p',
+        aspectRatio: '16:9',
+      }),
+    );
+    expect(calls[0]?.url).toBe(
+      'https://api.dev.pika.art/v1/media/meta/muse-video-2.0/text-to-video',
+    );
+    expect(calls[0]?.body).toEqual({
+      prompt: 'A glowing paper lantern drifts over a canal.',
+      duration: 5,
+      resolution: '720p',
+      aspect_ratio: '16:9',
+    });
+
+    // 2. image-to-video
+    await adapter.submit(
+      makeContext(ROUTE_PIKA, 'image-to-video', {
+        prompt: 'Slowly push in on the portrait.',
+        firstFrame: IMG_1,
+        duration: 6,
+        resolution: '720p',
+        aspectRatio: '9:16',
+      }),
+    );
+    expect(calls[1]?.url).toBe(
+      'https://api.dev.pika.art/v1/media/meta/muse-video-2.0/image-to-video',
+    );
+    expect(calls[1]?.body).toEqual({
+      prompt: 'Slowly push in on the portrait.',
+      duration: 6,
+      resolution: '720p',
+      aspect_ratio: '9:16',
+      image_url: IMG_1.url,
+    });
+
+    // 3. reference-to-video
+    await adapter.submit(
+      makeContext(ROUTE_PIKA, 'reference-to-video', {
+        prompt: 'Person from @Image1 speaks in @Audio1.',
+        references: [
+          { type: 'image', asset: IMG_1 },
+          { type: 'audio', asset: AUD_1 },
+        ],
+        duration: 7,
+        resolution: '720p',
+        aspectRatio: '1:1',
+      }),
+    );
+    expect(calls[2]?.url).toBe(
+      'https://api.dev.pika.art/v1/media/meta/muse-video-2.0/reference-to-video',
+    );
+    expect(calls[2]?.body).toEqual({
+      prompt: 'Person from @Image1 speaks in @Audio1.',
+      duration: 7,
+      resolution: '720p',
+      aspect_ratio: '1:1',
+      image_urls: [IMG_1.url],
+      audio_urls: [AUD_1.url],
+    });
+
+    // 4. video-edit (video-to-video)
+    await adapter.submit(
+      makeContext(ROUTE_PIKA, 'video-edit', {
+        prompt: 'Restyle @Video1 with motion from @Video2 and @Image1.',
+        sourceVideo: VID_1,
+        references: [
+          { type: 'video', asset: VID_2 },
+          { type: 'image', asset: IMG_1 },
+          { type: 'audio', asset: AUD_1 },
+        ],
+        duration: 5,
+        resolution: '720p',
+        aspectRatio: '21:9',
+      }),
+    );
+    expect(calls[3]?.url).toBe(
+      'https://api.dev.pika.art/v1/media/meta/muse-video-2.0/video-to-video',
+    );
+    expect(calls[3]?.body).toEqual({
+      prompt: 'Restyle @Video1 with motion from @Video2 and @Image1.',
+      duration: 5,
+      resolution: '720p',
+      aspect_ratio: '21:9',
+      video_urls: [VID_1.url, VID_2.url],
+      image_urls: [IMG_1.url],
+      audio_urls: [AUD_1.url],
+    });
+
+    // 5. video-extend (video-extension)
+    await adapter.submit(
+      makeContext(ROUTE_PIKA, 'video-extend', {
+        prompt: 'Continue seamlessly with @Image2.',
+        sourceVideo: VID_1,
+        references: [{ type: 'image', asset: IMG_2 }],
+        duration: 8,
+        resolution: '720p',
+        aspectRatio: '4:3',
+      }),
+    );
+    expect(calls[4]?.url).toBe(
+      'https://api.dev.pika.art/v1/media/meta/muse-video-2.0/video-extension',
+    );
+    expect(calls[4]?.body).toEqual({
+      prompt: 'Continue seamlessly with @Image2.',
+      duration: 8,
+      resolution: '720p',
+      aspect_ratio: '4:3',
+      video_url: VID_1.url,
+      image_urls: [IMG_2.url],
+    });
+
+    // Poll settles authoritative charge_micro_usd
+    const polled = await adapter.poll({
+      ...makeContext(ROUTE_PIKA, 'text-to-video', {
+        prompt: 'A glowing paper lantern drifts over a canal.',
+        duration: 5,
+        resolution: '720p',
+        aspectRatio: '16:9',
+      }),
+      upstreamId: 'media_pika_muse_1',
+    });
+    expect(polled).toMatchObject({
+      status: 'succeeded',
+      billedCostMicros: 440_000,
+      outputs: [{ url: 'https://api.dev.pika.art/v1/files/muse_out.mp4', mediaType: 'video/mp4' }],
+    });
+
+    // Pricing audit extracts Pika video_input_second surcharge and catches drift
+    const samplePikaCatalog = [
+      'text-to-video',
+      'image-to-video',
+      'reference-to-video',
+      'video-to-video',
+      'video-extension',
+    ].map((slug) => ({
+      api_id: `meta/muse-video-2.0/${slug}`,
+      display_pricing: {
+        components: [
+          {
+            role: 'output',
+            unit: { type: slug.startsWith('video-') ? 'output_second' : 'second', quantity: 1 },
+            price_tiers: [{ spec: {}, micro_usd: 88_000 }],
+          },
+          ...(slug.startsWith('video-')
+            ? [
+                {
+                  role: 'input',
+                  unit: { type: 'video_input_second', quantity: 1 },
+                  price_tiers: [
+                    { spec: {}, micro_usd: slug === 'video-extension' ? 99_000 : 88_000 },
+                  ],
+                },
+              ]
+            : []),
+        ],
+      },
+    }));
+    const parsed = extractPikaCatalogPricing(samplePikaCatalog);
+    expect(parsed.get('meta/muse-video-2.0/video-to-video')?.inputVideoSurchargeMicros).toBe(
+      88_000,
+    );
+    const driftReport = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [pikaRoute] },
+      providers: ['pika'],
+      fetchImpl: async () => jsonResponse(samplePikaCatalog),
+    });
+    expect(driftReport.summary.driftedRoutes).toBe(1);
+    expect(driftReport.findings).toEqual([
+      expect.objectContaining({
+        kind: 'rate-drift',
+        operation: 'video-extend',
+        tier: 'input-video surcharge',
+        catalogValue: '$0.088/s',
+        liveValue: '$0.099/s',
+      }),
+    ]);
   });
 });

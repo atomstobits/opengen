@@ -553,6 +553,15 @@ function routeSupportsDraft(route: Route, modelId: string, draft: GenerateInput)
   ) {
     return false;
   }
+  if (
+    modelId === 'meta/muse-video-2' &&
+    route.adapter === 'pika' &&
+    (args.aspectRatio === 'source' ||
+      ((draft.operation === 'reference-to-video' || draft.operation === 'video-extend') &&
+        (args.references ?? []).some((ref) => ref.type === 'video')))
+  ) {
+    return false;
+  }
   return true;
 }
 
