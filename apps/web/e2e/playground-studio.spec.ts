@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { recoveryContext, recoveryKey } from '../app/playground-recovery';
 import {
   expectPlaygroundModel,
   expectPlaygroundOperation,
@@ -119,4 +120,82 @@ test('prompt dialog returns focus to the prompt and a full preset can be undone'
   await undo.click();
   await expect(prompt).toHaveValue('Preserve this composition');
   await expect(resolution).toHaveValue(changed);
+});
+
+test('a model page example transfers only its matching prompt and rejects unrelated IDs', async ({
+  page,
+}) => {
+  await page.goto('/google/nano-banana-3#examples');
+  const item = page.locator('#examples article').filter({ hasText: 'astrolabe' }).first();
+  await item.getByRole('button', { name: 'View prompt' }).click();
+  const dialog = page.getByRole('dialog');
+  const text = await dialog.locator('p').innerText();
+  const link = dialog.getByRole('link', { name: 'Try in Playground' });
+  const target = new URL((await link.getAttribute('href'))!, page.url());
+  expect(target.searchParams.has('prompt')).toBe(false);
+  await link.click();
+  await expectPlaygroundModel(page, 'google/nano-banana-3');
+  await expectPlaygroundOperation(page, 'text-to-image');
+  await expect(page.locator('textarea[name="prompt"]')).toHaveValue(text);
+  target.searchParams.set('model', 'openai/gpt-image-2');
+  expect((await page.request.get(target.href)).status()).toBe(404);
+  await page.goto('/elevenlabs/flash-v2.5');
+  await expect(page.locator('#estimate')).toBeVisible();
+  await expect(page.locator('#examples, a[href="#examples"]')).toHaveCount(0);
+});
+
+test('signed-in gallery links preserve the scoped draft and respect explicit route choices', async ({
+  page,
+}) => {
+  const session = {
+    authenticated: true,
+    workspaceId: 'gallery-fixture',
+    recoveryScope: 'gallery-reader',
+    scopes: ['read', 'generate'],
+    oidcEnabled: false,
+    byokDeploymentIds: [],
+  };
+  await page.route('**/api/session', (route) => route.fulfill({ json: session }));
+  await page.route('**/api/balance', (route) =>
+    route.fulfill({ json: { availableMicros: 5000000, reservedMicros: 0 } }),
+  );
+  const modelId = 'openai/gpt-image-2';
+  const operation = 'image-edit';
+  const key = recoveryKey(recoveryContext(session, modelId, operation)!, 'draft');
+  const saved = {
+    modelId,
+    operation,
+    routeId: 'replicate-undisclosed/openai-gpt-image-2',
+    billing: 'managed',
+    maxCostMicros: 125000,
+    input: {
+      prompt: 'Original',
+      quality: 'high',
+      count: 1,
+      references: [{ type: 'image', asset: { assetKey: 'inputs/test/portrait.png' } }],
+    },
+  };
+  await page.goto('/openai/gpt-image-2#examples');
+  const card = page
+    .locator('#examples article')
+    .filter({ hasText: 'Change the season in a billboard scene' });
+  const href = await card.getByRole('link', { name: 'Try in Playground' }).getAttribute('href');
+  await page.evaluate(
+    ({ key, saved }) =>
+      sessionStorage.setItem(key, JSON.stringify({ version: 1, namespace: key, value: saved })),
+    { key, saved },
+  );
+  await page.goto(href!);
+  const readDraft = () =>
+    page.evaluate((key) => JSON.parse(sessionStorage.getItem(key) ?? 'null')?.value, key);
+  const prompt = 'Make it look like a winter evening with snowfall.';
+  await expect(page.locator('textarea[name="prompt"]')).toHaveValue(prompt);
+  await expect.poll(readDraft).toEqual({ ...saved, input: { ...saved.input, prompt } });
+  const routeId = 'openai-undisclosed/openai-gpt-image-2';
+  await page.goto(href + '&route=' + encodeURIComponent(routeId));
+  await expect.poll(readDraft).toMatchObject({
+    routeId,
+    maxCostMicros: saved.maxCostMicros,
+    input: { ...saved.input, prompt },
+  });
 });

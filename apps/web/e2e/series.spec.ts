@@ -1320,7 +1320,20 @@ test('mobile pricing stays readable, without empty galleries on video, image, sp
       await page.evaluate(() => document.documentElement.scrollWidth),
       slug,
     ).toBeLessThanOrEqual(320);
-    await expect(page.locator('#examples, a[href="#examples"]')).toHaveCount(0);
+    const results = page.locator('#examples article');
+    if (
+      ['minimax/h3', 'google/nano-banana-3', 'openai/gpt-image-2', 'qwen/image-2.1'].includes(slug)
+    )
+      await expect(results.first()).toBeVisible();
+    if (await results.count()) {
+      await expect(page.locator('.series-hero a[href="#examples"]')).toBeVisible();
+      await expect(page.locator('#examples article').first().locator('a')).toHaveAttribute(
+        'href',
+        /[&]example=/,
+      );
+    } else {
+      await expect(page.locator('#examples, a[href="#examples"]')).toHaveCount(0);
+    }
     await expect(page.locator('#connect')).toBeVisible();
     const variantPicker = page.getByRole('combobox', { name: 'Exact variant' });
     await expect(variantPicker.locator('img')).toHaveCount(1);

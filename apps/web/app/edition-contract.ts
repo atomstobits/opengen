@@ -1,3 +1,4 @@
+import type { GalleryExample } from './example-library';
 import type { Metadata } from 'next';
 import type { ComponentType, ReactNode } from 'react';
 import type { Catalog, Model, Operation } from '@media-router/contracts';
@@ -233,6 +234,8 @@ export interface WebEditionPages {
 }
 
 export interface WebEdition {
+  /** Supply stable, globally unique IDs. Core reserves the modelId:operation IDs of starter results. */
+  readonly getGalleryExamples?: () => Promise<readonly GalleryExample[]>;
   readonly edition: 'oss' | 'ee';
   readonly features: WebEditionFeatures;
   readonly extraProtocolTargets: readonly WebProtocolTarget[];

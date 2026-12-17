@@ -26,6 +26,7 @@ const seedAudioCheckedAt = '2026-12-11';
 const elevenLabsCheckedAt = '2026-12-14';
 const pricingAuditDate = '2026-12-15';
 const kling45VerifiedAt = '2026-12-16';
+const museVideoCheckedAt = '2026-12-16';
 const source = (url: string, note?: string, checkedOn = checkedAt): Source => ({
   url,
   checkedAt: checkedOn,
@@ -53,6 +54,7 @@ const providers: Provider[] = [
   { id: 'bfl', name: 'Black Forest Labs', website: 'https://docs.bfl.ai/' },
   { id: 'elevenlabs', name: 'ElevenLabs', website: 'https://elevenlabs.io/' },
   { id: 'atlascloud', name: 'Atlas Cloud', website: 'https://www.atlascloud.ai/' },
+  { id: 'meta', name: 'Meta', website: 'https://dev.meta.ai/' },
 ];
 
 // Explicit author/service relationships, including BytePlus and the Qwen parent brand.
@@ -71,6 +73,7 @@ const modelAuthors = {
   'Clarity AI': [],
   'BRIA AI': [],
   ElevenLabs: ['elevenlabs'],
+  Meta: ['meta'],
 } as const;
 
 const wanGuide = 'https://help.aliyun.com/en/model-studio/wan3-video-generation-api-reference';
@@ -183,6 +186,7 @@ const providerEndpoints: Record<string, { endpoint: string; credential: string }
   bfl: { endpoint: 'https://api.bfl.ai/v1', credential: 'BFL_API_KEY' },
   elevenlabs: { endpoint: 'https://api.elevenlabs.io/v1', credential: 'ELEVENLABS_API_KEY' },
   atlascloud: { endpoint: 'https://api.atlascloud.ai/api/v1', credential: 'ATLASCLOUD_API_KEY' },
+  meta: { endpoint: 'https://api.meta.ai/v1', credential: 'META_API_KEY' },
   google: {
     endpoint: 'https://generativelanguage.googleapis.com/v1beta',
     credential: 'GEMINI_API_KEY',
@@ -367,6 +371,23 @@ const models: Model[] = [
         'https://www.alibabacloud.com/help/en/model-studio/happyhorse-1-1-t2v',
         undefined,
         officialCheckedAt,
+      ),
+    },
+  ),
+  model(
+    'meta/muse-video-2',
+    'Muse Video 2',
+    'Meta',
+    'muse-video',
+    'video',
+    'https://dev.meta.ai/docs/muse-video',
+    '720p 4–30s native-audio video generation, multimodal image/video/audio referencing, video editing, and shot continuation.',
+    {
+      aliases: ['muse-video-2', 'muse-video-2.0', 'meta/muse-video-2.0'],
+      source: source(
+        'https://dev.meta.ai/docs/muse-video',
+        'Official Meta Model API Muse Video 2 (muse-video-2.0): 720p 24fps H.264/AAC MP4, 4–30s clips, up to 20 reference images, 5 reference videos, and 5 reference audio clips across text-to-video, image-to-video, reference-to-video, video-edit, and video-extend.',
+        museVideoCheckedAt,
       ),
     },
   ),
@@ -5709,6 +5730,109 @@ route(
 );
 
 routes.push(...atlasCloudRoutes);
+
+// Official Meta Model API Muse Video 2 (muse-video-2.0) across all five video operations.
+route(
+  'meta/muse-video-2',
+  'meta-undisclosed',
+  'muse-video-2.0',
+  'https://dev.meta.ai/docs/muse-video',
+  ['text-to-video', 'image-to-video', 'reference-to-video', 'video-edit', 'video-extend'],
+  ['720p'],
+  durations(4, 30),
+  {
+    adapter: 'meta',
+    status: 'live-verified',
+    liveVerification: {
+      checkedAt: museVideoCheckedAt,
+      operation: 'text-to-video',
+      resolution: '720p',
+      duration: 4,
+    },
+    providerModelName: 'Muse Video 2',
+    rates: (['text-to-video', 'image-to-video'] as const).map((operation) => ({
+      operation,
+      resolution: '720p',
+      unit: 'output-second' as const,
+      usdMicros: 80_000,
+      note: 'Official Meta Model API Muse Video 2 output-second list tariff ($0.08/sec at 720p; native audio, reference images, and reference audio included). Input video seconds on reference-to-video, video-edit, and video-extend are billed additionally at $0.08/sec.',
+    })),
+    pricingSource: source(
+      'https://dev.meta.ai/docs/pricing-rate-limits',
+      'Official Meta Model API Muse Video 2 (muse-video-2.0) list tariff: $0.08/sec generated video at 720p plus $0.08/sec input video (reference_videos or previous_video); native audio, reference images, and reference audio are included. Bounded managed reservations apply when input video is present.',
+      museVideoCheckedAt,
+    ),
+    source: source(
+      'https://dev.meta.ai/docs/api-reference/videos/create-video',
+      'Official Meta Model API POST /v1/videos JSON endpoint for muse-video-2.0 (720p 24fps H.264/AAC MP4, 4–30s, up to 20 reference images, 5 reference videos <= 30s total, 5 reference audio clips). Live-verified for 720p 4s text-to-video on 2026-12-16; image-to-video, reference-to-video, video-edit, video-extend, and longer durations remain documented.',
+      museVideoCheckedAt,
+    ),
+  },
+);
+
+// Documented and executable fal.ai Muse Video 2 routes across all five queue endpoints.
+for (const [operation, suffix] of [
+  ['text-to-video', 'text-to-video'],
+  ['image-to-video', 'image-to-video'],
+  ['reference-to-video', 'reference-to-video'],
+  ['video-edit', 'video-to-video'],
+  ['video-extend', 'continue-video'],
+] as const) {
+  const upstream = `meta/muse-video-2/${suffix}`;
+  const isVerifiedFalMuse = operation === 'text-to-video';
+  const priced =
+    operation === 'text-to-video' ||
+    operation === 'image-to-video' ||
+    operation === 'reference-to-video';
+  routes.push({
+    id: `fal-undisclosed/${upstream}`,
+    modelId: 'meta/muse-video-2',
+    deploymentId: 'fal-undisclosed',
+    upstreamModelId: upstream,
+    providerModelName: 'Muse Video 2',
+    operations: [operation],
+    resolutions: ['720p'],
+    durations: durations(4, 30),
+    fidelity: 'unknown',
+    adapter: 'fal',
+    status: isVerifiedFalMuse ? 'live-verified' : 'documented',
+    ...(isVerifiedFalMuse
+      ? {
+          liveVerification: {
+            checkedAt: museVideoCheckedAt,
+            operation: 'text-to-video' as const,
+            resolution: '720p',
+            duration: 4,
+          },
+        }
+      : {}),
+    rates: priced
+      ? [
+          {
+            operation,
+            resolution: '720p',
+            unit: 'output-second' as const,
+            usdMicros: 80_000,
+            note: 'Published fal Muse Video 2 output-second list tariff ($0.08/sec at 720p; native audio, input frame, reference images, and reference audio unbilled).',
+          },
+        ]
+      : [],
+    pricingSource: source(
+      `https://fal.ai/models/${upstream}`,
+      priced
+        ? 'Published fal Muse Video 2 list tariff: $0.08/sec generated video at 720p (4–30s); native audio, reference images, and reference audio incur no extra charge.'
+        : 'Published fal Muse Video 2 video-to-video / continue-video list tariff: $0.08/sec of input video processed (up to 30s total) plus $0.08/sec of output video generated at 720p, quoted with conservative managed reservations.',
+      museVideoCheckedAt,
+    ),
+    source: source(
+      `https://fal.ai/models/${upstream}/api`,
+      isVerifiedFalMuse
+        ? 'Explicit fal Muse Video 2 queue endpoint OpenAPI schema checked (720p 4–30s, prompt up to 10,000 chars or 9,964 on image-to-video). Live-verified for 720p 4s text-to-video on 2026-12-16; image-to-video, reference-to-video, video-edit, video-extend, and longer durations remain documented.'
+        : 'Explicit fal Muse Video 2 queue endpoint OpenAPI schema checked (720p 4–30s, prompt up to 10,000 chars or 9,964 on image-to-video); not live-verified.',
+      museVideoCheckedAt,
+    ),
+  });
+}
 
 for (const route of routes) {
   if (route.pricingSource.checkedAt < pricingAuditDate) {

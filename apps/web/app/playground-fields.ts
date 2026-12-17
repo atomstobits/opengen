@@ -388,6 +388,14 @@ function routeSupportsField(
     ) {
       return false;
     }
+    if (
+      canonical === 'meta/muse-video-2' &&
+      route.adapter === 'fal' &&
+      (operation === 'reference-to-video' || operation === 'video-extend') &&
+      refs.some((ref) => ref.type === 'video')
+    ) {
+      return false;
+    }
     return true;
   }
   if (field === 'firstFrame' || field === 'lastFrame') {
@@ -596,6 +604,16 @@ function routeSupportsField(
       }
       return ['auto', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'].includes(args.aspectRatio);
     }
+    if (canonical === 'meta/muse-video-2' && route.adapter === 'meta') {
+      if (operation === 'image-to-video' && args.aspectRatio === 'source') return false;
+      if (
+        (operation === 'video-edit' || operation === 'video-extend') &&
+        args.aspectRatio === 'source' &&
+        (args.references ?? []).some((ref) => ref.type === 'video')
+      ) {
+        return false;
+      }
+    }
     if (route.adapter === 'runway' && canonical.startsWith('kling/kling-4.0')) {
       if (operation === 'image-to-video') return args.aspectRatio === 'source';
       return ['16:9', '9:16', '1:1', '21:9', 'auto'].includes(args.aspectRatio);
@@ -762,6 +780,10 @@ function routeSupportsField(
       if ((args.prompt ?? '').length > 20_000) return false;
       if (operation !== 'text-to-video' && !(args.prompt ?? '').trim()) return false;
     }
+    if (canonical === 'meta/muse-video-2' && route.adapter === 'fal') {
+      const limit = operation === 'image-to-video' ? 9_964 : 10_000;
+      if ((args.prompt ?? '').length > limit) return false;
+    }
     return true;
   }
   return true;
@@ -926,6 +948,17 @@ export function getPlaygroundFields(
       field.required = true;
       field.advanced = false;
       field.schema = { ...field.schema, maxLength: 20_000 };
+    }
+    if (
+      name === 'prompt' &&
+      route &&
+      canonical === 'meta/muse-video-2' &&
+      route.adapter === 'fal'
+    ) {
+      field.schema = {
+        ...field.schema,
+        maxLength: operation === 'image-to-video' ? 9_964 : 10_000,
+      };
     }
     if (name === 'prompt' && operation === 'text-to-speech') {
       field.label = 'Text to speak';
@@ -1102,6 +1135,15 @@ export function getReferencePromptTags(
         const token = `@${title}${typeIndex + 1}`;
         return { typeIndex, label: token, promptToken: token };
       }
+    }
+    if (
+      canonical === 'meta/muse-video-2' &&
+      operation === 'video-edit' &&
+      reference.type === 'video' &&
+      Boolean(options?.hasSourceVideo)
+    ) {
+      const token = `@${title}${typeIndex + 1}`;
+      return { typeIndex, label: token, promptToken: token };
     }
     const token = `@${title}${typeIndex}`;
     return { typeIndex, label: token, promptToken: token };

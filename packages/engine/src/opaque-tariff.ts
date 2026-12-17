@@ -31,6 +31,7 @@ export const OPAQUE_TARIFF_ADAPTERS = new Set([
   'bfl',
   'elevenlabs',
   'atlascloud',
+  'meta',
 ]);
 
 /**
@@ -47,6 +48,7 @@ export const LISTED_PRICE_FALLBACK_ADAPTERS = new Set([
   'fal',
   'google',
   'kling',
+  'meta',
   'minimax',
   'openai',
   'pika',
@@ -231,8 +233,16 @@ export function publishedTariffQuote(
       route.modelId === 'qwen/qwen3-tts') &&
     args.references?.length === 1 &&
     args.references[0]?.type === 'audio';
+  const freeMuseImageAudioRefs =
+    route.modelId === 'meta/muse-video-2' &&
+    input.operation === 'reference-to-video' &&
+    Boolean(args.references?.length) &&
+    args.references!.every((ref) => ref.type === 'image' || ref.type === 'audio');
   const extraInputs = Boolean(
-    (args.references?.length && !singleUtilityImageInput && !freeVoiceCloneAudioInput) ||
+    (args.references?.length &&
+      !singleUtilityImageInput &&
+      !freeVoiceCloneAudioInput &&
+      !freeMuseImageAudioRefs) ||
     args.sourceVideo ||
     args.mask ||
     args.elements?.length ||
@@ -612,6 +622,47 @@ export function opaquePublishedTariffQuote(
       unitRateMicros: rate.usdMicros,
       quantity: count,
       amountMicros: total,
+    };
+  }
+  if (
+    route.modelId === 'meta/muse-video-2' &&
+    (route.adapter === 'meta' || route.adapter === 'fal')
+  ) {
+    if ((input.billing ?? 'managed') !== 'managed') return null;
+    const args = input.input;
+    const count = args.count ?? 1;
+    if (!Number.isInteger(count) || count !== 1) return null;
+    if ((args.resolution ?? '720p').toLowerCase() !== '720p') return null;
+    if (
+      typeof args.duration !== 'number' ||
+      !Number.isInteger(args.duration) ||
+      args.duration < 4 ||
+      args.duration > 30
+    ) {
+      return null;
+    }
+    const videoRefs = (args.references ?? []).filter((ref) => ref.type === 'video');
+    let inputVideoSec = 0;
+    if (args.sourceVideo) {
+      const measured = options?.inputMedia?.sourceVideoDurationSeconds;
+      if (typeof measured !== 'number' || !Number.isFinite(measured) || measured <= 0) return null;
+      inputVideoSec += Math.ceil(measured);
+    }
+    for (let i = 0; i < videoRefs.length; i += 1) {
+      const measured = options?.inputMedia?.referenceVideoDurationsSeconds?.[i];
+      if (typeof measured !== 'number' || !Number.isFinite(measured) || measured <= 0) return null;
+      inputVideoSec += Math.ceil(measured);
+    }
+    const cappedInputSec = Math.min(30, inputVideoSec);
+    const totalSeconds = args.duration + cappedInputSec;
+    return {
+      routeId: route.id,
+      operation: input.operation,
+      resolution: '720p',
+      unit: 'output-second',
+      unitRateMicros: 80_000,
+      quantity: totalSeconds,
+      amountMicros: 80_000 * totalSeconds,
     };
   }
   return (

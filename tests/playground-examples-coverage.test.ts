@@ -1,3 +1,4 @@
+import type { GalleryExample } from '../apps/web/app/example-library';
 import { afterAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
 import { existsSync } from 'node:fs';
@@ -30,6 +31,7 @@ const entry = join(temporary, 'examples.cjs');
 await build({
   stdin: {
     contents: `
+      export { collectExamples, matchingExamples, promptIdeas } from './apps/web/app/example-library';
       export {
         PlaygroundExample,
         playgroundExamples,
@@ -61,11 +63,15 @@ await build({
 });
 
 const {
+  collectExamples,
+  matchingExamples,
+  promptIdeas,
   PlaygroundExample,
   playgroundExamples,
   getPlaygroundExample,
   adaptExampleInputForOperation,
-} = requireFromTest(entry) as typeof import('../apps/web/app/playground-example');
+} = requireFromTest(entry) as typeof import('../apps/web/app/playground-example') &
+  typeof import('../apps/web/app/example-library');
 
 afterAll(() => rm(temporary, { recursive: true, force: true }));
 
@@ -80,9 +86,9 @@ function primaryOperationForModel(modelId: string): Operation {
   return 'text-to-image';
 }
 
-describe('74-model starter examples coverage & asset verification', () => {
-  it('covers 100% of all 74 catalog models via getPlaygroundExample', () => {
-    expect(catalog.models).toHaveLength(74);
+describe('75-model starter examples coverage & asset verification', () => {
+  it('covers 100% of all 75 catalog models via getPlaygroundExample', () => {
+    expect(catalog.models).toHaveLength(75);
     for (const model of catalog.models) {
       const op = primaryOperationForModel(model.id);
       const example = getPlaygroundExample(model.id, op);
@@ -110,6 +116,10 @@ describe('74-model starter examples coverage & asset verification', () => {
     expect(kling45T2v?.result?.src).toBe('/playground-examples/kling-4-5-preview-bridge.mp4');
     expect(kling45T2v?.badgeLabel).toBe('Verified preview');
     expect(kling45T2v?.input.duration).toBe(3);
+    const museVideo2T2v = getPlaygroundExample('meta/muse-video-2', 'text-to-video');
+    expect(museVideo2T2v?.result?.src).toBe('/playground-examples/muse-video-2-diner.mp4');
+    expect(museVideo2T2v?.badgeLabel).toBe('Verified preview');
+    expect(museVideo2T2v?.input.duration).toBe(4);
   });
 
   it('passes parseGenerationRequest for every starter entry in playgroundExamples', () => {
@@ -563,5 +573,61 @@ describe('74-model starter examples coverage & asset verification', () => {
     expect(postedSlugs).toHaveLength(1);
     expect(postedSlugs[0]).toContain(`preview-${secondPlanned.outputSlug}-`);
     expect(run5.committedMicros).toBe(20000);
+  });
+});
+
+describe('output gallery', () => {
+  const modelId = 'bria/remove-background';
+  const sample: GalleryExample = {
+    id: 'one',
+    modelId,
+    operation: 'background-remove',
+    title: 'Cutout',
+    settings: 'PNG',
+    kind: 'image',
+    src: '/playground-examples/billboard-sunset.webp',
+  };
+  it('rejects ambiguous IDs within the edition and across starter results', () => {
+    expect(() => collectExamples(catalog, [sample, { ...sample, title: 'Duplicate' }])).toThrow(
+      'Duplicate gallery example ID: one',
+    );
+    const id = 'google/nano-banana-3:text-to-image';
+    expect(() => collectExamples(catalog, [{ ...sample, id }])).toThrow(
+      'Duplicate gallery example ID: ' + id,
+    );
+    expect(() => collectExamples(catalog, [{ ...sample, id: ' ' }])).toThrow('non-empty ID');
+  });
+
+  it('keeps distinct media-only results and drops mismatched and absent media', () => {
+    const entries = collectExamples(catalog, [
+      sample,
+      { ...sample, id: 'two' },
+      { ...sample, id: 'empty', src: '' },
+      { ...sample, id: 'bad', operation: 'text-to-video' },
+    ]);
+    expect(matchingExamples(entries, modelId, 'background-remove').map((x) => x.id)).toEqual([
+      'one',
+      'two',
+    ]);
+    expect(matchingExamples(entries, modelId, 'text-to-video')).toEqual([]);
+    expect(promptIdeas(catalog, entries, modelId, 'background-remove')).toEqual([]);
+  });
+  it('keeps prompt ideas operation-specific and excludes incompatible prompt fields', () => {
+    const entry: GalleryExample = {
+      ...sample,
+      modelId: 'clarity/clarity-upscaler',
+      operation: 'image-upscale',
+      prompt: 'Restore fine detail.',
+    };
+    expect(promptIdeas(catalog, [entry], 'google/nano-banana-3', 'image-upscale')).toEqual([]);
+    const entries = collectExamples(catalog);
+    const ideas = promptIdeas(catalog, entries, 'openai/gpt-image-2', 'text-to-image');
+    expect(ideas.some((i) => i.model.id === 'google/nano-banana-3')).toBe(true);
+    expect(
+      ideas.every(
+        (i) => i.model.id !== 'openai/gpt-image-2' && i.example.operation === 'text-to-image',
+      ),
+    ).toBe(true);
+    expect(matchingExamples(entries, 'bytedance/seedance-2.5-flash', 'image-to-video')).toEqual([]);
   });
 });

@@ -52,11 +52,18 @@ import {
 import { buildExtractedFrameDraft, normalizePayMode } from './playground-reuse';
 import { CanonicalControls } from './playground-controls';
 import { getAssetOperationShortcuts } from './playground-fields';
-import { getPlaygroundExample, PlaygroundExample } from './playground-example';
+import { getPlaygroundExample, playgroundExamples, PlaygroundExample } from './playground-example';
 import { PlaygroundPricing, routeIdentity, usd } from './playground-pricing';
 import { PlaygroundModelSelector } from './playground-selectors';
 import { PlaygroundOperationSelector } from './playground-operations';
-import { ExampleGallery, exactMedia, promptIdeas, PromptDialog } from './playground-gallery';
+import { ExampleGallery, PromptDialog } from './playground-gallery';
+import { ExampleThumbnail } from './gallery-media';
+import {
+  collectExamples,
+  matchingExamples,
+  promptIdeas,
+  type GalleryExample,
+} from './example-library';
 import { McpIcon } from './brand-icons';
 import studio from './playground-studio.module.css';
 import type { UploadedReference } from './reference-upload';
@@ -457,6 +464,8 @@ export function Playground({
   initialOperation,
   initialRegion,
   initialSample,
+  initialExampleId,
+  extraExamples,
   startWithExample,
   gatewayOrigin,
   transferredDraft,
@@ -470,6 +479,8 @@ export function Playground({
   initialRouteId?: string;
   initialOperation?: Operation;
   initialRegion?: string;
+  initialExampleId?: string;
+  extraExamples?: readonly GalleryExample[];
   initialSample?: PlaygroundPromptPrefill;
   startWithExample?: boolean;
   gatewayOrigin: string;
@@ -504,8 +515,13 @@ export function Playground({
     );
     // Only seed a public, text-only example on a fresh visit. Route links,
     // signed-in recovery and one-shot guide transfers keep their own inputs.
-    const sample = exactMedia(model.id, request.operation);
-    if (startWithExample && request.operation === 'text-to-image' && sample?.input.prompt) {
+    const sample = playgroundExamples[`${model.id}:${request.operation}`];
+    if (
+      startWithExample &&
+      request.operation === 'text-to-image' &&
+      sample?.result &&
+      sample.input.prompt
+    ) {
       return { ...request, input: { ...sample.input } };
     }
     return request;
@@ -519,10 +535,10 @@ export function Playground({
     if (
       sample?.modelId === current.modelId &&
       sample.operation === current.operation &&
-      sample.settings?.routeId === current.routeId
+      (!sample.settings || sample.settings.routeId === current.routeId)
     ) {
       clearSignInHandoff();
-      if (window.location.hash.startsWith('#guide-')) {
+      if (sample.settings && window.location.hash.startsWith('#guide-')) {
         const { pathname, search, hash } = window.location;
         let prompt;
         try {
@@ -877,14 +893,21 @@ export function Playground({
                 activeDraft.routeId,
               )
             : null);
+        // A gallery link edits only the prompt. Restore the scoped draft before
+        // applying it, then resolve any explicit route or region below. Complete
+        // presets still start from defaults, as do unrelated or missing drafts.
+        const recovered =
+          !handoff && !prefill?.settings
+            ? readRecovery(sessionStorage, context, 'draft', isPlaygroundDraft)
+            : null;
+        const matching =
+          recovered?.modelId === model.id && recovered.operation === activeDraft.operation
+            ? recovered
+            : null;
+        const base = matching ?? activeDraft;
         const rawSaved =
           handoff ??
-          (prefill
-            ? ({
-                ...activeDraft,
-                input: { ...activeDraft.input, ...prefillInput(prefill) },
-              } as GenerateInput)
-            : readRecovery(sessionStorage, context, 'draft', isPlaygroundDraft));
+          (prefill ? { ...base, input: { ...base.input, ...prefillInput(prefill) } } : matching);
         if (
           rawSaved &&
           rawSaved.modelId === model.id &&
@@ -1843,12 +1866,16 @@ export function Playground({
       ? modelStarterExample.input.prompt
       : null;
 
-  const exactExample = exactMedia(model.id, draft.operation);
+  const gallery = useMemo(() => collectExamples(catalog, extraExamples), [catalog, extraExamples]);
+  const examples = matchingExamples(gallery, model.id, draft.operation);
+  const [exampleId, setExampleId] = useState(initialExampleId);
+  const exactExample = examples.find((item) => item.id === exampleId) ?? examples[0];
+  const [viewingExample, setViewingExample] = useState(false);
   const showHistory = canReadWorkspace && resultTab === 'history';
   const side = Boolean(showResult || showHistory || exactExample);
   const ideas = useMemo(
-    () => promptIdeas(catalog, model.id, draft.operation),
-    [catalog, model.id, draft.operation],
+    () => promptIdeas(catalog, gallery, model.id, draft.operation),
+    [catalog, gallery, model.id, draft.operation],
   );
   const allowPrompt =
     !authorityPending &&
@@ -1885,8 +1912,10 @@ export function Playground({
   useEffect(() => {
     setUndo(null);
     setIdeasOpen(false);
+    setViewingExample(false);
   }, [boundary, draft.operation]);
   const starterFooter =
+    canUndo ||
     ideas.length > 0 ||
     starterPrompts.length > 0 ||
     starterPromptFromExample ||
@@ -2096,20 +2125,12 @@ export function Playground({
                 className={studio.mobileExample}
                 type="button"
                 aria-label="View example"
-                onClick={() =>
-                  document
-                    .querySelector<HTMLButtonElement>(
-                      '[data-testid="playground-gallery"] button[aria-label="Expand example"]',
-                    )
-                    ?.click()
-                }
+                onClick={() => setViewingExample(true)}
               >
-                {exactExample.result?.kind === 'video' ? (
-                  <video src={exactExample.result.src} muted preload="metadata" playsInline />
-                ) : (
-                  <img src={exactExample.result?.src} alt={exactExample.result?.description} />
-                )}
-                <span>Example · {model.name}</span>
+                <ExampleThumbnail example={exactExample} />
+                <span>
+                  {examples.length > 1 ? examples.length + ' examples' : 'Example'} · {model.name}
+                </span>
                 <Icon name="external" size={16} />
               </button>
             )}
@@ -2634,6 +2655,13 @@ export function Playground({
                 <ExampleGallery
                   key={model.id + draft.operation}
                   example={exactExample}
+                  examples={examples}
+                  onSelect={(item) => {
+                    setExampleId(item.id);
+                    if (item.prompt) applyPrompt(item.prompt);
+                  }}
+                  expanded={viewingExample}
+                  setExpanded={setViewingExample}
                   model={model}
                   items={ideas}
                   disabled={!allowPrompt}

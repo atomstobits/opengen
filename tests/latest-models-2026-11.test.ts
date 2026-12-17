@@ -55,11 +55,11 @@ function ctx(routeKey: string, operation: Operation, input: GenerationArguments)
 }
 
 describe('November 2026 frontier models & provider routes', () => {
-  it('catalogs 74 exact variants, 14 providers, 27 deployments and 310 unified documented/live routes without merging derivatives', () => {
-    expect(catalog.models).toHaveLength(74);
-    expect(catalog.providers).toHaveLength(14);
-    expect(catalog.deployments).toHaveLength(27);
-    expect(catalog.routes).toHaveLength(310);
+  it('catalogs 75 exact variants, 15 providers, 28 deployments and 312 unified documented/live routes without merging derivatives', () => {
+    expect(catalog.models).toHaveLength(75);
+    expect(catalog.providers).toHaveLength(15);
+    expect(catalog.deployments).toHaveLength(28);
+    expect(catalog.routes).toHaveLength(312);
 
     for (const distinctPair of [
       ['bytedance/seedance-2.5', 'bytedance/seedance-2.5-flash'],

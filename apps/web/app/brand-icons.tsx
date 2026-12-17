@@ -34,6 +34,7 @@ const PROVIDER_ICON_FILES: Record<string, string> = {
   qwen: '/provider-icons/qwen.svg',
   clarity: '/provider-icons/clarity.svg',
   bria: '/provider-icons/bria.svg',
+  meta: '/provider-icons/meta.svg',
 };
 
 export function agentIconSrc(slug: string): string | null {

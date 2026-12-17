@@ -4,6 +4,8 @@ import { resolvePriceSample } from '../home-price-data';
 import { playgroundHref } from '../links';
 import { notFound, permanentRedirect } from 'next/navigation';
 import { catalog, resolveRoute } from '@media-router/catalog';
+import { webEdition } from '@opengen/web-edition';
+import { collectExamples } from '../example-library';
 import { PlaygroundApp } from '../playground-app';
 import { Footer, SiteHeader } from '../ui';
 import { pageMetadata, siteOrigin } from '../seo';
@@ -30,8 +32,13 @@ export default async function PlaygroundPage({
     region: regionQuery,
     route: routeQuery,
     sample: sampleQuery,
+    example: exampleQuery,
   } = query;
-  if ([modelQuery, operationQuery, regionQuery, routeQuery, sampleQuery].some(Array.isArray))
+  if (
+    [modelQuery, operationQuery, regionQuery, routeQuery, sampleQuery, exampleQuery].some(
+      Array.isArray,
+    )
+  )
     notFound();
   const resolvedRoute = typeof routeQuery === 'string' ? resolveRoute(routeQuery) : undefined;
   const route =
@@ -70,6 +77,17 @@ export default async function PlaygroundPage({
     )
       notFound();
   }
+  const extraExamples = await webEdition.getGalleryExamples?.();
+  const example =
+    typeof exampleQuery === 'string' && !sampleQuery
+      ? collectExamples(catalog, extraExamples).find(
+          (item) =>
+            item.id === exampleQuery &&
+            item.modelId === modelId &&
+            item.operation === effectiveOperation,
+        )
+      : undefined;
+  if (exampleQuery !== undefined && !example) notFound();
   const sample =
     typeof sampleQuery === 'string' && modelId && route && effectiveOperation
       ? resolvePriceSample(modelId, effectiveOperation, route.id, sampleQuery)
@@ -81,7 +99,8 @@ export default async function PlaygroundPage({
   )
     permanentRedirect(
       playgroundHref(modelId, route?.id, effectiveOperation, region) +
-        (typeof sampleQuery === 'string' ? '&sample=' + encodeURIComponent(sampleQuery) : ''),
+        (typeof sampleQuery === 'string' ? '&sample=' + encodeURIComponent(sampleQuery) : '') +
+        (example ? '&example=' + encodeURIComponent(example.id) : ''),
     );
   const fresh = !modelId && !route && !operation && !region;
   return (
@@ -89,7 +108,13 @@ export default async function PlaygroundPage({
       <SiteHeader active="playground" />
       <main className="playground-page page-width">
         <PlaygroundApp
-          initialSample={sample}
+          extraExamples={extraExamples}
+          initialExampleId={example?.id}
+          initialSample={
+            example?.prompt
+              ? { modelId: example.modelId, operation: example.operation, prompt: example.prompt }
+              : sample
+          }
           startWithExample={fresh}
           initialModelId={
             fresh ? 'kling/kling-image-4.0' : (modelId ?? DEFAULT_PLAYGROUND_MODEL_ID)

@@ -1026,7 +1026,7 @@ describe('M1: /api/generations query forwarding, same-model comparison, aspectRa
         }
       }
     }
-    expect(textOnlyPairs).toBe(55);
+    expect(textOnlyPairs).toBe(56);
 
     expect(
       getGenerationDefinition('openai/gpt-image-2.6-sunburst', 'text-to-image')!.capabilities

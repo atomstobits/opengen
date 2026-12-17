@@ -171,9 +171,9 @@ function minimalValidInput(
   return input as GenerateInput['input'];
 }
 
-describe('1. Exhaustive 74-model / 172-pair schema, UI field, duration, source, promptExpansion & compatibility sweep', () => {
-  it('validates all 74 models and all 172 (modelId, operation) pairs across schema, parser, UI fields, and route compatibility', () => {
-    expect(generationModelIds).toHaveLength(74);
+describe('1. Exhaustive 75-model / 177-pair schema, UI field, duration, source, promptExpansion & compatibility sweep', () => {
+  it('validates all 75 models and all 177 (modelId, operation) pairs across schema, parser, UI fields, and route compatibility', () => {
+    expect(generationModelIds).toHaveLength(75);
 
     let pairCount = 0;
     let textOnlyCount = 0;
@@ -298,9 +298,9 @@ describe('1. Exhaustive 74-model / 172-pair schema, UI field, duration, source, 
       }
     }
 
-    expect(pairCount).toBe(172);
-    expect(textOnlyCount).toBe(55);
-    expect(activeVideoDurationPairs).toBe(87);
+    expect(pairCount).toBe(177);
+    expect(textOnlyCount).toBe(56);
+    expect(activeVideoDurationPairs).toBe(92);
     expect(promptExpansionPairs).toBe(34);
   });
 

@@ -30,7 +30,7 @@ describe('public provider and model-series identity', () => {
     const memberships = modelSeries.flatMap((series) => series.modelIds);
     expect(memberships).toHaveLength(catalog.models.length);
     expect(new Set(memberships)).toEqual(new Set(catalog.models.map((model) => model.id)));
-    expect(modelProviders).toHaveLength(12);
+    expect(modelProviders).toHaveLength(13);
   });
 
   it('groups complete versions without merging different Seedance releases', () => {

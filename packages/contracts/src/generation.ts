@@ -254,6 +254,9 @@ function isSeedance25(modelId: string): boolean {
 function isKling45Preview(modelId: string): boolean {
   return modelId === 'kling/kling-4.5-preview';
 }
+function isMuseVideo2(modelId: string): boolean {
+  return modelId === 'meta/muse-video-2';
+}
 function supportsDraftFinalizationModel(modelId: string): boolean {
   return modelId === 'bytedance/seedance-2.5' || isKling45Preview(modelId);
 }
@@ -266,7 +269,8 @@ function operationDefinition(
   const video = model.modality === 'video';
   const sourceRatioQualified =
     ['image-to-video', 'video-edit', 'video-extend'].includes(operation) &&
-    (!isGoogleOmni(modelId) || operation === 'video-extend');
+    (!isGoogleOmni(modelId) || operation === 'video-extend') &&
+    !(isMuseVideo2(modelId) && operation === 'image-to-video');
   const capabilities = structuredClone(model.capabilities);
   if (modelId === 'minimax/h3-max' && operation !== 'reference-to-video') {
     capabilities.frameReferenceMix = false;
@@ -306,7 +310,8 @@ function operationDefinition(
       modelId.startsWith('kling/kling-4.0') ||
       modelId === 'alibaba/happy-horse-1.1' ||
       modelId === 'pika/h3-flex' ||
-      modelId === 'xai/grok-imagine-video-1.5')
+      modelId === 'xai/grok-imagine-video-1.5' ||
+      isMuseVideo2(modelId))
   )
     capabilities.aspectRatios = capabilities.aspectRatios.filter((ratio) => ratio !== 'source');
   if (
@@ -325,6 +330,13 @@ function operationDefinition(
       video: 9,
     };
     capabilities.references.totalMaximum = 69;
+  }
+  if (isMuseVideo2(modelId) && operation === 'video-edit') {
+    capabilities.references.maximum = {
+      ...capabilities.references.maximum,
+      video: 4,
+    };
+    capabilities.references.totalMaximum = 29;
   }
   if (isSeedance25(modelId) && (operation === 'video-edit' || operation === 'video-extend')) {
     const isFlash = modelId === 'bytedance/seedance-2.5-flash';
@@ -421,7 +433,8 @@ function operationDefinition(
       ['text-to-image', 'text-to-video', 'image-edit', 'text-to-speech'].includes(operation) ||
       (operation === 'video-edit' &&
         (modelId === 'bfl/flux-3-video' || modelId.startsWith('kling/kling-4.0'))) ||
-      (isSeedance25(modelId) && (operation === 'video-edit' || operation === 'video-extend')),
+      (isSeedance25(modelId) && (operation === 'video-edit' || operation === 'video-extend')) ||
+      isMuseVideo2(modelId),
     defaults: isNanoBanana3Upscale
       ? { resolution: '2K' }
       : specializedOp
@@ -881,6 +894,19 @@ function inputIssues(
         'required_argument',
         'sourceVideo',
         'Seedance 2.5 video editing/extension requires input.sourceVideo.',
+      );
+  } else if (isMuseVideo2(request.modelId)) {
+    if (request.previousJobId)
+      issue(
+        'unsupported_argument',
+        'previousJobId',
+        'Muse Video 2 requires an explicit input.sourceVideo asset rather than previousJobId.',
+      );
+    if (!args.sourceVideo)
+      issue(
+        'required_argument',
+        'sourceVideo',
+        'Muse Video 2 video editing/extension requires input.sourceVideo.',
       );
   } else if (!args.sourceVideo && !request.previousJobId)
     issue(
@@ -1605,7 +1631,10 @@ export function getGenerationSchema(
         ...(supportsDraftJobContinuation ? [{ required: ['draftJobId'] }] : []),
       ],
     });
-  if (isHappyWan(modelId) && (operation === 'video-edit' || operation === 'video-extend')) {
+  if (
+    (isHappyWan(modelId) || isMuseVideo2(modelId)) &&
+    (operation === 'video-edit' || operation === 'video-extend')
+  ) {
     required.push('sourceVideo');
   }
   if (isSeedance25(modelId) && (operation === 'video-edit' || operation === 'video-extend')) {
@@ -1645,11 +1674,13 @@ export function getGenerationSchema(
           ? [
               isHappyWan(modelId)
                 ? 'HappyWan video editing and extension require an explicit input.sourceVideo asset; previousJobId continuation is not supported.'
-                : isSeedance25(modelId)
-                  ? supportsDraftJobContinuation
-                    ? 'Seedance 2.5 video editing and extension require input.sourceVideo or an owned input.draftJobId; previousJobId continuation is not supported.'
-                    : 'Seedance 2.5 Flash video editing and extension require an explicit input.sourceVideo asset; previousJobId continuation is not supported.'
-                  : 'This schema describes input arguments only. The full request requires input.sourceVideo or an owned top-level previousJobId; continuation ownership, model and original deployment are checked by the executor.',
+                : isMuseVideo2(modelId)
+                  ? 'Muse Video 2 video editing and extension require an explicit input.sourceVideo asset; previousJobId continuation is not supported.'
+                  : isSeedance25(modelId)
+                    ? supportsDraftJobContinuation
+                      ? 'Seedance 2.5 video editing and extension require input.sourceVideo or an owned input.draftJobId; previousJobId continuation is not supported.'
+                      : 'Seedance 2.5 Flash video editing and extension require an explicit input.sourceVideo asset; previousJobId continuation is not supported.'
+                    : 'This schema describes input arguments only. The full request requires input.sourceVideo or an owned top-level previousJobId; continuation ownership, model and original deployment are checked by the executor.',
             ]
           : []),
         ...(caps.aspectRatios.includes('source')
@@ -2498,6 +2529,53 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
             received: `${args.resolution}/${args.aspectRatio}`,
           });
         }
+      }
+    }
+  }
+  if (isMuseVideo2(request.modelId)) {
+    const videoRefs = (args.references ?? []).filter((ref) => ref.type === 'video');
+    if (route.adapter === 'fal') {
+      const falPromptMax = request.operation === 'image-to-video' ? 9_964 : 10_000;
+      if (typeof args.prompt === 'string' && args.prompt.length > falPromptMax) {
+        issues.push({
+          code: 'invalid_value',
+          field: 'input.prompt',
+          message: `fal Muse Video 2 ${request.operation} limits prompts to ${falPromptMax.toLocaleString('en-US')} characters.`,
+          limit: falPromptMax,
+          received: args.prompt.length,
+        });
+      }
+      if (
+        (request.operation === 'reference-to-video' || request.operation === 'video-extend') &&
+        videoRefs.length > 0
+      ) {
+        issues.push({
+          code: 'unsupported_reference_type',
+          field: 'input.references',
+          message:
+            'fal Muse Video 2 reference-to-video and continue-video accept image and audio references only; use video-edit (video-to-video) or the official Meta route for video references.',
+        });
+      }
+    } else if (route.adapter === 'meta') {
+      if (request.operation === 'image-to-video' && args.aspectRatio === 'source') {
+        issues.push({
+          code: 'unsupported_argument',
+          field: 'input.aspectRatio',
+          message:
+            'Official Meta Muse Video 2 image-to-video requires an explicit aspectRatio (16:9, 9:16, 4:3, 3:4, 1:1, or 21:9); source aspect-ratio matching is supported on fal.',
+        });
+      }
+      if (
+        (request.operation === 'video-edit' || request.operation === 'video-extend') &&
+        args.aspectRatio === 'source' &&
+        videoRefs.length > 0
+      ) {
+        issues.push({
+          code: 'incompatible_combination',
+          field: 'input.aspectRatio',
+          message:
+            'Official Meta Muse Video 2 supports source aspect-ratio preservation only with a single input video; pass an explicit aspectRatio when combining extra video references.',
+        });
       }
     }
   }
