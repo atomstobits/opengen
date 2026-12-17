@@ -27,6 +27,100 @@ import { pollProviderJson, providerObject, submitProviderJson } from './provider
 
 const ATLASCLOUD_API_BASE = 'https://api.atlascloud.ai/api/v1';
 
+/**
+ * Parses an Atlas Cloud USD price string/number (e.g. `"0.5114844"`, `"0.0096"`, `"0.028"`, `"0"`)
+ * into integer micro-USD using exact BigInt decimal arithmetic, rounding any sub-micro fraction
+ * conservatively upward (`ceil`) so authoritative provider charges are never under-collected.
+ */
+export function parseAtlasCloudPriceMicros(raw: unknown): number | null {
+  let text: string;
+  if (typeof raw === 'string') {
+    text = raw.trim();
+  } else if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw < 0) return null;
+    text = raw.toString();
+  } else {
+    return null;
+  }
+  if (!text || text.length > 64) return null;
+  const match = /^(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(text);
+  if (!match) return null;
+  const intPart = match[1]!;
+  const fracPart = match[2] ?? '';
+  const exp = match[3] !== undefined ? Number(match[3]) : 0;
+  if (!Number.isSafeInteger(exp) || exp < -30 || exp > 12) return null;
+
+  const digits = BigInt(`${intPart}${fracPart}`);
+  if (digits === 0n) return 0;
+  // Value in micro-USD = digits * 10^(6 + exp - fracPart.length)
+  const scale = 6 + exp - fracPart.length;
+  let microsBig: bigint;
+  if (scale >= 0) {
+    microsBig = digits * 10n ** BigInt(scale);
+  } else {
+    const divisor = 10n ** BigInt(-scale);
+    microsBig = (digits + divisor - 1n) / divisor;
+  }
+  if (microsBig < 0n || microsBig > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+  return Number(microsBig);
+}
+
+function atlasCloudAuthoritativeCost(
+  context: AdapterContext & { upstreamId: string },
+  data: Record<string, unknown>,
+  options: { succeeded: boolean; partialDelivery?: boolean },
+): {
+  billedCostMicros: number | null;
+  supplierCostMicros?: number;
+  costEvidence?: AdapterCostEvidence;
+} | null {
+  const chargeStatus =
+    typeof data.charge_status === 'string' ? data.charge_status.trim().toLowerCase() : '';
+  if (chargeStatus !== 'charged') return null;
+  const providerChargeMicros = parseAtlasCloudPriceMicros(data.price);
+  if (providerChargeMicros === null) return null;
+  // Never treat a zero placeholder/promo on a succeeded job as an authoritative $0 customer charge;
+  // let callers fall through to token/published-tariff settlement instead.
+  if (options.succeeded && providerChargeMicros <= 0) return null;
+
+  const cost = options.partialDelivery
+    ? { billedCostMicros: providerChargeMicros, supplierCostMicros: providerChargeMicros }
+    : customerTariffFloorMicros(context.route, context.input, providerChargeMicros, {
+        succeeded: options.succeeded,
+      });
+  const costEvidence: AdapterCostEvidence | undefined =
+    context.costEvidenceScope && cost.billedCostMicros !== null
+      ? {
+          workspaceId: context.costEvidenceScope.workspaceId,
+          jobId: context.costEvidenceScope.jobId,
+          routeId: context.costEvidenceScope.routeId,
+          credentialIdentity: context.costEvidenceScope.credentialIdentity,
+          evidence: {
+            attemptId: context.costEvidenceScope.attemptId,
+            providerId: context.costEvidenceScope.providerId,
+            deploymentId: context.costEvidenceScope.deploymentId,
+            upstreamReference: context.costEvidenceScope.upstreamReference,
+            reference: `atlascloud-billing:${
+              /^[^\s\u0000-\u001f]{1,180}$/.test(context.upstreamId)
+                ? context.upstreamId
+                : context.costEvidenceScope.attemptId
+            }`,
+            basis: 'provider-billed-usd' as const,
+            currency: 'USD' as const,
+            amountMicros: cost.billedCostMicros,
+          },
+        }
+      : undefined;
+
+  return {
+    billedCostMicros: cost.billedCostMicros,
+    ...(cost.supplierCostMicros !== null && cost.supplierCostMicros !== cost.billedCostMicros
+      ? { supplierCostMicros: cost.supplierCostMicros }
+      : {}),
+    ...(costEvidence ? { costEvidence } : {}),
+  };
+}
+
 function inferOutputMediaType(
   url: string,
   expectedKind: 'video' | 'image' | 'audio',
@@ -141,16 +235,26 @@ function seedanceObservedCost(
  * (`atlascloud-developer-undisclosed`), and ultra (`atlascloud-ultra-undisclosed`) deployments.
  */
 export function createAtlasCloudAdapter(
-  options: { env?: NodeJS.ProcessEnv; fetch?: typeof fetch } = {},
+  options: { env?: NodeJS.ProcessEnv; fetch?: typeof fetch; billingSettleDelayMs?: number } = {},
 ): ProviderAdapter {
   const env = options.env ?? process.env;
   const request = options.fetch ?? fetch;
+  const billingSettleDelayMs = Math.max(0, options.billingSettleDelayMs ?? 1_500);
 
   function auth(): Record<string, string> {
     if (!env.ATLASCLOUD_API_KEY) {
       throw credentialsRejected('Configure ATLASCLOUD_API_KEY for Atlas Cloud.');
     }
     return { Authorization: `Bearer ${env.ATLASCLOUD_API_KEY}` };
+  }
+
+  async function fetchPrediction(upstreamId: string): Promise<Record<string, unknown>> {
+    return pollProviderJson(
+      request,
+      'Atlas Cloud',
+      `${ATLASCLOUD_API_BASE}/model/prediction/${encodeURIComponent(upstreamId)}`,
+      auth(),
+    );
   }
 
   return {
@@ -205,13 +309,8 @@ export function createAtlasCloudAdapter(
       return { upstreamId: id };
     },
     async poll(context): Promise<ProviderResult> {
-      const response = await pollProviderJson(
-        request,
-        'Atlas Cloud',
-        `${ATLASCLOUD_API_BASE}/model/prediction/${encodeURIComponent(context.upstreamId)}`,
-        auth(),
-      );
-      const data = providerObject(response.data ?? response);
+      let response = await fetchPrediction(context.upstreamId);
+      let data = providerObject(response.data ?? response);
       const status = typeof data.status === 'string' ? data.status.toLowerCase() : '';
 
       if (
@@ -229,12 +328,53 @@ export function createAtlasCloudAdapter(
         };
       }
 
+      // Atlas Cloud settles prediction billing asynchronously within ~0.5–1s after marking
+      // `status: "completed"`, briefly returning `charge_status: "pending"` without `price`.
+      // Perform at most one bounded re-read on managed worker polls so authoritative `price`
+      // (`provider-billed-usd`) is captured immediately without delaying output delivery or
+      // blocking refreshes/BYOK jobs.
+      if (
+        (status === 'completed' || status === 'succeeded') &&
+        (context.input.billing ?? 'managed') === 'managed' &&
+        context.costEvidenceScope &&
+        typeof data.charge_status === 'string' &&
+        data.charge_status.trim().toLowerCase() === 'pending'
+      ) {
+        if (billingSettleDelayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, billingSettleDelayMs));
+        }
+        try {
+          const settledResponse = await fetchPrediction(context.upstreamId);
+          const settledData = providerObject(settledResponse.data ?? settledResponse);
+          const settledStatus =
+            typeof settledData.status === 'string' ? settledData.status.toLowerCase() : '';
+          if (settledStatus === 'completed' || settledStatus === 'succeeded') {
+            response = settledResponse;
+            data = settledData;
+          }
+        } catch {
+          // Best-effort billing re-read failed; preserve the completed outputs and fall back safely.
+        }
+      }
+
+      const rawChargeStatus =
+        typeof data.charge_status === 'string' ? data.charge_status.trim().toLowerCase() : '';
+      const parsedPriceMicros = parseAtlasCloudPriceMicros(data.price);
+      const hasBillableCharge =
+        (rawChargeStatus === 'charged' && (parsedPriceMicros === null || parsedPriceMicros > 0)) ||
+        (parsedPriceMicros !== null &&
+          parsedPriceMicros > 0 &&
+          rawChargeStatus !== 'refunded' &&
+          rawChargeStatus !== 'not_charged' &&
+          rawChargeStatus !== 'unbilled');
+
       if (status === 'cancelled' || status === 'canceled') {
+        const settledCancel = atlasCloudAuthoritativeCost(context, data, { succeeded: false });
         return {
           status: 'cancelled',
           error:
             'Atlas Cloud cancelled this prediction. Balance holds are released by the provider.',
-          billedCostMicros: null,
+          ...(settledCancel ?? { billedCostMicros: null }),
         };
       }
 
@@ -268,7 +408,11 @@ export function createAtlasCloudAdapter(
                   : {}),
                 ...data,
               });
+        const settledFailure = hasBillableCharge
+          ? atlasCloudAuthoritativeCost(context, data, { succeeded: false })
+          : null;
         const hasBillableUsage =
+          hasBillableCharge ||
           hasNonEmptyOrMalformedArray(data.outputs) ||
           hasNonZeroUsage(data.usage, ['completion_tokens', 'total_tokens', 'output_tokens']) ||
           hasNonZeroUsage(data, ['completion_tokens', 'total_tokens', 'output_tokens']);
@@ -279,9 +423,11 @@ export function createAtlasCloudAdapter(
           failureCategory: classified.failureCategory,
           structuredError: classified.structuredError,
           error: classified.error,
-          ...(hasBillableUsage
-            ? { billedCostMicros: null }
-            : { billedCostMicros: 0, supplierCostMicros: 0, verifiedZeroBill: true }),
+          ...(settledFailure
+            ? settledFailure
+            : hasBillableUsage
+              ? { billedCostMicros: null }
+              : { billedCostMicros: 0, supplierCostMicros: 0, verifiedZeroBill: true }),
         };
       }
 
@@ -297,7 +443,11 @@ export function createAtlasCloudAdapter(
         : [];
       const nsfwFlags = Array.isArray(data.has_nsfw_contents) ? data.has_nsfw_contents : [];
       if (rawOutputs.length === 0 && nsfwFlags.some((flag) => flag === true)) {
+        const settledPolicy = hasBillableCharge
+          ? atlasCloudAuthoritativeCost(context, data, { succeeded: false })
+          : null;
         const hasBillableUsage =
+          hasBillableCharge ||
           hasNonZeroUsage(data.usage, ['completion_tokens', 'total_tokens', 'output_tokens']) ||
           hasNonZeroUsage(data, ['completion_tokens', 'total_tokens', 'output_tokens']);
         return {
@@ -307,9 +457,11 @@ export function createAtlasCloudAdapter(
             providerCode: 'content_policy_violation',
           }),
           error: 'Atlas Cloud blocked the output under content moderation.',
-          ...(hasBillableUsage
-            ? { billedCostMicros: null }
-            : { billedCostMicros: 0, supplierCostMicros: 0, verifiedZeroBill: true }),
+          ...(settledPolicy
+            ? settledPolicy
+            : hasBillableUsage
+              ? { billedCostMicros: null }
+              : { billedCostMicros: 0, supplierCostMicros: 0, verifiedZeroBill: true }),
         };
       }
 
@@ -321,6 +473,19 @@ export function createAtlasCloudAdapter(
       const rawDraftId =
         typeof data.draft_id === 'string' && data.draft_id.trim() ? data.draft_id.trim() : null;
       const providerDraftId = isDraft ? (rawDraftId ?? context.upstreamId) : undefined;
+
+      const requestedCount =
+        typeof context.input.input.count === 'number' &&
+        Number.isInteger(context.input.input.count) &&
+        context.input.input.count > 1
+          ? context.input.input.count
+          : 1;
+      const partialDelivery = rawOutputs.length > 0 && rawOutputs.length < requestedCount;
+
+      const settledAuthoritative = atlasCloudAuthoritativeCost(context, data, {
+        succeeded: true,
+        partialDelivery,
+      });
 
       const settledSeedance = (() => {
         if (!isSeedance2x) return null;
@@ -338,16 +503,18 @@ export function createAtlasCloudAdapter(
         return completionTokens !== null ? seedanceObservedCost(context, completionTokens) : null;
       })();
 
+      const settledSuccess = settledAuthoritative ?? settledSeedance;
+
       if (rawOutputs.length === 0 || rawOutputs.some((url) => !isPublicHttpsAssetUrl(url))) {
         // Keep a completed upstream render distinct from a provider failure so billable usage
-        // (e.g. Seedance completion_tokens) is preserved while delivery fails safely and unsafe
-        // URLs are rejected. Without authoritative usage, billedCostMicros stays null and missing
-        // delivery prevents listed-price auto-settlement.
+        // (e.g. authoritative data.price or Seedance completion_tokens) is preserved while delivery
+        // fails safely and unsafe URLs are rejected. Without authoritative usage, billedCostMicros
+        // stays null and missing delivery prevents listed-price auto-settlement.
         return {
           status: 'succeeded',
           outputs: [],
           error: 'Atlas Cloud returned no usable public HTTPS output URLs.',
-          ...(settledSeedance ?? { billedCostMicros: null }),
+          ...(settledSuccess ?? { billedCostMicros: null }),
           ...(providerDraftId ? { providerDraftId } : {}),
         };
       }
@@ -358,11 +525,11 @@ export function createAtlasCloudAdapter(
         fidelity: 'unverified' as const,
       }));
 
-      if (settledSeedance) {
+      if (settledSuccess) {
         return {
           status: 'succeeded',
           outputs,
-          ...settledSeedance,
+          ...settledSuccess,
           ...(providerDraftId ? { providerDraftId } : {}),
         };
       }
@@ -372,6 +539,51 @@ export function createAtlasCloudAdapter(
         outputs,
         billedCostMicros: null,
         ...(providerDraftId ? { providerDraftId } : {}),
+      };
+    },
+    async pollBilling(context) {
+      const response = await fetchPrediction(context.upstreamId);
+      const data = providerObject(response.data ?? response);
+      const succeeded =
+        context.terminalStatus !== 'failed' && context.terminalStatus !== 'cancelled';
+      const rawOutputs = Array.isArray(data.outputs)
+        ? data.outputs.filter((item): item is string => typeof item === 'string')
+        : [];
+      const requestedCount =
+        typeof context.input.input.count === 'number' &&
+        Number.isInteger(context.input.input.count) &&
+        context.input.input.count > 1
+          ? context.input.input.count
+          : 1;
+      const partialDelivery = rawOutputs.length > 0 && rawOutputs.length < requestedCount;
+      const settled = atlasCloudAuthoritativeCost(context, data, {
+        succeeded,
+        partialDelivery,
+      });
+      if (settled) return settled;
+
+      const { isSeedance2x } = resolveAtlasCloudOutputMeta(context);
+      if (succeeded && isSeedance2x) {
+        const usage = providerObject(data.usage);
+        const tokenCandidates = [
+          data.completion_tokens,
+          usage.completion_tokens,
+          data.total_tokens,
+          usage.total_tokens,
+        ];
+        const completionTokens =
+          tokenCandidates.find(
+            (v): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0,
+          ) ?? null;
+        if (completionTokens !== null) {
+          return seedanceObservedCost(context, completionTokens);
+        }
+      }
+      const rawChargeStatus =
+        typeof data.charge_status === 'string' ? data.charge_status.trim().toLowerCase() : '';
+      return {
+        billedCostMicros: null,
+        ...(rawChargeStatus === 'pending' ? { retryAfterMs: 10_000 } : {}),
       };
     },
   };

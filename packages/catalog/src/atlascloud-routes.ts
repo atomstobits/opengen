@@ -130,6 +130,7 @@ interface AtlasRouteSpec {
   resolutions: string[];
   durations?: number[];
   operationCapabilities?: Partial<Record<Operation, RouteOperationCapabilities>>;
+  liveVerification?: Route['liveVerification'];
   rates: Rate[];
   publishedPricing: RoutePublishedPricing;
   pricingNote: string;
@@ -156,7 +157,8 @@ function makeRoute(spec: AtlasRouteSpec): Route {
     ...(spec.operationCapabilities ? { operationCapabilities: spec.operationCapabilities } : {}),
     fidelity: 'unknown',
     adapter: 'atlascloud',
-    status: 'documented',
+    status: spec.liveVerification ? 'live-verified' : 'documented',
+    ...(spec.liveVerification ? { liveVerification: spec.liveVerification } : {}),
     rates: spec.rates,
     publishedPricing: spec.publishedPricing,
     pricingSource: src(pricingUrl, spec.pricingNote),
@@ -451,8 +453,14 @@ export const atlasCloudRoutes: Route[] = [
     ),
     pricingNote:
       'Published Atlas Cloud Seedance 2.0 US postpaid video-token tariff ($12.60/1M at 480p/720p, $13.86/1M at 1080p, $7.5014/1M at 4K, $7.74/1M with video input).',
+    liveVerification: {
+      checkedAt: atlasCloudCheckedAt,
+      operation: 'text-to-video',
+      resolution: '480p',
+      duration: 4,
+    },
     sourceNote:
-      'Documented Atlas Cloud US-hosted Seedance 2.0 endpoints ("all data and servers are located in the United States only"). Live execution remains unverified.',
+      'Atlas Cloud US-hosted Seedance 2.0 endpoints ("all data and servers are located in the United States only"); live-verified on 2026-12-17 for 480p 4s 16:9 text-to-video (authoritative price & completion_tokens settled); image-to-video, reference-to-video, higher resolutions, and longer durations remain documented.',
   }),
 
   makeRoute({
@@ -1535,8 +1543,14 @@ export const atlasCloudRoutes: Route[] = [
     ),
     pricingNote:
       'Published Atlas Cloud Grok Imagine Video v1.5 Lite Developer tariff (-65%): $0.007 / $0.0105 / $0.049/s.',
+    liveVerification: {
+      checkedAt: atlasCloudCheckedAt,
+      operation: 'text-to-video',
+      resolution: '480p',
+      duration: 4,
+    },
     sourceNote:
-      'Documented Atlas Cloud Grok Imagine Video v1.5 Lite Developer async endpoints. Live execution remains unverified.',
+      'Atlas Cloud Grok Imagine Video v1.5 Lite Developer async endpoints; live-verified on 2026-12-17 for 480p 4s 16:9 text-to-video; image-to-video, higher resolutions, and other durations remain documented.',
   }),
 
   makeRoute({
@@ -2081,8 +2095,13 @@ export const atlasCloudRoutes: Route[] = [
     ),
     pricingNote:
       'Published Atlas Cloud Nano Banana 2.1 Developer tariff (-65%): $0.0175 (1K), $0.02625 (2K), $0.049 (4K), +$0.0049 web search, +$0.000588/ref image.',
+    liveVerification: {
+      checkedAt: atlasCloudCheckedAt,
+      operation: 'text-to-image',
+      resolution: '1K',
+    },
     sourceNote:
-      'Documented Atlas Cloud Nano Banana 2.1 Developer async endpoints. Live execution remains unverified.',
+      'Atlas Cloud Nano Banana 2.1 Developer async endpoints; live-verified on 2026-12-17 for 1K 1:1 text-to-image; image-edit and higher resolutions remain documented.',
   }),
 
   makeRoute({
@@ -2170,8 +2189,13 @@ export const atlasCloudRoutes: Route[] = [
     ),
     pricingNote:
       'Published Atlas Cloud Nano Banana Pro Ultra tariff: $0.15/pic at 4K (upstream also lists 8K at $0.18/pic).',
+    liveVerification: {
+      checkedAt: atlasCloudCheckedAt,
+      operation: 'text-to-image',
+      resolution: '4K',
+    },
     sourceNote:
-      'Documented Atlas Cloud Nano Banana Pro Ultra async endpoints (4K). Live execution remains unverified.',
+      'Atlas Cloud Nano Banana Pro Ultra async endpoints (4K); live-verified on 2026-12-17 for 4K 1:1 text-to-image; image-edit remains documented.',
   }),
 
   makeRoute({
@@ -2535,8 +2559,13 @@ export const atlasCloudRoutes: Route[] = [
       ]),
     ),
     pricingNote: 'Published Atlas Cloud Seedream 5.0 Flash flat tariff: $0.0198/image.',
+    liveVerification: {
+      checkedAt: atlasCloudCheckedAt,
+      operation: 'text-to-image',
+      resolution: '2K',
+    },
     sourceNote:
-      'Documented Atlas Cloud Seedream 5.0 Flash async endpoints. Live execution remains unverified.',
+      'Atlas Cloud Seedream 5.0 Flash async endpoints; live-verified on 2026-12-17 for 2K 1:1 text-to-image; image-edit and other resolutions remain documented.',
   }),
 
   makeRoute({
@@ -2717,8 +2746,13 @@ export const atlasCloudRoutes: Route[] = [
       [{ resolution: '', operation: 'text-to-speech', unit: 'character-1k', usdMicros: 16_500 }],
     ),
     pricingNote: 'Published Atlas Cloud xAI TTS v1 tariff: $0.0165 per 1,000 characters.',
+    liveVerification: {
+      checkedAt: atlasCloudCheckedAt,
+      operation: 'text-to-speech',
+      resolution: '',
+    },
     sourceNote:
-      'Documented Atlas Cloud xAI TTS v1 async audio endpoint. Live execution remains unverified.',
+      'Atlas Cloud xAI TTS v1 async audio endpoint; live-verified on 2026-12-17 for MP3 text-to-speech (authoritative provider-billed-usd settlement with language: "auto"); WAV output and custom speed settings remain documented.',
   }),
 
   makeRoute({
@@ -2800,8 +2834,13 @@ export const atlasCloudRoutes: Route[] = [
     ),
     pricingNote:
       'Published Atlas Cloud Seed Audio 1.5 tariff: $0.192/minute ($0.0032/output-second; 6 min ceiling = $1.152).',
+    liveVerification: {
+      checkedAt: atlasCloudCheckedAt,
+      operation: 'text-to-speech',
+      resolution: '',
+    },
     sourceNote:
-      'Documented Atlas Cloud Seed Audio 1.5 async text-to-audio endpoint. Live execution remains unverified.',
+      'Atlas Cloud Seed Audio 1.5 async text-to-audio endpoint; live-verified on 2026-12-17 for WAV text-to-speech (authoritative provider-billed-usd settlement matching whole-second billed_duration); MP3 output and reference audio/image modes remain documented.',
   }),
 
   makeRoute({
