@@ -55,6 +55,7 @@ import { webEdition } from '@opengen/web-edition';
 import { canonicalUrl, siteOrigin } from './origin';
 import { previewMediaBaseUrl } from './preview-media-url';
 import { formatRouteUnitPrice } from './route-pricing-comparison';
+import { isDisclosedRegion } from './route-identity';
 import { buildSeriesPricingSummary } from './series-pricing-summary';
 
 const QVALUE_RE = /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/;
@@ -1370,14 +1371,10 @@ export function renderSeriesMarkdownShell(
         const providerLabel = servingProvider
           ? `${servingProvider.name}${pricing?.official ? ' (Official)' : ''}`
           : route.deploymentId;
-        const region =
-          deployment?.endpointRegion && deployment.endpointRegion !== 'undisclosed'
-            ? deployment.endpointRegion
-            : 'Undisclosed';
-        const scope =
-          deployment?.scope && deployment.scope !== 'undisclosed'
-            ? deployment.scope
-            : 'Undisclosed';
+        const region = isDisclosedRegion(deployment?.endpointRegion)
+          ? deployment.endpointRegion
+          : '';
+        const scope = isDisclosedRegion(deployment?.scope) ? deployment.scope : '';
         const verifiedOps = route.liveVerification
           ? (route.liveVerification.operations ?? [route.liveVerification.operation])
           : [];

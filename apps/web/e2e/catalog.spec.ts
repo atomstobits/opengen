@@ -175,9 +175,9 @@ test('the separate playground displays published route pricing and preserves a s
       json: { error: 'Generation is disabled in this browser fixture.' },
     });
   });
-  await page.goto('/playground');
+  await page.goto('/playground?model=openai%2Fgpt-image-2');
   await expect(
-    page.getByRole('heading', { level: 1, name: 'GPT Image 2 playground' }),
+    page.getByRole('heading', { level: 1, name: 'Playground · GPT Image 2' }),
   ).toBeAttached();
   await expect(page.getByRole('tab', { name: 'Playground', exact: true })).toHaveAttribute(
     'aria-selected',
@@ -212,7 +212,11 @@ test('the separate playground displays published route pricing and preserves a s
   expect(generationPosts).toEqual([]);
   await selectPlaygroundModel(page, 'openai/gpt-image-2.5-sunburst');
   await expect(
-    page.getByRole('heading', { level: 1, name: 'GPT Image 2.5 Sunburst playground', exact: true }),
+    page.getByRole('heading', {
+      level: 1,
+      name: 'Playground · GPT Image 2.5 Sunburst',
+      exact: true,
+    }),
   ).toBeAttached();
   await expectPlaygroundModel(page, 'openai/gpt-image-2.5-sunburst');
   await expect(page.getByLabel('Prompt', { exact: true })).toBeVisible();

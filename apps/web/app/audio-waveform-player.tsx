@@ -13,6 +13,33 @@ import styles from './playground-result.module.css';
 
 const DEFAULT_BAR_COUNT = 48;
 const PLAYBACK_RATES = [1, 1.25, 1.5, 2] as const;
+const FIRST_PARTY_MEDIA_PATH_RE =
+  /^\/media\/v1\.[A-Za-z0-9_-]{50}\.[A-Za-z0-9_-]{43}\.(png|jpg|webp|mp4|mp3|wav)$/;
+
+/**
+ * Derive the first-party `/media/:token/download` attachment endpoint for a canonical
+ * HTTPS media capability URL. Returns `null` for direct external/presigned storage URLs.
+ */
+export function buildMediaDownloadUrl(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.username ||
+      parsed.password ||
+      parsed.search ||
+      parsed.hash
+    ) {
+      return null;
+    }
+    if (!FIRST_PARTY_MEDIA_PATH_RE.test(parsed.pathname)) {
+      return null;
+    }
+    return `${parsed.origin}${parsed.pathname}/download`;
+  } catch {
+    return null;
+  }
+}
 
 export function formatAudioClock(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
@@ -75,11 +102,13 @@ export function AudioWaveformPlayer({
   src,
   title = 'Generated audio',
   downloadName = 'opengen-audio.mp3',
+  downloading = false,
   onDownload,
 }: {
   src: string;
   title?: string;
   downloadName?: string;
+  downloading?: boolean;
   onDownload?: () => void;
 }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -226,6 +255,7 @@ export function AudioWaveformPlayer({
 
   const playbackRate = PLAYBACK_RATES[rateIndex]!;
   const progressPercent = duration > 0 ? Math.round((currentTime / duration) * 100) : 0;
+  const attachmentHref = buildMediaDownloadUrl(src);
 
   return (
     <div className={styles.waveformCard} data-waveform-decoded={decoded ? 'true' : 'false'}>
@@ -290,15 +320,21 @@ export function AudioWaveformPlayer({
             {playbackRate}×
           </button>
           {onDownload ? (
-            <button type="button" className={styles.actionBtn} onClick={onDownload}>
-              Download
+            <button
+              type="button"
+              className={styles.actionBtn}
+              disabled={downloading}
+              aria-busy={downloading || undefined}
+              onClick={onDownload}
+            >
+              {downloading ? 'Downloading…' : 'Download'}
             </button>
           ) : (
             <a
-              className={styles.actionBtn}
-              href={src}
+              className={`${styles.actionBtn} ph-no-deadclick`}
+              href={attachmentHref ?? src}
               download={downloadName}
-              target="_blank"
+              {...(attachmentHref ? {} : { target: '_blank' })}
               rel="noreferrer"
             >
               Download

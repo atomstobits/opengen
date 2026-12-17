@@ -269,6 +269,23 @@
   background: var(--line-subtle);
 }
 
+.expiredPreviewCard {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 14px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+}
+
+.expiredPreviewCard p {
+  margin: 0;
+  flex: 1 1 240px;
+}
+
 /* ===== Before / After Comparison Slider ===== */
 .beforeAfterCard {
   display: grid;

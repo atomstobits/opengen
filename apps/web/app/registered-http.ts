@@ -124,7 +124,11 @@ export function registeredBackendPath(path: string, method: string): boolean {
     return native.methods.includes(method === 'HEAD' ? 'GET' : method);
   }
   const segments = pathSegments(url.pathname);
-  if (['GET', 'HEAD'].includes(method) && segments?.length === 2 && segments[0] === 'media')
+  if (
+    ['GET', 'HEAD'].includes(method) &&
+    segments?.[0] === 'media' &&
+    (segments.length === 2 || (segments.length === 3 && segments[2] === 'download'))
+  )
     return true;
   return (
     (['GET', 'HEAD', 'OPTIONS'].includes(method) &&

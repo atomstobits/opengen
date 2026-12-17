@@ -7978,3 +7978,34 @@ select option {
     transform: none;
   }
 }
+
+/* Playground uses separate editor and example surfaces. */
+.playground-page .standalone-playground {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+.playground-page .standalone-playground .playground-form {
+  background: transparent;
+  padding: 0 20px 15px;
+  scroll-padding-block: 10px;
+  scrollbar-width: thin;
+}
+.playground-page .standalone-playground .playground-form textarea {
+  min-height: 112px;
+  padding: 10px 12px;
+  line-height: 1.5;
+  border-radius: 9px;
+}
+.playground-page .standalone-playground .playground-form :is(input, textarea, select) {
+  border-color: color-mix(in srgb, var(--control-line) 55%, transparent);
+}
+.playground-page .standalone-playground .job-panel {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+@media (max-width: 960px) {
+  .playground-page .standalone-playground .playground-form {
+    padding: 0 12px 12px;
+  }
+}

@@ -589,11 +589,40 @@ describe('bounded private storage work', () => {
 
 it('binds private no-store response policy into each owned read capability', async () => {
   const store = fixtureStore();
-  const signed = await store.sign(
-    'outputs/00000000-0000-4000-8000-000000000001/00000000-0000-4000-8000-000000000002.png',
-    'image/png',
-  );
-  expect(new URL(signed.url).searchParams.get('response-cache-control')).toBe('private, no-store');
+  try {
+    const key =
+      'outputs/00000000-0000-4000-8000-000000000001/00000000-0000-4000-8000-000000000002.png';
+    const signed = await store.sign(key, 'image/png');
+    const signedUrl = new URL(signed.url);
+    expect(signedUrl.searchParams.get('response-cache-control')).toBe('private, no-store');
+    expect(signedUrl.searchParams.get('X-Amz-Expires')).toBe('3600');
+    expect(signedUrl.searchParams.has('response-content-disposition')).toBe(false);
+
+    const attachment = await store.sign(key, 'image/png', 300, {
+      responseContentDisposition: 'attachment; filename="opengen-00000000.png"',
+    });
+    const attachmentUrl = new URL(attachment.url);
+    expect(attachmentUrl.searchParams.get('response-cache-control')).toBe('private, no-store');
+    expect(attachmentUrl.searchParams.get('response-content-disposition')).toBe(
+      'attachment; filename="opengen-00000000.png"',
+    );
+    expect(attachmentUrl.searchParams.get('X-Amz-Expires')).toBe('300');
+
+    for (const invalid of [
+      '',
+      '   ',
+      'a'.repeat(257),
+      'attachment; filename="a.png"\r\nX-Injected: 1',
+      'attachment; filename="a.png"\r\n',
+      'attachment; filename="a\x00.png"',
+    ]) {
+      await expect(
+        store.sign(key, 'image/png', 300, { responseContentDisposition: invalid }),
+      ).rejects.toMatchObject({ statusCode: 400 });
+    }
+  } finally {
+    store.client.destroy();
+  }
 });
 
 it('refuses capabilities for missing or changed retained output facts', async () => {

@@ -18,7 +18,7 @@ import {
   validateGenerationInput,
 } from '@media-router/contracts/generation';
 import { eligibleReuseRoutes, initialPlaygroundRequest } from './playground-request';
-import { formatRouteLabel, routeIdentity } from './route-identity';
+import { formatRouteLabel, isDisclosedRegion, routeIdentity } from './route-identity';
 import styles from './private-playground.module.css';
 
 type Destination = {
@@ -312,12 +312,14 @@ export function describeRoutingRestrictions(routing?: GenerateInput['routing']):
   if (routing.providerIds?.length) parts.push(`providers (${routing.providerIds.join(', ')})`);
   if (routing.deploymentIds?.length)
     parts.push(`deployments (${routing.deploymentIds.join(', ')})`);
-  if (routing.endpointRegions?.length)
-    parts.push(`endpoint regions (${routing.endpointRegions.join(', ')})`);
-  if (routing.processingRegions?.length)
-    parts.push(`processing regions (${routing.processingRegions.join(', ')})`);
-  if (routing.processingScopes?.length)
-    parts.push(`processing scopes (${routing.processingScopes.join(', ')})`);
+  for (const [label, values] of [
+    ['endpoint regions', routing.endpointRegions],
+    ['processing regions', routing.processingRegions],
+    ['processing scopes', routing.processingScopes],
+  ] as const) {
+    const visible = values?.filter(isDisclosedRegion);
+    if (visible?.length) parts.push(`${label} (${visible.join(', ')})`);
+  }
   if (routing.authorOnly) parts.push('official providers only');
   if (routing.fidelity === 'native') parts.push('native fidelity only');
   return parts.length ? parts.join(', ') : 'routing filters';

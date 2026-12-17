@@ -3,6 +3,7 @@ import type { OutputAsset } from '@media-router/contracts';
 import type { OutputSigner } from './delivery-projection.js';
 
 export const MEDIA_CAPABILITY_SECRET_MIN_LENGTH = 32;
+export const MEDIA_CAPABILITY_DEFAULT_TTL_SECONDS = 3600;
 export const MEDIA_CAPABILITY_MAX_TTL_SECONDS = 3600;
 const MEDIA_CAPABILITY_HMAC_DOMAIN = 'opengen-media-capability-v1\n';
 const PAYLOAD_BYTES = 37; // 16B jobUuid + 16B fileUuid + 1B extCode + 4B uint32BE expUnixSec
@@ -130,7 +131,7 @@ export function createMediaCapabilityToken(options: {
 }): { token: string; expiresAt: string; ext: MediaCapabilityExt } {
   const secret = validateMediaCapabilitySecret(options.secret);
   if (!secret) throw new Error('Media capability signing secret is required.');
-  const expiresIn = options.expiresInSeconds ?? 900;
+  const expiresIn = options.expiresInSeconds ?? MEDIA_CAPABILITY_DEFAULT_TTL_SECONDS;
   if (
     !Number.isSafeInteger(expiresIn) ||
     expiresIn < 1 ||
@@ -271,7 +272,11 @@ export function createMediaCapabilitySigner(options: {
             options.storage.assertOutputAvailable!(jobId, key, mediaType, expectedBytes),
         }
       : {}),
-    async sign(key: string, mediaType: string, expiresIn = 900): Promise<OutputAsset> {
+    async sign(
+      key: string,
+      mediaType: string,
+      expiresIn = MEDIA_CAPABILITY_DEFAULT_TTL_SECONDS,
+    ): Promise<OutputAsset> {
       const { token, expiresAt } = createMediaCapabilityToken({
         key,
         mediaType,

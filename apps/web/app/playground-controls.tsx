@@ -1274,6 +1274,7 @@ export function CanonicalControls({
           <>
             <textarea
               ref={name === 'prompt' ? promptRef : undefined}
+              name={name}
               id={id}
               className="og-private-content"
               data-og-private="true"

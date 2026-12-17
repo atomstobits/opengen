@@ -985,8 +985,8 @@ describe('Black-box acceptance: R3 Cost/Savings Pill, Compare Cheapest vs. Faste
         error: '',
       }),
     );
-    expect(html).toContain('Est. $');
-    expect(html).toContain(`Save ${summary.savingsPercent}% vs.`);
+    expect(html).toContain('data-testid="playground-cost-pill"');
+    expect(html).toContain(`${summary.savingsPercent}% off`);
   });
 
   it('builds /playground/compare Cheapest vs. Fastest URL params and skips savedRunId auto-restore', () => {

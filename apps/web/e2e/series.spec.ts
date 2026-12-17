@@ -228,9 +228,7 @@ test('Wan keeps Standard and Prime in separate provider tables with all regional
   await expect(page.getByRole('columnheader', { name: 'Uptime', exact: true })).toHaveCount(0);
 });
 
-test('provider region labels show only disclosed fields and explain missing details', async ({
-  page,
-}) => {
+test('provider region labels and tooltips only show known locations', async ({ page }) => {
   await page.goto('/bytedance/seedance-2.5');
   const row = (route: string) => page.locator(`[data-route-id="${route}"] .provider-region`);
   const unknown = row('fal-undisclosed/bytedance-seedance-2.5');
@@ -242,8 +240,8 @@ test('provider region labels show only disclosed fields and explain missing deta
   await expect(tooltip).toBeHidden();
   await provider.hover();
   await expect(tooltip).toBeVisible();
-  await expect(tooltip).toContainText('Documented by the provider.');
-  await expect(tooltip).toHaveText(/endpoint region.*inference scope.*not disclosed/i);
+  await expect(tooltip).toHaveText('Documented by the provider.');
+  await expect(unknown).not.toContainText(/undisclosed/i);
   await page.keyboard.press('Escape');
   await expect(tooltip).toBeHidden();
   await page.mouse.move(1, 1);
@@ -297,7 +295,7 @@ test('provider Try handoff preserves the exact model variant and regional route'
   await expect(page).toHaveURL(/route=alibaba%2Fap-southeast-1%2Fwan-3\.0-prime/);
   await expect(page).toHaveURL(/\/playground\?/);
   await expect(
-    page.getByRole('heading', { level: 1, name: 'Wan 3.0 Prime playground', exact: true }),
+    page.getByRole('heading', { level: 1, name: 'Playground · Wan 3.0 Prime', exact: true }),
   ).toBeAttached();
   await expectPlaygroundModel(page, 'alibaba/wan-3.0-prime');
   await expect(page.getByLabel('Provider route', { exact: true })).toHaveValue(
@@ -308,7 +306,7 @@ test('provider Try handoff preserves the exact model variant and regional route'
   await expect(page.getByRole('region', { name: 'Wan 3.0 Prime pricing' })).toContainText(
     'Alibaba Cloud · Model Studio · SG',
   );
-  await page.getByRole('tab', { name: 'API & Agent', exact: true }).click();
+  await page.getByRole('tab', { name: 'MCP & API', exact: true }).click();
   await page.getByRole('tab', { name: 'Request JSON', exact: true }).click();
   const requestJson = JSON.parse(
     (await page.getByTestId('playground-code-tabs').locator('pre code').textContent()) ?? '{}',
@@ -351,7 +349,7 @@ test('a new route choice overrides a legacy handoff and stays selected while edi
   await expect(route).toHaveValue('alibaba/eu-central-1/wan-3.0-prime');
   await selectPlaygroundModel(page, 'bytedance/seedance-2.5');
   await expect(
-    page.getByRole('heading', { level: 1, name: 'Seedance 2.5 playground', exact: true }),
+    page.getByRole('heading', { level: 1, name: 'Playground · Seedance 2.5', exact: true }),
   ).toBeAttached();
   await expectPlaygroundModel(page, 'bytedance/seedance-2.5');
   await expect(route).toHaveValue('auto');
@@ -1584,4 +1582,31 @@ test('a speech edit separates published rate, total and cap and rejects unselect
   await expect(c.getByText(/No estimate for this prompt/)).toBeVisible();
   await expect(c.getByRole('button', { name: 'Copy MCP prompt', exact: true })).toBeDisabled();
   await expect(c.getByRole('button', { name: 'Copy cURL', exact: true })).toBeDisabled();
+});
+
+test('blocked clipboard exposes the exact route ID for manual copying only after failure', async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async () => {
+          throw new Error('Blocked');
+        },
+      },
+    }),
+  );
+  await page.goto('/bytedance/seedance-2.5');
+  const id = 'fal-undisclosed/bytedance-seedance-2.5';
+  const row = page.locator('tr[data-route-id="' + id + '"]');
+  const manual = row.getByRole('textbox', { name: 'Route ID', exact: true });
+  await expect(manual).toHaveCount(0);
+  await row.getByRole('button', { name: 'Copy route ID' }).click();
+  await expect(manual).toHaveValue(id);
+  await expect(manual).toBeFocused();
+  expect(
+    await manual.evaluate((field: HTMLInputElement) =>
+      field.value.slice(field.selectionStart!, field.selectionEnd!),
+    ),
+  ).toBe(id);
 });

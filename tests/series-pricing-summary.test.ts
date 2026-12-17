@@ -53,6 +53,11 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
 
       expect(summary.providerCount).toBe(detail.providers.length);
       expect(summary.rows).toHaveLength(detail.providers.length);
+      expect(summary.proseSentences.join(' ')).not.toMatch(/undisclosed/i);
+      for (const row of summary.rows) {
+        expect(row.regionLabel).not.toMatch(/undisclosed/i);
+        if (!row.disclosedRegions.length) expect(row.regionLabel).toBe('');
+      }
       expect(summary.proseSentences.length).toBeGreaterThanOrEqual(2);
       expect(summary.proseSentences.length).toBeLessThanOrEqual(3);
 

@@ -83,13 +83,17 @@ export default async function PlaygroundPage({
       playgroundHref(modelId, route?.id, effectiveOperation, region) +
         (typeof sampleQuery === 'string' ? '&sample=' + encodeURIComponent(sampleQuery) : ''),
     );
+  const fresh = !modelId && !route && !operation && !region;
   return (
     <>
       <SiteHeader active="playground" />
       <main className="playground-page page-width">
         <PlaygroundApp
           initialSample={sample}
-          initialModelId={modelId ?? DEFAULT_PLAYGROUND_MODEL_ID}
+          startWithExample={fresh}
+          initialModelId={
+            fresh ? 'kling/kling-image-4.0' : (modelId ?? DEFAULT_PLAYGROUND_MODEL_ID)
+          }
           initialRouteId={route?.id}
           initialOperation={effectiveOperation}
           initialRegion={route ? undefined : region}

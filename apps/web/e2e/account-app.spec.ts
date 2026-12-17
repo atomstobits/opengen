@@ -2205,6 +2205,10 @@ test('dashboard search scrolls all models, shows user profile/avatar, consistent
   const modelTrigger = page.getByRole('combobox', { name: 'Choose generation model', exact: true });
   await expect(modelTrigger).toHaveAttribute('data-value', 'openai/gpt-image-2');
   await modelTrigger.click();
+  await page
+    .getByRole('group', { name: 'Filter models by modality' })
+    .getByRole('button', { name: 'Video' })
+    .click();
   const modelFilter = page.getByLabel('Filter models', { exact: true });
   await modelFilter.fill('seedance 2.5');
   await page
@@ -2212,12 +2216,8 @@ test('dashboard search scrolls all models, shows user profile/avatar, consistent
     .locator('[role="option"][data-value="bytedance/seedance-2.5"]')
     .click();
   await expect(modelTrigger).toHaveAttribute('data-value', 'bytedance/seedance-2.5');
-  const opTrigger = page.getByRole('combobox', { name: 'Operation', exact: true });
-  await opTrigger.click();
-  await page
-    .getByRole('listbox', { name: 'Operation', exact: true })
-    .locator('[role="option"][data-value="image-to-video"]')
-    .click();
+  const opTrigger = page.getByRole('group', { name: 'Operation', exact: true });
+  await page.locator('[data-operation="image-to-video"]').click();
   await expect(opTrigger).toHaveAttribute('data-value', 'image-to-video');
 });
 
