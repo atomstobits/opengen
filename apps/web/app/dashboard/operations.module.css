@@ -166,6 +166,9 @@
   border-radius: 8px;
   background: var(--surface);
 }
+.activityTableWrap {
+  min-height: clamp(480px, calc(100vh - 400px), 760px);
+}
 .table {
   width: 100%;
   text-align: left;
@@ -174,6 +177,37 @@
   font-size: 14px;
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
+}
+.activityTable {
+  table-layout: fixed;
+  min-width: 880px;
+}
+.activityColModel {
+  width: 30%;
+}
+.activityColStatus {
+  width: 23%;
+}
+.activityColCost {
+  width: 12%;
+}
+.activityColIdentity {
+  width: 24%;
+}
+.activityColDetails {
+  width: 11%;
+}
+.activityColModelWide {
+  width: 34%;
+}
+.activityColStatusWide {
+  width: 25%;
+}
+.activityColCostWide {
+  width: 13%;
+}
+.activityColIdentityWide {
+  width: 28%;
 }
 .table th {
   padding: 13px 16px;
@@ -195,6 +229,38 @@
   max-width: 310px;
   overflow-wrap: anywhere;
   line-height: 1.5;
+}
+.activityTable td {
+  min-width: 0;
+  max-width: none;
+}
+.activitySkeletonStack {
+  display: grid;
+  gap: 8px;
+}
+.activitySkeletonLineLg,
+.activitySkeletonLineMd,
+.activitySkeletonLineSm,
+.activitySkeletonPill {
+  display: block;
+  border-radius: 5px;
+  background: rgba(246, 243, 236, 0.06);
+}
+.activitySkeletonLineLg {
+  width: 78%;
+  height: 18px;
+}
+.activitySkeletonLineMd {
+  width: 62%;
+  height: 14px;
+}
+.activitySkeletonLineSm {
+  width: 46%;
+  height: 13px;
+}
+.activitySkeletonPill {
+  width: 84px;
+  height: 24px;
 }
 .table tr + tr td {
   border-top: 1px solid var(--line-subtle);
@@ -551,6 +617,9 @@
   .table td {
     padding: 14px 12px;
     min-width: 150px;
+  }
+  .activityTable td {
+    min-width: 0;
   }
   .form {
     padding: 18px;
