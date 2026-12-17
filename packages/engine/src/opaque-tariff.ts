@@ -737,6 +737,18 @@ export function listedPriceFallbackQuote(
       amountMicros: seqTariff.amountMicros,
     };
   }
+  // Atlas Cloud Seedance 2.x routes settle from exact completion_tokens; when tokens are missing
+  // on an auto/omitted-duration, video-edit, or draft-finalization job, fail closed so the job
+  // remains pending for reconciliation rather than settling a fixed 5-second estimate.
+  if (
+    route.adapter === 'atlascloud' &&
+    route.modelId.startsWith('bytedance/seedance-2.') &&
+    (typeof input.input.duration !== 'number' ||
+      input.operation === 'video-edit' ||
+      Boolean(input.input.draftJobId))
+  ) {
+    return null;
+  }
   const bounded =
     boundedTokenEstimate(route, input, options) ??
     boundedManagedRouteQuote(route, input, { ...options, settlementMode: 'settlement' });

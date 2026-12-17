@@ -2679,8 +2679,8 @@ function atlasCloudManagedQuote(
       return makeEstimate(
         route,
         input,
-        safeIntegerMicros(80_000 * dur.seconds * count),
-        `Bounded Atlas Cloud Grok Imagine Video Edit reservation ($0.08/s × ${dur.seconds}s).`,
+        safeIntegerMicros(88_000 * dur.seconds * count),
+        `Bounded Atlas Cloud Grok Imagine Video Edit reservation ($0.088/s × ${dur.seconds}s).`,
       );
     }
     if (input.operation === 'video-extend') {
@@ -2689,13 +2689,13 @@ function atlasCloudManagedQuote(
       const videoIn = resolveAtlasInputVideoSeconds(15);
       if (!videoIn) return null;
       const total = safeIntegerMicros(
-        (70_000 * dur.seconds + 10_000 * videoIn.totalSeconds) * count,
+        (77_000 * dur.seconds + 11_000 * videoIn.totalSeconds) * count,
       );
       return makeEstimate(
         route,
         input,
         total,
-        `Bounded Atlas Cloud Grok Imagine Video Extend reservation ($0.07/s × ${dur.seconds}s + $0.01/s × ${videoIn.totalSeconds}s input).`,
+        `Bounded Atlas Cloud Grok Imagine Video Extend reservation ($0.077/s × ${dur.seconds}s + $0.011/s × ${videoIn.totalSeconds}s input).`,
       );
     }
     if (!['text-to-video', 'image-to-video', 'reference-to-video'].includes(input.operation))
@@ -2850,13 +2850,13 @@ function atlasCloudManagedQuote(
           : 14_000
       : quality === 'medium'
         ? tier === '2K'
-          ? 80_000
-          : 60_000
+          ? 88_000
+          : 66_000
         : tier === '2K'
-          ? 60_000
-          : 40_000;
+          ? 66_000
+          : 44_000;
     const refImages = (args.references ?? []).filter((r) => r.type === 'image').length;
-    const refSurcharge = refImages * (isDev ? 3_500 : 10_000);
+    const refSurcharge = refImages * (isDev ? 3_500 : 11_000);
     const total = safeIntegerMicros((base + refSurcharge) * count);
     return makeEstimate(
       route,

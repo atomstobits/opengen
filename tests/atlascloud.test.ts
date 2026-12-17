@@ -7,6 +7,7 @@ import {
   getRoutePrivacyDisclosure,
   planGeneration,
   resolveAtlasCloudGptImage25DeveloperTier,
+  resolveAtlasCloudGptImageSize,
   validateCatalog,
   validateManagedBillingCoverage,
 } from '@media-router/catalog';
@@ -120,7 +121,9 @@ function minimalInputFor(route: Route, operation: Operation): GenerateInput['inp
     input.duration = 5;
   }
   const routeDurs = route.operationCapabilities?.[operation]?.durations ?? route.durations;
-  if (
+  if (route.operationCapabilities?.[operation]?.durations !== undefined && routeDurs.length === 0) {
+    delete input.duration;
+  } else if (
     typeof input.duration === 'number' &&
     routeDurs?.length &&
     !routeDurs.includes(input.duration)
@@ -269,6 +272,11 @@ describe('Atlas Cloud aggregator catalog, privacy, credentials, and managed bill
         expect(candidate.executable, `${route.id} ${operation}`).toBe(true);
         expect(candidate.estimatedCostMicros, `${route.id} ${operation}`).toBeGreaterThan(0);
 
+        const atlasSeedanceTokenOnly =
+          route.modelId.startsWith('bytedance/seedance-2.') &&
+          (typeof parsed.input.duration !== 'number' ||
+            operation === 'video-edit' ||
+            Boolean(parsed.input.draftJobId));
         const requiresMeasuredMedia =
           route.modelId === 'bytedance/seed-audio-1.5' ||
           operation === 'video-edit' ||
@@ -292,10 +300,17 @@ describe('Atlas Cloud aggregator catalog, privacy, credentials, and managed bill
               }
             : undefined,
         );
-        expect(
-          fallback?.amountMicros,
-          `fallback quote for ${route.id} ${operation}`,
-        ).toBeGreaterThan(0);
+        if (atlasSeedanceTokenOnly) {
+          expect(
+            fallback,
+            `Atlas Seedance token-only fallback must fail closed for ${route.id} ${operation}`,
+          ).toBeNull();
+        } else {
+          expect(
+            fallback?.amountMicros,
+            `fallback quote for ${route.id} ${operation}`,
+          ).toBeGreaterThan(0);
+        }
       }
     }
   });
@@ -721,7 +736,7 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
         prompt: 'Update layout',
         resolution: '2K',
         mask: { url: TEST_MASK_URL },
-        grounding: 'web',
+        grounding: true,
         references: [{ type: 'image', asset: { url: TEST_IMAGE_URL } }],
       }),
     );
@@ -730,7 +745,7 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
       model: 'google/nano-banana-3/edit',
       resolution: '2k',
       mask_image: TEST_MASK_URL,
-      enable_web_search: 'web',
+      enable_web_search: true,
     });
 
     // Nano Banana 3 edit with document reference (without mask)
@@ -1307,7 +1322,7 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
     ).toBe(150_000);
     expect(listedPriceFallbackQuote(fluxRoute, fluxEdit, fluxDep)).toBeNull();
 
-    // Grok Imagine Video Extend: 5s output + 5s measured source reserves 6s input ($0.41), settles 5s input ($0.40)
+    // Grok Imagine Video Extend: 5s output + 5s measured source reserves 6s input ($0.451), settles 5s input ($0.44)
     const grokExtRoute = findRoute('atlascloud-undisclosed/xai-grok-imagine-video');
     const grokExtDep = deploymentsById.get(grokExtRoute.deploymentId)!;
     const grokExt = parseGenerationRequest({
@@ -1321,12 +1336,12 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
       boundedManagedRouteQuote(grokExtRoute, grokExt, {
         inputMedia: { sourceVideoDurationSeconds: 5 },
       })?.estimatedCostMicros,
-    ).toBe(410_000);
+    ).toBe(451_000);
     expect(
       listedPriceFallbackQuote(grokExtRoute, grokExt, grokExtDep, {
         inputMedia: { sourceVideoDurationSeconds: 5 },
       })?.amountMicros,
-    ).toBe(400_000);
+    ).toBe(440_000);
     expect(listedPriceFallbackQuote(grokExtRoute, grokExt, grokExtDep)).toBeNull();
   });
 
@@ -1370,19 +1385,20 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
     expect(shorthand2k43.reservationMicros).toBe(explicit2880.reservationMicros);
     expect(shorthand2k43.reservationMicros!).toBeGreaterThan(shorthand2k169.reservationMicros!);
 
-    // 1b. Standard GPT Image 2.5 Flare & GPT Image 2: 1K 16:9 resolves to 1536x1024 -> same 2K token ceiling as explicit 1536x1024,
-    // and GPT Image 2 maps 1K/2K/4K tiers to distinct upstream wire sizes.
-    const shorthand1k169 = planGeneration(
+    // 1b. Standard GPT Image 2.5 Flare & GPT Image 2: 1K 4:3 resolves to exact 1024x768 (same 1K
+    // token ceiling as explicit 1024x768), while unsupported ratio/tier combinations (1K 16:9,
+    // 1K 9:16, 2K 3:2, 2K 2:3) are rejected instead of silently changing framing.
+    const shorthand1k43 = planGeneration(
       parseGenerationRequest({
         modelId: 'openai/gpt-image-2.5-flare',
         operation: 'text-to-image',
         routeId: flareRoute.id,
         billing: 'managed',
-        input: { prompt: 'Ceramic vase', resolution: '1K', aspectRatio: '16:9', quality: 'medium' },
+        input: { prompt: 'Ceramic vase', resolution: '1K', aspectRatio: '4:3', quality: 'medium' },
       }),
       { executableRouteIds: [flareRoute.id] },
     );
-    const explicit1536 = planGeneration(
+    const explicit1024x768 = planGeneration(
       parseGenerationRequest({
         modelId: 'openai/gpt-image-2.5-flare',
         operation: 'text-to-image',
@@ -1390,36 +1406,127 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
         billing: 'managed',
         input: {
           prompt: 'Ceramic vase',
-          size: { width: 1536, height: 1024 },
+          size: { width: 1024, height: 768 },
           quality: 'medium',
         },
       }),
       { executableRouteIds: [flareRoute.id] },
     );
-    expect(shorthand1k169.reservationMicros).toBe(explicit1536.reservationMicros);
+    expect(shorthand1k43.reservationMicros).toBe(explicit1024x768.reservationMicros);
 
     const gpt2Route = findRoute('atlascloud-undisclosed/openai-gpt-image-2');
-    const gpt2Shorthand1k169 = planGeneration(
+    const gpt2Shorthand1k43 = planGeneration(
       parseGenerationRequest({
         modelId: 'openai/gpt-image-2',
         operation: 'text-to-image',
         routeId: gpt2Route.id,
         billing: 'managed',
-        input: { prompt: 'Ceramic vase', resolution: '1K', aspectRatio: '16:9', quality: 'medium' },
+        input: { prompt: 'Ceramic vase', resolution: '1K', aspectRatio: '4:3', quality: 'medium' },
       }),
       { executableRouteIds: [gpt2Route.id] },
     );
-    const gpt2Explicit1536 = planGeneration(
+    const gpt2Explicit1024x768 = planGeneration(
       parseGenerationRequest({
         modelId: 'openai/gpt-image-2',
         operation: 'text-to-image',
         routeId: gpt2Route.id,
         billing: 'managed',
-        input: { prompt: 'Ceramic vase', size: { width: 1536, height: 1024 }, quality: 'medium' },
+        input: { prompt: 'Ceramic vase', size: { width: 1024, height: 768 }, quality: 'medium' },
       }),
       { executableRouteIds: [gpt2Route.id] },
     );
-    expect(gpt2Shorthand1k169.reservationMicros).toBe(gpt2Explicit1536.reservationMicros);
+    expect(gpt2Shorthand1k43.reservationMicros).toBe(gpt2Explicit1024x768.reservationMicros);
+
+    // Unsupported tier+aspectRatio pairs (would substitute 3:2 <-> 16:9 framing) fail closed.
+    for (const [resolution, aspectRatio] of [
+      ['1K', '16:9'],
+      ['1K', '9:16'],
+      ['2K', '3:2'],
+      ['2K', '2:3'],
+    ] as const) {
+      expect(
+        resolveAtlasCloudGptImageSize({ prompt: 'Test', resolution, aspectRatio }, false),
+      ).toBeNull();
+      expect(
+        resolveAtlasCloudGptImageSize({ prompt: 'Test', resolution, aspectRatio }, true),
+      ).toBeNull();
+    }
+    expect(
+      validateRouteInput(
+        {
+          modelId: 'openai/gpt-image-2.5-flare',
+          operation: 'text-to-image',
+          input: { prompt: 'Test', resolution: '1K', aspectRatio: '16:9' },
+        },
+        flareRoute,
+      ),
+    ).toContainEqual(
+      expect.objectContaining({ code: 'incompatible_combination', field: 'input.aspectRatio' }),
+    );
+
+    // 1b2. GPT Image 2.5 Sunburst fallback settlement includes the $6.50/1M x 8,192 reasoning component
+    //      per image (53,248 micros/image) while remaining <= reservationMicros.
+    const sunburstRoute = findRoute('atlascloud-undisclosed/openai-gpt-image-2.5-sunburst');
+    const sunburstDep = deploymentsById.get(sunburstRoute.deploymentId)!;
+    const sunburst1Req = parseGenerationRequest({
+      modelId: 'openai/gpt-image-2.5-sunburst',
+      operation: 'text-to-image',
+      routeId: sunburstRoute.id,
+      billing: 'managed',
+      input: { prompt: 'Ceramic cup', resolution: '1K', quality: 'low' },
+    });
+    const sunburst1Plan = planGeneration(sunburst1Req, { executableRouteIds: [sunburstRoute.id] });
+    const sunburst1Fallback = listedPriceFallbackQuote(sunburstRoute, sunburst1Req, sunburstDep);
+    expect(sunburst1Fallback?.amountMicros).toBeGreaterThan(53_248);
+    expect(sunburst1Fallback?.amountMicros).toBeLessThanOrEqual(sunburst1Plan.reservationMicros!);
+    const sunburst2Req = parseGenerationRequest({
+      modelId: 'openai/gpt-image-2.5-sunburst',
+      operation: 'text-to-image',
+      routeId: sunburstRoute.id,
+      billing: 'managed',
+      input: { prompt: 'Ceramic cup', resolution: '1K', quality: 'low', count: 2 },
+    });
+    const sunburst2Plan = planGeneration(sunburst2Req, { executableRouteIds: [sunburstRoute.id] });
+    const sunburst2Fallback = listedPriceFallbackQuote(sunburstRoute, sunburst2Req, sunburstDep);
+    expect(sunburst2Fallback?.amountMicros).toBeGreaterThan(2 * 53_248);
+    expect(sunburst2Fallback?.amountMicros).toBeLessThanOrEqual(sunburst2Plan.reservationMicros!);
+
+    // 1b3. Seedance 2.5 video-edit exposes durations: [] on all 3 routes (standard, US, Flash),
+    //      rejects explicit duration on video-edit, and fails closed on listedPriceFallbackQuote
+    //      for auto-duration / video-edit / draftJobId.
+    for (const seedanceId of [
+      'atlascloud-undisclosed/bytedance-seedance-2.5',
+      'atlascloud-us/bytedance-seedance-2.5',
+      'atlascloud-undisclosed/bytedance-seedance-2.5-flash',
+    ]) {
+      const sdRoute = findRoute(seedanceId);
+      expect(sdRoute.operationCapabilities?.['video-edit']?.durations).toEqual([]);
+      expect(
+        validateRouteInput(
+          {
+            modelId: sdRoute.modelId,
+            operation: 'video-edit',
+            input: { prompt: 'Color grade', sourceVideo: { url: TEST_VIDEO_URL }, duration: 5 },
+          },
+          sdRoute,
+        ),
+      ).toContainEqual(
+        expect.objectContaining({ code: 'unsupported_duration', field: 'input.duration' }),
+      );
+      const sdDep = deploymentsById.get(sdRoute.deploymentId)!;
+      expect(
+        listedPriceFallbackQuote(
+          sdRoute,
+          {
+            modelId: sdRoute.modelId,
+            operation: 'text-to-video',
+            billing: 'managed',
+            input: { prompt: 'Auto duration clip', resolution: '720p', duration: 'auto' },
+          },
+          sdDep,
+        ),
+      ).toBeNull();
+    }
 
     // 2. Seedance 2.5 draftJobId finalization rejects audio/prompt/duration/references overrides while allowing ID-only and ordinary audio:false
     const seedanceRoute = findRoute('atlascloud-undisclosed/bytedance-seedance-2.5');
@@ -1510,7 +1617,7 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
       expect(mmPoll.outputs?.[0]?.mediaType).toBe('image/jpeg');
     }
 
-    // 1c. Grok Imagine Video 1.5 Lite serializes accepted Lite-specific 21:9 aspect ratio, and GPT Image 2 maps 1K/2K/4K to distinct sizes
+    // 1c. Grok Imagine Video 1.5 Lite serializes accepted Lite-specific 21:9 aspect ratio, and GPT Image 2 maps exact 1K/2K/4K sizes
     const wireBodies: Record<string, unknown>[] = [];
     const wireAdapter = createAtlasCloudAdapter({
       env: { ATLASCLOUD_API_KEY: 'ac-key' },
@@ -1533,7 +1640,7 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
       makeContext('atlascloud-undisclosed/openai-gpt-image-2', 'text-to-image', {
         prompt: 'Landscape 1K',
         resolution: '1K',
-        aspectRatio: '16:9',
+        aspectRatio: '4:3',
       }),
     );
     await wireAdapter.submit(
@@ -1550,11 +1657,75 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
         aspectRatio: '16:9',
       }),
     );
-    expect(wireBodies[1]).toMatchObject({ size: '1536x1024' });
+    expect(wireBodies[1]).toMatchObject({ size: '1024x768' });
     expect(wireBodies[2]).toMatchObject({ size: '2048x1152' });
     expect(wireBodies[3]).toMatchObject({ size: '3840x2160' });
+    expect(
+      wireAdapter.preflight!(
+        makeContext('atlascloud-undisclosed/openai-gpt-image-2', 'text-to-image', {
+          prompt: 'Mismatched 1K 16:9',
+          resolution: '1K',
+          aspectRatio: '16:9',
+        }),
+      ),
+    ).toMatch(/resolution 1K with aspectRatio 16:9/i);
+    expect(
+      wireAdapter.preflight!(
+        makeContext('atlascloud-undisclosed/openai-gpt-image-2.5-flare', 'text-to-image', {
+          prompt: 'Mismatched 2K 3:2',
+          resolution: '2K',
+          aspectRatio: '3:2',
+        }),
+      ),
+    ).toMatch(/resolution 2K with aspectRatio 3:2/i);
+
+    // Seedream 4.0 1K presets stay >= 1024 on every edge (matching live schema minimum: 1024, maximum: 4096)
+    for (const [ratio, expectedSize] of [
+      ['16:9', '1920*1080'],
+      ['9:16', '1080*1920'],
+      ['4:3', '1376*1032'],
+      ['3:4', '1032*1376'],
+      ['3:2', '1536*1024'],
+      ['2:3', '1024*1536'],
+    ] as const) {
+      await wireAdapter.submit(
+        makeContext('atlascloud-undisclosed/bytedance-seedream-4.0', 'text-to-image', {
+          prompt: `Seedream 1K ${ratio}`,
+          resolution: '1K',
+          aspectRatio: ratio,
+        }),
+      );
+      expect(wireBodies.at(-1)).toMatchObject({ size: expectedSize });
+    }
+
+    // Seedance 2.5 video-edit and video-extend reject extra video references beyond sourceVideo
+    for (const op of ['video-edit', 'video-extend'] as const) {
+      expect(
+        wireAdapter.preflight!(
+          makeContext('atlascloud-undisclosed/bytedance-seedance-2.5', op, {
+            prompt: 'Edit with extra ref video',
+            resolution: '720p',
+            ...(op === 'video-extend' ? { duration: 5 } : {}),
+            sourceVideo: { url: TEST_VIDEO_URL },
+            references: [{ type: 'video', asset: { url: TEST_VIDEO_URL } }],
+          }),
+        ),
+      ).toMatch(/accepts exactly one video/i);
+      expect(
+        wireAdapter.preflight!(
+          makeContext('atlascloud-undisclosed/bytedance-seedance-2.5', op, {
+            prompt: 'Edit with style image reference',
+            resolution: '720p',
+            ...(op === 'video-extend' ? { duration: 5 } : {}),
+            sourceVideo: { url: TEST_VIDEO_URL },
+            references: [{ type: 'image', asset: { url: TEST_IMAGE_URL } }],
+          }),
+        ),
+      ).toBeNull();
+    }
 
     // 1c2. Qwen Image 3.0 Pro preserves aspectRatio across T2I (up to 2048) and Edit (up to 1440), rejecting unsupported ratios/sizes
+    const qwenStartIdx = wireBodies.length;
     await wireAdapter.submit(
       makeContext('atlascloud-undisclosed/alibaba-qwen-image-3.0-pro', 'text-to-image', {
         prompt: 'Wide poster',
@@ -1582,10 +1753,10 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
         prompt: 'Default 1K square',
       }),
     );
-    expect(wireBodies[4]).toMatchObject({ size: '1280*720' });
-    expect(wireBodies[5]).toMatchObject({ size: '2048*1152' });
-    expect(wireBodies[6]).toMatchObject({ size: '1440*810' });
-    expect(wireBodies[7]).toMatchObject({ size: '1024*1024' });
+    expect(wireBodies[qwenStartIdx]).toMatchObject({ size: '1280*720' });
+    expect(wireBodies[qwenStartIdx + 1]).toMatchObject({ size: '2048*1152' });
+    expect(wireBodies[qwenStartIdx + 2]).toMatchObject({ size: '1440*810' });
+    expect(wireBodies[qwenStartIdx + 3]).toMatchObject({ size: '1024*1024' });
     expect(
       wireAdapter.preflight!(
         makeContext('atlascloud-undisclosed/alibaba-qwen-image-3.0-pro', 'text-to-image', {
@@ -1820,7 +1991,7 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
       }
     }
 
-    // 1d. WAV duration probe fails closed on truncated RIFF sizes and incomplete trailing chunk headers
+    // 1d. WAV & MP3 duration probes fail closed on malformed headers/format/padding/trailing bytes
     const validWav = Buffer.alloc(44 + 16_000);
     validWav.write('RIFF', 0, 'ascii');
     validWav.writeUInt32LE(validWav.length - 8, 4);
@@ -1842,6 +2013,49 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
     const trailingTruncatedHeader = Buffer.concat([validWav, Buffer.from('LIST', 'ascii')]);
     trailingTruncatedHeader.writeUInt32LE(trailingTruncatedHeader.length - 8, 4);
     expect(inspectAudioDurationSeconds(trailingTruncatedHeader, 'audio/wav')).toBeNull();
+    // Non-PCM/float audioFormat (A-law = 6), mismatched blockAlign, mismatched avgByteRate, and missing odd-chunk pad byte
+    const alawWav = Buffer.from(validWav);
+    alawWav.writeUInt16LE(6, 20);
+    expect(inspectAudioDurationSeconds(alawWav, 'audio/wav')).toBeNull();
+    const badBlockAlignWav = Buffer.from(validWav);
+    badBlockAlignWav.writeUInt16LE(4, 32);
+    expect(inspectAudioDurationSeconds(badBlockAlignWav, 'audio/wav')).toBeNull();
+    const badByteRateWav = Buffer.from(validWav);
+    badByteRateWav.writeUInt32LE(32_000, 28);
+    expect(inspectAudioDurationSeconds(badByteRateWav, 'audio/wav')).toBeNull();
+    const oddUnpaddedWav = Buffer.alloc(44 + 3);
+    validWav.copy(oddUnpaddedWav, 0, 0, 36);
+    oddUnpaddedWav.writeUInt32LE(oddUnpaddedWav.length - 8, 4);
+    oddUnpaddedWav.write('data', 36, 'ascii');
+    oddUnpaddedWav.writeUInt32LE(3, 40);
+    expect(inspectAudioDurationSeconds(oddUnpaddedWav, 'audio/wav')).toBeNull();
+
+    // MPEG-1 Layer I 32 kbps @ 44.1 kHz (padding=0): floor(12*32000/44100)*4 = 8*4 = 32 bytes/frame
+    const layer1Frame = Buffer.alloc(32);
+    layer1Frame[0] = 0xff;
+    layer1Frame[1] = 0xfe; // sync(11) + MPEG-1(11) + Layer I(11) + no-CRC(0 -> bit 0 = 0)
+    layer1Frame[2] = 0x10; // bitrate index 1 (32kbps) + sampleRate index 0 (44100Hz) + padding 0
+    layer1Frame[3] = 0x00;
+    const twoLayer1Frames = Buffer.concat([layer1Frame, layer1Frame]);
+    expect(inspectAudioDurationSeconds(twoLayer1Frames, 'audio/mpeg')).toBeCloseTo(
+      (2 * 384) / 44_100,
+      6,
+    );
+    // Trailing incomplete MPEG header bytes fail closed
+    expect(
+      inspectAudioDurationSeconds(
+        Buffer.concat([twoLayer1Frames, Buffer.from([0xff, 0xfe])]),
+        'audio/mpeg',
+      ),
+    ).toBeNull();
+    // Valid trailing 32-byte APEv2 footer is stripped cleanly
+    const apeFooter = Buffer.alloc(32);
+    apeFooter.write('APETAGEX', 0, 'ascii');
+    apeFooter.writeUInt32LE(2000, 8);
+    apeFooter.writeUInt32LE(32, 12); // tag size including footer, no header flag
+    expect(
+      inspectAudioDurationSeconds(Buffer.concat([twoLayer1Frames, apeFooter]), 'audio/mpeg'),
+    ).toBeCloseTo((2 * 384) / 44_100, 6);
 
     // 2. Completed Seedance prediction with completion_tokens and missing/unsafe URL stays succeeded with preserved usage
     const seedanceNoUrlAdapter = createAtlasCloudAdapter({
@@ -2461,16 +2675,34 @@ describe.runIf(Boolean(databaseUrl))(
             },
           },
         };
+        let failNextOwnedAudioRead = false;
+        const flakyFeeStorage = Object.assign(Object.create(storage), {
+          readOwnedOutput: async (jobId: string, storageKey: string) => {
+            if (failNextOwnedAudioRead) {
+              failNextOwnedAudioRead = false;
+              throw new Error('Transient object storage read timeout');
+            }
+            return storage.readOwnedOutput(jobId, storageKey);
+          },
+        });
+        let audioPredCount = 0;
+        const alawWav = Buffer.from(wav425);
+        alawWav.writeUInt16LE(6, 20); // A-law: valid RIFF/WAVE header, unsupported for PCM/float duration probe
         const feeEngine = isolated.bind(
           createEngine({
             databaseUrl: isolated.databaseUrl,
-            storage,
+            storage: flakyFeeStorage,
             pollIntervalMs: 0,
             providerEnv: { ATLASCLOUD_API_KEY: 'ac-fee-key' },
             commercialHooks: feeHooks,
             delivery: {
               maxAttempts: 1,
-              download: async (source) => (source.url.endsWith('.wav') ? wav425 : validPng),
+              download: async (source) =>
+                source.url.endsWith('corrupt.wav')
+                  ? alawWav
+                  : source.url.endsWith('.wav')
+                    ? wav425
+                    : validPng,
             },
             adapters: [
               createAtlasCloudAdapter({
@@ -2493,7 +2725,14 @@ describe.runIf(Boolean(databaseUrl))(
                     if (body.model === 'minimax/h3-image/text-to-image') {
                       return jsonResponse({ code: 200, data: { id: 'ac-fee-mm-img-1' } });
                     }
-                    return jsonResponse({ code: 200, data: { id: 'ac-fee-audio-1' } });
+                    if (body.text === 'Corrupt container clip.') {
+                      return jsonResponse({ code: 200, data: { id: 'ac-fee-audio-corrupt' } });
+                    }
+                    audioPredCount += 1;
+                    return jsonResponse({
+                      code: 200,
+                      data: { id: `ac-fee-audio-${audioPredCount}` },
+                    });
                   }
                   if (url.endsWith('/prediction/ac-fee-nb3-edit-1')) {
                     return jsonResponse({
@@ -2525,10 +2764,21 @@ describe.runIf(Boolean(databaseUrl))(
                       },
                     });
                   }
+                  if (url.endsWith('/prediction/ac-fee-audio-corrupt')) {
+                    return jsonResponse({
+                      code: 200,
+                      data: {
+                        id: 'ac-fee-audio-corrupt',
+                        status: 'completed',
+                        outputs: ['https://cdn.atlascloud.ai/corrupt.wav'],
+                      },
+                    });
+                  }
+                  const predId = url.split('/').pop()!;
                   return jsonResponse({
                     code: 200,
                     data: {
-                      id: 'ac-fee-audio-1',
+                      id: predId,
                       status: 'completed',
                       outputs: ['https://cdn.atlascloud.ai/speech-425.wav'],
                     },
@@ -2668,14 +2918,118 @@ describe.runIf(Boolean(databaseUrl))(
           expect(settledMmImgFee.settledMicros).toBeLessThanOrEqual(mmImgFeeJob.reservedMicros!);
           expect(settledMmImgFee.billing?.costStatus).toBe('published-tariff');
 
+          // Transient storage read failure on a fee-bearing Seed Audio 1.5 job without cached receipt
+          // container duration keeps billing_poll_pending = true and settles cleanly once storage recovers.
+          const flakyAudioJob = await feeEngine.submit({
+            workspaceId: feeWs,
+            idempotencyKey: `ac-fee-audio-retry-${randomUUID()}`,
+            input: {
+              modelId: 'bytedance/seed-audio-1.5',
+              operation: 'text-to-speech',
+              routeId: 'atlascloud-undisclosed/bytedance-seed-audio-1.5',
+              routing: { fallback: false },
+              billing: 'managed',
+              feeAcceptance: { policyId, policyVersion },
+              input: {
+                prompt: 'Transient read retry clip.',
+                outputFormat: 'wav',
+              },
+            },
+          });
+          // Let the real submit phase run first (creates attempt_count=1 & freezes credentials),
+          // then simulate a delivered Seed Audio job whose receipt lacks cached container duration
+          // and awaits deferred billing settlement via storage.readOwnedOutput.
+          expect(await feeEngine.workOnce()).toBe(true);
+          const deliveredWav = await storage.putOutput({
+            jobId: flakyAudioJob.id,
+            bytes: wav425,
+            mediaType: 'audio/wav',
+          });
+          await feeEngine.pool.query(
+            `UPDATE mr_jobs
+               SET status = 'succeeded',
+                   delivery_status = 'available',
+                   outputs = $2::jsonb,
+                   output_evidence = '[]'::jsonb,
+                   billing_poll_pending = true,
+                   next_poll_at = now() - interval '1 second',
+                   settled_micros = NULL
+             WHERE id = $1`,
+            [flakyAudioJob.id, JSON.stringify([deliveredWav])],
+          );
+          failNextOwnedAudioRead = true;
+          await feeEngine.workOnce();
+          const pendingRow = await feeEngine.pool.query<{
+            billing_poll_pending: boolean;
+            settled_micros: number | null;
+          }>('SELECT billing_poll_pending, settled_micros FROM mr_jobs WHERE id = $1', [
+            flakyAudioJob.id,
+          ]);
+          expect(pendingRow.rows[0]?.settled_micros).toBeNull();
+          expect(pendingRow.rows[0]?.billing_poll_pending).toBe(true);
+          // Make the retry immediately eligible and run the worker again; storage now succeeds.
+          await feeEngine.pool.query(
+            "UPDATE mr_jobs SET next_poll_at = now() - interval '1 second' WHERE id = $1",
+            [flakyAudioJob.id],
+          );
+          const retriedAudio = await workUntilJob(
+            feeEngine,
+            feeWs,
+            flakyAudioJob.id,
+            (j) => j.settledMicros !== null,
+          );
+          expect(retriedAudio.settledMicros).toBe(14_280);
+          expect(retriedAudio.billing).toMatchObject({
+            costStatus: 'published-tariff',
+            providerCostMicros: 13_600,
+            collectedFeeMicros: 680,
+          });
+          const clearedRetryRow = await feeEngine.pool.query<{ billing_poll_pending: boolean }>(
+            'SELECT billing_poll_pending FROM mr_jobs WHERE id = $1',
+            [flakyAudioJob.id],
+          );
+          expect(clearedRetryRow.rows[0]?.billing_poll_pending).toBe(false);
+
+          // Permanently unreadable/corrupt audio bytes must NOT spin billing_poll_pending forever.
+          const corruptAudioJob = await feeEngine.submit({
+            workspaceId: feeWs,
+            idempotencyKey: `ac-fee-audio-corrupt-${randomUUID()}`,
+            input: {
+              modelId: 'bytedance/seed-audio-1.5',
+              operation: 'text-to-speech',
+              routeId: 'atlascloud-undisclosed/bytedance-seed-audio-1.5',
+              routing: { fallback: false },
+              billing: 'managed',
+              feeAcceptance: { policyId, policyVersion },
+              input: {
+                prompt: 'Corrupt container clip.',
+                outputFormat: 'wav',
+              },
+            },
+          });
+          const corruptAudioDone = await workUntilJob(
+            feeEngine,
+            feeWs,
+            corruptAudioJob.id,
+            (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+          );
+          expect(corruptAudioDone.settledMicros).toBeNull();
+          const corruptRow = await feeEngine.pool.query<{ billing_poll_pending: boolean }>(
+            'SELECT billing_poll_pending FROM mr_jobs WHERE id = $1',
+            [corruptAudioJob.id],
+          );
+          expect(corruptRow.rows[0]?.billing_poll_pending).toBe(false);
+
           expect(await feeEngine.getBalance(feeWs)).toEqual({
             availableMicros:
               5_000_000 -
               34_839 -
               14_280 -
               settledGpt25Fee.settledMicros! -
-              settledMmImgFee.settledMicros!,
-            reservedMicros: 0,
+              settledMmImgFee.settledMicros! -
+              14_280 -
+              corruptAudioJob.reservedMicros!,
+            reservedMicros: corruptAudioJob.reservedMicros!,
             currency: 'USD',
           });
         } finally {

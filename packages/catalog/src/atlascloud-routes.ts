@@ -8,7 +8,7 @@ import type {
   Source,
 } from '@media-router/contracts';
 
-export const atlasCloudCheckedAt = '2026-12-16';
+export const atlasCloudCheckedAt = '2026-12-17';
 export const atlasCloudPricingUrl = 'https://www.atlascloud.ai/pricing/models';
 const atlasCloudModelUrl = (upstream: string) => `https://www.atlascloud.ai/models/${upstream}`;
 
@@ -268,6 +268,9 @@ export const atlasCloudRoutes: Route[] = [
     operations: [...seedance25Ops],
     resolutions: ['480p', '720p', '1080p'],
     durations: dur(4, 30),
+    operationCapabilities: {
+      'video-edit': { durations: [] },
+    },
     rates: [],
     publishedPricing: tariff(
       'Token-billed postpaid (-25% off official): $13.040625/1M video tokens (480p/720p), $14.3446875/1M (1080p), $7.80/1M with reference video.',
@@ -308,6 +311,9 @@ export const atlasCloudRoutes: Route[] = [
     operations: [...seedance25Ops],
     resolutions: ['480p', '720p', '1080p'],
     durations: dur(4, 30),
+    operationCapabilities: {
+      'video-edit': { durations: [] },
+    },
     rates: [],
     publishedPricing: tariff(
       'US-hosted token-billed postpaid: $19.26/1M video tokens (480p/720p), $21.186/1M (1080p), $11.52/1M with reference video.',
@@ -348,6 +354,9 @@ export const atlasCloudRoutes: Route[] = [
     operations: [...seedance25Ops],
     resolutions: ['480p', '720p'],
     durations: dur(4, 30),
+    operationCapabilities: {
+      'video-edit': { durations: [] },
+    },
     rates: [],
     publishedPricing: tariff(
       'Token-billed postpaid (-30% off official): $7.84/1M video tokens (480p/720p), $4.816/1M with reference video.',
@@ -1397,27 +1406,27 @@ export const atlasCloudRoutes: Route[] = [
     },
     rates: [
       ...fixedRates('output-second', [
-        ['480p', 80_000],
-        ['720p', 140_000],
+        ['480p', 88_000],
+        ['720p', 154_000],
       ]),
-      ...fixedRates('output-second', [['1080p', 250_000]], { operation: 'text-to-video' }),
-      ...fixedRates('output-second', [['1080p', 250_000]], { operation: 'image-to-video' }),
+      ...fixedRates('output-second', [['1080p', 275_000]], { operation: 'text-to-video' }),
+      ...fixedRates('output-second', [['1080p', 275_000]], { operation: 'image-to-video' }),
     ],
     publishedPricing: tariff(
-      'Per output second: $0.08 (480p), $0.14 (720p), $0.25 (1080p on t2v/i2v).',
+      'Per output second: $0.088 (480p), $0.154 (720p), $0.275 (1080p on t2v/i2v).',
       atlasCloudPricingUrl,
       ['Reference-to-video supports 480p and 720p (up to 7 reference images).'],
       [
         ...fixedRates('output-second', [
-          ['480p', 80_000],
-          ['720p', 140_000],
+          ['480p', 88_000],
+          ['720p', 154_000],
         ]),
-        ...fixedRates('output-second', [['1080p', 250_000]], { operation: 'text-to-video' }),
-        ...fixedRates('output-second', [['1080p', 250_000]], { operation: 'image-to-video' }),
+        ...fixedRates('output-second', [['1080p', 275_000]], { operation: 'text-to-video' }),
+        ...fixedRates('output-second', [['1080p', 275_000]], { operation: 'image-to-video' }),
       ],
     ),
     pricingNote:
-      'Published Atlas Cloud Grok Imagine Video v1.5 per-second tariff ($0.08 / $0.14 / $0.25 across 480p / 720p / 1080p; R2V capped at 720p).',
+      'Published Atlas Cloud Grok Imagine Video v1.5 per-second tariff ($0.088 / $0.154 / $0.275 across 480p / 720p / 1080p; R2V capped at 720p).',
     sourceNote:
       'Documented Atlas Cloud Grok Imagine Video v1.5 async endpoints. Live execution remains unverified.',
   }),
@@ -1477,22 +1486,22 @@ export const atlasCloudRoutes: Route[] = [
     resolutions: ['480p', '720p', '1080p'],
     durations: dur(1, 15),
     rates: fixedRates('output-second', [
-      ['480p', 20_000],
-      ['720p', 30_000],
-      ['1080p', 140_000],
+      ['480p', 22_000],
+      ['720p', 33_000],
+      ['1080p', 154_000],
     ]),
     publishedPricing: tariff(
-      'Per output second: $0.02 (480p), $0.03 (720p), $0.14 (1080p).',
+      'Per output second: $0.022 (480p), $0.033 (720p), $0.154 (1080p).',
       atlasCloudPricingUrl,
       ['1080p is upscaled from 720p on Grok Imagine Video 1.5 Lite.'],
       fixedRates('output-second', [
-        ['480p', 20_000],
-        ['720p', 30_000],
-        ['1080p', 140_000],
+        ['480p', 22_000],
+        ['720p', 33_000],
+        ['1080p', 154_000],
       ]),
     ),
     pricingNote:
-      'Published Atlas Cloud Grok Imagine Video v1.5 Lite per-second tariff ($0.02 / $0.03 / $0.14 across 480p / 720p / 1080p).',
+      'Published Atlas Cloud Grok Imagine Video v1.5 Lite per-second tariff ($0.022 / $0.033 / $0.154 across 480p / 720p / 1080p).',
     sourceNote:
       'Documented Atlas Cloud Grok Imagine Video v1.5 Lite async endpoints. Live execution remains unverified.',
   }),
@@ -1546,40 +1555,40 @@ export const atlasCloudRoutes: Route[] = [
         resolutions: ['720p'],
         durations: [],
         publishedPricing: tariff(
-          'Video edit (720p cap): $0.08 per input video second ($0.07 edit + $0.01 input video).',
+          'Video edit (720p cap): $0.088 per input video second ($0.077 edit + $0.011 input video).',
           atlasCloudPricingUrl,
           ['Output length matches input clip duration (up to 15s).'],
-          fixedRates('output-second', [['720p', 80_000]], { operation: 'video-edit' }),
+          fixedRates('output-second', [['720p', 88_000]], { operation: 'video-edit' }),
         ),
       },
       'video-extend': {
         resolutions: ['720p'],
         durations: dur(2, 10),
         publishedPricing: tariff(
-          'Video extend (720p cap): $0.07 per output second + $0.01 per input video second.',
+          'Video extend (720p cap): $0.077 per output second + $0.011 per input video second.',
           atlasCloudPricingUrl,
           ['Extension duration supports 2–10 seconds; managed quote reserves input clip fee.'],
-          fixedRates('output-second', [['720p', 70_000]], { operation: 'video-extend' }),
+          fixedRates('output-second', [['720p', 77_000]], { operation: 'video-extend' }),
         ),
       },
     },
     rates: [
-      ...fixedRates('output-second', [['720p', 80_000]], { operation: 'video-edit' }),
-      ...fixedRates('output-second', [['720p', 70_000]], { operation: 'video-extend' }),
+      ...fixedRates('output-second', [['720p', 88_000]], { operation: 'video-edit' }),
+      ...fixedRates('output-second', [['720p', 77_000]], { operation: 'video-extend' }),
     ],
     publishedPricing: tariff(
-      'Video edit $0.08/input-s ($0.07 + $0.01 input); video extend $0.07/output-s + $0.01/input-s (720p cap).',
+      'Video edit $0.088/input-s ($0.077 + $0.011 input); video extend $0.077/output-s + $0.011/input-s (720p cap).',
       atlasCloudPricingUrl,
       [
         'Video-extend supports 2–10s at 720p cap; video-edit preserves input clip duration (up to 15s) at 720p cap.',
       ],
       [
-        ...fixedRates('output-second', [['720p', 80_000]], { operation: 'video-edit' }),
-        ...fixedRates('output-second', [['720p', 70_000]], { operation: 'video-extend' }),
+        ...fixedRates('output-second', [['720p', 88_000]], { operation: 'video-edit' }),
+        ...fixedRates('output-second', [['720p', 77_000]], { operation: 'video-extend' }),
       ],
     ),
     pricingNote:
-      'Published Atlas Cloud Grok Imagine Video Edit/Extend tariff: $0.08/input-s (edit), $0.07/output-s + $0.01/input-s (extend).',
+      'Published Atlas Cloud Grok Imagine Video Edit/Extend tariff: $0.088/input-s (edit), $0.077/output-s + $0.011/input-s (extend).',
     sourceNote:
       'Documented Atlas Cloud Grok Imagine Video async endpoints (edit-video, extend-video). Live execution remains unverified.',
   }),
@@ -2317,41 +2326,41 @@ export const atlasCloudRoutes: Route[] = [
     providerModelName: 'Grok Imagine Image 2.0',
     operations: [...imgOps],
     resolutions: ['1K', '2K'],
-    rates: fixedRates('image', [['1K', 40_000]], { operation: 'text-to-image' }),
+    rates: fixedRates('image', [['1K', 44_000]], { operation: 'text-to-image' }),
     publishedPricing: tariff(
-      'Per image: low $0.04 (1K), $0.06 (2K); medium $0.06 (1K), $0.08 (2K); image-edit adds $0.01 per reference image.',
+      'Per image: low $0.044 (1K), $0.066 (2K); medium $0.066 (1K), $0.088 (2K); image-edit adds $0.011 per reference image.',
       atlasCloudPricingUrl,
       [
-        'Adapter defaults quality to low when omitted ($0.04 1K on /pricing/models; $0.06 2K per Atlas Cloud OpenAPI schema); setting quality="medium", 2K low, or editing with reference images uses bounded managed quotes.',
+        'Adapter defaults quality to low when omitted ($0.044 1K on /pricing/models; $0.066 2K); setting quality="medium", 2K low, or editing with reference images uses bounded managed quotes.',
       ],
       [
-        ...fixedRates('image', [['1K', 40_000]], { operation: 'text-to-image' }),
+        ...fixedRates('image', [['1K', 44_000]], { operation: 'text-to-image' }),
         {
           resolution: '2K',
           unit: 'image',
-          usdMicros: 60_000,
+          usdMicros: 66_000,
           approximate: true,
           operation: 'text-to-image',
-          note: 'Documented in Atlas Cloud Grok Imagine Image 2.0 OpenAPI schema (low/2k $0.06); /pricing/models publishes Low 1K, Medium 1K, and Medium 2K rows.',
+          note: 'Derived +10% above OpenAPI base ($0.066 low/2k); /pricing/models publishes Low 1K ($0.044), Medium 1K ($0.066), and Medium 2K ($0.088) rows.',
         },
         {
           resolution: '1K',
           unit: 'image',
-          usdMicros: 60_000,
+          usdMicros: 66_000,
           quality: 'medium',
           operation: 'text-to-image',
         },
         {
           resolution: '2K',
           unit: 'image',
-          usdMicros: 80_000,
+          usdMicros: 88_000,
           quality: 'medium',
           operation: 'text-to-image',
         },
       ],
     ),
     pricingNote:
-      'Published Atlas Cloud Grok Imagine Image 2.0 tariff: low $0.04/$0.06 (1K/2K), medium $0.06/$0.08 (1K/2K), +$0.01 per edit input image.',
+      'Published Atlas Cloud Grok Imagine Image 2.0 tariff: low $0.044/$0.066 (1K/2K), medium $0.066/$0.088 (1K/2K), +$0.011 per edit input image.',
     sourceNote:
       'Documented Atlas Cloud Grok Imagine Image 2.0 async endpoints. Live execution remains unverified.',
   }),
@@ -2511,21 +2520,21 @@ export const atlasCloudRoutes: Route[] = [
     operations: [...imgOps],
     resolutions: ['1K', '1.5K', '2K'],
     rates: fixedRates('image', [
-      ['1K', 18_000],
-      ['1.5K', 18_000],
-      ['2K', 18_000],
+      ['1K', 19_800],
+      ['1.5K', 19_800],
+      ['2K', 19_800],
     ]),
     publishedPricing: tariff(
-      'Per image: $0.018 across 1K, 1.5K, and 2K (text-to-image and image-edit).',
+      'Per image: $0.0198 across 1K, 1.5K, and 2K (text-to-image and image-edit).',
       atlasCloudPricingUrl,
       ['Flat per-image tariff across supported resolutions.'],
       fixedRates('image', [
-        ['1K', 18_000],
-        ['1.5K', 18_000],
-        ['2K', 18_000],
+        ['1K', 19_800],
+        ['1.5K', 19_800],
+        ['2K', 19_800],
       ]),
     ),
-    pricingNote: 'Published Atlas Cloud Seedream 5.0 Flash flat tariff: $0.018/image.',
+    pricingNote: 'Published Atlas Cloud Seedream 5.0 Flash flat tariff: $0.0198/image.',
     sourceNote:
       'Documented Atlas Cloud Seedream 5.0 Flash async endpoints. Live execution remains unverified.',
   }),
@@ -2697,17 +2706,17 @@ export const atlasCloudRoutes: Route[] = [
         resolution: '',
         operation: 'text-to-speech',
         unit: 'character-1k',
-        usdMicros: 15_000,
-        note: 'Published Atlas Cloud xAI TTS v1 tariff ($0.015 / 1,000 Unicode characters).',
+        usdMicros: 16_500,
+        note: 'Published Atlas Cloud xAI TTS v1 tariff ($0.0165 / 1,000 Unicode characters).',
       },
     ],
     publishedPricing: tariff(
-      'Per 1,000 characters: $0.015.',
+      'Per 1,000 characters: $0.0165.',
       atlasCloudPricingUrl,
       ['Billed proportionally per Unicode code point.'],
-      [{ resolution: '', operation: 'text-to-speech', unit: 'character-1k', usdMicros: 15_000 }],
+      [{ resolution: '', operation: 'text-to-speech', unit: 'character-1k', usdMicros: 16_500 }],
     ),
-    pricingNote: 'Published Atlas Cloud xAI TTS v1 tariff: $0.015 per 1,000 characters.',
+    pricingNote: 'Published Atlas Cloud xAI TTS v1 tariff: $0.0165 per 1,000 characters.',
     sourceNote:
       'Documented Atlas Cloud xAI TTS v1 async audio endpoint. Live execution remains unverified.',
   }),

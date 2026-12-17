@@ -2051,7 +2051,15 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
     )!;
     const gptDiscountOnlyPayload = JSON.stringify({
       models: [
-        { id: 'openai/gpt-image-2.5-flare/text-to-image', discount: 0.65, price_rows: [] },
+        {
+          id: 'openai/gpt-image-2.5-flare/text-to-image',
+          discount: 0.65,
+          price_rows: [
+            { row_id: 'low-1024x1024', billing_unit: '/image', our_price: '0.055822' },
+            { row_id: 'medium-1024x1024', billing_unit: '/image', our_price: '0.086242' },
+            { row_id: 'high-1024x1024', billing_unit: '/image', our_price: '0.188968' },
+          ],
+        },
         { id: 'openai/gpt-image-2.5-flare/edit', discount: 0.65, price_rows: [] },
       ],
     });
@@ -2066,6 +2074,14 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
     });
     expect(gptMissingAudit.summary.errorRoutes).toBe(1);
     expect(gptMissingAudit.summary.verifiedRoutes).toBe(0);
+    expect(gptMissingAudit.findings.filter((f) => f.operation === 'text-to-image')).toEqual([]);
+    expect(gptMissingAudit.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'image-edit',
+        kind: 'parse-error',
+        message: expect.stringMatching(/missing absolute sample price rows/i),
+      }),
+    );
 
     // 18d. Seedance 2.5 audits exact 1080p no-video tariff on I2V and fails closed when R2V token row is missing
     const atlasSeedance25 = catalog.routes.find(
@@ -2444,6 +2460,157 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
         operation: 'image-edit',
         kind: 'parse-error',
         message: expect.stringMatching(/base-0/i),
+      }),
+    );
+
+    // 18i. Additional review-hardening regressions:
+    //  - GPT Image sample rows & inferred discount require billing_unit === 'image'
+    //  - Per-minute duration rows preserve inferred resolution tier (720p) before flat fallback
+    //  - Add-on rows (price_role: 'addon') never overwrite flat character-1k base pricing
+    //  - MiniMax H3 Image base-1/base-2 reject incompatible units (/frame)
+    //  - HTTP 200 empty Atlas catalog reports parse-error (not fetch-error)
+    //  - Seedance 2.x audits runtime atlasCloudSeedanceTokenRateNano(..., true) even if summary matches live
+    const reviewHardeningExtracted = extractAtlasCloudCatalogPricing(
+      JSON.stringify([
+        {
+          id: 'openai/gpt-image-2.5-flare/text-to-image',
+          price_rows: [
+            {
+              row_id: 'low-1024x1024',
+              billing_unit: '/frame',
+              our_price: '0.055822',
+              official_price: '0.08588',
+            },
+          ],
+        },
+        {
+          id: 'test/per-minute-tiered',
+          price_rows: [
+            {
+              row_id: 'output-duration-1',
+              billing_unit: '/minute',
+              our_price: '1.20',
+              quote_defaults: { resolution: '720p' },
+            },
+          ],
+        },
+        {
+          id: 'test/addon-does-not-clobber-base',
+          price_rows: [
+            { row_id: 'base', billing_unit: '/1K characters', our_price: '0.015' },
+            {
+              row_id: 'extra-audio-addon',
+              price_role: 'addon',
+              billing_unit: '/minute',
+              our_price: '0.90',
+            },
+          ],
+        },
+        {
+          id: 'minimax/h3-image/edit',
+          price_rows: [
+            { row_id: 'base-0', billing_unit: '/pic', our_price: '0.023922' },
+            { row_id: 'base-1', billing_unit: '/frame', our_price: '0.003348' },
+            { row_id: 'base-2', billing_unit: '/frame', our_price: '0.004545' },
+          ],
+        },
+      ]),
+    );
+    expect(
+      reviewHardeningExtracted.get('openai/gpt-image-2.5-flare/text-to-image')
+        ?.gptImageSampleRowsMicros,
+    ).toEqual({});
+    expect(
+      reviewHardeningExtracted.get('openai/gpt-image-2.5-flare/text-to-image')?.discount,
+    ).toBeNull();
+    expect(
+      reviewHardeningExtracted.get('test/per-minute-tiered')?.resolutionRatesMicros['720p'],
+    ).toBe(20_000);
+    expect(reviewHardeningExtracted.get('test/per-minute-tiered')?.resolutionUnits['720p']).toBe(
+      'output-second',
+    );
+    expect(reviewHardeningExtracted.get('test/addon-does-not-clobber-base')?.flatPriceUnit).toBe(
+      'character-1k',
+    );
+    expect(reviewHardeningExtracted.get('test/addon-does-not-clobber-base')?.flatPriceMicros).toBe(
+      15_000,
+    );
+    expect(reviewHardeningExtracted.get('minimax/h3-image/edit')?.extraMpMicros).toBeNull();
+    expect(reviewHardeningExtracted.get('minimax/h3-image/edit')?.extraRefMicros).toBeNull();
+
+    const emptyCatalogAudit = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [atlasXaiTts] },
+      providers: ['atlascloud'],
+      fetchImpl: async () =>
+        new Response('<html><body>no models here</body></html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        }),
+    });
+    expect(emptyCatalogAudit.findings).toContainEqual(
+      expect.objectContaining({
+        kind: 'parse-error',
+        message: expect.stringMatching(/zero parsed models/i),
+      }),
+    );
+
+    const driftedWithVideoSummaryRoute = {
+      ...atlasSeedance25,
+      publishedPricing: {
+        ...atlasSeedance25.publishedPricing!,
+        summary: atlasSeedance25.publishedPricing!.summary.replace(
+          /\$[0-9.]+\/1M\s+with\s+reference\s+video/i,
+          '$8.50/1M with reference video',
+        ),
+      },
+    };
+    const driftedWithVideoPayload = JSON.stringify({
+      models: [
+        {
+          id: 'bytedance/seedance-2.5/text-to-video',
+          price_rows: [
+            { row_id: '480p', billing_unit: '/s (estimated)', our_price: '0.1309800375' },
+            { row_id: '720p', billing_unit: '/s (estimated)', our_price: '0.2816775' },
+            { row_id: '1080p', billing_unit: '/s (estimated)', our_price: '0.6971518125' },
+          ],
+        },
+        {
+          id: 'bytedance/seedance-2.5/image-to-video',
+          price_rows: [
+            { row_id: '480p', billing_unit: '/s (estimated)', our_price: '0.1309800375' },
+            { row_id: '720p', billing_unit: '/s (estimated)', our_price: '0.2816775' },
+            { row_id: '1080p', billing_unit: '/s (estimated)', our_price: '0.6971518125' },
+          ],
+        },
+        {
+          id: 'bytedance/seedance-2.5/reference-to-video',
+          price_rows: [
+            { row_id: '480p', billing_unit: '/s (estimated)', our_price: '0.1309800375' },
+            { row_id: '720p', billing_unit: '/s (estimated)', our_price: '0.2816775' },
+            { row_id: '1080p', billing_unit: '/s (estimated)', our_price: '0.6971518125' },
+            {
+              row_id: 'video-tokens-with-video',
+              billing_unit: '/1M video tokens',
+              our_price: '8.50',
+            },
+          ],
+        },
+      ],
+    });
+    const seedanceRuntimeWithVideoAudit = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [driftedWithVideoSummaryRoute] },
+      providers: ['atlascloud'],
+      fetchImpl: async () =>
+        new Response(
+          `<script>self.__next_f.push([1,${JSON.stringify(driftedWithVideoPayload)}])</script>`,
+          { status: 200, headers: { 'content-type': 'text/html' } },
+        ),
+    });
+    expect(seedanceRuntimeWithVideoAudit.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'reference-to-video',
+        kind: 'token-rate-drift',
+        tier: '720p video-tokens-with-video',
       }),
     );
   });

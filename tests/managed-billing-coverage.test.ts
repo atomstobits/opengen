@@ -455,6 +455,12 @@ describe('managed billing platform invariant across all executable routes, REST,
           const hasVideoMediaInput =
             Boolean(parsed.input.sourceVideo) ||
             (parsed.input.references ?? []).some((ref) => ref.type === 'video');
+          const atlasSeedanceTokenOnlyFallback =
+            route.adapter === 'atlascloud' &&
+            route.modelId.startsWith('bytedance/seedance-2.') &&
+            (typeof parsed.input.duration !== 'number' ||
+              operation === 'video-edit' ||
+              Boolean(parsed.input.draftJobId));
           const needsMeasuredSettlement =
             route.modelId === 'bytedance/seed-audio-1.5' ||
             (route.adapter === 'atlascloud' &&
@@ -469,7 +475,12 @@ describe('managed billing platform invariant across all executable routes, REST,
                   ].includes(operation)) ||
                 (billsInputVideoSecondsOnAtlas.has(route.modelId) && hasVideoMediaInput) ||
                 (route.modelId === 'xai/grok-imagine-video' && operation === 'video-extend')));
-          if (needsMeasuredSettlement) {
+          if (atlasSeedanceTokenOnlyFallback) {
+            expect(
+              listedPriceFallbackQuote(route, parsed, deployment),
+              `${route.id} (${operation}, ${resolution}) must fail closed without completion_tokens`,
+            ).toBeNull();
+          } else if (needsMeasuredSettlement) {
             expect(
               listedPriceFallbackQuote(route, parsed, deployment),
               `${route.id} (${operation}, ${resolution}) must fail closed without measured media at settlement`,

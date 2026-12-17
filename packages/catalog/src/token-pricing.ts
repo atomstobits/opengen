@@ -776,8 +776,6 @@ const ATLAS_GPT_IMAGE_TIER_SIZES: Record<string, Record<string, string>> = {
     '3:4': '768x1024',
     '2:3': '1024x1536',
     '3:2': '1536x1024',
-    '16:9': '1536x1024',
-    '9:16': '1024x1536',
   },
   '2K': {
     '1:1': '2048x2048',
@@ -786,8 +784,6 @@ const ATLAS_GPT_IMAGE_TIER_SIZES: Record<string, Record<string, string>> = {
     '4:3': '2880x2160',
     '3:4': '2160x2880',
     '21:9': '2560x1088',
-    '3:2': '2048x1152',
-    '2:3': '1152x2048',
   },
   '4K': {
     '16:9': '3840x2160',
@@ -878,7 +874,7 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
       tier = '4K';
     } else if (resolvedAtlasSize.width !== null && resolvedAtlasSize.height !== null) {
       // Derive the token tier from every resolved Atlas Cloud output dimension so shorthand
-      // requests (e.g. 1K 16:9 -> 1536x1024 = 2K, 2K 4:3 -> 2880x2160 = 4K) match explicit size.
+      // requests (e.g. 1K 3:2 -> 1536x1024 = 2K, 2K 4:3 -> 2880x2160 = 4K) match explicit size.
       const area = resolvedAtlasSize.width * resolvedAtlasSize.height;
       tier = area <= 1_048_576 ? '1K' : area <= 4_194_304 ? '2K' : '4K';
     }
@@ -917,7 +913,7 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
   const outputTokens = count * perImageOutputTokens;
   const falTextOutNano = isFal ? BigInt(FAL_GPT_TEXT_OUTPUT_TOKEN_CEILING) * 10_000n : 0n;
   const atlasReasoningNano =
-    isAtlasCloud && route.modelId !== 'openai/gpt-image-2' ? 8_192n * 6_500n : 0n;
+    isAtlasCloud && route.modelId !== 'openai/gpt-image-2' ? BigInt(count) * 8_192n * 6_500n : 0n;
   // Standard rates per 1M tokens:
   // Direct/fal: $5 text input, $8 image input, $30 image output (+ $10 text out on fal).
   // Pika 2.5: $4.75 text input, $7.60 image input, $28.50 image output.
@@ -979,7 +975,8 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
   const normalNanoUsd =
     BigInt(normalPromptTokens) * textInNano +
     BigInt(normalInputImageTokens) * imageInNano +
-    BigInt(normalOutputTokens) * imageOutNano;
+    BigInt(normalOutputTokens) * imageOutNano +
+    atlasReasoningNano;
   let normalMicros = nanoToMicrosCeil(normalNanoUsd);
   if (normalMicros === null) return null;
   if (isFal) {
@@ -1011,7 +1008,7 @@ function openAIBoundedQuote(route: Route, input: GenerateInput): BoundedTokenEst
           : `Token-billed ${input.operation} ($5/1M text input, $8/1M image input, $30/1M image output${isFal ? ', $10/1M text output' : ''}).`,
     },
     notices: [
-      `Estimated token cost (~${normalPromptTokens} prompt${normalInputImageTokens > 0 ? ` + ~${normalInputImageTokens} image-input` : ''} + ~${normalOutputTokens} ${tier} ${quality} image-output tokens at standard ${isAtlasCloud ? 'Atlas Cloud GPT Image' : isPika ? 'Pika GPT Image' : isFal ? 'fal GPT Image' : 'OpenAI'} token rates); settled against ${isAtlasCloud ? 'agreed published/bounded tariff' : isPika ? 'authoritative Pika billing.charge_micro_usd' : 'exact reported usage'} on completion.`,
+      `Estimated token cost (~${normalPromptTokens} prompt${normalInputImageTokens > 0 ? ` + ~${normalInputImageTokens} image-input` : ''} + ~${normalOutputTokens} ${tier} ${quality} image-output${atlasReasoningNano > 0n ? ` + ${count * 8_192} reasoning/text-output ($6.50/1M)` : ''} tokens at standard ${isAtlasCloud ? 'Atlas Cloud GPT Image' : isPika ? 'Pika GPT Image' : isFal ? 'fal GPT Image' : 'OpenAI'} token rates); settled against ${isAtlasCloud ? 'agreed published/bounded tariff' : isPika ? 'authoritative Pika billing.charge_micro_usd' : 'exact reported usage'} on completion.`,
     ],
   };
 }

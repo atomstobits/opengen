@@ -1739,16 +1739,23 @@ export class Engine {
             outputs: result.outputs,
             output_evidence: result.outputEvidence,
           };
+          const recoveryMeta = { transientReadFailed: false };
           const settled = await this.trySettleVerifiedDeliveryListedPrice(
             client,
             rowWithRecoveredDelivery,
             result.deliveryStatus,
             row.billing_poll_pending || deferredBilling !== 'disabled',
+            recoveryMeta,
           );
+          const isSeedAudioRetryable =
+            row.route_snapshot.modelId === 'bytedance/seed-audio-1.5' &&
+            recoveryMeta.transientReadFailed;
           if (
             !settled &&
             !row.billing_poll_pending &&
-            (!row.fee_admission || row.route_snapshot.modelId === 'kling/kling-4.5-preview') &&
+            (!row.fee_admission ||
+              row.route_snapshot.modelId === 'kling/kling-4.5-preview' ||
+              isSeedAudioRetryable) &&
             (row.input.billing ?? 'managed') === 'managed' &&
             deferredBilling === 'disabled' &&
             row.upstream_id &&
@@ -2598,7 +2605,11 @@ export class Engine {
     queryable: Pick<PoolClient, 'query'>,
     row: Pick<JobRow, 'id' | 'workspace_id' | 'outputs' | 'output_evidence'>,
     options: { useSavepoint?: boolean } = {},
-  ): Promise<{ dimensions?: { width: number; height: number }; durationSeconds?: number }> {
+  ): Promise<{
+    dimensions?: { width: number; height: number };
+    durationSeconds?: number;
+    readFailed?: boolean;
+  }> {
     let dimensions: { width: number; height: number } | undefined;
     let durationSeconds: number | undefined;
     const recordDims = (w: unknown, h: unknown) => {
@@ -2640,6 +2651,7 @@ export class Engine {
 
     let receiptStorageKey: string | undefined;
     let receiptMediaType: string | undefined;
+    let readFailed = false;
     if (!dimensions || !durationSeconds) {
       try {
         if (options.useSavepoint) await queryable.query('SAVEPOINT delivered_video_hints');
@@ -2679,6 +2691,7 @@ export class Engine {
           recordDuration(container?.durationSeconds);
         }
       } catch {
+        readFailed = true;
         if (options.useSavepoint) {
           await queryable.query('ROLLBACK TO SAVEPOINT delivered_video_hints').catch(() => {});
           await queryable.query('RELEASE SAVEPOINT delivered_video_hints').catch(() => {});
@@ -2689,7 +2702,11 @@ export class Engine {
     if ((!dimensions || !durationSeconds) && this.storage) {
       const storageKey = row.outputs?.[0]?.storageKey ?? receiptStorageKey;
       const mediaType = row.outputs?.[0]?.mediaType ?? receiptMediaType;
-      if (storageKey && (mediaType?.startsWith('video/') || mediaType?.startsWith('audio/'))) {
+      if (
+        storageKey &&
+        ((mediaType?.startsWith('video/') && (!dimensions || !durationSeconds)) ||
+          (mediaType?.startsWith('audio/') && !durationSeconds))
+      ) {
         try {
           const obj = await this.storage.readOwnedOutput(row.id, storageKey);
           if (mediaType.startsWith('video/')) {
@@ -2712,7 +2729,8 @@ export class Engine {
             if (probedDur !== null) durationSeconds = probedDur;
           }
         } catch {
-          // Leave hints partial when storage bytes are unavailable.
+          // Leave hints partial when storage bytes are unavailable and flag transient read failure.
+          readFailed = true;
         }
       }
     }
@@ -2720,6 +2738,7 @@ export class Engine {
     return {
       ...(dimensions ? { dimensions } : {}),
       ...(durationSeconds !== undefined ? { durationSeconds } : {}),
+      ...(readFailed ? { readFailed: true } : {}),
     };
   }
 
@@ -5040,6 +5059,7 @@ export class Engine {
     row: JobRow,
     deliveryStatus: string | undefined,
     hasBillingPollPending: boolean,
+    outMeta?: { transientReadFailed: boolean },
   ): Promise<boolean> {
     if (
       row.settled_micros !== null ||
@@ -5120,6 +5140,9 @@ export class Engine {
         const deliveredHints = await this.resolveDeliveredVideoHints(client, row, {
           useSavepoint: true,
         });
+        if (deliveredHints.readFailed && deliveredHints.durationSeconds === undefined && outMeta) {
+          outMeta.transientReadFailed = true;
+        }
         if (deliveredHints.dimensions || deliveredHints.durationSeconds !== undefined) {
           fallbackInputMedia = {
             ...fallbackInputMedia,
@@ -5689,11 +5712,13 @@ export class Engine {
             isOpaqueBillingRoute(row.route_snapshot) &&
             deferredBilling === 'disabled'
           ) {
+            const feeRetryMeta = { transientReadFailed: false };
             const settled = await this.trySettleVerifiedDeliveryListedPrice(
               client,
               row,
               row.delivery_status,
               false,
+              feeRetryMeta,
             );
             const keepRetry =
               !settled &&
@@ -5701,7 +5726,9 @@ export class Engine {
               ((row.route_snapshot.adapter === 'runway' &&
                 (row.route_snapshot.upstreamModelId === 'seedance2_5' ||
                   row.route_snapshot.upstreamModelId === 'seedance2_5_flash')) ||
-                row.route_snapshot.modelId === 'kling/kling-4.5-preview') &&
+                row.route_snapshot.modelId === 'kling/kling-4.5-preview' ||
+                (row.route_snapshot.modelId === 'bytedance/seed-audio-1.5' &&
+                  feeRetryMeta.transientReadFailed)) &&
               !(await this.commercialHooks?.agedCostRelief?.hasRelief(
                 client,
                 row.workspace_id,
@@ -5793,11 +5820,13 @@ export class Engine {
           !result.retryAfterMs
         ) {
           if (deferredBilling === 'disabled') {
+            const nonFeeRetryMeta = { transientReadFailed: false };
             const settled = await this.trySettleVerifiedDeliveryListedPrice(
               client,
               row,
               row.delivery_status,
               false,
+              nonFeeRetryMeta,
             );
             const keepRetry =
               !settled &&
@@ -5805,7 +5834,9 @@ export class Engine {
               ((row.route_snapshot.adapter === 'runway' &&
                 (row.route_snapshot.upstreamModelId === 'seedance2_5' ||
                   row.route_snapshot.upstreamModelId === 'seedance2_5_flash')) ||
-                row.route_snapshot.modelId === 'kling/kling-4.5-preview') &&
+                row.route_snapshot.modelId === 'kling/kling-4.5-preview' ||
+                (row.route_snapshot.modelId === 'bytedance/seed-audio-1.5' &&
+                  nonFeeRetryMeta.transientReadFailed)) &&
               !(await this.commercialHooks?.agedCostRelief?.hasRelief(
                 client,
                 row.workspace_id,
@@ -5922,6 +5953,7 @@ export class Engine {
         : row;
       let feeSettled = false;
       let settledByFallback = false;
+      const terminalFallbackMeta = { transientReadFailed: false };
       if (row.fee_admission && isTerminal) {
         feeSettled = await this.settleFeeObservation(
           client,
@@ -5942,6 +5974,7 @@ export class Engine {
             rowWithDelivery,
             delivery?.deliveryStatus,
             Boolean(result.retryAfterMs) || deferredBilling !== 'disabled',
+            terminalFallbackMeta,
           );
         }
       } else if (row.input.billing === 'byok' && isTerminal) {
@@ -5988,6 +6021,7 @@ export class Engine {
           rowWithDelivery,
           delivery?.deliveryStatus,
           Boolean(result.retryAfterMs) || deferredBilling !== 'disabled',
+          terminalFallbackMeta,
         );
       }
       const needsKling45UnmeasuredRetry = Boolean(
@@ -5997,7 +6031,9 @@ export class Engine {
         (row.input.billing ?? 'managed') === 'managed' &&
         (result.billedCostMicros === undefined || result.billedCostMicros === null) &&
         delivery?.deliveryStatus === 'available' &&
-        row.route_snapshot.modelId === 'kling/kling-4.5-preview' &&
+        (row.route_snapshot.modelId === 'kling/kling-4.5-preview' ||
+          (row.route_snapshot.modelId === 'bytedance/seed-audio-1.5' &&
+            terminalFallbackMeta.transientReadFailed)) &&
         row.upstream_id &&
         !(await this.commercialHooks?.agedCostRelief?.hasRelief(client, row.workspace_id, row.id)),
       );

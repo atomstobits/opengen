@@ -1269,16 +1269,27 @@ function resolveSeedreamSize(
     const baseSide = tier === '1K' ? 1024 : tier === '4K' ? 4096 : 2048;
     const ratioMap: Record<string, [number, number]> = {
       '1:1': [baseSide, baseSide],
-      '16:9': tier === '1K' ? [1280, 720] : tier === '4K' ? [4096, 2304] : [2560, 1440],
-      '9:16': tier === '1K' ? [720, 1280] : tier === '4K' ? [2304, 4096] : [1440, 2560],
-      '4:3': tier === '1K' ? [1152, 864] : tier === '4K' ? [4096, 3072] : [2304, 1728],
-      '3:4': tier === '1K' ? [864, 1152] : tier === '4K' ? [3072, 4096] : [1728, 2304],
-      '3:2': tier === '1K' ? [1248, 832] : tier === '4K' ? [3840, 2560] : [2496, 1664],
-      '2:3': tier === '1K' ? [832, 1248] : tier === '4K' ? [2560, 3840] : [1664, 2496],
+      '16:9': tier === '1K' ? [1920, 1080] : tier === '4K' ? [4096, 2304] : [2560, 1440],
+      '9:16': tier === '1K' ? [1080, 1920] : tier === '4K' ? [2304, 4096] : [1440, 2560],
+      '4:3': tier === '1K' ? [1376, 1032] : tier === '4K' ? [4096, 3072] : [2304, 1728],
+      '3:4': tier === '1K' ? [1032, 1376] : tier === '4K' ? [3072, 4096] : [1728, 2304],
+      '3:2': tier === '1K' ? [1536, 1024] : tier === '4K' ? [3840, 2560] : [2496, 1664],
+      '2:3': tier === '1K' ? [1024, 1536] : tier === '4K' ? [2560, 3840] : [1664, 2496],
     };
     const dims = ratioMap[ratio];
     if (!dims) {
       return { ok: false, error: `Unsupported Seedream 4.0 aspectRatio ${ratio}.` };
+    }
+    if (
+      dims[0] < allowFreeRange.min ||
+      dims[1] < allowFreeRange.min ||
+      dims[0] > allowFreeRange.max ||
+      dims[1] > allowFreeRange.max
+    ) {
+      return {
+        ok: false,
+        error: `Atlas Cloud Seedream size must be between ${allowFreeRange.min} and ${allowFreeRange.max} on each side.`,
+      };
     }
     return { ok: true, size: `${dims[0]}*${dims[1]}` };
   }
@@ -1560,6 +1571,9 @@ export function buildAtlasCloudPayload(
     const allVideos = srcVid ? [srcVid, ...refVideos] : refVideos;
     if ((op === 'video-edit' || op === 'video-extend') && !srcVid) {
       return fail(`Atlas Cloud Seedance 2.5 ${op} requires sourceVideo.`);
+    }
+    if ((op === 'video-edit' || op === 'video-extend') && refVideos.length > 0) {
+      return fail(`Atlas Cloud Seedance 2.5 ${op} accepts exactly one video, the sourceVideo.`);
     }
     if (
       op === 'reference-to-video' &&

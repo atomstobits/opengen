@@ -2352,6 +2352,21 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
       });
     }
     if (
+      route.modelId.startsWith('openai/gpt-image-') &&
+      !args.size &&
+      (args.resolution ?? '1K').toUpperCase() === '1K' &&
+      (args.aspectRatio === '16:9' || args.aspectRatio === '9:16')
+    ) {
+      issues.push({
+        code: 'incompatible_combination',
+        field: 'input.aspectRatio',
+        message:
+          'Atlas Cloud GPT Image has no 1K 16:9/9:16 preset; use 2K (2048x1152 / 1152x2048), 4K (3840x2160 / 2160x3840), or an explicit size.',
+        limit: '1:1,4:3,3:4',
+        received: args.aspectRatio,
+      });
+    }
+    if (
       args.mask !== undefined &&
       (route.modelId === 'openai/gpt-image-2' ||
         (route.deploymentId === 'atlascloud-developer-undisclosed' &&

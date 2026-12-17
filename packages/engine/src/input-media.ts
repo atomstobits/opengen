@@ -1019,17 +1019,32 @@ function inspectWavDurationSeconds(bytes: Buffer): number | null {
     if (dataEnd > riffEnd) return null;
     if (chunkId === 'fmt ') {
       if (chunkSize < 16) return null;
+      const audioFormat = bytes.readUInt16LE(dataStart);
+      if (audioFormat !== 1 && audioFormat !== 3) return null;
       const numChannels = bytes.readUInt16LE(dataStart + 2);
       const sampleRate = bytes.readUInt32LE(dataStart + 4);
       const avgByteRate = bytes.readUInt32LE(dataStart + 8);
-      if (numChannels <= 0 || sampleRate <= 0 || avgByteRate <= 0) return null;
+      const blockAlign = bytes.readUInt16LE(dataStart + 12);
+      const bitsPerSample = bytes.readUInt16LE(dataStart + 14);
+      if (
+        numChannels <= 0 ||
+        sampleRate <= 0 ||
+        avgByteRate <= 0 ||
+        bitsPerSample <= 0 ||
+        bitsPerSample % 8 !== 0
+      ) {
+        return null;
+      }
+      const expectedBlockAlign = numChannels * (bitsPerSample / 8);
+      const expectedByteRate = sampleRate * expectedBlockAlign;
+      if (blockAlign !== expectedBlockAlign || avgByteRate !== expectedByteRate) return null;
       byteRate = avgByteRate;
     } else if (chunkId === 'data') {
       dataBytes += chunkSize;
     }
     offset = dataEnd + (chunkSize & 1);
   }
-  if (offset < riffEnd) return null;
+  if (offset !== riffEnd) return null;
   if (byteRate <= 0 || dataBytes <= 0) return null;
   const seconds = dataBytes / byteRate;
   return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
@@ -1065,26 +1080,28 @@ function inspectMp3DurationSeconds(bytes: Buffer): number | null {
     offset = 10 + tagSize + (flags & 0x10 ? 10 : 0);
     if (offset >= end) return null;
   }
-  // Exclude optional trailing ID3v1 tag
+  // Exclude optional trailing ID3v1 tag (128 bytes)
   if (end - offset >= 128 && bytes.toString('ascii', end - 128, end - 125) === 'TAG') {
     end -= 128;
+  }
+  // Exclude optional trailing APEv2 tag (footer at end-32, optional 32-byte header)
+  if (end - offset >= 32 && bytes.toString('ascii', end - 32, end - 24) === 'APETAGEX') {
+    const apeSize = bytes.readUInt32LE(end - 20);
+    const apeFlags = bytes.readUInt32LE(end - 12);
+    const hasHeader = (apeFlags & 0x80000000) !== 0;
+    const totalApeBytes = apeSize + (hasHeader ? 32 : 0);
+    if (totalApeBytes >= 32 && totalApeBytes <= end - offset) {
+      end -= totalApeBytes;
+    }
   }
   let totalSeconds = 0;
   let frameCount = 0;
   while (offset + 4 <= end) {
     if (frameCount > 200_000) return null;
-    if (
-      frameCount > 0 &&
-      ((offset + 3 <= end && bytes.toString('ascii', offset, offset + 3) === 'TAG') ||
-        (offset + 8 <= end && bytes.toString('ascii', offset, offset + 8) === 'APETAGEX'))
-    ) {
-      break;
-    }
     const b0 = bytes[offset]!;
     const b1 = bytes[offset + 1]!;
     const b2 = bytes[offset + 2]!;
     if (b0 !== 0xff || (b1 & 0xe0) !== 0xe0) {
-      if (frameCount > 0) return null;
       return null;
     }
     const versionBits = (b1 >> 3) & 0x03;
@@ -1106,14 +1123,16 @@ function inspectMp3DurationSeconds(bytes: Buffer): number | null {
       layerBits === 3 ? 384 : layerBits === 2 ? 1_152 : versionBits === 3 ? 1_152 : 576;
     const frameLength =
       layerBits === 3
-        ? Math.floor(((12 * bitrate) / sampleRate + padding) * 4)
+        ? (Math.floor((12 * bitrate) / sampleRate) + padding) * 4
         : Math.floor(((samplesPerFrame / 8) * bitrate) / sampleRate) + padding;
     if (frameLength < 4 || offset + frameLength > end) return null;
     totalSeconds += samplesPerFrame / sampleRate;
     frameCount += 1;
     offset += frameLength;
   }
-  if (frameCount < 1 || !Number.isFinite(totalSeconds) || totalSeconds <= 0) return null;
+  if (offset !== end || frameCount < 1 || !Number.isFinite(totalSeconds) || totalSeconds <= 0) {
+    return null;
+  }
   return totalSeconds;
 }
 
