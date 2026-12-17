@@ -709,7 +709,7 @@ export function HomeOverview() {
         createElement(
           'p',
           null,
-          'For each exact model variant, OpenGen compares documented provider routes across official direct APIs (BytePlus, Google Gemini, OpenAI, Black Forest Labs / BFL, Alibaba Cloud, MiniMax, Kling AI, xAI, and ElevenLabs) alongside multi-model hosts and aggregators (fal, Replicate, Runway, Pika, and Atlas Cloud) using source-linked published pricing, regional endpoint and privacy disclosures, and observed latency and reliability metrics where measured. Unknown pricing, latency, and success rates remain unknown.',
+          'For each exact model variant, OpenGen compares documented provider routes across official direct APIs (BytePlus, Google Gemini, OpenAI, Black Forest Labs / BFL, Alibaba Cloud, MiniMax, Kling AI, xAI, ElevenLabs, and Meta) alongside multi-model hosts and aggregators (fal, Replicate, Runway, Pika, and Atlas Cloud) using source-linked published pricing, regional endpoint and privacy disclosures, and observed latency and reliability metrics where measured. Unknown pricing, latency, and success rates remain unknown.',
         ),
       ),
       createElement(

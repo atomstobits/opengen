@@ -534,6 +534,25 @@ function routeSupportsDraft(route: Route, modelId: string, draft: GenerateInput)
       return false;
     }
   }
+  if (
+    modelId === 'meta/muse-video-2' &&
+    route.adapter === 'fal' &&
+    ((args.prompt ?? '').length > (draft.operation === 'image-to-video' ? 9_964 : 10_000) ||
+      ((draft.operation === 'reference-to-video' || draft.operation === 'video-extend') &&
+        (args.references ?? []).some((ref) => ref.type === 'video')))
+  ) {
+    return false;
+  }
+  if (
+    modelId === 'meta/muse-video-2' &&
+    route.adapter === 'meta' &&
+    args.aspectRatio === 'source' &&
+    (draft.operation === 'image-to-video' ||
+      ((draft.operation === 'video-edit' || draft.operation === 'video-extend') &&
+        (args.references ?? []).some((ref) => ref.type === 'video')))
+  ) {
+    return false;
+  }
   return true;
 }
 

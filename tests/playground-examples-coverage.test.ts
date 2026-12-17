@@ -80,9 +80,9 @@ function primaryOperationForModel(modelId: string): Operation {
   return 'text-to-image';
 }
 
-describe('74-model starter examples coverage & asset verification', () => {
-  it('covers 100% of all 74 catalog models via getPlaygroundExample', () => {
-    expect(catalog.models).toHaveLength(74);
+describe('75-model starter examples coverage & asset verification', () => {
+  it('covers 100% of all 75 catalog models via getPlaygroundExample', () => {
+    expect(catalog.models).toHaveLength(75);
     for (const model of catalog.models) {
       const op = primaryOperationForModel(model.id);
       const example = getPlaygroundExample(model.id, op);
@@ -110,6 +110,10 @@ describe('74-model starter examples coverage & asset verification', () => {
     expect(kling45T2v?.result?.src).toBe('/playground-examples/kling-4-5-preview-bridge.mp4');
     expect(kling45T2v?.badgeLabel).toBe('Verified preview');
     expect(kling45T2v?.input.duration).toBe(3);
+    const museVideo2T2v = getPlaygroundExample('meta/muse-video-2', 'text-to-video');
+    expect(museVideo2T2v?.result?.src).toBe('/playground-examples/muse-video-2-diner.mp4');
+    expect(museVideo2T2v?.badgeLabel).toBe('Verified preview');
+    expect(museVideo2T2v?.input.duration).toBe(4);
   });
 
   it('passes parseGenerationRequest for every starter entry in playgroundExamples', () => {

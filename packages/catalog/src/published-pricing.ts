@@ -40,6 +40,8 @@ const nanoBanana3CheckedAt = pricingAuditDate;
 const ttsCatalogCheckedAt = pricingAuditDate;
 const seedAudioCheckedAt = pricingAuditDate;
 const elevenLabsCheckedAt = pricingAuditDate;
+const museVideoCheckedAt = '2026-12-16';
+const metaPricingUrl = 'https://dev.meta.ai/docs/pricing-rate-limits';
 const outputRates = (unit: Rate['unit'], amounts: [string, number][], note?: string): Rate[] =>
   amounts.map(([resolution, usdMicros]) => ({
     resolution,
@@ -1706,6 +1708,27 @@ const published: Record<string, PublishedPricing> = {
       ['720p', 100_000],
       ['1080p', 200_000],
     ]),
+  ),
+  'meta-undisclosed|meta/muse-video-2': tariff(
+    'Output video: $0.08 / second at 720p (+$0.08 / second of input video on edits, continuations, or video references).',
+    metaPricingUrl,
+    [
+      'Muse Video 2 (muse-video-2.0) bills $0.08 per generated output second at 720p (4–30s); native audio, reference images (up to 20), and reference audio clips (up to 5) are included at no extra cost.',
+      'Requests sending input video (reference_videos or previous_video; each clip >= 4s, all input videos <= 30s total) are also billed $0.08 per second of input video processed.',
+      'Meta Model API runs in Standard mode only (API content is not used for training); Muse Video 2 is excluded from Zero Data Retention (ZDR) and keeps finished videos for 30 days.',
+    ],
+    museVideoCheckedAt,
+    outputRates('output-second', [['720p', 80_000]]),
+  ),
+  'fal-undisclosed|meta/muse-video-2': tariff(
+    'Output video: $0.08 / second at 720p (+$0.08 / second of input video on video-to-video and continue-video).',
+    'https://fal.ai/models/meta/muse-video-2/text-to-video',
+    [
+      'Text-to-video, image-to-video, and reference-to-video bill $0.08 per generated second at 720p (4–30s); native audio, reference images (up to 20), and reference audio clips (up to 5) incur no additional charge.',
+      'Video-to-video (video-edit) and continue-video (video-extend) also bill $0.08 per second of input video processed (up to 30s total), reserved conservatively under managed billing and settled against fal billing events when configured.',
+    ],
+    museVideoCheckedAt,
+    outputRates('output-second', [['720p', 80_000]]),
   ),
   'fal-undisclosed|alibaba/happy-horse-1.1': tariff(
     'Output video: $0.14 / second at 720p; $0.18 at 1080p.',

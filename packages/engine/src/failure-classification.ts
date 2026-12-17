@@ -234,6 +234,7 @@ function mapParamToField(rawParam: string): string | undefined {
   if (
     normalized === 'source_video' ||
     normalized === 'sourcevideo' ||
+    normalized === 'previous_video' ||
     normalized === 'video_url' ||
     normalized === 'video' ||
     normalized === 'start_video'
@@ -288,7 +289,7 @@ const OUTPUT_MODERATION_RE =
   /(?:output[_\s-]?(?:video|image|audio|content)?[_\s-]?(?:sensitive|moderated|blocked|filtered)|safety\.output|content[_\s-]?moderated|nsfw[_\s-]?output|has_nsfw_concepts)/i;
 
 const POLICY_CODE_RE =
-  /(?:content_policy|policy_violation|moderation|safety|nsfw|sensitive_?content|sensitivecontent|datainspection|contentinspection|prohibited_content|blocklist|jailbreak|flagged|harmful|risk_control|image_safety|e005)/i;
+  /(?:content_policy|policy_violation|user_blocked|moderation|safety|nsfw|sensitive_?content|sensitivecontent|datainspection|contentinspection|prohibited_content|blocklist|jailbreak|flagged|harmful|risk_control|image_safety|e005)/i;
 
 const POLICY_MESSAGE_RE =
   /(?:content\s*policy|policy\s*violation|safety\s*(?:system|checker|filter|policy|violation)|nsfw|moderated|sensitive\s*(?:content|information|text|image|video|audio)|violat(?:es|ed|ing)\s+(?:our\s+)?(?:usage|content|safety)\s*polic|prohibited\s*content|risk\s*control|data\s*inspection\s*failed|blocked\s*by\s*(?:safety|moderation|policy)|inappropriate\s*content)/i;

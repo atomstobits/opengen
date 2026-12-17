@@ -284,6 +284,58 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       notes: 'HappyHorse 1.1 starter preset with native 1080p audio-visual atmosphere.',
     },
+    'meta/muse-video-2:text-to-video': {
+      title: 'Late-night roadside diner dialogue in one continuous take',
+      settings: '720p · 4 seconds · 16:9 · Native audio',
+      input: {
+        prompt:
+          'Rain beads on the neon-lit glass of a quiet roadside diner at midnight. A slow 35mm dolly-in frames a tired chef sliding a ceramic mug across the chrome counter, looking up and saying: "Fresh pot just finished." Soft rain outside and the clink of porcelain.',
+        resolution: '720p',
+        duration: 4,
+        aspectRatio: '16:9',
+        audio: true,
+        count: 1,
+      },
+      result: {
+        src: '/playground-examples/muse-video-2-diner.mp4',
+        description:
+          'Verified Meta Muse Video 2 720p 4-second native-audio video of a late-night roadside diner scene with synchronized dialogue and rain ambience',
+        kind: 'video',
+      },
+      badgeLabel: 'Verified preview',
+      notes:
+        'Verified OpenGen preview generated via meta-undisclosed/meta-muse-video-2 (2026-12-16) at 720p (4s, 16:9, native synchronized audio).',
+    },
+    'meta/muse-video-2:video-edit': {
+      title: 'Restyle source clip into crisp twilight snowfall',
+      settings: '720p · 5 seconds · Source aspect ratio · Native audio',
+      input: {
+        prompt:
+          'Restyle @Video1 into a snowy winter twilight with warm tungsten streetlamps reflecting off fresh snow, keeping the original camera motion and subject timing. Do not continue the clip.',
+        resolution: '720p',
+        duration: 5,
+        aspectRatio: 'source',
+        audio: true,
+        count: 1,
+      },
+      notes:
+        'Original OpenGen starter preset for Muse Video 2 video-edit (reference @Video1; bills output + input video seconds at $0.08/s). Attach a 24fps 720p source video before generating.',
+    },
+    'meta/muse-video-2:video-extend': {
+      title: 'Continue seamlessly from the final frame of the clip',
+      settings: '720p · 5 seconds · Source aspect ratio · Native audio',
+      input: {
+        prompt:
+          'Continue from the previous video as the camera glides past the doorway into a softly lit courtyard, wind rustling leaves and distant footsteps echoing on wet stone.',
+        resolution: '720p',
+        duration: 5,
+        aspectRatio: 'source',
+        audio: true,
+        count: 1,
+      },
+      notes:
+        'Original OpenGen starter preset for Muse Video 2 video-extend (continues from the final frame; bills output + input video seconds at $0.08/s). Attach a 24fps 720p source video before generating.',
+    },
     'alibaba/happy-wan:text-to-video': {
       title: 'Lantern-lit harbor ferry gliding at dusk',
       settings: '480p · 2 seconds · 16:9 · Native audio',

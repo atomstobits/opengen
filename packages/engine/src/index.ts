@@ -1619,6 +1619,19 @@ export class Engine {
         })
       ).bytes;
     }
+    if (
+      row.deployment_snapshot.providerId === 'meta' &&
+      new URL(source.url).hostname.toLowerCase() === 'api.meta.ai'
+    ) {
+      const key = credential.env.META_API_KEY || credential.env.MODEL_API_KEY;
+      if (!key) throw new Error('Original media credential unavailable.');
+      return (
+        await readPublicAsset(source.url, {
+          headers: { Authorization: `Bearer ${key}` },
+          credentialHosts: ['api.meta.ai'],
+        })
+      ).bytes;
+    }
     if (row.deployment_snapshot.providerId === 'fal' && isFalRestrictedAssetUrl(source.url)) {
       const key = falDeliveryApiKey(row.deployment_snapshot.id, credential.env);
       if (!key) throw new Error('Original media credential unavailable.');
@@ -5247,7 +5260,11 @@ export class Engine {
         (row.route_snapshot.modelId === 'kling/kling-4.5-preview' &&
           (row.input.input.draftJobId || typeof row.input.input.duration !== 'number')) ||
         isSeedAudio ||
-        row.route_snapshot.adapter === 'atlascloud'
+        row.route_snapshot.adapter === 'atlascloud' ||
+        (row.route_snapshot.modelId === 'meta/muse-video-2' &&
+          (row.input.operation === 'video-edit' ||
+            row.input.operation === 'video-extend' ||
+            (row.input.input.references ?? []).some((ref) => ref.type === 'video')))
           ? await resolveFallbackInputMedia()
           : undefined;
       const tariff = opaquePublishedTariffQuote(

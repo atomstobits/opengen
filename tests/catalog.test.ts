@@ -62,8 +62,8 @@ describe('source-backed catalog', () => {
         }),
       ]),
     );
-    expect(catalog.models).toHaveLength(74);
-    expect(catalog.routes).toHaveLength(310);
+    expect(catalog.models).toHaveLength(75);
+    expect(catalog.routes).toHaveLength(312);
   });
   it('resolves Omni Flash as a search alias without creating duplicate live releases', () => {
     expect(searchCatalog('Gemini Omni Flash').map((model) => model.id)).toEqual([
@@ -460,12 +460,12 @@ describe('regional quote selection', () => {
     }
   });
 
-  it('covers all 13 providers with scoped hosted live verification while leaving sibling routes documented', () => {
+  it('covers 14 of 15 providers with scoped live verification while leaving Atlas Cloud and sibling routes documented', () => {
     const deployments = new Map(
       catalog.deployments.map((deployment) => [deployment.id, deployment]),
     );
     const liveRoutes = catalog.routes.filter((route) => route.status === 'live-verified');
-    expect(liveRoutes).toHaveLength(43);
+    expect(liveRoutes).toHaveLength(45);
     const verifiedProviders = new Set(
       liveRoutes.map((route) => deployments.get(route.deploymentId)?.providerId),
     );
@@ -476,7 +476,7 @@ describe('regional quote selection', () => {
           .map((provider) => provider.id),
       ),
     );
-    expect(verifiedProviders.size).toBe(13);
+    expect(verifiedProviders.size).toBe(14);
 
     const providerCoverage: Array<{
       id: string;
@@ -730,6 +730,22 @@ describe('regional quote selection', () => {
         resolution: '480p',
         duration: 3,
         expectedNotice: 'Live verification covered text-to-video at 480p for 3s.',
+      },
+      {
+        id: 'meta-undisclosed/meta-muse-video-2',
+        checkedAt: '2026-12-16',
+        operation: 'text-to-video',
+        resolution: '720p',
+        duration: 4,
+        expectedNotice: 'Live verification covered text-to-video at 720p for 4s.',
+      },
+      {
+        id: 'fal-undisclosed/meta-muse-video-2',
+        checkedAt: '2026-12-16',
+        operation: 'text-to-video',
+        resolution: '720p',
+        duration: 4,
+        expectedNotice: 'Live verification covered text-to-video at 720p for 4s.',
       },
     ];
 
