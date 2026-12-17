@@ -114,6 +114,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
     ).toEqual([
       ['xai-undisclosed', 'grok-tts', 15_000],
       ['fal-undisclosed', 'xai/tts/v1', 15_000],
+      ['atlascloud-undisclosed', 'xai/tts-v1', 16_500],
     ]);
 
     const mmHd = getModelDetail('minimax/speech-2.8-hd')!;
@@ -122,6 +123,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
       ['fal-undisclosed', 100_000],
       ['pika-undisclosed', 85_000],
       ['replicate-undisclosed', 100_000],
+      ['atlascloud-undisclosed', 70_000],
     ]);
 
     const mmTurbo = getModelDetail('minimax/speech-2.8-turbo')!;
@@ -130,6 +132,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
       ['fal-undisclosed', 60_000],
       ['pika-undisclosed', 51_000],
       ['replicate-undisclosed', 60_000],
+      ['atlascloud-undisclosed', 42_000],
     ]);
 
     const seedTts = getModelDetail('bytedance/seed-tts-3.0')!;
@@ -149,6 +152,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
       ['runway-undisclosed', 'eleven_v4', 50_000],
       ['fal-undisclosed', 'elevenlabs/tts/eleven-v4', 80_000],
       ['pika-undisclosed', 'elevenlabs/eleven-v4/text-to-speech', 84_000],
+      ['atlascloud-undisclosed', 'elevenlabs/v4/text-to-speech', 80_000],
     ]);
 
     const elevenV4Turbo = getModelDetail('elevenlabs/eleven-v4-turbo')!;
@@ -159,6 +163,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
       ['runway-undisclosed', 'eleven_v4_turbo', 30_000],
       ['fal-undisclosed', 'elevenlabs/tts/eleven-v4-turbo', 40_000],
       ['pika-undisclosed', 'elevenlabs/eleven-v4-turbo/text-to-speech', 42_000],
+      ['atlascloud-undisclosed', 'elevenlabs/v4-turbo/text-to-speech', 40_000],
     ]);
 
     const elevenMulti2 = getModelDetail('elevenlabs/multilingual-v2')!;
@@ -190,6 +195,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
     });
     expect(elevenPlan.candidates.map((c) => [c.routeId, c.estimatedCostMicros])).toEqual([
       ['runway-undisclosed/elevenlabs-eleven-v4', 80_000],
+      ['atlascloud-undisclosed/elevenlabs-eleven-v4', 120_000],
       ['elevenlabs-undisclosed/elevenlabs-eleven-v4', 120_000],
       ['fal-undisclosed/elevenlabs-eleven-v4', 120_000],
       ['pika-undisclosed/elevenlabs-eleven-v4', 126_000],
@@ -202,11 +208,11 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
       input: { prompt: prompt1500, voice: 'English_CalmWoman', speed: 1, outputFormat: 'mp3' },
     });
     expect(minimaxPlan.candidates[0]).toMatchObject({
-      routeId: 'pika-undisclosed/minimax-speech-2.8-turbo',
-      estimatedCostMicros: 76_500,
+      routeId: 'atlascloud-undisclosed/minimax-speech-2.8-turbo',
+      estimatedCostMicros: 63_000,
     });
     expect(minimaxPlan.candidates.map((c) => c.estimatedCostMicros)).toEqual([
-      76_500, 90_000, 90_000, 90_000,
+      63_000, 76_500, 90_000, 90_000, 90_000,
     ]);
 
     // Sub-1,000-character Qwen3-TTS Flash prompt (100 chars): SG = 1,000 micros ($0.001), Beijing = 1,147 micros
@@ -239,6 +245,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
     expect(
       elevenShortEstimate.candidates.map((c) => [c.deploymentId, c.estimatedCostMicros]),
     ).toEqual([
+      ['atlascloud-undisclosed', 8_000],
       ['elevenlabs-undisclosed', 8_000],
       ['fal-undisclosed', 8_000],
       ['pika-undisclosed', 8_400],
@@ -246,7 +253,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
     ]);
     expect(elevenShortEstimate.lowestEstimatedCostMicros).toBe(8_000);
 
-    // Runway 50-character credit block on Eleven v3 (51 chars => 2 credits = $0.02 vs ElevenLabs $0.00408 and fal $0.0051)
+    // Runway 50-character credit block on Eleven v3 (51 chars => 2 credits = $0.02 vs ElevenLabs $0.00408 and fal/Atlas Cloud $0.0051)
     const elevenV3ShortEstimate = buildPricingEstimate(
       planGeneration({
         modelId: 'elevenlabs/eleven-v3',
@@ -259,6 +266,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
       elevenV3ShortEstimate.candidates.map((c) => [c.deploymentId, c.estimatedCostMicros]),
     ).toEqual([
       ['elevenlabs-undisclosed', 4_080],
+      ['atlascloud-undisclosed', 5_100],
       ['fal-undisclosed', 5_100],
       ['runway-undisclosed', 20_000],
     ]);
@@ -445,6 +453,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
     expect(
       v4MidEstimate.candidates.map((c) => [c.routeId, c.estimatedCostMicros, c.issues.length]),
     ).toEqual([
+      ['atlascloud-undisclosed/elevenlabs-eleven-v4', 240_000, 0],
       ['elevenlabs-undisclosed/elevenlabs-eleven-v4', 240_000, 0],
       ['fal-undisclosed/elevenlabs-eleven-v4', 240_000, 0],
       ['pika-undisclosed/elevenlabs-eleven-v4', 252_000, 0],
@@ -452,7 +461,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
     ]);
     expect(v4MidEstimate.lowestEstimatedCostMicros).toBe(240_000);
 
-    // 6,000-char Eleven v4 & v4 Turbo prompts exceed both Runway (2,500) and fal (5,000); ElevenLabs and Pika (10,000) remain priced
+    // 6,000-char Eleven v4 & v4 Turbo prompts exceed both Runway (2,500) and fal (5,000); Atlas Cloud, ElevenLabs and Pika (10,000) remain priced
     for (const [modelId, expectedElevenMicros, expectedPikaMicros] of [
       ['elevenlabs/eleven-v4', 480_000, 504_000],
       ['elevenlabs/eleven-v4-turbo', 240_000, 252_000],
@@ -467,6 +476,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
       );
       const priced = estimate.candidates.filter((c) => c.estimatedCostMicros !== null);
       expect(priced.map((c) => [c.deploymentId, c.estimatedCostMicros])).toEqual([
+        ['atlascloud-undisclosed', expectedElevenMicros],
         ['elevenlabs-undisclosed', expectedElevenMicros],
         ['pika-undisclosed', expectedPikaMicros],
       ]);
@@ -592,6 +602,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
       grokEstimate.candidates.map((c) => [c.deploymentId, c.estimatedCostMicros, c.issues.length]),
     ).toEqual([
       ['xai-undisclosed', 300_000, 0],
+      ['atlascloud-undisclosed', null, 1],
       ['fal-undisclosed', null, 1],
     ]);
     expect(grokEstimate.lowestEstimatedCostMicros).toBe(300_000);
@@ -757,13 +768,14 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
       {},
     );
     expect(hdEstimate.candidates.map((c) => [c.deploymentId, c.estimatedCostMicros])).toEqual([
+      ['atlascloud-undisclosed', 70_000],
       ['pika-undisclosed', 85_000],
       ['fal-undisclosed', 100_000],
       ['minimax-undisclosed', 200_000],
       ['replicate-undisclosed', 200_000],
     ]);
 
-    // 1,000 Chinese chars on Speech 2.8 Turbo => Pika $0.051, fal $0.06, MiniMax & Replicate $0.12 (2,000 weighted chars)
+    // 1,000 Chinese chars on Speech 2.8 Turbo => Atlas Cloud $0.042, Pika $0.051, fal $0.06, MiniMax & Replicate $0.12 (2,000 weighted chars)
     const turboEstimate = buildPricingEstimate(
       planGeneration({
         modelId: 'minimax/speech-2.8-turbo',
@@ -773,6 +785,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
       {},
     );
     expect(turboEstimate.candidates.map((c) => [c.deploymentId, c.estimatedCostMicros])).toEqual([
+      ['atlascloud-undisclosed', 42_000],
       ['pika-undisclosed', 51_000],
       ['fal-undisclosed', 60_000],
       ['minimax-undisclosed', 120_000],
@@ -810,6 +823,14 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
         'bytedance/seed-audio-1.5/text-to-audio',
         'output-second',
         2_500,
+      ],
+      [
+        'atlascloud-undisclosed/bytedance-seed-audio-1.5',
+        'atlascloud-undisclosed',
+        'atlascloud',
+        'bytedance/seed-audio-1.5/text-to-audio',
+        'output-second',
+        3_200,
       ],
     ]);
     expect(getSeries('bytedance/seed-audio-1.5')?.modelIds).toEqual(['bytedance/seed-audio-1.5']);
@@ -859,11 +880,12 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
       ).toEqual([
         ['byteplus-modelark-ap-southeast-1/bytedance-seed-audio-1.5', 900_000, 0],
         ['fal-undisclosed/bytedance-seed-audio-1.5', 900_000, 0],
+        ['atlascloud-undisclosed/bytedance-seed-audio-1.5', 1_152_000, 0],
       ]);
       expect(plan.reservationMicros).toBe(900_000);
     }
 
-    // Watermark is supported on official BytePlus ModelArk and rejected on fal
+    // Watermark is supported on official BytePlus ModelArk and rejected on fal and Atlas Cloud
     const wmEstimate = buildPricingEstimate(
       planGeneration({
         modelId: 'bytedance/seed-audio-1.5',
@@ -876,6 +898,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
       wmEstimate.candidates.map((c) => [c.deploymentId, c.estimatedCostMicros, c.issues.length]),
     ).toEqual([
       ['byteplus-modelark-ap-southeast-1', 900_000, 0],
+      ['atlascloud-undisclosed', null, 1],
       ['fal-undisclosed', null, 1],
     ]);
     expect(wmEstimate.candidates[1]!.issues[0]).toMatchObject({

@@ -50,6 +50,7 @@ const PROVIDER_MONOGRAMS: Record<string, string> = {
   xai: 'xA',
   bfl: 'BF',
   elevenlabs: 'EL',
+  atlascloud: 'AC',
 };
 
 function monogramFor(providerId: string, name: string): string {

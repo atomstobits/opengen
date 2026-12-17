@@ -159,12 +159,14 @@ export * from './notifications.js';
 export * from './owned-output-access.js';
 export * from './owned-assets.js';
 import {
+  inspectAudioDurationSeconds,
   inspectInputImageDimensions,
   inspectInputVideoDimensions,
   inspectInputVideoDurationSeconds,
 } from './input-media.js';
 import { outputLimitBytes } from './output-limits.js';
 export {
+  inspectAudioDurationSeconds,
   inspectInputImageDimensions,
   inspectInputVideoDimensions,
   inspectInputVideoDurationSeconds,
@@ -1644,6 +1646,11 @@ export class Engine {
     const adapter = adapters.find((value) => value.id === row.route_snapshot.adapter);
     if (!adapter) throw new Error('Original provider unavailable.');
     this.assertProviderExecutionEnabled();
+    const draftHasVideoInput = row.input.input.draftJobId
+      ? this.draftHasVideoInputFromRow(
+          await this.privateJobRow(row.workspace_id, row.input.input.draftJobId),
+        )
+      : undefined;
     const result = await adapter.poll({
       jobId: row.id,
       workspaceId: row.workspace_id,
@@ -1654,6 +1661,7 @@ export class Engine {
       route: row.route_snapshot,
       deployment: row.deployment_snapshot,
       upstreamId: scope.upstreamId,
+      ...(draftHasVideoInput !== undefined ? { draftHasVideoInput } : {}),
     });
     if (result.status !== 'succeeded') throw new Error('Original output is unavailable.');
     const source =
@@ -1799,16 +1807,23 @@ export class Engine {
             outputs: result.outputs,
             output_evidence: result.outputEvidence,
           };
+          const recoveryMeta = { transientReadFailed: false };
           const settled = await this.trySettleVerifiedDeliveryListedPrice(
             client,
             rowWithRecoveredDelivery,
             result.deliveryStatus,
             row.billing_poll_pending || deferredBilling !== 'disabled',
+            recoveryMeta,
           );
+          const isSeedAudioRetryable =
+            row.route_snapshot.modelId === 'bytedance/seed-audio-1.5' &&
+            recoveryMeta.transientReadFailed;
           if (
             !settled &&
             !row.billing_poll_pending &&
-            (!row.fee_admission || row.route_snapshot.modelId === 'kling/kling-4.5-preview') &&
+            (!row.fee_admission ||
+              row.route_snapshot.modelId === 'kling/kling-4.5-preview' ||
+              isSeedAudioRetryable) &&
             (row.input.billing ?? 'managed') === 'managed' &&
             deferredBilling === 'disabled' &&
             row.upstream_id &&
@@ -2658,7 +2673,11 @@ export class Engine {
     queryable: Pick<PoolClient, 'query'>,
     row: Pick<JobRow, 'id' | 'workspace_id' | 'outputs' | 'output_evidence'>,
     options: { useSavepoint?: boolean } = {},
-  ): Promise<{ dimensions?: { width: number; height: number }; durationSeconds?: number }> {
+  ): Promise<{
+    dimensions?: { width: number; height: number };
+    durationSeconds?: number;
+    readFailed?: boolean;
+  }> {
     let dimensions: { width: number; height: number } | undefined;
     let durationSeconds: number | undefined;
     const recordDims = (w: unknown, h: unknown) => {
@@ -2700,6 +2719,7 @@ export class Engine {
 
     let receiptStorageKey: string | undefined;
     let receiptMediaType: string | undefined;
+    let readFailed = false;
     if (!dimensions || !durationSeconds) {
       try {
         if (options.useSavepoint) await queryable.query('SAVEPOINT delivered_video_hints');
@@ -2739,6 +2759,7 @@ export class Engine {
           recordDuration(container?.durationSeconds);
         }
       } catch {
+        readFailed = true;
         if (options.useSavepoint) {
           await queryable.query('ROLLBACK TO SAVEPOINT delivered_video_hints').catch(() => {});
           await queryable.query('RELEASE SAVEPOINT delivered_video_hints').catch(() => {});
@@ -2749,23 +2770,35 @@ export class Engine {
     if ((!dimensions || !durationSeconds) && this.storage) {
       const storageKey = row.outputs?.[0]?.storageKey ?? receiptStorageKey;
       const mediaType = row.outputs?.[0]?.mediaType ?? receiptMediaType;
-      if (storageKey && mediaType?.startsWith('video/')) {
+      if (
+        storageKey &&
+        ((mediaType?.startsWith('video/') && (!dimensions || !durationSeconds)) ||
+          (mediaType?.startsWith('audio/') && !durationSeconds))
+      ) {
         try {
           const obj = await this.storage.readOwnedOutput(row.id, storageKey);
-          if (!dimensions) {
-            const probedDims = inspectInputVideoDimensions(obj.bytes, obj.mediaType, {
-              maxBytes: outputLimitBytes,
-            });
-            if (probedDims) dimensions = probedDims;
-          }
-          if (!durationSeconds) {
-            const probedDur = inspectInputVideoDurationSeconds(obj.bytes, obj.mediaType, {
+          if (mediaType.startsWith('video/')) {
+            if (!dimensions) {
+              const probedDims = inspectInputVideoDimensions(obj.bytes, obj.mediaType, {
+                maxBytes: outputLimitBytes,
+              });
+              if (probedDims) dimensions = probedDims;
+            }
+            if (!durationSeconds) {
+              const probedDur = inspectInputVideoDurationSeconds(obj.bytes, obj.mediaType, {
+                maxBytes: outputLimitBytes,
+              });
+              if (probedDur !== null) durationSeconds = probedDur;
+            }
+          } else if (!durationSeconds) {
+            const probedDur = inspectAudioDurationSeconds(obj.bytes, obj.mediaType, {
               maxBytes: outputLimitBytes,
             });
             if (probedDur !== null) durationSeconds = probedDur;
           }
         } catch {
-          // Leave hints partial when storage bytes are unavailable.
+          // Leave hints partial when storage bytes are unavailable and flag transient read failure.
+          readFailed = true;
         }
       }
     }
@@ -2773,6 +2806,7 @@ export class Engine {
     return {
       ...(dimensions ? { dimensions } : {}),
       ...(durationSeconds !== undefined ? { durationSeconds } : {}),
+      ...(readFailed ? { readFailed: true } : {}),
     };
   }
 
@@ -3504,6 +3538,21 @@ export class Engine {
         (route.upstreamModelId === 'seedance2_5' || route.upstreamModelId === 'seedance2_5_flash'),
       );
     };
+    const isAtlasInputVideoBilledRoute = (routeId: string) => {
+      const route = this.catalog.routes.find((entry) => entry.id === routeId);
+      if (!route || route.adapter !== 'atlascloud') return false;
+      return (
+        route.modelId === 'kling/kling-4.0' ||
+        route.modelId === 'kling/kling-4.0-flash' ||
+        route.modelId === 'alibaba/happy-wan' ||
+        route.modelId === 'alibaba/happy-wan-prime' ||
+        route.modelId === 'alibaba/wan-3.0' ||
+        route.modelId === 'alibaba/wan-3.0-prime' ||
+        route.modelId === 'minimax/h3' ||
+        route.modelId === 'minimax/h3-max' ||
+        (route.modelId === 'xai/grok-imagine-video' && prepared.operation === 'video-extend')
+      );
+    };
     const hasUnmeasuredInputVideo = frozenPreparation.manifest.some(
       (entry) =>
         entry.type === 'video' &&
@@ -3519,19 +3568,28 @@ export class Engine {
     let admissionExecutableRouteIds = executableRouteIds;
     if (input.billing !== 'byok' && (hasUnmeasuredInputVideo || hasUnmeasuredDraftInputVideo)) {
       const pinnedRouteId = comparisonRouteId ?? prepared.routeId;
+      const isBlockedByUnmeasuredVideo = (routeId: string) =>
+        isRunwaySeedance25Route(routeId) ||
+        (hasUnmeasuredInputVideo && isAtlasInputVideoBilledRoute(routeId));
       admissionExecutableRouteIds = executableRouteIds.filter(
-        (routeId) => !isRunwaySeedance25Route(routeId),
+        (routeId) => !isBlockedByUnmeasuredVideo(routeId),
       );
       if (
-        (pinnedRouteId && isRunwaySeedance25Route(pinnedRouteId)) ||
-        (executableRouteIds.some(isRunwaySeedance25Route) &&
+        (pinnedRouteId && isBlockedByUnmeasuredVideo(pinnedRouteId)) ||
+        (executableRouteIds.some(isBlockedByUnmeasuredVideo) &&
           admissionExecutableRouteIds.length === 0)
       ) {
+        const atlasBlocked =
+          hasUnmeasuredInputVideo &&
+          ((pinnedRouteId && isAtlasInputVideoBilledRoute(pinnedRouteId)) ||
+            (!pinnedRouteId && executableRouteIds.some(isAtlasInputVideoBilledRoute)));
         throw new EngineError(
           'unmeasurable_input_video',
-          hasUnmeasuredDraftInputVideo
+          hasUnmeasuredDraftInputVideo && !atlasBlocked
             ? 'Managed Runway Seedance 2.5 draft finalization requires measured duration metadata for the source draft input videos.'
-            : 'Managed Runway Seedance 2.5 jobs with input videos require standard non-fragmented MP4/WebM containers with readable duration metadata so OpenGen can settle exact input-video charges. Re-mux the video (e.g. ffmpeg -movflags +faststart) or use BYOK.',
+            : atlasBlocked
+              ? 'Managed Atlas Cloud jobs billed by input video duration require standard non-fragmented MP4/WebM containers with readable duration metadata so OpenGen can settle exact input-video charges. Re-mux the video (e.g. ffmpeg -movflags +faststart) or use BYOK.'
+              : 'Managed Runway Seedance 2.5 jobs with input videos require standard non-fragmented MP4/WebM containers with readable duration metadata so OpenGen can settle exact input-video charges. Re-mux the video (e.g. ffmpeg -movflags +faststart) or use BYOK.',
           422,
         );
       }
@@ -5077,6 +5135,7 @@ export class Engine {
     row: JobRow,
     deliveryStatus: string | undefined,
     hasBillingPollPending: boolean,
+    outMeta?: { transientReadFailed: boolean },
   ): Promise<boolean> {
     if (
       row.settled_micros !== null ||
@@ -5094,6 +5153,28 @@ export class Engine {
       row.input.modelId === 'kling/kling-4.5-preview' &&
       !row.input.input.draftJobId &&
       typeof row.input.input.duration !== 'number';
+    const isSeedAudio =
+      row.input.modelId === 'bytedance/seed-audio-1.5' &&
+      row.input.operation === 'text-to-speech' &&
+      (row.route_snapshot.adapter === 'byteplus' ||
+        row.route_snapshot.adapter === 'fal' ||
+        row.route_snapshot.adapter === 'atlascloud');
+    const isAtlasDeliveredVideoProbe =
+      row.route_snapshot.adapter === 'atlascloud' &&
+      (row.input.operation === 'text-to-video' ||
+        row.input.operation === 'image-to-video' ||
+        row.input.operation === 'reference-to-video' ||
+        row.input.operation === 'video-edit' ||
+        row.input.operation === 'video-extend') &&
+      (row.input.operation === 'video-edit' ||
+        row.input.operation === 'video-extend' ||
+        typeof row.input.input.duration !== 'number');
+    const isAtlasSequentialSeedream =
+      row.route_snapshot.adapter === 'atlascloud' &&
+      (row.route_snapshot.modelId === 'bytedance/seedream-5.0-lite' ||
+        row.route_snapshot.modelId === 'bytedance/seedream-4.5' ||
+        row.route_snapshot.modelId === 'bytedance/seedream-4.0') &&
+      (row.input.input.count ?? 1) > 1;
     const resolveFallbackInputMedia = async (): Promise<InputMediaHints | undefined> => {
       let fallbackInputMedia: InputMediaHints | undefined;
       try {
@@ -5128,11 +5209,16 @@ export class Engine {
           (typeof row.input.input.duration !== 'number' ||
             row.input.operation === 'video-edit' ||
             row.input.operation === 'video-extend')) ||
-        isAutoDurationKling45
+        isAutoDurationKling45 ||
+        isSeedAudio ||
+        isAtlasDeliveredVideoProbe
       ) {
         const deliveredHints = await this.resolveDeliveredVideoHints(client, row, {
           useSavepoint: true,
         });
+        if (deliveredHints.readFailed && deliveredHints.durationSeconds === undefined && outMeta) {
+          outMeta.transientReadFailed = true;
+        }
         if (deliveredHints.dimensions || deliveredHints.durationSeconds !== undefined) {
           fallbackInputMedia = {
             ...fallbackInputMedia,
@@ -5145,6 +5231,12 @@ export class Engine {
           };
         }
       }
+      if (isAtlasSequentialSeedream && Array.isArray(row.outputs) && row.outputs.length > 0) {
+        fallbackInputMedia = {
+          ...fallbackInputMedia,
+          deliveredOutputCount: row.outputs.length,
+        };
+      }
       return fallbackInputMedia;
     };
     if (row.fee_admission) {
@@ -5152,8 +5244,10 @@ export class Engine {
       if (!feePolicy) return false;
       if (!isOpaqueBillingRoute(row.route_snapshot)) return false;
       const feeInputMedia =
-        row.route_snapshot.modelId === 'kling/kling-4.5-preview' &&
-        (row.input.input.draftJobId || typeof row.input.input.duration !== 'number')
+        (row.route_snapshot.modelId === 'kling/kling-4.5-preview' &&
+          (row.input.input.draftJobId || typeof row.input.input.duration !== 'number')) ||
+        isSeedAudio ||
+        row.route_snapshot.adapter === 'atlascloud'
           ? await resolveFallbackInputMedia()
           : undefined;
       const tariff = opaquePublishedTariffQuote(
@@ -5812,11 +5906,13 @@ export class Engine {
             isOpaqueBillingRoute(row.route_snapshot) &&
             deferredBilling === 'disabled'
           ) {
+            const feeRetryMeta = { transientReadFailed: false };
             const settled = await this.trySettleVerifiedDeliveryListedPrice(
               client,
               row,
               row.delivery_status,
               false,
+              feeRetryMeta,
             );
             const keepRetry =
               !settled &&
@@ -5824,7 +5920,9 @@ export class Engine {
               ((row.route_snapshot.adapter === 'runway' &&
                 (row.route_snapshot.upstreamModelId === 'seedance2_5' ||
                   row.route_snapshot.upstreamModelId === 'seedance2_5_flash')) ||
-                row.route_snapshot.modelId === 'kling/kling-4.5-preview') &&
+                row.route_snapshot.modelId === 'kling/kling-4.5-preview' ||
+                (row.route_snapshot.modelId === 'bytedance/seed-audio-1.5' &&
+                  feeRetryMeta.transientReadFailed)) &&
               !(await this.commercialHooks?.agedCostRelief?.hasRelief(
                 client,
                 row.workspace_id,
@@ -5916,11 +6014,13 @@ export class Engine {
           !result.retryAfterMs
         ) {
           if (deferredBilling === 'disabled') {
+            const nonFeeRetryMeta = { transientReadFailed: false };
             const settled = await this.trySettleVerifiedDeliveryListedPrice(
               client,
               row,
               row.delivery_status,
               false,
+              nonFeeRetryMeta,
             );
             const keepRetry =
               !settled &&
@@ -5928,7 +6028,9 @@ export class Engine {
               ((row.route_snapshot.adapter === 'runway' &&
                 (row.route_snapshot.upstreamModelId === 'seedance2_5' ||
                   row.route_snapshot.upstreamModelId === 'seedance2_5_flash')) ||
-                row.route_snapshot.modelId === 'kling/kling-4.5-preview') &&
+                row.route_snapshot.modelId === 'kling/kling-4.5-preview' ||
+                (row.route_snapshot.modelId === 'bytedance/seed-audio-1.5' &&
+                  nonFeeRetryMeta.transientReadFailed)) &&
               !(await this.commercialHooks?.agedCostRelief?.hasRelief(
                 client,
                 row.workspace_id,
@@ -6045,6 +6147,7 @@ export class Engine {
         : row;
       let feeSettled = false;
       let settledByFallback = false;
+      const terminalFallbackMeta = { transientReadFailed: false };
       if (row.fee_admission && isTerminal) {
         feeSettled = await this.settleFeeObservation(
           client,
@@ -6077,6 +6180,7 @@ export class Engine {
             rowWithDelivery,
             delivery?.deliveryStatus,
             Boolean(result.retryAfterMs) || deferredBilling !== 'disabled',
+            terminalFallbackMeta,
           );
         }
       } else if (row.input.billing === 'byok' && isTerminal) {
@@ -6123,6 +6227,7 @@ export class Engine {
           rowWithDelivery,
           delivery?.deliveryStatus,
           Boolean(result.retryAfterMs) || deferredBilling !== 'disabled',
+          terminalFallbackMeta,
         );
       }
       const needsKling45UnmeasuredRetry = Boolean(
@@ -6132,7 +6237,9 @@ export class Engine {
         (row.input.billing ?? 'managed') === 'managed' &&
         (result.billedCostMicros === undefined || result.billedCostMicros === null) &&
         delivery?.deliveryStatus === 'available' &&
-        row.route_snapshot.modelId === 'kling/kling-4.5-preview' &&
+        (row.route_snapshot.modelId === 'kling/kling-4.5-preview' ||
+          (row.route_snapshot.modelId === 'bytedance/seed-audio-1.5' &&
+            terminalFallbackMeta.transientReadFailed)) &&
         row.upstream_id &&
         !(await this.commercialHooks?.agedCostRelief?.hasRelief(client, row.workspace_id, row.id)),
       );
@@ -6932,9 +7039,25 @@ export class Engine {
     return false;
   }
 
+  private draftHasVideoInputFromRow(draft: JobRow | null | undefined): boolean | undefined {
+    const draftArgs = draft?.input.input;
+    if (!draftArgs) return undefined;
+    return Boolean(
+      draftArgs.sourceVideo ||
+      (draftArgs.references ?? []).some((ref) => ref.type === 'video') ||
+      (draftArgs.elements ?? []).some((el) => el.video !== undefined),
+    );
+  }
+
   private async claimGenerationWork(): Promise<
     | { row: JobRow; isSubmit: false }
-    | { row: JobRow; isSubmit: true; preparedInput: GenerateInput; previousUpstreamId?: string }
+    | {
+        row: JobRow;
+        isSubmit: true;
+        preparedInput: GenerateInput;
+        previousUpstreamId?: string;
+        draftHasVideoInput?: boolean;
+      }
     | { expired: true }
     | null
   > {
@@ -6986,6 +7109,7 @@ export class Engine {
       if (await this.expireBeforePreparation(candidate)) return { expired: true };
       let preparedInput: GenerateInput;
       let previousUpstreamId: string | undefined;
+      let draftHasVideoInput: boolean | undefined;
       let expiredKling45Draft = false;
       try {
         // This can read storage/sign capabilities. It deliberately runs with NO
@@ -7027,6 +7151,7 @@ export class Engine {
             previousDraft.provider_draft_id
           ) {
             previousUpstreamId = previousDraft.provider_draft_id;
+            draftHasVideoInput = this.draftHasVideoInputFromRow(previousDraft);
           }
         }
       } catch {
@@ -7211,6 +7336,7 @@ export class Engine {
           isSubmit: true as const,
           preparedInput,
           previousUpstreamId,
+          ...(draftHasVideoInput !== undefined ? { draftHasVideoInput } : {}),
         };
       });
       this.emitTerminalFailure(claimFailureObservation);
@@ -7421,6 +7547,9 @@ export class Engine {
           ...context,
           input: claimed.preparedInput,
           previousUpstreamId: claimed.previousUpstreamId,
+          ...(claimed.draftHasVideoInput !== undefined
+            ? { draftHasVideoInput: claimed.draftHasVideoInput }
+            : {}),
           ...(costEvidenceScope ? { costEvidenceScope } : {}),
           renewSubmissionLease,
           recordProviderAssetIds: async (assetIds: readonly string[]) => {
@@ -7637,11 +7766,17 @@ export class Engine {
           : null;
         const attemptStartedAt = await this.attemptStartedAt(row);
         attemptStartedAtMs = Date.parse(attemptStartedAt);
+        const draftHasVideoInput = row.input.input.draftJobId
+          ? this.draftHasVideoInputFromRow(
+              await this.privateJobRow(row.workspace_id, row.input.input.draftJobId),
+            )
+          : undefined;
         this.assertProviderExecutionEnabled();
         const pollContext = {
           ...context,
           upstreamId: row.upstream_id,
           attemptStartedAt,
+          ...(draftHasVideoInput !== undefined ? { draftHasVideoInput } : {}),
           ...(costEvidenceScope ? { costEvidenceScope } : {}),
         };
         let cancelOutcome: ProviderCancelResult | null = null;

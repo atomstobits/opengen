@@ -73,8 +73,8 @@ describe('unified official-standard routes, RouteAlias, and catalog invariants',
     const seedanceRoutes = catalog.routes.filter(
       (route) => route.modelId === 'bytedance/seedance-2.5',
     );
-    expect(seedanceRoutes).toHaveLength(5);
-    expect(new Set(seedanceRoutes.map((route) => route.deploymentId)).size).toBe(5);
+    expect(seedanceRoutes).toHaveLength(7);
+    expect(new Set(seedanceRoutes.map((route) => route.deploymentId)).size).toBe(7);
     expect(variantHasFeatureDistinctions(seedanceRoutes)).toBe(true);
 
     const falSeedance = getRoute('fal-undisclosed/bytedance-seedance-2.5')!;
@@ -681,10 +681,13 @@ describe('cheapest route highlight per model variant', () => {
       percentOff: 53,
     });
 
-    // Under video-edit, Runway derives resolution from the source video (resolutions: []) rather than
-    // accepting selectable 480p/720p/1080p tiers, so no apples-to-apples per-resolution highlight is emitted.
+    // Under video-edit, Runway derives resolution from the source video (resolutions: []),
+    // while Pika and Atlas Cloud both offer selectable 480p/720p/1080p tiers so Pika highlights savings.
     const editView = computeCheapestRouteHighlights(routes, model, catalog, 'video-edit');
-    expect([...editView.keys()]).toEqual([]);
+    expect([...editView.keys()]).toEqual(['pika-undisclosed/bytedance-seedance-2.5']);
+    expect(editView.get('pika-undisclosed/bytedance-seedance-2.5')).toMatchObject({
+      savingsLabel: 'Up to 47% off',
+    });
   });
 
   it('handles regional ties, variable per-resolution savings, and quality-tier partitioning truthfully', () => {
@@ -754,26 +757,31 @@ describe('cheapest route highlight per model variant', () => {
     const flare = getModel('openai/gpt-image-2.5-flare')!;
     const flareRoutes = catalog.routes.filter((route) => route.modelId === flare.id);
     const flareT2i = computeCheapestRouteHighlights(flareRoutes, flare, catalog, 'text-to-image');
-    const pikaFlare = flareT2i.get('pika-undisclosed/openai-gpt-image-2.5-flare')!;
-    expect(pikaFlare).toMatchObject({
-      savingsLabel: 'Up to 73% off',
-      maxPercentOff: 73,
-      minPercentOff: 46,
+    const atlasFlare = flareT2i.get('atlascloud-undisclosed/openai-gpt-image-2.5-flare')!;
+    expect(atlasFlare).toMatchObject({
+      savingsLabel: 'Up to 82% off',
+      maxPercentOff: 82,
+      minPercentOff: 65,
     });
-    expect(pikaFlare.comparisons.every((entry) => entry.quality === 'medium')).toBe(true);
+    expect(atlasFlare.comparisons.every((entry) => entry.quality === 'medium')).toBe(true);
     expect(
-      pikaFlare.comparisons.every(
+      atlasFlare.comparisons.every(
         (entry) => !entry.mostExpensiveLabels.some((label) => label.includes('Runway')),
       ),
     ).toBe(true);
   });
 
   it('never compares across different resolutions or different operations, omits 0% ties, and scopes displayed cheapest markers by operation', () => {
-    for (const modelId of ['minimax/h3-max', 'pika/h3-flex']) {
+    for (const modelId of ['pika/h3-flex']) {
       const model = getModel(modelId)!;
       const routes = catalog.routes.filter((route) => route.modelId === model.id);
       expect(computeCheapestRouteHighlights(routes, model, catalog).size).toBe(0);
     }
+    const h3MaxModel = getModel('minimax/h3-max')!;
+    const h3MaxTiedRoutes = catalog.routes.filter(
+      (route) => route.modelId === h3MaxModel.id && route.adapter !== 'atlascloud',
+    );
+    expect(computeCheapestRouteHighlights(h3MaxTiedRoutes, h3MaxModel, catalog).size).toBe(0);
 
     // Route A ($0.10 T2V / $0.30 I2V) vs Route B ($0.05 T2V / $0.60 I2V) at 720p:
     // Under All, A displays $0.10 (T2V), while winning only I2V ($0.30) -> displayed $0.10 must NOT be marked cheapest.

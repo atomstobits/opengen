@@ -176,6 +176,7 @@ export interface Route {
     | 'kling'
     | 'bfl'
     | 'elevenlabs'
+    | 'atlascloud'
     | null;
   status: 'documented' | 'live-verified' | 'retired';
   /** Configuration covered by a live generation and delivery test. */

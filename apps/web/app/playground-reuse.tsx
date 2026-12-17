@@ -697,7 +697,8 @@ export function isSeedanceDraftFinalizable(
       return (
         resolved.route.adapter === 'fal' ||
         resolved.route.adapter === 'pika' ||
-        resolved.route.adapter === 'runway'
+        resolved.route.adapter === 'runway' ||
+        (resolved.route.adapter === 'atlascloud' && resolved.route.deploymentId !== 'atlascloud-us')
       );
     }
   }
@@ -709,7 +710,9 @@ export function isSeedanceDraftFinalizable(
     job.deploymentId.startsWith('pika-') ||
     job.routeId.startsWith('pika-') ||
     job.deploymentId.startsWith('runway-') ||
-    job.routeId.startsWith('runway-')
+    job.routeId.startsWith('runway-') ||
+    (job.deploymentId.startsWith('atlascloud-') && job.deploymentId !== 'atlascloud-us') ||
+    (job.routeId.startsWith('atlascloud-') && !job.routeId.startsWith('atlascloud-us/'))
   );
 }
 

@@ -144,8 +144,8 @@ describe('public catalog API', () => {
     const wanPrimeRoutes = (
       await app.inject({ url: '/v1/routes?modelId=alibaba%2Fwan-3.0-prime' })
     ).json().data;
-    expect(wanRoutes).toHaveLength(10);
-    expect(wanPrimeRoutes).toHaveLength(10);
+    expect(wanRoutes).toHaveLength(11);
+    expect(wanPrimeRoutes).toHaveLength(11);
     const h3Models = (await app.inject({ url: '/v1/models?q=h3' })).json().data;
     expect(h3Models.some((model: { id: string }) => model.id === 'minimax/h3-max')).toBe(true);
     expect(h3Models.some((model: { id: string }) => model.id === 'pika/h3-flex')).toBe(true);
@@ -157,13 +157,18 @@ describe('public catalog API', () => {
     expect(models.filter((model: { id: string }) => model.id === 'minimax/h3-max')).toHaveLength(1);
     expect(models.some((model: { id: string }) => model.id === 'fal/h3-max')).toBe(false);
     const routes = (await app.inject({ url: '/v1/routes?modelId=minimax%2Fh3-max' })).json().data;
-    expect(routes).toHaveLength(3);
+    expect(routes).toHaveLength(4);
     expect(routes[0]?.id).toBe('minimax-undisclosed/minimax-h3-max');
     expect(
       (await app.inject({ url: '/v1/routes?modelId=bytedance%2Fseedance-2.5' })).json().data[0]?.id,
     ).toBe('byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5');
     expect(new Set(routes.map((route: { deploymentId: string }) => route.deploymentId))).toEqual(
-      new Set(['minimax-undisclosed', 'fal-undisclosed', 'runway-undisclosed']),
+      new Set([
+        'minimax-undisclosed',
+        'fal-undisclosed',
+        'runway-undisclosed',
+        'atlascloud-undisclosed',
+      ]),
     );
     expect(routes.every((route: { modelId: string }) => route.modelId === 'minimax/h3-max')).toBe(
       true,
@@ -183,7 +188,7 @@ describe('public catalog API', () => {
   it('returns independent regional routes and honest empty observations', async () => {
     const app = await setup();
     const result = (await app.inject({ url: '/v1/routes?modelId=alibaba%2Fwan-3.0' })).json();
-    expect(result.data).toHaveLength(10);
+    expect(result.data).toHaveLength(11);
     const metrics = (await app.inject({ url: '/v1/metrics' })).json();
     expect(
       metrics.data.every(

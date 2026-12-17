@@ -90,22 +90,24 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
     expect(seriesDetail.providers[0]?.id).toBe('alibaba');
 
     const stdRoutes = getModelRoutes('alibaba/happy-wan');
-    expect(stdRoutes).toHaveLength(4);
+    expect(stdRoutes).toHaveLength(5);
     expect(stdRoutes.slice(0, 2).every((r) => r.adapter === 'alibaba')).toBe(true);
     expect(stdRoutes.map((r) => r.deploymentId)).toEqual([
       'alibaba-model-studio-ap-southeast-1',
       'alibaba-model-studio-us-east-1',
       'fal-undisclosed',
       'pika-undisclosed',
+      'atlascloud-undisclosed',
     ]);
 
     const primeRoutes = getModelRoutes('alibaba/happy-wan-prime');
-    expect(primeRoutes).toHaveLength(3);
+    expect(primeRoutes).toHaveLength(4);
     expect(primeRoutes.slice(0, 2).every((r) => r.adapter === 'alibaba')).toBe(true);
     expect(primeRoutes.map((r) => r.deploymentId)).toEqual([
       'alibaba-model-studio-ap-southeast-1',
       'alibaba-model-studio-us-east-1',
       'pika-undisclosed',
+      'atlascloud-undisclosed',
     ]);
     // Confirm unsupported Alibaba regions (including Tokyo), fal Prime, and Replicate/Runway routes are absent.
     for (const unsupportedRegion of [
@@ -138,6 +140,11 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
       ['pika-undisclosed/alibaba-happy-wan-prime', '2026-12-09'],
     ]);
     for (const r of [...stdRoutes, ...primeRoutes]) {
+      if (r.adapter === 'atlascloud') {
+        expect(r.status).toBe('documented');
+        expect(r.liveVerification).toBeUndefined();
+        continue;
+      }
       const checkedAt = verifiedHappyWanDates.get(r.id);
       expect(checkedAt, `expected live-verified HappyWan route ${r.id}`).toBeDefined();
       expect(r.status).toBe('live-verified');
@@ -447,9 +454,9 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
     );
     expect(unpinnedPrime.reservationMicros).toBe(127_200);
 
-    // Pricing API projection matches catalog single-source for all 7 routes.
-    expect(listRoutePricing({ modelId: 'alibaba/happy-wan' })).toHaveLength(4);
-    expect(listRoutePricing({ modelId: 'alibaba/happy-wan-prime' })).toHaveLength(3);
+    // Pricing API projection matches catalog single-source for all 9 routes.
+    expect(listRoutePricing({ modelId: 'alibaba/happy-wan' })).toHaveLength(5);
+    expect(listRoutePricing({ modelId: 'alibaba/happy-wan-prime' })).toHaveLength(4);
   });
 
   it('executes official Alibaba HappyWan & HappyWan Prime across the 2 supported regions and settles strictly from route.rates', async () => {

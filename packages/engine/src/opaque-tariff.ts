@@ -10,6 +10,8 @@ import {
   boundedManagedRouteQuote,
   boundedTokenEstimate,
   estimateCharacterCostMicros,
+  resolveAtlasCloudGptImage25DeveloperTier,
+  resolveAtlasCloudSeedreamTier,
   type InputMediaHints,
 } from '@media-router/catalog';
 import { isMiniMaxImageModel } from './minimax-image.js';
@@ -28,6 +30,7 @@ export const OPAQUE_TARIFF_ADAPTERS = new Set([
   'fal',
   'bfl',
   'elevenlabs',
+  'atlascloud',
 ]);
 
 /**
@@ -37,6 +40,7 @@ export const OPAQUE_TARIFF_ADAPTERS = new Set([
  */
 export const LISTED_PRICE_FALLBACK_ADAPTERS = new Set([
   'alibaba',
+  'atlascloud',
   'bfl',
   'byteplus',
   'elevenlabs',
@@ -103,6 +107,9 @@ export function isOpaqueBillingRoute(route: Pick<Route, 'adapter' | 'upstreamMod
   // First-party BFL FLUX 3 Video returns exact settled credits in get_result.cost; only BFL
   // image endpoints (flux-3-image, flux-3-image-klein) omit cost on poll responses.
   if (route.adapter === 'bfl' && !BFL_OPAQUE_IMAGE_MODELS.has(route.upstreamModelId)) return false;
+  // Atlas Cloud Seedance 2.x routes return exact completion_tokens on prediction completion.
+  if (route.adapter === 'atlascloud' && route.upstreamModelId.startsWith('bytedance/seedance-2.'))
+    return false;
   return true;
 }
 
@@ -118,6 +125,19 @@ function publishedRateForRoute(
   if (specific) return specific;
   return route.rates.find(
     (rate) => !rate.operation && (rate.resolution ?? '').toLowerCase() === target,
+  );
+}
+
+function isAtlasSequentialSeedream(
+  route: Pick<Route, 'adapter' | 'modelId'>,
+  input: GenerateInput,
+): boolean {
+  return (
+    route.adapter === 'atlascloud' &&
+    (route.modelId === 'bytedance/seedream-5.0-lite' ||
+      route.modelId === 'bytedance/seedream-4.5' ||
+      route.modelId === 'bytedance/seedream-4.0') &&
+    (input.input.count ?? 1) > 1
   );
 }
 
@@ -155,7 +175,21 @@ function hasUnpricedModelExtras(route: Route, input: GenerateInput): boolean {
       route.modelId === 'bfl/flux-3-klein' &&
       args.aspectRatio !== undefined &&
       args.aspectRatio !== 'auto' &&
-      args.aspectRatio !== '1:1'),
+      args.aspectRatio !== '1:1') ||
+    (route.adapter === 'atlascloud' &&
+      route.modelId === 'xai/grok-imagine-image-2.0' &&
+      ![undefined, 'low'].includes(args.quality)) ||
+    (route.adapter === 'atlascloud' &&
+      (route.modelId === 'minimax/h3' || route.modelId === 'minimax/h3-max') &&
+      ![undefined, false, 'none', 'disabled'].includes(args.promptExpansion)) ||
+    (route.adapter === 'atlascloud' &&
+      route.deploymentId === 'atlascloud-developer-undisclosed' &&
+      (route.modelId === 'openai/gpt-image-2.5-sunburst' ||
+        route.modelId === 'openai/gpt-image-2.5-flare') &&
+      (![undefined, 'auto', 'medium'].includes(args.quality) ||
+        args.aspectRatio === 'auto' ||
+        args.aspectRatio === 'source')) ||
+    isAtlasSequentialSeedream(route, input),
   );
 }
 
@@ -172,7 +206,18 @@ export function publishedTariffQuote(
 ): OpaquePublishedTariffQuote | null {
   if ((input.billing ?? 'managed') !== 'managed') return null;
   const args = input.input;
-  const rate = publishedRateForRoute(route, input.operation, args.resolution);
+  const isAtlasGpt25Dev =
+    route.adapter === 'atlascloud' &&
+    route.deploymentId === 'atlascloud-developer-undisclosed' &&
+    (route.modelId === 'openai/gpt-image-2.5-sunburst' ||
+      route.modelId === 'openai/gpt-image-2.5-flare');
+  const gptDevTier = isAtlasGpt25Dev ? resolveAtlasCloudGptImage25DeveloperTier(args) : null;
+  if (isAtlasGpt25Dev && (!gptDevTier || gptDevTier.dynamic)) return null;
+  const rate = publishedRateForRoute(
+    route,
+    input.operation,
+    gptDevTier ? gptDevTier.tier : args.resolution,
+  );
   if (!rate) return null;
 
   const singleUtilityImageInput =
@@ -304,12 +349,141 @@ const RUNWAY_CREDIT_MICROS = 10_000;
  * so only complete, fixed-tariff configurations qualify; returns null for token-billed routes,
  * variable-input edits/references, custom sizes, or special unpriced modes.
  */
+function seedAudioDeliveredTariffQuote(
+  route: Route,
+  input: GenerateInput,
+  options?: { inputMedia?: InputMediaHints },
+): OpaquePublishedTariffQuote | null {
+  if (
+    route.modelId !== 'bytedance/seed-audio-1.5' ||
+    input.operation !== 'text-to-speech' ||
+    (route.adapter !== 'byteplus' && route.adapter !== 'fal' && route.adapter !== 'atlascloud')
+  ) {
+    return null;
+  }
+  if ((input.billing ?? 'managed') !== 'managed') return null;
+  const rawDelivered = options?.inputMedia?.deliveredOutputDurationSeconds;
+  if (typeof rawDelivered !== 'number' || !Number.isFinite(rawDelivered) || rawDelivered <= 0) {
+    return null;
+  }
+  const rate = publishedRateForRoute(route, 'text-to-speech', '');
+  if (!rate || rate.unit !== 'output-second') return null;
+  const billedSeconds = Math.min(360, rawDelivered);
+  const amountMicros = Math.ceil(Number((billedSeconds * rate.usdMicros).toFixed(6)));
+  if (!Number.isSafeInteger(amountMicros) || amountMicros <= 0) return null;
+  const isExactWholeSeconds =
+    Number.isSafeInteger(billedSeconds) &&
+    billedSeconds >= 1 &&
+    billedSeconds * rate.usdMicros === amountMicros;
+  return {
+    routeId: route.id,
+    operation: input.operation,
+    resolution: null,
+    unit: 'output-second',
+    unitRateMicros: isExactWholeSeconds ? rate.usdMicros : amountMicros,
+    quantity: isExactWholeSeconds ? billedSeconds : 1,
+    amountMicros,
+  };
+}
+
+function atlasSequentialSeedreamTariffQuote(
+  route: Route,
+  input: GenerateInput,
+  options?: { inputMedia?: InputMediaHints },
+): OpaquePublishedTariffQuote | null {
+  if (!isAtlasSequentialSeedream(route, input)) return null;
+  if ((input.billing ?? 'managed') !== 'managed') return null;
+  if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
+  const maxCount = input.input.count ?? 1;
+  if (!Number.isInteger(maxCount) || maxCount <= 1) return null;
+  const delivered = options?.inputMedia?.deliveredOutputCount;
+  if (
+    typeof delivered !== 'number' ||
+    !Number.isInteger(delivered) ||
+    delivered < 1 ||
+    delivered > maxCount
+  ) {
+    return null;
+  }
+  const tier = resolveAtlasCloudSeedreamTier(route.modelId, input.input);
+  if (!tier) return null;
+  const rate = publishedRateForRoute(route, input.operation, tier);
+  if (!rate || rate.unit !== 'image') return null;
+  const amountMicros = rate.usdMicros * delivered;
+  if (!Number.isSafeInteger(amountMicros) || amountMicros <= 0) return null;
+  return {
+    routeId: route.id,
+    operation: input.operation,
+    resolution: tier,
+    unit: 'image',
+    unitRateMicros: rate.usdMicros,
+    quantity: delivered,
+    amountMicros,
+  };
+}
+
+function atlasCompositePublishedTariffQuote(
+  route: Route,
+  input: GenerateInput,
+  options?: { inputMedia?: InputMediaHints },
+): OpaquePublishedTariffQuote | null {
+  if (route.adapter !== 'atlascloud' || !isOpaqueBillingRoute(route)) return null;
+  if ((input.billing ?? 'managed') !== 'managed') return null;
+  if (route.modelId === 'bytedance/seed-audio-1.5') return null;
+  const composite =
+    boundedTokenEstimate(route, input, options) ??
+    boundedManagedRouteQuote(route, input, {
+      ...options,
+      settlementMode: 'settlement',
+    });
+  if (
+    !composite ||
+    !Number.isSafeInteger(composite.estimatedCostMicros) ||
+    composite.estimatedCostMicros <= 0
+  ) {
+    return null;
+  }
+  const amountMicros = composite.estimatedCostMicros;
+  const isImageOp =
+    input.operation === 'text-to-image' ||
+    input.operation === 'image-edit' ||
+    input.operation === 'image-upscale' ||
+    input.operation === 'background-remove';
+  const unit: OpaquePublishedTariffQuote['unit'] = isImageOp ? 'image' : 'output-second';
+  const rawCount = isAtlasSequentialSeedream(route, input)
+    ? (options?.inputMedia?.deliveredOutputCount ?? 0)
+    : (input.input.count ?? 1);
+  const canDivideByCount =
+    isImageOp && Number.isSafeInteger(rawCount) && rawCount >= 1 && amountMicros % rawCount === 0;
+  const quantity = canDivideByCount ? rawCount : 1;
+  const unitRateMicros = canDivideByCount ? amountMicros / rawCount : amountMicros;
+  const resolution =
+    typeof input.input.resolution === 'string' && input.input.resolution.trim().length > 0
+      ? input.input.resolution.trim()
+      : null;
+  return {
+    routeId: route.id,
+    operation: input.operation,
+    resolution,
+    unit,
+    unitRateMicros,
+    quantity,
+    amountMicros,
+  };
+}
+
 export function opaquePublishedTariffQuote(
   route: Route,
   input: GenerateInput,
   options?: { inputMedia?: InputMediaHints },
 ): OpaquePublishedTariffQuote | null {
   if (!isOpaqueBillingRoute(route)) return null;
+  if (route.modelId === 'bytedance/seed-audio-1.5') {
+    return seedAudioDeliveredTariffQuote(route, input, options);
+  }
+  if (isAtlasSequentialSeedream(route, input)) {
+    return atlasSequentialSeedreamTariffQuote(route, input, options);
+  }
   if (route.modelId === 'kling/kling-4.5-preview') {
     if ((input.billing ?? 'managed') !== 'managed') return null;
     if (input.operation !== 'text-to-video' && input.operation !== 'image-to-video') return null;
@@ -410,7 +584,39 @@ export function opaquePublishedTariffQuote(
       };
     }
   }
-  return publishedTariffQuote(route, input);
+  if (
+    route.adapter === 'atlascloud' &&
+    route.deploymentId === 'atlascloud-developer-undisclosed' &&
+    (route.modelId === 'openai/gpt-image-2.5-sunburst' ||
+      route.modelId === 'openai/gpt-image-2.5-flare')
+  ) {
+    if ((input.billing ?? 'managed') !== 'managed') return null;
+    if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
+    const args = input.input;
+    if (args.quality !== undefined && args.quality !== 'auto' && args.quality !== 'medium') {
+      return null;
+    }
+    const count = args.count ?? 1;
+    if (!Number.isInteger(count) || count < 1 || count > 10) return null;
+    const resolved = resolveAtlasCloudGptImage25DeveloperTier(args);
+    if (!resolved || resolved.dynamic) return null;
+    const rate = publishedRateForRoute(route, input.operation, resolved.tier);
+    if (!rate || rate.unit !== 'image') return null;
+    const total = rate.usdMicros * count;
+    if (!Number.isSafeInteger(total) || total < 0) return null;
+    return {
+      routeId: route.id,
+      operation: input.operation,
+      resolution: resolved.tier,
+      unit: 'image',
+      unitRateMicros: rate.usdMicros,
+      quantity: count,
+      amountMicros: total,
+    };
+  }
+  return (
+    publishedTariffQuote(route, input) ?? atlasCompositePublishedTariffQuote(route, input, options)
+  );
 }
 
 export function opaquePublishedTariffChargeMicros(
@@ -513,8 +719,39 @@ export function listedPriceFallbackQuote(
       if (!hasDelivered && !hasUnambiguousSource) return null;
     }
   }
+  if (route.modelId === 'bytedance/seed-audio-1.5' && input.operation === 'text-to-speech') {
+    const seedAudioTariff = seedAudioDeliveredTariffQuote(route, input, options);
+    if (!seedAudioTariff) return null;
+    return {
+      kind: 'published-tariff',
+      tariff: seedAudioTariff,
+      amountMicros: seedAudioTariff.amountMicros,
+    };
+  }
+  if (isAtlasSequentialSeedream(route, input)) {
+    const seqTariff = atlasSequentialSeedreamTariffQuote(route, input, options);
+    if (!seqTariff) return null;
+    return {
+      kind: 'published-tariff',
+      tariff: seqTariff,
+      amountMicros: seqTariff.amountMicros,
+    };
+  }
+  // Atlas Cloud Seedance 2.x routes settle from exact completion_tokens; when tokens are missing
+  // on an auto/omitted-duration, video-edit, or draft-finalization job, fail closed so the job
+  // remains pending for reconciliation rather than settling a fixed 5-second estimate.
+  if (
+    route.adapter === 'atlascloud' &&
+    route.modelId.startsWith('bytedance/seedance-2.') &&
+    (typeof input.input.duration !== 'number' ||
+      input.operation === 'video-edit' ||
+      Boolean(input.input.draftJobId))
+  ) {
+    return null;
+  }
   const bounded =
-    boundedTokenEstimate(route, input, options) ?? boundedManagedRouteQuote(route, input, options);
+    boundedTokenEstimate(route, input, options) ??
+    boundedManagedRouteQuote(route, input, { ...options, settlementMode: 'settlement' });
   if (
     !bounded ||
     !Number.isSafeInteger(bounded.estimatedCostMicros) ||

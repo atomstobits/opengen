@@ -12,6 +12,7 @@ import {
   assertAllowedPricingUrl,
   auditCatalogPricing,
   extractAlibabaPricing,
+  extractAtlasCloudCatalogPricing,
   extractBflPricing,
   extractBytePlusPricing,
   extractBytePlusVoicePricing,
@@ -35,6 +36,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
     expect(PRICING_AUDIT_ALLOWED_HOSTS).toContain('fal.ai');
     expect(PRICING_AUDIT_ALLOWED_HOSTS).toContain('api.dev.pika.art');
     expect(PRICING_AUDIT_ALLOWED_HOSTS).toContain('elevenlabs.io');
+    expect(PRICING_AUDIT_ALLOWED_HOSTS).toContain('www.atlascloud.ai');
     expect(assertAllowedPricingUrl('https://fal.ai/models/kling/v4/text-to-video').hostname).toBe(
       'fal.ai',
     );
@@ -119,7 +121,7 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
     });
   });
 
-  it('extracts structured tiers across all 13 providers without leaking derivative models or collapsing endpoints', () => {
+  it('extracts structured tiers across all 14 providers without leaking derivative models or collapsing endpoints', () => {
     const repHtml = `<script type="application/json">${JSON.stringify({
       billingConfig: {
         current_tiers: [
@@ -1887,6 +1889,728 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
         kind: 'parse-error',
         tier: 'input-video surcharge',
         liveValue: '(missing)',
+      }),
+    );
+
+    // 19. Atlas Cloud RSC catalog parser extracts fixed, quality-tiered, Seedance 2.x token, GPT Image discount, and MiniMax H3 Image hybrid tiers, and flags drift
+    const atlasFixtureModels = [
+      {
+        id: 'black-forest-labs/flux-3/text-to-image',
+        pricing: {
+          resolutions: [
+            { resolution: '768sq', image: 0.02255 },
+            { resolution: '1k', image: 0.0275 },
+            { resolution: '2k', image: 0.1111 },
+            { resolution: '4k', image: 0.4411 },
+          ],
+        },
+      },
+      {
+        id: 'black-forest-labs/flux-3/edit',
+        pricing: {
+          resolutions: [
+            { resolution: '768sq', image: 0.02255 },
+            { resolution: '1k', image: 0.0275 },
+            { resolution: '2k', image: 0.1111 },
+            { resolution: '4k', image: 0.4411 },
+          ],
+        },
+      },
+      {
+        id: 'xai/grok-imagine-image-2.0/text-to-image',
+        price_rows: [
+          { row_id: 'tier-low-1k', billing_unit: '/image', our_price: 0.04 },
+          { row_id: 'tier-low-2k', billing_unit: '/image', our_price: 0.06 },
+          { row_id: 'tier-medium-1k', billing_unit: '/image', our_price: 0.06 },
+          { row_id: 'tier-medium-2k', billing_unit: '/image', our_price: 0.08 },
+        ],
+      },
+      {
+        id: 'openai/gpt-image-2.5-flare/text-to-image',
+        price_rows: [
+          {
+            row_id: 'low-1024x1024',
+            billing_unit: '/image',
+            our_price: 0.003835,
+            official_price: 0.0059,
+          },
+        ],
+      },
+      {
+        id: 'bytedance/seedance-2.5/text-to-video',
+        price_rows: [
+          { row_id: 'video-tokens-with-video', billing_unit: '/1m tokens', our_price: 7.8 },
+        ],
+      },
+    ];
+    const rscPayload = JSON.stringify({ models: atlasFixtureModels });
+    const atlasHtml = `<html><script>self.__next_f.push([1,${JSON.stringify(rscPayload)}])</script></html>`;
+    const parsedAtlas = extractAtlasCloudCatalogPricing(atlasHtml);
+    expect(
+      parsedAtlas.get('black-forest-labs/flux-3/text-to-image')?.resolutionRatesMicros,
+    ).toEqual({
+      '768sq': 22_550,
+      '1k': 27_500,
+      '2k': 111_100,
+      '4k': 441_100,
+    });
+    expect(
+      parsedAtlas.get('xai/grok-imagine-image-2.0/text-to-image')?.qualityResolutionRatesMicros,
+    ).toEqual({
+      '1k/low': 40_000,
+      '2k/low': 60_000,
+      '1k/medium': 60_000,
+      '2k/medium': 80_000,
+    });
+    expect(parsedAtlas.get('openai/gpt-image-2.5-flare/text-to-image')?.discount).toBeCloseTo(
+      0.65,
+      4,
+    );
+    expect(
+      parsedAtlas.get('bytedance/seedance-2.5/text-to-video')?.withVideoTokenRatePerMillionUsd,
+    ).toBe(7.8);
+
+    const atlasFlux = catalog.routes.find(
+      (r) => r.id === 'atlascloud-undisclosed/bfl-flux-3-image',
+    )!;
+    const atlasClean = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [atlasFlux] },
+      providers: ['atlascloud'],
+      fetchImpl: async () =>
+        new Response(atlasHtml, { status: 200, headers: { 'content-type': 'text/html' } }),
+    });
+    expect(atlasClean.summary.driftedRoutes).toBe(0);
+    expect(atlasClean.summary.errorRoutes).toBe(0);
+    expect(atlasClean.summary.verifiedRoutes).toBe(1);
+
+    const driftedAtlasHtml = atlasHtml.replace('0.0275', '0.0399');
+    const atlasDrift = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [atlasFlux] },
+      providers: ['atlascloud'],
+      fetchImpl: async () =>
+        new Response(driftedAtlasHtml, { status: 200, headers: { 'content-type': 'text/html' } }),
+    });
+    expect(atlasDrift.summary.driftedRoutes).toBe(1);
+    expect(atlasDrift.findings).toContainEqual(
+      expect.objectContaining({
+        kind: 'rate-drift',
+        catalogValue: '$0.0275',
+        liveValue: '$0.0399',
+      }),
+    );
+
+    // 18. Atlas Cloud audit hardening: null rows, Grok low-2k preservation, GPT Image absolute rows,
+    // Seedance no-video/I2V/missing token row, MiniMax H3 Image edit/missing token, runtime-only op, and unit mismatch
+    // 18a. Malformed null elements in pricing.resolutions and price_rows do not abort extraction
+    const malformedPayload = JSON.stringify({
+      models: [
+        {
+          id: 'black-forest-labs/flux-3/text-to-image',
+          pricing: { resolutions: [null, { resolution: '1k', image: '0.0275' }] },
+          price_rows: [null, { row_id: 'tier-2k', billing_unit: '/pic', our_price: '0.1111' }],
+        },
+      ],
+    });
+    const parsedMalformed = extractAtlasCloudCatalogPricing(
+      `<script>self.__next_f.push([1,${JSON.stringify(malformedPayload)}])</script>`,
+    );
+    expect(
+      parsedMalformed.get('black-forest-labs/flux-3/text-to-image')?.resolutionRatesMicros,
+    ).toEqual({ '1k': 27_500, '2k': 111_100 });
+
+    // 18b. Grok Image 2.0 never overwrites tier-low-2k with tier-medium-1k
+    const grokPricePayload = JSON.stringify({
+      models: [
+        {
+          id: 'xai/grok-imagine-image-2.0/text-to-image',
+          pricing: {
+            resolutions: [
+              { resolution: '1k', image: '0.06' },
+              { resolution: '2k', image: '0.08' },
+            ],
+          },
+          price_rows: [
+            { row_id: 'tier-low-1k', billing_unit: '/pic', our_price: '0.04' },
+            { row_id: 'tier-low-2k', billing_unit: '/pic', our_price: '0.07' },
+            { row_id: 'tier-medium-1k', billing_unit: '/pic', our_price: '0.06' },
+            { row_id: 'tier-medium-2k', billing_unit: '/pic', our_price: '0.08' },
+          ],
+        },
+      ],
+    });
+    const parsedGrok = extractAtlasCloudCatalogPricing(
+      `<script>self.__next_f.push([1,${JSON.stringify(grokPricePayload)}])</script>`,
+    );
+    expect(
+      parsedGrok.get('xai/grok-imagine-image-2.0/text-to-image')?.resolutionRatesMicros['2k'],
+    ).toBe(70_000);
+
+    // 18c. GPT Image cannot verify from discount alone when absolute sample rows are missing or drifted
+    const atlasGptFlare = catalog.routes.find(
+      (r) => r.id === 'atlascloud-undisclosed/openai-gpt-image-2.5-flare',
+    )!;
+    const gptDiscountOnlyPayload = JSON.stringify({
+      models: [
+        {
+          id: 'openai/gpt-image-2.5-flare/text-to-image',
+          discount: 0.65,
+          price_rows: [
+            { row_id: 'low-1024x1024', billing_unit: '/image', our_price: '0.055822' },
+            { row_id: 'medium-1024x1024', billing_unit: '/image', our_price: '0.086242' },
+            { row_id: 'high-1024x1024', billing_unit: '/image', our_price: '0.188968' },
+          ],
+        },
+        { id: 'openai/gpt-image-2.5-flare/edit', discount: 0.65, price_rows: [] },
+      ],
+    });
+    const gptMissingAudit = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [atlasGptFlare] },
+      providers: ['atlascloud'],
+      fetchImpl: async () =>
+        new Response(
+          `<script>self.__next_f.push([1,${JSON.stringify(gptDiscountOnlyPayload)}])</script>`,
+          { status: 200, headers: { 'content-type': 'text/html' } },
+        ),
+    });
+    expect(gptMissingAudit.summary.errorRoutes).toBe(1);
+    expect(gptMissingAudit.summary.verifiedRoutes).toBe(0);
+    expect(gptMissingAudit.findings.filter((f) => f.operation === 'text-to-image')).toEqual([]);
+    expect(gptMissingAudit.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'image-edit',
+        kind: 'parse-error',
+        message: expect.stringMatching(/missing absolute sample price rows/i),
+      }),
+    );
+
+    // 18d. Seedance 2.5 audits exact 1080p no-video tariff on I2V and fails closed when R2V token row is missing
+    const atlasSeedance25 = catalog.routes.find(
+      (r) => r.id === 'atlascloud-undisclosed/bytedance-seedance-2.5',
+    )!;
+    const seedanceDriftPayload = JSON.stringify({
+      models: [
+        {
+          id: 'bytedance/seedance-2.5/text-to-video',
+          price_rows: [
+            { row_id: '480p', billing_unit: '/s (estimated)', our_price: '0.1309800375' },
+            { row_id: '720p', billing_unit: '/s (estimated)', our_price: '0.2816775' },
+            { row_id: '1080p', billing_unit: '/s (estimated)', our_price: '0.6971518125' },
+          ],
+        },
+        {
+          id: 'bytedance/seedance-2.5/image-to-video',
+          price_rows: [
+            { row_id: '480p', billing_unit: '/s (estimated)', our_price: '0.1309800375' },
+            { row_id: '720p', billing_unit: '/s (estimated)', our_price: '0.2816775' },
+            { row_id: '1080p', billing_unit: '/s (estimated)', our_price: '0.950000' },
+          ],
+        },
+        {
+          id: 'bytedance/seedance-2.5/reference-to-video',
+          price_rows: [
+            { row_id: '480p', billing_unit: '/s (estimated)', our_price: '0.1309800375' },
+            { row_id: '720p', billing_unit: '/s (estimated)', our_price: '0.2816775' },
+            { row_id: '1080p', billing_unit: '/s (estimated)', our_price: '0.6971518125' },
+          ],
+        },
+      ],
+    });
+    const seedanceAudit = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [atlasSeedance25] },
+      providers: ['atlascloud'],
+      fetchImpl: async () =>
+        new Response(
+          `<script>self.__next_f.push([1,${JSON.stringify(seedanceDriftPayload)}])</script>`,
+          { status: 200, headers: { 'content-type': 'text/html' } },
+        ),
+    });
+    expect(seedanceAudit.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'image-to-video',
+        kind: 'token-rate-drift',
+        tier: '1080p no-video tokens',
+      }),
+    );
+    expect(seedanceAudit.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'reference-to-video',
+        kind: 'parse-error',
+        message: expect.stringMatching(/video-tokens-with-video/i),
+      }),
+    );
+
+    // Control: supplying valid video-tokens-with-video clears the R2V parse-error while I2V drift remains
+    const seedanceWithTokenPayload = JSON.stringify({
+      models: [
+        ...JSON.parse(seedanceDriftPayload).models.slice(0, 2),
+        {
+          id: 'bytedance/seedance-2.5/reference-to-video',
+          price_rows: [
+            { row_id: '480p', billing_unit: '/s (estimated)', our_price: '0.1309800375' },
+            { row_id: '720p', billing_unit: '/s (estimated)', our_price: '0.2816775' },
+            { row_id: '1080p', billing_unit: '/s (estimated)', our_price: '0.6971518125' },
+            {
+              row_id: 'video-tokens-with-video',
+              billing_unit: '/1M video tokens',
+              our_price: '7.80',
+            },
+          ],
+        },
+      ],
+    });
+    const seedanceControlAudit = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [atlasSeedance25] },
+      providers: ['atlascloud'],
+      fetchImpl: async () =>
+        new Response(
+          `<script>self.__next_f.push([1,${JSON.stringify(seedanceWithTokenPayload)}])</script>`,
+          { status: 200, headers: { 'content-type': 'text/html' } },
+        ),
+    });
+    expect(
+      seedanceControlAudit.findings.filter((f) => f.operation === 'reference-to-video'),
+    ).toEqual([]);
+    expect(seedanceControlAudit.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'image-to-video',
+        kind: 'token-rate-drift',
+        tier: '1080p no-video tokens',
+      }),
+    );
+
+    // 18e. MiniMax H3 Image audits edit base/extra-ref separately and reports missing text-input token row
+    const atlasH3Image = catalog.routes.find(
+      (r) => r.id === 'atlascloud-undisclosed/minimax-h3-image',
+    )!;
+    const h3EditDriftPayload = JSON.stringify({
+      models: [
+        {
+          id: 'minimax/h3-image/text-to-image',
+          price_rows: [
+            { row_id: 'base-0', billing_unit: '/pic', our_price: '0.020997' },
+            { row_id: 'base-1', billing_unit: '/pic', our_price: '0.003348' },
+          ],
+        },
+        {
+          id: 'minimax/h3-image/edit',
+          price_rows: [
+            { row_id: 'base-0', billing_unit: '/pic', our_price: '0.035000' },
+            { row_id: 'base-1', billing_unit: '/pic', our_price: '0.003348' },
+            { row_id: 'base-2', billing_unit: '/pic', our_price: '0.009000' },
+            {
+              row_id: 'token-3',
+              model_label: 'Per 1M text input tokens (prompt)',
+              billing_unit: '/1M tokens',
+              our_price: '2.07',
+            },
+          ],
+        },
+      ],
+    });
+    const h3ImgAudit = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [atlasH3Image] },
+      providers: ['atlascloud'],
+      fetchImpl: async () =>
+        new Response(
+          `<script>self.__next_f.push([1,${JSON.stringify(h3EditDriftPayload)}])</script>`,
+          { status: 200, headers: { 'content-type': 'text/html' } },
+        ),
+    });
+    expect(h3ImgAudit.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'text-to-image',
+        kind: 'parse-error',
+        message: expect.stringMatching(/text input token/i),
+      }),
+    );
+    expect(h3ImgAudit.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'image-edit',
+        kind: 'rate-drift',
+        tier: 'edit base (<=2K, 1 ref)',
+      }),
+    );
+    expect(h3ImgAudit.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'image-edit',
+        kind: 'rate-drift',
+        tier: 'edit extra-reference',
+      }),
+    );
+
+    // 18f. Runtime-only edit endpoint on FLUX 3 Image must NOT report verified even when T2I matches
+    const fluxRuntimeEditPayload = JSON.stringify({
+      models: [
+        {
+          id: 'black-forest-labs/flux-3/text-to-image',
+          price_rows: [
+            { row_id: 'tier-768sq', billing_unit: '/pic', our_price: '0.02255' },
+            { row_id: 'tier-1k', billing_unit: '/pic', our_price: '0.0275' },
+            { row_id: 'tier-2k', billing_unit: '/pic', our_price: '0.1111' },
+            { row_id: 'tier-4k', billing_unit: '/pic', our_price: '0.4411' },
+          ],
+        },
+        {
+          id: 'black-forest-labs/flux-3/edit',
+          price_rows: [{ row_id: 'runtime', billing_unit: '/pic' }],
+        },
+      ],
+    });
+    const fluxRuntimeEditAudit = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [atlasFlux] },
+      providers: ['atlascloud'],
+      fetchImpl: async () =>
+        new Response(
+          `<script>self.__next_f.push([1,${JSON.stringify(fluxRuntimeEditPayload)}])</script>`,
+          { status: 200, headers: { 'content-type': 'text/html' } },
+        ),
+    });
+    expect(fluxRuntimeEditAudit.routes[0]?.status).not.toBe('verified');
+    expect(fluxRuntimeEditAudit.findings).toContainEqual(
+      expect.objectContaining({ operation: 'image-edit', kind: 'parse-error' }),
+    );
+
+    // 18g. Billing-unit mismatch: xAI TTS changing from $0.015/1k chars to $0.90/minute (both 15,000 micros) fails audit
+    const atlasXaiTts = catalog.routes.find((r) => r.id === 'atlascloud-undisclosed/xai-grok-tts')!;
+    const xaiUnitSwapPayload = JSON.stringify({
+      models: [
+        {
+          id: 'xai/grok-tts/text-to-speech',
+          price_rows: [{ row_id: 'base', billing_unit: '/minute', our_price: '0.90' }],
+        },
+      ],
+    });
+    const xaiUnitSwapAudit = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [atlasXaiTts] },
+      providers: ['atlascloud'],
+      fetchImpl: async () =>
+        new Response(
+          `<script>self.__next_f.push([1,${JSON.stringify(xaiUnitSwapPayload)}])</script>`,
+          { status: 200, headers: { 'content-type': 'text/html' } },
+        ),
+    });
+    expect(xaiUnitSwapAudit.routes[0]?.status).not.toBe('verified');
+    expect(xaiUnitSwapAudit.summary.errorRoutes).toBe(1);
+
+    // 18h. Unit hardening: /mp distinct from image, explicit unsupported /frame rejected,
+    // null video falls back to image, minute normalized in resolutions & price_rows,
+    // /1M characters rejected, malformed object fields skipped safely, exact-tier unit mismatch
+    // not masked by flat `*`, MiniMax catalog-only tariff change triggers drift, and missing base-0
+    // is not masked by pricing.resolutions 2k.
+    const unitHardeningExtracted = extractAtlasCloudCatalogPricing(
+      JSON.stringify([
+        {
+          id: 'test/unit-checks',
+          discount: { toString: null },
+          pricing: {
+            resolutions: [
+              { resolution: '2K', video: null, image: '0.06' },
+              { resolution: '480p', video: '0.90', unit: '/minute' },
+              { resolution: '720p', video: { toString: null } },
+            ],
+          },
+          price_rows: [
+            { row_id: 'tier-1k', billing_unit: '/mp', our_price: '0.0275' },
+            { row_id: 'tier-4k', billing_unit: '/frame', our_price: '0.4411' },
+            { row_id: '1080p', billing_unit: 'minute', our_price: '1.20' },
+            { row_id: 'tier-2k', billing_unit: '/pic', our_price: { toString: null } },
+            {
+              row_id: 'video-tokens-with-video',
+              billing_unit: '/1M characters',
+              our_price: '7.812',
+            },
+          ],
+        },
+        {
+          id: 'minimax/h3-image/text-to-image',
+          price_rows: [
+            {
+              row_id: 'token-9',
+              model_label: 'Per 1M image output tokens',
+              billing_unit: '/1M tokens',
+              our_price: '2.07',
+            },
+          ],
+        },
+      ]),
+    );
+    const unitCheck = unitHardeningExtracted.get('test/unit-checks')!;
+    expect(unitCheck.discount).toBeNull();
+    expect(unitCheck.resolutionRatesMicros['2k']).toBe(60_000);
+    expect(unitCheck.resolutionUnits['2k']).toBe('image');
+    expect(unitCheck.resolutionRatesMicros['480p']).toBe(15_000);
+    expect(unitCheck.resolutionUnits['480p']).toBe('output-second');
+    expect(unitCheck.resolutionRatesMicros['1080p']).toBe(20_000);
+    expect(unitCheck.resolutionUnits['1080p']).toBe('output-second');
+    expect(unitCheck.resolutionUnits['1k']).toBe('megapixel');
+    expect(unitCheck.resolutionUnits['4k']).toBe('unsupported');
+    expect(unitCheck.withVideoTokenRatePerMillionUsd).toBeNull();
+    expect(
+      unitHardeningExtracted.get('minimax/h3-image/text-to-image')?.textTokenRatePerMillionUsd,
+    ).toBeNull();
+
+    // Exact-tier incompatible unit (/mp or /s) must NOT be masked by flat `standard` (/pic) rate
+    const fluxUnitMaskedPayload = JSON.stringify({
+      models: [
+        {
+          id: 'black-forest-labs/flux-3/text-to-image',
+          price_rows: [
+            { row_id: 'standard', billing_unit: '/pic', our_price: '0.0275' },
+            { row_id: 'tier-768sq', billing_unit: '/pic', our_price: '0.02255' },
+            { row_id: 'tier-1k', billing_unit: '/mp', our_price: '0.0275' },
+            { row_id: 'tier-2k', billing_unit: '/pic', our_price: '0.1111' },
+            { row_id: 'tier-4k', billing_unit: '/frame', our_price: '0.4411' },
+          ],
+        },
+        {
+          id: 'black-forest-labs/flux-3/edit',
+          price_rows: [
+            { row_id: 'tier-768sq', billing_unit: '/pic', our_price: '0.02255' },
+            { row_id: 'tier-1k', billing_unit: '/pic', our_price: '0.0275' },
+            { row_id: 'tier-2k', billing_unit: '/pic', our_price: '0.1111' },
+            { row_id: 'tier-4k', billing_unit: '/pic', our_price: '0.4411' },
+          ],
+        },
+      ],
+    });
+    const fluxUnitMaskedAudit = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [atlasFlux] },
+      providers: ['atlascloud'],
+      fetchImpl: async () =>
+        new Response(
+          `<script>self.__next_f.push([1,${JSON.stringify(fluxUnitMaskedPayload)}])</script>`,
+          { status: 200, headers: { 'content-type': 'text/html' } },
+        ),
+    });
+    expect(fluxUnitMaskedAudit.routes[0]?.status).not.toBe('verified');
+    expect(fluxUnitMaskedAudit.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'text-to-image',
+        kind: 'parse-error',
+        message: expect.stringMatching(/incompatible billing unit "megapixel"/i),
+      }),
+    );
+    expect(fluxUnitMaskedAudit.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'text-to-image',
+        kind: 'parse-error',
+        message: expect.stringMatching(/incompatible billing unit "unsupported"/i),
+      }),
+    );
+
+    // MiniMax catalog-only tariff change with live fixture fixed triggers drift, AND missing base-0
+    // with matching pricing.resolutions 2k still reports missing base-0 parse-error.
+    const h3CleanLivePayload = JSON.stringify({
+      models: [
+        {
+          id: 'minimax/h3-image/text-to-image',
+          price_rows: [
+            { row_id: 'base-0', billing_unit: '/pic', our_price: '0.020997' },
+            { row_id: 'base-1', billing_unit: '/pic', our_price: '0.003348' },
+            {
+              row_id: 'token-2',
+              model_label: 'Per 1M text input tokens (prompt)',
+              billing_unit: '/1M tokens',
+              our_price: '2.07',
+            },
+          ],
+        },
+        {
+          id: 'minimax/h3-image/edit',
+          pricing: { resolutions: [{ resolution: '2K', image: '0.023922' }] },
+          price_rows: [
+            { row_id: 'base-1', billing_unit: '/pic', our_price: '0.003348' },
+            { row_id: 'base-2', billing_unit: '/pic', our_price: '0.004545' },
+            {
+              row_id: 'token-3',
+              model_label: 'Per 1M text input tokens (prompt)',
+              billing_unit: '/1M tokens',
+              our_price: '2.07',
+            },
+          ],
+        },
+      ],
+    });
+    const mutatedH3Route = {
+      ...atlasH3Image,
+      publishedPricing: {
+        ...atlasH3Image.publishedPricing!,
+        summary: atlasH3Image.publishedPricing!.summary.replace('$2.07/1M', '$3.00/1M'),
+      },
+    };
+    const h3CatalogMutationAudit = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [mutatedH3Route] },
+      providers: ['atlascloud'],
+      fetchImpl: async () =>
+        new Response(
+          `<script>self.__next_f.push([1,${JSON.stringify(h3CleanLivePayload)}])</script>`,
+          { status: 200, headers: { 'content-type': 'text/html' } },
+        ),
+    });
+    expect(h3CatalogMutationAudit.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'text-to-image',
+        kind: 'token-rate-drift',
+        catalogValue: '$3/1M',
+        liveValue: '$2.07/1M',
+      }),
+    );
+    expect(h3CatalogMutationAudit.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'image-edit',
+        kind: 'parse-error',
+        message: expect.stringMatching(/base-0/i),
+      }),
+    );
+
+    // 18i. Additional review-hardening regressions:
+    //  - GPT Image sample rows & inferred discount require billing_unit === 'image'
+    //  - Per-minute duration rows preserve inferred resolution tier (720p) before flat fallback
+    //  - Add-on rows (price_role: 'addon') never overwrite flat character-1k base pricing
+    //  - MiniMax H3 Image base-1/base-2 reject incompatible units (/frame)
+    //  - HTTP 200 empty Atlas catalog reports parse-error (not fetch-error)
+    //  - Seedance 2.x audits runtime atlasCloudSeedanceTokenRateNano(..., true) even if summary matches live
+    const reviewHardeningExtracted = extractAtlasCloudCatalogPricing(
+      JSON.stringify([
+        {
+          id: 'openai/gpt-image-2.5-flare/text-to-image',
+          price_rows: [
+            {
+              row_id: 'low-1024x1024',
+              billing_unit: '/frame',
+              our_price: '0.055822',
+              official_price: '0.08588',
+            },
+          ],
+        },
+        {
+          id: 'test/per-minute-tiered',
+          price_rows: [
+            {
+              row_id: 'output-duration-1',
+              billing_unit: '/minute',
+              our_price: '1.20',
+              quote_defaults: { resolution: '720p' },
+            },
+          ],
+        },
+        {
+          id: 'test/addon-does-not-clobber-base',
+          price_rows: [
+            { row_id: 'base', billing_unit: '/1K characters', our_price: '0.015' },
+            {
+              row_id: 'extra-audio-addon',
+              price_role: 'addon',
+              billing_unit: '/minute',
+              our_price: '0.90',
+            },
+          ],
+        },
+        {
+          id: 'minimax/h3-image/edit',
+          price_rows: [
+            { row_id: 'base-0', billing_unit: '/pic', our_price: '0.023922' },
+            { row_id: 'base-1', billing_unit: '/frame', our_price: '0.003348' },
+            { row_id: 'base-2', billing_unit: '/frame', our_price: '0.004545' },
+          ],
+        },
+      ]),
+    );
+    expect(
+      reviewHardeningExtracted.get('openai/gpt-image-2.5-flare/text-to-image')
+        ?.gptImageSampleRowsMicros,
+    ).toEqual({});
+    expect(
+      reviewHardeningExtracted.get('openai/gpt-image-2.5-flare/text-to-image')?.discount,
+    ).toBeNull();
+    expect(
+      reviewHardeningExtracted.get('test/per-minute-tiered')?.resolutionRatesMicros['720p'],
+    ).toBe(20_000);
+    expect(reviewHardeningExtracted.get('test/per-minute-tiered')?.resolutionUnits['720p']).toBe(
+      'output-second',
+    );
+    expect(reviewHardeningExtracted.get('test/addon-does-not-clobber-base')?.flatPriceUnit).toBe(
+      'character-1k',
+    );
+    expect(reviewHardeningExtracted.get('test/addon-does-not-clobber-base')?.flatPriceMicros).toBe(
+      15_000,
+    );
+    expect(reviewHardeningExtracted.get('minimax/h3-image/edit')?.extraMpMicros).toBeNull();
+    expect(reviewHardeningExtracted.get('minimax/h3-image/edit')?.extraRefMicros).toBeNull();
+
+    const emptyCatalogAudit = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [atlasXaiTts] },
+      providers: ['atlascloud'],
+      fetchImpl: async () =>
+        new Response('<html><body>no models here</body></html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        }),
+    });
+    expect(emptyCatalogAudit.findings).toContainEqual(
+      expect.objectContaining({
+        kind: 'parse-error',
+        message: expect.stringMatching(/zero parsed models/i),
+      }),
+    );
+
+    const driftedWithVideoSummaryRoute = {
+      ...atlasSeedance25,
+      publishedPricing: {
+        ...atlasSeedance25.publishedPricing!,
+        summary: atlasSeedance25.publishedPricing!.summary.replace(
+          /\$[0-9.]+\/1M\s+with\s+reference\s+video/i,
+          '$8.50/1M with reference video',
+        ),
+      },
+    };
+    const driftedWithVideoPayload = JSON.stringify({
+      models: [
+        {
+          id: 'bytedance/seedance-2.5/text-to-video',
+          price_rows: [
+            { row_id: '480p', billing_unit: '/s (estimated)', our_price: '0.1309800375' },
+            { row_id: '720p', billing_unit: '/s (estimated)', our_price: '0.2816775' },
+            { row_id: '1080p', billing_unit: '/s (estimated)', our_price: '0.6971518125' },
+          ],
+        },
+        {
+          id: 'bytedance/seedance-2.5/image-to-video',
+          price_rows: [
+            { row_id: '480p', billing_unit: '/s (estimated)', our_price: '0.1309800375' },
+            { row_id: '720p', billing_unit: '/s (estimated)', our_price: '0.2816775' },
+            { row_id: '1080p', billing_unit: '/s (estimated)', our_price: '0.6971518125' },
+          ],
+        },
+        {
+          id: 'bytedance/seedance-2.5/reference-to-video',
+          price_rows: [
+            { row_id: '480p', billing_unit: '/s (estimated)', our_price: '0.1309800375' },
+            { row_id: '720p', billing_unit: '/s (estimated)', our_price: '0.2816775' },
+            { row_id: '1080p', billing_unit: '/s (estimated)', our_price: '0.6971518125' },
+            {
+              row_id: 'video-tokens-with-video',
+              billing_unit: '/1M video tokens',
+              our_price: '8.50',
+            },
+          ],
+        },
+      ],
+    });
+    const seedanceRuntimeWithVideoAudit = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [driftedWithVideoSummaryRoute] },
+      providers: ['atlascloud'],
+      fetchImpl: async () =>
+        new Response(
+          `<script>self.__next_f.push([1,${JSON.stringify(driftedWithVideoPayload)}])</script>`,
+          { status: 200, headers: { 'content-type': 'text/html' } },
+        ),
+    });
+    expect(seedanceRuntimeWithVideoAudit.findings).toContainEqual(
+      expect.objectContaining({
+        operation: 'reference-to-video',
+        kind: 'token-rate-drift',
+        tier: '720p video-tokens-with-video',
       }),
     );
   });

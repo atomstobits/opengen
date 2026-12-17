@@ -414,8 +414,8 @@ describe('atomic compound field edits', () => {
       operation: 'text-to-video',
       routes: catalog.routes,
     });
-    expect(happyWanCompat.totalEligible).toBe(4);
-    expect(happyWanCompat.byField.watermark?.supportedCount).toBe(3);
+    expect(happyWanCompat.totalEligible).toBe(5);
+    expect(happyWanCompat.byField.watermark?.supportedCount).toBe(4);
     expect(happyWanCompat.byField.watermark?.supportedRouteIds).not.toContain(
       'fal-undisclosed/alibaba-happy-wan',
     );
@@ -635,16 +635,16 @@ describe('Smart-routing duration, schema-derived promptExpansion, TTS, compatibi
       operation: 'text-to-image',
       args: { prompt: 'Portrait', resolution: '2K' },
     });
-    expect(seedreamCompat.totalEligible).toBe(5);
-    expect(seedreamCompat.byField.promptExpansion?.supportedCount).toBe(1);
-    expect(seedreamCompat.byField.resolution?.supportedCount).toBe(5);
+    expect(seedreamCompat.totalEligible).toBe(6);
+    expect(seedreamCompat.byField.promptExpansion?.supportedCount).toBe(2);
+    expect(seedreamCompat.byField.resolution?.supportedCount).toBe(6);
 
     const h3MaxCompat = computeControlRouteCompatibility({
       modelId: 'minimax/h3-max',
       operation: 'reference-to-video',
       args: { prompt: 'Test', keyframes: [{ image: { url: 'https://example.com/a.png' } }] },
     });
-    expect(h3MaxCompat.totalEligible).toBe(2);
+    expect(h3MaxCompat.totalEligible).toBe(3);
     expect(h3MaxCompat.byField.keyframes?.supportedCount).toBe(1);
 
     const klingCompat = computeControlRouteCompatibility({
@@ -673,16 +673,16 @@ describe('Smart-routing duration, schema-derived promptExpansion, TTS, compatibi
       operation: 'text-to-image',
       args: { prompt: 'Cube', aspectRatio: 'auto' },
     });
-    expect(nanoAutoCompat.totalEligible).toBe(2);
-    expect(nanoAutoCompat.byField.aspectRatio?.supportedCount).toBe(1);
+    expect(nanoAutoCompat.totalEligible).toBe(4);
+    expect(nanoAutoCompat.byField.aspectRatio?.supportedCount).toBe(3);
 
     const seedreamAutoCompat = computeControlRouteCompatibility({
       modelId: 'bytedance/seedream-5.0-pro',
       operation: 'text-to-image',
       args: { prompt: 'Cube', aspectRatio: 'auto' },
     });
-    expect(seedreamAutoCompat.totalEligible).toBe(5);
-    expect(seedreamAutoCompat.byField.aspectRatio?.supportedCount).toBe(4);
+    expect(seedreamAutoCompat.totalEligible).toBe(6);
+    expect(seedreamAutoCompat.byField.aspectRatio?.supportedCount).toBe(5);
   });
 
   it('prunes empty/conflicting structured arguments cleanly in pruneGenerationInput and validatePlaygroundRequest', () => {

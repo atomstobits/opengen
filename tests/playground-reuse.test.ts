@@ -51,6 +51,7 @@ describe('owned reuse routing restrictions', () => {
         'pika-undisclosed',
         'replicate-undisclosed',
         'runway-undisclosed',
+        'atlascloud-undisclosed',
       ]),
     );
   });

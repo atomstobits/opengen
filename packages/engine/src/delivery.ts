@@ -9,7 +9,11 @@ import {
   readPublicAsset,
 } from './output.js';
 import { inspectOutput, type OutputInspection } from './inspection.js';
-import { inspectInputVideoDimensions, inspectInputVideoDurationSeconds } from './input-media.js';
+import {
+  inspectAudioDurationSeconds,
+  inspectInputVideoDimensions,
+  inspectInputVideoDurationSeconds,
+} from './input-media.js';
 import { verifyC2pa, type ProvenanceOptions } from './provenance.js';
 import type { OutputAsset } from '@media-router/contracts';
 import { projectOutputEvidence, type OutputEvidence } from './output-evidence.js';
@@ -580,7 +584,7 @@ export class DeliveryStore {
         ? await this.options.inspect(bytes, receipt.media_type, scope)
         : await inspectOutput(bytes, receipt.media_type);
       const c2pa = await verifyC2pa(bytes, receipt.media_type, this.options.provenance);
-      const containerVideo = receipt.media_type.startsWith('video/')
+      const containerMeta = receipt.media_type.startsWith('video/')
         ? (() => {
             const durationSeconds = inspectInputVideoDurationSeconds(bytes, receipt.media_type, {
               maxBytes: outputLimitBytes,
@@ -594,11 +598,18 @@ export class DeliveryStore {
               ...(dims !== null ? { width: dims.width, height: dims.height } : {}),
             };
           })()
-        : undefined;
+        : receipt.media_type.startsWith('audio/')
+          ? (() => {
+              const durationSeconds = inspectAudioDurationSeconds(bytes, receipt.media_type, {
+                maxBytes: outputLimitBytes,
+              });
+              return durationSeconds !== null ? { durationSeconds } : undefined;
+            })()
+          : undefined;
       const evidence = {
         inspection,
         c2pa,
-        ...(containerVideo ? { container: containerVideo } : {}),
+        ...(containerMeta ? { container: containerMeta } : {}),
       };
       const unusable =
         inspection.decode.status === 'failed'

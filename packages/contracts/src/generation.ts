@@ -430,8 +430,8 @@ function operationDefinition(
             ...(forbidden.has('resolution') ||
             xaiVideoEdit ||
             seedance25VideoTransform ||
-            (modelId === 'google/gemini-omni-1.1-flash' &&
-              (operation === 'video-edit' || operation === 'video-extend'))
+            omniVideoEdit ||
+            (modelId === 'google/gemini-omni-1.1-flash' && operation === 'video-extend')
               ? {}
               : { resolution: model.defaults.resolution }),
             ...(video &&
@@ -2300,7 +2300,10 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
   }
   if (
     route.modelId.startsWith('openai/gpt-image-') &&
-    (route.adapter === 'openai' || route.adapter === 'fal' || route.adapter === 'replicate') &&
+    (route.adapter === 'openai' ||
+      route.adapter === 'fal' ||
+      route.adapter === 'replicate' ||
+      route.adapter === 'atlascloud') &&
     args.resolution?.toUpperCase() === '4K' &&
     args.aspectRatio !== '16:9' &&
     args.aspectRatio !== '9:16'
@@ -2329,14 +2332,174 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
   }
   if (
     request.modelId === 'bytedance/seed-audio-1.5' &&
-    route.deploymentId === 'fal-undisclosed' &&
+    (route.deploymentId === 'fal-undisclosed' || route.adapter === 'atlascloud') &&
     args.watermark !== undefined
   ) {
     issues.push({
       code: 'unsupported_argument',
       field: 'input.watermark',
-      message: 'fal Seed Audio 1.5 does not support watermark configuration.',
+      message: `${route.adapter === 'atlascloud' ? 'Atlas Cloud' : 'fal'} Seed Audio 1.5 does not support watermark configuration.`,
     });
+  }
+  if (route.adapter === 'atlascloud') {
+    if (route.modelId === 'bfl/flux-3-video' && args.duration === 'auto') {
+      issues.push({
+        code: 'unsupported_duration',
+        field: 'input.duration',
+        message:
+          'Atlas Cloud FLUX 3 Video requires an explicit integer duration from 5 through 20 seconds.',
+        received: args.duration,
+      });
+    }
+    if (
+      route.modelId.startsWith('openai/gpt-image-') &&
+      !args.size &&
+      (args.resolution ?? '1K').toUpperCase() === '1K' &&
+      (args.aspectRatio === '16:9' || args.aspectRatio === '9:16')
+    ) {
+      issues.push({
+        code: 'incompatible_combination',
+        field: 'input.aspectRatio',
+        message:
+          'Atlas Cloud GPT Image has no 1K 16:9/9:16 preset; use 2K (2048x1152 / 1152x2048), 4K (3840x2160 / 2160x3840), or an explicit size.',
+        limit: '1:1,4:3,3:4',
+        received: args.aspectRatio,
+      });
+    }
+    if (
+      args.mask !== undefined &&
+      (route.modelId === 'openai/gpt-image-2' ||
+        (route.deploymentId === 'atlascloud-developer-undisclosed' &&
+          (route.modelId === 'openai/gpt-image-2.5-sunburst' ||
+            route.modelId === 'openai/gpt-image-2.5-flare')))
+    ) {
+      issues.push({
+        code: 'unsupported_argument',
+        field: 'input.mask',
+        message: 'This Atlas Cloud GPT Image route does not support mask images.',
+      });
+    }
+    if (
+      route.deploymentId === 'atlascloud-developer-undisclosed' &&
+      (route.modelId === 'openai/gpt-image-2.5-sunburst' ||
+        route.modelId === 'openai/gpt-image-2.5-flare') &&
+      args.quality !== undefined &&
+      args.quality !== 'auto' &&
+      args.quality !== 'medium'
+    ) {
+      issues.push({
+        code: 'invalid_value',
+        field: 'input.quality',
+        message:
+          'Atlas Cloud GPT Image 2.5 Developer uses fixed default quality; omit quality or pass auto/medium.',
+        limit: 'auto,medium',
+        received: args.quality,
+      });
+    }
+    if (
+      route.modelId === 'bria/remove-background' &&
+      args.outputFormat !== undefined &&
+      args.outputFormat !== 'png'
+    ) {
+      issues.push({
+        code: 'invalid_value',
+        field: 'input.outputFormat',
+        message: 'Atlas Cloud BRIA background removal outputs PNG only.',
+        limit: 'png',
+        received: args.outputFormat,
+      });
+    }
+    if (route.deploymentId === 'atlascloud-us' && (args.draft || args.draftJobId)) {
+      issues.push({
+        code: 'unsupported_argument',
+        field: args.draft ? 'input.draft' : 'input.draftJobId',
+        message: 'Atlas Cloud US-hosted Seedance 2.5 does not support draft mode.',
+      });
+    }
+    if (
+      route.modelId === 'bytedance/seedance-2.5' &&
+      route.deploymentId !== 'atlascloud-us' &&
+      args.draftJobId
+    ) {
+      for (const field of [
+        'prompt',
+        'duration',
+        'aspectRatio',
+        'audio',
+        'firstFrame',
+        'lastFrame',
+        'keyframes',
+        'sourceVideo',
+        'references',
+        'elements',
+        'seed',
+        'codec',
+        'bitrateMode',
+      ] as const) {
+        if (args[field] !== undefined) {
+          issues.push({
+            code: 'incompatible_combination',
+            field: `input.${field}`,
+            message: `Atlas Cloud Seedance 2.5 draft finalization inherits ${field} from the source draft and only accepts resolution ("1080p"), outputFormat ("mp4"), and watermark.`,
+          });
+        }
+      }
+    }
+    if (route.modelId === 'minimax/h3-image' || route.modelId === 'minimax/h3-image-highspeed') {
+      const isDev = route.deploymentId === 'atlascloud-developer-undisclosed';
+      const expansionDisabled =
+        args.promptExpansion === false ||
+        args.promptExpansion === 'none' ||
+        args.promptExpansion === 'disabled';
+      if (args.outputCompression !== undefined && args.outputFormat === 'png') {
+        issues.push({
+          code: 'incompatible_combination',
+          field: 'input.outputCompression',
+          message:
+            'Atlas Cloud MiniMax H3 Image outputCompression applies only to jpeg (default) or webp outputs, not png.',
+          received: args.outputFormat,
+        });
+      }
+      if (args.size && isDev && (args.size.width % 32 !== 0 || args.size.height % 32 !== 0)) {
+        issues.push({
+          code: 'invalid_value',
+          field: 'input.size',
+          message: 'Atlas Cloud MiniMax H3 Image Developer dimensions must be multiples of 32.',
+        });
+      }
+      if (!args.size && (args.aspectRatio === 'auto' || args.aspectRatio === 'source')) {
+        if (request.operation === 'text-to-image' && isDev) {
+          issues.push({
+            code: 'unsupported_aspect_ratio',
+            field: 'input.aspectRatio',
+            message:
+              'Atlas Cloud MiniMax H3 Image Developer text-to-image does not support aspectRatio "auto"; omit aspectRatio or pass an explicit ratio or size.',
+            received: args.aspectRatio,
+          });
+        } else if (
+          request.operation === 'text-to-image' &&
+          args.aspectRatio === 'auto' &&
+          expansionDisabled
+        ) {
+          issues.push({
+            code: 'incompatible_combination',
+            field: 'input.aspectRatio',
+            message:
+              'Atlas Cloud MiniMax H3 Image aspectRatio "auto" requires promptExpansion enabled; pass an explicit aspectRatio or size.',
+            received: args.aspectRatio,
+          });
+        } else if (args.resolution && args.resolution.toUpperCase() !== '4K') {
+          issues.push({
+            code: 'incompatible_combination',
+            field: 'input.aspectRatio',
+            message:
+              'Atlas Cloud MiniMax H3 Image auto/source aspect ratio renders at 4K only; omit resolution, select 4K, or specify an explicit aspectRatio or size.',
+            limit: '4K',
+            received: `${args.resolution}/${args.aspectRatio}`,
+          });
+        }
+      }
+    }
   }
   if (request.operation === 'text-to-speech' && typeof args.prompt === 'string') {
     const routePromptLimit =
@@ -2359,7 +2522,10 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
                 ? { limit: 5_000, label: 'fal Eleven Turbo v2.5' }
                 : request.modelId === 'xai/grok-tts' && route.deploymentId === 'fal-undisclosed'
                   ? { limit: 15_000, label: 'fal xAI TTS v1' }
-                  : null;
+                  : request.modelId === 'xai/grok-tts' &&
+                      route.deploymentId === 'atlascloud-undisclosed'
+                    ? { limit: 15_000, label: 'Atlas Cloud xAI TTS v1' }
+                    : null;
     const promptChars =
       route.deploymentId === 'runway-undisclosed'
         ? unicodeCharacterCount(args.prompt)

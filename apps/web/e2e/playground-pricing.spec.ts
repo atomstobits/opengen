@@ -169,7 +169,7 @@ for (const viewport of [
     await expectPlaygroundOperation(page, 'image-edit');
     const pricing = page.getByRole('region', { name: 'GPT Image 2 pricing' });
     const generate = page.getByRole('button', { name: 'Generate', exact: true });
-    await expect(pricing).toContainText('≈$0.047–$0.0527 USD / output image · 1K');
+    await expect(pricing).toContainText('≈$0.0263–$0.0527 USD / output image · 1K');
     await expect(page.getByRole('combobox', { name: 'Endpoint region' })).toHaveCount(0);
     await expect(page.getByLabel('Provider route', { exact: true }).locator('option')).toHaveText([
       'Smart routing',
@@ -178,11 +178,13 @@ for (const viewport of [
       'Pika',
       'Replicate',
       'Runway',
+      'Atlas Cloud · GPT Image 2',
+      'Atlas Cloud · GPT Image 2 (Developer)',
     ]);
     await expect(
       page.getByRole('combobox', { name: 'Smart routing priority', exact: true }).locator('option'),
     ).toHaveText(['Lowest price', 'Fastest', 'Most reliable']);
-    await pricing.locator('summary', { hasText: 'View 5 regional route prices' }).click();
+    await pricing.locator('summary', { hasText: 'View 7 regional route prices' }).click();
     await expect(pricing).toContainText('≈$0.0527 USD / output image · 1K');
     await expect(pricing).not.toContainText(/not disclosed/i);
     await expect(

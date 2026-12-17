@@ -40,6 +40,21 @@ const FAL_CONTROLS: PublicPrivacyControls = {
   ),
 };
 
+const ATLASCLOUD_PRIVACY_CHECKED_AT = '2026-12-16';
+const ATLASCLOUD_CONTROLS: PublicPrivacyControls = {
+  payloadHistoryOptOut: documentedFact(
+    true,
+    'https://www.atlascloud.ai/docs/data-retention',
+    ATLASCLOUD_PRIVACY_CHECKED_AT,
+  ),
+  outputExpiryControl: documentedFact(
+    true,
+    'https://www.atlascloud.ai/docs/data-retention',
+    ATLASCLOUD_PRIVACY_CHECKED_AT,
+  ),
+  privateOutputAcl: unknownFact<boolean>(),
+};
+
 function unknownControls(): PublicPrivacyControls {
   return {
     payloadHistoryOptOut: unknownFact<boolean>(),
@@ -70,6 +85,10 @@ function disclosureNotes(deployment: Deployment): string[] {
   } else if (deployment.providerId === 'elevenlabs') {
     notes.push(
       'ElevenLabs documents enterprise Zero Retention Mode (enable_logging=false) and regional data residency on enterprise contracts; public route metadata does not establish residency, retention, logs, or ZDR and leaves those fields null.',
+    );
+  } else if (deployment.providerId === 'atlascloud') {
+    notes.push(
+      'Atlas Cloud documents optional per-request X-AtlasCloud-Request-Retention-Hours (0–336h, 0 deletes request records after settlement) and X-AtlasCloud-Object-Expiration-Hours (1–336h) headers, primarily US-hosted infrastructure, and forwarding to upstream model providers. Neither header disables all operational logs or establishes Zero Data Retention (ZDR) or storage residency; unestablished fields remain null.',
     );
   } else {
     notes.push(
@@ -138,29 +157,30 @@ export function getRoutePrivacyDisclosure(
         )
       : unknownFact<string[]>();
 
+  const cloneControls = (source: PublicPrivacyControls): PublicPrivacyControls => ({
+    payloadHistoryOptOut: {
+      value: source.payloadHistoryOptOut.value,
+      evidence: source.payloadHistoryOptOut.evidence
+        ? { ...source.payloadHistoryOptOut.evidence }
+        : null,
+    },
+    outputExpiryControl: {
+      value: source.outputExpiryControl.value,
+      evidence: source.outputExpiryControl.evidence
+        ? { ...source.outputExpiryControl.evidence }
+        : null,
+    },
+    privateOutputAcl: {
+      value: source.privateOutputAcl.value,
+      evidence: source.privateOutputAcl.evidence ? { ...source.privateOutputAcl.evidence } : null,
+    },
+  });
   const controls: PublicPrivacyControls =
     deployment.providerId === 'fal'
-      ? {
-          payloadHistoryOptOut: {
-            value: FAL_CONTROLS.payloadHistoryOptOut.value,
-            evidence: FAL_CONTROLS.payloadHistoryOptOut.evidence
-              ? { ...FAL_CONTROLS.payloadHistoryOptOut.evidence }
-              : null,
-          },
-          outputExpiryControl: {
-            value: FAL_CONTROLS.outputExpiryControl.value,
-            evidence: FAL_CONTROLS.outputExpiryControl.evidence
-              ? { ...FAL_CONTROLS.outputExpiryControl.evidence }
-              : null,
-          },
-          privateOutputAcl: {
-            value: FAL_CONTROLS.privateOutputAcl.value,
-            evidence: FAL_CONTROLS.privateOutputAcl.evidence
-              ? { ...FAL_CONTROLS.privateOutputAcl.evidence }
-              : null,
-          },
-        }
-      : unknownControls();
+      ? cloneControls(FAL_CONTROLS)
+      : deployment.providerId === 'atlascloud'
+        ? cloneControls(ATLASCLOUD_CONTROLS)
+        : unknownControls();
 
   return {
     providerId: deployment.providerId,
@@ -266,6 +286,9 @@ export function validatePrivacyDisclosures(
     checkFact(disclosure.controls.privateOutputAcl, 'controls.privateOutputAcl', route.id, errors);
     if (deployment.providerId === 'fal' && disclosure.zeroDataRetention.value !== null) {
       errors.push(`fal route ${route.id} must never claim ZDR from platform headers`);
+    }
+    if (deployment.providerId === 'atlascloud' && disclosure.zeroDataRetention.value !== null) {
+      errors.push(`Atlas Cloud route ${route.id} must never claim ZDR from retention headers`);
     }
   }
   return errors;

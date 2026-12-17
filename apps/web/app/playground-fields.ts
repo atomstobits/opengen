@@ -307,9 +307,10 @@ function routeSupportsField(
   if (field === 'duration') {
     if (
       args.duration === 'auto' &&
-      canonical.startsWith('bytedance/seedance-2.5') &&
-      route.adapter === 'pika' &&
-      operation === 'video-extend'
+      ((canonical.startsWith('bytedance/seedance-2.5') &&
+        route.adapter === 'pika' &&
+        operation === 'video-extend') ||
+        (canonical === 'bfl/flux-3-video' && route.adapter === 'atlascloud'))
     ) {
       return false;
     }
@@ -325,7 +326,12 @@ function routeSupportsField(
     return routeDurationsForOperation(route, operation).includes(args.duration);
   }
   if (field === 'keyframes') {
-    if (canonical === 'minimax/h3-max' && route.adapter === 'minimax') return false;
+    if (
+      canonical === 'minimax/h3-max' &&
+      (route.adapter === 'minimax' || route.adapter === 'atlascloud')
+    ) {
+      return false;
+    }
     if (canonical.startsWith('kling/') && route.adapter === 'runway') return false;
     if (
       (route.adapter === 'byteplus' || route.adapter === 'alibaba') &&
@@ -418,7 +424,13 @@ function routeSupportsField(
   if (field === 'elements') {
     if (canonical.startsWith('kling/')) {
       if (route.adapter === 'runway' || route.adapter === 'replicate') return false;
-      if (route.adapter === 'fal' && args.elements && args.elements.length > 7) return false;
+      if (
+        (route.adapter === 'fal' || route.adapter === 'atlascloud') &&
+        args.elements &&
+        args.elements.length > 7
+      ) {
+        return false;
+      }
     }
     return true;
   }
@@ -435,8 +447,12 @@ function routeSupportsField(
     if (
       (canonical === 'bytedance/seedance-2.5' || canonical === 'kling/kling-4.5-preview') &&
       route.adapter === 'replicate'
-    )
+    ) {
       return false;
+    }
+    if (canonical === 'bytedance/seedance-2.5' && route.deploymentId === 'atlascloud-us') {
+      return false;
+    }
     return true;
   }
   if (field === 'draftJobId') {
@@ -444,7 +460,8 @@ function routeSupportsField(
       canonical === 'bytedance/seedance-2.5' &&
       route.adapter !== 'fal' &&
       route.adapter !== 'pika' &&
-      route.adapter !== 'runway'
+      route.adapter !== 'runway' &&
+      !(route.adapter === 'atlascloud' && route.deploymentId !== 'atlascloud-us')
     ) {
       return false;
     }
@@ -587,8 +604,20 @@ function routeSupportsField(
   }
   if (field === 'promptExpansion') {
     if (route.adapter === 'bfl') return false;
-    if (canonical === 'bytedance/seedream-5.0-pro' && route.adapter !== 'fal') return false;
+    if (
+      canonical === 'bytedance/seedream-5.0-pro' &&
+      route.adapter !== 'fal' &&
+      route.adapter !== 'atlascloud'
+    ) {
+      return false;
+    }
     if (canonical === 'minimax/h3' && route.adapter === 'minimax') return false;
+    if (
+      canonical === 'minimax/h3-image' &&
+      route.deploymentId === 'atlascloud-developer-undisclosed'
+    ) {
+      return false;
+    }
     return true;
   }
   if (field === 'targetAudio') {
@@ -598,7 +627,9 @@ function routeSupportsField(
     return true;
   }
   if (field === 'layers') {
-    if (canonical === 'bytedance/seedream-5.0-pro' && route.adapter !== 'fal') return false;
+    if (canonical === 'bytedance/seedream-5.0-pro' && route.adapter !== 'fal') {
+      return false;
+    }
     return true;
   }
   if (field === 'size' || field === 'seed') {
@@ -606,7 +637,7 @@ function routeSupportsField(
     if (
       canonical === 'google/nano-banana-3' &&
       field === 'seed' &&
-      (route.adapter === 'pika' || route.adapter === 'replicate')
+      (route.adapter === 'pika' || route.adapter === 'replicate' || route.adapter === 'atlascloud')
     ) {
       return false;
     }
@@ -617,6 +648,9 @@ function routeSupportsField(
       (field === 'mask' || field === 'systemPrompt' || field === 'grounding') &&
       (route.adapter === 'pika' || route.adapter === 'replicate')
     ) {
+      return false;
+    }
+    if ((field === 'systemPrompt' || field === 'outputFormat') && route.adapter === 'atlascloud') {
       return false;
     }
     if (
@@ -647,16 +681,57 @@ function routeSupportsField(
     if (
       field === 'count' &&
       (args.count ?? 1) !== 1 &&
-      (route.adapter === 'google' || route.adapter === 'pika' || route.adapter === 'replicate')
+      (route.adapter === 'google' ||
+        route.adapter === 'pika' ||
+        route.adapter === 'replicate' ||
+        route.adapter === 'atlascloud')
     ) {
       return false;
     }
+  }
+  if (
+    canonical === 'bria/remove-background' &&
+    field === 'outputFormat' &&
+    route.adapter === 'atlascloud' &&
+    args.outputFormat !== undefined &&
+    args.outputFormat !== 'png'
+  ) {
+    return false;
+  }
+  if (field === 'mask' && route.adapter === 'atlascloud') {
+    if (
+      canonical === 'openai/gpt-image-2' ||
+      (route.deploymentId === 'atlascloud-developer-undisclosed' &&
+        (canonical === 'openai/gpt-image-2.5-sunburst' ||
+          canonical === 'openai/gpt-image-2.5-flare'))
+    ) {
+      return false;
+    }
+  }
+  if (
+    field === 'quality' &&
+    route.deploymentId === 'atlascloud-developer-undisclosed' &&
+    (canonical === 'openai/gpt-image-2.5-sunburst' || canonical === 'openai/gpt-image-2.5-flare') &&
+    args.quality !== undefined &&
+    args.quality !== 'auto' &&
+    args.quality !== 'medium'
+  ) {
+    return false;
   }
   if (field === 'watermark') {
     if (canonical === 'kling/kling-4.5-preview') {
       return route.adapter === 'kling' || route.adapter === 'pika';
     }
     if (canonical.startsWith('bytedance/seedance-2.5') && route.adapter === 'runway') {
+      return false;
+    }
+    if (canonical === 'bytedance/seed-audio-1.5' && route.adapter === 'atlascloud') {
+      return false;
+    }
+    if (
+      (canonical === 'bytedance/seedance-2.5' || canonical === 'bytedance/seedance-2.0') &&
+      route.deploymentId === 'atlascloud-us'
+    ) {
       return false;
     }
     if (
