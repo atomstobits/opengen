@@ -371,13 +371,17 @@ function seedAudioDeliveredTariffQuote(
   const billedSeconds = Math.min(360, rawDelivered);
   const amountMicros = Math.ceil(Number((billedSeconds * rate.usdMicros).toFixed(6)));
   if (!Number.isSafeInteger(amountMicros) || amountMicros <= 0) return null;
+  const isExactWholeSeconds =
+    Number.isSafeInteger(billedSeconds) &&
+    billedSeconds >= 1 &&
+    billedSeconds * rate.usdMicros === amountMicros;
   return {
     routeId: route.id,
     operation: input.operation,
     resolution: null,
     unit: 'output-second',
-    unitRateMicros: rate.usdMicros,
-    quantity: billedSeconds,
+    unitRateMicros: isExactWholeSeconds ? rate.usdMicros : amountMicros,
+    quantity: isExactWholeSeconds ? billedSeconds : 1,
     amountMicros,
   };
 }
@@ -414,6 +418,54 @@ function atlasSequentialSeedreamTariffQuote(
     unit: 'image',
     unitRateMicros: rate.usdMicros,
     quantity: delivered,
+    amountMicros,
+  };
+}
+
+function atlasCompositePublishedTariffQuote(
+  route: Route,
+  input: GenerateInput,
+  options?: { inputMedia?: InputMediaHints },
+): OpaquePublishedTariffQuote | null {
+  if (route.adapter !== 'atlascloud' || !isOpaqueBillingRoute(route)) return null;
+  if ((input.billing ?? 'managed') !== 'managed') return null;
+  if (route.modelId === 'bytedance/seed-audio-1.5') return null;
+  const composite = boundedManagedRouteQuote(route, input, {
+    ...options,
+    settlementMode: 'settlement',
+  });
+  if (
+    !composite ||
+    !Number.isSafeInteger(composite.estimatedCostMicros) ||
+    composite.estimatedCostMicros <= 0
+  ) {
+    return null;
+  }
+  const amountMicros = composite.estimatedCostMicros;
+  const isImageOp =
+    input.operation === 'text-to-image' ||
+    input.operation === 'image-edit' ||
+    input.operation === 'image-upscale' ||
+    input.operation === 'background-remove';
+  const unit: OpaquePublishedTariffQuote['unit'] = isImageOp ? 'image' : 'output-second';
+  const rawCount = isAtlasSequentialSeedream(route, input)
+    ? (options?.inputMedia?.deliveredOutputCount ?? 0)
+    : (input.input.count ?? 1);
+  const canDivideByCount =
+    isImageOp && Number.isSafeInteger(rawCount) && rawCount >= 1 && amountMicros % rawCount === 0;
+  const quantity = canDivideByCount ? rawCount : 1;
+  const unitRateMicros = canDivideByCount ? amountMicros / rawCount : amountMicros;
+  const resolution =
+    typeof input.input.resolution === 'string' && input.input.resolution.trim().length > 0
+      ? input.input.resolution.trim()
+      : null;
+  return {
+    routeId: route.id,
+    operation: input.operation,
+    resolution,
+    unit,
+    unitRateMicros,
+    quantity,
     amountMicros,
   };
 }
@@ -560,7 +612,9 @@ export function opaquePublishedTariffQuote(
       amountMicros: total,
     };
   }
-  return publishedTariffQuote(route, input);
+  return (
+    publishedTariffQuote(route, input) ?? atlasCompositePublishedTariffQuote(route, input, options)
+  );
 }
 
 export function opaquePublishedTariffChargeMicros(

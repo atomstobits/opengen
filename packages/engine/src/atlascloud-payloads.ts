@@ -108,6 +108,7 @@ const HAPPYHORSE_RATIOS = new Set([
   '21:9',
 ]);
 const KLING_RATIOS = new Set(['16:9', '9:16', '1:1', '21:9']);
+const KLING_IMAGE_RATIOS = new Set(['16:9', '9:16', '1:1', '4:3', '3:4', '3:2', '2:3', '21:9']);
 const FLUX_VIDEO_RATIOS = new Set(['21:9', '2:1', '16:9', '4:3', '1:1', '3:4', '9:16']);
 const FLUX_IMAGE_RATIOS = new Set([
   '21:9',
@@ -1821,6 +1822,11 @@ export function buildAtlasCloudPayload(
         body.aspect_ratio = args.aspectRatio;
       }
     } else if (op === 'image-to-video') {
+      if (args.aspectRatio && args.aspectRatio !== 'auto' && args.aspectRatio !== 'source') {
+        return fail(
+          'Atlas Cloud Kling 4.0 image-to-video preserves firstFrame aspect ratio and does not accept explicit aspectRatio overrides.',
+        );
+      }
       const first = frameUrl(input, 'first');
       if (!first) return fail('Kling 4.0 image-to-video requires firstFrame.');
       body.image = first;
@@ -1852,6 +1858,11 @@ export function buildAtlasCloudPayload(
         body.elements = built.items;
       }
       if (op === 'video-edit') {
+        if (args.aspectRatio && args.aspectRatio !== 'auto' && args.aspectRatio !== 'source') {
+          return fail(
+            'Atlas Cloud Kling 4.0 video-edit preserves sourceVideo aspect ratio and does not accept explicit aspectRatio overrides.',
+          );
+        }
         const srcVid = sourceVideoUrl(input);
         if (!srcVid) return fail('Kling 4.0 video-edit requires sourceVideo.');
         body.video = srcVid;
@@ -1925,6 +1936,11 @@ export function buildAtlasCloudPayload(
       if (args.aspectRatio && HAPPYHORSE_RATIOS.has(args.aspectRatio))
         body.ratio = args.aspectRatio;
     } else if (op === 'image-to-video') {
+      if (args.aspectRatio && args.aspectRatio !== 'auto' && args.aspectRatio !== 'source') {
+        return fail(
+          'Atlas Cloud HappyHorse 1.1 image-to-video preserves firstFrame aspect ratio and does not accept explicit aspectRatio overrides.',
+        );
+      }
       const first = frameUrl(input, 'first');
       if (!first) return fail('HappyHorse 1.1 image-to-video requires firstFrame.');
       body.image = first;
@@ -1979,6 +1995,11 @@ export function buildAtlasCloudPayload(
       const srcVid = sourceVideoUrl(input);
       if (!srcVid || !args.prompt?.trim())
         return fail('HappyWan video-edit requires prompt and sourceVideo.');
+      if (args.aspectRatio && args.aspectRatio !== 'auto' && args.aspectRatio !== 'source') {
+        return fail(
+          'Atlas Cloud HappyWan video-edit preserves sourceVideo aspect ratio (auto only) and does not accept explicit aspectRatio overrides.',
+        );
+      }
       const typeIssue = referenceTypeIssue(input, ['image', 'audio']);
       if (typeIssue) return fail(typeIssue);
       body.video = srcVid;
@@ -1994,6 +2015,11 @@ export function buildAtlasCloudPayload(
       const srcVid = sourceVideoUrl(input);
       if (!srcVid || !args.prompt?.trim())
         return fail('HappyWan video-extend requires prompt and sourceVideo.');
+      if (args.aspectRatio && args.aspectRatio !== 'auto' && args.aspectRatio !== 'source') {
+        return fail(
+          'Atlas Cloud HappyWan video-extend preserves sourceVideo aspect ratio (auto only) and does not accept explicit aspectRatio overrides.',
+        );
+      }
       const dur =
         args.duration === undefined || args.duration === 'auto' ? -1 : numericDuration(input);
       if (dur !== -1 && (!Number.isInteger(dur) || dur < 2 || dur > 45)) {
@@ -2095,6 +2121,11 @@ export function buildAtlasCloudPayload(
       if (args.aspectRatio)
         body.ratio = args.aspectRatio === 'auto' ? 'adaptive' : args.aspectRatio;
     } else if (op === 'image-to-video') {
+      if (args.aspectRatio && args.aspectRatio !== 'auto' && args.aspectRatio !== 'source') {
+        return fail(
+          'Atlas Cloud Wan 3.0 image-to-video inherits framing from firstFrame and does not accept explicit aspectRatio overrides.',
+        );
+      }
       const first = frameUrl(input, 'first');
       if (!first) return fail('Wan 3.0 image-to-video requires firstFrame.');
       body.image = first;
@@ -2177,6 +2208,11 @@ export function buildAtlasCloudPayload(
       if (!SEEDANCE_RATIOS.has(ratio)) return fail('Unsupported MiniMax H3 aspect ratio.');
       body.ratio = ratio;
     } else if (op === 'image-to-video') {
+      if (args.aspectRatio && args.aspectRatio !== 'auto' && args.aspectRatio !== 'source') {
+        return fail(
+          'Atlas Cloud MiniMax H3 image-to-video uses adaptive framing from firstFrame and does not accept explicit aspectRatio overrides.',
+        );
+      }
       const first = frameUrl(input, 'first');
       const last = frameUrl(input, 'last');
       if (!first && !last)
@@ -2274,6 +2310,11 @@ export function buildAtlasCloudPayload(
       if (op === 'video-extend') {
         const srcVid = sourceVideoUrl(input);
         if (!srcVid) return fail('Gemini Omni video-extend requires sourceVideo.');
+        if (args.aspectRatio && args.aspectRatio !== 'auto' && args.aspectRatio !== 'source') {
+          return fail(
+            'Atlas Cloud Gemini Omni video-extend preserves sourceVideo aspect ratio and does not accept explicit aspectRatio overrides.',
+          );
+        }
         const typeIssue = referenceTypeIssue(input, ['image']);
         if (typeIssue) return fail(typeIssue);
         body.video = srcVid;
@@ -2432,6 +2473,14 @@ export function buildAtlasCloudPayload(
     if (isBase && op === 'video-edit') {
       const srcVid = sourceVideoUrl(input);
       if (!srcVid) return fail('Grok Imagine Video edit requires sourceVideo.');
+      if (args.resolution !== undefined && args.resolution.toLowerCase() !== '720p') {
+        return fail('Atlas Cloud Grok Imagine Video edit supports 720p output only.');
+      }
+      if (args.aspectRatio && args.aspectRatio !== 'auto' && args.aspectRatio !== 'source') {
+        return fail(
+          'Atlas Cloud Grok Imagine Video edit preserves sourceVideo aspect ratio and does not accept explicit aspectRatio overrides.',
+        );
+      }
       return {
         ok: true,
         spec: {
@@ -2450,6 +2499,14 @@ export function buildAtlasCloudPayload(
     if (isBase && op === 'video-extend') {
       const srcVid = sourceVideoUrl(input);
       if (!srcVid) return fail('Grok Imagine Video extend requires sourceVideo.');
+      if (args.resolution !== undefined && args.resolution.toLowerCase() !== '720p') {
+        return fail('Atlas Cloud Grok Imagine Video extend supports 720p output only.');
+      }
+      if (args.aspectRatio && args.aspectRatio !== 'auto' && args.aspectRatio !== 'source') {
+        return fail(
+          'Atlas Cloud Grok Imagine Video extend preserves sourceVideo aspect ratio and does not accept explicit aspectRatio overrides.',
+        );
+      }
       const dur = numericDuration(input);
       if (!Number.isInteger(dur) || dur < 2 || dur > 10) {
         return fail('Grok Imagine Video extend duration must be 2–10 seconds.');
@@ -2613,6 +2670,20 @@ export function buildAtlasCloudPayload(
     if (count < 1 || count > 9) return fail('Atlas Cloud Kling Image 4.0 supports 1–9 images.');
     const res = (args.resolution ?? '2k').toLowerCase();
     if (!['2k', '4k', '8k'].includes(res)) return fail('Kling Image 4.0 supports 2K, 4K, 8K.');
+    if (args.aspectRatio) {
+      if (args.aspectRatio === 'source' && op === 'text-to-image') {
+        return fail('Source aspect ratio requires input media.');
+      }
+      if (
+        args.aspectRatio !== 'auto' &&
+        args.aspectRatio !== 'source' &&
+        !KLING_IMAGE_RATIOS.has(args.aspectRatio)
+      ) {
+        return fail(
+          'Atlas Cloud Kling Image 4.0 supports auto, 16:9, 9:16, 1:1, 4:3, 3:4, 3:2, 2:3, and 21:9.',
+        );
+      }
+    }
     const body: Record<string, unknown> = {
       model: upstream,
       prompt: args.prompt,
@@ -2654,8 +2725,8 @@ export function buildAtlasCloudPayload(
       const typeIssue = referenceTypeIssue(input, ['image']);
       if (typeIssue) return fail(typeIssue);
       const imgs = referenceUrls(input, 'image');
-      if (imgs.length < 1 || imgs.length > 14) {
-        return fail('Nano Banana 3 upscale requires 1–14 reference images.');
+      if (imgs.length !== 1) {
+        return fail('Nano Banana 3 upscale requires exactly one reference image.');
       }
       const res = (args.resolution ?? '2k').toLowerCase();
       if (!['2k', '4k', '8k'].includes(res))
@@ -2667,7 +2738,7 @@ export function buildAtlasCloudPayload(
           model: upstream,
           body: { model: upstream, reference_images: imgs, resolution: res },
           expectedMediaKind: 'image',
-          expectedCount: imgs.length,
+          expectedCount: 1,
           isSeedance2x: false,
           isDraft: false,
         },

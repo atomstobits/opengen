@@ -5065,6 +5065,11 @@ export class Engine {
         row.route_snapshot.adapter === 'atlascloud');
     const isAtlasDeliveredVideoProbe =
       row.route_snapshot.adapter === 'atlascloud' &&
+      (row.input.operation === 'text-to-video' ||
+        row.input.operation === 'image-to-video' ||
+        row.input.operation === 'reference-to-video' ||
+        row.input.operation === 'video-edit' ||
+        row.input.operation === 'video-extend') &&
       (row.input.operation === 'video-edit' ||
         row.input.operation === 'video-extend' ||
         typeof row.input.input.duration !== 'number');
@@ -5143,7 +5148,7 @@ export class Engine {
         (row.route_snapshot.modelId === 'kling/kling-4.5-preview' &&
           (row.input.input.draftJobId || typeof row.input.input.duration !== 'number')) ||
         isSeedAudio ||
-        isAtlasSequentialSeedream
+        row.route_snapshot.adapter === 'atlascloud'
           ? await resolveFallbackInputMedia()
           : undefined;
       const tariff = opaquePublishedTariffQuote(

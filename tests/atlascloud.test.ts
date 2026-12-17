@@ -16,7 +16,11 @@ import {
   parseGenerationRequest,
   validateRouteInput,
 } from '@media-router/contracts/generation';
-import { createEngine, inspectAudioDurationSeconds } from '@media-router/engine';
+import {
+  createEngine,
+  inspectAudioDurationSeconds,
+  type EngineCommercialHooks,
+} from '@media-router/engine';
 import {
   SubmissionRejected,
   SubmissionUnknown,
@@ -1601,6 +1605,179 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
       ),
     ).toMatch(/1440\*1440/);
 
+    // 1c3. Source-preserving Atlas Cloud video endpoints reject explicit aspectRatio overrides (never silently dropping them)
+    for (const [routeId, op, extra] of [
+      [
+        'atlascloud-undisclosed/alibaba-wan-3.0',
+        'image-to-video',
+        { firstFrame: { url: TEST_IMAGE_URL }, resolution: '720p', duration: 5 },
+      ],
+      [
+        'atlascloud-undisclosed/alibaba-wan-3.0-prime',
+        'image-to-video',
+        { firstFrame: { url: TEST_IMAGE_URL }, resolution: '720p', duration: 5 },
+      ],
+      [
+        'atlascloud-undisclosed/kling-kling-4.0',
+        'image-to-video',
+        { firstFrame: { url: TEST_IMAGE_URL }, resolution: '720p', duration: 5 },
+      ],
+      [
+        'atlascloud-undisclosed/kling-kling-4.0',
+        'video-edit',
+        { sourceVideo: { url: TEST_VIDEO_URL }, resolution: '720p' },
+      ],
+      [
+        'atlascloud-undisclosed/alibaba-happy-horse-1.1',
+        'image-to-video',
+        { firstFrame: { url: TEST_IMAGE_URL }, resolution: '720p', duration: 5 },
+      ],
+      [
+        'atlascloud-undisclosed/alibaba-happy-wan',
+        'video-edit',
+        { sourceVideo: { url: TEST_VIDEO_URL }, resolution: '720p' },
+      ],
+      [
+        'atlascloud-undisclosed/alibaba-happy-wan',
+        'video-extend',
+        { sourceVideo: { url: TEST_VIDEO_URL }, resolution: '720p', duration: 5 },
+      ],
+      [
+        'atlascloud-undisclosed/minimax-h3',
+        'image-to-video',
+        { firstFrame: { url: TEST_IMAGE_URL }, resolution: '768p', duration: 5 },
+      ],
+      [
+        'atlascloud-undisclosed/google-gemini-omni-1.2-flash',
+        'video-extend',
+        { sourceVideo: { url: TEST_VIDEO_URL }, resolution: '720p', duration: 5 },
+      ],
+      [
+        'atlascloud-undisclosed/xai-grok-imagine-video',
+        'video-edit',
+        { sourceVideo: { url: TEST_VIDEO_URL }, resolution: '720p' },
+      ],
+      [
+        'atlascloud-undisclosed/xai-grok-imagine-video',
+        'video-extend',
+        { sourceVideo: { url: TEST_VIDEO_URL }, resolution: '720p', duration: 5 },
+      ],
+    ] as const) {
+      expect(
+        wireAdapter.preflight!(
+          makeContext(routeId, op, { prompt: 'Preserve framing', aspectRatio: '16:9', ...extra }),
+        ),
+        `${routeId} ${op} should reject explicit 16:9`,
+      ).toMatch(/aspectRatio/i);
+      expect(
+        wireAdapter.preflight!(
+          makeContext(routeId, op, { prompt: 'Preserve framing', aspectRatio: 'source', ...extra }),
+        ),
+        `${routeId} ${op} should allow source`,
+      ).toBeNull();
+    }
+    expect(
+      wireAdapter.preflight!(
+        makeContext('atlascloud-undisclosed/xai-grok-imagine-video', 'video-extend', {
+          prompt: 'Unsupported resolution',
+          resolution: '1080p',
+          duration: 5,
+          sourceVideo: { url: TEST_VIDEO_URL },
+        }),
+      ),
+    ).toMatch(/720p/i);
+    expect(
+      wireAdapter.preflight!(
+        makeContext('atlascloud-undisclosed/kling-kling-image-4.0', 'text-to-image', {
+          prompt: 'Invalid ratio',
+          resolution: '2K',
+          aspectRatio: '4:1',
+        }),
+      ),
+    ).toMatch(/Kling Image 4.0/);
+
+    // 1c4. opaquePublishedTariffQuote settles composite Atlas Cloud tariffs (reference surcharges,
+    //      grounding, prompt expansion, measured video inputs/edits, and fractional Seed Audio) with
+    //      valid integer unitRateMicros * quantity === amountMicros, and fails closed when unmeasured.
+    const nb3Route = findRoute('atlascloud-undisclosed/google-nano-banana-3');
+    const nb3EditTariff = opaquePublishedTariffQuote(nb3Route, {
+      modelId: 'google/nano-banana-3',
+      operation: 'image-edit',
+      billing: 'managed',
+      input: {
+        prompt: 'Blend both objects on desk',
+        resolution: '1K',
+        grounding: true,
+        references: [
+          { type: 'image', asset: { url: TEST_IMAGE_URL } },
+          { type: 'image', asset: { url: TEST_IMAGE_URL } },
+        ],
+      },
+    });
+    expect(nb3EditTariff).toMatchObject({
+      routeId: nb3Route.id,
+      operation: 'image-edit',
+      unit: 'image',
+      quantity: 1,
+      unitRateMicros: 33_180,
+      amountMicros: 33_180,
+    });
+    const klingRoute = findRoute('atlascloud-undisclosed/kling-kling-4.0');
+    const klingEditTariff = opaquePublishedTariffQuote(
+      klingRoute,
+      {
+        modelId: 'kling/kling-4.0',
+        operation: 'video-edit',
+        billing: 'managed',
+        input: {
+          prompt: 'Warm sunset grade',
+          resolution: '720p',
+          duration: 5,
+          sourceVideo: { url: TEST_VIDEO_URL },
+        },
+      },
+      { inputMedia: { sourceVideoDurationSeconds: 4 } },
+    );
+    expect(klingEditTariff).toMatchObject({
+      unit: 'output-second',
+      quantity: 1,
+      unitRateMicros: 819_540,
+      amountMicros: 819_540,
+    });
+    // Missing source video duration fails closed (never charges hold ceiling on fee-bearing settlement)
+    expect(
+      opaquePublishedTariffQuote(klingRoute, {
+        modelId: 'kling/kling-4.0',
+        operation: 'video-edit',
+        billing: 'managed',
+        input: {
+          prompt: 'Warm sunset grade',
+          resolution: '720p',
+          duration: 5,
+          sourceVideo: { url: TEST_VIDEO_URL },
+        },
+      }),
+    ).toBeNull();
+    // Fractional Seed Audio duration yields integer quantity=1 and exact unitRateMicros === amountMicros
+    const seedAudioRoute = findRoute('atlascloud-undisclosed/bytedance-seed-audio-1.5');
+    expect(
+      opaquePublishedTariffQuote(
+        seedAudioRoute,
+        {
+          modelId: 'bytedance/seed-audio-1.5',
+          operation: 'text-to-speech',
+          billing: 'managed',
+          input: { prompt: 'Fractional audio clip', outputFormat: 'wav' },
+        },
+        { inputMedia: { deliveredOutputDurationSeconds: 4.25 } },
+      ),
+    ).toMatchObject({
+      unit: 'output-second',
+      quantity: 1,
+      unitRateMicros: 13_600,
+      amountMicros: 13_600,
+    });
+
     // 1d. WAV duration probe fails closed on truncated RIFF sizes and incomplete trailing chunk headers
     const validWav = Buffer.alloc(44 + 16_000);
     validWav.write('RIFF', 0, 'ascii');
@@ -2139,6 +2316,238 @@ describe.runIf(Boolean(databaseUrl))(
           });
         } finally {
           await seedAudioEngine.close();
+        }
+
+        // 8. Fee-bearing managed settlement (5% policy) settles composite Atlas Cloud Nano Banana 3
+        //    image-edit (2 ref images + grounding) and fractional 4.25s Seed Audio 1.5 WAV without stranding holds.
+        const wav425 = makePcmWav(4.25);
+        expect(inspectAudioDurationSeconds(wav425, 'audio/wav')).toBe(4.25);
+        const policyId = 'atlas-fee-policy';
+        const policyVersion = 1;
+        const basisPoints = 500;
+        const feeHooks: EngineCommercialHooks = {
+          hasActiveBillingHold: async () => false,
+          applyPlanFee(input, options, basePlan) {
+            const plan = basePlan(input, options);
+            if (plan.reservationMicros === null || (input.billing ?? 'managed') !== 'managed') {
+              return { plan, snapshot: null };
+            }
+            const feeOf = (m: number) => Number((BigInt(m) * BigInt(basisPoints) + 9999n) / 10000n);
+            const grossMicros = plan.reservationMicros + feeOf(plan.reservationMicros);
+            return {
+              plan: {
+                ...plan,
+                reservationMicros: grossMicros,
+                candidates: plan.candidates.map((c) =>
+                  c.estimatedCostMicros === null
+                    ? c
+                    : {
+                        ...c,
+                        billing: {
+                          providerEstimateMicros: c.estimatedCostMicros,
+                          nominalFeeEstimateMicros: feeOf(c.estimatedCostMicros),
+                          customerEstimateMicros:
+                            c.estimatedCostMicros + feeOf(c.estimatedCostMicros),
+                        },
+                      },
+                ),
+              },
+              snapshot: {
+                policy: { id: policyId, version: policyVersion },
+                service: 'direct',
+                appliedBasisPoints: basisPoints,
+              },
+            };
+          },
+          feePolicy: {
+            id: policyId,
+            version: policyVersion,
+            settleVerifiedCost(
+              snapshot,
+              { reservedMicros, customerCeilingMicros, evidence, expected },
+            ) {
+              for (const key of [
+                'attemptId',
+                'providerId',
+                'deploymentId',
+                'upstreamReference',
+              ] as const) {
+                if (evidence[key] !== expected[key]) return { status: 'pending' };
+              }
+              if (
+                evidence.basis !== 'verified-delivery-published-tariff' ||
+                evidence.deliveryVerified !== true ||
+                evidence.currency !== 'USD' ||
+                (evidence.unit !== 'image' && evidence.unit !== 'output-second')
+              ) {
+                return { status: 'pending' };
+              }
+              const unitRate = Number(evidence.unitRateMicros);
+              const qty = Number(evidence.quantity);
+              const amt = Number(evidence.amountMicros);
+              if (
+                !Number.isSafeInteger(unitRate) ||
+                !Number.isSafeInteger(qty) ||
+                qty < 1 ||
+                BigInt(unitRate) * BigInt(qty) !== BigInt(amt)
+              ) {
+                return { status: 'pending' };
+              }
+              const ceiling = Math.min(reservedMicros, customerCeilingMicros);
+              const nominalFeeMicros = Number(
+                (BigInt(amt) * BigInt(snapshot.appliedBasisPoints) + 9999n) / 10000n,
+              );
+              const customerProviderDebitMicros = Math.min(amt, ceiling);
+              const collectedFeeMicros = Math.min(
+                nominalFeeMicros,
+                Math.max(0, ceiling - customerProviderDebitMicros),
+              );
+              return {
+                status: 'settled',
+                statement: {
+                  providerCostMicros: amt,
+                  customerProviderDebitMicros,
+                  nominalFeeMicros,
+                  collectedFeeMicros,
+                  waivedFeeMicros: nominalFeeMicros - collectedFeeMicros,
+                  operatorOverrunMicros: Math.max(0, amt - customerProviderDebitMicros),
+                  customerTotalMicros: customerProviderDebitMicros + collectedFeeMicros,
+                  basis: evidence.basis,
+                },
+              };
+            },
+          },
+        };
+        const feeEngine = isolated.bind(
+          createEngine({
+            databaseUrl: isolated.databaseUrl,
+            storage,
+            pollIntervalMs: 0,
+            providerEnv: { ATLASCLOUD_API_KEY: 'ac-fee-key' },
+            commercialHooks: feeHooks,
+            delivery: {
+              maxAttempts: 1,
+              download: async (source) => (source.url.endsWith('.wav') ? wav425 : validPng),
+            },
+            adapters: [
+              createAtlasCloudAdapter({
+                env: { ATLASCLOUD_API_KEY: 'ac-fee-key' },
+                fetch: async (input, init) => {
+                  const url =
+                    typeof input === 'string'
+                      ? input
+                      : input instanceof URL
+                        ? input.href
+                        : input.url;
+                  if ((init?.method ?? 'GET') === 'POST') {
+                    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+                    if (body.model === 'google/nano-banana-3/edit') {
+                      return jsonResponse({ code: 200, data: { id: 'ac-fee-nb3-edit-1' } });
+                    }
+                    return jsonResponse({ code: 200, data: { id: 'ac-fee-audio-1' } });
+                  }
+                  if (url.endsWith('/prediction/ac-fee-nb3-edit-1')) {
+                    return jsonResponse({
+                      code: 200,
+                      data: {
+                        id: 'ac-fee-nb3-edit-1',
+                        status: 'completed',
+                        outputs: ['https://cdn.atlascloud.ai/nb3-edit.png'],
+                      },
+                    });
+                  }
+                  return jsonResponse({
+                    code: 200,
+                    data: {
+                      id: 'ac-fee-audio-1',
+                      status: 'completed',
+                      outputs: ['https://cdn.atlascloud.ai/speech-425.wav'],
+                    },
+                  });
+                },
+              }),
+            ],
+          }),
+        );
+        try {
+          await feeEngine.pool.query(
+            'ALTER TABLE mr_jobs ADD COLUMN IF NOT EXISTS fee_admission jsonb, ADD COLUMN IF NOT EXISTS fee_settlement jsonb, ADD COLUMN IF NOT EXISTS fee_cost_evidence jsonb;',
+          );
+          await feeEngine.initialize();
+          const feeWs = `ac-fee-ws-${randomUUID()}`;
+          await feeEngine.ensureWorkspace(feeWs, 5_000_000);
+          const refImg1 = await privateReadyInputFixture(feeEngine, feeWs, 'image/png');
+          const refImg2 = await privateReadyInputFixture(feeEngine, feeWs, 'image/png');
+          const nb3FeeJob = await feeEngine.submit({
+            workspaceId: feeWs,
+            idempotencyKey: `ac-fee-nb3-${randomUUID()}`,
+            input: {
+              modelId: 'google/nano-banana-3',
+              operation: 'image-edit',
+              routeId: 'atlascloud-undisclosed/google-nano-banana-3',
+              routing: { fallback: false },
+              billing: 'managed',
+              feeAcceptance: { policyId, policyVersion },
+              input: {
+                prompt: 'Compose both studio objects with grounding',
+                resolution: '1K',
+                grounding: true,
+                references: [
+                  { type: 'image', asset: { assetKey: refImg1.assetKey } },
+                  { type: 'image', asset: { assetKey: refImg2.assetKey } },
+                ],
+              },
+            },
+          });
+          expect(nb3FeeJob.reservedMicros).toBe(34_839);
+          const settledNb3Fee = await workUntilJob(
+            feeEngine,
+            feeWs,
+            nb3FeeJob.id,
+            (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+          );
+          expect(settledNb3Fee.settledMicros).toBe(34_839);
+          expect(settledNb3Fee.billing).toMatchObject({
+            costStatus: 'published-tariff',
+            providerCostMicros: 33_180,
+            collectedFeeMicros: 1_659,
+          });
+
+          const audioFeeJob = await feeEngine.submit({
+            workspaceId: feeWs,
+            idempotencyKey: `ac-fee-audio-${randomUUID()}`,
+            input: {
+              modelId: 'bytedance/seed-audio-1.5',
+              operation: 'text-to-speech',
+              routeId: 'atlascloud-undisclosed/bytedance-seed-audio-1.5',
+              routing: { fallback: false },
+              billing: 'managed',
+              feeAcceptance: { policyId, policyVersion },
+              input: {
+                prompt: 'Fractional four point two five second voice clip.',
+                outputFormat: 'wav',
+              },
+            },
+          });
+          const settledAudioFee = await workUntilJob(
+            feeEngine,
+            feeWs,
+            audioFeeJob.id,
+            (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+          );
+          expect(settledAudioFee.settledMicros).toBe(14_280);
+          expect(settledAudioFee.billing).toMatchObject({
+            costStatus: 'published-tariff',
+            providerCostMicros: 13_600,
+            collectedFeeMicros: 680,
+          });
+          expect(await feeEngine.getBalance(feeWs)).toEqual({
+            availableMicros: 5_000_000 - 34_839 - 14_280,
+            reservedMicros: 0,
+            currency: 'USD',
+          });
+        } finally {
+          await feeEngine.close();
         }
       } finally {
         await engine.close();
