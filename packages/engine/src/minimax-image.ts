@@ -4,7 +4,6 @@ import {
   isPublicHttpsAssetUrl,
   referenceTypeIssue,
   referenceUrls,
-  SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
   type ProviderAdapter,
@@ -12,6 +11,14 @@ import {
 import { captureProviderResult, type CaptureProviderOutputs } from './adapter-output.js';
 import type { DeliverySource } from './delivery.js';
 import { providerObject, submitProviderJson } from './provider-http.js';
+import { providerFailureError } from './execution-telemetry.js';
+import {
+  classifyProviderErrorBody,
+  credentialsRejected,
+  hasNonEmptyOrMalformedArray,
+  hasNonZeroUsage,
+  preflightRejected,
+} from './failure-classification.js';
 
 const models = new Set(['MiniMax-H3-Image', 'MiniMax-H3-Image-Highspeed']);
 const NANO_PER_MICRO = 1_000n;
@@ -216,9 +223,8 @@ export function createMiniMaxImageAdapter(
       Boolean(env.MINIMAX_API_KEY),
     async submit(context) {
       const issue = preflight(context);
-      if (issue) throw new SubmissionRejected(issue);
-      if (!env.MINIMAX_API_KEY)
-        throw new SubmissionRejected('Configure MINIMAX_API_KEY for MiniMax.');
+      if (issue) throw preflightRejected(issue);
+      if (!env.MINIMAX_API_KEY) throw credentialsRejected('Configure MINIMAX_API_KEY for MiniMax.');
       const args = context.input.input;
       const expectedCount = args.count ?? 1;
       const format = (args.outputFormat ?? 'png') as 'png' | 'jpeg' | 'webp';
@@ -262,12 +268,37 @@ export function createMiniMaxImageAdapter(
 
       const topError = providerObject(body.error);
       if (typeof topError.code === 'string' || typeof topError.message === 'string') {
+        const classified = classifyProviderErrorBody(
+          {
+            error: topError,
+            ...(body.base_resp !== undefined ? { base_resp: body.base_resp } : {}),
+          },
+          { provider: 'minimax' },
+        );
+        const observedCost = observedMiniMaxImageCostMicros(body, context.route.upstreamModelId, 0);
+        const hasImages = hasNonEmptyOrMalformedArray(body.data);
+        const hasUsage = hasNonZeroUsage(body.usage, [
+          'input_tokens',
+          'output_tokens',
+          'total_tokens',
+          'generated_images',
+          'input_tokens_details',
+          'output_tokens_details',
+        ]);
+        const billedCostMicros =
+          observedCost !== null
+            ? observedCost
+            : classified.failureCategory !== 'unknown' && !hasImages && !hasUsage
+              ? 0
+              : null;
         return {
           immediateResult: {
             status: 'failed',
-            failureCategory: 'unknown',
-            error: 'MiniMax image generation failed. Billing requires provider reconciliation.',
-            billedCostMicros: null,
+            failureCategory: classified.failureCategory,
+            structuredError: classified.structuredError,
+            error: classified.error,
+            billedCostMicros,
+            ...(billedCostMicros === 0 ? { verifiedZeroBill: true } : {}),
           },
         };
       }
@@ -280,16 +311,27 @@ export function createMiniMaxImageAdapter(
       const items = body.data.map(providerObject);
       const itemErrors = items.filter((item) => item.error !== undefined && item.error !== null);
       if (itemErrors.length === expectedCount) {
+        const firstErr = classifyProviderErrorBody(
+          { error: itemErrors[0]?.error },
+          { provider: 'minimax' },
+        );
+        const structuredError =
+          firstErr.failureCategory === 'policy'
+            ? firstErr.structuredError
+            : providerFailureError('policy', 'output_moderated');
+        const observedItemErrorCost = observedMiniMaxImageCostMicros(
+          body,
+          context.route.upstreamModelId,
+          0,
+        );
         return {
           immediateResult: {
             status: 'failed',
             failureCategory: 'policy',
-            error: 'MiniMax withheld all requested images.',
-            billedCostMicros: observedMiniMaxImageCostMicros(
-              body,
-              context.route.upstreamModelId,
-              0,
-            ),
+            structuredError,
+            error: structuredError.message,
+            billedCostMicros: observedItemErrorCost,
+            ...(observedItemErrorCost === 0 ? { verifiedZeroBill: true } : {}),
           },
         };
       }

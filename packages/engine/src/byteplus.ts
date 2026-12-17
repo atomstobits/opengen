@@ -4,7 +4,6 @@ import {
   adapterInputIssue,
   referenceUrls,
   referenceTypeIssue,
-  SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
   type ProviderAdapter,
@@ -19,6 +18,15 @@ import { createBytePlusAudioAdapter, isBytePlusAudioModel } from './byteplus-aud
 import type { CaptureProviderOutputs } from './adapter-output.js';
 import type { StoreProviderOutput } from './openai.js';
 import { providerJson } from './provider-http.js';
+import {
+  classifyHttpRejection,
+  classifyProviderErrorBody,
+  credentialsRejected,
+  hasNonEmptyOrMalformedArray,
+  hasNonZeroUsage,
+  preflightRejected,
+  readBoundedErrorBody,
+} from './failure-classification.js';
 
 type JsonObject = Record<string, unknown>;
 function object(value: unknown): JsonObject {
@@ -318,9 +326,9 @@ export function createBytePlusAdapter(options: BytePlusAdapterOptions = {}): Pro
       if (isBytePlusTtsModel(context.route.upstreamModelId)) return tts.submit(context);
       if (isBytePlusVideoModel(context.route.upstreamModelId)) return video.submit(context);
       const issue = preflight(context);
-      if (issue) throw new SubmissionRejected(issue);
+      if (issue) throw preflightRejected(issue);
       if (!env.BYTEPLUS_API_KEY)
-        throw new SubmissionRejected('Configure BYTEPLUS_API_KEY for the Singapore deployment.');
+        throw credentialsRejected('Configure BYTEPLUS_API_KEY for the Singapore deployment.');
       const config = seedreamModelConfigs.get(context.route.upstreamModelId)!;
       const size = seedreamImageSize(context.input.input, config);
       let response: Response;
@@ -359,7 +367,10 @@ export function createBytePlusAdapter(options: BytePlusAdapterOptions = {}): Pro
         );
       }
       if (response.status >= 400 && response.status < 500 && response.status !== 408) {
-        throw new SubmissionRejected(`BytePlus rejected submission (HTTP ${response.status}).`);
+        const errorBody = await readBoundedErrorBody(response);
+        throw classifyHttpRejection('BytePlus', response.status, errorBody, {
+          providerKind: 'byteplus',
+        });
       }
       if (!response.ok)
         throw new SubmissionUnknown(
@@ -374,13 +385,24 @@ export function createBytePlusAdapter(options: BytePlusAdapterOptions = {}): Pro
         );
       }
       const error = object(body.error);
-      if (typeof error.code === 'string') {
+      if (typeof error.code === 'string' && error.code.length > 0) {
+        const classified = classifyProviderErrorBody({ error }, { provider: 'byteplus' });
+        const hasImages = hasNonEmptyOrMalformedArray(body.data);
+        const hasUsage = hasNonZeroUsage(body.usage, [
+          'generated_images',
+          'output_tokens',
+          'total_tokens',
+        ]);
+        const confirmedZeroBill =
+          classified.failureCategory !== 'unknown' && !hasImages && !hasUsage;
         return {
           immediateResult: {
             status: 'failed',
-            failureCategory: 'unknown',
-            error: 'BytePlus generation failed. Billing requires provider reconciliation.',
-            billedCostMicros: null,
+            failureCategory: classified.failureCategory,
+            structuredError: classified.structuredError,
+            error: classified.error,
+            billedCostMicros: confirmedZeroBill ? 0 : null,
+            ...(confirmedZeroBill ? { verifiedZeroBill: true } : {}),
           },
         };
       }

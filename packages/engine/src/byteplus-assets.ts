@@ -1,4 +1,6 @@
 import { createHash, createHmac } from 'node:crypto';
+import type { SubmissionFailureCategory } from './adapters.js';
+import { classifyProviderErrorBody, readBoundedErrorBody } from './failure-classification.js';
 import { providerJson, providerObject, type ProviderJson } from './provider-http.js';
 
 export type BytePlusAssetType = 'Image' | 'Video' | 'Audio';
@@ -19,23 +21,37 @@ export class BytePlusAssetError extends Error {
   readonly notFound: boolean;
   readonly retryableStatus: boolean;
   readonly retryAfterMs?: number;
+  readonly failureCategory?: SubmissionFailureCategory;
+  readonly providerCode?: string;
+  readonly field?: string;
 
   constructor(
     readonly kind: BytePlusAssetErrorKind,
     message: string,
-    options: { notFound?: boolean; retryableStatus?: boolean; retryAfterMs?: number } = {},
+    options: {
+      notFound?: boolean;
+      retryableStatus?: boolean;
+      retryAfterMs?: number;
+      failureCategory?: SubmissionFailureCategory;
+      providerCode?: string;
+      field?: string;
+    } = {},
   ) {
     super(message);
     this.name = 'BytePlusAssetError';
     this.notFound = Boolean(options.notFound);
     this.retryableStatus = Boolean(options.retryableStatus);
     this.retryAfterMs = options.retryAfterMs;
+    this.failureCategory = options.failureCategory;
+    this.providerCode = options.providerCode;
+    this.field = options.field;
   }
 }
 
 export interface BytePlusAssetStatus {
   status: 'Active' | 'Processing' | 'Failed' | 'Unknown';
   url?: string;
+  error?: Record<string, unknown>;
 }
 
 export interface BytePlusAssetsCallOptions {
@@ -290,7 +306,12 @@ async function invokeAssetsAction(
   }
 
   if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
+    const errorBody = await readBoundedErrorBody(response);
+    const metaErr = providerObject(providerObject(errorBody.ResponseMetadata).Error);
+    const classified = classifyProviderErrorBody(
+      Object.keys(metaErr).length ? { code: metaErr.Code, message: metaErr.Message } : errorBody,
+      { httpStatus: response.status, provider: 'byteplus' },
+    );
     const retryAfterMs =
       response.status === 429 ? parseRetryAfterMs(response.headers.get('retry-after')) : undefined;
     throw new BytePlusAssetError(
@@ -302,6 +323,14 @@ async function invokeAssetsAction(
         notFound: response.status === 404,
         retryableStatus: response.status === 429,
         retryAfterMs,
+        failureCategory:
+          classified.failureCategory === 'unknown'
+            ? response.status >= 500
+              ? 'technical'
+              : 'invalid'
+            : classified.failureCategory,
+        providerCode: classified.providerCode ?? 'asset_ingestion_failed',
+        field: classified.field,
       },
     );
   }
@@ -320,8 +349,16 @@ async function invokeAssetsAction(
   const error = providerObject(metadata.Error);
   if (typeof error.Code === 'string' && error.Code.length > 0) {
     const code = error.Code.toLowerCase();
+    const classified = classifyProviderErrorBody(
+      { code: error.Code, message: error.Message },
+      { provider: 'byteplus' },
+    );
     throw new BytePlusAssetError('rejected', `BytePlus Assets ${action} rejected the request.`, {
       notFound: code.includes('notfound'),
+      failureCategory:
+        classified.failureCategory === 'unknown' ? 'invalid' : classified.failureCategory,
+      providerCode: classified.providerCode ?? 'asset_ingestion_failed',
+      field: classified.field,
     });
   }
 
@@ -377,7 +414,17 @@ export async function getBytePlusAssetStatus(
       ? rawStatus
       : 'Unknown';
   const url = typeof result.URL === 'string' && result.URL ? result.URL : undefined;
-  return { status, ...(url ? { url } : {}) };
+  const resultError = providerObject(result.Error);
+  const errorObj: Record<string, unknown> | undefined =
+    Object.keys(resultError).length > 0
+      ? {
+          code: resultError.Code ?? resultError.code,
+          message: resultError.Message ?? resultError.message,
+        }
+      : typeof result.ErrorMessage === 'string' || typeof result.FailReason === 'string'
+        ? { message: result.ErrorMessage ?? result.FailReason }
+        : undefined;
+  return { status, ...(url ? { url } : {}), ...(errorObj ? { error: errorObj } : {}) };
 }
 
 /** Creates an asset and polls GetAsset under one monotonic deadline until Status is Active. */
@@ -461,9 +508,20 @@ export async function ingestBytePlusAsset(
       requestTimeoutMs: Math.min(requestTimeoutCap, remaining),
     });
     if (state.status === 'Failed') {
+      const classified = state.error
+        ? classifyProviderErrorBody(state.error, { provider: 'byteplus' })
+        : null;
       throw new BytePlusAssetError(
         'rejected',
         'BytePlus rejected media asset ingestion before video submission.',
+        {
+          failureCategory:
+            classified && classified.failureCategory !== 'unknown'
+              ? classified.failureCategory
+              : 'invalid',
+          providerCode: classified?.providerCode ?? 'asset_ingestion_failed',
+          field: classified?.field,
+        },
       );
     }
     if (state.status === 'Active') {

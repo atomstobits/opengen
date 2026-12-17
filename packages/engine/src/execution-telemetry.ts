@@ -149,6 +149,21 @@ const providerCodes = new Set([
   'service_unavailable',
   'timeout',
   'cancelled',
+  'unsupported_aspect_ratio',
+  'unsupported_resolution',
+  'unsupported_duration',
+  'unsupported_voice',
+  'media_dimensions_out_of_range',
+  'media_download_failed',
+  'media_duration_out_of_range',
+  'media_file_too_large',
+  'unsupported_media_format',
+  'prompt_too_long',
+  'real_human_face_restricted',
+  'output_moderated',
+  'asset_ingestion_failed',
+  'provider_rate_limited',
+  'provider_overloaded',
   'INVALID_REQUEST',
   'CONTENT_POLICY_VIOLATION',
   'RATE_LIMIT_EXCEEDED',
@@ -178,7 +193,112 @@ const fields = new Set([
   'input.lastFrame',
   'input.references',
   'input.sourceVideo',
+  'input.voice',
+  'input.sourceAudio',
+  'input.mask',
+  'input.outputFormat',
+  'input.watermark',
+  'input.draft',
+  'input.size',
+  'input.speed',
+  'input.background',
+  'input.quality',
+  'input.systemPrompt',
 ]);
+
+// Closed-set actionable messages keyed only by allowlisted providerCode values.
+// Never echo raw provider text, never claim a refund, and never authorize blind paid retries.
+const invalidProviderCodeMessages: Record<string, string> = {
+  unsupported_aspect_ratio:
+    'The provider rejected the requested aspect ratio as unsupported for this route. Choose a supported aspectRatio or use auto.',
+  unsupported_resolution:
+    'The provider rejected the requested resolution as unsupported for this route. Choose a supported resolution tier.',
+  unsupported_duration:
+    'The provider rejected the requested duration as unsupported for this route. Adjust input.duration to a supported length.',
+  unsupported_voice:
+    'The provider rejected the requested voice ID as unsupported for this route. Choose a supported voice preset.',
+  media_dimensions_out_of_range:
+    'The provider rejected an input media asset because its pixel dimensions or aspect ratio are out of range. Resize the input media before editing the request.',
+  media_download_failed:
+    'The provider could not download one or more input media URLs. Verify that the asset is uploaded or publicly reachable over HTTPS.',
+  media_duration_out_of_range:
+    'The provider rejected an input audio or video asset because its duration is out of range for this model.',
+  media_file_too_large:
+    'The provider rejected an input media asset because it exceeds the provider file-size limit.',
+  unsupported_media_format:
+    'The provider rejected an input or output media format as unsupported for this route.',
+  prompt_too_long:
+    'The provider rejected the prompt because it exceeds the model length limit. Shorten input.prompt.',
+  asset_ingestion_failed:
+    'The provider failed to ingest one or more input media assets before generation started. Verify the input media format and dimensions.',
+};
+
+const policyProviderCodeMessages: Record<string, string> = {
+  real_human_face_restricted:
+    'The provider restricted this request because realistic human faces are not permitted on this route. Adjust the prompt or reference images.',
+  output_moderated:
+    'The provider withheld the generated output under its content safety filter. Adjust the prompt or input media.',
+  content_policy_violation:
+    'The provider rejected the request under its content policy. Adjust the prompt or input media.',
+  CONTENT_POLICY_VIOLATION:
+    'The provider rejected the request under its content policy. Adjust the prompt or input media.',
+};
+
+const technicalProviderCodeMessages: Record<string, string> = {
+  provider_rate_limited: 'The provider rate-limited this request.',
+  rate_limit_exceeded: 'The provider rate-limited this request.',
+  RATE_LIMIT_EXCEEDED: 'The provider rate-limited this request.',
+  provider_overloaded: 'The provider service was temporarily overloaded or unavailable.',
+  service_unavailable: 'The provider service was temporarily overloaded or unavailable.',
+  SERVICE_UNAVAILABLE: 'The provider service was temporarily overloaded or unavailable.',
+  timeout: 'The provider execution timed out before returning a completed output.',
+  TIMEOUT: 'The provider execution timed out before returning a completed output.',
+  insufficient_quota: 'The provider rejected the request due to upstream account quota limits.',
+  INSUFFICIENT_QUOTA: 'The provider rejected the request due to upstream account quota limits.',
+  authentication_error: 'The provider rejected authentication for this route connection.',
+  AUTHENTICATION_ERROR: 'The provider rejected authentication for this route connection.',
+  invalid_api_key: 'The provider rejected authentication for this route connection.',
+  internal_error: 'The provider reported an internal execution error.',
+  INTERNAL_ERROR: 'The provider reported an internal execution error.',
+  cancelled: 'The provider cancelled this execution before returning a completed output.',
+  CANCELLED: 'The provider cancelled this execution before returning a completed output.',
+  asset_ingestion_failed:
+    'The provider failed to ingest temporary input media assets before generation started.',
+};
+
+function resolvedErrorMessage(
+  code: JobErrorCode,
+  safeProviderCode: string | undefined,
+  safeField: string | undefined,
+): string {
+  if (code === 'provider_invalid_input') {
+    if (safeProviderCode && Object.hasOwn(invalidProviderCodeMessages, safeProviderCode)) {
+      return invalidProviderCodeMessages[safeProviderCode]!;
+    }
+    if (safeField) {
+      return `The provider reported an invalid or unsupported value for ${safeField}.`;
+    }
+  } else if (code === 'provider_policy_rejected') {
+    if (safeProviderCode && Object.hasOwn(policyProviderCodeMessages, safeProviderCode)) {
+      return policyProviderCodeMessages[safeProviderCode]!;
+    }
+  } else if (code === 'provider_failed') {
+    if (safeProviderCode && Object.hasOwn(technicalProviderCodeMessages, safeProviderCode)) {
+      return technicalProviderCodeMessages[safeProviderCode]!;
+    }
+  } else if (code === 'submission_rejected' && safeProviderCode) {
+    if (Object.hasOwn(invalidProviderCodeMessages, safeProviderCode)) {
+      return invalidProviderCodeMessages[safeProviderCode]!;
+    }
+    if (Object.hasOwn(policyProviderCodeMessages, safeProviderCode)) {
+      return policyProviderCodeMessages[safeProviderCode]!;
+    }
+    if (Object.hasOwn(technicalProviderCodeMessages, safeProviderCode)) {
+      return technicalProviderCodeMessages[safeProviderCode]!;
+    }
+  }
+  return errorDefinitions[code].message;
+}
 
 function object(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -191,15 +311,18 @@ export function jobError(
   code: JobErrorCode,
   details: { field?: unknown; providerCode?: unknown } = {},
 ): JobError {
+  const safeField =
+    typeof details.field === 'string' && fields.has(details.field) ? details.field : undefined;
+  const safeProviderCode =
+    typeof details.providerCode === 'string' && providerCodes.has(details.providerCode)
+      ? details.providerCode
+      : undefined;
   return {
     code,
     ...errorDefinitions[code],
-    ...(typeof details.field === 'string' && fields.has(details.field)
-      ? { field: details.field }
-      : {}),
-    ...(typeof details.providerCode === 'string' && providerCodes.has(details.providerCode)
-      ? { providerCode: details.providerCode }
-      : {}),
+    message: resolvedErrorMessage(code, safeProviderCode, safeField),
+    ...(safeField ? { field: safeField } : {}),
+    ...(safeProviderCode ? { providerCode: safeProviderCode } : {}),
   };
 }
 
@@ -215,6 +338,7 @@ export function normalizeJobError(value: unknown): JobError | null {
 export function providerFailureError(
   category: 'technical' | 'policy' | 'invalid' | 'unknown' | undefined,
   providerCode?: unknown,
+  field?: unknown,
 ): JobError {
   const code =
     category === 'technical'
@@ -224,7 +348,7 @@ export function providerFailureError(
         : category === 'invalid'
           ? 'provider_invalid_input'
           : 'provider_outcome_unknown';
-  return jobError(code, { providerCode });
+  return jobError(code, { providerCode, field });
 }
 
 export type ProgressPhase = CoreJobProgress['phase'];
