@@ -193,11 +193,9 @@ test('signed-in gallery links preserve the scoped draft and respect explicit rou
   await expect.poll(readDraft).toEqual({ ...saved, input: { ...saved.input, prompt } });
   const routeId = 'openai-undisclosed/openai-gpt-image-2';
   await page.goto(href + '&route=' + encodeURIComponent(routeId));
-  await expect
-    .poll(readDraft)
-    .toMatchObject({
-      routeId,
-      maxCostMicros: saved.maxCostMicros,
-      input: { ...saved.input, prompt },
-    });
+  await expect.poll(readDraft).toMatchObject({
+    routeId,
+    maxCostMicros: saved.maxCostMicros,
+    input: { ...saved.input, prompt },
+  });
 });
