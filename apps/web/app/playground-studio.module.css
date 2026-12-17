@@ -99,7 +99,7 @@
   color: var(--on-light);
   border-color: transparent;
 }
-.tasks button:first-child {
+.tasks > div > button:first-child {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -110,14 +110,14 @@
   min-height: 41px;
   padding-left: 9px;
 }
-.tasks button:last-child {
+.tasks > div > button:last-child {
   width: 34px;
   height: 34px;
   display: grid;
   place-items: center;
   flex-shrink: 0;
 }
-.tasks button:last-child span {
+.tasks > div > button:last-child span {
   display: grid;
   place-items: center;
   width: 17px;
@@ -126,7 +126,7 @@
   border: 1.3px solid currentColor;
   font: 650 12px/1 var(--sans);
 }
-.tasks button:hover span {
+.tasks > div > button:hover span {
   background: var(--ink);
   color: var(--canvas);
 }
@@ -142,22 +142,22 @@
   color: var(--panel-stat);
   background: none;
 }
-.tasks[data-count='1'] button:first-child {
+.tasks[data-count='1'] > div > button:first-child {
   min-height: 32px;
   padding: 0;
   cursor: default;
 }
-.tasks:is([data-count='4'], [data-count='5']) button:first-child {
+.tasks:is([data-count='4'], [data-count='5']) > div > button:first-child {
   flex-direction: column;
   gap: 5px;
   font-size: 12px;
   padding: 7px 0;
   min-height: 54px;
 }
-.tasks:is([data-count='4'], [data-count='5']) button:first-child svg {
+.tasks:is([data-count='4'], [data-count='5']) > div > button:first-child svg {
   margin-right: 23px;
 }
-.tasks:is([data-count='4'], [data-count='5']) button:last-child {
+.tasks:is([data-count='4'], [data-count='5']) > div > button:last-child {
   position: absolute;
   right: 0;
   top: 0;
@@ -503,7 +503,7 @@
   .thumbs {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .tasks[data-count='5'] button:first-child {
+  .tasks[data-count='5'] > div > button:first-child {
     font-size: 11px;
   }
   .tools {
@@ -576,21 +576,21 @@
   .tasks[data-count='5'] > div:nth-child(3) {
     flex: 1.3;
   }
-  .tasks[data-count='5'] button:first-child {
+  .tasks[data-count='5'] > div > button:first-child {
     font-size: 10.5px;
   }
-  .tasks[data-count='3'] button:first-child {
+  .tasks[data-count='3'] > div > button:first-child {
     padding-left: 3px;
     font-size: 11px;
     white-space: normal;
   }
-  .tasks[data-count='3'] button:first-child svg {
+  .tasks[data-count='3'] > div > button:first-child svg {
     display: none;
   }
-  .tasks button:last-child {
+  .tasks > div > button:last-child {
     width: 28px;
   }
-  .tasks button:first-child {
+  .tasks > div > button:first-child {
     font-size: 12px;
   }
   .tools {
@@ -615,10 +615,10 @@
   .tasks[data-count='5'] > div:nth-child(3) {
     flex: 1 1 29%;
   }
-  .tasks button:first-child {
+  .tasks > div > button:first-child {
     font-size: 11px;
   }
-  .tasks[data-count='2'] button:first-child svg {
+  .tasks[data-count='2'] > div > button:first-child svg {
     display: none;
   }
 }
