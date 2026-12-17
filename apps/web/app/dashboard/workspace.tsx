@@ -76,7 +76,26 @@ function authorityKeyFor(session: BrowserSession | null): string {
   );
 }
 
-function WorkspaceLoadingSkeleton({ variant }: { variant: 'team' | 'members' }) {
+type WorkspaceSkeletonVariant =
+  'start' | 'activity' | 'team' | 'members' | 'keys' | 'providers' | 'apps';
+
+function skeletonVariantFor(tab: WorkspaceView): WorkspaceSkeletonVariant {
+  if (tab === 'generations' || tab === 'ledger') return 'activity';
+  return tab;
+}
+
+const skeletonMeta: Record<WorkspaceSkeletonVariant, { testId: string; status: string }> = {
+  start: { testId: 'dashboard-loading-skeleton', status: 'Loading dashboard…' },
+  activity: { testId: 'activity-loading-skeleton', status: 'Loading activity…' },
+  team: { testId: 'workspace-loading-skeleton', status: 'Loading workspace…' },
+  members: { testId: 'members-loading-skeleton', status: 'Loading team members…' },
+  keys: { testId: 'keys-loading-skeleton', status: 'Loading API keys…' },
+  providers: { testId: 'providers-loading-skeleton', status: 'Loading provider keys…' },
+  apps: { testId: 'apps-loading-skeleton', status: 'Loading agents and tools…' },
+};
+
+function WorkspaceLoadingSkeleton({ variant }: { variant: WorkspaceSkeletonVariant }) {
+  const { testId, status } = skeletonMeta[variant];
   const isMembers = variant === 'members';
   return (
     <div
@@ -84,51 +103,147 @@ function WorkspaceLoadingSkeleton({ variant }: { variant: 'team' | 'members' }) 
       role="status"
       aria-live="polite"
       aria-busy="true"
-      data-testid={isMembers ? 'members-loading-skeleton' : 'workspace-loading-skeleton'}
+      data-testid={testId}
     >
-      <span className="sr-only">{isMembers ? 'Loading team members…' : 'Loading workspace…'}</span>
-      {isMembers && (
-        <section className={consoleStyles.workspaceSkeletonContext} aria-hidden="true">
-          <div className={consoleStyles.workspaceSkeletonContextLead}>
-            <span className={consoleStyles.workspaceSkeletonContextAvatar} />
-            <div className={consoleStyles.workspaceSkeletonLines}>
-              <span className={consoleStyles.workspaceSkeletonLineLg} />
-              <span className={consoleStyles.workspaceSkeletonLineSm} />
+      <span className="sr-only">{status}</span>
+      {variant === 'activity' ? (
+        <>
+          <div className={consoleStyles.workspaceSkeletonToolbar} aria-hidden="true">
+            <span className={consoleStyles.workspaceSkeletonToolbarNote} />
+            <div className={consoleStyles.workspaceSkeletonToolbarActions}>
+              <span className={consoleStyles.workspaceSkeletonButton} />
+              <span className={consoleStyles.workspaceSkeletonButton} />
             </div>
           </div>
-          <span className={consoleStyles.workspaceSkeletonAction} />
-        </section>
-      )}
-      {!isMembers && (
-        <section className={consoleStyles.workspaceSkeletonCard} aria-hidden="true">
-          <div className={consoleStyles.workspaceSkeletonTitleRow}>
-            <span className={consoleStyles.workspaceSkeletonHeading} />
-            <span className={consoleStyles.workspaceSkeletonPill} />
+          <div className={consoleStyles.workspaceSkeletonBar} aria-hidden="true" />
+          <div className={consoleStyles.workspaceSkeletonCompactBar} aria-hidden="true" />
+          <section className={consoleStyles.workspaceSkeletonTable} aria-hidden="true">
+            <span className={consoleStyles.workspaceSkeletonTableHead} />
+            <span className={consoleStyles.workspaceSkeletonTableRow} />
+            <span className={consoleStyles.workspaceSkeletonTableRow} />
+            <span className={consoleStyles.workspaceSkeletonTableRow} />
+          </section>
+        </>
+      ) : variant === 'start' ? (
+        <>
+          <div className={consoleStyles.workspaceSkeletonBar} aria-hidden="true" />
+          <div className={consoleStyles.workspaceSkeletonBento} aria-hidden="true">
+            <div className={consoleStyles.workspaceSkeletonBentoCard} />
+            <div className={consoleStyles.workspaceSkeletonBentoCard} />
           </div>
-          <div className={consoleStyles.workspaceSkeletonHero}>
-            <span className={consoleStyles.workspaceSkeletonAvatar} />
-            <div className={consoleStyles.workspaceSkeletonLines}>
-              <span className={consoleStyles.workspaceSkeletonLineLg} />
-              <span className={consoleStyles.workspaceSkeletonLineSm} />
+          <section className={consoleStyles.workspaceSkeletonCard} aria-hidden="true">
+            <div className={consoleStyles.workspaceSkeletonTitleRow}>
+              <span className={consoleStyles.workspaceSkeletonHeading} />
+              <span className={consoleStyles.workspaceSkeletonPill} />
+            </div>
+            <div className={consoleStyles.workspaceSkeletonRows}>
+              <span className={consoleStyles.workspaceSkeletonRow} />
+              <span className={consoleStyles.workspaceSkeletonRow} />
+              <span className={consoleStyles.workspaceSkeletonRow} />
+            </div>
+          </section>
+        </>
+      ) : variant === 'keys' ? (
+        <>
+          <div className={consoleStyles.workspaceSkeletonToolbar} aria-hidden="true">
+            <span className={consoleStyles.workspaceSkeletonToolbarNote} />
+            <div className={consoleStyles.workspaceSkeletonToolbarActions}>
+              <span className={consoleStyles.workspaceSkeletonButton} />
+              <span className={consoleStyles.workspaceSkeletonButton} />
             </div>
           </div>
-          <div className={consoleStyles.workspaceSkeletonFields}>
-            <span className={consoleStyles.workspaceSkeletonField} />
-            <span className={consoleStyles.workspaceSkeletonField} />
-            <span className={consoleStyles.workspaceSkeletonField} />
+          <section className={consoleStyles.workspaceSkeletonCard} aria-hidden="true">
+            <div className={consoleStyles.workspaceSkeletonTitleRow}>
+              <span className={consoleStyles.workspaceSkeletonHeading} />
+              <span className={consoleStyles.workspaceSkeletonPill} />
+            </div>
+            <div className={consoleStyles.workspaceSkeletonRows}>
+              <span className={consoleStyles.workspaceSkeletonRow} />
+              <span className={consoleStyles.workspaceSkeletonRow} />
+              <span className={consoleStyles.workspaceSkeletonRow} />
+            </div>
+          </section>
+        </>
+      ) : variant === 'providers' ? (
+        <>
+          <div className={consoleStyles.workspaceSkeletonBanner} aria-hidden="true" />
+          <div className={consoleStyles.workspaceSkeletonToolbar} aria-hidden="true">
+            <span className={consoleStyles.workspaceSkeletonToolbarNote} />
+            <span className={consoleStyles.workspaceSkeletonButton} />
           </div>
-        </section>
+          <section className={consoleStyles.workspaceSkeletonCard} aria-hidden="true">
+            <div className={consoleStyles.workspaceSkeletonTitleRow}>
+              <span className={consoleStyles.workspaceSkeletonHeading} />
+              <span className={consoleStyles.workspaceSkeletonPill} />
+            </div>
+            <div className={consoleStyles.workspaceSkeletonRows}>
+              <span className={consoleStyles.workspaceSkeletonRow} />
+              <span className={consoleStyles.workspaceSkeletonRow} />
+              <span className={consoleStyles.workspaceSkeletonRow} />
+              <span className={consoleStyles.workspaceSkeletonRow} />
+              <span className={consoleStyles.workspaceSkeletonRow} />
+            </div>
+          </section>
+        </>
+      ) : variant === 'apps' ? (
+        <>
+          <div className={consoleStyles.workspaceSkeletonBanner} aria-hidden="true" />
+          <div className={consoleStyles.workspaceSkeletonBento} aria-hidden="true">
+            <div className={consoleStyles.workspaceSkeletonBentoCard} />
+            <div className={consoleStyles.workspaceSkeletonBentoCard} />
+          </div>
+          <div className={consoleStyles.workspaceSkeletonToolGrid} aria-hidden="true">
+            <div className={consoleStyles.workspaceSkeletonToolCard} />
+            <div className={consoleStyles.workspaceSkeletonToolCard} />
+            <div className={consoleStyles.workspaceSkeletonToolCard} />
+          </div>
+        </>
+      ) : (
+        <>
+          {isMembers && (
+            <section className={consoleStyles.workspaceSkeletonContext} aria-hidden="true">
+              <div className={consoleStyles.workspaceSkeletonContextLead}>
+                <span className={consoleStyles.workspaceSkeletonContextAvatar} />
+                <div className={consoleStyles.workspaceSkeletonLines}>
+                  <span className={consoleStyles.workspaceSkeletonLineLg} />
+                  <span className={consoleStyles.workspaceSkeletonLineSm} />
+                </div>
+              </div>
+              <span className={consoleStyles.workspaceSkeletonAction} />
+            </section>
+          )}
+          {!isMembers && (
+            <section className={consoleStyles.workspaceSkeletonCard} aria-hidden="true">
+              <div className={consoleStyles.workspaceSkeletonTitleRow}>
+                <span className={consoleStyles.workspaceSkeletonHeading} />
+                <span className={consoleStyles.workspaceSkeletonPill} />
+              </div>
+              <div className={consoleStyles.workspaceSkeletonHero}>
+                <span className={consoleStyles.workspaceSkeletonAvatar} />
+                <div className={consoleStyles.workspaceSkeletonLines}>
+                  <span className={consoleStyles.workspaceSkeletonLineLg} />
+                  <span className={consoleStyles.workspaceSkeletonLineSm} />
+                </div>
+              </div>
+              <div className={consoleStyles.workspaceSkeletonFields}>
+                <span className={consoleStyles.workspaceSkeletonField} />
+                <span className={consoleStyles.workspaceSkeletonField} />
+                <span className={consoleStyles.workspaceSkeletonField} />
+              </div>
+            </section>
+          )}
+          <section className={consoleStyles.workspaceSkeletonCard} aria-hidden="true">
+            <div className={consoleStyles.workspaceSkeletonTitleRow}>
+              <span className={consoleStyles.workspaceSkeletonHeading} />
+              <span className={consoleStyles.workspaceSkeletonPill} />
+            </div>
+            <div className={consoleStyles.workspaceSkeletonRows}>
+              <span className={consoleStyles.workspaceSkeletonRow} />
+              <span className={consoleStyles.workspaceSkeletonRow} />
+            </div>
+          </section>
+        </>
       )}
-      <section className={consoleStyles.workspaceSkeletonCard} aria-hidden="true">
-        <div className={consoleStyles.workspaceSkeletonTitleRow}>
-          <span className={consoleStyles.workspaceSkeletonHeading} />
-          <span className={consoleStyles.workspaceSkeletonPill} />
-        </div>
-        <div className={consoleStyles.workspaceSkeletonRows}>
-          <span className={consoleStyles.workspaceSkeletonRow} />
-          <span className={consoleStyles.workspaceSkeletonRow} />
-        </div>
-      </section>
     </div>
   );
 }
@@ -516,7 +631,7 @@ export function Dashboard({
     </p>
   );
 
-  const checkingWorkspaceTab = appMode && session === null && (tab === 'team' || tab === 'members');
+  const checkingAppSession = appMode && session === null;
 
   return (
     <>
@@ -526,7 +641,7 @@ export function Dashboard({
       >
         <div
           className={
-            appMode && ((authenticated && session) || checkingWorkspaceTab)
+            appMode && ((authenticated && session) || checkingAppSession)
               ? 'account-layout'
               : undefined
           }
@@ -537,8 +652,11 @@ export function Dashboard({
               session={session}
               resolvedWorkspaceName={resolvedWorkspaceName}
             />
-          ) : checkingWorkspaceTab ? (
-            <aside className="account-sidebar" aria-hidden="true" />
+          ) : checkingAppSession ? (
+            <aside
+              className={`account-sidebar ${consoleStyles.workspaceSkeletonSidebar}`}
+              aria-hidden="true"
+            />
           ) : null}
           <div className={appMode ? 'account-content' : undefined}>
             <header className={appMode ? 'account-view-header' : 'workspace-heading'}>
@@ -615,11 +733,9 @@ export function Dashboard({
               onChange={setAuthenticated}
               onSession={setSession}
               hideConnectedBar={appMode}
-              hideWhileChecking={checkingWorkspaceTab}
+              hideWhileChecking={checkingAppSession}
             />
-            {checkingWorkspaceTab && (
-              <WorkspaceLoadingSkeleton variant={tab === 'members' ? 'members' : 'team'} />
-            )}
+            {checkingAppSession && <WorkspaceLoadingSkeleton variant={skeletonVariantFor(tab)} />}
             {authenticated && (canLoadSummary || isActivityTab) && error && (
               <p className="error-notice" role="alert">
                 {error}

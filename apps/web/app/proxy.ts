@@ -442,7 +442,8 @@ export function createForwarder(
               'mcp-session-id',
               'mcp-method',
               'mcp-name',
-              ...(loginStart ? ['sec-fetch-site', 'sec-purpose', 'purpose', 'referer'] : []),
+              ...(loginNotice || loginStart ? ['sec-purpose', 'purpose'] : []),
+              ...(loginStart ? ['sec-fetch-site', 'referer'] : []),
             ])) {
         const value = request.headers.get(name);
         if (value) headers.set(name, value);

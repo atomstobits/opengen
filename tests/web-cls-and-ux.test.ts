@@ -132,25 +132,59 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(bridgeCss).toMatch(/\.copyablePre\s*\{[^}]*cursor:\s*copy;/s);
   });
 
-  it('renders stable workspace/members loading skeletons and preserves account-layout before session and lazy TeamAdministration resolve', () => {
+  it('renders stable loading skeletons across all /app/* tabs and preserves account-layout before session and data resolve', () => {
     const workspaceTsx = readFileSync(join(webAppDir, 'dashboard', 'workspace.tsx'), 'utf8');
     const consoleCss = readFileSync(join(webAppDir, 'dashboard', 'console.module.css'), 'utf8');
     const gatewayTsx = readFileSync(join(webAppDir, 'gateway-access.tsx'), 'utf8');
+    const activityTsx = readFileSync(join(webAppDir, 'dashboard', 'activity.tsx'), 'utf8');
+    const operationsCss = readFileSync(
+      join(webAppDir, 'dashboard', 'operations.module.css'),
+      'utf8',
+    );
+    const overviewTsx = readFileSync(join(webAppDir, 'dashboard', 'overview.tsx'), 'utf8');
+    const apiKeysTsx = readFileSync(join(webAppDir, 'dashboard', 'api-keys-panel.tsx'), 'utf8');
+    const providerKeysTsx = readFileSync(
+      join(webAppDir, 'dashboard', 'provider-keys-panel.tsx'),
+      'utf8',
+    );
 
+    // Phase 1: generalized /app/* session-check skeleton preserving .account-layout + sidebar placeholder
     expect(gatewayTsx).toContain('hideWhileChecking = false');
     expect(gatewayTsx).toContain('if (hideWhileChecking && !session && !error)');
-    expect(workspaceTsx).toMatch(
-      /const checkingWorkspaceTab\s*=\s*appMode && session === null && \(tab === 'team' \|\| tab === 'members'\);/,
-    );
-    expect(workspaceTsx).toContain('hideWhileChecking={checkingWorkspaceTab}');
+    expect(workspaceTsx).toMatch(/const checkingAppSession\s*=\s*appMode && session === null;/);
+    expect(workspaceTsx).toContain('hideWhileChecking={checkingAppSession}');
+    expect(workspaceTsx).toContain('consoleStyles.workspaceSkeletonSidebar');
+    expect(workspaceTsx).toContain("activity: { testId: 'activity-loading-skeleton'");
+    expect(workspaceTsx).toContain("start: { testId: 'dashboard-loading-skeleton'");
+    expect(workspaceTsx).toContain("team: { testId: 'workspace-loading-skeleton'");
+    expect(workspaceTsx).toContain("members: { testId: 'members-loading-skeleton'");
+    expect(workspaceTsx).toContain("keys: { testId: 'keys-loading-skeleton'");
+    expect(workspaceTsx).toContain("providers: { testId: 'providers-loading-skeleton'");
+    expect(workspaceTsx).toContain("apps: { testId: 'apps-loading-skeleton'");
     expect(workspaceTsx).toContain('<WorkspaceLoadingSkeleton variant="team" />');
     expect(workspaceTsx).toContain('<WorkspaceLoadingSkeleton variant="members" />');
     expect(workspaceTsx).toContain('consoleStyles.workspaceSkeletonContext');
-    expect(workspaceTsx).toContain(
-      "data-testid={isMembers ? 'members-loading-skeleton' : 'workspace-loading-skeleton'}",
-    );
+    expect(consoleCss).toContain('.workspaceSkeletonSidebar');
     expect(consoleCss).toContain('.workspaceSkeletonStack');
     expect(consoleCss).toContain('.workspaceSkeletonCard');
     expect(consoleCss).toContain('.workspaceSkeletonContext');
+    expect(consoleCss).toContain('.workspaceSkeletonTable');
+
+    // Phase 2: /app/activity reserves tableWrap height, fixes desktop colgroup widths, and renders skeleton rows
+    expect(activityTsx).toContain('styles.activityTableWrap');
+    expect(activityTsx).toContain('styles.activityTable');
+    expect(activityTsx).toContain('<colgroup>');
+    expect(activityTsx).toContain('data-testid="activity-skeleton-row"');
+    expect(activityTsx).toContain('Loading activity…');
+    expect(operationsCss).toMatch(/\.activityTableWrap\s*\{[^}]*min-height:/s);
+    expect(operationsCss).toMatch(/\.activityTable\s*\{[^}]*table-layout:\s*fixed;/s);
+
+    // Phase 2: sibling /app/* panels reserve height during async data fetch
+    expect(overviewTsx).toContain('data-testid="overview-recent-loading"');
+    expect(overviewTsx).toContain('styles.recentBody');
+    expect(apiKeysTsx).toContain('data-testid="keys-panel-loading"');
+    expect(apiKeysTsx).toContain('consoleStyles.panelBodyReserve');
+    expect(providerKeysTsx).toContain('data-testid="providers-panel-loading"');
+    expect(consoleCss).toMatch(/\.providerLoadingList\s*\{[^}]*min-height:/s);
   });
 });
