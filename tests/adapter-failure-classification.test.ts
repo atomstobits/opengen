@@ -2834,7 +2834,7 @@ describe('Engine integration: SubmissionRejected structuredError, verifiedZeroBi
     const pool = createSerializedPglitePool(pg);
     const storage = privateStorageFixture();
     const observations: TerminalFailureObservation[] = [];
-    let shouldThrow = false;
+    let observerMode: 'ok' | 'throw' | 'reject' = 'ok';
     let pollMode: 'internal_no_usage' | 'internal_zero_usage' = 'internal_no_usage';
 
     const googleRoute = catalog.routes.find(
@@ -2883,7 +2883,10 @@ describe('Engine integration: SubmissionRejected structuredError, verifiedZeroBi
       pollIntervalMs: 0,
       onTerminalFailure: (obs) => {
         observations.push(obs);
-        if (shouldThrow) throw new Error('observer failure must be isolated');
+        if (observerMode === 'throw') throw new Error('observer failure must be isolated');
+        if (observerMode === 'reject') {
+          return Promise.reject(new Error('async observer failure must be isolated'));
+        }
       },
     });
 
@@ -2936,7 +2939,7 @@ describe('Engine integration: SubmissionRejected structuredError, verifiedZeroBi
 
       // 2. Zero-token Google INTERNAL failure with throwing observer -> settles cleanly at $0 & emits settled=true
       pollMode = 'internal_zero_usage';
-      shouldThrow = true;
+      observerMode = 'throw';
       const settledJob = await engine.submit({
         workspaceId: ws,
         idempotencyKey: 'obs-google-zero',
@@ -2977,41 +2980,53 @@ describe('Engine integration: SubmissionRejected structuredError, verifiedZeroBi
       });
       assertNoLeak(observations[1]);
 
-      // 3. Initial queued job cancelled via Engine.cancel() emits once (settled=true) and ignores replay.
-      shouldThrow = false;
-      const queuedCancelJob = await engine.submit({
-        workspaceId: ws,
-        idempotencyKey: 'obs-queued-cancel',
-        input: {
-          modelId: 'google/gemini-omni-1.2-flash',
-          operation: 'text-to-video',
-          routeId: googleRoute.id,
+      // 3. Initial queued job cancelled via Engine.cancel() with async-rejecting observer
+      //    emits once (settled=true), isolates rejected promise without unhandledRejection, and ignores replay.
+      const unhandled: unknown[] = [];
+      const onUnhandled = (reason: unknown) => {
+        unhandled.push(reason);
+      };
+      process.on('unhandledRejection', onUnhandled);
+      try {
+        observerMode = 'reject';
+        const queuedCancelJob = await engine.submit({
+          workspaceId: ws,
+          idempotencyKey: 'obs-queued-cancel',
           input: {
-            prompt: `Cancel prompt ${SECRET_SENTINEL}`,
-            resolution: '720p',
-            duration: 5,
-            aspectRatio: '16:9',
+            modelId: 'google/gemini-omni-1.2-flash',
+            operation: 'text-to-video',
+            routeId: googleRoute.id,
+            input: {
+              prompt: `Cancel prompt ${SECRET_SENTINEL}`,
+              resolution: '720p',
+              duration: 5,
+              aspectRatio: '16:9',
+            },
           },
-        },
-      });
-      const cancelledQueued = await engine.cancel(ws, queuedCancelJob.id);
-      expect(cancelledQueued).toMatchObject({ status: 'cancelled', settledMicros: 0 });
-      expect(observations).toHaveLength(3);
-      expect(observations[2]).toEqual({
-        jobId: queuedCancelJob.id,
-        routeId: googleRoute.id,
-        adapter: 'google',
-        status: 'cancelled',
-        failureCategory: null,
-        errorCode: null,
-        providerCode: null,
-        settled: true,
-        hasCostEvidence: true,
-        billingPollPending: false,
-      });
-      assertNoLeak(observations[2]);
-      await engine.cancel(ws, queuedCancelJob.id);
-      expect(observations).toHaveLength(3);
+        });
+        const cancelledQueued = await engine.cancel(ws, queuedCancelJob.id);
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        expect(unhandled).toEqual([]);
+        expect(cancelledQueued).toMatchObject({ status: 'cancelled', settledMicros: 0 });
+        expect(observations).toHaveLength(3);
+        expect(observations[2]).toEqual({
+          jobId: queuedCancelJob.id,
+          routeId: googleRoute.id,
+          adapter: 'google',
+          status: 'cancelled',
+          failureCategory: null,
+          errorCode: null,
+          providerCode: null,
+          settled: true,
+          hasCostEvidence: true,
+          billingPollPending: false,
+        });
+        assertNoLeak(observations[2]);
+        await engine.cancel(ws, queuedCancelJob.id);
+        expect(observations).toHaveLength(3);
+      } finally {
+        process.off('unhandledRejection', onUnhandled);
+      }
     } finally {
       await engine.close();
       await pg.close();

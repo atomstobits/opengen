@@ -534,7 +534,7 @@ export interface EngineOptions {
   webhookResolve?: PublicResolver;
   webhookSend?: WebhookSender;
   /** Optional leak-free observer invoked after a job commits a terminal `failed` or `cancelled` state. */
-  onTerminalFailure?: (observation: TerminalFailureObservation) => void;
+  onTerminalFailure?: (observation: TerminalFailureObservation) => void | Promise<void>;
   execution?: {
     workspaceMaxActive?: number;
     workspaceMaxQueued?: number;
@@ -1257,7 +1257,16 @@ export class Engine {
   private emitTerminalFailure(observation: TerminalFailureObservation | null): void {
     if (!observation || !this.onTerminalFailure) return;
     try {
-      this.onTerminalFailure(observation);
+      const result: unknown = this.onTerminalFailure(observation);
+      if (
+        result !== null &&
+        (typeof result === 'object' || typeof result === 'function') &&
+        typeof (result as PromiseLike<unknown>).then === 'function'
+      ) {
+        void Promise.resolve(result).catch(() => {
+          // Non-critical failure observability must never cause unhandled rejections.
+        });
+      }
     } catch {
       // Non-critical failure observability must never disrupt job persistence or worker loops.
     }
