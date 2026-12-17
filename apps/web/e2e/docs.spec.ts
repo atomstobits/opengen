@@ -2,6 +2,19 @@ import { expect, test, type Page } from '@playwright/test';
 
 const isOss = process.env.OPENGEN_EDITION === 'oss';
 
+// The keyboard listener attaches during hydration. Retry only while the
+// modal is closed because the same shortcut also closes an open search.
+async function openDocsSearch(page: Page) {
+  const input = page.getByTestId('docs-search-input');
+  await expect(async () => {
+    if (!(await input.isVisible())) {
+      await page.keyboard.press('Control+k');
+    }
+    await expect(input).toBeVisible({ timeout: 500 });
+  }).toPass({ timeout: 10_000 });
+  return input;
+}
+
 async function readJsonLdGraphs(page: Page): Promise<unknown[]> {
   const texts = await page.locator('script[type="application/ld+json"]').allTextContents();
   return texts.flatMap((raw) => {
@@ -678,12 +691,13 @@ test('docs search puts exact model names first and links to fields, tools and er
     ['estimate_cost', '/docs/mcp#estimate_cost'],
     ['429', '/docs/errors#429'],
   ] as const) {
-    await page.keyboard.press('Control+k');
-    await page.getByTestId('docs-search-input').fill(term);
+    const input = await openDocsSearch(page);
+    await input.fill(term);
     await expect(
       page.getByTestId('docs-search-modal').locator('[data-result-index="0"] a'),
     ).toHaveAttribute('href', path);
     await page.keyboard.press('Escape');
+    await expect(input).toBeHidden();
   }
 });
 
@@ -759,13 +773,7 @@ test('a section link preserves a changed sample and a same-page MCP search opens
   await page.locator('aside a[href="#prerequisites"]').click();
   await expect(lab.getByLabel('Model', { exact: true })).toHaveText('GPT Image 2');
   await page.goto('/docs/mcp');
-  const input = page.getByTestId('docs-search-input');
-  await expect(async () => {
-    if (!(await input.isVisible())) {
-      await page.keyboard.press('Control+k');
-    }
-    await expect(input).toBeVisible({ timeout: 500 });
-  }).toPass({ timeout: 10_000 });
+  const input = await openDocsSearch(page);
   await input.fill('job_get');
   await expect(
     page.getByTestId('docs-search-modal').locator('[data-result-index="0"] a'),
