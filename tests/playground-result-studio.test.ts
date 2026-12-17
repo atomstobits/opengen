@@ -34,7 +34,10 @@ await build({
         jobHasExpiringOutputs,
         extractLastFrameFromVideoUrl,
       } from './apps/web/app/playground-result';
-      export { buildReusedOutputPreview } from './apps/web/app/private-playground';
+      export {
+        buildReusedOutputPreview,
+        shouldReuseInFlightRefresh,
+      } from './apps/web/app/private-playground';
       export {
         PlaygroundHistory,
         buildGenerationsHistoryPath,
@@ -1172,6 +1175,24 @@ describe('PlaygroundResult Studio, History, Quick-Chains & Compare Preload', () 
     ).toEqual({
       'inputs/ws-1/clip.mp4': { previewUrl: mediaUrl, mediaType: 'video/mp4' },
     });
+
+    // In-flight refresh dedupe must require matching jobId, epoch, AND workspace boundary.
+    const inFlight = { jobId: 'job-a', epoch: 1, boundary: 'ws-a' };
+    expect(
+      studio.shouldReuseInFlightRefresh(inFlight, { jobId: 'job-a', epoch: 1, boundary: 'ws-a' }),
+    ).toBe(true);
+    expect(
+      studio.shouldReuseInFlightRefresh(inFlight, { jobId: 'job-a', epoch: 3, boundary: 'ws-a' }),
+    ).toBe(false);
+    expect(
+      studio.shouldReuseInFlightRefresh(inFlight, { jobId: 'job-a', epoch: 1, boundary: 'ws-b' }),
+    ).toBe(false);
+    expect(
+      studio.shouldReuseInFlightRefresh(inFlight, { jobId: 'job-b', epoch: 1, boundary: 'ws-a' }),
+    ).toBe(false);
+    expect(
+      studio.shouldReuseInFlightRefresh(null, { jobId: 'job-a', epoch: 1, boundary: 'ws-a' }),
+    ).toBe(false);
 
     // Expired output renders inline Refresh preview link CTA and hides stale Download / Full screen / Extract buttons.
     const expiredHtml = renderToStaticMarkup(

@@ -110,6 +110,18 @@ export function buildReusedOutputPreview(
   };
 }
 
+export function shouldReuseInFlightRefresh(
+  entry: { jobId: string; epoch: number; boundary: string } | null | undefined,
+  target: { jobId: string; epoch: number; boundary: string },
+): boolean {
+  return Boolean(
+    entry &&
+    entry.jobId === target.jobId &&
+    entry.epoch === target.epoch &&
+    entry.boundary === target.boundary,
+  );
+}
+
 const SIGNIN_HANDOFF_KEY = 'opengen.playground.v1:signin-handoff';
 const SIGNIN_HANDOFF_TTL_MS = 30 * 60 * 1000;
 
@@ -531,7 +543,12 @@ export function Playground({
   const [job, setJob] = useState<Job | null>(null);
   const [refreshingJob, setRefreshingJob] = useState(false);
   const [resultError, setResultError] = useState('');
-  const refreshInFlightRef = useRef<{ jobId: string; promise: Promise<Job | null> } | null>(null);
+  const refreshInFlightRef = useRef<{
+    jobId: string;
+    epoch: number;
+    boundary: string;
+    promise: Promise<Job | null>;
+  } | null>(null);
   const autoRefreshFailedJobRef = useRef<string | null>(null);
   const jobRef = useRef<Job | null>(job);
   jobRef.current = job;
@@ -1049,10 +1066,17 @@ export function Playground({
       autoRefreshFailedJobRef.current = null;
     }
     let entry = refreshInFlightRef.current;
-    if (!entry || entry.jobId !== targetJob.id) {
+    if (
+      !entry ||
+      !shouldReuseInFlightRefresh(entry, {
+        jobId: targetJob.id,
+        epoch,
+        boundary: expectedBoundary,
+      })
+    ) {
       setRefreshingJob(true);
       const rawPromise = refreshJob(targetJob);
-      entry = { jobId: targetJob.id, promise: rawPromise };
+      entry = { jobId: targetJob.id, epoch, boundary: expectedBoundary, promise: rawPromise };
       refreshInFlightRef.current = entry;
       const currentEntry = entry;
       void rawPromise
@@ -1060,7 +1084,7 @@ export function Playground({
         .finally(() => {
           if (refreshInFlightRef.current === currentEntry) {
             refreshInFlightRef.current = null;
-            if (expectedBoundary === live.current.boundary) {
+            if (expectedBoundary === live.current.boundary && epoch === resultEpoch.current) {
               setRefreshingJob(false);
             }
           }
@@ -1085,7 +1109,14 @@ export function Playground({
 
   useEffect(() => {
     autoRefreshFailedJobRef.current = null;
-    if (refreshInFlightRef.current?.jobId !== job?.id) {
+    if (
+      !job ||
+      !shouldReuseInFlightRefresh(refreshInFlightRef.current, {
+        jobId: job.id,
+        epoch: resultEpoch.current,
+        boundary,
+      })
+    ) {
       setRefreshingJob(false);
     }
   }, [job?.id, boundary]);
