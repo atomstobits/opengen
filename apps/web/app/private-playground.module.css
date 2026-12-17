@@ -1138,3 +1138,59 @@
     max-height: 280px;
   }
 }
+
+.workspaceTabs button {
+  gap: 6px;
+}
+.workspaceTabs button,
+.workspaceTabs a {
+  font-size: 13px;
+  padding: 8px 12px;
+}
+.workspaceTabs button[aria-selected='true'] {
+  color: var(--panel-stat);
+  border-bottom-color: var(--panel-stat);
+}
+.stickyFooter {
+  min-width: 0;
+}
+.routeControls {
+  padding: 0;
+  display: flex;
+  gap: 9px;
+}
+.inlineSelect {
+  display: grid;
+  flex: 1;
+  gap: 5px;
+  font-size: 12px;
+}
+.inlineSelect select {
+  max-width: 100%;
+  width: 100%;
+  min-height: 38px;
+}
+.starterBar,
+.assetShortcutBar {
+  font-size: 12px;
+}
+.starterLabel {
+  display: none;
+}
+.starterChip,
+.assetShortcutChip {
+  font-size: 11.5px;
+}
+.formStack {
+  gap: 12px;
+}
+@media (max-width: 960px) {
+  .workspaceTabs {
+    margin-left: auto;
+  }
+  .workspaceTabs button,
+  .workspaceTabs a {
+    padding: 7px;
+    font-size: 12px;
+  }
+}

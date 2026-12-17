@@ -1,11 +1,15 @@
 'use client';
 
+import { useRef } from 'react';
+import { ModelIcon, ProviderIcon } from './brand-icons';
+import studio from './playground-studio.module.css';
 import {
   expectedRateUnitsForModality,
   getPublishedRate,
   planGeneration,
 } from '@media-router/catalog';
 import {
+  operationLabels,
   resolveRouteUpstreamModelId,
   routeDurationsForOperation,
   routePricingSourceForOperation,
@@ -45,6 +49,7 @@ export function formatEstimatedCostUsd(micros: number): string {
 }
 
 export interface PlaygroundCostSummary {
+  reservationMicros: number | null;
   estimatedCostMicros: number | null;
   selectedRouteId: string | null;
   selectedProviderId: string | null;
@@ -54,6 +59,12 @@ export interface PlaygroundCostSummary {
   highestProviderName: string | null;
   savingsPercent: number | null;
   unpricedReason: string | null;
+  estimates?: {
+    routeId: string;
+    price: number | null;
+    hold: number | null;
+    issue: string | null;
+  }[];
 }
 
 export function computePlaygroundCostSummary({
@@ -123,6 +134,7 @@ export function computePlaygroundCostSummary({
 
   if (!plan) {
     return {
+      reservationMicros: null,
       estimatedCostMicros: null,
       selectedRouteId: route?.id ?? null,
       selectedProviderId: null,
@@ -178,10 +190,20 @@ export function computePlaygroundCostSummary({
       : null;
 
   return {
+    reservationMicros: billing === 'byok' ? null : (plan.reservationMicros ?? null),
     estimatedCostMicros,
     selectedRouteId: selectedCandidate?.routeId ?? null,
     selectedProviderId,
     selectedProviderName,
+    estimates: (comparisonPlan ?? plan).candidates.map((candidate) => ({
+      routeId: candidate.routeId,
+      price: candidate.estimatedCostMicros,
+      hold:
+        billing === 'byok'
+          ? null
+          : ((comparisonPlan ?? plan).candidateReservationMicros?.[candidate.routeId] ?? null),
+      issue: candidate.issues?.[0]?.message ?? null,
+    })),
     maxAlternativeMicros,
     highestProviderId,
     highestProviderName,
@@ -370,7 +392,7 @@ export function resolveCompareCheapestVsFastest({
         available: true,
         mode: 'fastest',
         label: 'Compare Cheapest vs. Fastest ↗',
-        title: `Open ${cheapestCandidate.routeId} (cheapest) vs. ${fastestDistinct.routeId} (fastest measured ${Math.round(fastestDistinct.p50CompletionMs)}ms p50) in side-by-side comparison.`,
+        title: `Compare the cheapest route with the fastest measured route (${Math.round(fastestDistinct.p50CompletionMs)}ms p50).`,
         href: buildCompareHref(cheapestCandidate.routeId, fastestDistinct.routeId, settingsSummary),
         cheapestRouteId: cheapestCandidate.routeId,
         fastestRouteId: fastestDistinct.routeId,
@@ -767,6 +789,8 @@ export function PlaygroundPricing({
   busy,
   canGenerate,
   onGenerate,
+  onSelectProvider,
+  showResult,
   submissionLabel = 'Generate',
   error,
   creditNotice,
@@ -784,6 +808,8 @@ export function PlaygroundPricing({
   busy: boolean;
   canGenerate: boolean;
   onGenerate: () => void;
+  onSelectProvider?: (routeId?: string) => void;
+  showResult?: boolean;
   submissionLabel?: string;
   error: string;
   creditNotice?: {
@@ -800,6 +826,8 @@ export function PlaygroundPricing({
   metrics?: RouteMetrics[];
   workspaceId?: string;
 }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+
   const active = routes.find((entry) => entry.id === draft.routeId);
   const activeIdentity = active && routeIdentity(catalog, active, draft.operation, routes);
   const direct = draft.billing === 'byok';
@@ -852,17 +880,8 @@ export function PlaygroundPricing({
     !displayRoute && priceRoutes.length > 1
       ? `View ${priceRoutes.length} regional route prices`
       : 'Pricing details';
-  const startingRateLabel = signInNotice?.billingEnabled
-    ? lowestPublishedStartingRate(
-        priceRoutes.length > 0 ? priceRoutes : routes,
-        model,
-        draft.operation,
-      )
-    : null;
-
   const matchRoutePromotion = webEditionClient.useRoutePromotionMatcher?.();
   const promotionsPending = webEditionClient.usePromotionsPending?.() ?? false;
-  const RoutePromotionBadge = webEditionClient.RoutePromotionBadge;
   const costSummary = computePlaygroundCostSummary({
     modelId: model.id,
     operation: draft.operation,
@@ -882,35 +901,72 @@ export function PlaygroundPricing({
       ? routes.find((entry) => entry.id === costSummary.selectedRouteId)
       : undefined) ??
     displayRoute;
-  const resolvedTargetDeployment = resolvedTargetRoute
-    ? catalog.deployments.find((entry) => entry.id === resolvedTargetRoute.deploymentId)
-    : undefined;
   const requestedCount =
     typeof draft.input.count === 'number' &&
     Number.isInteger(draft.input.count) &&
     draft.input.count > 0
       ? draft.input.count
       : 1;
-  const activePromoTarget: WebRoutePromotionTarget | null =
-    !direct && resolvedTargetRoute && resolvedTargetDeployment
-      ? {
-          routeId: resolvedTargetRoute.id,
-          modelId: model.id,
-          deploymentId: resolvedTargetDeployment.id,
-          providerId: resolvedTargetDeployment.providerId,
-          modality: model.modality,
-          operation: draft.operation,
-          official: model.authorProviderIds.includes(resolvedTargetDeployment.providerId),
-          count: requestedCount,
-        }
-      : null;
-  const activePromotion = activePromoTarget
-    ? (matchRoutePromotion?.(activePromoTarget) ?? null)
-    : null;
-  const discountedEstimatedCostMicros =
-    costSummary.estimatedCostMicros !== null && activePromotion
-      ? applyWebPromotionDiscountMicros(costSummary.estimatedCostMicros, activePromotion)
-      : costSummary.estimatedCostMicros;
+  const routesForDraft = eligibleReuseRoutes(
+    model,
+    routes,
+    catalog.deployments,
+    draft,
+    draft.operation,
+  ).filter((route) => (!draft.previousJobId && !draft.input.draftJobId) || route.id === active?.id);
+  const offers = routesForDraft
+    .map((route) => {
+      const deployment = catalog.deployments.find((d) => d.id === route.deploymentId)!;
+      const identity = routeIdentity(catalog, route, draft.operation, routes);
+      const official = model.authorProviderIds.includes(deployment.providerId);
+      const target: WebRoutePromotionTarget = {
+        routeId: route.id,
+        modelId: model.id,
+        deploymentId: deployment.id,
+        providerId: deployment.providerId,
+        modality: model.modality,
+        operation: draft.operation,
+        official,
+        count: requestedCount,
+      };
+      const promotion = direct ? null : (matchRoutePromotion?.(target) ?? null);
+      const item = costSummary.estimates?.find((x) => x.routeId === route.id);
+      const list = item?.issue ? null : (item?.price ?? null);
+      const price =
+        promotion && list !== null ? applyWebPromotionDiscountMicros(list, promotion) : list;
+      const hold =
+        promotion && item?.hold != null
+          ? applyWebPromotionDiscountMicros(item.hold, promotion)
+          : item?.hold;
+      return { route, identity, official, target, promotion, price, hold, issue: item?.issue };
+    })
+    .sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
+  const selected = offers.find((item) => item.route.id === resolvedTargetRoute?.id);
+  const activePromotion = selected?.promotion ?? null;
+  const activePromoTarget = selected?.target;
+  const discountedEstimatedCostMicros = selected?.price ?? null;
+  // A fallback may need a larger hold and may not qualify for the primary promotion.
+  // Keep the planner's full list-price reservation separate from per-route previews.
+  const fallback = draft.routing?.fallback === true;
+  const holdBeforePromotions = fallback && offers.some((offer) => offer.promotion);
+  const draftHold =
+    fallback || !activePromotion || costSummary.reservationMicros == null
+      ? costSummary.reservationMicros
+      : applyWebPromotionDiscountMicros(costSummary.reservationMicros, activePromotion);
+  const highest = Math.max(0, ...offers.map((item) => item.price ?? 0));
+  function savings(item: (typeof offers)[number] | undefined) {
+    if (!item || item.price === null || item.price <= 0 || item.issue) return null;
+    const pct =
+      item.promotion?.discountPercent ||
+      (highest > item.price ? Math.round(((highest - item.price) * 100) / highest) : 0);
+    return pct > 0 && pct < 100 ? `${pct}% off` : null;
+  }
+  const teaser =
+    signInNotice && requestedCount === 1 && activePromotion
+      ? activePromotion.kind === 'free-generations' && !activePromotion.coversFullCost
+        ? activePromotion.badgeLabel
+        : activePromotion.secondaryBadgeLabel
+      : undefined;
   const effectiveCreditNotice =
     creditNotice?.kind === 'zero-balance' &&
     (activePromotion?.coversFullCost || (promotionsPending && Boolean(activePromoTarget)))
@@ -935,35 +991,36 @@ export function PlaygroundPricing({
     <section
       className={styles.pricing}
       id="playground-pricing"
+      data-signed-out={!!signInNotice}
       tabIndex={-1}
       aria-label={`${model.name} pricing`}
     >
       <div className={styles.summaryStrip}>
-        {displayRoute ? (
-          <div className={styles.rateSummary}>
-            <PublishedRate route={displayRoute} model={model} draft={draft} />
-            <span className={styles.routeBadge}>{formatRouteLabel(displayIdentity!)}</span>
-          </div>
-        ) : (
-          <div className={styles.rateSummary}>
-            <strong className={styles.rangeLabel}>
-              {minimum !== null && maximum !== null
-                ? `${approximateRange ? '≈' : ''}${usd(minimum)}${minimum === maximum ? '' : `–${usd(maximum)}`} USD / ${unit === 'image' ? 'output image' : unit === 'megapixel' ? 'output megapixel' : unit === 'character-1k' ? '1k characters' : 'output second'}${draft.input.resolution ? ` · ${draft.input.resolution}` : ''}`
-                : priceRoutes.length
-                  ? 'Rates vary by provider and endpoint region'
-                  : 'Price unavailable for these settings'}
-            </strong>
-            {priceSource && minimum !== null && (
-              <a href={priceSource} target="_blank" rel="noreferrer">
-                Price source ↗
-              </a>
-            )}
-          </div>
-        )}
-
         <details className={styles.details}>
           <summary>{detailsSummary}</summary>
           <div className={styles.detailsBody}>
+            {displayRoute ? (
+              <div className={styles.rateSummary}>
+                <PublishedRate route={displayRoute} model={model} draft={draft} />
+                <span className={styles.routeBadge}>{formatRouteLabel(displayIdentity!)}</span>
+              </div>
+            ) : (
+              <div className={styles.rateSummary}>
+                <strong className={styles.rangeLabel}>
+                  {minimum !== null && maximum !== null
+                    ? `${approximateRange ? '≈' : ''}${usd(minimum)}${minimum === maximum ? '' : `–${usd(maximum)}`} USD / ${unit === 'image' ? 'output image' : unit === 'megapixel' ? 'output megapixel' : unit === 'character-1k' ? '1k characters' : 'output second'}${draft.input.resolution ? ` · ${draft.input.resolution}` : ''}`
+                    : priceRoutes.length
+                      ? 'Rates vary by provider and endpoint region'
+                      : 'Price unavailable for these settings'}
+                </strong>
+                {priceSource && minimum !== null && (
+                  <a href={priceSource} target="_blank" rel="noreferrer">
+                    Price source ↗
+                  </a>
+                )}
+              </div>
+            )}
+
             {displayRoute && displayResolved?.rate.note && (
               <p className={styles.explainer}>{displayResolved.rate.note}</p>
             )}
@@ -1046,44 +1103,205 @@ export function PlaygroundPricing({
           {error ? 'Review the request error above.' : mobileStatus}
         </p>
 
-        <div className={styles.costPillBar} aria-live="polite" data-testid="playground-cost-pill">
-          {costSummary.estimatedCostMicros !== null ? (
-            <>
-              <span className={styles.costPill}>
-                {activePromotion && discountedEstimatedCostMicros !== null ? (
-                  <>
-                    <s className={styles.costPillStrike}>
-                      {formatEstimatedCostUsd(costSummary.estimatedCostMicros)}
-                    </s>{' '}
-                    {activePromotion.coversFullCost
-                      ? 'Free ($0.00)'
-                      : `Est. ${formatEstimatedCostUsd(discountedEstimatedCostMicros)}`}
-                  </>
-                ) : (
-                  `Est. ${formatEstimatedCostUsd(costSummary.estimatedCostMicros)}`
-                )}
-              </span>
-              {RoutePromotionBadge && activePromoTarget && (
-                <RoutePromotionBadge target={activePromoTarget} compact />
+        <button
+          type="button"
+          className={studio.priceButton}
+          aria-label="Compare providers"
+          aria-haspopup="dialog"
+          disabled={busy || !offers.length}
+          onClick={() => {
+            dialog.current?.showModal();
+          }}
+        >
+          <span>
+            <strong className={studio.provider}>
+              {activePromoTarget && (
+                <ProviderIcon providerId={activePromoTarget.providerId} size={18} />
               )}
-              {!activePromotion &&
-                costSummary.savingsPercent !== null &&
-                costSummary.highestProviderName && (
-                  <span className={styles.savingsPill}>
-                    Save {costSummary.savingsPercent}% vs. {costSummary.highestProviderName}
-                  </span>
-                )}
-            </>
-          ) : (
-            <>
+              {selected?.identity.label ?? 'Smart routing'}
+              {selected?.official && <small>Official</small>}
+            </strong>
+            <span className={studio.compare}>
+              {offers.length > 1 ? `Compare ${offers.length} routes` : 'View route'}{' '}
+              <Icon name="arrow" size={15} />
+            </span>
+          </span>
+          <span className={studio.money} aria-live="polite" data-testid="playground-cost-pill">
+            {discountedEstimatedCostMicros !== null ? (
+              <>
+                <span>
+                  {activePromotion &&
+                    activePromotion.discountPercent > 0 &&
+                    costSummary.estimatedCostMicros != null && (
+                      <s>{usd(costSummary.estimatedCostMicros)}</s>
+                    )}
+                  {savings(selected) && (
+                    <span className={studio.discount}>{savings(selected)}</span>
+                  )}
+                  <strong>
+                    {activePromotion?.coversFullCost ? 'Free' : usd(discountedEstimatedCostMicros)}
+                  </strong>
+                </span>
+                <small>
+                  {draftHold != null && draftHold > discountedEstimatedCostMicros
+                    ? `Estimated hold${holdBeforePromotions ? ' before promotions' : ''} ${usd(draftHold)}`
+                    : 'Estimated cost'}
+                </small>
+              </>
+            ) : (
               <span className={styles.costPillUnpriced}>Unpriced mode — inspect route table</span>
-              {RoutePromotionBadge && activePromoTarget && (
-                <RoutePromotionBadge target={activePromoTarget} compact />
-              )}
-            </>
-          )}
-        </div>
-
+            )}
+          </span>
+        </button>
+        {teaser && (
+          <div className={studio.offer}>
+            <Icon name="spark" />
+            <span>
+              <strong>{teaser}</strong>
+              <small>New verified Google or GitHub personal accounts only.</small>
+            </span>
+          </div>
+        )}
+        <dialog
+          className={studio.modal}
+          ref={dialog}
+          aria-label="Compare providers"
+          onClick={(e) => {
+            if (e.target === dialog.current) dialog.current.close();
+          }}
+          onKeyDown={(e) => e.stopPropagation()}
+        >
+          <header>
+            <h2>Compare providers</h2>
+            <button
+              type="button"
+              aria-label="Close comparison"
+              onClick={() => dialog.current?.close()}
+            >
+              <Icon name="close" />
+            </button>
+          </header>
+          <div className={studio.body}>
+            <strong className={studio.provider}>
+              <ModelIcon modelId={model.id} size={18} /> {model.name} ·{' '}
+              {operationLabels[draft.operation]}
+            </strong>
+            <p>
+              Catalog estimates for this draft. Availability and final charges depend on your
+              account and inputs.
+            </p>
+            {offers.map((item) => (
+              <button
+                key={item.route.id}
+                type="button"
+                className={studio.quote}
+                aria-pressed={item === selected}
+                disabled={
+                  busy ||
+                  !onSelectProvider ||
+                  !!item.issue ||
+                  item.price === null ||
+                  !!draft.input.draftJobId ||
+                  !!draft.previousJobId
+                }
+                onClick={() => {
+                  if (item.route.id !== draft.routeId) onSelectProvider?.(item.route.id);
+                  dialog.current?.close();
+                }}
+              >
+                <span className={studio.provider}>
+                  <ProviderIcon providerId={item.target.providerId} size={16} />
+                  {item.identity.label}
+                  {item.official && <small>Official</small>}
+                </span>
+                <span className={studio.quoteCost}>
+                  {savings(item) && <span className={studio.discount}>{savings(item)}</span>}
+                  {item.price == null
+                    ? 'Check inputs'
+                    : item.promotion?.coversFullCost
+                      ? 'Free'
+                      : usd(item.price)}
+                </span>
+                <small>
+                  {[
+                    item.identity.region,
+                    item.route.status === 'live-verified' ? 'Verified' : 'Documented',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </small>
+                <small>
+                  {item === selected
+                    ? active
+                      ? '✓ Selected'
+                      : 'Smart routing'
+                    : item.price != null && item.price === offers[0]?.price
+                      ? 'Lowest estimate'
+                      : ''}
+                </small>
+                {item.issue ? (
+                  <small className={studio.full}>{item.issue}</small>
+                ) : (
+                  item.hold != null &&
+                  item.price != null &&
+                  item.hold > item.price && (
+                    <small className={studio.full}>Estimated credit hold {usd(item.hold)}</small>
+                  )
+                )}
+              </button>
+            ))}
+            {active && !draft.previousJobId && !draft.input.draftJobId && (
+              <button
+                className="button button-outline"
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  onSelectProvider?.();
+                  dialog.current?.close();
+                }}
+              >
+                Use smart routing
+              </button>
+            )}
+            {draft.operation === 'text-to-image' && (
+              <div className={styles.compareRow}>
+                {compareInfo.available && compareInfo.href ? (
+                  <a
+                    className={styles.compareAction}
+                    href={compareInfo.href}
+                    title={compareInfo.title}
+                    data-testid="playground-compare-cheapest-fastest"
+                    onClick={() => {
+                      if (
+                        draft.input.prompt?.trim() &&
+                        compareInfo.cheapestRouteId &&
+                        compareInfo.fastestRouteId
+                      ) {
+                        writeComparisonPromptHandoff({
+                          prompt: draft.input.prompt,
+                          routeIds: [compareInfo.cheapestRouteId, compareInfo.fastestRouteId],
+                          workspaceId,
+                        });
+                      }
+                    }}
+                  >
+                    {compareInfo.label}
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    className={styles.compareActionDisabled}
+                    disabled
+                    title={compareInfo.title}
+                    data-testid="playground-compare-cheapest-fastest"
+                  >
+                    {compareInfo.label}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </dialog>
         <div className={styles.actionRow}>
           {signInNotice ? (
             <a
@@ -1093,7 +1311,7 @@ export function PlaygroundPricing({
               onClick={signInNotice.onNavigate}
               data-testid="playground-signin-cta"
             >
-              <span>Sign up / Sign in &amp; Generate</span>
+              <span>Sign up to generate</span>
               <kbd className={styles.shortcutHint} aria-hidden="true">
                 ⌘↵
               </kbd>
@@ -1117,51 +1335,15 @@ export function PlaygroundPricing({
           )}
         </div>
 
-        {draft.operation === 'text-to-image' && (
-          <div className={styles.compareRow}>
-            {compareInfo.available && compareInfo.href ? (
-              <a
-                className={styles.compareAction}
-                href={compareInfo.href}
-                title={compareInfo.title}
-                data-testid="playground-compare-cheapest-fastest"
-                onClick={() => {
-                  if (
-                    draft.input.prompt?.trim() &&
-                    compareInfo.cheapestRouteId &&
-                    compareInfo.fastestRouteId
-                  ) {
-                    writeComparisonPromptHandoff({
-                      prompt: draft.input.prompt,
-                      routeIds: [compareInfo.cheapestRouteId, compareInfo.fastestRouteId],
-                      workspaceId,
-                    });
-                  }
-                }}
-              >
-                {compareInfo.label}
-              </a>
-            ) : (
-              <button
-                type="button"
-                className={styles.compareActionDisabled}
-                disabled
-                title={compareInfo.title}
-                data-testid="playground-compare-cheapest-fastest"
-              >
-                {compareInfo.label}
-              </button>
-            )}
-          </div>
-        )}
-
         <nav className={styles.jumps} aria-label="Playground sections">
           <a href="#playground-input">Input</a>
           <a href="#playground-pricing">Pricing</a>
           <a href="#playground-account">Account</a>
-          <a href="#playground-result">
-            Result{job ? ` · ${job.status.replaceAll('-', ' ')}` : ''}
-          </a>
+          {showResult && (
+            <a href="#playground-result">
+              Result{job ? ` · ${job.status.replaceAll('-', ' ')}` : ''}
+            </a>
+          )}
         </nav>
       </div>
       {effectiveCreditNotice && (
@@ -1202,22 +1384,13 @@ export function PlaygroundPricing({
       {signInNotice && (
         <div className={styles.signInCallout} data-testid="playground-signin-callout">
           <p>
-            {signInNotice.billingEnabled ? (
-              <>
-                <strong>Pay as you go.</strong> Cheapest official &amp; aggregator routes
-                {startingRateLabel ? ` from ${startingRateLabel}` : ''}.{' '}
-                {signInNotice.hasDraft
-                  ? 'Your current draft is saved through sign-in.'
-                  : 'Your prompt and settings stay saved through sign-in.'}
-              </>
-            ) : (
-              <>
-                <strong>0% markup on official routes.</strong>{' '}
-                {signInNotice.hasDraft
-                  ? 'Your current draft is saved through sign-in.'
-                  : 'Your prompt and settings stay saved through sign-in.'}
-              </>
-            )}
+            {signInNotice.billingEnabled
+              ? 'No subscription · Pay as you go'
+              : '0% markup on official routes'}{' '}
+            ·{' '}
+            {signInNotice.hasDraft
+              ? 'Your current draft is saved through sign-in.'
+              : 'Keep your draft through sign-in.'}
           </p>
         </div>
       )}
