@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import type { C2paVerification, GenerateInput, Job, OutputAsset } from '@media-router/contracts';
 import { projectCustomerJob } from '../packages/engine/src/delivery-projection.js';
+import { createMediaCapabilitySigner } from '../packages/engine/src/media-capability.js';
+import { outputLimitBytes } from '../packages/engine/src/output-limits.js';
+import { AssetStore } from '../packages/engine/src/storage.js';
 
 const jobId = randomUUID();
 const key = `outputs/${jobId}/${randomUUID()}.png`;
@@ -51,6 +54,50 @@ function signer() {
 }
 
 describe('strict customer delivery projection', () => {
+  it('issues a private link for a retained large video and rejects changed or oversized objects', async () => {
+    const store = new AssetStore('private-fixture');
+    const send = vi.spyOn(store.client, 'send');
+    const signer = createMediaCapabilitySigner({
+      publicOrigin: 'https://opengen.example',
+      secret: 'synthetic-test-only-media-signing-secret',
+      storage: store,
+    });
+    const video = {
+      ...source,
+      mediaType: 'video/mp4',
+      storageKey: `outputs/${jobId}/${randomUUID()}.mp4`,
+    };
+    try {
+      for (const size of [144 * 1024 * 1024, outputLimitBytes]) {
+        const retained = fixture({ outputs: [{ ...video, byteLength: size }] });
+        send.mockResolvedValueOnce({ ContentLength: size, ContentType: video.mediaType } as never);
+        const result = await projectCustomerJob('fixture', retained, signer);
+        expect(result.deliveryStatus).toBe('available');
+        expect(result.outputs[0]?.url).toMatch(/^https:\/\/opengen\.example\/media\/v1\..+\.mp4$/);
+        expect(result.outputs[0]?.storageKey).toBeUndefined();
+        expect(result.settledMicros).toBe(retained.settledMicros);
+      }
+      for (const [stored, expected] of [
+        [outputLimitBytes + 1, outputLimitBytes + 1],
+        [outputLimitBytes - 1, outputLimitBytes],
+      ] as const) {
+        send.mockResolvedValueOnce({
+          ContentLength: stored,
+          ContentType: video.mediaType,
+        } as never);
+        const result = await projectCustomerJob(
+          'fixture',
+          fixture({ outputs: [{ ...video, byteLength: expected }] }),
+          signer,
+        );
+        expect(result.outputs).toHaveLength(0);
+        expect(result.deliveryErrors).toEqual([{ index: 0, code: 'url_refresh_failed' }]);
+      }
+    } finally {
+      store.client.destroy();
+    }
+  });
+
   it('checks workspace authorization before minting any output capability', async () => {
     const storage = signer();
     for (const workspaceId of ['', 'foreign']) {
