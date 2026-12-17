@@ -443,3 +443,79 @@
     transition: none;
   }
 }
+
+.pickerWrap,
+.pickerTrigger.modelTrigger,
+.modelPopover {
+  width: 100%;
+}
+.pickerTrigger.modelTrigger {
+  min-height: 49px;
+  border-radius: 9px;
+  background: var(--canvas);
+  padding: 8px 12px;
+  border-color: color-mix(in srgb, var(--control-line) 60%, transparent);
+}
+.prefix {
+  font: 500 13px var(--sans);
+  color: var(--subtle);
+  border-right: 1px solid var(--line);
+  padding-right: 11px;
+  margin-right: 3px;
+}
+.kind {
+  font: 500 12px var(--sans);
+  margin-left: auto;
+  text-transform: capitalize;
+  padding: 4px 7px;
+  color: var(--subtle);
+  background: var(--raised);
+  border-radius: 5px;
+}
+.popoverSearchBar {
+  flex-direction: column;
+  align-items: stretch;
+}
+.popoverSearchInputWrap {
+  flex: auto;
+}
+.modalityPills {
+  display: flex;
+  gap: 4px;
+}
+.modalityPill {
+  flex: 1;
+  min-height: 33px;
+  border-radius: 7px;
+}
+.modalityPill.modalityPillActive {
+  background: var(--panel-stat);
+  color: var(--on-light);
+}
+.modelPopover .modelRow {
+  grid-template-columns: 23px minmax(0, 1fr) 18px;
+  gap: 11px;
+  padding: 11px;
+}
+.modelRowText small {
+  display: block;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--subtle);
+  overflow-wrap: anywhere;
+}
+.modelPopover .modelList {
+  max-height: min(42dvh, 380px);
+}
+@media (max-width: 680px) {
+  .modelPopover {
+    width: auto;
+  }
+  .prefix {
+    display: none;
+  }
+  .pickerTrigger.modelTrigger {
+    min-height: 42px;
+    font-size: 14px;
+  }
+}

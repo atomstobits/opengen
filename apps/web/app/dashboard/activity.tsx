@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { CopyForAgentButton } from '../agent-copy-button';
-import { formatDisclosedRegion } from '../route-identity';
+import { formatDisclosedRegion, hasPlaceholderRegion } from '../route-identity';
 import { readApiJson } from './api-response';
 import {
   activityFilterFields,
@@ -408,13 +408,15 @@ function ActivityRow({
         <small>
           {item.operation} · {new Date(item.createdAt).toLocaleString()}
         </small>
-        <code>{item.routeId}</code>
+        {!hasPlaceholderRegion(item.routeId) && <code>{item.routeId}</code>}
         <small>
           {region
             ? `${item.providerId ?? 'Unknown provider'} · ${region}`
             : (item.providerId ?? 'Unknown provider')}
         </small>
-        <small title={item.deploymentId}>{item.deploymentId}</small>
+        {!hasPlaceholderRegion(item.deploymentId) && (
+          <small title={item.deploymentId}>{item.deploymentId}</small>
+        )}
       </td>
       <td>
         <span

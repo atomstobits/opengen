@@ -4,7 +4,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { catalog } from '@media-router/catalog';
 import { keyScopes as permissionScopes, type RoutingPolicy } from '@media-router/contracts';
 import { notifyBrowserSessionChanged } from '../gateway-access';
-import { formatDeploymentLabel, formatDisclosedRegion, isDisclosedRegion } from '../route-identity';
+import {
+  formatDeploymentLabel,
+  formatDisclosedRegion,
+  formatRegionList,
+  hasPlaceholderRegion,
+  isDisclosedRegion,
+} from '../route-identity';
 import { readApiJson } from './api-response';
 import { CreatedKeyDialog } from './created-key-dialog';
 import {
@@ -551,10 +557,14 @@ function SettingsRecords({
                 <div>
                   <strong>{policy.name}</strong>
                   <p>
-                    {policy.policy.endpointRegions
-                      ?.map((region) => formatDisclosedRegion(region) ?? region)
-                      .join(', ') ?? 'Any endpoint region'}{' '}
-                    · {policy.policy.preference ?? 'cost'}
+                    {[
+                      policy.policy.endpointRegions
+                        ? formatRegionList(policy.policy.endpointRegions)
+                        : 'Any endpoint region',
+                      policy.policy.preference ?? 'cost',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </p>
                   <small>
                     {policy.max_cost_micros === null
@@ -672,7 +682,9 @@ function SettingsRecords({
                     <strong>
                       {item ? formatDeploymentLabel(item, provider) : connection.deployment_id}
                     </strong>
-                    <p>{connection.deployment_id}</p>
+                    {!hasPlaceholderRegion(connection.deployment_id) && (
+                      <p>{connection.deployment_id}</p>
+                    )}
                     <small>Saved {new Date(connection.created_at).toLocaleString()}</small>
                   </div>
                   <button

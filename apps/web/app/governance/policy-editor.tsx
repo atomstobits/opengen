@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { formatDisclosedRegion } from '../route-identity';
+import { formatRegionList } from '../route-identity';
 import type { GovernanceContext } from './key-editor';
 import {
   governanceName,
@@ -356,11 +356,9 @@ function PolicyEditor({
             <dd>{list(constraints.deploymentIds)}</dd>
             <dt>Endpoint regions</dt>
             <dd>
-              {list(
-                constraints.endpointRegions?.map(
-                  (region) => formatDisclosedRegion(region) ?? region,
-                ),
-              )}
+              {constraints.endpointRegions?.length
+                ? formatRegionList(constraints.endpointRegions)
+                : list(constraints.endpointRegions)}
             </dd>
             <dt>Processing regions</dt>
             <dd>{list(constraints.processingRegions)}</dd>

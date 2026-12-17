@@ -152,7 +152,7 @@ async function applyJson(page: Page, request: GenerateInput) {
 }
 
 async function exportedRequest(page: Page): Promise<GenerateInput> {
-  const apiTab = page.getByRole('tab', { name: 'API & Agent', exact: true });
+  const apiTab = page.getByRole('tab', { name: 'MCP & API', exact: true });
   const playgroundTab = page.getByRole('tab', { name: 'Playground', exact: true });
   await apiTab.click();
   const codeTabs = page.getByTestId('playground-code-tabs');
@@ -797,7 +797,7 @@ test('members without connections:write can select configured BYOK and pending s
   await widthInput.fill('1024');
   await expect(page.getByRole('button', { name: 'Generate', exact: true })).toBeDisabled();
 
-  await page.getByRole('tab', { name: 'API & Agent', exact: true }).click();
+  await page.getByRole('tab', { name: 'MCP & API', exact: true }).click();
   await expect(page.getByTestId('playground-code-tabs')).toContainText(
     'Apply or discard the structured field edits before continuing.',
   );
@@ -914,6 +914,12 @@ test('Kling and Google Omni keep reference prompt tags accurate with frames, sou
   await expect(page.getByRole('combobox', { name: 'Provider route', exact: true })).toHaveValue(
     klingNativeRoute.id,
   );
+  await expect(page.locator('[data-operation="reference-to-video"]')).toHaveAccessibleName(
+    'References',
+  );
+  await page.locator('[data-operation-help="reference-to-video"]').click();
+  await expect(page.getByRole('dialog')).toContainText('First frame');
+  await page.keyboard.press('Escape');
   await page
     .getByRole('textbox', { name: 'First frame URL', exact: false })
     .fill('https://media.example.com/first.png');
@@ -946,4 +952,83 @@ test('Kling and Google Omni keep reference prompt tags accurate with frames, sou
   await expect(
     page.getByRole('button', { name: 'Insert <IMAGE_REF_0> in prompt', exact: true }),
   ).toBeVisible();
+});
+
+test('a cold signed-in visit keeps the welcome prompt until a saved draft takes precedence', async ({
+  page,
+}) => {
+  await gateway(page);
+  await page.goto('/playground');
+  await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
+  const prompt = page.locator('textarea[name="prompt"]');
+  await expect(prompt).toHaveValue(/Kyoto ceramics/);
+  await prompt.fill('A saved workspace draft');
+  await page.reload();
+  await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
+  await expect(prompt).toHaveValue('A saved workspace draft');
+});
+
+test('a pinned operation switch keeps the stricter current or recovered spending cap', async ({
+  page,
+}) => {
+  const stub = await gateway(page);
+  await page.goto(playground);
+  const cap = page.getByLabel('Maximum spend, USD', { exact: true });
+  await applyJson(page, videoRequest);
+  await page.getByRole('button', { name: 'Form', exact: true }).click();
+  await page.locator('[data-operation="text-to-video"]').click();
+  await expect(page.getByLabel('Provider route', { exact: true })).toHaveValue(routeId);
+  await expect(cap).toHaveValue('2');
+  await expect(cap).toBeVisible();
+  await cap.fill('1.23');
+  await page.locator('[data-operation="image-to-video"]').click();
+  await expect(page.getByText(/Your private draft was restored/)).toBeVisible();
+  await expect(cap).toHaveValue('1.23');
+  expect(await exportedRequest(page)).toMatchObject({
+    routeId,
+    maxCostMicros: 1230000,
+    input: { firstFrame: videoRequest.input.firstFrame },
+  });
+  expect(stub.submissions).toEqual([]);
+});
+
+test('a delayed cancellation cannot replace the job now selected in History', async ({ page }) => {
+  await gateway(page);
+  const queued: Job = { ...job(videoRequest), status: 'queued', outputs: [] };
+  const other: Job = {
+    ...job(videoRequest, authorizedSession.workspaceId, 'other-job'),
+    outputs: [],
+  };
+  await page.route('**/api/generations?**', (route) => route.fulfill({ json: [queued, other] }));
+  await page.route('**/api/generations/fixture-job-a', (route) => route.fulfill({ json: queued }));
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/generations/fixture-job-a/cancel', async (route) => {
+    await gate;
+    await route.fulfill({ json: { ...queued, status: 'cancelled' } });
+  });
+  await page.goto(playground);
+  const history = page.getByRole('button', { name: 'History', exact: true });
+  await history.click();
+  const open = page.getByRole('button', { name: 'Open job', exact: true });
+  await open.first().click();
+  const received = page.waitForRequest('**/fixture-job-a/cancel');
+  await page.getByRole('button', { name: 'Cancel queued generation' }).click();
+  await received;
+  await history.click();
+  await open.nth(1).click();
+  const receipt = page.locator('.job-id');
+  await expect(receipt).toHaveText(other.id);
+  const completed = page.waitForResponse('**/fixture-job-a/cancel');
+  release();
+  await (await completed).finished();
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  await expect(receipt).toHaveText(other.id);
 });
