@@ -21,6 +21,7 @@ import {
   type Job,
   type Model,
   type Operation,
+  type OutputAsset,
   type Route,
 } from '@media-router/contracts';
 import {
@@ -41,7 +42,13 @@ import {
 } from './header-session';
 import { PlaygroundAuthority } from './playground-authority';
 import { PlaygroundCodeTabs } from './playground-code-tabs';
-import { PlaygroundResult } from './playground-result';
+import {
+  PlaygroundResult,
+  canRefreshJobMedia,
+  jobHasExpiredOutputs,
+  jobHasExpiringOutputs,
+  usableLink,
+} from './playground-result';
 import { buildExtractedFrameDraft, normalizePayMode } from './playground-reuse';
 import { CanonicalControls } from './playground-controls';
 import { getAssetOperationShortcuts } from './playground-fields';
@@ -88,6 +95,20 @@ import styles from './private-playground.module.css';
 const names = operationLabels;
 const singleRegion = (request: GenerateInput) =>
   request.routing?.endpointRegions?.length === 1 ? request.routing.endpointRegions[0] : undefined;
+
+export function buildReusedOutputPreview(
+  matchedOutput: OutputAsset | undefined,
+  assetKey: string | undefined,
+  nowMs: number = Date.now(),
+): AssetPreviewMap | undefined {
+  if (!matchedOutput || !assetKey || !usableLink(matchedOutput, nowMs)) return undefined;
+  return {
+    [assetKey]: {
+      previewUrl: matchedOutput.url,
+      mediaType: matchedOutput.mediaType,
+    },
+  };
+}
 
 const SIGNIN_HANDOFF_KEY = 'opengen.playground.v1:signin-handoff';
 const SIGNIN_HANDOFF_TTL_MS = 30 * 60 * 1000;
@@ -508,7 +529,12 @@ export function Playground({
   const regionOf = (route?: Route) =>
     catalog.deployments.find((deployment) => deployment.id === route?.deploymentId)?.endpointRegion;
   const [job, setJob] = useState<Job | null>(null);
+  const [refreshingJob, setRefreshingJob] = useState(false);
   const [resultError, setResultError] = useState('');
+  const refreshInFlightRef = useRef<{ jobId: string; promise: Promise<Job | null> } | null>(null);
+  const autoRefreshFailedJobRef = useRef<string | null>(null);
+  const jobRef = useRef<Job | null>(job);
+  jobRef.current = job;
   const [resultView, setResultView] = useState<'preview' | 'json'>('preview');
   const [resultTab, setResultTab] = useState<'output' | 'history'>('output');
   const [assetPreviews, setAssetPreviews] = useState<AssetPreviewMap>({});
@@ -998,17 +1024,97 @@ export function Playground({
     return () => abort.abort();
   }, [resultKey, authorityPending]);
 
-  async function refreshJob(current: Job) {
-    if (!context?.scopes.includes('read')) return;
+  async function refreshJob(current: Job): Promise<Job | null> {
+    if (!context?.scopes.includes('read')) return null;
     const epoch = resultEpoch.current;
     const next = await getJob(context, resultReceipt(current));
-    if (boundary !== live.current.boundary || epoch !== resultEpoch.current) return;
+    if (boundary !== live.current.boundary || epoch !== resultEpoch.current) return null;
     setJob((previous) =>
       previous?.id === next.id && Date.parse(previous.updatedAt) <= Date.parse(next.updatedAt)
         ? next
         : previous,
     );
+    return next;
   }
+
+  const runJobRefresh = async (
+    targetJob: Job,
+    options?: { silent?: boolean },
+  ): Promise<Job | null> => {
+    if (!context?.scopes.includes('read')) return null;
+    const expectedBoundary = boundary;
+    const epoch = resultEpoch.current;
+    if (!options?.silent) {
+      setResultError('');
+      autoRefreshFailedJobRef.current = null;
+    }
+    let entry = refreshInFlightRef.current;
+    if (!entry || entry.jobId !== targetJob.id) {
+      setRefreshingJob(true);
+      const rawPromise = refreshJob(targetJob);
+      entry = { jobId: targetJob.id, promise: rawPromise };
+      refreshInFlightRef.current = entry;
+      const currentEntry = entry;
+      void rawPromise
+        .catch(() => {})
+        .finally(() => {
+          if (refreshInFlightRef.current === currentEntry) {
+            refreshInFlightRef.current = null;
+            if (expectedBoundary === live.current.boundary) {
+              setRefreshingJob(false);
+            }
+          }
+        });
+    }
+    try {
+      const next = await entry.promise;
+      if (next) autoRefreshFailedJobRef.current = null;
+      return next;
+    } catch (cause) {
+      if (options?.silent) {
+        autoRefreshFailedJobRef.current = targetJob.id;
+      } else if (expectedBoundary === live.current.boundary && epoch === resultEpoch.current) {
+        setResultError(cause instanceof Error ? cause.message : 'Could not refresh job.');
+      }
+      return null;
+    }
+  };
+
+  const runJobRefreshRef = useRef(runJobRefresh);
+  runJobRefreshRef.current = runJobRefresh;
+
+  useEffect(() => {
+    autoRefreshFailedJobRef.current = null;
+    if (refreshInFlightRef.current?.jobId !== job?.id) {
+      setRefreshingJob(false);
+    }
+  }, [job?.id, boundary]);
+
+  useEffect(() => {
+    if (authorityPending || !context?.scopes.includes('read')) return;
+    const maybeRefreshExpiredMedia = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const currentJob = jobRef.current;
+      if (
+        !currentJob ||
+        !canRefreshJobMedia(currentJob) ||
+        !jobHasExpiringOutputs(currentJob) ||
+        autoRefreshFailedJobRef.current === currentJob.id
+      ) {
+        return;
+      }
+      void runJobRefreshRef.current(currentJob, { silent: true });
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') maybeRefreshExpiredMedia();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', maybeRefreshExpiredMedia);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', maybeRefreshExpiredMedia);
+    };
+  }, [authorityPending, boundary]);
 
   useEffect(() => {
     if (
@@ -2359,13 +2465,20 @@ export function Playground({
                   <button
                     type="button"
                     aria-pressed={resultView === 'preview'}
-                    onClick={() => setResultView('preview')}
+                    className={resultView === 'preview' ? 'ph-no-deadclick' : undefined}
+                    onClick={() => {
+                      if (resultView !== 'preview') setResultView('preview');
+                      if (job && canRefreshJobMedia(job) && jobHasExpiredOutputs(job)) {
+                        void runJobRefresh(job);
+                      }
+                    }}
                   >
                     Preview
                   </button>
                   <button
                     type="button"
                     aria-pressed={resultView === 'json'}
+                    className={resultView === 'json' ? 'ph-no-deadclick' : undefined}
                     onClick={() => setResultView('json')}
                   >
                     Response JSON
@@ -2409,15 +2522,7 @@ export function Playground({
                     const matchedOutput =
                       job.outputs.find((item) => item.outputIndex === outputIndex) ??
                       job.outputs[outputIndex];
-                    const extraPreview: AssetPreviewMap | undefined =
-                      matchedOutput?.url && asset.assetKey
-                        ? {
-                            [asset.assetKey]: {
-                              previewUrl: matchedOutput.url,
-                              mediaType: matchedOutput.mediaType,
-                            },
-                          }
-                        : undefined;
+                    const extraPreview = buildReusedOutputPreview(matchedOutput, asset.assetKey);
                     setWorkspaceTab('playground');
                     setResultTab('output');
                     applyResultDraft(
@@ -2426,6 +2531,29 @@ export function Playground({
                       `${lineageNote} Settings restored; review before generating.`,
                       extraPreview,
                     );
+                    if (
+                      !extraPreview &&
+                      matchedOutput &&
+                      asset.assetKey &&
+                      canRefreshJobMedia(job) &&
+                      next.modelId === model.id
+                    ) {
+                      const targetAssetKey = asset.assetKey;
+                      const expectedBoundary = boundary;
+                      void runJobRefresh(job, { silent: true }).then((refreshed) => {
+                        if (!refreshed || expectedBoundary !== live.current.boundary) return;
+                        const refreshedOutput =
+                          refreshed.outputs.find((item) => item.outputIndex === outputIndex) ??
+                          refreshed.outputs[outputIndex];
+                        const refreshedPreview = buildReusedOutputPreview(
+                          refreshedOutput,
+                          targetAssetKey,
+                        );
+                        if (refreshedPreview) {
+                          setAssetPreviews((current) => ({ ...current, ...refreshedPreview }));
+                        }
+                      });
+                    }
                   }}
                   onChainAction={(nextRequest, lineageNote, asset) => {
                     if (
@@ -2452,15 +2580,7 @@ export function Playground({
                             },
                           ]
                         : lineage;
-                    const extraPreview: AssetPreviewMap | undefined =
-                      matchedOutput?.url && asset.assetKey
-                        ? {
-                            [asset.assetKey]: {
-                              previewUrl: matchedOutput.url,
-                              mediaType: matchedOutput.mediaType,
-                            },
-                          }
-                        : undefined;
+                    const extraPreview = buildReusedOutputPreview(matchedOutput, asset.assetKey);
                     setWorkspaceTab('playground');
                     setResultTab('output');
                     applyResultDraft(
@@ -2469,6 +2589,31 @@ export function Playground({
                       `${lineageNote} Settings prepared; review before generating.`,
                       extraPreview,
                     );
+                    if (
+                      !extraPreview &&
+                      matchedOutput &&
+                      asset.assetKey &&
+                      job &&
+                      canRefreshJobMedia(job) &&
+                      nextRequest.modelId === model.id
+                    ) {
+                      const targetAssetKey = asset.assetKey;
+                      const expectedBoundary = boundary;
+                      void runJobRefresh(job, { silent: true }).then((refreshed) => {
+                        if (!refreshed || expectedBoundary !== live.current.boundary) return;
+                        const refreshedOutput =
+                          refreshed.outputs.find((item) => item.outputIndex === outputIndex) ??
+                          refreshed.outputs[outputIndex] ??
+                          refreshed.outputs[0];
+                        const refreshedPreview = buildReusedOutputPreview(
+                          refreshedOutput,
+                          targetAssetKey,
+                        );
+                        if (refreshedPreview) {
+                          setAssetPreviews((current) => ({ ...current, ...refreshedPreview }));
+                        }
+                      });
+                    }
                   }}
                   onDraftFinalize={(finalRequest) => {
                     if (
@@ -2533,9 +2678,14 @@ export function Playground({
                     );
                   }}
                   onSelectHistoryJob={(selectedJob) => {
+                    resultEpoch.current++;
+                    setResultError('');
                     setJob(selectedJob);
                     setResultView('preview');
                     setResultTab('output');
+                    if (canRefreshJobMedia(selectedJob) && jobHasExpiringOutputs(selectedJob)) {
+                      void runJobRefresh(selectedJob, { silent: true });
+                    }
                   }}
                   onReuseHistoryJob={(selectedJob) => {
                     if (selectedJob.input.modelId !== model.id && !onModelDraft) {
@@ -2547,13 +2697,11 @@ export function Playground({
                     setWorkspaceTab('playground');
                     copyResultSettings(selectedJob, false);
                   }}
+                  refreshing={refreshingJob}
                   onRefresh={
                     job
                       ? () => {
-                          setResultError('');
-                          void refreshJob(job).catch((cause) => {
-                            if (boundary === live.current.boundary) setResultError(cause.message);
-                          });
+                          void runJobRefresh(job);
                         }
                       : undefined
                   }

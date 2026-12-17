@@ -3,6 +3,7 @@ import { Readable } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import type { Job } from '@media-router/contracts';
 import {
+  MEDIA_CAPABILITY_DEFAULT_TTL_SECONDS,
   createMediaCapabilitySigner,
   createMediaCapabilityToken,
   parseMediaCapabilityUrl,
@@ -649,6 +650,181 @@ describe('GET and HEAD /media/:token HTTP capability endpoint', () => {
       expect(webpRes.rawPayload.equals(webpBytes)).toBe(true);
     } finally {
       await app.close();
+    }
+  });
+
+  it('defaults first-party media capability tokens and signers to 3600 seconds (1 hour)', async () => {
+    expect(MEDIA_CAPABILITY_DEFAULT_TTL_SECONDS).toBe(3600);
+    const nowMs = Date.UTC(2026, 11, 16, 12, 0, 0);
+    const key = `outputs/${jobId}/${fileId}.mp4`;
+
+    const created = createMediaCapabilityToken({
+      key,
+      mediaType: 'video/mp4',
+      secret,
+      nowMs,
+    });
+    expect(Date.parse(created.expiresAt) - nowMs).toBe(3_600_000);
+    const verified = verifyMediaCapabilityToken(created.token, secret, nowMs + 3_599_000);
+    expect(verified).toMatchObject({ ok: true, remainingSeconds: 1 });
+
+    const fallbackSign = vi.fn();
+    const signer = createMediaCapabilitySigner({
+      publicOrigin,
+      secret,
+      storage: { sign: fallbackSign },
+      now: () => nowMs,
+    });
+    const signed = await signer.sign(key, 'video/mp4');
+    expect(Date.parse(signed.expiresAt!) - nowMs).toBe(3_600_000);
+    expect(fallbackSign).not.toHaveBeenCalled();
+  });
+
+  it('serves GET and HEAD /media/:token/download as Content-Disposition attachments for inline and redirected media', async () => {
+    const pngKey = `outputs/${jobId}/${fileId}.png`;
+    const mp4Key = `outputs/${jobId}/${fileId}.mp4`;
+    const send = vi.fn(
+      async (command: { constructor: { name: string }; input: { Key: string } }) => {
+        if (command.constructor.name === 'HeadObjectCommand') {
+          return { ContentLength: pngBytes.length, ContentType: 'image/png' };
+        }
+        return {
+          Body: Readable.from([pngBytes]),
+          ContentLength: pngBytes.length,
+          ContentType: 'image/png',
+        };
+      },
+    );
+    const sign = vi.fn(
+      async (
+        key: string,
+        mediaType: string,
+        _ttl?: number,
+        options?: { responseContentDisposition?: string },
+      ) => ({
+        storageKey: key,
+        url: `https://r2.private.example/${key}?X-Amz-Signature=abc${options?.responseContentDisposition ? `&response-content-disposition=${encodeURIComponent(options.responseContentDisposition)}` : ''}`,
+        mediaType,
+        fidelity: 'unverified' as const,
+        expiresAt: new Date(Date.now() + 300_000).toISOString(),
+      }),
+    );
+    let purged = false;
+    const app = await buildApp({
+      engine: makeEngine({
+        bucket: 'private-bucket',
+        client: { send } as unknown as AssetStore['client'],
+        sign,
+      }),
+      publicUrl: publicOrigin,
+      env: { NODE_ENV: 'test', MR_SESSION_SECRET: secret },
+    });
+    // Register a purged-job check using a second app instance below as well.
+    try {
+      const pngToken = createMediaCapabilityToken({
+        key: pngKey,
+        mediaType: 'image/png',
+        secret,
+        expiresInSeconds: 600,
+      }).token;
+      const mp4Token = createMediaCapabilityToken({
+        key: mp4Key,
+        mediaType: 'video/mp4',
+        secret,
+        expiresInSeconds: 600,
+      }).token;
+      const expiredToken = createMediaCapabilityToken({
+        key: mp4Key,
+        mediaType: 'video/mp4',
+        secret,
+        expiresInSeconds: 60,
+        nowMs: Date.now() - 120_000,
+      }).token;
+
+      // Inline PNG GET /download returns 200 with attachment disposition and strips query params.
+      const pngGet = await app.inject({
+        method: 'GET',
+        url: `/media/${pngToken}/download?utm_source=mobile_test`,
+      });
+      expect(pngGet.statusCode).toBe(200);
+      expect(pngGet.headers['content-type']).toBe('image/png');
+      expect(pngGet.headers['content-disposition']).toBe(
+        `attachment; filename="opengen-${jobId.slice(0, 8)}.png"`,
+      );
+      expect(pngGet.headers['cache-control']).toBe('private, no-store');
+      expect(pngGet.rawPayload.equals(pngBytes)).toBe(true);
+
+      // HEAD /download returns attachment disposition with no body.
+      const pngHead = await app.inject({
+        method: 'HEAD',
+        url: `/media/${pngToken}/download?utm_source=mobile_test`,
+      });
+      expect(pngHead.statusCode).toBe(200);
+      expect(pngHead.headers['content-disposition']).toBe(
+        `attachment; filename="opengen-${jobId.slice(0, 8)}.png"`,
+      );
+      expect(pngHead.rawPayload.length).toBe(0);
+
+      // Video MP4 GET /download redirects 302 with ResponseContentDisposition bound into storage.sign.
+      const mp4Download = await app.inject({
+        method: 'GET',
+        url: `/media/${mp4Token}/download?utm_source=mobile_test`,
+      });
+      expect(mp4Download.statusCode).toBe(302);
+      expect(mp4Download.headers['cache-control']).toBe('private, no-store');
+      expect(sign).toHaveBeenLastCalledWith(mp4Key, 'video/mp4', expect.any(Number), {
+        responseContentDisposition: `attachment; filename="opengen-${jobId.slice(0, 8)}.mp4"`,
+      });
+      expect(mp4Download.headers.location).toContain('response-content-disposition=attachment');
+
+      // Regular inline video GET /media/:token still calls 3-argument storage.sign without attachment disposition.
+      const mp4Inline = await app.inject({ method: 'GET', url: `/media/${mp4Token}` });
+      expect(mp4Inline.statusCode).toBe(302);
+      expect(sign).toHaveBeenLastCalledWith(mp4Key, 'video/mp4', expect.any(Number));
+      expect(mp4Inline.headers.location).not.toContain('response-content-disposition');
+
+      // Expired and invalid download links return 410 and 403 without touching storage.
+      const expiredRes = await app.inject({
+        method: 'GET',
+        url: `/media/${expiredToken}/download`,
+      });
+      expect(expiredRes.statusCode).toBe(410);
+      expect(expiredRes.json().error.code).toBe('media_link_expired');
+
+      const invalidRes = await app.inject({
+        method: 'GET',
+        url: '/media/v1.tampered.token.mp4/download',
+      });
+      expect(invalidRes.statusCode).toBe(403);
+      expect(invalidRes.json().error.code).toBe('invalid_media_link');
+    } finally {
+      await app.close();
+    }
+
+    purged = true;
+    const purgedApp = await buildApp({
+      engine: {
+        ...makeEngine({ sign }),
+        isJobOutputsPurged: async () => purged,
+      } as EngineLike,
+      publicUrl: publicOrigin,
+      env: { NODE_ENV: 'test', MR_SESSION_SECRET: secret },
+    });
+    try {
+      const mp4Token = createMediaCapabilityToken({
+        key: mp4Key,
+        mediaType: 'video/mp4',
+        secret,
+        expiresInSeconds: 600,
+      }).token;
+      const purgedRes = await purgedApp.inject({
+        method: 'GET',
+        url: `/media/${mp4Token}/download`,
+      });
+      expect(purgedRes.statusCode).toBe(410);
+      expect(purgedRes.json().error.code).toBe('media_outputs_purged');
+    } finally {
+      await purgedApp.close();
     }
   });
 });
