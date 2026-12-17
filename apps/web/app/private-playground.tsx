@@ -591,6 +591,12 @@ export function Playground({
     sourceFingerprint: string;
   } | null>(null);
   const resultEpoch = useRef(0);
+  const advanceResultEpoch = useCallback(() => {
+    const nextEpoch = ++resultEpoch.current;
+    refreshInFlightRef.current = null;
+    setRefreshingJob(false);
+    return nextEpoch;
+  }, []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -644,7 +650,7 @@ export function Playground({
     (next: BrowserSession) => {
       if (next.checkingAuthority) {
         live.current.version++;
-        resultEpoch.current++;
+        advanceResultEpoch();
         setAuthorityPending(true);
         setByokConnections({ boundary: '', loaded: false, ids: [] });
         setInsufficientBalance(false);
@@ -670,7 +676,7 @@ export function Playground({
       ]);
       if (nextBoundary !== live.current.boundary) {
         live.current.version++;
-        resultEpoch.current++;
+        advanceResultEpoch();
         setDraft((current) =>
           initialPlaygroundRequest(
             model,
@@ -692,7 +698,7 @@ export function Playground({
       }
       setSession(next);
     },
-    [model, routes],
+    [advanceResultEpoch, model, routes],
   );
 
   const hasSessionByokList = Array.isArray(session.byokDeploymentIds);
@@ -1255,7 +1261,7 @@ export function Playground({
         return;
       }
       if (snapshot.version !== live.current.version) return;
-      const epoch = ++resultEpoch.current;
+      const epoch = advanceResultEpoch();
       const requestFingerprints = equivalentRequestFingerprints(data, catalog);
       const existing = findSubmission(sessionStorage, context, requestFingerprints);
       const recover = !!existing && !existing.rejected && !pendingAttempt;
@@ -2709,7 +2715,7 @@ export function Playground({
                     );
                   }}
                   onSelectHistoryJob={(selectedJob) => {
-                    resultEpoch.current++;
+                    advanceResultEpoch();
                     setResultError('');
                     setJob(selectedJob);
                     setResultView('preview');
