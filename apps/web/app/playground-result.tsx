@@ -9,7 +9,7 @@ import {
   type Operation,
   type OutputAsset,
 } from '@media-router/contracts';
-import { AudioWaveformPlayer } from './audio-waveform-player';
+import { AudioWaveformPlayer, buildMediaDownloadUrl } from './audio-waveform-player';
 import { BeforeAfterSlider, supportsBeforeAfterComparison } from './before-after-slider';
 import { PlaygroundHistory } from './playground-history';
 import { routeIdentity } from './playground-pricing';
@@ -173,7 +173,72 @@ export function buildOutputDownloadFilename(
   return `${modelSlug || 'opengen'}-${opSlug}-${index + 1}.${mediaExtension(output.mediaType)}`;
 }
 
-export function usableLink(output: OutputAsset): boolean {
+export const buildOutputDownloadUrl = buildMediaDownloadUrl;
+
+export interface DownloadAnchorLike {
+  href: string;
+  download: string;
+  rel: string;
+  className: string;
+  target?: string;
+  click: () => void;
+  remove: () => void;
+}
+
+export async function performOutputDownload({
+  outputUrl,
+  filename,
+  fetchFn = fetch,
+  createAnchor,
+  createObjectUrl,
+  revokeObjectUrl,
+  schedule = (fn, ms) => setTimeout(fn, ms),
+}: {
+  outputUrl: string;
+  filename: string;
+  fetchFn?: typeof fetch;
+  createAnchor?: () => DownloadAnchorLike;
+  createObjectUrl?: (blob: Blob) => string;
+  revokeObjectUrl?: (url: string) => void;
+  schedule?: (fn: () => void, ms: number) => unknown;
+}): Promise<'attachment' | 'blob'> {
+  const anchorFactory =
+    createAnchor ??
+    (() => {
+      const element = document.createElement('a');
+      document.body.appendChild(element);
+      return element as unknown as DownloadAnchorLike;
+    });
+
+  const attachmentUrl = buildOutputDownloadUrl(outputUrl);
+  if (attachmentUrl) {
+    const anchor = anchorFactory();
+    anchor.href = attachmentUrl;
+    anchor.download = filename;
+    anchor.rel = 'noreferrer';
+    anchor.className = 'ph-no-capture';
+    anchor.click();
+    anchor.remove();
+    return 'attachment';
+  }
+
+  const response = await fetchFn(outputUrl);
+  if (!response.ok) throw new Error('Download unavailable');
+  const blob = await response.blob();
+  const makeUrl = createObjectUrl ?? ((value: Blob) => URL.createObjectURL(value));
+  const freeUrl = revokeObjectUrl ?? ((value: string) => URL.revokeObjectURL(value));
+  const objectUrl = makeUrl(blob);
+  const anchor = anchorFactory();
+  anchor.href = objectUrl;
+  anchor.download = filename;
+  anchor.className = 'ph-no-capture';
+  anchor.click();
+  anchor.remove();
+  schedule(() => freeUrl(objectUrl), 60_000);
+  return 'blob';
+}
+
+export function usableLink(output: OutputAsset, nowMs: number = Date.now()): boolean {
   try {
     const url = new URL(output.url);
     return (
@@ -181,11 +246,38 @@ export function usableLink(output: OutputAsset): boolean {
       !url.username &&
       !url.password &&
       !!output.expiresAt &&
-      Date.parse(output.expiresAt) > Date.now()
+      Date.parse(output.expiresAt) > nowMs
     );
   } catch {
     return false;
   }
+}
+
+export function canRefreshJobMedia(job: Job | null | undefined): boolean {
+  return Boolean(
+    job &&
+    !job.outputsPurgedAt &&
+    job.status === 'succeeded' &&
+    (job.deliveryStatus === 'available' || job.deliveryStatus === 'partial') &&
+    job.outputs.length > 0,
+  );
+}
+
+export function jobHasExpiredOutputs(
+  job: Job | null | undefined,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!job?.outputs.length) return false;
+  return job.outputs.some((output) => !usableLink(output, nowMs));
+}
+
+export function jobHasExpiringOutputs(
+  job: Job | null | undefined,
+  bufferMs: number = 60_000,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!job?.outputs.length) return false;
+  return job.outputs.some((output) => !usableLink(output, nowMs + bufferMs));
 }
 
 const CORS_FRAME_EXPORT_MESSAGE =
@@ -448,27 +540,43 @@ function OutputPreview({
   job,
   index,
   beforePreviewUrl,
+  linkUsable,
+  downloading = false,
+  refreshing = false,
   onDownload,
+  onRefresh,
 }: {
   output: OutputAsset;
   job: Job;
   index: number;
   beforePreviewUrl?: string;
+  linkUsable: boolean;
+  downloading?: boolean;
+  refreshing?: boolean;
   onDownload: () => void;
+  onRefresh?: () => void;
 }) {
-  const [, setExpired] = useState(false);
-  useEffect(() => {
-    const remaining = Date.parse(output.expiresAt ?? '') - Date.now();
-    if (!(remaining > 0 && remaining < 2 ** 31)) return;
-    const timeout = setTimeout(() => setExpired((expired) => !expired), remaining);
-    return () => clearTimeout(timeout);
-  }, [output.expiresAt]);
-
-  if (!usableLink(output)) {
+  if (!linkUsable) {
+    const purged = Boolean(job.outputsPurgedAt || job.deliveryStatus === 'expired');
     return (
-      <p className="detail-note">
-        Private preview link unavailable. Refresh the existing job for current access.
-      </p>
+      <div className={studioStyles.expiredPreviewCard} role="status">
+        <p className="detail-note">
+          {purged
+            ? 'Private outputs for this job have been purged or are no longer stored.'
+            : 'Private preview link expired. Refresh this job to issue a fresh signed link.'}
+        </p>
+        {!purged && onRefresh && (
+          <button
+            type="button"
+            className={`${studioStyles.actionBtn} ${studioStyles.actionBtnPrimary}`}
+            disabled={refreshing}
+            aria-busy={refreshing || undefined}
+            onClick={onRefresh}
+          >
+            {refreshing ? 'Refreshing preview…' : 'Refresh preview link'}
+          </button>
+        )}
+      </div>
     );
   }
 
@@ -508,6 +616,7 @@ function OutputPreview({
               src={output.url}
               title={`Generated audio output ${index + 1}`}
               downloadName={buildOutputDownloadFilename(job, output, index)}
+              downloading={downloading}
               onDownload={onDownload}
             />
           ) : null}
@@ -535,6 +644,7 @@ export function PlaygroundResult({
   allowModelTransfer = true,
   onReuse,
   onRefresh,
+  refreshing = false,
   onCopySettings,
   onNewAttempt,
   onCancel,
@@ -566,6 +676,7 @@ export function PlaygroundResult({
     asset: { assetKey: string; expiresAt: string | null },
   ) => void;
   onRefresh?: () => void;
+  refreshing?: boolean;
   onCopySettings?: () => void;
   onNewAttempt?: () => void;
   onCancel?: () => void;
@@ -604,11 +715,16 @@ export function PlaygroundResult({
   const [selectedOutputIdx, setSelectedOutputIdx] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState('');
+  const [downloading, setDownloading] = useState(false);
   const [actionError, setActionError] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [linkClockTick, setLinkClockTick] = useState(0);
   const mountedRef = useRef(true);
+  const downloadResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const jobId = job?.id ?? '';
   const outputCount = job?.outputs.length ?? 0;
+  const outputExpirySignature =
+    job?.outputs.map((output) => `${output.url}|${output.expiresAt ?? ''}`).join(';') ?? '';
   const draftVersion = JSON.stringify(draft ?? job?.input ?? null);
   const latestJobIdRef = useRef(jobId);
   latestJobIdRef.current = jobId;
@@ -619,15 +735,41 @@ export function PlaygroundResult({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (downloadResetTimerRef.current !== null) {
+        clearTimeout(downloadResetTimerRef.current);
+        downloadResetTimerRef.current = null;
+      }
     };
   }, []);
 
   useEffect(() => {
+    if (downloadResetTimerRef.current !== null) {
+      clearTimeout(downloadResetTimerRef.current);
+      downloadResetTimerRef.current = null;
+    }
     setSelectedOutputIdx(0);
     setLightboxOpen(false);
     setActionError('');
     setActionBusy('');
+    setDownloading(false);
   }, [jobId]);
+
+  useEffect(() => {
+    if (!job?.outputs.length) return;
+    const now = Date.now();
+    let earliestRemaining = Number.POSITIVE_INFINITY;
+    for (const output of job.outputs) {
+      if (!output.expiresAt) continue;
+      const remaining = Date.parse(output.expiresAt) - now;
+      if (remaining > 0 && remaining < earliestRemaining) {
+        earliestRemaining = remaining;
+      }
+    }
+    if (!Number.isFinite(earliestRemaining)) return;
+    const delay = Math.min(earliestRemaining + 50, 2 ** 31 - 1);
+    const timeout = setTimeout(() => setLinkClockTick((tick) => tick + 1), delay);
+    return () => clearTimeout(timeout);
+  }, [job?.id, outputExpirySignature, linkClockTick]);
 
   useEffect(() => {
     if (selectedOutputIdx >= outputCount && outputCount > 0) {
@@ -665,33 +807,49 @@ export function PlaygroundResult({
 
   const triggerDownload = useCallback(
     async (output: OutputAsset, index: number) => {
-      if (!job || !usableLink(output)) return;
+      if (!job || downloading) return;
+      if (!usableLink(output)) {
+        if (onRefresh) onRefresh();
+        else {
+          setActionError(
+            'Private download link expired. Refresh the existing job for current access.',
+          );
+        }
+        return;
+      }
       const filename = buildOutputDownloadFilename(job, output, index);
+      const startJobId = job.id;
+      if (downloadResetTimerRef.current !== null) {
+        clearTimeout(downloadResetTimerRef.current);
+        downloadResetTimerRef.current = null;
+      }
       setActionError('');
+      setDownloading(true);
+
+      let mode: 'attachment' | 'blob' | null = null;
       try {
-        const response = await fetch(output.url);
-        if (!response.ok) throw new Error('Download unavailable');
-        const blob = await response.blob();
-        const objectUrl = URL.createObjectURL(blob);
-        const anchor = document.createElement('a');
-        anchor.href = objectUrl;
-        anchor.download = filename;
-        document.body.appendChild(anchor);
-        anchor.click();
-        anchor.remove();
-        setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+        mode = await performOutputDownload({ outputUrl: output.url, filename });
+        if (mode === 'attachment' && mountedRef.current && latestJobIdRef.current === startJobId) {
+          downloadResetTimerRef.current = setTimeout(() => {
+            downloadResetTimerRef.current = null;
+            if (mountedRef.current && latestJobIdRef.current === startJobId) {
+              setDownloading(false);
+            }
+          }, 1500);
+        }
       } catch {
-        const anchor = document.createElement('a');
-        anchor.href = output.url;
-        anchor.download = filename;
-        anchor.target = '_blank';
-        anchor.rel = 'noreferrer';
-        document.body.appendChild(anchor);
-        anchor.click();
-        anchor.remove();
+        if (mountedRef.current && latestJobIdRef.current === startJobId) {
+          setActionError(
+            'Could not download automatically. Use "Open private output ↗" to save the file.',
+          );
+        }
+      } finally {
+        if (mode !== 'attachment' && mountedRef.current && latestJobIdRef.current === startJobId) {
+          setDownloading(false);
+        }
       }
     },
-    [job],
+    [job, downloading, onRefresh],
   );
 
   const runQuickChain = async (action: QuickChainAction, output: OutputAsset, slot: number) => {
@@ -937,6 +1095,12 @@ export function PlaygroundResult({
     activeLinkUsable &&
     (activeOutput.mediaType.startsWith('image/') || activeOutput.mediaType.startsWith('video/')),
   );
+  const hasActionBarControls = Boolean(
+    activeLinkUsable ||
+    canLightbox ||
+    canFinalizeDraft ||
+    (quickChains.length > 0 && activeSlot !== undefined),
+  );
 
   return (
     <div className={`${studioStyles.studioShell} ${baseStyles.resultStack}`}>
@@ -1041,69 +1205,79 @@ export function PlaygroundResult({
                 job={job}
                 index={selectedOutputIdx}
                 beforePreviewUrl={beforePreviewUrl}
+                linkUsable={activeLinkUsable}
+                downloading={downloading}
+                refreshing={refreshing}
                 onDownload={() => void triggerDownload(activeOutput, selectedOutputIdx)}
+                onRefresh={onRefresh}
               />
 
-              <div className={studioStyles.actionBar} role="toolbar" aria-label="Output actions">
-                {activeLinkUsable && (
-                  <button
-                    type="button"
-                    className={studioStyles.actionBtn}
-                    onClick={() => void triggerDownload(activeOutput, selectedOutputIdx)}
-                  >
-                    Download
-                  </button>
-                )}
-                {canLightbox && (
-                  <button
-                    type="button"
-                    className={studioStyles.actionBtn}
-                    onClick={() => setLightboxOpen(true)}
-                  >
-                    Full screen
-                  </button>
-                )}
-                {canFinalizeDraft && (
-                  <button
-                    type="button"
-                    className={`${studioStyles.actionBtn} ${studioStyles.actionBtnPrimary}`}
-                    disabled={Boolean(actionBusy)}
-                    onClick={runFinalizeDraft}
-                  >
-                    Render final from draft
-                  </button>
-                )}
-                {activeOutput.mediaType.startsWith('video/') && activeLinkUsable && (
-                  <button
-                    type="button"
-                    className={studioStyles.actionBtn}
-                    disabled={Boolean(actionBusy)}
-                    onClick={() =>
-                      void runExtractLastFrame(activeOutput, activeSlot ?? selectedOutputIdx)
-                    }
-                  >
-                    {actionBusy === 'extract-frame'
-                      ? 'Extracting frame…'
-                      : 'Extract last frame → First frame'}
-                  </button>
-                )}
-                {quickChains.length > 0 && activeSlot !== undefined && (
-                  <>
-                    <span className={studioStyles.actionDivider} aria-hidden="true" />
-                    {quickChains.map((action) => (
-                      <button
-                        key={action.id}
-                        type="button"
-                        className={studioStyles.actionBtn}
-                        disabled={Boolean(actionBusy)}
-                        onClick={() => void runQuickChain(action, activeOutput, activeSlot)}
-                      >
-                        {actionBusy === action.id ? 'Preparing…' : action.label}
-                      </button>
-                    ))}
-                  </>
-                )}
-              </div>
+              {hasActionBarControls && (
+                <div className={studioStyles.actionBar} role="toolbar" aria-label="Output actions">
+                  {activeLinkUsable && (
+                    <button
+                      type="button"
+                      className={studioStyles.actionBtn}
+                      disabled={downloading}
+                      aria-busy={downloading || undefined}
+                      onClick={() => void triggerDownload(activeOutput, selectedOutputIdx)}
+                    >
+                      {downloading ? 'Downloading…' : 'Download'}
+                    </button>
+                  )}
+                  {canLightbox && (
+                    <button
+                      type="button"
+                      className={studioStyles.actionBtn}
+                      onClick={() => setLightboxOpen(true)}
+                    >
+                      Full screen
+                    </button>
+                  )}
+                  {canFinalizeDraft && (
+                    <button
+                      type="button"
+                      className={`${studioStyles.actionBtn} ${studioStyles.actionBtnPrimary}`}
+                      disabled={Boolean(actionBusy)}
+                      onClick={runFinalizeDraft}
+                    >
+                      Render final from draft
+                    </button>
+                  )}
+                  {activeOutput.mediaType.startsWith('video/') && activeLinkUsable && (
+                    <button
+                      type="button"
+                      className={studioStyles.actionBtn}
+                      disabled={Boolean(actionBusy)}
+                      onClick={() =>
+                        void runExtractLastFrame(activeOutput, activeSlot ?? selectedOutputIdx)
+                      }
+                    >
+                      {actionBusy === 'extract-frame'
+                        ? 'Extracting frame…'
+                        : 'Extract last frame → First frame'}
+                    </button>
+                  )}
+                  {quickChains.length > 0 && activeSlot !== undefined && (
+                    <>
+                      {(activeLinkUsable || canLightbox || canFinalizeDraft) && (
+                        <span className={studioStyles.actionDivider} aria-hidden="true" />
+                      )}
+                      {quickChains.map((action) => (
+                        <button
+                          key={action.id}
+                          type="button"
+                          className={studioStyles.actionBtn}
+                          disabled={Boolean(actionBusy)}
+                          onClick={() => void runQuickChain(action, activeOutput, activeSlot)}
+                        >
+                          {actionBusy === action.id ? 'Preparing…' : action.label}
+                        </button>
+                      ))}
+                    </>
+                  )}
+                </div>
+              )}
 
               {actionError && (
                 <p className="error-notice" role="alert">
@@ -1167,8 +1341,13 @@ export function PlaygroundResult({
         </dl>
         <div className={baseStyles.outputActions}>
           {onRefresh && (
-            <button type="button" onClick={onRefresh}>
-              Refresh existing job
+            <button
+              type="button"
+              disabled={refreshing}
+              aria-busy={refreshing || undefined}
+              onClick={onRefresh}
+            >
+              {refreshing ? 'Refreshing…' : 'Refresh existing job'}
             </button>
           )}
           {onCopySettings && (
@@ -1267,9 +1446,11 @@ export function PlaygroundResult({
             <button
               type="button"
               className={studioStyles.actionBtn}
+              disabled={downloading}
+              aria-busy={downloading || undefined}
               onClick={() => void triggerDownload(activeOutput, selectedOutputIdx)}
             >
-              Download
+              {downloading ? 'Downloading…' : 'Download'}
             </button>
           </div>
         </div>

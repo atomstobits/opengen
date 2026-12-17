@@ -18,6 +18,7 @@ import * as keysIdRoute from '../apps/web/app/api/keys/[id]/route';
 import * as keysRotateRoute from '../apps/web/app/api/keys/[id]/rotate/route';
 import * as policiesIdRoute from '../apps/web/app/api/policies/[id]/route';
 import * as policiesArchiveRoute from '../apps/web/app/api/policies/[id]/archive/route';
+import * as mediaDownloadRoute from '../apps/web/app/media/[token]/download/route';
 
 vi.mock('../apps/web/app/proxy', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../apps/web/app/proxy')>()),
@@ -535,6 +536,21 @@ describe('governance, catalog, keys, and policies relay handlers', () => {
     });
     await policiesArchiveRoute.POST(archivePolicy, { params: Promise.resolve({ id }) });
     expect(mockedForward).toHaveBeenLastCalledWith(archivePolicy, `/v1/policies/${id}/archive`);
+
+    const token = `v1.${'A'.repeat(50)}.${'B'.repeat(43)}.mp4`;
+    const getDownload = new Request(`${origin}/media/${token}/download?utm_source=mobile`, {
+      method: 'GET',
+    });
+    await mediaDownloadRoute.GET(getDownload, { params: Promise.resolve({ token }) });
+    expect(mockedForward).toHaveBeenLastCalledWith(getDownload, `/media/${token}/download`);
+
+    const headDownload = new Request(`${origin}/media/${token}/download?foo=bar`, {
+      method: 'HEAD',
+    });
+    await mediaDownloadRoute.HEAD(headDownload, { params: Promise.resolve({ token }) });
+    expect(mockedForward).toHaveBeenLastCalledWith(headDownload, `/media/${token}/download`);
+    expect(mediaDownloadRoute).not.toHaveProperty('POST');
+    expect(mediaDownloadRoute).not.toHaveProperty('DELETE');
   });
 });
 
@@ -617,6 +633,7 @@ describe('relay forwarder registration, traversal rejection, and no-store guaran
         ['POST', `/v1/keys/${encoded}/rotate`],
         ['PATCH', `/v1/policies/${encoded}`],
         ['POST', `/v1/policies/${encoded}/archive`],
+        ['GET', `/media/${encoded}/download`],
       ] as const) {
         const response = await realForward(new Request(`${origin}${path}`, { method }), path);
         expect(response.status, `${method} ${path}`).toBe(404);
@@ -624,5 +641,51 @@ describe('relay forwarder registration, traversal rejection, and no-store guaran
       }
     }
     expect(request).not.toHaveBeenCalled();
+  });
+
+  it('registers and forwards /media/:token/download with no-store, attachment disposition, and no credentials', async () => {
+    const token = `v1.${'A'.repeat(50)}.${'B'.repeat(43)}.mp4`;
+    expect(registeredBackendPath(`/media/${token}/download`, 'GET')).toBe(true);
+    expect(registeredBackendPath(`/media/${token}/download`, 'HEAD')).toBe(true);
+    expect(registeredBackendPath(`/media/${token}/download`, 'POST')).toBe(false);
+    expect(registeredBackendPath(`/media/${token}/other`, 'GET')).toBe(false);
+
+    const calls: { url: string; method?: string; headers: Headers }[] = [];
+    const realForward = createForwarder({
+      env: { NODE_ENV: 'test', MEDIA_ROUTER_API_URL: backend },
+      transport: async () => undefined,
+      request: async (url, init) => {
+        calls.push({ url: String(url), method: init?.method, headers: new Headers(init?.headers) });
+        return new Response(null, {
+          status: 302,
+          headers: {
+            location: 'https://r2.private.example/out.mp4?response-content-disposition=attachment',
+            'content-disposition': 'attachment; filename="opengen-11111111.mp4"',
+            'set-cookie': 'should_be_stripped=1',
+          },
+        });
+      },
+    });
+    const response = await realForward(
+      new Request(`${origin}/media/${token}/download?utm_source=mobile`, {
+        method: 'GET',
+        headers: {
+          cookie: 'og_session=secret',
+          authorization: 'Bearer secret',
+        },
+      }),
+      `/media/${token}/download`,
+    );
+    expect(response.status).toBe(302);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(response.headers.get('location')).toContain('response-content-disposition=attachment');
+    expect(response.headers.get('content-disposition')).toBe(
+      'attachment; filename="opengen-11111111.mp4"',
+    );
+    expect(response.headers.get('set-cookie')).toBeNull();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe(`${backend}/media/${token}/download`);
+    expect(calls[0]!.headers.get('cookie')).toBeNull();
+    expect(calls[0]!.headers.get('authorization')).toBeNull();
   });
 });

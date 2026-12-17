@@ -1144,11 +1144,28 @@ function ChildCard({
             </p>
           )}
           {job.outputs.map((output, index) => {
-            const expired = output.expiresAt && Date.parse(output.expiresAt) <= Date.now();
+            const expired = Boolean(output.expiresAt && Date.parse(output.expiresAt) <= Date.now());
+            const purged = Boolean(job.outputsPurgedAt || job.deliveryStatus === 'expired');
             return expired ? (
-              <p key={index} className={styles.note}>
-                Private link expired. Check the same job for a fresh link.
-              </p>
+              <div key={index}>
+                <p className={styles.note}>
+                  {purged
+                    ? 'Private outputs for this job have been purged or are no longer stored.'
+                    : 'Private preview link expired. Refresh this job for a fresh signed link.'}
+                </p>
+                {!purged && (
+                  <div className={styles.actions}>
+                    <button
+                      type="button"
+                      className="button button-outline"
+                      disabled={busy}
+                      onClick={() => onCheck(job)}
+                    >
+                      {busy ? 'Refreshing…' : 'Refresh preview link'}
+                    </button>
+                  </div>
+                )}
+              </div>
             ) : (
               <div key={index}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}

@@ -26,8 +26,18 @@ await build({
         computeJobElapsedMs,
         formatElapsedSeconds,
         buildOutputDownloadFilename,
+        buildOutputDownloadUrl,
+        performOutputDownload,
+        usableLink,
+        canRefreshJobMedia,
+        jobHasExpiredOutputs,
+        jobHasExpiringOutputs,
         extractLastFrameFromVideoUrl,
       } from './apps/web/app/playground-result';
+      export {
+        buildReusedOutputPreview,
+        shouldReuseInFlightRefresh,
+      } from './apps/web/app/private-playground';
       export {
         PlaygroundHistory,
         buildGenerationsHistoryPath,
@@ -96,6 +106,7 @@ await build({
 const studio = createRequire(import.meta.url)(
   entry,
 ) as typeof import('../apps/web/app/playground-result') &
+  typeof import('../apps/web/app/private-playground') &
   typeof import('../apps/web/app/playground-history') &
   typeof import('../apps/web/app/playground-reuse') &
   typeof import('../apps/web/app/audio-waveform-player') &
@@ -1000,5 +1011,255 @@ describe('PlaygroundResult Studio, History, Quick-Chains & Compare Preload', () 
         assetKey: 'inputs/ws-1/gpt-out.png',
       }),
     ).toBeNull();
+  });
+
+  it('derives first-party /media/:token/download URLs and executes native attachment vs blob fallback downloads cleanly', async () => {
+    const validToken = `v1.${'A'.repeat(50)}.${'B'.repeat(43)}.mp4`;
+    const capabilityUrl = `https://opengen.co/media/${validToken}`;
+    expect(studio.buildOutputDownloadUrl(capabilityUrl)).toBe(`${capabilityUrl}/download`);
+    expect(
+      studio.buildOutputDownloadUrl(`https://opengen.co/media/${validToken}?utm_source=test`),
+    ).toBeNull();
+    expect(studio.buildOutputDownloadUrl(`https://opengen.co/media/${validToken}#frag`)).toBeNull();
+    expect(studio.buildOutputDownloadUrl(`http://opengen.co/media/${validToken}`)).toBeNull();
+    expect(
+      studio.buildOutputDownloadUrl(`https://user:pass@opengen.co/media/${validToken}`),
+    ).toBeNull();
+    expect(studio.buildOutputDownloadUrl('https://opengen.co/media/short.mp4')).toBeNull();
+    expect(studio.buildOutputDownloadUrl('https://private-storage.example/video.mp4')).toBeNull();
+
+    // First-party capability URL triggers native attachment download synchronously without fetch().
+    const fetchSpy = vi.fn<typeof fetch>();
+    const clicked: Array<{
+      href: string;
+      download: string;
+      rel: string;
+      className: string;
+      target?: string;
+      clicked: boolean;
+      removed: boolean;
+    }> = [];
+    const makeAnchor = () => {
+      const record = {
+        href: '',
+        download: '',
+        rel: '',
+        className: '',
+        target: undefined as string | undefined,
+        clicked: false,
+        removed: false,
+        click() {
+          this.clicked = true;
+        },
+        remove() {
+          this.removed = true;
+        },
+      };
+      clicked.push(record);
+      return record;
+    };
+    const attachmentMode = await studio.performOutputDownload({
+      outputUrl: capabilityUrl,
+      filename: 'seedance-video.mp4',
+      fetchFn: fetchSpy,
+      createAnchor: makeAnchor,
+    });
+    expect(attachmentMode).toBe('attachment');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(clicked).toHaveLength(1);
+    expect(clicked[0]).toMatchObject({
+      href: `${capabilityUrl}/download`,
+      download: 'seedance-video.mp4',
+      rel: 'noreferrer',
+      className: 'ph-no-capture',
+      target: undefined,
+      clicked: true,
+      removed: true,
+    });
+
+    // Non-capability HTTPS URL uses blob download with ph-no-capture and 60s objectURL revocation.
+    const scheduled: Array<{ fn: () => void; ms: number }> = [];
+    const revoked: string[] = [];
+    fetchSpy.mockResolvedValueOnce(
+      new Response(new Uint8Array([1, 2, 3, 4]), {
+        status: 200,
+        headers: { 'content-type': 'video/mp4' },
+      }),
+    );
+    const blobMode = await studio.performOutputDownload({
+      outputUrl: 'https://private-storage.example/clip.mp4',
+      filename: 'clip.mp4',
+      fetchFn: fetchSpy,
+      createAnchor: makeAnchor,
+      createObjectUrl: () => 'blob:https://opengen.co/clip-1',
+      revokeObjectUrl: (url) => revoked.push(url),
+      schedule: (fn, ms) => scheduled.push({ fn, ms }),
+    });
+    expect(blobMode).toBe('blob');
+    expect(fetchSpy).toHaveBeenCalledOnce();
+    expect(clicked[1]).toMatchObject({
+      href: 'blob:https://opengen.co/clip-1',
+      download: 'clip.mp4',
+      className: 'ph-no-capture',
+      target: undefined,
+      clicked: true,
+      removed: true,
+    });
+    expect(scheduled).toHaveLength(1);
+    expect(scheduled[0]!.ms).toBe(60_000);
+    scheduled[0]!.fn();
+    expect(revoked).toEqual(['blob:https://opengen.co/clip-1']);
+
+    // Failed blob download throws cleanly without synthesizing a popup anchor.
+    fetchSpy.mockResolvedValueOnce(new Response('gone', { status: 410 }));
+    await expect(
+      studio.performOutputDownload({
+        outputUrl: 'https://private-storage.example/expired.mp4',
+        filename: 'expired.mp4',
+        fetchFn: fetchSpy,
+        createAnchor: makeAnchor,
+      }),
+    ).rejects.toThrow(/Download unavailable/);
+    expect(clicked).toHaveLength(2);
+  });
+
+  it('renders actionable inline refresh for expired previews, hides expired media actions, and guards reused previews', () => {
+    const nowMs = Date.UTC(2026, 11, 16, 22, 30, 0);
+    const expiredIso = new Date(nowMs - 60_000).toISOString();
+    const expiringSoonIso = new Date(nowMs + 30_000).toISOString();
+    const freshIso = new Date(nowMs + 3_600_000).toISOString();
+    const validToken = `v1.${'A'.repeat(50)}.${'B'.repeat(43)}.mp4`;
+    const mediaUrl = `https://opengen.co/media/${validToken}`;
+
+    const expiredJob = makeJob({
+      input: {
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'text-to-video',
+        input: { prompt: 'Rainy street', resolution: '720p', aspectRatio: '16:9', duration: 5 },
+      },
+      outputs: [
+        {
+          outputIndex: 0,
+          url: mediaUrl,
+          mediaType: 'video/mp4',
+          fidelity: 'unverified',
+          expiresAt: expiredIso,
+        },
+      ],
+    });
+    const expiringSoonJob = makeJob({
+      outputs: [{ ...expiredJob.outputs[0]!, expiresAt: expiringSoonIso }],
+    });
+    const freshJob = makeJob({
+      outputs: [{ ...expiredJob.outputs[0]!, expiresAt: freshIso }],
+    });
+    const purgedJob = makeJob({
+      deliveryStatus: 'expired',
+      outputsPurgedAt: expiredIso,
+      outputs: [{ ...expiredJob.outputs[0]!, expiresAt: expiredIso }],
+    });
+
+    expect(studio.canRefreshJobMedia(expiredJob)).toBe(true);
+    expect(studio.canRefreshJobMedia(purgedJob)).toBe(false);
+    expect(studio.jobHasExpiredOutputs(expiredJob, nowMs)).toBe(true);
+    expect(studio.jobHasExpiredOutputs(expiringSoonJob, nowMs)).toBe(false);
+    expect(studio.jobHasExpiringOutputs(expiringSoonJob, 60_000, nowMs)).toBe(true);
+    expect(studio.jobHasExpiringOutputs(freshJob, 60_000, nowMs)).toBe(false);
+
+    // Reused output previews must never store expired media URLs.
+    expect(
+      studio.buildReusedOutputPreview(expiredJob.outputs[0], 'inputs/ws-1/clip.mp4', nowMs),
+    ).toBeUndefined();
+    expect(
+      studio.buildReusedOutputPreview(freshJob.outputs[0], 'inputs/ws-1/clip.mp4', nowMs),
+    ).toEqual({
+      'inputs/ws-1/clip.mp4': { previewUrl: mediaUrl, mediaType: 'video/mp4' },
+    });
+
+    // In-flight refresh dedupe must require matching jobId, epoch, AND workspace boundary.
+    const inFlight = { jobId: 'job-a', epoch: 1, boundary: 'ws-a' };
+    expect(
+      studio.shouldReuseInFlightRefresh(inFlight, { jobId: 'job-a', epoch: 1, boundary: 'ws-a' }),
+    ).toBe(true);
+    expect(
+      studio.shouldReuseInFlightRefresh(inFlight, { jobId: 'job-a', epoch: 3, boundary: 'ws-a' }),
+    ).toBe(false);
+    expect(
+      studio.shouldReuseInFlightRefresh(inFlight, { jobId: 'job-a', epoch: 1, boundary: 'ws-b' }),
+    ).toBe(false);
+    expect(
+      studio.shouldReuseInFlightRefresh(inFlight, { jobId: 'job-b', epoch: 1, boundary: 'ws-a' }),
+    ).toBe(false);
+    expect(
+      studio.shouldReuseInFlightRefresh(null, { jobId: 'job-a', epoch: 1, boundary: 'ws-a' }),
+    ).toBe(false);
+
+    // Expired output renders inline Refresh preview link CTA and hides stale Download / Full screen / Extract buttons.
+    const expiredHtml = renderToStaticMarkup(
+      createElement(studio.PlaygroundResult, {
+        job: expiredJob,
+        draft: expiredJob.input,
+        catalog,
+        onRefresh: () => {},
+      }),
+    );
+    expect(expiredHtml).toContain('Refresh preview link');
+    expect(expiredHtml).not.toContain('<video');
+    expect(expiredHtml).not.toContain('>Download<');
+    expect(expiredHtml).not.toContain('Full screen');
+    expect(expiredHtml).not.toContain('Extract last frame');
+
+    // Refreshing state disables both Refresh preview link and Refresh existing job with aria-busy.
+    const refreshingHtml = renderToStaticMarkup(
+      createElement(studio.PlaygroundResult, {
+        job: expiredJob,
+        draft: expiredJob.input,
+        catalog,
+        refreshing: true,
+        onRefresh: () => {},
+      }),
+    );
+    expect(refreshingHtml).toContain('Refreshing preview…');
+    expect(refreshingHtml).toContain('Refreshing…');
+    expect(refreshingHtml).toContain('aria-busy="true"');
+
+    // Purged jobs explain that outputs are gone and omit the Refresh preview link CTA.
+    const purgedHtml = renderToStaticMarkup(
+      createElement(studio.PlaygroundResult, {
+        job: purgedJob,
+        draft: purgedJob.input,
+        catalog,
+        onRefresh: () => {},
+      }),
+    );
+    expect(purgedHtml).toContain('purged or are no longer stored');
+    expect(purgedHtml).not.toContain('Refresh preview link');
+
+    // AudioWaveformPlayer reflects downloading state and derives first-party attachment href without target=_blank.
+    const audioToken = `v1.${'A'.repeat(50)}.${'B'.repeat(43)}.mp3`;
+    const audioUrl = `https://opengen.co/media/${audioToken}`;
+    const audioDownloadingHtml = renderToStaticMarkup(
+      createElement(studio.AudioWaveformPlayer, {
+        src: audioUrl,
+        downloading: true,
+        onDownload: () => {},
+      }),
+    );
+    expect(audioDownloadingHtml).toContain('Downloading…');
+    expect(audioDownloadingHtml).toContain('disabled=""');
+    expect(audioDownloadingHtml).toContain('aria-busy="true"');
+
+    const audioStandaloneCapabilityHtml = renderToStaticMarkup(
+      createElement(studio.AudioWaveformPlayer, { src: audioUrl }),
+    );
+    expect(audioStandaloneCapabilityHtml).toContain(`href="${audioUrl}/download"`);
+    expect(audioStandaloneCapabilityHtml).toContain('ph-no-deadclick');
+    expect(audioStandaloneCapabilityHtml).not.toContain('target="_blank"');
+
+    const audioStandaloneExternalHtml = renderToStaticMarkup(
+      createElement(studio.AudioWaveformPlayer, { src: 'https://private-storage.example/out.mp3' }),
+    );
+    expect(audioStandaloneExternalHtml).toContain('target="_blank"');
+    expect(audioStandaloneExternalHtml).toContain('ph-no-deadclick');
   });
 });
