@@ -346,7 +346,7 @@ describe('informational provider tariffs', () => {
         error: '',
       }),
     );
-    expect(grokMediumHtml).toContain('$0.021–$0.063 USD / output image · 1K');
+    expect(grokMediumHtml).toContain('$0.021–$0.066 USD / output image · 1K');
     expect(grokMediumHtml).not.toContain('$0.04 USD / output image · 1K');
 
     // Media-reference inputs drop output-only fallback rates and show qualified tariff descriptions instead.

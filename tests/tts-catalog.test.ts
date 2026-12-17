@@ -114,7 +114,7 @@ describe('Flat per-character TTS catalog routes (Alibaba, Qwen3, xAI, MiniMax 2.
     ).toEqual([
       ['xai-undisclosed', 'grok-tts', 15_000],
       ['fal-undisclosed', 'xai/tts/v1', 15_000],
-      ['atlascloud-undisclosed', 'xai/tts-v1', 15_000],
+      ['atlascloud-undisclosed', 'xai/tts-v1', 16_500],
     ]);
 
     const mmHd = getModelDetail('minimax/speech-2.8-hd')!;
