@@ -2273,6 +2273,109 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
       reference: 'atlascloud-billing:pred-seed-audio-1',
     });
 
+    // Managed worker poll WITHOUT costEvidenceScope (non-fee managed job) must ALSO re-read
+    // pending charge_status and settle the authoritative provider price.
+    let nonFeePollCalls = 0;
+    const nonFeeAdapter = createAtlasCloudAdapter({
+      env: { ATLASCLOUD_API_KEY: 'ac-key' },
+      billingSettleDelayMs: 0,
+      fetch: async () => {
+        nonFeePollCalls += 1;
+        if (nonFeePollCalls === 1) {
+          return jsonResponse({
+            code: 200,
+            data: {
+              id: 'pred-seed-audio-nonfee',
+              status: 'completed',
+              outputs: ['https://cdn.atlascloud.ai/audio/out.wav'],
+              charge_status: 'pending',
+              duration: 2.08,
+            },
+          });
+        }
+        return jsonResponse({
+          code: 200,
+          data: {
+            id: 'pred-seed-audio-nonfee',
+            status: 'completed',
+            outputs: ['https://cdn.atlascloud.ai/audio/out.wav'],
+            charge_status: 'charged',
+            price: '0.0096',
+            duration: 2.08,
+            billed_duration: 3,
+          },
+        });
+      },
+    });
+    const nonFeeResult = await nonFeeAdapter.poll({
+      ...ctx,
+      upstreamId: 'pred-seed-audio-nonfee',
+      pollPurpose: 'worker',
+    });
+    expect(nonFeePollCalls).toBe(2);
+    expect(nonFeeResult.status).toBe('succeeded');
+    expect(nonFeeResult.billedCostMicros).toBe(9_600);
+    expect(nonFeeResult.costEvidence).toBeUndefined();
+    expect(nonFeeResult.retryAfterMs).toBeUndefined();
+
+    // When charge_status stays pending past the bounded re-read on a managed worker poll,
+    // emit retryAfterMs so the engine schedules pollBilling() instead of immediately falling
+    // back to trimmed-audio listed price.
+    let stillPendingCalls = 0;
+    const stillPendingAdapter = createAtlasCloudAdapter({
+      env: { ATLASCLOUD_API_KEY: 'ac-key' },
+      billingSettleDelayMs: 0,
+      fetch: async () => {
+        stillPendingCalls += 1;
+        return jsonResponse({
+          code: 200,
+          data: {
+            id: 'pred-seed-audio-still-pending',
+            status: 'completed',
+            outputs: ['https://cdn.atlascloud.ai/audio/out.wav'],
+            charge_status: 'pending',
+          },
+        });
+      },
+    });
+    const stillPendingResult = await stillPendingAdapter.poll({
+      ...ctx,
+      upstreamId: 'pred-seed-audio-still-pending',
+      pollPurpose: 'worker',
+    });
+    expect(stillPendingCalls).toBe(2);
+    expect(stillPendingResult.status).toBe('succeeded');
+    expect(stillPendingResult.billedCostMicros).toBeNull();
+    expect(stillPendingResult.retryAfterMs).toBe(15_000);
+
+    // Output refreshes and BYOK worker polls skip the billing re-read and do not request retries.
+    let refreshPollCalls = 0;
+    const refreshAdapter = createAtlasCloudAdapter({
+      env: { ATLASCLOUD_API_KEY: 'ac-key' },
+      billingSettleDelayMs: 0,
+      fetch: async () => {
+        refreshPollCalls += 1;
+        return jsonResponse({
+          code: 200,
+          data: {
+            id: 'pred-seed-audio-refresh',
+            status: 'completed',
+            outputs: ['https://cdn.atlascloud.ai/audio/out.wav'],
+            charge_status: 'pending',
+          },
+        });
+      },
+    });
+    const refreshResult = await refreshAdapter.poll({
+      ...ctx,
+      upstreamId: 'pred-seed-audio-refresh',
+      pollPurpose: 'refresh',
+    });
+    expect(refreshPollCalls).toBe(1);
+    expect(refreshResult.status).toBe('succeeded');
+    expect(refreshResult.billedCostMicros).toBeNull();
+    expect(refreshResult.retryAfterMs).toBeUndefined();
+
     let byokPollCalls = 0;
     const byokAdapter = createAtlasCloudAdapter({
       env: { ATLASCLOUD_API_KEY: 'ac-key' },
@@ -2292,11 +2395,14 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
     });
     const byokResult = await byokAdapter.poll({
       ...ctx,
+      input: { ...ctx.input, billing: 'byok' },
       upstreamId: 'pred-seed-audio-byok',
+      pollPurpose: 'worker',
     });
     expect(byokPollCalls).toBe(1);
     expect(byokResult.status).toBe('succeeded');
     expect(byokResult.billedCostMicros).toBeNull();
+    expect(byokResult.retryAfterMs).toBeUndefined();
   });
 
   it('supports pollBilling, preserves raw supplier cost in costEvidence, avoids verifiedZeroBill on charged failures, and avoids over-flooring partial image delivery', async () => {
@@ -3381,26 +3487,11 @@ describe.runIf(Boolean(databaseUrl))(
             vaultKey: '0'.repeat(64),
             providerEnv: { ATLASCLOUD_API_KEY: 'ac-default-key' },
             delivery: {
+              maxAttempts: 1,
               download: async (source) => {
-                if (source.mediaType === 'audio/wav') {
-                  return {
-                    bytes: makePcmWav(2.06),
-                    mediaType: 'audio/wav',
-                    sourceUrl: source.url,
-                  };
-                }
-                if (source.mediaType === 'video/mp4') {
-                  return {
-                    bytes: privateInputBytesFixture('video/mp4').bytes,
-                    mediaType: 'video/mp4',
-                    sourceUrl: source.url,
-                  };
-                }
-                return {
-                  bytes: privateInputBytesFixture('image/png').bytes,
-                  mediaType: 'image/png',
-                  sourceUrl: source.url,
-                };
+                if (source.mediaType === 'audio/wav') return makePcmWav(2.06);
+                if (source.mediaType === 'video/mp4') return validMp4;
+                return validPng;
               },
             },
             commercialHooks: feeHooks,
@@ -3582,6 +3673,162 @@ describe.runIf(Boolean(databaseUrl))(
           expect(upstreamById.get(defImg.id)).toBe(19_800);
         } finally {
           await defaultFeeEngine.close();
+        }
+
+        // Default (non-injected) adapters WITHOUT fee_admission: verify delayed Atlas Cloud
+        // charges settle at authoritative provider price (both via the single bounded re-read
+        // and via deferred pollBilling when charge_status stays pending past the re-read)
+        // instead of falling back to trimmed audio duration with null upstream_cost_micros.
+        let nonFeeSubmitCount = 0;
+        const nonFeePollsById = new Map<string, number>();
+        const defaultNonFeeEngine = isolated.bind(
+          createEngine({
+            databaseUrl: isolated.databaseUrl,
+            storage,
+            pollIntervalMs: 0,
+            vaultKey: '0'.repeat(64),
+            providerEnv: { ATLASCLOUD_API_KEY: 'ac-default-nonfee-key' },
+            delivery: {
+              maxAttempts: 1,
+              download: async () => makePcmWav(2.06),
+            },
+            providerFetch: async (url, init) => {
+              const href = String(url);
+              if (init?.method === 'POST') {
+                const id = `pred-nonfee-${++nonFeeSubmitCount}`;
+                return jsonResponse({ code: 200, data: { id, status: 'processing' } });
+              }
+              const predId = decodeURIComponent(href.split('/prediction/')[1] ?? '');
+              const count = (nonFeePollsById.get(predId) ?? 0) + 1;
+              nonFeePollsById.set(predId, count);
+              // pred-nonfee-1 resolves on the bounded 2nd read inside poll() (plus 1 refresh read
+              // during output capture = 3 total). pred-nonfee-2 stays pending through both poll()
+              // reads AND the single output-refresh read (verifying refresh does not re-read),
+              // then resolves on the 4th read via deferred pollBilling().
+              const pendingThreshold = predId === 'pred-nonfee-1' ? 1 : 3;
+              if (count <= pendingThreshold) {
+                return jsonResponse({
+                  code: 200,
+                  data: {
+                    id: predId,
+                    status: 'completed',
+                    outputs: [`https://cdn.atlascloud.ai/default/${predId}.wav`],
+                    charge_status: 'pending',
+                    duration: 2.06,
+                  },
+                });
+              }
+              return jsonResponse({
+                code: 200,
+                data: {
+                  id: predId,
+                  status: 'completed',
+                  outputs: [`https://cdn.atlascloud.ai/default/${predId}.wav`],
+                  charge_status: 'charged',
+                  price: '0.0096',
+                  duration: 2.06,
+                  billed_duration: 3,
+                },
+              });
+            },
+          }),
+        );
+        try {
+          await defaultNonFeeEngine.initialize();
+          const nonFeeWs = `ac-default-nonfee-ws-${randomUUID()}`;
+          await defaultNonFeeEngine.ensureWorkspace(nonFeeWs, 5_000_000);
+
+          const quickAudio = await defaultNonFeeEngine.submit({
+            workspaceId: nonFeeWs,
+            idempotencyKey: `ac-nonfee-quick-${randomUUID()}`,
+            input: {
+              modelId: 'bytedance/seed-audio-1.5',
+              operation: 'text-to-speech',
+              routeId: 'atlascloud-undisclosed/bytedance-seed-audio-1.5',
+              routing: { fallback: false },
+              billing: 'managed',
+              input: { prompt: 'Quick pending charge.', outputFormat: 'wav' },
+            },
+          });
+          const quickDone = await workUntilJob(
+            defaultNonFeeEngine,
+            nonFeeWs,
+            quickAudio.id,
+            (j) =>
+              j.status === 'succeeded' &&
+              j.deliveryStatus === 'available' &&
+              j.settledMicros !== null,
+          );
+          expect(nonFeePollsById.get('pred-nonfee-1')).toBe(3);
+          expect(quickDone.deliveryStatus).toBe('available');
+          expect(quickDone.settledMicros).toBe(9_600);
+
+          const delayedAudio = await defaultNonFeeEngine.submit({
+            workspaceId: nonFeeWs,
+            idempotencyKey: `ac-nonfee-delayed-${randomUUID()}`,
+            input: {
+              modelId: 'bytedance/seed-audio-1.5',
+              operation: 'text-to-speech',
+              routeId: 'atlascloud-undisclosed/bytedance-seed-audio-1.5',
+              routing: { fallback: false },
+              billing: 'managed',
+              input: { prompt: 'Delayed pending charge.', outputFormat: 'wav' },
+            },
+          });
+          const delayedDelivered = await workUntilJob(
+            defaultNonFeeEngine,
+            nonFeeWs,
+            delayedAudio.id,
+            (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+          );
+          expect(nonFeePollsById.get('pred-nonfee-2')).toBe(3);
+          expect(delayedDelivered.settledMicros).toBeNull();
+          const pendingDbRow = (
+            await defaultNonFeeEngine.pool.query<{
+              billing_poll_pending: boolean;
+              upstream_cost_micros: string | null;
+            }>('SELECT billing_poll_pending, upstream_cost_micros FROM mr_jobs WHERE id = $1', [
+              delayedAudio.id,
+            ])
+          ).rows[0]!;
+          expect(pendingDbRow.billing_poll_pending).toBe(true);
+          expect(pendingDbRow.upstream_cost_micros).toBeNull();
+
+          await defaultNonFeeEngine.pool.query(
+            "UPDATE mr_jobs SET next_poll_at = now() - interval '1 second' WHERE id = $1",
+            [delayedAudio.id],
+          );
+          const delayedSettled = await workUntilJob(
+            defaultNonFeeEngine,
+            nonFeeWs,
+            delayedAudio.id,
+            (j) => j.settledMicros !== null,
+          );
+          expect(nonFeePollsById.get('pred-nonfee-2')).toBe(4);
+          expect(delayedSettled.settledMicros).toBe(9_600);
+
+          expect(await defaultNonFeeEngine.getBalance(nonFeeWs)).toEqual({
+            availableMicros: 5_000_000 - 9_600 - 9_600,
+            reservedMicros: 0,
+            currency: 'USD',
+          });
+          const nonFeeRows = (
+            await defaultNonFeeEngine.pool.query<{
+              id: string;
+              upstream_cost_micros: string | null;
+              billing_poll_pending: boolean;
+            }>(
+              'SELECT id, upstream_cost_micros, billing_poll_pending FROM mr_jobs WHERE id = ANY($1::uuid[])',
+              [[quickAudio.id, delayedAudio.id]],
+            )
+          ).rows;
+          const nonFeeById = new Map(nonFeeRows.map((r) => [r.id, r]));
+          expect(Number(nonFeeById.get(quickAudio.id)?.upstream_cost_micros)).toBe(9_600);
+          expect(nonFeeById.get(quickAudio.id)?.billing_poll_pending).toBe(false);
+          expect(Number(nonFeeById.get(delayedAudio.id)?.upstream_cost_micros)).toBe(9_600);
+          expect(nonFeeById.get(delayedAudio.id)?.billing_poll_pending).toBe(false);
+        } finally {
+          await defaultNonFeeEngine.close();
         }
       } finally {
         await engine.close();

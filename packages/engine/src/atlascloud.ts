@@ -331,15 +331,19 @@ export function createAtlasCloudAdapter(
         };
       }
 
+      const isManagedWorkerPoll =
+        (context.input.billing ?? 'managed') === 'managed' &&
+        (context.pollPurpose === 'worker' ||
+          (context.pollPurpose === undefined && Boolean(context.costEvidenceScope)));
+
       // Atlas Cloud settles prediction billing asynchronously within ~0.5–1s after marking
       // `status: "completed"`, briefly returning `charge_status: "pending"` without `price`.
-      // Perform at most one bounded re-read on managed worker polls so authoritative `price`
-      // (`provider-billed-usd`) is captured immediately without delaying output delivery or
-      // blocking refreshes/BYOK jobs.
+      // Perform at most one bounded re-read on managed worker polls (with or without fee
+      // admission) so authoritative `price` (`provider-billed-usd`) is captured immediately
+      // without delaying output refreshes or BYOK jobs.
       if (
         (status === 'completed' || status === 'succeeded') &&
-        (context.input.billing ?? 'managed') === 'managed' &&
-        context.costEvidenceScope &&
+        isManagedWorkerPoll &&
         typeof data.charge_status === 'string' &&
         data.charge_status.trim().toLowerCase() === 'pending'
       ) {
@@ -377,7 +381,12 @@ export function createAtlasCloudAdapter(
           status: 'cancelled',
           error:
             'Atlas Cloud cancelled this prediction. Balance holds are released by the provider.',
-          ...(settledCancel ?? { billedCostMicros: null }),
+          ...(settledCancel ?? {
+            billedCostMicros: null,
+            ...(isManagedWorkerPoll && rawChargeStatus === 'pending'
+              ? { retryAfterMs: 15_000 }
+              : {}),
+          }),
         };
       }
 
@@ -416,6 +425,7 @@ export function createAtlasCloudAdapter(
           : null;
         const hasBillableUsage =
           hasBillableCharge ||
+          rawChargeStatus === 'pending' ||
           hasNonEmptyOrMalformedArray(data.outputs) ||
           hasNonZeroUsage(data.usage, ['completion_tokens', 'total_tokens', 'output_tokens']) ||
           hasNonZeroUsage(data, ['completion_tokens', 'total_tokens', 'output_tokens']);
@@ -429,7 +439,12 @@ export function createAtlasCloudAdapter(
           ...(settledFailure
             ? settledFailure
             : hasBillableUsage
-              ? { billedCostMicros: null }
+              ? {
+                  billedCostMicros: null,
+                  ...(isManagedWorkerPoll && rawChargeStatus === 'pending'
+                    ? { retryAfterMs: 15_000 }
+                    : {}),
+                }
               : { billedCostMicros: 0, supplierCostMicros: 0, verifiedZeroBill: true }),
         };
       }
@@ -451,6 +466,7 @@ export function createAtlasCloudAdapter(
           : null;
         const hasBillableUsage =
           hasBillableCharge ||
+          rawChargeStatus === 'pending' ||
           hasNonZeroUsage(data.usage, ['completion_tokens', 'total_tokens', 'output_tokens']) ||
           hasNonZeroUsage(data, ['completion_tokens', 'total_tokens', 'output_tokens']);
         return {
@@ -463,7 +479,12 @@ export function createAtlasCloudAdapter(
           ...(settledPolicy
             ? settledPolicy
             : hasBillableUsage
-              ? { billedCostMicros: null }
+              ? {
+                  billedCostMicros: null,
+                  ...(isManagedWorkerPoll && rawChargeStatus === 'pending'
+                    ? { retryAfterMs: 15_000 }
+                    : {}),
+                }
               : { billedCostMicros: 0, supplierCostMicros: 0, verifiedZeroBill: true }),
         };
       }
@@ -517,7 +538,12 @@ export function createAtlasCloudAdapter(
           status: 'succeeded',
           outputs: [],
           error: 'Atlas Cloud returned no usable public HTTPS output URLs.',
-          ...(settledSuccess ?? { billedCostMicros: null }),
+          ...(settledSuccess ?? {
+            billedCostMicros: null,
+            ...(isManagedWorkerPoll && rawChargeStatus === 'pending'
+              ? { retryAfterMs: 15_000 }
+              : {}),
+          }),
           ...(providerDraftId ? { providerDraftId } : {}),
         };
       }
@@ -541,6 +567,7 @@ export function createAtlasCloudAdapter(
         status: 'succeeded',
         outputs,
         billedCostMicros: null,
+        ...(isManagedWorkerPoll && rawChargeStatus === 'pending' ? { retryAfterMs: 15_000 } : {}),
         ...(providerDraftId ? { providerDraftId } : {}),
       };
     },
@@ -584,9 +611,24 @@ export function createAtlasCloudAdapter(
       }
       const rawChargeStatus =
         typeof data.charge_status === 'string' ? data.charge_status.trim().toLowerCase() : '';
+      const parsedPriceMicros = parseAtlasCloudPriceMicros(data.price);
+      const hasBillableUsage =
+        (parsedPriceMicros !== null && parsedPriceMicros > 0) ||
+        hasNonEmptyOrMalformedArray(data.outputs) ||
+        hasNonZeroUsage(data.usage, ['completion_tokens', 'total_tokens', 'output_tokens']) ||
+        hasNonZeroUsage(data, ['completion_tokens', 'total_tokens', 'output_tokens']);
+      if (
+        !succeeded &&
+        !hasBillableUsage &&
+        (rawChargeStatus === 'refunded' ||
+          rawChargeStatus === 'not_charged' ||
+          rawChargeStatus === 'unbilled')
+      ) {
+        return { billedCostMicros: 0, supplierCostMicros: 0, verifiedZeroBill: true };
+      }
       return {
         billedCostMicros: null,
-        ...(rawChargeStatus === 'pending' ? { retryAfterMs: 10_000 } : {}),
+        ...(rawChargeStatus === 'pending' ? { retryAfterMs: 15_000 } : {}),
       };
     },
   };

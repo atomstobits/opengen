@@ -1674,6 +1674,7 @@ export class Engine {
       route: row.route_snapshot,
       deployment: row.deployment_snapshot,
       upstreamId: scope.upstreamId,
+      pollPurpose: 'refresh',
       ...(draftHasVideoInput !== undefined ? { draftHasVideoInput } : {}),
     });
     if (result.status !== 'succeeded') throw new Error('Original output is unavailable.');
@@ -7798,6 +7799,7 @@ export class Engine {
           ...context,
           upstreamId: row.upstream_id,
           attemptStartedAt,
+          pollPurpose: 'worker' as const,
           ...(draftHasVideoInput !== undefined ? { draftHasVideoInput } : {}),
           ...(costEvidenceScope ? { costEvidenceScope } : {}),
         };
