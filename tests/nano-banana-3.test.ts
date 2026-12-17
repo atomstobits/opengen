@@ -90,8 +90,9 @@ describe('Google Nano Banana 3 onboarding (catalog, contracts, pricing, adapters
       'fal-undisclosed/google-nano-banana-3',
       'pika-undisclosed/google-nano-banana-3',
       'replicate-undisclosed/google-nano-banana-3',
+      'atlascloud-undisclosed/google-nano-banana-3',
     ]);
-    for (const r of routes) {
+    for (const r of routes.filter((entry) => entry.adapter !== 'atlascloud')) {
       expect(r.status).toBe('live-verified');
       expect(r.liveVerification).toEqual({
         checkedAt: '2026-12-09',
@@ -99,6 +100,7 @@ describe('Google Nano Banana 3 onboarding (catalog, contracts, pricing, adapters
         resolution: '1K',
       });
     }
+    expect(routes.find((r) => r.adapter === 'atlascloud')?.status).toBe('documented');
 
     const googleRoute = getRoute('google-undisclosed/google-nano-banana-3')!;
     expect(googleRoute.operations).toEqual(['text-to-image', 'image-edit', 'image-upscale']);
@@ -363,7 +365,7 @@ describe('Google Nano Banana 3 onboarding (catalog, contracts, pricing, adapters
     );
     expect(observed).toBe(348_075);
 
-    // Pricing API projection for image-upscale exposes ONLY 2K, 4K, 8K on Google and fal
+    // Pricing API projection for image-upscale exposes ONLY 2K, 4K, 8K on Google, fal, and Atlas Cloud
     const upscalePricing = listRoutePricing({
       modelId: 'google/nano-banana-3',
       operation: 'image-upscale',
@@ -371,6 +373,7 @@ describe('Google Nano Banana 3 onboarding (catalog, contracts, pricing, adapters
     expect(upscalePricing.map((p) => p.routeId)).toEqual([
       'google-undisclosed/google-nano-banana-3',
       'fal-undisclosed/google-nano-banana-3',
+      'atlascloud-undisclosed/google-nano-banana-3',
     ]);
     for (const entry of upscalePricing) {
       expect(entry.resolutions).toEqual(['2K', '4K', '8K']);
@@ -941,11 +944,12 @@ describe('Google Nano Banana 3 onboarding (catalog, contracts, pricing, adapters
       routes: catalog.routes,
       args: { thinkingLevel: 'medium', outputFormat: 'png' },
     });
-    expect(compat.totalEligible).toBe(4);
+    expect(compat.totalEligible).toBe(5);
     expect(compat.byField.thinkingLevel?.supportedRouteIds).toEqual([
       'google-undisclosed/google-nano-banana-3',
       'fal-undisclosed/google-nano-banana-3',
       'pika-undisclosed/google-nano-banana-3',
+      'atlascloud-undisclosed/google-nano-banana-3',
     ]);
     expect(compat.byField.outputFormat?.supportedRouteIds).toEqual([
       'google-undisclosed/google-nano-banana-3',

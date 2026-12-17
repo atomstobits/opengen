@@ -131,13 +131,13 @@ describe('model card pricing and % off summaries', () => {
       modelId: 'google/nano-banana-2.1',
       resolution: '1K',
       unit: 'image',
-      usdMicros: 33_600,
+      usdMicros: 17_500,
       approximate: false,
     });
     expect(nanoBanana.savings).toMatchObject({
       modelId: 'google/nano-banana-2.1',
-      maxPercentOff: 16,
-      label: 'Up to 16% off',
+      maxPercentOff: 63,
+      label: 'Up to 63% off',
     });
 
     const h3Models = getSeries('minimax/h3')!.modelIds.map((id) => getModel(id)!);
@@ -149,13 +149,13 @@ describe('model card pricing and % off summaries', () => {
       usdMicros: 10_000,
       approximate: false,
     });
-    // Savings come from same-variant route comparison (50% on H3 Lite/Highspeed),
+    // Savings come from same-variant route comparison (76% on MiniMax H3),
     // never cross-variant comparisons against Pika H3 Flex.
     expect(h3.savings).toMatchObject({
-      maxPercentOff: 50,
-      label: 'Up to 50% off',
+      maxPercentOff: 76,
+      label: 'Up to 76% off',
     });
-    expect(['minimax/h3-lite', 'minimax/h3-highspeed']).toContain(h3.savings?.modelId);
+    expect(h3.savings?.modelId).toBe('minimax/h3');
   });
 
   it('updates price and drops % off when filtered to a single regional route', () => {
@@ -462,18 +462,18 @@ describe('model card pricing and % off summaries', () => {
     );
     expect(homeHtml).toContain('≈$0.07');
     expect(homeHtml).toContain('Up to 53% off');
-    expect(homeHtml).toContain('$0.0336');
-    expect(homeHtml).toContain('Up to 16% off');
+    expect(homeHtml).toContain('$0.0175');
+    expect(homeHtml).toContain('Up to 63% off');
     expect(homeHtml).toContain('$0.01');
-    expect(homeHtml).toContain('Up to 50% off');
+    expect(homeHtml).toContain('Up to 76% off');
     expect(homeHtml.match(/data-testid="card-pricing"/g)).toHaveLength(3);
     expect(homeHtml.match(/data-testid="card-savings"/g)).toHaveLength(3);
 
     const klingHtml = renderToStaticMarkup(
       createElement(SeriesCards, { series: [getSeries('kling/kling-4.0')!], compact: true }),
     );
-    expect(klingHtml).toContain('$0.094');
-    expect(klingHtml).not.toContain('data-testid="card-savings"');
+    expect(klingHtml).toContain('$0.06594');
+    expect(klingHtml).toContain('Up to 42% off');
 
     const emptyHtml = renderToStaticMarkup(
       createElement(CardPricing, { summary: { lowest: null, savings: null } }),

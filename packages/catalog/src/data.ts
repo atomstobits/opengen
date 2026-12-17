@@ -9,6 +9,7 @@ import type {
   Source,
 } from '@media-router/contracts';
 import { publishedPricingFor } from './published-pricing';
+import { atlasCloudDeployments, atlasCloudRoutes } from './atlascloud-routes';
 import { groupRoutesByProvider } from './route-order';
 import { unifyRoutes } from './unify-routes';
 
@@ -51,6 +52,7 @@ const providers: Provider[] = [
   { id: 'xai', name: 'xAI', website: 'https://docs.x.ai/' },
   { id: 'bfl', name: 'Black Forest Labs', website: 'https://docs.bfl.ai/' },
   { id: 'elevenlabs', name: 'ElevenLabs', website: 'https://elevenlabs.io/' },
+  { id: 'atlascloud', name: 'Atlas Cloud', website: 'https://www.atlascloud.ai/' },
 ];
 
 // Explicit author/service relationships, including BytePlus and the Qwen parent brand.
@@ -180,6 +182,7 @@ const providerEndpoints: Record<string, { endpoint: string; credential: string }
   xai: { endpoint: 'https://api.x.ai/v1', credential: 'XAI_API_KEY' },
   bfl: { endpoint: 'https://api.bfl.ai/v1', credential: 'BFL_API_KEY' },
   elevenlabs: { endpoint: 'https://api.elevenlabs.io/v1', credential: 'ELEVENLABS_API_KEY' },
+  atlascloud: { endpoint: 'https://api.atlascloud.ai/api/v1', credential: 'ATLASCLOUD_API_KEY' },
   google: {
     endpoint: 'https://generativelanguage.googleapis.com/v1beta',
     credential: 'GEMINI_API_KEY',
@@ -204,6 +207,7 @@ for (const provider of providers.filter((item) => item.id !== 'alibaba')) {
     ),
   });
 }
+deployments.push(...atlasCloudDeployments);
 
 function model(
   id: string,
@@ -5704,8 +5708,12 @@ route(
   },
 );
 
+routes.push(...atlasCloudRoutes);
+
 for (const route of routes) {
-  route.pricingSource = { ...route.pricingSource, checkedAt: pricingAuditDate };
+  if (route.pricingSource.checkedAt < pricingAuditDate) {
+    route.pricingSource = { ...route.pricingSource, checkedAt: pricingAuditDate };
+  }
   const publishedPricing = publishedPricingFor(route);
   if (publishedPricing) route.publishedPricing = publishedPricing;
 }

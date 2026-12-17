@@ -67,7 +67,12 @@ describe('public provider and model-series identity', () => {
             .map((route) => route.deploymentId),
         ),
       ).sort(),
-    ).toEqual(['fal-undisclosed', 'minimax-undisclosed', 'runway-undisclosed']);
+    ).toEqual([
+      'atlascloud-undisclosed',
+      'fal-undisclosed',
+      'minimax-undisclosed',
+      'runway-undisclosed',
+    ]);
     expect(catalog.models.find((model) => model.id === 'pika/h3-flex')?.creator).toBe('Pika');
     for (const id of h3.modelIds)
       expect(catalog.routes.some((route) => route.modelId === id)).toBe(true);

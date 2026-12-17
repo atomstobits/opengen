@@ -38,6 +38,7 @@ import { createPikaAdapter } from './pika.js';
 import { createKlingAdapter } from './kling.js';
 import { createBflAdapter } from './bfl.js';
 import { createElevenLabsAdapter, isElevenLabsTtsModel } from './elevenlabs.js';
+import { createAtlasCloudAdapter } from './atlascloud.js';
 
 export {
   createAlibabaTtsAdapter,
@@ -70,6 +71,7 @@ export {
   createBflAdapter,
   createElevenLabsAdapter,
   isElevenLabsTtsModel,
+  createAtlasCloudAdapter,
 };
 export { openAIImageSize, type StoreProviderImage, type StoreProviderOutput } from './openai.js';
 
@@ -216,5 +218,6 @@ export function createDefaultAdapters(
     createKlingAdapter(options),
     createBflAdapter(options),
     createElevenLabsAdapter(options),
+    createAtlasCloudAdapter(options),
   ];
 }

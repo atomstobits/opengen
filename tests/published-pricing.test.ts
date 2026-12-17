@@ -296,11 +296,11 @@ describe('informational provider tariffs', () => {
     };
     expect(renderFlare(cappedAutoDraft)).toContain('<dt>Maximum spend</dt><dd>$1.25 USD</dd>');
 
-    // At high quality (1:1), all five providers resolve high-tier rates and aggregate cleanly.
+    // At high quality (1:1), all six high-supporting providers resolve high-tier rates (excluding developer tier) and aggregate cleanly.
     const highDraft = initialPlaygroundRequest(flareModel, flareRoutes);
     highDraft.input.quality = 'high';
     const highAutoHtml = renderFlare(highDraft);
-    expect(highAutoHtml).toContain('≈$0.05–$0.128 USD / output image · 1K');
+    expect(highAutoHtml).toContain('≈$0.0342–$0.128 USD / output image · 1K');
     expect(highAutoHtml).toContain('≈$0.11 USD / output image · 1K');
 
     // Selecting Replicate updates dynamically across quality tiers and omits the automatic-routing spend cap row.
@@ -346,7 +346,7 @@ describe('informational provider tariffs', () => {
         error: '',
       }),
     );
-    expect(grokMediumHtml).toContain('$0.06–$0.063 USD / output image · 1K');
+    expect(grokMediumHtml).toContain('$0.021–$0.066 USD / output image · 1K');
     expect(grokMediumHtml).not.toContain('$0.04 USD / output image · 1K');
 
     // Media-reference inputs drop output-only fallback rates and show qualified tariff descriptions instead.

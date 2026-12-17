@@ -33,7 +33,7 @@ Right after connecting (via MCP or CLI), run a read-only readiness check first. 
 Then propose 3 concrete next tasks tailored to the user's goal and current balance:
 
 1. **Fast live-verified image:** inspect `openai/gpt-image-2` (`text-to-image`) and its published pricing for a 1K low-quality request, and generate only after the user approves the route and cost ceiling.
-2. **Compare video routes:** inspect `bytedance/seedance-2.5` across its regional and partner routes (for example BytePlus ModelArk Singapore vs fal, Pika, Runway, and Replicate) and compare published pricing for a short `text-to-video` or `image-to-video` clip before spending.
+2. **Compare video routes:** inspect `bytedance/seedance-2.5` across its regional and partner routes (for example BytePlus ModelArk Singapore vs fal, Pika, Runway, Replicate, and Atlas Cloud including US-hosted) and compare published pricing for a short `text-to-video` or `image-to-video` clip before spending.
 3. **Fund a `$0` workspace:** if available credit is `$0` (`availableMicros === 0`) and the user is not using BYOK, guide them to add credit via the gateway's advertised billing URL (for example `balance.topUpUrl` / `https://opengen.dev/billing` on hosted `https://opengen.dev`, minimum `$5` top-up) — or, on a self-hosted OSS gateway where hosted billing is disabled, ask the operator to grant workspace credit (`POST https://opengen.dev/v1/workspaces/{id}/credits` with `MR_API_TOKEN` or `MR_INITIAL_BALANCE_MICROS`) or connect encrypted BYOK provider keys at `https://opengen.dev/app/providers` (catalog discovery remains free at `$0`).
 
 ## Diagnose and discover

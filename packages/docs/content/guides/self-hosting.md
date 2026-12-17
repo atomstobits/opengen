@@ -15,7 +15,7 @@ agentPrompt: |
   4. Keep web isolated from database, storage HMAC, and provider credentials; grant API and worker only the exact secrets each process needs.
 keywords: [self-host OpenGen, Docker Compose, PostgreSQL 17, S3 R2, OIDC, BYOK]
 schemaType: HowTo
-reviewedAt: 2026-12-04
+reviewedAt: 2026-12-16
 mcpTopic: quickstart
 ---
 
@@ -103,6 +103,7 @@ BYTEPLUS_API_KEY=
 BYTEPLUS_VOICE_AP_SOUTHEAST_1_API_KEY=
 BYTEPLUS_VOICE_EU_WEST_API_KEY=
 ELEVENLABS_API_KEY=
+ATLASCLOUD_API_KEY=
 FAL_KEY=
 FAL_BILLING_KEY=
 GOOGLE_API_KEY=

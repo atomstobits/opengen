@@ -164,7 +164,7 @@ describe('CanonicalControls modern primitives, TTS, media slots, and route badge
     expect(seedreamHtml).not.toContain('Apply exact output size');
     expect(seedreamHtml).toContain('Exact output size');
     expect(seedreamHtml).toContain('1024 × 1024 px · 1.05 MP');
-    expect(seedreamHtml).toContain('1 of 5 routes support prompt expansion');
+    expect(seedreamHtml).toContain('2 of 6 routes support prompt expansion');
 
     const klingHtml = renderToStaticMarkup(
       createElement(CanonicalControls, {
@@ -269,7 +269,7 @@ describe('CanonicalControls modern primitives, TTS, media slots, and route badge
     expect(h3MaxHtml).toContain('>5s<');
     expect(h3MaxHtml).toContain('>10s<');
     expect(h3MaxHtml).toContain('Native audio included');
-    expect(h3MaxHtml).toContain('1 of 2 routes support keyframes');
+    expect(h3MaxHtml).toContain('1 of 3 routes support keyframes');
 
     // Over-limit prompt warning / danger counter on clarity/clarity-upscaler (max 4,000)
     const overPrompt = 'x'.repeat(4005);

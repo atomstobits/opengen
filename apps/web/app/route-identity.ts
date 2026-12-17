@@ -8,6 +8,7 @@ export const regionNames: Record<string, string> = {
   'eu-central-1': 'DE',
   'eu-west': 'EU',
   'us-east-1': 'US',
+  us: 'US',
   'cn-hongkong': 'HK',
   global: 'Global endpoint',
 };

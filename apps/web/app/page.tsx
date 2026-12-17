@@ -42,6 +42,7 @@ const aggregatorProviderChips = [
   { name: 'Replicate', href: '/models' },
   { name: 'Runway', href: '/models' },
   { name: 'Pika', href: '/models' },
+  { name: 'Atlas Cloud', href: '/models' },
 ] as const;
 
 export default function Home() {

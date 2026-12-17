@@ -36,7 +36,7 @@ describe('source-backed catalog', () => {
     expect(getModel('fal/h3-max-turbo')?.id).toBe('fal/h3-max-turbo');
     expect(getModel('pika/h3-flex')?.familyId).toBe('minimax-h3');
     const routes = catalog.routes.filter((route) => route.modelId === max?.id);
-    expect(routes).toHaveLength(3);
+    expect(routes).toHaveLength(4);
     expect(routes).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -63,7 +63,7 @@ describe('source-backed catalog', () => {
       ]),
     );
     expect(catalog.models).toHaveLength(74);
-    expect(catalog.routes).toHaveLength(243);
+    expect(catalog.routes).toHaveLength(310);
   });
   it('resolves Omni Flash as a search alias without creating duplicate live releases', () => {
     expect(searchCatalog('Gemini Omni Flash').map((model) => model.id)).toEqual([
@@ -137,6 +137,7 @@ describe('source-backed catalog', () => {
       'runway-undisclosed/bytedance-seedance-2.5-flash',
       'fal-undisclosed/bytedance-seedance-2.5-flash',
       'pika-undisclosed/bytedance-seedance-2.5-flash',
+      'atlascloud-undisclosed/bytedance-seedance-2.5-flash',
     ]);
     expect(getModelRoutes('minimax/h3-max')[0]?.id).toBe('minimax-undisclosed/minimax-h3-max');
     expect(getModelRoutes('fal/h3-max')[0]?.id).toBe('minimax-undisclosed/minimax-h3-max');
@@ -247,7 +248,7 @@ describe('source-backed catalog', () => {
       const alibabaRoutes = routes.filter((route) => route.adapter === 'alibaba');
       expect(alibabaRoutes).toHaveLength(6);
       expect(new Set(alibabaRoutes.map((route) => route.deploymentId)).size).toBe(6);
-      expect(routes).toHaveLength(10);
+      expect(routes).toHaveLength(11);
       expect(new Set(routes.map((route) => route.deploymentId))).toEqual(
         new Set([
           ...alibabaRoutes.map((route) => route.deploymentId),
@@ -255,6 +256,7 @@ describe('source-backed catalog', () => {
           'pika-undisclosed',
           'replicate-undisclosed',
           'runway-undisclosed',
+          'atlascloud-undisclosed',
         ]),
       );
     }
@@ -467,7 +469,13 @@ describe('regional quote selection', () => {
     const verifiedProviders = new Set(
       liveRoutes.map((route) => deployments.get(route.deploymentId)?.providerId),
     );
-    expect(verifiedProviders).toEqual(new Set(catalog.providers.map((provider) => provider.id)));
+    expect(verifiedProviders).toEqual(
+      new Set(
+        catalog.providers
+          .filter((provider) => provider.id !== 'atlascloud')
+          .map((provider) => provider.id),
+      ),
+    );
     expect(verifiedProviders.size).toBe(13);
 
     const providerCoverage: Array<{
@@ -798,7 +806,7 @@ describe('regional quote selection', () => {
     const result = quote(canonical, options);
     expect(result.modelId).toBe('minimax/h3-max');
     expect(new Set(result.candidates.map((candidate) => candidate.providerId))).toEqual(
-      new Set(['fal', 'minimax', 'runway']),
+      new Set(['fal', 'minimax', 'runway', 'atlascloud']),
     );
     expect(
       result.candidates
