@@ -3570,7 +3570,7 @@ describe.runIf(Boolean(databaseUrl))(
           });
           const upstreamRows = (
             await defaultFeeEngine.pool.query<{ id: string; upstream_cost_micros: string }>(
-              'SELECT id, upstream_cost_micros FROM mr_jobs WHERE id = ANY($1::text[])',
+              'SELECT id, upstream_cost_micros FROM mr_jobs WHERE id = ANY($1::uuid[])',
               [[defAudio.id, defSeedance.id, defImg.id]],
             )
           ).rows;
