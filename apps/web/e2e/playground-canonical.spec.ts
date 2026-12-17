@@ -152,7 +152,7 @@ async function applyJson(page: Page, request: GenerateInput) {
 }
 
 async function exportedRequest(page: Page): Promise<GenerateInput> {
-  const apiTab = page.getByRole('tab', { name: 'API & Agent', exact: true });
+  const apiTab = page.getByRole('tab', { name: 'MCP & API', exact: true });
   const playgroundTab = page.getByRole('tab', { name: 'Playground', exact: true });
   await apiTab.click();
   const codeTabs = page.getByTestId('playground-code-tabs');
@@ -797,7 +797,7 @@ test('members without connections:write can select configured BYOK and pending s
   await widthInput.fill('1024');
   await expect(page.getByRole('button', { name: 'Generate', exact: true })).toBeDisabled();
 
-  await page.getByRole('tab', { name: 'API & Agent', exact: true }).click();
+  await page.getByRole('tab', { name: 'MCP & API', exact: true }).click();
   await expect(page.getByTestId('playground-code-tabs')).toContainText(
     'Apply or discard the structured field edits before continuing.',
   );

@@ -1533,7 +1533,8 @@ export function PlaygroundExample({
   onLoad: (input: GenerateInput['input']) => void;
   onTryStarterPrompt?: (prompt: string, input: GenerateInput['input']) => void;
 }) {
-  const example = getPlaygroundExample(modelId, operation);
+  // Only attach media or a verified example label to its original operation.
+  const example = playgroundExamples[`${modelId}:${operation}`];
   if (!example) return null;
   return (
     <ExampleDisclosure

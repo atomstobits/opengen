@@ -308,7 +308,7 @@ test('provider Try handoff preserves the exact model variant and regional route'
   await expect(page.getByRole('region', { name: 'Wan 3.0 Prime pricing' })).toContainText(
     'Alibaba Cloud · Model Studio · SG',
   );
-  await page.getByRole('tab', { name: 'API & Agent', exact: true }).click();
+  await page.getByRole('tab', { name: 'MCP & API', exact: true }).click();
   await page.getByRole('tab', { name: 'Request JSON', exact: true }).click();
   const requestJson = JSON.parse(
     (await page.getByTestId('playground-code-tabs').locator('pre code').textContent()) ?? '{}',

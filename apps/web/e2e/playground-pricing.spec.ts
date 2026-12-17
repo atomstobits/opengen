@@ -83,14 +83,16 @@ for (const viewport of [
     await expect(page.getByRole('button', { name: /quote/i })).toHaveCount(0);
     if (viewport.name === 'phone') {
       await expect(generate).toBeInViewport();
-      await expect(page.getByRole('link', { name: 'Result', exact: true })).toBeInViewport();
+      await expect(page.getByRole('link', { name: 'Result', exact: true })).toHaveCount(0);
     }
     await expect(pricing).toContainText('$0.10 USD / output second · 720p');
     await expect(pricing).toContainText('Alibaba Cloud · Model Studio · SG');
+    await pricing.locator('summary').first().click();
     await expect(pricing.getByRole('link', { name: 'Price source ↗' })).toHaveAttribute(
       'href',
       /wan3-0-video/,
     );
+    await pricing.locator('summary').first().click();
     await expect(generate).toBeDisabled();
 
     const example = page
@@ -270,6 +272,7 @@ test('published pricing follows the current model provider exception in both dir
   const editor = page.getByRole('textbox', { name: 'Canonical request JSON', exact: true });
   const apply = page.getByRole('button', { name: 'Apply JSON', exact: true });
   const pricing = page.getByRole('region', { name: 'Wan 3.0 pricing' });
+  await pricing.locator('summary').first().click();
   const request: GenerateInput = {
     modelId: wanModelId,
     operation: 'text-to-video',
@@ -367,12 +370,12 @@ for (const viewport of [
   { name: 'desktop', width: 1440, height: 1000 },
   { name: 'phone', width: 390, height: 844 },
 ]) {
-  test(`${viewport.name}: default playground places Prompt above Cost & Readiness with starter chips and honest flagship examples`, async ({
+  test(`${viewport.name}: GPT Image 2 places Prompt above Cost & Readiness with starter chips and honest flagship examples`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
     const gateway = await stubGateway(page);
-    await page.goto('/playground');
+    await page.goto('/playground?model=openai%2Fgpt-image-2');
     await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
     await expectPlaygroundModel(page, imageModelId);
     await expectPlaygroundOperation(page, 'text-to-image');
@@ -471,7 +474,7 @@ test('inline Add-Credit callout appears on $0.00 balance and after 402 insuffici
     }),
   );
 
-  await page.goto('/playground');
+  await page.goto('/playground?model=openai%2Fgpt-image-2');
   const isOss = process.env.OPENGEN_EDITION === 'oss';
   const expectedBillingHref = `/billing?topup=1&returnTo=${encodeURIComponent('/playground?model=openai%2Fgpt-image-2&operation=text-to-image')}`;
   const creditCallout = page.getByTestId('playground-credit-callout');
@@ -559,31 +562,19 @@ test('signed-out sign-in CTA passes returnTo and restores the sanitized draft on
   await expect(page.getByRole('button', { name: 'Generate', exact: true })).toHaveCount(0);
   const signInCta = page.getByTestId('playground-signin-cta');
   await expect(signInCta).toHaveRole('link');
-  await expect(signInCta).toHaveAccessibleName('Sign up / Sign in & Generate');
+  await expect(signInCta).toHaveAccessibleName('Sign up to generate');
   await expect(signInCta).toHaveAttribute('href', expectedLoginHref);
   await expect(signInCta).toHaveAttribute('rel', 'nofollow');
 
   const signInCallout = page.getByTestId('playground-signin-callout');
   await expect(signInCallout).not.toContainText('BYOK');
   if (!isOss) {
-    await expect(signInCallout).toContainText('Pay as you go.');
-    await expect(signInCallout).toContainText('official');
-    await expect(signInCallout).toContainText(/from ≈?\$0\.0044\/image/);
+    await expect(signInCallout).toContainText('No subscription · Pay as you go');
   } else {
     await expect(signInCallout).toContainText('0% markup on official routes');
   }
-  const emptyGuide = page.getByTestId('playground-empty-guide');
-  await expect(emptyGuide).not.toContainText('BYOK');
-  if (!isOss) {
-    await expect(emptyGuide).toContainText(
-      'Cheapest official & aggregator routes · Pay as you go.',
-    );
-  } else {
-    await expect(emptyGuide).toContainText(
-      'Compare official providers & aggregators · 0% OpenGen markup.',
-    );
-  }
-
+  await expect(page.getByTestId('playground-gallery')).toHaveCount(0);
+  await expect(page.locator('.job-empty')).toHaveCount(0);
   await expect(
     page.locator('#playground-account').getByRole('link', { name: 'Sign in or create account' }),
   ).toHaveAttribute('href', expectedLoginHref);
@@ -639,7 +630,7 @@ test('Control+Enter submits when signed in and preserves draft to sign-in when s
   page,
 }) => {
   const gateway = await stubGateway(page);
-  await page.goto('/playground');
+  await page.goto('/playground?model=openai%2Fgpt-image-2');
   await expect(page.getByText('Connected to', { exact: false })).toBeVisible();
   const prompt = page.getByRole('textbox', { name: 'Prompt', exact: true });
   await prompt.fill('Shortcut submission stoneware bowl.');

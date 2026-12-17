@@ -11,6 +11,7 @@ export function PlaygroundApp({
   catalog = defaultCatalog,
   initialModelId,
   initialSample,
+  startWithExample,
   initialRouteId,
   initialOperation,
   initialRegion,
@@ -19,6 +20,7 @@ export function PlaygroundApp({
   catalog?: Catalog;
   initialModelId?: string;
   initialSample?: PlaygroundPromptPrefill;
+  startWithExample?: boolean;
   initialRouteId?: string;
   initialOperation?: Operation;
   initialRegion?: string;
@@ -30,6 +32,7 @@ export function PlaygroundApp({
     catalog.models[0]!;
   const [selection, setSelection] = useState({
     modelId: defaultModel.id,
+    startWithExample: Boolean(startWithExample),
     sample: initialSample,
     routeId: initialRouteId,
     operation: initialOperation,
@@ -51,6 +54,7 @@ export function PlaygroundApp({
         key={model.id}
         catalog={catalog}
         model={model}
+        startWithExample={selection.startWithExample}
         routes={routes}
         initialRouteId={selection.routeId}
         initialSample={selection.sample}
@@ -60,6 +64,7 @@ export function PlaygroundApp({
         onDraftTransferConsumed={() => setTransfer(undefined)}
         onSelectModel={(modelId) => {
           setSelection({
+            startWithExample: false,
             sample: undefined,
             modelId,
             routeId: undefined,
@@ -71,6 +76,7 @@ export function PlaygroundApp({
         onModelDraft={(value) => {
           setTransfer(value);
           setSelection({
+            startWithExample: false,
             sample: undefined,
             modelId: value.draft.modelId,
             operation: value.draft.operation,

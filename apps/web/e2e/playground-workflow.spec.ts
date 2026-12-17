@@ -67,7 +67,7 @@ test('API & Agent tab exports the pinned image-to-video request and updates with
     page.getByRole('spinbutton', { name: 'Maximum spend, USD', exact: true }),
   ).toHaveCount(0);
 
-  await page.getByRole('tab', { name: 'API & Agent', exact: true }).click();
+  await page.getByRole('tab', { name: 'MCP & API', exact: true }).click();
   const codeTabs = page.getByTestId('playground-code-tabs');
   await codeTabs.getByRole('tab', { name: 'Request JSON', exact: true }).click();
   const exported = JSON.parse(await codeTabs.locator('pre code').innerText()) as GenerateInput;
@@ -111,7 +111,7 @@ test('API & Agent tab exports the pinned image-to-video request and updates with
   ).toBeVisible();
   await page.getByRole('spinbutton', { name: 'Maximum spend, USD', exact: true }).fill('0.42');
 
-  await page.getByRole('tab', { name: 'API & Agent', exact: true }).click();
+  await page.getByRole('tab', { name: 'MCP & API', exact: true }).click();
   await codeTabs.getByRole('tab', { name: 'Request JSON', exact: true }).click();
   const updatedJson = await codeTabs.locator('pre code').innerText();
   await codeTabs.getByRole('button', { name: 'Copy request JSON', exact: true }).click();
@@ -132,7 +132,7 @@ test('API & Agent tab exports the pinned image-to-video request and updates with
   await expect(
     page.getByRole('spinbutton', { name: 'Maximum spend, USD', exact: true }),
   ).toHaveCount(0);
-  await page.getByRole('tab', { name: 'API & Agent', exact: true }).click();
+  await page.getByRole('tab', { name: 'MCP & API', exact: true }).click();
   await codeTabs.getByRole('tab', { name: 'Request JSON', exact: true }).click();
   const repinned = JSON.parse(await codeTabs.locator('pre code').innerText()) as GenerateInput;
   expect(repinned.routeId).toBe('alibaba/ap-southeast-1/wan-3.0');
@@ -151,7 +151,7 @@ test('Agent / MCP view carries the selected variant and request without API cred
   await page
     .getByRole('textbox', { name: 'Prompt', exact: true })
     .fill('A paper sailboat on a quiet lake.');
-  await page.getByRole('tab', { name: 'API & Agent', exact: true }).click();
+  await page.getByRole('tab', { name: 'MCP & API', exact: true }).click();
   const codeTabs = page.getByTestId('playground-code-tabs');
   await codeTabs.getByRole('tab', { name: 'Agent / MCP', exact: true }).click();
   await expect(codeTabs.getByRole('link', { name: /Agent guides/ })).toHaveAttribute(
@@ -179,7 +179,7 @@ test('Agent / MCP view carries the selected variant and request without API cred
   });
 
   await selectPlaygroundModel(page, 'openai/gpt-image-2.5-sunburst');
-  await page.getByRole('tab', { name: 'API & Agent', exact: true }).click();
+  await page.getByRole('tab', { name: 'MCP & API', exact: true }).click();
   await codeTabs.getByRole('tab', { name: 'Agent / MCP', exact: true }).click();
   await expect(codeTabs).toContainText('requires a nonempty prompt');
   await expect(codeTabs.getByRole('button', { name: 'Copy agent brief', exact: true })).toHaveCount(
@@ -188,7 +188,7 @@ test('Agent / MCP view carries the selected variant and request without API cred
   await page.getByRole('button', { name: 'Back to Playground', exact: true }).click();
   const nextPrompt = 'A sunlit still life of a paper sailboat.';
   await page.getByRole('textbox', { name: 'Prompt', exact: true }).fill(nextPrompt);
-  await page.getByRole('tab', { name: 'API & Agent', exact: true }).click();
+  await page.getByRole('tab', { name: 'MCP & API', exact: true }).click();
   await codeTabs.getByRole('tab', { name: 'Agent / MCP', exact: true }).click();
   await codeTabs.getByRole('button', { name: 'Copy agent brief', exact: true }).click();
   const nextBrief = (await copiedText(page))!;
@@ -213,7 +213,7 @@ test('phone users can switch between Playground and API & Agent without losing t
   await page.locator('details').filter({ hasText: 'Routing & limits' }).locator('summary').click();
   await page.getByRole('spinbutton', { name: 'Maximum spend, USD', exact: true }).fill('1.25');
 
-  await page.getByRole('tab', { name: 'API & Agent', exact: true }).click();
+  await page.getByRole('tab', { name: 'MCP & API', exact: true }).click();
   const codeTabs = page.getByTestId('playground-code-tabs');
   await codeTabs.getByRole('tab', { name: 'Request JSON', exact: true }).click();
   const requestJson = await codeTabs.locator('pre code').innerText();
@@ -254,7 +254,7 @@ for (const viewport of [
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
     const gateway = await stubGateway(page);
     await gotoPlayground(page, '/playground?model=openai%2Fgpt-image-2');
-    await page.getByRole('tab', { name: 'API & Agent', exact: true }).click();
+    await page.getByRole('tab', { name: 'MCP & API', exact: true }).click();
     const codeTabs = page.getByTestId('playground-code-tabs');
     await expect(codeTabs).toContainText('requires a nonempty prompt');
 
@@ -265,7 +265,7 @@ for (const viewport of [
     const canonical = await page.locator('link[rel="canonical"]').getAttribute('href');
     const publicOrigin = new URL(canonical!).origin;
 
-    await page.getByRole('tab', { name: 'API & Agent', exact: true }).click();
+    await page.getByRole('tab', { name: 'MCP & API', exact: true }).click();
     const curlCode = await codeTabs.locator('pre code').innerText();
     expect(curlCode).toContain(`OPENGEN_API_URL="\${OPENGEN_API_URL:-${publicOrigin}}"`);
     expect(curlCode).toContain('OPENGEN_API_KEY');

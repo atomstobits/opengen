@@ -219,7 +219,7 @@ describe('Live Cost & Savings Pill (catalog-derived only)', () => {
     expect(html).toContain('Unpriced mode — inspect route table');
   });
 
-  it('renders Est. $X.XXXX and Save X% vs. provider pill next to Generate', () => {
+  it('renders estimate and percentage off pill next to Generate', () => {
     const model = catalog.models.find((m) => m.id === 'bytedance/seedream-5.5')!;
     const routes = catalog.routes.filter(
       (route) => route.modelId === model.id && route.status !== 'retired',
@@ -253,8 +253,8 @@ describe('Live Cost & Savings Pill (catalog-derived only)', () => {
         error: '',
       }),
     );
-    expect(html).toContain(`Est. ${formatEstimatedCostUsd(20_000)}`);
-    expect(html).toContain('Save 33% vs. fal');
+    expect(html).toContain('$0.02');
+    expect(html).toContain('33% off');
   });
 
   it('displays Est. $X.XXXX and Save X% immediately on initialPlaygroundRequest without prompt (except TTS)', () => {
@@ -296,8 +296,8 @@ describe('Live Cost & Savings Pill (catalog-derived only)', () => {
         error: '',
       }),
     );
-    expect(html).toContain(`Est. ${formatEstimatedCostUsd(20_000)}`);
-    expect(html).toContain('Save 33% vs. fal');
+    expect(html).toContain('$0.02');
+    expect(html).toContain('33% off');
 
     const tts = catalog.models.find((m) => m.id === 'minimax/speech-02-hd')!;
     const ttsRoutes = catalog.routes.filter(
