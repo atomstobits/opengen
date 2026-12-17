@@ -390,7 +390,7 @@ function routeSupportsField(
     }
     if (
       canonical === 'meta/muse-video-2' &&
-      route.adapter === 'fal' &&
+      (route.adapter === 'fal' || route.adapter === 'pika') &&
       (operation === 'reference-to-video' || operation === 'video-extend') &&
       refs.some((ref) => ref.type === 'video')
     ) {
@@ -613,6 +613,9 @@ function routeSupportsField(
       ) {
         return false;
       }
+    }
+    if (canonical === 'meta/muse-video-2' && route.adapter === 'pika') {
+      if (args.aspectRatio === 'source') return false;
     }
     if (route.adapter === 'runway' && canonical.startsWith('kling/kling-4.0')) {
       if (operation === 'image-to-video') return args.aspectRatio === 'source';

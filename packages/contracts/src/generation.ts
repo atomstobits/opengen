@@ -2577,6 +2577,26 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
             'Official Meta Muse Video 2 supports source aspect-ratio preservation only with a single input video; pass an explicit aspectRatio when combining extra video references.',
         });
       }
+    } else if (route.adapter === 'pika') {
+      if (args.aspectRatio === 'source') {
+        issues.push({
+          code: 'unsupported_argument',
+          field: 'input.aspectRatio',
+          message:
+            'Pika Muse Video 2 requires an explicit aspectRatio (16:9, 9:16, 4:3, 3:4, 1:1, or 21:9); source aspect-ratio matching is not supported on Pika.',
+        });
+      }
+      if (
+        (request.operation === 'reference-to-video' || request.operation === 'video-extend') &&
+        videoRefs.length > 0
+      ) {
+        issues.push({
+          code: 'unsupported_reference_type',
+          field: 'input.references',
+          message:
+            'Pika Muse Video 2 reference-to-video and video-extension accept image and audio references only; use video-edit (video-to-video) or the official Meta route for video references.',
+        });
+      }
     }
   }
   if (request.operation === 'text-to-speech' && typeof args.prompt === 'string') {

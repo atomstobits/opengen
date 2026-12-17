@@ -5834,6 +5834,58 @@ for (const [operation, suffix] of [
   });
 }
 
+// Documented and executable Pika API Muse Video 2 routes across all five endpoints.
+const pikaMuseVideoCheckedAt = '2026-12-17';
+for (const [operation, suffix] of [
+  ['text-to-video', 'text-to-video'],
+  ['image-to-video', 'image-to-video'],
+  ['reference-to-video', 'reference-to-video'],
+  ['video-edit', 'video-to-video'],
+  ['video-extend', 'video-extension'],
+] as const) {
+  const upstream = `meta/muse-video-2.0/${suffix}`;
+  const priced =
+    operation === 'text-to-video' ||
+    operation === 'image-to-video' ||
+    operation === 'reference-to-video';
+  routes.push({
+    id: `pika-undisclosed/${upstream}`,
+    modelId: 'meta/muse-video-2',
+    deploymentId: 'pika-undisclosed',
+    upstreamModelId: upstream,
+    providerModelName: 'Muse Video 2',
+    operations: [operation],
+    resolutions: ['720p'],
+    durations: durations(4, 30),
+    fidelity: 'unknown',
+    adapter: 'pika',
+    status: 'documented',
+    rates: priced
+      ? [
+          {
+            operation,
+            resolution: '720p',
+            unit: 'output-second' as const,
+            usdMicros: 88_000,
+            note: 'Published Pika Muse Video 2 output-second list tariff ($0.088/sec at 720p; native audio, input frame, reference images, and reference audio unbilled). Only successful runs are charged.',
+          },
+        ]
+      : [],
+    pricingSource: source(
+      `https://dev.pika.art/models/${upstream}/pricing`,
+      priced
+        ? 'Published Pika Muse Video 2 list tariff: $0.088/sec generated video at 720p (4–30s); native audio, reference images, and reference audio incur no extra charge.'
+        : 'Published Pika Muse Video 2 video-to-video / video-extension list tariff: $0.088/sec of input video processed (up to 30s total) plus $0.088/sec of output video generated at 720p, quoted with conservative managed reservations and settled against authoritative Pika billing.charge_micro_usd.',
+      pikaMuseVideoCheckedAt,
+    ),
+    source: source(
+      `https://dev.pika.art/models/${upstream}/api`,
+      'Explicit Pika Muse Video 2 API schema checked (720p 4–30s, explicit aspect_ratio 16:9/9:16/4:3/3:4/1:1/21:9, up to 20 reference images and 5 audio clips; video_urls 1–5 on video-to-video, video_url on video-extension); not live-verified.',
+      pikaMuseVideoCheckedAt,
+    ),
+  });
+}
+
 for (const route of routes) {
   if (route.pricingSource.checkedAt < pricingAuditDate) {
     route.pricingSource = { ...route.pricingSource, checkedAt: pricingAuditDate };
