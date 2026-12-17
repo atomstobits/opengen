@@ -1777,6 +1777,48 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
       unitRateMicros: 13_600,
       amountMicros: 13_600,
     });
+    // Exhaustive invariant: every opaque Atlas Cloud route x operation (all 60 non-Seedance-2.x routes,
+    // including token-billed GPT Image 2/2.5/2.6 and hybrid MiniMax H3 Image/Highspeed) produces a
+    // valid fee-bearing opaquePublishedTariffQuote <= reservationMicros when media is measured.
+    const measuredMedia = {
+      sourceVideoDurationSeconds: 5,
+      sourceVideoDimensions: { width: 1280, height: 720 },
+      referenceVideoDurationsSeconds: [5],
+      elementVideoDurationsSeconds: [5],
+      deliveredOutputDurationSeconds: 5,
+      deliveredOutputVideoDimensions: { width: 1280, height: 720 },
+      deliveredOutputCount: 1,
+    };
+    for (const route of catalog.routes.filter((r) => r.adapter === 'atlascloud')) {
+      if (!isOpaqueBillingRoute(route)) continue;
+      for (const operation of route.operations) {
+        const req: GenerateInput = {
+          modelId: route.modelId,
+          operation,
+          routeId: route.id,
+          routing: { fallback: false },
+          billing: 'managed',
+          input: minimalInputFor(route, operation),
+        };
+        const plan = planGeneration(req, {
+          executableRouteIds: [route.id],
+          inputMedia: measuredMedia,
+        });
+        expect(plan.reservationMicros, `${route.id} ${operation} reservation`).toBeTypeOf('number');
+        const tariff = opaquePublishedTariffQuote(route, req, { inputMedia: measuredMedia });
+        expect(tariff, `${route.id} ${operation} opaque tariff`).not.toBeNull();
+        expect(Number.isSafeInteger(tariff!.unitRateMicros) && tariff!.unitRateMicros >= 0).toBe(
+          true,
+        );
+        expect(Number.isSafeInteger(tariff!.quantity) && tariff!.quantity >= 1).toBe(true);
+        if (tariff!.unit !== 'character-1k') {
+          expect(BigInt(tariff!.unitRateMicros) * BigInt(tariff!.quantity)).toBe(
+            BigInt(tariff!.amountMicros),
+          );
+        }
+        expect(tariff!.amountMicros).toBeLessThanOrEqual(plan.reservationMicros!);
+      }
+    }
 
     // 1d. WAV duration probe fails closed on truncated RIFF sizes and incomplete trailing chunk headers
     const validWav = Buffer.alloc(44 + 16_000);
@@ -2338,19 +2380,20 @@ describe.runIf(Boolean(databaseUrl))(
               plan: {
                 ...plan,
                 reservationMicros: grossMicros,
-                candidates: plan.candidates.map((c) =>
-                  c.estimatedCostMicros === null
+                candidates: plan.candidates.map((c) => {
+                  const base =
+                    plan.candidateReservationMicros?.[c.routeId] ?? c.estimatedCostMicros;
+                  return base === null
                     ? c
                     : {
                         ...c,
                         billing: {
-                          providerEstimateMicros: c.estimatedCostMicros,
-                          nominalFeeEstimateMicros: feeOf(c.estimatedCostMicros),
-                          customerEstimateMicros:
-                            c.estimatedCostMicros + feeOf(c.estimatedCostMicros),
+                          providerEstimateMicros: base,
+                          nominalFeeEstimateMicros: feeOf(base),
+                          customerEstimateMicros: base + feeOf(base),
                         },
-                      },
-                ),
+                      };
+                }),
               },
               snapshot: {
                 policy: { id: policyId, version: policyVersion },
@@ -2444,6 +2487,12 @@ describe.runIf(Boolean(databaseUrl))(
                     if (body.model === 'google/nano-banana-3/edit') {
                       return jsonResponse({ code: 200, data: { id: 'ac-fee-nb3-edit-1' } });
                     }
+                    if (body.model === 'openai/gpt-image-2.5-sunburst/text-to-image') {
+                      return jsonResponse({ code: 200, data: { id: 'ac-fee-gpt25-1' } });
+                    }
+                    if (body.model === 'minimax/h3-image/text-to-image') {
+                      return jsonResponse({ code: 200, data: { id: 'ac-fee-mm-img-1' } });
+                    }
                     return jsonResponse({ code: 200, data: { id: 'ac-fee-audio-1' } });
                   }
                   if (url.endsWith('/prediction/ac-fee-nb3-edit-1')) {
@@ -2453,6 +2502,26 @@ describe.runIf(Boolean(databaseUrl))(
                         id: 'ac-fee-nb3-edit-1',
                         status: 'completed',
                         outputs: ['https://cdn.atlascloud.ai/nb3-edit.png'],
+                      },
+                    });
+                  }
+                  if (url.endsWith('/prediction/ac-fee-gpt25-1')) {
+                    return jsonResponse({
+                      code: 200,
+                      data: {
+                        id: 'ac-fee-gpt25-1',
+                        status: 'completed',
+                        outputs: ['https://cdn.atlascloud.ai/gpt25.png'],
+                      },
+                    });
+                  }
+                  if (url.endsWith('/prediction/ac-fee-mm-img-1')) {
+                    return jsonResponse({
+                      code: 200,
+                      data: {
+                        id: 'ac-fee-mm-img-1',
+                        status: 'completed',
+                        outputs: ['https://cdn.atlascloud.ai/mm-img.png'],
                       },
                     });
                   }
@@ -2541,8 +2610,71 @@ describe.runIf(Boolean(databaseUrl))(
             providerCostMicros: 13_600,
             collectedFeeMicros: 680,
           });
+
+          // Token-priced GPT Image 2.5 Sunburst and hybrid MiniMax H3 Image also auto-settle
+          // under fee-bearing policies and release unused reservation headroom.
+          const gpt25FeeJob = await feeEngine.submit({
+            workspaceId: feeWs,
+            idempotencyKey: `ac-fee-gpt25-${randomUUID()}`,
+            input: {
+              modelId: 'openai/gpt-image-2.5-sunburst',
+              operation: 'text-to-image',
+              routeId: 'atlascloud-undisclosed/openai-gpt-image-2.5-sunburst',
+              routing: { fallback: false },
+              billing: 'managed',
+              feeAcceptance: { policyId, policyVersion },
+              input: {
+                prompt: 'Minimal ceramic teacup on linen',
+                resolution: '1K',
+                quality: 'medium',
+                outputFormat: 'png',
+              },
+            },
+          });
+          const settledGpt25Fee = await workUntilJob(
+            feeEngine,
+            feeWs,
+            gpt25FeeJob.id,
+            (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+          );
+          expect(settledGpt25Fee.settledMicros).toBeGreaterThan(0);
+          expect(settledGpt25Fee.settledMicros).toBeLessThan(gpt25FeeJob.reservedMicros!);
+          expect(settledGpt25Fee.billing?.costStatus).toBe('published-tariff');
+
+          const mmImgFeeJob = await feeEngine.submit({
+            workspaceId: feeWs,
+            idempotencyKey: `ac-fee-mm-img-${randomUUID()}`,
+            input: {
+              modelId: 'minimax/h3-image',
+              operation: 'text-to-image',
+              routeId: 'atlascloud-undisclosed/minimax-h3-image',
+              routing: { fallback: false },
+              billing: 'managed',
+              feeAcceptance: { policyId, policyVersion },
+              input: {
+                prompt: 'Sunlit mountain cabin in winter',
+                resolution: '1K',
+                outputFormat: 'png',
+              },
+            },
+          });
+          const settledMmImgFee = await workUntilJob(
+            feeEngine,
+            feeWs,
+            mmImgFeeJob.id,
+            (j) => j.status === 'succeeded' && j.deliveryStatus === 'available',
+          );
+          expect(settledMmImgFee.settledMicros).toBeGreaterThan(0);
+          expect(settledMmImgFee.settledMicros).toBeLessThanOrEqual(mmImgFeeJob.reservedMicros!);
+          expect(settledMmImgFee.billing?.costStatus).toBe('published-tariff');
+
           expect(await feeEngine.getBalance(feeWs)).toEqual({
-            availableMicros: 5_000_000 - 34_839 - 14_280,
+            availableMicros:
+              5_000_000 -
+              34_839 -
+              14_280 -
+              settledGpt25Fee.settledMicros! -
+              settledMmImgFee.settledMicros!,
             reservedMicros: 0,
             currency: 'USD',
           });

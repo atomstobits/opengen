@@ -430,10 +430,12 @@ function atlasCompositePublishedTariffQuote(
   if (route.adapter !== 'atlascloud' || !isOpaqueBillingRoute(route)) return null;
   if ((input.billing ?? 'managed') !== 'managed') return null;
   if (route.modelId === 'bytedance/seed-audio-1.5') return null;
-  const composite = boundedManagedRouteQuote(route, input, {
-    ...options,
-    settlementMode: 'settlement',
-  });
+  const composite =
+    boundedTokenEstimate(route, input, options) ??
+    boundedManagedRouteQuote(route, input, {
+      ...options,
+      settlementMode: 'settlement',
+    });
   if (
     !composite ||
     !Number.isSafeInteger(composite.estimatedCostMicros) ||
