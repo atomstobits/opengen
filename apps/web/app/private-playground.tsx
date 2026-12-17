@@ -1689,7 +1689,16 @@ export function Playground({
     });
   }
 
+  const [blockedOperationChange, setBlockedOperationChange] = useState(false);
+  useEffect(() => {
+    if (!jsonDirty && controlsValid) setBlockedOperationChange(false);
+  }, [jsonDirty, controlsValid]);
   const handleOperationChange = (operation: Operation) => {
+    // Both the operation picker and asset shortcuts replace the current editor.
+    if (jsonDirty || !controlsValid) {
+      setBlockedOperationChange(true);
+      return;
+    }
     const { routeId, ...rest } = draft;
     const { endpointRegions, ...routing } = rest.routing ?? {};
     const available = routes.filter((route) => route.operations.includes(operation));
@@ -1937,11 +1946,11 @@ export function Playground({
         {ideasOpen && (
           <PromptDialog items={ideas} close={() => setIdeasOpen(false)} apply={applyPrompt} />
         )}
-        {!exactExample && (starterPrompts.length > 0 || starterPromptFromExample) && (
+        {(starterPrompts.length > 0 || (!exactExample && starterPromptFromExample)) && (
           <div className={styles.starterBar} role="group" aria-label="Starter prompts">
             <span className={styles.starterLabel}>Try:</span>
             <div className={styles.starterChips}>
-              {starterPromptFromExample && (
+              {!exactExample && starterPromptFromExample && (
                 <button
                   type="button"
                   className={styles.starterChip}
@@ -1972,7 +1981,7 @@ export function Playground({
             </div>
           </div>
         )}
-        {!exactExample && assetShortcuts.length > 0 && (
+        {assetShortcuts.length > 0 && (
           <div className={styles.assetShortcutBar} role="group" aria-label="Add assets">
             <span className={styles.starterLabel}>Add assets:</span>
             <div className={styles.starterChips}>
@@ -2012,6 +2021,13 @@ export function Playground({
         value={draft.operation}
         onChange={handleOperationChange}
       />
+      {blockedOperationChange && (jsonDirty || !controlsValid) && (
+        <p className={styles.incompatibility} role="alert">
+          {jsonDirty
+            ? 'Apply or discard your JSON edits before switching operations.'
+            : 'Apply or discard the structured field edits before switching operations.'}
+        </p>
+      )}
     </div>
   );
   return (

@@ -37,6 +37,24 @@ test('a prompt idea changes only the prompt, with undo and a sign-up return path
   await expect(prompt).toHaveValue('Draft for a ceramics poster');
 });
 
+test('an output preview keeps starter prompts and asset shortcuts usable', async ({ page }) => {
+  await page.goto('/playground');
+  await expect(page.getByTestId('playground-gallery')).toBeVisible();
+  await page
+    .getByRole('group', { name: 'Starter prompts' })
+    .getByRole('button', { name: 'Ceramic studio' })
+    .click();
+  const prompt = page.locator('textarea[name="prompt"]');
+  await expect(prompt).toHaveValue(/stoneware teapot/);
+  await page
+    .getByRole('group', { name: 'Add assets' })
+    .getByRole('button', { name: /Edit/ })
+    .click();
+  await expectPlaygroundOperation(page, 'image-edit');
+  await expect(prompt).toHaveValue(/stoneware teapot/);
+  await expect(page.getByRole('group', { name: 'Add assets' })).toHaveCount(0);
+});
+
 test('operation help is read-only and route savings agree with the estimate', async ({ page }) => {
   const pin = 'byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5-flash';
   await page.goto(
