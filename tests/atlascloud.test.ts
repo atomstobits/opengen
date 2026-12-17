@@ -2183,7 +2183,7 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
   it('sends language: "auto" on xai/grok-tts and restricts voices to universal multilingual presets', async () => {
     const submittedBodies: Record<string, unknown>[] = [];
     const adapter = createAtlasCloudAdapter({
-      env: { ATLASCLOUD_API_KEY: 'test-key' },
+      env: { ATLASCLOUD_API_KEY: 'ac-key' },
       fetch: async (_input, init) => {
         submittedBodies.push(JSON.parse(String(init?.body ?? '{}')));
         return jsonResponse({ code: 200, data: { id: 'pred-xai-tts-1', status: 'processing' } });
@@ -2207,7 +2207,7 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
 
     const customVoiceCtx = makeContext('atlascloud-undisclosed/xai-grok-tts', 'text-to-speech', {
       prompt: 'Custom voice.',
-      voice: '458705c07139',
+      voice: 'custom-voice-de',
     });
     expect(adapter.preflight!(customVoiceCtx)).toMatch(/universal multilingual preset voices/i);
   });
@@ -2215,7 +2215,7 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
   it('re-reads pending charge_status once on managed worker polls and settles authoritative provider-billed-usd', async () => {
     let pollCalls = 0;
     const adapter = createAtlasCloudAdapter({
-      env: { ATLASCLOUD_API_KEY: 'test-key' },
+      env: { ATLASCLOUD_API_KEY: 'ac-key' },
       billingSettleDelayMs: 0,
       fetch: async () => {
         pollCalls += 1;
@@ -2275,7 +2275,7 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
 
     let byokPollCalls = 0;
     const byokAdapter = createAtlasCloudAdapter({
-      env: { ATLASCLOUD_API_KEY: 'test-key' },
+      env: { ATLASCLOUD_API_KEY: 'ac-key' },
       billingSettleDelayMs: 0,
       fetch: async () => {
         byokPollCalls += 1;
@@ -2299,9 +2299,60 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
     expect(byokResult.billedCostMicros).toBeNull();
   });
 
-  it('supports pollBilling, avoids verifiedZeroBill on charged failures, and avoids over-flooring partial image delivery', async () => {
+  it('supports pollBilling, preserves raw supplier cost in costEvidence, avoids verifiedZeroBill on charged failures, and avoids over-flooring partial image delivery', async () => {
+    const imgCtx = makeContext(
+      'atlascloud-undisclosed/bytedance-seedream-5.0-flash',
+      'text-to-image',
+      {
+        prompt: 'Mug',
+        resolution: '2K',
+        aspectRatio: '1:1',
+      },
+    );
+    const imgScope = {
+      attemptId: 'att-img',
+      providerId: 'atlascloud',
+      deploymentId: 'atlascloud-undisclosed',
+      upstreamReference: 'pred-img',
+      workspaceId: 'ws-1',
+      jobId: imgCtx.jobId,
+      routeId: imgCtx.route.id,
+      credentialIdentity: 'managed:atlascloud',
+    };
+
+    // Discounted succeeded charge floors non-fee customer billing at the public tariff (19,800)
+    // while preserving the raw supplier charge (15,000) in supplierCostMicros and costEvidence.
+    const discountedSuccessAdapter = createAtlasCloudAdapter({
+      env: { ATLASCLOUD_API_KEY: 'ac-key' },
+      fetch: async () =>
+        jsonResponse({
+          code: 200,
+          data: {
+            id: 'pred-discounted',
+            status: 'completed',
+            outputs: ['https://cdn.atlascloud.ai/img/mug.jpg'],
+            charge_status: 'charged',
+            price: '0.015',
+          },
+        }),
+    });
+    const discountedRes = await discountedSuccessAdapter.poll({
+      ...imgCtx,
+      upstreamId: 'pred-discounted',
+      costEvidenceScope: { ...imgScope, upstreamReference: 'pred-discounted' },
+    });
+    expect(discountedRes.status).toBe('succeeded');
+    expect(discountedRes.billedCostMicros).toBe(19_800);
+    expect(discountedRes.supplierCostMicros).toBe(15_000);
+    expect(discountedRes.costEvidence?.evidence).toMatchObject({
+      basis: 'provider-billed-usd',
+      currency: 'USD',
+      amountMicros: 15_000,
+    });
+
+    // Charged failure preserves exact raw supplier charge without flooring to succeeded tariff or claiming verifiedZeroBill.
     const failedChargedAdapter = createAtlasCloudAdapter({
-      env: { ATLASCLOUD_API_KEY: 'test-key' },
+      env: { ATLASCLOUD_API_KEY: 'ac-key' },
       fetch: async () =>
         jsonResponse({
           code: 200,
@@ -2314,26 +2365,23 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
           },
         }),
     });
-    const imgCtx = makeContext(
-      'atlascloud-undisclosed/bytedance-seedream-5.0-flash',
-      'text-to-image',
-      {
-        prompt: 'Mug',
-        resolution: '2K',
-        aspectRatio: '1:1',
-      },
-    );
     const failedRes = await failedChargedAdapter.poll({
       ...imgCtx,
       upstreamId: 'pred-fail-charged',
+      costEvidenceScope: { ...imgScope, upstreamReference: 'pred-fail-charged' },
     });
     expect(failedRes.status).toBe('failed');
     expect(failedRes.verifiedZeroBill).toBeUndefined();
-    expect(failedRes.billedCostMicros).toBe(19_800);
-    expect(failedRes.supplierCostMicros).toBe(15_000);
+    expect(failedRes.billedCostMicros).toBe(15_000);
+    expect(failedRes.supplierCostMicros).toBeUndefined();
+    expect(failedRes.costEvidence?.evidence).toMatchObject({
+      basis: 'provider-billed-usd',
+      currency: 'USD',
+      amountMicros: 15_000,
+    });
 
     const partialAdapter = createAtlasCloudAdapter({
-      env: { ATLASCLOUD_API_KEY: 'test-key' },
+      env: { ATLASCLOUD_API_KEY: 'ac-key' },
       fetch: async () =>
         jsonResponse({
           code: 200,
@@ -2363,7 +2411,7 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
     expect(partialRes.billedCostMicros).toBe(31_500);
 
     const pollBillingAdapter = createAtlasCloudAdapter({
-      env: { ATLASCLOUD_API_KEY: 'test-key' },
+      env: { ATLASCLOUD_API_KEY: 'ac-key' },
       fetch: async () =>
         jsonResponse({
           code: 200,

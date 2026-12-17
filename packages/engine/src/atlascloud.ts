@@ -83,11 +83,12 @@ function atlasCloudAuthoritativeCost(
   // let callers fall through to token/published-tariff settlement instead.
   if (options.succeeded && providerChargeMicros <= 0) return null;
 
-  const cost = options.partialDelivery
-    ? { billedCostMicros: providerChargeMicros, supplierCostMicros: providerChargeMicros }
-    : customerTariffFloorMicros(context.route, context.input, providerChargeMicros, {
-        succeeded: options.succeeded,
-      });
+  const cost =
+    !options.succeeded || options.partialDelivery
+      ? { billedCostMicros: providerChargeMicros, supplierCostMicros: providerChargeMicros }
+      : customerTariffFloorMicros(context.route, context.input, providerChargeMicros, {
+          succeeded: options.succeeded,
+        });
   const costEvidence: AdapterCostEvidence | undefined =
     context.costEvidenceScope && cost.billedCostMicros !== null
       ? {
@@ -107,7 +108,9 @@ function atlasCloudAuthoritativeCost(
             }`,
             basis: 'provider-billed-usd' as const,
             currency: 'USD' as const,
-            amountMicros: cost.billedCostMicros,
+            // Preserve the exact raw supplier amount reported by Atlas Cloud in authoritative
+            // billing evidence separately from any non-fee customer tariff floor.
+            amountMicros: providerChargeMicros,
           },
         }
       : undefined;
