@@ -44,9 +44,16 @@ export function collectExamples(catalog: Catalog, extra: readonly GalleryExample
       r.status === 'retired' ? [] : r.operations.map((op) => r.modelId + ':' + op),
     ),
   );
-  return [...extra, ...starterMedia].filter(
-    (item) => item.src && supported.has(item.modelId + ':' + item.operation),
-  );
+  // IDs identify both React cards and deep links. Check the whole collection
+  // before filtering to a single model page so every entry point agrees.
+  const seen = new Set<string>();
+  const entries = [...extra, ...starterMedia];
+  for (const { id } of entries) {
+    if (!id.trim()) throw new Error('Gallery examples require a non-empty ID.');
+    if (seen.has(id)) throw new Error('Duplicate gallery example ID: ' + id);
+    seen.add(id);
+  }
+  return entries.filter((item) => item.src && supported.has(item.modelId + ':' + item.operation));
 }
 
 export function matchingExamples(

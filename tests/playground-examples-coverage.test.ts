@@ -583,6 +583,17 @@ describe('output gallery', () => {
     kind: 'image',
     src: '/playground-examples/billboard-sunset.webp',
   };
+  it('rejects ambiguous IDs within the edition and across starter results', () => {
+    expect(() => collectExamples(catalog, [sample, { ...sample, title: 'Duplicate' }])).toThrow(
+      'Duplicate gallery example ID: one',
+    );
+    const id = 'google/nano-banana-3:text-to-image';
+    expect(() => collectExamples(catalog, [{ ...sample, id }])).toThrow(
+      'Duplicate gallery example ID: ' + id,
+    );
+    expect(() => collectExamples(catalog, [{ ...sample, id: ' ' }])).toThrow('non-empty ID');
+  });
+
   it('keeps distinct media-only results and drops mismatched and absent media', () => {
     const entries = collectExamples(catalog, [
       sample,

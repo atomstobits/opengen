@@ -893,14 +893,21 @@ export function Playground({
                 activeDraft.routeId,
               )
             : null);
+        // A gallery link edits only the prompt. Restore the scoped draft before
+        // applying it, then resolve any explicit route or region below. Complete
+        // presets still start from defaults, as do unrelated or missing drafts.
+        const recovered =
+          !handoff && !prefill?.settings
+            ? readRecovery(sessionStorage, context, 'draft', isPlaygroundDraft)
+            : null;
+        const matching =
+          recovered?.modelId === model.id && recovered.operation === activeDraft.operation
+            ? recovered
+            : null;
+        const base = matching ?? activeDraft;
         const rawSaved =
           handoff ??
-          (prefill
-            ? ({
-                ...activeDraft,
-                input: { ...activeDraft.input, ...prefillInput(prefill) },
-              } as GenerateInput)
-            : readRecovery(sessionStorage, context, 'draft', isPlaygroundDraft));
+          (prefill ? { ...base, input: { ...base.input, ...prefillInput(prefill) } } : matching);
         if (
           rawSaved &&
           rawSaved.modelId === model.id &&
