@@ -3451,6 +3451,21 @@ export class Engine {
         (route.upstreamModelId === 'seedance2_5' || route.upstreamModelId === 'seedance2_5_flash'),
       );
     };
+    const isAtlasInputVideoBilledRoute = (routeId: string) => {
+      const route = this.catalog.routes.find((entry) => entry.id === routeId);
+      if (!route || route.adapter !== 'atlascloud') return false;
+      return (
+        route.modelId === 'kling/kling-4.0' ||
+        route.modelId === 'kling/kling-4.0-flash' ||
+        route.modelId === 'alibaba/happy-wan' ||
+        route.modelId === 'alibaba/happy-wan-prime' ||
+        route.modelId === 'alibaba/wan-3.0' ||
+        route.modelId === 'alibaba/wan-3.0-prime' ||
+        route.modelId === 'minimax/h3' ||
+        route.modelId === 'minimax/h3-max' ||
+        (route.modelId === 'xai/grok-imagine-video' && prepared.operation === 'video-extend')
+      );
+    };
     const hasUnmeasuredInputVideo = frozenPreparation.manifest.some(
       (entry) =>
         entry.type === 'video' &&
@@ -3466,19 +3481,28 @@ export class Engine {
     let admissionExecutableRouteIds = executableRouteIds;
     if (input.billing !== 'byok' && (hasUnmeasuredInputVideo || hasUnmeasuredDraftInputVideo)) {
       const pinnedRouteId = comparisonRouteId ?? prepared.routeId;
+      const isBlockedByUnmeasuredVideo = (routeId: string) =>
+        isRunwaySeedance25Route(routeId) ||
+        (hasUnmeasuredInputVideo && isAtlasInputVideoBilledRoute(routeId));
       admissionExecutableRouteIds = executableRouteIds.filter(
-        (routeId) => !isRunwaySeedance25Route(routeId),
+        (routeId) => !isBlockedByUnmeasuredVideo(routeId),
       );
       if (
-        (pinnedRouteId && isRunwaySeedance25Route(pinnedRouteId)) ||
-        (executableRouteIds.some(isRunwaySeedance25Route) &&
+        (pinnedRouteId && isBlockedByUnmeasuredVideo(pinnedRouteId)) ||
+        (executableRouteIds.some(isBlockedByUnmeasuredVideo) &&
           admissionExecutableRouteIds.length === 0)
       ) {
+        const atlasBlocked =
+          hasUnmeasuredInputVideo &&
+          ((pinnedRouteId && isAtlasInputVideoBilledRoute(pinnedRouteId)) ||
+            (!pinnedRouteId && executableRouteIds.some(isAtlasInputVideoBilledRoute)));
         throw new EngineError(
           'unmeasurable_input_video',
-          hasUnmeasuredDraftInputVideo
+          hasUnmeasuredDraftInputVideo && !atlasBlocked
             ? 'Managed Runway Seedance 2.5 draft finalization requires measured duration metadata for the source draft input videos.'
-            : 'Managed Runway Seedance 2.5 jobs with input videos require standard non-fragmented MP4/WebM containers with readable duration metadata so OpenGen can settle exact input-video charges. Re-mux the video (e.g. ffmpeg -movflags +faststart) or use BYOK.',
+            : atlasBlocked
+              ? 'Managed Atlas Cloud jobs billed by input video duration require standard non-fragmented MP4/WebM containers with readable duration metadata so OpenGen can settle exact input-video charges. Re-mux the video (e.g. ffmpeg -movflags +faststart) or use BYOK.'
+              : 'Managed Runway Seedance 2.5 jobs with input videos require standard non-fragmented MP4/WebM containers with readable duration metadata so OpenGen can settle exact input-video charges. Re-mux the video (e.g. ffmpeg -movflags +faststart) or use BYOK.',
           422,
         );
       }

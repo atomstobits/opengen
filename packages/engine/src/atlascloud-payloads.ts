@@ -3043,13 +3043,63 @@ export function buildAtlasCloudPayload(
   if (route.modelId === 'alibaba/qwen-image-3.0-pro') {
     if (!args.prompt?.trim()) return fail('Atlas Cloud Qwen Image 3.0 Pro requires a prompt.');
     if (count < 1 || count > 4) return fail('Qwen Image 3.0 Pro supports 1–4 images.');
+    const isEdit = op === 'image-edit';
+    const maxEdge = isEdit ? 1440 : 2048;
     let sizeStr: string | undefined;
     if (args.size) {
-      sizeStr = `${args.size.width}*${args.size.height}`;
-    } else if (args.resolution) {
-      const tier = args.resolution.toUpperCase();
+      const { width, height } = args.size;
+      if (width < 512 || height < 512 || width > maxEdge || height > maxEdge) {
+        return fail(
+          `Atlas Cloud Qwen Image 3.0 Pro ${isEdit ? 'edit ' : ''}size must be between 512*512 and ${maxEdge}*${maxEdge}.`,
+        );
+      }
+      sizeStr = `${width}*${height}`;
+    } else {
+      // Always send an explicit size so Atlas Cloud never auto-selects a 2K ($0.075) output
+      // when managed pricing quoted the 1K ($0.04) default tier.
+      const tier = (args.resolution ?? '1K').toUpperCase();
       if (tier !== '1K' && tier !== '2K') return fail('Qwen Image 3.0 Pro supports 1K and 2K.');
-      sizeStr = tier === '2K' ? (op === 'image-edit' ? '1440*1440' : '2048*2048') : '1024*1024';
+      const ratio = args.aspectRatio ?? '1:1';
+      const qwenSizes: Record<string, Record<string, string>> = isEdit
+        ? {
+            '1K': {
+              '1:1': '1024*1024',
+              '4:3': '1024*768',
+              '3:4': '768*1024',
+              '16:9': '1280*720',
+              '9:16': '720*1280',
+            },
+            '2K': {
+              '1:1': '1440*1440',
+              '4:3': '1440*1080',
+              '3:4': '1080*1440',
+              '16:9': '1440*810',
+              '9:16': '810*1440',
+            },
+          }
+        : {
+            '1K': {
+              '1:1': '1024*1024',
+              '4:3': '1024*768',
+              '3:4': '768*1024',
+              '16:9': '1280*720',
+              '9:16': '720*1280',
+            },
+            '2K': {
+              '1:1': '2048*2048',
+              '4:3': '2048*1536',
+              '3:4': '1536*2048',
+              '16:9': '2048*1152',
+              '9:16': '1152*2048',
+            },
+          };
+      const mapped = qwenSizes[tier]?.[ratio];
+      if (!mapped) {
+        return fail(
+          `Atlas Cloud Qwen Image 3.0 Pro does not support aspectRatio "${ratio}" (supported: 1:1, 4:3, 3:4, 16:9, 9:16).`,
+        );
+      }
+      sizeStr = mapped;
     }
     const body: Record<string, unknown> = {
       model: upstream,

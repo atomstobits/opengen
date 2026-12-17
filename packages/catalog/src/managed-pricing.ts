@@ -2908,6 +2908,22 @@ function atlasCloudManagedQuote(
   // 16. Alibaba Qwen Image 3.0 Pro
   if (route.modelId === 'alibaba/qwen-image-3.0-pro') {
     if (input.operation !== 'text-to-image' && input.operation !== 'image-edit') return null;
+    const maxEdge = input.operation === 'image-edit' ? 1440 : 2048;
+    if (args.size) {
+      if (
+        args.size.width < 512 ||
+        args.size.height < 512 ||
+        args.size.width > maxEdge ||
+        args.size.height > maxEdge
+      ) {
+        return null;
+      }
+    } else if (
+      args.aspectRatio &&
+      !['1:1', '4:3', '3:4', '16:9', '9:16'].includes(args.aspectRatio)
+    ) {
+      return null;
+    }
     const tier = sizeToPixelTier(
       args,
       [

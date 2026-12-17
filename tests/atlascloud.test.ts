@@ -1550,6 +1550,57 @@ describe('Atlas Cloud adapter wire serialization, polling, settlement, and error
     expect(wireBodies[2]).toMatchObject({ size: '2048x1152' });
     expect(wireBodies[3]).toMatchObject({ size: '3840x2160' });
 
+    // 1c2. Qwen Image 3.0 Pro preserves aspectRatio across T2I (up to 2048) and Edit (up to 1440), rejecting unsupported ratios/sizes
+    await wireAdapter.submit(
+      makeContext('atlascloud-undisclosed/alibaba-qwen-image-3.0-pro', 'text-to-image', {
+        prompt: 'Wide poster',
+        resolution: '1K',
+        aspectRatio: '16:9',
+      }),
+    );
+    await wireAdapter.submit(
+      makeContext('atlascloud-undisclosed/alibaba-qwen-image-3.0-pro', 'text-to-image', {
+        prompt: 'Wide 2K poster',
+        resolution: '2K',
+        aspectRatio: '16:9',
+      }),
+    );
+    await wireAdapter.submit(
+      makeContext('atlascloud-undisclosed/alibaba-qwen-image-3.0-pro', 'image-edit', {
+        prompt: 'Wide 2K edit',
+        resolution: '2K',
+        aspectRatio: '16:9',
+        references: [{ type: 'image', asset: { url: TEST_IMAGE_URL } }],
+      }),
+    );
+    await wireAdapter.submit(
+      makeContext('atlascloud-undisclosed/alibaba-qwen-image-3.0-pro', 'text-to-image', {
+        prompt: 'Default 1K square',
+      }),
+    );
+    expect(wireBodies[4]).toMatchObject({ size: '1280*720' });
+    expect(wireBodies[5]).toMatchObject({ size: '2048*1152' });
+    expect(wireBodies[6]).toMatchObject({ size: '1440*810' });
+    expect(wireBodies[7]).toMatchObject({ size: '1024*1024' });
+    expect(
+      wireAdapter.preflight!(
+        makeContext('atlascloud-undisclosed/alibaba-qwen-image-3.0-pro', 'text-to-image', {
+          prompt: 'Unsupported ratio',
+          resolution: '1K',
+          aspectRatio: '21:9',
+        }),
+      ),
+    ).toMatch(/aspectRatio/i);
+    expect(
+      wireAdapter.preflight!(
+        makeContext('atlascloud-undisclosed/alibaba-qwen-image-3.0-pro', 'image-edit', {
+          prompt: 'Oversized edit',
+          size: { width: 2048, height: 2048 },
+          references: [{ type: 'image', asset: { url: TEST_IMAGE_URL } }],
+        }),
+      ),
+    ).toMatch(/1440\*1440/);
+
     // 1d. WAV duration probe fails closed on truncated RIFF sizes and incomplete trailing chunk headers
     const validWav = Buffer.alloc(44 + 16_000);
     validWav.write('RIFF', 0, 'ascii');
@@ -1993,6 +2044,94 @@ describe.runIf(Boolean(databaseUrl))(
           expect(settledSeq.deliveryStatus).toBe('partial');
           expect(settledSeq.outputs).toHaveLength(1);
           expect(settledSeq.settledMicros).toBe(31_500);
+          expect(await seedAudioEngine.getBalance(audioWs)).toEqual({
+            availableMicros: 5_000_000 - 32_000 - 31_500,
+            reservedMicros: 0,
+            currency: 'USD',
+          });
+
+          // 7. Managed Atlas Cloud input-video-billed routes reject unmeasurable fragmented MP4 at admission (422)
+          //    before spending paid funds or holding workspace balance (both pinned and unpinned when Atlas is sole route).
+          const mp4Box = (type: string, payload: Buffer) => {
+            const header = Buffer.alloc(8);
+            header.writeUInt32BE(8 + payload.length, 0);
+            header.write(type, 4, 4, 'ascii');
+            return Buffer.concat([header, payload]);
+          };
+          const fragmentedMp4 = Buffer.concat([
+            mp4Box('ftyp', Buffer.from('isom\x00\x00\x02\x00isom')),
+            mp4Box(
+              'moov',
+              Buffer.concat([
+                mp4Box(
+                  'trak',
+                  Buffer.concat([
+                    mp4Box(
+                      'tkhd',
+                      (() => {
+                        const b = Buffer.alloc(84);
+                        b.writeUInt32BE(1280 << 16, 76);
+                        b.writeUInt32BE(720 << 16, 80);
+                        return b;
+                      })(),
+                    ),
+                    mp4Box(
+                      'mdia',
+                      mp4Box(
+                        'hdlr',
+                        (() => {
+                          const b = Buffer.alloc(16);
+                          b.write('vide', 8, 4, 'ascii');
+                          return b;
+                        })(),
+                      ),
+                    ),
+                  ]),
+                ),
+                mp4Box('mvex', Buffer.alloc(8)),
+              ]),
+            ),
+            mp4Box('mdat', Buffer.from([1, 2, 3, 4])),
+          ]);
+          const unmeasuredUpload = await seedAudioEngine.ownedAssets!.uploadDirect(
+            audioWs,
+            fragmentedMp4,
+            { mediaType: 'video/mp4' },
+          );
+          await expect(
+            seedAudioEngine.submit({
+              workspaceId: audioWs,
+              idempotencyKey: `ac-unmeasured-pinned-${randomUUID()}`,
+              input: {
+                modelId: 'xai/grok-imagine-video',
+                operation: 'video-extend',
+                routeId: 'atlascloud-undisclosed/xai-grok-imagine-video',
+                routing: { fallback: false },
+                billing: 'managed',
+                input: {
+                  prompt: 'Extend fragmented clip',
+                  duration: 5,
+                  sourceVideo: { assetKey: unmeasuredUpload.assetKey },
+                },
+              },
+            }),
+          ).rejects.toMatchObject({ code: 'unmeasurable_input_video', statusCode: 422 });
+          await expect(
+            seedAudioEngine.submit({
+              workspaceId: audioWs,
+              idempotencyKey: `ac-unmeasured-unpinned-${randomUUID()}`,
+              input: {
+                modelId: 'kling/kling-4.0',
+                operation: 'video-edit',
+                billing: 'managed',
+                input: {
+                  prompt: 'Edit fragmented clip',
+                  resolution: '720p',
+                  sourceVideo: { assetKey: unmeasuredUpload.assetKey },
+                },
+              },
+            }),
+          ).rejects.toMatchObject({ code: 'unmeasurable_input_video', statusCode: 422 });
           expect(await seedAudioEngine.getBalance(audioWs)).toEqual({
             availableMicros: 5_000_000 - 32_000 - 31_500,
             reservedMicros: 0,
