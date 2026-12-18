@@ -80,7 +80,9 @@ describe('in-app browser / WebView login detection and enhancement', () => {
 
     expect(enhanced.html).toContain('data-testid="webview-auth-banner"');
     expect(enhanced.html).toContain('Open in Chrome for 1-tap Google');
-    expect(enhanced.html).toContain('intent://opengen.dev/auth/login?returnTo=%2Fplayground#Intent;');
+    expect(enhanced.html).toContain(
+      'intent://opengen.dev/auth/login?returnTo=%2Fplayground#Intent;',
+    );
     expect(enhanced.html).toContain('wv-google-dim');
 
     const styleMatch = enhanced.html.match(/<style>([\s\S]*?)<\/style>/);
@@ -113,6 +115,16 @@ describe('in-app browser / WebView login detection and enhancement', () => {
     });
     expect(untouched.html).toBe(html);
     expect(untouched.csp).toBe(strictNonceCsp);
+
+    const defaultSrcHashCsp = `default-src 'sha256-${baseHash}';`;
+    const untouchedFallback = enhanceLoginHtmlForWebView({
+      html,
+      csp: defaultSrcHashCsp,
+      kind: 'android-webview',
+      pageUrl: new URL('https://opengen.dev/auth/login'),
+    });
+    expect(untouchedFallback.html).toBe(html);
+    expect(untouchedFallback.csp).toBe(defaultSrcHashCsp);
   });
 
   it('GET /auth/login preserves Set-Cookie, uses canonical siteOrigin(), and passes through desktop requests unchanged', async () => {

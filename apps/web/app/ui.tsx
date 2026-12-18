@@ -1226,52 +1226,6 @@ export function HomeHero({
           </span>{' '}
           <span>Free to start, no subscription.</span>
         </p>
-        <section className="hero-agent-setup" aria-labelledby="hero-agent-title">
-          <div className="hero-agent-heading">
-            <h2 id="hero-agent-title">Give this to your agent</h2>
-            <div className="hero-agent-icons">
-              {heroAgentGuides.map(({ slug, name }) => (
-                <a
-                  key={slug}
-                  href={`/docs/clients/${slug}`}
-                  aria-label={`${name} setup guide`}
-                  title={name}
-                >
-                  <AgentIcon slug={slug} size={18} />
-                </a>
-              ))}
-            </div>
-          </div>
-          <div className="hero-agent-command">
-            <span aria-hidden="true">$</span>
-            <code>{setupPrompt}</code>
-            <CopyButton text={setupPrompt} />
-          </div>
-          <div className="hero-mobile-desktop-bridge">
-            <span>On your phone?</span>
-            <button
-              type="button"
-              className="hero-desktop-bridge-btn"
-              onClick={() => void handleSendMcpToDesktop()}
-            >
-              <Icon name="external" size={14} />
-              <span>
-                {desktopBridgeStatus === 'shared'
-                  ? 'Shared to desktop'
-                  : desktopBridgeStatus === 'copied'
-                    ? 'Copied · Opening email'
-                    : 'Send MCP setup to desktop'}
-              </span>
-            </button>
-          </div>
-        </section>
-        <div className="hero-setup-links">
-          <a href="/docs/mcp">MCP setup</a>
-          <a href="/docs/quickstart">API docs</a>
-          <a href="#compare">
-            Compare prices <span aria-hidden="true">↓</span>
-          </a>
-        </div>
         <div className="hero-mobile-cta" data-testid="hero-mobile-cta">
           <a className="button button-dark hero-mobile-try-cta" href="/playground">
             <span>
@@ -1306,6 +1260,52 @@ export function HomeHero({
                 : 'Free to start · Pay as you go, no subscription'}
             </p>
           )}
+        </div>
+        <section className="hero-agent-setup" aria-labelledby="hero-agent-title">
+          <div className="hero-agent-heading">
+            <h2 id="hero-agent-title">Give this to your agent</h2>
+            <div className="hero-agent-icons">
+              {heroAgentGuides.map(({ slug, name }) => (
+                <a
+                  key={slug}
+                  href={`/docs/clients/${slug}`}
+                  aria-label={`${name} setup guide`}
+                  title={name}
+                >
+                  <AgentIcon slug={slug} size={18} />
+                </a>
+              ))}
+            </div>
+          </div>
+          <div className="hero-agent-command">
+            <span aria-hidden="true">$</span>
+            <code>{setupPrompt}</code>
+            <CopyButton text={setupPrompt} />
+          </div>
+          <div className="hero-mobile-desktop-bridge">
+            <span>On your phone?</span>
+            <button
+              type="button"
+              className="hero-desktop-bridge-btn"
+              onClick={() => void handleSendMcpToDesktop()}
+            >
+              <Icon name="external" size={14} />
+              <span aria-live="polite">
+                {desktopBridgeStatus === 'shared'
+                  ? 'Shared to desktop'
+                  : desktopBridgeStatus === 'copied'
+                    ? 'Copied · Opening email'
+                    : 'Send MCP setup to desktop'}
+              </span>
+            </button>
+          </div>
+        </section>
+        <div className="hero-setup-links">
+          <a href="/docs/mcp">MCP setup</a>
+          <a href="/docs/quickstart">API docs</a>
+          <a href="#compare">
+            Compare prices <span aria-hidden="true">↓</span>
+          </a>
         </div>
         <div className="hero-cta-row">
           {showSignupIngress && (

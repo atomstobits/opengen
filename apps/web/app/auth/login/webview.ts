@@ -99,11 +99,12 @@ export function enhanceLoginHtmlForWebView(params: {
     return { html, csp };
   }
 
-  // Only mutate the inline stylesheet if CSP is absent, allows unsafe-inline, or uses a style-src
-  // SHA-256 hash we can deterministically recompute.
+  // Only mutate the inline stylesheet if CSP is absent, explicitly allows style-src unsafe-inline,
+  // or declares a style-src SHA-256 hash that we can deterministically recompute. Policies relying
+  // on default-src fallback without style-src are left untouched.
   const hasHashStyleCsp = Boolean(csp && STYLE_SHA256_RE.test(csp));
   const hasUnsafeInlineStyleCsp = Boolean(csp && /style-src[^;]*'unsafe-inline'/.test(csp));
-  if (csp && /\bstyle-src\b/i.test(csp) && !hasHashStyleCsp && !hasUnsafeInlineStyleCsp) {
+  if (csp && !hasHashStyleCsp && !hasUnsafeInlineStyleCsp) {
     return { html, csp };
   }
 
