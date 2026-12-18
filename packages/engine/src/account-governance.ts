@@ -99,7 +99,7 @@ export class AccountGovernanceStore {
   async revokeKey(actor: GovernancePrincipal, id: string) {
     return this.transaction(actor, async (client, current) => {
       const result = await client.query(
-        'UPDATE mr_api_keys SET revoked_at=coalesce(revoked_at,clock_timestamp()) WHERE workspace_id=$1 AND id=$2 RETURNING id',
+        "UPDATE mr_api_keys SET revoked_at=coalesce(revoked_at,clock_timestamp()) WHERE workspace_id=$1 AND id=$2 AND key_kind='api' RETURNING id",
         [current.workspaceId, id],
       );
       if (result.rowCount) {

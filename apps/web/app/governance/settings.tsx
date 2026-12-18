@@ -1,7 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiResponseError, readApiJson } from '../dashboard/api-response';
+import {
+  ApiResponseError,
+  readApiJson,
+  requiresBrowserSessionRevalidation,
+} from '../dashboard/api-response';
+import { notifyBrowserSessionChanged } from '../gateway-access';
 import { KeyGovernanceEditor, type GovernanceContext, type GovernanceKey } from './key-editor';
 import { PolicyGovernanceEditor, type GovernancePolicy } from './policy-editor';
 import styles from './governance.module.css';
@@ -129,7 +134,14 @@ function Settings({ context }: { context: GovernanceContext }) {
         const value = await readApiJson<T>(
           response,
           'Governance request was not confirmed. Refresh the current workspace before another action.',
-          { signal: controller.signal },
+          {
+            signal: controller.signal,
+            onError: ({ status, code }) => {
+              if (active.current && requiresBrowserSessionRevalidation({ status, code })) {
+                notifyBrowserSessionChanged();
+              }
+            },
+          },
         );
         if (!active.current) throw new DOMException('Workspace changed.', 'AbortError');
         return value;

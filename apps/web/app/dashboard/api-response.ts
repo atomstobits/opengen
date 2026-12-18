@@ -51,6 +51,18 @@ export interface ReadApiJsonOptions {
   onError?: (info: { status: number; code?: string; body: unknown }) => void;
 }
 
+/**
+ * Returns true when an authenticated browser request fails because the session is
+ * no longer valid (`401`) or its workspace authority changed (`409 browser_authority_changed`),
+ * requiring immediate session revalidation.
+ */
+export function requiresBrowserSessionRevalidation(info: {
+  status: number;
+  code?: string;
+}): boolean {
+  return info.status === 401 || (info.status === 409 && info.code === 'browser_authority_changed');
+}
+
 async function readJsonBody(
   response: Response,
   signal?: AbortSignal,

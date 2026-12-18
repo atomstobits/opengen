@@ -2350,3 +2350,128 @@ test('cold /app/activity load preserves account-layout, avoids signed-out flash,
     expect(cls).toBeLessThan(0.05);
   }
 });
+
+test('revoking an API key on /app/keys revalidates immediately on 401 without stranding the user', async ({
+  page,
+}) => {
+  const membershipId = '00000000-0000-4000-8000-000000000301';
+  const workspaceId = 'studio-a';
+  const recoveryScope = createHash('sha256')
+    .update(JSON.stringify([workspaceId, membershipId, [...adminScopes].sort()]))
+    .digest('hex');
+
+  for (const scenario of ['reload-401-after-self-revoke', 'direct-delete-401'] as const) {
+    let authenticated = true;
+    let sessionChecks = 0;
+    let deleteCalls = 0;
+    const keyId =
+      scenario === 'reload-401-after-self-revoke'
+        ? '00000000-0000-4000-8000-000000000511'
+        : '00000000-0000-4000-8000-000000000512';
+
+    await page.unroute('**/api/**');
+    await page.route('**/api/**', async (route) => {
+      const url = new URL(route.request().url());
+      const reqPath = url.pathname;
+      const method = route.request().method();
+
+      if (reqPath === '/api/session') {
+        sessionChecks += 1;
+        await route.fulfill({
+          json: authenticated
+            ? {
+                authenticated: true,
+                workspaceId,
+                membershipId,
+                recoveryScope,
+                scopes: adminScopes,
+                oidcEnabled: true,
+                canSwitchWorkspace: false,
+                role: 'admin',
+                profile: { email: 'creator@example.com', handle: 'creator' },
+              }
+            : { authenticated: false, oidcEnabled: true },
+        });
+        return;
+      }
+      if (reqPath === `/api/keys/${keyId}` && method === 'DELETE') {
+        deleteCalls += 1;
+        if (scenario === 'reload-401-after-self-revoke') {
+          authenticated = false;
+          await route.fulfill({ json: { revoked: true } });
+        } else {
+          await route.fulfill({ status: 401, json: { error: 'Sign-in required.' } });
+        }
+        return;
+      }
+      if (!authenticated) {
+        await route.fulfill({ status: 401, json: { error: 'Sign-in required.' } });
+        return;
+      }
+      if (reqPath === '/api/keys') {
+        await route.fulfill({
+          json: {
+            data: [
+              {
+                id: keyId,
+                name: 'CLI Key',
+                scopes: ['read', 'generate'],
+                policy_id: null,
+                expires_at: null,
+                revoked_at: null,
+                created_at: '2026-12-17T02:10:00Z',
+              },
+            ],
+          },
+        });
+        return;
+      }
+      if (reqPath === '/api/governance/keys') {
+        await route.fulfill({
+          json: {
+            data: [
+              {
+                id: keyId,
+                name: 'CLI Key',
+                scopes: ['read', 'generate'],
+                policyId: null,
+                expiresAt: null,
+                revokedAt: null,
+                createdAt: '2026-12-17T02:10:00Z',
+                secretVersion: 1,
+                rotatedAt: null,
+                monthlyCapMicros: null,
+                coverageStartedAt: '2026-12-17T02:10:00Z',
+                admissionMonth: '2026-12-01',
+                grossDebitMicros: 0,
+                heldMicros: 0,
+                legacyCoverage: 'since_cutover',
+              },
+            ],
+          },
+        });
+        return;
+      }
+      if (reqPath === '/api/balance') {
+        await route.fulfill({ json: { data: { availableMicros: 0, reservedMicros: 0 } } });
+        return;
+      }
+      await route.fulfill({ json: { data: [] } });
+    });
+
+    await page.goto('/app/keys');
+    const revokeBtn = page.getByRole('button', { name: 'Revoke', exact: true });
+    await expect(revokeBtn).toBeVisible();
+    const checksBefore = sessionChecks;
+
+    if (scenario === 'direct-delete-401') {
+      authenticated = false;
+    }
+    await revokeBtn.click();
+
+    await expect(page.getByText('Welcome to OpenGen.')).toBeVisible();
+    await expect(revokeBtn).toHaveCount(0);
+    expect(deleteCalls).toBe(1);
+    expect(sessionChecks).toBeGreaterThan(checksBefore);
+  }
+});

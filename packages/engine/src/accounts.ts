@@ -245,14 +245,14 @@ export class AccountStore {
   }
   async listKeys(workspaceId: string) {
     const { rows } = await this.pool.query(
-      'SELECT id,name,scopes,policy_id,expires_at,revoked_at,created_at FROM mr_api_keys WHERE workspace_id=$1 ORDER BY created_at DESC',
+      "SELECT id,name,scopes,policy_id,expires_at,revoked_at,created_at FROM mr_api_keys WHERE workspace_id=$1 AND key_kind='api' ORDER BY created_at DESC, id DESC",
       [workspaceId],
     );
     return rows;
   }
   async revokeKey(workspaceId: string, id: string) {
     const result = await this.pool.query(
-      'UPDATE mr_api_keys SET revoked_at=COALESCE(revoked_at,now()) WHERE id=$1 AND workspace_id=$2 RETURNING id',
+      "UPDATE mr_api_keys SET revoked_at=COALESCE(revoked_at,now()) WHERE id=$1 AND workspace_id=$2 AND key_kind='api' RETURNING id",
       [id, workspaceId],
     );
     return Boolean(result.rowCount);

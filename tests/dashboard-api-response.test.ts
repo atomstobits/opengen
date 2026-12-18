@@ -4,6 +4,7 @@ import {
   apiErrorCode,
   apiErrorMessage,
   readApiJson,
+  requiresBrowserSessionRevalidation,
 } from '../apps/web/app/dashboard/api-response';
 
 describe('dashboard API response parsing and error extraction', () => {
@@ -190,5 +191,20 @@ describe('dashboard API response parsing and error extraction', () => {
       name: 'AbortError',
     });
     expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('requires browser session revalidation on 401 and 409 browser_authority_changed only', () => {
+    expect(requiresBrowserSessionRevalidation({ status: 401 })).toBe(true);
+    expect(requiresBrowserSessionRevalidation({ status: 401, code: 'unauthorized' })).toBe(true);
+    expect(
+      requiresBrowserSessionRevalidation({ status: 409, code: 'browser_authority_changed' }),
+    ).toBe(true);
+    expect(requiresBrowserSessionRevalidation({ status: 409, code: 'conflict' })).toBe(false);
+    expect(requiresBrowserSessionRevalidation({ status: 409 })).toBe(false);
+    expect(requiresBrowserSessionRevalidation({ status: 403, code: 'insufficient_scope' })).toBe(
+      false,
+    );
+    expect(requiresBrowserSessionRevalidation({ status: 500 })).toBe(false);
+    expect(requiresBrowserSessionRevalidation({ status: 200 })).toBe(false);
   });
 });
