@@ -120,6 +120,14 @@ describe('75-model starter examples coverage & asset verification', () => {
     expect(museVideo2T2v?.result?.src).toBe('/playground-examples/muse-video-2-diner.mp4');
     expect(museVideo2T2v?.badgeLabel).toBe('Verified preview');
     expect(museVideo2T2v?.input.duration).toBe(4);
+
+    // Alibaba CosyVoice v3 starter examples must use Singapore+Beijing verified system voices
+    expect(playgroundExamples['alibaba/cosyvoice-v3-flash:text-to-speech']?.input.voice).toBe(
+      'longanyang',
+    );
+    expect(playgroundExamples['alibaba/cosyvoice-v3-plus:text-to-speech']?.input.voice).toBe(
+      'longanhuan',
+    );
   });
 
   it('passes parseGenerationRequest for every starter entry in playgroundExamples', () => {

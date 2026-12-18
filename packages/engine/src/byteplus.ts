@@ -48,7 +48,7 @@ export const seedreamModelConfigs = new Map<string, SeedreamSizeConfig>([
     {
       tiers: ['1K', '1.5K', '2K'],
       minPixels: 921_600,
-      maxPixels: 4_624_220,
+      maxPixels: 8_294_400,
       maxReferences: 14,
       backgroundModes: ['auto', 'opaque', 'transparent'],
     },
@@ -117,6 +117,9 @@ function observedImageCost(
   if (!match) return null;
   const pixels = Number(match[1]) * Number(match[2]);
   if (!Number.isSafeInteger(pixels) || pixels <= 0 || pixels > maxPixels) return null;
+  if (route.modelId === 'bytedance/seedream-5.5' && pixels > 4_624_220 && pixels <= 8_294_400) {
+    return 79_000;
+  }
   const tiers =
     pixels <= 2_610_000
       ? ['1K', '1.5K']
@@ -169,24 +172,33 @@ export function seedreamImageSize(
             '1:1': [4096, 4096],
             '4:3': [4096, 3072],
             '3:4': [3072, 4096],
+            '3:2': [4800, 3200],
+            '2:3': [3200, 4800],
             '16:9': [4096, 2304],
             '9:16': [2304, 4096],
+            '21:9': [5040, 2160],
           }
         : tier === '3K'
           ? {
               '1:1': [3072, 3072],
               '4:3': [3456, 2592],
               '3:4': [2592, 3456],
+              '3:2': [3600, 2400],
+              '2:3': [2400, 3600],
               '16:9': [3840, 2160],
               '9:16': [2160, 3840],
+              '21:9': [4480, 1920],
             }
           : tier === '2K' && highMin
             ? {
                 '1:1': [2048, 2048],
                 '4:3': [2304, 1728],
                 '3:4': [1728, 2304],
+                '3:2': [2496, 1664],
+                '2:3': [1664, 2496],
                 '16:9': [2560, 1440],
                 '9:16': [1440, 2560],
+                '21:9': [3136, 1344],
               }
             : (() => {
                 const long = tier === '2K' ? 2048 : tier === '1.5K' ? 1536 : 1152;
@@ -195,8 +207,14 @@ export function seedreamImageSize(
                   '1:1': [square, square],
                   '4:3': [long, (long * 3) / 4],
                   '3:4': [(long * 3) / 4, long],
+                  '3:2':
+                    tier === '2K' ? [2496, 1664] : tier === '1.5K' ? [1872, 1248] : [1248, 832],
+                  '2:3':
+                    tier === '2K' ? [1664, 2496] : tier === '1.5K' ? [1248, 1872] : [832, 1248],
                   '16:9': tier === '1K' ? [1280, 720] : [long, (long * 9) / 16],
                   '9:16': tier === '1K' ? [720, 1280] : [(long * 9) / 16, long],
+                  '21:9':
+                    tier === '2K' ? [3136, 1344] : tier === '1.5K' ? [2352, 1008] : [1568, 672],
                 };
               })();
     const pair = sizes[args.aspectRatio];

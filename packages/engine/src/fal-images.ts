@@ -31,6 +31,7 @@ interface FalImageEndpointSpec {
   legacyV4?: boolean;
 }
 
+const seedream55 = { tiers: ['1K', '1.5K', '2K'], minPixels: 921_600, maxPixels: 8_294_400 };
 const stdSeedream = { tiers: ['1K', '1.5K', '2K'], minPixels: 921_600, maxPixels: 4_624_220 };
 const liteSeedream = { tiers: ['2K', '3K', '4K'], minPixels: 3_686_400, maxPixels: 16_777_216 };
 const v45Seedream = {
@@ -53,7 +54,7 @@ const endpoints = new Map<string, FalImageEndpointSpec>([
       kind: 'seedream',
       operation: 'text-to-image',
       maxReferences: 0,
-      ...stdSeedream,
+      ...seedream55,
       backgroundModes: ['auto', 'opaque', 'transparent'],
     },
   ],
@@ -63,7 +64,7 @@ const endpoints = new Map<string, FalImageEndpointSpec>([
       kind: 'seedream',
       operation: 'image-edit',
       maxReferences: 10,
-      ...stdSeedream,
+      ...seedream55,
       backgroundModes: ['auto', 'opaque', 'transparent'],
     },
   ],

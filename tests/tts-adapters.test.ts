@@ -4,6 +4,7 @@ import { catalog, planGeneration } from '@media-router/catalog';
 import { parseGenerationRequest } from '@media-router/contracts/generation';
 import type { GenerateInput, OutputAsset } from '@media-router/contracts';
 import {
+  alibabaCosyVoiceWebSocketUrl,
   createAlibabaMediaAdapter,
   createBytePlusAdapter,
   createDefaultAdapters,
@@ -23,8 +24,11 @@ import {
   SubmissionLeaseLost,
   SubmissionRejected,
   SubmissionUnknown,
+  WebSocketHandshakeError,
   type AdapterContext,
   type EngineCommercialHooks,
+  type PublicWebSocketConnector,
+  type PublicWebSocketMessage,
   type StoreProviderOutput,
 } from '@media-router/engine';
 import { isolatedEngineDatabase, workUntilJob } from './helpers/isolated-engine.js';
@@ -118,6 +122,166 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+interface RecordedWsCall {
+  url: string;
+  headers: Record<string, string>;
+  sent: Array<Record<string, unknown>>;
+}
+
+function makeCosyVoiceWsMock(
+  handler: (call: {
+    url: string;
+    headers: Record<string, string>;
+    runTask: Record<string, unknown>;
+    continueTask?: Record<string, unknown>;
+  }) =>
+    | Promise<{
+        audioChunks?: Buffer[];
+        usageCharacters?: number;
+        taskUuid?: string;
+        fail?: {
+          errorCode: string;
+          errorMessage: string;
+          usageCharacters?: number;
+          beforeAudio?: boolean;
+        };
+      }>
+    | {
+        audioChunks?: Buffer[];
+        usageCharacters?: number;
+        taskUuid?: string;
+        fail?: {
+          errorCode: string;
+          errorMessage: string;
+          usageCharacters?: number;
+          beforeAudio?: boolean;
+        };
+      },
+  options: {
+    onConnect?: (url: string, headers: Record<string, string>) => Promise<void> | void;
+    handshakeError?: WebSocketHandshakeError;
+  } = {},
+): { calls: RecordedWsCall[]; connectWebSocket: PublicWebSocketConnector } {
+  const calls: RecordedWsCall[] = [];
+  const connectWebSocket: PublicWebSocketConnector = async (url, headers) => {
+    if (options.onConnect) await options.onConnect(url, headers);
+    if (options.handshakeError) throw options.handshakeError;
+    const record: RecordedWsCall = { url, headers, sent: [] };
+    calls.push(record);
+    const pending: PublicWebSocketMessage[] = [];
+    let notify: (() => void) | null = null;
+    let done = false;
+    let runTaskMsg: Record<string, unknown> | null = null;
+    let continueTaskMsg: Record<string, unknown> | undefined;
+
+    const push = (msg: PublicWebSocketMessage) => {
+      pending.push(msg);
+      const wake = notify;
+      notify = null;
+      wake?.();
+    };
+    const finish = () => {
+      done = true;
+      const wake = notify;
+      notify = null;
+      wake?.();
+    };
+
+    return {
+      sendText(raw: string) {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        record.sent.push(parsed);
+        const header = (parsed.header ?? {}) as Record<string, unknown>;
+        const action = header.action;
+        const taskId = String(header.task_id ?? '');
+        if (action === 'run-task') {
+          runTaskMsg = parsed;
+          push({
+            type: 'text',
+            data: JSON.stringify({
+              header: { event: 'task-started', task_id: taskId, task_uuid: 'ali-ws-uuid-1' },
+              payload: {},
+            }),
+          });
+        } else if (action === 'continue-task') {
+          continueTaskMsg = parsed;
+        } else if (action === 'finish-task') {
+          void Promise.resolve(
+            handler({
+              url,
+              headers,
+              runTask: runTaskMsg ?? {},
+              continueTask: continueTaskMsg,
+            }),
+          ).then((outcome) => {
+            if (outcome.fail) {
+              if (!outcome.fail.beforeAudio && outcome.audioChunks?.length) {
+                for (const chunk of outcome.audioChunks) push({ type: 'binary', data: chunk });
+              }
+              push({
+                type: 'text',
+                data: JSON.stringify({
+                  header: {
+                    event: 'task-failed',
+                    task_id: taskId,
+                    error_code: outcome.fail.errorCode,
+                    error_message: outcome.fail.errorMessage,
+                  },
+                  payload:
+                    outcome.fail.usageCharacters !== undefined
+                      ? { usage: { characters: outcome.fail.usageCharacters } }
+                      : {},
+                }),
+              });
+              finish();
+              return;
+            }
+            for (const chunk of outcome.audioChunks ?? [VALID_MP3_BYTES]) {
+              push({ type: 'binary', data: chunk });
+            }
+            push({
+              type: 'text',
+              data: JSON.stringify({
+                header: {
+                  event: 'task-finished',
+                  task_id: taskId,
+                  ...(outcome.taskUuid ? { task_uuid: outcome.taskUuid } : {}),
+                },
+                payload: {
+                  output: {},
+                  ...(outcome.usageCharacters !== undefined
+                    ? { usage: { characters: outcome.usageCharacters } }
+                    : {}),
+                },
+              }),
+            });
+            finish();
+          });
+        }
+      },
+      close() {
+        finish();
+      },
+      messages() {
+        return {
+          async *[Symbol.asyncIterator]() {
+            while (true) {
+              while (pending.length > 0) {
+                yield pending.shift()!;
+              }
+              if (done) return;
+              await new Promise<void>((resolve) => {
+                notify = resolve;
+              });
+            }
+          },
+        };
+      },
+    };
+  };
+  return { calls, connectWebSocket };
+}
+
 describe('All 51 executable TTS routes — catalog, configuration, and tariff parity', () => {
   const ttsRoutes = catalog.routes.filter(
     (r) => r.operations.includes('text-to-speech') && r.status !== 'retired',
@@ -156,6 +320,9 @@ describe('All 51 executable TTS routes — catalog, configuration, and tariff pa
 
       if (
         (route.adapter === 'byteplus' && route.modelId === 'bytedance/seed-tts-3.0') ||
+        (route.adapter === 'alibaba' &&
+          deployment.endpointRegion === 'ap-southeast-1' &&
+          route.modelId.startsWith('alibaba/cosyvoice-')) ||
         route.adapter === 'openai' ||
         route.adapter === 'elevenlabs' ||
         route.adapter === 'xai' ||
@@ -559,22 +726,29 @@ describe('Official TTS provider adapters', () => {
     ).rejects.toBeInstanceOf(SubmissionUnknown);
   });
 
-  it('Alibaba Model Studio executes CosyVoice v3 (SpeechSynthesizer) and Qwen3-TTS Flash (multimodal-generation) with usage settlement', async () => {
-    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+  it('Alibaba Model Studio executes CosyVoice v3 (Singapore WebSocket + Beijing HTTP) and Qwen3-TTS Flash (multimodal-generation) with usage settlement', async () => {
+    const httpCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const { stored, storeOutput } = makeStoreOutput();
+    const { calls: wsCalls, connectWebSocket } = makeCosyVoiceWsMock(() => ({
+      audioChunks: [VALID_WAV_BYTES.subarray(0, 16), VALID_WAV_BYTES.subarray(16)],
+      usageCharacters: 1_500,
+    }));
     const adapter = createAlibabaMediaAdapter({
       env: FULL_TTS_ENV,
+      storeOutput,
+      connectWebSocket,
       fetch: async (input, init) => {
         const url = String(input);
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
-        calls.push({ url, body });
+        httpCalls.push({ url, body });
         if (url.endsWith('/SpeechSynthesizer')) {
           return jsonResponse({
             output: {
               finish_reason: 'stop',
-              audio: { url: 'https://dashscope.oss-ap-southeast-1.aliyuncs.com/cosy.wav' },
+              audio: { url: 'https://dashscope.oss-cn-beijing.aliyuncs.com/cosy-bj.mp3' },
             },
-            usage: { characters: 1_500 },
-            request_id: 'ali-req-1',
+            usage: { characters: 1_000 },
+            request_id: 'ali-req-bj-1',
           });
         }
         return jsonResponse({
@@ -590,7 +764,7 @@ describe('Official TTS provider adapters', () => {
       },
     });
 
-    // CosyVoice v3 Flash SG (WAV, speed, seed)
+    // CosyVoice v3 Flash SG -> WebSocket (/api-ws/v1/inference) with WAV, speed, seed + inline output storage
     const cosyCtx = makeContext('alibaba-model-studio-ap-southeast-1/alibaba-cosyvoice-v3-flash', {
       prompt: 'a'.repeat(1_000),
       voice: 'longanyang',
@@ -599,26 +773,70 @@ describe('Official TTS provider adapters', () => {
       seed: 42,
     });
     const cosyRes = await adapter.submit(cosyCtx);
-    expect(calls[0]!.url).toBe(
-      'https://ws-sg.ap-southeast-1.maas.aliyuncs.com/api/v1/services/audio/tts/SpeechSynthesizer',
+    expect(wsCalls).toHaveLength(1);
+    expect(wsCalls[0]!.url).toBe(
+      alibabaCosyVoiceWebSocketUrl('https://ws-sg.ap-southeast-1.maas.aliyuncs.com/api/v1'),
     );
-    expect(calls[0]!.body).toEqual({
+    expect(wsCalls[0]!.url).toBe(
+      'wss://ws-sg.ap-southeast-1.maas.aliyuncs.com/api-ws/v1/inference',
+    );
+    expect(wsCalls[0]!.headers).toEqual({ Authorization: 'Bearer ali-sg-key' });
+    expect(wsCalls[0]!.sent.map((m) => (m.header as Record<string, unknown>).action)).toEqual([
+      'run-task',
+      'continue-task',
+      'finish-task',
+    ]);
+    expect(wsCalls[0]!.sent[0]!.payload).toEqual({
+      task_group: 'audio',
+      task: 'tts',
+      function: 'SpeechSynthesizer',
       model: 'cosyvoice-v3-flash',
-      input: {
-        text: 'a'.repeat(1_000),
+      parameters: {
+        text_type: 'PlainText',
         voice: 'longanyang',
         format: 'wav',
         sample_rate: 24_000,
         rate: 1.1,
         seed: 42,
       },
+      input: {},
+    });
+    expect(wsCalls[0]!.sent[1]!.payload).toEqual({
+      input: { text: 'a'.repeat(1_000) },
     });
     expect(cosyRes.immediateResult?.status).toBe('succeeded');
     // 1,500 reported chars * $0.013/1k = 19,500 micros (higher than 1,000-char floor of 13,000)
     expect(cosyRes.immediateResult?.billedCostMicros).toBe(19_500);
     expect(cosyRes.immediateResult?.outputs?.[0]).toMatchObject({
-      url: 'https://dashscope.oss-ap-southeast-1.aliyuncs.com/cosy.wav',
       mediaType: 'audio/wav',
+      byteLength: VALID_WAV_BYTES.byteLength,
+    });
+    expect(stored).toHaveLength(1);
+
+    // CosyVoice v3 Plus Beijing -> HTTP non-real-time SpeechSynthesizer
+    const bjCosyCtx = makeContext('alibaba-model-studio-cn-beijing/alibaba-cosyvoice-v3-plus', {
+      prompt: 'a'.repeat(1_000),
+      voice: 'longanhuan',
+      outputFormat: 'mp3',
+    });
+    const bjCosyRes = await adapter.submit(bjCosyCtx);
+    expect(httpCalls[0]!.url).toBe(
+      'https://ws-bj.cn-beijing.maas.aliyuncs.com/api/v1/services/audio/tts/SpeechSynthesizer',
+    );
+    expect(httpCalls[0]!.body).toEqual({
+      model: 'cosyvoice-v3-plus',
+      input: {
+        text: 'a'.repeat(1_000),
+        voice: 'longanhuan',
+        format: 'mp3',
+        sample_rate: 24_000,
+      },
+    });
+    expect(bjCosyRes.immediateResult?.status).toBe('succeeded');
+    expect(bjCosyRes.immediateResult?.billedCostMicros).toBe(28_671);
+    expect(bjCosyRes.immediateResult?.outputs?.[0]).toMatchObject({
+      url: 'https://dashscope.oss-cn-beijing.aliyuncs.com/cosy-bj.mp3',
+      mediaType: 'audio/mpeg',
     });
 
     // Qwen3-TTS Flash Beijing (WAV, 100 chars prompt vs 50 reported chars -> settles exact usage 574 micros without over-flooring)
@@ -627,10 +845,10 @@ describe('Official TTS provider adapters', () => {
       voice: 'Cherry',
     });
     const qwenRes = await adapter.submit(qwenCtx);
-    expect(calls[1]!.url).toBe(
+    expect(httpCalls[1]!.url).toBe(
       'https://ws-bj.cn-beijing.maas.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation',
     );
-    expect(calls[1]!.body).toEqual({
+    expect(httpCalls[1]!.body).toEqual({
       model: 'qwen3-tts-flash',
       input: { text: 'a'.repeat(100), voice: 'Cherry' },
     });
@@ -655,14 +873,20 @@ describe('Official TTS provider adapters', () => {
     });
     await expect(badHttpAdapter.submit(qwenCtx)).rejects.toBeInstanceOf(SubmissionUnknown);
 
-    // Default pinned fetch blocks private-IP resolution on workspace endpoints (DNS rebinding guard)
+    // Default pinned fetch & WebSocket block private-IP resolution on workspace endpoints (DNS rebinding guard)
     const pinnedAdapter = createAlibabaMediaAdapter({
       env: FULL_TTS_ENV,
-      resolve: async () => ['127.0.0.1'],
+      storeOutput,
+      resolve: async () => [{ address: '127.0.0.1', family: 4 }],
     });
     await expect(
       pinnedAdapter.submit(
         makeContext('alibaba-model-studio-ap-southeast-1/alibaba-cosyvoice-v3-flash'),
+      ),
+    ).rejects.toBeInstanceOf(SubmissionRejected);
+    await expect(
+      pinnedAdapter.submit(
+        makeContext('alibaba-model-studio-cn-beijing/alibaba-cosyvoice-v3-flash'),
       ),
     ).rejects.toBeInstanceOf(SubmissionRejected);
 
@@ -685,6 +909,7 @@ describe('Official TTS provider adapters', () => {
 
   it('Alibaba Model Studio matches 2x Han character reservations, DashScope usage settlement, and missing-usage fallback', async () => {
     const chinese1k = '中'.repeat(1_000);
+    const { storeOutput } = makeStoreOutput();
     const { route: cosyRoute, deployment: sgDeployment } = routeAndDeployment(
       'alibaba-model-studio-ap-southeast-1/alibaba-cosyvoice-v3-flash',
     );
@@ -711,15 +936,11 @@ describe('Official TTS provider adapters', () => {
     // DashScope reports usage.characters = 2,000 => settled matches reservation exactly (no operator shortfall)
     const adapterWithUsage = createAlibabaMediaAdapter({
       env: FULL_TTS_ENV,
-      fetch: async () =>
-        jsonResponse({
-          output: {
-            finish_reason: 'stop',
-            audio: { url: 'https://dashscope.oss-ap-southeast-1.aliyuncs.com/cosy-zh.mp3' },
-          },
-          usage: { characters: 2_000 },
-          request_id: 'ali-zh-1',
-        }),
+      storeOutput,
+      connectWebSocket: makeCosyVoiceWsMock(() => ({
+        audioChunks: [VALID_MP3_BYTES],
+        usageCharacters: 2_000,
+      })).connectWebSocket,
     });
     const resWithUsage = await adapterWithUsage.submit({
       jobId: '00000000-0000-4000-8000-000000000099',
@@ -735,14 +956,10 @@ describe('Official TTS provider adapters', () => {
     // Missing usage.characters returns null for delivery fallback, which settles at the full 26,000-micro 2x Han tariff
     const adapterNoUsage = createAlibabaMediaAdapter({
       env: FULL_TTS_ENV,
-      fetch: async () =>
-        jsonResponse({
-          output: {
-            finish_reason: 'stop',
-            audio: { url: 'https://dashscope.oss-ap-southeast-1.aliyuncs.com/cosy-zh2.mp3' },
-          },
-          request_id: 'ali-zh-2',
-        }),
+      storeOutput,
+      connectWebSocket: makeCosyVoiceWsMock(() => ({
+        audioChunks: [VALID_MP3_BYTES],
+      })).connectWebSocket,
     });
     const resNoUsage = await adapterNoUsage.submit({
       jobId: '00000000-0000-4000-8000-000000000098',
@@ -773,40 +990,42 @@ describe('Official TTS provider adapters', () => {
 
   it('Alibaba Model Studio CosyVoice v3 zero-shot voice cloning enrolls, polls until OK, synthesizes, and always cleans up ephemeral voice', async () => {
     const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const { storeOutput } = makeStoreOutput();
     let queryCount = 0;
+    const { calls: wsCalls, connectWebSocket } = makeCosyVoiceWsMock(
+      () => ({
+        audioChunks: [VALID_MP3_BYTES],
+        usageCharacters: 200,
+      }),
+      {
+        onConnect: (url) => {
+          calls.push({ url, body: { input: { action: 'ws-synth' } } });
+        },
+      },
+    );
     const adapter = createAlibabaMediaAdapter({
       env: FULL_TTS_ENV,
+      storeOutput,
+      connectWebSocket,
       fetch: async (input, init) => {
         const url = String(input);
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         calls.push({ url, body });
-        if (url.endsWith('/services/audio/tts/customization')) {
-          const action = (body.input as Record<string, unknown>).action;
-          if (action === 'create_voice') {
-            return jsonResponse({
-              output: { voice_id: 'cosyvoice-v3-flash-ogtmp-12345' },
-              request_id: 'ali-enroll-1',
-            });
-          }
-          if (action === 'query_voice') {
-            queryCount += 1;
-            return jsonResponse({
-              output: { status: queryCount === 1 ? 'DEPLOYING' : 'OK' },
-              request_id: `ali-query-${queryCount}`,
-            });
-          }
-          if (action === 'delete_voice') {
-            return jsonResponse({ output: {}, request_id: 'ali-del-1' });
-          }
+        const action = (body.input as Record<string, unknown>).action;
+        if (action === 'create_voice') {
+          return jsonResponse({
+            output: { voice_id: 'cosyvoice-v3-flash-ogtmp-12345' },
+            request_id: 'ali-enroll-1',
+          });
         }
-        return jsonResponse({
-          output: {
-            finish_reason: 'stop',
-            audio: { url: 'https://dashscope.oss-ap-southeast-1.aliyuncs.com/cloned.mp3' },
-          },
-          usage: { characters: 200 },
-          request_id: 'ali-synth-clone-1',
-        });
+        if (action === 'query_voice') {
+          queryCount += 1;
+          return jsonResponse({
+            output: { status: queryCount === 1 ? 'DEPLOYING' : 'OK' },
+            request_id: `ali-query-${queryCount}`,
+          });
+        }
+        return jsonResponse({ output: {}, request_id: 'ali-del-1' });
       },
     });
 
@@ -820,8 +1039,8 @@ describe('Official TTS provider adapters', () => {
     expect(cloneRes.immediateResult?.status).toBe('succeeded');
     expect(cloneRes.immediateResult?.billedCostMicros).toBe(2_600);
     expect(cloneRes.immediateResult?.outputs?.[0]).toMatchObject({
-      url: 'https://dashscope.oss-ap-southeast-1.aliyuncs.com/cloned.mp3',
       mediaType: 'audio/mpeg',
+      byteLength: VALID_MP3_BYTES.byteLength,
     });
     expect(
       calls.map((c) => [
@@ -832,7 +1051,7 @@ describe('Official TTS provider adapters', () => {
       ['customization', 'create_voice'],
       ['customization', 'query_voice'],
       ['customization', 'query_voice'],
-      ['SpeechSynthesizer', 'synth'],
+      ['inference', 'ws-synth'],
       ['customization', 'delete_voice'],
     ]);
     expect(calls[0]!.body).toEqual({
@@ -844,9 +1063,14 @@ describe('Official TTS provider adapters', () => {
         audio: 'https://media.example.com/host.wav',
       },
     });
-    expect((calls[3]!.body.input as Record<string, unknown>).voice).toBe(
-      'cosyvoice-v3-flash-ogtmp-12345',
-    );
+    expect(
+      (
+        (wsCalls[0]!.sent[0]!.payload as Record<string, unknown>).parameters as Record<
+          string,
+          unknown
+        >
+      ).voice,
+    ).toBe('cosyvoice-v3-flash-ogtmp-12345');
     expect(calls[4]!.body).toEqual({
       model: 'voice-enrollment',
       input: {
@@ -886,10 +1110,17 @@ describe('Official TTS provider adapters', () => {
       'customization:delete_voice',
     ]);
 
-    // Synthesis failure still runs delete_voice cleanup in finally
+    // Synthesis handshake rejection still runs delete_voice cleanup in finally
     const failCleanupActions: string[] = [];
     const synthFailAdapter = createAlibabaMediaAdapter({
       env: FULL_TTS_ENV,
+      storeOutput,
+      connectWebSocket: makeCosyVoiceWsMock(() => ({}), {
+        onConnect: (url) => {
+          failCleanupActions.push(`${url.split('/').at(-1)}:ws-synth`);
+        },
+        handshakeError: new WebSocketHandshakeError(400, { message: 'Invalid parameter' }),
+      }).connectWebSocket,
       fetch: async (input, init) => {
         const url = String(input);
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
@@ -897,15 +1128,14 @@ describe('Official TTS provider adapters', () => {
         failCleanupActions.push(`${url.split('/').at(-1)}:${action}`);
         if (action === 'create_voice') return jsonResponse({ output: { voice_id: 'cosy-tmp-9' } });
         if (action === 'query_voice') return jsonResponse({ output: { status: 'OK' } });
-        if (action === 'delete_voice') return jsonResponse({ output: {} });
-        return jsonResponse({ message: 'Invalid parameter' }, 400);
+        return jsonResponse({ output: {} });
       },
     });
     await expect(synthFailAdapter.submit(cloneCtx)).rejects.toBeInstanceOf(SubmissionRejected);
     expect(failCleanupActions).toEqual([
       'customization:create_voice',
       'customization:query_voice',
-      'SpeechSynthesizer:synth',
+      'inference:ws-synth',
       'customization:delete_voice',
     ]);
 
@@ -930,10 +1160,23 @@ describe('Official TTS provider adapters', () => {
   it('Alibaba Model Studio CosyVoice v3 persists enrolled voices, renews submission lease across enrollment and before synthesis, and supports retryable cleanupAssets', async () => {
     // 1. Happy path with engine hooks: renew -> create_voice -> persist -> renew+query -> renew -> synth (delegates delete to cleanupAssets)
     const events: string[] = [];
+    const { storeOutput } = makeStoreOutput();
     let queryCount = 0;
     const hookedAdapter = createAlibabaMediaAdapter({
       env: FULL_TTS_ENV,
+      storeOutput,
       sleep: async () => {},
+      connectWebSocket: makeCosyVoiceWsMock(
+        () => ({
+          audioChunks: [VALID_MP3_BYTES],
+          usageCharacters: 100,
+        }),
+        {
+          onConnect: (url) => {
+            events.push(`${url.split('/').at(-1)}:ws-synth`);
+          },
+        },
+      ).connectWebSocket,
       fetch: async (input, init) => {
         const url = String(input);
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
@@ -942,18 +1185,8 @@ describe('Official TTS provider adapters', () => {
         if (action === 'create_voice') {
           return jsonResponse({ output: { voice_id: 'cosy-v3-persisted-1' } });
         }
-        if (action === 'query_voice') {
-          queryCount += 1;
-          return jsonResponse({ output: { status: queryCount === 1 ? 'DEPLOYING' : 'OK' } });
-        }
-        return jsonResponse({
-          output: {
-            finish_reason: 'stop',
-            audio: { url: 'https://dashscope.oss-ap-southeast-1.aliyuncs.com/persisted.mp3' },
-          },
-          usage: { characters: 100 },
-          request_id: 'ali-persisted-1',
-        });
+        queryCount += 1;
+        return jsonResponse({ output: { status: queryCount === 1 ? 'DEPLOYING' : 'OK' } });
       },
     });
 
@@ -985,13 +1218,14 @@ describe('Official TTS provider adapters', () => {
       'renew',
       'customization:query_voice',
       'renew',
-      'SpeechSynthesizer:synth',
+      'inference:ws-synth',
     ]);
 
     // 2. recordProviderAssetIds failure attempts delete_voice and attaches remainingProviderAssetIds when delete fails
     const persistFailActions: string[] = [];
     const persistFailAdapter = createAlibabaMediaAdapter({
       env: FULL_TTS_ENV,
+      storeOutput,
       sleep: async () => {},
       fetch: async (_input, init) => {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
@@ -1022,12 +1256,16 @@ describe('Official TTS provider adapters', () => {
     });
     expect(persistFailActions).toEqual(['create_voice', 'delete_voice']);
 
-    // 3. SubmissionLeaseLost right before synthesis aborts BEFORE billable SpeechSynthesizer
+    // 3. SubmissionLeaseLost right before synthesis aborts BEFORE billable synthesis
     const leaseLostActions: string[] = [];
     let renewCalls = 0;
     const leaseLostAdapter = createAlibabaMediaAdapter({
       env: FULL_TTS_ENV,
+      storeOutput,
       sleep: async () => {},
+      connectWebSocket: async () => {
+        throw new Error('WebSocket synthesis must not be called after lease loss');
+      },
       fetch: async (input, init) => {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         const action = String((body.input as Record<string, unknown>).action ?? 'synth');
@@ -1062,6 +1300,7 @@ describe('Official TTS provider adapters', () => {
     let unpersistedRenews = 0;
     const unpersistedLeaseAdapter = createAlibabaMediaAdapter({
       env: FULL_TTS_ENV,
+      storeOutput,
       sleep: async () => {},
       fetch: async (_input, init) => {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
@@ -1096,6 +1335,7 @@ describe('Official TTS provider adapters', () => {
     // 5. Rejection during query_voice attaches remainingProviderAssetIds if delete_voice fails
     const rejectFailDeleteAdapter = createAlibabaMediaAdapter({
       env: FULL_TTS_ENV,
+      storeOutput,
       sleep: async () => {},
       fetch: async (_input, init) => {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
@@ -2080,27 +2320,22 @@ describe.skipIf(!databaseUrl)(
 
         const alibaba = createAlibabaMediaAdapter({
           env: FULL_TTS_ENV,
-          fetch: async () => {
+          storeOutput: (i) => storage.putOutput(i),
+          connectWebSocket: makeCosyVoiceWsMock(() => {
             aliCall += 1;
             if (aliCall === 1) {
-              return jsonResponse({
-                output: {
-                  finish_reason: 'stop',
-                  audio: { url: 'https://dashscope.oss-ap-southeast-1.aliyuncs.com/cosy-1.mp3' },
-                },
-                usage: { characters: 750 },
-                request_id: 'ali-fee-req-1',
-              });
+              return {
+                audioChunks: [VALID_MP3_BYTES],
+                usageCharacters: 750,
+                taskUuid: 'ali-fee-req-1',
+              };
             }
             // Missing usage.characters -> fails closed under fee_admission
-            return jsonResponse({
-              output: {
-                finish_reason: 'stop',
-                audio: { url: 'https://dashscope.oss-ap-southeast-1.aliyuncs.com/cosy-2.mp3' },
-              },
-              request_id: 'ali-fee-req-2',
-            });
-          },
+            return {
+              audioChunks: [VALID_MP3_BYTES],
+              taskUuid: 'ali-fee-req-2',
+            };
+          }).connectWebSocket,
         });
 
         const minimax = createMiniMaxMediaAdapter({
@@ -2733,7 +2968,26 @@ describe.skipIf(!databaseUrl)(
 
         const alibaba = createAlibabaMediaAdapter({
           env: FULL_TTS_ENV,
+          storeOutput: (i) => storage.putOutput(i),
           sleep: async () => {},
+          connectWebSocket: makeCosyVoiceWsMock(async () => {
+            if (engineRef && activeJobId) {
+              const row = (
+                await engineRef.pool.query<{ provider_asset_ids: unknown }>(
+                  'SELECT provider_asset_ids FROM mr_jobs WHERE id=$1',
+                  [activeJobId],
+                )
+              ).rows[0];
+              sawPersistedBeforeSynth =
+                Array.isArray(row?.provider_asset_ids) &&
+                row.provider_asset_ids.includes('cosy-e2e-voice-1');
+            }
+            return {
+              audioChunks: [VALID_MP3_BYTES],
+              usageCharacters: 100,
+              taskUuid: 'ali-e2e-synth-1',
+            };
+          }).connectWebSocket,
           fetch: async (input, init) => {
             const url = String(input);
             const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
@@ -2766,25 +3020,7 @@ describe.skipIf(!databaseUrl)(
                   : jsonResponse({ output: {} });
               }
             }
-            if (engineRef && activeJobId) {
-              const row = (
-                await engineRef.pool.query<{ provider_asset_ids: unknown }>(
-                  'SELECT provider_asset_ids FROM mr_jobs WHERE id=$1',
-                  [activeJobId],
-                )
-              ).rows[0];
-              sawPersistedBeforeSynth =
-                Array.isArray(row?.provider_asset_ids) &&
-                row.provider_asset_ids.includes('cosy-e2e-voice-1');
-            }
-            return jsonResponse({
-              output: {
-                finish_reason: 'stop',
-                audio: { url: 'https://dashscope.oss-ap-southeast-1.aliyuncs.com/cloned-e2e.mp3' },
-              },
-              usage: { characters: 100 },
-              request_id: 'ali-e2e-synth-1',
-            });
+            throw new Error(`Unexpected HTTP call in Singapore CosyVoice test: ${url}`);
           },
         });
 

@@ -4690,21 +4690,24 @@ route(
   },
 );
 
-// === Alibaba CosyVoice v3 (Singapore International vs China Beijing) ===
+// === Alibaba CosyVoice v3 (Singapore International WebSocket vs China Beijing HTTP) ===
 const alibabaModelPricingUrl = 'https://www.alibabacloud.com/help/en/model-studio/model-pricing';
 const alibabaCosyVoiceHttpUrl =
   'https://www.alibabacloud.com/help/en/model-studio/cosyvoice-tts-http-api';
+const alibabaCosyVoiceWsUrl =
+  'https://www.alibabacloud.com/help/en/model-studio/cosyvoice-websocket-api';
 const alibabaQwenTtsApiUrl = 'https://www.alibabacloud.com/help/en/model-studio/qwen-tts-api';
 
 for (const region of regionalDefinitions.filter(
   (entry) => entry.code === 'ap-southeast-1' || entry.code === 'cn-beijing',
 )) {
   const sg = region.code === 'ap-southeast-1';
+  const cosyVoiceApiUrl = sg ? alibabaCosyVoiceWsUrl : alibabaCosyVoiceHttpUrl;
   route(
     'alibaba/cosyvoice-v3-flash',
     `alibaba-model-studio-${region.code}`,
     'cosyvoice-v3-flash',
-    alibabaCosyVoiceHttpUrl,
+    cosyVoiceApiUrl,
     ['text-to-speech'],
     [],
     [],
@@ -4725,7 +4728,9 @@ for (const region of regionalDefinitions.filter(
       ],
       source: source(
         'https://www.alibabacloud.com/help/en/model-studio/cosyvoice-v3-flash',
-        `Documented Alibaba Cloud Model Studio ${region.name} CosyVoice-v3-Flash endpoint. Live execution remains unverified.`,
+        sg
+          ? 'Documented Alibaba Cloud Model Studio Singapore CosyVoice-v3-Flash WebSocket endpoint (/api-ws/v1/inference). Live execution remains unverified.'
+          : 'Documented Alibaba Cloud Model Studio Beijing CosyVoice-v3-Flash HTTP endpoint (/services/audio/tts/SpeechSynthesizer). Live execution remains unverified.',
         ttsCatalogCheckedAt,
       ),
       pricingSource: source(
@@ -4741,7 +4746,7 @@ for (const region of regionalDefinitions.filter(
     'alibaba/cosyvoice-v3-plus',
     `alibaba-model-studio-${region.code}`,
     'cosyvoice-v3-plus',
-    alibabaCosyVoiceHttpUrl,
+    cosyVoiceApiUrl,
     ['text-to-speech'],
     [],
     [],
@@ -4762,7 +4767,9 @@ for (const region of regionalDefinitions.filter(
       ],
       source: source(
         'https://www.alibabacloud.com/help/en/model-studio/cosyvoice-v3-plus',
-        `Documented Alibaba Cloud Model Studio ${region.name} CosyVoice-v3-Plus endpoint. Live execution remains unverified.`,
+        sg
+          ? 'Documented Alibaba Cloud Model Studio Singapore CosyVoice-v3-Plus WebSocket endpoint (/api-ws/v1/inference). Live execution remains unverified.'
+          : 'Documented Alibaba Cloud Model Studio Beijing CosyVoice-v3-Plus HTTP endpoint (/services/audio/tts/SpeechSynthesizer). Live execution remains unverified.',
         ttsCatalogCheckedAt,
       ),
       pricingSource: source(
