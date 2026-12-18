@@ -937,6 +937,7 @@ export function PlaygroundPricing({
       : 'Pricing details';
   const matchRoutePromotion = webEditionClient.useRoutePromotionMatcher?.();
   const promotionsPending = webEditionClient.usePromotionsPending?.() ?? false;
+  const promotionBanner = webEditionClient.usePromotionBanner?.() ?? null;
   const costSummary = computePlaygroundCostSummary({
     modelId: model.id,
     operation: draft.operation,
@@ -1213,7 +1214,7 @@ export function PlaygroundPricing({
             <Icon name="spark" />
             <span>
               <strong>{teaser}</strong>
-              <small>New verified Google or GitHub personal accounts only.</small>
+              <small>No card required · New verified Google or GitHub personal accounts.</small>
             </span>
           </div>
         )}
@@ -1447,6 +1448,17 @@ export function PlaygroundPricing({
               ? 'Your current draft is saved through sign-in.'
               : 'Keep your draft through sign-in.'}
           </p>
+          {!teaser && promotionBanner?.requiresSignUp && promotionBanner.freeQuotaLimit && (
+            <p className={styles.signInPromo} data-testid="playground-signin-promo">
+              New account offer:{' '}
+              <a
+                href={promotionBanner.ctaHref}
+                rel={promotionBanner.ctaHref.startsWith('/auth/login') ? 'nofollow' : undefined}
+              >
+                {promotionBanner.headline} →
+              </a>
+            </p>
+          )}
         </div>
       )}
     </section>

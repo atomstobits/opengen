@@ -193,4 +193,28 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(providerKeysTsx).toContain('data-testid="providers-panel-loading"');
     expect(consoleCss).toMatch(/\.providerLoadingList\s*\{[^}]*min-height:/s);
   });
+
+  it('links Lowest of N variants badge to #providers and renders overlay TopPromotionBanner below header to avoid / CLS', () => {
+    const seriesQuoteTsx = readFileSync(join(webAppDir, 'series-quote.tsx'), 'utf8');
+    const seriesQuoteCss = readFileSync(join(webAppDir, 'series-quote.module.css'), 'utf8');
+    expect(seriesQuoteTsx).toContain('<a href="#providers" className={styles.best}>');
+    expect(seriesQuoteTsx).toContain("'Lowest of ' + models.length + ' variants'");
+    expect(seriesQuoteCss).toMatch(/a\.best:hover,/);
+    expect(seriesQuoteCss).toMatch(/a\.best:focus-visible\s*\{/);
+
+    const uiTsx = readFileSync(join(webAppDir, 'ui.tsx'), 'utf8');
+    const shellStart = uiTsx.indexOf('<div className="site-header-overlay-shell">');
+    const shellEnd = uiTsx.indexOf('</div>', shellStart);
+    const shellSlice = uiTsx.slice(shellStart, shellEnd);
+    expect(shellStart).toBeGreaterThan(-1);
+    expect(shellSlice.indexOf('{headerElement}')).toBeGreaterThan(-1);
+    expect(shellSlice.indexOf('<TopPromotionBanner overlay />')).toBeGreaterThan(
+      shellSlice.indexOf('{headerElement}'),
+    );
+
+    const pricingTsx = readFileSync(join(webAppDir, 'playground-pricing.tsx'), 'utf8');
+    expect(pricingTsx).toContain('webEditionClient.usePromotionBanner?.()');
+    expect(pricingTsx).toContain('data-testid="playground-signin-promo"');
+    expect(pricingTsx).toContain('No card required');
+  });
 });

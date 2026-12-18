@@ -111,6 +111,18 @@ export interface WebRoutePromotionTarget {
   readonly count?: number;
 }
 
+export interface WebPromotionBannerSummary {
+  readonly eyebrow: string;
+  readonly headline: string;
+  readonly detail: string;
+  readonly ctaLabel: string;
+  readonly ctaHref: string;
+  readonly requiresSignUp: boolean;
+  readonly freeQuotaLimit?: number;
+  readonly freeRemainingUnits?: number;
+  readonly discountPercent?: number;
+}
+
 export interface WebRoutePromotionPreview {
   readonly promotionId: string;
   readonly kind: 'free-generations' | 'percent-discount';
@@ -156,6 +168,7 @@ export interface WebEditionClient {
     target: WebRoutePromotionTarget,
   ) => WebRoutePromotionPreview | null;
   readonly usePromotionsPending?: () => boolean;
+  readonly usePromotionBanner?: () => WebPromotionBannerSummary | null;
   readonly WorkspaceAdministration: ComponentType<{
     section?: 'all' | 'account' | 'members';
     includeSettings?: boolean;

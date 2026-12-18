@@ -422,10 +422,17 @@ export function QuickEstimate() {
           </button>
         )}
         {overall ? (
-          <span className={styles.best}>
-            <Icon name="check" size={14} />
-            {models.length > 1 ? 'Lowest of ' + models.length + ' variants' : 'Lowest estimate'}
-          </span>
+          models.length > 1 ? (
+            <a href="#providers" className={styles.best}>
+              <Icon name="check" size={14} />
+              {'Lowest of ' + models.length + ' variants'}
+            </a>
+          ) : (
+            <span className={styles.best}>
+              <Icon name="check" size={14} />
+              Lowest estimate
+            </span>
+          )
         ) : (
           <button className={styles.best} onClick={() => select(reset)}>
             {min ? 'Lowest overall' : 'Variant minimum'} · {quoteLabel(reset)} ↺

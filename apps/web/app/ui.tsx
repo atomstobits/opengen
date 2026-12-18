@@ -952,8 +952,8 @@ export function SiteHeader({
       {overlay ? (
         TopPromotionBanner ? (
           <div className="site-header-overlay-shell">
-            <TopPromotionBanner overlay />
             {headerElement}
+            <TopPromotionBanner overlay />
           </div>
         ) : (
           headerElement
