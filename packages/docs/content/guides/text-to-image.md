@@ -26,9 +26,9 @@ OpenGen lets you generate private images across official and partner routes usin
 
 ## Prerequisites
 
-- An OpenGen workspace API key with `read` and `generate` scopes (`OPENGEN_API_KEY`), an OAuth MCP connection to `{{ORIGIN}}/mcp`, or a logged-in [`@opengen-dev/cli`](https://www.npmjs.com/package/@opengen-dev/cli) session (see [Authentication](/docs/authentication) and [Client Setup](/docs/clients)).
+- An OpenGen workspace API key with `read` and `generate` scopes (`OPENGEN_API_KEY`), an OAuth MCP connection to [`/mcp`]({{ORIGIN}}/mcp), or a logged-in [`@opengen-dev/cli`](https://www.npmjs.com/package/@opengen-dev/cli) session (see [Authentication](/docs/authentication) and [Client Setup](/docs/clients)).
 - Prepaid workspace credit for `billing: "managed"` or an encrypted workspace provider connection for `billing: "byok"`.
-- Zero authentication is needed for Steps 1 and 2 (`GET /v1/models`, `GET /v1/models/{provider}/{model}`, and `{{ORIGIN}}/mcp/readonly`).
+- Zero authentication is needed for Steps 1 and 2 (`GET /v1/models`, `GET /v1/models/{provider}/{model}`, and [`/mcp/readonly`]({{ORIGIN}}/mcp/readonly)).
 
 ## 1. Choose an exact image model and inspect its schema
 
@@ -416,7 +416,7 @@ opengen job get "$JOB_ID"
 ```
 
 > [!IMPORTANT]
-> Never create a second `Idempotency-Key` if a `POST /v1/generations` call times out or disconnects. Run read-only recovery with `GET {{ORIGIN}}/v1/generations/lookup?idempotencyKey=$IDEMPOTENCY_KEY` (MCP `job_get` with `{ "idempotencyKey": "..." }`, CLI `opengen job recover --idempotency-key "$IDEMPOTENCY_KEY"`). Signed first-party `/media/...` URLs expire after roughly 1 hour; call `GET /v1/generations/{id}` again to refresh them while the object is retained.
+> Never create a second `Idempotency-Key` if a `POST /v1/generations` call times out or disconnects. Run read-only recovery with `GET /v1/generations/lookup?idempotencyKey=$IDEMPOTENCY_KEY` (MCP `job_get` with `{ "idempotencyKey": "..." }`, CLI `opengen job recover --idempotency-key "$IDEMPOTENCY_KEY"`). Signed first-party `/media/...` URLs expire after roughly 1 hour; call `GET /v1/generations/{id}` again to refresh them while the object is retained.
 
 ## Next steps
 

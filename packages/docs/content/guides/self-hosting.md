@@ -22,7 +22,7 @@ mcpTopic: quickstart
 OpenGen Core is Apache-2.0 open source and self-hosts cleanly with three Node.js 22 processes (`web`, `api`, and `worker`), PostgreSQL 17, and an S3-compatible private bucket. No Redis, Kafka, Temporal, or Kubernetes cluster is required—PostgreSQL handles durable job queues, transactional reservations, ledger accounting, and webhook outbox retries.
 
 > [!NOTE]
-> **OSS Core vs. Hosted Commercial Edition:** The public Apache-2.0 repository builds and runs in `OPENGEN_EDITION=oss` mode (catalog, Playground, side-by-side comparisons, `/docs/**`, REST + Streamable HTTP `/mcp` and `/mcp/readonly`, OAuth 2.1, standard OIDC sign-in, BYOK vault, micro-USD operator credits, Ed25519 webhooks, and private S3/R2 delivery). Hosted `https://opengen.dev` commercial billing (`/billing`, Stripe), multi-tenant team RBAC, GitHub OAuth / Email OTP, hosted legal publication, and managed Cloud Run / Vercel WIF deployment automation (`ee/infra/`) live exclusively in the private OpenGen Cloud edition (`OPENGEN_EDITION=ee`).
+> **OSS Core vs. Hosted Commercial Edition:** The public Apache-2.0 repository builds and runs in `OPENGEN_EDITION=oss` mode (catalog, Playground, side-by-side comparisons, `/docs/**`, REST + Streamable HTTP `/mcp` and `/mcp/readonly`, OAuth 2.1, standard OIDC sign-in, BYOK vault, micro-USD operator credits, Ed25519 webhooks, and private S3/R2 delivery). Hosted [opengen.dev](https://opengen.dev) commercial billing (`/billing`, Stripe), multi-tenant team RBAC, GitHub OAuth / Email OTP, hosted legal publication, and managed Cloud Run / Vercel WIF deployment automation (`ee/infra/`) live exclusively in the private OpenGen Cloud edition (`OPENGEN_EDITION=ee`).
 
 ## Architecture and multi-stage `Dockerfile`
 

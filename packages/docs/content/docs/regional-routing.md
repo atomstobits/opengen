@@ -205,7 +205,7 @@ All user generations, prompts, uploaded inputs, outputs, receipts, and metadata 
 
 - **No public gallery**: OpenGen has no public generation feed, share/publish operation, visibility toggle, or private-content SEO.
 - **No leaked provider URLs**: Raw upstream provider output URLs remain internal recovery data (`upstreamId` is always `null` and `storageKey` is stripped on customer responses).
-- **First-party signed private capabilities**: Delivered outputs use query-free HMAC-signed URLs (`{{ORIGIN}}/media/v1.<payload>.<hmac>.<ext>`) served with `Cache-Control: private, no-store`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cross-Origin-Resource-Policy: cross-origin`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, and `X-Robots-Tag: noindex, nofollow, noarchive`.
+- **First-party signed private capabilities**: Delivered outputs use query-free HMAC-signed URLs (`/media/v1.<payload>.<hmac>.<ext>` on {{ORIGIN}}) served with `Cache-Control: private, no-store`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cross-Origin-Resource-Policy: cross-origin`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, and `X-Robots-Tag: noindex, nofollow, noarchive`.
 - **On-demand output purge**: Call `DELETE /v1/generations/{id}/outputs` (or MCP `purge_job_outputs` / `opengen job purge-outputs <id>`) on any terminal settled job to permanently delete retained output bytes and immediately invalidate all `/media` links (`410 Gone`).
 
 See [Generations Lifecycle](/docs/generations), [Private Assets](/docs/assets), and [/privacy](/privacy) for full operational details.

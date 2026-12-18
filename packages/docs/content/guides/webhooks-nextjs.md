@@ -21,7 +21,7 @@ reviewedAt: 2026-12-02
 mcpTopic: webhooks
 ---
 
-OpenGen delivers generation lifecycle events to a **per-request `webhookUrl`** supplied directly on `POST /v1/generations` (or MCP `generate`). Every delivery is signed asymmetrically with **Ed25519** (`OKP` / `EdDSA`) public keys published unauthenticated at `GET {{ORIGIN}}/.well-known/webhook-jwks.json`, so your Next.js App Router handler needs zero shared HMAC secrets.
+OpenGen delivers generation lifecycle events to a **per-request `webhookUrl`** supplied directly on `POST /v1/generations` (or MCP `generate`). Every delivery is signed asymmetrically with **Ed25519** (`OKP` / `EdDSA`) public keys published unauthenticated at [`GET /.well-known/webhook-jwks.json`]({{ORIGIN}}/.well-known/webhook-jwks.json), so your Next.js App Router handler needs zero shared HMAC secrets.
 
 ## 1. Pass `webhookUrl` and `webhookEvents` when submitting a job
 
@@ -267,7 +267,7 @@ Before deploying the handler, configure these required environment variables in 
 
 - **`OPENGEN_WORKSPACE_ID`** (**required**): Your OpenGen workspace ID (from `GET /v1/balance` or the [Dashboard](/app)). OpenGen signing keys are gateway-wide and any workspace can configure a public `webhookUrl`, so signature verification alone proves the event came from the gateway — not that it belongs to your workspace. The handler below fails closed with `500` when `OPENGEN_WORKSPACE_ID` is unset and rejects foreign workspaces with `403`. (Multi-tenant apps should replace the single env check with a database lookup of authorized workspace IDs.)
 - **`OPENGEN_API_KEY`** (**required**): A `read`-scoped (or higher) API key for fetching private outputs on `generation.delivery_ready`.
-- **`OPENGEN_API_URL`** (optional): Defaults to `{{ORIGIN}}`.
+- **`OPENGEN_API_URL`** (optional): Defaults to {{ORIGIN}} (no trailing slash).
 
 Copy this complete Route Handler into your Next.js App Router project. Keep `export const runtime = 'nodejs'` so `node:crypto` Ed25519 verification works cleanly with zero third-party dependencies.
 

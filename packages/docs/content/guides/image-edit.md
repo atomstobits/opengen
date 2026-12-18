@@ -25,7 +25,7 @@ OpenGen `image-edit` transforms one or more workspace-private reference images u
 
 ## Prerequisites
 
-- An OpenGen credential with `read` and `generate` scopes (`OPENGEN_API_KEY`, MCP OAuth on `{{ORIGIN}}/mcp`, or `@opengen-dev/cli` login).
+- An OpenGen credential with `read` and `generate` scopes (`OPENGEN_API_KEY`, MCP OAuth on [`/mcp`]({{ORIGIN}}/mcp), or `@opengen-dev/cli` login).
 - A local PNG, JPEG, or WebP source image you own or have permission to edit (plus an optional PNG mask when using mask inpainting).
 
 ## 1. Inspect an image-edit model and its media limits
@@ -151,7 +151,7 @@ opengen upload /absolute/path/ceramic-mug.png --media-type image/png
 ```
 
 > [!TIP]
-> To iterate on a previous OpenGen image output without downloading and re-uploading bytes, reuse it directly via `POST {{ORIGIN}}/v1/assets` with `{ "source": "job_output", "sourceJobId": "<prior-job-uuid>", "outputIndex": 0 }` and a stable `Idempotency-Key` (or MCP `upload_asset` with `source: "job_output"`).
+> To iterate on a previous OpenGen image output without downloading and re-uploading bytes, reuse it directly via [`POST /v1/assets`]({{ORIGIN}}/v1/assets) with `{ "source": "job_output", "sourceJobId": "<prior-job-uuid>", "outputIndex": 0 }` and a stable `Idempotency-Key` (or MCP `upload_asset` with `source: "job_output"`).
 
 ## 3. Estimate route eligibility before submitting
 
@@ -450,7 +450,7 @@ On mask-capable variants (`openai/gpt-image-2`, `openai/gpt-image-2.5-*`, `opena
 
 Poll `GET /v1/generations/{id}/status?waitMs=25000` (or MCP `job_get`) until `deliveryStatus` is `available`, then download from the returned first-party `/media/...` capability URL. If a submission disconnects before returning a job ID, recover with `GET /v1/generations/lookup?idempotencyKey=$IDEMPOTENCY_KEY`.
 
-When you no longer need the uploaded source image for future jobs, tombstone it with `DELETE {{ORIGIN}}/v1/assets?key=<URL-encoded assetKey>` (or MCP `delete_asset`). Accepted jobs keep their private input pins until finished.
+When you no longer need the uploaded source image for future jobs, tombstone it with `DELETE /v1/assets?key=<URL-encoded assetKey>` (or MCP `delete_asset`). Accepted jobs keep their private input pins until finished.
 
 ## Next steps
 
