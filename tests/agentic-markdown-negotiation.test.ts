@@ -579,6 +579,23 @@ describe('Next.js 16 root proxy: agent-friendly Markdown 404s and zero false pos
     expect(editMd).toContain('## Connect & Call `openai/gpt-image-2` (`image-edit`)');
     expect(editMd).toContain('/v1/assets');
     expect(editMd).toContain('### CLI (`@opengen-dev/cli`)');
+
+    // Never wrap live https:// URLs in trailing backticks that crawlers/agents can capture as %60.
+    for (const mdPath of [
+      '/models.md',
+      '/providers.md',
+      '/google.md',
+      '/google/nano-banana-3.md',
+      '/minimax/h3.md',
+      '/docs/api.md',
+    ]) {
+      const res = proxy(makeRequest(mdPath, 'text/markdown'));
+      expect(res.status, `expected 200 for ${mdPath}`).toBe(200);
+      const body = await res.text();
+      expect(body, `${mdPath} should not emit backtick-terminated URLs`).not.toMatch(
+        /https?:\/\/[^\s`)]+`/,
+      );
+    }
   });
 
   it('returns 404 text/markdown for nonexistent dynamic segments and malformed encodings', async () => {
