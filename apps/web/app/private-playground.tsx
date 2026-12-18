@@ -56,7 +56,7 @@ import { getPlaygroundExample, playgroundExamples, PlaygroundExample } from './p
 import { PlaygroundPricing, routeIdentity, usd } from './playground-pricing';
 import { PlaygroundModelSelector } from './playground-selectors';
 import { PlaygroundOperationSelector } from './playground-operations';
-import { ExampleGallery, PromptDialog } from './playground-gallery';
+import { ExampleGallery, PromptDialog, useOperationExamples } from './playground-gallery';
 import { ExampleThumbnail } from './gallery-media';
 import {
   collectExamples,
@@ -1875,7 +1875,11 @@ export function Playground({
       ? modelStarterExample.input.prompt
       : null;
 
-  const gallery = useMemo(() => collectExamples(catalog, extraExamples), [catalog, extraExamples]);
+  const activeExamples = useOperationExamples(extraExamples, draft.operation);
+  const gallery = useMemo(
+    () => collectExamples(catalog, activeExamples),
+    [catalog, activeExamples],
+  );
   const examples = matchingExamples(gallery, model.id, draft.operation);
   const [exampleId, setExampleId] = useState(initialExampleId);
   const exactExample = examples.find((item) => item.id === exampleId) ?? examples[0];

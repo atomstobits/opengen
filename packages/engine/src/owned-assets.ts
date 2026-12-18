@@ -1026,7 +1026,7 @@ export class OwnedAssetService {
       if (previous.request_hash !== hash || previous.canonical_hash !== canonicalHash)
         throw new AssetError(
           'idempotency_conflict',
-          'This idempotency key belongs to a different request.',
+          'The request changed after preparation. Reuse the original key only with identical inputs, routing and spend limit. After confirmed rejection, use a new key for the corrected request. If acceptance is unknown, recover the original request first.',
         );
       if (previous.state === 'ready' || previous.state === 'admitted')
         return {

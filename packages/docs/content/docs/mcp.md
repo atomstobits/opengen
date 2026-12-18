@@ -188,6 +188,12 @@ opengen catalog search --modality video --operation image-to-video --input-role 
 opengen collections
 ```
 
+## Spending limits and rejected requests
+
+For managed generation, call `estimate_cost` with the exact model, operation, input and routing. Compare `recommendedMaxCostMicros` with the approved limit. The required hold can be higher than `estimatedCostMicros`. If the hold exceeds the limit, reduce the request or ask for approval before increasing it.
+
+A confirmed `budget_exceeded` rejection creates no job. Stop polling that attempt. Estimate the corrected request and persist a fresh key before submitting it once. If acceptance is uncertain, recover the original request with the original key. A missing lookup alone never proves rejection.
+
 ## Complete MCP tool reference (16 tools)
 
 Every tool advertises an explicit human-readable MCP `title` alongside `annotations` (`title`, `readOnlyHint`, `destructiveHint`, `idempotentHint`, and `openWorldHint`) on both `/mcp` and `/mcp/readonly` for host approval UIs and directory discovery.

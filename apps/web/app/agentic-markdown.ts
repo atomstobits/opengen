@@ -132,6 +132,7 @@ export const KNOWN_STATIC_WEB_ROUTES = new Set<string>([
   '/operator',
   '/playground',
   '/playground/compare',
+  '/playground/selection',
   ...(webEdition.features.pricingPage ? ['/pricing', '/pricing.md'] : []),
   '/providers',
   '/providers.md',

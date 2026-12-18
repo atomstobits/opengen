@@ -155,7 +155,7 @@ export async function registerDoctor(
         error: {
           code: 'submission_not_found',
           message:
-            'No job is visible for this workspace and key yet. Acceptance remains unknown; wait and repeat this read-only lookup or ask the operator to reconcile. Do not create a new submission.',
+            'No job is visible for this workspace and key yet. Acceptance remains unknown unless you already received a definitive pre-admission rejection. If rejected, there is no job to poll. Otherwise repeat this read-only lookup or ask the operator to reconcile. Do not create a replacement submission on the basis of this lookup.',
         },
       })
     );

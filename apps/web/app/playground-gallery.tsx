@@ -1,12 +1,46 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import type { Model } from '@media-router/contracts';
+import type { Model, Operation } from '@media-router/contracts';
 import { ModelIcon } from './brand-icons';
 import type { GalleryExample, promptIdeas } from './example-library';
 import { ExampleMedia, ExampleThumbnail, ExampleDialog } from './gallery-media';
 import { Icon } from './ui';
 import styles from './playground-studio.module.css';
+
+// The first response carries only the current operation. Keep later selections
+// independent so a slow response cannot replace examples for the active task.
+export function useOperationExamples(
+  initial: readonly GalleryExample[] | undefined,
+  operation: Operation,
+) {
+  const [loaded, setLoaded] = useState<Partial<Record<Operation, GalleryExample[]>>>({});
+  const current = loaded[operation];
+  const included = initial?.some((example) => example.operation === operation);
+  useEffect(() => {
+    if (!initial || included || current) return;
+    const controller = new AbortController();
+    void fetch('/playground/gallery/' + operation, {
+      credentials: 'same-origin',
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const entries: GalleryExample[] = await response.json();
+        if (
+          !controller.signal.aborted &&
+          Array.isArray(entries) &&
+          entries.every((entry) => entry.operation === operation)
+        )
+          setLoaded((prev) => ({ ...prev, [operation]: entries }));
+      })
+      .catch(() => {
+        /* A missing public preview must not block the editor. */
+      });
+    return () => controller.abort();
+  }, [initial, operation, included, current]);
+  return included ? initial : current;
+}
 
 export function PromptIdeas({
   items,

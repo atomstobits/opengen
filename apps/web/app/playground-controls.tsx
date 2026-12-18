@@ -1010,7 +1010,12 @@ export function CanonicalControls({
                   type="button"
                   className={styles.chipBtn}
                   aria-pressed={current === option.value}
-                  title={option.title}
+                  disabled={current === option.value}
+                  title={
+                    current === option.value
+                      ? fieldLabel + ' · ' + option.label + ' selected'
+                      : option.title
+                  }
                   onClick={() => set(name, option.value)}
                 >
                   {option.label}
@@ -1398,9 +1403,9 @@ export function CanonicalControls({
             </span>
           )}
         {name === 'count' && field.maximum !== undefined && (
-          <span className={styles.hint}>
+          <label className={styles.hint} htmlFor={id}>
             Max {field.maximum} output{field.maximum === 1 ? '' : 's'} per request.
-          </span>
+          </label>
         )}
       </div>
     );

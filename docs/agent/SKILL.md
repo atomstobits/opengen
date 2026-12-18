@@ -58,6 +58,8 @@ Managed billing uses operator provider connections and workspace credit. BYOK re
 
 Obtain authorization for the selected request and bounded spend. Persist the original request and a new stable idempotency key before submitting. Over MCP, invoke the typed `generate` tool (`{"idempotencyKey": "<persisted-key>", "modelId": "...", "operation": "...", "input": {...}, "billing": "managed", "maxCostMicros": ..., "waitMs": 20000}`), or use `opengen generate --input /absolute/private/request.json --idempotency-key SAVED_KEY`. Persist the returned job ID and private receipt immediately. Reusing the key with changed input is a conflict, not a retry strategy.
 
+For managed generation, compare `recommendedMaxCostMicros` to the authorized limit before submitting. The estimate can be lower than the hold. On a confirmed `budget_exceeded` rejection, stop polling that attempt. Re-estimate without a cap, obtain any necessary approval and use a new key only for the corrected request. Missing lookup results alone never establish rejection.
+
 ## Wait, resume and retrieve
 
 When the user provides an existing job ID and asks to view, play, or refresh the preview card for that job, call the read-only MCP `job_preview` tool once with `{id: JOB_ID}`. It attaches one result card and refreshes temporary links; automatic in-place updates while running require an MCP Apps host that supports `serverTools` (otherwise check the job again with `job_get` instead of promising an automatic live update).

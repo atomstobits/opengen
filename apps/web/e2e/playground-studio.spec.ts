@@ -217,3 +217,57 @@ test('signed-in gallery links preserve the scoped draft and respect explicit rou
     input: { ...saved.input, prompt },
   });
 });
+
+test('configured URLs keep recording permissions, validate pins and only deliver relevant public examples', async ({
+  page,
+}) => {
+  const link = '/playground?model=bytedance%2Fseedance-2.5&operation=text-to-video';
+  const response = await page.goto(link);
+  expect(response?.status()).toBe(200);
+  expect(response?.headers()['permissions-policy']).toContain('microphone=(self)');
+  expect(new URL(page.url()).pathname).toBe('/playground');
+  await expectPlaygroundOperation(page, 'text-to-video');
+  await expectPlaygroundModel(page, 'bytedance/seedance-2.5');
+  expect(await response!.text()).not.toMatch(/curated-examples\/sp[0-9]+\.mp3/);
+  for (const query of [
+    '&operation=image-edit',
+    '&sample=invalid',
+    '&route=not-a-real-route',
+    '&region=invalid',
+    '&example=nonexistent',
+  ]) {
+    expect((await page.request.get(link + query)).status()).toBe(404);
+  }
+});
+
+test('model chooser stays usable, selected watermark is unambiguous and a snippet copies once', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('/playground?model=kling%2Fkling-4.5-preview&operation=text-to-video');
+  const picker = page.getByRole('combobox', { name: 'Choose generation model' });
+  await picker.click();
+  await expect(page.getByRole('searchbox', { name: 'Filter models' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(picker).toBeFocused();
+  await page.goto('/playground?model=bytedance%2Fseedance-2.5-flash&operation=text-to-video');
+  await page.locator('textarea[name="prompt"]').fill('A blue kite');
+  await page
+    .locator('details')
+    .filter({ hasText: 'Additional settings' })
+    .locator('summary')
+    .click();
+  const toggle = page.getByRole('group', { name: 'Watermark', exact: true });
+  await toggle.getByRole('button', { name: 'Off' }).click();
+  await expect(toggle.getByRole('button', { name: 'Off' })).toBeDisabled();
+  await toggle.getByRole('button', { name: 'On' }).click();
+  await expect(toggle.getByRole('button', { name: 'On' })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('tab', { name: 'MCP & API', exact: true }).click();
+  await page.getByRole('tab', { name: 'Request JSON' }).click();
+  const snippet = page.getByRole('button', { name: 'Copy code block' });
+  await snippet.click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe(await snippet.innerText());
+});

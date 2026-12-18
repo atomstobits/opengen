@@ -583,7 +583,7 @@ export function SiteHeader({
   const headerElement = (
     <header className={`site-header ${overlay ? 'site-header-overlay' : ''}`}>
       <div className="header-inner">
-        <AppLink href="/" className="brand">
+        <AppLink href="/" className="brand" prefetch={active === 'playground' ? false : undefined}>
           <img src="/brand/opengen-wordmark-on-dark.svg" width="142" height="34" alt="OpenGen" />
         </AppLink>
         <nav aria-label="Main navigation">
@@ -595,6 +595,7 @@ export function SiteHeader({
                   : ''
               }
               href="/models"
+              prefetch={active === 'playground' ? false : undefined}
             >
               Models
             </AppLink>
@@ -605,6 +606,7 @@ export function SiteHeader({
             )}
             <AppLink
               className={active === 'playground' ? 'nav-playground nav-active' : 'nav-playground'}
+              prefetch={false}
               href="/playground"
             >
               Playground
@@ -612,6 +614,7 @@ export function SiteHeader({
             <AppLink
               className={active === 'docs' ? 'nav-docs nav-active' : 'nav-docs'}
               href="/docs"
+              prefetch={active === 'playground' ? false : undefined}
             >
               Docs
             </AppLink>

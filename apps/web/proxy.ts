@@ -1,3 +1,4 @@
+import { playgroundDestination } from './app/playground/targets';
 import { NextResponse, type NextRequest } from 'next/server';
 import {
   appendVaryToken,
@@ -85,6 +86,15 @@ export function proxy(request: NextRequest): NextResponse {
   const { pathname, searchParams } = request.nextUrl;
   if (isBypassedPath(pathname)) {
     return NextResponse.next();
+  }
+
+  if (pathname === '/playground') {
+    const target = playgroundDestination(searchParams);
+    if (target) {
+      const destination = request.nextUrl.clone();
+      destination.pathname = target;
+      return NextResponse.rewrite(destination);
+    }
   }
 
   const legacyRedirect = resolveLegacyRedirect(pathname);

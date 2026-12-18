@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { getModelProvider, getModelRoutes, getSeriesForModel } from '@media-router/catalog';
+import { getModelProvider, getSeriesForModel } from '@media-router/catalog';
 import {
   operationLabels,
   sortOperations,
@@ -52,13 +52,20 @@ export function PlaygroundModelSelector({
   const selectedProviderId = selectedSeries?.providerId ?? selectedModel.id.split('/')[0] ?? '';
 
   const baseEntries = useMemo(() => {
-    if (!open) return [];
+    // Index once for this catalog. Grouping and sorting every model's
+    // provider routes on the first pointer click delays opening the menu.
+    const supported = new Map<string, Operation[]>();
+    for (const route of catalog.routes) {
+      if (route.status === 'retired') continue;
+      const operations = supported.get(route.modelId) ?? [];
+      operations.push(...route.operations);
+      supported.set(route.modelId, operations);
+    }
     return catalog.models
       .map((model) => {
         const series = getSeriesForModel(model.id);
         const provider = series ? getModelProvider(series.providerId) : undefined;
-        const routes = getModelRoutes(model.id, catalog).filter((r) => r.status !== 'retired');
-        const operations = sortOperations(routes.flatMap((route) => route.operations));
+        const operations = sortOperations(supported.get(model.id) ?? []);
         const haystack = [
           model.name,
           model.id,
@@ -84,7 +91,7 @@ export function PlaygroundModelSelector({
       .sort(
         (a, b) => Number(b.model.id === selectedModel.id) - Number(a.model.id === selectedModel.id),
       );
-  }, [open, catalog, selectedModel.id]);
+  }, [catalog, selectedModel.id]);
 
   const matches = useMemo(() => {
     if (!open) return [];
@@ -112,7 +119,7 @@ export function PlaygroundModelSelector({
 
   useEffect(() => {
     if (!open) return;
-    searchInputRef.current?.focus();
+    searchInputRef.current?.focus({ preventScroll: true });
     const onPointerDown = (event: PointerEvent) => {
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
         closeMenu(false);
@@ -139,7 +146,14 @@ export function PlaygroundModelSelector({
 
   useEffect(() => {
     if (!activeOptionId) return;
-    document.getElementById(activeOptionId)?.scrollIntoView({ block: 'nearest' });
+    // Scroll the list, never the surrounding page under a pointer.
+    const option = document.getElementById(activeOptionId);
+    const list = option?.parentElement;
+    if (!option || !list) return;
+    const rect = option.getBoundingClientRect();
+    const viewport = list.getBoundingClientRect();
+    if (rect.top < viewport.top) list.scrollTop -= viewport.top - rect.top;
+    else if (rect.bottom > viewport.bottom) list.scrollTop += rect.bottom - viewport.bottom;
   }, [activeOptionId]);
 
   const commitModel = (modelId: string) => {
@@ -154,7 +168,11 @@ export function PlaygroundModelSelector({
       className={styles.pickerWrap}
       ref={containerRef}
       onBlur={(event) => {
-        if (open && !containerRef.current?.contains(event.relatedTarget as Node | null)) {
+        if (
+          open &&
+          event.relatedTarget &&
+          !containerRef.current?.contains(event.relatedTarget as Node)
+        ) {
           closeMenu(false);
         }
       }}
@@ -171,7 +189,10 @@ export function PlaygroundModelSelector({
         className={`${styles.pickerTrigger} ${styles.modelTrigger} ${open ? styles.pickerTriggerOpen : ''}`}
         onClick={() => {
           if (open) closeMenu(false);
-          else setOpen(true);
+          else {
+            setActiveIndex(0);
+            setOpen(true);
+          }
         }}
         onKeyDown={(event) => {
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {

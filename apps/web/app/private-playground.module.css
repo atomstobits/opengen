@@ -1063,6 +1063,7 @@
 }
 
 .codeBox pre {
+  cursor: copy;
   margin: 0;
   padding: 14px;
   max-height: 380px;
