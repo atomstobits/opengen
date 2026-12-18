@@ -9,11 +9,11 @@ import { getGenerationDefinition } from '@media-router/contracts/generation';
 import { homePriceInput, priceSampleId, type SampleSettings } from './home-price-input';
 import type { GenerateInput, Operation } from '@media-router/contracts';
 import type { PlaygroundPromptPrefill } from './playground-prefill';
-import { formatDisclosedRegion } from './route-identity';
-import { resolveDisplayedRouteRate } from './route-pricing-comparison';
+import { formatDeploymentLabel, formatDisclosedRegion } from './route-identity';
+import { preferredDisplayQuality, resolveDisplayedRouteRate } from './route-pricing-comparison';
 
-// A bounded set of text-only examples for the public home page. Model pages
-// remain the source for every operation, resolution and regional deployment.
+// Preserve the featured ordering when browsing, then include every other model
+// that can quote one of the comparator's text-only presets.
 const featured = [
   'bytedance/seedance-2.5',
   'meta/muse-video-2',
@@ -43,14 +43,21 @@ const featured = [
   'fal/flux-3-max-video',
   'bfl/flux-3-image',
   // Lead with a model offered by multiple providers, then include every speech variant.
-  ...new Set([
-    'elevenlabs/eleven-v4',
-    ...catalog.models.filter((m) => m.modality === 'audio').map((m) => m.id),
-  ]),
+  'elevenlabs/eleven-v4',
 ];
 
 const routes = new Map(catalog.routes.map((r) => [r.id, r]));
 const providers = new Map(catalog.providers.map((p) => [p.id, p.name]));
+const deployments = new Map(catalog.deployments.map((d) => [d.id, d]));
+
+export interface SearchModel {
+  id: string;
+  name: string;
+  creator: string;
+  aliases: readonly string[];
+  modality: 'video' | 'image' | 'audio';
+  href: string;
+}
 
 export interface HomeRate {
   id: string;
@@ -77,10 +84,45 @@ export interface HomeModel {
   presets: HomePreset[];
 }
 
-// Only this projection crosses the server/client boundary. Do not ship the
-// planner, the full catalog, or operator credentials to the marketing page.
 export function homePriceModels(): HomeModel[] {
-  return buildSampleModels(featured, false);
+  return buildSampleModels([...new Set([...featured, ...catalog.models.map((m) => m.id)])], false);
+}
+
+type RouteDetails = Omit<HomeRate, 'list' | 'approximate'>;
+export type ComparisonModel = SearchModel &
+  Omit<HomeModel, 'rates'> & {
+    rates: { route: RouteDetails; list: number | null; approximate: boolean }[];
+  };
+export type SearchResult = SearchModel | ComparisonModel;
+
+// Only send public price samples and search labels. Reuse the same route evidence
+// across resolutions so React can serialize it once in the homepage payload.
+export function comparisonDirectory(): SearchResult[] {
+  const entries: SearchResult[] = [];
+  const remaining = new Map(catalog.models.map((model) => [model.id, model]));
+  for (const { rates, ...model } of homePriceModels()) {
+    const { aliases, creator, modality } = remaining.get(model.id)!;
+    remaining.delete(model.id);
+    const routes = new Map<string, RouteDetails>();
+    entries.push({
+      ...model,
+      aliases,
+      creator,
+      modality,
+      rates: rates.map(({ list, approximate, ...details }) => {
+        const key = JSON.stringify(details);
+        const route = routes.get(key) ?? details;
+        routes.set(key, route);
+        return { route, list, approximate };
+      }),
+    });
+  }
+  // Edit-only or otherwise unquotable models still have an exact model page.
+  for (const { id, name, aliases, creator, modality } of remaining.values()) {
+    const href = seriesHref(id);
+    if (href) entries.push({ id, name, aliases, creator, modality, href });
+  }
+  return entries;
 }
 
 // Model pages can afford the complete duration grid for one family. The
@@ -186,8 +228,14 @@ function buildSampleModels(
         if (!resolution) continue;
         if (!video && series && capabilities.quality?.length) {
           for (const quality of capabilities.quality) settings.push({ resolution, quality });
-        } else if (!video) settings.push({ resolution });
-        else
+        } else if (!video) {
+          const quality = preferredDisplayQuality(id);
+          settings.push(
+            quality && capabilities.quality?.includes(quality)
+              ? { resolution, quality }
+              : { resolution },
+          );
+        } else
           for (const duration of durations) {
             if (
               typeof duration === 'number' &&
@@ -208,7 +256,7 @@ function buildSampleModels(
           r.operations.includes(operation),
       )
       .map((r) => r.id);
-    if (series && executableRouteIds.length === 0) continue;
+    if ((series || !audio) && executableRouteIds.length === 0) continue;
     const presets: HomePreset[] = [];
     const rates: HomeRate[] = [];
     // Send rate metadata once per route and resolution, even for multiple text lengths.
@@ -292,6 +340,23 @@ function buildSampleModels(
         (a, b) =>
           (a.duration ?? 0) - (b.duration ?? 0) || (a.characters ?? 0) - (b.characters ?? 0),
       );
+    // Give distinct deployments of the same provider distinct labels, without
+    // turning a processing region into an inferred endpoint location.
+    if (!series) {
+      for (const rate of rates) {
+        const route = routes.get(rate.id)!;
+        const deployment = deployments.get(route.deploymentId);
+        if (!deployment || formatDisclosedRegion(deployment.endpointRegion)) continue;
+        const provider = providers.get(rate.provider) ?? rate.provider;
+        const label = formatDeploymentLabel(deployment);
+        if (
+          label !== provider &&
+          rates.some((other) => other.provider === rate.provider && other.id !== rate.id)
+        ) {
+          rate.label = label.startsWith(provider + ' · ') ? label : provider + ' · ' + label;
+        }
+      }
+    }
     if (presets.length)
       result.push({
         id,
