@@ -761,6 +761,7 @@ describe('/llms.txt and homepage JSON-LD enhancements', () => {
     expect(text).toContain('POST https://opengen.dev/v1/generations');
     expect(text).toContain('GET /v1/analytics');
     expect(text).toContain('?expand=schemas');
+    expect(text).toContain('https://opengen.dev/v1/models?expand=schemas');
     expect(text).toContain('DELETE /v1/assets?key=');
     expect(text).toContain('estimate_cost');
     expect(text).toContain('https://opengen.dev/models.md');
@@ -851,9 +852,19 @@ describe('/llms.txt and homepage JSON-LD enhancements', () => {
 
 describe('Agentic Markdown URL hygiene (no backtick-terminated URLs)', () => {
   function findBacktickedOriginUrls(markdown: string, origin = 'https://opengen.dev'): string[] {
+    const expectedOrigin = new URL(origin).origin;
     const violations: string[] = [];
     const lines = markdown.split('\n');
     let activeFence: { char: string; length: number } | null = null;
+
+    const hasMatchingOrigin = (rawUrl: string): boolean => {
+      const stripped = rawUrl.replace(/[`"',.;:]+$/g, '');
+      try {
+        return new URL(stripped).origin === expectedOrigin;
+      } catch {
+        return false;
+      }
+    };
 
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i]!;
@@ -869,15 +880,16 @@ describe('Agentic Markdown URL hygiene (no backtick-terminated URLs)', () => {
       }
 
       // 1. No inline code span wrapping a gateway URL directly terminated by a closing backtick.
-      const inlineCodeUrlRe = /`[^`\n]*https?:\/\/opengen\.dev(?:\/[^`\s\n]*)?`/g;
-      for (const match of line.matchAll(inlineCodeUrlRe)) {
-        violations.push(`line ${i + 1}: ${match[0]}`);
+      for (const spanMatch of line.matchAll(/`([^`\n]+)`/g)) {
+        const urlAtEnd = /https?:\/\/[^\s`]+$/.exec(spanMatch[1]!);
+        if (urlAtEnd && hasMatchingOrigin(urlAtEnd[0])) {
+          violations.push(`line ${i + 1}: ${spanMatch[0]}`);
+        }
       }
 
       // 2. Naive agent regex extraction (https?://[^\s)\]]+) must never capture a backtick on origin URLs.
-      const naiveUrlRe = /https?:\/\/[^\s)\]]+/g;
-      for (const match of line.matchAll(naiveUrlRe)) {
-        if (match[0].startsWith(origin) && match[0].includes('`')) {
+      for (const match of line.matchAll(/https?:\/\/[^\s)\]]+/g)) {
+        if (match[0].includes('`') && hasMatchingOrigin(match[0])) {
           violations.push(`line ${i + 1} (naive extract): ${match[0]}`);
         }
       }
@@ -903,14 +915,22 @@ describe('Agentic Markdown URL hygiene (no backtick-terminated URLs)', () => {
   });
 
   it('emits zero backtick-terminated opengen.dev URLs across llms indices, skill.md, docs, clients, providers, and model Markdown pages', async () => {
+    const homeMdRes = proxy(makeRequest('/', 'text/markdown'));
+    expect(homeMdRes.status).toBe(200);
+    const notFoundMdRes = proxy(makeRequest('/nonexistent-url-check', 'text/markdown'));
+    expect(notFoundMdRes.status).toBe(404);
+    const notFoundDotMdRes = proxy(makeRequest('/nonexistent-url-check.md', 'text/markdown'));
+    expect(notFoundDotMdRes.status).toBe(404);
+
     const surfaces: Array<[string, string]> = [
       ['/llms.txt', await llmsGet().text()],
       ['/docs/llms.txt', await docsLlmsGet().text()],
       ['/llms-full.txt', await llmsFullGet().text()],
       ['/skill.md', await skillMdGet().text()],
       ['renderClientsHubMarkdown', renderClientsHubMarkdown('https://opengen.dev')],
-      ['GET / (Accept: text/markdown)', await proxy(makeRequest('/', 'text/markdown')).text()],
-      ['404 Markdown', await proxy(makeRequest('/nonexistent-url-check.md')).text()],
+      ['GET / (Accept: text/markdown)', await homeMdRes.text()],
+      ['404 Markdown (Accept: text/markdown)', await notFoundMdRes.text()],
+      ['404 Markdown (.md)', await notFoundDotMdRes.text()],
     ];
 
     const proxyPaths = [
