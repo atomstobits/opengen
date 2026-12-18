@@ -241,6 +241,29 @@ function model(
 
 const models: Model[] = [
   model(
+    'bytedance/seedance-2.6',
+    'Seedance 2.6',
+    'ByteDance',
+    'seedance',
+    'video',
+    'https://docs.byteplus.com/en/docs/ModelArk/seedance-2-6',
+    'Flagship 4–30s native-audio video generation, editing, and extension at 720p, 1080p, and 4K with up to 50 multimodal references.',
+    {
+      aliases: [
+        'Seedance 2.6',
+        'Dreamina Seedance 2.6',
+        'dreamina-seedance-2-6-261215',
+        'bytedance/dreamina-seedance-2.6',
+        'seedance2_6',
+      ],
+      source: source(
+        'https://docs.byteplus.com/en/docs/ModelArk/seedance-2-6',
+        undefined,
+        '2026-12-18',
+      ),
+    },
+  ),
+  model(
     'bytedance/seedance-2.5',
     'Seedance 2.5',
     'ByteDance',
@@ -1295,7 +1318,57 @@ function pikaDocRoute(
 const runwayModelsUrl = 'https://docs.dev.runwayml.com/guides/models/';
 const runwayPricingUrl = 'https://docs.dev.runwayml.com/guides/pricing/';
 const seedancePikaRunwayCheckedAt = '2026-12-14';
+const seedance26CheckedAt = '2026-12-18';
 
+route(
+  'bytedance/seedance-2.6',
+  'runway-undisclosed',
+  'seedance2_6',
+  runwayModelsUrl,
+  [...videoOps],
+  ['720p', '1080p', '4K'],
+  durations(4, 30),
+  {
+    adapter: 'runway',
+    operationCapabilities: {
+      'video-edit': { resolutions: [], durations: [] },
+      'video-extend': { resolutions: [] },
+    },
+    rates: (['text-to-video', 'image-to-video'] as const).flatMap((operation) => [
+      {
+        operation,
+        resolution: '720p',
+        unit: 'output-second' as const,
+        usdMicros: 320_000,
+        note: '32 Runway credits ($0.01/credit) per output second (128-credit / $1.28 minimum per generation).',
+      },
+      {
+        operation,
+        resolution: '1080p',
+        unit: 'output-second' as const,
+        usdMicros: 720_000,
+        note: '72 Runway credits ($0.01/credit) per output second (128-credit / $1.28 minimum per generation).',
+      },
+      {
+        operation,
+        resolution: '4K',
+        unit: 'output-second' as const,
+        usdMicros: 1_170_000,
+        note: '117 Runway credits ($0.01/credit) per output second (128-credit / $1.28 minimum per generation).',
+      },
+    ]),
+    pricingSource: source(
+      runwayPricingUrl,
+      'Runway Seedance 2.6 tariff ($0.01/credit): 32/72/117 credits per output second at 720p/1080p/4K (128-credit minimum) plus 16/36/61 credits per input/reference video second (combined video capped at 30s; image and audio references are free; no draft mode).',
+      seedance26CheckedAt,
+    ),
+    source: source(
+      runwayModelsUrl,
+      'Runway Seedance 2.6 (seedance2_6) across text_to_video (including references), image_to_video, and video_to_video (edit/extend); 720p/1080p/4K (720p/1080p source-derived on edit/extend), 4–30s or auto, no draft mode. Documented pricing and model release verified; not live-verified.',
+      seedance26CheckedAt,
+    ),
+  },
+);
 route(
   'bytedance/seedance-2.5',
   'runway-undisclosed',
@@ -2109,6 +2182,14 @@ for (const [modelId, prefix, prices, inputPrices] of [
 // Singapore ModelArk endpoints are independently qualified, separate from unqualified regional listings.
 for (const [modelId, upstream, minimumDuration, maximumDuration, resolutions, operations] of [
   [
+    'bytedance/seedance-2.6',
+    'dreamina-seedance-2-6-261215',
+    4,
+    30,
+    ['720p', '1080p', '4K'],
+    ['text-to-video', 'image-to-video', 'reference-to-video', 'video-edit', 'video-extend'],
+  ],
+  [
     'bytedance/seedance-2.5',
     'dreamina-seedance-2-5-260628',
     4,
@@ -2165,7 +2246,12 @@ for (const [modelId, upstream, minimumDuration, maximumDuration, resolutions, op
     ['text-to-video', 'image-to-video'],
   ],
 ] as const) {
-  const checkedOn = modelId === 'bytedance/seedance-2.5-flash' ? flashCheckedAt : checkedAt;
+  const checkedOn =
+    modelId === 'bytedance/seedance-2.6'
+      ? seedance26CheckedAt
+      : modelId === 'bytedance/seedance-2.5-flash'
+        ? flashCheckedAt
+        : checkedAt;
   route(
     modelId,
     'byteplus-modelark-ap-southeast-1',
@@ -2176,6 +2262,13 @@ for (const [modelId, upstream, minimumDuration, maximumDuration, resolutions, op
     durations(minimumDuration, maximumDuration),
     {
       adapter: 'byteplus',
+      ...(modelId === 'bytedance/seedance-2.6'
+        ? {
+            operationCapabilities: {
+              'video-edit': { durations: [] },
+            },
+          }
+        : {}),
       ...(checkedOn !== checkedAt
         ? {
             pricingSource: unknownPrice(
@@ -2191,6 +2284,53 @@ for (const [modelId, upstream, minimumDuration, maximumDuration, resolutions, op
         : {}),
     },
   );
+}
+
+// Executable fal Seedance 2.6 endpoints (text-to-video, image-to-video, and reference/edit/extend via reference-to-video).
+for (const [slug, ops, endpointNote] of [
+  [
+    'text-to-video',
+    ['text-to-video'] as Operation[],
+    'fal Seedance 2.6 text-to-video endpoint (720p/1080p/4K, 4–30s or auto, native audio, codec, bitrateMode); documented OpenAPI schema verified, not live-verified.',
+  ],
+  [
+    'image-to-video',
+    ['image-to-video'] as Operation[],
+    'fal Seedance 2.6 image-to-video endpoint (firstFrame + optional lastFrame, source ratio, 720p/1080p/4K, 4–30s or auto, codec, bitrateMode); documented OpenAPI schema verified, not live-verified.',
+  ],
+  [
+    'reference-to-video',
+    ['reference-to-video', 'video-edit', 'video-extend'] as Operation[],
+    'fal Seedance 2.6 reference-to-video endpoint supporting task="reference", task="editing" (video-edit, auto duration & ratio), and task="extension" (video-extend, auto ratio), up to 30 images / 10 videos / 10 audio clips (50 combined), seed, codec, bitrateMode; documented OpenAPI schema verified, not live-verified.',
+  ],
+] as const) {
+  const upstream = `bytedance/seedance-2.6/${slug}`;
+  routes.push({
+    id: `fal-undisclosed/${upstream}`,
+    modelId: 'bytedance/seedance-2.6',
+    deploymentId: 'fal-undisclosed',
+    upstreamModelId: upstream,
+    operations: [...ops],
+    resolutions: ['720p', '1080p', '4K'],
+    durations: durations(4, 30),
+    ...(slug === 'reference-to-video'
+      ? {
+          operationCapabilities: {
+            'video-edit': { durations: [] },
+          },
+        }
+      : {}),
+    fidelity: 'unknown',
+    adapter: 'fal',
+    status: 'documented',
+    rates: [],
+    pricingSource: source(
+      `https://fal.ai/models/${upstream}`,
+      'Token-based video billing at $0.0226/1K tokens (720p), $0.0248/1K (1080p), and $0.0100/1K (4K); with video input: $0.0136/1K (720p), $0.0148/1K (1080p), and $0.0062/1K (4K).',
+      seedance26CheckedAt,
+    ),
+    source: source(`https://fal.ai/models/${upstream}/api`, endpointNote, seedance26CheckedAt),
+  });
 }
 
 // Exact fal endpoints are distinct routes; standard, fast, first-frame and reference input are never substituted.
@@ -3876,36 +4016,48 @@ for (const [modelId, prefix, resolutions, tierPrices, priceNote] of [
   }
 }
 
-// Executable Pika Seedance 2.5 and Seedance 2.5 Flash routes (token-billed, settled via authoritative Pika billing.charge_micro_usd).
-for (const [modelId, prefix, resolutions, pricingNote] of [
+// Executable Pika Seedance 2.6, Seedance 2.5, and Seedance 2.5 Flash routes (token-billed, settled via authoritative Pika billing.charge_micro_usd).
+for (const [modelId, prefix, resolutions, pricingNote, checkedOn, label] of [
+  [
+    'bytedance/seedance-2.6',
+    'bytedance/seedance-2.6',
+    ['720p', '1080p', '4K'],
+    'Token-billed on Pika at $11.30/1M video tokens (720p), $12.40/1M (1080p), and $5.00/1M (4K); with video input: $6.80/1M (720p), $7.40/1M (1080p), and $3.10/1M (4K). Settled against authoritative Pika billing.charge_micro_usd.',
+    seedance26CheckedAt,
+    'Seedance 2.6',
+  ],
   [
     'bytedance/seedance-2.5',
     'bytedance/seedance-2.5',
     ['480p', '720p', '1080p'],
     'Token-billed on Pika at $10.70/1M video tokens (480p/720p) and $11.70/1M (1080p); with video input: $6.40/1M (480p/720p) and $7.00/1M (1080p). Settled against authoritative Pika billing.charge_micro_usd.',
+    seedancePikaRunwayCheckedAt,
+    'Seedance 2.5',
   ],
   [
     'bytedance/seedance-2.5-flash',
     'bytedance/seedance-2.5-flash',
     ['480p', '720p'],
     'Token-billed on Pika at $7.00/1M video tokens at 480p and 720p ($4.30/1M with video input). Settled against authoritative Pika billing.charge_micro_usd.',
+    seedancePikaRunwayCheckedAt,
+    'Seedance 2.5',
   ],
 ] as const) {
   for (const [slug, ops, endpointNote] of [
     [
       'text-to-video',
       ['text-to-video'] as Operation[],
-      'Pika Seedance 2.5 text-to-video endpoint (4–30s or auto, native audio, bitrateMode, watermark, seed); documented schema verified, not live-verified.',
+      `Pika ${label} text-to-video endpoint (4–30s or auto, native audio, bitrateMode, watermark, seed); documented schema verified, not live-verified.`,
     ],
     [
       'image-to-video',
       ['image-to-video'] as Operation[],
-      'Pika Seedance 2.5 image-to-video endpoint (firstFrame + optional lastFrame, adaptive ratio, 4–30s or auto); documented schema verified, not live-verified.',
+      `Pika ${label} image-to-video endpoint (firstFrame + optional lastFrame, adaptive ratio, 4–30s or auto); documented schema verified, not live-verified.`,
     ],
     [
       'reference-to-video',
       ['reference-to-video', 'video-edit', 'video-extend'] as Operation[],
-      'Pika Seedance 2.5 reference-to-video endpoint supporting reference, edit (omni_reference_task_type="edit", duration="auto"), and extend (omni_reference_task_type="extend"); documented schema verified, not live-verified.',
+      `Pika ${label} reference-to-video endpoint supporting reference, edit (omni_reference_task_type="edit", duration="auto"), and extend (omni_reference_task_type="extend"); documented schema verified, not live-verified.`,
     ],
   ] as const) {
     const upstream = `${prefix}/${slug}`;
@@ -3928,16 +4080,8 @@ for (const [modelId, prefix, resolutions, pricingNote] of [
       adapter: 'pika',
       status: 'documented',
       rates: [],
-      pricingSource: source(
-        `https://dev.pika.art/models/${upstream}`,
-        pricingNote,
-        seedancePikaRunwayCheckedAt,
-      ),
-      source: source(
-        `https://dev.pika.art/models/${upstream}/api`,
-        endpointNote,
-        seedancePikaRunwayCheckedAt,
-      ),
+      pricingSource: source(`https://dev.pika.art/models/${upstream}`, pricingNote, checkedOn),
+      source: source(`https://dev.pika.art/models/${upstream}/api`, endpointNote, checkedOn),
     });
   }
 }

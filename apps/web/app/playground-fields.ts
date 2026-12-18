@@ -309,7 +309,8 @@ function routeSupportsField(
   if (field === 'duration') {
     if (
       args.duration === 'auto' &&
-      ((canonical.startsWith('bytedance/seedance-2.5') &&
+      (((canonical.startsWith('bytedance/seedance-2.5') ||
+        canonical === 'bytedance/seedance-2.6') &&
         route.adapter === 'pika' &&
         operation === 'video-extend') ||
         (canonical === 'bfl/flux-3-video' && route.adapter === 'atlascloud'))
@@ -488,7 +489,7 @@ function routeSupportsField(
   }
   if (field === 'codec') {
     if (
-      canonical.startsWith('bytedance/seedance-2.5') &&
+      (canonical.startsWith('bytedance/seedance-2.5') || canonical === 'bytedance/seedance-2.6') &&
       (route.adapter === 'byteplus' ||
         route.adapter === 'replicate' ||
         route.adapter === 'pika' ||
@@ -500,7 +501,7 @@ function routeSupportsField(
   }
   if (field === 'bitrateMode') {
     if (
-      canonical.startsWith('bytedance/seedance-2.5') &&
+      (canonical.startsWith('bytedance/seedance-2.5') || canonical === 'bytedance/seedance-2.6') &&
       (route.adapter === 'byteplus' || route.adapter === 'replicate' || route.adapter === 'runway')
     ) {
       return false;
@@ -664,6 +665,14 @@ function routeSupportsField(
     ) {
       return false;
     }
+    if (
+      canonical === 'bytedance/seedance-2.6' &&
+      field === 'seed' &&
+      route.adapter === 'fal' &&
+      (operation === 'text-to-video' || operation === 'image-to-video')
+    ) {
+      return false;
+    }
     return true;
   }
   if (canonical === 'google/nano-banana-3') {
@@ -745,7 +754,13 @@ function routeSupportsField(
     if (canonical === 'kling/kling-4.5-preview') {
       return route.adapter === 'kling' || route.adapter === 'pika';
     }
-    if (canonical.startsWith('bytedance/seedance-2.5') && route.adapter === 'runway') {
+    if (
+      (canonical.startsWith('bytedance/seedance-2.5') || canonical === 'bytedance/seedance-2.6') &&
+      route.adapter === 'runway'
+    ) {
+      return false;
+    }
+    if (canonical === 'bytedance/seedance-2.6' && route.adapter === 'fal') {
       return false;
     }
     if (canonical === 'bytedance/seed-audio-1.5' && route.adapter === 'atlascloud') {

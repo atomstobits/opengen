@@ -374,6 +374,19 @@ function byteplusNanoPerToken(
   hasVideoInput: boolean,
 ): bigint | null {
   switch (upstreamModelId) {
+    case 'dreamina-seedance-2-6-261215':
+      if (resolution === '480p') return null;
+      return resolution === '4k'
+        ? hasVideoInput
+          ? 3_200n
+          : 5_200n
+        : resolution === '1080p'
+          ? hasVideoInput
+            ? 7_700n
+            : 12_800n
+          : hasVideoInput
+            ? 7_000n
+            : 11_700n;
     case 'dreamina-seedance-2-5-260628':
       if (resolution === '4k') return null;
       return resolution === '1080p'
@@ -427,6 +440,28 @@ function pikaSeedanceSpec(
   resolution: '480p' | '720p' | '1080p' | '4k',
   hasVideoInput: boolean,
 ): { nanoPerToken: bigint; maxDuration: number; minDuration: number; is1x: boolean } | null {
+  if (
+    upstreamModelId === 'bytedance/seedance-2.6' ||
+    upstreamModelId.startsWith('bytedance/seedance-2.6/')
+  ) {
+    if (resolution === '480p') return null;
+    // Live Pika Seedance 2.6 token tariff (2026-12-18):
+    // $11.30/1M at 720p, $12.40/1M at 1080p, $5.00/1M at 4K;
+    // with video input: $6.80/1M at 720p, $7.40/1M at 1080p, $3.10/1M at 4K.
+    const nano =
+      resolution === '4k'
+        ? hasVideoInput
+          ? 3_100n
+          : 5_000n
+        : resolution === '1080p'
+          ? hasVideoInput
+            ? 7_400n
+            : 12_400n
+          : hasVideoInput
+            ? 6_800n
+            : 11_300n;
+    return { nanoPerToken: nano, maxDuration: 30, minDuration: 4, is1x: false };
+  }
   if (
     upstreamModelId === 'bytedance/seedance-2.5' ||
     upstreamModelId.startsWith('bytedance/seedance-2.5/')
@@ -506,6 +541,25 @@ function falSeedanceSpec(
     return { nanoPerToken: nano, maxDuration: 15, minDuration: 4, is1x: false };
   }
   switch (modelId) {
+    case 'bytedance/seedance-2.6': {
+      if (resolution === '480p') return null;
+      // Live fal Seedance 2.6 token tariff (2026-12-18):
+      // $0.0226/1k (720p), $0.0248/1k (1080p), $0.0100/1k (4K);
+      // with video input: $0.0136/1k (720p), $0.0148/1k (1080p), $0.0062/1k (4K).
+      const nano =
+        resolution === '4k'
+          ? hasVideoInput
+            ? 6_200n
+            : 10_000n
+          : resolution === '1080p'
+            ? hasVideoInput
+              ? 14_800n
+              : 24_800n
+            : hasVideoInput
+              ? 13_600n
+              : 22_600n;
+      return { nanoPerToken: nano, maxDuration: 30, minDuration: 4, is1x: false };
+    }
     case 'bytedance/seedance-2.5': {
       if (resolution === '4k') return null;
       // $0.0214/1k at 480p/720p, $0.0234/1k at 1080p; 0.6x with video input.
@@ -1970,16 +2024,19 @@ function seedanceVideoBoundedQuote(
     (route.deploymentId === 'atlascloud-undisclosed' || route.deploymentId === 'atlascloud-us') &&
     route.modelId.startsWith('bytedance/seedance-2.');
   if (!isBytePlus && !isFal && !isPika && !isAtlasCloud) return null;
-  const isPika25 =
+  const isBytePlus26 = isBytePlus && route.modelId === 'bytedance/seedance-2.6';
+  const isFal26 = isFal && route.modelId === 'bytedance/seedance-2.6';
+  const isPika25Or26 =
     isPika &&
-    (route.modelId === 'bytedance/seedance-2.5' ||
+    (route.modelId === 'bytedance/seedance-2.6' ||
+      route.modelId === 'bytedance/seedance-2.5' ||
       route.modelId === 'bytedance/seedance-2.5-flash');
   const isAtlas25 =
     isAtlasCloud &&
     (route.modelId === 'bytedance/seedance-2.5' ||
       route.modelId === 'bytedance/seedance-2.5-flash');
   const allowedOps =
-    isPika25 || isAtlas25
+    isBytePlus26 || isFal26 || isPika25Or26 || isAtlas25
       ? ['text-to-video', 'image-to-video', 'reference-to-video', 'video-edit', 'video-extend']
       : ['text-to-video', 'image-to-video', 'reference-to-video'];
   if (!allowedOps.includes(input.operation)) {
@@ -1989,7 +2046,8 @@ function seedanceVideoBoundedQuote(
   const args = input.input;
   if ((args.count ?? 1) !== 1) return null;
   if (args.outputFormat && args.outputFormat !== 'mp4') return null;
-  if (!isPika && !isAtlas25 && args.sourceVideo) return null;
+  if (!isBytePlus26 && !isFal26 && !isPika && !isAtlas25 && args.sourceVideo) return null;
+  if (route.modelId === 'bytedance/seedance-2.6' && (args.draft || args.draftJobId)) return null;
   if (
     isAtlasCloud &&
     (args.draft || args.draftJobId) &&
@@ -2017,7 +2075,12 @@ function seedanceVideoBoundedQuote(
   if (isBytePlus) {
     is1x = route.upstreamModelId.startsWith('seedance-1-0-pro');
     if (is1x && input.operation === 'reference-to-video') return null;
-    maxDuration = route.upstreamModelId.includes('2-5-') ? 30 : is1x ? 12 : 15;
+    maxDuration =
+      route.upstreamModelId.includes('2-6-') || route.upstreamModelId.includes('2-5-')
+        ? 30
+        : is1x
+          ? 12
+          : 15;
     minDuration = is1x ? 2 : 4;
     nanoPerToken = byteplusNanoPerToken(route.upstreamModelId, normalizedRes, hasVideoInput);
     if (isDraftFinalization) {

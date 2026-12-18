@@ -307,6 +307,21 @@ const falSeedanceMini = tariff(
   ]),
 );
 
+const falSeedance26 = tariff(
+  '$0.0226 per 1,000 video tokens at 720p; $0.0248 at 1080p; $0.0100 at 4K (with video input: $0.0136 / $0.0148 / $0.0062).',
+  'https://fal.ai/models/bytedance/seedance-2.6/text-to-video',
+  [
+    'With video inputs, the request bills $0.0136 per 1,000 tokens at 720p, $0.0148 at 1080p, and $0.0062 at 4K across combined input and output video duration.',
+    'Nominal 16:9 24fps token-formula equivalents without video input are $0.4882/s (720p), $1.2053/s (1080p), and $1.9440/s (4K); exact billing follows actual frame dimensions and token usage.',
+  ],
+  '2026-12-18',
+  approxVideoRates([
+    ['720p', 488_160],
+    ['1080p', 1_205_280],
+    ['4K', 1_944_000],
+  ]),
+);
+
 const falSeedance25 = tariff(
   '$0.0214 per 1,000 video tokens at 480p / 720p; ≈$0.0234 at 1080p ($0.0094 at 4K).',
   'https://fal.ai/models/bytedance/seedance-2.5/text-to-video',
@@ -423,6 +438,24 @@ const pikaGpt25 = (variant: 'flare' | 'sunburst', op: 'text-to-image' | 'image-t
 // Exact deployment + endpoint/variant keys prevent applying a provider's global tariff to an unqualified regional offering.
 const published: Record<string, PublishedPricing> = {
   // BytePlus ModelArk Singapore
+  'byteplus-modelark-ap-southeast-1|bytedance/seedance-2.6': regionalTariff(
+    'Without video input, ModelArk charges $11.70 per million tokens at 720p, $12.80 at 1080p, and $5.20 at 4K. With video input, the corresponding rates are $7.00, $7.70, and $3.20.',
+    byteplusPricingDocs,
+    [
+      'The per-second figures are 16:9 24fps token-formula equivalents without video input ($0.2527 / $0.6221 / $1.0109 per second across 720p / 1080p / 4K; 480p and Draft mode are not supported).',
+      'Managed billing settles exact reported completion_tokens (using an internal conservative hold ceiling for wallet protection).',
+      'Singapore API endpoint; processing and storage residency commitments remain unqualified.',
+    ],
+    '2026-12-18',
+    approxVideoRates(
+      [
+        ['720p', 252_720],
+        ['1080p', 622_080],
+        ['4K', 1_010_880],
+      ],
+      '16:9 24fps token-formula equivalent without video input (width × height × 24 ÷ 1,024). Actual billing follows reported completion_tokens.',
+    ),
+  ),
   'byteplus-modelark-ap-southeast-1|bytedance/seedance-2.5': regionalTariff(
     'Without video input, ModelArk charges $10.70 per million tokens at 480p/720p, $11.70 at 1080p, and $4.70 at 4K. With video input, the corresponding rates are $6.40, $7.00, and $2.90.',
     'https://docs.byteplus.com/en/docs/modelark/model-pricing#dreamina-seedance-2-5-price-examples',
@@ -1464,6 +1497,7 @@ const published: Record<string, PublishedPricing> = {
   'fal-undisclosed|bytedance/seedance-2.0': falSeedance,
   'fal-undisclosed|bytedance/seedance-2.0-fast': falSeedanceFast,
   'fal-undisclosed|bytedance/seedance-2.0-mini': falSeedanceMini,
+  'fal-undisclosed|bytedance/seedance-2.6': falSeedance26,
   'fal-undisclosed|bytedance/seedance-2.5': falSeedance25,
   'fal-undisclosed|bytedance/seedance-2.5-flash': falSeedance25Flash,
   'fal-undisclosed|bytedance/seedance-1.0-pro': falSeedance1Pro,
@@ -1957,6 +1991,23 @@ const published: Record<string, PublishedPricing> = {
       ['2K', 80_000],
       ['4K', 100_000],
     ]),
+  ),
+  'pika-undisclosed|bytedance/seedance-2.6': tariff(
+    'Per 1M video output tokens: $11.30 at 720p; $12.40 at 1080p; $5.00 at 4K (with video input: $6.80 / $7.40 / $3.10).',
+    'https://dev.pika.art/models/bytedance/seedance-2.6/text-to-video',
+    [
+      'Billed from actual video output token consumption (width × height × 24 × duration ÷ 1,024); reference-to-video, video-edit, and video-extend with video input use the reduced per-token rate across combined video tokens (480p and Draft mode are not supported).',
+      'Managed billing settles against authoritative Pika billing.charge_micro_usd (using an internal conservative token hold ceiling for wallet protection).',
+    ],
+    '2026-12-18',
+    approxVideoRates(
+      [
+        ['720p', 244_080],
+        ['1080p', 602_640],
+        ['4K', 972_000],
+      ],
+      '16:9 24fps token-formula equivalent without video input (width × height × 24 ÷ 1,024). Actual billing follows generated video tokens.',
+    ),
   ),
   'pika-undisclosed|bytedance/seedance-2.5': tariff(
     'Per 1M video output tokens: $10.70 at 480p/720p; $11.70 at 1080p ($4.70 at 4K; with video input: $6.40 / $7.00 / $2.90).',
@@ -2686,6 +2737,24 @@ const published: Record<string, PublishedPricing> = {
   ),
 
   // Runway aggregator routes ($0.01 per credit)
+  'runway-undisclosed|bytedance/seedance-2.6': tariff(
+    'Output video: $0.32 / second at 720p; $0.72 at 1080p; $1.17 at 4K ($1.28 minimum).',
+    runwayPricing,
+    [
+      'Runway credits equal $0.01 USD (32 / 72 / 117 credits per second at 720p / 1080p / 4K; 128-credit minimum per generation; no draft mode).',
+      'Input or reference videos add $0.16 / $0.36 / $0.61 per input second by target resolution (combined video capped at 30 seconds); reference images and audio are free. Video-edit and video-extend derive 720p or 1080p from the source video without 4K.',
+    ],
+    '2026-12-18',
+    outputRates(
+      'output-second',
+      [
+        ['720p', 320_000],
+        ['1080p', 720_000],
+        ['4K', 1_170_000],
+      ],
+      '32 / 72 / 117 Runway credits ($0.01/credit) per output second, subject to a 128-credit ($1.28) minimum and input-video charges.',
+    ),
+  ),
   'runway-undisclosed|bytedance/seedance-2.5': tariff(
     'Output video: $0.20 / second at 480p; $0.30 at 720p; $0.68 at 1080p ($1.10 at 4K; $0.80 minimum).',
     runwayPricing,

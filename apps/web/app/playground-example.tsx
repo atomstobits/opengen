@@ -34,6 +34,43 @@ const wanPrompt =
 export const playgroundExamples: Partial<Record<`${string}:${Operation}`, PlaygroundExampleEntry>> =
   {
     // === Video Families ===
+    'bytedance/seedance-2.6:text-to-video': {
+      title: 'Wet asphalt drift through neon Tokyo tunnel',
+      settings: '720p · 5 seconds · 16:9 · Audio on',
+      input: {
+        prompt:
+          'Low-angle tracking shot behind a midnight-blue coupe drifting through a rain-slicked Tokyo tunnel at night, sodium lamps streaking across wet asphalt with crisp tire screech and engine roar.',
+        resolution: '720p',
+        duration: 5,
+        aspectRatio: '16:9',
+        audio: true,
+        count: 1,
+      },
+      notes:
+        'An original OpenGen starter prompt for Seedance 2.6. No preview clip is fabricated; load the settings and review before generating.',
+    },
+    'bytedance/seedance-2.6:image-to-video': {
+      title: 'Sunset billboard camera glide at 720p',
+      settings: '720p · 5 seconds · Audio on',
+      input: {
+        prompt:
+          '0-2s: Smooth forward dolly toward the roadside billboard as dusk traffic light trails arc past. 2-5s: Warm sunset clouds drift across the horizon while roadside pines sway in the breeze with distant highway ambience.',
+        firstFrame: { url: billboardInput },
+        resolution: '720p',
+        duration: 5,
+        audio: true,
+        count: 1,
+      },
+      reference: {
+        src: '/playground-examples/billboard-sunset.webp',
+        alt: 'A roadside shampoo billboard in warm sunset light',
+        role: 'First frame',
+        kind: 'image',
+      },
+      source: { label: 'OpenAI Cookbook reference image', url: gptSource },
+      notes:
+        'Starter image-to-video prompt for Seedance 2.6 (720p, 1080p, or 4K) using an MIT-licensed reference frame.',
+    },
     'bytedance/seedance-2.5:text-to-video': {
       title: 'Misty coastal cliff road at sunrise',
       settings: '720p · 5 seconds · 16:9 · Audio on',

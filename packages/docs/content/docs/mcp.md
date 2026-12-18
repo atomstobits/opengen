@@ -15,7 +15,7 @@ agentPrompt: |
   4. Use job_preview({ id }) once when the user asks to view, play, or refresh the interactive preview card for an existing job ID. When job_get, job_preview, or generate returns private delivery URLs, include clickable Open/Download links alongside expiresAt and the job ID in your response.
 keywords: [mcp, streamable http, mcp readonly, oauth, tools, mcp apps, resources, cli]
 schemaType: TechArticle
-reviewedAt: 2026-12-14
+reviewedAt: 2026-12-18
 mcpTopic: mcp-cli
 ---
 
@@ -240,7 +240,7 @@ Both `/mcp` and `/mcp/readonly` register five MCP Resources and three guided Pro
   - `opengen://skill` (`text/markdown`) — safe discovery, estimation, upload, submit, and recovery workflow instructions.
   - `opengen://llms` (`text/plain`) — compact endpoint and discovery index.
   - `opengen://pricing` (`application/json`) — full single-source published route pricing table from `@media-router/catalog`.
-  - `opengen://models/{provider}/{model}` (`application/json`) — resource template listing all 75 exact models with schemas, regional routes, privacy disclosures, and pricing.
+  - `opengen://models/{provider}/{model}` (`application/json`) — resource template listing all 76 exact models with schemas, regional routes, privacy disclosures, and pricing.
 - **Prompts**: `generate-image`, `image-to-video`, and `troubleshoot-job`.
 
 > [!TIP]

@@ -6,6 +6,7 @@ import {
   assetReferenceUrl,
   frameUrl,
   numericDuration,
+  sourceVideoUrl,
   SubmissionLeaseLost,
   SubmissionRejected,
   SubmissionUnknown,
@@ -33,6 +34,7 @@ import {
 } from './failure-classification.js';
 
 const models = new Set([
+  'dreamina-seedance-2-6-261215',
   'dreamina-seedance-2-5-260628',
   'dreamina-seedance-2-5-flash-261115',
   'dreamina-seedance-2-0-260128',
@@ -51,7 +53,10 @@ function settledVideoCost(context: AdapterContext, body: Record<string, unknown>
   const tokens = usage.completion_tokens;
   if (typeof tokens !== 'number' || !Number.isSafeInteger(tokens) || tokens <= 0) return null;
   const resolution = (
-    typeof body.resolution === 'string' ? body.resolution : (context.input.input.resolution ?? '')
+    typeof body.resolution === 'string'
+      ? body.resolution
+      : (context.input.input.resolution ??
+        (context.route.upstreamModelId === 'dreamina-seedance-2-6-261215' ? '720p' : ''))
   ).toLowerCase();
   const hasVideoInput = Boolean(
     context.input.input.sourceVideo ||
@@ -59,7 +64,22 @@ function settledVideoCost(context: AdapterContext, body: Record<string, unknown>
   );
   const model = context.route.upstreamModelId;
   let rateMicros: number | null = null;
-  if (model === 'dreamina-seedance-2-5-260628') {
+  if (model === 'dreamina-seedance-2-6-261215') {
+    rateMicros =
+      resolution === '720p'
+        ? hasVideoInput
+          ? 7_000_000
+          : 11_700_000
+        : resolution === '1080p'
+          ? hasVideoInput
+            ? 7_700_000
+            : 12_800_000
+          : resolution === '4k'
+            ? hasVideoInput
+              ? 3_200_000
+              : 5_200_000
+            : null;
+  } else if (model === 'dreamina-seedance-2-5-260628') {
     rateMicros =
       resolution === '480p' || resolution === '720p'
         ? hasVideoInput
@@ -164,7 +184,28 @@ export function createBytePlusVideoAdapter(
     'count',
   ];
   const endpoint = 'https://ark.ap-southeast.bytepluses.com/api/v3/contents/generations/tasks';
-  function modelFields(modelId: string): (keyof GenerationArguments)[] {
+  function modelFields(
+    modelId: string,
+    operation?: AdapterContext['input']['operation'],
+  ): (keyof GenerationArguments)[] {
+    if (modelId === 'dreamina-seedance-2-6-261215') {
+      return [
+        'prompt',
+        'resolution',
+        'aspectRatio',
+        'audio',
+        'watermark',
+        'seed',
+        'count',
+        'outputFormat',
+        ...(operation === 'video-edit' ? [] : (['duration'] as const)),
+        ...(operation === 'image-to-video' ? (['firstFrame', 'lastFrame'] as const) : []),
+        ...(operation === 'reference-to-video' ? (['references'] as const) : []),
+        ...(operation === 'video-edit' || operation === 'video-extend'
+          ? (['sourceVideo', 'references'] as const)
+          : []),
+      ];
+    }
     if (modelId.startsWith('seedance-1-0-')) {
       return [
         ...fields.filter(
@@ -186,31 +227,49 @@ export function createBytePlusVideoAdapter(
     if (deployment.id !== 'byteplus-modelark-ap-southeast-1' || !models.has(route.upstreamModelId))
       return 'This adapter executes explicitly qualified Singapore Seedance routes only.';
     const isV1 = route.upstreamModelId.startsWith('seedance-1-0-');
+    const is26 = route.upstreamModelId === 'dreamina-seedance-2-6-261215';
     const supportedOps = isV1
       ? ['text-to-video', 'image-to-video']
-      : ['text-to-video', 'image-to-video', 'reference-to-video'];
+      : is26
+        ? ['text-to-video', 'image-to-video', 'reference-to-video', 'video-edit', 'video-extend']
+        : ['text-to-video', 'image-to-video', 'reference-to-video'];
     if (!supportedOps.includes(input.operation))
       return 'This Seedance adapter supports generation, without implicit edit/extension parameter changes.';
     const is25Standard = route.upstreamModelId === 'dreamina-seedance-2-5-260628';
     const is25Flash = route.upstreamModelId === 'dreamina-seedance-2-5-flash-261115';
-    const is25Series = is25Standard || is25Flash;
+    const is25Or26Series = is26 || is25Standard || is25Flash;
     const standard = route.upstreamModelId === 'dreamina-seedance-2-0-260128';
+    const rawRes = (
+      is26 ? (input.input.resolution ?? '720p') : (input.input.resolution ?? '')
+    ).toLowerCase();
     if (
       !(
-        is25Standard || isV1
-          ? ['480p', '720p', '1080p']
-          : standard
-            ? ['480p', '720p', '1080p', '4k']
-            : ['480p', '720p']
-      ).includes((input.input.resolution ?? '').toLowerCase())
+        is26
+          ? ['720p', '1080p', '4k']
+          : is25Standard || isV1
+            ? ['480p', '720p', '1080p']
+            : standard
+              ? ['480p', '720p', '1080p', '4k']
+              : ['480p', '720p']
+      ).includes(rawRes)
     )
       return 'The selected Seedance variant does not support this resolution.';
     const args = input.input;
+    if (is26 && input.previousJobId)
+      return 'BytePlus Seedance 2.6 requires an explicit sourceVideo asset rather than previousJobId.';
     if (args.draftJobId)
       return 'Native BytePlus Seedance 2.5 drafts cannot be finalized through OpenGen; start a new draft on fal, Pika, or Runway to use draft finalization.';
-    const issue = adapterInputIssue(context, modelFields(route.upstreamModelId));
+    const issue = adapterInputIssue(context, modelFields(route.upstreamModelId, input.operation));
     if (issue) return issue;
     if (args.count !== undefined && args.count !== 1) return 'Seedance returns one video per job.';
+    if (args.outputFormat !== undefined && args.outputFormat !== 'mp4')
+      return 'BytePlus Seedance outputs MP4 through OpenGen.';
+    if (
+      is26 &&
+      args.seed !== undefined &&
+      (!Number.isInteger(args.seed) || args.seed < 0 || args.seed > 2_147_483_647)
+    )
+      return 'BytePlus Seedance 2.6 seed must be an integer from 0 through 2,147,483,647.';
     if (isV1) {
       if (
         !Number.isInteger(numericDuration(input)) ||
@@ -218,10 +277,11 @@ export function createBytePlusVideoAdapter(
         numericDuration(input) > 12
       )
         return 'Seedance 1.0 requires 2–12 seconds.';
-    } else {
-      const maximum = is25Series ? 30 : 15;
+    } else if (input.operation !== 'video-edit') {
+      const maximum = is25Or26Series ? 30 : 15;
       if (
         args.duration !== 'auto' &&
+        !(is26 && args.duration === undefined) &&
         (!Number.isInteger(numericDuration(input)) ||
           numericDuration(input) < 4 ||
           numericDuration(input) > maximum)
@@ -240,6 +300,14 @@ export function createBytePlusVideoAdapter(
       (args.firstFrame || args.lastFrame || !args.references?.length)
     )
       return 'Seedance omni references cannot mix first/last frames.';
+    if (input.operation === 'video-edit' || input.operation === 'video-extend') {
+      if (!args.sourceVideo)
+        return `BytePlus Seedance 2.6 ${input.operation} requires sourceVideo.`;
+      if (!(args.prompt ?? '').trim())
+        return `BytePlus Seedance 2.6 ${input.operation} requires a prompt.`;
+      if (args.firstFrame || args.lastFrame)
+        return 'Seedance omni video edit/extend cannot mix first/last frames.';
+    }
     if (args.references?.some((ref) => ref.type === 'document'))
       return 'This Seedance adapter does not support document inputs.';
     if (isV1) {
@@ -248,26 +316,36 @@ export function createBytePlusVideoAdapter(
       if ((args.references?.length ?? 0) > 4)
         return 'Seedance 1.0 Pro supports at most 4 image references.';
     } else {
+      const isEditOrExtend = input.operation === 'video-edit' || input.operation === 'video-extend';
+      const maxVideos = is26 || is25Standard ? 10 : is25Flash ? 5 : 3;
+      const maxTotal = is26 || is25Standard ? 50 : is25Flash ? 20 : 12;
       for (const [type, limit] of [
-        ['image', is25Standard ? 30 : is25Flash ? 10 : 9],
-        ['video', is25Standard ? 10 : is25Flash ? 5 : 3],
-        ['audio', is25Standard ? 10 : is25Flash ? 5 : 3],
+        ['image', is26 || is25Standard ? 30 : is25Flash ? 10 : 9],
+        ['video', isEditOrExtend ? maxVideos - 1 : maxVideos],
+        ['audio', is26 || is25Standard ? 10 : is25Flash ? 5 : 3],
       ] as const)
         if ((args.references ?? []).filter((ref) => ref.type === type).length > limit)
           return `Seedance supports at most ${limit} ${type} references.`;
-      if ((args.references?.length ?? 0) > (is25Standard ? 50 : is25Flash ? 20 : 12))
+      if ((args.references?.length ?? 0) + (isEditOrExtend ? 1 : 0) > maxTotal)
         return 'Seedance combined reference limit exceeded.';
       if (
-        !is25Series &&
+        !is25Or26Series &&
         args.references?.length &&
         !args.references.some((ref) => ref.type === 'image' || ref.type === 'video')
       )
         return 'Seedance 2.0 audio requires visual reference media.';
     }
-    if (args.aspectRatio === 'source' && !args.firstFrame)
-      return 'Source ratio requires firstFrame.';
+    if (args.aspectRatio === 'source' && !args.firstFrame && !args.sourceVideo)
+      return 'Source ratio requires firstFrame or sourceVideo.';
     if (args.firstFrame && args.aspectRatio && args.aspectRatio !== 'source')
       return 'Seedance frame generation preserves source shape; choose source ratio.';
+    if (
+      (input.operation === 'video-edit' || input.operation === 'video-extend') &&
+      args.aspectRatio &&
+      args.aspectRatio !== 'source' &&
+      args.aspectRatio !== 'auto'
+    )
+      return 'BytePlus Seedance 2.6 video-edit and video-extend preserve source aspect ratio.';
     if (
       args.aspectRatio &&
       args.aspectRatio !== 'source' &&
@@ -286,9 +364,15 @@ export function createBytePlusVideoAdapter(
   }
   return {
     id: 'byteplus',
-    supportedOperations: ['text-to-video', 'image-to-video', 'reference-to-video'],
+    supportedOperations: [
+      'text-to-video',
+      'image-to-video',
+      'reference-to-video',
+      'video-edit',
+      'video-extend',
+    ],
     preflight,
-    inputFields: (context) => modelFields(context.route.upstreamModelId),
+    inputFields: (context) => modelFields(context.route.upstreamModelId, context.input.operation),
     isConfigured: (route, deployment) =>
       route.adapter === 'byteplus' &&
       deployment.id === 'byteplus-modelark-ap-southeast-1' &&
@@ -299,10 +383,12 @@ export function createBytePlusVideoAdapter(
       if (issue) throw preflightRejected(issue);
       const authHeaders = auth();
       const { route, input } = context;
-      const latest = route.upstreamModelId.includes('2-5-');
+      const is26 = route.upstreamModelId === 'dreamina-seedance-2-6-261215';
+      const latest = is26 || route.upstreamModelId.includes('2-5-');
       const isV1 = route.upstreamModelId.startsWith('seedance-1-0-');
       const firstFrameUrl = input.input.firstFrame ? frameUrl(input, 'first') : undefined;
       const lastFrameUrl = input.input.lastFrame ? frameUrl(input, 'last') : undefined;
+      const sourceVidUrl = input.input.sourceVideo ? sourceVideoUrl(input) : undefined;
       const refs = (input.input.references ?? []).map((reference) => ({
         type: reference.type as 'image' | 'video' | 'audio',
         url: assetReferenceUrl(reference.asset)!,
@@ -314,6 +400,9 @@ export function createBytePlusVideoAdapter(
       }
       if (lastFrameUrl) {
         mediaSpecs.set(`Image\0${lastFrameUrl}`, { assetType: 'Image', url: lastFrameUrl });
+      }
+      if (sourceVidUrl) {
+        mediaSpecs.set(`Video\0${sourceVidUrl}`, { assetType: 'Video', url: sourceVidUrl });
       }
       for (const ref of refs) {
         const assetType = bytePlusAssetType(ref.type);
@@ -508,6 +597,15 @@ export function createBytePlusVideoAdapter(
                   },
                 ]
               : []),
+            ...(sourceVidUrl
+              ? [
+                  {
+                    type: 'video_url',
+                    video_url: { url: resolveMediaUri('Video', sourceVidUrl) },
+                    role: 'reference_video',
+                  },
+                ]
+              : []),
             ...refs.map((reference) => ({
               type: `${reference.type}_url`,
               [`${reference.type}_url`]: {
@@ -516,10 +614,21 @@ export function createBytePlusVideoAdapter(
               role: `reference_${reference.type}`,
             })),
           ],
-          resolution: input.input.resolution?.toLowerCase(),
-          duration: input.input.duration === 'auto' ? -1 : input.input.duration,
+          resolution: (is26
+            ? (input.input.resolution ?? '720p')
+            : input.input.resolution
+          )?.toLowerCase(),
+          duration:
+            input.operation === 'video-edit' ||
+            input.input.duration === 'auto' ||
+            (is26 && input.input.duration === undefined)
+              ? -1
+              : input.input.duration,
           ratio:
-            input.input.aspectRatio === 'source' || input.input.aspectRatio === 'auto'
+            input.operation === 'video-edit' ||
+            input.operation === 'video-extend' ||
+            input.input.aspectRatio === 'source' ||
+            input.input.aspectRatio === 'auto'
               ? 'adaptive'
               : input.input.aspectRatio,
           ...(isV1 ? {} : { generate_audio: input.input.audio ?? true }),
@@ -528,7 +637,11 @@ export function createBytePlusVideoAdapter(
           ...(input.input.draft === undefined ? {} : { draft: input.input.draft }),
           ...(latest && input.operation === 'reference-to-video'
             ? { omni_reference_task_type: 'reference' }
-            : {}),
+            : is26 && input.operation === 'video-edit'
+              ? { omni_reference_task_type: 'edit' }
+              : is26 && input.operation === 'video-extend'
+                ? { omni_reference_task_type: 'extend' }
+                : {}),
           ...(context.workspaceId
             ? {
                 safety_identifier: createHash('sha256')

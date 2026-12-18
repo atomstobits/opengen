@@ -704,7 +704,9 @@ export function listedPriceFallbackQuote(
   }
   const isRunwaySeedance25 =
     route.adapter === 'runway' &&
-    (route.upstreamModelId === 'seedance2_5' || route.upstreamModelId === 'seedance2_5_flash');
+    (route.upstreamModelId === 'seedance2_6' ||
+      route.upstreamModelId === 'seedance2_5' ||
+      route.upstreamModelId === 'seedance2_5_flash');
   const isKling45Preview = route.modelId === 'kling/kling-4.5-preview';
   if (isKling45Preview && input.input.draftJobId) {
     const outSec = options?.inputMedia?.draftOutputDurationSeconds;
@@ -749,7 +751,7 @@ export function listedPriceFallbackQuote(
       if (!positive(media?.elementVideoDurationsSeconds?.[i])) return null;
     }
     if (
-      route.upstreamModelId === 'seedance2_5' &&
+      (route.upstreamModelId === 'seedance2_6' || route.upstreamModelId === 'seedance2_5') &&
       !args.draft &&
       (input.operation === 'video-edit' || input.operation === 'video-extend')
     ) {

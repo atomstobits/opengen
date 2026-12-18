@@ -14,7 +14,7 @@ agentPrompt: |
   3. Direct zero-auth model discovery and cost estimation to {{ORIGIN}}/mcp/readonly or POST {{ORIGIN}}/v1/pricing/estimate, and require explicit spend confirmation before calling POST {{ORIGIN}}/v1/generations.
 keywords: [faq, privacy, submission-unknown, settledMicros, byok, zdr, webhooks, mcp]
 schemaType: FAQPage
-reviewedAt: 2026-12-16
+reviewedAt: 2026-12-18
 mcpTopic: quickstart
 ---
 
@@ -70,6 +70,6 @@ Through the unified `POST /v1/assets` endpoint, single-step `multipart/form-data
 
 Standalone third-party SDK distribution and language-specific framework adapters are deferred. Instead, OpenGen maintains an authoritative OpenAPI `3.1.0` contract (`GET /openapi.json`), raw HTTP examples using standard `curl`, `fetch`, and Python `httpx`, Streamable HTTP MCP servers (`/mcp` and `/mcp/readonly`), and a published zero-dependency portable CLI ([`@opengen-dev/cli`](https://www.npmjs.com/package/@opengen-dev/cli) on npm).
 
-## Are all 313 routes in the catalog live-verified on opengen.dev?
+## Are all 317 routes in the catalog live-verified on opengen.dev?
 
-No. OpenGen explicitly distinguishes `live-verified` routes (`52` routes across all `15` serving providers carrying scoped `liveVerification` operation, resolution, duration, and date metadata) from `documented` routes (`261` catalog routes documented from primary provider sources across `11` providers). Always inspect `route.status`, `route.liveVerification`, and `POST /v1/pricing/estimate` (`selectedRouteId`, `candidates[].executable`, and `workspaceEligibility`) before submitting paid traffic on a route.
+No. OpenGen explicitly distinguishes `live-verified` routes (`52` routes across all `15` serving providers carrying scoped `liveVerification` operation, resolution, duration, and date metadata) from `documented` routes (`265` catalog routes documented from primary provider sources across `11` providers). Always inspect `route.status`, `route.liveVerification`, and `POST /v1/pricing/estimate` (`selectedRouteId`, `candidates[].executable`, and `workspaceEligibility`) before submitting paid traffic on a route.
