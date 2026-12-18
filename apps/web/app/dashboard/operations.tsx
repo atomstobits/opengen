@@ -1,8 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { notifyBrowserSessionChanged } from '../gateway-access';
 import { formatRemainingUsd } from '../header-session';
-import { readApiJson } from './api-response';
+import { readApiJson, requiresBrowserSessionRevalidation } from './api-response';
 import {
   moneyMicros,
   privateWorkspaceHeaders,
@@ -65,7 +66,14 @@ async function requestForWorkspace<T>(
     },
     ...(input === undefined ? {} : { body: JSON.stringify(input) }),
   });
-  return readApiJson<T>(response, fallback, { signal });
+  return readApiJson<T>(response, fallback, {
+    signal,
+    onError: ({ status, code }) => {
+      if (requiresBrowserSessionRevalidation({ status, code })) {
+        notifyBrowserSessionChanged();
+      }
+    },
+  });
 }
 function useOperationRequest({ workspaceId, recoveryScope }: PrivateWorkspaceAuthority) {
   return useCallback(

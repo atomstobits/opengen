@@ -236,4 +236,79 @@ describe.skipIf(!databaseUrl)('database-backed account boundaries', () => {
       await engine.close();
     }
   });
+  it('excludes internal browser sign-in keys from /v1/keys and refuses to revoke them via DELETE /v1/keys/:id', async () => {
+    const { engine, workspaceId } = await setup();
+    const app = await buildApp({
+      engine,
+      workspaceId,
+      apiToken: 'fixture-operator',
+      publicUrl: 'https://opengen.example',
+    });
+    try {
+      const browserPrincipal = await engine.accounts.identity(
+        'https://accounts.google.com',
+        `browser-user-${randomUUID()}`,
+      );
+      expect(browserPrincipal.keyKind).toBe('browser');
+      expect(browserPrincipal.keyId).toBeTruthy();
+      const sessionToken = await engine.accounts.createSession(browserPrincipal);
+      const cookie = `og_session=${sessionToken}`;
+
+      const createdRes = await app.inject({
+        method: 'POST',
+        url: '/v1/keys',
+        headers: { cookie, origin: 'https://opengen.example' },
+        payload: { name: 'SDK key', scopes: ['read', 'generate'] },
+      });
+      expect(createdRes.statusCode).toBe(201);
+      const createdKey = createdRes.json();
+
+      // Neither AccountStore.listKeys nor GET /v1/keys may expose internal browser sign-in keys.
+      const storeKeys = await engine.accounts.listKeys(browserPrincipal.workspaceId);
+      expect(storeKeys.map((entry) => entry.id)).toEqual([createdKey.id]);
+      expect(storeKeys.some((entry) => entry.id === browserPrincipal.keyId)).toBe(false);
+
+      const listRes = await app.inject({
+        method: 'GET',
+        url: '/v1/keys',
+        headers: { cookie },
+      });
+      expect(listRes.statusCode).toBe(200);
+      expect(listRes.json().data.map((entry: { id: string }) => entry.id)).toEqual([createdKey.id]);
+
+      // Neither DELETE /v1/keys/:id nor AccountStore.revokeKey may revoke an internal browser session key.
+      const revokeBrowserRes = await app.inject({
+        method: 'DELETE',
+        url: `/v1/keys/${browserPrincipal.keyId}`,
+        headers: { cookie, origin: 'https://opengen.example' },
+      });
+      expect(revokeBrowserRes.statusCode).toBe(200);
+      expect(revokeBrowserRes.json()).toEqual({ revoked: false });
+      expect(
+        await engine.accounts.revokeKey(browserPrincipal.workspaceId, browserPrincipal.keyId!),
+      ).toBe(false);
+
+      // The browser login session remains fully active after the rejected browser-key revoke attempt.
+      const sessionAfter = await app.inject({
+        method: 'GET',
+        url: '/v1/session',
+        headers: { cookie },
+      });
+      expect(sessionAfter.statusCode).toBe(200);
+      expect(sessionAfter.json().authenticated).toBe(true);
+
+      // Revoking a real API key still works as expected.
+      const revokeApiRes = await app.inject({
+        method: 'DELETE',
+        url: `/v1/keys/${createdKey.id}`,
+        headers: { cookie, origin: 'https://opengen.example' },
+      });
+      expect(revokeApiRes.statusCode).toBe(200);
+      expect(revokeApiRes.json()).toEqual({ revoked: true });
+      expect(await engine.accounts.authenticate(createdKey.token)).toBeNull();
+    } finally {
+      await app.close();
+      await engine.close();
+    }
+  });
 });

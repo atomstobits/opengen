@@ -1,8 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { notifyBrowserSessionChanged } from '../gateway-access';
 import { formatDisclosedRegion, hasPlaceholderRegion } from '../route-identity';
-import { readApiJson } from './api-response';
+import { readApiJson, requiresBrowserSessionRevalidation } from './api-response';
 import {
   activityQuery,
   moneyMicros,
@@ -221,6 +222,11 @@ function AnalyticsRecords({
       .then(async (response) => {
         const next = await readApiJson<Analytics>(response, 'Usage report could not be loaded.', {
           signal: controller.signal,
+          onError: ({ status, code }) => {
+            if (requiresBrowserSessionRevalidation({ status, code })) {
+              notifyBrowserSessionChanged();
+            }
+          },
         });
         if (!controller.signal.aborted) setReport(next);
       })

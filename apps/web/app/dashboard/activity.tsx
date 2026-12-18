@@ -2,8 +2,9 @@
 
 import { useEffect, useState } from 'react';
 import { CopyForAgentButton } from '../agent-copy-button';
+import { notifyBrowserSessionChanged } from '../gateway-access';
 import { formatDisclosedRegion, hasPlaceholderRegion } from '../route-identity';
-import { readApiJson } from './api-response';
+import { readApiJson, requiresBrowserSessionRevalidation } from './api-response';
 import {
   activityFilterFields,
   activityIdentity,
@@ -80,7 +81,14 @@ function ActivityRecords({
         const next = await readApiJson<ActivityPage>(
           response,
           'Activity could not be loaded. Try refreshing.',
-          { signal: controller.signal },
+          {
+            signal: controller.signal,
+            onError: ({ status, code }) => {
+              if (requiresBrowserSessionRevalidation({ status, code })) {
+                notifyBrowserSessionChanged();
+              }
+            },
+          },
         );
         if (!controller.signal.aborted) setPage(next);
       })

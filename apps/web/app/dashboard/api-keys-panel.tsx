@@ -6,7 +6,7 @@ import { keyScopes as permissionScopes, type RoutingPolicy } from '@media-router
 import { AppLink, Icon } from '../ui';
 import { notifyBrowserSessionChanged } from '../gateway-access';
 import { formatDisclosedRegion, formatRegionList, isDisclosedRegion } from '../route-identity';
-import { readApiJson, ApiResponseError } from './api-response';
+import { ApiResponseError, readApiJson, requiresBrowserSessionRevalidation } from './api-response';
 import {
   hasWorkspaceAuthority,
   moneyMicros,
@@ -182,8 +182,10 @@ function ApiKeysInner({
 
   const active = useRef(true);
   const mutation = useRef<AbortController | null>(null);
+  const sessionRevalidated = useRef(false);
   useEffect(() => {
     active.current = true;
+    sessionRevalidated.current = false;
     return () => {
       active.current = false;
       mutation.current?.abort();
@@ -207,7 +209,12 @@ function ApiKeysInner({
       const value = await readApiJson<T>(response, 'The gateway could not complete this request.', {
         signal: pending,
         onError: ({ status, code }) => {
-          if (status === 409 && code === 'browser_authority_changed') {
+          if (
+            active.current &&
+            !sessionRevalidated.current &&
+            requiresBrowserSessionRevalidation({ status, code })
+          ) {
+            sessionRevalidated.current = true;
             notifyBrowserSessionChanged();
           }
         },

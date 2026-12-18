@@ -11,7 +11,7 @@ import {
   type BrowserSession,
 } from '../gateway-access';
 import { PrivateActivity } from './activity';
-import { ApiResponseError, readApiJson } from './api-response';
+import { ApiResponseError, readApiJson, requiresBrowserSessionRevalidation } from './api-response';
 import { hasWorkspaceAuthority, privateWorkspaceHeaders, type ActivityItem } from './activity-view';
 import { ApiKeysConsole } from './api-keys-panel';
 import { ProviderKeysConsole } from './provider-keys-panel';
@@ -568,7 +568,7 @@ export function Dashboard({
                   typeof body.error.message === 'string'
                 ? body.error.message
                 : 'Ledger CSV could not be exported.';
-          if (response.status === 409 && code === 'browser_authority_changed') {
+          if (requiresBrowserSessionRevalidation({ status: response.status, code })) {
             notifyBrowserSessionChanged();
           }
           throw new Error(message);

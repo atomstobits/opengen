@@ -6,7 +6,7 @@ import { resolveAccountDisplay, UserAvatar } from '../account-identity';
 import { notifyBrowserSessionChanged, type BrowserSession } from '../gateway-access';
 import { AppLink, CopyButton, Icon } from '../ui';
 import { hasWorkspaceAuthority, privateWorkspaceHeaders } from './activity-view';
-import { readApiJson } from './api-response';
+import { readApiJson, requiresBrowserSessionRevalidation } from './api-response';
 
 export type SidebarSection =
   | 'start'
@@ -264,8 +264,7 @@ export function WorkspaceSidebar({
               mountedRef.current &&
               !controller.signal.aborted &&
               authorityKeyRef.current === requestAuthority &&
-              status === 409 &&
-              code === 'browser_authority_changed'
+              requiresBrowserSessionRevalidation({ status, code })
             ) {
               notifyBrowserSessionChanged();
             }
@@ -330,8 +329,7 @@ export function WorkspaceSidebar({
             mountedRef.current &&
             !controller.signal.aborted &&
             authorityKeyRef.current === requestAuthority &&
-            status === 409 &&
-            code === 'browser_authority_changed'
+            requiresBrowserSessionRevalidation({ status, code })
           ) {
             notifyBrowserSessionChanged();
           }

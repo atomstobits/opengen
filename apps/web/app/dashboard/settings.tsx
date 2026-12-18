@@ -11,7 +11,7 @@ import {
   hasPlaceholderRegion,
   isDisclosedRegion,
 } from '../route-identity';
-import { readApiJson } from './api-response';
+import { readApiJson, requiresBrowserSessionRevalidation } from './api-response';
 import { CreatedKeyDialog } from './created-key-dialog';
 import {
   hasWorkspaceAuthority,
@@ -56,7 +56,7 @@ async function requestForAuthority<T>(
   return readApiJson<T>(response, 'The gateway could not complete this request.', {
     signal,
     onError: ({ status, code }) => {
-      if (status === 409 && code === 'browser_authority_changed') notifyBrowserSessionChanged();
+      if (requiresBrowserSessionRevalidation({ status, code })) notifyBrowserSessionChanged();
     },
   });
 }

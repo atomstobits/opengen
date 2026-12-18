@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { ApiResponseError, readApiJson } from './api-response';
+import { ApiResponseError, readApiJson, requiresBrowserSessionRevalidation } from './api-response';
 import { hasWorkspaceAuthority, privateWorkspaceHeaders } from './activity-view';
 import { notifyBrowserSessionChanged } from '../gateway-access';
 type Grant = {
@@ -85,7 +85,7 @@ function AppAuthorizations({
           {
             signal: controller.signal,
             onError: ({ status, code }) => {
-              if (status === 409 && code === 'browser_authority_changed')
+              if (requiresBrowserSessionRevalidation({ status, code }))
                 notifyBrowserSessionChanged();
             },
           },
@@ -130,7 +130,7 @@ function AppAuthorizations({
         {
           signal: controller.signal,
           onError: ({ status, code }) => {
-            if (active.current && status === 409 && code === 'browser_authority_changed')
+            if (active.current && requiresBrowserSessionRevalidation({ status, code }))
               notifyBrowserSessionChanged();
           },
         },

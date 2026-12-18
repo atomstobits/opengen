@@ -12,7 +12,7 @@ import { usePublicOrigin } from '../public-origin';
 import { AppLink, CopyButton, Icon } from '../ui';
 import { notifyBrowserSessionChanged } from '../gateway-access';
 import { hasWorkspaceAuthority, privateWorkspaceHeaders } from './activity-view';
-import { readApiJson } from './api-response';
+import { readApiJson, requiresBrowserSessionRevalidation } from './api-response';
 import { isTimestampExpired, useDialogFocus } from './dialog-focus';
 import styles from './settings-console.module.css';
 
@@ -136,7 +136,7 @@ function AiToolsContent({
         readApiJson<OAuthGrant[]>(response, 'Authorized apps could not be loaded.', {
           signal: controller.signal,
           onError: ({ status, code }) => {
-            if (status === 409 && code === 'browser_authority_changed') {
+            if (requiresBrowserSessionRevalidation({ status, code })) {
               notifyBrowserSessionChanged();
             }
           },
