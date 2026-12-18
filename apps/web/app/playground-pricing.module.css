@@ -507,11 +507,26 @@
   border: none;
   background: none;
   padding: 0;
+  flex-direction: column;
+  gap: 4px;
 }
 .signInCallout p {
   font-size: 12px;
   text-align: center;
   color: var(--subtle);
+  flex: none;
+}
+.signInCallout p.signInPromo {
+  color: var(--muted);
+}
+.signInCallout p.signInPromo a {
+  color: var(--panel-stat);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.signInCallout p.signInPromo a:hover {
+  color: var(--ink);
 }
 .compareRow {
   justify-content: flex-start;

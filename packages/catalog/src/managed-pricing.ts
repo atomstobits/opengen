@@ -375,21 +375,36 @@ function byteplusSeedreamManagedQuote(
           ],
           '2K',
         )
-      : sizeToPixelTier(
-          args,
-          [
-            ['1K', 1_100_000],
-            ['1.5K', 2_610_000],
-            ['2K', 4_500_000],
-            ['4K', 20_000_000],
-          ],
-          route.resolutions[0] ?? '2K',
-        );
+      : route.modelId === 'bytedance/seedream-5.5'
+        ? sizeToPixelTier(
+            args,
+            [
+              ['1K', 1_100_000],
+              ['1.5K', 2_601_123],
+              ['2K', 4_624_220],
+              ['4K', 8_294_400],
+            ],
+            route.resolutions[0] ?? '1K',
+          )
+        : sizeToPixelTier(
+            args,
+            [
+              ['1K', 1_100_000],
+              ['1.5K', 2_610_000],
+              ['2K', 4_500_000],
+              ['4K', 20_000_000],
+            ],
+            route.resolutions[0] ?? '2K',
+          );
   if (!tier) return null;
-  const rate =
-    findRate(route, tier, 'image', 'text-to-image') ??
-    findRate(route, route.resolutions[route.resolutions.length - 1], 'image', 'text-to-image');
-  if (!rate) return null;
+  const seedream55Custom4k =
+    route.modelId === 'bytedance/seedream-5.5' && tier.toUpperCase() === '4K';
+  const rate = seedream55Custom4k
+    ? null
+    : (findRate(route, tier, 'image', 'text-to-image') ??
+      findRate(route, route.resolutions[route.resolutions.length - 1], 'image', 'text-to-image'));
+  const baseOutputMicros = seedream55Custom4k ? 79_000 : (rate?.usdMicros ?? null);
+  if (baseOutputMicros === null) return null;
 
   const refImages = (args.references ?? []).filter((r) => r.type === 'image').length;
   const perInputImageMicros =
@@ -406,7 +421,7 @@ function byteplusSeedreamManagedQuote(
         : 22_500
       : 0;
   const total = safeIntegerMicros(
-    rate.usdMicros * count + refImages * perInputImageMicros + layers * perLayerMicros,
+    baseOutputMicros * count + refImages * perInputImageMicros + layers * perLayerMicros,
   );
   return makeEstimate(
     route,

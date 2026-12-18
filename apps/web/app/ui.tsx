@@ -952,8 +952,8 @@ export function SiteHeader({
       {overlay ? (
         TopPromotionBanner ? (
           <div className="site-header-overlay-shell">
-            <TopPromotionBanner overlay />
             {headerElement}
+            <TopPromotionBanner overlay />
           </div>
         ) : (
           headerElement
@@ -1116,6 +1116,24 @@ function HeroComparisonModalFallback({ onClose }: { onClose: () => void }) {
   );
 }
 
+function resolvePlaygroundTryHref(ctaHref?: string): string {
+  if (!ctaHref) return '/playground';
+  if (ctaHref === '/playground' || ctaHref.startsWith('/playground?')) {
+    return ctaHref;
+  }
+  if (ctaHref.startsWith('/auth/login?')) {
+    try {
+      const returnTo = new URL(ctaHref, 'https://opengen.invalid').searchParams.get('returnTo');
+      if (returnTo && (returnTo === '/playground' || returnTo.startsWith('/playground?'))) {
+        return returnTo;
+      }
+    } catch {
+      return '/playground';
+    }
+  }
+  return '/playground';
+}
+
 export function HomeHero({
   heroVideoUrl,
   heroPosterUrl,
@@ -1170,7 +1188,15 @@ export function HomeHero({
   const HeroMedia = webEditionClient.HeroMedia;
   const HeroSplitMedia = webEditionClient.HeroSplitMedia;
   const HeroComparisonModal = webEditionClient.HeroComparisonModal;
-  const heroPromo = webEditionClient.useHeroPromotionTeaser?.() ?? null;
+  const promotionBanner = webEditionClient.usePromotionBanner?.() ?? null;
+  const freeQuotaPromo =
+    showSignupIngress &&
+    promotionBanner?.requiresSignUp &&
+    typeof promotionBanner.freeQuotaLimit === 'number' &&
+    promotionBanner.freeQuotaLimit > 0
+      ? promotionBanner
+      : null;
+  const mobileTryHref = resolvePlaygroundTryHref(freeQuotaPromo?.ctaHref);
   const hasComparisons = comparisons.length > 0 && Boolean(HeroSplitMedia);
   const activeClip = hasComparisons ? comparisons[sequenceIndex % comparisons.length] : undefined;
   const nextClip =
@@ -1227,12 +1253,12 @@ export function HomeHero({
           <span>Free to start, no subscription.</span>
         </p>
         <div className="hero-mobile-cta" data-testid="hero-mobile-cta">
-          <a className="button button-dark hero-mobile-try-cta" href="/playground">
+          <a className="button button-dark hero-mobile-try-cta" href={mobileTryHref}>
             <span>
               {signedIn
                 ? 'Open Playground'
-                : heroPromo?.freeQuotaLimit
-                  ? `Try ${heroPromo.freeQuotaLimit} free images now`
+                : freeQuotaPromo?.freeQuotaLimit
+                  ? `Try ${freeQuotaPromo.freeQuotaLimit} free generation${freeQuotaPromo.freeQuotaLimit === 1 ? '' : 's'}`
                   : 'Try in Playground'}
             </span>
             <Icon name="arrow" size={17} />
@@ -1255,8 +1281,8 @@ export function HomeHero({
           </div>
           {showSignupIngress && (
             <p className="hero-mobile-offer-note">
-              {heroPromo
-                ? `${heroPromo.headline} · No credit card required`
+              {freeQuotaPromo
+                ? `${freeQuotaPromo.headline} · No card required`
                 : 'Free to start · Pay as you go, no subscription'}
             </p>
           )}

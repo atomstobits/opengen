@@ -111,6 +111,18 @@ export interface WebRoutePromotionTarget {
   readonly count?: number;
 }
 
+export interface WebPromotionBannerSummary {
+  readonly eyebrow: string;
+  readonly headline: string;
+  readonly detail: string;
+  readonly ctaLabel: string;
+  readonly ctaHref: string;
+  readonly requiresSignUp: boolean;
+  readonly freeQuotaLimit?: number;
+  readonly freeRemainingUnits?: number;
+  readonly discountPercent?: number;
+}
+
 export interface WebRoutePromotionPreview {
   readonly promotionId: string;
   readonly kind: 'free-generations' | 'percent-discount';
@@ -141,11 +153,6 @@ export function applyWebPromotionDiscountMicros(
   return Number((BigInt(Math.trunc(listMicros)) * BigInt(10_000 - clampedBps)) / 10_000n);
 }
 
-export interface WebHeroPromotionTeaser {
-  readonly headline: string;
-  readonly freeQuotaLimit?: number;
-}
-
 export interface WebEditionClient {
   readonly edition: 'oss' | 'ee';
   readonly features: WebEditionFeatures;
@@ -161,7 +168,7 @@ export interface WebEditionClient {
     target: WebRoutePromotionTarget,
   ) => WebRoutePromotionPreview | null;
   readonly usePromotionsPending?: () => boolean;
-  readonly useHeroPromotionTeaser?: () => WebHeroPromotionTeaser | null;
+  readonly usePromotionBanner?: () => WebPromotionBannerSummary | null;
   readonly WorkspaceAdministration: ComponentType<{
     section?: 'all' | 'account' | 'members';
     includeSettings?: boolean;

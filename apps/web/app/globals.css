@@ -256,10 +256,7 @@ p {
   top: 0;
   left: auto;
   right: auto;
-  margin: 14px 24px 0;
-}
-.site-header-overlay-shell > .site-header-overlay:first-child {
-  margin-top: 20px;
+  margin: 20px 24px 0;
 }
 .price-list-strike {
   color: var(--subtle);
@@ -803,7 +800,7 @@ p {
   align-items: center;
   justify-content: center;
   min-height: clamp(534px, 70svh, 825px);
-  padding: clamp(102px, 12.4svh, 148px) 20px clamp(95px, 11.6svh, 135px);
+  padding: clamp(138px, 15.5svh, 174px) 20px clamp(95px, 11.6svh, 135px);
   isolation: isolate;
 }
 .hero-media {
@@ -3906,10 +3903,7 @@ select option {
     display: none;
   }
   .site-header-overlay-shell > .site-header-overlay {
-    margin: 10px 14px 0;
-  }
-  .site-header-overlay-shell > .site-header-overlay:first-child {
-    margin-top: 14px;
+    margin: 14px 14px 0;
   }
   .site-header-overlay {
     min-height: 58px;
@@ -3987,7 +3981,7 @@ select option {
   }
   .hero {
     min-height: 0;
-    padding: 105px 14px 72px;
+    padding: 136px 14px 72px;
   }
   .hero h1 {
     font-size: clamp(2rem, 8.6vw, 2.5rem);
@@ -5152,10 +5146,7 @@ select option {
     height: 19px;
   }
   .site-header-overlay-shell > .site-header-overlay {
-    margin: 10px 10px 0;
-  }
-  .site-header-overlay-shell > .site-header-overlay:first-child {
-    margin-top: 14px;
+    margin: 9px 10px 0;
   }
   .site-header-overlay {
     left: 10px;
@@ -6961,7 +6952,7 @@ select option {
 }
 @media (min-width: 741px) and (max-height: 840px) {
   .hero {
-    padding-block: 93px 90px;
+    padding-block: 132px 86px;
   }
   .hero h1 {
     margin-bottom: 12px;
@@ -7797,7 +7788,7 @@ select option {
   .hero-prompt-generate {
     padding-inline: 10px;
   }
-  .site-header-overlay-shell > .site-header-overlay:first-child {
+  .site-header-overlay-shell > .site-header-overlay {
     margin-top: 9px;
   }
   .site-header-overlay {
