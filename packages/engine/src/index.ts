@@ -70,6 +70,7 @@ import { Pool, type PoolClient } from 'pg';
 import {
   boundedVideoInputSeconds,
   buildPricingEstimate,
+  minimumBlockedHold,
   catalog as defaultCatalog,
   planGeneration as defaultPlanGeneration,
   type InputMediaHints,
@@ -3292,7 +3293,7 @@ export class Engine {
       if (accepted.request_hash !== identity.hash)
         throw new EngineError(
           'idempotency_conflict',
-          'This idempotency key already belongs to a different request.',
+          'This key belongs to another request. Recover the original job with job_get or the submission lookup. Never change a request during recovery.',
           409,
         );
       return this.withFreshAssets(job(accepted));
@@ -3692,6 +3693,15 @@ export class Engine {
       !admissionExecutableRouteIds.includes(candidate.routeId) ||
       (comparisonRouteId !== undefined && candidate.routeId !== comparisonRouteId)
     ) {
+      const required =
+        !comparisonRouteId && minimumBlockedHold(plan, admissionExecutableRouteIds, prepared);
+      if (required) {
+        throw new EngineError(
+          'budget_exceeded',
+          `This request needs a hold of ${required} micro-USD, above the effective maxCostMicros of ${prepared.maxCostMicros}. No job was admitted. Run estimate_cost or POST /v1/pricing/estimate without a cap and review recommendedMaxCostMicros. Reduce the request or obtain approval before increasing the limit. Use a new idempotency key only for a changed request after confirmed rejection.`,
+          402,
+        );
+      }
       throw new EngineError(
         'no_executable_route',
         'No configured, compatible route with supported pricing can execute this request.',

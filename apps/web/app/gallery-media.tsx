@@ -62,7 +62,7 @@ export function ExampleMedia({
         poster={example.thumbnail}
         controls
         playsInline
-        preload="metadata"
+        preload={example.thumbnail && !autoPlay ? 'none' : 'metadata'}
         autoPlay={autoPlay}
         aria-label={example.title}
       />
@@ -88,6 +88,7 @@ export function ExampleMedia({
       className={example.operation === 'background-remove' ? styles.alpha : undefined}
       src={example.src}
       alt={example.title}
+      fetchPriority="high"
       decoding="async"
     />
   );

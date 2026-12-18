@@ -504,6 +504,55 @@ describe.skipIf(!databaseUrl)('PostgreSQL engine invariants', () => {
       await engine.close();
     }
   });
+  it('explains a capped Seedance hold without admitting a job or permitting a changed replay', async () => {
+    const isolated = await fixtureDatabase();
+    const network = vi.fn(async () => {
+      throw new Error('Unexpected provider call');
+    });
+    const engine = fixtureEngine({
+      databaseUrl: isolated.databaseUrl,
+      storage: privateStorageFixture(),
+      adapters: [createBytePlusAdapter({ env: { BYTEPLUS_API_KEY: 'fixture' }, fetch: network })],
+    });
+    const workspaceId = 'cap-' + randomUUID();
+    await engine.initialize();
+    await engine.ensureWorkspace(workspaceId, 2000000);
+    const idempotencyKey = randomUUID();
+    const input: GenerateInput = {
+      modelId: 'bytedance/seedance-2.5-flash',
+      operation: 'text-to-video',
+      billing: 'managed',
+      routeId: 'byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5-flash',
+      input: {
+        prompt: 'A blue kite',
+        resolution: '720p',
+        aspectRatio: '16:9',
+        duration: 4,
+        audio: true,
+        watermark: false,
+      },
+    };
+    const quote = engine.planGeneration(input, { executableRouteIds: [input.routeId!] });
+    const maxCostMicros = quote.candidates.find(
+      (c) => c.routeId === input.routeId,
+    )!.estimatedCostMicros!;
+    expect(quote.reservationMicros!).toBeGreaterThan(maxCostMicros);
+    const attempt = { workspaceId, idempotencyKey, input: { ...input, maxCostMicros } };
+    await expect(engine.submit(attempt)).rejects.toMatchObject({
+      code: 'budget_exceeded',
+      statusCode: 402,
+      message: expect.stringContaining(String(quote.reservationMicros)),
+    });
+    expect(await engine.lookupJob(workspaceId, idempotencyKey)).toBeNull();
+    expect((await engine.getBalance(workspaceId)).reservedMicros).toBe(0);
+    const approved = { ...input, maxCostMicros: quote.reservationMicros! };
+    await expect(engine.submit({ ...attempt, input: approved })).rejects.toMatchObject({
+      code: 'idempotency_conflict',
+    });
+    const job = await engine.submit({ workspaceId, idempotencyKey: randomUUID(), input: approved });
+    expect(job.reservedMicros).toBe(quote.reservationMicros);
+    expect(network).not.toHaveBeenCalled();
+  });
   it('rejects adapter-incompatible image and video requests before reserving funds', async () => {
     let networkCalls = 0;
     const noNetwork: typeof fetch = async () => {

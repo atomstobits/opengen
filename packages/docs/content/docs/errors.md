@@ -99,6 +99,8 @@ REST responses under `/v1/*` emit standard IETF draft **`RateLimit`** and **`Rat
 
 When you receive `429`, wait at least `Retry-After` seconds (adding small jitter) before retrying read/poll calls. Never loop tightly against `GET /v1/generations/{id}` — prefer `GET /v1/generations/{id}/events` (SSE), `GET /v1/generations/{id}/status?waitMs=25000`, or [webhooks](/docs/webhooks).
 
+A managed request can return `402 budget_exceeded` when the required temporary hold exceeds the effective spending limit, even when the listed estimate fits. Check `recommendedMaxCostMicros` on a fresh estimate. After a confirmed budget rejection, no job exists for that attempt. A corrected request needs its own key and an approved limit. Never treat a missing lookup as proof of rejection.
+
 ## Safe recovery playbook (timeouts & `submission-unknown`)
 
 Follow these strict rules whenever a network error or timeout interrupts a generation:

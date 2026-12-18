@@ -2475,3 +2475,75 @@ test('revoking an API key on /app/keys revalidates immediately on 401 without st
     expect(sessionChecks).toBeGreaterThan(checksBefore);
   }
 });
+
+test('workspace revalidation preserves the account column without exposing stale account data', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  let suspend = false;
+  let resume!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  await page.route('**/api/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/session') {
+      if (suspend) await gate;
+      return route.fulfill({
+        json: {
+          authenticated: true,
+          workspaceId: 'team-layout',
+          recoveryScope: 'layout-owner',
+          role: 'admin',
+          scopes: adminScopes,
+          canSwitchWorkspace: true,
+          oidcEnabled: true,
+          identity: { issuer: 'https://accounts.google.com', subject: 'fixture-owner' },
+        },
+      });
+    }
+    if (path === '/api/workspaces')
+      return route.fulfill({
+        json: {
+          data: [
+            {
+              id: 'team-layout',
+              name: 'Layout team',
+              role: 'admin',
+              accepted_at: '2026-12-01T00:00:00Z',
+            },
+          ],
+        },
+      });
+    if (path === '/api/balance')
+      return route.fulfill({ json: { availableMicros: 100000, reservedMicros: 0 } });
+    return route.fulfill({ json: { data: [] } });
+  });
+  await page.goto('/app/workspaces');
+  await expect(
+    page.getByRole('navigation', { name: 'Account navigation', exact: true }),
+  ).toBeVisible();
+  const box = page.locator('.account-content');
+  const start = await box.boundingBox();
+  expect(start).not.toBeNull();
+  suspend = true;
+  try {
+    await page.evaluate(() =>
+      window.dispatchEvent(
+        new CustomEvent('opengen:session-changed', { detail: { source: 'other-tab' } }),
+      ),
+    );
+    await expect(page.getByTestId('workspace-loading-skeleton')).toBeVisible();
+    await expect(page.locator('.account-sidebar[aria-hidden="true"]')).toBeAttached();
+    await expect(
+      page.getByRole('navigation', { name: 'Account navigation', exact: true }),
+    ).toHaveCount(0);
+    expect((await box.boundingBox())?.x).toEqual(start?.x);
+  } finally {
+    resume();
+  }
+  await expect(
+    page.getByRole('navigation', { name: 'Account navigation', exact: true }),
+  ).toBeVisible();
+  expect((await box.boundingBox())?.x).toBe(start?.x);
+});

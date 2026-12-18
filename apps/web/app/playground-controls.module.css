@@ -731,9 +731,23 @@
   border-color: var(--control-line-hover);
 }
 .chipBtn[aria-pressed='true'] {
-  background: color-mix(in srgb, var(--accent) 20%, var(--raised));
-  border-color: var(--accent);
-  color: var(--ink);
+  background: var(--panel-stat);
+  border-color: var(--panel-stat);
+  color: var(--on-light);
+  font-weight: 650;
+}
+.chipBtn:disabled[aria-pressed='true'] {
+  opacity: 1;
+  cursor: default;
+}
+.controls select:enabled {
+  cursor: pointer;
+}
+.controls select:enabled:hover {
+  border-color: var(--control-line-hover);
+}
+.hint {
+  cursor: text;
 }
 
 .promptCounterRow {
@@ -924,4 +938,8 @@
   .shotFields {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+label.hint {
+  cursor: pointer;
 }

@@ -151,7 +151,9 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     // Phase 1: generalized /app/* session-check skeleton preserving .account-layout + sidebar placeholder
     expect(gatewayTsx).toContain('hideWhileChecking = false');
     expect(gatewayTsx).toContain('if (hideWhileChecking && !session && !error)');
-    expect(workspaceTsx).toMatch(/const checkingAppSession\s*=\s*appMode && session === null;/);
+    expect(workspaceTsx).toContain(
+      'appMode && (session === null || session.checkingAuthority === true)',
+    );
     expect(workspaceTsx).toContain('hideWhileChecking={checkingAppSession}');
     expect(workspaceTsx).toContain('consoleStyles.workspaceSkeletonSidebar');
     expect(workspaceTsx).toContain("activity: { testId: 'activity-loading-skeleton'");

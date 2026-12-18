@@ -632,7 +632,9 @@ export function Dashboard({
     </p>
   );
 
-  const checkingAppSession = appMode && session === null;
+  // During a cross-tab authority check, suspend the old account's content
+  // without removing the sidebar column or collapsing the whole workspace.
+  const checkingAppSession = appMode && (session === null || session.checkingAuthority === true);
 
   return (
     <>
@@ -640,13 +642,7 @@ export function Dashboard({
       <main
         className={`workspace-page page-width ${onboarding.workspace}${appMode ? ' account-page' : ''}`}
       >
-        <div
-          className={
-            appMode && ((authenticated && session) || checkingAppSession)
-              ? 'account-layout'
-              : undefined
-          }
-        >
+        <div className={appMode ? 'account-layout' : undefined}>
           {appMode && authenticated && session ? (
             <WorkspaceSidebar
               activeSection={sidebarSectionFor(tab)}

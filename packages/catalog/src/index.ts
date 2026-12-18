@@ -919,6 +919,35 @@ export function getPublishedRate(route: Route, operation: Operation, resolution?
   );
 }
 
+const estimateOverBudget = 'Estimated cost exceeds the request budget.';
+const holdOverBudget =
+  'Maximum spend ceiling exceeds the request budget; raise maxCostMicros to cover this variable-billed route.';
+
+// A priced comparison-only route may also exceed the budget. Only report a
+// budget blocker for a configured route and its final (possibly discounted) hold.
+export function minimumBlockedHold(
+  plan: GenerationPlan,
+  executableRouteIds: readonly string[],
+  input: GenerateInput,
+): number | null {
+  const limit = input.maxCostMicros;
+  if (input.billing === 'byok' || limit === undefined || plan.selectedRouteId !== null) return null;
+  let required: number | null = null;
+  for (const candidate of plan.candidates) {
+    if (
+      (input.routeId && input.routeId !== candidate.routeId) ||
+      !executableRouteIds.includes(candidate.routeId) ||
+      (candidate.reason !== estimateOverBudget && candidate.reason !== holdOverBudget)
+    )
+      continue;
+    const hold =
+      plan.candidateReservationMicros?.[candidate.routeId] ?? candidate.estimatedCostMicros;
+    if (hold !== null && Number.isSafeInteger(hold) && hold > limit)
+      required = required === null ? hold : Math.min(required, hold);
+  }
+  return required;
+}
+
 export function planGeneration(
   input: GenerateInput,
   options: {
@@ -1136,8 +1165,8 @@ export function planGeneration(
           ? 'Request price is not qualified; comparison only.'
           : !withinBudget
             ? estimateExceedsBudget
-              ? 'Estimated cost exceeds the request budget.'
-              : 'Maximum spend ceiling exceeds the request budget; raise maxCostMicros to cover this variable-billed route.'
+              ? estimateOverBudget
+              : holdOverBudget
             : !configured
               ? 'No qualified adapter and regional credentials are configured.'
               : null;

@@ -6036,6 +6036,7 @@ select option {
 }
 
 .account-page {
+  min-height: calc(100svh - 88px);
   max-width: 1360px;
   padding-block: clamp(20px, 3vw, 36px) 64px;
 }
@@ -6255,6 +6256,10 @@ select option {
   min-width: 0;
 }
 .account-context-title strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   color: var(--ink);
   font-size: 14px;
   font-weight: 600;
@@ -6391,6 +6396,15 @@ select option {
 .account-sidebar-footer a:hover {
   color: var(--ink);
   background: rgba(246, 243, 236, 0.05);
+}
+.account-layout > .account-content {
+  grid-column: -2 / -1;
+}
+@media (min-width: 961px) {
+  .account-context-title {
+    align-content: start;
+    min-height: 62px;
+  }
 }
 .account-content {
   min-width: 0;

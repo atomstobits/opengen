@@ -199,6 +199,33 @@ export function buildAgentBrief(gatewayOrigin: string, request: GenerateInput): 
   return `Read ${origin}/llms.txt and connect to ${origin}/mcp using my authorized OpenGen workspace. Inspect the model schema and published route pricing for this request. Show me the provider, endpoint region, billing source and spend cap, and ask before submitting a billable generation. Keep the returned job ID and poll it; never blindly replace an unresolved submission.\n\n${requestJson}`;
 }
 
+// The visible copy button owns clipboard feedback and fallback behavior.
+// Selecting part of a snippet should never replace the clipboard.
+function Snippet({ text, wrap = false }: { text: string; wrap?: boolean }) {
+  const copy = (element: HTMLElement) =>
+    element.parentElement?.querySelector<HTMLButtonElement>('button.copy-button')?.click();
+  return (
+    <pre
+      role="button"
+      aria-label="Copy code block"
+      tabIndex={0}
+      title="Click to copy or drag to select text"
+      className={wrap ? styles.codePreWrap : undefined}
+      onClick={(event) => {
+        if (!window.getSelection()?.toString()) copy(event.currentTarget);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          copy(event.currentTarget);
+        }
+      }}
+    >
+      <code>{text}</code>
+    </pre>
+  );
+}
+
 export function PlaygroundCodeTabs({
   gatewayOrigin,
   buildRequest,
@@ -346,18 +373,14 @@ export function PlaygroundCodeTabs({
                 <span>Agent brief · paste into Codex, Claude, Cursor or Muse</span>
                 <CopyButton text={agentBrief} label="Copy agent brief" />
               </div>
-              <pre tabIndex={0} className={styles.codePreWrap}>
-                <code>{agentBrief}</code>
-              </pre>
+              <Snippet text={agentBrief} wrap />
             </div>
             <div className={styles.codeBox}>
               <div className={styles.codeBoxBar}>
                 <span>MCP Streamable HTTP · call (media.generate)</span>
                 <CopyButton text={code} label={copyLabel} />
               </div>
-              <pre tabIndex={0}>
-                <code>{code}</code>
-              </pre>
+              <Snippet text={code} />
             </div>
           </div>
         ) : (
@@ -370,9 +393,7 @@ export function PlaygroundCodeTabs({
               </span>
               <CopyButton text={code} label={copyLabel} />
             </div>
-            <pre tabIndex={0}>
-              <code>{code}</code>
-            </pre>
+            <Snippet text={code} />
           </div>
         )}
       </div>
