@@ -1,7 +1,12 @@
 import { expect, it } from 'vitest';
 import { catalog, planGeneration } from '@media-router/catalog';
-import { homePriceModels } from '../apps/web/app/home-price-data';
-import { homePriceInput } from '../apps/web/app/home-price-input';
+import {
+  comparisonDirectory,
+  homePriceModels,
+  resolvePriceSample,
+} from '../apps/web/app/home-price-data';
+import { searchModels } from '../apps/web/app/comparison-search';
+import { homePriceInput, priceSampleId } from '../apps/web/app/home-price-input';
 import { resolveDisplayedRouteRate } from '../apps/web/app/route-pricing-comparison';
 
 const models = homePriceModels();
@@ -56,7 +61,9 @@ it('compares only compatible exact routes, preserving pricing evidence, nulls an
           modality,
           model.operation,
         );
-        expect(row.list).toBe(rate?.rate.usdMicros ?? null);
+        // Some providers publish a price for a different quality than the sample.
+        if (preset.quality && preset.quality !== rate?.quality) expect(row.list).toBeNull();
+        else expect(row.list).toBe(rate?.rate.usdMicros ?? null);
         if (route.adapter === null) expect(estimate).toBeNull();
         else if (modality === 'audio' && model.unit === 'output-second')
           expect(estimate).toBe(row.list);
@@ -91,4 +98,57 @@ it('includes all speech variants, honors input limits, and applies provider-spec
   const gpt = audio.find((m) => m.id === 'openai/gpt-4o-mini-tts')!;
   expect(gpt.presets[0]?.quotes).toEqual([[0, 250]]);
   expect(gpt.rates[0]).toMatchObject({ list: 250, approximate: true });
+});
+
+const directory = comparisonDirectory();
+
+it('searches the exact catalog across modalities, ranking exact variants and aliases first', () => {
+  expect(directory.map((m) => m.id).sort()).toEqual(catalog.models.map((m) => m.id).sort());
+  const first = (query: string) => searchModels(directory, query)[0]?.id;
+  expect(first('  gPt image 2 ')).toBe('openai/gpt-image-2');
+  expect(first('seedance25')).toBe('bytedance/seedance-2.5');
+  expect(first('flash bytedance 2.5 seedance')).toBe('bytedance/seedance-2.5-flash');
+  expect(first('gemini-nano-banana-3')).toBe('google/nano-banana-3');
+  expect(first('h3')).toBe('minimax/h3');
+  expect(first('fal/h3-max')).toBe('minimax/h3-max');
+  expect(searchModels(directory, 'h3 max').map((item) => item.id)).toEqual([
+    'minimax/h3-max',
+    'fal/h3-max-turbo',
+  ]);
+  expect(first('fal/h3-max-turbo')).toBe('fal/h3-max-turbo');
+  expect(first('gpt4o mini tts')).toBe('openai/gpt-4o-mini-tts');
+  expect(first('模型')).toBeUndefined();
+  expect(first('nothing matches this')).toBeUndefined();
+  const edit = searchModels(directory, 'clarity')[0]!;
+  expect(edit.href).toContain('variant=clarity%2Fclarity-upscaler');
+  expect(edit).not.toHaveProperty('presets');
+});
+
+it('preserves per-route sources, unambiguous labels and exact Playground samples when switching models', () => {
+  for (const model of directory) {
+    if (!('presets' in model)) continue;
+    expect(model.rates.map(({ route, ...price }) => ({ ...route, ...price }))).toEqual(
+      models.find((m) => m.id === model.id)!.rates,
+    );
+    for (const preset of model.presets) {
+      const labels = preset.quotes.map(([i]) => model.rates[i]!.route.label);
+      expect(new Set(labels).size).toBe(labels.length);
+      expect(labels.join(' ')).not.toMatch(/undisclosed/i);
+      const [i, cost] = preset.quotes[0]!;
+      if (cost === null) continue;
+      const route = model.rates[i]!.route;
+      const sample = resolvePriceSample(model.id, model.operation, route.id, priceSampleId(preset));
+      expect(sample?.settings.routeId).toBe(route.id);
+      expect(sample?.settings.quality).toBe(homePriceInput(model.sample, preset).quality);
+    }
+  }
+});
+
+it('does not mislabel Runway high-quality pricing as medium quality', () => {
+  const model = models.find((m) => m.id === 'openai/gpt-image-2.5-sunburst')!;
+  const preset = model.presets[0]!;
+  expect(preset.quality).toBe('medium');
+  const [i, cost] = preset.quotes.find(([i]) => model.rates[i]!.provider === 'runway')!;
+  expect(model.rates[i]!.list).toBeNull();
+  expect(cost).toBeGreaterThan(0);
 });

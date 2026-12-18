@@ -1576,15 +1576,18 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             inputSchema: {},
           },
           async () => {
-            let workspaceId = authenticatedPrincipal?.workspaceId;
-            if (!workspaceId) {
+            let balancePrincipal: Principal | undefined = authenticatedPrincipal;
+            if (!balancePrincipal) {
               try {
-                workspaceId = (await context.authenticate(request.headers.authorization, 'read'))
-                  .workspaceId;
+                balancePrincipal = await context.authenticate(
+                  request.headers.authorization,
+                  'read',
+                );
               } catch {
                 // Fall through to invoke('balance.get') which enforces REST auth.
               }
             }
+            const workspaceId = balancePrincipal?.workspaceId;
             const response = await invoke(
               'balance.get',
               {},
@@ -1594,12 +1597,21 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             if (response.isError || !response.structuredContent) return response;
             const balanceExtras = mergeExtensionBalanceExtras(context.extensions, {
               publicUrl: context.publicUrl,
+              workspaceId,
+              principal: balancePrincipal,
             });
             const directPaymentExtras =
               context.paymentsAvailable && Object.keys(balanceExtras).length === 0
                 ? {
                     ...(context.publicUrl
-                      ? { billingUrl: new URL('/billing', context.publicUrl).href }
+                      ? {
+                          billingUrl: (() => {
+                            const url = new URL('/billing', context.publicUrl);
+                            if (workspaceId) url.searchParams.set('workspace', workspaceId);
+                            url.searchParams.set('source', 'mcp');
+                            return url.href;
+                          })(),
+                        }
                       : {}),
                     ...(context.minTopUpUsd !== undefined
                       ? { minTopUpUsd: context.minTopUpUsd }
@@ -2490,6 +2502,27 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           },
           async ({ id }) => executeOperation('jobs.purgeOutputs', { id }),
         );
+
+        for (const ext of context.extensions ?? []) {
+          ext.registerMcpTools?.({
+            server,
+            mode,
+            publicUrl: context.publicUrl,
+            authorizationHeader: request.headers.authorization,
+            authenticate: async (scope = 'read') => {
+              const principal = await context.authenticate(request.headers.authorization, scope);
+              if (principal.oauthResource && principal.oauthResource !== expectedResource) {
+                throw Object.assign(new Error('Token audience does not match this MCP resource.'), {
+                  statusCode: 401,
+                  code: 'invalid_token',
+                });
+              }
+              return principal;
+            },
+            formatResult: result,
+            formatError: formatStatusError,
+          });
+        }
       }
 
       const normalizedAccept = normalizeMcpAcceptHeader(request.raw.headers.accept);

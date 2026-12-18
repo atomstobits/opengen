@@ -6,8 +6,10 @@ import { CopyButton, Icon } from './ui';
 import { usePublicOrigin } from './public-origin';
 import { samplePlaygroundHref } from './links';
 import { formatUsdMicros } from './route-pricing-comparison';
+import { formatUsdCents } from './format-usd';
 import { homePriceInput } from './home-price-input';
-import type { HomeModel, HomeRate } from './home-price-data';
+import type { ComparisonModel, HomeRate, SearchResult } from './home-price-data';
+import { ComparisonSearchBox } from './comparison-search-box';
 import styles from './home-price-comparison.module.css';
 
 import { modelLookup, priceRequest } from './price-request';
@@ -17,7 +19,29 @@ function listPrice(rate: HomeRate) {
   return rate.list === null ? '—' : formatUsdMicros(rate.list, rate.approximate);
 }
 
-export function HomePriceComparison({ models }: { models: HomeModel[] }) {
+function shortListPrice(rate: HomeRate) {
+  const price = formatUsdCents(rate.list);
+  return rate.approximate && rate.list !== null && rate.list >= 10_000 ? '≈' + price : price;
+}
+
+function percentOff(estimate: number | null, highest: number | undefined) {
+  if (estimate === null || !highest || estimate >= highest) return 0;
+  // Compare before rounding to cents. A paid route can never be 100% off.
+  return Math.min(99, Math.round((100 * (highest - estimate)) / highest));
+}
+
+function DiscountBadge({ percent }: { percent: number }) {
+  // Move from violet through aqua to lime at 50%, then toward gold.
+  const hue = percent < 50 ? 270 - 200 * (percent / 50) ** 2.5 : 70 - (percent - 50) * 0.6;
+  return (
+    <span className={styles.discount} style={{ color: `hsl(${hue} 82% 78%)` }}>
+      {percent}% off
+    </span>
+  );
+}
+
+export function HomePriceComparison({ directory }: { directory: SearchResult[] }) {
+  const models = directory.filter((entry) => 'presets' in entry);
   const [model, setModel] = useState(models[0]);
   const [index, setIndex] = useState(0);
   const [pin, setPin] = useState<string>();
@@ -29,7 +53,10 @@ export function HomePriceComparison({ models }: { models: HomeModel[] }) {
   const preset = model?.presets[index];
   if (!model || !preset) return null;
   const input = homePriceInput(model.sample, preset);
-  const rates = preset.quotes.map(([i, estimate]) => ({ ...model.rates[i]!, estimate }));
+  const rates = preset.quotes.map(([i, estimate]) => {
+    const { route, list, approximate } = model.rates[i]!;
+    return { ...route, list, approximate, estimate };
+  });
   const { id: modelId, operation } = model;
   const video = operation === 'text-to-video';
   const audio = operation === 'text-to-speech';
@@ -46,9 +73,11 @@ export function HomePriceComparison({ models }: { models: HomeModel[] }) {
   const cheapest = rates[0]!;
   const rate = rates.find((r) => r.id === pin) ?? cheapest;
   const listOnly = rate.estimate === null;
-  const high = rates.reduce((a, b) => ((b.list ?? -1) > (a.list ?? -1) ? b : a));
-  const savings =
-    high.list && rate.list !== null ? Math.round(100 * (1 - rate.list / high.list)) : 0;
+  // Compare like-for-like totals for this preset, never a hold against a unit rate.
+  const estimates = rates.flatMap((r) => (r.estimate === null ? [] : [r.estimate]));
+  const highest = estimates.at(-1);
+  const difference = highest != null && rate.estimate !== null ? highest - rate.estimate : 0;
+  const savings = percentOff(rate.estimate, highest);
   const request = JSON.stringify(
     { modelId, operation, routeId: rate.id, billing: 'managed', input },
     null,
@@ -62,7 +91,7 @@ export function HomePriceComparison({ models }: { models: HomeModel[] }) {
     setPanel(next);
     dialog.current?.showModal();
   }
-  function change(next: HomeModel, option = 0) {
+  function change(next: ComparisonModel, option = 0) {
     setModel(next);
     setIndex(option);
     setPin(undefined);
@@ -90,7 +119,8 @@ export function HomePriceComparison({ models }: { models: HomeModel[] }) {
           </svg>
           Compare prices
         </h2>
-        <div className={styles.tabs}>
+        <ComparisonSearchBox directory={directory} selectedId={model.id} onSelect={change} />
+        <div className={styles.tabs} role="group" aria-label="Model type">
           {(['text-to-video', 'text-to-image', 'text-to-speech'] as const).map((op) => {
             const first = models.find((m) => m.operation === op);
             return (
@@ -136,103 +166,129 @@ export function HomePriceComparison({ models }: { models: HomeModel[] }) {
             );
           })}
         </div>
-        <div className={styles.fields} data-audio={audio}>
-          <ModelSelect
-            model={model}
-            options={models.filter((m) => m.operation === operation)}
-            onChange={change}
-          />
-          {audio ? (
-            perSecond ? (
-              <span className={styles.field}>Per output second</span>
-            ) : (
-              <Field
-                label="Text length"
-                value={String(preset.characters)}
-                options={model.presets.map((p) => String(p.characters))}
-                onChange={(v) =>
-                  change(
-                    model,
-                    model.presets.findIndex((p) => String(p.characters) === v),
-                  )
-                }
-              />
-            )
-          ) : (
-            <>
-              <Field
-                label="Resolution"
-                value={preset.resolution!}
-                options={sizes}
-                onChange={(v) => {
-                  const match = model.presets.findIndex(
-                    (p) => p.resolution === v && p.duration === input.duration,
-                  );
-                  change(
-                    model,
-                    match >= 0 ? match : model.presets.findIndex((p) => p.resolution === v),
-                  );
-                }}
-              />
-              {video ? (
-                <Field
-                  label="Duration"
-                  value={String(input.duration)}
-                  options={lengths}
-                  onChange={(v) =>
-                    change(
-                      model,
-                      model.presets.findIndex(
-                        (p) => p.resolution === input.resolution && String(p.duration) === v,
-                      ),
-                    )
-                  }
-                />
-              ) : (
-                <span className={styles.field}>1 image</span>
-              )}
-            </>
-          )}
-        </div>
       </div>
       <div className={styles.results}>
         <div className={styles.rates}>
-          <div className={styles.labels}>
-            <span>Provider</span>
-            <span>List / {unit}</span>
-            <button onClick={() => show('Price sources')}>
-              {perSecond ? 'Billing' : 'Est. cost'} ⓘ
-            </button>
-          </div>
-          {rates.map((r) => (
-            <button
-              key={r.id}
-              type="button"
-              aria-pressed={r.estimate !== null && r.id === rate.id}
-              className={styles.row}
-              aria-label={
-                r.estimate === null ? 'About ' + r.label + ' list pricing' : 'Select ' + r.label
-              }
-              onClick={() => (r.estimate === null ? show('Price sources') : setPin(r.id))}
-            >
-              <span className={styles.provider}>
-                <i />
-                <ProviderIcon providerId={r.provider} size={18} />
-                <span>
-                  {r.label}
-                  {r.official && <small>Official</small>}
-                </span>
-              </span>
-              <span>{listPrice(r)}</span>
-              {r.estimate === null ? (
-                <small>List only ⓘ</small>
-              ) : perSecond ? (
-                <span>By duration</span>
+          <div className={styles.fields} data-audio={audio}>
+            <ModelSelect
+              model={model}
+              options={models.filter((m) => m.operation === operation)}
+              onChange={change}
+            />
+            {audio ? (
+              perSecond ? (
+                <span className={styles.field}>Per output second</span>
               ) : (
-                <strong>{formatUsdMicros(r.estimate)}</strong>
-              )}
-            </button>
-          ))}
+                <Field
+                  label="Text length"
+                  value={String(preset.characters)}
+                  options={model.presets.map((p) => String(p.characters))}
+                  onChange={(v) =>
+                    change(
+                      model,
+                      model.presets.findIndex((p) => String(p.characters) === v),
+                    )
+                  }
+                />
+              )
+            ) : (
+              <>
+                <Field
+                  label="Resolution"
+                  value={preset.resolution!}
+                  options={sizes}
+                  onChange={(v) => {
+                    const match = model.presets.findIndex(
+                      (p) => p.resolution === v && p.duration === input.duration,
+                    );
+                    change(
+                      model,
+                      match >= 0 ? match : model.presets.findIndex((p) => p.resolution === v),
+                    );
+                  }}
+                />
+                {video ? (
+                  <Field
+                    label="Duration"
+                    value={String(input.duration)}
+                    options={lengths}
+                    onChange={(v) =>
+                      change(
+                        model,
+                        model.presets.findIndex(
+                          (p) => p.resolution === input.resolution && String(p.duration) === v,
+                        ),
+                      )
+                    }
+                  />
+                ) : (
+                  <span className={styles.field}>
+                    {input.quality
+                      ? input.quality[0]?.toUpperCase() + input.quality.slice(1) + ' quality'
+                      : '1 image'}
+                  </span>
+                )}
+              </>
+            )}
+          </div>
+          <div>
+            <div className={styles.labels}>
+              <span>Provider</span>
+              <span>List / {unit}</span>
+              <button onClick={() => show('Price sources')}>
+                {perSecond ? 'Billing' : 'Est. cost'} ⓘ
+              </button>
+            </div>
+            {rates.map((r) => {
+              const off = percentOff(r.estimate, highest);
+              const amount =
+                r.estimate === null
+                  ? 'List only'
+                  : perSecond
+                    ? 'By duration'
+                    : formatUsdCents(r.estimate);
+              return (
+                <button
+                  key={r.id}
+                  type="button"
+                  aria-pressed={r.estimate !== null && r.id === rate.id}
+                  className={styles.row}
+                  aria-label={
+                    r.estimate === null ? 'About ' + r.label + ' list pricing' : 'Select ' + r.label
+                  }
+                  aria-description={[
+                    r.list !== null ? shortListPrice(r) + ' per ' + unit : undefined,
+                    amount,
+                    off ? off + '% off' : undefined,
+                  ]
+                    .filter(Boolean)
+                    .join(', ')}
+                  onClick={() => (r.estimate === null ? show('Price sources') : setPin(r.id))}
+                >
+                  <span className={styles.provider}>
+                    <i />
+                    <ProviderIcon providerId={r.provider} size={18} />
+                    <span>
+                      {r.label}
+                      {r.official && <small>Official</small>}
+                    </span>
+                  </span>
+                  <span title={listPrice(r)}>{shortListPrice(r)}</span>
+                  {r.estimate === null ? (
+                    <small>List only ⓘ</small>
+                  ) : (
+                    <span
+                      className={styles.cost}
+                      title={perSecond ? listPrice(r) : formatUsdMicros(r.estimate)}
+                    >
+                      {off > 0 && <DiscountBadge percent={off} />}
+                      {perSecond ? <span>{amount}</span> : <strong>{amount}</strong>}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
         <div className={styles.quote}>
           <div className={styles.summary} aria-live="polite" aria-atomic="true">
@@ -245,32 +301,52 @@ export function HomePriceComparison({ models }: { models: HomeModel[] }) {
                     : 'Estimated cost'}
               </span>
               <b>
-                <ProviderIcon providerId={rate.provider} size={15} />
+                <ProviderIcon providerId={rate.provider} size={18} />
                 {rate.label}
               </b>
             </div>
             <strong>
               {perSecond || rate.estimate === null
-                ? listPrice(rate)
-                : formatUsdMicros(rate.estimate)}{' '}
+                ? shortListPrice(rate)
+                : formatUsdCents(rate.estimate)}{' '}
               <small>/ {listOnly ? unit : quantity}</small>
             </strong>
             <p>
               {listOnly ? (
                 'Comparison only. Generation is unavailable on OpenGen.'
+              ) : highest !== undefined && savings > 0 ? (
+                <>
+                  <DiscountBadge percent={savings} /> Highest {perSecond ? 'rate' : 'estimate'}{' '}
+                  {formatUsdCents(highest)}
+                </>
               ) : perSecond ? (
                 'Billed by actual output duration.'
-              ) : savings > 0 ? (
-                <>
-                  <b>≈{savings}% lower</b> list rate than {high.label}
-                </>
               ) : rate.list !== null ? (
-                'List rate · ' + listPrice(rate) + ' per ' + unit
+                'List rate · ' + shortListPrice(rate) + ' per ' + unit
               ) : (
                 'List rate unavailable'
               )}
             </p>
           </div>
+          {cheapest.estimate !== null &&
+            highest != null &&
+            highest > cheapest.estimate &&
+            rate.estimate !== null &&
+            !perSecond && (
+              <div className={styles.delta}>
+                {rate.estimate === cheapest.estimate ? (
+                  <>
+                    <span>Saved per {audio ? 'script' : video ? 'clip' : 'image'}</span>
+                    <strong>{formatUsdCents(difference)}</strong>
+                  </>
+                ) : (
+                  <button type="button" onClick={() => setPin(undefined)}>
+                    Switch to lowest · Save {formatUsdCents(rate.estimate - cheapest.estimate)}{' '}
+                    <Icon name="arrow" size={15} />
+                  </button>
+                )}
+              </div>
+            )}
           {listOnly ? (
             <a className={styles.try} href={model.href}>
               View model <Icon name="arrow" size={17} />
@@ -353,8 +429,9 @@ export function HomePriceComparison({ models }: { models: HomeModel[] }) {
                       ? 'The per-second rate is an approximation. This provider bills by input and output tokens.'
                       : 'The final cost depends on generated audio duration. The script length does not set a fixed duration.'
                     : 'The final charge depends on usage.'}{' '}
-                List-only routes have no managed estimate for these inputs. Estimates use catalog
-                rates and do not check live credentials.
+                Discounts compare unrounded {perSecond ? 'rates' : 'estimates'} with the highest one
+                for the same settings. List-only routes have no managed estimate for these inputs.
+                Estimates use catalog rates and do not check live credentials.
               </p>
               {rates.map((r) => (
                 <a
@@ -369,7 +446,14 @@ export function HomePriceComparison({ models }: { models: HomeModel[] }) {
                     {r.label}
                     <small>Checked {r.checked}</small>
                   </span>
-                  {listPrice(r)}
+                  <span className={styles.sourcePrices}>
+                    {r.estimate !== null && !perSecond && (
+                      <strong>Est. {formatUsdMicros(r.estimate)}</strong>
+                    )}
+                    <small>
+                      List {listPrice(r)} / {unit}
+                    </small>
+                  </span>
                   <Icon name="external" size={14} />
                 </a>
               ))}

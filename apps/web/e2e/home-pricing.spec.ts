@@ -52,6 +52,41 @@ test('homepage compares the exact video preset and preserves the route for MCP, 
   );
   await expect(page.getByRole('combobox', { name: 'Duration', exact: true })).toHaveValue('10');
 });
+test('rounds prices to cents and uses the unrounded preset for each provider discount', async ({
+  page,
+}) => {
+  await page.goto('/#compare');
+  const panel = page.locator('#compare');
+  const provider = (name: string) =>
+    panel.getByRole('button', { name: 'Select ' + name, exact: true });
+  const byteplus = provider('BytePlus · SG');
+  await expect(byteplus).toContainText('≈$0.23');
+  await expect(byteplus).toContainText('$1.16');
+  await expect(byteplus).toContainText('50% off');
+  await expect(provider('Pika')).toContainText('50% off');
+  await expect(provider('Runway')).toContainText('35% off');
+  await expect(provider('fal')).toContainText('$2.31');
+  await expect(provider('fal')).not.toContainText('% off');
+  expect(await panel.innerText()).not.toMatch(/\$\d+\.\d{3}/);
+  const badgeColor = (name: string) =>
+    provider(name)
+      .getByText(/% off$/)
+      .evaluate((badge) => getComputedStyle(badge).color);
+  const colors = await Promise.all(
+    ['BytePlus · SG', 'Atlas Cloud', 'Runway', 'Atlas Cloud · US-hosted'].map(badgeColor),
+  );
+  expect(new Set(colors).size).toBe(4);
+  expect(await badgeColor('Pika')).toBe(colors[0]);
+  await provider('Runway').click();
+  const selected = panel.locator('[aria-live="polite"]').getByText('35% off', { exact: true });
+  await expect(selected).toHaveCSS('color', colors[2]!);
+  expect(await badgeColor('Runway')).toBe(colors[2]);
+  await panel.getByRole('button', { name: 'Sources', exact: true }).click();
+  const source = page.getByRole('dialog').getByRole('link', { name: /BytePlus/ });
+  await expect(source).toContainText('Est. $1.1556');
+  await expect(source).toContainText('≈$0.23112');
+});
+
 test('phone model picker shows provider icons, supports keyboard selection and switches to image rates', async ({
   page,
 }) => {
@@ -146,7 +181,11 @@ test('phone audio comparison distinguishes variable-duration and per-character m
   };
   await choose('Seed Audio 1.5');
   await expect(panel.getByLabel('Text length')).toHaveCount(0);
-  await expect(panel).toContainText('$0.0025');
+  await expect(panel).toContainText('<$0.01');
+  await expect(panel).not.toContainText('$0.00', { useInnerText: true });
+  await panel.getByRole('button', { name: 'Sources', exact: true }).click();
+  await expect(page.getByRole('dialog')).toContainText('$0.0025');
+  await page.keyboard.press('Escape');
   await expect(panel).not.toContainText('$0.90');
   await expect(panel.getByRole('link', { name: 'Try in Playground' })).toBeVisible();
   await choose('GPT-4o mini TTS');
@@ -160,4 +199,82 @@ test('phone audio comparison distinguishes variable-duration and per-character m
   await expect(panel.getByLabel('Text length')).toHaveValue('500');
   await expect(panel.getByRole('button', { name: 'Select Alibaba Cloud · SG' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('model search crosses categories and preserves the exact variant and price preset', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const panel = page.locator('#compare');
+  const search = panel.getByRole('searchbox', { name: 'Search all models' });
+  await search.click();
+  await search.fill('GPT image 2');
+  const results = panel.getByRole('listbox', { name: 'Search results' });
+  const first = results.getByRole('option').first();
+  await expect(first).toBeInViewport();
+  await expect(first.locator('strong')).toHaveText('GPT Image 2');
+  await expect(first.locator('img')).toHaveAttribute('src', '/provider-icons/openai.svg');
+  await search.press('Enter');
+  await expect(results).toBeHidden();
+  await expect(panel.getByRole('button', { name: 'Image', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(panel.getByRole('combobox', { name: 'Model' })).toHaveText('GPT Image 2');
+  await expect(panel.getByLabel('Duration')).toHaveCount(0);
+  const href = await panel.getByRole('link', { name: 'Try in Playground' }).getAttribute('href');
+  const params = new URL(href!, page.url()).searchParams;
+  expect(params.get('model')).toBe('openai/gpt-image-2');
+  expect(params.get('sample')).toContain('medium');
+  await panel.getByRole('button', { name: 'MCP prompt' }).click();
+  const mcp = await page.getByRole('dialog').locator('pre').innerText();
+  expect(JSON.parse(mcp.slice(mcp.indexOf('{')))).toMatchObject({
+    modelId: params.get('model'),
+    operation: 'text-to-image',
+    routeId: params.get('route'),
+    input: { resolution: '1K', quality: 'medium' },
+  });
+  await page.keyboard.press('Escape');
+  await search.fill('seedance 2.5');
+  await search.press('ArrowDown');
+  await search.press('Enter');
+  await expect(panel.getByRole('combobox', { name: 'Model' })).toHaveText('Seedance 2.5 Flash');
+});
+
+test('phone search preserves pinned settings on cancel and offers model pages without a text preset', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.goto('/#compare');
+  const panel = page.locator('#compare');
+  const search = panel.getByRole('searchbox');
+  await panel.getByLabel('Duration').selectOption('10');
+  const fal = panel.getByRole('button', { name: 'Select fal', exact: true });
+  await fal.click();
+  await search.fill('missing model');
+  await expect(panel.getByText(/No matching models/)).toBeVisible();
+  await panel.getByRole('button', { name: 'Clear search' }).click();
+  await expect(search).toBeFocused();
+  await search.fill('clarity');
+  const details = panel.getByRole('option', { name: /Clarity Upscaler/ });
+  await expect(details).toContainText('Model page');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await search.press('Escape');
+  await expect(search).toHaveValue('');
+  await expect(fal).toHaveAttribute('aria-pressed', 'true');
+  await expect(panel.getByLabel('Duration')).toHaveValue('10');
+  await panel.getByRole('button', { name: /Switch to lowest/ }).click();
+  await expect(fal).toHaveAttribute('aria-pressed', 'false');
+  await expect(panel.getByText('Lowest estimate')).toBeVisible();
+  await search.fill('gpt4o mini tts');
+  await panel.getByRole('option', { name: /GPT-4o mini TTS/ }).click();
+  await expect(panel.getByRole('button', { name: 'Audio', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(panel.getByRole('combobox', { name: 'Model' })).toHaveText('GPT-4o mini TTS');
+  await expect(panel.getByLabel('Duration')).toHaveCount(0);
+  await search.fill('clarity');
+  await details.click();
+  await expect(page).toHaveURL(/\/clarity\/clarity-upscaler\?variant=clarity%2Fclarity-upscaler/);
 });
