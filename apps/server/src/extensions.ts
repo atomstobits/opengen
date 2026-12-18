@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import type { z } from 'zod';
 import type { AccountStore, KeyScope, Principal } from '@media-router/engine';
 import type { AccountsEngine } from './accounts.js';
@@ -113,6 +114,22 @@ export interface ServerTelemetryEvent {
   readonly properties?: Readonly<Record<string, ServerTelemetryValue>>;
 }
 
+export interface McpExtensionToolContext {
+  readonly server: McpServer;
+  readonly mode: 'full' | 'readonly';
+  readonly publicUrl?: string;
+  readonly authorizationHeader?: string;
+  readonly authenticate: (scope?: KeyScope | null) => Promise<Principal>;
+  readonly formatResult: (value: unknown) => CallToolResult;
+  readonly formatError: (error: unknown) => CallToolResult;
+}
+
+export interface ServerBalanceExtrasContext {
+  readonly publicUrl?: string;
+  readonly workspaceId?: string;
+  readonly principal?: Principal;
+}
+
 export interface ServerExtension {
   readonly id: string;
   readonly authExtension?: AuthProviderExtension;
@@ -123,7 +140,9 @@ export interface ServerExtension {
   /** Optional fire-and-forget non-PII product telemetry sink. Never awaited and sync/async errors are ignored. */
   onTelemetryEvent?(event: ServerTelemetryEvent): void | Promise<void>;
   /** Optional extra fields merged into MCP balance tool output (e.g. hosted billing URL / min top-up). */
-  getBalanceExtras?(ctx: { publicUrl?: string }): Record<string, unknown> | undefined;
+  getBalanceExtras?(ctx: ServerBalanceExtrasContext): Record<string, unknown> | undefined;
+  /** Optional hook to register additional extension-owned MCP tools (e.g. hosted billing links on full /mcp). */
+  registerMcpTools?(ctx: McpExtensionToolContext): void;
   /** Validate extension-specific AppOptions invariants before registering routes. */
   validateOptions?(options: AppOptions): void;
   /** Mount extension HTTP routes. */
@@ -160,7 +179,7 @@ export function mergeExtensionOpenApiSchemas(
 
 export function mergeExtensionBalanceExtras(
   extensions: readonly ServerExtension[] | undefined,
-  ctx: { publicUrl?: string },
+  ctx: ServerBalanceExtrasContext,
 ): Record<string, unknown> {
   if (!extensions?.length) return {};
   const merged: Record<string, unknown> = {};
