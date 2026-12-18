@@ -3,11 +3,17 @@ import { join, relative, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { unstable_doesMiddlewareMatch } from 'next/experimental/testing/server';
-import { catalog, modelProviders, modelSeries } from '@media-router/catalog';
+import { catalog, modelProviders, modelSeries, previewModelSeries } from '@media-router/catalog';
 import { webEdition } from '@opengen/web-edition';
 import nextConfig from '../apps/web/next.config';
 import { config as proxyConfig, proxy } from '../apps/web/proxy';
-import { DOC_PAGES, renderWhenToUseOpenGenMarkdown, searchDocPages } from '@media-router/docs';
+import {
+  DOC_PAGES,
+  buildPreviewModelAgentPrompt,
+  renderDocPageMarkdown,
+  renderWhenToUseOpenGenMarkdown,
+  searchDocPages,
+} from '@media-router/docs';
 import {
   CLI_NPM_PACKAGE_URL,
   isBypassedPath,
@@ -18,8 +24,11 @@ import {
 } from '../apps/web/app/agentic-markdown';
 import { agentClients } from '../apps/web/app/docs/clients/clients';
 import { renderClientsHubMarkdown } from '../apps/web/app/docs/clients/client-markdown';
+import { GET as docsLlmsGet } from '../apps/web/app/docs/llms.txt/route';
+import { GET as llmsFullGet } from '../apps/web/app/llms-full.txt/route';
 import { GET as llmsGet } from '../apps/web/app/llms.txt/route';
 import { GET as privacyMdGet } from '../apps/web/app/privacy.md/route';
+import { GET as skillMdGet } from '../apps/web/app/skill.md/route';
 import { GET as termsMdGet } from '../apps/web/app/terms.md/route';
 import { homeStructuredData, siteStructuredData } from '../apps/web/app/seo';
 
@@ -837,5 +846,115 @@ describe('/llms.txt and homepage JSON-LD enhancements', () => {
 
     const serialized = JSON.stringify({ site, home });
     expect(serialized).not.toMatch(/streetAddress|postalCode|telephone/i);
+  });
+});
+
+describe('Agentic Markdown URL hygiene (no backtick-terminated URLs)', () => {
+  function findBacktickedOriginUrls(markdown: string, origin = 'https://opengen.dev'): string[] {
+    const violations: string[] = [];
+    const lines = markdown.split('\n');
+    let activeFence: { char: string; length: number } | null = null;
+
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i]!;
+      if (activeFence) {
+        const closeRe = new RegExp(`^ {0,3}${activeFence.char}{${activeFence.length},}\\s*$`);
+        if (closeRe.test(line)) activeFence = null;
+        continue;
+      }
+      const openMatch = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/.exec(line);
+      if (openMatch && !(openMatch[1]![0] === '`' && openMatch[2]!.includes('`'))) {
+        activeFence = { char: openMatch[1]![0]!, length: openMatch[1]!.length };
+        continue;
+      }
+
+      // 1. No inline code span wrapping a gateway URL directly terminated by a closing backtick.
+      const inlineCodeUrlRe = /`[^`\n]*https?:\/\/opengen\.dev(?:\/[^`\s\n]*)?`/g;
+      for (const match of line.matchAll(inlineCodeUrlRe)) {
+        violations.push(`line ${i + 1}: ${match[0]}`);
+      }
+
+      // 2. Naive agent regex extraction (https?://[^\s)\]]+) must never capture a backtick on origin URLs.
+      const naiveUrlRe = /https?:\/\/[^\s)\]]+/g;
+      for (const match of line.matchAll(naiveUrlRe)) {
+        if (match[0].startsWith(origin) && match[0].includes('`')) {
+          violations.push(`line ${i + 1} (naive extract): ${match[0]}`);
+        }
+      }
+    }
+
+    return violations;
+  }
+
+  it('renders clean Markdown links for single-call model inspection instead of backtick-wrapped URLs', async () => {
+    for (const [mdPath, expectedApiPath] of [
+      ['/google/nano-banana-3.md', '/v1/models/google/nano-banana-3?operation=text-to-image'],
+      ['/kling/kling-4.5.md', '/v1/models/kling/kling-4.5-preview?operation=text-to-video'],
+    ] as const) {
+      const res = proxy(makeRequest(mdPath));
+      expect(res.status).toBe(200);
+      const body = await res.text();
+      expect(body).toContain(
+        `- **Single-call REST Inspection:** [\`GET ${expectedApiPath}\`](https://opengen.dev${expectedApiPath})`,
+      );
+      expect(body).not.toContain(`\`GET https://opengen.dev${expectedApiPath}\``);
+      expect(findBacktickedOriginUrls(body)).toEqual([]);
+    }
+  });
+
+  it('emits zero backtick-terminated opengen.dev URLs across llms indices, skill.md, docs, clients, providers, and model Markdown pages', async () => {
+    const surfaces: Array<[string, string]> = [
+      ['/llms.txt', await llmsGet().text()],
+      ['/docs/llms.txt', await docsLlmsGet().text()],
+      ['/llms-full.txt', await llmsFullGet().text()],
+      ['/skill.md', await skillMdGet().text()],
+      ['renderClientsHubMarkdown', renderClientsHubMarkdown('https://opengen.dev')],
+      ['GET / (Accept: text/markdown)', await proxy(makeRequest('/', 'text/markdown')).text()],
+      ['404 Markdown', await proxy(makeRequest('/nonexistent-url-check.md')).text()],
+    ];
+
+    const proxyPaths = [
+      '/models.md',
+      '/providers.md',
+      '/docs.md',
+      '/docs/api.md',
+      '/docs/clients.md',
+      '/about.md',
+      '/contact.md',
+      ...agentClients.map((client) => `/docs/clients/${client.slug}.md`),
+      ...modelProviders.map((provider) => `/${provider.id}.md`),
+      ...modelSeries.map((series) => `/${series.id}.md`),
+      ...previewModelSeries.map((preview) => `/${preview.id}.md`),
+    ];
+
+    for (const path of proxyPaths) {
+      const res = proxy(makeRequest(path));
+      expect(res.status, `expected 200 for ${path}`).toBe(200);
+      surfaces.push([path, await res.text()]);
+    }
+
+    for (const page of DOC_PAGES) {
+      surfaces.push([
+        `${page.frontmatter.path}.md`,
+        renderDocPageMarkdown(page, 'https://opengen.dev'),
+      ]);
+    }
+
+    for (const [name, content] of surfaces) {
+      expect(findBacktickedOriginUrls(content), `backtick-terminated URL in ${name}`).toEqual([]);
+    }
+
+    // Also verify fallback preview model agent prompt emits no backtick-wrapped URLs.
+    const fallbackPrompt = buildPreviewModelAgentPrompt(
+      {
+        id: 'example/preview',
+        name: 'Example Preview',
+        modality: 'video',
+        availabilityNote: 'Preview only.',
+        relatedSeriesIds: [],
+      },
+      'https://opengen.dev',
+    );
+    expect(findBacktickedOriginUrls(fallbackPrompt)).toEqual([]);
   });
 });

@@ -25,7 +25,7 @@ OpenGen `image-to-video` animates an owned start frame (and optional end frame o
 
 ## Prerequisites
 
-- An OpenGen credential with `read` and `generate` scopes (`OPENGEN_API_KEY`, OAuth MCP at `{{ORIGIN}}/mcp`, or `@opengen-dev/cli` browser login via `opengen login && opengen doctor`).
+- An OpenGen credential with `read` and `generate` scopes (`OPENGEN_API_KEY`, OAuth MCP at [`/mcp`]({{ORIGIN}}/mcp), or `@opengen-dev/cli` browser login via `opengen login && opengen doctor`).
 - A valid PNG, JPEG, or WebP image you own or have permission to animate (up to `4 MiB` for single-step multipart upload or up to `100 MiB` via presigned single-PUT).
 
 ## 1. Inspect the exact model, frame roles, and routes
