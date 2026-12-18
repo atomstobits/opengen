@@ -876,7 +876,7 @@ export function renderModelConnectMarkdown(guide: ModelConnectGuide, origin?: st
     if (tab.label === 'MCP') {
       const readonlyUrl = resolveUrl('/mcp/readonly');
       const authUrl = resolveUrl('/mcp');
-      return `### MCP (\`${readonlyUrl}\` & \`${authUrl}\`)`;
+      return `### MCP ([${readonlyUrl}](${readonlyUrl}) & [${authUrl}](${authUrl}))`;
     }
     if (tab.label === 'CLI') return '### CLI (`@opengen-dev/cli`)';
     return `### ${tab.label}`;
@@ -889,7 +889,7 @@ export function renderModelConnectMarkdown(guide: ModelConnectGuide, origin?: st
   const noticeLines: string[] = [];
   if (!guide.hasActiveRoutes) {
     noticeLines.push(
-      `> Note: \`${guide.modelId}\` currently has 0 active serving provider routes registered in this catalog. Inspect \`GET ${resolveUrl(guide.apiDetailPath)}\` or switch to another variant in series \`${guide.seriesId}\` before submitting live traffic.`,
+      `> Note: \`${guide.modelId}\` currently has 0 active serving provider routes registered in this catalog. Inspect \`GET\` [${resolveUrl(guide.apiDetailPath)}](${resolveUrl(guide.apiDetailPath)}) or switch to another variant in series \`${guide.seriesId}\` before submitting live traffic.`,
     );
   }
   noticeLines.push(
