@@ -263,7 +263,9 @@ async function requestBody(
 ): Promise<{ body: string | ArrayBuffer; contentType: string } | undefined> {
   if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return undefined;
   const pathname = path.split('?')[0]!;
-  const loginForm = pathname === '/auth/login' && request.method === 'POST';
+  const loginForm =
+    (pathname === '/auth/login' || pathname === '/auth/billing-handoff') &&
+    request.method === 'POST';
   const inputType = request.headers.get('content-type') ?? '';
   if (
     loginForm &&
@@ -383,6 +385,7 @@ export function createForwarder(
       );
     const pathname = path.split('?')[0]!;
     const loginNotice = pathname === '/auth/login';
+    const billingHandoff = pathname === '/auth/billing-handoff';
     const loginStart =
       pathname === '/auth/start/oidc' ||
       pathname === '/auth/start/google' ||
@@ -390,7 +393,7 @@ export function createForwarder(
     const loginCallback = pathname === '/auth/callback';
     if (
       (request.method === 'GET' || request.method === 'HEAD') &&
-      (loginNotice || loginStart) &&
+      (loginNotice || loginStart || billingHandoff) &&
       isKnownAuthCrawlerUserAgent(request.headers.get('user-agent'))
     ) {
       const headers = {
@@ -442,7 +445,8 @@ export function createForwarder(
               'mcp-session-id',
               'mcp-method',
               'mcp-name',
-              ...(loginNotice || loginStart ? ['sec-purpose', 'purpose'] : []),
+              ...(loginNotice || loginStart || billingHandoff ? ['sec-purpose', 'purpose'] : []),
+              ...(loginNotice || billingHandoff ? ['user-agent'] : []),
               ...(loginStart ? ['sec-fetch-site', 'referer'] : []),
             ])) {
         const value = request.headers.get(name);
@@ -454,7 +458,10 @@ export function createForwarder(
       }
       const proxyClientSecret = env.OPENGEN_PROXY_CLIENT_SECRET?.trim() ?? '';
       const nowMs = now();
-      if (proxyClientSecret.length >= 32 && (loginNotice || loginStart || loginCallback)) {
+      if (
+        proxyClientSecret.length >= 32 &&
+        (loginNotice || loginStart || loginCallback || billingHandoff)
+      ) {
         const trustedClientIp = extractPlatformTrustedClientIp(request, env, options.clientIp);
         if (trustedClientIp) {
           headers.set(
@@ -507,7 +514,7 @@ export function createForwarder(
       });
       if (responseContentType) outputHeaders.set('content-type', responseContentType);
       else if (!(
-        (mediaCapability || loginStart) &&
+        (mediaCapability || loginStart || billingHandoff) &&
         response.status >= 300 &&
         response.status < 400
       ))
@@ -536,10 +543,12 @@ export function createForwarder(
         'sunset',
         'link',
         'allow',
-        ...(loginNotice || loginStart
+        ...(loginNotice || loginStart || billingHandoff
           ? ['content-security-policy', 'x-content-type-options', 'x-robots-tag']
           : []),
-        ...(loginNotice || loginStart || loginCallback ? ['referrer-policy'] : []),
+        ...(loginNotice || loginStart || loginCallback || billingHandoff
+          ? ['referrer-policy']
+          : []),
         ...(mediaCapability
           ? [
               'accept-ranges',
@@ -576,7 +585,12 @@ export function createForwarder(
         upstreamCache && /(?:^|,)\s*(?:no-store|private)\s*(?:,|$)/i.test(upstreamCache),
       );
       if (
-        (loginNotice || loginStart || mediaCapability || statusEvents || isEventStream) &&
+        (loginNotice ||
+          loginStart ||
+          billingHandoff ||
+          mediaCapability ||
+          statusEvents ||
+          isEventStream) &&
         upstreamCache &&
         /(?:^|,)\s*no-store\s*(?:,|$)/i.test(upstreamCache)
       )
@@ -626,7 +640,8 @@ export function createForwarder(
         typeof error === 'object' &&
         error !== null &&
         'status' in error &&
-        ([413, 415].includes(Number(error.status)) || (loginNotice && Number(error.status) === 400))
+        ([413, 415].includes(Number(error.status)) ||
+          ((loginNotice || billingHandoff) && Number(error.status) === 400))
       )
         return Response.json(
           {
@@ -635,7 +650,7 @@ export function createForwarder(
                 ? path.split('?')[0] === '/v1/assets' && request.method === 'POST'
                   ? 'Direct upload is limited to 4 MiB (3 MiB for JSON base64). Use POST /v1/assets with { mediaType, size } (presigned PUT) for files up to 100 MiB.'
                   : 'Request exceeds the gateway body limit.'
-                : loginNotice
+                : loginNotice || billingHandoff
                   ? Number(error.status) === 400
                     ? 'The sign-in form must contain valid UTF-8.'
                     : 'The sign-in form requires application/x-www-form-urlencoded with UTF-8.'

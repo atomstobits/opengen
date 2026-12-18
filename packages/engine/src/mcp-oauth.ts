@@ -379,7 +379,10 @@ export class McpOAuthStore {
         'The installation bootstrap key cannot authorize agents. Sign in with an account or connect a workspace-scoped read/generate key.',
         403,
       );
-    if (actor.keyKind === 'browser' && (actor.policy || actor.maxCostMicros !== undefined))
+    if (
+      actor.keyKind === 'browser' &&
+      (actor.policy || actor.maxCostMicros !== undefined || !actor.scopes.includes('generate'))
+    )
       throw denied();
     if (actor.keyKind === 'browser' && actor.identity)
       return (await this.accounts.listWorkspaces(actor)).filter((row) => row.accepted_at);
