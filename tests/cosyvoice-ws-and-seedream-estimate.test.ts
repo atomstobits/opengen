@@ -17,6 +17,7 @@ import {
   createPublicPinnedWebSocket,
   PublicTargetRejectedError,
   SubmissionRejected,
+  SubmissionUnknown,
   WebSocketHandshakeError,
   type AdapterContext,
   type StoreProviderOutput,
@@ -475,6 +476,144 @@ describe('Alibaba CosyVoice v3 Singapore WebSocket transport and RFC 6455 framin
       verifiedZeroBill: true,
     });
     expect(JSON.stringify(handshakeErr)).not.toContain(secretSentinel);
+  });
+
+  it('releases reservations and cleans up enrolled voices on pre-submission WebSocket handshake failures while keeping post-submission drops unknown', async () => {
+    const { storeOutput } = makeStoreOutput();
+    const ctx = makeContext(
+      'alibaba-model-studio-ap-southeast-1/alibaba-cosyvoice-v3-plus',
+      'text-to-speech',
+      { prompt: 'Test handshake failures.', voice: 'longanhuan' },
+    );
+
+    // HTTP 503 handshake rejection before run-task is verified zero-bill technical rejection
+    await expect(
+      createAlibabaMediaAdapter({
+        env: FULL_ALIBABA_ENV,
+        storeOutput,
+        connectWebSocket: async () => {
+          throw new WebSocketHandshakeError(503, { message: 'Service temporarily unavailable' });
+        },
+      }).submit(ctx),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof SubmissionRejected &&
+        err.failureCategory === 'technical' &&
+        err.verifiedZeroBill === true,
+    );
+
+    // HTTP 408 handshake timeout before run-task is verified zero-bill timeout
+    await expect(
+      createAlibabaMediaAdapter({
+        env: FULL_ALIBABA_ENV,
+        storeOutput,
+        connectWebSocket: async () => {
+          throw new WebSocketHandshakeError(408, {});
+        },
+      }).submit(ctx),
+    ).rejects.toMatchObject({
+      name: 'SubmissionRejected',
+      failureCategory: 'technical',
+      providerCode: 'timeout',
+      verifiedZeroBill: true,
+    });
+
+    // DNS/TLS failure before upgrade with voice cloning deletes the temporary voice and releases funds
+    const enrollmentActions: string[] = [];
+    const cloneCtx: AdapterContext = {
+      ...makeContext(
+        'alibaba-model-studio-ap-southeast-1/alibaba-cosyvoice-v3-flash',
+        'text-to-speech',
+        {
+          prompt: 'Clone then fail handshake.',
+          references: [{ type: 'audio', asset: { url: 'https://assets.example.com/ref.wav' } }],
+        },
+      ),
+      recordProviderAssetIds: async () => {},
+    };
+    const makeEnrollmentFetch = (deleteSucceeds: boolean): typeof fetch =>
+      (async (_url, init) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { input?: { action?: string } };
+        const action = body.input?.action ?? '';
+        enrollmentActions.push(action);
+        if (action === 'create_voice') {
+          return Response.json({ output: { voice_id: 'cosyvoice-ogtmp-1' } });
+        }
+        if (action === 'query_voice') {
+          return Response.json({ output: { status: 'OK' } });
+        }
+        if (action === 'delete_voice') {
+          return deleteSucceeds
+            ? Response.json({ output: {} })
+            : new Response('error', { status: 500 });
+        }
+        return new Response('unexpected', { status: 400 });
+      }) as typeof fetch;
+
+    let dnsErr: unknown;
+    try {
+      await createAlibabaMediaAdapter({
+        env: FULL_ALIBABA_ENV,
+        storeOutput,
+        fetch: makeEnrollmentFetch(true),
+        connectWebSocket: async () => {
+          throw new Error('TLS handshake failed');
+        },
+      }).submit(cloneCtx);
+    } catch (err) {
+      dnsErr = err;
+    }
+    expect(dnsErr).toBeInstanceOf(SubmissionRejected);
+    expect(dnsErr).toMatchObject({
+      failureCategory: 'technical',
+      providerCode: 'service_unavailable',
+      verifiedZeroBill: true,
+    });
+    expect((dnsErr as SubmissionRejected).remainingProviderAssetIds).toBeUndefined();
+    expect(enrollmentActions).toEqual(['create_voice', 'query_voice', 'delete_voice']);
+
+    // When temporary-voice cleanup fails after a handshake timeout, remainingProviderAssetIds is preserved
+    let timeoutErr: unknown;
+    try {
+      await createAlibabaMediaAdapter({
+        env: FULL_ALIBABA_ENV,
+        storeOutput,
+        fetch: makeEnrollmentFetch(false),
+        connectWebSocket: async () => {
+          const err = new Error('Provider WebSocket handshake timed out.');
+          err.name = 'TimeoutError';
+          throw err;
+        },
+      }).submit(cloneCtx);
+    } catch (err) {
+      timeoutErr = err;
+    }
+    expect(timeoutErr).toBeInstanceOf(SubmissionRejected);
+    expect(timeoutErr).toMatchObject({
+      failureCategory: 'technical',
+      providerCode: 'timeout',
+      verifiedZeroBill: true,
+      remainingProviderAssetIds: ['cosyvoice-ogtmp-1'],
+    });
+
+    // Once run-task has been sent, a connection drop MUST still throw SubmissionUnknown
+    await expect(
+      createAlibabaMediaAdapter({
+        env: FULL_ALIBABA_ENV,
+        storeOutput,
+        connectWebSocket: async () => ({
+          sendText() {},
+          close() {},
+          messages() {
+            return {
+              async *[Symbol.asyncIterator]() {
+                throw new Error('socket hang up after run-task');
+              },
+            };
+          },
+        }),
+      }).submit(ctx),
+    ).rejects.toBeInstanceOf(SubmissionUnknown);
   });
 
   it('uses verified Singapore-and-Beijing compatible system voices for CosyVoice v3 Playground presets', () => {

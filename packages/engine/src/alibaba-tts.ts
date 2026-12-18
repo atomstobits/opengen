@@ -575,32 +575,57 @@ export function createAlibabaTtsAdapter(options: AlibabaTtsAdapterOptions = {}):
           );
         } catch (error) {
           if (error instanceof PublicTargetRejectedError) {
-            await reclaimOnReject(error.message, {
+            throw await reclaimOnReject(error.message, {
               failureCategory: 'invalid',
               verifiedZeroBill: true,
             });
           }
-          if (
-            error instanceof WebSocketHandshakeError &&
-            error.status >= 400 &&
-            error.status < 500 &&
-            error.status !== 408
-          ) {
-            const rejected = classifyHttpRejection(
-              'Alibaba Model Studio',
-              error.status,
-              error.body,
-            );
-            await reclaimOnReject(rejected.message, {
-              failureCategory: rejected.failureCategory,
-              providerCode: rejected.providerCode,
-              field: rejected.field,
-              verifiedZeroBill: rejected.verifiedZeroBill,
+          if (error instanceof WebSocketHandshakeError) {
+            if (error.status >= 400 && error.status < 500 && error.status !== 408) {
+              const rejected = classifyHttpRejection(
+                'Alibaba Model Studio',
+                error.status,
+                error.body,
+              );
+              throw await reclaimOnReject(rejected.message, {
+                failureCategory: rejected.failureCategory,
+                providerCode: rejected.providerCode,
+                field: rejected.field,
+                verifiedZeroBill: rejected.verifiedZeroBill,
+              });
+            }
+            const classified = classifyProviderErrorBody(error.body, {
+              httpStatus: error.status,
             });
+            throw await reclaimOnReject(
+              `Alibaba Model Studio WebSocket handshake failed (HTTP ${error.status}) before speech synthesis.`,
+              {
+                failureCategory:
+                  classified.failureCategory === 'unknown'
+                    ? 'technical'
+                    : classified.failureCategory,
+                providerCode:
+                  classified.providerCode ??
+                  (error.status === 408
+                    ? 'timeout'
+                    : error.status >= 500
+                      ? 'internal_error'
+                      : 'service_unavailable'),
+                ...(classified.field ? { field: classified.field } : {}),
+                verifiedZeroBill: true,
+              },
+            );
           }
-          await cleanupUnpersistedVoice();
-          throw new SubmissionUnknown(
-            'Alibaba Model Studio submission acceptance could not be confirmed.',
+          const isTimeout =
+            error instanceof Error &&
+            (error.name === 'TimeoutError' || /timed out|timeout/i.test(error.message));
+          throw await reclaimOnReject(
+            'Alibaba Model Studio WebSocket connection failed before speech synthesis.',
+            {
+              failureCategory: 'technical',
+              providerCode: isTimeout ? 'timeout' : 'service_unavailable',
+              verifiedZeroBill: true,
+            },
           );
         }
 
