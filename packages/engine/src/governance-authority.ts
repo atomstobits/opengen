@@ -117,7 +117,7 @@ async function currentKey(
       (!row.accepted_at || row.removed_at || !['admin', 'member'].includes(row.role)))
   )
     throw denied();
-  const scopes: KeyScope[] =
+  const roleCeiling: KeyScope[] =
     row.key_kind === 'browser' && row.membership_id
       ? row.role === 'admin'
         ? [...keyScopes]
@@ -125,6 +125,10 @@ async function currentKey(
       : row.role === 'member'
         ? row.scopes.filter((scope: KeyScope) => scope === 'read' || scope === 'generate')
         : row.scopes;
+  const scopes: KeyScope[] =
+    row.key_kind === 'browser' && row.membership_id && !row.scopes.includes('generate')
+      ? row.scopes.filter((scope: KeyScope) => roleCeiling.includes(scope))
+      : roleCeiling;
   return {
     workspaceId: row.workspace_id,
     keyId: row.id,
