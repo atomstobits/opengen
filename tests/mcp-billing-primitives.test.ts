@@ -1,0 +1,408 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import { createEngine, revalidateGovernanceAuthority } from '@media-router/engine';
+import { buildApp } from '../apps/server/src/app';
+import type { ServerExtension } from '../apps/server/src/extensions';
+import { createForwarder } from '../apps/web/app/proxy';
+import { registeredBackendPath } from '../apps/web/app/registered-http';
+
+describe('OSS MCP billing & scoped browser session primitives', () => {
+  it('passes workspaceId and principal to getBalanceExtras and registers extension MCP tools on /mcp only', async () => {
+    const seenBalanceCtx: Array<{
+      publicUrl?: string;
+      workspaceId?: string;
+      issuer?: string;
+    }> = [];
+    const customExt: ServerExtension = {
+      id: 'test-mcp-billing-ext',
+      getBalanceExtras({ publicUrl, workspaceId, principal }) {
+        seenBalanceCtx.push({
+          publicUrl,
+          workspaceId,
+          issuer: principal?.identity?.issuer,
+        });
+        const url = new URL('/billing', publicUrl ?? 'https://opengen.example');
+        if (workspaceId) url.searchParams.set('workspace', workspaceId);
+        url.searchParams.set('source', 'mcp');
+        return {
+          billingUrl: url.href,
+          minTopUpUsd: 5,
+        };
+      },
+      registerMcpTools({ server, mode, authenticate, formatResult, formatError }) {
+        if (mode !== 'full') return;
+        server.registerTool(
+          'test_topup_link',
+          {
+            title: 'Test Top-up Link',
+            annotations: {
+              title: 'Test Top-up Link',
+              readOnlyHint: false,
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: false,
+            },
+            description: 'Synthetic extension billing link tool for tests.',
+            inputSchema: {
+              amountUsd: z.number().min(5).max(500),
+            },
+          },
+          async ({ amountUsd }) => {
+            try {
+              const principal = await authenticate('read');
+              return formatResult({
+                workspaceId: principal.workspaceId,
+                amountUsd,
+              });
+            } catch (error) {
+              return formatError(error);
+            }
+          },
+        );
+      },
+    };
+
+    const engineStub = {
+      getBalance: vi.fn(async () => ({
+        availableMicros: 1_500_000,
+        reservedMicros: 0,
+        currency: 'USD' as const,
+      })),
+    };
+    const app = await buildApp({
+      engine: engineStub as unknown as Parameters<typeof buildApp>[0]['engine'],
+      publicUrl: 'https://opengen.example',
+      apiToken: 'oss-test-bootstrap-token',
+      workspaceId: 'ws-ext-check',
+      extensions: [customExt],
+      env: { NODE_ENV: 'test' },
+    });
+    try {
+      const rpc = async (url: '/mcp' | '/mcp/readonly', payload: object, auth = true) => {
+        const res = await app.inject({
+          method: 'POST',
+          url,
+          headers: {
+            accept: 'application/json, text/event-stream',
+            'content-type': 'application/json',
+            ...(auth ? { authorization: 'Bearer oss-test-bootstrap-token' } : {}),
+          },
+          payload,
+        });
+        expect(res.statusCode).toBe(200);
+        return res.json() as { result?: Record<string, unknown>; error?: unknown };
+      };
+
+      const fullTools = await rpc('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+      const fullNames = (fullTools.result?.tools as Array<{ name: string }>).map((t) => t.name);
+      expect(fullNames).toContain('test_topup_link');
+
+      const roTools = await rpc('/mcp/readonly', { jsonrpc: '2.0', id: 2, method: 'tools/list' });
+      const roNames = (roTools.result?.tools as Array<{ name: string }>).map((t) => t.name);
+      expect(roNames).not.toContain('test_topup_link');
+
+      const balance = await rpc('/mcp', {
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'balance', arguments: {} },
+      });
+      expect(balance.result?.structuredContent).toMatchObject({
+        workspaceId: 'ws-ext-check',
+        billingUrl: 'https://opengen.example/billing?workspace=ws-ext-check&source=mcp',
+        minTopUpUsd: 5,
+      });
+      expect(seenBalanceCtx).toEqual([
+        {
+          publicUrl: 'https://opengen.example',
+          workspaceId: 'ws-ext-check',
+          issuer: undefined,
+        },
+      ]);
+
+      const customCall = await rpc('/mcp', {
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: { name: 'test_topup_link', arguments: { amountUsd: 25 } },
+      });
+      expect(customCall.result?.isError).not.toBe(true);
+      expect(customCall.result?.structuredContent).toEqual({
+        workspaceId: 'ws-ext-check',
+        amountUsd: 25,
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('registers and forwards /auth/billing-handoff and forwards User-Agent on /auth/login', async () => {
+    expect(registeredBackendPath('/auth/billing-handoff?t=og_bh_test', 'GET')).toBe(true);
+    expect(registeredBackendPath('/auth/billing-handoff', 'POST')).toBe(true);
+    expect(registeredBackendPath('/auth/billing-handoff', 'DELETE')).toBe(false);
+
+    const seen: Array<{
+      url: string;
+      method: string;
+      ua: string | null;
+      contentType: string | null;
+    }> = [];
+    const forwarder = createForwarder({
+      env: { MEDIA_ROUTER_API_URL: 'https://api.opengen.example' },
+      request: vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const headers = new Headers(init?.headers);
+        seen.push({
+          url: String(input),
+          method: init?.method ?? 'GET',
+          ua: headers.get('user-agent'),
+          contentType: headers.get('content-type'),
+        });
+        return new Response('<html>ok</html>', {
+          status: 200,
+          headers: {
+            'content-type': 'text/html; charset=utf-8',
+            'cache-control': 'no-store',
+            'content-security-policy': "default-src 'none'",
+          },
+        });
+      }) as unknown as typeof fetch,
+    });
+
+    const claudeUa = 'Mozilla/5.0 AppleWebKit/537.36 Claude/0.9.1 Electron/34.0.0';
+    const loginRes = await forwarder(
+      new Request('https://opengen.example/auth/login?returnTo=%2Fbilling', {
+        method: 'GET',
+        headers: { 'user-agent': claudeUa },
+      }),
+      '/auth/login?returnTo=%2Fbilling',
+    );
+    expect(loginRes.status).toBe(200);
+    expect(seen[0]).toMatchObject({
+      url: 'https://api.opengen.example/auth/login?returnTo=%2Fbilling',
+      method: 'GET',
+      ua: claudeUa,
+    });
+
+    const handoffPost = await forwarder(
+      new Request('https://opengen.example/auth/billing-handoff', {
+        method: 'POST',
+        headers: {
+          'user-agent': claudeUa,
+          origin: 'https://opengen.example',
+          'content-type': 'application/x-www-form-urlencoded; charset=utf-8',
+        },
+        body: 'token=og_bh_abc&csrf=xyz',
+      }),
+      '/auth/billing-handoff',
+    );
+    expect(handoffPost.status).toBe(200);
+    expect(seen[1]).toMatchObject({
+      url: 'https://api.opengen.example/auth/billing-handoff',
+      method: 'POST',
+      ua: claudeUa,
+      contentType: 'application/x-www-form-urlencoded; charset=utf-8',
+    });
+
+    // Known crawlers are blocked before reaching upstream on /auth/billing-handoff.
+    const crawlerRes = await forwarder(
+      new Request('https://opengen.example/auth/billing-handoff?t=og_bh_test', {
+        method: 'GET',
+        headers: { 'user-agent': 'Googlebot/2.1 (+http://www.google.com/bot.html)' },
+      }),
+      '/auth/billing-handoff?t=og_bh_test',
+    );
+    expect(crawlerRes.status).toBe(403);
+    expect(seen).toHaveLength(2);
+  });
+});
+
+describe.skipIf(!process.env.TEST_DATABASE_URL)(
+  'scoped browser session SQL & HTTP isolation',
+  () => {
+    it('keeps read-only scoped browser sessions locked to a single workspace and blocks privileged mutations', async () => {
+      const engine = createEngine({ databaseUrl: process.env.TEST_DATABASE_URL! });
+      await engine.initialize();
+      const app = await buildApp({
+        engine,
+        publicUrl: 'https://opengen.example',
+        env: { NODE_ENV: 'test', MR_SESSION_SECRET: 's'.repeat(32) },
+      });
+      try {
+        const sub = `sub-alice-${randomUUID()}`;
+        const owner = await engine.accounts.identity('https://accounts.google.com', sub);
+        expect(owner.membershipId).toBeTruthy();
+        expect(owner.scopes).toContain('generate');
+        expect(owner.scopes).toContain('keys:write');
+
+        // Normal browser session can switch workspaces.
+        const normalToken = await engine.accounts.createSession(owner);
+        const normalSessionRes = await app.inject({
+          method: 'GET',
+          url: '/v1/session',
+          headers: { cookie: `og_session=${normalToken}` },
+        });
+        expect(normalSessionRes.statusCode).toBe(200);
+        expect(normalSessionRes.json()).toMatchObject({
+          authenticated: true,
+          workspaceId: owner.workspaceId,
+          canSwitchWorkspace: true,
+        });
+
+        // Create a second workspace with active membership for Alice so we can verify switch blocking.
+        const otherWs = `team-${randomUUID()}`;
+        await engine.ensureWorkspace(otherWs, 0);
+        await engine.accounts.pool.query(
+          `INSERT INTO mr_memberships(id,workspace_id,issuer,subject,role,accepted_at)
+           VALUES($1,$2,$3,$4,'admin',now())`,
+          [randomUUID(), otherWs, 'https://accounts.google.com', sub],
+        );
+
+        // Issue a strictly read-scoped billing handoff browser session.
+        const scoped = await engine.accounts.createScopedBrowserSession({
+          workspaceId: owner.workspaceId,
+          membershipId: owner.membershipId!,
+          identity: owner.identity!,
+          scopes: ['read'],
+          ttlSeconds: 1800,
+          name: 'Billing handoff',
+        });
+        expect(scoped.principal.keyKind).toBe('browser');
+        expect(scoped.principal.role).toBe('admin');
+        expect(scoped.principal.scopes).toEqual(['read']);
+
+        // Re-reading from DB via session() and revalidateGovernanceAuthority() MUST NOT widen scopes.
+        const loaded = await engine.accounts.session(scoped.token);
+        expect(loaded).toMatchObject({
+          workspaceId: owner.workspaceId,
+          keyKind: 'browser',
+          role: 'admin',
+          scopes: ['read'],
+        });
+        const client = await engine.accounts.pool.connect();
+        try {
+          await client.query('BEGIN');
+          const revalidated = await revalidateGovernanceAuthority(client, loaded!, 'read');
+          expect(revalidated.scopes).toEqual(['read']);
+          await expect(
+            revalidateGovernanceAuthority(client, loaded!, 'generate'),
+          ).rejects.toMatchObject({ statusCode: 403 });
+          await client.query('ROLLBACK');
+        } finally {
+          client.release();
+        }
+
+        const cookieHeader = { cookie: `og_session=${scoped.token}` };
+        const originHeaders = {
+          ...cookieHeader,
+          origin: 'https://opengen.example',
+        };
+
+        // Session + balance work cleanly.
+        const sessionRes = await app.inject({
+          method: 'GET',
+          url: '/v1/session',
+          headers: cookieHeader,
+        });
+        expect(sessionRes.statusCode).toBe(200);
+        expect(sessionRes.json()).toMatchObject({
+          authenticated: true,
+          workspaceId: owner.workspaceId,
+          scopes: ['read'],
+          role: 'admin',
+          canSwitchWorkspace: false,
+        });
+
+        const balanceRes = await app.inject({
+          method: 'GET',
+          url: '/v1/balance',
+          headers: cookieHeader,
+        });
+        expect(balanceRes.statusCode).toBe(200);
+
+        // Privileged mutations and spend MUST be denied (403).
+        expect(
+          (await app.inject({ method: 'GET', url: '/v1/keys', headers: cookieHeader })).statusCode,
+        ).toBe(403);
+        expect(
+          (
+            await app.inject({
+              method: 'POST',
+              url: '/v1/keys',
+              headers: originHeaders,
+              payload: { name: 'should-fail', scopes: ['read'] },
+            })
+          ).statusCode,
+        ).toBe(403);
+        expect(
+          (await app.inject({ method: 'GET', url: '/v1/providers', headers: cookieHeader }))
+            .statusCode,
+        ).toBe(403);
+        expect(
+          (
+            await app.inject({
+              method: 'POST',
+              url: '/v1/policies',
+              headers: originHeaders,
+              payload: { name: 'should-fail', policy: {} },
+            })
+          ).statusCode,
+        ).toBe(403);
+        expect(
+          (
+            await app.inject({
+              method: 'POST',
+              url: '/v1/generations',
+              headers: originHeaders,
+              payload: {
+                modelId: 'google/nano-banana-2',
+                operation: 'text-to-image',
+                input: { prompt: 'hello' },
+              },
+            })
+          ).statusCode,
+        ).toBe(403);
+        expect(
+          (
+            await app.inject({
+              method: 'POST',
+              url: '/v1/session/workspace',
+              headers: originHeaders,
+              payload: { workspaceId: otherWs },
+            })
+          ).statusCode,
+        ).toBe(403);
+
+        // MCP OAuth consent MUST also be denied for a read-only scoped browser session.
+        const registered = await engine.mcpOAuth.registerClient(
+          {
+            clientName: 'Test Client',
+            redirectUris: ['http://127.0.0.1:4321/cb'],
+          },
+          '127.0.0.1',
+        );
+        const challenge = createHash('sha256').update('v'.repeat(43)).digest('base64url');
+        const authReq = await engine.mcpOAuth.beginAuthorization(
+          {
+            clientId: registered.client_id,
+            redirectUri: 'http://127.0.0.1:4321/cb',
+            responseType: 'code',
+            codeChallenge: challenge,
+            codeChallengeMethod: 'S256',
+            scope: 'read',
+          },
+          '127.0.0.1',
+        );
+        await expect(engine.mcpOAuth.consentView(authReq.requestId, loaded!)).rejects.toMatchObject(
+          { statusCode: 403 },
+        );
+        await expect(
+          engine.mcpOAuth.approve(authReq.requestId, loaded!, owner.workspaceId, ['read'], true),
+        ).rejects.toMatchObject({ statusCode: 403 });
+      } finally {
+        await app.close();
+        await engine.close();
+      }
+    });
+  },
+);

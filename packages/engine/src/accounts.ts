@@ -145,7 +145,7 @@ export class AccountStore {
         !row.subject)
     )
       return null;
-    const scopes: KeyScope[] =
+    const roleCeiling: KeyScope[] =
       row.key_kind === 'browser' && row.membership_id
         ? row.member_role === 'admin'
           ? [...keyScopes]
@@ -153,6 +153,10 @@ export class AccountStore {
         : row.member_role === 'member'
           ? row.scopes.filter((scope: KeyScope) => scope === 'read' || scope === 'generate')
           : row.scopes;
+    const scopes: KeyScope[] =
+      row.key_kind === 'browser' && row.membership_id && !row.scopes.includes('generate')
+        ? row.scopes.filter((scope: KeyScope) => roleCeiling.includes(scope))
+        : roleCeiling;
     return {
       workspaceId: row.workspace_id,
       keyId: row.id,
@@ -330,6 +334,93 @@ export class AccountStore {
 
   async deleteSession(token: string) {
     await this.pool.query('DELETE FROM mr_sessions WHERE token_hash=$1', [tokenHash(token)]);
+  }
+
+  /**
+   * Creates a short-lived, workspace-locked browser session with explicitly bounded scopes
+   * (e.g. `['read']` for single-workspace billing handoff). Because it omits `'generate'`,
+   * `keyPrincipal()` and `revalidateGovernanceAuthority()` keep the scope restriction intact
+   * and disallow workspace switching, key/provider mutations, generation spend, and OAuth consent.
+   */
+  async createScopedBrowserSession(input: {
+    workspaceId: string;
+    membershipId: string;
+    identity: { issuer: string; subject: string };
+    scopes: readonly KeyScope[];
+    ttlSeconds?: number;
+    name?: string;
+  }): Promise<{ token: string; expiresAt: string; principal: Principal }> {
+    const requestedScopes = [...new Set(input.scopes)].filter((scope): scope is KeyScope =>
+      keyScopes.includes(scope),
+    );
+    if (requestedScopes.length === 0)
+      throw denied('At least one valid scope is required for a scoped browser session.');
+    const ttlSeconds = input.ttlSeconds ?? 1800;
+    if (!Number.isSafeInteger(ttlSeconds) || ttlSeconds < 60 || ttlSeconds > 3600)
+      throw denied('Scoped browser session TTL must be between 60 and 3600 seconds.');
+    const label =
+      (input.name ?? 'Scoped browser session').trim().slice(0, 80) || 'Scoped browser session';
+
+    await this.pool.query('DELETE FROM mr_sessions WHERE expires_at<=now()');
+    return this.teamTransaction(async (client) => {
+      const ws = await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [
+        input.workspaceId,
+      ]);
+      if (!ws.rowCount) throw denied('Target workspace was not found.');
+      const membership = (
+        await client.query<{ id: string; role: 'admin' | 'member' }>(
+          `SELECT id, role FROM mr_memberships
+            WHERE id=$1 AND workspace_id=$2 AND issuer=$3 AND subject=$4
+              AND removed_at IS NULL AND accepted_at IS NOT NULL`,
+          [input.membershipId, input.workspaceId, input.identity.issuer, input.identity.subject],
+        )
+      ).rows[0];
+      if (!membership) throw denied('Active workspace membership is required.');
+      const roleCeiling: KeyScope[] =
+        membership.role === 'admin' ? [...keyScopes] : ['read', 'generate'];
+      const effectiveScopes = requestedScopes.filter((scope) => roleCeiling.includes(scope));
+      if (effectiveScopes.length === 0)
+        throw denied('Current workspace role does not permit the requested scopes.');
+
+      const keyId = randomUUID();
+      const keySecret = `og_sk_${randomBytes(32).toString('hex')}`;
+      const sessionToken = randomBytes(32).toString('hex');
+      const keyRow = (
+        await client.query<{ expires_at: Date }>(
+          `INSERT INTO mr_api_keys(id,workspace_id,name,token_hash,scopes,expires_at,membership_id,key_kind)
+           VALUES($1,$2,$3,$4,$5,now() + ($6 * interval '1 second'),$7,'browser')
+           RETURNING expires_at`,
+          [
+            keyId,
+            input.workspaceId,
+            label,
+            tokenHash(keySecret),
+            JSON.stringify(effectiveScopes),
+            ttlSeconds,
+            membership.id,
+          ],
+        )
+      ).rows[0]!;
+      await client.query(
+        `INSERT INTO mr_sessions(token_hash,workspace_id,key_id,bootstrap_hash,expires_at)
+         VALUES($1,$2,$3,NULL,$4)`,
+        [tokenHash(sessionToken), input.workspaceId, keyId, keyRow.expires_at],
+      );
+      return {
+        token: sessionToken,
+        expiresAt: keyRow.expires_at.toISOString(),
+        principal: {
+          workspaceId: input.workspaceId,
+          keyId,
+          keySecretVersion: 1,
+          scopes: effectiveScopes,
+          keyKind: 'browser',
+          membershipId: membership.id,
+          identity: { issuer: input.identity.issuer, subject: input.identity.subject },
+          role: membership.role,
+        },
+      };
+    });
   }
 
   /** A verified OIDC identity gets one private, zero-credit workspace; never mints operator money. */
@@ -523,6 +614,7 @@ export class AccountStore {
       !actor.identity ||
       actor.keyKind !== 'browser' ||
       !actor.keyId ||
+      !actor.scopes.includes('generate') ||
       actor.policy ||
       actor.maxCostMicros !== undefined ||
       actor.monthlyCapMicros !== undefined

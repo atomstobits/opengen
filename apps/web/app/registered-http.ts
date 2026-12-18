@@ -144,6 +144,7 @@ export function registeredBackendPath(path: string, method: string): boolean {
     (method === 'GET' &&
       [
         '/auth/login',
+        '/auth/billing-handoff',
         '/auth/start/oidc',
         '/auth/start/google',
         '/auth/start/github',
@@ -154,7 +155,8 @@ export function registeredBackendPath(path: string, method: string): boolean {
       ].includes(url.pathname)) ||
     (['POST', 'OPTIONS'].includes(method) &&
       ['/oauth/token', '/oauth/register', '/oauth/revoke'].includes(url.pathname)) ||
-    (method === 'POST' && url.pathname === '/auth/login') ||
+    (method === 'POST' &&
+      (url.pathname === '/auth/login' || url.pathname === '/auth/billing-handoff')) ||
     (method === 'POST' && url.pathname === '/oauth/consent') ||
     (['POST', 'OPTIONS'].includes(method) &&
       (url.pathname === '/mcp' || url.pathname === '/mcp/readonly'))
