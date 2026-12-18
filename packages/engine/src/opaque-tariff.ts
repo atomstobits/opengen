@@ -482,12 +482,162 @@ function atlasCompositePublishedTariffQuote(
   };
 }
 
+function isRunwaySeedanceModel(route: Pick<Route, 'adapter' | 'upstreamModelId'>): boolean {
+  return (
+    route.adapter === 'runway' &&
+    (route.upstreamModelId === 'seedance2_6' ||
+      route.upstreamModelId === 'seedance2_5' ||
+      route.upstreamModelId === 'seedance2_5_flash')
+  );
+}
+
+function hasExactRunwaySeedanceUsage(
+  route: Pick<Route, 'adapter' | 'upstreamModelId'>,
+  input: GenerateInput,
+  media: InputMediaHints | undefined,
+): boolean {
+  const args = input.input;
+  const positive = (v: number | null | undefined): boolean =>
+    typeof v === 'number' && Number.isFinite(v) && v > 0;
+  if (args.draftJobId) {
+    const outSec = media?.draftOutputDurationSeconds;
+    const inSec = media?.draftInputVideoSeconds;
+    return positive(outSec) && typeof inSec === 'number' && Number.isFinite(inSec) && inSec >= 0;
+  }
+  if (typeof args.duration !== 'number' && !positive(media?.deliveredOutputDurationSeconds)) {
+    return false;
+  }
+  if (args.sourceVideo && !positive(media?.sourceVideoDurationSeconds)) {
+    return false;
+  }
+  const videoRefCount = (args.references ?? []).filter((ref) => ref.type === 'video').length;
+  for (let i = 0; i < videoRefCount; i += 1) {
+    if (!positive(media?.referenceVideoDurationsSeconds?.[i])) return false;
+  }
+  const videoElCount = (args.elements ?? []).filter((el) => el.video !== undefined).length;
+  for (let i = 0; i < videoElCount; i += 1) {
+    if (!positive(media?.elementVideoDurationsSeconds?.[i])) return false;
+  }
+  if (
+    (route.upstreamModelId === 'seedance2_6' || route.upstreamModelId === 'seedance2_5') &&
+    !args.draft &&
+    (input.operation === 'video-edit' || input.operation === 'video-extend')
+  ) {
+    const delivered = media?.deliveredOutputVideoDimensions;
+    const source = media?.sourceVideoDimensions;
+    const hasDelivered = Boolean(
+      delivered && positive(delivered.width) && positive(delivered.height),
+    );
+    const hasUnambiguousSource = Boolean(
+      source &&
+      positive(source.width) &&
+      positive(source.height) &&
+      ((Math.min(source.width, source.height) <= 720 &&
+        Math.max(source.width, source.height) <= 1_280) ||
+        (Math.min(source.width, source.height) > 720 && source.width * source.height > 1_050_000)),
+    );
+    if (!hasDelivered && !hasUnambiguousSource) return false;
+  }
+  return true;
+}
+
+function runwaySeedancePublishedTariffQuote(
+  route: Route,
+  input: GenerateInput,
+  options?: { inputMedia?: InputMediaHints },
+): OpaquePublishedTariffQuote | null {
+  if ((input.billing ?? 'managed') !== 'managed' || !isRunwaySeedanceModel(route)) return null;
+  const args = input.input;
+  if (
+    args.size ||
+    args.mask ||
+    args.keyframes?.length ||
+    input.previousJobId ||
+    args.codec ||
+    args.bitrateMode ||
+    args.targetAudio ||
+    args.layers ||
+    args.thinking ||
+    args.grounding ||
+    args.shots?.length
+  ) {
+    return null;
+  }
+  if (!hasExactRunwaySeedanceUsage(route, input, options?.inputMedia)) return null;
+  const bounded = boundedManagedRouteQuote(route, input, {
+    ...options,
+    settlementMode: 'settlement',
+  });
+  if (
+    !bounded ||
+    !Number.isSafeInteger(bounded.estimatedCostMicros) ||
+    bounded.estimatedCostMicros <= 0 ||
+    bounded.estimatedCostMicros % RUNWAY_CREDIT_MICROS !== 0
+  ) {
+    return null;
+  }
+  const credits = bounded.estimatedCostMicros / RUNWAY_CREDIT_MICROS;
+  let resolution: string;
+  if (args.draftJobId) {
+    resolution = '1080p';
+  } else if (args.draft) {
+    resolution = '480p';
+  } else if (input.operation === 'video-edit' || input.operation === 'video-extend') {
+    if (route.upstreamModelId === 'seedance2_5_flash') {
+      resolution = '720p';
+    } else {
+      const delivered = options?.inputMedia?.deliveredOutputVideoDimensions;
+      const source = options?.inputMedia?.sourceVideoDimensions;
+      const validDims = (
+        dims: { width: number; height: number } | null | undefined,
+      ): dims is { width: number; height: number } =>
+        Boolean(
+          dims &&
+          Number.isFinite(dims.width) &&
+          Number.isFinite(dims.height) &&
+          dims.width > 0 &&
+          dims.height > 0,
+        );
+      if (validDims(delivered)) {
+        const pixels = delivered.width * delivered.height;
+        resolution =
+          pixels <= 1_050_000 && Math.max(delivered.width, delivered.height) <= 1_500
+            ? '720p'
+            : '1080p';
+      } else if (validDims(source)) {
+        resolution =
+          Math.min(source.width, source.height) <= 720 &&
+          Math.max(source.width, source.height) <= 1_280
+            ? '720p'
+            : '1080p';
+      } else {
+        return null;
+      }
+    }
+  } else {
+    const rawRes = (args.resolution ?? '720p').toLowerCase();
+    resolution = rawRes === '4k' ? '4K' : rawRes;
+  }
+  return {
+    routeId: route.id,
+    operation: input.operation,
+    resolution,
+    unit: 'output-second',
+    unitRateMicros: RUNWAY_CREDIT_MICROS,
+    quantity: credits,
+    amountMicros: bounded.estimatedCostMicros,
+  };
+}
+
 export function opaquePublishedTariffQuote(
   route: Route,
   input: GenerateInput,
   options?: { inputMedia?: InputMediaHints },
 ): OpaquePublishedTariffQuote | null {
   if (!isOpaqueBillingRoute(route)) return null;
+  if (isRunwaySeedanceModel(route)) {
+    return runwaySeedancePublishedTariffQuote(route, input, options);
+  }
   if (route.modelId === 'bytedance/seed-audio-1.5') {
     return seedAudioDeliveredTariffQuote(route, input, options);
   }
@@ -702,11 +852,7 @@ export function listedPriceFallbackQuote(
       amountMicros: tariff.amountMicros,
     };
   }
-  const isRunwaySeedance25 =
-    route.adapter === 'runway' &&
-    (route.upstreamModelId === 'seedance2_6' ||
-      route.upstreamModelId === 'seedance2_5' ||
-      route.upstreamModelId === 'seedance2_5_flash');
+  const isRunwaySeedance25 = isRunwaySeedanceModel(route);
   const isKling45Preview = route.modelId === 'kling/kling-4.5-preview';
   if (isKling45Preview && input.input.draftJobId) {
     const outSec = options?.inputMedia?.draftOutputDurationSeconds;
@@ -718,58 +864,9 @@ export function listedPriceFallbackQuote(
     if (typeof outSec !== 'number' || !Number.isFinite(outSec) || outSec <= 0) {
       return null;
     }
-  } else if (isRunwaySeedance25 && input.input.draftJobId) {
-    const outSec = options?.inputMedia?.draftOutputDurationSeconds;
-    const inSec = options?.inputMedia?.draftInputVideoSeconds;
-    if (
-      typeof outSec !== 'number' ||
-      !Number.isFinite(outSec) ||
-      outSec <= 0 ||
-      typeof inSec !== 'number' ||
-      !Number.isFinite(inSec) ||
-      inSec < 0
-    ) {
+  } else if (isRunwaySeedance25 && (input.input.draftJobId || options?.requireExactRunwayUsage)) {
+    if (!hasExactRunwaySeedanceUsage(route, input, options?.inputMedia)) {
       return null;
-    }
-  } else if (isRunwaySeedance25 && options?.requireExactRunwayUsage) {
-    const args = input.input;
-    const media = options.inputMedia;
-    const positive = (v: number | null | undefined): boolean =>
-      typeof v === 'number' && Number.isFinite(v) && v > 0;
-    if (typeof args.duration !== 'number' && !positive(media?.deliveredOutputDurationSeconds)) {
-      return null;
-    }
-    if (args.sourceVideo && !positive(media?.sourceVideoDurationSeconds)) {
-      return null;
-    }
-    const videoRefCount = (args.references ?? []).filter((ref) => ref.type === 'video').length;
-    for (let i = 0; i < videoRefCount; i += 1) {
-      if (!positive(media?.referenceVideoDurationsSeconds?.[i])) return null;
-    }
-    const videoElCount = (args.elements ?? []).filter((el) => el.video !== undefined).length;
-    for (let i = 0; i < videoElCount; i += 1) {
-      if (!positive(media?.elementVideoDurationsSeconds?.[i])) return null;
-    }
-    if (
-      (route.upstreamModelId === 'seedance2_6' || route.upstreamModelId === 'seedance2_5') &&
-      !args.draft &&
-      (input.operation === 'video-edit' || input.operation === 'video-extend')
-    ) {
-      const delivered = media?.deliveredOutputVideoDimensions;
-      const source = media?.sourceVideoDimensions;
-      const hasDelivered = Boolean(
-        delivered && positive(delivered.width) && positive(delivered.height),
-      );
-      const hasUnambiguousSource = Boolean(
-        source &&
-        positive(source.width) &&
-        positive(source.height) &&
-        ((Math.min(source.width, source.height) <= 720 &&
-          Math.max(source.width, source.height) <= 1_280) ||
-          (Math.min(source.width, source.height) > 720 &&
-            source.width * source.height > 1_050_000)),
-      );
-      if (!hasDelivered && !hasUnambiguousSource) return null;
     }
   }
   if (route.modelId === 'bytedance/seed-audio-1.5' && input.operation === 'text-to-speech') {

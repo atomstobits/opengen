@@ -11,6 +11,7 @@ import {
   SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
+  type AdapterCostEvidence,
   type ProviderAdapter,
 } from './adapters.js';
 import {
@@ -46,12 +47,16 @@ const models = new Set([
 const ratios = new Set(['21:9', '16:9', '4:3', '1:1', '3:4', '9:16', 'adaptive']);
 export const isBytePlusVideoModel = (model: string) => models.has(model);
 
-function settledVideoCost(context: AdapterContext, body: Record<string, unknown>): number | null {
+function settledVideoCost(
+  context: AdapterContext & { upstreamId: string },
+  body: Record<string, unknown>,
+): { billedCostMicros: number | null; costEvidence?: AdapterCostEvidence } {
   if (context.deployment.id !== 'byteplus-modelark-ap-southeast-1' || context.input.input.draft)
-    return null;
+    return { billedCostMicros: null };
   const usage = providerObject(body.usage);
   const tokens = usage.completion_tokens;
-  if (typeof tokens !== 'number' || !Number.isSafeInteger(tokens) || tokens <= 0) return null;
+  if (typeof tokens !== 'number' || !Number.isSafeInteger(tokens) || tokens <= 0)
+    return { billedCostMicros: null };
   const resolution = (
     typeof body.resolution === 'string'
       ? body.resolution
@@ -133,9 +138,42 @@ function settledVideoCost(context: AdapterContext, body: Record<string, unknown>
     rateMicros =
       !hasVideoInput && ['480p', '720p', '1080p'].includes(resolution) ? 1_000_000 : null;
   }
-  if (rateMicros === null) return null;
+  if (rateMicros === null) return { billedCostMicros: null };
   const settled = (BigInt(tokens) * BigInt(rateMicros) + 999_999n) / 1_000_000n;
-  return settled <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(settled) : null;
+  if (settled > BigInt(Number.MAX_SAFE_INTEGER)) return { billedCostMicros: null };
+  const billedCostMicros = Number(settled);
+  const safeUpstreamId = /^[^\s\u0000-\u001f]{1,180}$/.test(context.upstreamId)
+    ? context.upstreamId
+    : null;
+  const costEvidence: AdapterCostEvidence | undefined = context.costEvidenceScope
+    ? {
+        workspaceId: context.costEvidenceScope.workspaceId,
+        jobId: context.costEvidenceScope.jobId,
+        routeId: context.costEvidenceScope.routeId,
+        credentialIdentity: context.costEvidenceScope.credentialIdentity,
+        evidence: {
+          attemptId: context.costEvidenceScope.attemptId,
+          providerId: context.costEvidenceScope.providerId,
+          deploymentId: context.costEvidenceScope.deploymentId,
+          upstreamReference: context.costEvidenceScope.upstreamReference,
+          reference: `byteplus-video:${safeUpstreamId ?? context.costEvidenceScope.attemptId}`,
+          basis: 'qualified-actual-usage',
+          complete: true,
+          currency: 'USD',
+          tariffId: context.route.id,
+          tariffVersion: 'byteplus-seedance-video-token',
+          qualifiedAccountReference: context.costEvidenceScope.credentialIdentity,
+          lines: [
+            {
+              quantity: tokens,
+              unitRateMicros: rateMicros,
+              ratePerUnits: 1_000_000,
+            },
+          ],
+        },
+      }
+    : undefined;
+  return { billedCostMicros, ...(costEvidence ? { costEvidence } : {}) };
 }
 
 export interface BytePlusVideoAdapterOptions {
@@ -742,9 +780,11 @@ export function createBytePlusVideoAdapter(
         !isPublicHttpsAssetUrl(content.video_url)
       )
         throw new Error('BytePlus has not returned a supported video asset.');
+      const settled = settledVideoCost(context, body);
       return {
         status: 'succeeded',
-        billedCostMicros: settledVideoCost(context, body),
+        billedCostMicros: settled.billedCostMicros,
+        ...(settled.costEvidence ? { costEvidence: settled.costEvidence } : {}),
         outputs: [{ url: content.video_url, mediaType: 'video/mp4', fidelity: 'unverified' }],
       };
     },

@@ -1834,11 +1834,17 @@ export class Engine {
           const isSeedAudioRetryable =
             row.route_snapshot.modelId === 'bytedance/seed-audio-1.5' &&
             recoveryMeta.transientReadFailed;
+          const isRunwaySeedanceRetryable =
+            row.route_snapshot.adapter === 'runway' &&
+            (row.route_snapshot.upstreamModelId === 'seedance2_6' ||
+              row.route_snapshot.upstreamModelId === 'seedance2_5' ||
+              row.route_snapshot.upstreamModelId === 'seedance2_5_flash');
           if (
             !settled &&
             !row.billing_poll_pending &&
             (!row.fee_admission ||
               row.route_snapshot.modelId === 'kling/kling-4.5-preview' ||
+              isRunwaySeedanceRetryable ||
               isSeedAudioRetryable) &&
             (row.input.billing ?? 'managed') === 'managed' &&
             deferredBilling === 'disabled' &&
@@ -5274,6 +5280,7 @@ export class Engine {
       if (!feePolicy) return false;
       if (!isOpaqueBillingRoute(row.route_snapshot)) return false;
       const feeInputMedia =
+        isRunwaySeedance25 ||
         (row.route_snapshot.modelId === 'kling/kling-4.5-preview' &&
           (row.input.input.draftJobId || typeof row.input.input.duration !== 'number')) ||
         isSeedAudio ||
@@ -6279,6 +6286,10 @@ export class Engine {
         (result.billedCostMicros === undefined || result.billedCostMicros === null) &&
         delivery?.deliveryStatus === 'available' &&
         (row.route_snapshot.modelId === 'kling/kling-4.5-preview' ||
+          (row.route_snapshot.adapter === 'runway' &&
+            (row.route_snapshot.upstreamModelId === 'seedance2_6' ||
+              row.route_snapshot.upstreamModelId === 'seedance2_5' ||
+              row.route_snapshot.upstreamModelId === 'seedance2_5_flash')) ||
           (row.route_snapshot.modelId === 'bytedance/seed-audio-1.5' &&
             terminalFallbackMeta.transientReadFailed)) &&
         row.upstream_id &&
