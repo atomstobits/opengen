@@ -1116,6 +1116,24 @@ function HeroComparisonModalFallback({ onClose }: { onClose: () => void }) {
   );
 }
 
+function resolvePlaygroundTryHref(ctaHref?: string): string {
+  if (!ctaHref) return '/playground';
+  if (ctaHref === '/playground' || ctaHref.startsWith('/playground?')) {
+    return ctaHref;
+  }
+  if (ctaHref.startsWith('/auth/login?')) {
+    try {
+      const returnTo = new URL(ctaHref, 'https://opengen.invalid').searchParams.get('returnTo');
+      if (returnTo && (returnTo === '/playground' || returnTo.startsWith('/playground?'))) {
+        return returnTo;
+      }
+    } catch {
+      return '/playground';
+    }
+  }
+  return '/playground';
+}
+
 export function HomeHero({
   heroVideoUrl,
   heroPosterUrl,
@@ -1138,10 +1156,47 @@ export function HomeHero({
   const [sequenceIndex, setSequenceIndex] = useState(0);
   const [progress, setProgress] = useState(0);
   const [modalOpen, setModalOpen] = useState(false);
+  const [desktopBridgeStatus, setDesktopBridgeStatus] = useState<'idle' | 'shared' | 'copied'>(
+    'idle',
+  );
+
+  async function handleSendMcpToDesktop() {
+    const shareTitle = 'OpenGen MCP Setup';
+    const shareText = `${setupPrompt}\n\nOpen on desktop to connect Claude Code, Codex, Cursor, or pi:`;
+    const shareUrl = agentUrl ?? new URL('/llms.txt', publicOrigin).href;
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: shareTitle, text: shareText, url: shareUrl });
+        setDesktopBridgeStatus('shared');
+        setTimeout(() => setDesktopBridgeStatus('idle'), 2400);
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(setupPrompt);
+      setDesktopBridgeStatus('copied');
+      setTimeout(() => setDesktopBridgeStatus('idle'), 2400);
+    } catch {
+      /* Fallback to mailto below. */
+    }
+    const mailto = `mailto:?subject=${encodeURIComponent(shareTitle)}&body=${encodeURIComponent(`${shareText}\n${shareUrl}`)}`;
+    window.location.href = mailto;
+  }
 
   const HeroMedia = webEditionClient.HeroMedia;
   const HeroSplitMedia = webEditionClient.HeroSplitMedia;
   const HeroComparisonModal = webEditionClient.HeroComparisonModal;
+  const promotionBanner = webEditionClient.usePromotionBanner?.() ?? null;
+  const freeQuotaPromo =
+    showSignupIngress &&
+    promotionBanner?.requiresSignUp &&
+    typeof promotionBanner.freeQuotaLimit === 'number' &&
+    promotionBanner.freeQuotaLimit > 0
+      ? promotionBanner
+      : null;
+  const mobileTryHref = resolvePlaygroundTryHref(freeQuotaPromo?.ctaHref);
   const hasComparisons = comparisons.length > 0 && Boolean(HeroSplitMedia);
   const activeClip = hasComparisons ? comparisons[sequenceIndex % comparisons.length] : undefined;
   const nextClip =
@@ -1197,6 +1252,41 @@ export function HomeHero({
           </span>{' '}
           <span>Free to start, no subscription.</span>
         </p>
+        <div className="hero-mobile-cta" data-testid="hero-mobile-cta">
+          <a className="button button-dark hero-mobile-try-cta" href={mobileTryHref}>
+            <span>
+              {signedIn
+                ? 'Open Playground'
+                : freeQuotaPromo?.freeQuotaLimit
+                  ? `Try ${freeQuotaPromo.freeQuotaLimit} free generation${freeQuotaPromo.freeQuotaLimit === 1 ? '' : 's'}`
+                  : 'Try in Playground'}
+            </span>
+            <Icon name="arrow" size={17} />
+          </a>
+          <div className="hero-mobile-secondary-row">
+            {showSignupIngress && (
+              <a
+                className="hero-mobile-secondary-btn"
+                href={heroApiKeyHref}
+                rel={heroApiKeyHref.startsWith('/auth/login') ? 'nofollow' : undefined}
+              >
+                <span>Get free API key</span>
+                <Icon name="arrow" size={14} />
+              </a>
+            )}
+            <a className="hero-mobile-secondary-btn" href="#compare">
+              <span>Compare prices</span>
+              <span aria-hidden="true">↓</span>
+            </a>
+          </div>
+          {showSignupIngress && (
+            <p className="hero-mobile-offer-note">
+              {freeQuotaPromo
+                ? `${freeQuotaPromo.headline} · No card required`
+                : 'Free to start · Pay as you go, no subscription'}
+            </p>
+          )}
+        </div>
         <section className="hero-agent-setup" aria-labelledby="hero-agent-title">
           <div className="hero-agent-heading">
             <h2 id="hero-agent-title">Give this to your agent</h2>
@@ -1217,6 +1307,23 @@ export function HomeHero({
             <span aria-hidden="true">$</span>
             <code>{setupPrompt}</code>
             <CopyButton text={setupPrompt} />
+          </div>
+          <div className="hero-mobile-desktop-bridge">
+            <span>On your phone?</span>
+            <button
+              type="button"
+              className="hero-desktop-bridge-btn"
+              onClick={() => void handleSendMcpToDesktop()}
+            >
+              <Icon name="external" size={14} />
+              <span aria-live="polite">
+                {desktopBridgeStatus === 'shared'
+                  ? 'Shared to desktop'
+                  : desktopBridgeStatus === 'copied'
+                    ? 'Copied · Opening email'
+                    : 'Send MCP setup to desktop'}
+              </span>
+            </button>
           </div>
         </section>
         <div className="hero-setup-links">

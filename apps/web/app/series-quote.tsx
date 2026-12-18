@@ -18,7 +18,7 @@ import {
   useSelectedVariantParam,
   useSelectedOperationParam,
 } from './series-query-sync';
-import { samplePlaygroundHref } from './links';
+import { playgroundHref, samplePlaygroundHref } from './links';
 import { Field, ModelSelect } from './price-controls';
 import { formatRouteUnitPrice } from './route-pricing-comparison';
 import {
@@ -302,8 +302,8 @@ export function QuickEstimate() {
     useSeriesQuote();
   if (!quote || !lowest || (operation && operation !== quote.model.operation))
     return (
-      <div id="estimate" className={styles.card}>
-        <h2>Pricing details</h2>
+      <section id="estimate" className={styles.card} aria-labelledby="estimate-title">
+        <h2 id="estimate-title">Pricing details</h2>
         <p>
           This operation has no text-only estimate. Check its supported inputs and provider rates
           below.
@@ -320,7 +320,7 @@ export function QuickEstimate() {
           <McpIcon />
           MCP &amp; API
         </a>
-      </div>
+      </section>
     );
   const { model, preset, rate } = quote;
   const start = starts.get(modelId)!;
@@ -447,5 +447,100 @@ export function QuickEstimate() {
         </a>
       </div>
     </section>
+  );
+}
+
+export function SeriesMobileStickyBar() {
+  const { models, modelId, operation, quote, lowest } = useSeriesQuote();
+  const [visible, setVisible] = useState(false);
+
+  const hasOperationMismatch = Boolean(
+    operation && (!quote || operation !== quote.model.operation),
+  );
+
+  useEffect(() => {
+    const estimateEl = document.getElementById('estimate');
+    if (estimateEl && typeof IntersectionObserver !== 'undefined') {
+      const observer = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[0];
+          if (!entry) return;
+          setVisible(!entry.isIntersecting && entry.boundingClientRect.bottom < 40);
+        },
+        { threshold: 0 },
+      );
+      observer.observe(estimateEl);
+      return () => observer.disconnect();
+    }
+    const onScroll = () => setVisible(window.scrollY > 420);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, [hasOperationMismatch, quote?.model.id, operation]);
+
+  if (hasOperationMismatch && operation) {
+    const selectedModel = models.find((m) => m.id === modelId);
+    const displayName = selectedModel?.name ?? modelId;
+    const href = playgroundHref(modelId, undefined, operation);
+    return (
+      <div
+        className={styles.mobileStickyBar}
+        data-visible={visible ? 'true' : 'false'}
+        data-testid="series-mobile-sticky-cta"
+        aria-hidden={!visible}
+      >
+        <div className={styles.stickyMeta}>
+          <strong className={styles.stickyModel}>
+            <ModelIcon modelId={modelId} size={15} inline />
+            <span>{displayName}</span>
+          </strong>
+          <span className={styles.stickySub}>{operationLabel(operation)} · No subscription</span>
+        </div>
+        <a className={styles.stickyPrimary} href={href} tabIndex={visible ? 0 : -1}>
+          <span>Playground</span>
+          <Icon name="arrow" size={14} />
+        </a>
+      </div>
+    );
+  }
+
+  const active = quote ?? lowest;
+  if (!active) return null;
+
+  const { model, preset, rate } = active;
+  const saving = savings(model, [preset], rate.id);
+  const href = samplePlaygroundHref(model.id, rate.id, model.operation, preset);
+
+  return (
+    <div
+      className={styles.mobileStickyBar}
+      data-visible={visible ? 'true' : 'false'}
+      data-testid="series-mobile-sticky-cta"
+      aria-hidden={!visible}
+    >
+      <div className={styles.stickyMeta}>
+        <strong className={styles.stickyModel}>
+          <ModelIcon modelId={model.id} size={15} inline />
+          <span>{model.name}</span>
+          <em>{quoteLabel(active)}</em>
+        </strong>
+        <span className={styles.stickySub}>
+          {saving ? (
+            <>
+              <b>
+                ↓ {saving.percent}% vs {saving.high.label}
+              </b>{' '}
+              · No subscription
+            </>
+          ) : (
+            <>{rate.label} · No subscription</>
+          )}
+        </span>
+      </div>
+      <a className={styles.stickyPrimary} href={href} tabIndex={visible ? 0 : -1}>
+        <span>Playground</span>
+        <Icon name="arrow" size={14} />
+      </a>
+    </div>
   );
 }

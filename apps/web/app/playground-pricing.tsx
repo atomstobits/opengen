@@ -1367,7 +1367,11 @@ export function PlaygroundPricing({
               onClick={signInNotice.onNavigate}
               data-testid="playground-signin-cta"
             >
-              <span>Sign up to generate</span>
+              <span>
+                {activePromotion?.coversFullCost
+                  ? 'Generate free — no card'
+                  : 'Sign up to generate'}
+              </span>
               <kbd className={styles.shortcutHint} aria-hidden="true">
                 ⌘↵
               </kbd>

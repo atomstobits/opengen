@@ -530,8 +530,8 @@
     font-size: 12px;
   }
   .selectors {
-    padding: 12px;
-    gap: 10px;
+    padding: 10px 12px 8px;
+    gap: 8px;
   }
   .modal header {
     padding: 13px;
@@ -642,8 +642,8 @@
     display: flex;
     position: relative;
     overflow: hidden;
-    height: clamp(82px, 11dvh, 135px);
-    margin: 0 12px 10px;
+    height: clamp(64px, 8.5dvh, 96px);
+    margin: 0 12px 6px;
     border-radius: 9px;
     background: var(--canvas);
     border: 0;
