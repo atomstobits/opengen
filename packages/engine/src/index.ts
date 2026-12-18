@@ -174,6 +174,7 @@ export {
 } from './input-media.js';
 export * from './vault.js';
 export * from './public-network.js';
+export * from './public-websocket.js';
 export * from './webhook-jwks.js';
 export * from './output.js';
 export * from './provenance.js';
