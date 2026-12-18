@@ -32,6 +32,7 @@ import {
   createPikaAdapter,
   createRunwayAdapter,
   listedPriceFallbackQuote,
+  opaquePublishedTariffQuote,
   type AdapterContext,
 } from '@media-router/engine';
 import { computeControlRouteCompatibility } from '../apps/web/app/playground-fields';
@@ -604,7 +605,7 @@ describe('Seedance 2.6 provider adapters (BytePlus, fal, Pika, Runway)', () => {
       omni_reference_task_type: 'extend',
     });
 
-    // 3. text-to-video 4K without video input settles at $5.20 / 1M tokens
+    // 3. text-to-video 4K without video input settles at $5.20 / 1M tokens and emits qualified-actual-usage costEvidence when scoped
     const t2vCtx = makeCtx(BP_ROUTE, 'text-to-video', {
       resolution: '4K',
       duration: 5,
@@ -613,6 +614,43 @@ describe('Seedance 2.6 provider adapters (BytePlus, fal, Pika, Runway)', () => {
     const t2vPoll = await adapter.poll({ ...t2vCtx, upstreamId: 'cgt-s26-001' });
     expect(t2vPoll.status).toBe('succeeded');
     expect(t2vPoll.billedCostMicros).toBe(5_200_000);
+    expect(t2vPoll.costEvidence).toBeUndefined();
+
+    const scopedPoll = await adapter.poll({
+      ...t2vCtx,
+      upstreamId: 'cgt-s26-001',
+      costEvidenceScope: {
+        workspaceId: 'ws-s26',
+        jobId: 'job-s26',
+        routeId: BP_ROUTE,
+        credentialIdentity: 'env:BYTEPLUS_API_KEY',
+        attemptId: 'att-s26',
+        providerId: 'byteplus',
+        deploymentId: 'byteplus-modelark-ap-southeast-1',
+        upstreamReference: 'cgt-s26-001',
+      },
+    });
+    expect(scopedPoll.billedCostMicros).toBe(5_200_000);
+    expect(scopedPoll.costEvidence).toEqual({
+      workspaceId: 'ws-s26',
+      jobId: 'job-s26',
+      routeId: BP_ROUTE,
+      credentialIdentity: 'env:BYTEPLUS_API_KEY',
+      evidence: {
+        attemptId: 'att-s26',
+        providerId: 'byteplus',
+        deploymentId: 'byteplus-modelark-ap-southeast-1',
+        upstreamReference: 'cgt-s26-001',
+        reference: 'byteplus-video:cgt-s26-001',
+        basis: 'qualified-actual-usage',
+        complete: true,
+        currency: 'USD',
+        tariffId: BP_ROUTE,
+        tariffVersion: 'byteplus-seedance-video-token',
+        qualifiedAccountReference: 'env:BYTEPLUS_API_KEY',
+        lines: [{ quantity: 1_000_000, unitRateMicros: 5_200_000, ratePerUnits: 1_000_000 }],
+      },
+    });
   });
 
   it('fal maps all 5 operations cleanly (including reference/editing/extension tasks, H265 codec, and lowercase 4k)', async () => {
@@ -832,27 +870,52 @@ describe('Seedance 2.6 provider adapters (BytePlus, fal, Pika, Runway)', () => {
     });
     expect(submitted[3]?.body.ratio).toBeUndefined();
 
-    // 5. Delivered fallback tariff settlement: 7s 1080p edit with 7s input video -> 7*72 + 7*36 = 756 credits ($7.56)
+    // 5. Delivered fallback & fee-bearing opaque tariff settlement: 7s 1080p edit with 7s input video -> 7*72 + 7*36 = 756 credits ($7.56)
     const { route: runwayRoute, deployment: runwayDeployment } =
       getRouteAndDeployment(RUNWAY_ROUTE);
-    const settled = listedPriceFallbackQuote(
-      runwayRoute,
-      {
+    const editReq: GenerateInput = {
+      modelId: MODEL_ID,
+      routeId: RUNWAY_ROUTE,
+      operation: 'video-edit',
+      input: { prompt: 'Add twilight glow', sourceVideo: VIDEO_ASSET },
+    };
+    const editMedia = {
+      sourceVideoDurationSeconds: 7,
+      sourceVideoDimensions: { width: 1920, height: 1080 },
+      deliveredOutputDurationSeconds: 7,
+      deliveredOutputVideoDimensions: { width: 1920, height: 1080 },
+    };
+    const settled = listedPriceFallbackQuote(runwayRoute, editReq, runwayDeployment, {
+      inputMedia: editMedia,
+    });
+    expect(settled?.amountMicros).toBe(7_560_000);
+
+    // Fee-bearing opaquePublishedTariffQuote fails closed without measured video hints and settles exact credits when measured
+    expect(opaquePublishedTariffQuote(runwayRoute, editReq)).toBeNull();
+    expect(opaquePublishedTariffQuote(runwayRoute, editReq, { inputMedia: editMedia })).toEqual({
+      routeId: RUNWAY_ROUTE,
+      operation: 'video-edit',
+      resolution: '1080p',
+      unit: 'output-second',
+      unitRateMicros: 10_000,
+      quantity: 756,
+      amountMicros: 7_560_000,
+    });
+    expect(
+      opaquePublishedTariffQuote(runwayRoute, {
         modelId: MODEL_ID,
         routeId: RUNWAY_ROUTE,
-        operation: 'video-edit',
-        input: { prompt: 'Add twilight glow', sourceVideo: VIDEO_ASSET },
-      },
-      runwayDeployment,
-      {
-        inputMedia: {
-          sourceVideoDurationSeconds: 7,
-          sourceVideoDimensions: { width: 1920, height: 1080 },
-          deliveredOutputDurationSeconds: 7,
-          deliveredOutputVideoDimensions: { width: 1920, height: 1080 },
-        },
-      },
-    );
-    expect(settled?.amountMicros).toBe(7_560_000);
+        operation: 'text-to-video',
+        input: { prompt: '4K aerial', resolution: '4K', duration: 5, aspectRatio: '16:9' },
+      }),
+    ).toEqual({
+      routeId: RUNWAY_ROUTE,
+      operation: 'text-to-video',
+      resolution: '4K',
+      unit: 'output-second',
+      unitRateMicros: 10_000,
+      quantity: 585,
+      amountMicros: 5_850_000,
+    });
   });
 });
