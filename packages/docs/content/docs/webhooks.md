@@ -196,7 +196,7 @@ Follow these five checks on every inbound webhook request:
 
 1. Reject any request missing one of the five headers, with a non-numeric timestamp, or outside your replay tolerance (recommended `±300` seconds).
 2. Validate that `X-OpenGen-Webhook-Signature` is 128 hex characters (`64` bytes).
-3. Look up the public Ed25519 JWK matching `X-OpenGen-Webhook-Key-Id` from `GET {{ORIGIN}}/.well-known/webhook-jwks.json` — refresh your cached JWKS once if the `kid` is unknown so key rotations succeed seamlessly.
+3. Look up the public Ed25519 JWK matching `X-OpenGen-Webhook-Key-Id` from [`GET /.well-known/webhook-jwks.json`]({{ORIGIN}}/.well-known/webhook-jwks.json) — refresh your cached JWKS once if the `kid` is unknown so key rotations succeed seamlessly.
 4. Verify the Ed25519 signature over `${requestId}\n${workspaceId}\n${timestamp}\n${sha256Hex(rawBody)}`.
 5. Parse JSON only after signature verification succeeds, assert `body.id === requestId` and `body.workspaceId === workspaceId`, **verify that `body.workspaceId` matches your configured trusted workspace (`OPENGEN_WORKSPACE_ID` or an explicit authorized-workspace allowlist — never skip this check, because OpenGen signing keys are gateway-wide and another workspace can point callbacks at your URL)**, and deduplicate by `body.id` transactionally with your business side effect.
 

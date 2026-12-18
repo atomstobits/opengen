@@ -118,7 +118,7 @@ OpenGen enforces strict HTTP caching, CORS, and throttling invariants at the API
 
 ## Agentic Markdown discovery & `llms.txt`
 
-Every public documentation, guide, client, provider, pricing, and model page on `{{ORIGIN}}` is natively machine-readable for AI coding agents and crawlers:
+Every public documentation, guide, client, provider, pricing, and model page on {{ORIGIN}} is natively machine-readable for AI coding agents and crawlers:
 
 - **Explicit `.md` twins & `Accept: text/markdown`**: Append `.md` to any `/docs/**`, `/docs/clients/**`, `/docs/guides/**`, `/providers`, `/pricing`, `/[provider]`, `/[provider]/[series]`, `/about`, or `/contact` URL — or send `Accept: text/markdown` (`200 OK`, `Vary: Accept`, `Content-Type: text/markdown; charset=utf-8`). Explicit `.md` twins emit `Link: <canonical>; rel="canonical"` and `X-Robots-Tag: noindex, follow` so search engines consolidate ranking signals on canonical HTML pages while AI agents fetch Markdown freely. Unknown paths return `404` Markdown linking key entry points.
 - **Discovery indices**:

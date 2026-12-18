@@ -1094,7 +1094,7 @@ Fetch the live OpenAPI 3.1 specification at ${base}/openapi.json (summarized at 
 
 ## Base URL, Authentication, Caching & Rate Limits
 
-- **Base URL:** [${base}](${base}) (override via \`OPENGEN_API_URL\` for self-hosted gateways)
+- **Base URL:** ${base} (override via \`OPENGEN_API_URL\` for self-hosted gateways)
 - **OpenAPI 3.1 JSON:** [${base}/openapi.json](${base}/openapi.json)
 - **Authentication:** Send \`Authorization: Bearer <token>\` using a scoped workspace API key (\`/app/keys\`) or OAuth 2.1 DCR + PKCE token. Never send raw upstream provider keys as OpenGen bearer tokens. Public catalog, pricing, schema, JWKS, and health endpoints require no authentication.
 - **Caching & CORS:** Unauthenticated \`200 OK\` \`GET\`/\`HEAD\` catalog and \`/openapi.json\` responses return \`Cache-Control: public, max-age=60, s-maxage=300\` and \`Access-Control-Allow-Origin: *\`. Authenticated, cookie-bearing, private, and error responses always return \`Cache-Control: no-store\`.
@@ -1158,7 +1158,7 @@ export function renderModelsCatalogMarkdown(origin?: string): string {
 - **Canonical HTML:** ${base}/models
 - **Markdown Twin:** ${base}/models.md
 - **Model Providers Directory:** [${base}/providers.md](${base}/providers.md) ([HTML](${base}/providers))
-- **Live REST Catalog:** \`GET\` [${base}/v1/models](${base}/v1/models) (slim catalog by default; pass \`?expand=schemas\` for full input schemas, or inspect one variant via \`GET /v1/models/{provider}/{model}\`)
+- **Live REST Catalog:** [\`GET /v1/models\`](${base}/v1/models) (slim catalog by default; pass \`?expand=schemas\` for full input schemas — e.g. [\`GET /v1/models?expand=schemas\`](${base}/v1/models?expand=schemas) — or inspect one variant via \`GET /v1/models/{provider}/{model}\`)
 - **Zero-Auth Read-Only MCP:** [${base}/mcp/readonly](${base}/mcp/readonly) (\`find_models\`, \`get_model\`, \`estimate_cost\`, \`search_docs\`)
 
 ## Agent Prompt
@@ -1213,7 +1213,7 @@ export function renderProvidersDirectoryMarkdown(origin?: string): string {
 
 - **Canonical HTML:** ${base}/providers
 - **Markdown Twin:** ${base}/providers.md
-- **Live REST Catalog:** \`GET\` [${base}/v1/models](${base}/v1/models)
+- **Live REST Catalog:** [\`GET /v1/models\`](${base}/v1/models)
 
 ## Agent Prompt
 
@@ -1283,7 +1283,7 @@ export function renderProviderMarkdown(provider: ModelProvider, origin?: string)
 - **Official website:** [${provider.website}](${provider.website})
 ${parent ? `- **Parent provider:** [${parent.name}](${base}/${parent.id}.md)\n` : ''}- **Canonical HTML:** ${base}/${provider.id}
 - **Markdown Twin:** ${base}/${provider.id}.md
-- **Live REST Discovery:** \`GET\` [${base}/v1/models?q=${encodeURIComponent(provider.id)}](${base}/v1/models?q=${encodeURIComponent(provider.id)}) (creator search${servingProviders.length ? `; serving-provider filter \`?providerId=<servingProviderId>\` uses deployment providers such as ${servingProviderList}` : ''})
+- **Live REST Discovery:** [\`GET /v1/models?q=${encodeURIComponent(provider.id)}\`](${base}/v1/models?q=${encodeURIComponent(provider.id)}) (creator search${servingProviders.length ? `; serving-provider filter \`?providerId=<servingProviderId>\` uses deployment providers such as ${servingProviderList}` : ''})
 
 ## Agent Prompt
 
@@ -1417,7 +1417,7 @@ export function renderSeriesMarkdownShell(
         `- **Access / License:** ${model.openness === 'open-weights' ? 'Open weights' : 'Hosted model'} (${model.license})`,
         `- **Operations:** ${opsLinks || '—'}`,
         `- **Lowest documented tariff:** ${formatLowestModelPrice(model.id)}`,
-        `- **Single-call API inspection:** \`GET\` [${base}/v1/models/${model.id}](${base}/v1/models/${model.id})`,
+        `- **Single-call API inspection:** [\`GET /v1/models/${model.id}\`](${base}/v1/models/${model.id})`,
         `- **Primary source:** [${model.source.url}](${model.source.url}) (checked ${model.source.checkedAt})`,
         ...(aliasLine ? [aliasLine.trimEnd()] : []),
         ...(profileNotes ? ['', '#### Effective Operation Schemas', '', profileNotes] : []),
@@ -1499,7 +1499,7 @@ export function renderSeriesMarkdown(
       : '';
 
   const dynamicMeta = [
-    `- **Single-call REST Inspection:** \`GET\` [${base}${connectGuide.apiDetailPath}](${base}${connectGuide.apiDetailPath})`,
+    `- **Single-call REST Inspection:** [\`GET ${connectGuide.apiDetailPath}\`](${base}${connectGuide.apiDetailPath})`,
     `- **Primary Operation Guide:** [${connectGuide.guideTitle}](${base}${connectGuide.guidePath}) ([Markdown](${base}${connectGuide.guidePath}.md))`,
     ...(shell.reviewDate ? [`- **Latest catalog source check:** ${shell.reviewDate}`] : []),
   ].join('\n');

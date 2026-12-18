@@ -29,6 +29,6 @@ export function buildPreviewModelAgentPrompt(
     '',
     preview.relatedSeriesIds.length
       ? `If you need to generate live ${preview.modality} outputs right now via OpenGen REST API, CLI, or MCP, use one of these live alternatives instead: ${relatedList}.`
-      : `Browse live executable models at ${cleanOrigin}/models.md or via \`GET ${cleanOrigin}/v1/models\`.`,
+      : `Browse live executable models at ${cleanOrigin}/models.md or via GET ${cleanOrigin}/v1/models (zero auth).`,
   ].join('\n');
 }

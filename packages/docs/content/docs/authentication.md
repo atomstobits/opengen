@@ -120,7 +120,7 @@ OpenGen implements OAuth 2.1 with Dynamic Client Registration (RFC 7591), S256 P
 
 ### RFC 8707 audience isolation
 
-OAuth tokens minted for `/mcp` (`resource: "{{ORIGIN}}/mcp"`) and tokens minted for `/mcp/readonly` (`resource: "{{ORIGIN}}/mcp/readonly"`) are strictly audience-isolated. Presenting a `/mcp/readonly` token to `/mcp` — or a `/mcp` token to `/mcp/readonly` — fails with `401` and a `WWW-Authenticate` challenge pointing to the matching `resource_metadata` URL.
+OAuth tokens minted for `/mcp` (`resource`: {{ORIGIN}}/mcp) and tokens minted for `/mcp/readonly` (`resource`: {{ORIGIN}}/mcp/readonly) are strictly audience-isolated. Presenting a `/mcp/readonly` token to `/mcp` — or a `/mcp` token to `/mcp/readonly` — fails with `401` and a `WWW-Authenticate` challenge pointing to the matching `resource_metadata` URL.
 
 ## Workspace isolation, CSRF, and caching boundaries
 

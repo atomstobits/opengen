@@ -86,7 +86,7 @@ ${pricingLine}${billingLine}- [About OpenGen](${canonicalUrl('/about')}) ([Markd
 - [Sign in](${canonicalUrl('/auth/login')}) (self-serve workspace sign-in)
 - [Workspace](${canonicalUrl('/app')})
 - [API keys](${canonicalUrl('/app/keys')}) (self-serve scoped workspace API keys with spend caps and routing policies)
-- [Models API](${canonicalUrl('/v1/models')}) (slim catalog by default; pass \`?expand=schemas\` for full input schemas, or inspect one variant via \`GET /v1/models/{provider}/{model}\`)
+- [Models API](${canonicalUrl('/v1/models')}) (slim catalog by default; pass \`?expand=schemas\` for full input schemas via [expanded Models API](${canonicalUrl('/v1/models')}?expand=schemas), or inspect one variant via \`GET /v1/models/{provider}/{model}\`)
 - [Pricing API](${canonicalUrl('/v1/pricing')}) and stateless [Cost Estimator](${canonicalUrl('/v1/pricing/estimate')})
 - [Assets API](${canonicalUrl('/v1/assets')}) (\`POST /v1/assets\`, \`GET /v1/assets\`, \`DELETE /v1/assets?key=\`)
 - [Workspace Analytics API](${canonicalUrl('/v1/analytics')}) (\`GET /v1/analytics\` — spend, usage, and latency cohorts; MCP \`analytics\`)
