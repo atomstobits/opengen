@@ -221,7 +221,10 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
   'scoped browser session SQL & HTTP isolation',
   () => {
     it('keeps read-only scoped browser sessions locked to a single workspace and blocks privileged mutations', async () => {
-      const engine = createEngine({ databaseUrl: process.env.TEST_DATABASE_URL! });
+      const engine = createEngine({
+        databaseUrl: process.env.TEST_DATABASE_URL!,
+        publicUrl: 'https://opengen.example',
+      });
       await engine.initialize();
       const app = await buildApp({
         engine,
@@ -257,6 +260,16 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
            VALUES($1,$2,$3,$4,'admin',now())`,
           [randomUUID(), otherWs, 'https://accounts.google.com', sub],
         );
+
+        // Reject non-read scopes so scoped browser sessions can never widen to unrestricted sessions.
+        await expect(
+          engine.accounts.createScopedBrowserSession({
+            workspaceId: owner.workspaceId,
+            membershipId: owner.membershipId!,
+            identity: owner.identity!,
+            scopes: ['read', 'generate'],
+          }),
+        ).rejects.toMatchObject({ statusCode: 403 });
 
         // Issue a strictly read-scoped billing handoff browser session.
         const scoped = await engine.accounts.createScopedBrowserSession({
@@ -319,6 +332,17 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
           headers: cookieHeader,
         });
         expect(balanceRes.statusCode).toBe(200);
+
+        // Workspace discovery must stay limited to the single locked workspace (no cross-workspace leak).
+        const workspacesRes = await app.inject({
+          method: 'GET',
+          url: '/v1/workspaces',
+          headers: cookieHeader,
+        });
+        expect(workspacesRes.statusCode).toBe(200);
+        expect(workspacesRes.json().data.map((w: { id: string }) => w.id)).toEqual([
+          owner.workspaceId,
+        ]);
 
         // Privileged mutations and spend MUST be denied (403).
         expect(

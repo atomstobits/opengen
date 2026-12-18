@@ -353,8 +353,8 @@ export class AccountStore {
     const requestedScopes = [...new Set(input.scopes)].filter((scope): scope is KeyScope =>
       keyScopes.includes(scope),
     );
-    if (requestedScopes.length === 0)
-      throw denied('At least one valid scope is required for a scoped browser session.');
+    if (requestedScopes.length === 0 || requestedScopes.some((scope) => scope !== 'read'))
+      throw denied('Scoped browser sessions only permit the read scope.');
     const ttlSeconds = input.ttlSeconds ?? 1800;
     if (!Number.isSafeInteger(ttlSeconds) || ttlSeconds < 60 || ttlSeconds > 3600)
       throw denied('Scoped browser session TTL must be between 60 and 3600 seconds.');
@@ -592,7 +592,11 @@ export class AccountStore {
   }
 
   async listWorkspaces(principal: Principal) {
-    if (principal.identity && (principal.keyKind === 'browser' || !principal.keyId)) {
+    if (
+      principal.identity &&
+      ((principal.keyKind === 'browser' && principal.scopes.includes('generate')) ||
+        !principal.keyId)
+    ) {
       return (
         await this.pool.query(
           `SELECT m.workspace_id AS id,coalesce(w.name,w.id) AS name,m.id AS membership_id,m.role,m.accepted_at,m.created_at
