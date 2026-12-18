@@ -442,3 +442,65 @@ export function QuickEstimate() {
     </section>
   );
 }
+
+export function SeriesMobileStickyBar() {
+  const { quote, lowest, discounts } = useSeriesQuote();
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const estimateEl = document.getElementById('estimate');
+    if (estimateEl && typeof IntersectionObserver !== 'undefined') {
+      const observer = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[0];
+          if (!entry) return;
+          setVisible(!entry.isIntersecting && entry.boundingClientRect.bottom < 40);
+        },
+        { threshold: 0 },
+      );
+      observer.observe(estimateEl);
+      return () => observer.disconnect();
+    }
+    const onScroll = () => setVisible(window.scrollY > 420);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  const active = quote ?? lowest;
+  if (!active) return null;
+
+  const { model, preset, rate } = active;
+  const saving = savings(model, [preset], rate.id) ?? discounts.get(model.id);
+  const href = samplePlaygroundHref(model.id, rate.id, model.operation, preset);
+
+  return (
+    <div
+      className={styles.mobileStickyBar}
+      data-visible={visible ? 'true' : 'false'}
+      data-testid="series-mobile-sticky-cta"
+      aria-hidden={!visible}
+    >
+      <div className={styles.stickyMeta}>
+        <strong className={styles.stickyModel}>
+          <ModelIcon modelId={model.id} size={15} inline />
+          <span>{model.name}</span>
+          <em>{quoteLabel(active)}</em>
+        </strong>
+        <span className={styles.stickySub}>
+          {saving ? (
+            <>
+              <b>↓ {saving.percent}% vs {saving.high.label}</b> · No subscription
+            </>
+          ) : (
+            <>{rate.label} · No subscription</>
+          )}
+        </span>
+      </div>
+      <a className={styles.stickyPrimary} href={href} tabIndex={visible ? 0 : -1}>
+        <span>Playground</span>
+        <Icon name="arrow" size={14} />
+      </a>
+    </div>
+  );
+}

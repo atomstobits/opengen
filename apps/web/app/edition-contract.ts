@@ -141,6 +141,11 @@ export function applyWebPromotionDiscountMicros(
   return Number((BigInt(Math.trunc(listMicros)) * BigInt(10_000 - clampedBps)) / 10_000n);
 }
 
+export interface WebHeroPromotionTeaser {
+  readonly headline: string;
+  readonly freeQuotaLimit?: number;
+}
+
 export interface WebEditionClient {
   readonly edition: 'oss' | 'ee';
   readonly features: WebEditionFeatures;
@@ -156,6 +161,7 @@ export interface WebEditionClient {
     target: WebRoutePromotionTarget,
   ) => WebRoutePromotionPreview | null;
   readonly usePromotionsPending?: () => boolean;
+  readonly useHeroPromotionTeaser?: () => WebHeroPromotionTeaser | null;
   readonly WorkspaceAdministration: ComponentType<{
     section?: 'all' | 'account' | 'members';
     includeSettings?: boolean;

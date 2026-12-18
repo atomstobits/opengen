@@ -1212,8 +1212,17 @@ export function PlaygroundPricing({
           <div className={studio.offer}>
             <Icon name="spark" />
             <span>
-              <strong>{teaser}</strong>
-              <small>New verified Google or GitHub personal accounts only.</small>
+              <strong>
+                {activePromotion?.quotaLimit
+                  ? `${activePromotion.quotaLimit} free generations · $0.00, no card`
+                  : `${teaser} · $0.00, no card`}
+              </strong>
+              <small>
+                New verified Google or GitHub personal accounts only
+                {activePromotion && activePromotion.discountPercent > 0
+                  ? ` · ${activePromotion.discountPercent}% off after free quota`
+                  : '.'}
+              </small>
             </span>
           </div>
         )}
@@ -1366,7 +1375,7 @@ export function PlaygroundPricing({
               onClick={signInNotice.onNavigate}
               data-testid="playground-signin-cta"
             >
-              <span>Sign up to generate</span>
+              <span>{teaser ? 'Generate free — no card' : 'Sign up to generate'}</span>
               <kbd className={styles.shortcutHint} aria-hidden="true">
                 ⌘↵
               </kbd>

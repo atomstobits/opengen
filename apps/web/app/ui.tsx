@@ -1138,10 +1138,39 @@ export function HomeHero({
   const [sequenceIndex, setSequenceIndex] = useState(0);
   const [progress, setProgress] = useState(0);
   const [modalOpen, setModalOpen] = useState(false);
+  const [desktopBridgeStatus, setDesktopBridgeStatus] = useState<'idle' | 'shared' | 'copied'>(
+    'idle',
+  );
+
+  async function handleSendMcpToDesktop() {
+    const shareTitle = 'OpenGen MCP Setup';
+    const shareText = `${setupPrompt}\n\nOpen on desktop to connect Claude Code, Codex, Cursor, or pi:`;
+    const shareUrl = agentUrl ?? new URL('/llms.txt', publicOrigin).href;
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: shareTitle, text: shareText, url: shareUrl });
+        setDesktopBridgeStatus('shared');
+        setTimeout(() => setDesktopBridgeStatus('idle'), 2400);
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(setupPrompt);
+      setDesktopBridgeStatus('copied');
+      setTimeout(() => setDesktopBridgeStatus('idle'), 2400);
+    } catch {
+      /* Fallback to mailto below. */
+    }
+    const mailto = `mailto:?subject=${encodeURIComponent(shareTitle)}&body=${encodeURIComponent(`${shareText}\n${shareUrl}`)}`;
+    window.location.href = mailto;
+  }
 
   const HeroMedia = webEditionClient.HeroMedia;
   const HeroSplitMedia = webEditionClient.HeroSplitMedia;
   const HeroComparisonModal = webEditionClient.HeroComparisonModal;
+  const heroPromo = webEditionClient.useHeroPromotionTeaser?.() ?? null;
   const hasComparisons = comparisons.length > 0 && Boolean(HeroSplitMedia);
   const activeClip = hasComparisons ? comparisons[sequenceIndex % comparisons.length] : undefined;
   const nextClip =
@@ -1218,6 +1247,23 @@ export function HomeHero({
             <code>{setupPrompt}</code>
             <CopyButton text={setupPrompt} />
           </div>
+          <div className="hero-mobile-desktop-bridge">
+            <span>On your phone?</span>
+            <button
+              type="button"
+              className="hero-desktop-bridge-btn"
+              onClick={() => void handleSendMcpToDesktop()}
+            >
+              <Icon name="external" size={14} />
+              <span>
+                {desktopBridgeStatus === 'shared'
+                  ? 'Shared to desktop'
+                  : desktopBridgeStatus === 'copied'
+                    ? 'Copied · Opening email'
+                    : 'Send MCP setup to desktop'}
+              </span>
+            </button>
+          </div>
         </section>
         <div className="hero-setup-links">
           <a href="/docs/mcp">MCP setup</a>
@@ -1225,6 +1271,41 @@ export function HomeHero({
           <a href="#compare">
             Compare prices <span aria-hidden="true">↓</span>
           </a>
+        </div>
+        <div className="hero-mobile-cta" data-testid="hero-mobile-cta">
+          <a className="button button-dark hero-mobile-try-cta" href="/playground">
+            <span>
+              {signedIn
+                ? 'Open Playground'
+                : heroPromo?.freeQuotaLimit
+                  ? `Try ${heroPromo.freeQuotaLimit} free images now`
+                  : 'Try in Playground'}
+            </span>
+            <Icon name="arrow" size={17} />
+          </a>
+          <div className="hero-mobile-secondary-row">
+            {showSignupIngress && (
+              <a
+                className="hero-mobile-secondary-btn"
+                href={heroApiKeyHref}
+                rel={heroApiKeyHref.startsWith('/auth/login') ? 'nofollow' : undefined}
+              >
+                <span>Get free API key</span>
+                <Icon name="arrow" size={14} />
+              </a>
+            )}
+            <a className="hero-mobile-secondary-btn" href="#compare">
+              <span>Compare prices</span>
+              <span aria-hidden="true">↓</span>
+            </a>
+          </div>
+          {showSignupIngress && (
+            <p className="hero-mobile-offer-note">
+              {heroPromo
+                ? `${heroPromo.headline} · No credit card required`
+                : 'Free to start · Pay as you go, no subscription'}
+            </p>
+          )}
         </div>
         <div className="hero-cta-row">
           {showSignupIngress && (

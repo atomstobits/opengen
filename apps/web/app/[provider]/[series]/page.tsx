@@ -29,7 +29,12 @@ import { SeriesSignup, SeriesWalkthroughCallout } from '../../series-query-sync'
 import { buildSeriesPricingSummary } from '../../series-pricing-summary';
 import { cheapest, quoteLabel } from '../../series-estimates';
 import { seriesPriceModels } from '../../home-price-data';
-import { SeriesPricing, SeriesHighlights, QuickEstimate } from '../../series-quote';
+import {
+  SeriesPricing,
+  SeriesHighlights,
+  QuickEstimate,
+  SeriesMobileStickyBar,
+} from '../../series-quote';
 import { webEdition } from '@opengen/web-edition';
 import { collectExamples } from '../../example-library';
 import { SeriesExamples } from '../../series-examples';
@@ -408,6 +413,7 @@ export default async function ModelSeriesPage({ params }: Props) {
               </section>
             </div>
           </div>
+          <SeriesMobileStickyBar />
         </SeriesPricing>
       </main>
       <Footer />
