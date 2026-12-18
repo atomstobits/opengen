@@ -562,10 +562,52 @@ function routeSupportsDraft(route: Route, modelId: string, draft: GenerateInput)
   ) {
     return false;
   }
+  if (modelId === 'bytedance/seedance-2.6') {
+    if (
+      route.adapter === 'byteplus' &&
+      (args.codec !== undefined || args.bitrateMode !== undefined)
+    ) {
+      return false;
+    }
+    if (
+      route.adapter === 'fal' &&
+      (args.watermark !== undefined ||
+        (args.seed !== undefined &&
+          (draft.operation === 'text-to-video' || draft.operation === 'image-to-video')))
+    ) {
+      return false;
+    }
+    if (
+      route.adapter === 'pika' &&
+      (args.codec !== undefined ||
+        (draft.operation === 'video-extend' && args.duration === 'auto') ||
+        (draft.operation === 'image-to-video' &&
+          args.aspectRatio &&
+          args.aspectRatio !== 'source' &&
+          args.aspectRatio !== 'auto'))
+    ) {
+      return false;
+    }
+    if (
+      route.adapter === 'runway' &&
+      (args.codec !== undefined ||
+        args.bitrateMode !== undefined ||
+        args.watermark !== undefined ||
+        ((draft.operation === 'video-edit' || draft.operation === 'video-extend') &&
+          args.resolution !== undefined) ||
+        (draft.operation === 'image-to-video' &&
+          (!args.aspectRatio || args.aspectRatio === 'source' || args.aspectRatio === 'auto')) ||
+        ((draft.operation === 'text-to-video' || draft.operation === 'reference-to-video') &&
+          args.aspectRatio === 'auto'))
+    ) {
+      return false;
+    }
+  }
   return true;
 }
 
 function runwayTaskMinimumMicros(modelId: string): number {
+  if (modelId === 'bytedance/seedance-2.6') return 1_280_000;
   if (modelId === 'bytedance/seedance-2.5') return 800_000;
   if (modelId === 'bytedance/seedance-2.0' || modelId === 'bytedance/seedance-2.0-fast') {
     return 440_000;

@@ -86,9 +86,9 @@ function primaryOperationForModel(modelId: string): Operation {
   return 'text-to-image';
 }
 
-describe('75-model starter examples coverage & asset verification', () => {
-  it('covers 100% of all 75 catalog models via getPlaygroundExample', () => {
-    expect(catalog.models).toHaveLength(75);
+describe('76-model starter examples coverage & asset verification', () => {
+  it('covers 100% of all 76 catalog models via getPlaygroundExample', () => {
+    expect(catalog.models).toHaveLength(76);
     for (const model of catalog.models) {
       const op = primaryOperationForModel(model.id);
       const example = getPlaygroundExample(model.id, op);

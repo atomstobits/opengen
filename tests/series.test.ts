@@ -34,6 +34,7 @@ describe('public provider and model-series identity', () => {
   });
 
   it('groups complete versions without merging different Seedance releases', () => {
+    expect(getSeries('bytedance/seedance-2.6')?.modelIds).toEqual(['bytedance/seedance-2.6']);
     expect(getSeries('bytedance/seedance-2.5')?.modelIds).toEqual([
       'bytedance/seedance-2.5',
       'bytedance/seedance-2.5-flash',
@@ -47,7 +48,7 @@ describe('public provider and model-series identity', () => {
       'bytedance/seedance-1.0-pro',
       'bytedance/seedance-1.0-pro-fast',
     ]);
-    expect(getModelProviderModels('bytedance')).toHaveLength(15);
+    expect(getModelProviderModels('bytedance')).toHaveLength(16);
   });
 
   it('combines the two H3 Max provider labels and preserves Turbo/Pika identities', () => {

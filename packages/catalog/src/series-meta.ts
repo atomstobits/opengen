@@ -95,6 +95,14 @@ export const companies = modelProviders;
 
 const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
   {
+    id: 'bytedance/seedance-2.6',
+    providerId: 'bytedance',
+    name: 'Seedance 2.6',
+    description:
+      'ByteDance’s flagship Seedance 2.6 video generation, editing, and extension model (720p, 1080p, and native 4K up to 30 seconds with synchronized stereo audio and up to 50 multimodal references) across official BytePlus ModelArk Singapore, Pika, Runway, and fal.',
+    modelIds: ['bytedance/seedance-2.6'],
+  },
+  {
     id: 'bytedance/seedance-2.5',
     providerId: 'bytedance',
     name: 'Seedance 2.5',

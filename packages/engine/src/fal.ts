@@ -171,6 +171,9 @@ const seedanceEndpoints = new Map<
   string,
   {
     operation: 'text-to-video' | 'image-to-video' | 'reference-to-video';
+    operations?: readonly (
+      'text-to-video' | 'image-to-video' | 'reference-to-video' | 'video-edit' | 'video-extend'
+    )[];
     minimumDuration: number;
     maximumDuration: number;
     imageLimit: number;
@@ -179,12 +182,36 @@ const seedanceEndpoints = new Map<
     totalLimit: number;
     resolutions: readonly string[];
     is25?: boolean;
+    is26?: boolean;
     draft?: boolean;
     seed?: boolean;
     v1?: boolean;
     v1Fast?: boolean;
   }
 >([
+  ...(['text-to-video', 'image-to-video', 'reference-to-video'] as const).map(
+    (operation) =>
+      [
+        `bytedance/seedance-2.6/${operation}`,
+        {
+          operation,
+          operations:
+            operation === 'reference-to-video'
+              ? (['reference-to-video', 'video-edit', 'video-extend'] as const)
+              : ([operation] as const),
+          minimumDuration: 4,
+          maximumDuration: 30,
+          imageLimit: 30,
+          videoLimit: 10,
+          audioLimit: 10,
+          totalLimit: 50,
+          resolutions: ['720p', '1080p', '4k'],
+          is26: true,
+          draft: false,
+          seed: operation === 'reference-to-video',
+        },
+      ] as const,
+  ),
   ...[
     'bytedance/seedance-2.5',
     'bytedance/seedance-2.5/flash',
@@ -465,6 +492,25 @@ export function createFalAdapter(
           'count',
           'outputFormat',
         ];
+      if (seedance.is26) {
+        const op = context.input.operation;
+        return [
+          'prompt',
+          'resolution',
+          'aspectRatio',
+          'audio',
+          'codec',
+          'bitrateMode',
+          'count',
+          'outputFormat',
+          ...(op === 'video-edit' ? [] : (['duration'] as const)),
+          ...(op === 'image-to-video' ? (['firstFrame', 'lastFrame'] as const) : []),
+          ...(op === 'reference-to-video' ? (['references', 'seed'] as const) : []),
+          ...(op === 'video-edit' || op === 'video-extend'
+            ? (['sourceVideo', 'references', 'seed'] as const)
+            : []),
+        ];
+      }
       return [
         'prompt',
         'resolution',
@@ -701,7 +747,8 @@ export function createFalAdapter(
       return 'Video output requires MP4.';
     const seedance = seedanceEndpoints.get(model);
     if (seedance) {
-      if (operation !== seedance.operation)
+      const allowedOps = seedance.operations ?? [seedance.operation];
+      if (!allowedOps.includes(operation as (typeof allowedOps)[number]))
         return 'The chosen fal endpoint does not implement this operation.';
       if (args.draftJobId) {
         if (!seedance.draft) return 'Draft finalization is only supported on Seedance 2.5.';
@@ -727,10 +774,14 @@ export function createFalAdapter(
         }
         return null;
       }
-      if (!seedance.resolutions.includes((args.resolution ?? '').toLowerCase()))
-        return 'Unsupported fal Seedance resolution.';
+      const res = (
+        seedance.is26 ? (args.resolution ?? '720p') : (args.resolution ?? '')
+      ).toLowerCase();
+      if (!seedance.resolutions.includes(res)) return 'Unsupported fal Seedance resolution.';
       if (
-        (seedance.v1 || args.duration !== 'auto') &&
+        operation !== 'video-edit' &&
+        (seedance.v1 ||
+          (args.duration !== 'auto' && !(seedance.is26 && args.duration === undefined))) &&
         (!Number.isInteger(numericDuration(context.input)) ||
           numericDuration(context.input) < seedance.minimumDuration ||
           numericDuration(context.input) > seedance.maximumDuration)
@@ -748,21 +799,35 @@ export function createFalAdapter(
         (args.firstFrame || args.lastFrame || !args.references?.length)
       )
         return 'Seedance references cannot mix first/last frames.';
+      const isEditOrExtend = operation === 'video-edit' || operation === 'video-extend';
+      if (isEditOrExtend) {
+        if (!args.sourceVideo) return `fal Seedance 2.6 ${operation} requires sourceVideo.`;
+        if (!(args.prompt ?? '').trim()) return `fal Seedance 2.6 ${operation} requires a prompt.`;
+        if (args.firstFrame || args.lastFrame)
+          return 'Seedance video edit/extend cannot mix first/last frames.';
+      }
       if (args.references?.some((reference) => reference.type === 'document'))
         return 'Seedance does not accept document references.';
       for (const [type, limit] of [
         ['image', seedance.imageLimit],
-        ['video', seedance.videoLimit],
+        ['video', isEditOrExtend ? seedance.videoLimit - 1 : seedance.videoLimit],
         ['audio', seedance.audioLimit],
       ] as const)
         if ((args.references ?? []).filter((ref) => ref.type === type).length > limit)
           return `Too many ${type} references.`;
-      if ((args.references?.length ?? 0) > seedance.totalLimit)
+      if ((args.references?.length ?? 0) + (isEditOrExtend ? 1 : 0) > seedance.totalLimit)
         return 'Combined Seedance reference limit exceeded.';
-      if (args.aspectRatio === 'source' && !args.firstFrame)
-        return 'Source ratio requires firstFrame.';
+      if (args.aspectRatio === 'source' && !args.firstFrame && !args.sourceVideo)
+        return 'Source ratio requires firstFrame or sourceVideo.';
       if (args.firstFrame && args.aspectRatio && args.aspectRatio !== 'source')
         return 'First-frame output preserves source ratio; choose source.';
+      if (
+        isEditOrExtend &&
+        args.aspectRatio &&
+        args.aspectRatio !== 'source' &&
+        args.aspectRatio !== 'auto'
+      )
+        return 'fal Seedance 2.6 video-edit and video-extend preserve source aspect ratio.';
       if (args.aspectRatio && !['source', 'auto', ...ratios].includes(args.aspectRatio))
         return 'Unsupported Seedance aspect ratio.';
       if (args.draft && (!seedance.draft || args.resolution?.toLowerCase() !== '480p'))
@@ -1585,12 +1650,19 @@ export function createFalAdapter(
           codec: args.codec ?? 'auto',
         };
       } else if (seedance) {
+        const isEditOrExtend = operation === 'video-edit' || operation === 'video-extend';
+        const imageRefs = referenceUrls(context.input);
+        const videoRefs = referenceUrls(context.input, 'video');
+        const audioRefs = referenceUrls(context.input, 'audio');
         payload = {
           ...(args.prompt === undefined ? {} : { prompt: args.prompt }),
-          duration: String(args.duration ?? 'auto'),
-          resolution: args.resolution?.toLowerCase(),
+          duration: operation === 'video-edit' ? 'auto' : String(args.duration ?? 'auto'),
+          resolution: (seedance.is26
+            ? (args.resolution ?? '720p')
+            : args.resolution
+          )?.toLowerCase(),
           aspect_ratio:
-            args.aspectRatio === 'source'
+            isEditOrExtend || args.aspectRatio === 'source'
               ? 'auto'
               : (args.aspectRatio ?? (operation === 'image-to-video' ? 'auto' : '16:9')),
           ...(seedance.v1
@@ -1609,13 +1681,27 @@ export function createFalAdapter(
                 ...(args.lastFrame ? { end_image_url: frameUrl(context.input, 'last') } : {}),
               }
             : operation === 'reference-to-video'
-              ? {
-                  image_urls: referenceUrls(context.input),
-                  video_urls: referenceUrls(context.input, 'video'),
-                  audio_urls: referenceUrls(context.input, 'audio'),
-                  ...(seedance.is25 ? { task: 'reference' } : {}),
-                }
-              : {}),
+              ? seedance.is26
+                ? {
+                    ...(imageRefs.length ? { image_urls: imageRefs } : {}),
+                    ...(videoRefs.length ? { video_urls: videoRefs } : {}),
+                    ...(audioRefs.length ? { audio_urls: audioRefs } : {}),
+                    task: 'reference',
+                  }
+                : {
+                    image_urls: imageRefs,
+                    video_urls: videoRefs,
+                    audio_urls: audioRefs,
+                    ...(seedance.is25 ? { task: 'reference' } : {}),
+                  }
+              : isEditOrExtend
+                ? {
+                    ...(imageRefs.length ? { image_urls: imageRefs } : {}),
+                    video_urls: [sourceVideoUrl(context.input), ...videoRefs],
+                    ...(audioRefs.length ? { audio_urls: audioRefs } : {}),
+                    task: operation === 'video-edit' ? 'editing' : 'extension',
+                  }
+                : {}),
         };
       } else if (wanOp) {
         payload = {

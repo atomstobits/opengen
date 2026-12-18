@@ -17,7 +17,7 @@ agentPrompt: |
 keywords: [image-to-video API, Seedance 2.5, Wan 3.0, firstFrame video, OpenGen]
 schemaType: HowTo
 supportedOperation: image-to-video
-reviewedAt: 2026-12-15
+reviewedAt: 2026-12-18
 mcpTopic: generation
 ---
 
@@ -32,6 +32,7 @@ OpenGen `image-to-video` animates an owned start frame (and optional end frame o
 
 Frame controls, duration bounds, audio policies, and model-specific fields vary by model and route. Inspect `generationProfiles` via `GET /v1/models/{provider}/{model}?operation=image-to-video` (or MCP `get_model`) before uploading:
 
+- [Seedance 2.6](/bytedance/seedance-2.6) (`bytedance/seedance-2.6`): documented across BytePlus ModelArk Singapore, fal, Pika, and Runway; `firstFrame` and optional `lastFrame`, `720p`/`1080p`/`4K`, `4`–`30` seconds (or `"auto"`), `aspectRatio: "source"`. Native BytePlus prohibits mixing strict frames with `references`.
 - [Seedance 2.5](/bytedance/seedance-2.5) (`bytedance/seedance-2.5`): `firstFrame` and optional `lastFrame`, `480p`/`720p`/`1080p`, `4`–`30` seconds (or `"auto"`), `aspectRatio: "source"`. Native BytePlus prohibits mixing strict frames with `references`.
 - [HappyWan](/alibaba/happy-wan) (`alibaba/happy-wan` and `alibaba/happy-wan-prime`): supports `firstFrame`, `lastFrame`-only, or both (`2`–`45` seconds or `"auto"`, `480p`/`720p`/`1080p`) across Singapore and Virginia Alibaba Model Studio deployments plus fal (standard) and Pika (standard and Prime); `image-to-video` remains `documented` across all 7 routes (hosted live verification currently covers `480p` `2s` `text-to-video` on all 7 routes across Alibaba Singapore & Virginia, fal standard, and Pika standard & Prime).
 - [Wan 3.0](/alibaba/wan-3.0) (`alibaba/wan-3.0`): Singapore route `alibaba/ap-southeast-1/wan-3.0` is live-verified for `image-to-video` at `480p` / `2s` (higher resolutions and longer durations remain documented), supporting `480p`/`720p`/`1080p`, `2`–`30` seconds, `firstFrame` + optional `lastFrame`.

@@ -174,6 +174,27 @@ function image(
   };
 }
 const byteplus = 'https://docs.byteplus.com/en/docs/modelark/create-video-generation-task-api';
+video('bytedance/seedance-2.6', {
+  sources: [
+    byteplus,
+    'https://docs.byteplus.com/en/docs/ModelArk/seedance-2-6',
+    'https://fal.ai/models/bytedance/seedance-2.6/text-to-video/api',
+    'https://dev.pika.art/models/bytedance/seedance-2.6/text-to-video',
+    'https://docs.dev.runwayml.com/guides/models/',
+  ],
+  checkedAt: '2026-12-18',
+  resolutions: ['720p', '1080p', '4K'],
+  minimum: 4,
+  maximum: 30,
+  auto: true,
+  referenceMaximum: { image: 30, video: 10, audio: 10 },
+  totalMaximum: 50,
+  extra: ['codec', 'bitrateMode', 'watermark'],
+  operations: [...videoOps, 'video-edit', 'video-extend'],
+  notices: [
+    'Seedance 2.6 generates, edits, and extends 4–30s native-audio video at 720p, 1080p, or 4K (no 480p or Draft mode) with up to 30 images, 10 videos, and 10 audio clips (50 combined assets). Strict first/last-frame mode and omni references are mutually exclusive on native BytePlus. Video editing preserves source duration; edit and extension preserve source aspect ratio. Supplier wrappers expose distinct controls (codec on fal; bitrateMode on fal and Pika; watermark on BytePlus and Pika; seed on BytePlus, Pika, Runway, and fal reference/edit/extend; Runway derives 720p/1080p output on edit/extend without 4K and requires explicit aspect ratios on text/image/reference generation).',
+  ],
+});
 video('bytedance/seedance-2.5', {
   sources: [
     byteplus,

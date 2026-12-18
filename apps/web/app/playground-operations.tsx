@@ -87,7 +87,8 @@ function operationFacts(model: Model, operation: Operation, route: Route) {
   const image = operation === 'image-to-video',
     preview = model.id === 'kling/kling-4.5-preview';
   const strict = preview && ['kling', 'replicate'].includes(route.adapter ?? '');
-  const seedance = model.id.startsWith('bytedance/seedance-2.5');
+  const seedance =
+    model.id.startsWith('bytedance/seedance-2.5') || model.id === 'bytedance/seedance-2.6';
   if (image)
     inputs.push(
       caps.frames.lastOnly && !strict && field('lastFrame') ? 'First or last frame' : 'First frame',

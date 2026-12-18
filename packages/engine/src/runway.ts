@@ -69,6 +69,14 @@ const RUNWAY_SEEDANCE25_RATIOS: Record<string, Record<string, string>> = {
     '3:4': '1248:1664',
     '9:16': '1080:1920',
   },
+  '4k': {
+    '21:9': '3840:1646',
+    '16:9': '3840:2160',
+    '4:3': '3840:2880',
+    '1:1': '3840:3840',
+    '3:4': '2880:3840',
+    '9:16': '2160:3840',
+  },
 };
 
 const RUNWAY_KLING45_MODEL = 'kling_4_5';
@@ -92,6 +100,17 @@ interface RunwaySeedance25Spec {
 }
 
 const RUNWAY_SEEDANCE25_MODELS = new Map<string, RunwaySeedance25Spec>([
+  [
+    'seedance2_6',
+    {
+      resolutions: ['720p', '1080p', '4k'],
+      imageLimit: 30,
+      videoLimit: 10,
+      audioLimit: 10,
+      totalLimit: 50,
+      supportsDraft: false,
+    },
+  ],
   [
     'seedance2_5',
     {
@@ -419,11 +438,15 @@ export function createRunwayAdapter(
           return 'Qualified draft generation requires 480p and cannot promise native audio.';
       } else if (isEditOrExtend) {
         if (args.resolution !== undefined)
-          return 'Runway Seedance 2.5 video-edit and video-extend derive output resolution from the source video; omit resolution (or set draft: true with 480p on Seedance 2.5), or route via Pika to select an output resolution.';
+          return route.upstreamModelId === 'seedance2_6'
+            ? 'Runway Seedance 2.6 video-edit and video-extend derive output resolution from the source video (720p or 1080p); omit resolution, or route via BytePlus, Pika, or fal to select an output resolution.'
+            : 'Runway Seedance 2.5 video-edit and video-extend derive output resolution from the source video; omit resolution (or set draft: true with 480p on Seedance 2.5), or route via Pika to select an output resolution.';
       } else if (!seedanceSpec.resolutions.includes(res)) {
-        return seedanceSpec.supportsDraft
-          ? 'Runway Seedance 2.5 supports 480p, 720p, and 1080p resolution.'
-          : 'Runway Seedance 2.5 Flash supports 480p and 720p resolution.';
+        return route.upstreamModelId === 'seedance2_6'
+          ? 'Runway Seedance 2.6 supports 720p, 1080p, and 4K resolution.'
+          : seedanceSpec.supportsDraft
+            ? 'Runway Seedance 2.5 supports 480p, 720p, and 1080p resolution.'
+            : 'Runway Seedance 2.5 Flash supports 480p and 720p resolution.';
       }
       if (args.count !== undefined && args.count !== 1) return 'Runway returns one video per job.';
       if (args.outputFormat !== undefined && args.outputFormat !== 'mp4')

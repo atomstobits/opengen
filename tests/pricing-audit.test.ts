@@ -2679,5 +2679,113 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
         inputVideoSecondMicros: 80_000,
       },
     });
+
+    // 21. BytePlus multi-row header split (480p / 720p / 1080p / 4K) parses Seedance 2.6 & 2.5 cleanly without column shift
+    const bpMultiRowMd = [
+      '## Video generation models',
+      '',
+      '**Input without video**',
+      '|Model ID |Online inference | | | |',
+      '|---|---|---|---|---|',
+      '||480p |720p |1080p |4K |',
+      '|`dreamina-seedance-2-6-261215` |Not supported |$11.70 |$12.80 |$5.20 |',
+      '|`dreamina-seedance-2-5-260628` |$11.00 |$11.00 |$12.00 |Not supported |',
+      '',
+      '**Input with video**',
+      '|Model ID |Online inference | | | |',
+      '|---|---|---|---|---|',
+      '||480p |720p |1080p |4K |',
+      '|`dreamina-seedance-2-6-261215` |Not supported |$7.00 |$7.70 |$3.20 |',
+      '|`dreamina-seedance-2-5-260628` |$6.60 |$6.60 |$7.20 |Not supported |',
+    ].join('\n');
+    const bpMultiRow = extractBytePlusPricing(bpMultiRowMd);
+    expect(bpMultiRow.videoTokenComponents['dreamina-seedance-2-6-261215']).toEqual({
+      'video:720p:no-video': 11.7,
+      'video:1080p:no-video': 12.8,
+      'video:4k:no-video': 5.2,
+      'video:720p:with-video': 7.0,
+      'video:1080p:with-video': 7.7,
+      'video:4k:with-video': 3.2,
+    });
+    expect(bpMultiRow.videoTokenComponents['dreamina-seedance-2-5-260628']).toEqual({
+      'video:480p:no-video': 11.0,
+      'video:720p:no-video': 11.0,
+      'video:1080p:no-video': 12.0,
+      'video:480p:with-video': 6.6,
+      'video:720p:with-video': 6.6,
+      'video:1080p:with-video': 7.2,
+    });
+
+    // 22. fal "With a video input" prose extracts 720p / 1080p / 4K with-video rates cleanly and audits Seedance 2.6
+    const falSeedance26Prose =
+      'Your request will cost $0.0226 per 1,000 tokens for 720p, $0.0248 per 1,000 tokens for 1080p and $0.0100 per 1,000 tokens for 4K video. With a video input, it costs $0.0136 per 1,000 tokens for 720p, $0.0148 for 1080p and $0.0062 for 4K.';
+    expect(extractDenominatedTokenRates(falSeedance26Prose)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ component: 'video:720p:with-video', usdPerMillion: 13.6 }),
+        expect.objectContaining({ component: 'video:1080p:with-video', usdPerMillion: 14.8 }),
+        expect.objectContaining({ component: 'video:4k:with-video', usdPerMillion: 6.2 }),
+      ]),
+    );
+
+    const bpSeedance26Route = catalog.routes.find(
+      (r) => r.id === 'byteplus-modelark-ap-southeast-1/bytedance-seedance-2.6',
+    )!;
+    const bp26Clean = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [bpSeedance26Route] },
+      providers: ['byteplus'],
+      fetchImpl: async () =>
+        new Response(bpMultiRowMd, { status: 200, headers: { 'content-type': 'text/markdown' } }),
+    });
+    expect(bp26Clean.summary.driftCount).toBe(0);
+    expect(bp26Clean.summary.errorRoutes).toBe(0);
+
+    const bp26Drift = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [bpSeedance26Route] },
+      providers: ['byteplus'],
+      fetchImpl: async () =>
+        new Response(bpMultiRowMd.replace('$3.20', '$3.90'), {
+          status: 200,
+          headers: { 'content-type': 'text/markdown' },
+        }),
+    });
+    expect(bp26Drift.summary.driftedRoutes).toBe(1);
+    expect(bp26Drift.findings).toContainEqual(
+      expect.objectContaining({
+        kind: 'token-rate-drift',
+        tier: '4k (with video input)',
+      }),
+    );
+
+    const falSeedance26Route = catalog.routes.find(
+      (r) => r.id === 'fal-undisclosed/bytedance-seedance-2.6',
+    )!;
+    const fal26Clean = await auditCatalogPricing({
+      catalog: { ...catalog, routes: [falSeedance26Route] },
+      providers: ['fal'],
+      fetchImpl: async () => {
+        const chunk =
+          `140:T${Buffer.byteLength(falSeedance26Prose, 'utf8').toString(16)},${falSeedance26Prose}\n` +
+          '5:["$","div",null,{"pricingInfoOverride":"$140","deprecated":false,"removed":false,"status":"public"}]';
+        return new Response(`<script>self.__next_f.push([1,${JSON.stringify(chunk)}])</script>`, {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        });
+      },
+    });
+    expect(fal26Clean.summary.driftCount).toBe(0);
+    expect(fal26Clean.summary.errorRoutes).toBe(0);
+
+    const rwSeedance26 = extractRunwayPricing(
+      [
+        '| `seedance2_6` (720p) | 32 credits per second of output video, plus 16 credits per second of input video (128 credit minimum) |',
+        '| `seedance2_6` (1080p) | 72 credits per second of output video, plus 36 credits per second of input video (128 credit minimum) |',
+        '| `seedance2_6` (4K) | 117 credits per second of output video, plus 61 credits per second of input video (128 credit minimum) |',
+      ].join('\n'),
+    );
+    expect(rwSeedance26['seedance2_6']?.creditsByTier).toEqual({
+      '720p': 32,
+      '1080p': 72,
+      '4k': 117,
+    });
   });
 });

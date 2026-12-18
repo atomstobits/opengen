@@ -18,6 +18,7 @@ const featured = [
   'bytedance/seedance-2.5',
   'meta/muse-video-2',
   'google/nano-banana-3',
+  'bytedance/seedance-2.6',
   'bytedance/seedance-2.5-flash',
   'kling/kling-4.5-preview',
   'kling/kling-image-4.0',
@@ -199,7 +200,9 @@ function buildSampleModels(
         : 'output-second';
     const sample = {
       ...defaults,
-      ...(id === 'bytedance/seedance-2.5' ? { audio: true } : {}),
+      ...(id === 'bytedance/seedance-2.5' || id === 'bytedance/seedance-2.6'
+        ? { audio: true }
+        : {}),
       prompt: audio
         ? 'A warm, clear voice welcomes travelers aboard the morning ferry.'
         : video

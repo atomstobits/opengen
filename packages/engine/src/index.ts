@@ -3173,7 +3173,9 @@ export class Engine {
       return Boolean(
         route &&
         route.adapter === 'runway' &&
-        (route.upstreamModelId === 'seedance2_5' || route.upstreamModelId === 'seedance2_5_flash'),
+        (route.upstreamModelId === 'seedance2_6' ||
+          route.upstreamModelId === 'seedance2_5' ||
+          route.upstreamModelId === 'seedance2_5_flash'),
       );
     };
     const hasUnmeasuredOwnedDraftInputVideo =
@@ -3551,7 +3553,9 @@ export class Engine {
       return Boolean(
         route &&
         route.adapter === 'runway' &&
-        (route.upstreamModelId === 'seedance2_5' || route.upstreamModelId === 'seedance2_5_flash'),
+        (route.upstreamModelId === 'seedance2_6' ||
+          route.upstreamModelId === 'seedance2_5' ||
+          route.upstreamModelId === 'seedance2_5_flash'),
       );
     };
     const isAtlasInputVideoBilledRoute = (routeId: string) => {
@@ -5172,7 +5176,8 @@ export class Engine {
       return false;
     const isRunwaySeedance25 =
       row.route_snapshot.adapter === 'runway' &&
-      (row.route_snapshot.upstreamModelId === 'seedance2_5' ||
+      (row.route_snapshot.upstreamModelId === 'seedance2_6' ||
+        row.route_snapshot.upstreamModelId === 'seedance2_5' ||
         row.route_snapshot.upstreamModelId === 'seedance2_5_flash');
     const isAutoDurationKling45 =
       row.input.modelId === 'kling/kling-4.5-preview' &&
@@ -5952,7 +5957,8 @@ export class Engine {
               !settled &&
               row.delivery_status === 'available' &&
               ((row.route_snapshot.adapter === 'runway' &&
-                (row.route_snapshot.upstreamModelId === 'seedance2_5' ||
+                (row.route_snapshot.upstreamModelId === 'seedance2_6' ||
+                  row.route_snapshot.upstreamModelId === 'seedance2_5' ||
                   row.route_snapshot.upstreamModelId === 'seedance2_5_flash')) ||
                 row.route_snapshot.modelId === 'kling/kling-4.5-preview' ||
                 (row.route_snapshot.modelId === 'bytedance/seed-audio-1.5' &&
@@ -6060,7 +6066,8 @@ export class Engine {
               !settled &&
               row.delivery_status === 'available' &&
               ((row.route_snapshot.adapter === 'runway' &&
-                (row.route_snapshot.upstreamModelId === 'seedance2_5' ||
+                (row.route_snapshot.upstreamModelId === 'seedance2_6' ||
+                  row.route_snapshot.upstreamModelId === 'seedance2_5' ||
                   row.route_snapshot.upstreamModelId === 'seedance2_5_flash')) ||
                 row.route_snapshot.modelId === 'kling/kling-4.5-preview' ||
                 (row.route_snapshot.modelId === 'bytedance/seed-audio-1.5' &&

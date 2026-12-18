@@ -55,7 +55,7 @@ const nanoBanana3Endpoints = new Map<string, Operation>([
   ['google/gemini-nano-banana-3/image-to-image', 'image-edit'],
 ]);
 interface PikaSeedance25Spec {
-  variant: 'standard' | 'flash';
+  variant: '2.6' | 'standard' | 'flash';
   operations: readonly Operation[];
   resolutions: readonly string[];
   imageLimit: number;
@@ -90,6 +90,45 @@ function kling45PromptExceedsLimit(prompt: string): boolean {
 }
 const seedance25Ratios = new Set(['1:1', '4:3', '3:4', '16:9', '9:16', '21:9']);
 const seedance25Endpoints = new Map<string, PikaSeedance25Spec>([
+  [
+    'bytedance/seedance-2.6/text-to-video',
+    {
+      variant: '2.6',
+      operations: ['text-to-video'],
+      resolutions: ['720p', '1080p', '4k'],
+      imageLimit: 30,
+      videoLimit: 10,
+      audioLimit: 10,
+      totalLimit: 50,
+      supportsDraft: false,
+    },
+  ],
+  [
+    'bytedance/seedance-2.6/image-to-video',
+    {
+      variant: '2.6',
+      operations: ['image-to-video'],
+      resolutions: ['720p', '1080p', '4k'],
+      imageLimit: 30,
+      videoLimit: 10,
+      audioLimit: 10,
+      totalLimit: 50,
+      supportsDraft: false,
+    },
+  ],
+  [
+    'bytedance/seedance-2.6/reference-to-video',
+    {
+      variant: '2.6',
+      operations: ['reference-to-video', 'video-edit', 'video-extend'],
+      resolutions: ['720p', '1080p', '4k'],
+      imageLimit: 30,
+      videoLimit: 10,
+      audioLimit: 10,
+      totalLimit: 50,
+      supportsDraft: false,
+    },
+  ],
   [
     'bytedance/seedance-2.5/text-to-video',
     {
@@ -558,9 +597,11 @@ export function createPikaAdapter(
         return 'Pika Seedance 2.5 prompt exceeds 30,000 characters; it will not be truncated.';
       const res = (args.resolution ?? '720p').toLowerCase();
       if (!seedanceSpec.resolutions.includes(res))
-        return seedanceSpec.variant === 'flash'
-          ? 'Pika Seedance 2.5 Flash supports 480p and 720p resolution.'
-          : 'Pika Seedance 2.5 supports 480p, 720p, and 1080p resolution.';
+        return seedanceSpec.variant === '2.6'
+          ? 'Pika Seedance 2.6 supports 720p, 1080p, and 4K resolution.'
+          : seedanceSpec.variant === 'flash'
+            ? 'Pika Seedance 2.5 Flash supports 480p and 720p resolution.'
+            : 'Pika Seedance 2.5 supports 480p, 720p, and 1080p resolution.';
       if (args.draft) {
         if (!seedanceSpec.supportsDraft) return 'Draft mode is only supported on Seedance 2.5.';
         if (res !== '480p' || args.audio === true)

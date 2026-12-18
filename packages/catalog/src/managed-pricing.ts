@@ -1909,7 +1909,9 @@ function runwaySeedanceManagedQuote(
 ): BoundedTokenEstimate | null {
   if (
     route.adapter !== 'runway' ||
-    (route.upstreamModelId !== 'seedance2_5' && route.upstreamModelId !== 'seedance2_5_flash')
+    (route.upstreamModelId !== 'seedance2_6' &&
+      route.upstreamModelId !== 'seedance2_5' &&
+      route.upstreamModelId !== 'seedance2_5_flash')
   ) {
     return null;
   }
@@ -1930,21 +1932,28 @@ function runwaySeedanceManagedQuote(
   if (!Number.isInteger(count) || count !== 1) return null;
   if (args.outputFormat && args.outputFormat !== 'mp4') return null;
 
+  const is26 = route.upstreamModelId === 'seedance2_6';
   const isFlash = route.upstreamModelId === 'seedance2_5_flash';
-  const minCredits = isFlash ? 52 : 80;
-  const outRates: Record<string, number> = isFlash
-    ? { '480p': 13, '720p': 20 }
-    : { '480p': 20, '720p': 30, '1080p': 68 };
-  const inRates: Record<string, number> = isFlash
-    ? { '480p': 7, '720p': 10 }
-    : { '480p': 10, '720p': 15, '1080p': 34 };
+  const supportsDraft = route.upstreamModelId === 'seedance2_5';
+  const label = is26 ? 'Seedance 2.6' : isFlash ? 'Seedance 2.5 Flash' : 'Seedance 2.5';
+  const minCredits = is26 ? 128 : isFlash ? 52 : 80;
+  const outRates: Record<string, number> = is26
+    ? { '720p': 32, '1080p': 72, '4k': 117 }
+    : isFlash
+      ? { '480p': 13, '720p': 20 }
+      : { '480p': 20, '720p': 30, '1080p': 68 };
+  const inRates: Record<string, number> = is26
+    ? { '720p': 16, '1080p': 36, '4k': 61 }
+    : isFlash
+      ? { '480p': 7, '720p': 10 }
+      : { '480p': 10, '720p': 15, '1080p': 34 };
 
   // Draft finalization enhances to 1080p and inherits the original draft's duration (up to 30s)
   // and combined input videos (up to 30s). When the owned draft's actual duration and unpadded
   // measured input-video quantities are supplied via `options.inputMedia`, quote the exact 1080p
   // tariff for `estimatedCostMicros` while retaining conservative padded headroom in `reservationMicros`.
   if (args.draftJobId) {
-    if (isFlash) return null;
+    if (!supportsDraft) return null;
     const rawDraftOut = options?.inputMedia?.draftOutputDurationSeconds;
     const rawDraftIn = options?.inputMedia?.draftInputVideoSeconds;
     const rawDraftInReserve = options?.inputMedia?.draftInputVideoReservationSeconds;
@@ -1981,7 +1990,7 @@ function runwaySeedanceManagedQuote(
     };
   }
 
-  if (args.draft && isFlash) return null;
+  if (args.draft && !supportsDraft) return null;
 
   const isEditOrExtend = input.operation === 'video-edit' || input.operation === 'video-extend';
   if (isEditOrExtend && !args.draft && args.resolution !== undefined) return null;
@@ -2083,8 +2092,8 @@ function runwaySeedanceManagedQuote(
   if (estimatedMicros === null || reservationMicros === null) return null;
 
   const notice = editTierIsBounded
-    ? `Bounded Runway Seedance 2.5 ${input.operation} quote (${estimatedCredits} credits = $${(estimatedCredits / 100).toFixed(2)} at the 1080p upper bound for ${exactOutputSeconds}s output${exactInputSeconds > 0 ? ` + ${exactInputSeconds}s input video` : ''}, ${minCredits}-credit minimum; inputs <= 720p render and settle at 720p when container dimensions are verified, while >720p inputs render at 1080p).`
-    : `Published Runway ${isFlash ? 'Seedance 2.5 Flash' : 'Seedance 2.5'} tariff (${estimatedCredits} credits = $${(estimatedCredits / 100).toFixed(2)} for ${exactOutputSeconds}s output${exactInputSeconds > 0 ? ` + ${exactInputSeconds}s input video` : ''} at ${effectiveRes}, ${minCredits}-credit minimum; reference images and audio are free).`;
+    ? `Bounded Runway ${label} ${input.operation} quote (${estimatedCredits} credits = $${(estimatedCredits / 100).toFixed(2)} at the 1080p upper bound for ${exactOutputSeconds}s output${exactInputSeconds > 0 ? ` + ${exactInputSeconds}s input video` : ''}, ${minCredits}-credit minimum; inputs <= 720p render and settle at 720p when container dimensions are verified, while >720p inputs render at 1080p).`
+    : `Published Runway ${label} tariff (${estimatedCredits} credits = $${(estimatedCredits / 100).toFixed(2)} for ${exactOutputSeconds}s output${exactInputSeconds > 0 ? ` + ${exactInputSeconds}s input video` : ''} at ${effectiveRes}, ${minCredits}-credit minimum; reference images and audio are free).`;
 
   return {
     estimatedCostMicros: estimatedMicros,
