@@ -82,14 +82,16 @@ const MINIMAX_TTS_VOICES = [
   'English_Trustworthy_Man',
 ] as const;
 
-const ALIBABA_COSYVOICE_V3_VOICES = [
+const ALIBABA_COSYVOICE_V3_FLASH_VOICES = [
   'longanyang',
-  'longanhuan_v3',
-  'longxiaochun_v3',
-  'longxiaoxia_v3',
+  'longanhuan',
   'longhuhu_v3',
   'longjielidou_v3',
+  'longshanshan_v3',
+  'longniuniu_v3',
 ] as const;
+
+const ALIBABA_COSYVOICE_V3_PLUS_VOICES = ['longanyang', 'longanhuan'] as const;
 
 const ELEVENLABS_TTS_VOICES = [
   'George',
@@ -134,8 +136,8 @@ export const TTS_VOICE_PRESETS: Readonly<Record<string, readonly string[]>> = {
   'minimax/speech-02-hd': MINIMAX_TTS_VOICES,
   'minimax/speech-2.8-hd': MINIMAX_TTS_VOICES,
   'minimax/speech-2.8-turbo': MINIMAX_TTS_VOICES,
-  'alibaba/cosyvoice-v3-flash': ALIBABA_COSYVOICE_V3_VOICES,
-  'alibaba/cosyvoice-v3-plus': ALIBABA_COSYVOICE_V3_VOICES,
+  'alibaba/cosyvoice-v3-flash': ALIBABA_COSYVOICE_V3_FLASH_VOICES,
+  'alibaba/cosyvoice-v3-plus': ALIBABA_COSYVOICE_V3_PLUS_VOICES,
   'qwen/qwen3-tts-flash': ['Cherry', 'Serena', 'Ethan', 'Chelsie', 'Momo'],
   'qwen/qwen3-tts': [
     'Serena',

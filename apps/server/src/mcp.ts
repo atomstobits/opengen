@@ -13,6 +13,7 @@ import {
   mcpAcceptsJson,
   normalizeMcpAcceptHeader,
   type GenerateInput,
+  type GenerationIssue,
   type Job,
   type OperationId,
 } from '@media-router/contracts';
@@ -1174,10 +1175,62 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
         });
         if (!parsed.success) {
+          const isGenerationOperation =
+            operationId === 'pricing.estimate' || operationId === 'media.generate';
+          if (
+            isGenerationOperation &&
+            parsed.error.issues.every((item) => item.path[0] === 'input')
+          ) {
+            const issues: GenerationIssue[] = parsed.error.issues.flatMap<GenerationIssue>(
+              (item) => {
+                const customIssue =
+                  item.code === 'custom' &&
+                  'params' in item &&
+                  item.params &&
+                  typeof item.params === 'object' &&
+                  'generationIssue' in item.params
+                    ? (item.params.generationIssue as GenerationIssue | undefined)
+                    : undefined;
+                if (customIssue) return [customIssue];
+                const strippedPath = item.path.slice(1).map(String);
+                if (
+                  item.code === 'unrecognized_keys' &&
+                  'keys' in item &&
+                  Array.isArray(item.keys)
+                ) {
+                  return item.keys.map((key) => ({
+                    code: 'unsupported_argument' as const,
+                    field: [...strippedPath, String(key)].join('.'),
+                    message: 'Unknown argument is not part of the canonical schema.',
+                  }));
+                }
+                return [
+                  {
+                    code: 'invalid_value' as const,
+                    field: strippedPath.join('.') || 'arguments',
+                    message: item.message,
+                  },
+                ];
+              },
+            );
+            return {
+              ...result({
+                error: {
+                  code: 'invalid_generation',
+                  message: issues.map((item) => `${item.field}: ${item.message}`).join('; '),
+                  issues,
+                },
+              }),
+              isError: true,
+            };
+          }
           const issue = parsed.error.issues[0];
-          const path = issue?.path?.length ? issue.path.join('.') : 'arguments';
+          const rawPath = issue?.path ?? [];
+          const displayPath = rawPath[0] === 'input' ? rawPath.slice(1) : rawPath;
+          const path = displayPath.length ? displayPath.join('.') : 'arguments';
+          const detail = (issue?.message ?? 'validation failed').replace(/\.$/, '');
           return invalidArgsError(
-            `Invalid arguments for operation "${operationId}" at ${path}: ${issue?.message ?? 'validation failed'}.`,
+            `Invalid arguments for operation "${operationId}" at ${path}: ${detail}.`,
           );
         }
         const args = parsed.data;

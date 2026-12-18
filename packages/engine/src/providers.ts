@@ -1,6 +1,7 @@
 import type { CaptureProviderOutputs } from './adapter-output.js';
 import { createAlibabaAdapter, type ProviderAdapter } from './adapters.js';
 import type { PublicResolver } from './public-network.js';
+import type { PublicWebSocketConnector } from './public-websocket.js';
 import { createBytePlusAdapter } from './byteplus.js';
 import {
   byteplusVoiceApiKey,
@@ -8,7 +9,11 @@ import {
   isBytePlusTtsModel,
 } from './byteplus-tts.js';
 import { createBytePlusAudioAdapter, isBytePlusAudioModel } from './byteplus-audio.js';
-import { createAlibabaTtsAdapter, isAlibabaTtsModel } from './alibaba-tts.js';
+import {
+  alibabaCosyVoiceWebSocketUrl,
+  createAlibabaTtsAdapter,
+  isAlibabaTtsModel,
+} from './alibaba-tts.js';
 import { createMiniMaxTtsAdapter, isMiniMaxTtsModel } from './minimax-tts.js';
 import {
   createFalAdapter,
@@ -42,6 +47,7 @@ import { createAtlasCloudAdapter } from './atlascloud.js';
 import { createMetaAdapter, isMetaVideoModel } from './meta.js';
 
 export {
+  alibabaCosyVoiceWebSocketUrl,
   createAlibabaTtsAdapter,
   isAlibabaTtsModel,
   byteplusVoiceApiKey,
@@ -83,7 +89,10 @@ export function createAlibabaMediaAdapter(
   options: {
     env?: NodeJS.ProcessEnv;
     fetch?: typeof fetch;
+    connectWebSocket?: PublicWebSocketConnector;
     resolve?: PublicResolver;
+    storeOutput?: StoreProviderOutput;
+    captureOutputs?: CaptureProviderOutputs;
     voiceEnrollmentDeadlineMs?: number;
     voiceEnrollmentPollIntervalMs?: number;
     now?: () => number;
@@ -202,6 +211,7 @@ export function createDefaultAdapters(
   options: {
     env?: NodeJS.ProcessEnv;
     fetch?: typeof fetch;
+    connectWebSocket?: PublicWebSocketConnector;
     resolve?: PublicResolver;
     storeOutput?: StoreProviderImage;
     captureOutputs?: CaptureProviderOutputs;

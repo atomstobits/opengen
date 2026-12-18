@@ -1102,7 +1102,7 @@ describe('M1: /api/generations query forwarding, same-model comparison, aspectRa
             aspectRatio,
           }),
         ),
-      ).toMatch(/Unsupported exact Seedream dimensions/i);
+      ).toBeNull();
       expect(
         byteplus.preflight!(
           adapterContext('bytedance/seedream-5.0-pro', 'byteplus', 'text-to-image', {
@@ -1111,8 +1111,31 @@ describe('M1: /api/generations query forwarding, same-model comparison, aspectRa
             aspectRatio,
           }),
         ),
-      ).toMatch(/Unsupported exact Seedream dimensions/i);
+      ).toBeNull();
     }
+
+    // Seedream 5.0 Pro image-edit aspectRatio="source" stays supported on Replicate while fal/BytePlus reject it
+    const sourceEditInput = {
+      prompt: 'Studio portrait',
+      resolution: '1K',
+      aspectRatio: 'source',
+      references: [{ type: 'image' as const, asset: { url: 'https://assets.example.com/in.png' } }],
+    };
+    expect(
+      replicate.preflight!(
+        adapterContext('bytedance/seedream-5.0-pro', 'replicate', 'image-edit', sourceEditInput),
+      ),
+    ).toBeNull();
+    expect(
+      fal.preflight!(
+        adapterContext('bytedance/seedream-5.0-pro', 'fal', 'image-edit', sourceEditInput),
+      ),
+    ).toMatch(/Unsupported exact Seedream dimensions/i);
+    expect(
+      byteplus.preflight!(
+        adapterContext('bytedance/seedream-5.0-pro', 'byteplus', 'image-edit', sourceEditInput),
+      ),
+    ).toMatch(/Unsupported exact Seedream dimensions/i);
 
     for (const [modelId, aspectRatio] of [
       ['bfl/flux-3-image', '9:21'],

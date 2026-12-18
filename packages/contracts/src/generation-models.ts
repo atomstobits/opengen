@@ -1084,10 +1084,10 @@ image('bytedance/seedream-5.5', {
   maxReferences: 14,
   countMaximum: 6,
   extra: ['background', 'watermark'],
-  aspectRatios: ['auto', '1:1', '4:3', '3:4', '16:9', '9:16'],
+  aspectRatios: ['auto', '21:9', '16:9', '4:3', '3:2', '1:1', '2:3', '3:4', '9:16'],
   promptMax: 4000,
   notices: [
-    'Native BytePlus synchronous generation returns one image and accepts up to 14 edit references; fal v5.5 accepts up to 10 edit references and 1–6 outputs.',
+    'Named resolution tiers are 1K, 1.5K, and 2K (custom pixel size up to 8,294,400 px is also accepted on BytePlus and fal). Native BytePlus synchronous generation returns one image and accepts up to 14 edit references; fal v5.5 accepts up to 10 edit references and 1–6 outputs.',
   ],
 });
 image('bytedance/seedream-5.0-pro', {
@@ -1383,6 +1383,10 @@ defs['alibaba/cosyvoice-v3-flash'] = {
   sources: [
     source('https://www.alibabacloud.com/help/en/model-studio/cosyvoice-v3-flash', '2026-12-09'),
     source(
+      'https://www.alibabacloud.com/help/en/model-studio/cosyvoice-websocket-api',
+      '2026-12-18',
+    ),
+    source(
       'https://www.alibabacloud.com/help/en/model-studio/cosyvoice-tts-http-api',
       '2026-12-09',
     ),
@@ -1392,7 +1396,7 @@ defs['alibaba/cosyvoice-v3-flash'] = {
     ),
   ],
   notices: [
-    'Documented Alibaba Cloud Model Studio CosyVoice-v3-Flash HTTP TTS schema across Singapore International ($0.013 / 1k chars) and China Beijing ($0.014335 / 1k chars). Supports optional single-clip reference audio voice cloning via free ephemeral Model Studio voice-enrollment (mutually exclusive with voice). Live execution and settled billing remain unverified.',
+    'Documented Alibaba Cloud Model Studio CosyVoice-v3-Flash TTS schema across Singapore International WebSocket ($0.013 / 1k chars) and China Beijing HTTP ($0.014335 / 1k chars). Supports optional single-clip reference audio voice cloning via free ephemeral Model Studio voice-enrollment (mutually exclusive with voice). Live execution and settled billing remain unverified.',
   ],
 };
 
@@ -1412,6 +1416,10 @@ defs['alibaba/cosyvoice-v3-plus'] = {
   sources: [
     source('https://www.alibabacloud.com/help/en/model-studio/cosyvoice-v3-plus', '2026-12-09'),
     source(
+      'https://www.alibabacloud.com/help/en/model-studio/cosyvoice-websocket-api',
+      '2026-12-18',
+    ),
+    source(
       'https://www.alibabacloud.com/help/en/model-studio/cosyvoice-tts-http-api',
       '2026-12-09',
     ),
@@ -1421,7 +1429,7 @@ defs['alibaba/cosyvoice-v3-plus'] = {
     ),
   ],
   notices: [
-    'Documented Alibaba Cloud Model Studio CosyVoice-v3-Plus HTTP TTS schema across Singapore International ($0.026 / 1k chars) and China Beijing ($0.028671 / 1k chars rounded upward). Supports optional single-clip reference audio voice cloning via free ephemeral Model Studio voice-enrollment (mutually exclusive with voice). Live execution and settled billing remain unverified.',
+    'Documented Alibaba Cloud Model Studio CosyVoice-v3-Plus TTS schema across Singapore International WebSocket ($0.026 / 1k chars) and China Beijing HTTP ($0.028671 / 1k chars rounded upward). System voices for cosyvoice-v3-plus are longanyang and longanhuan; also supports optional single-clip reference audio voice cloning via free ephemeral Model Studio voice-enrollment (mutually exclusive with voice). Live execution and settled billing remain unverified.',
   ],
 };
 

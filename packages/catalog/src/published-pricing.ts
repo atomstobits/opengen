@@ -531,10 +531,10 @@ const published: Record<string, PublishedPricing> = {
     ),
   ),
   'byteplus-modelark-ap-southeast-1|bytedance/seedream-5.5': regionalTariff(
-    'Output image: $0.02 at 1K / 1.5K (≤2,601,123 px); $0.035 at 2K (≤4,624,220 px); $0.079 at 4K (≤8,294,400 px). Image editing adds $0.008 per input image.',
+    'Output image: $0.02 at 1K / 1.5K (≤2,601,123 px); $0.035 at 2K (≤4,624,220 px); $0.079 for custom pixel size above 2K up to 8,294,400 px (named resolution tiers: 1K, 1.5K, 2K). Image editing adds $0.008 per input image.',
     byteplusPricingDocs,
     [
-      'Text-to-image has a complete single-output estimate across 1K–2K (ModelArk also lists a 4K pixel tier above 2048²×1.05² up to 2880² at $0.079); image editing adds $0.008 per input image.',
+      'Text-to-image has a complete single-output estimate across named 1K–2K resolution tiers and custom pixel sizes up to 8,294,400 px (2880², $0.079); image editing adds $0.008 per input image.',
       'Singapore API endpoint; processing and storage residency commitments remain unqualified.',
     ],
     pricingAuditDate,
@@ -1262,10 +1262,10 @@ const published: Record<string, PublishedPricing> = {
     'gpt-image-2.6',
   ),
   'fal-undisclosed|bytedance/seedream-5.5': tariff(
-    'Output image: $0.03 at 1K / 1.5K (≤2,601,123 px); $0.0525 at 2K (≤4,624,220 px); $0.1185 at 4K custom (≤8,294,400 px). Editing adds $0.012 per input image per output.',
+    'Output image: $0.03 at 1K / 1.5K (≤2,601,123 px); $0.0525 at 2K (≤4,624,220 px); $0.1185 for custom pixel size above 2K up to 8,294,400 px (named resolution tiers: 1K, 1.5K, 2K). Editing adds $0.012 per input image per output.',
     'https://fal.ai/models/bytedance/seedream/v5.5/text-to-image',
     [
-      'Text-to-image uses fixed output-tier list estimates ($0.03 up to 2,601,123 px, $0.0525 up to 4,624,220 px, $0.1185 up to 8,294,400 px); image editing includes $0.012 per input image per generated output in bounded managed quotes.',
+      'Text-to-image uses fixed output-tier list estimates across named 1K–2K resolution tiers ($0.03 up to 2,601,123 px, $0.0525 up to 4,624,220 px) and custom pixel size up to 8,294,400 px ($0.1185); image editing includes $0.012 per input image per generated output in bounded managed quotes.',
     ],
     pricingAuditDate,
     outputRates(

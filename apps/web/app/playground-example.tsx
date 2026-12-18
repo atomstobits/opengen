@@ -1318,11 +1318,11 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
     },
     'alibaba/cosyvoice-v3-plus:text-to-speech': {
       title: 'High-expressiveness brand storytelling',
-      settings: 'MP3 · Voice: longxiaochun_v3 · Speed 1.0× · Documented route',
+      settings: 'MP3 · Voice: longanhuan · Speed 1.0× · Documented route',
       input: {
         prompt:
           'Crafted for studio-grade narration and expressive prosody across English and Mandarin scripts.',
-        voice: 'longxiaochun_v3',
+        voice: 'longanhuan',
         speed: 1,
         outputFormat: 'mp3',
       },

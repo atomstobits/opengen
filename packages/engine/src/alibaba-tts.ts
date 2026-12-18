@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { GenerationArguments } from '@media-router/contracts';
 import {
   adapterInputIssue,
@@ -13,10 +14,16 @@ import {
   type ProviderAdapter,
   type SubmissionRejectedOptions,
 } from './adapters.js';
+import { persistInlineOutput, type CaptureProviderOutputs } from './adapter-output.js';
+import type { StoreProviderOutput } from './openai.js';
+import { detectedMediaType } from './output.js';
 import { providerJson, providerObject, submitProviderJson } from './provider-http.js';
 import {
+  classifyHttpRejection,
   classifyProviderErrorBody,
+  configurationRejected,
   credentialsRejected,
+  hasNonZeroUsage,
   preflightRejected,
   readBoundedErrorBody,
 } from './failure-classification.js';
@@ -25,6 +32,12 @@ import {
   PublicTargetRejectedError,
   type PublicResolver,
 } from './public-network.js';
+import {
+  createPublicPinnedWebSocket,
+  WebSocketHandshakeError,
+  type PublicWebSocketConnection,
+  type PublicWebSocketConnector,
+} from './public-websocket.js';
 
 const COSYVOICE_MODELS = new Set(['cosyvoice-v3-flash', 'cosyvoice-v3-plus']);
 const QWEN_TTS_MODEL = 'qwen3-tts-flash';
@@ -33,6 +46,31 @@ const ALIBABA_OSS_HOST = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.oss-[a-z0-9-]+\
 const DEFAULT_VOICE_ENROLLMENT_DEADLINE_MS = 45_000;
 const DEFAULT_VOICE_ENROLLMENT_POLL_MS = 1_000;
 const VOICE_ENROLLMENT_PREFIX = 'ogtmp';
+const MAX_WS_AUDIO_BYTES = 32_000_000;
+const SAFE_REQUEST_REF = /^[^\s\u0000-\u001f]{1,180}$/;
+
+/**
+ * Alibaba Model Studio only exposes CosyVoice over the non-real-time HTTP endpoint in Beijing
+ * (`cn-beijing`). Singapore (`ap-southeast-1`) serves CosyVoice v3 over the WebSocket inference
+ * endpoint (`wss://{host}/api-ws/v1/inference`).
+ */
+function usesCosyVoiceWebSocket(upstreamModelId: string, endpointRegion: string): boolean {
+  return COSYVOICE_MODELS.has(upstreamModelId) && endpointRegion === 'ap-southeast-1';
+}
+
+export function alibabaCosyVoiceWebSocketUrl(endpoint: string): string {
+  const url = new URL(endpoint);
+  url.protocol = 'wss:';
+  const trimmedPath = url.pathname.replace(/\/+$/, '');
+  if (trimmedPath === '' || trimmedPath === '/api/v1') {
+    url.pathname = '/api-ws/v1/inference';
+  } else if (trimmedPath.endsWith('/api/v1')) {
+    url.pathname = `${trimmedPath.slice(0, -'/api/v1'.length)}/api-ws/v1/inference`;
+  } else {
+    url.pathname = `${trimmedPath}/api-ws/v1/inference`;
+  }
+  return url.toString();
+}
 
 function normalizeAlibabaAudioUrl(raw: string): string | null {
   let parsed: URL;
@@ -198,7 +236,10 @@ async function deleteEnrolledVoice(
 export interface AlibabaTtsAdapterOptions {
   env?: NodeJS.ProcessEnv;
   fetch?: typeof fetch;
+  connectWebSocket?: PublicWebSocketConnector;
   resolve?: PublicResolver;
+  storeOutput?: StoreProviderOutput;
+  captureOutputs?: CaptureProviderOutputs;
   voiceEnrollmentDeadlineMs?: number;
   voiceEnrollmentPollIntervalMs?: number;
   now?: () => number;
@@ -208,6 +249,8 @@ export interface AlibabaTtsAdapterOptions {
 export function createAlibabaTtsAdapter(options: AlibabaTtsAdapterOptions = {}): ProviderAdapter {
   const env = options.env ?? process.env;
   const request = options.fetch ?? createPublicPinnedFetch({ resolve: options.resolve });
+  const connectWebSocket =
+    options.connectWebSocket ?? createPublicPinnedWebSocket({ resolve: options.resolve });
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? defaultSleep;
   const enrollmentDeadlineMs =
@@ -273,7 +316,9 @@ export function createAlibabaTtsAdapter(options: AlibabaTtsAdapterOptions = {}):
       deployment.providerId === 'alibaba' &&
       SUPPORTED_REGIONS.has(deployment.endpointRegion) &&
       isAlibabaTtsModel(route.upstreamModelId) &&
-      alibabaCredentials(deployment, env) !== null,
+      alibabaCredentials(deployment, env) !== null &&
+      (!usesCosyVoiceWebSocket(route.upstreamModelId, deployment.endpointRegion) ||
+        Boolean(options.captureOutputs || options.storeOutput)),
     async submit(context) {
       const issue = preflight(context);
       if (issue) throw preflightRejected(issue);
@@ -286,9 +331,18 @@ export function createAlibabaTtsAdapter(options: AlibabaTtsAdapterOptions = {}):
       const { route, input } = context;
       const args = input.input;
       const isQwen = route.upstreamModelId === QWEN_TTS_MODEL;
+      const useWebSocket = usesCosyVoiceWebSocket(
+        route.upstreamModelId,
+        context.deployment.endpointRegion,
+      );
+      if (useWebSocket && !(options.captureOutputs || options.storeOutput)) {
+        throw configurationRejected(
+          'Configure a private output store for Alibaba Model Studio CosyVoice Singapore synthesis.',
+        );
+      }
       const audioRefs = isQwen ? [] : referenceUrls(input, 'audio');
       const format = isQwen ? 'wav' : (args.outputFormat ?? 'mp3');
-      const mediaType = format === 'wav' ? 'audio/wav' : 'audio/mpeg';
+      const mediaType: 'audio/wav' | 'audio/mpeg' = format === 'wav' ? 'audio/wav' : 'audio/mpeg';
       const url = isQwen
         ? `${creds.endpoint}/services/aigc/multimodal-generation/generation`
         : `${creds.endpoint}/services/audio/tts/SpeechSynthesizer`;
@@ -453,6 +507,305 @@ export function createAlibabaTtsAdapter(options: AlibabaTtsAdapterOptions = {}):
         );
       }
 
+      const buildUsageSettlement = (reportedChars: unknown, rawReference: unknown) => {
+        const rate = route.rates.find((r) => r.unit === 'character-1k');
+        const hasValidUsage =
+          typeof reportedChars === 'number' &&
+          Number.isSafeInteger(reportedChars) &&
+          reportedChars > 0 &&
+          rate !== undefined;
+        const computedMicros = hasValidUsage
+          ? (BigInt(reportedChars) * BigInt(rate.usdMicros) + 999n) / 1000n
+          : null;
+        const billedCostMicros =
+          computedMicros !== null && computedMicros <= BigInt(Number.MAX_SAFE_INTEGER)
+            ? Number(computedMicros)
+            : null;
+        const referenceId =
+          typeof rawReference === 'string' && SAFE_REQUEST_REF.test(rawReference)
+            ? rawReference
+            : null;
+        const costEvidence =
+          context.costEvidenceScope && billedCostMicros !== null && hasValidUsage
+            ? {
+                workspaceId: context.costEvidenceScope.workspaceId,
+                jobId: context.costEvidenceScope.jobId,
+                routeId: context.costEvidenceScope.routeId,
+                credentialIdentity: context.costEvidenceScope.credentialIdentity,
+                evidence: {
+                  attemptId: context.costEvidenceScope.attemptId,
+                  providerId: context.costEvidenceScope.providerId,
+                  deploymentId: context.costEvidenceScope.deploymentId,
+                  upstreamReference: context.costEvidenceScope.upstreamReference,
+                  reference: `alibaba-tts:${referenceId ?? context.costEvidenceScope.attemptId}`,
+                  basis: 'qualified-actual-usage' as const,
+                  complete: true,
+                  currency: 'USD' as const,
+                  tariffId: route.id,
+                  tariffVersion: 'catalog-character-1k',
+                  qualifiedAccountReference: context.costEvidenceScope.credentialIdentity,
+                  lines: [
+                    {
+                      quantity: reportedChars,
+                      unitRateMicros: rate.usdMicros,
+                      ratePerUnits: 1000,
+                    },
+                  ],
+                },
+              }
+            : undefined;
+        return { billedCostMicros, costEvidence };
+      };
+
+      const cleanupUnpersistedVoice = async () => {
+        if (enrolledVoiceId && !persistedVoiceId) {
+          await deleteEnrolledVoice(request, creds.endpoint, creds.apiKey, enrolledVoiceId);
+        }
+      };
+
+      if (useWebSocket) {
+        const wsUrl = alibabaCosyVoiceWebSocketUrl(creds.endpoint);
+        const taskId = randomUUID();
+        let ws: PublicWebSocketConnection;
+        try {
+          ws = await connectWebSocket(
+            wsUrl,
+            { Authorization: `Bearer ${creds.apiKey}` },
+            { timeoutMs: 90_000, maxMessageBytes: MAX_WS_AUDIO_BYTES },
+          );
+        } catch (error) {
+          if (error instanceof PublicTargetRejectedError) {
+            await reclaimOnReject(error.message, {
+              failureCategory: 'invalid',
+              verifiedZeroBill: true,
+            });
+          }
+          if (
+            error instanceof WebSocketHandshakeError &&
+            error.status >= 400 &&
+            error.status < 500 &&
+            error.status !== 408
+          ) {
+            const rejected = classifyHttpRejection(
+              'Alibaba Model Studio',
+              error.status,
+              error.body,
+            );
+            await reclaimOnReject(rejected.message, {
+              failureCategory: rejected.failureCategory,
+              providerCode: rejected.providerCode,
+              field: rejected.field,
+              verifiedZeroBill: rejected.verifiedZeroBill,
+            });
+          }
+          await cleanupUnpersistedVoice();
+          throw new SubmissionUnknown(
+            'Alibaba Model Studio submission acceptance could not be confirmed.',
+          );
+        }
+
+        const audioChunks: Buffer[] = [];
+        let receivedBytes = 0;
+        let reportedChars: number | null = null;
+        let taskUuid: string | null = null;
+        let textSent = false;
+        let taskFinished = false;
+        let failedEvent: {
+          header: Record<string, unknown>;
+          payload: Record<string, unknown>;
+        } | null = null;
+
+        try {
+          ws.sendText(
+            JSON.stringify({
+              header: {
+                action: 'run-task',
+                task_id: taskId,
+                streaming: 'duplex',
+              },
+              payload: {
+                task_group: 'audio',
+                task: 'tts',
+                function: 'SpeechSynthesizer',
+                model: route.upstreamModelId,
+                parameters: {
+                  text_type: 'PlainText',
+                  voice: enrolledVoiceId ?? args.voice ?? 'longanyang',
+                  format,
+                  sample_rate: 24_000,
+                  ...(args.speed !== undefined ? { rate: args.speed } : {}),
+                  ...(args.seed !== undefined ? { seed: args.seed } : {}),
+                },
+                input: {},
+              },
+            }),
+          );
+
+          for await (const message of ws.messages()) {
+            if (message.type === 'binary') {
+              receivedBytes += message.data.byteLength;
+              if (receivedBytes > MAX_WS_AUDIO_BYTES) {
+                throw new SubmissionUnknown(
+                  'Alibaba Model Studio audio stream exceeded the supported limit.',
+                );
+              }
+              audioChunks.push(message.data);
+              continue;
+            }
+
+            let parsed: Record<string, unknown>;
+            try {
+              parsed = providerObject(JSON.parse(message.data));
+            } catch {
+              throw new SubmissionUnknown(
+                'Alibaba Model Studio returned an unreadable audio stream event. Billing requires reconciliation.',
+              );
+            }
+            const header = providerObject(parsed.header);
+            const payload = providerObject(parsed.payload);
+            const eventTaskId = typeof header.task_id === 'string' ? header.task_id : null;
+            if (eventTaskId !== null && eventTaskId !== taskId) {
+              continue;
+            }
+            const event = typeof header.event === 'string' ? header.event : '';
+            if (event === 'task-started') {
+              if (typeof header.task_uuid === 'string' && SAFE_REQUEST_REF.test(header.task_uuid)) {
+                taskUuid = header.task_uuid;
+              }
+              if (!textSent) {
+                textSent = true;
+                ws.sendText(
+                  JSON.stringify({
+                    header: {
+                      action: 'continue-task',
+                      task_id: taskId,
+                      streaming: 'duplex',
+                    },
+                    payload: {
+                      input: {
+                        text: args.prompt,
+                      },
+                    },
+                  }),
+                );
+                ws.sendText(
+                  JSON.stringify({
+                    header: {
+                      action: 'finish-task',
+                      task_id: taskId,
+                      streaming: 'duplex',
+                    },
+                    payload: {
+                      input: {},
+                    },
+                  }),
+                );
+              }
+            } else if (event === 'result-generated') {
+              const chars = providerObject(payload.usage).characters;
+              if (typeof chars === 'number' && Number.isSafeInteger(chars) && chars > 0) {
+                reportedChars = chars;
+              }
+            } else if (event === 'task-finished') {
+              if (typeof header.task_uuid === 'string' && SAFE_REQUEST_REF.test(header.task_uuid)) {
+                taskUuid = header.task_uuid;
+              }
+              const chars = providerObject(payload.usage).characters;
+              if (typeof chars === 'number' && Number.isSafeInteger(chars) && chars > 0) {
+                reportedChars = chars;
+              }
+              taskFinished = true;
+              ws.close();
+              break;
+            } else if (event === 'task-failed') {
+              failedEvent = { header, payload };
+              ws.close();
+              break;
+            }
+          }
+        } catch (error) {
+          ws.close();
+          await cleanupUnpersistedVoice();
+          if (error instanceof SubmissionUnknown) throw error;
+          throw new SubmissionUnknown(
+            'Alibaba Model Studio audio stream was interrupted. Billing requires reconciliation.',
+          );
+        } finally {
+          ws.close();
+        }
+
+        if (failedEvent) {
+          const { header, payload } = failedEvent;
+          const failureUsage = providerObject(payload.usage);
+          const errorBody: Record<string, unknown> = {
+            ...(typeof header.error_code === 'string' && header.error_code.trim()
+              ? { code: header.error_code.trim() }
+              : {}),
+            ...(typeof header.error_message === 'string' && header.error_message.trim()
+              ? { message: header.error_message.trim() }
+              : {}),
+            ...(Object.keys(failureUsage).length > 0 ? { usage: failureUsage } : {}),
+          };
+          const classified = classifyProviderErrorBody(errorBody);
+          const hasUsage =
+            hasNonZeroUsage(failureUsage, ['characters']) ||
+            (reportedChars !== null && reportedChars > 0);
+          const confirmedZeroBill =
+            receivedBytes === 0 && classified.failureCategory !== 'unknown' && !hasUsage;
+          await cleanupUnpersistedVoice();
+          return {
+            ...(enrolledVoiceId && persistedVoiceId ? { providerAssetIds: [enrolledVoiceId] } : {}),
+            immediateResult: {
+              status: 'failed',
+              failureCategory: classified.failureCategory,
+              structuredError: classified.structuredError,
+              error: classified.error,
+              billedCostMicros: confirmedZeroBill ? 0 : null,
+              ...(confirmedZeroBill ? { verifiedZeroBill: true } : {}),
+            },
+          };
+        }
+
+        if (!taskFinished || audioChunks.length === 0 || receivedBytes === 0) {
+          await cleanupUnpersistedVoice();
+          throw new SubmissionUnknown(
+            'Alibaba Model Studio returned an incomplete audio stream. Billing requires reconciliation.',
+          );
+        }
+        const bytes = Buffer.concat(audioChunks, receivedBytes);
+        if (detectedMediaType(bytes) !== mediaType) {
+          await cleanupUnpersistedVoice();
+          throw new SubmissionUnknown(
+            `Generated audio did not match the requested ${format.toUpperCase()} format.`,
+          );
+        }
+        const { billedCostMicros, costEvidence } = buildUsageSettlement(
+          reportedChars,
+          taskUuid ?? taskId,
+        );
+        let persisted: Awaited<ReturnType<typeof persistInlineOutput>>;
+        try {
+          persisted = await persistInlineOutput(
+            options,
+            context,
+            bytes,
+            mediaType,
+            billedCostMicros,
+          );
+        } catch (error) {
+          await cleanupUnpersistedVoice();
+          throw error;
+        }
+        await cleanupUnpersistedVoice();
+        return {
+          ...(enrolledVoiceId && persistedVoiceId ? { providerAssetIds: [enrolledVoiceId] } : {}),
+          immediateResult: {
+            ...persisted,
+            ...(costEvidence ? { costEvidence } : {}),
+          },
+        };
+      }
+
       const payload = isQwen
         ? {
             model: QWEN_TTS_MODEL,
@@ -492,16 +845,12 @@ export function createAlibabaTtsAdapter(options: AlibabaTtsAdapterOptions = {}):
             verifiedZeroBill: error.verifiedZeroBill,
           });
         }
-        if (enrolledVoiceId && !persistedVoiceId) {
-          await deleteEnrolledVoice(request, creds.endpoint, creds.apiKey, enrolledVoiceId);
-        }
+        await cleanupUnpersistedVoice();
         throw error;
       }
 
       if (typeof body.code === 'string' && body.code.length > 0) {
-        if (enrolledVoiceId && !persistedVoiceId) {
-          await deleteEnrolledVoice(request, creds.endpoint, creds.apiKey, enrolledVoiceId);
-        }
+        await cleanupUnpersistedVoice();
         return {
           ...(enrolledVoiceId && persistedVoiceId ? { providerAssetIds: [enrolledVoiceId] } : {}),
           immediateResult: classifyAlibabaTaskFailure(providerObject(body.output), body),
@@ -518,66 +867,19 @@ export function createAlibabaTtsAdapter(options: AlibabaTtsAdapterOptions = {}):
             : null;
       const audioUrl = rawAudioUrl ? normalizeAlibabaAudioUrl(rawAudioUrl) : null;
       if (!audioUrl) {
-        if (enrolledVoiceId && !persistedVoiceId) {
-          await deleteEnrolledVoice(request, creds.endpoint, creds.apiKey, enrolledVoiceId);
-        }
+        await cleanupUnpersistedVoice();
         throw new SubmissionUnknown(
           'Alibaba Model Studio did not return a usable HTTPS audio URL. Billing requires reconciliation.',
         );
       }
 
       const usage = providerObject(body.usage);
-      const reportedChars = usage.characters;
-      const rate = route.rates.find((r) => r.unit === 'character-1k');
-      const hasValidUsage =
-        typeof reportedChars === 'number' &&
-        Number.isSafeInteger(reportedChars) &&
-        reportedChars > 0 &&
-        rate !== undefined;
-      const computedMicros = hasValidUsage
-        ? (BigInt(reportedChars) * BigInt(rate.usdMicros) + 999n) / 1000n
-        : null;
-      const billedCostMicros =
-        computedMicros !== null && computedMicros <= BigInt(Number.MAX_SAFE_INTEGER)
-          ? Number(computedMicros)
-          : null;
-      const requestId =
-        typeof body.request_id === 'string' && /^[^\s\u0000-\u001f]{1,180}$/.test(body.request_id)
-          ? body.request_id
-          : null;
-      const costEvidence =
-        context.costEvidenceScope && billedCostMicros !== null && hasValidUsage
-          ? {
-              workspaceId: context.costEvidenceScope.workspaceId,
-              jobId: context.costEvidenceScope.jobId,
-              routeId: context.costEvidenceScope.routeId,
-              credentialIdentity: context.costEvidenceScope.credentialIdentity,
-              evidence: {
-                attemptId: context.costEvidenceScope.attemptId,
-                providerId: context.costEvidenceScope.providerId,
-                deploymentId: context.costEvidenceScope.deploymentId,
-                upstreamReference: context.costEvidenceScope.upstreamReference,
-                reference: `alibaba-tts:${requestId ?? context.costEvidenceScope.attemptId}`,
-                basis: 'qualified-actual-usage' as const,
-                complete: true,
-                currency: 'USD' as const,
-                tariffId: route.id,
-                tariffVersion: 'catalog-character-1k',
-                qualifiedAccountReference: context.costEvidenceScope.credentialIdentity,
-                lines: [
-                  {
-                    quantity: reportedChars,
-                    unitRateMicros: rate.usdMicros,
-                    ratePerUnits: 1000,
-                  },
-                ],
-              },
-            }
-          : undefined;
+      const { billedCostMicros, costEvidence } = buildUsageSettlement(
+        usage.characters,
+        body.request_id,
+      );
 
-      if (enrolledVoiceId && !persistedVoiceId) {
-        await deleteEnrolledVoice(request, creds.endpoint, creds.apiKey, enrolledVoiceId);
-      }
+      await cleanupUnpersistedVoice();
 
       return {
         ...(enrolledVoiceId && persistedVoiceId ? { providerAssetIds: [enrolledVoiceId] } : {}),
