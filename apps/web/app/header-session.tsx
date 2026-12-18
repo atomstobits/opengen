@@ -56,25 +56,7 @@ export function notifyPlaygroundLocationChanged(): void {
   window.dispatchEvent(new CustomEvent(playgroundLocationEvent));
 }
 
-const standardUsdFormatter = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-
-/**
- * Formats workspace credit to at most 2 decimal places (e.g. $109.17, $94.26, $0.00),
- * using '<$0.01' / '>-$0.01' for non-zero balances smaller than one cent so tiny
- * positive credit never rounds down to $0.00.
- */
-export function formatRemainingUsd(micros: number | null | undefined): string {
-  if (micros == null || !Number.isSafeInteger(micros)) return '—';
-  if (micros === 0) return '$0.00';
-  const abs = Math.abs(micros);
-  if (abs >= 10_000) return standardUsdFormatter.format(micros / 1_000_000);
-  return micros > 0 ? '<$0.01' : '>-$0.01';
-}
+export { formatUsdCents as formatRemainingUsd } from './format-usd';
 
 const sessionIdentity = (session: BrowserSession | null) =>
   session &&
