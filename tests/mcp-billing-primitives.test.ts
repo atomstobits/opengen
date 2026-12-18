@@ -359,7 +359,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
           ).statusCode,
         ).toBe(403);
         expect(
-          (await app.inject({ method: 'GET', url: '/v1/providers', headers: cookieHeader }))
+          (await app.inject({ method: 'GET', url: '/v1/connections', headers: cookieHeader }))
             .statusCode,
         ).toBe(403);
         expect(
