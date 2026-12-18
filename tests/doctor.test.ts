@@ -211,6 +211,7 @@ describe('authenticated read-only installation diagnosis', () => {
       expect(missing.statusCode).toBe(404);
       expect(missing.json().error.code).toBe('submission_not_found');
       expect(missing.json().error.message).toContain('Acceptance remains unknown');
+      expect(missing.json().error.message).toContain('there is no job to poll');
     } finally {
       await app.close();
       await other.close();
