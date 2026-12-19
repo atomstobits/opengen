@@ -24,13 +24,13 @@ import {
   registerJobOutputAsOwnedAsset,
   type QuickChainAction,
 } from './playground-reuse';
+import { formatUsdPrice } from './format-usd';
 import { formatDeploymentLabel, formatRouteLabel } from './route-identity';
 import { OutputCredentials } from './ui';
 import baseStyles from './private-playground.module.css';
 import studioStyles from './playground-result.module.css';
 
-const money = (micros: number) =>
-  `$${(micros / 1_000_000).toLocaleString('en-US', { maximumFractionDigits: 6, minimumFractionDigits: 2 })}`;
+const money = (micros: number) => formatUsdPrice(micros);
 
 export type StatusTimelineStep = {
   id: 'queued' | 'provider-accepted' | 'rendering' | 'delivering';

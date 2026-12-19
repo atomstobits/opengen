@@ -29,7 +29,7 @@ test('company pages expose every owned variant through its canonical series', as
   await expect(seedance25Card.getByTestId('card-price')).toHaveText(/From\s*≈\$0\.07\s*\/ sec/);
   await expect(seedance25Card.getByTestId('card-savings')).toHaveText('Up to 53% off');
   const seedream5ProCard = page.locator('[data-series-id="bytedance/seedream-5.0-pro"]');
-  await expect(seedream5ProCard.getByTestId('card-price')).toHaveText(/From\s*\$0\.036\s*\/ image/);
+  await expect(seedream5ProCard.getByTestId('card-price')).toHaveText(/From\s*\$0\.04\s*\/ image/);
   await expect(seedream5ProCard.getByTestId('card-savings')).toHaveText('Up to 47% off');
   const seedance10Card = page.locator('[data-series-id="bytedance/seedance-1.0"]');
   await expect(seedance10Card.getByTestId('card-price')).toHaveText(/From\s*\$0\.009\s*\/ sec/);
@@ -85,18 +85,18 @@ test('company pages expose every owned variant through its canonical series', as
     '[data-route-id="byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5"]',
   );
   await expect(byteplus.locator('.price-details summary')).toHaveText([
-    /480p\s*≈\$0\.10272\s*\/ sec/,
-    /720p\s*≈\$0\.23112\s*\/ sec/,
-    /1080p\s*≈\$0\.56862\s*\/ sec/,
+    /480p\s*≈\$0\.10\s*\/ sec/,
+    /720p\s*≈\$0\.23\s*\/ sec/,
+    /1080p\s*≈\$0\.57\s*\/ sec/,
   ]);
   await expect(
     prices.locator(
       '[data-route-id="fal-undisclosed/bytedance-seedance-2.5"] .price-details summary',
     ),
   ).toHaveText([
-    /480p\s*≈\$0\.2205\s*\/ sec/,
-    /720p\s*≈\$0\.473\s*\/ sec/,
-    /1080p\s*≈\$1\.164\s*\/ sec/,
+    /480p\s*≈\$0\.22\s*\/ sec/,
+    /720p\s*≈\$0\.47\s*\/ sec/,
+    /1080p\s*≈\$1\.16\s*\/ sec/,
   ]);
   await expect(prices.locator('.unknown-price')).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'ByteDance', exact: true }).first()).toHaveAttribute(
@@ -208,8 +208,8 @@ test('Wan keeps Standard and Prime in separate provider tables with all regional
       await expect(section.locator('.route-table')).toContainText(location);
     }
   }
-  await expect(standard).toContainText('$0.082513');
-  await expect(prime).toContainText('$0.127199');
+  await expect(standard).toContainText('$0.08');
+  await expect(prime).toContainText('$0.13');
   const verified = standard.locator('[data-route-id="alibaba/ap-southeast-1/wan-3.0"]');
   await expect(verified.getByText('Verified', { exact: true })).toBeVisible();
   await expect(standard.getByText('Verified', { exact: true })).toHaveCount(1);
@@ -426,7 +426,7 @@ test.describe('phone series pages', () => {
     await expect(seedance25Card.getByTestId('card-savings')).toHaveText('Up to 53% off');
     const seedream5ProCard = page.locator('[data-series-id="bytedance/seedream-5.0-pro"]');
     await expect(seedream5ProCard.getByTestId('card-price')).toHaveText(
-      /From\s*\$0\.036\s*\/ image/,
+      /From\s*\$0\.04\s*\/ image/,
     );
     await expect(seedream5ProCard.getByTestId('card-savings')).toHaveText('Up to 47% off');
     const seedance10Card = page.locator('[data-series-id="bytedance/seedance-1.0"]');
@@ -458,9 +458,9 @@ test('published token tariffs render as crawlable information without claiming a
   const row = variant(page, route.modelId).locator(`[data-route-id="${route.id}"]`);
   const summaries = row.locator('.price-details summary');
   await expect(summaries).toHaveText([
-    /1K\s*≈\$0\.0132\s*\/ image/,
-    /2K\s*≈\$0\.0268\s*\/ image/,
-    /4K\s*≈\$0\.026\s*\/ image/,
+    /1K\s*≈\$0\.01\s*\/ image/,
+    /2K\s*≈\$0\.03\s*\/ image/,
+    /4K\s*≈\$0\.03\s*\/ image/,
   ]);
   const price = summaries.first();
   await expect(price).toHaveAttribute('title', /per 1M tokens/i);
@@ -482,7 +482,7 @@ test('published token tariffs render as crawlable information without claiming a
     page.locator(
       '[data-route-id="replicate-undisclosed/bytedance-seedream-5.0-pro"] .price-details summary',
     ),
-  ).toHaveText([/1K\s*\$0\.045\s*\/ image/, /2K\s*\$0\.09\s*\/ image/]);
+  ).toHaveText([/1K\s*\$0\.05\s*\/ image/, /2K\s*\$0\.09\s*\/ image/]);
   await expect(page.locator('.unknown-price')).toHaveCount(0);
 });
 
@@ -587,10 +587,10 @@ test('cheapest route highlight shows xx% off vs highest priced route with hover 
   await byteplus.locator('.cheapest-trigger').hover();
   await expect(byteplusTooltip).toBeVisible();
   await expect(byteplusTooltip).toContainText('480p · Text to video');
-  await expect(byteplusTooltip).toContainText('vs fal (≈$0.2205 / sec)');
+  await expect(byteplusTooltip).toContainText('vs fal (≈$0.22 / sec)');
   await expect(byteplusTooltip).toContainText('53% off');
   await expect(byteplusTooltip).toContainText('720p · Text to video');
-  await expect(byteplusTooltip).toContainText('vs fal (≈$0.473 / sec)');
+  await expect(byteplusTooltip).toContainText('vs fal (≈$0.47 / sec)');
   await expect(byteplusTooltip).toContainText('51% off');
   // Clicking after hover pins the tooltip open instead of immediately collapsing it; a second click closes it.
   await byteplus.locator('.cheapest-trigger').click();
@@ -880,7 +880,7 @@ test('series pricing links, MCP instructions and route prompts use the selected 
   const sidebar = page.getByRole('complementary', { name: 'Series navigation' });
   await expect(sidebar.locator('a[aria-current="location"]')).toHaveCount(1);
   await expect(sidebar.getByRole('group', { name: 'Variants' }).getByRole('link')).toHaveCount(2);
-  await expect(sidebar).toContainText('$0.2688');
+  await expect(sidebar).toContainText('$0.27');
   await expect(sidebar).toContainText('53% at 480p');
   await sidebar.getByRole('link', { name: /MCP & API/ }).click();
   await expect(sidebar.locator('a[aria-current="location"]')).toContainText('MCP & API');
@@ -1103,7 +1103,7 @@ test('series pages surface headline price in hero, lead straight into variant ta
   await expect(page.getByTestId('series-pricing-summary')).toHaveCount(0);
   const heroPrice = page.getByTestId('series-hero-price');
   await expect(heroPrice).toBeVisible();
-  await expect(heroPrice).toContainText('From $0.2688 per clip');
+  await expect(heroPrice).toContainText('From $0.27 per clip');
   await expect(heroPrice).toContainText('Save up to 53%');
 
   // Verify the main column leads directly with Providers & variants (no duplicate summary block above it).
@@ -1121,13 +1121,49 @@ test('series pages surface headline price in hero, lead straight into variant ta
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/alibaba/wan-3.0');
   await expect(page).toHaveTitle(
-    'Wan 3.0 API & MCP Pricing: From $0.033/s, Up to 35% Off | OpenGen',
+    'Wan 3.0 API & MCP Pricing: From $0.03/s, Up to 35% Off | OpenGen',
   );
   await expect(page.getByTestId('series-pricing-summary')).toHaveCount(0);
-  await expect(page.getByTestId('series-hero-price')).toContainText('From $0.065 per clip');
+  await expect(page.getByTestId('series-hero-price')).toContainText('From $0.07 per clip');
   await expect(page.getByTestId('series-about-pricing-summary')).toContainText(
     'CN, SG, JP, DE, US, HK',
   );
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+  // Verify mobile provider route table stays 2-column scannable with Try directly under prices and 44px price tap targets.
+  await page.goto('/bytedance/seedance-2.5');
+  const flashVariant = variant(page, 'bytedance/seedance-2.5-flash');
+  const flashWrap = flashVariant.locator('.route-table-wrap');
+  const flashFits = await flashWrap.evaluate((el) => ({
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+  }));
+  expect(flashFits.scrollWidth).toBeLessThanOrEqual(flashFits.clientWidth);
+  const cheapestRow = flashVariant.locator('tr[data-cheapest-route="true"]').first();
+  const providerCell = cheapestRow.locator('td').first();
+  const priceCell = cheapestRow.locator('td.price-cell');
+  const mobileTryBtn = cheapestRow.locator('td.route-actions-td button[aria-haspopup="menu"]');
+  await expect(mobileTryBtn).toBeVisible();
+  const providerBox = await providerCell.boundingBox();
+  const priceBox = await priceCell.boundingBox();
+  const tryBox = await mobileTryBtn.boundingBox();
+  expect(providerBox).not.toBeNull();
+  expect(priceBox).not.toBeNull();
+  expect(tryBox).not.toBeNull();
+  expect(priceBox!.x).toBeGreaterThanOrEqual(providerBox!.x + providerBox!.width);
+  expect(tryBox!.x).toBeGreaterThanOrEqual(priceBox!.x - 1);
+  expect(tryBox!.y).toBeGreaterThanOrEqual(priceBox!.y + priceBox!.height);
+  expect(tryBox!.x + tryBox!.width).toBeLessThanOrEqual(390);
+  const cheapestTrigger = cheapestRow.locator('.cheapest-trigger');
+  const cheapestTriggerBox = await cheapestTrigger.boundingBox();
+  expect(cheapestTriggerBox).not.toBeNull();
+  expect(cheapestTriggerBox!.height).toBeGreaterThanOrEqual(44);
+  const cheapestSummary = cheapestRow.locator('.price-details > summary').first();
+  const summaryBox = await cheapestSummary.boundingBox();
+  expect(summaryBox).not.toBeNull();
+  expect(summaryBox!.height).toBeGreaterThanOrEqual(44);
+  await cheapestSummary.click();
+  await expect(cheapestRow.locator('.price-details').first()).toHaveAttribute('open', '');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
@@ -1199,7 +1235,7 @@ test('H3 picker, savings, guide and Playground share the exact managed sample', 
   const card = page.locator('#estimate');
   const picker = card.getByRole('combobox', { name: 'Model', exact: true });
   await expect(picker).toHaveText('MiniMax H3 Max');
-  await expect(card).toContainText('$0.046');
+  await expect(card).toContainText('$0.05');
   await expect(card.getByLabel('Duration')).toHaveValue('0.92');
   await picker.click();
   const options = card.getByRole('listbox').getByRole('option');
@@ -1382,7 +1418,7 @@ test('editing the generation prompt refreshes the exact route, previews and cap 
         operation: input.operation,
         selectedRouteId: input.routeId,
         estimateOnly: true,
-        recommendedMaxCostMicros: 54000,
+        recommendedMaxCostMicros: 56000,
         candidates: [
           { routeId: input.routeId, executable: true, estimatedCostMicros: 51000, issues: [] },
         ],
@@ -1404,8 +1440,8 @@ test('editing the generation prompt refreshes the exact route, previews and cap 
   const edited = 'Sunrise over a lake.\nA small boat called "Dawn" crosses the water.';
   await editor.fill(edited);
   await expect(curl).toBeDisabled();
-  await expect(c.getByText('$0.051', { exact: true })).toBeVisible();
-  await expect(c.getByText('$0.054', { exact: true })).toBeVisible();
+  await expect(c.getByText('$0.05', { exact: true })).toBeVisible();
+  await expect(c.getByText('$0.06', { exact: true })).toBeVisible();
   await copy.click();
   const prompt = await preview.innerText();
   const call = JSON.parse(prompt.slice(prompt.indexOf('{')));
@@ -1414,14 +1450,14 @@ test('editing the generation prompt refreshes the exact route, previews and cap 
     modelId: 'minimax/h3-max',
     routeId: 'fal-undisclosed/minimax-h3-max',
     input: { prompt: edited, duration: 0.92, resolution: '480p' },
-    maxCostMicros: 54000,
+    maxCostMicros: 56000,
   });
   await curl.click();
   const command = await c.locator('pre[aria-label="API request"]').innerText();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(command);
   expect(command).toContain(JSON.stringify(edited));
   expect(command).toContain(call.arguments.idempotencyKey);
-  expect(command).toContain('"maxCostMicros": 54000');
+  expect(command).toContain('"maxCostMicros": 56000');
   await editor.fill('   ');
   await expect(copy).toBeDisabled();
   await expect(curl).toBeDisabled();
@@ -1432,7 +1468,7 @@ test('editing the generation prompt refreshes the exact route, previews and cap 
   await reset.click();
   await expect(editor).toHaveValue(sample);
   await expect(copy).toBeEnabled();
-  await expect(c).toContainText('$0.046');
+  await expect(c).toContainText('$0.05');
   expect(posts).toEqual(['/v1/pricing/estimate', '/v1/pricing/estimate']);
 });
 
@@ -1590,7 +1626,7 @@ test('a speech edit separates published rate, total and cap and rejects unselect
   const text = c.getByRole('textbox', { name: 'Speech text' });
   await text.fill('A new line of narration.');
   await expect(c).toContainText('Published rate $0.0025/s');
-  await expect(c.getByText('$0.125', { exact: true })).toBeVisible();
+  await expect(c.getByText('$0.13', { exact: true })).toBeVisible();
   await expect(c.getByText('$0.45', { exact: true })).toBeVisible();
   await text.fill('Unavailable');
   await expect(c.getByText(/No estimate for this prompt/)).toBeVisible();

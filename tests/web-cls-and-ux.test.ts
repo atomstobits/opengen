@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { billingFocusTopUpEvent, notifyBillingFocusTopUp } from '../apps/web/app/billing-events.js';
+import { formatUsdPrice } from '../apps/web/app/format-usd.js';
 
 const webAppDir = join(import.meta.dirname, '..', 'apps', 'web', 'app');
 
@@ -216,5 +217,52 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(pricingTsx).toContain('webEditionClient.usePromotionBanner?.()');
     expect(pricingTsx).toContain('data-testid="playground-signin-promo"');
     expect(pricingTsx).toContain('No card required');
+  });
+
+  it('keeps provider table 2-column scannable on mobile with 44px price targets and in-viewport Try under prices', () => {
+    const css = readFileSync(join(webAppDir, 'globals.css'), 'utf8');
+    const uiTsx = readFileSync(join(webAppDir, 'ui.tsx'), 'utf8');
+    expect(css).toMatch(
+      /\.price-details\s*>\s*summary\s*\{[^}]*display:\s*flex;[^}]*width:\s*100%;[^}]*min-height:\s*36px;/s,
+    );
+    expect(css).toMatch(/\.cheapest-trigger\s*\{[^}]*min-height:\s*36px;/s);
+    expect(css).toMatch(
+      /@media\s*\(max-width:\s*680px\)\s*\{[\s\S]*?\.route-table thead tr\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:/s,
+    );
+    expect(css).toMatch(
+      /@media\s*\(max-width:\s*680px\)\s*\{[\s\S]*?\.route-table tbody td\.price-cell\s*\{[^}]*grid-column:\s*2;/s,
+    );
+    expect(css).toMatch(
+      /@media\s*\(max-width:\s*680px\)\s*\{[\s\S]*?\.route-table tbody td\.route-actions-td\s*\{[^}]*grid-column:\s*2;/s,
+    );
+    expect(css).toMatch(/\.route-table \.cheapest-trigger\s*\{[^}]*min-height:\s*44px;/s);
+    expect(css).toMatch(
+      /\.route-table \.price-details\s*>\s*summary\s*\{[^}]*min-height:\s*44px;/s,
+    );
+    expect(uiTsx).toContain('data-metric-label="Attempt completion"');
+    expect(uiTsx).toContain('data-metric-label="Success rate"');
+  });
+
+  it('formats displayed USD pricing to at most 2 decimals unless both decimal places are zero', () => {
+    expect(formatUsdPrice(0)).toBe('$0.00');
+    expect(formatUsdPrice(10_000)).toBe('$0.01');
+    expect(formatUsdPrice(17_500)).toBe('$0.02');
+    expect(formatUsdPrice(32_500)).toBe('$0.03');
+    expect(formatUsdPrice(41_256)).toBe('$0.04');
+    expect(formatUsdPrice(78_745, true)).toBe('≈$0.08');
+    expect(formatUsdPrice(134_500, true)).toBe('≈$0.13');
+    expect(formatUsdPrice(169_344, true)).toBe('≈$0.17');
+    expect(formatUsdPrice(268_800)).toBe('$0.27');
+    expect(formatUsdPrice(302_400, true)).toBe('≈$0.30');
+    expect(formatUsdPrice(1_004_000)).toBe('$1.00');
+    expect(formatUsdPrice(41_256_000)).toBe('$41.26');
+    expect(formatUsdPrice(-50_000)).toBe('-$0.05');
+
+    // Non-zero sub-cent prices where both of the first two decimal places are 0 keep precision.
+    expect(formatUsdPrice(8_000)).toBe('$0.008');
+    expect(formatUsdPrice(2_500)).toBe('$0.0025');
+    expect(formatUsdPrice(250, true)).toBe('≈$0.00025');
+    expect(formatUsdPrice(1)).toBe('$0.000001');
+    expect(formatUsdPrice(-2_500)).toBe('-$0.0025');
   });
 });

@@ -178,11 +178,11 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     expect(seedanceSummary.proseSentences.join(' ')).toContain('up to 53%');
     expect(seedanceSummary.proseSentences.join(' ')).toContain('≈$70.00 per 1,000 sec');
 
-    // Single-variant image led by Atlas Cloud Developer ($0.0175/img, up to 63% off at 4K).
+    // Single-variant image led by Atlas Cloud Developer ($0.0175/img -> $0.02/img, up to 63% off at 4K).
     const nano = getSeries('google/nano-banana-2.1')!;
     const nanoSummary = buildSeriesPricingSummary(nano);
     expect(seriesMetadata(nano).title).toBe(
-      'Nano Banana 2.1 API & MCP Pricing: From $0.018/img | OpenGen',
+      'Nano Banana 2.1 API & MCP Pricing: From $0.02/img | OpenGen',
     );
     expect(nanoSummary.multiProviderSavings).toMatchObject({
       maxPercentOff: 63,
@@ -198,31 +198,31 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     const wan = getSeries('alibaba/wan-3.0')!;
     const wanSummary = buildSeriesPricingSummary(wan);
     expect(seriesMetadata(wan).title).toBe(
-      'Wan 3.0 API & MCP Pricing: From $0.033/s, Up to 35% Off | OpenGen',
+      'Wan 3.0 API & MCP Pricing: From $0.03/s, Up to 35% Off | OpenGen',
     );
     const alibabaRow = wanSummary.rows.find((r) => r.providerId === 'alibaba')!;
     expect(alibabaRow.regionLabel).toBe('CN, JP, DE, US, HK (+SG higher)');
-    expect(alibabaRow.costPer1kLabel).toBe('$41.256');
+    expect(alibabaRow.costPer1kLabel).toBe('$41.26');
     expect(wanSummary.rows[0]!.providerId).toBe('pika');
     expect(wanSummary.rows[0]!.isLowestForVariant).toBe(true);
 
-    // Noisy 6-decimal video rates trim cleanly to 3 decimals and keep API & MCP Pricing within 65 chars.
+    // Noisy 6-decimal video rates format cleanly to 2 decimals (sub-cent rates keep precision) and stay within 65 chars.
     expect(seriesMetadata(getSeries('alibaba/happy-horse-1.1')!).title).toBe(
-      'HappyHorse 1.1 API & MCP Pricing: From $0.062/s | OpenGen',
+      'HappyHorse 1.1 API & MCP Pricing: From $0.06/s | OpenGen',
     );
     expect(seriesMetadata(getSeries('alibaba/happy-wan')!).title).toBe(
-      'HappyWan API & MCP Pricing: $0.041/s, Up to 17% Off | OpenGen',
+      'HappyWan API & MCP Pricing: From $0.04/s, Up to 17% Off | OpenGen',
     );
     expect(seriesMetadata(getSeries('bfl/flux-3-image')!).title).toBe(
       'FLUX 3 Image API & MCP Pricing: From $0.008/img | OpenGen',
     );
 
-    // Long series keep API & MCP Pricing + exact price cleanly within 65 chars (savings move to description & OG).
+    // Long series keep API & MCP Pricing + price cleanly within 65 chars (savings move to description & OG).
     expect(seriesMetadata(getSeries('google/gemini-omni-1.2-flash')!).title).toBe(
       'Gemini Omni 1.2 Flash API & MCP Pricing: From $0.02/s | OpenGen',
     );
     expect(seriesMetadata(getSeries('qwen/image-3.0-pro')!).title).toBe(
-      'Qwen Image 3.0 Pro API & MCP Pricing: From $0.034/img | OpenGen',
+      'Qwen Image 3.0 Pro API & MCP Pricing: From $0.03/img | OpenGen',
     );
 
     // Multi-variant MiniMax H3 must NOT falsely mark Pika H3 Flex as cheapest across different variants.
@@ -233,14 +233,14 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
       'MiniMax H3 API & MCP Pricing: $0.01/s, Up to 76% Off | OpenGen',
     );
 
-    // Atlas Cloud leads Kling 4.0 Flash at $0.06594/s with up to 42% off on Kling 4.0.
+    // Atlas Cloud leads Kling 4.0 Flash at $0.06594/s ($0.07/s displayed) with up to 42% off on Kling 4.0.
     const kling = getSeries('kling/kling-4.0')!;
     const klingSummary = buildSeriesPricingSummary(kling);
     expect(klingSummary.rows.filter((r) => r.isLowestForVariant).map((r) => r.providerId)).toEqual([
       'atlascloud',
     ]);
     expect(seriesMetadata(kling).title).toBe(
-      'Kling 4.0 API & MCP Pricing: $0.066/s, Up to 42% Off | OpenGen',
+      'Kling 4.0 API & MCP Pricing: $0.07/s, Up to 42% Off | OpenGen',
     );
 
     // Single-provider multi-region image series avoids duplicate provider wording and omits % off.
@@ -248,11 +248,11 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
     const qwen21Summary = buildSeriesPricingSummary(qwen21);
     expect(qwen21Summary.multiProviderSavings).toBeNull();
     expect(seriesMetadata(qwen21).title).toBe(
-      'Qwen Image 2.1 API & MCP Pricing: From $0.014/img | OpenGen',
+      'Qwen Image 2.1 API & MCP Pricing: From $0.01/img | OpenGen',
     );
     expect(qwen21Summary.proseSentences[0]).not.toMatch(/via Alibaba Cloud.*on Alibaba Cloud/);
 
-    // Long series title omits % off to stay under 65 chars while multiProviderSavings reflects Atlas Cloud Developer ($0.014, 67% off).
+    // Long series title omits % off to stay under 65 chars while multiProviderSavings reflects Atlas Cloud Developer ($0.014 -> $0.01, 67% off).
     const grokImg = getSeries('xai/grok-imagine-image-2.0')!;
     const grokImgSummary = buildSeriesPricingSummary(grokImg);
     expect(grokImgSummary.multiProviderSavings).toMatchObject({
@@ -260,7 +260,7 @@ describe('single-source series pricing leads and ChatGPT citation titles', () =>
       label: 'Up to 67% off',
     });
     expect(seriesMetadata(grokImg).title).toBe(
-      'Grok Imagine Image 2.0 API & MCP Pricing: $0.014/img | OpenGen',
+      'Grok Imagine Image 2.0 API & MCP Pricing: $0.01/img | OpenGen',
     );
 
     // Non-standard units: megapixel (1 MP image equivalent in headline, / MP in tables),

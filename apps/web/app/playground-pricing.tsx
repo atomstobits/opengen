@@ -26,6 +26,7 @@ import {
 import { getGenerationDefinition } from '@media-router/contracts/generation';
 import { webEditionClient } from '@opengen/web-edition/client';
 import { applyWebPromotionDiscountMicros, type WebRoutePromotionTarget } from './edition-contract';
+import { formatUsdPrice } from './format-usd';
 import { hasCompletionSamples, Icon } from './ui';
 import { formatRouteLabel, routeIdentity } from './route-identity';
 export { routeIdentity };
@@ -33,19 +34,10 @@ import { eligibleReuseRoutes } from './playground-request';
 import { writeComparisonPromptHandoff } from './playground-prefill';
 import styles from './playground-pricing.module.css';
 
-const usdFormatter = new Intl.NumberFormat('en-US', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 6,
-});
-export const usd = (micros: number) => `$${usdFormatter.format(micros / 1_000_000)}`;
+export const usd = (micros: number) => formatUsdPrice(micros);
 
 export function formatEstimatedCostUsd(micros: number): string {
-  const dollars = micros / 1_000_000;
-  const maxDecimals = micros > 0 && micros < 100 ? 6 : 4;
-  return `$${dollars.toLocaleString('en-US', {
-    minimumFractionDigits: 4,
-    maximumFractionDigits: maxDecimals,
-  })}`;
+  return formatUsdPrice(micros);
 }
 
 export interface PlaygroundCostSummary {

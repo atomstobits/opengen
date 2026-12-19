@@ -15,6 +15,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { webEditionClient } from '@opengen/web-edition/client';
 import { resolveAccountDisplay, UserAvatar } from './account-identity';
+import { formatUsdPrice } from './format-usd';
 import { RouteTryMenu } from './route-try-menu';
 import { AgentIcon, ProviderIcon, McpIcon } from './brand-icons';
 import { usePublicOrigin } from './public-origin';
@@ -77,11 +78,7 @@ const scopeNames: Record<Exclude<Deployment['scope'], 'undisclosed'>, string> = 
   'mainland-china': 'Mainland China',
   regional: 'Regional',
 };
-const usdFormatter = new Intl.NumberFormat('en-US', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 6,
-});
-const usd = (micros: number) => `$${usdFormatter.format(micros / 1_000_000)}`;
+const usd = (micros: number) => formatUsdPrice(micros);
 const regionName = (deployment: Deployment) => formatDisclosedRegion(deployment.endpointRegion);
 
 /**
@@ -2229,7 +2226,7 @@ export function ProviderTable({
                     })()}
                   </td>
                   {showCompletion && (
-                    <td className="metric-cell">
+                    <td className="metric-cell" data-metric-label="Attempt completion">
                       {observation && duration != null && (
                         <>
                           <span>
@@ -2246,7 +2243,7 @@ export function ProviderTable({
                     </td>
                   )}
                   {showSuccessRate && (
-                    <td className="metric-cell">
+                    <td className="metric-cell" data-metric-label="Success rate">
                       {observation && success != null && (
                         <>
                           <span>{(success * 100).toFixed(2)}%</span>
