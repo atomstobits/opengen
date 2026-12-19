@@ -1,0 +1,476 @@
+import { featureSkillSlugs, skillCatalog, type SkillSummary } from '@media-router/contracts';
+
+export type ReverseVideoSourceMode = 'url' | 'attachment' | 'local';
+export type ReverseVideoWorkMode = 'replicate' | 'remix';
+export type ReverseVideoAspect = 'match' | '9:16' | '16:9' | '1:1';
+export type ReverseVideoRenderPreference = 'auto' | 'timeline' | 'composition';
+export type ReverseVideoBudgetCap = 'ask' | '2' | '5' | '10' | '25';
+
+export interface ReverseVideoBriefState {
+  sourceMode: ReverseVideoSourceMode;
+  sourceUrl: string;
+  localFileHint: string;
+  workMode: ReverseVideoWorkMode;
+  brief: string;
+  aspectRatio: ReverseVideoAspect;
+  renderPreference: ReverseVideoRenderPreference;
+  includeDiffQa: boolean;
+  budgetCap: ReverseVideoBudgetCap;
+}
+
+export interface ReverseVideoPreset {
+  id: string;
+  label: string;
+  tagline: string;
+  state: Partial<ReverseVideoBriefState>;
+}
+
+export interface McpSkillCatalogCard {
+  slug: string;
+  title: string;
+  badge: string;
+  tagline: string;
+  summary: string;
+  mcpPromptName: string;
+  resourceUri: string;
+  skillDocPath: string;
+  tools: readonly string[];
+  zeroInstallNote: string;
+}
+
+export const MCP_FEATURE_SKILLS: readonly McpSkillCatalogCard[] = [
+  {
+    slug: 'reverse-video',
+    title: 'Reverse Video',
+    badge: 'MCP-only · Zero local installs',
+    tagline:
+      'Break down any reference video into shots, quote the whole plan, and recreate or remix it.',
+    summary:
+      'Your MCP assistant ingests a reference video (social URL, direct link, or upload), inspects shot cuts and pacing server-side, quotes all planned image/video/audio generations in one batch, generates approved shots on OpenGen, composites timeline or headless HTML/CSS/SVG motion graphics, and runs visual diff QA.',
+    mcpPromptName: 'reverse-video',
+    resourceUri: 'opengen://skills/reverse-video',
+    skillDocPath: '/skills/reverse-video/SKILL.md',
+    tools: [
+      'upload_asset',
+      'inspect_video',
+      'find_models',
+      'estimate_cost',
+      'prepare_video_clip',
+      'generate',
+      'render_composition',
+      'diff_video',
+    ],
+    zeroInstallNote:
+      'Runs 100% server-side through OpenGen MCP — no local FFmpeg, Chromium, Python, or rendering CLIs.',
+  },
+];
+
+export function listPublishedMcpSkills(): readonly McpSkillCatalogCard[] {
+  const published = new Set(featureSkillSlugs);
+  const bySlug = new Map<string, SkillSummary>(skillCatalog.map((item) => [item.slug, item]));
+  return MCP_FEATURE_SKILLS.filter((skill) => published.has(skill.slug)).map((skill) => {
+    const manifest = bySlug.get(skill.slug);
+    return manifest ? { ...skill, summary: manifest.description } : skill;
+  });
+}
+
+export function findPublishedMcpSkill(slug: string): McpSkillCatalogCard | null {
+  return listPublishedMcpSkills().find((item) => item.slug === slug) ?? null;
+}
+
+export const DEFAULT_REVERSE_VIDEO_BRIEF: ReverseVideoBriefState = {
+  sourceMode: 'url',
+  sourceUrl: 'https://www.tiktok.com/@creator/video/7400000000000000000',
+  localFileHint: './reference-clip.mp4',
+  workMode: 'remix',
+  brief:
+    'Keep the exact shot timing, hook cadence, and camera framing, but restyle the footage into a nocturnal neo-Tokyo specialty coffee launch with crisp kinetic lower-third captions.',
+  aspectRatio: 'match',
+  renderPreference: 'auto',
+  includeDiffQa: true,
+  budgetCap: '5',
+};
+
+export const REVERSE_VIDEO_PRESETS: readonly ReverseVideoPreset[] = [
+  {
+    id: 'themed-remix',
+    label: 'Themed Remix',
+    tagline: 'Keep pacing & cuts, restyle visuals and narration',
+    state: {
+      sourceMode: 'url',
+      workMode: 'remix',
+      aspectRatio: 'match',
+      renderPreference: 'auto',
+      includeDiffQa: true,
+      budgetCap: '5',
+      brief:
+        'Keep the exact shot timing, hook cadence, and camera framing, but restyle the footage into a nocturnal neo-Tokyo specialty coffee launch with crisp kinetic lower-third captions.',
+    },
+  },
+  {
+    id: 'faithful-replica',
+    label: 'Faithful Replica',
+    tagline: 'Match framing, shot rhythm, and typography cleanly',
+    state: {
+      sourceMode: 'url',
+      workMode: 'replicate',
+      aspectRatio: 'match',
+      renderPreference: 'composition',
+      includeDiffQa: true,
+      budgetCap: '10',
+      brief:
+        'Recreate the reference video as closely as possible — clean plates without burned-in source text, matched shot durations, and crisp HTML/CSS/SVG title overlays rendered via Stage 2B.',
+    },
+  },
+  {
+    id: 'social-ad-adapt',
+    label: '9:16 Social Ad',
+    tagline: 'Adapt a reference reel for a new product & voiceover',
+    state: {
+      sourceMode: 'attachment',
+      workMode: 'remix',
+      aspectRatio: '9:16',
+      renderPreference: 'auto',
+      includeDiffQa: true,
+      budgetCap: '5',
+      brief:
+        'Adapt the attached reference reel into a 9:16 vertical product showcase with a fresh 3-beat voiceover script, clean anchor still plates first, and a pilot speaking shot before rendering the full cut.',
+    },
+  },
+];
+
+export interface DetectedSourcePlatform {
+  label: string;
+  kind: 'social' | 'direct' | 'unknown';
+}
+
+export function detectSourceUrlPlatform(rawUrl: string): DetectedSourcePlatform | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    if (host === 'tiktok.com' || host.endsWith('.tiktok.com')) {
+      return { label: 'TikTok URL', kind: 'social' };
+    }
+    if (host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be') {
+      return { label: 'YouTube URL', kind: 'social' };
+    }
+    if (host === 'instagram.com' || host.endsWith('.instagram.com')) {
+      return { label: 'Instagram URL', kind: 'social' };
+    }
+    if (host === 'x.com' || host === 'twitter.com' || host.endsWith('.x.com')) {
+      return { label: 'X / Twitter URL', kind: 'social' };
+    }
+    if (host === 'linkedin.com' || host.endsWith('.linkedin.com')) {
+      return { label: 'LinkedIn URL', kind: 'social' };
+    }
+    if (/\.(mp4|mov|webm)(?:$|\?)/i.test(parsed.pathname)) {
+      return { label: 'Direct video HTTPS URL', kind: 'direct' };
+    }
+    return { label: 'Public HTTPS URL', kind: 'unknown' };
+  } catch {
+    return null;
+  }
+}
+
+export function resolveCanvasDimensions(aspect: ReverseVideoAspect): {
+  width: number;
+  height: number;
+  label: string;
+} {
+  switch (aspect) {
+    case '9:16':
+      return { width: 1080, height: 1920, label: '1080×1920 (9:16 vertical)' };
+    case '16:9':
+      return { width: 1920, height: 1080, label: '1920×1080 (16:9 widescreen)' };
+    case '1:1':
+      return { width: 1080, height: 1080, label: '1080×1080 (1:1 square)' };
+    default:
+      return { width: 1080, height: 1920, label: 'Match inspected source canvas' };
+  }
+}
+
+export function buildReverseVideoMcpPrompt(state: ReverseVideoBriefState, origin: string): string {
+  const cleanOrigin = origin.replace(/\/$/, '');
+  const skillUrl = `${cleanOrigin}/skills/reverse-video/SKILL.md`;
+  const sourceLine =
+    state.sourceMode === 'url'
+      ? `Source video URL: ${state.sourceUrl.trim() || '<paste-public-or-social-video-url>'}`
+      : state.sourceMode === 'attachment'
+        ? 'Source video: I will attach the reference clip directly in this chat (ingest it with MCP upload_attachment).'
+        : `Source video (local file): ${state.localFileHint.trim() || './reference-clip.mp4'} (upload privately via MCP upload_asset presign_prepare -> PUT -> presign_complete).`;
+
+  const modeLine =
+    state.workMode === 'replicate'
+      ? 'Mode: Replicate (match original framing, shot rhythm, timing, and layout as closely as possible).'
+      : 'Mode: Remix (preserve source shot pacing and structure while applying the creative direction below).';
+
+  const aspectLine =
+    state.aspectRatio === 'match'
+      ? 'Target canvas: Match the inspected source video dimensions and fps.'
+      : `Target canvas: ${resolveCanvasDimensions(state.aspectRatio).label}.`;
+
+  const renderLine =
+    state.renderPreference === 'timeline'
+      ? 'Assembly mode: Prefer render_composition(mode="timeline") for fast deterministic FFmpeg cuts and audio mixing.'
+      : state.renderPreference === 'composition'
+        ? 'Assembly mode: Use render_composition(mode="composition") with self-contained HTML + CSS Animations/WAAPI + SVG overlays (no GSAP, no external scripts).'
+        : 'Assembly mode: Choose render_composition(mode="timeline") for pure footage cuts, or mode="composition" (self-contained HTML/CSS/SVG, no GSAP) if the video needs crisp kinetic captions or UI motion graphics.';
+
+  const budgetLine =
+    state.budgetCap === 'ask'
+      ? 'Budget cap: Show the full batch estimate_cost breakdown first and wait for my explicit spend ceiling before calling generate.'
+      : `Budget ceiling: Keep total planned spend under $${state.budgetCap}.00 USD (maxCostMicros <= ${Number(state.budgetCap) * 1_000_000}), and still pause for my explicit approval of the shot plan + batch estimate_cost before calling generate.`;
+
+  const qaLine = state.includeDiffQa
+    ? 'Verification: Run diff_video comparing the source assetKey against the rendered MP4 and include SSIM/PSNR + side-by-side QA notes before finishing.'
+    : 'Verification: Skip diff_video unless a rendered shot needs visual troubleshooting.';
+
+  const briefText = state.brief.trim()
+    ? `Creative direction:\n${state.brief.trim()}`
+    : 'Creative direction: Propose the cleanest shot-by-shot recreation plan after inspecting the source contact sheet.';
+
+  return [
+    `Use OpenGen MCP (${cleanOrigin}/mcp) and follow the reverse-video skill at ${skillUrl} (MCP resource opengen://skills/reverse-video or prompt "reverse-video"). Zero local installs — keep all media processing server-side on OpenGen.`,
+    '',
+    'Run parameters:',
+    `- ${sourceLine}`,
+    `- ${modeLine}`,
+    `- ${aspectLine}`,
+    `- ${renderLine}`,
+    `- ${budgetLine}`,
+    `- ${qaLine}`,
+    '',
+    briefText,
+    '',
+    'Required execution guardrails:',
+    '1. Confirm rights/authorization first, then ingest privately (upload_asset / upload_attachment) and call inspect_video.',
+    '2. Inspect the contact sheet and shot boundaries, pick exact executable catalog models via find_models / get_model, and run estimate_cost in batch mode (requests: [...]).',
+    '3. Present the shot-by-shot Generation Plan with itemized + total USD estimates and WAIT for my approval before submitting any billable generate call.',
+    '4. Stage clean plates -> 1 pilot shot -> remaining shots under one metadata.project tag, assemble with render_composition, and return clickable Open/Download links, job IDs, expiresAt timestamps, and settled spend.',
+  ].join('\n');
+}
+
+export interface McpPipelineStepSpec {
+  id: string;
+  index: string;
+  tool: string;
+  restEndpoint: string;
+  title: string;
+  billingLabel: string;
+  billingKind: 'included' | 'free' | 'billed';
+  summary: string;
+  payload: Record<string, unknown>;
+}
+
+export function buildReverseVideoPipelineSteps(
+  state: ReverseVideoBriefState,
+): readonly McpPipelineStepSpec[] {
+  const canvas = resolveCanvasDimensions(state.aspectRatio);
+  const renderMode = state.renderPreference === 'timeline' ? 'timeline' : 'composition';
+  const maxCostMicros = state.budgetCap === 'ask' ? 5_000_000 : Number(state.budgetCap) * 1_000_000;
+
+  const ingestPayload: Record<string, unknown> =
+    state.sourceMode === 'url'
+      ? {
+          source: 'url',
+          type: 'video',
+          url: state.sourceUrl.trim() || 'https://example.com/reference.mp4',
+          idempotencyKey: 'rv-upload-001',
+        }
+      : state.sourceMode === 'attachment'
+        ? {
+            type: 'video',
+            idempotencyKey: 'rv-attach-001',
+            file: '<chat-video-attachment>',
+          }
+        : {
+            source: 'presign_prepare',
+            mediaType: 'video/mp4',
+            size: 14_500_000,
+          };
+
+  return [
+    {
+      id: 'ingest',
+      index: '01',
+      tool: state.sourceMode === 'attachment' ? 'upload_attachment' : 'upload_asset',
+      restEndpoint: 'POST /v1/assets',
+      title: 'Ingest reference video privately',
+      billingLabel: 'Included utility',
+      billingKind: 'included',
+      summary:
+        'Imports direct HTTPS videos (MP4/WebM/MOV, up to 3 safe redirects) or supported public social URLs into workspace-private storage.',
+      payload: ingestPayload,
+    },
+    {
+      id: 'inspect',
+      index: '02',
+      tool: 'inspect_video',
+      restEndpoint: 'POST /v1/media/inspect',
+      title: 'Inspect shots, beats & contact sheet',
+      billingLabel: 'Option A included',
+      billingKind: 'included',
+      summary:
+        'Runs on the isolated zero-secret media runner: probes exact dimensions/fps/codecs, detects shot cuts & audio beats, and generates a private keyframe contact sheet.',
+      payload: {
+        asset: { assetKey: 'inputs/<workspaceId>/<source-uuid>.mp4' },
+        includeContactSheet: true,
+        includeBeats: true,
+        maxFrames: 12,
+        idempotencyKey: 'rv-inspect-001',
+        waitMs: 20000,
+      },
+    },
+    {
+      id: 'quote',
+      index: '03',
+      tool: 'estimate_cost',
+      restEndpoint: 'POST /v1/pricing/estimate/batch',
+      title: 'Batch-quote every planned shot',
+      billingLabel: 'Free dry-run',
+      billingKind: 'free',
+      summary:
+        'Computes itemized and aggregate USD quotes across up to 20 image, video, and audio jobs and checks workspace balance before any spend.',
+      payload: {
+        requests: [
+          {
+            modelId: 'openai/gpt-image-2',
+            operation: 'text-to-image',
+            input: { prompt: 'Clean anchor plate without burned-in text', quality: 'medium' },
+          },
+          {
+            modelId: 'bytedance/seedance-2.5',
+            operation: 'text-to-video',
+            input: {
+              prompt: 'Shot 1 recreation matching source framing',
+              duration: 5,
+              resolution: '720p',
+            },
+          },
+        ],
+      },
+    },
+    {
+      id: 'generate',
+      index: '04',
+      tool: 'prepare_video_clip + generate',
+      restEndpoint: 'POST /v1/media/prepare-clip · POST /v1/generations',
+      title: 'Prep clips & generate approved shots',
+      billingLabel: 'Billed per model',
+      billingKind: 'billed',
+      summary:
+        'Slices source references if needed, then submits approved clean plates, pilot shot, remaining video shots, and TTS audio under one project tag and spend ceiling.',
+      payload: {
+        idempotencyKey: 'rv-shot-01-a1',
+        modelId: 'bytedance/seedance-2.5',
+        operation: 'image-to-video',
+        billing: 'managed',
+        maxCostMicros,
+        metadata: {
+          project: 'reverse-plan:demo',
+          tags: { workflow: 'reverse-video', stage: 'video', shot: 'shot_1' },
+        },
+        input: {
+          prompt: state.brief.trim() || 'Recreated shot matching reference pacing',
+          firstFrame: { assetKey: 'inputs/<workspaceId>/<clean-plate>.png' },
+          duration: 5,
+          resolution: '720p',
+        },
+      },
+    },
+    {
+      id: 'render',
+      index: '05',
+      tool: 'render_composition',
+      restEndpoint: 'POST /v1/media/render',
+      title: 'Composite final MP4 server-side',
+      billingLabel: 'Option A included',
+      billingKind: 'included',
+      summary:
+        'Assembles generated clips and audio tracks via Stage 2A FFmpeg timeline or Stage 2B headless HTML/CSS/SVG motion graphics (zero UI, no GSAP, noNetwork=true).',
+      payload: {
+        mode: renderMode,
+        width: canvas.width,
+        height: canvas.height,
+        fps: 30,
+        durationSeconds: 10,
+        clips: [
+          {
+            id: 'shot_1',
+            asset: { jobId: '<shot-1-job-uuid>', outputIndex: 0 },
+            durationSeconds: 5,
+          },
+          {
+            id: 'shot_2',
+            asset: { jobId: '<shot-2-job-uuid>', outputIndex: 0 },
+            durationSeconds: 5,
+          },
+        ],
+        ...(renderMode === 'composition'
+          ? {
+              compositionHtml:
+                '<!doctype html><html><head><style>@keyframes rise{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}.cap{animation:rise .6s ease both}</style></head><body><video src="./assets/shot_1.mp4"></video><div class="cap">Fresh kinetic lower-third</div></body></html>',
+            }
+          : {}),
+        registerAsAsset: true,
+        idempotencyKey: 'rv-render-001',
+        waitMs: 25000,
+      },
+    },
+    {
+      id: 'diff',
+      index: '06',
+      tool: 'diff_video',
+      restEndpoint: 'POST /v1/media/diff',
+      title: 'Visual & metric QA comparison',
+      billingLabel: 'Option A included',
+      billingKind: 'included',
+      summary:
+        'Measures duration delta and aligned SSIM/PSNR metrics between the reference and rendered MP4, plus a private side-by-side comparison contact sheet.',
+      payload: {
+        referenceAsset: { assetKey: 'inputs/<workspaceId>/<source-uuid>.mp4' },
+        candidateAsset: { assetKey: 'inputs/<workspaceId>/<rendered-uuid>.mp4' },
+        maxFrames: 6,
+        idempotencyKey: 'rv-diff-001',
+        waitMs: 20000,
+      },
+    },
+  ];
+}
+
+export const SAMPLE_BATCH_ESTIMATE_REQUEST = {
+  requests: [
+    {
+      modelId: 'openai/gpt-image-2',
+      operation: 'text-to-image',
+      billing: 'managed',
+      input: {
+        prompt: 'Clean anchor plate without burned-in text',
+        quality: 'low',
+        resolution: '1K',
+      },
+    },
+    {
+      modelId: 'bytedance/seedance-2.5',
+      operation: 'text-to-video',
+      billing: 'managed',
+      input: {
+        prompt: 'Shot 1 — nocturnal neo-Tokyo coffee bar macro pour',
+        duration: 5,
+        resolution: '720p',
+      },
+    },
+    {
+      modelId: 'elevenlabs/eleven-v4-turbo',
+      operation: 'text-to-speech',
+      billing: 'managed',
+      input: {
+        prompt: 'Fresh night roast, poured slow under neon rain.',
+        voice: 'Rachel',
+        outputFormat: 'mp3',
+      },
+    },
+  ],
+} as const;

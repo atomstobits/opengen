@@ -84,8 +84,10 @@ export class MediaTaskErrorResponse extends Error {
   }
 }
 
+export type MediaTaskPool = Pick<Pool, 'query'> & Partial<Pick<Pool, 'connect'>>;
+
 export interface MediaTaskServiceOptions {
-  pool: Pick<Pool, 'query'>;
+  pool: MediaTaskPool;
   storage?: AssetStore;
   ownedAssets?: OwnedAssetService;
   ownedOutputAccess?: OwnedOutputAccess;
@@ -172,6 +174,82 @@ function validateAssetRef(ref: unknown, label: string): MediaAssetRef {
  * Validate composition HTML strictly against external network loads and disallowed GSAP imports.
  * The media runner enforces Chromium `noNetwork: true` at runtime as defense-in-depth.
  */
+const DISALLOWED_EXTERNAL_TAGS = new Set(['script', 'link', 'iframe', 'object', 'embed']);
+
+function isAsciiWhitespace(ch: string): boolean {
+  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f';
+}
+
+function hasExternalUrlAttribute(tagSlice: string): boolean {
+  const lower = tagSlice.toLowerCase();
+  for (const attr of ['src', 'href'] as const) {
+    let idx = 0;
+    while ((idx = lower.indexOf(attr, idx)) !== -1) {
+      const prev = idx > 0 ? lower[idx - 1]! : ' ';
+      const afterName = idx + attr.length;
+      if (/[a-z0-9_-]/.test(prev)) {
+        idx = afterName;
+        continue;
+      }
+      let p = afterName;
+      while (p < lower.length && isAsciiWhitespace(lower[p]!)) p += 1;
+      if (lower[p] !== '=') {
+        idx = afterName;
+        continue;
+      }
+      p += 1;
+      while (p < lower.length && isAsciiWhitespace(lower[p]!)) p += 1;
+      if (lower[p] === '"' || lower[p] === "'") p += 1;
+      while (p < lower.length && isAsciiWhitespace(lower[p]!)) p += 1;
+      if (
+        lower.startsWith('http:', p) ||
+        lower.startsWith('https:', p) ||
+        lower.startsWith('//', p)
+      ) {
+        return true;
+      }
+      idx = p;
+    }
+  }
+  return false;
+}
+
+function hasDisallowedExternalNetworkReference(html: string): boolean {
+  const lower = html.toLowerCase();
+  let pos = 0;
+  while ((pos = lower.indexOf('<', pos)) !== -1) {
+    let nameStart = pos + 1;
+    while (nameStart < lower.length && isAsciiWhitespace(lower[nameStart]!)) nameStart += 1;
+    let nameEnd = nameStart;
+    while (nameEnd < lower.length && /[a-z0-9]/.test(lower[nameEnd]!)) nameEnd += 1;
+    const tagName = lower.slice(nameStart, nameEnd);
+    const closeIdx = lower.indexOf('>', nameEnd);
+    if (closeIdx === -1) break;
+    if (
+      DISALLOWED_EXTERNAL_TAGS.has(tagName) &&
+      hasExternalUrlAttribute(html.slice(nameEnd, closeIdx))
+    ) {
+      return true;
+    }
+    pos = closeIdx + 1;
+  }
+
+  let importIdx = 0;
+  while ((importIdx = lower.indexOf('@import', importIdx)) !== -1) {
+    const endIdx = Math.min(
+      lower.length,
+      importIdx + 512,
+      ...[lower.indexOf(';', importIdx), lower.indexOf('\n', importIdx)].filter((i) => i !== -1),
+    );
+    const clause = lower.slice(importIdx + '@import'.length, endIdx);
+    if (clause.includes('http:') || clause.includes('https:') || clause.includes('//')) {
+      return true;
+    }
+    importIdx += '@import'.length;
+  }
+  return false;
+}
+
 export function assertSafeCompositionHtml(html: string): void {
   if (typeof html !== 'string' || !html.trim()) {
     throw new MediaTaskErrorResponse(
@@ -194,12 +272,8 @@ export function assertSafeCompositionHtml(html: string): void {
       400,
     );
   }
-  // Reject external script/stylesheet/iframe/object references (only relative ./assets/... or inline allowed).
-  if (
-    /<(?:script|link|iframe|object|embed)\b[^>]*\b(?:src|href)\s*=\s*['"]?\s*(?:https?:|\/\/)/i.test(
-      html,
-    )
-  ) {
+  // Reject external script/stylesheet/iframe/object/embed/@import references in O(n) time.
+  if (hasDisallowedExternalNetworkReference(html)) {
     throw new MediaTaskErrorResponse(
       'external_network_disallowed',
       'compositionHtml cannot load external scripts, stylesheets, or embeds. Reference local ./assets/<id>.<ext> files only.',
@@ -533,7 +607,7 @@ export function validateMediaTaskInput(kind: MediaTaskKind, input: unknown): Med
  * Enforces Option A funded-workspace & quota guardrails while persisting Option B-ready telemetry.
  */
 export class MediaTaskService {
-  private readonly pool: Pick<Pool, 'query'>;
+  private readonly pool: MediaTaskPool;
   private readonly storage?: AssetStore;
   private readonly ownedAssets?: OwnedAssetService;
   private readonly ownedOutputAccess?: OwnedOutputAccess;
@@ -567,7 +641,11 @@ export class MediaTaskService {
     return this.runnerConfigured && Boolean(this.storage);
   }
 
-  private async assertWorkspaceEligible(workspaceId: string): Promise<void> {
+  private async assertWorkspaceEligible(
+    workspaceId: string,
+    db: Pick<Pool, 'query'> = this.pool,
+    workspaceRow?: { available_micros: string | number; reserved_micros: string | number } | null,
+  ): Promise<void> {
     if (!this.isConfigured()) {
       throw new MediaTaskErrorResponse(
         'media_runner_not_configured',
@@ -577,16 +655,21 @@ export class MediaTaskService {
     }
 
     if (this.requireFundedWorkspace) {
-      const ws = (
-        await this.pool.query<{
-          available_micros: string | number;
-          reserved_micros: string | number;
-        }>('SELECT available_micros, reserved_micros FROM mr_workspaces WHERE id=$1', [workspaceId])
-      ).rows[0];
+      const ws =
+        workspaceRow !== undefined
+          ? workspaceRow
+          : (
+              await db.query<{
+                available_micros: string | number;
+                reserved_micros: string | number;
+              }>('SELECT available_micros, reserved_micros FROM mr_workspaces WHERE id=$1', [
+                workspaceId,
+              ])
+            ).rows[0];
       const available = ws ? Number(ws.available_micros) : 0;
       const reserved = ws ? Number(ws.reserved_micros) : 0;
       if (available <= 0 && reserved <= 0) {
-        const priorCredit = await this.pool.query(
+        const priorCredit = await db.query(
           'SELECT 1 FROM mr_ledger WHERE workspace_id=$1 AND available_delta_micros > 0 LIMIT 1',
           [workspaceId],
         );
@@ -600,7 +683,7 @@ export class MediaTaskService {
       }
     }
 
-    const active = await this.pool.query<{ count: string | number }>(
+    const active = await db.query<{ count: string | number }>(
       "SELECT COUNT(*)::int AS count FROM mr_media_tasks WHERE workspace_id=$1 AND status IN ('queued','running')",
       [workspaceId],
     );
@@ -612,7 +695,7 @@ export class MediaTaskService {
       );
     }
 
-    const daily = await this.pool.query<{ count: string | number }>(
+    const daily = await db.query<{ count: string | number }>(
       "SELECT COUNT(*)::int AS count FROM mr_media_tasks WHERE workspace_id=$1 AND created_at >= now() - interval '24 hours'",
       [workspaceId],
     );
@@ -820,6 +903,7 @@ export class MediaTaskService {
     const validatedInput = validateMediaTaskInput(options.kind, options.input);
     const requestHash = stableHash({ kind: options.kind, input: validatedInput });
 
+    // Fast-path idempotent replay check before taking workspace admission lock.
     const existing = (
       await this.pool.query<MediaTaskRow>(
         'SELECT * FROM mr_media_tasks WHERE workspace_id=$1 AND idempotency_key=$2',
@@ -837,9 +921,10 @@ export class MediaTaskService {
       return this.projectTask(existing);
     }
 
+    // Fail fast on missing runner/unfunded workspace before touching storage or locking.
     await this.assertWorkspaceEligible(options.workspaceId);
 
-    // Pre-verify all referenced assets belong to this workspace and are ready before enqueueing.
+    // Pre-verify all referenced assets belong to this workspace and are ready before locking.
     const slots = this.collectAssetSlots(options.kind, validatedInput);
     for (const slot of slots) {
       await this.resolveSingleAssetRef(options.workspaceId, slot.id, slot.ref);
@@ -853,38 +938,91 @@ export class MediaTaskService {
           ? (validatedInput as PrepareVideoClipRequest).operation
           : options.kind;
 
-    const inserted = await this.pool.query<MediaTaskRow>(
-      `INSERT INTO mr_media_tasks(id,workspace_id,idempotency_key,request_hash,kind,status,input,mode)
-       VALUES($1,$2,$3,$4,$5,'queued',$6,$7)
-       ON CONFLICT(workspace_id,idempotency_key) DO NOTHING
-       RETURNING *`,
-      [
-        id,
-        options.workspaceId,
-        idempotencyKey,
-        requestHash,
-        options.kind,
-        JSON.stringify(validatedInput),
-        mode,
-      ],
-    );
-    if (inserted.rows[0]) {
-      return this.projectTask(inserted.rows[0]);
-    }
-    const raced = (
-      await this.pool.query<MediaTaskRow>(
-        'SELECT * FROM mr_media_tasks WHERE workspace_id=$1 AND idempotency_key=$2',
-        [options.workspaceId, idempotencyKey],
-      )
-    ).rows[0]!;
-    if (raced.request_hash !== requestHash) {
-      throw new MediaTaskErrorResponse(
-        'idempotency_conflict',
-        'This Idempotency-Key already belongs to a different media task.',
-        409,
+    // Serialize workspace admission inside a single transaction when the pool supports
+    // transactions so parallel submissions with distinct idempotency keys cannot bypass
+    // concurrency or 24h daily quotas.
+    const insertWithDb = async (
+      db: Pick<Pool, 'query'>,
+      wsLock?: { available_micros: string | number; reserved_micros: string | number } | null,
+    ): Promise<MediaTaskRow> => {
+      const lockedExisting = (
+        await db.query<MediaTaskRow>(
+          'SELECT * FROM mr_media_tasks WHERE workspace_id=$1 AND idempotency_key=$2',
+          [options.workspaceId, idempotencyKey],
+        )
+      ).rows[0];
+      if (lockedExisting) {
+        if (lockedExisting.request_hash !== requestHash) {
+          throw new MediaTaskErrorResponse(
+            'idempotency_conflict',
+            'This Idempotency-Key already belongs to a different media task.',
+            409,
+          );
+        }
+        return lockedExisting;
+      }
+
+      await this.assertWorkspaceEligible(options.workspaceId, db, wsLock);
+
+      const inserted = await db.query<MediaTaskRow>(
+        `INSERT INTO mr_media_tasks(id,workspace_id,idempotency_key,request_hash,kind,status,input,mode)
+         VALUES($1,$2,$3,$4,$5,'queued',$6,$7)
+         ON CONFLICT(workspace_id,idempotency_key) DO NOTHING
+         RETURNING *`,
+        [
+          id,
+          options.workspaceId,
+          idempotencyKey,
+          requestHash,
+          options.kind,
+          JSON.stringify(validatedInput),
+          mode,
+        ],
       );
+      if (inserted.rows[0]) {
+        return inserted.rows[0];
+      }
+      const raced = (
+        await db.query<MediaTaskRow>(
+          'SELECT * FROM mr_media_tasks WHERE workspace_id=$1 AND idempotency_key=$2',
+          [options.workspaceId, idempotencyKey],
+        )
+      ).rows[0]!;
+      if (raced.request_hash !== requestHash) {
+        throw new MediaTaskErrorResponse(
+          'idempotency_conflict',
+          'This Idempotency-Key already belongs to a different media task.',
+          409,
+        );
+      }
+      return raced;
+    };
+
+    let row: MediaTaskRow;
+    if (typeof this.pool.connect === 'function') {
+      const client = await this.pool.connect();
+      try {
+        await client.query('BEGIN');
+        const wsLock = (
+          await client.query<{
+            available_micros: string | number;
+            reserved_micros: string | number;
+          }>('SELECT available_micros, reserved_micros FROM mr_workspaces WHERE id=$1 FOR UPDATE', [
+            options.workspaceId,
+          ])
+        ).rows[0];
+        row = await insertWithDb(client, wsLock ?? null);
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw error;
+      } finally {
+        client.release();
+      }
+    } else {
+      row = await insertWithDb(this.pool);
     }
-    return this.projectTask(raced);
+    return this.projectTask(row);
   }
 
   async getTask(workspaceId: string, taskId: string): Promise<MediaTask | null> {
@@ -951,6 +1089,31 @@ export class MediaTaskService {
     const abortController = new AbortController();
     const onExternalAbort = () => abortController.abort(signal?.reason);
     signal?.addEventListener('abort', onExternalAbort, { once: true });
+
+    // Renew worker lease periodically during long-running renders/archival so another
+    // worker cannot reclaim an actively executing task, and abort if ownership is lost.
+    let leaseLost = false;
+    const renewIntervalMs = Math.max(10_000, Math.floor((leaseSeconds * 1000) / 3));
+    const leaseTimer = setInterval(() => {
+      void this.pool
+        .query(
+          `UPDATE mr_media_tasks
+           SET lease_until=now() + ($3 || ' seconds')::interval,
+               updated_at=now()
+           WHERE id=$1 AND lease_owner=$2 AND status='running'`,
+          [claimed.id, this.workerId, String(leaseSeconds)],
+        )
+        .then((res) => {
+          if (!res.rowCount) {
+            leaseLost = true;
+            abortController.abort(new Error('media_task_lease_lost'));
+          }
+        })
+        .catch(() => {
+          // Transient renewal error; next heartbeat will retry before lease_until expires.
+        });
+    }, renewIntervalMs);
+    leaseTimer.unref?.();
 
     try {
       const slots = this.collectAssetSlots(claimed.kind, claimed.input);
@@ -1073,6 +1236,7 @@ export class MediaTaskService {
       );
       return true;
     } catch (error) {
+      if (leaseLost) return true;
       const taskError: MediaTaskError =
         error instanceof MediaRunnerError
           ? { code: error.code, message: error.message, retryable: error.retryable }
@@ -1098,6 +1262,7 @@ export class MediaTaskService {
       );
       return true;
     } finally {
+      clearInterval(leaseTimer);
       signal?.removeEventListener('abort', onExternalAbort);
     }
   }

@@ -177,7 +177,7 @@ export interface InspectVideoResult {
     language?: string;
     text: string;
     segments: InspectVideoTranscriptSegment[];
-  };
+  } | null;
   beats?: {
     bpm?: number | null;
     timestamps: number[];

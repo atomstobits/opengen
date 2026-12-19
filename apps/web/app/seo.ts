@@ -10,7 +10,12 @@ import {
   previewModelSeries,
   seriesHref,
 } from '@media-router/catalog';
-import type { ModelProvider, ModelSeries, PreviewModelSeries } from '@media-router/contracts';
+import {
+  featureSkillSlugs,
+  type ModelProvider,
+  type ModelSeries,
+  type PreviewModelSeries,
+} from '@media-router/contracts';
 import { DOC_PAGES } from '@media-router/docs';
 import { webEdition } from '@opengen/web-edition';
 import { AGENT_EVIDENCE_DATE, AGENT_REVIEW_DATE, agentClients } from './docs/clients/clients';
@@ -679,6 +684,18 @@ export function sitemapEntries(): SitemapEntry[] {
     ...(webEdition.extraSitemapEntries?.() ?? []).map((entry) => ({
       path: entry.path,
       ...(entry.lastModified ? { lastModified: entry.lastModified } : {}),
+    })),
+    {
+      path: '/skills',
+      ...((latestDocsDate ?? latestSiteDate)
+        ? { lastModified: latestDocsDate ?? latestSiteDate }
+        : {}),
+    },
+    ...featureSkillSlugs.map((slug) => ({
+      path: `/skills/${slug}`,
+      ...((latestDocsDate ?? latestSiteDate)
+        ? { lastModified: latestDocsDate ?? latestSiteDate }
+        : {}),
     })),
   ];
 

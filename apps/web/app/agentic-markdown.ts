@@ -144,6 +144,8 @@ export const KNOWN_STATIC_WEB_ROUTES = new Set<string>([
   '/robots.txt',
   '/sitemap.xml',
   '/skill.md',
+  '/skills',
+  ...featureSkillSlugs.map((slug) => `/skills/${slug}`),
   '/skills/opengen/SKILL.md',
   ...featureSkillSlugs.map((slug) => `/skills/${slug}/SKILL.md`),
   '/start',

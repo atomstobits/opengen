@@ -10,8 +10,8 @@ summary: OpenGen provides five workspace-private server-side media utility endpo
 agentPrompt: |
   Use OpenGen's server-side media utilities at {{ORIGIN}}/docs/media-processing with zero local installs:
   1. Ingest the source video privately via POST {{ORIGIN}}/v1/assets (or MCP upload_asset / upload_attachment) to obtain an assetKey.
-  2. Call POST {{ORIGIN}}/v1/media/inspect (MCP inspect_video) with an Idempotency-Key to extract probe dimensions/fps/codecs, shot boundaries, keyframe contact sheets, audio beats, and transcript; poll GET {{ORIGIN}}/v1/media/tasks/{id} (MCP media_task_get) until terminal.
-  3. Call POST {{ORIGIN}}/v1/media/prepare-clip (MCP prepare_video_clip) to trim shots, extract reference frames, isolate/normalize audio stems, or run background cutout — optionally registering the result directly as a ready private assetKey for POST {{ORIGIN}}/v1/generations.
+  2. Call POST {{ORIGIN}}/v1/media/inspect (MCP inspect_video) with an Idempotency-Key to extract probe dimensions/fps/codecs, shot boundaries, keyframe contact sheets, audio beats, and optional transcript (when configured on the runner; otherwise null); poll GET {{ORIGIN}}/v1/media/tasks/{id} (MCP media_task_get) until terminal.
+  3. Call POST {{ORIGIN}}/v1/media/prepare-clip (MCP prepare_video_clip) to trim shots, extract reference frames, or extract/normalize audio stems (use catalog background-remove generation routes for still cutouts) — optionally registering the result directly as a ready private assetKey for POST {{ORIGIN}}/v1/generations.
   4. Assemble and composite final clips, audio tracks, and crisp captions/SVG overlays via POST {{ORIGIN}}/v1/media/render (MCP render_composition) in mode="timeline" or headless HTML+CSS/WAAPI+SVG mode="composition" (no external scripts, no GSAP), then verify fidelity against the reference via POST {{ORIGIN}}/v1/media/diff (MCP diff_video).
 keywords: [media, reverse-video, inspect_video, render_composition, diff_video]
 schemaType: TechArticle
@@ -23,13 +23,13 @@ mcpTopic: assets
 
 Every `/v1/media/*` route operates strictly on workspace-owned assets (`{ "assetKey": "..." }` or `{ "jobId": "...", "outputIndex": 0 }`), runs inside an isolated zero-secret media runner container, persists durable task state in PostgreSQL, and returns private expiring `/media/:token` download links alongside optional ready `assetKey` handles for downstream generations.
 
-| Method & Path                 | Operation ID        | MCP Tool             | Scope      | `Idempotency-Key` | Purpose                                                                                                                |
-| ----------------------------- | ------------------- | -------------------- | ---------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `POST /v1/media/inspect`      | `media.inspect`     | `inspect_video`      | `generate` | **Required**      | Probe dimensions/fps/codecs, detect shot boundaries, generate keyframe contact sheets, detect beats, and transcribe    |
-| `POST /v1/media/prepare-clip` | `media.prepareClip` | `prepare_video_clip` | `generate` | **Required**      | Trim shots, extract exact frames, extract/normalize audio stems, or cut out background; optionally register `assetKey` |
-| `POST /v1/media/render`       | `media.render`      | `render_composition` | `generate` | **Required**      | Render final private MP4 via fast FFmpeg `timeline` mode or headless `composition` mode (HTML + CSS/WAAPI + SVG)       |
-| `POST /v1/media/diff`         | `media.diff`        | `diff_video`         | `generate` | **Required**      | Compute duration delta, SSIM/PSNR frame metrics, and a side-by-side comparison contact sheet against a reference       |
-| `GET /v1/media/tasks/{id}`    | `media.getTask`     | `media_task_get`     | `read`     | Not required      | Read or long-poll (`?waitMs=0..25000`) task status, structured `result`, `telemetry`, and fresh private output URLs    |
+| Method & Path                 | Operation ID        | MCP Tool             | Scope      | `Idempotency-Key` | Purpose                                                                                                                                 |
+| ----------------------------- | ------------------- | -------------------- | ---------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /v1/media/inspect`      | `media.inspect`     | `inspect_video`      | `generate` | **Required**      | Probe dimensions/fps/codecs, detect shot boundaries, generate keyframe contact sheets, detect beats, and return transcript when enabled |
+| `POST /v1/media/prepare-clip` | `media.prepareClip` | `prepare_video_clip` | `generate` | **Required**      | Trim shots, extract exact frames, extract/normalize audio stems (optional cutout when configured); optionally register `assetKey`       |
+| `POST /v1/media/render`       | `media.render`      | `render_composition` | `generate` | **Required**      | Render final private MP4 via fast FFmpeg `timeline` mode or headless `composition` mode (HTML + CSS/WAAPI + SVG)                        |
+| `POST /v1/media/diff`         | `media.diff`        | `diff_video`         | `generate` | **Required**      | Compute duration delta, SSIM/PSNR frame metrics, and a side-by-side comparison contact sheet against a reference                        |
+| `GET /v1/media/tasks/{id}`    | `media.getTask`     | `media_task_get`     | `read`     | Not required      | Read or long-poll (`?waitMs=0..25000`) task status, structured `result`, `telemetry`, and fresh private output URLs                     |
 
 All four `POST` endpoints support optional RFC 7240 `Prefer: wait=<N>` (`0–25` seconds), returning `200 OK` if the task completes within the wait window or `202 Accepted` with `Location: /v1/media/tasks/{id}` when still queued or running.
 
@@ -38,6 +38,8 @@ All four `POST` endpoints support optional RFC 7240 `Prefer: wait=<N>` (`0–25`
 - **Funded workspace & fair-use quotas:** On hosted gateways, `/v1/media/*` tasks are included utility operations (`telemetry.billingMode: "included-utility"`) for funded workspaces under bounded per-workspace limits (default max `2` active concurrent tasks, `50` tasks per 24h, `<= 180s` inspect duration, `<= 120s` render duration, `<= 100 MiB` output size).
 - **Zero-secret isolation:** The media runner receives only short-lived signed read URLs for the workspace-owned assets referenced in the task. It holds zero database credentials, zero provider API keys, and zero external network access during HTML composition rendering (`noNetwork: true`).
 - **Headless HTML/CSS/SVG compositions (`mode: "composition"`):** Supply self-contained HTML using CSS Animations, Web Animations API (WAAPI), and SVG referencing local mounted `./assets/<clip.id>.<ext>` files. External `<script>`/`<link>`/`<iframe>` URLs and GSAP are rejected upfront (`400`).
+- **Optional runner capabilities:** When speech-to-text is not enabled on the media runner, `inspect_video` returns `transcript: null` (agents inspect the contact sheet and user script instead). `prepare_video_clip` supports `trim`, `extract-frame`, `extract-audio`, and `normalize-audio` on the standard FFmpeg runner; for still-image background removal, use OpenGen's catalog `background-remove` generation operation (`POST /v1/generations`).
+- **Interactive MCP-only playground:** Configure a Reverse Video brief, inspect the 6-step MCP tool payloads, or run a `$0` zero-auth batch quote dry-run in the [MCP Skills Playground](/skills/reverse-video) (separate from the single-model [Model Playground](/playground)).
 
 ## Inspect, prepare, render, and diff example
 
@@ -50,7 +52,6 @@ curl --fail-with-body -X POST "$OPENGEN_API_URL/v1/media/inspect" \
   -H "Prefer: wait=20" \
   -d '{
     "asset": { "assetKey": "inputs/ws-1/00000000-0000-4000-8000-000000000001.mp4" },
-    "includeTranscript": true,
     "includeBeats": true,
     "includeContactSheet": true,
     "maxFrames": 12
@@ -124,4 +125,4 @@ with httpx.Client(base_url=base_url, headers=headers, timeout=30.0) as client:
 print(task["status"], task.get("result"))
 ```
 
-See the bundled `reverse-video` workflow skill ([`/skills/reverse-video/SKILL.md`]({{ORIGIN}}/skills/reverse-video/SKILL.md), MCP resource `opengen://skills/reverse-video`, and MCP prompt `reverse-video`) for the full end-to-end breakdown, batch cost estimation, staged generation, composition, and diff QA procedure.
+See the [MCP Skills Playground](/skills/reverse-video) and bundled `reverse-video` workflow skill ([`/skills/reverse-video/SKILL.md`]({{ORIGIN}}/skills/reverse-video/SKILL.md), MCP resource `opengen://skills/reverse-video`, and MCP prompt `reverse-video`) for the full end-to-end breakdown, batch cost estimation, staged generation, composition, and diff QA procedure.
