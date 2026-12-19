@@ -84,6 +84,53 @@ for (const viewport of [
   test.describe(`persistent top nav bar (${viewport.name})`, () => {
     test.use({ viewport: { width: viewport.width, height: viewport.height } });
 
+    test('homepage actions follow the hero without covering search or footer links', async ({
+      page,
+    }) => {
+      await page.route('**/api/session', (route) =>
+        route.fulfill({ json: buildSession({ authenticated: false }) }),
+      );
+      await page.route('**/api/promotions', (route) =>
+        route.fulfill({
+          json: { data: { authenticated: false, enabled: false, promotions: [], banner: null } },
+        }),
+      );
+      await page.goto('/');
+      const bar = page.getByRole('group', { name: 'Get started', exact: true });
+      const hero = page.locator('.hero');
+      await expect(bar).toHaveCount(0);
+      await hero.evaluate((node) =>
+        window.scrollBy({ top: node.getBoundingClientRect().bottom + 4, behavior: 'instant' }),
+      );
+      await expect(bar).toBeInViewport({ ratio: 1 });
+      const primary = bar.getByRole('link', { name: isOss ? 'Get free API key' : 'Sign up free' });
+      await expect(primary).toHaveAttribute(
+        'href',
+        (await hero.locator('.hero-primary-cta').getAttribute('href'))!,
+      );
+      if (!isOss) await expect(bar.getByText('No card needed')).toBeVisible();
+      const connect = bar.getByRole('button', { name: 'Connect agent' });
+      await connect.click();
+      await expect(
+        page.getByRole('dialog', { name: 'One catalog. Every interface.' }),
+      ).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(connect).toBeFocused();
+      const search = page.getByRole('searchbox', { name: 'Search all models' });
+      await search.focus();
+      await expect(bar).toBeHidden();
+      await search.blur();
+      await expect(bar).toBeVisible();
+      await page.evaluate(() =>
+        window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' }),
+      );
+      const bottom = await page.locator('.site-footer a').last().boundingBox();
+      expect(bottom!.y + bottom!.height).toBeLessThan((await bar.boundingBox())!.y);
+      await noOverflow(page);
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+      await expect(bar).toHaveCount(0);
+    });
+
     test('persists Connect an agent and Sign in across home overlay and inner pages when signed out', async ({
       page,
     }) => {
