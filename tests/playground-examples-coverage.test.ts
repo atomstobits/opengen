@@ -120,6 +120,10 @@ describe('76-model starter examples coverage & asset verification', () => {
     expect(museVideo2T2v?.result?.src).toBe('/playground-examples/muse-video-2-diner.mp4');
     expect(museVideo2T2v?.badgeLabel).toBe('Verified preview');
     expect(museVideo2T2v?.input.duration).toBe(4);
+    const seedance26T2v = getPlaygroundExample('bytedance/seedance-2.6', 'text-to-video');
+    expect(seedance26T2v?.result?.src).toBe('/playground-examples/seedance-2-6-sailboat.mp4');
+    expect(seedance26T2v?.badgeLabel).toBe('Verified preview');
+    expect(seedance26T2v?.input.duration).toBe(4);
 
     // Alibaba CosyVoice v3 starter examples must use Singapore+Beijing verified system voices
     expect(playgroundExamples['alibaba/cosyvoice-v3-flash:text-to-speech']?.input.voice).toBe(
