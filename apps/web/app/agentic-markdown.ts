@@ -1508,9 +1508,15 @@ export function renderSeriesMarkdown(
       ? `> Selected exact variant: \`${selectedModelId}\` in canonical series [${series.name}](${base}/${series.id}.md).\n\n`
       : '';
 
+  const editorialGuide = webEdition.getSeriesEditorialGuide?.(series.id) ?? null;
   const dynamicMeta = [
     `- **Single-call REST Inspection:** [\`GET ${connectGuide.apiDetailPath}\`](${base}${connectGuide.apiDetailPath})`,
     `- **Primary Operation Guide:** [${connectGuide.guideTitle}](${base}${connectGuide.guidePath}) ([Markdown](${base}${connectGuide.guidePath}.md))`,
+    ...(editorialGuide
+      ? [
+          `- **Pricing Comparison Guide:** [${editorialGuide.label}](${editorialGuide.href.startsWith('http') ? editorialGuide.href : `${base}${editorialGuide.href}`})`,
+        ]
+      : []),
     ...(shell.reviewDate ? [`- **Latest catalog source check:** ${shell.reviewDate}`] : []),
   ].join('\n');
 
