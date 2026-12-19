@@ -58,6 +58,20 @@ export function GET() {
   const extraCoreLines = (webEdition.extraLlmsCoreLinks?.(origin) ?? [])
     .map((item) => `- [${item.label}](${item.url})${item.note ? ` (${item.note})` : ''}\n`)
     .join('');
+  const extraLlmsBlocks = (webEdition.extraLlmsSections ?? [])
+    .filter((section) => section.links.length > 0)
+    .map((section) => {
+      const items = section.links
+        .map((link) => {
+          const href = link.href.startsWith('http')
+            ? link.href
+            : `${origin.replace(/\/$/, '')}${link.href.startsWith('/') ? link.href : `/${link.href}`}`;
+          return `- [${link.label}](${href})${link.description ? ` — ${link.description}` : ''}`;
+        })
+        .join('\n');
+      return `\n## ${section.title}\n\n${items}\n`;
+    })
+    .join('');
 
   const text = `# OpenGen
 
@@ -105,7 +119,7 @@ ${keyDocLinks}
 ## Guides (.md twins)
 
 ${guideLinks}
-
+${extraLlmsBlocks}
 ## Agent clients
 
 ${agentClients
