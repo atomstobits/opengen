@@ -249,21 +249,29 @@ describe('public canonical identity', () => {
       'Self-Host with Docker Compose & PostgreSQL | OpenGen',
     );
     expect(getGuideBySlug('self-hosting')!.frontmatter.description.length).toBeLessThanOrEqual(160);
-    expect(pages.modelsMetadata.alternates?.types?.['text/markdown']).toBe(
-      'https://opengen.dev/models.md',
+    expect(
+      new URL(String(pages.modelsMetadata.alternates?.types?.['text/markdown'])).pathname,
+    ).toBe('/models.md');
+    expect(
+      new URL(String(pages.providersMetadata.alternates?.types?.['text/markdown'])).pathname,
+    ).toBe('/providers.md');
+    expect(new URL(String(pages.docsMetadata.alternates?.types?.['text/markdown'])).pathname).toBe(
+      '/docs.md',
     );
-    expect(pages.providersMetadata.alternates?.types?.['text/markdown']).toBe(
-      'https://opengen.dev/providers.md',
+    expect(new URL(String(pages.aboutMetadata.alternates?.types?.['text/markdown'])).pathname).toBe(
+      '/about.md',
     );
-    expect(pages.docsMetadata.alternates?.types?.['text/markdown']).toBe(
-      'https://opengen.dev/docs.md',
-    );
-    expect(pages.aboutMetadata.alternates?.types?.['text/markdown']).toBe(
-      'https://opengen.dev/about.md',
-    );
-    expect(pages.contactMetadata.alternates?.types?.['text/markdown']).toBe(
-      'https://opengen.dev/contact.md',
-    );
+    expect(
+      new URL(String(pages.contactMetadata.alternates?.types?.['text/markdown'])).pathname,
+    ).toBe('/contact.md');
+    expect(
+      pageMetadata({
+        title: 'Models',
+        description: 'Catalog',
+        path: '/models',
+        markdownPath: '/models.md',
+      }).alternates?.types?.['text/markdown'],
+    ).toBe('https://opengen.dev/models.md');
     expect(getGuideBySlug('webhooks-nextjs')?.frontmatter.title).toBe(
       'Verify Ed25519 Webhooks in Next.js | OpenGen',
     );
