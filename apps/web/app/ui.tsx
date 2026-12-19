@@ -1124,28 +1124,10 @@ function HeroComparisonModalFallback({ onClose }: { onClose: () => void }) {
   );
 }
 
-export function HomeHero({
-  heroVideoUrl,
-  heroPosterUrl,
-  agentUrl,
-  comparisons = [],
-}: {
-  heroVideoUrl?: string;
-  heroPosterUrl?: string;
-  agentUrl?: string;
-  comparisons?: HeroComparisonItem[];
-}) {
+export function AgentSetup({ agentUrl }: { agentUrl?: string }) {
+  const headingId = useId();
   const publicOrigin = usePublicOrigin();
-  const headerSession = useHeaderSession();
-  const checkingAuthority = Boolean(headerSession?.checkingAuthority);
-  const signedIn = Boolean(headerSession?.session?.authenticated && !checkingAuthority);
-  const showSignupIngress = !signedIn && !checkingAuthority;
-  const oidcDisabled = Boolean(headerSession?.session && !headerSession.session.oidcEnabled);
-  const heroApiKeyHref = oidcDisabled ? '/app/keys' : buildLoginHref({ returnTo: '/app/keys' });
   const setupPrompt = `Set up OpenGen MCP - ${agentUrl ?? new URL('/llms.txt', publicOrigin).href}`;
-  const [sequenceIndex, setSequenceIndex] = useState(0);
-  const [progress, setProgress] = useState(0);
-  const [modalOpen, setModalOpen] = useState(false);
   const [desktopBridgeStatus, setDesktopBridgeStatus] = useState<'idle' | 'shared' | 'copied'>(
     'idle',
   );
@@ -1175,6 +1157,71 @@ export function HomeHero({
     window.location.href = mailto;
   }
 
+  return (
+    <section className="hero-agent-setup" aria-labelledby={headingId}>
+      <div className="hero-agent-heading">
+        <h2 id={headingId}>Give this to your agent</h2>
+        <div className="hero-agent-icons">
+          {heroAgentGuides.map(({ slug, name }) => (
+            <a
+              key={slug}
+              href={`/docs/clients/${slug}`}
+              aria-label={`${name} setup guide`}
+              title={name}
+            >
+              <AgentIcon slug={slug} size={18} />
+            </a>
+          ))}
+        </div>
+      </div>
+      <div className="hero-agent-command">
+        <span aria-hidden="true">$</span>
+        <code>{setupPrompt}</code>
+        <CopyButton text={setupPrompt} />
+      </div>
+      <div className="hero-mobile-desktop-bridge">
+        <span>On your phone?</span>
+        <button
+          type="button"
+          className="hero-desktop-bridge-btn"
+          onClick={() => void handleSendMcpToDesktop()}
+        >
+          <Icon name="external" size={14} />
+          <span aria-live="polite">
+            {desktopBridgeStatus === 'shared'
+              ? 'Shared to desktop'
+              : desktopBridgeStatus === 'copied'
+                ? 'Copied · Opening email'
+                : 'Send MCP setup to desktop'}
+          </span>
+        </button>
+      </div>
+    </section>
+  );
+}
+
+export function HomeHero({
+  heroVideoUrl,
+  heroPosterUrl,
+  agentUrl,
+  comparisons = [],
+}: {
+  heroVideoUrl?: string;
+  heroPosterUrl?: string;
+  agentUrl?: string;
+  comparisons?: HeroComparisonItem[];
+}) {
+  const publicOrigin = usePublicOrigin();
+  const headerSession = useHeaderSession();
+  const checkingAuthority = Boolean(headerSession?.checkingAuthority);
+  const signedIn = Boolean(headerSession?.session?.authenticated && !checkingAuthority);
+  const showSignupIngress = !signedIn && !checkingAuthority;
+  const oidcDisabled = Boolean(headerSession?.session && !headerSession.session.oidcEnabled);
+  const heroApiKeyHref = oidcDisabled ? '/app/keys' : buildLoginHref({ returnTo: '/app/keys' });
+  const setupPrompt = `Set up OpenGen MCP - ${agentUrl ?? new URL('/llms.txt', publicOrigin).href}`;
+  const [sequenceIndex, setSequenceIndex] = useState(0);
+  const [progress, setProgress] = useState(0);
+  const [modalOpen, setModalOpen] = useState(false);
   const HeroMedia = webEditionClient.HeroMedia;
   const HeroSplitMedia = webEditionClient.HeroSplitMedia;
   const HeroComparisonModal = webEditionClient.HeroComparisonModal;
@@ -1213,42 +1260,25 @@ export function HomeHero({
       className={`hero${hasComparisons ? ' hero-has-comparisons' : ''}`}
       aria-labelledby="home-title"
     >
-      {activeClip && HeroSplitMedia ? (
-        <HeroSplitMedia
-          clip={activeClip}
-          nextClip={nextClip}
-          paused={modalOpen}
-          loopSingle={comparisons.length === 1}
-          onEnded={advanceClip}
-          onProgress={setProgress}
-        />
-      ) : HeroMedia ? (
-        <HeroMedia videoUrl={heroVideoUrl} posterUrl={heroPosterUrl} />
-      ) : (
-        <div className="hero-media" aria-hidden="true">
-          <Image src="/hero-poster.png" alt="" fill priority sizes="100vw" quality={85} />
-          <div className="hero-scrim" />
-        </div>
-      )}
-
-      {activeClip && (
-        <>
-          <HeroModelBadge model={activeClip.left} side="left" />
-          <HeroModelBadge model={activeClip.right} side="right" />
-        </>
-      )}
-
       <div className="hero-copy">
         <h1 id="home-title">
-          <span className="hero-hl hero-hl--price">Cheapest</span> image, video &amp; audio <br />
-          MCP &amp; API. <span className="hero-hl hero-hl--payg">Pay as you go.</span>
+          <span className="hero-desktop-copy">
+            <span className="hero-hl hero-hl--price">Cheapest</span> image, video &amp; audio <br />
+            MCP &amp; API. <span className="hero-hl hero-hl--payg">Pay as you go.</span>
+          </span>
+          <span className="hero-mobile-copy">
+            Find the <span className="hero-hl hero-hl--price">cheapest</span> AI
+            <br />
+            models for MCP &amp; API
+          </span>
         </h1>
         <p>
-          <span className="hero-desktop-copy">Compare official providers and aggregators.</span>{' '}
+          <span className="hero-desktop-copy">
+            Compare official providers and aggregators. Free to start, no subscription.
+          </span>
           <span className="hero-mobile-copy">
-            <a href="#compare">Compare prices</a> across providers.
-          </span>{' '}
-          <span>Free to start, no subscription.</span>
+            Compare image, video and audio prices across providers. Pay as you go, no subscription.
+          </span>
         </p>
         <div className="hero-mobile-cta" data-testid="hero-mobile-cta">
           {signupCta ?? (
@@ -1257,49 +1287,11 @@ export function HomeHero({
               <Icon name="arrow" size={17} />
             </a>
           )}
-          {showSignupIngress && !signupCta && (
-            <p className="hero-mobile-offer-note">Free to start · Pay as you go, no subscription</p>
+          {!signupCta && showSignupIngress && (
+            <p className="hero-mobile-offer-note">Free to start</p>
           )}
         </div>
-        <section className="hero-agent-setup" aria-labelledby="hero-agent-title">
-          <div className="hero-agent-heading">
-            <h2 id="hero-agent-title">Give this to your agent</h2>
-            <div className="hero-agent-icons">
-              {heroAgentGuides.map(({ slug, name }) => (
-                <a
-                  key={slug}
-                  href={`/docs/clients/${slug}`}
-                  aria-label={`${name} setup guide`}
-                  title={name}
-                >
-                  <AgentIcon slug={slug} size={18} />
-                </a>
-              ))}
-            </div>
-          </div>
-          <div className="hero-agent-command">
-            <span aria-hidden="true">$</span>
-            <code>{setupPrompt}</code>
-            <CopyButton text={setupPrompt} />
-          </div>
-          <div className="hero-mobile-desktop-bridge">
-            <span>On your phone?</span>
-            <button
-              type="button"
-              className="hero-desktop-bridge-btn"
-              onClick={() => void handleSendMcpToDesktop()}
-            >
-              <Icon name="external" size={14} />
-              <span aria-live="polite">
-                {desktopBridgeStatus === 'shared'
-                  ? 'Shared to desktop'
-                  : desktopBridgeStatus === 'copied'
-                    ? 'Copied · Opening email'
-                    : 'Send MCP setup to desktop'}
-              </span>
-            </button>
-          </div>
-        </section>
+        <AgentSetup agentUrl={agentUrl} />
         <div className="hero-setup-links">
           <a href="/docs/mcp">MCP setup</a>
           <a href="/docs/quickstart">API docs</a>
@@ -1323,6 +1315,35 @@ export function HomeHero({
           </a>
         </div>
       </div>
+
+      {activeClip && HeroSplitMedia ? (
+        <div className="hero-reel">
+          <HeroSplitMedia
+            clip={activeClip}
+            nextClip={nextClip}
+            paused={modalOpen}
+            loopSingle={comparisons.length === 1}
+            onEnded={advanceClip}
+            onProgress={setProgress}
+          />
+          <button
+            className="hero-reel-trigger"
+            type="button"
+            aria-haspopup="dialog"
+            aria-label="View the shared prompt and full comparison"
+            onClick={() => setModalOpen(true)}
+          />
+          <HeroModelBadge model={activeClip.left} side="left" />
+          <HeroModelBadge model={activeClip.right} side="right" />
+        </div>
+      ) : HeroMedia ? (
+        <HeroMedia videoUrl={heroVideoUrl} posterUrl={heroPosterUrl} />
+      ) : (
+        <div className="hero-media" aria-hidden="true">
+          <Image src="/hero-poster.png" alt="" fill priority sizes="100vw" quality={85} />
+          <div className="hero-scrim" />
+        </div>
+      )}
 
       {activeClip ? (
         <div className="hero-prompt-dock" data-testid="hero-prompt-dock">

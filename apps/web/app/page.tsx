@@ -1,6 +1,6 @@
 import { preconnect } from 'react-dom';
 import { catalog, modelSeries } from '@media-router/catalog';
-import { Footer, HomeHero, Icon, SiteHeader } from './ui';
+import { AgentSetup, Footer, HomeHero, Icon, SiteHeader } from './ui';
 import { HomePriceComparison } from './home-price-comparison';
 import { comparisonDirectory } from './home-price-data';
 import { HomeEntry } from './home-entry';
@@ -80,6 +80,9 @@ export default function Home() {
             comparisons={comparisons}
           />
           <HomePriceComparison directory={comparisonDirectory()} />
+          <div className="home-mobile-setup">
+            <AgentSetup agentUrl={canonicalUrl('/llms.txt')} />
+          </div>
           <section
             className="home-discovery page-width"
             id="catalog"

@@ -117,13 +117,16 @@ for (const viewport of [
           await expect(
             nav.locator('.mobile-nav').getByRole('link', { name: 'Sign in' }),
           ).toHaveAttribute('href', expectedSignInHref);
+          await expect(
+            nav.locator('.mobile-nav').getByRole('link', { name: 'Get free API key' }),
+          ).toHaveAttribute('href', '/auth/login?returnTo=%2Fapp%2Fkeys');
           await nav.getByLabel('Navigation menu').click();
         } else {
+          await expect(signUp).toBeVisible();
+          await expect(signUp).toHaveAttribute('href', '/auth/login?returnTo=%2Fapp%2Fkeys');
           await expect(signIn).toBeVisible();
           await expect(signIn).toHaveAttribute('href', expectedSignInHref);
         }
-        await expect(signUp).toBeVisible();
-        await expect(signUp).toHaveAttribute('href', '/auth/login?returnTo=%2Fapp%2Fkeys');
         await expect(nav.getByRole('link', { name: 'Workspace', exact: true })).toHaveCount(0);
         await expect(page.getByTestId('header-balance')).toHaveCount(0);
         await assertHeaderClearance(page);

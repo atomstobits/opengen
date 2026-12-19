@@ -22,11 +22,18 @@ export function ComparisonSearchBox({
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const [open, setOpen] = useState(false);
-  const matches = open ? searchModels(directory, query) : [];
+  const [filter, setFilter] = useState<'all' | SearchResult['modality']>('all');
+  const matches = open
+    ? searchModels(
+        filter === 'all' ? directory : directory.filter((m) => m.modality === filter),
+        query,
+      )
+    : [];
   const highlighted = matches[active];
 
   function close() {
     setOpen(false);
+    setFilter('all');
     setQuery('');
     setActive(0);
   }
@@ -64,6 +71,12 @@ export function ComparisonSearchBox({
   return (
     <div
       className={styles.search}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && open && e.target !== input.current) {
+          input.current?.focus({ preventScroll: true });
+          close();
+        }
+      }}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget)) close();
       }}
@@ -116,6 +129,28 @@ export function ComparisonSearchBox({
       )}
       {open && (
         <div className={styles.suggestions} onMouseDown={(e) => e.preventDefault()}>
+          <div
+            className={styles.searchFilters}
+            data-filtered={filter !== 'all'}
+            role="group"
+            aria-label="Filter search results"
+          >
+            {(['all', 'video', 'image', 'audio'] as const).map((kind) => (
+              <button
+                key={kind}
+                type="button"
+                aria-pressed={filter === kind}
+                onClick={() => {
+                  setFilter(kind);
+                  setActive(0);
+                  if (list.current) list.current.scrollTop = 0;
+                  input.current?.focus({ preventScroll: true });
+                }}
+              >
+                {kind[0]!.toUpperCase() + kind.slice(1)}
+              </button>
+            ))}
+          </div>
           <div className={styles.searchStatus} role="status">
             {query.trim()
               ? matches.length + (matches.length === 1 ? ' match' : ' matches')

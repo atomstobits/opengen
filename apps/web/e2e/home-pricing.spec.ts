@@ -110,7 +110,13 @@ test('phone model picker shows provider icons, supports keyboard selection and s
     'href',
     /variant=meta%2Fmuse-video-2/,
   );
+  await panel.getByRole('searchbox').click();
   await panel.getByRole('button', { name: 'Image', exact: true }).click();
+  await expect(panel.getByRole('option', { name: /Seedance 2.5/ })).toHaveCount(0);
+  await panel
+    .getByRole('option', { name: /Nano Banana 3/ })
+    .first()
+    .click();
   await expect(picker).toHaveText('Nano Banana 3');
   await expect(picker.locator('img')).toHaveAttribute('src', '/provider-icons/google.svg');
   await expect(panel.getByLabel('Duration')).toHaveCount(0);
@@ -173,7 +179,12 @@ test('phone audio comparison distinguishes variable-duration and per-character m
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/#compare');
   const panel = page.locator('#compare');
+  await panel.getByRole('searchbox').click();
   await panel.getByRole('button', { name: 'Audio', exact: true }).click();
+  await panel
+    .getByRole('option', { name: /Eleven v4/ })
+    .first()
+    .click();
   const picker = panel.getByRole('combobox', { name: 'Model' });
   const choose = async (name: string) => {
     await picker.click();
@@ -268,10 +279,7 @@ test('phone search preserves pinned settings on cancel and offers model pages wi
   await expect(panel.getByText('Lowest estimate')).toBeVisible();
   await search.fill('gpt4o mini tts');
   await panel.getByRole('option', { name: /GPT-4o mini TTS/ }).click();
-  await expect(panel.getByRole('button', { name: 'Audio', exact: true })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
+  await expect(panel.getByRole('button', { name: 'Rate / second' })).toBeVisible();
   await expect(panel.getByRole('combobox', { name: 'Model' })).toHaveText('GPT-4o mini TTS');
   await expect(panel.getByLabel('Duration')).toHaveCount(0);
   await search.fill('clarity');

@@ -231,7 +231,7 @@ test('home keeps the agent-first hero and curated discovery while provider pages
   await page.goto('/');
   const hero = page.locator('.hero');
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
-  await expect(hero.getByRole('heading', { level: 1 })).toHaveText(
+  await expect(hero.getByRole('heading', { level: 1 })).toHaveAccessibleName(
     'Cheapest image, video & audio MCP & API. Pay as you go.',
   );
   const canonical = await page.locator('link[rel=canonical]').getAttribute('href');
@@ -314,9 +314,10 @@ test.describe('phone model discovery', () => {
   test.use({ viewport: { width: 390, height: 844 } });
   test('keeps the hero and dedicated model catalog inside the viewport', async ({ page }) => {
     await page.goto('/');
-    await expect(page.locator('.hero').getByRole('heading', { level: 1 })).toHaveText(
-      'Cheapest image, video & audio MCP & API. Pay as you go.',
+    await expect(page.locator('.hero').getByRole('heading', { level: 1 })).toHaveAccessibleName(
+      'Find the cheapest AI models for MCP & API',
     );
+    await expect(page.getByRole('searchbox', { name: 'Search all models' })).toBeInViewport();
     const setup = page.getByRole('region', { name: 'Give this to your agent' });
     await expect(setup.getByRole('button', { name: 'Copy', exact: true })).toBeVisible();
     expect(await setup.evaluate((panel) => panel.scrollWidth)).toBeLessThanOrEqual(
