@@ -208,10 +208,7 @@ export function proxy(request: NextRequest): NextResponse {
       markdownMatch.canonicalPath === '/' ? '/index.md' : `${markdownMatch.canonicalPath}.md`;
     const alternateMdLink = `<${canonicalUrl(markdownTwinPath)}>; rel="alternate"; type="text/markdown"`;
     if (pathname === '/') {
-      response.headers.set(
-        'Link',
-        `<${canonicalUrl('/')}>; rel="canonical", ${alternateMdLink}`,
-      );
+      response.headers.set('Link', `<${canonicalUrl('/')}>; rel="canonical", ${alternateMdLink}`);
     } else {
       response.headers.set('Link', alternateMdLink);
     }

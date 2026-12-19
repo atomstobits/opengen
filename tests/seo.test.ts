@@ -248,9 +248,7 @@ describe('public canonical identity', () => {
     expect(getGuideBySlug('self-hosting')?.frontmatter.title).toBe(
       'Self-Host with Docker Compose & PostgreSQL | OpenGen',
     );
-    expect(
-      getGuideBySlug('self-hosting')!.frontmatter.description.length,
-    ).toBeLessThanOrEqual(160);
+    expect(getGuideBySlug('self-hosting')!.frontmatter.description.length).toBeLessThanOrEqual(160);
     expect(pages.modelsMetadata.alternates?.types?.['text/markdown']).toBe(
       'https://opengen.dev/models.md',
     );
@@ -488,8 +486,12 @@ describe('truthful server-rendered evidence', () => {
     expect(seriesHtml).toContain('href="/openai/gpt-image-2.6"');
     expect(seriesHtml).toContain('href="/openai/gpt-4o-mini-tts"');
     expect(seriesHtml).toContain('Compare other image models');
-    expect(seriesHtml).toMatch(/href="\/playground\?[^"]+"[^>]*rel="nofollow"|rel="nofollow"[^>]*href="\/playground\?/);
-    expect(seriesHtml).toMatch(/href="\/v1\/models\/schema\?[^"]+"[^>]*rel="nofollow"|rel="nofollow"[^>]*href="\/v1\/models\/schema\?/);
+    expect(seriesHtml).toMatch(
+      /href="\/playground\?[^"]+"[^>]*rel="nofollow"|rel="nofollow"[^>]*href="\/playground\?/,
+    );
+    expect(seriesHtml).toMatch(
+      /href="\/v1\/models\/schema\?[^"]+"[^>]*rel="nofollow"|rel="nofollow"[^>]*href="\/v1\/models\/schema\?/,
+    );
   });
 
   it('groups interleaved deployments by serving provider and preserves their route IDs', () => {
