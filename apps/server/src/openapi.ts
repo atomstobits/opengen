@@ -41,6 +41,7 @@ export const publicDeveloperOperationIds = new Set<string>([
   'media.prepareClip',
   'media.render',
   'media.diff',
+  'media.lookupTask',
   'media.getTask',
   'jobs.list',
   'jobs.lookup',

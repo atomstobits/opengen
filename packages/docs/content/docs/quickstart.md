@@ -515,4 +515,4 @@ opengen job get "$JOB_ID"
 - Configure workspace API keys, OAuth 2.1 grants, and least-privilege scopes in [Authentication & Scopes](/docs/authentication).
 - Connect ChatGPT, Claude, Codex, Claude Code, Cursor, or Grok Bot via [MCP Server & Tools](/docs/mcp) and [Agent Clients](/docs/clients).
 - Upload private images, videos, or audio for editing and video conditioning in [Private Assets](/docs/assets) and [Image-to-Video Guide](/docs/guides/image-to-video).
-- Explore all 30 public OpenAPI 3.1 endpoints interactively in the [API Reference](/docs/api).
+- Explore all 31 public OpenAPI 3.1 endpoints interactively in the [API Reference](/docs/api).

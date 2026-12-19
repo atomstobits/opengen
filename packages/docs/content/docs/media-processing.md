@@ -5,12 +5,12 @@ section: concepts
 order: 5
 title: Video Inspection, Clip Prep & Composition API | OpenGen
 h1: Media Processing & Reverse-Video Utilities
-description: Inspect private videos, trim clips, render FFmpeg or HTML/CSS/SVG compositions, and diff outputs via OpenGen’s 5 /v1/media/* API routes and MCP tools.
-summary: OpenGen provides five workspace-private server-side media utility endpoints (POST /v1/media/inspect, POST /v1/media/prepare-clip, POST /v1/media/render, POST /v1/media/diff, GET /v1/media/tasks/{id}) and five matching MCP tools (inspect_video, prepare_video_clip, render_composition, diff_video, media_task_get) so agents can reverse-engineer, clip, composite, and QA videos without installing local CLIs or binaries.
+description: Inspect private videos, trim clips, render FFmpeg or HTML/CSS/SVG compositions, and diff outputs via OpenGen’s 6 /v1/media/* API routes and MCP tools.
+summary: OpenGen provides six workspace-private server-side media utility endpoints (POST /v1/media/inspect, POST /v1/media/prepare-clip, POST /v1/media/render, POST /v1/media/diff, GET /v1/media/tasks/lookup, GET /v1/media/tasks/{id}) and five matching MCP tools (inspect_video, prepare_video_clip, render_composition, diff_video, media_task_get) so agents can reverse-engineer, clip, composite, and QA videos without installing local CLIs or binaries.
 agentPrompt: |
   Use OpenGen's server-side media utilities at {{ORIGIN}}/docs/media-processing with zero local installs:
   1. Ingest the source video privately via POST {{ORIGIN}}/v1/assets (or MCP upload_asset / upload_attachment) to obtain an assetKey.
-  2. Call POST {{ORIGIN}}/v1/media/inspect (MCP inspect_video) with an Idempotency-Key to extract probe dimensions/fps/codecs, shot boundaries, keyframe contact sheets, audio beats, and optional transcript (when configured on the runner; otherwise null); poll GET {{ORIGIN}}/v1/media/tasks/{id} (MCP media_task_get) until terminal.
+  2. Call POST {{ORIGIN}}/v1/media/inspect (MCP inspect_video) with an Idempotency-Key to extract probe dimensions/fps/codecs, shot boundaries, keyframe contact sheets, audio beats, and optional transcript (when configured on the runner; otherwise null); poll GET {{ORIGIN}}/v1/media/tasks/{id} (MCP media_task_get) until terminal, or recover a lost submit response read-only via GET {{ORIGIN}}/v1/media/tasks/lookup?idempotencyKey=<key>.
   3. Call POST {{ORIGIN}}/v1/media/prepare-clip (MCP prepare_video_clip) to trim shots, extract reference frames, or extract/normalize audio stems (use catalog background-remove generation routes for still cutouts) — optionally registering the result directly as a ready private assetKey for POST {{ORIGIN}}/v1/generations.
   4. Assemble and composite final clips, audio tracks, and crisp captions/SVG overlays via POST {{ORIGIN}}/v1/media/render (MCP render_composition) in mode="timeline" or headless HTML+CSS/WAAPI+SVG mode="composition" (no external scripts, no GSAP), then verify fidelity against the reference via POST {{ORIGIN}}/v1/media/diff (MCP diff_video).
 keywords: [media, reverse-video, inspect_video, render_composition, diff_video]
@@ -29,9 +29,10 @@ Every `/v1/media/*` route operates strictly on workspace-owned assets (`{ "asset
 | `POST /v1/media/prepare-clip` | `media.prepareClip` | `prepare_video_clip` | `generate` | **Required**      | Trim shots, extract exact frames, extract/normalize audio stems (optional cutout when configured); optionally register `assetKey`       |
 | `POST /v1/media/render`       | `media.render`      | `render_composition` | `generate` | **Required**      | Render final private MP4 via fast FFmpeg `timeline` mode or headless `composition` mode (HTML + CSS/WAAPI + SVG)                        |
 | `POST /v1/media/diff`         | `media.diff`        | `diff_video`         | `generate` | **Required**      | Compute duration delta, SSIM/PSNR frame metrics, and a side-by-side comparison contact sheet against a reference                        |
+| `GET /v1/media/tasks/lookup`  | `media.lookupTask`  | —                    | `read`     | Not required      | Recover an admitted media utility task read-only by its original `?idempotencyKey=<key>` when a submit response was lost                |
 | `GET /v1/media/tasks/{id}`    | `media.getTask`     | `media_task_get`     | `read`     | Not required      | Read or long-poll (`?waitMs=0..25000`) task status, structured `result`, `telemetry`, and fresh private output URLs                     |
 
-All four `POST` endpoints support optional RFC 7240 `Prefer: wait=<N>` (`0–25` seconds), returning `200 OK` if the task completes within the wait window or `202 Accepted` with `Location: /v1/media/tasks/{id}` when still queued or running.
+All four `POST` endpoints support optional RFC 7240 `Prefer: wait=<N>` (`0–25` seconds), returning `200 OK` if the task completes within the wait window or `202 Accepted` with `Location: /v1/media/tasks/{id}` when still queued or running. If a submission response is lost, recover read-only via `GET /v1/media/tasks/lookup?idempotencyKey=<persisted-key>` (or `opengen media recover --idempotency-key <persisted-key>` / `opengen media task <id>`) rather than generating a new key.
 
 ## Included utility quotas and safety guardrails
 

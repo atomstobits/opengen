@@ -62,6 +62,8 @@ Commands:
   call <registered-operation-id> [--input <private.json|->] [--idempotency-key <persisted-key>]
   job recover --idempotency-key <persisted-key> (read-only lookup)
   comparison recover --idempotency-key <persisted-key> (read-only lookup)
+  media recover --idempotency-key <persisted-key> (read-only lookup)
+  media task <id> [--wait-ms <0-25000>]
   job get <id>
   job wait <id> [--timeout-ms 900000] [--poll-interval-ms 2000]
   job resume <id> [--timeout-ms 900000] [--poll-interval-ms 2000]
@@ -163,6 +165,7 @@ export async function runCommand(args: string[], options: CommandOptions = {}): 
           'timeout-ms': { type: 'string' },
           'poll-interval-ms': { type: 'string' },
           wait: { type: 'string' },
+          'wait-ms': { type: 'string' },
         },
       });
     } catch {
@@ -513,6 +516,43 @@ export async function runCommand(args: string[], options: CommandOptions = {}): 
           },
         );
       }
+    }
+  }
+  if (command === 'media') {
+    if (action === 'recover') {
+      if (!values['idempotency-key'])
+        throw new Error('Supply the original persisted --idempotency-key for read-only lookup.');
+      try {
+        return await client.lookupMediaTask(values['idempotency-key'], { signal });
+      } catch (error) {
+        throw new SubmissionUncertainError(
+          values['idempotency-key'],
+          error instanceof OpenGenAPIError ? error.status : undefined,
+          error,
+          undefined,
+          {
+            operation: 'media.inspect',
+            recoveryOperation: 'media.lookupTask',
+            recoveryPath: '/v1/media/tasks/lookup',
+          },
+        );
+      }
+    }
+    if (action === 'task') {
+      if (!id) throw new Error('Supply the existing media task ID.');
+      const waitMsRaw = values['wait-ms'];
+      let waitMs: number | undefined;
+      if (waitMsRaw !== undefined) {
+        if (!/^\d+$/.test(waitMsRaw) || Number(waitMsRaw) > 25_000) {
+          throw new Error('--wait-ms must be an integer between 0 and 25000.');
+        }
+        waitMs = Number(waitMsRaw);
+      }
+      return client.call(
+        'media.getTask',
+        { id, ...(waitMs !== undefined ? { waitMs } : {}) },
+        { signal },
+      );
     }
   }
   if (command === 'job') {

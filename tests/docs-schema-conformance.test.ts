@@ -348,7 +348,7 @@ describe('API, MCP, catalog, and single-source docs conformance', () => {
         endpoints.push({ method, path, tags: opTags });
       }
     }
-    expect(endpoints).toHaveLength(30);
+    expect(endpoints).toHaveLength(31);
     expect(tags.size).toBe(7);
     expect(DOC_PAGES.length).toBeGreaterThanOrEqual(24);
 

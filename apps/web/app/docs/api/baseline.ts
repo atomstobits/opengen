@@ -59,6 +59,7 @@ const PUBLIC_DEVELOPER_OPERATIONS: readonly OperationId[] = [
   'media.prepareClip',
   'media.render',
   'media.diff',
+  'media.lookupTask',
   'media.getTask',
   'balance.get',
   'analytics.get',
@@ -90,6 +91,8 @@ const OPERATION_SUMMARIES: Partial<Record<OperationId, string>> = {
   'media.prepareClip': 'Trim, extract frame or audio, or normalize audio',
   'media.render': 'Assemble and composite clips, audio, and HTML/CSS/SVG overlays into MP4',
   'media.diff': 'Compare a candidate video against a reference video with SSIM/PSNR and diff sheet',
+  'media.lookupTask':
+    'Recover an admitted private media utility task by its original Idempotency-Key',
   'media.getTask':
     'Read or wait for a private media utility task and refresh output download links',
   'balance.get': 'Inspect available and reserved workspace credit in micro-USD',
@@ -143,6 +146,15 @@ const BASELINE_QUERY_PARAMS: Partial<Record<OperationId, ExplorerEndpoint['param
       required: true,
       schemaType: 'string',
       description: 'Original Idempotency-Key persisted prior to submission.',
+    },
+  ],
+  'media.lookupTask': [
+    {
+      name: 'idempotencyKey',
+      in: 'query',
+      required: true,
+      schemaType: 'string',
+      description: 'Original Idempotency-Key persisted prior to media task submission.',
     },
   ],
   'assets.delete': [

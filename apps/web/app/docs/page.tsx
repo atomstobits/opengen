@@ -139,7 +139,7 @@ export default function DocsPage() {
                 <a href="/docs/api" className={styles.topicCard}>
                   <div className={styles.topicTop}>
                     <h3>Interactive OpenAPI 3.1 Reference</h3>
-                    <span className={styles.topicBadge}>30 endpoints</span>
+                    <span className={styles.topicBadge}>31 endpoints</span>
                   </div>
                   <p>
                     Search, filter by HTTP method or tag group, inspect schemas, and copy cURL,

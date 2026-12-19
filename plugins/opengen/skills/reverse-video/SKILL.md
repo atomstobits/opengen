@@ -29,7 +29,7 @@ Import the reference clip into workspace-private OpenGen storage (`state: "ready
 
 ## 3. Step 2 — Break down the video server-side and build the Generation Plan
 
-Call MCP `inspect_video` ([`POST /v1/media/inspect`](https://opengen.dev/v1/media/inspect) with a persisted `idempotencyKey` and `waitMs: 20000`, polling `media_task_get` / `GET /v1/media/tasks/{id}` if `queued`/`running`) on `{ assetKey }` before choosing models or writing prompts:
+Call MCP `inspect_video` ([`POST /v1/media/inspect`](https://opengen.dev/v1/media/inspect) with a persisted `idempotencyKey` and `waitMs: 20000`, polling `media_task_get` / `GET /v1/media/tasks/{id}` if `queued`/`running`, or recovering a lost submit response read-only via `GET /v1/media/tasks/lookup?idempotencyKey=<key>` / `opengen media recover --idempotency-key <key>`) on `{ assetKey }` before choosing models or writing prompts:
 
 1. **Exact canvas & timeline:** read `result.probe` (exact `width × height`, `fps`, `durationSeconds`, `hasAudio`, codecs) and inspect the generated keyframe contact sheet (`outputs` where `kind === "contact-sheet"`).
 2. **Shot boundaries & taxonomy:** review `result.shots` (and spot-check any jump cuts or locked-camera punch-ins) and classify each shot:

@@ -107,13 +107,8 @@ export function serializeCommandError(error: unknown, options: { baseUrl?: strin
                 ? ['comparison', 'recover', '--idempotency-key', error.idempotencyKey]
                 : isMediaTaskUncertain
                   ? error.jobId
-                    ? ['call', 'media.getTask', '--input', JSON.stringify({ id: error.jobId })]
-                    : [
-                        'call',
-                        'media.lookupTask',
-                        '--input',
-                        JSON.stringify({ idempotencyKey: error.idempotencyKey }),
-                      ]
+                    ? ['media', 'task', error.jobId]
+                    : ['media', 'recover', '--idempotency-key', error.idempotencyKey]
                   : error.jobId
                     ? ['job', 'resume', error.jobId, '--timeout-ms', '900000']
                     : ['job', 'recover', '--idempotency-key', error.idempotencyKey],

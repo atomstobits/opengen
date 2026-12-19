@@ -63,7 +63,7 @@ describe('public catalog API', () => {
         ['get', 'post', 'put', 'patch', 'delete'].includes(method),
       ),
     );
-    expect(publicOps).toHaveLength(30);
+    expect(publicOps).toHaveLength(31);
     expect(spec.paths).not.toHaveProperty('/v1/companies');
     expect(spec.paths).not.toHaveProperty('/v1/companies/{company}');
     expect(fullSpec.paths).not.toHaveProperty('/v1/companies');

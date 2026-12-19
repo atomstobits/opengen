@@ -15,6 +15,7 @@ import { OpenGen, SubmissionUncertainError } from '@media-router/sdk';
 import { catalog } from '@media-router/catalog';
 import { buildApp } from '../apps/server/src/app';
 import { workServerOnce } from '../apps/server/src/worker-turn';
+import { runCommand as runCliCommand } from '../apps/cli/src/index';
 import { serializeCommandError } from '../apps/cli/src/recovery';
 import { proxyUpstreamTimeoutMs } from '../apps/web/app/proxy';
 import { privateStorageFixture } from './helpers/private-storage';
@@ -356,8 +357,8 @@ describe('composition HTML guardrails & HttpMediaRunner wire contract', () => {
       recoveryPath: `/v1/media/tasks/${taskUuid}`,
     });
     const cliWithId = serializeCommandError(uncertainWithId, { baseUrl: 'https://opengen.dev' });
-    expect(cliWithId.error.resume?.command).toContain('media.getTask');
-    expect(cliWithId.error.resume?.command).toContain(taskUuid);
+    expect(cliWithId.error.resume?.args).toEqual(['media', 'task', taskUuid]);
+    expect(cliWithId.error.resume?.command).toContain(`'media' 'task' '${taskUuid}'`);
 
     const sdkNoLocation = new OpenGen({
       baseUrl: 'https://opengen.dev',
@@ -393,8 +394,58 @@ describe('composition HTML guardrails & HttpMediaRunner wire contract', () => {
       recoveryPath: '/v1/media/tasks/lookup',
     });
     const cliNoId = serializeCommandError(uncertainNoId, { baseUrl: 'https://opengen.dev' });
-    expect(cliNoId.error.resume?.command).toContain('media.lookupTask');
-    expect(cliNoId.error.resume?.command).toContain('media-key-2');
+    expect(cliNoId.error.resume?.args).toEqual([
+      'media',
+      'recover',
+      '--idempotency-key',
+      'media-key-2',
+    ]);
+    expect(cliNoId.error.resume?.command).toContain(
+      "'media' 'recover' '--idempotency-key' 'media-key-2'",
+    );
+
+    // Execute both advertised CLI media recovery commands end-to-end against a mock gateway transport.
+    const seenCliUrls: string[] = [];
+    const cliMockFetch = vi.fn<typeof fetch>(async (url) => {
+      seenCliUrls.push(String(url));
+      return new Response(
+        JSON.stringify({
+          id: taskUuid,
+          workspaceId: 'ws-1',
+          kind: 'inspect',
+          status: 'queued',
+          idempotencyKey: 'media-key-2',
+          createdAt: '2026-12-19T00:00:00.000Z',
+          updatedAt: '2026-12-19T00:00:00.000Z',
+          completedAt: null,
+          result: null,
+          outputs: [],
+          error: null,
+          telemetry: {
+            wallMs: null,
+            outputSeconds: null,
+            mode: null,
+            upstreamCostMicros: null,
+            billingMode: 'included-utility',
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    });
+    const recoveredByKey = await runCliCommand(cliNoId.error.resume!.args, {
+      env: { OPENGEN_API_URL: 'https://opengen.dev', OPENGEN_API_KEY: 'og-test' },
+      request: cliMockFetch,
+    });
+    const recoveredById = await runCliCommand(cliWithId.error.resume!.args, {
+      env: { OPENGEN_API_URL: 'https://opengen.dev', OPENGEN_API_KEY: 'og-test' },
+      request: cliMockFetch,
+    });
+    expect(recoveredByKey).toMatchObject({ id: taskUuid, idempotencyKey: 'media-key-2' });
+    expect(recoveredById).toMatchObject({ id: taskUuid });
+    expect(seenCliUrls).toEqual([
+      'https://opengen.dev/v1/media/tasks/lookup?idempotencyKey=media-key-2',
+      `https://opengen.dev/v1/media/tasks/${taskUuid}`,
+    ]);
 
     // Batch estimate fallback without engine.estimateGenerationBatch preserves executable routes.
     const gptImageRouteId = catalog.routes.find((r) => r.modelId === 'openai/gpt-image-2')?.id;
