@@ -2229,7 +2229,7 @@ export function ProviderTable({
                     })()}
                   </td>
                   {showCompletion && (
-                    <td className="metric-cell">
+                    <td className="metric-cell" data-metric-label="Attempt completion">
                       {observation && duration != null && (
                         <>
                           <span>
@@ -2246,7 +2246,7 @@ export function ProviderTable({
                     </td>
                   )}
                   {showSuccessRate && (
-                    <td className="metric-cell">
+                    <td className="metric-cell" data-metric-label="Success rate">
                       {observation && success != null && (
                         <>
                           <span>{(success * 100).toFixed(2)}%</span>

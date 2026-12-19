@@ -1864,15 +1864,40 @@ select option {
   font-variant-numeric: tabular-nums;
 }
 .price-details > summary {
-  display: inline-flex;
+  display: flex;
   align-items: baseline;
   gap: 5px;
+  width: 100%;
+  padding: 4px 0;
   cursor: pointer;
   list-style: none;
   white-space: nowrap;
 }
-.price-details.tariff-only > summary {
+.price-details:not(.tariff-only) > summary::after {
+  content: '';
   display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 4px;
+  align-self: center;
+  border-right: 1.5px solid var(--subtle);
+  border-bottom: 1.5px solid var(--subtle);
+  transform: rotate(-45deg);
+  transition:
+    transform 0.14s ease,
+    border-color 0.14s ease;
+  flex-shrink: 0;
+}
+.price-details:not(.tariff-only)[open] > summary::after {
+  transform: rotate(45deg);
+  border-color: var(--panel-stat);
+}
+.price-details:not(.tariff-only) > summary:hover::after {
+  border-color: var(--ink);
+}
+.price-details.tariff-only > summary {
+  display: block;
+  width: 100%;
   max-width: min(240px, 48vw);
   white-space: normal;
   line-height: 1.45;
@@ -1888,7 +1913,7 @@ select option {
   display: none;
 }
 .price-details + .price-details {
-  margin-top: 6px;
+  margin-top: 0;
 }
 .price-resolution {
   min-width: 44px;
@@ -1907,15 +1932,16 @@ select option {
 }
 .cheapest-badge-wrap {
   position: relative;
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  margin-bottom: 8px;
+  margin-bottom: 2px;
 }
 .cheapest-trigger {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 0;
+  min-height: 30px;
+  padding: 4px 0;
   border-radius: 4px;
   font-size: 12px;
   line-height: 1.4;
@@ -8059,6 +8085,140 @@ select option {
   .home-pillar,
   .home-overview-card {
     padding: 18px;
+  }
+}
+
+@media (max-width: 680px) {
+  .route-table-wrap,
+  .variant-section .route-table-wrap {
+    overflow-x: visible;
+  }
+  .route-table,
+  .series-page .route-table {
+    display: block;
+    min-width: 0;
+    width: 100%;
+  }
+  .route-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  .route-table tbody {
+    display: block;
+    width: 100%;
+  }
+  .route-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 10px 12px;
+    padding: 15px 16px;
+    border-bottom: 1px solid var(--line-subtle);
+  }
+  .route-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .route-table tbody tr.route-group-start,
+  .route-table tbody tr.route-group-middle {
+    border-bottom: 1px dashed var(--line);
+    padding-bottom: 12px;
+  }
+  .route-table tbody tr.route-group-middle,
+  .route-table tbody tr.route-group-end {
+    padding-top: 12px;
+  }
+  .route-table td,
+  .variant-section .route-table td,
+  .route-table td:first-child,
+  .variant-section .route-table td:first-child,
+  .route-table td:last-child,
+  .variant-section .route-table td:last-child,
+  .route-table tr.route-group-start td,
+  .route-table tr.route-group-middle td,
+  .route-table tr.route-group-end td {
+    display: block;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+  }
+  .route-table tbody td:first-child,
+  .route-table tbody td[colspan] {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  .route-table tbody td.price-cell {
+    grid-column: 1 / 2;
+    grid-row: 2;
+  }
+  .route-table tbody td.route-actions-td {
+    grid-column: 2 / 3;
+    grid-row: 2;
+    width: auto;
+    align-self: start;
+    justify-self: end;
+    padding-top: 2px;
+  }
+  .route-table tbody td.metric-cell {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px 10px;
+    padding: 7px 10px;
+    border-radius: 7px;
+    background: rgba(246, 243, 236, 0.03);
+    border: 1px solid var(--line-subtle);
+  }
+  .route-table tbody td.metric-cell:empty {
+    display: none;
+  }
+  .route-table tbody td.metric-cell::before {
+    content: attr(data-metric-label);
+    color: var(--subtle);
+    font-size: 12px;
+    font-weight: 500;
+    margin-right: auto;
+  }
+  .route-table tbody td.metric-cell small {
+    margin-top: 0;
+  }
+  .route-table .route-id {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .route-table .cheapest-badge-wrap {
+    margin-bottom: 0;
+  }
+  .route-table .cheapest-trigger {
+    width: 100%;
+    min-height: 36px;
+    padding: 6px 0;
+    flex-wrap: wrap;
+  }
+  .route-table .cheapest-tooltip {
+    left: 0;
+    right: auto;
+    max-width: min(320px, calc(100vw - 48px));
+  }
+  .route-table .price-details > summary {
+    min-height: 36px;
+    align-items: center;
+    padding: 6px 0;
+  }
+  .route-table .price-details.tariff-only > summary {
+    max-width: none;
+  }
+  .route-table .price-detail-body {
+    overflow-wrap: anywhere;
   }
 }
 

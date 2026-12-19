@@ -217,4 +217,24 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(pricingTsx).toContain('data-testid="playground-signin-promo"');
     expect(pricingTsx).toContain('No card required');
   });
+
+  it('keeps provider table price touch targets full-width and surfaces Try in-viewport on mobile cards', () => {
+    const css = readFileSync(join(webAppDir, 'globals.css'), 'utf8');
+    const uiTsx = readFileSync(join(webAppDir, 'ui.tsx'), 'utf8');
+    expect(css).toMatch(
+      /\.price-details\s*>\s*summary\s*\{[^}]*display:\s*flex;[^}]*width:\s*100%;/s,
+    );
+    expect(css).toMatch(/\.cheapest-trigger\s*\{[^}]*min-height:\s*30px;/s);
+    expect(css).toMatch(
+      /@media\s*\(max-width:\s*680px\)\s*\{[\s\S]*?\.route-table tbody tr\s*\{[^}]*display:\s*grid;/s,
+    );
+    expect(css).toMatch(
+      /\.route-table tbody td\.route-actions-td\s*\{[^}]*grid-column:\s*2\s*\/\s*3;/s,
+    );
+    expect(css).toMatch(
+      /\.route-table \.price-details\s*>\s*summary\s*\{[^}]*min-height:\s*36px;/s,
+    );
+    expect(uiTsx).toContain('data-metric-label="Attempt completion"');
+    expect(uiTsx).toContain('data-metric-label="Success rate"');
+  });
 });

@@ -1129,6 +1129,30 @@ test('series pages surface headline price in hero, lead straight into variant ta
     'CN, SG, JP, DE, US, HK',
   );
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+  // Verify mobile provider route rows keep Try visible without horizontal overflow and provide full price tap targets.
+  await page.goto('/bytedance/seedance-2.5');
+  const flashVariant = variant(page, 'bytedance/seedance-2.5-flash');
+  const flashWrap = flashVariant.locator('.route-table-wrap');
+  const flashFits = await flashWrap.evaluate((el) => ({
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+  }));
+  expect(flashFits.scrollWidth).toBeLessThanOrEqual(flashFits.clientWidth);
+  const cheapestRow = flashVariant.locator('tr[data-cheapest-route="true"]').first();
+  const mobileTryBtn = cheapestRow.locator('td.route-actions-td button[aria-haspopup="menu"]');
+  await expect(mobileTryBtn).toBeVisible();
+  const tryBox = await mobileTryBtn.boundingBox();
+  expect(tryBox).not.toBeNull();
+  expect(tryBox!.x).toBeGreaterThanOrEqual(0);
+  expect(tryBox!.x + tryBox!.width).toBeLessThanOrEqual(390);
+  const cheapestSummary = cheapestRow.locator('.price-details > summary').first();
+  const summaryBox = await cheapestSummary.boundingBox();
+  expect(summaryBox).not.toBeNull();
+  expect(summaryBox!.height).toBeGreaterThanOrEqual(34);
+  await cheapestSummary.click();
+  await expect(cheapestRow.locator('.price-details').first()).toHaveAttribute('open', '');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
 test('series pages hide Get free API key signup ingress when signed in and prefill Playground once from sessionStorage', async ({
