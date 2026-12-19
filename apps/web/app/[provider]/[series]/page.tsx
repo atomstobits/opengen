@@ -229,6 +229,7 @@ export default async function ModelSeriesPage({ params }: Props) {
 
   const seriesDocOperations = sortOperations(routes.flatMap((route) => route.operations));
   const seriesGuideLinks = buildOperationGuideLinks(seriesDocOperations);
+  const editorialGuide = webEdition.getSeriesEditorialGuide?.(series.id) ?? null;
   const firstFrameModelIds = [
     ...new Set(
       routes
@@ -402,6 +403,11 @@ export default async function ModelSeriesPage({ params }: Props) {
                 <p data-testid="series-about-pricing-summary">
                   {pricingSummary.proseSentences.join(' ')}
                 </p>
+                {editorialGuide && (
+                  <p className="detail-note" data-testid="series-editorial-guide">
+                    Deep-dive comparison: <a href={editorialGuide.href}>{editorialGuide.label}</a>.
+                  </p>
+                )}
                 <p>
                   The table shows the supported settings and published billing units. The price
                   details include the provider&apos;s billing terms and source. Latency percentiles

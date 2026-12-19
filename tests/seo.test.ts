@@ -38,6 +38,7 @@ import {
   sitemapPaths,
 } from '../apps/web/app/seo';
 import { webEdition } from '@opengen/web-edition';
+import { renderSeriesMarkdown } from '../apps/web/app/agentic-markdown';
 import sitemap from '../apps/web/app/sitemap';
 import robots from '../apps/web/app/robots';
 import { GET as llms } from '../apps/web/app/llms.txt/route';
@@ -640,5 +641,50 @@ describe('crawler discovery', () => {
     expect(syntheticPrecomputed.entries[0]!.regions).toEqual(['us-east-1']);
     expect(syntheticPrecomputed.entries[0]!.byRegion.all?.routeCount).toBe(2);
     expect(syntheticPrecomputed.entries[0]!.byRegion['us-east-1']?.routeCount).toBe(1);
+  });
+
+  it('renders optional edition-supplied llms.txt sections and series editorial guides cleanly', async () => {
+    const mutableEdition = webEdition as unknown as {
+      extraLlmsSections?: unknown;
+      getSeriesEditorialGuide?: unknown;
+    };
+    const origSections = mutableEdition.extraLlmsSections;
+    const origGuide = mutableEdition.getSeriesEditorialGuide;
+    try {
+      expect(origSections).toEqual([]);
+      expect(webEdition.getSeriesEditorialGuide?.('bytedance/seedance-2.5')).toBeNull();
+
+      mutableEdition.extraLlmsSections = [
+        {
+          title: 'Edition comparison guides',
+          links: [
+            {
+              label: 'All comparison guides',
+              href: '/guides/',
+              description: 'Provider pricing breakdowns',
+            },
+          ],
+        },
+      ];
+      mutableEdition.getSeriesEditorialGuide = (seriesId: string) =>
+        seriesId === 'bytedance/seedance-2.5'
+          ? { label: 'Seedance 2.5 pricing comparison', href: '/guides/seedance-2-5' }
+          : null;
+
+      const llmsText = await llms().text();
+      expect(llmsText).toContain('## Edition comparison guides');
+      expect(llmsText).toContain(
+        '- [All comparison guides](https://opengen.dev/guides/) — Provider pricing breakdowns',
+      );
+
+      const seedance = getSeries('bytedance/seedance-2.5')!;
+      const seriesMd = renderSeriesMarkdown(seedance, 'https://opengen.dev');
+      expect(seriesMd).toContain(
+        '- **Pricing Comparison Guide:** [Seedance 2.5 pricing comparison](https://opengen.dev/guides/seedance-2-5)',
+      );
+    } finally {
+      mutableEdition.extraLlmsSections = origSections;
+      mutableEdition.getSeriesEditorialGuide = origGuide;
+    }
   });
 });

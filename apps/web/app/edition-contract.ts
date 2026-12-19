@@ -170,6 +170,17 @@ export interface WebEditionLlmsLink {
   readonly note?: string;
 }
 
+export interface WebEditionLinkItem {
+  readonly label: string;
+  readonly href: string;
+  readonly description?: string;
+}
+
+export interface WebEditionLlmsSection {
+  readonly title: string;
+  readonly links: readonly WebEditionLinkItem[];
+}
+
 export interface WebEditionClient {
   readonly edition: 'oss' | 'ee';
   readonly features: WebEditionFeatures;
@@ -275,6 +286,8 @@ export interface WebEdition {
   readonly extraSitemapPaths?: readonly string[];
   readonly extraSitemapEntries?: () => readonly WebEditionSitemapEntry[];
   readonly extraLlmsCoreLinks?: (origin: string) => readonly WebEditionLlmsLink[];
+  readonly extraLlmsSections?: readonly WebEditionLlmsSection[];
+  readonly getSeriesEditorialGuide?: (seriesId: string) => WebEditionLinkItem | null;
   readonly paymentWebhookPath?: string;
   readonly isExactRegisteredPath?: (
     matchedPath: string,
