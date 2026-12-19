@@ -13,9 +13,11 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/v1/generations', (route) => route.abort());
 });
 
-test('a prompt idea changes only the prompt, with undo and a sign-up return path', async ({
+test('previewing and copying a prompt leave the draft intact until Use prompt', async ({
   page,
+  context,
 }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/playground');
   await expectPlaygroundModel(page, 'kling/kling-image-4.0');
   await expectPlaygroundOperation(page, 'text-to-image');
@@ -27,14 +29,118 @@ test('a prompt idea changes only the prompt, with undo and a sign-up return path
   await prompt.fill('Draft for a ceramics poster');
   const cta = page.getByTestId('playground-signin-cta');
   await expect(cta).toBeVisible();
-  await page.getByRole('button', { name: 'Use prompt from Nano Banana 3', exact: true }).click();
-  await expect(prompt).not.toHaveValue('Draft for a ceramics poster');
+  const card = page.getByRole('button', { name: /^Preview example from Nano Banana 3 ·/ }).first();
+  await card.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('img').last()).toBeVisible();
+  const text = await dialog.locator('p').innerText();
+  expect(text.length).toBeGreaterThan(0);
+  await dialog.getByRole('button', { name: 'Copy prompt' }).click();
+  await expect(dialog.getByRole('button', { name: 'Copied' })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(text);
+  await expect(prompt).toHaveValue('Draft for a ceramics poster');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(prompt).toHaveValue('Draft for a ceramics poster');
+  await card.click();
+  await dialog.getByRole('button', { name: 'Use prompt' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(prompt).toHaveValue(text);
   await expectPlaygroundModel(page, 'kling/kling-image-4.0');
   await expect(route).toHaveValue(pin);
   await expect(cta).toHaveAttribute('href', /returnTo=/);
   await expect(cta).not.toHaveAttribute('href', /ceramics/);
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(prompt).toHaveValue('Draft for a ceramics poster');
+});
+
+for (const width of [1440, 390]) {
+  test(
+    'only the visible video example autoplays, including in a dialog at ' + width + 'px',
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await page.goto('/playground?model=bytedance%2Fseedance-2.5-flash&operation=text-to-video');
+      const gallery = page.getByTestId('playground-gallery');
+      const stage =
+        width > 960
+          ? gallery.locator('video[controls]')
+          : page.getByRole('button', { name: 'View example', exact: true }).locator('video');
+      const playing = () =>
+        page.evaluate(
+          () =>
+            Array.from(document.querySelectorAll('video')).filter(
+              (v) => !v.paused && v.currentTime > 0,
+            ).length,
+        );
+      await expect(stage).toBeVisible();
+      await expect(stage).toHaveJSProperty('muted', true);
+      await expect(stage).toHaveJSProperty('playsInline', true);
+      await expect(stage).toHaveJSProperty('loop', true);
+      await expect
+        .poll(() => stage.evaluate((v: HTMLVideoElement) => v.currentTime))
+        .toBeGreaterThan(0);
+      await expect.poll(playing).toBe(1);
+      await page
+        .getByRole('button', { name: width > 960 ? 'Expand example' : 'View example', exact: true })
+        .click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog.locator('video')).toHaveJSProperty('muted', true);
+      await expect(dialog.locator('video')).toHaveJSProperty('paused', false);
+      await expect(stage).toHaveJSProperty('paused', true);
+      await expect(dialog.getByRole('button', { name: 'Copy prompt' })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(stage).toHaveJSProperty('paused', false);
+      const prompt = page.locator('textarea[name="prompt"]');
+      await prompt.fill('My original scene');
+      await gallery
+        .getByRole('button', { name: /Preview example from/ })
+        .first()
+        .click();
+      await expect(dialog.locator('video')).toHaveJSProperty('paused', false);
+      await expect.poll(playing).toBe(1);
+      const idea = await dialog.locator('p').innerText();
+      await expect(prompt).toHaveValue('My original scene');
+      await dialog.getByRole('button', { name: 'Use prompt' }).click();
+      await expectPlaygroundModel(page, 'bytedance/seedance-2.5-flash');
+      await expect(prompt).toHaveValue(idea);
+      await page.getByRole('button', { name: 'Undo', exact: true }).click();
+      await expect(prompt).toHaveValue('My original scene');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width,
+      );
+    },
+  );
+}
+
+test('manually paused videos stay paused across dialogs and reduced motion disables autoplay', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/playground?model=bytedance%2Fseedance-2.5-flash&operation=text-to-video');
+  const stage = page.getByTestId('playground-gallery').locator('video[controls]');
+  await expect(stage).toHaveJSProperty('paused', false);
+  await stage.evaluate((video: HTMLVideoElement) => video.pause());
+  const expand = page.getByRole('button', { name: 'Expand example' });
+  await expand.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('video')).toHaveJSProperty('paused', false);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(stage).toHaveJSProperty('paused', true);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expand.click();
+  await expect(dialog.locator('video')).toBeVisible();
+  await expect(dialog.locator('video')).toHaveJSProperty('controls', true);
+  await expect(dialog.locator('video')).toHaveJSProperty('paused', true);
+  await dialog.locator('video').evaluate((video: HTMLVideoElement) => video.play());
+  await expect(dialog.locator('video')).toHaveJSProperty('paused', false);
+  await page.keyboard.press('Escape');
+  await expect(stage).toHaveJSProperty('paused', true);
+  await stage.evaluate((video: HTMLVideoElement) => video.play());
+  await page.getByRole('tab', { name: 'MCP & API', exact: true }).click();
+  await expect(stage).toBeHidden();
+  await expect(stage).toHaveJSProperty('paused', true);
 });
 
 test('an output preview keeps starter prompts and asset shortcuts usable', async ({ page }) => {
@@ -117,9 +223,12 @@ test('prompt dialog returns focus to the prompt and a full preset can be undone'
   await page.getByRole('button', { name: 'Prompt ideas', exact: true }).click();
   await page
     .getByRole('dialog')
-    .getByRole('button', { name: /Use prompt from/ })
+    .getByRole('button', { name: /Preview example from/ })
     .first()
     .click();
+  await expect(prompt).toHaveValue('Preserve this composition');
+  await page.getByRole('dialog').getByRole('button', { name: 'Use prompt', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(prompt).toBeFocused();
   const undo = page.getByRole('button', { name: 'Undo', exact: true });
   await undo.click();

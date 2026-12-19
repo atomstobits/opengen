@@ -56,8 +56,14 @@ import { getPlaygroundExample, playgroundExamples, PlaygroundExample } from './p
 import { PlaygroundPricing, routeIdentity, usd } from './playground-pricing';
 import { PlaygroundModelSelector } from './playground-selectors';
 import { PlaygroundOperationSelector } from './playground-operations';
-import { ExampleGallery, PromptDialog, useOperationExamples } from './playground-gallery';
+import {
+  ExampleGallery,
+  PlaygroundExampleDialog,
+  PromptDialog,
+  useOperationExamples,
+} from './playground-gallery';
 import { ExampleThumbnail } from './gallery-media';
+import { PlaygroundVideo } from './playground-video';
 import {
   collectExamples,
   matchingExamples,
@@ -1883,13 +1889,18 @@ export function Playground({
   const examples = matchingExamples(gallery, model.id, draft.operation);
   const [exampleId, setExampleId] = useState(initialExampleId);
   const exactExample = examples.find((item) => item.id === exampleId) ?? examples[0];
-  const [viewingExample, setViewingExample] = useState(false);
+  const [previewId, setPreviewId] = useState<string>();
+  const [ideasOpen, setIdeasOpen] = useState(false);
   const showHistory = canReadWorkspace && resultTab === 'history';
   const side = Boolean(showResult || showHistory || exactExample);
   const ideas = useMemo(
     () => promptIdeas(catalog, gallery, model.id, draft.operation),
     [catalog, gallery, model.id, draft.operation],
   );
+  const previewIdea = ideas.find((item) => item.example.id === previewId);
+  const preview = previewIdea?.example ?? examples.find((item) => item.id === previewId);
+  const openPreview = (item: GalleryExample) => setPreviewId(item.id);
+  const suspendPreview = Boolean(preview || ideasOpen);
   const allowPrompt =
     !authorityPending &&
     !jsonDirty &&
@@ -1918,14 +1929,16 @@ export function Playground({
     const field = document.querySelector<HTMLTextAreaElement>(
       '#playground-input-form textarea[name="prompt"]',
     );
-    field?.focus({ preventScroll: true });
-    field?.scrollIntoView({ block: 'nearest' });
+    // Wait for modal dialogs to release focus before returning to the editor.
+    requestAnimationFrame(() => {
+      field?.focus({ preventScroll: true });
+      field?.scrollIntoView({ block: 'nearest' });
+    });
   }
-  const [ideasOpen, setIdeasOpen] = useState(false);
   useEffect(() => {
     setUndo(null);
     setIdeasOpen(false);
-    setViewingExample(false);
+    setPreviewId(undefined);
   }, [boundary, draft.operation]);
   const starterFooter =
     canUndo ||
@@ -1948,7 +1961,7 @@ export function Playground({
           </button>
         )}
         {ideasOpen && (
-          <PromptDialog items={ideas} close={() => setIdeasOpen(false)} apply={applyPrompt} />
+          <PromptDialog items={ideas} close={() => setIdeasOpen(false)} preview={openPreview} />
         )}
         {(starterPrompts.length > 0 || (!exactExample && starterPromptFromExample)) && (
           <div className={styles.starterBar} role="group" aria-label="Starter prompts">
@@ -2046,6 +2059,22 @@ export function Playground({
         style={authorityPending ? { visibility: 'hidden' } : undefined}
         onKeyDown={handleWorkspaceKeyDown}
       >
+        {preview && (
+          <PlaygroundExampleDialog
+            example={preview}
+            examples={previewIdea ? [] : examples}
+            model={previewIdea?.model ?? model}
+            preview={openPreview}
+            close={() => setPreviewId(undefined)}
+            disabled={!allowPrompt}
+            apply={(text) => {
+              setPreviewId(undefined);
+              setIdeasOpen(false);
+              if (!previewIdea) setExampleId(preview.id);
+              applyPrompt(text);
+            }}
+          />
+        )}
         <div className={studio.toolbar}>
           <h1>
             Playground<span className={styles.srOnly}> · {model.name}</span>
@@ -2145,9 +2174,19 @@ export function Playground({
                 className={studio.mobileExample}
                 type="button"
                 aria-label="View example"
-                onClick={() => setViewingExample(true)}
+                aria-haspopup="dialog"
+                onClick={() => openPreview(exactExample)}
               >
-                <ExampleThumbnail example={exactExample} />
+                {exactExample.kind === 'video' ? (
+                  <PlaygroundVideo
+                    key={exactExample.src}
+                    src={exactExample.src}
+                    poster={exactExample.thumbnail}
+                    suspended={suspendPreview}
+                  />
+                ) : (
+                  <ExampleThumbnail example={exactExample} />
+                )}
                 <span>
                   {examples.length > 1 ? examples.length + ' examples' : 'Example'} · {model.name}
                 </span>
@@ -2676,12 +2715,8 @@ export function Playground({
                   key={model.id + draft.operation}
                   example={exactExample}
                   examples={examples}
-                  onSelect={(item) => {
-                    setExampleId(item.id);
-                    if (item.prompt) applyPrompt(item.prompt);
-                  }}
-                  expanded={viewingExample}
-                  setExpanded={setViewingExample}
+                  preview={openPreview}
+                  suspended={suspendPreview}
                   model={model}
                   items={ideas}
                   disabled={!allowPrompt}
@@ -2727,6 +2762,7 @@ export function Playground({
                         draft={draft}
                         catalog={catalog}
                         view={resultView}
+                        suspendVideo={suspendPreview}
                         resultTab={resultTab}
                         onResultTabChange={setResultTab}
                         activeModelId={model.id}
