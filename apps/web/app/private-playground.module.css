@@ -360,6 +360,14 @@
 .stickyFooter {
   margin-top: auto;
   flex: 0 0 auto;
+  min-width: 0;
+}
+@media (min-width: 961px) {
+  .stickyFooter {
+    position: sticky;
+    bottom: 0;
+    z-index: 3;
+  }
 }
 
 /* ===== Prompt Starter & Asset-Mode Chips (inline beneath Prompt) ===== */
@@ -1090,9 +1098,6 @@
   .inputPane {
     border-right: 0;
   }
-  .stickyFooter {
-    position: static;
-  }
 }
 
 @media (max-width: 620px) {
@@ -1151,9 +1156,6 @@
 .workspaceTabs button[aria-selected='true'] {
   color: var(--panel-stat);
   border-bottom-color: var(--panel-stat);
-}
-.stickyFooter {
-  min-width: 0;
 }
 .routeControls {
   padding: 0;

@@ -73,6 +73,15 @@
   flex-direction: column;
   max-height: max(598px, calc(100dvh - 190px));
 }
+@media (min-width: 961px) {
+  /* Let a taller gallery or result override the viewport cap via the grid row. */
+  .layout:not(.solo) > .editor {
+    min-height: 100%;
+  }
+  .layout:not(.solo) .editor :global(.playground-form) :focus-visible {
+    scroll-margin-bottom: calc(var(--playground-pricing-height, 0px) + 10px);
+  }
+}
 .selectors {
   padding: 18px 20px 14px;
   display: grid;
