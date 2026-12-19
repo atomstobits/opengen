@@ -207,7 +207,13 @@
 }
 .rate strong {
   margin-left: auto;
-  flex: none;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 8px;
+  min-width: 65px;
+  white-space: nowrap;
   font: 13px var(--mono);
 }
 .rate small {
@@ -232,7 +238,7 @@
   color: var(--lime);
   margin-right: 4px;
 }
-.money span {
+.money > span {
   display: block;
   font-size: 13px;
   margin-top: 5px;

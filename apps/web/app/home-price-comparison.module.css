@@ -382,16 +382,6 @@
 .cost strong {
   min-width: 6ch;
 }
-.discount {
-  display: inline-block;
-  white-space: nowrap;
-  padding: 2px 7px;
-  font-size: 11px;
-  line-height: 1.4;
-  font-weight: 650;
-  background: color-mix(in srgb, currentColor 12%, transparent);
-  border-radius: 5px;
-}
 .provider {
   font-weight: 560;
   text-align: left;
@@ -1019,8 +1009,8 @@
   justify-self: end;
   color: var(--panel-stat);
   border-radius: 4px;
-  background: #e6f59810;
-  border: 1px solid #e6f5982e;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
   padding: 2px 5px;
   font: 550 11px/1.25 var(--sans);
 }

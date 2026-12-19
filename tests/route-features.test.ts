@@ -40,6 +40,8 @@ import {
 } from '../apps/web/app/route-identity';
 import {
   computeCheapestRouteHighlights,
+  computeRoutePriceComparisons,
+  displayedRateSaving,
   isDisplayedRateCheapest,
   resolveDisplayedRouteRate,
 } from '../apps/web/app/route-pricing-comparison';
@@ -49,6 +51,7 @@ import {
   siblingRouteRoutingConflict,
   validatePlaygroundRequest,
 } from '../apps/web/app/playground-request';
+import { discountColor, discountLabel, percentOff } from '../apps/web/app/price-discount';
 import { createFalAdapter } from '../packages/engine/src/fal.js';
 import { runCommand } from '../apps/cli/src/index';
 import { OpenGen } from '@media-router/sdk';
@@ -631,6 +634,44 @@ describe('UI grouping, SSR table markup, and Playground operation switching', ()
 });
 
 describe('cheapest route highlight per model variant', () => {
+  it('discounts every lower Seedance 2.6 rate and reserves Cheapest for the minimum', () => {
+    const model = getModel('bytedance/seedance-2.6')!;
+    const routes = catalog.routes.filter((route) => route.modelId === model.id);
+    const op = 'text-to-video';
+    const { highlights, discounts } = computeRoutePriceComparisons(routes, model, catalog, op);
+    const expected = [
+      ['byteplus-modelark-ap-southeast-1', [48, 48, 48]],
+      ['runway-undisclosed', [34, 40, 40]],
+      ['fal-undisclosed', [undefined, undefined, undefined]],
+      ['pika-undisclosed', [50, 50, 50]],
+    ] as const;
+    for (const [deployment, percentages] of expected) {
+      const route = routes.find((r) => r.deploymentId === deployment)!;
+      expect(highlights.has(route.id)).toBe(deployment === 'pika-undisclosed');
+      const result = ['720p', '1080p', '4K'].map(
+        (size) =>
+          displayedRateSaving(
+            discounts.get(route.id),
+            resolveDisplayedRouteRate(route, size, model.modality, op),
+            [op],
+          )?.percent,
+      );
+      expect(result).toEqual(percentages);
+    }
+  });
+
+  it('shows small savings without rounding them to zero and never claims a paid rate is free', () => {
+    expect(discountLabel(percentOff(99_999, 100_000))).toBe('<1% off');
+    expect(discountLabel(percentOff(1, 1_000_000))).toBe('99% off');
+    expect(percentOff(50_000, 100_000)).toBe(50);
+    expect(percentOff(null, 100_000)).toBe(0);
+    expect(percentOff(10_000, null)).toBe(0);
+    expect(percentOff(0, 100_000)).toBe(0);
+    expect(percentOff(100_000, 100_000)).toBe(0);
+    expect(discountColor('-50%')).toBe(discountColor(50));
+    expect(discountColor(34)).not.toBe(discountColor(50));
+  });
+
   it('computes apples-to-apples savings vs the most expensive route on Seedance 2.5 and respects feature filters', () => {
     const model = getModel('bytedance/seedance-2.5')!;
     const routes = catalog.routes.filter((route) => route.modelId === model.id);
@@ -828,10 +869,24 @@ describe('cheapest route highlight per model variant', () => {
       ],
       publishedPricing: undefined,
     };
-    const allHighlights = computeCheapestRouteHighlights([routeA, routeB], model, catalog);
+    const { highlights: allHighlights, discounts } = computeRoutePriceComparisons(
+      [routeA, routeB],
+      model,
+      catalog,
+    );
     const displayedAAll = resolveDisplayedRouteRate(routeA, '720p', 'video');
     const displayedAI2v = resolveDisplayedRouteRate(routeA, '720p', 'video', 'image-to-video');
     const displayedBAll = resolveDisplayedRouteRate(routeB, '720p', 'video');
+    expect(
+      displayedRateSaving(discounts.get(routeA.id), displayedAAll, routeA.operations),
+    ).toBeUndefined();
+    expect(
+      displayedRateSaving(discounts.get(routeA.id), displayedAI2v, ['image-to-video']),
+    ).toMatchObject({ percent: 50, upTo: false });
+    expect(
+      displayedRateSaving(discounts.get(routeA.id), displayedAI2v, ['text-to-video']),
+    ).toBeUndefined();
+    expect(displayedRateSaving(discounts.get(routeA.id), null, routeA.operations)).toBeUndefined();
     expect(isDisplayedRateCheapest(allHighlights.get(routeA.id), displayedAAll)).toBe(false);
     expect(
       isDisplayedRateCheapest(allHighlights.get(routeA.id), displayedAI2v, 'image-to-video'),

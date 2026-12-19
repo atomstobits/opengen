@@ -13,6 +13,8 @@ import { ComparisonSearchBox } from './comparison-search-box';
 import styles from './home-price-comparison.module.css';
 
 import { modelLookup, priceRequest } from './price-request';
+import { DiscountBadge } from './discount-badge';
+import { discountLabel, percentOff } from './price-discount';
 import { Field, ModelSelect } from './price-controls';
 
 function listPrice(rate: HomeRate) {
@@ -21,22 +23,6 @@ function listPrice(rate: HomeRate) {
 
 function shortListPrice(rate: HomeRate) {
   return rate.list === null ? '—' : formatUsdPrice(rate.list, rate.approximate);
-}
-
-function percentOff(estimate: number | null, highest: number | undefined) {
-  if (estimate === null || !highest || estimate >= highest) return 0;
-  // Compare before rounding to cents. A paid route can never be 100% off.
-  return Math.min(99, Math.round((100 * (highest - estimate)) / highest));
-}
-
-function DiscountBadge({ percent }: { percent: number }) {
-  // Move from violet through aqua to lime at 50%, then toward gold.
-  const hue = percent < 50 ? 270 - 200 * (percent / 50) ** 2.5 : 70 - (percent - 50) * 0.6;
-  return (
-    <span className={styles.discount} style={{ color: `hsl(${hue} 82% 78%)` }}>
-      {percent}% off
-    </span>
-  );
 }
 
 export function HomePriceComparison({ directory }: { directory: SearchResult[] }) {
@@ -258,7 +244,7 @@ export function HomePriceComparison({ directory }: { directory: SearchResult[] }
                   aria-description={[
                     r.list !== null ? shortListPrice(r) + ' per ' + unit : undefined,
                     amount,
-                    off ? off + '% off' : undefined,
+                    off ? discountLabel(off) : undefined,
                   ]
                     .filter(Boolean)
                     .join(', ')}
@@ -280,7 +266,7 @@ export function HomePriceComparison({ directory }: { directory: SearchResult[] }
                       className={styles.cost}
                       title={perSecond ? listPrice(r) : formatUsdMicros(r.estimate)}
                     >
-                      {off > 0 && <DiscountBadge percent={off} />}
+                      {off > 0 && <DiscountBadge className={styles.discount} percent={off} />}
                       {perSecond ? <span>{amount}</span> : <strong>{amount}</strong>}
                     </span>
                   )}
@@ -315,8 +301,8 @@ export function HomePriceComparison({ directory }: { directory: SearchResult[] }
                 'Comparison only. Generation is unavailable on OpenGen.'
               ) : highest !== undefined && savings > 0 ? (
                 <>
-                  <DiscountBadge percent={savings} /> Highest {perSecond ? 'rate' : 'estimate'}{' '}
-                  {formatUsdPrice(highest)}
+                  <DiscountBadge className={styles.discount} percent={savings} /> Highest{' '}
+                  {perSecond ? 'rate' : 'estimate'} {formatUsdPrice(highest)}
                 </>
               ) : perSecond ? (
                 'Billed by actual output duration.'

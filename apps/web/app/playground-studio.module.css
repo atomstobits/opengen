@@ -481,8 +481,8 @@
 .discount {
   font-size: 12px;
   color: var(--panel-stat);
-  background: #28472b;
-  border: 1px solid #4e6b3b;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
   white-space: nowrap;
 }
 .offer {

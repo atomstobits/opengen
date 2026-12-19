@@ -9,6 +9,7 @@ import {
 import type { Catalog, Model, Operation, Rate, Route } from '@media-router/contracts';
 import { formatRouteLabel, routeIdentity } from './route-identity';
 import { formatUsdPrice } from './format-usd';
+import { discountLabel, percentOff } from './price-discount';
 
 export type PublishedOutputRate = NonNullable<
   NonNullable<Route['publishedPricing']>['outputRates']
@@ -111,7 +112,7 @@ export interface CheapestRouteHighlight {
   maxPercentOff: number;
   /** Minimum rounded savings percentage across cohorts where this route is cheapest. */
   minPercentOff: number;
-  /** Plain-language savings text rendered next to the Cheapest tag, e.g. '17% off' or 'Up to 9% off'. */
+  /** Accessible savings summary for the Cheapest tag, e.g. '17% off' or 'Up to 9% off'. */
   savingsLabel: string;
   /** Winning resolutions in display casing (lowercase-normalized set also exposed via resolutions). */
   winningResolutions: string[];
@@ -151,17 +152,24 @@ function compareRouteLabel(
   return formatRouteLabel(routeIdentity(catalog, route, operation, variantRoutes));
 }
 
-/**
- * Computes apples-to-apples cheapest route highlights for one exact model variant.
- * Routes are compared strictly within the same (operation, resolution, unit, quality) cohort and require
- * at least two positive priced routes with at least 1% rounded savings against the most expensive route.
- */
-export function computeCheapestRouteHighlights(
+export interface RateSaving {
+  operation: Operation;
+  resolved: DisplayedRouteRate;
+  percent: number;
+  highestMicros: number;
+  highestApproximate: boolean;
+  highestLabels: string[];
+}
+
+// Compute the price-level savings and the separate cheapest-route distinction
+// together, with one benchmark per exact variant, operation, size, unit and quality.
+export function computeRoutePriceComparisons(
   routes: readonly Route[],
   model: Model,
   catalog: Catalog,
   selectedOperation?: Operation,
-): Map<string, CheapestRouteHighlight> {
+) {
+  const discounts = new Map<string, RateSaving[]>();
   const activeRoutes = routes.filter(
     (route) => route.modelId === model.id && route.status !== 'retired',
   );
@@ -195,7 +203,12 @@ export function computeCheapestRouteHighlights(
       >();
       for (const route of activeRoutes) {
         const resolved = resolveDisplayedRouteRate(route, resolution, model.modality, operation);
-        if (!resolved || resolved.rate.usdMicros <= 0) continue;
+        if (
+          !resolved ||
+          !Number.isSafeInteger(resolved.rate.usdMicros) ||
+          resolved.rate.usdMicros <= 0
+        )
+          continue;
         const cohortKey = `${resolved.rate.unit}:${resolved.quality ?? ''}`;
         const bucket = cohortsByUnitQuality.get(cohortKey);
         if (bucket) bucket.entries.push({ route, resolved });
@@ -213,9 +226,6 @@ export function computeCheapestRouteHighlights(
         const minMicros = Math.min(...priced.map((entry) => entry.resolved.rate.usdMicros));
         const maxMicros = Math.max(...priced.map((entry) => entry.resolved.rate.usdMicros));
         if (maxMicros <= minMicros) continue;
-
-        const percentOff = Math.round(((maxMicros - minMicros) / maxMicros) * 100);
-        if (percentOff < 1) continue;
 
         const cheapestEntries = priced.filter(
           (entry) => entry.resolved.rate.usdMicros === minMicros,
@@ -236,6 +246,21 @@ export function computeCheapestRouteHighlights(
         );
         const mostExpensiveQualified = expensiveEntries.every((entry) => entry.resolved.qualified);
 
+        for (const { route, resolved } of priced) {
+          const percent = percentOff(resolved.rate.usdMicros, maxMicros);
+          if (!percent) continue;
+          const list = discounts.get(route.id) ?? [];
+          list.push({
+            operation,
+            resolved,
+            percent,
+            highestMicros: maxMicros,
+            highestApproximate: mostExpensiveApproximate,
+            highestLabels: mostExpensiveLabels,
+          });
+          discounts.set(route.id, list);
+        }
+
         for (const winner of cheapestEntries) {
           const list = rawByRoute.get(winner.route.id) ?? [];
           list.push({
@@ -251,7 +276,7 @@ export function computeCheapestRouteHighlights(
             mostExpensiveQualified,
             mostExpensiveRouteIds,
             mostExpensiveLabels,
-            percentOff,
+            percentOff: percentOff(minMicros, maxMicros),
             comparedRouteCount: priced.length,
             tiedCheapestCount: cheapestEntries.length,
           });
@@ -292,7 +317,9 @@ export function computeCheapestRouteHighlights(
     const maxPercentOff = Math.max(...comparisons.map((entry) => entry.percentOff));
     const minPercentOff = Math.min(...comparisons.map((entry) => entry.percentOff));
     const savingsLabel =
-      minPercentOff === maxPercentOff ? `${maxPercentOff}% off` : `Up to ${maxPercentOff}% off`;
+      minPercentOff === maxPercentOff || maxPercentOff < 1
+        ? discountLabel(maxPercentOff)
+        : 'Up to ' + discountLabel(maxPercentOff);
     const winningResolutions = [...new Set(comparisons.map((entry) => entry.resolution))];
     highlights.set(routeId, {
       routeId,
@@ -308,7 +335,39 @@ export function computeCheapestRouteHighlights(
     });
   }
 
-  return highlights;
+  return { highlights, discounts };
+}
+
+export function computeCheapestRouteHighlights(
+  routes: readonly Route[],
+  model: Model,
+  catalog: Catalog,
+  selectedOperation?: Operation,
+): Map<string, CheapestRouteHighlight> {
+  return computeRoutePriceComparisons(routes, model, catalog, selectedOperation).highlights;
+}
+
+// The all-operations view can show a different price from an individual operation.
+// Only attribute a discount to the value the visitor is actually looking at.
+export function displayedRateSaving(
+  savings: RateSaving[] | undefined,
+  displayed: DisplayedRouteRate | null,
+  operations: readonly Operation[],
+) {
+  if (!displayed || !savings) return;
+  const matches = savings.filter(
+    ({ operation, resolved }) =>
+      operations.includes(operation) &&
+      resolved.rate.resolution.toLowerCase() === displayed.rate.resolution.toLowerCase() &&
+      resolved.rate.usdMicros === displayed.rate.usdMicros &&
+      resolved.rate.unit === displayed.rate.unit &&
+      resolved.quality === displayed.quality,
+  );
+  if (!matches.length) return;
+  const best = matches.reduce((a, b) => (b.percent > a.percent ? b : a));
+  const upTo =
+    matches.length < operations.length || matches.some((entry) => entry.percent !== best.percent);
+  return { ...best, upTo };
 }
 
 export function formatComparisonScope(
@@ -360,9 +419,9 @@ export interface CardLowestPrice {
 export interface CardSavingsSummary {
   modelId: string;
   modelName: string;
-  /** Maximum rounded savings percentage across comparable cohorts (1–99). */
+  /** Maximum savings across comparable cohorts, capped at 99%. */
   maxPercentOff: number;
-  /** Minimum rounded savings percentage across comparable cohorts where savings exist (1–99). */
+  /** Minimum positive savings across comparable cohorts. */
   minPercentOff: number;
   /** Plain-language savings badge label rendered on cards, e.g. 'Up to 53% off'. */
   label: string;
@@ -525,7 +584,7 @@ export function summarizeVariantCardPricing(
       )
         continue;
       const pct = Math.min(99, comparison.percentOff);
-      if (pct < 1) continue;
+      if (pct <= 0) continue;
       if (pct > maxPercentOff) maxPercentOff = pct;
       if (pct < minPercentOff) minPercentOff = pct;
       if (!bestComparison || isBetterComparison(comparison, bestComparison)) {
@@ -535,13 +594,16 @@ export function summarizeVariantCardPricing(
   }
 
   const savings: CardSavingsSummary | null =
-    bestComparison && maxPercentOff >= 1
+    bestComparison && maxPercentOff > 0
       ? {
           modelId: model.id,
           modelName: model.name,
           maxPercentOff,
           minPercentOff: Number.isFinite(minPercentOff) ? minPercentOff : maxPercentOff,
-          label: `Up to ${maxPercentOff}% off`,
+          label:
+            maxPercentOff < 1
+              ? discountLabel(maxPercentOff)
+              : 'Up to ' + discountLabel(maxPercentOff),
           bestComparison,
           usesPublishedEstimates:
             !bestComparison.cheapestQualified || !bestComparison.mostExpensiveQualified,

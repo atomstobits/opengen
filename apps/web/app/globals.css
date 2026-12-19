@@ -1869,10 +1869,30 @@ select option {
   gap: 5px;
   width: 100%;
   min-height: 36px;
-  padding: 6px 0;
+  padding: 6px 2px 6px 0;
   cursor: pointer;
   list-style: none;
   white-space: nowrap;
+}
+.price-amount,
+.price-number {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 3px 5px;
+}
+.price-amount {
+  column-gap: 9px;
+}
+.discount-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font: 650 11px/1.4 var(--sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  background: color-mix(in srgb, currentColor 12%, transparent);
 }
 .price-details:not(.tariff-only) > summary::after {
   content: '';
@@ -1962,13 +1982,12 @@ select option {
   letter-spacing: 0.05em;
   text-transform: uppercase;
 }
-.cheapest-savings {
-  color: var(--success);
-  font-size: 12px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  text-decoration: underline dotted var(--success-line);
-  text-underline-offset: 3px;
+.cheapest-list-qualifier {
+  display: none;
+}
+.route-table:has(.price-promo-effective) .cheapest-list-qualifier {
+  display: inline;
+  margin-left: 0.5ch;
 }
 .cheapest-tooltip {
   position: absolute;
@@ -2963,10 +2982,10 @@ select option {
   display: inline-flex;
   align-items: center;
   padding: 3px 8px;
-  border: 1px solid var(--success-line);
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
   border-radius: 4px;
-  background: color-mix(in srgb, var(--success) 14%, transparent);
-  color: var(--success);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  color: var(--panel-stat);
   font-family: var(--mono);
   font-size: 11px;
   font-weight: 600;
@@ -7163,8 +7182,8 @@ select option {
 .hero-price-discount {
   padding: 2px 6px;
   border-radius: 5px;
-  background: var(--panel-stat);
-  color: var(--on-light);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  color: var(--panel-stat);
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.01em;
@@ -8266,7 +8285,13 @@ select option {
   .route-table .price-details > summary {
     min-height: 44px;
     align-items: center;
-    padding: 6px 0;
+  }
+  .route-table .price-amount {
+    gap: 2px 6px;
+  }
+  .route-table .discount-badge {
+    font-size: 10.5px;
+    padding: 1px 5px;
   }
   .route-table .price-details.tariff-only > summary {
     max-width: 100%;
@@ -8300,7 +8325,7 @@ select option {
     margin-left: 2px;
   }
   .route-table .price-resolution {
-    min-width: 38px;
+    min-width: 39px;
     font-size: 12px;
   }
   .route-table .price-details strong {
@@ -8316,8 +8341,30 @@ select option {
     font-size: 11px;
     padding: 2px 5px;
   }
-  .route-table .cheapest-savings {
-    font-size: 11.5px;
+  .route-table .copy-button {
+    padding-inline: 0;
+    max-width: 100%;
+    font-size: 12px;
+    gap: 4px;
+    white-space: normal;
+  }
+}
+@media (max-width: 370px) {
+  .route-table thead tr,
+  .route-table tbody tr {
+    grid-template-columns: minmax(0, 1fr) 148px;
+    column-gap: 8px;
+    padding-inline: 9px;
+  }
+  .route-table .endpoint-region {
+    padding-inline: 4px;
+    font-size: 12px;
+  }
+  .route-table .price-number {
+    gap: 2px;
+  }
+  .route-table .cheapest-tag {
+    letter-spacing: normal;
   }
 }
 

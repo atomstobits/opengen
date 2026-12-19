@@ -19,6 +19,7 @@ import {
   useSelectedOperationParam,
 } from './series-query-sync';
 import { playgroundHref, samplePlaygroundHref } from './links';
+import { discountColor, discountLabel } from './price-discount';
 import { Field, ModelSelect } from './price-controls';
 import { formatRouteUnitPrice } from './route-pricing-comparison';
 import {
@@ -143,8 +144,10 @@ export function SeriesPricing({
               </button>
             </div>
             <p>
-              <strong>{diff.percent}% lower list rate</strong> ·{' '}
-              {operationLabel(diff.model.operation)} · {settingsLabel(diff.preset)}
+              <strong style={{ color: discountColor(diff.percent) }}>
+                {discountLabel(diff.percent)} the higher list rate
+              </strong>{' '}
+              · {operationLabel(diff.model.operation)} · {settingsLabel(diff.preset)}
             </p>
             {[diff.low, diff.high].map((rate) => (
               <a
@@ -190,9 +193,7 @@ function savingTitle(d: Saving) {
 }
 function savingLabel(d: Saving) {
   return (
-    '↓ ' +
-    d.percent +
-    '%' +
+    discountLabel(d.percent) +
     (d.listOnly ? ' · list only' : d.preset.resolution ? ' at ' + d.preset.resolution : '')
   );
 }
@@ -224,7 +225,11 @@ export function SeriesHighlights({ fallback }: { fallback?: string }) {
           onClick={() => compare(biggest)}
         >
           <span>
-            Save up to <b>{biggest.percent}%</b> <span aria-hidden="true">ⓘ</span>
+            {biggest.percent < 1 ? 'Save ' : 'Save up to '}
+            <b style={{ color: discountColor(biggest.percent) }}>
+              {biggest.percent < 1 ? '<1' : biggest.percent}%
+            </b>{' '}
+            <span aria-hidden="true">ⓘ</span>
           </span>
           <small>
             <ModelIcon modelId={biggest.model.id} size={15} inline />
@@ -270,10 +275,11 @@ export function VariantLink({
       {d && (
         <button
           className={styles.badge}
+          style={{ color: discountColor(d.percent) }}
           title={savingTitle(d)}
           aria-haspopup="dialog"
           aria-label={
-            'Compare ' + name + ' list rates, ' + d.percent + '% lower, ' + savingTitle(d)
+            'Compare ' + name + ' list rates, ' + discountLabel(d.percent) + ', ' + savingTitle(d)
           }
           onClick={() => compare(d)}
         >
@@ -368,10 +374,14 @@ export function QuickEstimate() {
                   {q.rate.label} · {settingsLabel(q.preset)}
                   <span className="sr-only">
                     , from {quoteLabel(q)}
-                    {d ? ', ' + d.percent + '% lower, ' + savingTitle(d) : ''}
+                    {d ? ', ' + discountLabel(d.percent) + ', ' + savingTitle(d) : ''}
                   </span>
                 </span>
-                {d && <em title={savingTitle(d)}>{savingLabel(d)}</em>}
+                {d && (
+                  <em style={{ color: discountColor(d.percent) }} title={savingTitle(d)}>
+                    {savingLabel(d)}
+                  </em>
+                )}
               </>
             );
           }}
@@ -417,8 +427,14 @@ export function QuickEstimate() {
         <b>{rate.label}</b>
         <span>· {operationLabel(model.operation)}</span>
         {matched && (
-          <button aria-haspopup="dialog" className={styles.badge} onClick={() => compare(matched)}>
-            ↓ {matched.percent}% vs {matched.high.label}
+          <button
+            aria-haspopup="dialog"
+            className={styles.badge}
+            title={savingTitle(matched)}
+            style={{ color: discountColor(matched.percent) }}
+            onClick={() => compare(matched)}
+          >
+            {discountLabel(matched.percent)}
           </button>
         )}
         {overall ? (
@@ -527,8 +543,8 @@ export function SeriesMobileStickyBar() {
         <span className={styles.stickySub}>
           {saving ? (
             <>
-              <b>
-                ↓ {saving.percent}% vs {saving.high.label}
+              <b style={{ color: discountColor(saving.percent) }}>
+                {discountLabel(saving.percent)}
               </b>{' '}
               · No subscription
             </>
