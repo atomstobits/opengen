@@ -1130,7 +1130,7 @@ test('series pages surface headline price in hero, lead straight into variant ta
   );
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 
-  // Verify mobile provider route rows keep Try visible without horizontal overflow and provide full price tap targets.
+  // Verify mobile provider route table stays 2-column scannable with Try directly under prices and 44px price tap targets.
   await page.goto('/bytedance/seedance-2.5');
   const flashVariant = variant(page, 'bytedance/seedance-2.5-flash');
   const flashWrap = flashVariant.locator('.route-table-wrap');
@@ -1140,16 +1140,28 @@ test('series pages surface headline price in hero, lead straight into variant ta
   }));
   expect(flashFits.scrollWidth).toBeLessThanOrEqual(flashFits.clientWidth);
   const cheapestRow = flashVariant.locator('tr[data-cheapest-route="true"]').first();
+  const providerCell = cheapestRow.locator('td').first();
+  const priceCell = cheapestRow.locator('td.price-cell');
   const mobileTryBtn = cheapestRow.locator('td.route-actions-td button[aria-haspopup="menu"]');
   await expect(mobileTryBtn).toBeVisible();
+  const providerBox = await providerCell.boundingBox();
+  const priceBox = await priceCell.boundingBox();
   const tryBox = await mobileTryBtn.boundingBox();
+  expect(providerBox).not.toBeNull();
+  expect(priceBox).not.toBeNull();
   expect(tryBox).not.toBeNull();
-  expect(tryBox!.x).toBeGreaterThanOrEqual(0);
+  expect(priceBox!.x).toBeGreaterThanOrEqual(providerBox!.x + providerBox!.width);
+  expect(tryBox!.x).toBeGreaterThanOrEqual(priceBox!.x - 1);
+  expect(tryBox!.y).toBeGreaterThanOrEqual(priceBox!.y + priceBox!.height);
   expect(tryBox!.x + tryBox!.width).toBeLessThanOrEqual(390);
+  const cheapestTrigger = cheapestRow.locator('.cheapest-trigger');
+  const cheapestTriggerBox = await cheapestTrigger.boundingBox();
+  expect(cheapestTriggerBox).not.toBeNull();
+  expect(cheapestTriggerBox!.height).toBeGreaterThanOrEqual(44);
   const cheapestSummary = cheapestRow.locator('.price-details > summary').first();
   const summaryBox = await cheapestSummary.boundingBox();
   expect(summaryBox).not.toBeNull();
-  expect(summaryBox!.height).toBeGreaterThanOrEqual(34);
+  expect(summaryBox!.height).toBeGreaterThanOrEqual(44);
   await cheapestSummary.click();
   await expect(cheapestRow.locator('.price-details').first()).toHaveAttribute('open', '');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
