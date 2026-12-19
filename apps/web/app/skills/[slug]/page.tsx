@@ -1,6 +1,12 @@
 import { notFound } from 'next/navigation';
 import { featureSkillSlugs } from '@media-router/contracts';
-import { pageMetadata, siteOrigin } from '../../seo';
+import {
+  JsonLd,
+  canonicalUrl,
+  pageMetadata,
+  siteOrigin,
+  skillDetailStructuredData,
+} from '../../seo';
 import { findPublishedMcpSkill } from '../skill-catalog-ui';
 import { SkillsPlayground } from '../skills-playground';
 
@@ -20,9 +26,15 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
     });
   }
   return pageMetadata({
-    title: `${skill.title} — MCP Skills Playground | OpenGen`,
-    description: `${skill.summary} MCP-only workflow playground with zero local installs.`,
+    title: skill.seoTitle,
+    description: skill.seoDescription,
     path: `/skills/${skill.slug}`,
+    image: {
+      url: canonicalUrl(`/skills/${skill.slug}/opengraph-image`),
+      width: 1200,
+      height: 630,
+      alt: `${skill.title} MCP Skill — zero-local-install multi-step workflow on OpenGen`,
+    },
   });
 }
 
@@ -34,5 +46,20 @@ export default async function SkillDetailPlaygroundPage({
   const { slug } = await params;
   const skill = findPublishedMcpSkill(slug);
   if (!skill) notFound();
-  return <SkillsPlayground initialSkillSlug={skill.slug} initialOrigin={siteOrigin()} />;
+  return (
+    <>
+      <JsonLd
+        data={skillDetailStructuredData({
+          slug: skill.slug,
+          title: skill.title,
+          description: skill.seoDescription,
+          skillDocPath: skill.skillDocPath,
+          reviewedAt: skill.reviewedAt,
+          tools: skill.tools,
+          faqs: skill.faqs,
+        })}
+      />
+      <SkillsPlayground mode="detail" initialSkillSlug={skill.slug} initialOrigin={siteOrigin()} />
+    </>
+  );
 }

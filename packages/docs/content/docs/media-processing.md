@@ -3,9 +3,9 @@ slug: media-processing
 path: /docs/media-processing
 section: concepts
 order: 5
-title: Server-Side Video Inspection, Preparation & Composition | OpenGen
+title: Video Inspection, Clip Prep & Composition API | OpenGen
 h1: Media Processing & Reverse-Video Utilities
-description: Inspect private videos, prepare clips or stems, render headless timeline/HTML compositions, and diff outputs via OpenGen's 5 /v1/media/* endpoints and MCP tools.
+description: Inspect private videos, trim clips, render FFmpeg or HTML/CSS/SVG compositions, and diff outputs via OpenGen’s 5 /v1/media/* API routes and MCP tools.
 summary: OpenGen provides five workspace-private server-side media utility endpoints (POST /v1/media/inspect, POST /v1/media/prepare-clip, POST /v1/media/render, POST /v1/media/diff, GET /v1/media/tasks/{id}) and five matching MCP tools (inspect_video, prepare_video_clip, render_composition, diff_video, media_task_get) so agents can reverse-engineer, clip, composite, and QA videos without installing local CLIs or binaries.
 agentPrompt: |
   Use OpenGen's server-side media utilities at {{ORIGIN}}/docs/media-processing with zero local installs:

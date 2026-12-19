@@ -30,11 +30,12 @@ ${agentClients
 - [Full Documentation Corpus (llms-full.txt)](${origin}/llms-full.txt)
 - [Site AI Index (llms.txt)](${origin}/llms.txt)
 - [Installable Agent Skill (skill.md)](${origin}/skill.md)
+- [MCP Skills Playground (Markdown)](${origin}/skills.md): MCP-only workbench for zero-local-install multi-step agent skills.
 ${skillCatalog
   .filter((item) => item.slug !== 'opengen')
   .map(
     (item) =>
-      `- [Workflow Skill: ${item.name}](${origin}/skills/${item.slug}/SKILL.md): ${item.description}`,
+      `- [Workflow Skill: ${item.name}](${origin}/skills/${item.slug}/SKILL.md) ([Playground Markdown](${origin}/skills/${item.slug}.md)): ${item.description}`,
   )
   .join('\n')}
 - [About OpenGen](${origin}/about.md)

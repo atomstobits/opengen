@@ -25,23 +25,98 @@ export interface ReverseVideoPreset {
   state: Partial<ReverseVideoBriefState>;
 }
 
+export interface SkillFaqItem {
+  question: string;
+  answer: string;
+}
+
 export interface McpSkillCatalogCard {
   slug: string;
   title: string;
+  seoTitle: string;
+  seoDescription: string;
   badge: string;
   tagline: string;
   summary: string;
   mcpPromptName: string;
   resourceUri: string;
   skillDocPath: string;
+  reviewedAt: string;
   tools: readonly string[];
   zeroInstallNote: string;
+  faqs: readonly SkillFaqItem[];
 }
+
+export const SKILLS_HUB_SEO = {
+  title: 'MCP Skills Playground — Multi-Step AI Workflows | OpenGen',
+  description:
+    'MCP-only playground for multi-step OpenGen agent skills like Reverse Video. Configure briefs, inspect MCP payloads, quote batch costs, and run zero-install.',
+  reviewedAt: '2026-12-19',
+} as const;
+
+export const SKILLS_HUB_FAQS: readonly SkillFaqItem[] = [
+  {
+    question: 'How is the MCP Skills Playground different from the Model Playground?',
+    answer:
+      'The Model Playground (/playground) runs one exact image, video, or audio model directly in your browser. The MCP Skills Playground (/skills) is MCP-only: it prepares briefs, live MCP tool payloads, and setup snippets for multi-step workflows orchestrated by your own MCP assistant (Claude, ChatGPT, Cursor, Claude Code, or Codex) with $0 OpenGen LLM markup.',
+  },
+  {
+    question: 'Do OpenGen MCP skills require installing local CLIs, FFmpeg, or Chromium?',
+    answer:
+      'No. Video ingestion, inspection (inspect_video), clip trimming (prepare_video_clip), timeline or headless HTML/CSS/SVG rendering (render_composition), and visual diff QA (diff_video) all run server-side inside OpenGen’s isolated zero-secret media runner.',
+  },
+  {
+    question: 'How do pricing and cost approvals work for MCP skills?',
+    answer:
+      'Catalog discovery, SKILL.md inspection, and batch cost quotes (estimate_cost / POST /v1/pricing/estimate/batch) are free with zero login required. On funded workspaces, media processing utilities are included under bounded fair-use quotas, and billable model generations only run after you approve the itemized batch quote and spend ceiling.',
+  },
+  {
+    question: 'Which AI assistants and MCP clients work with OpenGen Skills?',
+    answer:
+      'Any Streamable HTTP MCP client supporting OAuth 2.1 DCR + PKCE or Bearer keys works with OpenGen /mcp, including Claude, ChatGPT, Claude Code, Cursor, and Codex. Local workflows can also install the SKILL.md bundle via npx @opengen-dev/cli skills install.',
+  },
+];
+
+export const REVERSE_VIDEO_FAQS: readonly SkillFaqItem[] = [
+  {
+    question: 'What does the Reverse Video MCP skill do end to end?',
+    answer:
+      'Your MCP assistant ingests a reference video into private workspace storage, calls inspect_video to extract probe dimensions, shot cuts, beats, and a keyframe contact sheet, builds a shot-by-shot replication or remix plan, quotes every planned image/video/audio job via batch estimate_cost, generates approved shots on OpenGen, composites the final MP4 with render_composition, and runs diff_video QA.',
+  },
+  {
+    question: 'Do I need FFmpeg, HyperFrames CLI, or a local browser installed?',
+    answer:
+      'No. All media inspection, clip trimming, FFmpeg timeline assembly (Stage 2A), headless HTML/CSS/SVG motion graphics composition (Stage 2B, noNetwork=true, no GSAP), and SSIM/PSNR visual diffing run server-side through OpenGen MCP.',
+  },
+  {
+    question: 'Which video URLs, uploads, and formats can Reverse Video ingest?',
+    answer:
+      'Direct HTTPS MP4, WebM, and QuickTime MOV URLs (up to 100 MiB and 3 safe redirects), chat attachments via upload_attachment, local files via presigned PUT (upload_asset), and supported public TikTok, YouTube, Instagram, X, and LinkedIn post URLs on hosted gateways with a configured social video resolver.',
+  },
+  {
+    question: 'How much does Reverse Video cost, and when am I billed?',
+    answer:
+      'Discovery and batch cost quotes are free ($0). Media utility steps (inspect_video, prepare_video_clip, render_composition, diff_video) are included under Option A funded-workspace quotas. You only pay standard OpenGen model rates (or $0 OpenGen markup with BYOK) for image, video, and audio generations after approving the itemized batch quote and spend cap.',
+  },
+  {
+    question: 'Why does Reverse Video run via MCP instead of in the browser Model Playground?',
+    answer:
+      'Reverse engineering a multi-shot video requires reasoning over contact sheets, writing per-shot prompts, selecting models, checking a multi-job budget, and reviewing visual diffs. Running via MCP lets your own Claude, ChatGPT, Cursor, Claude Code, or Codex assistant orchestrate those decisions directly with zero extra LLM markup.',
+  },
+  {
+    question: 'Are uploaded source videos and rendered MP4 outputs private?',
+    answer:
+      'Yes. Every uploaded reference asset, contact sheet, intermediate clip, and final rendered MP4 remains private to your OpenGen workspace and is served only via short-lived signed /media/:token links. The isolated media runner holds zero database credentials or provider API keys.',
+  },
+];
 
 export const MCP_FEATURE_SKILLS: readonly McpSkillCatalogCard[] = [
   {
     slug: 'reverse-video',
     title: 'Reverse Video',
+    seoTitle: 'Reverse Video MCP Skill — Inspect, Remix & Render | OpenGen',
+    seoDescription:
+      'Break down any reference video via MCP with zero local installs. Inspect shots, batch-quote models, render FFmpeg or HTML/CSS/SVG cuts, and run diff QA.',
     badge: 'MCP-only · Zero local installs',
     tagline:
       'Break down any reference video into shots, quote the whole plan, and recreate or remix it.',
@@ -50,6 +125,7 @@ export const MCP_FEATURE_SKILLS: readonly McpSkillCatalogCard[] = [
     mcpPromptName: 'reverse-video',
     resourceUri: 'opengen://skills/reverse-video',
     skillDocPath: '/skills/reverse-video/SKILL.md',
+    reviewedAt: '2026-12-19',
     tools: [
       'upload_asset',
       'inspect_video',
@@ -62,6 +138,7 @@ export const MCP_FEATURE_SKILLS: readonly McpSkillCatalogCard[] = [
     ],
     zeroInstallNote:
       'Runs 100% server-side through OpenGen MCP — no local FFmpeg, Chromium, Python, or rendering CLIs.',
+    faqs: REVERSE_VIDEO_FAQS,
   },
 ];
 

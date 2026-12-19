@@ -1,13 +1,33 @@
-import { pageMetadata, siteOrigin } from '../seo';
+import { JsonLd, canonicalUrl, pageMetadata, siteOrigin, skillsHubStructuredData } from '../seo';
+import { SKILLS_HUB_FAQS, SKILLS_HUB_SEO, listPublishedMcpSkills } from './skill-catalog-ui';
 import { SkillsPlayground } from './skills-playground';
 
 export const metadata = pageMetadata({
-  title: 'MCP Skills Playground — Reverse Video & Multi-Step Agent Workflows | OpenGen',
-  description:
-    'MCP-only playground for multi-step OpenGen agent skills like Reverse Video. Configure a video brief, inspect the 6-step MCP pipeline, run a $0 batch quote dry-run, and launch in Claude, ChatGPT, Cursor, Claude Code, or Codex with zero local installs.',
+  title: SKILLS_HUB_SEO.title,
+  description: SKILLS_HUB_SEO.description,
   path: '/skills',
+  image: {
+    url: canonicalUrl('/skills/reverse-video/opengraph-image'),
+    width: 1200,
+    height: 630,
+    alt: 'OpenGen MCP Skills Playground — zero-local-install multi-step AI workflows',
+  },
 });
 
 export default function SkillsPlaygroundPage() {
-  return <SkillsPlayground initialSkillSlug="reverse-video" initialOrigin={siteOrigin()} />;
+  const skills = listPublishedMcpSkills();
+  return (
+    <>
+      <JsonLd
+        data={skillsHubStructuredData({
+          name: 'OpenGen MCP Skills Playground',
+          description: SKILLS_HUB_SEO.description,
+          reviewedAt: SKILLS_HUB_SEO.reviewedAt,
+          skills,
+          faqs: SKILLS_HUB_FAQS,
+        })}
+      />
+      <SkillsPlayground mode="hub" initialSkillSlug="reverse-video" initialOrigin={siteOrigin()} />
+    </>
+  );
 }

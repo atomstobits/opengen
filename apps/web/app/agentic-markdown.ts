@@ -59,6 +59,15 @@ import { previewMediaBaseUrl } from './preview-media-url';
 import { formatRouteUnitPrice } from './route-pricing-comparison';
 import { isDisclosedRegion } from './route-identity';
 import { buildSeriesPricingSummary } from './series-pricing-summary';
+import {
+  DEFAULT_REVERSE_VIDEO_BRIEF,
+  SKILLS_HUB_FAQS,
+  SKILLS_HUB_SEO,
+  buildReverseVideoPipelineSteps,
+  findPublishedMcpSkill,
+  listPublishedMcpSkills,
+  type McpSkillCatalogCard,
+} from './skills/skill-catalog-ui';
 
 const QVALUE_RE = /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/;
 
@@ -145,7 +154,9 @@ export const KNOWN_STATIC_WEB_ROUTES = new Set<string>([
   '/sitemap.xml',
   '/skill.md',
   '/skills',
+  '/skills.md',
   ...featureSkillSlugs.map((slug) => `/skills/${slug}`),
+  ...featureSkillSlugs.map((slug) => `/skills/${slug}.md`),
   '/skills/opengen/SKILL.md',
   ...featureSkillSlugs.map((slug) => `/skills/${slug}/SKILL.md`),
   '/start',
@@ -493,6 +504,13 @@ export function resolveMarkdownRoute(
         render: () => renderProvidersDirectoryMarkdown(),
       };
     }
+    if (first === 'skills') {
+      return {
+        explicitMd,
+        canonicalPath: '/skills',
+        render: () => renderSkillsHubMarkdown(),
+      };
+    }
     if (
       !explicitMd &&
       (first === 'terms' ||
@@ -551,6 +569,18 @@ export function resolveMarkdownRoute(
           explicitMd,
           canonicalPath: page.frontmatter.path,
           render: () => renderDocPageMarkdown(page, siteOrigin()),
+        };
+      }
+      return null;
+    }
+
+    if (first === 'skills') {
+      const skill = findPublishedMcpSkill(second);
+      if (skill) {
+        return {
+          explicitMd,
+          canonicalPath: `/skills/${skill.slug}`,
+          render: () => renderSkillDetailMarkdown(skill),
         };
       }
       return null;
@@ -867,6 +897,7 @@ Full OpenAPI 3.1 specification: [${base}/openapi.json](${base}/openapi.json) · 
 - [Image-to-Video Guide](${base}/docs/guides/image-to-video) ([Markdown](${base}/docs/guides/image-to-video.md))
 - [Model Catalog](${base}/models) ([Markdown](${base}/models.md))
 - [Interactive Playground](${base}/playground)
+- [MCP Skills Playground](${base}/skills) ([Markdown](${base}/skills.md)) — MCP-only multi-step workflows including [Reverse Video](${base}/skills/reverse-video) ([Markdown](${base}/skills/reverse-video.md))
 - [Self-Serve Sign In](${base}/auth/login) · [Workspace API Keys](${base}/app/keys)
 - [Model Providers](${base}/providers) ([Markdown](${base}/providers.md))${
     webEdition.features.pricingPage
@@ -1731,6 +1762,106 @@ ${
 ## Evidence Boundaries
 
 Preview pages document curated pre-launch showcase outputs only. They are excluded from \`GET /v1/models\`, MCP \`find_models\` / \`get_model\`, and Playground generation until official API endpoints, parameter schemas, and published pricing are released.
+`;
+}
+
+export function renderSkillsHubMarkdown(origin?: string): string {
+  const base = normalizeOrigin(origin);
+  const skills = listPublishedMcpSkills();
+  const skillLines = skills
+    .map(
+      (skill) =>
+        `- [${skill.title}](${base}/skills/${skill.slug}.md) ([HTML](${base}/skills/${skill.slug}) · [SKILL.md](${base}${skill.skillDocPath})) — ${skill.tagline}`,
+    )
+    .join('\n');
+  const faqBlocks = SKILLS_HUB_FAQS.map((item) => `### ${item.question}\n\n${item.answer}`).join(
+    '\n\n',
+  );
+
+  return `# OpenGen MCP Skills Playground
+
+> ${SKILLS_HUB_SEO.description}
+
+- **Canonical HTML:** ${base}/skills
+- **Markdown Twin:** ${base}/skills.md
+- **Reviewed:** ${SKILLS_HUB_SEO.reviewedAt}
+- **MCP Endpoint (OAuth / Bearer):** ${base}/mcp
+- **Zero-Auth Discovery MCP:** ${base}/mcp/readonly
+
+## Agent Prompt
+
+\`\`\`text
+Use OpenGen MCP (${base}/mcp) for multi-step workflow skills listed at ${base}/skills.md. For Reverse Video, load ${base}/skills/reverse-video/SKILL.md (or MCP resource opengen://skills/reverse-video), inspect the reference video server-side with inspect_video, quote every planned generation in one batch via estimate_cost, and wait for explicit user approval before submitting any paid generate call.
+\`\`\`
+
+## Published MCP Skills (${skills.length})
+
+${skillLines}
+
+## Two Playgrounds, Two Workflows
+
+- **MCP Skills Playground ([${base}/skills](${base}/skills)):** MCP-only workbench for multi-step agent skills orchestrated by Claude, ChatGPT, Cursor, Claude Code, or Codex ($0 OpenGen LLM markup, zero local FFmpeg/Chromium installs).
+- **Model Playground ([${base}/playground](${base}/playground)):** Browser-direct single-model studio for running one exact image, video, or audio variant immediately without an MCP assistant.
+
+## Frequently Asked Questions
+
+${faqBlocks}
+
+## Related Links
+
+- [Media Processing & Reverse-Video Utilities API](${base}/docs/media-processing.md) ([HTML](${base}/docs/media-processing))
+- [MCP Integration & 21 Tools](${base}/docs/mcp.md) ([HTML](${base}/docs/mcp))
+- [Connect an Agent Client](${base}/docs/clients.md) ([HTML](${base}/docs/clients))
+- [AI Index (llms.txt)](${base}/llms.txt)
+`;
+}
+
+export function renderSkillDetailMarkdown(skill: McpSkillCatalogCard, origin?: string): string {
+  const base = normalizeOrigin(origin);
+  const steps = buildReverseVideoPipelineSteps(DEFAULT_REVERSE_VIDEO_BRIEF);
+  const pipelineRows = steps
+    .map(
+      (step) =>
+        `| ${step.index} | \`${step.tool}\` | \`${step.restEndpoint}\` | ${escapeMdCell(step.billingLabel)} | ${escapeMdCell(step.summary)} |`,
+    )
+    .join('\n');
+  const faqBlocks = skill.faqs.map((item) => `### ${item.question}\n\n${item.answer}`).join('\n\n');
+
+  return `# ${skill.title} — OpenGen MCP Skill
+
+> ${skill.seoDescription}
+
+- **Canonical HTML:** ${base}/skills/${skill.slug}
+- **Markdown Twin:** ${base}/skills/${skill.slug}.md
+- **Executable Skill Instructions:** [${base}${skill.skillDocPath}](${base}${skill.skillDocPath})
+- **MCP Resource URI:** \`${skill.resourceUri}\`
+- **MCP Prompt Name:** \`${skill.mcpPromptName}\`
+- **Reviewed:** ${skill.reviewedAt}
+- **Execution Model:** MCP-only · Zero local installs · $0 OpenGen LLM markup
+
+## Agent Prompt
+
+\`\`\`text
+Use OpenGen MCP (${base}/mcp) and follow the ${skill.slug} skill at ${base}${skill.skillDocPath} (MCP resource ${skill.resourceUri} or prompt "${skill.mcpPromptName}"). Keep all media inspection, clip prep, timeline or HTML/CSS/SVG composition, and visual diff QA server-side on OpenGen. Run batch estimate_cost and obtain explicit user approval before calling generate.
+\`\`\`
+
+## 6-Step MCP Execution Pipeline
+
+| Step | MCP Tool | REST Endpoint | Billing | What It Does |
+| --- | --- | --- | --- | --- |
+${pipelineRows}
+
+## Frequently Asked Questions
+
+${faqBlocks}
+
+## Related Links
+
+- [All MCP Skills](${base}/skills.md) ([HTML](${base}/skills))
+- [Bundled ${skill.slug}/SKILL.md](${base}${skill.skillDocPath})
+- [Media Processing & Reverse-Video Utilities API](${base}/docs/media-processing.md) ([HTML](${base}/docs/media-processing))
+- [MCP Integration Guide](${base}/docs/mcp.md) ([HTML](${base}/docs/mcp))
+- [Connect Claude, ChatGPT, Cursor, Claude Code, or Codex](${base}/docs/clients.md) ([HTML](${base}/docs/clients))
 `;
 }
 

@@ -1,7 +1,23 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NextRequest } from 'next/server';
+import { estimateGenerationPricingBatch } from '@media-router/catalog';
+import nextConfig from '../apps/web/next.config';
+import { proxy } from '../apps/web/proxy';
+import { GET as llmsGet } from '../apps/web/app/llms.txt/route';
+import { GET as docsLlmsGet } from '../apps/web/app/docs/llms.txt/route';
+import { GET as llmsFullGet } from '../apps/web/app/llms-full.txt/route';
+import { GET as skillMdGet } from '../apps/web/app/skills/[slug]/SKILL.md/route';
+import {
+  sitemapPaths,
+  skillDetailStructuredData,
+  skillsHubStructuredData,
+} from '../apps/web/app/seo';
 import {
   DEFAULT_REVERSE_VIDEO_BRIEF,
+  REVERSE_VIDEO_FAQS,
   SAMPLE_BATCH_ESTIMATE_REQUEST,
+  SKILLS_HUB_FAQS,
+  SKILLS_HUB_SEO,
   buildReverseVideoMcpPrompt,
   buildReverseVideoPipelineSteps,
   detectSourceUrlPlatform,
@@ -9,7 +25,15 @@ import {
   listPublishedMcpSkills,
   resolveCanvasDimensions,
 } from '../apps/web/app/skills/skill-catalog-ui';
-import { estimateGenerationPricingBatch } from '@media-router/catalog';
+
+beforeEach(() => vi.stubEnv('OPENGEN_PUBLIC_URL', 'https://opengen.dev'));
+afterEach(() => vi.unstubAllEnvs());
+
+function makeRequest(path: string, accept?: string, method = 'GET'): NextRequest {
+  const headers = new Headers();
+  if (accept !== undefined) headers.set('accept', accept);
+  return new NextRequest(new URL(path, 'https://opengen.dev'), { method, headers });
+}
 
 describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
   it('exposes reverse-video from the published feature skill catalog', () => {
@@ -98,5 +122,131 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
     for (const estimate of batch.estimates) {
       expect((estimate.lowestEstimatedCostMicros ?? 0) > 0).toBe(true);
     }
+  });
+
+  it('enforces SERP-ready SEO metadata, truthful JSON-LD graphs, and sitemap hygiene', () => {
+    const skills = listPublishedMcpSkills();
+    const rv = findPublishedMcpSkill('reverse-video')!;
+
+    expect(SKILLS_HUB_SEO.title.length).toBeLessThanOrEqual(60);
+    expect(SKILLS_HUB_SEO.description.length).toBeLessThanOrEqual(165);
+    expect(SKILLS_HUB_SEO.title.match(/OpenGen/g)?.length).toBe(1);
+
+    expect(rv.seoTitle.length).toBeLessThanOrEqual(60);
+    expect(rv.seoDescription.length).toBeLessThanOrEqual(165);
+    expect(rv.seoTitle.match(/OpenGen/g)?.length).toBe(1);
+    expect(rv.seoTitle).not.toBe(SKILLS_HUB_SEO.title);
+
+    const hubJsonLd = skillsHubStructuredData({
+      name: 'OpenGen MCP Skills Playground',
+      description: SKILLS_HUB_SEO.description,
+      reviewedAt: SKILLS_HUB_SEO.reviewedAt,
+      skills,
+      faqs: SKILLS_HUB_FAQS,
+    });
+    const hubGraph = hubJsonLd['@graph'] as Record<string, unknown>[];
+    expect(hubGraph.some((node) => node['@type'] === 'BreadcrumbList')).toBe(true);
+    expect(hubGraph.some((node) => node['@type'] === 'CollectionPage')).toBe(true);
+    expect(hubGraph.some((node) => node['@type'] === 'FAQPage')).toBe(true);
+    expect(JSON.stringify(hubJsonLd)).not.toMatch(
+      /aggregateRating|ratingValue|priceCurrency|offers/,
+    );
+
+    const detailJsonLd = skillDetailStructuredData({
+      slug: rv.slug,
+      title: rv.title,
+      description: rv.seoDescription,
+      skillDocPath: rv.skillDocPath,
+      reviewedAt: rv.reviewedAt,
+      tools: rv.tools,
+      faqs: REVERSE_VIDEO_FAQS,
+    });
+    const detailGraph = detailJsonLd['@graph'] as Record<string, unknown>[];
+    expect(detailGraph.some((node) => node['@type'] === 'BreadcrumbList')).toBe(true);
+    expect(detailGraph.some((node) => node['@type'] === 'SoftwareApplication')).toBe(true);
+    expect(detailGraph.some((node) => node['@type'] === 'WebPage')).toBe(true);
+    const faqNode = detailGraph.find((node) => node['@type'] === 'FAQPage') as {
+      mainEntity: unknown[];
+    };
+    expect(faqNode.mainEntity).toHaveLength(REVERSE_VIDEO_FAQS.length);
+    expect(JSON.stringify(detailJsonLd)).not.toMatch(
+      /aggregateRating|ratingValue|priceCurrency|offers/,
+    );
+
+    const paths = sitemapPaths();
+    expect(paths).toContain('/skills');
+    expect(paths).toContain('/skills/reverse-video');
+    expect(paths).not.toContain('/skills.md');
+    expect(paths).not.toContain('/skills/reverse-video.md');
+  });
+
+  it('serves GEO Markdown twins, Accept negotiation, Vary headers, canonical SKILL.md headers, and llms index entries', async () => {
+    for (const [mdPath, canonicalPath, heading] of [
+      ['/skills.md', '/skills', '# OpenGen MCP Skills Playground'],
+      ['/skills/reverse-video.md', '/skills/reverse-video', '# Reverse Video — OpenGen MCP Skill'],
+    ] as const) {
+      const twin = proxy(makeRequest(mdPath, 'text/html'));
+      expect(twin.status, mdPath).toBe(200);
+      expect(twin.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+      expect(twin.headers.get('vary')).toBe('Accept');
+      expect(twin.headers.get('link')).toBe(
+        `<https://opengen.dev${canonicalPath}>; rel="canonical"`,
+      );
+      expect(twin.headers.get('x-robots-tag')).toBe('noindex, follow');
+      const twinText = await twin.text();
+      expect(twinText).toContain(heading);
+      expect(twinText).toContain('## Agent Prompt');
+      expect(twinText).toContain('## Frequently Asked Questions');
+      expect(twinText, `${mdPath} must not emit backtick-terminated URLs`).not.toMatch(
+        /https?:\/\/[^\s`)]+`/,
+      );
+
+      const negotiated = proxy(makeRequest(canonicalPath, 'text/markdown'));
+      expect(negotiated.status, canonicalPath).toBe(200);
+      expect(negotiated.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+      expect(negotiated.headers.get('vary')).toBe('Accept');
+      expect(negotiated.headers.get('link')).toBe(
+        `<https://opengen.dev${canonicalPath}>; rel="canonical"`,
+      );
+      expect(negotiated.headers.get('x-robots-tag')).toBeNull();
+      expect(await negotiated.text()).toBe(twinText);
+
+      const htmlPass = proxy(makeRequest(canonicalPath, 'text/html'));
+      expect(htmlPass.headers.get('x-middleware-next')).toBe('1');
+      expect(htmlPass.headers.get('vary')).toContain('Accept');
+    }
+
+    const unknownMd = proxy(makeRequest('/skills/nonexistent-skill.md', 'text/markdown'));
+    expect(unknownMd.status).toBe(404);
+    expect(unknownMd.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+
+    const rawSkillRes = await skillMdGet(
+      new Request('https://opengen.dev/skills/reverse-video/SKILL.md'),
+      { params: Promise.resolve({ slug: 'reverse-video' }) },
+    );
+    expect(rawSkillRes.status).toBe(200);
+    expect(rawSkillRes.headers.get('link')).toBe(
+      '<https://opengen.dev/skills/reverse-video>; rel="canonical"',
+    );
+    expect(rawSkillRes.headers.get('x-robots-tag')).toBe('noindex, follow');
+
+    const configuredHeaders = (await nextConfig.headers?.()) ?? [];
+    expect(configuredHeaders.some((rule) => rule.source === '/skills')).toBe(true);
+    expect(
+      configuredHeaders.some((rule) => rule.source === '/skills/:slug((?!.*\\.md$)[^/]+)'),
+    ).toBe(true);
+
+    const llmsText = await llmsGet().text();
+    expect(llmsText).toContain('https://opengen.dev/skills.md');
+    expect(llmsText).toContain('https://opengen.dev/skills/reverse-video.md');
+
+    const docsLlmsText = await docsLlmsGet().text();
+    expect(docsLlmsText).toContain('https://opengen.dev/skills.md');
+    expect(docsLlmsText).toContain('https://opengen.dev/skills/reverse-video.md');
+
+    const llmsFullText = await llmsFullGet().text();
+    expect(llmsFullText).toContain('# OpenGen MCP Skills Playground');
+    expect(llmsFullText).toContain('# Reverse Video — OpenGen MCP Skill');
+    expect(llmsFullText).toContain('## 6-Step MCP Execution Pipeline');
   });
 });

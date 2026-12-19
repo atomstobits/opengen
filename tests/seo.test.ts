@@ -46,6 +46,7 @@ import { buildDocPageJsonLd } from '../apps/web/app/docs/docs-jsonld';
 import { groupRoutesByProvider } from '../apps/web/app/provider-order';
 import { DOC_PAGES, getGuideBySlug } from '@media-router/docs';
 import { agentClients, buildClientSetupTitle } from '../apps/web/app/docs/clients/clients';
+import { listPublishedMcpSkills } from '../apps/web/app/skills/skill-catalog-ui';
 
 type PageMetaBundle = {
   NotFound: ComponentType;
@@ -57,6 +58,7 @@ type PageMetaBundle = {
   docsMetadata: Metadata;
   docsApiMetadata: Metadata;
   docsClientsMetadata: Metadata;
+  skillsMetadata: Metadata;
   playgroundMetadata: Metadata;
   compareMetadata: Metadata;
   ModelSeriesPage: typeof import('../apps/web/app/[provider]/[series]/page').default;
@@ -76,6 +78,7 @@ beforeAll(async () => {
         export { metadata as docsMetadata } from './apps/web/app/docs/page';
         export { metadata as docsApiMetadata } from './apps/web/app/docs/api/page';
         export { metadata as docsClientsMetadata } from './apps/web/app/docs/clients/page';
+        export { metadata as skillsMetadata } from './apps/web/app/skills/page';
         export { metadata as playgroundMetadata } from './apps/web/app/playground/page';
         export { metadata as compareMetadata } from './apps/web/app/playground/compare/page';
         export { default as ModelSeriesPage } from './apps/web/app/[provider]/[series]/page';
@@ -208,6 +211,9 @@ describe('public canonical identity', () => {
     expect(String(pages.docsClientsMetadata.title)).toBe(
       'Connect MCP, CLI & API to AI Agents | OpenGen',
     );
+    expect(String(pages.skillsMetadata.title)).toBe(
+      'MCP Skills Playground — Multi-Step AI Workflows | OpenGen',
+    );
     expect(String(pages.playgroundMetadata.title)).toBe(
       'Image, Video & Audio Playground | OpenGen',
     );
@@ -295,6 +301,8 @@ describe('public canonical identity', () => {
       String(pages.docsMetadata.title),
       String(pages.docsApiMetadata.title),
       String(pages.docsClientsMetadata.title),
+      String(pages.skillsMetadata.title),
+      ...listPublishedMcpSkills().map((skill) => skill.seoTitle),
       ...modelProviders.map((provider) => providerPageTitle(provider)),
       ...modelSeries.map((series) => seriesPageTitle(series)),
       ...DOC_PAGES.map((page) => page.frontmatter.title),

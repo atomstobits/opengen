@@ -9,6 +9,7 @@ import {
   DEFAULT_REVERSE_VIDEO_BRIEF,
   REVERSE_VIDEO_PRESETS,
   SAMPLE_BATCH_ESTIMATE_REQUEST,
+  SKILLS_HUB_FAQS,
   buildReverseVideoMcpPrompt,
   buildReverseVideoPipelineSteps,
   detectSourceUrlPlatform,
@@ -134,9 +135,11 @@ async function copyText(text: string): Promise<boolean> {
 }
 
 export function SkillsPlayground({
+  mode = 'hub',
   initialSkillSlug = 'reverse-video',
   initialOrigin,
 }: {
+  mode?: 'hub' | 'detail';
   initialSkillSlug?: string;
   initialOrigin: string;
 }) {
@@ -144,6 +147,8 @@ export function SkillsPlayground({
   const skills = useMemo(() => listPublishedMcpSkills(), []);
   const activeSkill: McpSkillCatalogCard =
     skills.find((item) => item.slug === initialSkillSlug) ?? skills[0]!;
+  const visibleFaqs = mode === 'detail' ? activeSkill.faqs : SKILLS_HUB_FAQS;
+  const markdownTwinPath = mode === 'detail' ? `/skills/${activeSkill.slug}.md` : '/skills.md';
 
   const [state, setState] = useState<ReverseVideoBriefState>(DEFAULT_REVERSE_VIDEO_BRIEF);
   const [activePreset, setActivePreset] = useState<string>('themed-remix');
@@ -314,7 +319,17 @@ export function SkillsPlayground({
       <main className={`page-width ${styles.page}`}>
         <div className={styles.toolbar}>
           <div className={styles.toolbarTitle}>
-            <h1>MCP Skills Playground</h1>
+            {mode === 'detail' ? (
+              <nav className={styles.inlineBreadcrumb} aria-label="Breadcrumb">
+                <AppLink href="/skills" className={styles.breadcrumbParent}>
+                  Skills
+                </AppLink>
+                <span className={styles.breadcrumbSep} aria-hidden="true">
+                  /
+                </span>
+              </nav>
+            ) : null}
+            <h1>{mode === 'detail' ? activeSkill.title : 'MCP Skills Playground'}</h1>
             <span className={styles.mcpPill}>
               <McpIcon />
               MCP-only
@@ -876,9 +891,16 @@ export function SkillsPlayground({
             <span className={styles.dirCount}>MCP skills vs single-model runs</span>
           </div>
           <div className={styles.topicGrid}>
-            <AppLink href="/docs/media-processing" className={styles.topicCard}>
+            <AppLink
+              href={mode === 'hub' ? `/skills/${activeSkill.slug}` : '/docs/media-processing'}
+              className={styles.topicCard}
+            >
               <div className={styles.topicTop}>
-                <h3>MCP Skills Playground (here)</h3>
+                <h3>
+                  {mode === 'hub'
+                    ? `${activeSkill.title} MCP Skill`
+                    : 'MCP Skills Playground (here)'}
+                </h3>
                 <span className={styles.topicBadge}>MCP-only</span>
               </div>
               <p>
@@ -886,7 +908,11 @@ export function SkillsPlayground({
                 shot breakdown, prompt writing, batch cost approval, and QA while OpenGen runs media
                 utilities and model calls server-side.
               </p>
-              <span className={styles.topicPath}>/skills · /docs/media-processing →</span>
+              <span className={styles.topicPath}>
+                {mode === 'hub'
+                  ? `/skills/${activeSkill.slug} · ${activeSkill.skillDocPath} →`
+                  : '/skills · /docs/media-processing →'}
+              </span>
             </AppLink>
 
             <AppLink href="/playground" className={styles.topicCard}>
@@ -902,6 +928,37 @@ export function SkillsPlayground({
               <span className={styles.topicPath}>/playground · /playground/compare →</span>
             </AppLink>
           </div>
+        </section>
+
+        {/* Server-rendered factual Q&A matching FAQPage JSON-LD & GEO Markdown twins */}
+        <section className={styles.dirSection} id="faq" aria-labelledby="skills-faq-heading">
+          <div className={styles.dirHeader}>
+            <h2 id="skills-faq-heading">Frequently asked questions</h2>
+            <span className={styles.dirCount}>
+              {mode === 'detail' ? `${activeSkill.title} · Zero local installs` : 'MCP Skills FAQ'}
+            </span>
+          </div>
+          <div className={styles.faqGrid}>
+            {visibleFaqs.map((item) => (
+              <article key={item.question} className={styles.faqCard}>
+                <h3>{item.question}</h3>
+                <p>{item.answer}</p>
+              </article>
+            ))}
+          </div>
+          <nav className={styles.resourceRow} aria-label="Machine-readable and documentation links">
+            <span>Machine-readable &amp; docs:</span>
+            <a href={markdownTwinPath}>Page as Markdown (.md)</a>
+            <a href={activeSkill.skillDocPath}>{activeSkill.slug}/SKILL.md</a>
+            <AppLink href="/docs/media-processing">Media Processing API</AppLink>
+            <AppLink href="/docs/mcp">21 MCP Tools</AppLink>
+            <AppLink href="/docs/clients">Connect an Agent</AppLink>
+            {mode === 'detail' ? (
+              <AppLink href="/skills">All MCP Skills</AppLink>
+            ) : (
+              <AppLink href={`/skills/${activeSkill.slug}`}>{activeSkill.title} Detail</AppLink>
+            )}
+          </nav>
         </section>
       </main>
       <Footer />

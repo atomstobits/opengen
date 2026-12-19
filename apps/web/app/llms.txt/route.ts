@@ -102,7 +102,7 @@ ${agentEntry(origin)}
 - [Home](${canonicalUrl('/')}) ([Markdown](${canonicalUrl('/index.md')}), supports \`Accept: text/markdown\`)
 - [Model catalog](${canonicalUrl('/models')}) ([Markdown](${canonicalUrl('/models.md')}))
 - [Playground](${canonicalUrl('/playground')}) (Model Playground — single-model browser execution)
-- [MCP Skills Playground](${canonicalUrl('/skills')}) (MCP-only playground for multi-step agent skills like [Reverse Video](${canonicalUrl('/skills/reverse-video')}))
+- [MCP Skills Playground](${canonicalUrl('/skills')}) ([Markdown](${canonicalUrl('/skills.md')})) — MCP-only playground for multi-step agent skills like [Reverse Video](${canonicalUrl('/skills/reverse-video')}) ([Markdown](${canonicalUrl('/skills/reverse-video.md')}))
 - [Model providers](${canonicalUrl('/providers')}) ([Markdown](${canonicalUrl('/providers.md')}))
 - [Documentation hub](${canonicalUrl('/docs')}) ([Markdown](${canonicalUrl('/docs.md')}))
 - [Interactive API explorer](${canonicalUrl('/docs/api')}) ([Markdown](${canonicalUrl('/docs/api.md')}))

@@ -598,6 +598,158 @@ export function previewSeriesStructuredData(
   };
 }
 
+export function skillsHubStructuredData({
+  name,
+  description,
+  reviewedAt,
+  skills,
+  faqs = [],
+}: {
+  name: string;
+  description: string;
+  reviewedAt?: string;
+  skills: readonly { slug: string; title: string; tagline: string }[];
+  faqs?: readonly { question: string; answer: string }[];
+}): JsonLdValue {
+  const pageUrl = canonicalUrl('/skills');
+  const graph: JsonLdValue[] = [
+    breadcrumbs([
+      { name: 'OpenGen', path: '/' },
+      { name: 'MCP Skills Playground', path: '/skills' },
+    ]),
+    {
+      '@type': 'CollectionPage',
+      '@id': `${pageUrl}#page`,
+      name,
+      description,
+      url: pageUrl,
+      inLanguage: 'en',
+      ...(reviewedAt ? { dateModified: reviewedAt } : {}),
+      isPartOf: { '@id': websiteId() },
+      publisher: { '@id': organizationId() },
+      relatedLink: [
+        canonicalUrl('/docs/media-processing'),
+        canonicalUrl('/docs/mcp'),
+        canonicalUrl('/playground'),
+      ],
+      mainEntity: {
+        '@type': 'ItemList',
+        numberOfItems: skills.length,
+        itemListElement: skills.map((skill, index) => ({
+          '@type': 'ListItem',
+          position: index + 1,
+          name: skill.title,
+          description: skill.tagline,
+          url: canonicalUrl(`/skills/${skill.slug}`),
+        })),
+      },
+    },
+  ];
+
+  if (faqs.length > 0) {
+    graph.push({
+      '@type': 'FAQPage',
+      '@id': `${pageUrl}#faq`,
+      url: pageUrl,
+      isPartOf: { '@id': `${pageUrl}#page` },
+      mainEntity: faqs.map((item) => ({
+        '@type': 'Question',
+        name: item.question,
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: item.answer,
+        },
+      })),
+    });
+  }
+
+  return {
+    '@context': 'https://schema.org',
+    '@graph': graph,
+  };
+}
+
+export function skillDetailStructuredData({
+  slug,
+  title,
+  description,
+  skillDocPath,
+  reviewedAt,
+  tools,
+  faqs = [],
+}: {
+  slug: string;
+  title: string;
+  description: string;
+  skillDocPath: string;
+  reviewedAt?: string;
+  tools: readonly string[];
+  faqs?: readonly { question: string; answer: string }[];
+}): JsonLdValue {
+  const pageUrl = canonicalUrl(`/skills/${slug}`);
+  const skillId = `${pageUrl}#skill`;
+  const graph: JsonLdValue[] = [
+    breadcrumbs([
+      { name: 'OpenGen', path: '/' },
+      { name: 'MCP Skills Playground', path: '/skills' },
+      { name: title, path: `/skills/${slug}` },
+    ]),
+    {
+      '@type': 'SoftwareApplication',
+      '@id': skillId,
+      name: `${title} MCP Skill`,
+      description,
+      url: pageUrl,
+      sameAs: canonicalUrl(skillDocPath),
+      applicationCategory: 'DeveloperApplication',
+      applicationSubCategory: 'MCP agent workflow skill',
+      operatingSystem: 'Any MCP client (Claude, ChatGPT, Cursor, Claude Code, Codex)',
+      license: 'https://www.apache.org/licenses/LICENSE-2.0',
+      creator: { '@id': organizationId() },
+      publisher: { '@id': organizationId() },
+      featureList: [...tools],
+    },
+    {
+      '@type': 'WebPage',
+      '@id': `${pageUrl}#page`,
+      name: `${title} — MCP Skills Playground`,
+      description,
+      url: pageUrl,
+      inLanguage: 'en',
+      ...(reviewedAt ? { dateModified: reviewedAt } : {}),
+      isPartOf: { '@id': websiteId() },
+      about: { '@id': skillId },
+      relatedLink: [
+        canonicalUrl(skillDocPath),
+        canonicalUrl('/docs/media-processing'),
+        canonicalUrl('/docs/mcp'),
+      ],
+    },
+  ];
+
+  if (faqs.length > 0) {
+    graph.push({
+      '@type': 'FAQPage',
+      '@id': `${pageUrl}#faq`,
+      url: pageUrl,
+      isPartOf: { '@id': `${pageUrl}#page` },
+      mainEntity: faqs.map((item) => ({
+        '@type': 'Question',
+        name: item.question,
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: item.answer,
+        },
+      })),
+    });
+  }
+
+  return {
+    '@context': 'https://schema.org',
+    '@graph': graph,
+  };
+}
+
 export function seriesReviewDate(series: ModelSeries): string | undefined {
   const detail = getSeriesDetail(series.id)!;
   return latestSeriesSourceCheckDate(detail.models, detail.routes);
