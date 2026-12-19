@@ -109,6 +109,18 @@ import {
 } from './playground-recovery';
 import styles from './private-playground.module.css';
 
+// The price summary can grow with route details, account offers and errors.
+// Reserve its actual height when the browser scrolls a focused field into view.
+function observePricingHeight(footer: HTMLDivElement | null) {
+  const editor = footer?.parentElement;
+  if (!footer || !editor || typeof ResizeObserver === 'undefined') return;
+  const observer = new ResizeObserver(() => {
+    editor.style.setProperty('--playground-pricing-height', footer.offsetHeight + 'px');
+  });
+  observer.observe(footer);
+  return () => observer.disconnect();
+}
+
 const names = operationLabels;
 const singleRegion = (request: GenerateInput) =>
   request.routing?.endpointRegions?.length === 1 ? request.routing.endpointRegions[0] : undefined;
@@ -2684,7 +2696,7 @@ export function Playground({
               )}
             </div>
 
-            <div className={styles.stickyFooter}>
+            <div className={styles.stickyFooter} ref={observePricingHeight}>
               <PlaygroundPricing
                 catalog={catalog}
                 model={model}

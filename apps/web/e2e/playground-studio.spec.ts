@@ -113,6 +113,42 @@ for (const width of [1440, 390]) {
   );
 }
 
+test('desktop controls follow the expanded gallery and keep focused settings above pricing', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/playground?model=bytedance%2Fseedance-2.6&operation=text-to-video');
+  const gallery = page.getByTestId('playground-gallery');
+  const form = page.locator('#playground-input-form');
+  const pricing = page.locator('#playground-pricing');
+  const generate = page.getByTestId('playground-signin-cta');
+  await expect(generate).toBeInViewport();
+  await page.evaluate(() => document.fonts.ready);
+  const height = () => form.evaluate((node) => node.clientHeight);
+  const collapsed = await height();
+  await gallery.getByRole('button', { name: /^See all/ }).click();
+  await expect.poll(height).toBeGreaterThan(collapsed);
+  const panelHeight = await form.evaluate((node) => node.parentElement!.offsetHeight);
+  expect(panelHeight).toBe(await gallery.evaluate((node: HTMLElement) => node.offsetHeight));
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  await expect(generate).toBeInViewport({ ratio: 1 });
+
+  const aspect = page.getByLabel('Aspect ratio', { exact: true });
+  await page.getByRole('button', { name: 'About Aspect ratio' }).press('Tab');
+  await expect(aspect).toBeFocused();
+  await expect
+    .poll(async () => {
+      const control = await aspect.boundingBox();
+      const dock = await pricing.boundingBox();
+      return dock!.y - (control!.y + control!.height);
+    })
+    .toBeGreaterThanOrEqual(0);
+  await expect(generate).toBeInViewport({ ratio: 1 });
+  await gallery.getByRole('button', { name: 'Show fewer' }).click();
+  await expect.poll(height).toBe(collapsed);
+});
+
 test('manually paused videos stay paused across dialogs and reduced motion disables autoplay', async ({
   page,
 }) => {
