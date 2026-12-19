@@ -22,54 +22,90 @@ import {
 } from './skill-catalog-ui';
 import styles from './skills-playground.module.css';
 
-interface McpClientSnippet {
+interface McpClientOption {
   id: string;
   label: string;
+  docSlug?: string;
   code: (origin: string) => string;
   hint: string;
 }
 
-const MCP_CLIENT_SNIPPETS: readonly McpClientSnippet[] = [
+const MCP_CLIENT_OPTIONS: readonly McpClientOption[] = [
   {
     id: 'claude',
     label: 'Claude',
+    docSlug: 'claude',
     code: (origin) => `${origin}/mcp`,
-    hint: 'Customize → Connectors → Add custom connector with OAuth (DCR), then paste the prompt above.',
+    hint: 'Customize → Connectors → Add custom connector with OAuth (DCR), then paste the prompt.',
   },
   {
     id: 'chatgpt',
     label: 'ChatGPT',
+    docSlug: 'chatgpt',
     code: (origin) => `${origin}/mcp`,
-    hint: 'Plugins → Add custom MCP server → OAuth (DCR), then paste the prompt above.',
+    hint: 'Plugins → Add custom MCP server → OAuth (DCR), then paste the prompt.',
   },
   {
     id: 'claude-code',
     label: 'Claude Code',
+    docSlug: 'claude-code',
     code: (origin) =>
-      `claude mcp add --transport http opengen ${origin}/mcp && claude mcp login opengen`,
-    hint: 'Registers OpenGen MCP with browser OAuth (zero local video tooling required).',
+      `claude mcp add --transport http opengen ${origin}/mcp\nclaude mcp login opengen`,
+    hint: 'Registers OpenGen MCP with browser OAuth — zero local FFmpeg or browser installs needed.',
   },
   {
     id: 'cursor',
     label: 'Cursor',
+    docSlug: 'cursor',
     code: (origin) =>
       JSON.stringify({ mcpServers: { opengen: { url: `${origin}/mcp` } } }, null, 2),
-    hint: 'Add to ~/.cursor/mcp.json and approve browser OAuth when Cursor connects.',
+    hint: 'Merge into ~/.cursor/mcp.json and approve browser OAuth when Cursor connects.',
   },
   {
     id: 'codex',
     label: 'Codex',
+    docSlug: 'codex',
     code: (origin) =>
       `codex mcp add opengen --url ${origin}/mcp\ncodex mcp login opengen --scopes read,generate --oauth-client-registration dcr`,
-    hint: 'Connects Streamable HTTP MCP with read + generate scopes.',
+    hint: 'Connects Streamable HTTP MCP with read and generate scopes.',
   },
   {
-    id: 'skill-plugin',
-    label: 'Install skill locally',
+    id: 'cli-skill',
+    label: 'Install skill',
+    docSlug: 'cli',
     code: (origin) => `npx @opengen-dev/cli skills install --origin ${origin}`,
-    hint: 'Optional: installs the opengen + reverse-video SKILL.md bundle for local agent hosts.',
+    hint: 'Optional local install of the opengen + reverse-video SKILL.md bundle for local agent hosts.',
   },
 ];
+
+const WORKFLOW_STAGES = [
+  {
+    id: 'acquire-inspect',
+    num: '01',
+    tag: 'Included utility',
+    title: 'Acquire & inspect video',
+    toolsLabel: 'upload_asset · inspect_video',
+    stepIds: ['ingest', 'inspect'] as const,
+  },
+  {
+    id: 'plan-quote',
+    num: '02',
+    tag: 'Free dry-run',
+    title: 'Plan shots & approve cost',
+    toolsLabel: 'find_models · estimate_cost',
+    stepIds: ['quote'] as const,
+  },
+  {
+    id: 'generate-render',
+    num: '03',
+    tag: 'Pay per model',
+    title: 'Generate, render & diff',
+    toolsLabel: 'generate · render · diff',
+    stepIds: ['generate', 'render', 'diff'] as const,
+  },
+] as const;
+
+type WorkflowStageId = (typeof WORKFLOW_STAGES)[number]['id'];
 
 interface BatchQuoteItem {
   index: number;
@@ -77,20 +113,15 @@ interface BatchQuoteItem {
   operation: string;
   selectedRouteId?: string | null;
   estimatedCostMicros?: number | null;
-  recommendedMaxCostMicros?: number | null;
 }
 
 interface LiveDryRunResult {
   readonlyToolsCount: number | null;
   skillBytes: number | null;
   totalEstimatedMicros: number | null;
-  totalRecommendedMaxMicros: number | null;
-  unknownEstimateCount: number;
   items: BatchQuoteItem[];
   sourceNote: string;
 }
-
-type MonitorTab = 'prompt' | 'pipeline' | 'dry-run';
 
 async function copyText(text: string): Promise<boolean> {
   if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return false;
@@ -116,8 +147,9 @@ export function SkillsPlayground({
 
   const [state, setState] = useState<ReverseVideoBriefState>(DEFAULT_REVERSE_VIDEO_BRIEF);
   const [activePreset, setActivePreset] = useState<string>('themed-remix');
-  const [monitorTab, setMonitorTab] = useState<MonitorTab>('prompt');
-  const [selectedClientId, setSelectedClientId] = useState<string>('claude');
+  const [bridgeTab, setBridgeTab] = useState<string>('prompt');
+  const [activeStageId, setActiveStageId] = useState<WorkflowStageId>('acquire-inspect');
+  const [inspectOpen, setInspectOpen] = useState<boolean>(false);
   const [selectedStepId, setSelectedStepId] = useState<string>('inspect');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [dryRunLoading, setDryRunLoading] = useState(false);
@@ -132,10 +164,26 @@ export function SkillsPlayground({
   const generatedPrompt = useMemo(() => buildReverseVideoMcpPrompt(state, origin), [state, origin]);
 
   const pipelineSteps = useMemo(() => buildReverseVideoPipelineSteps(state), [state]);
-  const activeStep = pipelineSteps.find((step) => step.id === selectedStepId) ?? pipelineSteps[0]!;
+  const activeStage =
+    WORKFLOW_STAGES.find((stage) => stage.id === activeStageId) ?? WORKFLOW_STAGES[0];
+  const stageSteps = pipelineSteps.filter((step) =>
+    (activeStage.stepIds as readonly string[]).includes(step.id),
+  );
+  const activeStep =
+    stageSteps.find((step) => step.id === selectedStepId) ?? stageSteps[0] ?? pipelineSteps[0]!;
 
-  const activeClient =
-    MCP_CLIENT_SNIPPETS.find((client) => client.id === selectedClientId) ?? MCP_CLIENT_SNIPPETS[0]!;
+  const activeClient = MCP_CLIENT_OPTIONS.find((c) => c.id === bridgeTab) ?? null;
+
+  const advancedSummary = useMemo(() => {
+    const canvasText = state.aspectRatio === 'match' ? 'Match' : state.aspectRatio;
+    const renderText =
+      state.renderPreference === 'auto'
+        ? 'Auto 2A+2B'
+        : state.renderPreference === 'timeline'
+          ? 'FFmpeg'
+          : 'HTML/CSS/SVG';
+    return `${canvasText} · ${renderText} · ${state.includeDiffQa ? 'Diff QA' : 'No diff'}`;
+  }, [state.aspectRatio, state.renderPreference, state.includeDiffQa]);
 
   const handleCopy = useCallback(async (key: string, text: string) => {
     const ok = await copyText(text);
@@ -151,6 +199,21 @@ export function SkillsPlayground({
     setActivePreset(presetId);
     setState((prev) => ({ ...prev, ...found.state }));
   }, []);
+
+  const selectStage = useCallback(
+    (stageId: WorkflowStageId) => {
+      const stage = WORKFLOW_STAGES.find((item) => item.id === stageId);
+      if (!stage) return;
+      if (activeStageId === stageId && inspectOpen) {
+        setInspectOpen(false);
+        return;
+      }
+      setActiveStageId(stageId);
+      setSelectedStepId(stage.stepIds[0]);
+      setInspectOpen(true);
+    },
+    [activeStageId, inspectOpen],
+  );
 
   const runLiveDryRun = useCallback(async () => {
     setDryRunLoading(true);
@@ -179,14 +242,11 @@ export function SkillsPlayground({
       const batchJson = (await batchRes.json()) as {
         totalEstimatedCostMicros?: number | null;
         totalLowestEstimatedCostMicros?: number | null;
-        totalRecommendedMaxCostMicros?: number | null;
-        unknownEstimateCount?: number;
         estimates?: Array<{
           modelId?: string;
           operation?: string;
           selected?: { routeId?: string; estimatedCostMicros?: number | null } | null;
           lowestEstimatedCostMicros?: number | null;
-          recommendedMaxCostMicros?: number | null;
           candidates?: Array<{ routeId?: string; estimatedCostMicros?: number | null }>;
         }>;
       };
@@ -225,7 +285,6 @@ export function SkillsPlayground({
           selectedRouteId: entry.selected?.routeId ?? cheapestCandidate?.routeId ?? null,
           estimatedCostMicros:
             entry.selected?.estimatedCostMicros ?? entry.lowestEstimatedCostMicros ?? null,
-          recommendedMaxCostMicros: entry.recommendedMaxCostMicros ?? null,
         };
       });
 
@@ -234,17 +293,15 @@ export function SkillsPlayground({
         skillBytes: skillText ? new TextEncoder().encode(skillText).byteLength : null,
         totalEstimatedMicros:
           batchJson.totalEstimatedCostMicros ?? batchJson.totalLowestEstimatedCostMicros ?? null,
-        totalRecommendedMaxMicros: batchJson.totalRecommendedMaxCostMicros ?? null,
-        unknownEstimateCount: batchJson.unknownEstimateCount ?? 0,
         items,
         sourceNote:
           readonlyToolsCount !== null
-            ? 'Live zero-auth probe verified /mcp/readonly, /skills/reverse-video/SKILL.md, and /v1/pricing/estimate/batch.'
-            : 'Verified /skills/reverse-video/SKILL.md and local /v1/pricing/estimate/batch (connect an API backend for live /mcp/readonly tool count).',
+            ? `Verified ${readonlyToolsCount} public /mcp/readonly tools, reverse-video/SKILL.md, and live batch quotes.`
+            : 'Verified reverse-video/SKILL.md and live catalog batch quotes (zero auth, $0 spent).',
       });
     } catch (error) {
       setDryRunError(
-        error instanceof Error ? error.message : 'Unable to complete live zero-auth MCP dry-run.',
+        error instanceof Error ? error.message : 'Unable to complete live zero-auth quote check.',
       );
     } finally {
       setDryRunLoading(false);
@@ -255,443 +312,468 @@ export function SkillsPlayground({
     <>
       <SiteHeader active="skills" />
       <main className={`page-width ${styles.page}`}>
-        <section className={styles.hero} aria-labelledby="skills-playground-title">
-          <div className={styles.heroTop}>
-            <div className={styles.kickerRow}>
-              <span className={styles.mcpBadge}>
-                <McpIcon />
-                MCP-Only Playground
-              </span>
-              <span className={styles.kickerNote}>
-                Agentic multi-step workflows · Zero local installs · Powered by your own MCP
-                assistant
-              </span>
-            </div>
-            <AppLink href="/playground" className={styles.modelPlaygroundLink}>
-              Need single-model generation? Open Model Playground <Icon name="arrow" size={14} />
-            </AppLink>
+        <div className={styles.toolbar}>
+          <div className={styles.toolbarTitle}>
+            <h1>MCP Skills Playground</h1>
+            <span className={styles.mcpPill}>
+              <McpIcon />
+              MCP-only
+            </span>
           </div>
-
-          <h1 id="skills-playground-title" className={styles.heroTitle}>
-            MCP Skills Playground
-          </h1>
-          <p className={styles.heroLead}>
-            Configure multi-step creative skills like <strong>Reverse Video</strong> and hand a
-            ready-to-execute brief straight to Claude, ChatGPT, Cursor, Claude Code, Codex, or
-            Antigravity over OpenGen MCP. Your assistant orchestrates the reasoning while OpenGen
-            runs media inspection, batch pricing, model generation, and headless composition
-            server-side.
-          </p>
-
-          <div className={styles.skillRail} role="navigation" aria-label="Published MCP skills">
-            <span className={styles.skillRailLabel}>Skills</span>
-            {skills.map((skill) => {
-              const isActive = skill.slug === activeSkill.slug;
-              return (
-                <AppLink
-                  key={skill.slug}
-                  href={`/skills/${skill.slug}`}
-                  className={`${styles.skillTab} ${isActive ? styles.skillTabActive : ''}`}
-                  aria-current={isActive ? 'page' : undefined}
-                >
-                  <span>{skill.title}</span>
-                  <span className={styles.skillTabMeta}>{skill.tools.length} MCP tools</span>
-                </AppLink>
-              );
-            })}
-            <span className={styles.skillTabMuted}>More MCP workflow skills coming next</span>
+          <div className={styles.tools}>
+            <AppLink href="/playground">Model Playground →</AppLink>
+            <AppLink href="/docs/media-processing">Media docs</AppLink>
+            <a href={activeSkill.skillDocPath} target="_blank" rel="noreferrer">
+              SKILL.md ↗
+            </a>
           </div>
-        </section>
+        </div>
 
-        <section className={styles.studio} aria-label={`${activeSkill.title} MCP studio`}>
-          <div className={styles.composerPane}>
-            <div className={styles.paneHeader}>
-              <div>
-                <span className={styles.paneEyebrow}>Step 1 · Configure Brief</span>
-                <h2 className={styles.paneTitle}>{activeSkill.title} Brief Builder</h2>
+        <div className={styles.layout}>
+          {/* Left column: Playground-consistent composer card */}
+          <section className={styles.editor} aria-label={`${activeSkill.title} brief composer`}>
+            <div className={styles.editorHeader}>
+              <div className={styles.skillPicker}>
+                <span className={styles.skillPickerLabel}>Skill</span>
+                <span className={styles.skillPickerDivider} aria-hidden="true" />
+                <span className={styles.skillPickerName}>{activeSkill.title}</span>
+                <span className={styles.skillPickerTag}>MCP skill</span>
               </div>
-            </div>
 
-            <div className={styles.field}>
-              <span className={styles.fieldLabel}>Starter scenarios</span>
-              <div className={styles.presetRow}>
-                {REVERSE_VIDEO_PRESETS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className={`${styles.presetButton} ${
-                      activePreset === preset.id ? styles.presetButtonActive : ''
-                    }`}
-                    onClick={() => applyPreset(preset.id)}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className={styles.field}>
-              <div className={styles.fieldRow}>
-                <span className={styles.fieldLabel}>Source video input</span>
-                {detectedPlatform ? (
-                  <span
-                    className={
-                      detectedPlatform.kind === 'social' || detectedPlatform.kind === 'direct'
-                        ? styles.platformTag
-                        : styles.platformTagMuted
-                    }
-                  >
-                    {detectedPlatform.label}
-                  </span>
-                ) : null}
-              </div>
-              <div className={styles.segmented} role="group" aria-label="Source video input mode">
-                {(
-                  [
-                    ['url', 'Video / Social URL'],
-                    ['attachment', 'Chat Attachment'],
-                    ['local', 'Local File'],
-                  ] as readonly [ReverseVideoSourceMode, string][]
-                ).map(([value, label]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    aria-pressed={state.sourceMode === value}
-                    className={`${styles.segButton} ${
-                      state.sourceMode === value ? styles.segButtonActive : ''
-                    }`}
-                    onClick={() => setState((prev) => ({ ...prev, sourceMode: value }))}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              {state.sourceMode === 'url' ? (
-                <>
-                  <input
-                    type="url"
-                    aria-label="Source video URL"
-                    className={styles.textInput}
-                    value={state.sourceUrl}
-                    placeholder="https://www.tiktok.com/... or https://.../clip.mp4"
-                    onChange={(event) =>
-                      setState((prev) => ({ ...prev, sourceUrl: event.target.value }))
-                    }
-                  />
-                  <p className={styles.inlineHint}>
-                    Supports TikTok, YouTube, Instagram, X, LinkedIn (on Cloud gateways), or direct
-                    HTTPS MP4/WebM/MOV URLs up to 100 MiB.
-                  </p>
-                </>
-              ) : state.sourceMode === 'local' ? (
-                <>
-                  <input
-                    type="text"
-                    aria-label="Local reference video path"
-                    className={styles.textInput}
-                    value={state.localFileHint}
-                    placeholder="./reference-clip.mp4"
-                    onChange={(event) =>
-                      setState((prev) => ({ ...prev, localFileHint: event.target.value }))
-                    }
-                  />
-                  <p className={styles.inlineHint}>
-                    Your local coding agent uploads the file privately using presigned PUT up to 100
-                    MiB.
-                  </p>
-                </>
-              ) : (
-                <p className={styles.inlineHint}>
-                  Attach the video directly in Claude, ChatGPT, or Antigravity — your assistant
-                  ingests it privately via MCP <code>upload_attachment</code>.
-                </p>
-              )}
-            </div>
-
-            <div className={styles.field}>
-              <span className={styles.fieldLabel}>Workflow mode</span>
-              <div
-                className={`${styles.segmented} ${styles.segmentedTwo}`}
-                role="group"
-                aria-label="Reverse video workflow mode"
-              >
+              <div className={styles.tasks} role="group" aria-label="Workflow mode">
                 <button
                   type="button"
+                  className={styles.taskBtn}
+                  data-active={state.workMode === 'remix'}
                   aria-pressed={state.workMode === 'remix'}
-                  className={`${styles.segButton} ${
-                    state.workMode === 'remix' ? styles.segButtonActive : ''
-                  }`}
                   onClick={() => setState((prev) => ({ ...prev, workMode: 'remix' }))}
                 >
-                  Remix (New Theme / Brand)
+                  Remix theme
                 </button>
                 <button
                   type="button"
+                  className={styles.taskBtn}
+                  data-active={state.workMode === 'replicate'}
                   aria-pressed={state.workMode === 'replicate'}
-                  className={`${styles.segButton} ${
-                    state.workMode === 'replicate' ? styles.segButtonActive : ''
-                  }`}
                   onClick={() => setState((prev) => ({ ...prev, workMode: 'replicate' }))}
                 >
-                  Replicate (Faithful Remake)
+                  Faithful replica
                 </button>
               </div>
             </div>
 
-            <div className={styles.field}>
-              <label htmlFor="rv-brief" className={styles.fieldLabel}>
-                Creative direction &amp; changes
-              </label>
-              <textarea
-                id="rv-brief"
-                className={styles.textarea}
-                value={state.brief}
-                placeholder="Describe the new theme, narration, product swap, or fidelity requirements..."
-                onChange={(event) => setState((prev) => ({ ...prev, brief: event.target.value }))}
-              />
-            </div>
-
-            <div className={styles.twoColFields}>
+            <div className={styles.editorBody}>
               <div className={styles.field}>
-                <label htmlFor="rv-aspect" className={styles.fieldLabel}>
-                  Target canvas
-                </label>
-                <select
-                  id="rv-aspect"
-                  className={styles.select}
-                  value={state.aspectRatio}
-                  onChange={(event) =>
-                    setState((prev) => ({
-                      ...prev,
-                      aspectRatio: event.target.value as ReverseVideoAspect,
-                    }))
-                  }
-                >
-                  <option value="match">Match source video</option>
-                  <option value="9:16">9:16 Vertical (1080×1920)</option>
-                  <option value="16:9">16:9 Widescreen (1920×1080)</option>
-                  <option value="1:1">1:1 Square (1080×1080)</option>
-                </select>
-              </div>
-
-              <div className={styles.field}>
-                <label htmlFor="rv-render" className={styles.fieldLabel}>
-                  Server renderer
-                </label>
-                <select
-                  id="rv-render"
-                  className={styles.select}
-                  value={state.renderPreference}
-                  onChange={(event) =>
-                    setState((prev) => ({
-                      ...prev,
-                      renderPreference: event.target.value as ReverseVideoRenderPreference,
-                    }))
-                  }
-                >
-                  <option value="auto">Auto (FFmpeg + HTML/CSS/SVG)</option>
-                  <option value="timeline">Fast FFmpeg Timeline (Stage 2A)</option>
-                  <option value="composition">Headless HTML/CSS/SVG (Stage 2B)</option>
-                </select>
-              </div>
-            </div>
-
-            <div className={styles.field}>
-              <span className={styles.fieldLabel}>Upfront spend ceiling (before generate)</span>
-              <div className={styles.budgetRow} role="group" aria-label="Upfront spend ceiling">
-                {(
-                  [
-                    ['2', '$2'],
-                    ['5', '$5'],
-                    ['10', '$10'],
-                    ['25', '$25'],
-                    ['ask', 'Ask after quote'],
-                  ] as readonly [ReverseVideoBudgetCap, string][]
-                ).map(([value, label]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    aria-pressed={state.budgetCap === value}
-                    className={`${styles.budgetButton} ${
-                      state.budgetCap === value ? styles.budgetButtonActive : ''
-                    }`}
-                    onClick={() => setState((prev) => ({ ...prev, budgetCap: value }))}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <label className={styles.toggleRow}>
-              <input
-                type="checkbox"
-                checked={state.includeDiffQa}
-                onChange={(event) =>
-                  setState((prev) => ({ ...prev, includeDiffQa: event.target.checked }))
-                }
-              />
-              <span>
-                <span className={styles.toggleTitle}>Run visual QA diff before delivery</span>
-                <span className={styles.toggleDesc}>
-                  Calls <code>diff_video</code> (Option A included utility) for SSIM/PSNR scores and
-                  a side-by-side contact sheet.
-                </span>
-              </span>
-            </label>
-          </div>
-
-          <div className={styles.monitorPane}>
-            <div className={styles.paneHeader}>
-              <div>
-                <span className={styles.paneEyebrow}>Step 2 · Launch in Your MCP Assistant</span>
-                <h2 className={styles.paneTitle}>MCP Launchpad &amp; Tool Inspector</h2>
-              </div>
-            </div>
-
-            <div className={styles.monitorTabs} role="tablist" aria-label="MCP Playground views">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={monitorTab === 'prompt'}
-                className={`${styles.monitorTab} ${
-                  monitorTab === 'prompt' ? styles.monitorTabActive : ''
-                }`}
-                onClick={() => setMonitorTab('prompt')}
-              >
-                Prompt &amp; Connect
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={monitorTab === 'pipeline'}
-                className={`${styles.monitorTab} ${
-                  monitorTab === 'pipeline' ? styles.monitorTabActive : ''
-                }`}
-                onClick={() => setMonitorTab('pipeline')}
-              >
-                6-Step MCP Pipeline
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={monitorTab === 'dry-run'}
-                className={`${styles.monitorTab} ${
-                  monitorTab === 'dry-run' ? styles.monitorTabActive : ''
-                }`}
-                onClick={() => setMonitorTab('dry-run')}
-              >
-                Live $0 MCP Dry-Run
-              </button>
-            </div>
-
-            {monitorTab === 'prompt' ? (
-              <>
-                <div className={styles.promptWell}>
-                  <div className={styles.promptWellBar}>
-                    <span className={styles.promptWellLabel}>
-                      Ready for MCP · {activeSkill.resourceUri}
-                    </span>
-                    <div className={styles.promptWellActions}>
-                      <a
-                        href={activeSkill.skillDocPath}
-                        className={styles.secondaryLink}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        View SKILL.md
-                      </a>
-                      <button
-                        type="button"
-                        className={styles.primaryCopyBtn}
-                        onClick={() => handleCopy('prompt', generatedPrompt)}
-                      >
-                        <Icon name={copiedKey === 'prompt' ? 'check' : 'copy'} size={14} />
-                        {copiedKey === 'prompt' ? 'Prompt copied' : 'Copy MCP prompt'}
-                      </button>
-                    </div>
-                  </div>
-                  <pre className={styles.promptPre}>{generatedPrompt}</pre>
+                <div className={styles.labelRow}>
+                  <span className={styles.label}>Reference video</span>
+                  {detectedPlatform ? (
+                    <span className={styles.platformBadge}>{detectedPlatform.label}</span>
+                  ) : null}
                 </div>
-
-                <div className={styles.connectBox}>
-                  <span className={styles.fieldLabel}>
-                    Connect OpenGen MCP once (OAuth 2.1 DCR)
-                  </span>
-                  <div className={styles.clientTabs} role="group" aria-label="MCP client setup">
-                    {MCP_CLIENT_SNIPPETS.map((client) => (
-                      <button
-                        key={client.id}
-                        type="button"
-                        aria-pressed={selectedClientId === client.id}
-                        className={`${styles.clientTab} ${
-                          selectedClientId === client.id ? styles.clientTabActive : ''
-                        }`}
-                        onClick={() => setSelectedClientId(client.id)}
-                      >
-                        {client.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className={styles.snippetRow}>
-                    <code className={styles.snippetCode}>{activeClient.code(origin)}</code>
+                <div className={styles.sourceTabs} role="group" aria-label="Video input method">
+                  {(
+                    [
+                      ['url', 'Video URL'],
+                      ['attachment', 'Chat upload'],
+                      ['local', 'Local file'],
+                    ] as readonly [ReverseVideoSourceMode, string][]
+                  ).map(([value, label]) => (
                     <button
+                      key={value}
                       type="button"
-                      className={styles.copyChip}
-                      onClick={() =>
-                        handleCopy(`client:${activeClient.id}`, activeClient.code(origin))
-                      }
+                      className={styles.sourceTab}
+                      aria-pressed={state.sourceMode === value}
+                      onClick={() => setState((prev) => ({ ...prev, sourceMode: value }))}
                     >
-                      {copiedKey === `client:${activeClient.id}` ? 'Copied' : 'Copy'}
-                    </button>
-                  </div>
-                  <p className={styles.inlineHint}>
-                    {activeClient.hint} <AppLink href="/docs/mcp">Full 21-tool MCP docs →</AppLink>
-                  </p>
-                </div>
-              </>
-            ) : monitorTab === 'pipeline' ? (
-              <>
-                <div className={styles.pipelineList} role="list">
-                  {pipelineSteps.map((step) => (
-                    <button
-                      key={step.id}
-                      type="button"
-                      className={`${styles.stepBtn} ${
-                        activeStep.id === step.id ? styles.stepBtnActive : ''
-                      }`}
-                      onClick={() => setSelectedStepId(step.id)}
-                    >
-                      <span className={styles.stepNum}>{step.index}</span>
-                      <span className={styles.stepMain}>
-                        <span className={styles.stepTitle}>{step.title}</span>
-                        <span className={styles.stepTool}>{step.tool}</span>
-                      </span>
-                      <span
-                        className={
-                          step.billingKind === 'included'
-                            ? styles.billingIncluded
-                            : step.billingKind === 'free'
-                              ? styles.billingFree
-                              : styles.billingBilled
-                        }
-                      >
-                        {step.billingLabel}
-                      </span>
+                      {label}
                     </button>
                   ))}
                 </div>
+                {state.sourceMode === 'url' ? (
+                  <>
+                    <input
+                      type="url"
+                      aria-label="Source video URL"
+                      className={styles.input}
+                      value={state.sourceUrl}
+                      placeholder="https://www.tiktok.com/... or https://.../clip.mp4"
+                      onChange={(event) =>
+                        setState((prev) => ({ ...prev, sourceUrl: event.target.value }))
+                      }
+                    />
+                    <p className={styles.hint}>
+                      TikTok, YouTube, Instagram, X, LinkedIn, or HTTPS MP4/MOV (≤ 100 MiB).
+                    </p>
+                  </>
+                ) : state.sourceMode === 'local' ? (
+                  <>
+                    <input
+                      type="text"
+                      aria-label="Local reference video path"
+                      className={styles.input}
+                      value={state.localFileHint}
+                      placeholder="./reference-clip.mp4"
+                      onChange={(event) =>
+                        setState((prev) => ({ ...prev, localFileHint: event.target.value }))
+                      }
+                    />
+                    <p className={styles.hint}>
+                      Your local coding agent uploads privately via presigned PUT (≤ 100 MiB).
+                    </p>
+                  </>
+                ) : (
+                  <p className={styles.hint}>
+                    Drop the video into Claude, ChatGPT, or Antigravity — your assistant ingests it
+                    privately with <code>upload_attachment</code>.
+                  </p>
+                )}
+              </div>
 
-                <div className={styles.stepDetail}>
-                  <div className={styles.fieldRow}>
-                    <span className={styles.fieldLabel}>
-                      {activeStep.tool} · {activeStep.restEndpoint}
+              <div className={styles.field}>
+                <label htmlFor="rv-brief" className={styles.label}>
+                  {state.workMode === 'remix'
+                    ? 'How should we restyle or adapt it?'
+                    : 'Replication notes'}
+                </label>
+                <textarea
+                  id="rv-brief"
+                  className={styles.textarea}
+                  value={state.brief}
+                  placeholder="Describe the new theme, narration, product swap, or shot requirements..."
+                  onChange={(event) => setState((prev) => ({ ...prev, brief: event.target.value }))}
+                />
+                <div className={styles.ideasBlock}>
+                  <span className={styles.ideasLabel}>
+                    <Icon name="spark" size={12} />
+                    Prompt ideas
+                  </span>
+                  <div className={styles.ideasRow}>
+                    {REVERSE_VIDEO_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={styles.ideaButton}
+                        data-active={activePreset === preset.id}
+                        onClick={() => applyPreset(preset.id)}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className={styles.field}>
+                <span className={styles.label}>Spend ceiling (pauses for approval first)</span>
+                <div className={styles.budgetRow} role="group" aria-label="Upfront spend ceiling">
+                  {(
+                    [
+                      ['2', '$2'],
+                      ['5', '$5'],
+                      ['10', '$10'],
+                      ['25', '$25'],
+                      ['ask', 'Ask'],
+                    ] as readonly [ReverseVideoBudgetCap, string][]
+                  ).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      className={styles.budgetBtn}
+                      aria-pressed={state.budgetCap === value}
+                      onClick={() => setState((prev) => ({ ...prev, budgetCap: value }))}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <details className={styles.advanced}>
+                <summary>
+                  <span className={styles.advancedSummaryLabel}>Output &amp; QA options</span>
+                  <span className={styles.advancedSummaryMeta}>{advancedSummary}</span>
+                </summary>
+                <div className={styles.advancedBody}>
+                  <div className={styles.twoCol}>
+                    <div className={styles.field}>
+                      <label htmlFor="rv-aspect" className={styles.label}>
+                        Target canvas
+                      </label>
+                      <select
+                        id="rv-aspect"
+                        className={styles.select}
+                        value={state.aspectRatio}
+                        onChange={(event) =>
+                          setState((prev) => ({
+                            ...prev,
+                            aspectRatio: event.target.value as ReverseVideoAspect,
+                          }))
+                        }
+                      >
+                        <option value="match">Match source</option>
+                        <option value="9:16">9:16 Vertical</option>
+                        <option value="16:9">16:9 Widescreen</option>
+                        <option value="1:1">1:1 Square</option>
+                      </select>
+                    </div>
+                    <div className={styles.field}>
+                      <label htmlFor="rv-render" className={styles.label}>
+                        Server renderer
+                      </label>
+                      <select
+                        id="rv-render"
+                        className={styles.select}
+                        value={state.renderPreference}
+                        onChange={(event) =>
+                          setState((prev) => ({
+                            ...prev,
+                            renderPreference: event.target.value as ReverseVideoRenderPreference,
+                          }))
+                        }
+                      >
+                        <option value="auto">Auto (2A + 2B)</option>
+                        <option value="timeline">FFmpeg timeline</option>
+                        <option value="composition">HTML / CSS / SVG</option>
+                      </select>
+                    </div>
+                  </div>
+                  <label className={styles.checkRow}>
+                    <input
+                      type="checkbox"
+                      checked={state.includeDiffQa}
+                      onChange={(event) =>
+                        setState((prev) => ({ ...prev, includeDiffQa: event.target.checked }))
+                      }
+                    />
+                    <span>
+                      Run visual QA diff (<code>diff_video</code>) comparing source vs rendered MP4
+                      before delivery.
                     </span>
+                  </label>
+                </div>
+              </details>
+            </div>
+
+            <div className={styles.editorFooter}>
+              <div className={styles.footerMeta}>
+                <span>
+                  <strong>$0 LLM markup</strong> · Utilities included
+                </span>
+                <button
+                  type="button"
+                  className={styles.footerDryRunLink}
+                  onClick={() => void runLiveDryRun()}
+                >
+                  {dryRunLoading ? 'Checking…' : 'Check $0 quote →'}
+                </button>
+              </div>
+              <button
+                type="button"
+                className={styles.primarySubmit}
+                onClick={() => {
+                  setBridgeTab('prompt');
+                  void handleCopy('prompt', generatedPrompt);
+                }}
+              >
+                <Icon name={copiedKey === 'prompt' ? 'check' : 'copy'} size={15} />
+                {copiedKey === 'prompt'
+                  ? 'Prompt copied — paste in your MCP assistant'
+                  : 'Copy MCP prompt'}
+              </button>
+            </div>
+          </section>
+
+          {/* Right column: DocsConnectBridge-consistent launch card + 3-stage workflow */}
+          <div className={styles.side}>
+            <section className={styles.bridge} aria-label="MCP prompt and client setup">
+              <div className={styles.bridgeTop}>
+                <div className={styles.bridgeIntro}>
+                  <span className={styles.eyebrowRow}>
+                    <span className={styles.dot} aria-hidden="true" />
+                    <span className={styles.eyebrow}>
+                      MCP Launchpad · {activeSkill.resourceUri}
+                    </span>
+                  </span>
+                  <h2 className={styles.bridgeTitle}>
+                    Run with Claude, ChatGPT, Cursor, Claude Code, or Codex
+                  </h2>
+                  <p className={styles.bridgeCopy}>
+                    Your assistant handles shot planning and prompts using OpenGen&apos;s 21 MCP
+                    tools. No local FFmpeg, Chromium, or rendering CLI required.
+                  </p>
+                </div>
+              </div>
+
+              <div className={styles.tabRow}>
+                <div className={styles.clientTabs} role="tablist" aria-label="Prompt or MCP client">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={bridgeTab === 'prompt'}
+                    className={styles.clientTab}
+                    onClick={() => setBridgeTab('prompt')}
+                  >
+                    <Icon name="spark" size={12} />
+                    Launch prompt
+                  </button>
+                  {MCP_CLIENT_OPTIONS.map((client) => (
+                    <button
+                      key={client.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={bridgeTab === client.id}
+                      className={styles.clientTab}
+                      onClick={() => setBridgeTab(client.id)}
+                    >
+                      {client.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className={styles.switcherBody}>
+                {bridgeTab === 'prompt' || !activeClient ? (
+                  <>
+                    <pre
+                      className={styles.copyablePre}
+                      data-copied={copiedKey === 'prompt'}
+                      title="Click to copy prompt"
+                      onClick={() => void handleCopy('prompt', generatedPrompt)}
+                    >
+                      {generatedPrompt}
+                    </pre>
+                    <div className={styles.actionBar}>
+                      <div className={styles.actionGroup}>
+                        <button
+                          type="button"
+                          className={styles.primaryCopyBtn}
+                          onClick={() => void handleCopy('prompt', generatedPrompt)}
+                        >
+                          <Icon name={copiedKey === 'prompt' ? 'check' : 'copy'} size={13} />
+                          {copiedKey === 'prompt' ? 'Copied prompt' : 'Copy prompt'}
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.utilityCopyBtn}
+                          onClick={() => void handleCopy('mcp-url', `${origin}/mcp`)}
+                        >
+                          {copiedKey === 'mcp-url' ? 'Copied /mcp URL' : 'Copy /mcp URL'}
+                        </button>
+                      </div>
+                      <a
+                        href={activeSkill.skillDocPath}
+                        className={styles.rawLink}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        View SKILL.md ↗
+                      </a>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <pre
+                      className={styles.copyablePre}
+                      data-copied={copiedKey === `client:${activeClient.id}`}
+                      title="Click to copy setup snippet"
+                      onClick={() =>
+                        void handleCopy(`client:${activeClient.id}`, activeClient.code(origin))
+                      }
+                    >
+                      {activeClient.code(origin)}
+                    </pre>
+                    <p className={styles.hint}>{activeClient.hint}</p>
+                    <div className={styles.actionBar}>
+                      <div className={styles.actionGroup}>
+                        <button
+                          type="button"
+                          className={styles.primaryCopyBtn}
+                          onClick={() =>
+                            void handleCopy(`client:${activeClient.id}`, activeClient.code(origin))
+                          }
+                        >
+                          <Icon
+                            name={copiedKey === `client:${activeClient.id}` ? 'check' : 'copy'}
+                            size={13}
+                          />
+                          {copiedKey === `client:${activeClient.id}` ? 'Copied' : 'Copy setup'}
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.utilityCopyBtn}
+                          onClick={() => setBridgeTab('prompt')}
+                        >
+                          Back to prompt
+                        </button>
+                      </div>
+                      {activeClient.docSlug ? (
+                        <AppLink
+                          href={`/docs/clients/${activeClient.docSlug}`}
+                          className={styles.rawLink}
+                        >
+                          {activeClient.label} guide →
+                        </AppLink>
+                      ) : null}
+                    </div>
+                  </>
+                )}
+              </div>
+            </section>
+
+            <section
+              className={styles.workflowCard}
+              aria-label="How your MCP assistant runs this skill"
+            >
+              <div className={styles.workflowHeader}>
+                <h2 className={styles.workflowHeading}>How your assistant executes it</h2>
+                <span className={styles.workflowSub}>
+                  Click any stage to inspect live MCP tool JSON
+                </span>
+              </div>
+
+              <div className={styles.stageGrid}>
+                {WORKFLOW_STAGES.map((stage) => {
+                  const selected = inspectOpen && activeStageId === stage.id;
+                  return (
+                    <button
+                      key={stage.id}
+                      type="button"
+                      className={styles.stageBtn}
+                      aria-pressed={selected}
+                      onClick={() => selectStage(stage.id)}
+                    >
+                      <span className={styles.stageTop}>
+                        <span className={styles.stageNum}>{stage.num}</span>
+                        <span className={styles.stageTag}>{stage.tag}</span>
+                      </span>
+                      <span className={styles.stageTitle}>{stage.title}</span>
+                      <span className={styles.stageTools}>{stage.toolsLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {inspectOpen ? (
+                <div className={styles.inspectorPanel}>
+                  <div className={styles.inspectorBar}>
+                    <div className={styles.inspectorPills}>
+                      {stageSteps.map((step) => (
+                        <button
+                          key={step.id}
+                          type="button"
+                          className={styles.inspectorPill}
+                          aria-pressed={activeStep.id === step.id}
+                          onClick={() => setSelectedStepId(step.id)}
+                        >
+                          {step.tool}
+                        </button>
+                      ))}
+                    </div>
                     <button
                       type="button"
-                      className={styles.copyChip}
+                      className={styles.utilityCopyBtn}
                       onClick={() =>
-                        handleCopy(
+                        void handleCopy(
                           `step:${activeStep.id}`,
                           JSON.stringify(activeStep.payload, null, 2),
                         )
@@ -700,31 +782,35 @@ export function SkillsPlayground({
                       {copiedKey === `step:${activeStep.id}` ? 'Copied JSON' : 'Copy JSON'}
                     </button>
                   </div>
-                  <p className={styles.stepDetailSummary}>{activeStep.summary}</p>
+                  <p className={styles.inspectorDesc}>
+                    {activeStep.summary} (<code>{activeStep.restEndpoint}</code>)
+                  </p>
                   <pre className={styles.jsonPre}>
                     {JSON.stringify(activeStep.payload, null, 2)}
                   </pre>
                 </div>
-              </>
-            ) : (
-              <div className={styles.dryRunBox}>
-                <div className={styles.dryRunBar}>
-                  <div>
-                    <strong style={{ display: 'block', fontSize: 14 }}>
-                      Zero-auth live check against this OpenGen gateway
-                    </strong>
-                    <span className={styles.inlineHint}>
-                      Probes <code>/mcp/readonly</code>, fetches <code>reverse-video/SKILL.md</code>
-                      , and runs a 3-shot sample batch quote at <code>$0</code> spend.
+              ) : null}
+
+              <div className={styles.quoteSection}>
+                <div className={styles.quoteTop}>
+                  <div className={styles.quoteIntro}>
+                    <span className={styles.quoteTitle}>Live $0 batch quote &amp; skill check</span>
+                    <span className={styles.hint}>
+                      Checks <code>reverse-video/SKILL.md</code> and quotes a 3-step image + video +
+                      speech plan.
                     </span>
                   </div>
                   <button
                     type="button"
-                    className={styles.primaryCopyBtn}
+                    className={styles.utilityCopyBtn}
                     disabled={dryRunLoading}
-                    onClick={runLiveDryRun}
+                    onClick={() => void runLiveDryRun()}
                   >
-                    {dryRunLoading ? 'Running dry-run…' : 'Run live $0 dry-run'}
+                    {dryRunLoading
+                      ? 'Checking…'
+                      : dryRunResult
+                        ? 'Refresh $0 check'
+                        : 'Run $0 check'}
                   </button>
                 </div>
 
@@ -732,36 +818,24 @@ export function SkillsPlayground({
 
                 {dryRunResult ? (
                   <>
-                    <div className={styles.dryRunStats}>
-                      <div className={styles.statPlate}>
-                        <span className={styles.statLabel}>Public MCP Tools</span>
-                        <span className={styles.statValue}>
-                          {dryRunResult.readonlyToolsCount ?? '4 (spec)'}
-                        </span>
-                      </div>
-                      <div className={styles.statPlate}>
-                        <span className={styles.statLabel}>Skill Spec Size</span>
-                        <span className={styles.statValue}>
-                          {dryRunResult.skillBytes !== null
-                            ? `${(dryRunResult.skillBytes / 1024).toFixed(1)} KiB`
-                            : '—'}
-                        </span>
-                      </div>
-                      <div className={styles.statPlate}>
-                        <span className={styles.statLabel}>3-Step Sample Quote</span>
-                        <span className={styles.statValue}>
-                          {dryRunResult.totalEstimatedMicros !== null
-                            ? formatUsdCents(dryRunResult.totalEstimatedMicros)
-                            : 'Unknown'}
-                        </span>
-                      </div>
+                    <div className={styles.quoteSummaryRow}>
+                      <span className={styles.quoteHeadline}>
+                        3-step sample total · SKILL.md{' '}
+                        {dryRunResult.skillBytes !== null
+                          ? `${(dryRunResult.skillBytes / 1024).toFixed(1)} KiB`
+                          : 'ready'}
+                      </span>
+                      <span className={styles.quoteTotal}>
+                        {dryRunResult.totalEstimatedMicros !== null
+                          ? formatUsdCents(dryRunResult.totalEstimatedMicros)
+                          : 'Unknown'}
+                      </span>
                     </div>
-
                     <table className={styles.quoteTable}>
                       <thead>
                         <tr>
-                          <th>Planned step</th>
-                          <th>Selected route</th>
+                          <th>Step</th>
+                          <th>Cheapest route</th>
                           <th>Estimate</th>
                         </tr>
                       </thead>
@@ -769,10 +843,13 @@ export function SkillsPlayground({
                         {dryRunResult.items.map((item) => (
                           <tr key={item.index}>
                             <td>
-                              <code>{item.modelId}</code> · {item.operation}
+                              <span className={styles.quoteModel}>{item.modelId}</span>
+                              <span className={styles.quoteOp}>{item.operation}</span>
                             </td>
                             <td>
-                              <code>{item.selectedRouteId ?? 'auto'}</code>
+                              <span className={styles.quoteRoute}>
+                                {item.selectedRouteId ?? 'auto'}
+                              </span>
                             </td>
                             <td>
                               {item.estimatedCostMicros !== null &&
@@ -784,70 +861,47 @@ export function SkillsPlayground({
                         ))}
                       </tbody>
                     </table>
-                    <p className={styles.inlineHint}>{dryRunResult.sourceNote}</p>
+                    <p className={styles.hint}>{dryRunResult.sourceNote}</p>
                   </>
-                ) : (
-                  <p className={styles.inlineHint}>
-                    Click <strong>Run live $0 dry-run</strong> to inspect live single-source batch
-                    pricing across 1 clean-plate image, 1 video shot, and 1 voiceover track without
-                    signing in or spending credit.
-                  </p>
-                )}
+                ) : null}
               </div>
-            )}
+            </section>
           </div>
-        </section>
+        </div>
 
-        <section
-          className={styles.contrastSection}
-          aria-label="MCP Skills Playground vs Model Playground"
-        >
-          <article className={`${styles.contrastCard} ${styles.contrastCardAgent}`}>
-            <span className={styles.contrastEyebrow}>You are here · /skills</span>
-            <h2 className={styles.contrastTitle}>MCP Skills Playground (MCP-Only)</h2>
-            <ul className={styles.contrastList}>
-              <li>
-                Built for <strong>multi-step workflows</strong> (Reverse Video today; more skills
-                next) where reasoning, shot planning, and QA belong in your own AI assistant.
-              </li>
-              <li>
-                <strong>Zero local installs</strong> and <strong>$0 LLM markup</strong> — Claude,
-                ChatGPT, Cursor, Claude Code, Codex, or Antigravity drives OpenGen&apos;s 21 MCP
-                tools directly.
-              </li>
-              <li>
-                Server-side media utilities (<code>inspect_video</code>,{' '}
-                <code>prepare_video_clip</code>, <code>render_composition</code>,{' '}
-                <code>diff_video</code>) are included under funded-workspace quotas; you only pay
-                for approved AI model generations.
-              </li>
-            </ul>
-            <div className={styles.contrastFooter}>
-              <AppLink href="/docs/media-processing">Read Media Processing &amp; Quotas →</AppLink>
-            </div>
-          </article>
+        {/* Docs-style directory section distinguishing the two playgrounds */}
+        <section className={styles.dirSection} aria-labelledby="two-playgrounds-heading">
+          <div className={styles.dirHeader}>
+            <h2 id="two-playgrounds-heading">Two playgrounds, two workflows</h2>
+            <span className={styles.dirCount}>MCP skills vs single-model runs</span>
+          </div>
+          <div className={styles.topicGrid}>
+            <AppLink href="/docs/media-processing" className={styles.topicCard}>
+              <div className={styles.topicTop}>
+                <h3>MCP Skills Playground (here)</h3>
+                <span className={styles.topicBadge}>MCP-only</span>
+              </div>
+              <p>
+                Built for multi-step agent skills like Reverse Video — your MCP assistant handles
+                shot breakdown, prompt writing, batch cost approval, and QA while OpenGen runs media
+                utilities and model calls server-side.
+              </p>
+              <span className={styles.topicPath}>/skills · /docs/media-processing →</span>
+            </AppLink>
 
-          <article className={styles.contrastCard}>
-            <span className={styles.contrastEyebrow}>Separate surface · /playground</span>
-            <h2 className={styles.contrastTitle}>Model Playground (Browser-Direct)</h2>
-            <ul className={styles.contrastList}>
-              <li>
-                Built for <strong>single-model runs</strong> — pick an exact variant like Seedance,
-                GPT Image, Nano Banana, Kling, or Wan and run directly in the browser.
-              </li>
-              <li>
-                Compare provider routes side-by-side in <code>/playground/compare</code>, preview
-                gallery examples, and inspect per-model parameters visually.
-              </li>
-              <li>
-                No external MCP assistant required — sign in and generate right from your browser
-                workspace.
-              </li>
-            </ul>
-            <div className={styles.contrastFooter}>
-              <AppLink href="/playground">Open Model Playground →</AppLink>
-            </div>
-          </article>
+            <AppLink href="/playground" className={styles.topicCard}>
+              <div className={styles.topicTop}>
+                <h3>Model Playground</h3>
+                <span className={styles.topicBadge}>Browser-direct</span>
+              </div>
+              <p>
+                Built for direct single-model runs in your browser — pick an exact variant like
+                Seedance, GPT Image, Nano Banana, Kling, or Wan, compare routes, and generate
+                immediately without an MCP assistant.
+              </p>
+              <span className={styles.topicPath}>/playground · /playground/compare →</span>
+            </AppLink>
+          </div>
         </section>
       </main>
       <Footer />
