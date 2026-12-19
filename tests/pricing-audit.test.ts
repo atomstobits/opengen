@@ -206,6 +206,54 @@ describe('provider pricing audit module (zero-network unit tests)', () => {
     expect(bp.imageInputSurchargeMicros['dola-seedream-5-5-261028']).toBe(8_000);
     expect(bp.audioPerMinuteUsd['dola-seed-audio-1-5-261128']).toBe(0.15);
 
+    const bpVideoSplitAndMultiRow = extractBytePlusPricing(
+      '## Video generation models\n' +
+        '**Input without video**\n' +
+        '| Model ID | Online inference | Online inference | Online inference | Online inference | Offline inference |\n' +
+        '| --- | --- | --- | --- | --- | --- |\n' +
+        '| | 480p | 720p | 1080p | 4K | 480p and 720p |\n' +
+        '| `dreamina-seedance-2-5-260628` | $10.70 | $10.70 | $11.70 | $4.70 | $5.35 |\n' +
+        '| `dreamina-seedance-2-0-260128` | $7.00 | $7.00 | $7.70 | $4.00 | $3.50 |\n' +
+        '| `seedance-1-0-pro-250528` | $2.50 | $2.50 | $2.50 | - | $1.25 |\n' +
+        '**Input with video**\n' +
+        '| Model ID | 480p and 720p | 1080p | 4K | Offline inference |\n' +
+        '| --- | --- | --- | --- | --- |\n' +
+        '| `dreamina-seedance-2-5-260628` | $6.40 | $7.00 | $2.90 | - |\n' +
+        '| `dreamina-seedance-2-0-260128` | $4.30 | $4.70 | $2.40 | - |\n',
+    );
+    expect(bpVideoSplitAndMultiRow.videoTokenComponents['dreamina-seedance-2-5-260628']).toEqual({
+      'video:480p:no-video': 10.7,
+      'video:720p:no-video': 10.7,
+      'video:1080p:no-video': 11.7,
+      'video:4k:no-video': 4.7,
+      'video:480p:with-video': 6.4,
+      'video:720p:with-video': 6.4,
+      'video:1080p:with-video': 7,
+      'video:4k:with-video': 2.9,
+    });
+    expect(bpVideoSplitAndMultiRow.videoTokenComponents['dreamina-seedance-2-0-260128']).toEqual({
+      'video:480p:no-video': 7,
+      'video:720p:no-video': 7,
+      'video:1080p:no-video': 7.7,
+      'video:4k:no-video': 4,
+      'video:480p:with-video': 4.3,
+      'video:720p:with-video': 4.3,
+      'video:1080p:with-video': 4.7,
+      'video:4k:with-video': 2.4,
+    });
+    expect(
+      bpVideoSplitAndMultiRow.videoTokenComponents['seedance-1-0-pro-250528']?.video_token,
+    ).toBe(2.5);
+
+    const bpVideoUnrecognizedHeaders = extractBytePlusPricing(
+      '## Video generation models\n' +
+        '**Input without video**\n' +
+        '| Model ID | Tier A | Tier B | Tier C |\n' +
+        '| --- | --- | --- | --- |\n' +
+        '| `dreamina-seedance-2-5-260628` | $10.70 | $11.70 | $4.70 |\n',
+    );
+    expect(bpVideoUnrecognizedHeaders.videoTokenComponents).toEqual({});
+
     const bpVoice = extractBytePlusVoicePricing(
       '{\\"insert\\":\\"TTS 3.0\\"},{\\"insert\\":\\"$30\\"},{\\"insert\\":\\"Pay-as-you-go\\"},{\\"insert\\":\\"$20\\\\n\\"},{\\"insert\\":\\"Pay-as-you-go\\"}',
     );
