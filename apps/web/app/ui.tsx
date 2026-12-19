@@ -17,9 +17,10 @@ import { webEditionClient } from '@opengen/web-edition/client';
 import { resolveAccountDisplay, UserAvatar } from './account-identity';
 import { formatUsdPrice } from './format-usd';
 import { DiscountBadge } from './discount-badge';
-import { discountColor, discountLabel } from './price-discount';
+import { generationSignupLabel, hasGenerationOffer, SignupNote } from './signup-offer';
+import { discountColor, discountLabel, heroDiscountLabel } from './price-discount';
 import { RouteTryMenu } from './route-try-menu';
-import { AgentIcon, ProviderIcon, McpIcon } from './brand-icons';
+import { AgentIcon, ProviderIcon, McpIcon, ModelIcon } from './brand-icons';
 import { usePublicOrigin } from './public-origin';
 import {
   buildLoginHref,
@@ -962,7 +963,7 @@ export function SiteHeader({
         )
       ) : (
         <>
-          {!docsSearch && TopPromotionBanner && <TopPromotionBanner />}
+          {TopPromotionBanner && <TopPromotionBanner />}
           {headerElement}
         </>
       )}
@@ -1017,7 +1018,7 @@ function HeroModelBadge({ model, side }: { model: HeroModelPricing; side: 'left'
       title={model.priceNote}
       data-testid={`hero-badge-${side}`}
     >
-      <span className={`hero-model-dot is-${side}`} aria-hidden="true" />
+      <ModelIcon modelId={model.modelId} size={15} />
       <span className="hero-badge-name">{model.modelName}</span>
       {(model.resolution || model.priceLabel) && (
         <>
@@ -1035,7 +1036,7 @@ function HeroModelBadge({ model, side }: { model: HeroModelPricing; side: 'left'
                     className="hero-price-discount"
                     style={{ color: discountColor(model.discountLabel) }}
                   >
-                    {model.discountLabel}
+                    {heroDiscountLabel(model.discountLabel)}
                   </span>
                 )}
               </>
@@ -1123,24 +1124,6 @@ function HeroComparisonModalFallback({ onClose }: { onClose: () => void }) {
   );
 }
 
-function resolvePlaygroundTryHref(ctaHref?: string): string {
-  if (!ctaHref) return '/playground';
-  if (ctaHref === '/playground' || ctaHref.startsWith('/playground?')) {
-    return ctaHref;
-  }
-  if (ctaHref.startsWith('/auth/login?')) {
-    try {
-      const returnTo = new URL(ctaHref, 'https://opengen.invalid').searchParams.get('returnTo');
-      if (returnTo && (returnTo === '/playground' || returnTo.startsWith('/playground?'))) {
-        return returnTo;
-      }
-    } catch {
-      return '/playground';
-    }
-  }
-  return '/playground';
-}
-
 export function HomeHero({
   heroVideoUrl,
   heroPosterUrl,
@@ -1197,13 +1180,21 @@ export function HomeHero({
   const HeroComparisonModal = webEditionClient.HeroComparisonModal;
   const promotionBanner = webEditionClient.usePromotionBanner?.() ?? null;
   const freeQuotaPromo =
-    showSignupIngress &&
-    promotionBanner?.requiresSignUp &&
-    typeof promotionBanner.freeQuotaLimit === 'number' &&
-    promotionBanner.freeQuotaLimit > 0
+    showSignupIngress && !oidcDisabled && hasGenerationOffer(promotionBanner)
       ? promotionBanner
       : null;
-  const mobileTryHref = resolvePlaygroundTryHref(freeQuotaPromo?.ctaHref);
+  const signupCta = freeQuotaPromo && (
+    <div className="generation-signup">
+      <a
+        className="button button-dark hero-primary-cta"
+        href={freeQuotaPromo.ctaHref}
+        rel="nofollow"
+      >
+        {generationSignupLabel} <Icon name="arrow" size={16} />
+      </a>
+      <SignupNote offer={freeQuotaPromo} />
+    </div>
+  );
   const hasComparisons = comparisons.length > 0 && Boolean(HeroSplitMedia);
   const activeClip = hasComparisons ? comparisons[sequenceIndex % comparisons.length] : undefined;
   const nextClip =
@@ -1260,38 +1251,14 @@ export function HomeHero({
           <span>Free to start, no subscription.</span>
         </p>
         <div className="hero-mobile-cta" data-testid="hero-mobile-cta">
-          <a className="button button-dark hero-mobile-try-cta" href={mobileTryHref}>
-            <span>
-              {signedIn
-                ? 'Open Playground'
-                : freeQuotaPromo?.freeQuotaLimit
-                  ? `Try ${freeQuotaPromo.freeQuotaLimit} free generation${freeQuotaPromo.freeQuotaLimit === 1 ? '' : 's'}`
-                  : 'Try in Playground'}
-            </span>
-            <Icon name="arrow" size={17} />
-          </a>
-          <div className="hero-mobile-secondary-row">
-            {showSignupIngress && (
-              <a
-                className="hero-mobile-secondary-btn"
-                href={heroApiKeyHref}
-                rel={heroApiKeyHref.startsWith('/auth/login') ? 'nofollow' : undefined}
-              >
-                <span>Get free API key</span>
-                <Icon name="arrow" size={14} />
-              </a>
-            )}
-            <a className="hero-mobile-secondary-btn" href="#compare">
-              <span>Compare prices</span>
-              <span aria-hidden="true">↓</span>
+          {signupCta ?? (
+            <a className="button button-dark hero-mobile-try-cta" href="/playground">
+              <span>{signedIn ? 'Open Playground' : 'Try in Playground'}</span>
+              <Icon name="arrow" size={17} />
             </a>
-          </div>
-          {showSignupIngress && (
-            <p className="hero-mobile-offer-note">
-              {freeQuotaPromo
-                ? `${freeQuotaPromo.headline} · No card required`
-                : 'Free to start · Pay as you go, no subscription'}
-            </p>
+          )}
+          {showSignupIngress && !signupCta && (
+            <p className="hero-mobile-offer-note">Free to start · Pay as you go, no subscription</p>
           )}
         </div>
         <section className="hero-agent-setup" aria-labelledby="hero-agent-title">
@@ -1341,15 +1308,16 @@ export function HomeHero({
           </a>
         </div>
         <div className="hero-cta-row">
-          {showSignupIngress && (
-            <a
-              className="button button-dark hero-primary-cta"
-              href={heroApiKeyHref}
-              rel={heroApiKeyHref.startsWith('/auth/login') ? 'nofollow' : undefined}
-            >
-              Get free API key <Icon name="arrow" size={16} />
-            </a>
-          )}
+          {signupCta ??
+            (showSignupIngress && (
+              <a
+                className="button button-dark hero-primary-cta"
+                href={heroApiKeyHref}
+                rel={heroApiKeyHref.startsWith('/auth/login') ? 'nofollow' : undefined}
+              >
+                Get free API key <Icon name="arrow" size={16} />
+              </a>
+            ))}
           <a className="hero-create-link" href="/playground">
             Create in browser <Icon name="arrow" size={20} />
           </a>

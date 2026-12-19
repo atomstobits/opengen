@@ -390,6 +390,13 @@ p {
   letter-spacing: -0.01em;
   transition: background 0.14s ease;
 }
+/* Give an active offer one registration action. Keep the key shortcut and sign-in separate. */
+body:has(.generation-signup-note, [data-signup='true']) .header-auth-signup-pill {
+  display: none;
+}
+body:has(.generation-signup-note, [data-signup='true']) .header-auth-signup {
+  padding-inline: 9px;
+}
 .header-auth-signup:hover .header-auth-perk,
 .header-auth-signup:focus-visible .header-auth-perk {
   color: var(--ink);
@@ -1168,6 +1175,63 @@ p {
   padding: 0 22px;
   font-size: 15px;
   box-shadow: 3px 3px 0 rgba(4, 19, 14, 0.72);
+}
+.generation-signup {
+  display: grid;
+  gap: 3px;
+  justify-items: stretch;
+}
+.generation-signup-note {
+  display: flex;
+  justify-content: center;
+  font: 500 13px/1.4 var(--sans);
+  color: var(--muted);
+}
+.generation-signup-note button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 0 6px;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.generation-signup-note button:hover {
+  color: var(--ink);
+}
+.generation-signup-details {
+  width: min(360px, calc(100vw - 32px));
+  margin: auto;
+  padding: 17px 18px;
+  border-radius: 12px;
+  border: 1px solid var(--control-line);
+  background: var(--surface);
+  color: var(--muted);
+  font: 450 14px/1.5 var(--sans);
+  text-shadow: none;
+  text-align: left;
+  box-shadow: 0 8px 28px #04130e70;
+}
+.generation-signup-details strong {
+  display: block;
+  color: var(--ink);
+  margin-bottom: 7px;
+}
+.generation-signup-details::backdrop {
+  background: #03110d80;
+}
+.hero .generation-signup-note {
+  color: var(--ink);
+  text-shadow: 0 1px 4px #04130e;
+}
+.hero .generation-signup-note button {
+  text-shadow: inherit;
+}
+.hero-cta-row .generation-signup + .hero-create-link {
+  margin-bottom: 33px;
 }
 .hero-create-link {
   display: inline-flex;
@@ -5170,6 +5234,10 @@ select option {
   .header-auth-perk {
     display: none;
   }
+  body:has(.generation-signup-note, [data-signup='true'])
+    :is(.header-auth-signup, .header-auth-divider) {
+    display: none;
+  }
 }
 @media (max-width: 620px) {
   .mobile-nav summary {
@@ -7125,18 +7193,6 @@ select option {
 .hero-model-badge.is-right {
   right: 24px;
 }
-.hero-model-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-.hero-model-dot.is-left {
-  background: var(--panel-video);
-}
-.hero-model-dot.is-right {
-  background: var(--panel-image);
-}
 .hero-badge-name {
   font-size: 13px;
   font-weight: 600;
@@ -7184,6 +7240,7 @@ select option {
   border-radius: 5px;
   background: color-mix(in srgb, currentColor 12%, transparent);
   color: var(--panel-stat);
+  font-family: var(--sans);
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.01em;
@@ -7633,7 +7690,8 @@ select option {
     gap: 8px;
     margin: 0 0 14px;
   }
-  .hero-mobile-try-cta {
+  .hero-mobile-try-cta,
+  .hero-mobile-cta .generation-signup .hero-primary-cta {
     width: 100%;
     min-height: 48px;
     border-radius: 10px;
@@ -7645,36 +7703,14 @@ select option {
     letter-spacing: -0.01em;
     box-shadow: 0 8px 24px rgba(216, 23, 87, 0.34);
   }
+  .hero-mobile-cta .generation-signup .hero-primary-cta {
+    font-size: clamp(14px, 4.1vw, 16px);
+    padding-inline: 8px;
+    gap: 8px;
+  }
   .hero-mobile-try-cta:hover {
     background: var(--accent-hover);
     color: var(--on-accent);
-  }
-  .hero-mobile-secondary-row {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-  }
-  .hero-mobile-secondary-row:has(> :only-child) {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .hero-mobile-secondary-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    min-height: 40px;
-    padding: 6px 10px;
-    border-radius: 9px;
-    border: 1px solid var(--control-line);
-    background: color-mix(in srgb, var(--surface) 88%, transparent);
-    color: var(--ink);
-    font-size: 13px;
-    font-weight: 600;
-    text-decoration: none;
-  }
-  .hero-mobile-secondary-btn:hover {
-    background: var(--raised);
-    border-color: var(--control-line-hover);
   }
   .hero-mobile-offer-note {
     margin: 2px 0 0 !important;
@@ -7803,17 +7839,26 @@ select option {
   }
   .hero-badge-name {
     font-size: 12px;
+    max-width: calc(100% - 22px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .hero-price-res {
-    padding: 1px 4px;
-    font-size: 9.5px;
+  .hero-model-badge .hero-price-res {
+    display: none;
+  }
+  .hero-model-badge .hero-price-group {
+    flex-wrap: wrap;
   }
   .hero-price-current {
     font-size: 11px;
   }
   .hero-price-discount {
-    font-size: 10px;
+    font: 650 11px/1.4 var(--sans);
     text-shadow: none;
+    background: color-mix(in srgb, currentColor 12%, var(--canvas));
+    border: 1px solid color-mix(in srgb, currentColor 34%, transparent);
+    padding: 1px 5px;
   }
   .hero-prompt-dock {
     top: calc(var(--reel-height) - 12px);
@@ -7840,6 +7885,7 @@ select option {
   .site-header-overlay {
     min-height: 50px;
   }
+  body:has(.generation-signup-note) .site-header-overlay .header-auth-capsule,
   .site-header-overlay .header-auth-signin,
   .site-header-overlay .header-auth-divider {
     display: none;
@@ -7895,7 +7941,8 @@ select option {
     display: none;
   }
   .hero-price-discount {
-    display: none;
+    font-size: 10px;
+    padding-inline: 4px;
   }
   .hero-badge-name {
     font-size: 10px;
