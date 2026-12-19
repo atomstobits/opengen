@@ -27,6 +27,8 @@ import { getGenerationDefinition } from '@media-router/contracts/generation';
 import { webEditionClient } from '@opengen/web-edition/client';
 import { applyWebPromotionDiscountMicros, type WebRoutePromotionTarget } from './edition-contract';
 import { formatUsdPrice } from './format-usd';
+import { DiscountBadge } from './discount-badge';
+import { percentOff } from './price-discount';
 import { hasCompletionSamples, Icon } from './ui';
 import { formatRouteLabel, routeIdentity } from './route-identity';
 export { routeIdentity };
@@ -1043,13 +1045,11 @@ export function PlaygroundPricing({
     fallback || !activePromotion || costSummary.reservationMicros == null
       ? costSummary.reservationMicros
       : applyWebPromotionDiscountMicros(costSummary.reservationMicros, activePromotion);
-  const highest = Math.max(0, ...offers.map((item) => item.price ?? 0));
-  function savings(item: (typeof offers)[number] | undefined) {
+  const highest = Math.max(0, ...offers.map((item) => (item.issue ? 0 : (item.price ?? 0))));
+  function savingsBadge(item: (typeof offers)[number] | undefined) {
     if (!item || item.price === null || item.price <= 0 || item.issue) return null;
-    const pct =
-      item.promotion?.discountPercent ||
-      (highest > item.price ? Math.round(((highest - item.price) * 100) / highest) : 0);
-    return pct > 0 && pct < 100 ? `${pct}% off` : null;
+    const percent = item.promotion?.discountPercent || percentOff(item.price, highest);
+    return <DiscountBadge percent={percent} className={studio.discount} />;
   }
   const teaser =
     signInNotice && requestedCount === 1 && activePromotion
@@ -1225,9 +1225,7 @@ export function PlaygroundPricing({
                     costSummary.estimatedCostMicros != null && (
                       <s>{usd(costSummary.estimatedCostMicros)}</s>
                     )}
-                  {savings(selected) && (
-                    <span className={studio.discount}>{savings(selected)}</span>
-                  )}
+                  {savingsBadge(selected)}
                   <strong>
                     {activePromotion?.coversFullCost ? 'Free' : usd(discountedEstimatedCostMicros)}
                   </strong>
@@ -1305,7 +1303,7 @@ export function PlaygroundPricing({
                   {item.official && <small>Official</small>}
                 </span>
                 <span className={studio.quoteCost}>
-                  {savings(item) && <span className={studio.discount}>{savings(item)}</span>}
+                  {savingsBadge(item)}
                   {item.price == null
                     ? 'Check inputs'
                     : item.promotion?.coversFullCost

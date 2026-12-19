@@ -1,3 +1,4 @@
+import { discountColor } from './price-discount';
 import {
   formatComparisonScope,
   formatRateUnitShort,
@@ -54,7 +55,12 @@ export function CardPricing({
         </span>
       )}
       {savings && (
-        <span className="card-savings-badge" title={savingsTitle} data-testid="card-savings">
+        <span
+          className="card-savings-badge"
+          style={{ color: discountColor(savings.maxPercentOff) }}
+          title={savingsTitle}
+          data-testid="card-savings"
+        >
           {savings.label}
         </span>
       )}

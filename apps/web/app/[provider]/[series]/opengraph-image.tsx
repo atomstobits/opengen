@@ -8,6 +8,7 @@ import {
   modelSeries,
   previewModelSeries,
 } from '@media-router/catalog';
+import { discountColor } from '../../price-discount';
 import { buildSeriesPricingSummary } from '../../series-pricing-summary';
 
 export const revalidate = 3600;
@@ -261,7 +262,7 @@ export default async function SeriesOpenGraphImage({
   const lowestPrice = pricingSummary.lowest
     ? `From ${pricingSummary.lowest.compactUnitPrice}`
     : null;
-  const savingsBadge = pricingSummary.multiProviderSavings?.label ?? null;
+  const savingsBadge = pricingSummary.multiProviderSavings;
   const priceSubtitle =
     pricingSummary.lowest?.unit === 'megapixel'
       ? `1 MP equiv. (${pricingSummary.lowest.unitPriceLabel}) · 0% markup`
@@ -480,12 +481,12 @@ export default async function SeriesOpenGraphImage({
                       padding: '4px 12px',
                       borderRadius: '999px',
                       backgroundColor: '#071e16',
-                      color: '#e6f598',
+                      color: discountColor(savingsBadge.maxPercentOff),
                       fontSize: '16px',
                       fontWeight: 700,
                     }}
                   >
-                    {savingsBadge}
+                    {savingsBadge.label}
                   </span>
                 )}
               </div>

@@ -565,6 +565,48 @@ test('unified official-standard routes filter by feature, switch operations clea
   await expect(flex.locator('.cheapest-trigger')).toHaveCount(0);
 });
 
+test('published savings follow each price and reuse the homepage palette on phones', async ({
+  page,
+}) => {
+  await page.goto('/#compare');
+  const homepage = page
+    .locator('#compare')
+    .getByRole('button', { name: 'Select BytePlus · SG' })
+    .getByText('50% off');
+  const color = await homepage.evaluate((el) => getComputedStyle(el).color);
+
+  await page.goto('/bytedance/seedance-2.6');
+  const table = variant(page, 'bytedance/seedance-2.6');
+  const route = (id: string) => table.locator('tr[data-route-id^="' + id + '/"]');
+  const badges = (id: string) => route(id).locator('.price-details summary .discount-badge');
+  await expect(badges('byteplus-modelark-ap-southeast-1')).toHaveText([
+    '48% off',
+    '48% off',
+    '48% off',
+  ]);
+  await expect(badges('runway-undisclosed')).toHaveText(['34% off', '40% off', '40% off']);
+  await expect(badges('fal-undisclosed')).toHaveCount(0);
+  await expect(badges('pika-undisclosed')).toHaveText(['50% off', '50% off', '50% off']);
+  await expect(table.locator('.cheapest-trigger')).toHaveCount(1);
+  await expect(badges('pika-undisclosed').first()).toHaveCSS('color', color);
+  await expect(badges('runway-undisclosed').first()).not.toHaveCSS('color', color);
+  await page.setViewportSize({ width: 320, height: 780 });
+  const rate = route('runway-undisclosed').locator('.price-details').first();
+  await rate.locator('summary').click();
+  await expect(rate.locator('.price-detail-body')).toContainText(
+    '34% off the highest published rate',
+  );
+  await expect(rate.locator('.price-detail-body')).toContainText('fal');
+  expect(
+    await table
+      .locator('td.price-cell')
+      .evaluateAll((cells) => cells.every((cell) => cell.scrollWidth <= cell.clientWidth)),
+  ).toBe(true);
+  await page.getByLabel('Filter operations').selectOption('video-edit');
+  await expect(badges('runway-undisclosed')).toHaveCount(0);
+  await expect(badges('pika-undisclosed').first()).toHaveCSS('color', color);
+});
+
 test('cheapest route highlight shows xx% off vs highest priced route with hover details', async ({
   page,
 }) => {
@@ -881,7 +923,7 @@ test('series pricing links, MCP instructions and route prompts use the selected 
   await expect(sidebar.locator('a[aria-current="location"]')).toHaveCount(1);
   await expect(sidebar.getByRole('group', { name: 'Variants' }).getByRole('link')).toHaveCount(2);
   await expect(sidebar).toContainText('$0.27');
-  await expect(sidebar).toContainText('53% at 480p');
+  await expect(sidebar).toContainText('53% off at 480p');
   await sidebar.getByRole('link', { name: /MCP & API/ }).click();
   await expect(sidebar.locator('a[aria-current="location"]')).toContainText('MCP & API');
   await sidebar.getByRole('link', { name: /Variant pricing/ }).click();
@@ -1244,7 +1286,7 @@ test('H3 picker, savings, guide and Playground share the exact managed sample', 
     await expect(row).toContainText('From $');
     await expect(row.locator('img')).toHaveCount(1);
   }
-  await expect(options.first()).toContainText('76% at 768p');
+  await expect(options.first()).toContainText('76% off at 768p');
   await picker.press('Home');
   await picker.press('Enter');
   await expect(card.getByLabel('Duration')).toHaveValue('4');

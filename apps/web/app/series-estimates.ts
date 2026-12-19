@@ -1,3 +1,4 @@
+import { percentOff } from './price-discount';
 import type { HomeModel, HomePreset, HomeRate } from './home-price-data';
 import { homePriceInput, priceSampleId } from './home-price-input';
 import { formatUsdMicros } from './route-pricing-comparison';
@@ -81,7 +82,7 @@ export function savings(
       for (const [j] of preset.quotes) {
         const high = model.rates[j]!;
         if (low.provider === high.provider || !high.list || high.list <= low.list) continue;
-        const percent = Math.min(99, Math.round(100 * (1 - low.list / high.list)));
+        const percent = percentOff(low.list, high.list);
         const listOnly = cost === null;
         if (!percent || (best && (best.listOnly === listOnly ? best.percent >= percent : listOnly)))
           continue;

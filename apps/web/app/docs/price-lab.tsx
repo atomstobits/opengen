@@ -12,6 +12,8 @@ import {
 } from '../series-estimates';
 import { formatUsdMicros } from '../route-pricing-comparison';
 import { buildLoginHref, useHeaderSession } from '../header-session';
+import { DiscountBadge } from '../discount-badge';
+import { percentOff } from '../price-discount';
 import { GenerateActions } from './generate-actions';
 import { usePublicOrigin } from '../public-origin';
 import { ModelSelect } from '../price-controls';
@@ -93,10 +95,7 @@ export function PriceLab({
   const sample = estimateExample(origin, quote, pinned || !!preset.pinFirst, lang);
   const high = preset.quotes.reduce((a, b) => ((b[1] ?? 0) > (a[1] ?? 0) ? b : a));
   const expensive = model.rates[high[0]]!;
-  const saving =
-    high[1] && expensive.provider !== rate.provider
-      ? Math.min(99, Math.round(100 * (1 - cost / high[1])))
-      : 0;
+  const saving = percentOff(cost, high[1]);
   const href = model.href.split('?')[0] + '?' + sample.query + '#connect';
   function choose(next: Estimate | undefined, pin = false) {
     if (!next) return;
@@ -195,7 +194,10 @@ export function PriceLab({
                     ) : i === 0 && value !== null ? (
                       <small>Lowest</small>
                     ) : null}
-                    <strong>{value === null ? 'List only' : formatUsdMicros(value)}</strong>
+                    <strong>
+                      <DiscountBadge percent={percentOff(value, high[1])} />
+                      {value === null ? 'List only' : formatUsdMicros(value)}
+                    </strong>
                   </button>
                 );
               })}
@@ -206,7 +208,7 @@ export function PriceLab({
               </div>
               {saving > 0 ? (
                 <span>
-                  <strong>≈{saving}% less</strong> than {expensive.label} at these settings
+                  <DiscountBadge percent={saving} /> Highest estimate · {expensive.label}
                 </span>
               ) : (
                 <span>Same model and settings across providers</span>

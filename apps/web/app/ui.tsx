@@ -16,6 +16,8 @@ import { usePathname } from 'next/navigation';
 import { webEditionClient } from '@opengen/web-edition/client';
 import { resolveAccountDisplay, UserAvatar } from './account-identity';
 import { formatUsdPrice } from './format-usd';
+import { DiscountBadge } from './discount-badge';
+import { discountColor, discountLabel } from './price-discount';
 import { RouteTryMenu } from './route-try-menu';
 import { AgentIcon, ProviderIcon, McpIcon } from './brand-icons';
 import { usePublicOrigin } from './public-origin';
@@ -43,8 +45,11 @@ import {
   regionNames,
 } from './route-identity';
 import {
-  computeCheapestRouteHighlights,
+  computeRoutePriceComparisons,
+  displayedRateSaving,
+  type RateSaving,
   formatComparisonScope,
+  formatRateUnitShort,
   formatRouteUnitPrice,
   isDisplayedRateCheapest,
   resolveDisplayedRouteRate,
@@ -1026,7 +1031,12 @@ function HeroModelBadge({ model, side }: { model: HeroModelPricing; side: 'left'
                   <span className="hero-price-compare">{model.comparePriceLabel}</span>
                 )}
                 {model.discountLabel && (
-                  <span className="hero-price-discount">{model.discountLabel}</span>
+                  <span
+                    className="hero-price-discount"
+                    style={{ color: discountColor(model.discountLabel) }}
+                  >
+                    {model.discountLabel}
+                  </span>
                 )}
               </>
             )}
@@ -1502,6 +1512,7 @@ function ProviderPrice({
   modality,
   selectedOperation,
   cheapestHighlight,
+  savings,
   promotionPreview,
 }: {
   route: Route;
@@ -1509,6 +1520,7 @@ function ProviderPrice({
   modality: Model['modality'];
   selectedOperation?: Operation;
   cheapestHighlight?: CheapestRouteHighlight;
+  savings?: RateSaving[];
   promotionPreview?: WebRoutePromotionPreview | null;
 }) {
   const effectiveOperation =
@@ -1537,8 +1549,40 @@ function ProviderPrice({
     !selectedOperation && rate?.operation && route.operations.length > 1
       ? `Applies to: ${(samePriceOperations.length ? samePriceOperations : [rate.operation]).map(operationLabel).join(', ')}. Other operations may have different or unqualified pricing.`
       : null;
+  const promoted =
+    promotionPreview &&
+    (promotionPreview.coversFullCost ||
+      (Number.isFinite(promotionPreview.discountBps) &&
+        Math.trunc(promotionPreview.discountBps) > 0));
+  // A promotion already has its own badge. Never stack it with list-rate savings.
+  const saving = promoted
+    ? undefined
+    : displayedRateSaving(
+        savings,
+        resolved,
+        selectedOperation
+          ? [selectedOperation]
+          : samePriceOperations.length
+            ? samePriceOperations
+            : rate?.operation
+              ? [rate.operation]
+              : route.operations,
+      );
+  const savingNote =
+    saving && rate
+      ? discountLabel(saving.percent) +
+        ' the highest published rate for ' +
+        operationLabel(saving.operation).toLowerCase() +
+        (saving.resolved.quality ? ' at ' + saving.resolved.quality + ' quality' : '') +
+        ' (' +
+        saving.highestLabels.join(', ') +
+        ' · ' +
+        formatRouteUnitPrice(saving.highestMicros, rate.unit, saving.highestApproximate) +
+        ').'
+      : null;
   const conditions = Array.from(
     new Set([
+      ...(savingNote ? [savingNote] : []),
       ...(rate
         ? rate.resolution
           ? [`Resolution: ${rate.resolution}`]
@@ -1556,17 +1600,7 @@ function ProviderPrice({
   );
   const checked = `Checked ${source.checkedAt}`;
   const hoverDetails = [published?.summary, ...conditions, checked].filter(Boolean).join('\n');
-  const unitLabel = rate
-    ? rate.unit === 'image'
-      ? 'image'
-      : rate.unit === 'megapixel'
-        ? 'MP'
-        : rate.unit === 'character-1k'
-          ? '1k chars'
-          : 'sec'
-    : modality === 'image'
-      ? 'image'
-      : 'sec';
+  const unitLabel = rate ? formatRateUnitShort(rate.unit) : modality === 'image' ? 'image' : 'sec';
   return (
     <details className="price-details" data-cheapest={isCheapest ? 'true' : undefined}>
       <summary
@@ -1574,37 +1608,39 @@ function ProviderPrice({
         aria-label={rate ? undefined : `${resolution} price unavailable`.trim()}
       >
         {resolution && <span className="price-resolution">{resolution}</span>}
-        {rate ? (
-          promotionPreview &&
-          (promotionPreview.coversFullCost ||
-            (Number.isFinite(promotionPreview.discountBps) &&
-              Math.trunc(promotionPreview.discountBps) > 0)) ? (
-            <>
-              <s className="price-list-strike">
-                {resolved?.approximate && '≈'}
-                {usd(rate.usdMicros)}
-              </s>
-              <strong className="price-promo-effective">
-                {promotionPreview.coversFullCost
-                  ? '$0.00'
-                  : `${resolved?.approximate ? '≈' : ''}${usd(
-                      applyWebPromotionDiscountMicros(rate.usdMicros, promotionPreview),
-                    )}`}
-              </strong>
-              <small>/ {unitLabel}</small>
-            </>
-          ) : (
-            <>
-              <strong>
-                {resolved?.approximate && '≈'}
-                {usd(rate.usdMicros)}
-              </strong>
-              <small>/ {unitLabel}</small>
-            </>
-          )
-        ) : (
-          <span className="unknown-price">—</span>
-        )}
+        <span className="price-amount">
+          <span className="price-number">
+            {rate ? (
+              promoted ? (
+                <>
+                  <s className="price-list-strike">
+                    {resolved?.approximate && '≈'}
+                    {usd(rate.usdMicros)}
+                  </s>
+                  <strong className="price-promo-effective">
+                    {promotionPreview.coversFullCost
+                      ? '$0.00'
+                      : `${resolved?.approximate ? '≈' : ''}${usd(
+                          applyWebPromotionDiscountMicros(rate.usdMicros, promotionPreview),
+                        )}`}
+                  </strong>
+                  <small>/ {unitLabel}</small>
+                </>
+              ) : (
+                <>
+                  <strong>
+                    {resolved?.approximate && '≈'}
+                    {usd(rate.usdMicros)}
+                  </strong>
+                  <small>/ {unitLabel}</small>
+                </>
+              )
+            ) : (
+              <span className="unknown-price">—</span>
+            )}
+          </span>
+          {saving && <DiscountBadge percent={saving.percent} upTo={saving.upTo} />}
+        </span>
       </summary>
       <div className="price-detail-body">
         {published && <p className="published-tariff">{published.summary}</p>}
@@ -1668,8 +1704,11 @@ function CheapestBadge({
         aria-expanded={open}
         onClick={onToggle}
       >
-        <span className="cheapest-tag">Cheapest</span>
-        <span className="cheapest-savings">{highlight.savingsLabel}</span>
+        <span className="cheapest-tag">
+          Cheapest<span className="cheapest-list-qualifier"> list rate</span>
+        </span>
+        <span className="sr-only"> · {highlight.savingsLabel}</span>
+        <span aria-hidden="true">ⓘ</span>
       </button>
       <div
         className="cheapest-tooltip"
@@ -1700,7 +1739,10 @@ function CheapestBadge({
             return (
               <li key={`${entry.resolution}-${entry.quality ?? ''}-${entry.operations.join(',')}`}>
                 <span className="cheapest-tooltip-scope">
-                  {scope} · <strong>{entry.percentOff}% off</strong>
+                  {scope} ·{' '}
+                  <strong style={{ color: discountColor(entry.percentOff) }}>
+                    {discountLabel(entry.percentOff)}
+                  </strong>
                 </span>
                 <span className="cheapest-tooltip-compare">
                   {cheapestPrice} vs {highestName} ({highestPrice})
@@ -1818,7 +1860,7 @@ export function ProviderTable({
     isDisclosedRegion(deployments.get(route.deploymentId)?.endpointRegion),
   );
   const groupedRows = buildProviderRouteRows(visibleRoutes, deployments, model.authorProviderIds);
-  const cheapestHighlights = computeCheapestRouteHighlights(
+  const { highlights: cheapestHighlights, discounts } = computeRoutePriceComparisons(
     visibleRoutes,
     model,
     catalog,
@@ -2217,6 +2259,7 @@ export function ProviderTable({
                                 modality={model.modality}
                                 selectedOperation={activeOperation}
                                 cheapestHighlight={cheapest}
+                                savings={discounts.get(route.id)}
                                 promotionPreview={routePromo}
                               />
                             ))
