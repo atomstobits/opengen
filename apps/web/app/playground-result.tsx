@@ -24,13 +24,11 @@ import {
   registerJobOutputAsOwnedAsset,
   type QuickChainAction,
 } from './playground-reuse';
-import { formatUsdPrice } from './format-usd';
+import { moneyMicros } from './dashboard/activity-view';
 import { formatDeploymentLabel, formatRouteLabel } from './route-identity';
 import { OutputCredentials } from './ui';
 import baseStyles from './private-playground.module.css';
 import studioStyles from './playground-result.module.css';
-
-const money = (micros: number) => formatUsdPrice(micros);
 
 export type StatusTimelineStep = {
   id: 'queued' | 'provider-accepted' | 'rendering' | 'delivering';
@@ -1331,7 +1329,9 @@ export function PlaygroundResult({
           </div>
           <div>
             <dt>Credit hold</dt>
-            <dd>{job.input.billing === 'byok' ? 'Provider account' : money(job.reservedMicros)}</dd>
+            <dd>
+              {job.input.billing === 'byok' ? 'Provider account' : moneyMicros(job.reservedMicros)}
+            </dd>
           </div>
           <div>
             <dt>Settled</dt>
@@ -1340,7 +1340,7 @@ export function PlaygroundResult({
                 ? 'Billed by provider'
                 : job.settledMicros === null
                   ? 'Pending'
-                  : money(job.settledMicros)}
+                  : moneyMicros(job.settledMicros)}
             </dd>
           </div>
         </dl>

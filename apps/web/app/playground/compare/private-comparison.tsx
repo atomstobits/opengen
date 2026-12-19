@@ -26,11 +26,11 @@ import {
   writeRecovery,
   type RecoveryContext,
 } from '../../playground-recovery';
+import { moneyMicros, sumMicros } from '../../dashboard/activity-view';
 import { formatUsdPrice } from '../../format-usd';
 import { formatDisclosedRegion } from '../../route-identity';
 import styles from './comparison.module.css';
 
-const usd = (micros: number) => formatUsdPrice(micros);
 const runPath = (id: string) => `/v1/comparisons/${encodeURIComponent(id)}`;
 const lookupPath = (idempotencyKey: string) =>
   `/v1/comparisons/lookup?idempotencyKey=${encodeURIComponent(idempotencyKey)}`;
@@ -915,7 +915,7 @@ export function ComparisonWorkspace({
             <dl className={styles.money}>
               <div>
                 <dt>Combined listed rate</dt>
-                <dd>{usd(combinedListedMicros)}</dd>
+                <dd>{formatUsdPrice(combinedListedMicros)}</dd>
               </div>
             </dl>
           )}
@@ -923,13 +923,13 @@ export function ComparisonWorkspace({
             <dl className={styles.money}>
               <div>
                 <dt>Approved maximum</dt>
-                <dd>{usd(run.ceilingMicros)}</dd>
+                <dd>{moneyMicros(run.ceilingMicros)}</dd>
               </div>
               <div>
                 <dt>Actual settled charge</dt>
                 <dd>
                   {run.jobs.length === 2 && run.jobs.every((job) => job.settledMicros !== null)
-                    ? usd(run.jobs.reduce((total, job) => total + job.settledMicros!, 0))
+                    ? moneyMicros(sumMicros(run.jobs.map((job) => job.settledMicros!)))
                     : 'Pending or unknown'}
                 </dd>
               </div>
@@ -1040,7 +1040,7 @@ function RouteRate({ choice }: { choice: Choice }) {
       </p>
       <p className={styles.note}>
         {choice.rate
-          ? `Listed ${usd(choice.rate.usdMicros)} per ${choice.resolution} image`
+          ? `Listed ${formatUsdPrice(choice.rate.usdMicros)} per ${choice.resolution} image`
           : 'Published rate unavailable'}
         {' · '}
         <a
@@ -1085,23 +1085,25 @@ function ChildCard({
       <dl className={styles.money}>
         <div>
           <dt>Request estimate</dt>
-          <dd>{usd(child.estimatedMicros)}</dd>
+          <dd>{formatUsdPrice(child.estimatedMicros)}</dd>
         </div>
         {job ? (
           <>
             <div>
               <dt>Credit reservation</dt>
-              <dd>{usd(job.reservedMicros)}</dd>
+              <dd>{moneyMicros(job.reservedMicros)}</dd>
             </div>
             <div>
               <dt>Actual settlement</dt>
-              <dd>{job.settledMicros === null ? 'Pending or unknown' : usd(job.settledMicros)}</dd>
+              <dd>
+                {job.settledMicros === null ? 'Pending or unknown' : moneyMicros(job.settledMicros)}
+              </dd>
             </div>
           </>
         ) : (
           <div>
             <dt>Maximum charge</dt>
-            <dd>{usd(child.ceilingMicros)}</dd>
+            <dd>{moneyMicros(child.ceilingMicros)}</dd>
           </div>
         )}
       </dl>
