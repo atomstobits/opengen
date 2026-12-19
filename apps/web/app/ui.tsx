@@ -973,6 +973,9 @@ export function SiteHeader({
           {headerElement}
         </>
       )}
+      {overlay && !signedIn && !checkingAuthority && (
+        <HomeActionBar oidcDisabled={oidcDisabled} onConnect={openSetup} />
+      )}
       {setup && (
         <div
           className="modal-backdrop"
@@ -1212,6 +1215,75 @@ export function AgentSetup({ agentUrl }: { agentUrl?: string }) {
   );
 }
 
+function HomeSignup({ oidcDisabled }: { oidcDisabled: boolean }) {
+  const initialSignup = usePublicSignup();
+  const signupHref = initialSignup?.href ?? buildLoginHref({ returnTo: '/playground' });
+  const promotionBanner = webEditionClient.usePromotionBanner?.() ?? null;
+  const pending = webEditionClient.usePromotionsPending?.() ?? false;
+  // Only the initial lookup may use the anonymous snapshot. An explicit
+  // negative result must win, including when the offer has just ended.
+  const candidate = pending ? initialSignup?.offer : promotionBanner;
+  const offer = hasGenerationOffer(candidate) ? candidate : null;
+  if (webEditionClient.edition !== 'ee' || oidcDisabled) {
+    return (
+      <a
+        className="button button-dark hero-primary-cta"
+        href={oidcDisabled ? '/app/keys' : buildLoginHref({ returnTo: '/app/keys' })}
+      >
+        Get free API key <Icon name="arrow" size={16} />
+      </a>
+    );
+  }
+  return (
+    <div className="generation-signup">
+      <a
+        className="button button-dark hero-primary-cta"
+        href={offer?.ctaHref ?? signupHref}
+        rel="nofollow"
+      >
+        {offer ? generationSignupLabel : signupLabel} <Icon name="arrow" size={16} />
+      </a>
+      <SignupNote offer={offer} />
+    </div>
+  );
+}
+
+function HomeActionBar({
+  oidcDisabled,
+  onConnect,
+}: {
+  oidcDisabled: boolean;
+  onConnect: (opener: HTMLElement) => void;
+}) {
+  const [pastHero, setPastHero] = useState(false);
+  useEffect(() => {
+    const hero = document.getElementById('home-hero');
+    if (!hero || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver((entries) => {
+      const entry = entries.at(-1);
+      if (entry) setPastHero(!entry.isIntersecting && entry.boundingClientRect.bottom <= 0);
+    });
+    observer.observe(hero);
+    return () => observer.disconnect();
+  }, []);
+
+  if (!pastHero) return null;
+  return (
+    <div className="home-action-bar" role="group" aria-label="Get started">
+      <HomeSignup oidcDisabled={oidcDisabled} />
+      <button
+        type="button"
+        className="button button-outline"
+        aria-haspopup="dialog"
+        onClick={(event) => onConnect(event.currentTarget)}
+      >
+        <McpIcon size={17} />
+        Connect agent
+      </button>
+    </div>
+  );
+}
+
 export function HomeHero({
   heroVideoUrl,
   heroPosterUrl,
@@ -1229,8 +1301,6 @@ export function HomeHero({
   const signedIn = Boolean(headerSession?.session?.authenticated && !checkingAuthority);
   const showSignupIngress = !signedIn && !checkingAuthority;
   const oidcDisabled = Boolean(headerSession?.session && !headerSession.session.oidcEnabled);
-  const initialSignup = usePublicSignup();
-  const signupHref = initialSignup?.href ?? buildLoginHref({ returnTo: '/playground' });
   const setupPrompt = `Set up OpenGen MCP - ${agentUrl ?? new URL('/llms.txt', publicOrigin).href}`;
   const [sequenceIndex, setSequenceIndex] = useState(0);
   const [progress, setProgress] = useState(0);
@@ -1238,13 +1308,6 @@ export function HomeHero({
   const HeroMedia = webEditionClient.HeroMedia;
   const HeroSplitMedia = webEditionClient.HeroSplitMedia;
   const HeroComparisonModal = webEditionClient.HeroComparisonModal;
-  const promotionBanner = webEditionClient.usePromotionBanner?.() ?? null;
-  const pending = webEditionClient.usePromotionsPending?.() ?? false;
-  // Only the initial lookup may use the anonymous snapshot. An explicit
-  // negative result must win, including when the offer has just ended.
-  const candidate = pending ? initialSignup?.offer : promotionBanner;
-  const offer = hasGenerationOffer(candidate) ? candidate : null;
-  const canRegister = webEditionClient.edition === 'ee' && !oidcDisabled;
   const hasComparisons = comparisons.length > 0 && Boolean(HeroSplitMedia && HeroComparisonModal);
   const activeClip = hasComparisons ? comparisons[sequenceIndex % comparisons.length] : undefined;
   const nextClip =
@@ -1260,6 +1323,7 @@ export function HomeHero({
 
   return (
     <section
+      id="home-hero"
       className={`hero${hasComparisons ? ' hero-has-comparisons' : ''}`}
       aria-labelledby="home-title"
     >
@@ -1281,25 +1345,7 @@ export function HomeHero({
         </div>
         {showSignupIngress && (
           <div className="hero-cta-row">
-            {canRegister ? (
-              <div className="generation-signup">
-                <a
-                  className="button button-dark hero-primary-cta"
-                  href={offer?.ctaHref ?? signupHref}
-                  rel="nofollow"
-                >
-                  {offer ? generationSignupLabel : signupLabel} <Icon name="arrow" size={16} />
-                </a>
-                <SignupNote offer={offer} />
-              </div>
-            ) : (
-              <a
-                className="button button-dark hero-primary-cta"
-                href={oidcDisabled ? '/app/keys' : buildLoginHref({ returnTo: '/app/keys' })}
-              >
-                Get free API key <Icon name="arrow" size={16} />
-              </a>
-            )}
+            <HomeSignup oidcDisabled={oidcDisabled} />
           </div>
         )}
       </div>
