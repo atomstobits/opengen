@@ -315,11 +315,23 @@ test.describe('phone model discovery', () => {
   test('keeps the hero and dedicated model catalog inside the viewport', async ({ page }) => {
     await page.goto('/');
     await expect(page.locator('.hero').getByRole('heading', { level: 1 })).toHaveAccessibleName(
-      'Find the cheapest AI models for MCP & API',
+      'Cheapest image, video & audio MCP & API. Pay as you go.',
     );
     await expect(page.getByRole('searchbox', { name: 'Search all models' })).toBeInViewport();
     const setup = page.getByRole('region', { name: 'Give this to your agent' });
     await expect(setup.getByRole('button', { name: 'Copy', exact: true })).toBeVisible();
+    for (const [client, slug] of [
+      ['Muse', 'muse'],
+      ['Instinct', 'instinct'],
+      ['Grok Bot', 'grok-bot'],
+    ] as const) {
+      const guide = setup.getByRole('link', { name: client + ' setup guide', exact: true });
+      await expect(guide).toHaveAttribute('href', '/docs/clients/' + slug);
+      await expect(guide.locator('img')).toBeVisible();
+    }
+    await expect(page.locator('#home-title')).toHaveText(
+      'Cheapest image, video & audio MCP & API. Pay as you go.',
+    );
     expect(await setup.evaluate((panel) => panel.scrollWidth)).toBeLessThanOrEqual(
       (await setup.boundingBox())!.width,
     );

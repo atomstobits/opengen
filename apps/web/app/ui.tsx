@@ -1004,6 +1004,12 @@ export function SiteHeader({
 export const heroAgentGuides = [
   { slug: 'claude-code', name: 'Claude Code' },
   { slug: 'codex', name: 'Codex' },
+  { slug: 'muse', name: 'Muse' },
+  { slug: 'instinct', name: 'Instinct' },
+  { slug: 'grok-bot', name: 'Grok Bot' },
+  { slug: 'chatgpt', name: 'ChatGPT' },
+  { slug: 'claude', name: 'Claude' },
+  { slug: 'cursor', name: 'Cursor' },
   { slug: 'openclaw', name: 'OpenClaw' },
   { slug: 'hermes', name: 'Hermes Agent' },
   { slug: 'opencode', name: 'OpenCode' },
@@ -1262,23 +1268,11 @@ export function HomeHero({
     >
       <div className="hero-copy">
         <h1 id="home-title">
-          <span className="hero-desktop-copy">
-            <span className="hero-hl hero-hl--price">Cheapest</span> image, video &amp; audio <br />
-            MCP &amp; API. <span className="hero-hl hero-hl--payg">Pay as you go.</span>
-          </span>
-          <span className="hero-mobile-copy">
-            Find the <span className="hero-hl hero-hl--price">cheapest</span> AI
-            <br />
-            models for MCP &amp; API
-          </span>
+          <span className="hero-hl hero-hl--price">Cheapest</span> image, video &amp; audio <br />
+          MCP &amp; API. <span className="hero-hl hero-hl--payg">Pay as you go.</span>
         </h1>
         <p>
-          <span className="hero-desktop-copy">
-            Compare official providers and aggregators. Free to start, no subscription.
-          </span>
-          <span className="hero-mobile-copy">
-            Compare image, video and audio prices across providers. Pay as you go, no subscription.
-          </span>
+          Compare official providers and aggregators. <span>Free to start, no subscription.</span>
         </p>
         <div className="hero-mobile-cta" data-testid="hero-mobile-cta">
           {signupCta ?? (
@@ -1286,9 +1280,6 @@ export function HomeHero({
               <span>{signedIn ? 'Open Playground' : 'Try in Playground'}</span>
               <Icon name="arrow" size={17} />
             </a>
-          )}
-          {!signupCta && showSignupIngress && (
-            <p className="hero-mobile-offer-note">Free to start</p>
           )}
         </div>
         <AgentSetup agentUrl={agentUrl} />

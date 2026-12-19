@@ -299,6 +299,28 @@ export const agentClients: AgentClient[] = [
     },
   },
   {
+    slug: 'instinct',
+    name: 'Instinct',
+    monogram: 'In',
+    kind: 'Hosted assistant',
+    reviewedAt: '2026-12-19',
+    summary:
+      'Check whether your Instinct workspace can use a remote MCP server, starting with public model discovery.',
+    approach: 'Read-only MCP compatibility check',
+    steps: [
+      'Ask Instinct whether it supports a custom remote MCP server in your workspace. If it does, use the read-only URL below.',
+      'Ask it to call find_models and list two video models. This check needs no account credentials and creates no generation.',
+      'If the connector is unavailable, open OpenGen Playground to create media. For an authenticated MCP connection, choose a client with verified OAuth support from the client directory.',
+    ],
+    caution:
+      'OpenGen has not verified an end-to-end connection with Instinct. Never paste API keys, session cookies or sign-in codes into chat.',
+    source: { label: 'Instinct product overview', url: 'https://instinct.com/' },
+    snippet: (origin) => ({
+      label: 'Public read-only MCP endpoint',
+      code: origin + '/mcp/readonly',
+    }),
+  },
+  {
     slug: 'grok-bot',
     name: 'Grok Bot',
     monogram: 'Gb',
@@ -428,6 +450,8 @@ export function agentSetupPrompt(client: AgentClient, origin: string): string {
       return `Set up OpenGen in OpenCode following ${guideUrl}: merge the remote MCP entry for ${mcpUrl} into opencode.json, guide me through OAuth login, and verify opencode mcp list.`;
     case 'pi':
       return `Set up OpenGen for pi following ${guideUrl}: install @opengen-dev/cli in an isolated prefix, guide me through ${cliLogin}, and run opengen doctor.`;
+    case 'instinct':
+      return `Check whether you can use a remote MCP server with OpenGen following ${guideUrl}. If supported, use ${mcpUrl}/readonly to call find_models and list two video models. Do not sign in or start a generation.`;
     case 'grok-bot':
       return `Help me connect OpenGen to Grok Bot using ${guideUrl}. Walk me through adding ${mcpUrl} as a custom Remote HTTPS MCP connector with OAuth, then check my workspace balance.`;
     case 'cli':

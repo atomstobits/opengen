@@ -933,6 +933,13 @@ body:has(.generation-signup-note, [data-signup='true']) .header-auth-signup {
   font-weight: 600;
   line-height: 1.35;
 }
+.hero-agent-icons {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.hero-agent-icons img[src$='/instinct.png'] {
+  border-radius: 4px;
+}
 .hero-agent-icons a {
   display: grid;
   place-items: center;
@@ -7659,7 +7666,6 @@ select option {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-.hero-mobile-copy,
 .home-mobile-setup,
 .hero-reel-trigger,
 .hero-reel-play {
@@ -7796,26 +7802,23 @@ select option {
     flex-direction: column;
     align-items: stretch;
   }
-  .hero .hero-desktop-copy,
   .hero .hero-agent-setup,
   .hero .hero-prompt-dock,
   .hero .hero-setup-links,
   .hero .hero-cta-row {
     display: none;
   }
-  .hero .hero-mobile-copy {
-    display: block;
-  }
   .hero h1 {
-    font-size: clamp(23px, 7.55vw, 36px);
+    font-size: clamp(18px, 6.02vw, 32px);
     line-height: 1.21;
     letter-spacing: -0.046em;
     font-weight: 750;
     margin-bottom: 11px;
     text-wrap: initial;
   }
-  .hero .hero-mobile-copy .hero-hl {
-    padding: 0 0.13em 0.05em;
+  .hero .hero-copy h1 .hero-hl {
+    white-space: nowrap;
+    padding: 0.035em 0.14em 0.07em;
     border-radius: 5px;
     line-height: 1.09;
     box-shadow: none;
@@ -7824,7 +7827,7 @@ select option {
     font-size: clamp(13px, 3.66vw, 16px);
     line-height: 1.48;
     color: var(--subtle);
-    text-wrap: pretty;
+    text-wrap: balance;
     margin: 0 0 18px;
     max-width: none;
   }
@@ -7863,12 +7866,12 @@ select option {
     gap: 10px;
     box-shadow: none;
   }
-  .hero-mobile-offer-note {
-    margin: 0;
-    text-align: center;
-    font-size: 13px;
-    line-height: 30px;
-    color: var(--muted);
+  .hero-copy > p > span {
+    display: block;
+  }
+  .hero-agent-heading .hero-agent-icons a {
+    width: clamp(22px, 7vw, 32px);
+    height: 34px;
   }
   .hero-mobile-cta .generation-signup-note {
     color: var(--muted);

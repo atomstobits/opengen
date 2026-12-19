@@ -248,6 +248,7 @@ export interface WebEditionPages {
 
 export interface WebEdition {
   /** Supply stable, globally unique IDs. Core reserves the modelId:operation IDs of starter results. */
+  readonly publicPromotionPreview?: (request: Request) => Promise<Response | null>;
   readonly getGalleryExamples?: () => Promise<readonly GalleryExample[]>;
   readonly edition: 'oss' | 'ee';
   readonly features: WebEditionFeatures;
