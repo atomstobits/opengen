@@ -1245,7 +1245,7 @@ export function HomeHero({
   const candidate = pending ? initialSignup?.offer : promotionBanner;
   const offer = hasGenerationOffer(candidate) ? candidate : null;
   const canRegister = webEditionClient.edition === 'ee' && !oidcDisabled;
-  const hasComparisons = comparisons.length > 0 && Boolean(HeroSplitMedia);
+  const hasComparisons = comparisons.length > 0 && Boolean(HeroSplitMedia && HeroComparisonModal);
   const activeClip = hasComparisons ? comparisons[sequenceIndex % comparisons.length] : undefined;
   const nextClip =
     hasComparisons && comparisons.length > 1
@@ -1279,9 +1279,9 @@ export function HomeHero({
             Compare prices <span aria-hidden="true">↓</span>
           </a>
         </div>
-        <div className="hero-cta-row">
-          {showSignupIngress &&
-            (canRegister ? (
+        {showSignupIngress && (
+          <div className="hero-cta-row">
+            {canRegister ? (
               <div className="generation-signup">
                 <a
                   className="button button-dark hero-primary-cta"
@@ -1299,11 +1299,9 @@ export function HomeHero({
               >
                 Get free API key <Icon name="arrow" size={16} />
               </a>
-            ))}
-          <a className="hero-create-link" href="/playground">
-            {signedIn ? 'Open Playground' : 'Create in browser'} <Icon name="arrow" size={20} />
-          </a>
-        </div>
+            )}
+          </div>
+        )}
       </div>
 
       {activeClip && HeroSplitMedia ? (

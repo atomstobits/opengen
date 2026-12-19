@@ -264,10 +264,8 @@ test('home keeps the agent-first hero and curated discovery while provider pages
       /^(?:\/auth\/login\?returnTo=%2Fapp%2Fkeys|\/app\/keys)$/,
     );
   }
-  await expect(hero.getByRole('link', { name: 'Create in browser' })).toHaveAttribute(
-    'href',
-    '/playground',
-  );
+  await expect(hero.getByRole('link', { name: 'Create in browser' })).toHaveCount(0);
+  await expect(hero.locator('.hero-cta-row a')).toHaveCount(1);
   await expect(nav.getByRole('link', { name: 'Models', exact: true })).toHaveAttribute(
     'href',
     '/models',

@@ -1504,6 +1504,7 @@ export function PlaygroundPricing({
               New account offer:{' '}
               <a
                 href={signupOffer.ctaHref}
+                onClick={signInNotice.onNavigate}
                 rel={signupOffer.ctaHref.startsWith('/auth/login') ? 'nofollow' : undefined}
               >
                 {signupOffer.headline} →

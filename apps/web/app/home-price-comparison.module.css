@@ -1025,6 +1025,7 @@
   }
 }
 
+.mobileRateUnit,
 .mobileCost,
 .searchFilters {
   display: none;
@@ -1162,6 +1163,9 @@
     background: none;
     color: var(--ink);
   }
+  .rates .row[aria-pressed='true'] .provider {
+    color: var(--panel-stat);
+  }
   .rates .row:focus-visible,
   .rates .row:hover {
     background: #ffffff0b;
@@ -1180,12 +1184,25 @@
     grid-template-columns: minmax(0, 1fr) auto auto;
     gap: 7px;
   }
-  .rates[data-unit-rate='true'] .cost {
+  .rates[data-unit-rate='true'][data-video='false'] .cost {
     flex-wrap: wrap;
     max-width: 80px;
     font-size: 11px;
     gap: 2px;
   }
+  .rates .listPrice {
+    font-size: 12px;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    color: var(--subtle);
+  }
+  .mobileRateUnit {
+    display: inline;
+  }
+  .rates[data-video='true'] .listPrice {
+    font: 500 12px/1.35 var(--mono);
+  }
+
   .rates .provider {
     gap: 9px;
   }

@@ -87,6 +87,32 @@ test('rounds prices to cents and uses the unrounded preset for each provider dis
   await expect(source).toContainText('≈$0.23');
 });
 
+test('phone video rows show the published rate beside the full clip cost', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/#compare');
+  const panel = page.locator('#compare');
+  const byteplus = panel.getByRole('button', { name: 'Select BytePlus · SG', exact: true });
+  const rate = byteplus.getByText('/s', { exact: true });
+  await expect(rate).toBeVisible();
+  await expect(byteplus).toContainText('≈$0.23/s');
+  await expect(byteplus).toContainText('50% off');
+  await expect(byteplus.locator('strong')).toHaveText('$1.16');
+  await panel.getByLabel('Duration').selectOption('10');
+  await expect(byteplus).toContainText('≈$0.23/s');
+  await expect(byteplus.locator('strong')).toHaveText('$2.31');
+  await page.setViewportSize({ width: 320, height: 750 });
+  for (const row of await panel.getByRole('button', { name: /^Select / }).all()) {
+    await expect(row.getByText('/s', { exact: true })).toBeVisible();
+    expect(await row.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+  }
+  await panel.getByRole('searchbox').fill('Nano Banana 3');
+  await panel
+    .getByRole('option', { name: /Nano Banana 3/ })
+    .first()
+    .click();
+  await expect(panel.getByText('/s', { exact: true })).toHaveCount(0);
+});
+
 test('phone model picker shows provider icons, supports keyboard selection and switches to image rates', async ({
   page,
 }) => {
