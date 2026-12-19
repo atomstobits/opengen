@@ -26,6 +26,10 @@ export const webEdition: WebEdition = {
   extraOperationTargets: {},
   hiddenOperationIds: [],
   extraSitemapPaths: [],
+  extraSitemapEntries: () => [],
+  extraLlmsCoreLinks: () => [],
+  extraLlmsSections: [],
+  getSeriesEditorialGuide: () => null,
   readLegalPresentation: () => DEFAULT_LEGAL_PRESENTATION,
   getHeroComparisonsSafe: () => [],
   get billingMetadata() {

@@ -2398,6 +2398,15 @@ export function Footer() {
   const legal = useLegalPresentation();
   const { pricingPage, billing, feedback, hostedLegal } = webEditionClient.features;
   const FooterAnalyticsControl = webEditionClient.AnalyticsFooterControl;
+  const extraFooterLinks = webEditionClient.extraFooterLinks ?? [];
+  const footerLinksFor = (section: 'product' | 'developers' | 'company') =>
+    extraFooterLinks
+      .filter((item) => item.section === section)
+      .map((item) => (
+        <a key={item.href} href={item.href}>
+          {item.label}
+        </a>
+      ));
   return (
     <footer className="site-footer page-width">
       <div className="footer-grid">
@@ -2415,6 +2424,7 @@ export function Footer() {
           <AppLink href="/playground/compare">Compare</AppLink>
           {pricingPage && <AppLink href="/pricing">Pricing</AppLink>}
           <AppLink href="/providers">Providers</AppLink>
+          {footerLinksFor('product')}
         </div>
         <div className="footer-col">
           <span className="footer-col-title">Developers</span>
@@ -2426,6 +2436,7 @@ export function Footer() {
           <a href="/llms.txt">llms.txt</a>
           <a href="/skill.md">skill.md</a>
           <AppLink href="/docs/guides/self-hosting">Self-host</AppLink>
+          {footerLinksFor('developers')}
         </div>
         <div className="footer-col">
           <span className="footer-col-title">Workspace</span>
@@ -2439,6 +2450,7 @@ export function Footer() {
           <span className="footer-col-title">Company &amp; Legal</span>
           <AppLink href="/about">About</AppLink>
           <AppLink href="/contact">Contact</AppLink>
+          {footerLinksFor('company')}
           {hostedLegal && (
             <>
               {legal.mode === 'published' ? (

@@ -21,6 +21,7 @@ export const metadata: Metadata = pageMetadata({
   description:
     'Browse AI image, video & audio model series — compare Seedance, Nano Banana, GPT Image, Kling, MiniMax & ElevenLabs API & MCP pricing across providers.',
   path: '/models',
+  markdownPath: '/models.md',
 });
 
 export default function ModelsPage() {

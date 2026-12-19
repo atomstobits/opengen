@@ -38,9 +38,11 @@ import {
   sitemapPaths,
 } from '../apps/web/app/seo';
 import { webEdition } from '@opengen/web-edition';
-import sitemap from '../apps/web/app/sitemap';
+import { renderSeriesMarkdown } from '../apps/web/app/agentic-markdown';
+import sitemap, { dynamic as sitemapDynamic } from '../apps/web/app/sitemap';
 import robots from '../apps/web/app/robots';
-import { GET as llms } from '../apps/web/app/llms.txt/route';
+import { GET as llms, dynamic as llmsDynamic } from '../apps/web/app/llms.txt/route';
+import { buildDocPageJsonLd } from '../apps/web/app/docs/docs-jsonld';
 import { groupRoutesByProvider } from '../apps/web/app/provider-order';
 import { DOC_PAGES, getGuideBySlug } from '@media-router/docs';
 import { agentClients, buildClientSetupTitle } from '../apps/web/app/docs/clients/clients';
@@ -57,6 +59,7 @@ type PageMetaBundle = {
   docsClientsMetadata: Metadata;
   playgroundMetadata: Metadata;
   compareMetadata: Metadata;
+  ModelSeriesPage: typeof import('../apps/web/app/[provider]/[series]/page').default;
 };
 
 let pages: PageMetaBundle;
@@ -75,6 +78,7 @@ beforeAll(async () => {
         export { metadata as docsClientsMetadata } from './apps/web/app/docs/clients/page';
         export { metadata as playgroundMetadata } from './apps/web/app/playground/page';
         export { metadata as compareMetadata } from './apps/web/app/playground/compare/page';
+        export { default as ModelSeriesPage } from './apps/web/app/[provider]/[series]/page';
       `,
       resolveDir: process.cwd(),
       loader: 'tsx',
@@ -152,6 +156,9 @@ describe('public canonical identity', () => {
         String(meta.description).length,
         `${provider.id} provider description <= 165c`,
       ).toBeLessThanOrEqual(165);
+      expect(meta.alternates?.types?.['text/markdown']).toBe(
+        `https://opengen.dev/${provider.id}.md`,
+      );
     }
 
     for (let i = 0; i < modelSeries.length; i += 1) {
@@ -181,6 +188,7 @@ describe('public canonical identity', () => {
       const ogUrl =
         typeof firstOg === 'object' && firstOg && 'url' in firstOg ? String(firstOg.url) : '';
       expect(ogUrl).toBe(`https://opengen.dev/${series.id}/opengraph-image`);
+      expect(meta.alternates?.types?.['text/markdown']).toBe(`https://opengen.dev/${series.id}.md`);
     }
   });
 
@@ -241,6 +249,30 @@ describe('public canonical identity', () => {
     expect(getGuideBySlug('self-hosting')?.frontmatter.title).toBe(
       'Self-Host with Docker Compose & PostgreSQL | OpenGen',
     );
+    expect(getGuideBySlug('self-hosting')!.frontmatter.description.length).toBeLessThanOrEqual(160);
+    expect(
+      new URL(String(pages.modelsMetadata.alternates?.types?.['text/markdown'])).pathname,
+    ).toBe('/models.md');
+    expect(
+      new URL(String(pages.providersMetadata.alternates?.types?.['text/markdown'])).pathname,
+    ).toBe('/providers.md');
+    expect(new URL(String(pages.docsMetadata.alternates?.types?.['text/markdown'])).pathname).toBe(
+      '/docs.md',
+    );
+    expect(new URL(String(pages.aboutMetadata.alternates?.types?.['text/markdown'])).pathname).toBe(
+      '/about.md',
+    );
+    expect(
+      new URL(String(pages.contactMetadata.alternates?.types?.['text/markdown'])).pathname,
+    ).toBe('/contact.md');
+    expect(
+      pageMetadata({
+        title: 'Models',
+        description: 'Catalog',
+        path: '/models',
+        markdownPath: '/models.md',
+      }).alternates?.types?.['text/markdown'],
+    ).toBe('https://opengen.dev/models.md');
     expect(getGuideBySlug('webhooks-nextjs')?.frontmatter.title).toBe(
       'Verify Ed25519 Webhooks in Next.js | OpenGen',
     );
@@ -280,13 +312,25 @@ describe('public canonical identity', () => {
       rules: {
         userAgent: '*',
         allow: '/',
-        disallow: expect.arrayContaining(['/media/', '/auth/', '/oauth/', '/*?returnTo=']),
+        disallow: expect.arrayContaining([
+          '/media/',
+          '/auth/',
+          '/oauth/',
+          '/v1/generations',
+          '/v1/assets',
+          '/v1/balance',
+          '/v1/analytics',
+          '/v1/models/schema',
+          '/v1/billing/',
+          '/v1/webhooks',
+          '/*?returnTo=',
+        ]),
       },
       sitemap: 'https://opengen.dev/sitemap.xml',
       host: 'https://opengen.dev',
     });
     expect(productionRobots.rules).not.toMatchObject({
-      disallow: expect.arrayContaining(['/app/']),
+      disallow: expect.arrayContaining(['/app/', '/v1/models', '/v1/routes', '/v1/pricing']),
     });
     const publicPage = pageMetadata({ title: 'OpenGen', description: 'Public catalog', path: '/' });
     const operationalPage = pageMetadata({
@@ -326,8 +370,29 @@ describe('truthful server-rendered evidence', () => {
     expect(html).not.toContain('ItemList');
     expect(homeStructuredData().relatedLink).toEqual([
       'https://opengen.dev/models',
-      'https://opengen.dev/playground',
+      'https://opengen.dev/providers',
+      'https://opengen.dev/docs',
     ]);
+    const techArticleGraph = buildDocPageJsonLd({
+      schemaType: 'TechArticle',
+      title: 'Quickstart | OpenGen',
+      h1: 'Quickstart',
+      description: 'Start calling image, video, and audio models.',
+      path: '/docs/quickstart',
+      reviewedAt: '2026-12-10',
+      breadcrumbs: [
+        { name: 'OpenGen', path: '/' },
+        { name: 'Docs', path: '/docs' },
+        { name: 'Quickstart', path: '/docs/quickstart' },
+      ],
+    })['@graph'] as Record<string, unknown>[];
+    const techArticle = techArticleGraph.find((node) => node['@type'] === 'TechArticle')!;
+    expect(techArticle.mainEntityOfPage).toEqual({
+      '@type': 'WebPage',
+      '@id': 'https://opengen.dev/docs/quickstart',
+    });
+    expect(techArticle.image).toBe('https://opengen.dev/opengraph-image.png');
+    expect(techArticle.author).toEqual({ '@id': 'https://opengen.dev/#organization' });
   });
 
   it('describes every exact catalog variant at its selectable model-series URL', () => {
@@ -346,8 +411,9 @@ describe('truthful server-rendered evidence', () => {
     );
     expect(new Set(list.itemListElement.map((item) => item.url)).size).toBe(catalog.models.length);
     expect(list.itemListElement.find((item) => item.name === 'MiniMax H3 Max')?.url).toBe(
-      'https://opengen.dev/minimax/h3?variant=minimax%2Fh3-max',
+      'https://opengen.dev/minimax/h3#variant-minimax-h3-max',
     );
+    expect(list.itemListElement.every((item) => !item.url.includes('?'))).toBe(true);
     expect(JSON.stringify(collection)).not.toMatch(
       /aggregateRating|ratingValue|priceCurrency|offers/,
     );
@@ -414,12 +480,27 @@ describe('truthful server-rendered evidence', () => {
     });
   });
 
-  it('renders factual overview answers and direct series links without client JavaScript', () => {
+  it('renders factual overview answers and direct series links without client JavaScript', async () => {
     const overview = renderToStaticMarkup(createElement(HomeOverview));
     expect(overview).toContain('What is OpenGen?');
     expect(overview).toContain('image, video, and audio generation APIs');
     expect(overview).toContain('href="/minimax/h3"');
     expect(overview).toContain('documented provider routes');
+
+    const seriesElement = await pages.ModelSeriesPage({
+      params: Promise.resolve({ provider: 'openai', series: 'gpt-image-2' }),
+    });
+    const seriesHtml = renderToStaticMarkup(seriesElement);
+    expect(seriesHtml).toContain('More models from OpenAI');
+    expect(seriesHtml).toContain('href="/openai/gpt-image-2.6"');
+    expect(seriesHtml).toContain('href="/openai/gpt-4o-mini-tts"');
+    expect(seriesHtml).toContain('Compare other image models');
+    expect(seriesHtml).toMatch(
+      /href="\/playground\?[^"]+"[^>]*rel="nofollow"|rel="nofollow"[^>]*href="\/playground\?/,
+    );
+    expect(seriesHtml).toMatch(
+      /href="\/v1\/models\/schema\?[^"]+"[^>]*rel="nofollow"|rel="nofollow"[^>]*href="\/v1\/models\/schema\?/,
+    );
   });
 
   it('groups interleaved deployments by serving provider and preserves their route IDs', () => {
@@ -482,14 +563,17 @@ describe('crawler discovery', () => {
     expect(
       paths.every((path) => !path.includes('?') && !path.includes('#') && !path.startsWith('/api')),
     ).toBe(true);
+    expect(sitemapDynamic).toBe('force-dynamic');
     expect(sitemap().every((item) => item.url.startsWith('https://opengen.dev/'))).toBe(true);
     expect(paths).not.toContain('/playground');
   });
 
   it('serves a public AI-readable index with canonical sources and no credentials', async () => {
+    expect(llmsDynamic).toBe('force-dynamic');
     const response = llms();
     const text = await response.text();
     expect(text).toContain('# OpenGen');
+    expect(text).toContain('https://opengen.dev/index.md');
     expect(text).toContain('https://opengen.dev/minimax/h3');
     expect(text).toContain('[Model catalog](https://opengen.dev/models)');
     expect(text).toContain('https://opengen.dev/models.md');
@@ -559,5 +643,50 @@ describe('crawler discovery', () => {
     expect(syntheticPrecomputed.entries[0]!.regions).toEqual(['us-east-1']);
     expect(syntheticPrecomputed.entries[0]!.byRegion.all?.routeCount).toBe(2);
     expect(syntheticPrecomputed.entries[0]!.byRegion['us-east-1']?.routeCount).toBe(1);
+  });
+
+  it('renders optional edition-supplied llms.txt sections and series editorial guides cleanly', async () => {
+    const mutableEdition = webEdition as unknown as {
+      extraLlmsSections?: unknown;
+      getSeriesEditorialGuide?: unknown;
+    };
+    const origSections = mutableEdition.extraLlmsSections;
+    const origGuide = mutableEdition.getSeriesEditorialGuide;
+    try {
+      expect(origSections).toEqual([]);
+      expect(webEdition.getSeriesEditorialGuide?.('bytedance/seedance-2.5')).toBeNull();
+
+      mutableEdition.extraLlmsSections = [
+        {
+          title: 'Edition comparison guides',
+          links: [
+            {
+              label: 'All comparison guides',
+              href: '/guides/',
+              description: 'Provider pricing breakdowns',
+            },
+          ],
+        },
+      ];
+      mutableEdition.getSeriesEditorialGuide = (seriesId: string) =>
+        seriesId === 'bytedance/seedance-2.5'
+          ? { label: 'Seedance 2.5 pricing comparison', href: '/guides/seedance-2-5' }
+          : null;
+
+      const llmsText = await llms().text();
+      expect(llmsText).toContain('## Edition comparison guides');
+      expect(llmsText).toContain(
+        '- [All comparison guides](https://opengen.dev/guides/) — Provider pricing breakdowns',
+      );
+
+      const seedance = getSeries('bytedance/seedance-2.5')!;
+      const seriesMd = renderSeriesMarkdown(seedance, 'https://opengen.dev');
+      expect(seriesMd).toContain(
+        '- **Pricing Comparison Guide:** [Seedance 2.5 pricing comparison](https://opengen.dev/guides/seedance-2-5)',
+      );
+    } finally {
+      mutableEdition.extraLlmsSections = origSections;
+      mutableEdition.getSeriesEditorialGuide = origGuide;
+    }
   });
 });

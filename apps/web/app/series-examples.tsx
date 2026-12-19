@@ -20,6 +20,7 @@ function TryExample({ example }: { example: GalleryExample }) {
         '&example=' +
         encodeURIComponent(example.id)
       }
+      rel="nofollow"
     >
       Playground <Icon name="arrow" size={15} />
     </a>

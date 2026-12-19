@@ -113,7 +113,7 @@ export function GenerateActions({
               Open in Playground <Icon name="arrow" size={17} />
             </button>
           ) : (
-            <a className={styles.playground} href={href}>
+            <a className={styles.playground} href={href} rel="nofollow">
               Open in Playground <Icon name="arrow" size={17} />
             </a>
           )}

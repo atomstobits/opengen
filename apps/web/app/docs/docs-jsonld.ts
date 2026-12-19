@@ -108,9 +108,12 @@ export function buildDocPageJsonLd({
       name: title,
       description,
       url,
+      mainEntityOfPage: { '@type': 'WebPage', '@id': url },
+      image: canonicalUrl('/opengraph-image.png'),
       ...(reviewedAt ? { dateModified: reviewedAt } : {}),
       ...(keywords.length > 0 ? { keywords: keywords.join(', ') } : {}),
       isPartOf: { '@id': websiteId() },
+      author: { '@id': organizationId() },
       publisher: { '@id': organizationId() },
     };
   }

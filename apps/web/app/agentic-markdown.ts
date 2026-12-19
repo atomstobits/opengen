@@ -101,6 +101,7 @@ const RESERVED_DOC_SLUGS = new Set<string>([
 
 export const KNOWN_STATIC_WEB_ROUTES = new Set<string>([
   '/',
+  '/index.md',
   '/about',
   '/about.md',
   '/app',
@@ -432,6 +433,9 @@ export function resolveMarkdownRoute(
   if (pathname === '/') {
     return { explicitMd: false, canonicalPath: '/', render: () => renderHomeMarkdown() };
   }
+  if (pathname === '/index.md') {
+    return { explicitMd: true, canonicalPath: '/', render: () => renderHomeMarkdown() };
+  }
   if (pathname.endsWith('.md/')) return null;
 
   const normalized = pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
@@ -480,7 +484,13 @@ export function resolveMarkdownRoute(
         render: () => renderProvidersDirectoryMarkdown(),
       };
     }
-    if (!explicitMd && (first === 'terms' || first === 'privacy')) {
+    if (
+      !explicitMd &&
+      (first === 'terms' ||
+        first === 'privacy' ||
+        first === 'data-processing' ||
+        first === 'subprocessors')
+    ) {
       return webEdition.features.hostedLegal
         ? {
             explicitMd: false,
@@ -1501,9 +1511,15 @@ export function renderSeriesMarkdown(
       ? `> Selected exact variant: \`${selectedModelId}\` in canonical series [${series.name}](${base}/${series.id}.md).\n\n`
       : '';
 
+  const editorialGuide = webEdition.getSeriesEditorialGuide?.(series.id) ?? null;
   const dynamicMeta = [
     `- **Single-call REST Inspection:** [\`GET ${connectGuide.apiDetailPath}\`](${base}${connectGuide.apiDetailPath})`,
     `- **Primary Operation Guide:** [${connectGuide.guideTitle}](${base}${connectGuide.guidePath}) ([Markdown](${base}${connectGuide.guidePath}.md))`,
+    ...(editorialGuide
+      ? [
+          `- **Pricing Comparison Guide:** [${editorialGuide.label}](${editorialGuide.href.startsWith('http') ? editorialGuide.href : `${base}${editorialGuide.href}`})`,
+        ]
+      : []),
     ...(shell.reviewDate ? [`- **Latest catalog source check:** ${shell.reviewDate}`] : []),
   ].join('\n');
 

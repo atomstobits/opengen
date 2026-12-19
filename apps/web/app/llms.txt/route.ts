@@ -6,6 +6,8 @@ import { CLI_NPM_PACKAGE_URL } from '../agentic-markdown';
 import { agentClients } from '../docs/clients/clients';
 import { canonicalUrl, siteOrigin } from '../seo';
 
+export const dynamic = 'force-dynamic';
+
 export function GET() {
   const origin = siteOrigin();
   const gettingStarted = listDocsBySection('getting-started');
@@ -53,6 +55,23 @@ export function GET() {
   const billingLine = webEdition.features.billing
     ? `- [Billing and workspace credit](${canonicalUrl('/billing')})\n`
     : '';
+  const extraCoreLines = (webEdition.extraLlmsCoreLinks?.(origin) ?? [])
+    .map((item) => `- [${item.label}](${item.url})${item.note ? ` (${item.note})` : ''}\n`)
+    .join('');
+  const extraLlmsBlocks = (webEdition.extraLlmsSections ?? [])
+    .filter((section) => section.links.length > 0)
+    .map((section) => {
+      const items = section.links
+        .map((link) => {
+          const href = link.href.startsWith('http')
+            ? link.href
+            : `${origin.replace(/\/$/, '')}${link.href.startsWith('/') ? link.href : `/${link.href}`}`;
+          return `- [${link.label}](${href})${link.description ? ` — ${link.description}` : ''}`;
+        })
+        .join('\n');
+      return `\n## ${section.title}\n\n${items}\n`;
+    })
+    .join('');
 
   const text = `# OpenGen
 
@@ -73,7 +92,7 @@ ${renderWhenToUseOpenGenMarkdown(origin)}
 ${agentEntry(origin)}
 ## Core links
 
-- [Home](${canonicalUrl('/')}) (supports \`Accept: text/markdown\`)
+- [Home](${canonicalUrl('/')}) ([Markdown](${canonicalUrl('/index.md')}), supports \`Accept: text/markdown\`)
 - [Model catalog](${canonicalUrl('/models')}) ([Markdown](${canonicalUrl('/models.md')}))
 - [Playground](${canonicalUrl('/playground')})
 - [Model providers](${canonicalUrl('/providers')}) ([Markdown](${canonicalUrl('/providers.md')}))
@@ -81,7 +100,7 @@ ${agentEntry(origin)}
 - [Interactive API explorer](${canonicalUrl('/docs/api')}) ([Markdown](${canonicalUrl('/docs/api.md')}))
 - [OpenAPI 3.1 specification](${canonicalUrl('/openapi.json')})
 - [API versioning & deprecation policy](${canonicalUrl('/docs/versioning')}) ([Markdown](${canonicalUrl('/docs/versioning.md')})) — \`/v1\` stability, RFC 8594 \`Sunset\` / RFC 9745 \`Deprecation\` headers, caching, CORS, and \`RateLimit\` headers
-${pricingLine}${billingLine}- [About OpenGen](${canonicalUrl('/about')}) ([Markdown](${canonicalUrl('/about.md')}))
+${pricingLine}${billingLine}${extraCoreLines}- [About OpenGen](${canonicalUrl('/about')}) ([Markdown](${canonicalUrl('/about.md')}))
 - [Contact OpenGen](${canonicalUrl('/contact')}) ([Markdown](${canonicalUrl('/contact.md')}))
 - [Sign in](${canonicalUrl('/auth/login')}) (self-serve workspace sign-in)
 - [Workspace](${canonicalUrl('/app')})
@@ -100,7 +119,7 @@ ${keyDocLinks}
 ## Guides (.md twins)
 
 ${guideLinks}
-
+${extraLlmsBlocks}
 ## Agent clients
 
 ${agentClients

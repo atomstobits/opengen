@@ -35,6 +35,8 @@ const officialProviderChips = [
   { name: 'MiniMax', href: '/minimax' },
   { name: 'Kling AI', href: '/kling' },
   { name: 'xAI', href: '/xai' },
+  { name: 'ElevenLabs', href: '/elevenlabs' },
+  { name: 'Meta', href: '/meta' },
 ] as const;
 
 const aggregatorProviderChips = [
@@ -65,6 +67,7 @@ export default function Home() {
       {/* Next.js Metadata strips the root trailing slash when trailingSlash is false;
           emit the exact trailing-slash canonical to match sitemap.xml, JSON-LD, and Link header. */}
       <link rel="canonical" href={canonicalUrl('/')} />
+      <link rel="alternate" type="text/markdown" href={canonicalUrl('/index.md')} />
       <HomeEntry>
         <JsonLd data={homeStructuredData()} />
         <SiteHeader overlay />

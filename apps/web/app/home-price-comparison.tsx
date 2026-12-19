@@ -343,6 +343,7 @@ export function HomePriceComparison({ directory }: { directory: SearchResult[] }
             <a
               className={styles.try}
               href={samplePlaygroundHref(modelId, rate.id, operation, preset)}
+              rel="nofollow"
             >
               Try in Playground <Icon name="arrow" size={17} />
             </a>
