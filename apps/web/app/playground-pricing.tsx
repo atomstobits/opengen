@@ -1,6 +1,12 @@
 'use client';
 
-import { generationSignupLabel, hasGenerationOffer, SignupNote } from './signup-offer';
+import {
+  usePublicSignup,
+  signupLabel,
+  generationSignupLabel,
+  hasGenerationOffer,
+  SignupNote,
+} from './signup-offer';
 import { useRef } from 'react';
 import { ModelIcon, ProviderIcon } from './brand-icons';
 import studio from './playground-studio.module.css';
@@ -974,7 +980,9 @@ export function PlaygroundPricing({
       : 'Pricing details';
   const matchRoutePromotion = webEditionClient.useRoutePromotionMatcher?.();
   const promotionsPending = webEditionClient.usePromotionsPending?.() ?? false;
-  const promotionBanner = webEditionClient.usePromotionBanner?.() ?? null;
+  const publicSignup = usePublicSignup();
+  const liveBanner = webEditionClient.usePromotionBanner?.() ?? null;
+  const promotionBanner = promotionsPending ? publicSignup?.offer : liveBanner;
   const costSummary = computePlaygroundCostSummary({
     modelId: model.id,
     operation: draft.operation,
@@ -1406,7 +1414,9 @@ export function PlaygroundPricing({
                   ? generationSignupLabel
                   : activePromotion?.coversFullCost
                     ? 'Generate free'
-                    : 'Sign up to generate'}
+                    : signInNotice.billingEnabled
+                      ? signupLabel
+                      : 'Sign up to generate'}
               </span>
               <kbd className={styles.shortcutHint} aria-hidden="true">
                 ⌘↵
@@ -1431,7 +1441,7 @@ export function PlaygroundPricing({
           )}
         </div>
 
-        {signupOffer && <SignupNote offer={signupOffer} />}
+        {signInNotice?.billingEnabled && <SignupNote offer={signupOffer} />}
         <nav className={styles.jumps} aria-label="Playground sections">
           <a href="#playground-input">Input</a>
           <a href="#playground-pricing">Pricing</a>

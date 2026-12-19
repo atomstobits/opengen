@@ -123,6 +123,12 @@ export interface WebPromotionBannerSummary {
   readonly discountPercent?: number;
 }
 
+/** Public presentation data only, populated while generating a static public page. */
+export interface PublicSignup {
+  readonly href: string;
+  readonly offer: (WebPromotionBannerSummary & { readonly campaignKey: string }) | null;
+}
+
 export interface WebRoutePromotionPreview {
   readonly promotionId: string;
   readonly kind: 'free-generations' | 'percent-discount';
@@ -277,6 +283,7 @@ export interface WebEditionPages {
 
 export interface WebEdition {
   /** Supply stable, globally unique IDs. Core reserves the modelId:operation IDs of starter results. */
+  readonly getPublicSignup?: () => Promise<PublicSignup>;
   readonly publicPromotionPreview?: (request: Request) => Promise<Response | null>;
   readonly getGalleryExamples?: () => Promise<readonly GalleryExample[]>;
   readonly edition: 'oss' | 'ee';

@@ -17,7 +17,13 @@ import { webEditionClient } from '@opengen/web-edition/client';
 import { resolveAccountDisplay, UserAvatar } from './account-identity';
 import { formatUsdPrice } from './format-usd';
 import { DiscountBadge } from './discount-badge';
-import { generationSignupLabel, hasGenerationOffer, SignupNote } from './signup-offer';
+import {
+  usePublicSignup,
+  signupLabel,
+  generationSignupLabel,
+  hasGenerationOffer,
+  SignupNote,
+} from './signup-offer';
 import { discountColor, discountLabel, heroDiscountLabel } from './price-discount';
 import { RouteTryMenu } from './route-try-menu';
 import { AgentIcon, ProviderIcon, McpIcon, ModelIcon } from './brand-icons';
@@ -1223,7 +1229,8 @@ export function HomeHero({
   const signedIn = Boolean(headerSession?.session?.authenticated && !checkingAuthority);
   const showSignupIngress = !signedIn && !checkingAuthority;
   const oidcDisabled = Boolean(headerSession?.session && !headerSession.session.oidcEnabled);
-  const heroApiKeyHref = oidcDisabled ? '/app/keys' : buildLoginHref({ returnTo: '/app/keys' });
+  const initialSignup = usePublicSignup();
+  const signupHref = initialSignup?.href ?? buildLoginHref({ returnTo: '/playground' });
   const setupPrompt = `Set up OpenGen MCP - ${agentUrl ?? new URL('/llms.txt', publicOrigin).href}`;
   const [sequenceIndex, setSequenceIndex] = useState(0);
   const [progress, setProgress] = useState(0);
@@ -1232,22 +1239,12 @@ export function HomeHero({
   const HeroSplitMedia = webEditionClient.HeroSplitMedia;
   const HeroComparisonModal = webEditionClient.HeroComparisonModal;
   const promotionBanner = webEditionClient.usePromotionBanner?.() ?? null;
-  const freeQuotaPromo =
-    showSignupIngress && !oidcDisabled && hasGenerationOffer(promotionBanner)
-      ? promotionBanner
-      : null;
-  const signupCta = freeQuotaPromo && (
-    <div className="generation-signup">
-      <a
-        className="button button-dark hero-primary-cta"
-        href={freeQuotaPromo.ctaHref}
-        rel="nofollow"
-      >
-        {generationSignupLabel} <Icon name="arrow" size={16} />
-      </a>
-      <SignupNote offer={freeQuotaPromo} />
-    </div>
-  );
+  const pending = webEditionClient.usePromotionsPending?.() ?? false;
+  // Only the initial lookup may use the anonymous snapshot. An explicit
+  // negative result must win, including when the offer has just ended.
+  const candidate = pending ? initialSignup?.offer : promotionBanner;
+  const offer = hasGenerationOffer(candidate) ? candidate : null;
+  const canRegister = webEditionClient.edition === 'ee' && !oidcDisabled;
   const hasComparisons = comparisons.length > 0 && Boolean(HeroSplitMedia);
   const activeClip = hasComparisons ? comparisons[sequenceIndex % comparisons.length] : undefined;
   const nextClip =
@@ -1274,14 +1271,6 @@ export function HomeHero({
         <p>
           Compare official providers and aggregators. <span>Free to start, no subscription.</span>
         </p>
-        <div className="hero-mobile-cta" data-testid="hero-mobile-cta">
-          {signupCta ?? (
-            <a className="button button-dark hero-mobile-try-cta" href="/playground">
-              <span>{signedIn ? 'Open Playground' : 'Try in Playground'}</span>
-              <Icon name="arrow" size={17} />
-            </a>
-          )}
-        </div>
         <AgentSetup agentUrl={agentUrl} />
         <div className="hero-setup-links">
           <a href="/docs/mcp">MCP setup</a>
@@ -1291,18 +1280,28 @@ export function HomeHero({
           </a>
         </div>
         <div className="hero-cta-row">
-          {signupCta ??
-            (showSignupIngress && (
+          {showSignupIngress &&
+            (canRegister ? (
+              <div className="generation-signup">
+                <a
+                  className="button button-dark hero-primary-cta"
+                  href={offer?.ctaHref ?? signupHref}
+                  rel="nofollow"
+                >
+                  {offer ? generationSignupLabel : signupLabel} <Icon name="arrow" size={16} />
+                </a>
+                <SignupNote offer={offer} />
+              </div>
+            ) : (
               <a
                 className="button button-dark hero-primary-cta"
-                href={heroApiKeyHref}
-                rel={heroApiKeyHref.startsWith('/auth/login') ? 'nofollow' : undefined}
+                href={oidcDisabled ? '/app/keys' : buildLoginHref({ returnTo: '/app/keys' })}
               >
                 Get free API key <Icon name="arrow" size={16} />
               </a>
             ))}
           <a className="hero-create-link" href="/playground">
-            Create in browser <Icon name="arrow" size={20} />
+            {signedIn ? 'Open Playground' : 'Create in browser'} <Icon name="arrow" size={20} />
           </a>
         </div>
       </div>

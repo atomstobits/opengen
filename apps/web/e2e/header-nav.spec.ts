@@ -88,6 +88,12 @@ for (const viewport of [
       page,
     }) => {
       let oidcEnabled = true;
+      // Exercise the normal navigation without a campaign replacing the signup pill.
+      await page.route('**/api/promotions', (route) =>
+        route.fulfill({
+          json: { data: { authenticated: false, enabled: false, promotions: [], banner: null } },
+        }),
+      );
       const balanceCalls: string[] = [];
       await page.route('**/api/session', (route) =>
         route.fulfill({ json: buildSession({ authenticated: false, oidcEnabled }) }),
@@ -109,7 +115,9 @@ for (const viewport of [
         const expectedSignInHref =
           path === '/' ? '/auth/login' : `/auth/login?returnTo=${encodeURIComponent(path)}`;
         await expect(connect).toBeVisible();
-        if (path === '/' && viewport.name === 'phone') {
+        if (viewport.name === 'phone' && (path === '/' || (!isOss && path === '/playground'))) {
+          if (path === '/playground')
+            await expect(page.getByTestId('playground-signin-cta')).toBeVisible();
           await nav.getByLabel('Navigation menu').click();
           await expect(
             nav.locator('.mobile-nav').getByRole('link', { name: 'Sign in' }),

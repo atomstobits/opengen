@@ -1,8 +1,15 @@
 'use client';
 
-import { useId } from 'react';
-import type { WebPromotionBannerSummary } from './edition-contract';
+import { createContext, useContext, useId } from 'react';
+import type { PublicSignup, WebPromotionBannerSummary } from './edition-contract';
 
+const SignupContext = createContext<PublicSignup | undefined>(undefined);
+export const PublicSignupProvider = SignupContext.Provider;
+export function usePublicSignup() {
+  return useContext(SignupContext);
+}
+
+export const signupLabel = 'Sign up free';
 export const generationSignupLabel = 'Sign up for free generations';
 export const noCardNote = 'No card needed';
 
@@ -13,8 +20,9 @@ export function hasGenerationOffer(
 }
 
 // Keep the account and model restrictions available at the point of signup.
-export function SignupNote({ offer }: { offer: WebPromotionBannerSummary }) {
+export function SignupNote({ offer }: { offer: WebPromotionBannerSummary | null }) {
   const id = useId();
+  if (!offer) return <span className="generation-signup-note">{noCardNote}</span>;
   return (
     <span className="generation-signup-note">
       <button type="button" popoverTarget={id} aria-label={noCardNote + ' · Offer details'}>

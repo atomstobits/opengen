@@ -3,6 +3,7 @@ import { catalog, modelSeries } from '@media-router/catalog';
 import { AgentSetup, Footer, HomeHero, Icon, SiteHeader } from './ui';
 import { HomePriceComparison } from './home-price-comparison';
 import { comparisonDirectory } from './home-price-data';
+import { PublicSignupBoundary } from './public-signup-boundary';
 import { HomeEntry } from './home-entry';
 import { SeriesCards } from './provider-cards';
 import { webEdition } from '@opengen/web-edition';
@@ -48,6 +49,14 @@ const aggregatorProviderChips = [
 ] as const;
 
 export default function Home() {
+  return (
+    <PublicSignupBoundary>
+      <HomeContent />
+    </PublicSignupBoundary>
+  );
+}
+
+function HomeContent() {
   const featured = ['bytedance/seedance-2.5', 'google/nano-banana-2.1', 'minimax/h3'].flatMap(
     (id) => {
       const series = modelSeries.find((item) => item.id === id);

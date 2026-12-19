@@ -1012,7 +1012,6 @@ body:has(.generation-signup-note, [data-signup='true']) .header-auth-signup {
   color: var(--ink);
   text-decoration-color: currentColor;
 }
-.hero-mobile-cta,
 .hero-mobile-desktop-bridge {
   display: none;
 }
@@ -1184,12 +1183,15 @@ body:has(.generation-signup-note, [data-signup='true']) .header-auth-signup {
   box-shadow: 3px 3px 0 rgba(4, 19, 14, 0.72);
 }
 .generation-signup {
+  width: min(100%, 280px);
   display: grid;
   gap: 3px;
   justify-items: stretch;
 }
 .generation-signup-note {
   display: flex;
+  min-height: 30px;
+  align-items: center;
   justify-content: center;
   font: 500 13px/1.4 var(--sans);
   color: var(--muted);
@@ -7805,7 +7807,7 @@ select option {
   .hero .hero-agent-setup,
   .hero .hero-prompt-dock,
   .hero .hero-setup-links,
-  .hero .hero-cta-row {
+  .hero .hero-cta-row .hero-create-link {
     display: none;
   }
   .hero h1 {
@@ -7849,15 +7851,17 @@ select option {
     width: min(480px, calc(100% - 34px));
     margin: 22px auto;
   }
-  .hero-mobile-cta {
+  .hero .hero-cta-row {
     display: flex;
     flex-direction: column;
     gap: 3px;
     margin: 0 0 13px;
     min-height: 82px;
   }
-  .hero-mobile-try-cta,
-  .hero-mobile-cta .generation-signup .hero-primary-cta {
+  .hero .generation-signup {
+    width: 100%;
+  }
+  .hero .hero-cta-row .hero-primary-cta {
     width: 100%;
     min-height: 49px;
     border-radius: 10px;
@@ -7878,7 +7882,7 @@ select option {
     width: 100%;
     height: 34px;
   }
-  .hero-mobile-cta .generation-signup-note {
+  .hero-cta-row .generation-signup-note {
     color: var(--muted);
     text-shadow: none;
   }

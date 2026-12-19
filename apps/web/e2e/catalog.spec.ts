@@ -238,7 +238,7 @@ test('home keeps the agent-first hero and curated discovery while provider pages
   const setup = hero.getByRole('region', { name: 'Give this to your agent' });
   const prompt = `Set up OpenGen MCP - ${new URL('/llms.txt', canonical ?? page.url()).href}`;
   await expect(setup.locator('code')).toHaveText(prompt);
-  await expect(setup.getByRole('link')).toHaveCount(6);
+  await expect(setup.getByRole('link')).toHaveCount(12);
   await expect(setup.getByRole('link', { name: 'Codex setup guide' })).toHaveAttribute(
     'href',
     '/docs/clients/codex',
@@ -254,10 +254,16 @@ test('home keeps the agent-first hero and curated discovery while provider pages
   const pricing = page.getByRole('region', { name: '0% markup on direct routes.' });
   await expect(pricing).toContainText('provider rate + $0.000 OpenGen markup = your price');
   await expect(page.getByRole('button', { name: /pause/i })).toHaveCount(0);
-  await expect(hero.getByRole('link', { name: 'Get free API key' })).toHaveAttribute(
-    'href',
-    /^(?:\/auth\/login\?returnTo=%2Fapp%2Fkeys|\/app\/keys)$/,
-  );
+  const signup = hero.getByRole('link', { name: /^Sign up (free|for free generations)/ });
+  if (await signup.count()) {
+    await expect(signup).toHaveAttribute('href', /^(https:\/\/opengen\.dev)?\/auth\/login\?/);
+    await expect(hero.getByText('No card needed', { exact: true })).toBeVisible();
+  } else {
+    await expect(hero.getByRole('link', { name: 'Get free API key' })).toHaveAttribute(
+      'href',
+      /^(?:\/auth\/login\?returnTo=%2Fapp%2Fkeys|\/app\/keys)$/,
+    );
+  }
   await expect(hero.getByRole('link', { name: 'Create in browser' })).toHaveAttribute(
     'href',
     '/playground',
@@ -337,7 +343,12 @@ test.describe('phone model discovery', () => {
     );
     await mkdir(evidenceDir, { recursive: true });
     await page.locator('.hero').screenshot({ path: path.join(evidenceDir, 'hero-mobile.png') });
-    await page.locator('.hero').getByRole('link', { name: 'Explore models', exact: true }).click();
+    // Split comparisons keep their own media controls in the hero. Their
+    // catalog link lives in the discovery section immediately below pricing.
+    const catalogLink = (await page.locator('.hero-reel').count())
+      ? page.getByRole('link', { name: /^Explore all \d+ models/ })
+      : page.locator('.hero').getByRole('link', { name: 'Explore models', exact: true });
+    await catalogLink.click();
     await expect(page).toHaveURL(/\/models$/);
     await expect(cards(page)).toHaveCount(catalog.models.length);
     const overflow = await page.evaluate(() => ({
