@@ -138,6 +138,11 @@ for (const width of [1440, 390]) {
       page.getByRole('img', { name: 'Image from Grok Imagine Image 2.0' }),
     ).toBeVisible();
     await expect(page.getByText('failed · delivery failed')).toBeVisible();
+    await expect(page.locator('dt:text-is("Actual settled charge") + dd')).toHaveText('$0.033');
+    await expect(page.locator('dt:text-is("Actual settlement") + dd')).toHaveText([
+      '$0.033',
+      '$0.00',
+    ]);
 
     await page.reload();
     await expect(page.getByRole('heading', { name: 'One comparison run' })).toBeVisible();

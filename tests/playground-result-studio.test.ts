@@ -156,6 +156,21 @@ function makeJob(overrides: Partial<Job> = {}): Job {
 }
 
 describe('PlaygroundResult Studio, History, Quick-Chains & Compare Preload', () => {
+  it.each([
+    [268_800, '$0.2688'],
+    [5_980, '$0.00598'],
+    [2_000_000, '$2.00'],
+    [0, '$0.00'],
+    [null, 'Pending'],
+  ] as const)('shows the exact hold and settlement for %s micros', (settledMicros, expected) => {
+    const job = makeJob({ reservedMicros: 2_123_456, settledMicros });
+    const html = renderToStaticMarkup(
+      createElement(studio.PlaygroundResult, { job, draft: job.input, catalog }),
+    );
+    expect(html).toContain('<dt>Credit hold</dt><dd>$2.123456</dd>');
+    expect(html).toContain(`<dt>Settled</dt><dd>${expected}</dd>`);
+  });
+
   it('parses bare Job[] and X-Next-Cursor pagination from /api/generations', () => {
     expect(
       studio.buildGenerationsHistoryPath({
