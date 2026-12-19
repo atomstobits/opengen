@@ -100,6 +100,7 @@ export function ExampleDialog({
   children,
   close,
   picker,
+  media,
   autoPlay,
 }: {
   example: GalleryExample;
@@ -107,6 +108,7 @@ export function ExampleDialog({
   children: ReactNode;
   close: () => void;
   picker?: ReactNode;
+  media?: ReactNode;
   autoPlay?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -141,18 +143,22 @@ export function ExampleDialog({
           </button>
         </header>
         <div className={styles.view}>
-          <ExampleMedia example={example} autoPlay={autoPlay} />
+          {media ?? <ExampleMedia example={example} autoPlay={autoPlay} />}
         </div>
         {picker}
         <div className={styles.actions}>
           <span>{example.settings}</span>
           {example.prompt && (
-            <CopyButton text={example.prompt} label={speech ? 'Copy script' : 'Copy prompt'} />
+            <CopyButton
+              key={example.id}
+              text={example.prompt}
+              label={speech ? 'Copy script' : 'Copy prompt'}
+            />
           )}
           {children}
         </div>
         {example.prompt && (
-          <p className={styles.prompt} tabIndex={0}>
+          <p key={example.id} className={styles.prompt} tabIndex={0}>
             {example.prompt}
           </p>
         )}
