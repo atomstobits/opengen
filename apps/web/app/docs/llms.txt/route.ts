@@ -10,7 +10,7 @@ export function GET() {
 
 ## Interactive API Reference
 
-- [Public Developer API Reference (Markdown)](${origin}/docs/api.md): All 25 OpenAPI 3.1 endpoints across 6 tags with auth, idempotency, caching, and rate-limit rules.
+- [Public Developer API Reference (Markdown)](${origin}/docs/api.md): All 30 OpenAPI 3.1 endpoints across 7 tags with auth, idempotency, caching, and rate-limit rules.
 - [Interactive API Explorer (HTML)](${origin}/docs/api)
 - [OpenAPI 3.1 JSON Specification](${origin}/openapi.json)
 - [API Versioning & Deprecation Policy (Markdown)](${origin}/docs/versioning.md): /v1 stability, RFC 8594 Sunset and RFC 9745 Deprecation headers (minimum 30 days advance notice for non-security breaking removals), caching, CORS, and RateLimit headers.

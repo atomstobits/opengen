@@ -97,6 +97,8 @@ export class SocialVideoResolutionError extends Error {
   constructor(
     readonly code:
       | 'social_url_resolver_not_configured'
+      | 'funded_workspace_required'
+      | 'unsupported_social_platform'
       | 'social_video_not_found'
       | 'social_video_unavailable'
       | 'social_video_quota_exceeded'

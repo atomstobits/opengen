@@ -177,6 +177,10 @@ export * from './activity.js';
 export * from './notifications.js';
 export * from './owned-output-access.js';
 export * from './owned-assets.js';
+export * from './media-runner.js';
+export * from './media-tasks.js';
+import { createHttpMediaRunnerFromEnv, type MediaRunner } from './media-runner.js';
+import { MediaTaskService } from './media-tasks.js';
 import {
   inspectAudioDurationSeconds,
   inspectInputImageDimensions,
@@ -185,6 +189,7 @@ import {
 } from './input-media.js';
 import { outputLimitBytes } from './output-limits.js';
 export {
+  detectInputMediaType,
   inspectAudioDurationSeconds,
   inspectInputImageDimensions,
   inspectInputVideoDimensions,
@@ -323,6 +328,7 @@ export const CORE_LEGACY_MIGRATION_NAMES = [
   '045.sql',
   '046.sql',
   '047.sql',
+  '048.sql',
 ] as const;
 
 export async function readCoreMigrationFile(name: string): Promise<string> {
@@ -334,7 +340,7 @@ export async function listFutureCoreMigrationNames(): Promise<string[]> {
   return entries
     .filter((name) => {
       const match = /^(\d{3,})\.sql$/.exec(name);
-      return match !== null && Number(match[1]) >= 48;
+      return match !== null && Number(match[1]) >= 49;
     })
     .sort((a, b) => Number(a.slice(0, -4)) - Number(b.slice(0, -4)));
 }
@@ -551,6 +557,16 @@ export interface EngineOptions {
   inputDownloader?: typeof downloadInput;
   /** Optional pluggable resolver for public social-platform video webpage URLs. */
   socialVideoResolver?: SocialVideoResolver;
+  /** Optional pluggable server-side media runner powering `/v1/media/*` tasks. */
+  mediaRunner?: MediaRunner;
+  /** Explicit override indicating media tasks can be enqueued on this server even if executed remotely by workers. */
+  mediaRunnerConfigured?: boolean;
+  /** Optional Option A quota/funding configuration for included media utility tasks. */
+  mediaTaskQuotas?: {
+    requireFundedWorkspace?: boolean;
+    maxActivePerWorkspace?: number;
+    maxDailyPerWorkspace?: number;
+  };
   /** Trusted transport injection for deterministic, unpaid provider fixtures. */
   providerFetch?: typeof fetch;
   statusPoolSize?: number;
@@ -996,6 +1012,7 @@ export class Engine {
   readonly notifications: NotificationStore;
   readonly ownedOutputAccess: OwnedOutputAccess;
   readonly ownedAssets?: OwnedAssetService;
+  readonly mediaTasks: MediaTaskService;
   readonly delivery: DeliveryStore;
   private readonly attemptCredentials: AttemptCredentialStore;
   private readonly injectedAdapters: boolean;
@@ -1130,6 +1147,23 @@ export class Engine {
       : undefined;
     this.vaultKey = options.vaultKey ?? process.env.MR_VAULT_KEY;
     this.providerEnv = { ...(options.providerEnv ?? process.env) } as NodeJS.ProcessEnv;
+    const mediaRunner =
+      options.mediaRunner ??
+      createHttpMediaRunnerFromEnv(this.providerEnv, { fetch: options.providerFetch });
+    this.mediaTasks = new MediaTaskService({
+      pool: this.pool,
+      storage: this.storage,
+      ownedAssets: this.ownedAssets,
+      ownedOutputAccess: this.ownedOutputAccess,
+      runner: mediaRunner,
+      runnerConfigured: options.mediaRunnerConfigured ?? Boolean(mediaRunner),
+      publicUrl: options.publicUrl ?? process.env.OPENGEN_PUBLIC_URL,
+      mediaSigningSecret,
+      requireFundedWorkspace:
+        options.mediaTaskQuotas?.requireFundedWorkspace ?? Boolean(options.commercialHooks),
+      maxActivePerWorkspace: options.mediaTaskQuotas?.maxActivePerWorkspace,
+      maxDailyPerWorkspace: options.mediaTaskQuotas?.maxDailyPerWorkspace,
+    });
     this.providerFetch = options.providerFetch;
     this.injectedAdapters = options.adapters !== undefined;
     this.attemptCredentials = new AttemptCredentialStore(this.pool, {

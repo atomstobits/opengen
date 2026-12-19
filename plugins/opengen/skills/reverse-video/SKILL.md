@@ -5,7 +5,7 @@ description: Reverse-engineer a reference video URL or uploaded clip into a shot
 
 # Reverse Video on OpenGen
 
-Use this workflow to break down a reference video and recreate or remix it with OpenGen's image, video, and audio models (`https://opengen.dev/mcp` or REST `https://opengen.dev/v1/*`). This skill is version 0.1.4 and is designed for zero local installs — never require the user to install local rendering CLIs or third-party paid subscriptions.
+Use this workflow to break down a reference video and recreate or remix it with OpenGen's image, video, and audio models ([`/mcp`](https://opengen.dev/mcp) or REST `/v1/*` on https://opengen.dev). This skill is version 0.1.4 and is designed for zero local installs — never require the user to install local rendering CLIs or third-party paid subscriptions.
 
 ## 1. Confirm rights, scope, and budget posture
 
@@ -22,22 +22,22 @@ Before ingesting or spending:
 Import the reference clip into workspace-private OpenGen storage (`state: "ready"`):
 
 - **Hosted chat attachment:** call MCP `upload_attachment` with `type: "video"` and a unique `idempotencyKey`.
-- **Direct HTTPS URL or public social video URL** (YouTube, TikTok, Instagram, X, LinkedIn when enabled on the gateway): call MCP `upload_asset(source="url", url="<https-url>", type="video", idempotencyKey="<persisted-key>")` (or `POST https://opengen.dev/v1/assets` with `Idempotency-Key`). Direct URL imports follow up to 3 SSRF-validated public HTTPS redirects and accept MP4, WebM, and QuickTime MOV files up to 100 MiB.
+- **Direct HTTPS URL or public social video URL** (YouTube, TikTok, Instagram, X, LinkedIn when enabled on the gateway): call MCP `upload_asset(source="url", url="<https-url>", type="video", idempotencyKey="<persisted-key>")` (or [`POST /v1/assets`](https://opengen.dev/v1/assets) with `Idempotency-Key`). Direct URL imports follow up to 3 SSRF-validated public HTTPS redirects and accept MP4, WebM, and QuickTime MOV files up to 100 MiB.
 - **Local file (when running in a local agent):** use `upload_asset(source="presign_prepare", mediaType=..., size=...)` → `PUT` bytes → `upload_asset(source="presign_complete", key=...)`.
 - If the gateway returns `social_url_resolver_not_configured` for a social webpage URL, do not attempt workarounds or bypasses; ask the user to attach the video file or provide a direct HTTPS MP4/WebM/MOV link.
 - Record the returned `assetKey`, `mediaType`, `byteLength`, and probed `width`, `height`, and `durationSeconds` when present.
 
-## 3. Step 2 — Break down the video and build the Generation Plan
+## 3. Step 2 — Break down the video server-side and build the Generation Plan
 
-Analyze the source video shot by shot before choosing models or writing prompts:
+Call MCP `inspect_video` ([`POST /v1/media/inspect`](https://opengen.dev/v1/media/inspect) with a persisted `idempotencyKey` and `waitMs: 20000`, polling `media_task_get` / `GET /v1/media/tasks/{id}` if `queued`/`running`) on `{ assetKey }` before choosing models or writing prompts:
 
-1. **Exact canvas & timeline:** record exact source dimensions (`width × height`), frame rate (preserving fractional rates such as `30000/1001` when known), total duration, and whether audio/speech is present.
-2. **Shot boundaries & taxonomy:** identify every cut (including jump cuts and locked-camera punch-ins) and classify each shot:
+1. **Exact canvas & timeline:** read `result.probe` (exact `width × height`, `fps`, `durationSeconds`, `hasAudio`, codecs) and inspect the generated keyframe contact sheet (`outputs` where `kind === "contact-sheet"`).
+2. **Shot boundaries & taxonomy:** review `result.shots` (and spot-check any jump cuts or locked-camera punch-ins) and classify each shot:
    - `footage` / `presenter`: live-action camera shot or talking head (note framing, camera motion, lighting, wardrobe, and recurring setups that share a clean plate).
    - `animated`: painted, stylized, or 3D character acting that should be generated shot by shot.
-   - `motion-graphics` / `ui`: titles, kinetic captions, cards, charts, logos, or end cards where vector/code rendering or dedicated clean plates outperform raw AI video text.
+   - `motion-graphics` / `ui`: titles, kinetic captions, cards, charts, logos, or end cards where headless HTML + CSS Animations/WAAPI + SVG via `render_composition(mode="composition")` outperforms raw AI video text.
    - `hybrid`: generated footage layered beneath crisp captions, UI cards, or titles (note any burned-in text boxes on source clips that must be removed on clean plates before generation).
-3. **Audio & script blueprint:** transcribe exact spoken copy with timestamps, note pauses and speaking pace, identify the cleanest music-free vocal excerpt for voice reference (when remixing dialogue), and separate speech, background music, and sound-effect cues.
+3. **Audio & reference clip prep:** read `result.transcript` and `result.beats`, then call `prepare_video_clip` ([`POST /v1/media/prepare-clip`](https://opengen.dev/v1/media/prepare-clip)) whenever you need exact shot trims (`operation: "trim"`), clean reference frames (`operation: "extract-frame"`), vocal/audio stems (`operation: "extract-audio"` / `"normalize-audio"`), or cutouts (`operation: "remove-background"`). Keep `registerAsAsset: true` so the returned `assetKey` plugs directly into `generate`.
 4. **Map each generation unit to live OpenGen catalog models:**
    - Call `find_models` and `get_model` to inspect live schemas, exact duration limits, reference caps, and mutually exclusive input rules — never guess model IDs or parameter support.
    - **Clean plates & styled stills (`image-edit` / `text-to-image`):** inspect `openai/gpt-image-2.6-sunburst`, `google/nano-banana-3` (supports `mask` and `background: "transparent"`), `kling/kling-image-4.0`, or `bytedance/seedream-5.5`.
@@ -45,7 +45,7 @@ Analyze the source video shot by shot before choosing models or writing prompts:
    - **Speech / voice cloning (`text-to-speech`):** inspect `bytedance/seed-audio-1.5`, `alibaba/cosyvoice-v3-flash`, `alibaba/cosyvoice-v3-plus`, or `qwen/qwen3-tts` (via `find_models(operation="text-to-speech", inputRole="references.audio")`), or preset voices (`elevenlabs/*`, `minimax/speech-2.8-*`).
    - **Still alpha cutouts (`background-remove`):** inspect `bria/remove-background`.
 5. **Run a stateless batch cost estimate and obtain spend approval:**
-   - Call `balance` and run MCP `estimate_cost` in **batch mode** (`{ "requests": [...] }`, 1–20 canonical generation requests; REST `POST https://opengen.dev/v1/pricing/estimate/batch`) covering all planned image, video, and audio jobs.
+   - Call `balance` and run MCP `estimate_cost` in **batch mode** (`{ "requests": [...] }`, 1–20 canonical generation requests; REST [`POST /v1/pricing/estimate/batch`](https://opengen.dev/v1/pricing/estimate/batch)) covering all planned image, video, and audio jobs.
    - Present the complete shot-by-shot Generation Plan together with per-item selected routes, `totalEstimatedCostMicros`, `totalRecommendedMaxCostMicros`, `workspaceEligibility`, and any `unknownEstimateCount` or `documented` (unverified) route notices. Never treat `null` prices as `$0`.
    - Wait for explicit user approval of the plan, selected routes, and aggregate spend cap before calling `generate`.
 
@@ -59,7 +59,10 @@ Analyze the source video shot by shot before choosing models or writing prompts:
 3. **Follow safely without duplicate billing:**
    - Track running jobs with headless `job_get(id=..., afterRevision=..., waitMs=25000)` (spacing polls for multi-minute video jobs).
    - If a submission times out or disconnects with unknown acceptance, recover read-only via `job_get(idempotencyKey=...)` — never submit a second paid job to recover an unknown or pending request.
-4. **Assemble, verify, and report honestly:**
-   - Assemble delivered clips, audio tracks, and crisp typography/UI overlays on the measured timeline (using server-side inspection/composition tools when exposed by the connected gateway, or returning clearly ordered shot outputs + assembly manifest when running generation-only).
-   - Always include clickable **Open** / **Download** output links, each job ID, and each link's `expiresAt` directly in the reply alongside any MCP preview card.
+4. **Assemble, composite, diff-verify, and report honestly:**
+   - Call `render_composition` ([`POST /v1/media/render`](https://opengen.dev/v1/media/render)) with all delivered shot clips (`{ jobId, outputIndex: 0 }` or `{ assetKey }`) and audio tracks:
+     - Use `mode: "timeline"` for fast deterministic cuts, scaling/cropping, audio mixing, and clean overlays.
+     - Use `mode: "composition"` for kinetic typography, lower-thirds, UI mockups, data graphics, and multi-layer motion graphics using self-contained HTML + CSS Animations / WAAPI + SVG referencing `./assets/<clip.id>.<ext>` (never external scripts or GSAP; executes headless with `noNetwork: true` and zero UI).
+   - Optionally call `diff_video` ([`POST /v1/media/diff`](https://opengen.dev/v1/media/diff)) comparing the source `assetKey` against the rendered candidate `assetKey` to inspect duration delta, SSIM/PSNR, and the side-by-side comparison contact sheet before delivering.
+   - Always include clickable **Open** / **Download** output links, each job/task ID, and each link's `expiresAt` directly in the reply alongside any MCP preview card.
    - Report settled spend across all distinct jobs (`analytics(project=...)`), marking any unsettled jobs as pending rather than `$0`, and list any material deviations from the approved plan.

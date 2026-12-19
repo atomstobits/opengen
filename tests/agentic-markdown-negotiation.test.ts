@@ -118,7 +118,7 @@ describe('Next.js 16 root proxy: homepage Markdown negotiation', () => {
     expect(body.length).toBeGreaterThan(200);
     expect(body).toContain('# OpenGen');
     expect(body).toContain('## When to use OpenGen');
-    expect(body).toContain('25 endpoints across 6 tags');
+    expect(body).toContain('30 endpoints across 7 tags');
     expect(body).toContain('https://opengen.dev/mcp/readonly');
     expect(body).toContain('https://opengen.dev/mcp');
     expect(body).toContain('https://opengen.dev/llms.txt');

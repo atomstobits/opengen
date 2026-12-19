@@ -14,6 +14,10 @@ export interface WorkerLoopConfiguration {
 
 export type WorkerTurnEngine = Pick<Engine, 'workOnce' | 'events'> & {
   notificationEmail?: { workOnce(): Promise<unknown> };
+  mediaTasks?: {
+    isConfigured?(): boolean;
+    workOnce(signal?: AbortSignal): Promise<boolean>;
+  };
 };
 
 export interface WorkerLoopOptions {
@@ -102,6 +106,7 @@ export async function workServerOnce(
   await engine.events.workOnce();
   await engine.events.scanAlerts();
   await engine.notificationEmail?.workOnce();
+  await engine.mediaTasks?.workOnce();
   await billing?.workOnce();
 }
 
@@ -178,8 +183,25 @@ export async function runWorkerLoop(
     }
   };
 
+  const mediaTaskLane = async () => {
+    while (!signal.aborted) {
+      let worked = false;
+      try {
+        worked = Boolean(await engine.mediaTasks?.workOnce(signal));
+      } catch (error) {
+        onError?.(error);
+        await sleepAbortable(idleDelayMs, signal);
+        continue;
+      }
+      if (!worked) {
+        await sleepAbortable(idleDelayMs, signal);
+      }
+    }
+  };
+
   await Promise.all([
     ...Array.from({ length: concurrency }, () => generationLane()),
+    ...(engine.mediaTasks?.isConfigured?.() ? [mediaTaskLane()] : []),
     maintenanceLane(),
   ]);
 }

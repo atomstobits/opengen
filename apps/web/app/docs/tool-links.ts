@@ -18,6 +18,11 @@ export const apiTools: Readonly<Record<string, string>> = {
   'assets.complete': 'upload_asset',
   'assets.get': 'assets_list',
   'assets.delete': 'delete_asset',
+  'media.inspect': 'inspect_video',
+  'media.prepareClip': 'prepare_video_clip',
+  'media.render': 'render_composition',
+  'media.diff': 'diff_video',
+  'media.getTask': 'media_task_get',
   'analytics.get': 'analytics',
   'balance.get': 'balance',
 };

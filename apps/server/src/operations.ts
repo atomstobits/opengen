@@ -7,6 +7,12 @@ import {
   governancePolicyArchiveSchema,
 } from './governance.js';
 import { assetCreateSchema, assetGetQuerySchema, assetKeySchema } from './owned-assets.js';
+import {
+  mediaDiffSchema,
+  mediaInspectSchema,
+  mediaPrepareClipSchema,
+  mediaRenderSchema,
+} from './media-tasks.js';
 import { z } from 'zod';
 import {
   MAX_PRICING_ESTIMATE_BATCH,
@@ -94,6 +100,14 @@ const coreCallOptions = [
     input: generationSchema,
     idempotencyKey: z.string().min(1).max(200),
   }),
+  paid('media.inspect', mediaInspectSchema),
+  paid('media.prepareClip', mediaPrepareClipSchema),
+  paid('media.render', mediaRenderSchema),
+  paid('media.diff', mediaDiffSchema),
+  body(
+    'media.getTask',
+    z.object({ id: keyId, waitMs: z.number().int().min(0).max(25_000).optional() }).strict(),
+  ),
   body('catalog.list', empty),
   body('doctor.get', empty),
   body('collections.list', empty),
@@ -338,6 +352,10 @@ export const publicOperationIds = new Set<string>([
 ]);
 export const idempotentOperationIds = new Set<string>([
   'media.generate',
+  'media.inspect',
+  'media.prepareClip',
+  'media.render',
+  'media.diff',
   'comparisons.create',
   'assets.create',
 ]);

@@ -356,7 +356,7 @@ describe('MCP typed tools reuse native handlers', () => {
     expect(funding.statusCode).toBe(403);
     expect(writes).not.toContain('operator-credit');
   });
-  it('exposes 16 explicit propertyNames-free MCP tool schemas, drops generic call/call_read, and enriches balance metadata', async () => {
+  it('exposes 21 explicit propertyNames-free MCP tool schemas, drops generic call/call_read, and enriches balance metadata', async () => {
     const { app } = await appFixture();
     const client = await mcp(app, 'fixture-customer');
     try {
@@ -366,15 +366,20 @@ describe('MCP typed tools reuse native handlers', () => {
         'assets_list',
         'balance',
         'delete_asset',
+        'diff_video',
         'estimate_cost',
         'find_models',
         'generate',
         'get_model',
+        'inspect_video',
         'job_cancel',
         'job_get',
         'job_preview',
         'jobs_list',
+        'media_task_get',
+        'prepare_video_clip',
         'purge_job_outputs',
+        'render_composition',
         'search_docs',
         'upload_asset',
         'upload_attachment',

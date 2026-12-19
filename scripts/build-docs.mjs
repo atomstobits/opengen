@@ -541,6 +541,9 @@ function isValidInternalRoute(rawHref, scannedDocPaths, metadata) {
     }
   }
 
+  // Allow published agent skill routes (/skills/<slug>/SKILL.md)
+  if (/^\/skills\/[a-z0-9-]+\/SKILL\.md$/.test(target)) return true;
+
   // Allow documented public API paths (including template placeholders like /v1/models/{provider}/{model})
   if (target.startsWith('/v1/')) return true;
 

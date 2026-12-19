@@ -811,7 +811,7 @@ export function buildModelConnectGuideFromPages(
       path: '/docs/api',
       markdownPath: '/docs/api.md',
       kind: 'api',
-      description: 'All 25 public REST endpoints backed by /openapi.json',
+      description: 'All 30 public REST endpoints backed by /openapi.json',
     },
     {
       label: 'All Documentation',

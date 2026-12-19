@@ -37,6 +37,11 @@ export const publicDeveloperOperationIds = new Set<string>([
   'pricing.estimate',
   'pricing.estimateBatch',
   'media.generate',
+  'media.inspect',
+  'media.prepareClip',
+  'media.render',
+  'media.diff',
+  'media.getTask',
   'jobs.list',
   'jobs.lookup',
   'jobs.get',
@@ -64,6 +69,7 @@ function publicDeveloperTag(id: string): string {
   if (id === 'pricing.list' || id === 'pricing.estimate' || id === 'pricing.estimateBatch')
     return 'pricing';
   if (id === 'media.generate' || id.startsWith('jobs.')) return 'generations';
+  if (id.startsWith('media.')) return 'media';
   if (id.startsWith('assets.')) return 'assets';
   if (id === 'balance.get' || id === 'analytics.get') return 'account';
   return id.split('.')[0]!;
@@ -94,6 +100,12 @@ const operationSummaries: Record<string, string> = {
   'pricing.estimateBatch':
     'Estimate aggregate cost and route eligibility for 1–20 requests without spending',
   'media.generate': 'Submit one generation',
+  'media.inspect': 'Inspect a private video for shots, contact sheet, beats, and transcript',
+  'media.prepareClip': 'Trim, extract frame/audio, normalize audio, or cut out background',
+  'media.render': 'Assemble and composite clips, audio, and HTML/CSS/SVG overlays into MP4',
+  'media.diff': 'Compare a candidate video against a reference video with SSIM/PSNR and diff sheet',
+  'media.getTask':
+    'Read or wait for a private media utility task and refresh output download links',
   'comparisons.list': 'List recent private admitted comparisons',
   'comparisons.create': 'Submit a private two-model image comparison',
   'comparisons.lookup': 'Recover a private comparison by its idempotency key',
@@ -584,6 +596,12 @@ function responseSchema(id: string): Schema {
     ].includes(id)
   )
     return ref('Job');
+  if (
+    ['media.inspect', 'media.prepareClip', 'media.render', 'media.diff', 'media.getTask'].includes(
+      id,
+    )
+  )
+    return ref('MediaTask');
   if (id === 'doctor.get') return ref('DoctorReport');
   if (id === 'jobs.list') return array(ref('Job'));
   if (id === 'metrics.list') return envelope(routeMetrics);
@@ -647,6 +665,8 @@ const OPENAPI_TAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   generations:
     'Idempotent media generation admission, status polling, SSE events, cancellation, and output purging.',
   assets: 'Workspace-private input media uploads, imports, reuse, listing, and deletion.',
+  media:
+    'Server-side video inspection, clip/audio preparation, headless timeline/HTML composition rendering, and diff verification.',
   webhooks: 'Public Ed25519 JWKS verification keys for per-request generation webhooks.',
   account: 'Workspace balance, usage analytics, and gateway liveness.',
   session: 'Browser session cookie transport and workspace selection.',
@@ -731,7 +751,13 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
       summary: operationSummaries[id],
       successCode: ['keys.create', 'policies.create', 'workspaces.create'].includes(id)
         ? '201'
-        : id === 'media.generate'
+        : [
+              'media.generate',
+              'media.inspect',
+              'media.prepareClip',
+              'media.render',
+              'media.diff',
+            ].includes(id)
           ? '202'
           : '200',
       response: responseSchema(id),
@@ -851,14 +877,22 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
     } else if (idempotentOperationIds.has(id)) {
       parameters.push({ $ref: '#/components/parameters/IdempotencyKey' });
     }
-    if (id === 'media.generate') {
+    if (
+      [
+        'media.generate',
+        'media.inspect',
+        'media.prepareClip',
+        'media.render',
+        'media.diff',
+      ].includes(id)
+    ) {
       parameters.push({
         name: 'Prefer',
         in: 'header',
         required: false,
         schema: { type: 'string', example: 'wait=20' },
         description:
-          'Optional RFC 7240 Prefer: wait[=N] header (clamped to 0–25s). When the job finishes with available delivery inside the wait window, returns HTTP 200 with the completed job; otherwise returns HTTP 202 with Location to poll.',
+          'Optional RFC 7240 Prefer: wait[=N] header (clamped to 0–25s). When the task finishes inside the wait window, returns HTTP 200 with the completed result; otherwise returns HTTP 202 with Location to poll.',
       });
     }
     const operatorOnly = operatorOperationIds.has(id);
@@ -892,6 +926,26 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
           'Preference-Applied': { schema: string },
         },
         content: { 'application/json': { schema: responseSchema(id) } },
+      };
+    }
+    if (['media.inspect', 'media.prepareClip', 'media.render', 'media.diff'].includes(id)) {
+      responses['202'] = {
+        description: 'Media task accepted. Poll GET /v1/media/tasks/{id} until terminal.',
+        headers: {
+          ...v1ResponseHeaders,
+          Location: { schema: string },
+          'Preference-Applied': { schema: string },
+        },
+        content: { 'application/json': { schema: ref('MediaTask') } },
+      };
+      responses['200'] = {
+        description: 'Media task completed within the requested Prefer: wait window.',
+        headers: {
+          ...v1ResponseHeaders,
+          Location: { schema: string },
+          'Preference-Applied': { schema: string },
+        },
+        content: { 'application/json': { schema: ref('MediaTask') } },
       };
     }
     if (id === 'jobs.list') {
@@ -1739,6 +1793,68 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
             'knownRecommendedMaxCostMicros',
             'unknownEstimateCount',
             'unknownRecommendedMaxCount',
+          ],
+        ),
+        MediaTaskOutputAsset: object(
+          {
+            kind: { enum: ['video', 'image', 'audio', 'contact-sheet', 'diff-sheet'] },
+            label: string,
+            mediaType: string,
+            byteLength: { ...integer, minimum: 1 },
+            sha256: string,
+            width: { ...integer, minimum: 1 },
+            height: { ...integer, minimum: 1 },
+            durationSeconds: { type: 'number', minimum: 0 },
+            assetKey: string,
+            url: { type: 'string', format: 'uri' },
+            downloadUrl: { type: 'string', format: 'uri' },
+            expiresAt: { type: 'string', format: 'date-time' },
+          },
+          ['kind', 'mediaType', 'byteLength', 'sha256', 'url', 'expiresAt'],
+        ),
+        MediaTask: object(
+          {
+            id: { type: 'string', format: 'uuid' },
+            workspaceId: string,
+            kind: { enum: ['inspect', 'prepare-clip', 'render', 'diff'] },
+            status: { enum: ['queued', 'running', 'succeeded', 'failed', 'cancelled'] },
+            idempotencyKey: string,
+            createdAt: { type: 'string', format: 'date-time' },
+            updatedAt: { type: 'string', format: 'date-time' },
+            completedAt: { type: ['string', 'null'], format: 'date-time' },
+            result: { type: ['object', 'null'] },
+            outputs: array(ref('MediaTaskOutputAsset')),
+            error: {
+              oneOf: [
+                { type: 'null' },
+                object({
+                  code: string,
+                  message: string,
+                  retryable: { type: 'boolean' },
+                }),
+              ],
+            },
+            telemetry: object({
+              wallMs: { type: ['integer', 'null'], minimum: 0 },
+              outputSeconds: { type: ['number', 'null'], minimum: 0 },
+              mode: { type: ['string', 'null'] },
+              upstreamCostMicros: nullableMoney,
+              billingMode: { const: 'included-utility' },
+            }),
+          },
+          [
+            'id',
+            'workspaceId',
+            'kind',
+            'status',
+            'idempotencyKey',
+            'createdAt',
+            'updatedAt',
+            'completedAt',
+            'result',
+            'outputs',
+            'error',
+            'telemetry',
           ],
         ),
         ...mergeExtensionOpenApiSchemas(extensions),

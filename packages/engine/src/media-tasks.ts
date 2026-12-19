@@ -1,0 +1,1104 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { Pool } from 'pg';
+import {
+  DEFAULT_MEDIA_TASK_DAILY_QUOTA,
+  DEFAULT_MEDIA_TASK_MAX_ACTIVE,
+  MAX_COMPOSITION_HTML_BYTES,
+  MAX_INSPECT_DURATION_SECONDS,
+  MAX_MEDIA_AUDIO_TRACKS,
+  MAX_MEDIA_OVERLAYS,
+  MAX_MEDIA_RENDER_CLIPS,
+  MAX_RENDER_DURATION_SECONDS,
+  type DiffVideoRequest,
+  type InspectVideoRequest,
+  type MediaAssetRef,
+  type MediaTask,
+  type MediaTaskError,
+  type MediaTaskInput,
+  type MediaTaskKind,
+  type MediaTaskOutputAsset,
+  type MediaTaskResult,
+  type MediaTaskStatus,
+  type PrepareVideoClipRequest,
+  type RenderCompositionRequest,
+} from '@media-router/contracts';
+import { createMediaCapabilityToken, resolveMediaCapabilityOrigin } from './media-capability.js';
+import {
+  MediaRunnerError,
+  type MediaRunner,
+  type MediaRunnerResolvedAsset,
+} from './media-runner.js';
+import type { OwnedAssetService } from './owned-assets.js';
+import type { OwnedOutputAccess } from './owned-output-access.js';
+import type { AssetStore } from './storage.js';
+import { detectInputMediaType } from './input-media.js';
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DEFAULT_LEASE_MS = 360_000;
+const CAPABILITY_TTL_SECONDS = 3600;
+
+interface StoredMediaOutputRecord {
+  kind: MediaTaskOutputAsset['kind'];
+  label?: string;
+  storageKey: string;
+  assetKey?: string;
+  mediaType: string;
+  byteLength: number;
+  sha256: string;
+  width?: number;
+  height?: number;
+  durationSeconds?: number;
+}
+
+interface MediaTaskRow {
+  id: string;
+  workspace_id: string;
+  idempotency_key: string;
+  request_hash: string;
+  kind: MediaTaskKind;
+  status: MediaTaskStatus;
+  input: MediaTaskInput;
+  result: MediaTaskResult | null;
+  outputs: StoredMediaOutputRecord[] | null;
+  error: MediaTaskError | null;
+  wall_ms: number | null;
+  output_seconds: number | null;
+  mode: string | null;
+  upstream_cost_micros: string | number | null;
+  lease_owner: string | null;
+  lease_until: Date | null;
+  attempt_count: number;
+  created_at: Date;
+  updated_at: Date;
+  completed_at: Date | null;
+}
+
+export class MediaTaskErrorResponse extends Error {
+  constructor(
+    public readonly code: string,
+    message: string,
+    public readonly statusCode = 400,
+  ) {
+    super(message);
+    this.name = 'MediaTaskErrorResponse';
+  }
+}
+
+export interface MediaTaskServiceOptions {
+  pool: Pick<Pool, 'query'>;
+  storage?: AssetStore;
+  ownedAssets?: OwnedAssetService;
+  ownedOutputAccess?: OwnedOutputAccess;
+  runner?: MediaRunner;
+  /** True when the server/deployment is wired to execute media tasks (even if runner runs on worker). */
+  runnerConfigured?: boolean;
+  publicUrl?: string;
+  mediaSigningSecret?: string;
+  /** Option A v1 guardrail: require a funded workspace (balance > 0 or prior top-up/activity) for free utility compute. */
+  requireFundedWorkspace?: boolean;
+  maxActivePerWorkspace?: number;
+  maxDailyPerWorkspace?: number;
+  leaseMs?: number;
+  workerId?: string;
+}
+
+function stableHash(value: unknown): string {
+  const canonical = JSON.stringify(value, (_key, item: unknown) =>
+    item && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(
+          Object.keys(item as Record<string, unknown>)
+            .sort()
+            .map((k) => [k, (item as Record<string, unknown>)[k]]),
+        )
+      : item,
+  );
+  return createHash('sha256').update(canonical).digest('hex');
+}
+
+function validateIdempotencyKey(key: string): string {
+  if (
+    typeof key !== 'string' ||
+    key.length < 1 ||
+    key.length > 200 ||
+    /[\u0000-\u001f\u007f]/.test(key)
+  ) {
+    throw new MediaTaskErrorResponse(
+      'idempotency_required',
+      'Provide an Idempotency-Key header of 1–200 printable characters.',
+      400,
+    );
+  }
+  return key;
+}
+
+function validateAssetRef(ref: unknown, label: string): MediaAssetRef {
+  if (!ref || typeof ref !== 'object' || Array.isArray(ref)) {
+    throw new MediaTaskErrorResponse(
+      'invalid_input',
+      `${label} must be an owned asset reference.`,
+      400,
+    );
+  }
+  const obj = ref as Record<string, unknown>;
+  if ('assetKey' in obj && typeof obj.assetKey === 'string' && obj.assetKey.trim()) {
+    if ('jobId' in obj) {
+      throw new MediaTaskErrorResponse(
+        'invalid_input',
+        `${label} cannot specify both assetKey and jobId.`,
+        400,
+      );
+    }
+    return { assetKey: obj.assetKey.trim() };
+  }
+  if ('jobId' in obj && typeof obj.jobId === 'string' && UUID_PATTERN.test(obj.jobId)) {
+    const outputIndex = obj.outputIndex ?? 0;
+    if (
+      !Number.isInteger(outputIndex) ||
+      (outputIndex as number) < 0 ||
+      (outputIndex as number) > 63
+    ) {
+      throw new MediaTaskErrorResponse('invalid_input', `${label}.outputIndex must be 0–63.`, 400);
+    }
+    return { jobId: obj.jobId, outputIndex: outputIndex as number };
+  }
+  throw new MediaTaskErrorResponse(
+    'invalid_input',
+    `${label} must provide either { assetKey } or { jobId, outputIndex? } referencing a workspace-owned asset.`,
+    400,
+  );
+}
+
+/**
+ * Validate composition HTML strictly against external network loads and disallowed GSAP imports.
+ * The media runner enforces Chromium `noNetwork: true` at runtime as defense-in-depth.
+ */
+export function assertSafeCompositionHtml(html: string): void {
+  if (typeof html !== 'string' || !html.trim()) {
+    throw new MediaTaskErrorResponse(
+      'invalid_composition_html',
+      'compositionHtml must be a non-empty HTML document when mode is "composition".',
+      400,
+    );
+  }
+  if (Buffer.byteLength(html, 'utf8') > MAX_COMPOSITION_HTML_BYTES) {
+    throw new MediaTaskErrorResponse(
+      'composition_html_too_large',
+      `compositionHtml exceeds the ${MAX_COMPOSITION_HTML_BYTES} byte limit.`,
+      400,
+    );
+  }
+  if (/\b(?:gsap|ScrollTrigger|MotionPathPlugin|SplitText)\b/i.test(html)) {
+    throw new MediaTaskErrorResponse(
+      'disallowed_composition_library',
+      'GSAP is not permitted in server-side compositions. Use pure CSS Animations, Web Animations API (WAAPI), or SVG.',
+      400,
+    );
+  }
+  // Reject external script/stylesheet/iframe/object references (only relative ./assets/... or inline allowed).
+  if (
+    /<(?:script|link|iframe|object|embed)\b[^>]*\b(?:src|href)\s*=\s*['"]?\s*(?:https?:|\/\/)/i.test(
+      html,
+    )
+  ) {
+    throw new MediaTaskErrorResponse(
+      'external_network_disallowed',
+      'compositionHtml cannot load external scripts, stylesheets, or embeds. Reference local ./assets/<id>.<ext> files only.',
+      400,
+    );
+  }
+}
+
+export function validateMediaTaskInput(kind: MediaTaskKind, input: unknown): MediaTaskInput {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new MediaTaskErrorResponse('invalid_input', 'Request body must be a JSON object.', 400);
+  }
+  const body = input as Record<string, unknown>;
+  if (kind === 'inspect') {
+    const asset = validateAssetRef(body.asset, 'asset');
+    const maxFrames = body.maxFrames ?? 12;
+    const maxDurationSeconds = body.maxDurationSeconds ?? MAX_INSPECT_DURATION_SECONDS;
+    if (!Number.isInteger(maxFrames) || (maxFrames as number) < 1 || (maxFrames as number) > 24) {
+      throw new MediaTaskErrorResponse(
+        'invalid_input',
+        'maxFrames must be an integer between 1 and 24.',
+        400,
+      );
+    }
+    if (
+      typeof maxDurationSeconds !== 'number' ||
+      !Number.isFinite(maxDurationSeconds) ||
+      maxDurationSeconds < 1 ||
+      maxDurationSeconds > MAX_INSPECT_DURATION_SECONDS
+    ) {
+      throw new MediaTaskErrorResponse(
+        'invalid_input',
+        `maxDurationSeconds must be between 1 and ${MAX_INSPECT_DURATION_SECONDS}.`,
+        400,
+      );
+    }
+    return {
+      asset,
+      includeTranscript: body.includeTranscript !== false,
+      includeBeats: body.includeBeats !== false,
+      includeContactSheet: body.includeContactSheet !== false,
+      maxFrames: maxFrames as number,
+      maxDurationSeconds,
+    } satisfies InspectVideoRequest;
+  }
+
+  if (kind === 'prepare-clip') {
+    const asset = validateAssetRef(body.asset, 'asset');
+    const operation = body.operation;
+    if (
+      operation !== 'trim' &&
+      operation !== 'extract-frame' &&
+      operation !== 'extract-audio' &&
+      operation !== 'remove-background' &&
+      operation !== 'normalize-audio'
+    ) {
+      throw new MediaTaskErrorResponse(
+        'invalid_input',
+        'operation must be trim, extract-frame, extract-audio, remove-background, or normalize-audio.',
+        400,
+      );
+    }
+    if (operation === 'trim') {
+      const start = body.startSeconds ?? 0;
+      const end = body.endSeconds;
+      if (typeof start !== 'number' || !Number.isFinite(start) || start < 0) {
+        throw new MediaTaskErrorResponse(
+          'invalid_input',
+          'startSeconds must be a non-negative number.',
+          400,
+        );
+      }
+      if (
+        typeof end !== 'number' ||
+        !Number.isFinite(end) ||
+        end <= start ||
+        end - start > MAX_RENDER_DURATION_SECONDS
+      ) {
+        throw new MediaTaskErrorResponse(
+          'invalid_input',
+          `endSeconds must be greater than startSeconds and span at most ${MAX_RENDER_DURATION_SECONDS} seconds.`,
+          400,
+        );
+      }
+    }
+    if (operation === 'extract-frame') {
+      const ts = body.timestampSeconds ?? 0;
+      if (typeof ts !== 'number' || !Number.isFinite(ts) || ts < 0) {
+        throw new MediaTaskErrorResponse('invalid_input', 'timestampSeconds must be >= 0.', 400);
+      }
+    }
+    return {
+      asset,
+      operation,
+      ...(typeof body.startSeconds === 'number' ? { startSeconds: body.startSeconds } : {}),
+      ...(typeof body.endSeconds === 'number' ? { endSeconds: body.endSeconds } : {}),
+      ...(typeof body.timestampSeconds === 'number'
+        ? { timestampSeconds: body.timestampSeconds }
+        : {}),
+      ...(typeof body.outputFormat === 'string'
+        ? { outputFormat: body.outputFormat as PrepareVideoClipRequest['outputFormat'] }
+        : {}),
+      registerAsAsset: body.registerAsAsset !== false,
+    } satisfies PrepareVideoClipRequest;
+  }
+
+  if (kind === 'render') {
+    const mode = body.mode;
+    if (mode !== 'timeline' && mode !== 'composition') {
+      throw new MediaTaskErrorResponse(
+        'invalid_input',
+        'mode must be "timeline" or "composition".',
+        400,
+      );
+    }
+    const width = body.width;
+    const height = body.height;
+    const fps = body.fps ?? 30;
+    const durationSeconds = body.durationSeconds;
+    if (
+      !Number.isInteger(width) ||
+      !Number.isInteger(height) ||
+      (width as number) < 256 ||
+      (width as number) > 3840 ||
+      (height as number) < 256 ||
+      (height as number) > 3840 ||
+      (width as number) % 2 !== 0 ||
+      (height as number) % 2 !== 0
+    ) {
+      throw new MediaTaskErrorResponse(
+        'invalid_input',
+        'width and height must be even integers between 256 and 3840.',
+        400,
+      );
+    }
+    if (!Number.isInteger(fps) || (fps as number) < 12 || (fps as number) > 60) {
+      throw new MediaTaskErrorResponse(
+        'invalid_input',
+        'fps must be an integer between 12 and 60.',
+        400,
+      );
+    }
+    if (
+      typeof durationSeconds !== 'number' ||
+      !Number.isFinite(durationSeconds) ||
+      durationSeconds < 0.5 ||
+      durationSeconds > MAX_RENDER_DURATION_SECONDS
+    ) {
+      throw new MediaTaskErrorResponse(
+        'invalid_input',
+        `durationSeconds must be between 0.5 and ${MAX_RENDER_DURATION_SECONDS}.`,
+        400,
+      );
+    }
+    if (!Array.isArray(body.clips) || body.clips.length > MAX_MEDIA_RENDER_CLIPS) {
+      throw new MediaTaskErrorResponse(
+        'invalid_input',
+        `clips must be an array of up to ${MAX_MEDIA_RENDER_CLIPS} entries.`,
+        400,
+      );
+    }
+    if (mode === 'timeline' && body.clips.length < 1) {
+      throw new MediaTaskErrorResponse(
+        'invalid_input',
+        'mode "timeline" requires at least 1 clip.',
+        400,
+      );
+    }
+    const seenIds = new Set<string>();
+    const clips = body.clips.map((raw, idx) => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new MediaTaskErrorResponse('invalid_input', `clips[${idx}] must be an object.`, 400);
+      }
+      const c = raw as Record<string, unknown>;
+      const id = typeof c.id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(c.id) ? c.id : null;
+      if (!id || seenIds.has(id)) {
+        throw new MediaTaskErrorResponse(
+          'invalid_input',
+          `clips[${idx}].id must be a unique 1–64 character slug ([a-zA-Z0-9_-]).`,
+          400,
+        );
+      }
+      seenIds.add(id);
+      return {
+        id,
+        asset: validateAssetRef(c.asset, `clips[${idx}].asset`),
+        ...(typeof c.startSeconds === 'number' ? { startSeconds: c.startSeconds } : {}),
+        ...(typeof c.trimStartSeconds === 'number' ? { trimStartSeconds: c.trimStartSeconds } : {}),
+        ...(typeof c.trimEndSeconds === 'number' ? { trimEndSeconds: c.trimEndSeconds } : {}),
+        ...(typeof c.durationSeconds === 'number' ? { durationSeconds: c.durationSeconds } : {}),
+        ...(typeof c.volume === 'number' ? { volume: c.volume } : {}),
+        ...(c.fit === 'cover' || c.fit === 'contain' ? { fit: c.fit as 'cover' | 'contain' } : {}),
+      };
+    });
+    const audioTracksRaw = body.audioTracks ?? [];
+    if (!Array.isArray(audioTracksRaw) || audioTracksRaw.length > MAX_MEDIA_AUDIO_TRACKS) {
+      throw new MediaTaskErrorResponse(
+        'invalid_input',
+        `audioTracks accepts at most ${MAX_MEDIA_AUDIO_TRACKS} entries.`,
+        400,
+      );
+    }
+    const audioTracks = audioTracksRaw.map((raw, idx) => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new MediaTaskErrorResponse(
+          'invalid_input',
+          `audioTracks[${idx}] must be an object.`,
+          400,
+        );
+      }
+      const t = raw as Record<string, unknown>;
+      const id = typeof t.id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(t.id) ? t.id : null;
+      if (!id || seenIds.has(id)) {
+        throw new MediaTaskErrorResponse(
+          'invalid_input',
+          `audioTracks[${idx}].id must be a unique 1–64 character slug.`,
+          400,
+        );
+      }
+      seenIds.add(id);
+      return {
+        id,
+        asset: validateAssetRef(t.asset, `audioTracks[${idx}].asset`),
+        ...(typeof t.startSeconds === 'number' ? { startSeconds: t.startSeconds } : {}),
+        ...(typeof t.trimStartSeconds === 'number' ? { trimStartSeconds: t.trimStartSeconds } : {}),
+        ...(typeof t.trimEndSeconds === 'number' ? { trimEndSeconds: t.trimEndSeconds } : {}),
+        ...(typeof t.volume === 'number' ? { volume: t.volume } : {}),
+        ...(typeof t.loop === 'boolean' ? { loop: t.loop } : {}),
+      };
+    });
+    const overlaysRaw = body.overlays ?? [];
+    if (!Array.isArray(overlaysRaw) || overlaysRaw.length > MAX_MEDIA_OVERLAYS) {
+      throw new MediaTaskErrorResponse(
+        'invalid_input',
+        `overlays accepts at most ${MAX_MEDIA_OVERLAYS} entries.`,
+        400,
+      );
+    }
+    const overlays = overlaysRaw.map((raw, idx) => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new MediaTaskErrorResponse(
+          'invalid_input',
+          `overlays[${idx}] must be an object.`,
+          400,
+        );
+      }
+      const o = raw as Record<string, unknown>;
+      let style: Record<string, string | number> | undefined;
+      if (o.style !== undefined) {
+        if (!o.style || typeof o.style !== 'object' || Array.isArray(o.style)) {
+          throw new MediaTaskErrorResponse(
+            'invalid_input',
+            `overlays[${idx}].style must be a flat object of string/number CSS values.`,
+            400,
+          );
+        }
+        const entries = Object.entries(o.style as Record<string, unknown>);
+        if (entries.length > 32) {
+          throw new MediaTaskErrorResponse(
+            'invalid_input',
+            `overlays[${idx}].style accepts at most 32 properties.`,
+            400,
+          );
+        }
+        style = {};
+        for (const [key, val] of entries) {
+          if (key.length < 1 || key.length > 64) {
+            throw new MediaTaskErrorResponse(
+              'invalid_input',
+              `overlays[${idx}].style key is invalid.`,
+              400,
+            );
+          }
+          if (
+            (typeof val !== 'string' || val.length > 256) &&
+            (typeof val !== 'number' || !Number.isFinite(val))
+          ) {
+            throw new MediaTaskErrorResponse(
+              'invalid_input',
+              `overlays[${idx}].style.${key} must be a short string or finite number.`,
+              400,
+            );
+          }
+          style[key] = val;
+        }
+      }
+      return {
+        ...(o as unknown as NonNullable<RenderCompositionRequest['overlays']>[number]),
+        ...(style ? { style } : {}),
+      };
+    });
+    if (mode === 'composition') {
+      assertSafeCompositionHtml(body.compositionHtml as string);
+    }
+    return {
+      mode,
+      width: width as number,
+      height: height as number,
+      fps: fps as number,
+      durationSeconds,
+      clips,
+      ...(audioTracks.length ? { audioTracks } : {}),
+      ...(overlays.length ? { overlays } : {}),
+      ...(typeof body.compositionHtml === 'string'
+        ? { compositionHtml: body.compositionHtml }
+        : {}),
+      registerAsAsset: body.registerAsAsset !== false,
+    } satisfies RenderCompositionRequest;
+  }
+
+  // kind === 'diff'
+  const referenceAsset = validateAssetRef(body.referenceAsset, 'referenceAsset');
+  const candidateAsset = validateAssetRef(body.candidateAsset, 'candidateAsset');
+  const maxFrames = body.maxFrames ?? 8;
+  if (!Number.isInteger(maxFrames) || (maxFrames as number) < 2 || (maxFrames as number) > 16) {
+    throw new MediaTaskErrorResponse(
+      'invalid_input',
+      'maxFrames must be an integer between 2 and 16.',
+      400,
+    );
+  }
+  return {
+    referenceAsset,
+    candidateAsset,
+    maxFrames: maxFrames as number,
+  } satisfies DiffVideoRequest;
+}
+
+/**
+ * Durable workspace-private media utility service backing `/v1/media/*` and MCP media tools.
+ * Enforces Option A funded-workspace & quota guardrails while persisting Option B-ready telemetry.
+ */
+export class MediaTaskService {
+  private readonly pool: Pick<Pool, 'query'>;
+  private readonly storage?: AssetStore;
+  private readonly ownedAssets?: OwnedAssetService;
+  private readonly ownedOutputAccess?: OwnedOutputAccess;
+  private readonly runner?: MediaRunner;
+  private readonly runnerConfigured: boolean;
+  private readonly mediaOrigin?: string;
+  private readonly mediaSigningSecret?: string;
+  private readonly requireFundedWorkspace: boolean;
+  private readonly maxActivePerWorkspace: number;
+  private readonly maxDailyPerWorkspace: number;
+  private readonly leaseMs: number;
+  private readonly workerId: string;
+
+  constructor(options: MediaTaskServiceOptions) {
+    this.pool = options.pool;
+    this.storage = options.storage;
+    this.ownedAssets = options.ownedAssets;
+    this.ownedOutputAccess = options.ownedOutputAccess;
+    this.runner = options.runner;
+    this.runnerConfigured = options.runnerConfigured ?? Boolean(options.runner);
+    this.mediaOrigin = resolveMediaCapabilityOrigin(options.publicUrl);
+    this.mediaSigningSecret = options.mediaSigningSecret;
+    this.requireFundedWorkspace = options.requireFundedWorkspace ?? false;
+    this.maxActivePerWorkspace = options.maxActivePerWorkspace ?? DEFAULT_MEDIA_TASK_MAX_ACTIVE;
+    this.maxDailyPerWorkspace = options.maxDailyPerWorkspace ?? DEFAULT_MEDIA_TASK_DAILY_QUOTA;
+    this.leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
+    this.workerId = options.workerId ?? `worker-${randomUUID().slice(0, 8)}`;
+  }
+
+  isConfigured(): boolean {
+    return this.runnerConfigured && Boolean(this.storage);
+  }
+
+  private async assertWorkspaceEligible(workspaceId: string): Promise<void> {
+    if (!this.isConfigured()) {
+      throw new MediaTaskErrorResponse(
+        'media_runner_not_configured',
+        'Server-side media processing is not configured on this gateway. Configure OPENGEN_MEDIA_RUNNER_URL and private object storage to enable /v1/media/* tasks.',
+        503,
+      );
+    }
+
+    if (this.requireFundedWorkspace) {
+      const ws = (
+        await this.pool.query<{
+          available_micros: string | number;
+          reserved_micros: string | number;
+        }>('SELECT available_micros, reserved_micros FROM mr_workspaces WHERE id=$1', [workspaceId])
+      ).rows[0];
+      const available = ws ? Number(ws.available_micros) : 0;
+      const reserved = ws ? Number(ws.reserved_micros) : 0;
+      if (available <= 0 && reserved <= 0) {
+        const priorCredit = await this.pool.query(
+          'SELECT 1 FROM mr_ledger WHERE workspace_id=$1 AND available_delta_micros > 0 LIMIT 1',
+          [workspaceId],
+        );
+        if (!priorCredit.rowCount) {
+          throw new MediaTaskErrorResponse(
+            'funded_workspace_required',
+            'Included media utility tasks (inspect_video, prepare_video_clip, render_composition, diff_video) require a funded workspace. Add credit or configure billing before running media processing.',
+            402,
+          );
+        }
+      }
+    }
+
+    const active = await this.pool.query<{ count: string | number }>(
+      "SELECT COUNT(*)::int AS count FROM mr_media_tasks WHERE workspace_id=$1 AND status IN ('queued','running')",
+      [workspaceId],
+    );
+    if (Number(active.rows[0]?.count ?? 0) >= this.maxActivePerWorkspace) {
+      throw new MediaTaskErrorResponse(
+        'media_concurrency_limit_exceeded',
+        `Workspace already has ${this.maxActivePerWorkspace} active media tasks. Wait for one to complete before submitting another.`,
+        429,
+      );
+    }
+
+    const daily = await this.pool.query<{ count: string | number }>(
+      "SELECT COUNT(*)::int AS count FROM mr_media_tasks WHERE workspace_id=$1 AND created_at >= now() - interval '24 hours'",
+      [workspaceId],
+    );
+    if (Number(daily.rows[0]?.count ?? 0) >= this.maxDailyPerWorkspace) {
+      throw new MediaTaskErrorResponse(
+        'media_daily_quota_exceeded',
+        `Workspace reached its included daily media utility limit (${this.maxDailyPerWorkspace} tasks / 24h).`,
+        429,
+      );
+    }
+  }
+
+  private async resolveSingleAssetRef(
+    workspaceId: string,
+    slotId: string,
+    ref: MediaAssetRef,
+  ): Promise<MediaRunnerResolvedAsset> {
+    if (!this.storage) {
+      throw new MediaTaskErrorResponse(
+        'storage_not_configured',
+        'Private object storage is required.',
+        503,
+      );
+    }
+    if ('assetKey' in ref) {
+      if (!this.ownedAssets) {
+        throw new MediaTaskErrorResponse(
+          'owned_assets_not_configured',
+          'Owned asset service is unavailable.',
+          503,
+        );
+      }
+      const asset = await this.ownedAssets.get(workspaceId, ref.assetKey);
+      if (asset.state !== 'ready' || !asset.mediaType || !asset.byteLength || !asset.sha256) {
+        throw new MediaTaskErrorResponse(
+          'asset_not_ready',
+          `Referenced asset ${ref.assetKey} is not in a ready state.`,
+          409,
+        );
+      }
+      const signed = await this.storage.sign(asset.assetKey, asset.mediaType, 900);
+      return {
+        id: slotId,
+        url: signed.url,
+        mediaType: asset.mediaType,
+        byteLength: asset.byteLength,
+        sha256: asset.sha256,
+      };
+    }
+
+    if (!this.ownedOutputAccess) {
+      throw new MediaTaskErrorResponse(
+        'owned_outputs_not_configured',
+        'Owned job output lookup is unavailable.',
+        503,
+      );
+    }
+    const job = await this.ownedOutputAccess.getOwnedOutputJob(workspaceId, ref.jobId);
+    const index = ref.outputIndex ?? 0;
+    const output = job?.outputs[index];
+    if (!job || !output) {
+      throw new MediaTaskErrorResponse(
+        'asset_not_found',
+        `Referenced generation output (${ref.jobId}[${index}]) was not found or is unavailable in this workspace.`,
+        404,
+      );
+    }
+    const signed = await this.storage.sign(output.storageKey, output.mediaType, 900);
+    return {
+      id: slotId,
+      url: signed.url,
+      mediaType: output.mediaType,
+      byteLength: output.byteLength ?? 0,
+      sha256: '',
+    };
+  }
+
+  private collectAssetSlots(
+    kind: MediaTaskKind,
+    input: MediaTaskInput,
+  ): Array<{ id: string; ref: MediaAssetRef }> {
+    if (kind === 'inspect') {
+      return [{ id: 'source', ref: (input as InspectVideoRequest).asset }];
+    }
+    if (kind === 'prepare-clip') {
+      return [{ id: 'source', ref: (input as PrepareVideoClipRequest).asset }];
+    }
+    if (kind === 'diff') {
+      const req = input as DiffVideoRequest;
+      return [
+        { id: 'reference', ref: req.referenceAsset },
+        { id: 'candidate', ref: req.candidateAsset },
+      ];
+    }
+    const req = input as RenderCompositionRequest;
+    const slots: Array<{ id: string; ref: MediaAssetRef }> = req.clips.map((clip) => ({
+      id: clip.id,
+      ref: clip.asset,
+    }));
+    for (const track of req.audioTracks ?? []) {
+      slots.push({ id: track.id, ref: track.asset });
+    }
+    return slots;
+  }
+
+  private async signOutputRecord(record: StoredMediaOutputRecord): Promise<MediaTaskOutputAsset> {
+    let url: string;
+    let downloadUrl: string | undefined;
+    let expiresAt: string;
+
+    if (this.mediaOrigin && this.mediaSigningSecret) {
+      try {
+        const cap = createMediaCapabilityToken({
+          key: record.storageKey,
+          mediaType: record.mediaType,
+          secret: this.mediaSigningSecret,
+          expiresInSeconds: CAPABILITY_TTL_SECONDS,
+        });
+        url = `${this.mediaOrigin}/media/${cap.token}`;
+        downloadUrl = `${url}/download`;
+        expiresAt = cap.expiresAt;
+      } catch {
+        if (!this.storage) {
+          throw new MediaTaskErrorResponse('storage_not_configured', 'Storage unavailable.', 503);
+        }
+        const signed = await this.storage.sign(
+          record.storageKey,
+          record.mediaType,
+          CAPABILITY_TTL_SECONDS,
+        );
+        url = signed.url;
+        expiresAt =
+          signed.expiresAt ?? new Date(Date.now() + CAPABILITY_TTL_SECONDS * 1000).toISOString();
+      }
+    } else if (this.storage) {
+      const signed = await this.storage.sign(
+        record.storageKey,
+        record.mediaType,
+        CAPABILITY_TTL_SECONDS,
+      );
+      url = signed.url;
+      expiresAt =
+        signed.expiresAt ?? new Date(Date.now() + CAPABILITY_TTL_SECONDS * 1000).toISOString();
+    } else {
+      throw new MediaTaskErrorResponse('storage_not_configured', 'Storage unavailable.', 503);
+    }
+
+    return {
+      kind: record.kind,
+      ...(record.label ? { label: record.label } : {}),
+      mediaType: record.mediaType,
+      byteLength: record.byteLength,
+      sha256: record.sha256,
+      ...(typeof record.width === 'number' ? { width: record.width } : {}),
+      ...(typeof record.height === 'number' ? { height: record.height } : {}),
+      ...(typeof record.durationSeconds === 'number'
+        ? { durationSeconds: record.durationSeconds }
+        : {}),
+      ...(record.assetKey ? { assetKey: record.assetKey } : {}),
+      url,
+      ...(downloadUrl ? { downloadUrl } : {}),
+      expiresAt,
+    };
+  }
+
+  private async projectTask(row: MediaTaskRow): Promise<MediaTask> {
+    const storedOutputs = Array.isArray(row.outputs) ? row.outputs : [];
+    const outputs = await Promise.all(storedOutputs.map((rec) => this.signOutputRecord(rec)));
+    return {
+      id: row.id,
+      workspaceId: row.workspace_id,
+      kind: row.kind,
+      status: row.status,
+      idempotencyKey: row.idempotency_key,
+      createdAt: new Date(row.created_at).toISOString(),
+      updatedAt: new Date(row.updated_at).toISOString(),
+      completedAt: row.completed_at ? new Date(row.completed_at).toISOString() : null,
+      result: row.result ?? null,
+      outputs,
+      error: row.error ?? null,
+      telemetry: {
+        wallMs: row.wall_ms ?? null,
+        outputSeconds: row.output_seconds ?? null,
+        mode: row.mode ?? null,
+        upstreamCostMicros:
+          row.upstream_cost_micros === null || row.upstream_cost_micros === undefined
+            ? null
+            : Number(row.upstream_cost_micros),
+        billingMode: 'included-utility',
+      },
+    };
+  }
+
+  /**
+   * Idempotently enqueue a workspace-private media utility task.
+   * Replaying the same `(workspaceId, idempotencyKey)` with matching input returns the existing task.
+   */
+  async submitTask(options: {
+    workspaceId: string;
+    idempotencyKey: string;
+    kind: MediaTaskKind;
+    input: unknown;
+  }): Promise<MediaTask> {
+    const idempotencyKey = validateIdempotencyKey(options.idempotencyKey);
+    const validatedInput = validateMediaTaskInput(options.kind, options.input);
+    const requestHash = stableHash({ kind: options.kind, input: validatedInput });
+
+    const existing = (
+      await this.pool.query<MediaTaskRow>(
+        'SELECT * FROM mr_media_tasks WHERE workspace_id=$1 AND idempotency_key=$2',
+        [options.workspaceId, idempotencyKey],
+      )
+    ).rows[0];
+    if (existing) {
+      if (existing.request_hash !== requestHash) {
+        throw new MediaTaskErrorResponse(
+          'idempotency_conflict',
+          'This Idempotency-Key already belongs to a different media task.',
+          409,
+        );
+      }
+      return this.projectTask(existing);
+    }
+
+    await this.assertWorkspaceEligible(options.workspaceId);
+
+    // Pre-verify all referenced assets belong to this workspace and are ready before enqueueing.
+    const slots = this.collectAssetSlots(options.kind, validatedInput);
+    for (const slot of slots) {
+      await this.resolveSingleAssetRef(options.workspaceId, slot.id, slot.ref);
+    }
+
+    const id = randomUUID();
+    const mode =
+      options.kind === 'render'
+        ? (validatedInput as RenderCompositionRequest).mode
+        : options.kind === 'prepare-clip'
+          ? (validatedInput as PrepareVideoClipRequest).operation
+          : options.kind;
+
+    const inserted = await this.pool.query<MediaTaskRow>(
+      `INSERT INTO mr_media_tasks(id,workspace_id,idempotency_key,request_hash,kind,status,input,mode)
+       VALUES($1,$2,$3,$4,$5,'queued',$6,$7)
+       ON CONFLICT(workspace_id,idempotency_key) DO NOTHING
+       RETURNING *`,
+      [
+        id,
+        options.workspaceId,
+        idempotencyKey,
+        requestHash,
+        options.kind,
+        JSON.stringify(validatedInput),
+        mode,
+      ],
+    );
+    if (inserted.rows[0]) {
+      return this.projectTask(inserted.rows[0]);
+    }
+    const raced = (
+      await this.pool.query<MediaTaskRow>(
+        'SELECT * FROM mr_media_tasks WHERE workspace_id=$1 AND idempotency_key=$2',
+        [options.workspaceId, idempotencyKey],
+      )
+    ).rows[0]!;
+    if (raced.request_hash !== requestHash) {
+      throw new MediaTaskErrorResponse(
+        'idempotency_conflict',
+        'This Idempotency-Key already belongs to a different media task.',
+        409,
+      );
+    }
+    return this.projectTask(raced);
+  }
+
+  async getTask(workspaceId: string, taskId: string): Promise<MediaTask | null> {
+    if (!UUID_PATTERN.test(taskId)) return null;
+    const row = (
+      await this.pool.query<MediaTaskRow>(
+        'SELECT * FROM mr_media_tasks WHERE workspace_id=$1 AND id=$2',
+        [workspaceId, taskId],
+      )
+    ).rows[0];
+    if (!row) return null;
+    return this.projectTask(row);
+  }
+
+  async waitForTask(
+    workspaceId: string,
+    taskId: string,
+    waitMs: number,
+  ): Promise<MediaTask | null> {
+    const clampedMs = Math.min(25_000, Math.max(0, Math.floor(waitMs)));
+    const deadline = Date.now() + clampedMs;
+    let task = await this.getTask(workspaceId, taskId);
+    while (
+      task &&
+      (task.status === 'queued' || task.status === 'running') &&
+      Date.now() < deadline
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, Math.min(250, deadline - Date.now())));
+      task = await this.getTask(workspaceId, taskId);
+    }
+    return task;
+  }
+
+  /**
+   * Claim and execute at most one due queued (or expired-lease) media task via the configured `MediaRunner`.
+   * Safe to invoke from multiple concurrent worker instances via `FOR UPDATE SKIP LOCKED`.
+   */
+  async workOnce(signal?: AbortSignal): Promise<boolean> {
+    if (!this.runner || !this.storage) return false;
+
+    const leaseSeconds = Math.max(30, Math.ceil(this.leaseMs / 1000));
+    const claimed = (
+      await this.pool.query<MediaTaskRow>(
+        `UPDATE mr_media_tasks
+         SET status='running',
+             lease_owner=$1,
+             lease_until=now() + ($2 || ' seconds')::interval,
+             attempt_count=attempt_count + 1,
+             updated_at=now()
+         WHERE id = (
+           SELECT id FROM mr_media_tasks
+           WHERE (status='queued') OR (status='running' AND lease_until < now())
+           ORDER BY created_at ASC
+           LIMIT 1
+           FOR UPDATE SKIP LOCKED
+         )
+         RETURNING *`,
+        [this.workerId, String(leaseSeconds)],
+      )
+    ).rows[0];
+    if (!claimed) return false;
+
+    const startedAt = Date.now();
+    const abortController = new AbortController();
+    const onExternalAbort = () => abortController.abort(signal?.reason);
+    signal?.addEventListener('abort', onExternalAbort, { once: true });
+
+    try {
+      const slots = this.collectAssetSlots(claimed.kind, claimed.input);
+      const resolvedAssets: MediaRunnerResolvedAsset[] = [];
+      for (const slot of slots) {
+        resolvedAssets.push(
+          await this.resolveSingleAssetRef(claimed.workspace_id, slot.id, slot.ref),
+        );
+      }
+
+      const execution = await this.runner.execute(
+        {
+          taskId: claimed.id,
+          kind: claimed.kind,
+          input: claimed.input,
+          resolvedAssets,
+        },
+        abortController.signal,
+      );
+
+      const storedOutputs: StoredMediaOutputRecord[] = [];
+      const shouldRegisterDefault =
+        (claimed.kind === 'prepare-clip' &&
+          (claimed.input as PrepareVideoClipRequest).registerAsAsset !== false) ||
+        (claimed.kind === 'render' &&
+          (claimed.input as RenderCompositionRequest).registerAsAsset !== false);
+
+      for (const artifact of execution.artifacts) {
+        const buffer = Buffer.from(
+          artifact.bytes.buffer,
+          artifact.bytes.byteOffset,
+          artifact.bytes.byteLength,
+        );
+        const detected = detectInputMediaType(buffer);
+        if (!detected) {
+          throw new MediaRunnerError(
+            'invalid_runner_artifact',
+            'Media runner produced bytes that do not match any supported media container.',
+            502,
+            false,
+          );
+        }
+        const sha256 = createHash('sha256').update(buffer).digest('hex');
+        const archived = await this.storage.putOutput({
+          jobId: claimed.id,
+          bytes: buffer,
+          mediaType: detected,
+        });
+        if (!archived.storageKey) {
+          throw new MediaRunnerError(
+            'storage_key_missing',
+            'Private object storage did not return a storage key for the archived artifact.',
+            502,
+            true,
+          );
+        }
+        let registeredAssetKey: string | undefined;
+        const shouldRegister = artifact.registerAsAsset ?? shouldRegisterDefault;
+        if (shouldRegister && this.ownedAssets) {
+          const owned = await this.ownedAssets.registerDerivedAsset(claimed.workspace_id, buffer, {
+            mediaType: detected,
+          });
+          registeredAssetKey = owned.assetKey;
+        }
+        storedOutputs.push({
+          kind: artifact.kind,
+          ...(artifact.label ? { label: artifact.label } : {}),
+          storageKey: archived.storageKey,
+          ...(registeredAssetKey ? { assetKey: registeredAssetKey } : {}),
+          mediaType: detected,
+          byteLength: buffer.byteLength,
+          sha256,
+          ...(typeof artifact.width === 'number' ? { width: artifact.width } : {}),
+          ...(typeof artifact.height === 'number' ? { height: artifact.height } : {}),
+          ...(typeof artifact.durationSeconds === 'number'
+            ? { durationSeconds: artifact.durationSeconds }
+            : {}),
+        });
+      }
+
+      // Attach registered assetKey directly onto prepare-clip / render result when available.
+      const finalResult: Record<string, unknown> = {
+        ...(execution.result as unknown as Record<string, unknown>),
+      };
+      if (
+        (claimed.kind === 'prepare-clip' || claimed.kind === 'render') &&
+        typeof finalResult.outputAssetIndex === 'number'
+      ) {
+        const primary = storedOutputs[finalResult.outputAssetIndex];
+        if (primary?.assetKey) finalResult.assetKey = primary.assetKey;
+      }
+
+      const wallMs = execution.telemetry.wallMs ?? Date.now() - startedAt;
+      const outputSeconds = execution.telemetry.outputSeconds ?? null;
+      const mode = execution.telemetry.mode ?? claimed.mode;
+
+      await this.pool.query(
+        `UPDATE mr_media_tasks
+         SET status='succeeded',
+             result=$3,
+             outputs=$4,
+             error=NULL,
+             wall_ms=$5,
+             output_seconds=$6,
+             mode=$7,
+             lease_owner=NULL,
+             lease_until=NULL,
+             updated_at=now(),
+             completed_at=now()
+         WHERE id=$1 AND lease_owner=$2`,
+        [
+          claimed.id,
+          this.workerId,
+          JSON.stringify(finalResult),
+          JSON.stringify(storedOutputs),
+          wallMs,
+          outputSeconds,
+          mode,
+        ],
+      );
+      return true;
+    } catch (error) {
+      const taskError: MediaTaskError =
+        error instanceof MediaRunnerError
+          ? { code: error.code, message: error.message, retryable: error.retryable }
+          : error instanceof MediaTaskErrorResponse
+            ? { code: error.code, message: error.message, retryable: false }
+            : {
+                code: 'media_task_failed',
+                message: 'Media processing task failed unexpectedly.',
+                retryable: true,
+              };
+      const wallMs = Date.now() - startedAt;
+      await this.pool.query(
+        `UPDATE mr_media_tasks
+         SET status='failed',
+             error=$3,
+             wall_ms=$4,
+             lease_owner=NULL,
+             lease_until=NULL,
+             updated_at=now(),
+             completed_at=now()
+         WHERE id=$1 AND lease_owner=$2`,
+        [claimed.id, this.workerId, JSON.stringify(taskError), wallMs],
+      );
+      return true;
+    } finally {
+      signal?.removeEventListener('abort', onExternalAbort);
+    }
+  }
+}

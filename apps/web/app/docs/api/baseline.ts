@@ -6,6 +6,7 @@ export const API_TAG_ORDER = [
   'pricing',
   'generations',
   'assets',
+  'media',
   'webhooks',
   'account',
 ] as const;
@@ -15,6 +16,7 @@ export const API_TAG_LABELS: Record<string, string> = {
   pricing: 'Pricing & Estimates',
   generations: 'Generations & Jobs',
   assets: 'Private Assets',
+  media: 'Media Processing',
   webhooks: 'Webhooks',
   account: 'Account & Health',
 };
@@ -53,6 +55,11 @@ const PUBLIC_DEVELOPER_OPERATIONS: readonly OperationId[] = [
   'assets.complete',
   'assets.get',
   'assets.delete',
+  'media.inspect',
+  'media.prepareClip',
+  'media.render',
+  'media.diff',
+  'media.getTask',
   'balance.get',
   'analytics.get',
 ];
@@ -79,6 +86,12 @@ const OPERATION_SUMMARIES: Partial<Record<OperationId, string>> = {
   'assets.complete': 'Finalize a presigned single-PUT input asset upload',
   'assets.get': 'List workspace-owned input assets or inspect one asset by key',
   'assets.delete': 'Tombstone a workspace-owned input asset (?key= or JSON { key })',
+  'media.inspect': 'Inspect a private video for shots, contact sheet, beats, and transcript',
+  'media.prepareClip': 'Trim, extract frame/audio, normalize audio, or cut out background',
+  'media.render': 'Assemble and composite clips, audio, and HTML/CSS/SVG overlays into MP4',
+  'media.diff': 'Compare a candidate video against a reference video with SSIM/PSNR and diff sheet',
+  'media.getTask':
+    'Read or wait for a private media utility task and refresh output download links',
   'balance.get': 'Inspect available and reserved workspace credit in micro-USD',
   'analytics.get': 'Read bounded workspace spend, usage, and latency/reliability cohorts',
 };
@@ -95,7 +108,13 @@ const PUBLIC_OPERATIONS = new Set<string>([
   'pricing.estimateBatch',
 ]);
 
-const IDEMPOTENT_OPERATIONS = new Set<string>(['media.generate']);
+const IDEMPOTENT_OPERATIONS = new Set<string>([
+  'media.generate',
+  'media.inspect',
+  'media.prepareClip',
+  'media.render',
+  'media.diff',
+]);
 const OPTIONAL_IDEMPOTENT_OPERATIONS = new Set<string>(['assets.create']);
 
 const BODYLESS_OPERATIONS = new Set<string>(['jobs.cancel']);
@@ -147,6 +166,7 @@ function inferGroup(operationId: string): string {
     return 'models';
   if (operationId.startsWith('pricing.')) return 'pricing';
   if (operationId === 'media.generate' || operationId.startsWith('jobs.')) return 'generations';
+  if (operationId.startsWith('media.')) return 'media';
   if (operationId.startsWith('assets.')) return 'assets';
   if (operationId.startsWith('webhooks.')) return 'webhooks';
   return 'account';

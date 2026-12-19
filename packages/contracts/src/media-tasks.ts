@@ -1,0 +1,241 @@
+export const MEDIA_TASK_KINDS = ['inspect', 'prepare-clip', 'render', 'diff'] as const;
+export type MediaTaskKind = (typeof MEDIA_TASK_KINDS)[number];
+
+export const MEDIA_TASK_STATUSES = [
+  'queued',
+  'running',
+  'succeeded',
+  'failed',
+  'cancelled',
+] as const;
+export type MediaTaskStatus = (typeof MEDIA_TASK_STATUSES)[number];
+
+export const MEDIA_PREPARE_OPERATIONS = [
+  'trim',
+  'extract-frame',
+  'extract-audio',
+  'remove-background',
+  'normalize-audio',
+] as const;
+export type MediaPrepareOperation = (typeof MEDIA_PREPARE_OPERATIONS)[number];
+
+export const MEDIA_RENDER_MODES = ['timeline', 'composition'] as const;
+export type MediaRenderMode = (typeof MEDIA_RENDER_MODES)[number];
+
+export const MAX_INSPECT_DURATION_SECONDS = 180;
+export const MAX_RENDER_DURATION_SECONDS = 120;
+export const MAX_MEDIA_RENDER_CLIPS = 32;
+export const MAX_MEDIA_AUDIO_TRACKS = 8;
+export const MAX_MEDIA_OVERLAYS = 64;
+export const MAX_COMPOSITION_HTML_BYTES = 256 * 1024;
+export const DEFAULT_MEDIA_TASK_MAX_ACTIVE = 2;
+export const DEFAULT_MEDIA_TASK_DAILY_QUOTA = 50;
+
+/** Workspace-owned media asset reference accepted by `/v1/media/*` endpoints and MCP media tools. */
+export type MediaAssetRef = { assetKey: string } | { jobId: string; outputIndex?: number };
+
+export interface InspectVideoRequest {
+  asset: MediaAssetRef;
+  includeTranscript?: boolean;
+  includeBeats?: boolean;
+  includeContactSheet?: boolean;
+  maxFrames?: number;
+  maxDurationSeconds?: number;
+}
+
+export interface PrepareVideoClipRequest {
+  asset: MediaAssetRef;
+  operation: MediaPrepareOperation;
+  startSeconds?: number;
+  endSeconds?: number;
+  timestampSeconds?: number;
+  outputFormat?: 'mp4' | 'png' | 'jpg' | 'wav' | 'mp3' | 'webm';
+  registerAsAsset?: boolean;
+}
+
+export interface RenderCompositionClip {
+  id: string;
+  asset: MediaAssetRef;
+  startSeconds?: number;
+  trimStartSeconds?: number;
+  trimEndSeconds?: number;
+  durationSeconds?: number;
+  volume?: number;
+  fit?: 'cover' | 'contain';
+}
+
+export interface RenderCompositionAudioTrack {
+  id: string;
+  asset: MediaAssetRef;
+  startSeconds?: number;
+  trimStartSeconds?: number;
+  trimEndSeconds?: number;
+  volume?: number;
+  loop?: boolean;
+}
+
+export interface RenderCompositionOverlay {
+  id: string;
+  startSeconds: number;
+  endSeconds: number;
+  text?: string;
+  svg?: string;
+  position?: 'top' | 'center' | 'bottom' | 'lower-third';
+  style?: Record<string, string | number>;
+}
+
+export interface RenderCompositionRequest {
+  mode: MediaRenderMode;
+  width: number;
+  height: number;
+  fps?: number;
+  durationSeconds: number;
+  clips: RenderCompositionClip[];
+  audioTracks?: RenderCompositionAudioTrack[];
+  overlays?: RenderCompositionOverlay[];
+  /**
+   * Self-contained HTML + CSS Animations / WAAPI + SVG document for `mode: "composition"`.
+   * Executed headless with external network blocked (`noNetwork: true`) and local clip assets
+   * mounted under `./assets/<clip.id>.<ext>`. Third-party scripts and GSAP are disallowed.
+   */
+  compositionHtml?: string;
+  registerAsAsset?: boolean;
+}
+
+export interface DiffVideoRequest {
+  referenceAsset: MediaAssetRef;
+  candidateAsset: MediaAssetRef;
+  maxFrames?: number;
+}
+
+export type MediaTaskInput =
+  InspectVideoRequest | PrepareVideoClipRequest | RenderCompositionRequest | DiffVideoRequest;
+
+export interface MediaTaskOutputAsset {
+  kind: 'video' | 'image' | 'audio' | 'contact-sheet' | 'diff-sheet';
+  label?: string;
+  mediaType: string;
+  byteLength: number;
+  sha256: string;
+  width?: number;
+  height?: number;
+  durationSeconds?: number;
+  /** Ready workspace-private asset key that can be passed directly into POST /v1/generations. */
+  assetKey?: string;
+  url: string;
+  downloadUrl?: string;
+  expiresAt: string;
+}
+
+export interface MediaTaskError {
+  code: string;
+  message: string;
+  retryable: boolean;
+}
+
+/**
+ * Utility execution telemetry persisted on `mr_media_tasks`.
+ * In v1, media tasks are included utility operations (`billingMode: "included-utility"`)
+ * for funded workspaces under strict concurrency/duration/daily quotas, while recording
+ * compute telemetry so future usage metering can be enabled without schema changes.
+ */
+export interface MediaTaskTelemetry {
+  wallMs: number | null;
+  outputSeconds: number | null;
+  mode: string | null;
+  upstreamCostMicros: number | null;
+  billingMode: 'included-utility';
+}
+
+export interface InspectVideoShot {
+  index: number;
+  startSeconds: number;
+  endSeconds: number;
+  durationSeconds: number;
+  midSeconds: number;
+  sceneScore?: number;
+}
+
+export interface InspectVideoTranscriptSegment {
+  startSeconds: number;
+  endSeconds: number;
+  text: string;
+}
+
+export interface InspectVideoResult {
+  probe: {
+    durationSeconds: number;
+    width: number;
+    height: number;
+    fps: number;
+    hasAudio: boolean;
+    videoCodec?: string;
+    audioCodec?: string;
+  };
+  shots: InspectVideoShot[];
+  transcript?: {
+    language?: string;
+    text: string;
+    segments: InspectVideoTranscriptSegment[];
+  };
+  beats?: {
+    bpm?: number | null;
+    timestamps: number[];
+  };
+  colorPalette?: string[];
+  contactSheetAssetIndex?: number;
+  frameAssetIndices?: number[];
+}
+
+export interface PrepareVideoClipResult {
+  operation: MediaPrepareOperation;
+  outputAssetIndex: number;
+  assetKey?: string;
+  width?: number;
+  height?: number;
+  durationSeconds?: number;
+}
+
+export interface RenderCompositionResult {
+  mode: MediaRenderMode;
+  width: number;
+  height: number;
+  fps: number;
+  durationSeconds: number;
+  outputAssetIndex: number;
+  assetKey?: string;
+}
+
+export interface DiffVideoFrameComparison {
+  timestampSeconds: number;
+  ssim: number | null;
+  psnr: number | null;
+}
+
+export interface DiffVideoResult {
+  referenceDurationSeconds: number;
+  candidateDurationSeconds: number;
+  durationDeltaSeconds: number;
+  ssimMean: number | null;
+  psnrMean: number | null;
+  frameComparisons: DiffVideoFrameComparison[];
+  diffSheetAssetIndex?: number;
+}
+
+export type MediaTaskResult =
+  InspectVideoResult | PrepareVideoClipResult | RenderCompositionResult | DiffVideoResult;
+
+export interface MediaTask {
+  id: string;
+  workspaceId: string;
+  kind: MediaTaskKind;
+  status: MediaTaskStatus;
+  idempotencyKey: string;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+  result: MediaTaskResult | null;
+  outputs: MediaTaskOutputAsset[];
+  error: MediaTaskError | null;
+  telemetry: MediaTaskTelemetry;
+}

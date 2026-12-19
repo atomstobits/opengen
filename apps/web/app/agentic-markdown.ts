@@ -171,6 +171,7 @@ const API_TAG_ORDER = [
   'pricing',
   'generations',
   'assets',
+  'media',
   'webhooks',
   'account',
 ] as const;
@@ -180,6 +181,7 @@ const API_TAG_LABELS: Record<string, string> = {
   pricing: 'Pricing & Cost Estimation',
   generations: 'Generations & Jobs',
   assets: 'Private Workspace Assets',
+  media: 'Media Processing',
   webhooks: 'Per-Request Ed25519 Webhooks',
   account: 'Account, Analytics & Health',
 };
@@ -831,7 +833,7 @@ Use OpenGen at ${base} (AI index: ${base}/llms.txt, Docs index: ${base}/docs/llm
 - **Manage private workspace inputs and outputs:** upload, import, reuse, list, and delete workspace-private assets (\`/v1/assets\`) and retrieve outputs via first-party expiring \`/media\` capability URLs (all user generations stay private; there is no public gallery).
 - **Track workspace spend and latency:** query spend, job counts, and observed latency cohorts with \`GET /v1/analytics\` or MCP \`analytics\`.
 
-## Public Developer REST API (25 endpoints across 6 tags)
+## Public Developer REST API (30 endpoints across 7 tags)
 
 Full OpenAPI 3.1 specification: [${base}/openapi.json](${base}/openapi.json) · Markdown Reference: [${base}/docs/api.md](${base}/docs/api.md) · Health check: [${base}/health](${base}/health)
 
@@ -839,13 +841,14 @@ Full OpenAPI 3.1 specification: [${base}/openapi.json](${base}/openapi.json) · 
 - **Pricing:** \`GET /v1/pricing\`, \`POST /v1/pricing/estimate\`, \`POST /v1/pricing/estimate/batch\`
 - **Generations:** \`POST /v1/generations\` (requires \`Idempotency-Key\`; supports \`Prefer: wait\`), \`GET /v1/generations\`, \`GET /v1/generations/lookup\`, \`GET /v1/generations/{id}\`, \`GET /v1/generations/{id}/status\`, \`GET /v1/generations/{id}/events\` (SSE), \`POST /v1/generations/{id}/cancel\`, \`DELETE /v1/generations/{id}/outputs\`
 - **Assets:** \`POST /v1/assets\` (multipart, base64, HTTPS import, owned output reuse, or presigned PUT <= 100 MiB), \`POST /v1/assets/complete\`, \`GET /v1/assets\` (\`?key=\` to inspect one), \`DELETE /v1/assets?key=\`
+- **Media Processing:** \`POST /v1/media/inspect\`, \`POST /v1/media/prepare-clip\`, \`POST /v1/media/render\`, \`POST /v1/media/diff\`, \`GET /v1/media/tasks/{id}\`
 - **Webhooks:** per-request \`webhookUrl\` and \`webhookEvents\` on \`POST /v1/generations\`, verified with Ed25519 keys from \`GET /.well-known/webhook-jwks.json\`
 - **Account:** \`GET /v1/balance\`, \`GET /v1/analytics\`, \`GET /health\` (plus internal \`GET /v1/doctor\` for workspace readiness)
 
 ## MCP Servers & CLI
 
-- **Zero-auth Read-Only MCP:** [${base}/mcp/readonly](${base}/mcp/readonly) — try read-only model/pricing discovery with zero login (4 public tools when unauthenticated: \`find_models\`, \`get_model\`, \`estimate_cost\`, \`search_docs\`, plus public \`opengen://\` resources); supply a \`read\` token or OAuth grant to unlock all 10 read-only tools (\`balance\`, \`analytics\`, \`job_get\`, \`job_preview\`, \`jobs_list\`, \`assets_list\`; unauthenticated calls to workspace-private tools return HTTP \`401\` with RFC 9728 \`WWW-Authenticate\` metadata).
-- **Full MCP (OAuth 2.1 DCR + PKCE or Bearer key):** [${base}/mcp](${base}/mcp) — 16 focused typed tools adding \`generate\`, \`job_cancel\`, \`purge_job_outputs\`, \`upload_asset\`, \`upload_attachment\`, and \`delete_asset\`.
+- **Zero-auth Read-Only MCP:** [${base}/mcp/readonly](${base}/mcp/readonly) — try read-only model/pricing discovery with zero login (4 public tools when unauthenticated: \`find_models\`, \`get_model\`, \`estimate_cost\`, \`search_docs\`, plus public \`opengen://\` resources); supply a \`read\` token or OAuth grant to unlock all 11 read-only tools (\`balance\`, \`analytics\`, \`job_get\`, \`job_preview\`, \`jobs_list\`, \`assets_list\`, \`media_task_get\`; unauthenticated calls to workspace-private tools return HTTP \`401\` with RFC 9728 \`WWW-Authenticate\` metadata).
+- **Full MCP (OAuth 2.1 DCR + PKCE or Bearer key):** [${base}/mcp](${base}/mcp) — 21 focused typed tools adding \`generate\`, \`job_cancel\`, \`purge_job_outputs\`, \`upload_asset\`, \`upload_attachment\`, \`delete_asset\`, \`inspect_video\`, \`prepare_video_clip\`, \`render_composition\`, and \`diff_video\`.
 - **Portable CLI (npm):** [@opengen-dev/cli](${CLI_NPM_PACKAGE_URL}) — Node 22.12+ CLI with browser PKCE login and offline bundle support.
 
 ## Key Links
@@ -897,7 +900,7 @@ export function renderDocsHubMarkdown(origin?: string): string {
 
   return `# OpenGen Documentation
 
-> Single-source developer documentation for OpenGen’s 25-endpoint Public Developer REST API, MCP server (plus zero-auth \`/mcp/readonly\`), all 10 catalog media operations, Ed25519 webhooks, and self-hosting. Every documentation page has a clean \`.md\` twin and supports \`Accept: text/markdown\`.
+> Single-source developer documentation for OpenGen’s 30-endpoint Public Developer REST API, MCP server (plus zero-auth \`/mcp/readonly\`), all 10 catalog media operations, Ed25519 webhooks, and self-hosting. Every documentation page has a clean \`.md\` twin and supports \`Accept: text/markdown\`.
 
 ## Agent Prompt
 
@@ -940,7 +943,7 @@ ${agentClients.map((client) => `- [${client.name}](${base}/docs/clients/${client
 
 ## Reference
 
-- [Public Developer API Reference (25 endpoints)](${base}/docs/api.md) ([Interactive HTML](${base}/docs/api)): All 25 OpenAPI 3.1 endpoints across 6 tags with auth, idempotency, rate-limit, and raw-HTTP guidance.
+- [Public Developer API Reference (30 endpoints)](${base}/docs/api.md) ([Interactive HTML](${base}/docs/api)): All 30 OpenAPI 3.1 endpoints across 7 tags with auth, idempotency, rate-limit, and raw-HTTP guidance.
 ${formatDocList(reference)}
 `;
 }
@@ -1568,7 +1571,7 @@ Summarize OpenGen's architecture, license (Apache-2.0), privacy model (private w
 - **Single-source, source-linked pricing:** Published tariffs live strictly in \`@media-router/catalog\` with positive integer micro-USD rates and dated HTTPS provider sources. Unknown prices remain \`Unknown\`, never \`$0\` or free.
 - **Transactional execution & money safety:** Every paid generation requires an explicit \`Idempotency-Key\`. Durable job IDs, upstream task IDs, and micro-USD ledger holds are persisted transactionally so timeouts trigger read-only recovery instead of blind duplicate paid retries.
 - **Private by default:** All user prompts, uploaded inputs, generated outputs, and receipts remain private to the owning workspace and authorized scopes. There is no public generation gallery, public share toggle, or private-content SEO.
-- **Agent-native open standards:** OpenGen ships a 25-endpoint OpenAPI 3.1 REST API, an OAuth 2.1 MCP server (\`/mcp\`) plus zero-auth read-only MCP (\`/mcp/readonly\`), portable \`@opengen-dev/cli\`, Markdown twins (\`.md\` and \`Accept: text/markdown\`), and \`/llms.txt\` / \`/docs/llms.txt\` / \`/llms-full.txt\`.
+- **Agent-native open standards:** OpenGen ships a 30-endpoint OpenAPI 3.1 REST API, an OAuth 2.1 MCP server (\`/mcp\`) plus zero-auth read-only MCP (\`/mcp/readonly\`), portable \`@opengen-dev/cli\`, Markdown twins (\`.md\` and \`Accept: text/markdown\`), and \`/llms.txt\` / \`/docs/llms.txt\` / \`/llms-full.txt\`.
 
 ## Key Links
 
@@ -1750,7 +1753,7 @@ The requested path \`${safePath}\` was not found on OpenGen.
 - [Documentation Index (docs/llms.txt)](${canonicalUrl('/docs/llms.txt')}) — Markdown links for every guide, concept, API reference, and client setup page
 - [Full Documentation Corpus (llms-full.txt)](${canonicalUrl('/llms-full.txt')}) — complete single-file developer documentation
 - [Documentation Hub](${canonicalUrl('/docs')}) — quickstart, REST/MCP guides, client setup, and workflows
-- [OpenAPI 3.1 Specification](${canonicalUrl('/openapi.json')}) — 25 public Developer API endpoints across 6 tags
+- [OpenAPI 3.1 Specification](${canonicalUrl('/openapi.json')}) — 30 public Developer API endpoints across 7 tags
 - [Model Catalog](${canonicalUrl('/models')}) — browse all ${catalog.models.length} exact image, video, and audio variants
 - [Sitemap](${canonicalUrl('/sitemap.xml')}) — canonical list of all public pages
 `;

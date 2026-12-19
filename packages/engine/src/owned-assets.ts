@@ -477,6 +477,61 @@ export class OwnedAssetService {
       throw error;
     }
   }
+  /**
+   * Persist verified server-derived media bytes (up to 100 MiB, e.g. from media-runner trim/extract/render)
+   * as a ready workspace-private owned asset usable directly in subsequent generation requests.
+   */
+  async registerDerivedAsset(
+    workspaceId: string,
+    bytes: Uint8Array,
+    options: { mediaType?: string } = {},
+  ): Promise<OwnedAssetView> {
+    if (!/^[a-zA-Z0-9_-]+$/.test(workspaceId)) notFound();
+    const normalizedDeclared = options.mediaType?.split(';')[0]?.trim().toLowerCase();
+    const declaredType =
+      normalizedDeclared && !genericUploadTypes.has(normalizedDeclared)
+        ? normalizedDeclared
+        : undefined;
+    const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    let facts: { mediaType: string; byteLength: number; sha256: string };
+    try {
+      facts = inspectInputBytes(buffer, declaredType);
+    } catch {
+      throw new AssetError(
+        'invalid_derived_media',
+        'Derived media output does not match a supported image, video, audio, or PDF file signature.',
+        422,
+      );
+    }
+    const assetKey = createInputKey(workspaceId, facts.mediaType);
+    const frozen = await this.storage.writeInput(workspaceId, assetKey, buffer, facts.mediaType);
+    try {
+      const inserted = await this.pool.query<AssetRow>(
+        `INSERT INTO mr_owned_assets(asset_key,workspace_id,state,media_type,expected_media_type,expected_size,byte_length,sha256,expires_at)
+         VALUES($1,$2,'ready',$3,$3,$4,$4,$5,$6) RETURNING *`,
+        [assetKey, workspaceId, frozen.mediaType, frozen.size, frozen.sha256, this.expiry()],
+      );
+      const base = view(inserted.rows[0]!);
+      let dims: { width: number; height: number } | null = null;
+      let durationSeconds: number | null = null;
+      if (frozen.mediaType.startsWith('image/')) {
+        dims = inspectInputImageDimensions(buffer, frozen.mediaType);
+      } else if (frozen.mediaType.startsWith('video/')) {
+        dims = inspectInputVideoDimensions(buffer, frozen.mediaType);
+        durationSeconds = inspectInputVideoDurationSeconds(buffer, frozen.mediaType);
+      }
+      return {
+        ...base,
+        ...(dims ? { width: dims.width, height: dims.height } : {}),
+        ...(typeof durationSeconds === 'number' && Number.isFinite(durationSeconds)
+          ? { durationSeconds }
+          : {}),
+      };
+    } catch (error) {
+      await this.storage.removeUpload(workspaceId, assetKey).catch(() => {});
+      throw error;
+    }
+  }
   /** Staging PUT credentials never address the eventual immutable ready object. */
   async prepareUpload(workspaceId: string, mediaType: string, size: number) {
     const upload = await this.storage.prepareUpload(workspaceId, mediaType, size);

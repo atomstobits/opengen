@@ -63,7 +63,7 @@ describe('public catalog API', () => {
         ['get', 'post', 'put', 'patch', 'delete'].includes(method),
       ),
     );
-    expect(publicOps).toHaveLength(25);
+    expect(publicOps).toHaveLength(30);
     expect(spec.paths).not.toHaveProperty('/v1/companies');
     expect(spec.paths).not.toHaveProperty('/v1/companies/{company}');
     expect(fullSpec.paths).not.toHaveProperty('/v1/companies');
@@ -276,15 +276,20 @@ describe('MCP shares the catalog contract', () => {
         'assets_list',
         'balance',
         'delete_asset',
+        'diff_video',
         'estimate_cost',
         'find_models',
         'generate',
         'get_model',
+        'inspect_video',
         'job_cancel',
         'job_get',
         'job_preview',
         'jobs_list',
+        'media_task_get',
+        'prepare_video_clip',
         'purge_job_outputs',
+        'render_composition',
         'search_docs',
         'upload_asset',
         'upload_attachment',

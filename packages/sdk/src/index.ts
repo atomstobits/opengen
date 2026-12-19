@@ -14,8 +14,10 @@ import type {
   GenerateInput,
   GenerationIssue,
   GenerationProfile,
+  InspectVideoRequest,
   JobHistoryQuery,
   JobOutputsPurgeResult,
+  MediaTask,
   Operation,
   Job,
   Model,
@@ -24,6 +26,7 @@ import type {
   OwnedAssetListPage,
   OwnedAssetListQuery,
   OwnedAssetView,
+  PrepareVideoClipRequest,
   PricingEstimateBatchResponse,
   PricingEstimateResponse,
   PricingQuery,
@@ -31,6 +34,8 @@ import type {
   PrivacyFact,
   Provider,
   PublicPrivacyDisclosure,
+  RenderCompositionRequest,
+  DiffVideoRequest,
   Route,
   RouteMetrics,
   RoutePricing,
@@ -239,6 +244,11 @@ export interface OperationInputs {
   'pricing.list': PricingQuery;
   'pricing.estimate': GenerateInput;
   'pricing.estimateBatch': { requests: GenerateInput[] };
+  'media.inspect': InspectVideoRequest;
+  'media.prepareClip': PrepareVideoClipRequest;
+  'media.render': RenderCompositionRequest;
+  'media.diff': DiffVideoRequest;
+  'media.getTask': { id: string; waitMs?: number };
   'metrics.list': Empty;
   'assets.create':
     | { source?: 'presign'; mediaType: string; size: number }
@@ -305,6 +315,11 @@ export interface OperationOutputs extends Record<RegisteredOperation, unknown> {
   'pricing.list': { data: RoutePricing[] };
   'pricing.estimate': PricingEstimateResponse;
   'pricing.estimateBatch': PricingEstimateBatchResponse;
+  'media.inspect': MediaTask;
+  'media.prepareClip': MediaTask;
+  'media.render': MediaTask;
+  'media.diff': MediaTask;
+  'media.getTask': MediaTask;
   'metrics.list': { data: RouteMetrics[] };
   'assets.create': PreparedUpload | OwnedAssetView;
   'assets.get': OwnedAssetView | OwnedAssetListPage;
@@ -736,7 +751,14 @@ export class OpenGen {
       idempotencyKey?: string;
       preferWaitSeconds?: number;
     } = options[0] ?? {};
-    const paidAdmission = ['media.generate', 'comparisons.create'].includes(operationId);
+    const paidAdmission = [
+      'media.generate',
+      'media.inspect',
+      'media.prepareClip',
+      'media.render',
+      'media.diff',
+      'comparisons.create',
+    ].includes(operationId);
     const requiresIdempotencyKey =
       paidAdmission ||
       (operationId === 'assets.create' &&
@@ -752,8 +774,15 @@ export class OpenGen {
     const { method, path, payload } = operationRequest(operationId, input);
     return this.requestWithMeta<OperationOutputs[K]>(path, method, payload, {
       ...requestOptions,
-      preferWaitSeconds:
-        operationId === 'media.generate' ? requestOptions.preferWaitSeconds : undefined,
+      preferWaitSeconds: [
+        'media.generate',
+        'media.inspect',
+        'media.prepareClip',
+        'media.render',
+        'media.diff',
+      ].includes(operationId)
+        ? requestOptions.preferWaitSeconds
+        : undefined,
       paidAdmission,
       nativeJob: operationId === 'media.generate',
       operation: operationId,

@@ -133,7 +133,7 @@ export default function AboutPage() {
         <section className={styles.section} aria-labelledby="interfaces-heading">
           <h2 id="interfaces-heading">One contract across REST, MCP, CLI, and browser</h2>
           <p>
-            OpenGen ships a single PostgreSQL-backed gateway serving a 25-endpoint OpenAPI 3.1 REST
+            OpenGen ships a single PostgreSQL-backed gateway serving a 30-endpoint OpenAPI 3.1 REST
             API, a focused Streamable HTTP MCP server (with zero-auth public discovery on{' '}
             <code>/mcp/readonly</code> and OAuth 2.1 DCR + PKCE on <code>/mcp</code>), a portable
             Node.js CLI (<code>@opengen-dev/cli</code>), and a browser Playground. You can use the

@@ -417,6 +417,7 @@ export * from './pricing';
 export * from './privacy';
 export * from './collections';
 export * from './mcp-accept';
+export * from './media-tasks';
 
 export type { DoctorReport, DoctorBlocker, WorkspaceReadiness } from './doctor';
 

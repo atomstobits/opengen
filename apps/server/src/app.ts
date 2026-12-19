@@ -12,7 +12,8 @@ import {
 import { parsePreferWait, registerJobStatus, waitForGenerationReady } from './job-status.js';
 import type { JobStatusStore } from '@media-router/engine';
 import { registerOwnedAssetRoutes } from './owned-assets.js';
-import type { OwnedAssetService } from '@media-router/engine';
+import { registerMediaTaskRoutes } from './media-tasks.js';
+import type { MediaTaskService, OwnedAssetService } from '@media-router/engine';
 import { registerActivity } from './activity.js';
 import { registerNotifications } from './notifications.js';
 import {
@@ -100,6 +101,7 @@ export interface EngineLike extends AccountsEngine, Partial<ComparisonEngine> {
   ownedOutputAccess?: OwnedOutputAccess;
   storage?: AssetStore;
   ownedAssets?: OwnedAssetService;
+  mediaTasks?: MediaTaskService;
   purgeJobOutputs?(workspaceId: string, id: string): Promise<JobOutputsPurgeResult>;
   isJobOutputsPurged?(jobId: string): Promise<boolean>;
   workspaceReadiness?(
@@ -322,6 +324,7 @@ export async function buildApp(options: AppOptions = {}) {
   await app.register(async (scoped) => {
     registerOwnedAssetRoutes(scoped, { assets: options.engine?.ownedAssets, authenticate });
   });
+  await registerMediaTaskRoutes(app, { mediaTasks: options.engine?.mediaTasks, authenticate });
   for (const extension of options.extensions ?? []) {
     await extension.registerRoutes?.(app, {
       app,
@@ -788,6 +791,7 @@ export async function buildApp(options: AppOptions = {}) {
           '- **Run exact image, video, and audio variants across providers with one canonical schema:** invoke different serving providers through one `{ modelId, operation, input }` contract with durable job IDs and safe idempotent resume.',
           '- **Estimate request cost before spending:** run dry-run single or batch (1–20 requests) cost estimates with MCP `estimate_cost`, `POST /v1/pricing/estimate`, or `POST /v1/pricing/estimate/batch` before submitting managed credit or BYOK work.',
           '- **Manage private workspace assets and outputs:** upload, import, reuse, list, and delete workspace-private media (`POST /v1/assets`, `GET /v1/assets`, `DELETE /v1/assets?key=`, and MCP `upload_asset` / `delete_asset` / `purge_job_outputs`); all user generations stay private to the owning workspace.',
+          '- **Inspect, prepare, composite, and diff private videos server-side:** run zero-local-install media tasks (`POST /v1/media/inspect`, `POST /v1/media/prepare-clip`, `POST /v1/media/render`, `POST /v1/media/diff`, `GET /v1/media/tasks/{id}`, and MCP `inspect_video`, `prepare_video_clip`, `render_composition`, `diff_video`, `media_task_get`) for reverse-video workflows.',
           '- **Check workspace spend and latency:** inspect workspace spend, usage, and observed latency cohorts with `GET /v1/analytics` or MCP `analytics`.',
           '',
           `${agentEntry(publicUrl)}Docs: ${publicUrl}/docs (${publicUrl}/docs/llms.txt, ${publicUrl}/llms-full.txt). Workflow skills: ${featureSkillSlugs.map((slug) => `${publicUrl}/skills/${slug}/SKILL.md`).join(', ')}. Versioning & deprecation policy: ${publicUrl}/docs/versioning (${publicUrl}/docs/versioning.md). Guides: ${publicUrl}/docs/guides/image-to-video (${publicUrl}/docs/guides/image-to-video.md). Clients: ${publicUrl}/docs/clients (${publicUrl}/docs/clients.md). Sign in: ${publicUrl}/auth/login. API keys: ${publicUrl}/app/keys. Playground: ${publicUrl}/playground. Models: ${publicUrl}/v1/models (slim summaries by default; pass ?expand=schemas for full input schemas, or inspect one variant via ${publicUrl}/v1/models/{provider}/{model}). Pricing: ${publicUrl}/v1/pricing. Estimate: ${publicUrl}/v1/pricing/estimate (batch: ${publicUrl}/v1/pricing/estimate/batch). Assets: ${publicUrl}/v1/assets (DELETE /v1/assets?key=). Analytics: ${publicUrl}/v1/analytics (MCP analytics). Zero-auth read-only MCP: ${publicUrl}/mcp/readonly (RFC 9728 metadata: ${publicUrl}/.well-known/oauth-protected-resource/mcp/readonly). Full MCP: ${publicUrl}/mcp. CLI: https://www.npmjs.com/package/@opengen-dev/cli. OpenAPI: ${publicUrl}/openapi.json.`,

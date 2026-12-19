@@ -6,10 +6,10 @@ order: 3
 title: API Versioning, Deprecation & HTTP Contracts | OpenGen
 h1: Versioning, Deprecation & HTTP Contracts
 description: Review OpenGen's /v1 API stability, deprecation and RFC 8594 Sunset policy, OpenAPI 3.1 contract, CDN Cache-Control rules, CORS headers, and RateLimit headers.
-summary: OpenGen versions its public REST API under /v1 with an OpenAPI 3.1.0 schema at GET /openapi.json covering 25 endpoints across 6 tags, RFC 8594 Sunset and RFC 9745 Deprecation policy (minimum 30 days advance notice for non-security breaking removals), and gateway liveness at GET /health. Unauthenticated catalog reads carry public CDN caching, wildcard CORS, and stateless RFC RateLimit headers, while all authenticated, private, MCP, and error responses enforce Cache-Control no-store.
+summary: OpenGen versions its public REST API under /v1 with an OpenAPI 3.1.0 schema at GET /openapi.json covering 30 endpoints across 7 tags, RFC 8594 Sunset and RFC 9745 Deprecation policy (minimum 30 days advance notice for non-security breaking removals), and gateway liveness at GET /health. Unauthenticated catalog reads carry public CDN caching, wildcard CORS, and stateless RFC RateLimit headers, while all authenticated, private, MCP, and error responses enforce Cache-Control no-store.
 agentPrompt: |
   Verify OpenGen contract compatibility and HTTP behavior using {{ORIGIN}}/docs/versioning:
-  1. Inspect gateway liveness at GET {{ORIGIN}}/health and fetch the authoritative 25-endpoint OpenAPI 3.1.0 contract at GET {{ORIGIN}}/openapi.json (cached publicly with max-age=60, s-maxage=300 when unauthenticated).
+  1. Inspect gateway liveness at GET {{ORIGIN}}/health and fetch the authoritative 30-endpoint OpenAPI 3.1.0 contract at GET {{ORIGIN}}/openapi.json (cached publicly with max-age=60, s-maxage=300 when unauthenticated).
   2. Never hardcode unshipped third-party SDK imports — use raw HTTP (curl, fetch, httpx), Streamable HTTP MCP ({{ORIGIN}}/mcp or {{ORIGIN}}/mcp/readonly), or @opengen-dev/cli.
   3. Always handle additive response fields gracefully, respect RateLimit / RateLimit-Policy / Retry-After headers and RFC 8594 Deprecation / Sunset headers, confirm budgets via POST {{ORIGIN}}/v1/pricing/estimate, and persist an Idempotency-Key before calling POST {{ORIGIN}}/v1/generations.
 keywords: [versioning, deprecation, sunset, openapi, cache-control, cors, rate limit, llms.txt]
@@ -22,7 +22,7 @@ mcpTopic: quickstart
 
 OpenGen's Public Developer API is URL-versioned under **`/v1`** and documented by an authoritative OpenAPI **`3.1.0`** specification at **`GET /openapi.json`** (current contract version `0.1.4`, Apache-2.0 license).
 
-- **Public surface size**: **25** public endpoints grouped across **6** tags (`models`, `pricing`, `generations`, `assets`, `webhooks`, `account`). Browse them interactively at [API Reference](/docs/api).
+- **Public surface size**: **30** public endpoints grouped across **7** tags (`models`, `pricing`, `generations`, `assets`, `media`, `webhooks`, `account`). Browse them interactively at [API Reference](/docs/api).
 - **Gateway liveness**: **`GET /health`** is unauthenticated, CORS-enabled, and served with `Cache-Control: no-store`, returning `{ "status": "ok", "database": <boolean>, "version": "0.1.4" }`.
 
 ```bash tab="cURL"
