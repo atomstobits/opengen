@@ -2264,6 +2264,13 @@ for (const [modelId, upstream, minimumDuration, maximumDuration, resolutions, op
       adapter: 'byteplus',
       ...(modelId === 'bytedance/seedance-2.6'
         ? {
+            status: 'live-verified' as const,
+            liveVerification: {
+              checkedAt: '2026-12-19',
+              operation: 'text-to-video' as const,
+              resolution: '720p',
+              duration: 4,
+            },
             operationCapabilities: {
               'video-edit': { durations: [] },
             },
@@ -2277,8 +2284,10 @@ for (const [modelId, upstream, minimumDuration, maximumDuration, resolutions, op
             ),
             source: source(
               'https://docs.byteplus.com/en/docs/modelark/create-video-generation-task-api',
-              undefined,
-              checkedOn,
+              modelId === 'bytedance/seedance-2.6'
+                ? 'Official BytePlus ModelArk Singapore Seedance 2.6 API (dreamina-seedance-2-6-261215); live-verified on 2026-12-19 for 720p 4s 16:9 native-audio text-to-video (watermark: false, exact 87,300 completion_tokens auto-settled at $1.021410); image-to-video, reference-to-video, video-edit, video-extend, 1080p/4K, and other durations remain documented.'
+                : undefined,
+              modelId === 'bytedance/seedance-2.6' ? '2026-12-19' : checkedOn,
             ),
           }
         : {}),

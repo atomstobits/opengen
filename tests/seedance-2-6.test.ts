@@ -151,7 +151,7 @@ function makeCtx(
 }
 
 describe('Seedance 2.6 catalog, series, schema, and route validation', () => {
-  it('registers bytedance/seedance-2.6 in its own series with 4 documented routes across all 5 operations', () => {
+  it('registers bytedance/seedance-2.6 in its own series with live-verified official BytePlus and 3 documented aggregator routes across all 5 operations', () => {
     const model = getModel(MODEL_ID);
     expect(model?.id).toBe(MODEL_ID);
     expect(model?.modality).toBe('video');
@@ -166,7 +166,18 @@ describe('Seedance 2.6 catalog, series, schema, and route validation', () => {
     const routes = catalog.routes.filter((r) => r.modelId === MODEL_ID);
     expect(routes.map((r) => r.id).sort()).toEqual([...ALL_ROUTES].sort());
     for (const route of routes) {
-      expect(route.status).toBe('documented');
+      if (route.id === BP_ROUTE) {
+        expect(route.status).toBe('live-verified');
+        expect(route.liveVerification).toEqual({
+          checkedAt: '2026-12-19',
+          operation: 'text-to-video',
+          resolution: '720p',
+          duration: 4,
+        });
+      } else {
+        expect(route.status).toBe('documented');
+        expect(route.liveVerification).toBeUndefined();
+      }
       expect(route.operations).toEqual(ALL_OPS);
       expect(route.resolutions).toEqual(['720p', '1080p', '4K']);
       expect(route.publishedPricing?.source.checkedAt).toBe('2026-12-18');
@@ -338,8 +349,11 @@ describe('Seedance 2.6 catalog, series, schema, and route validation', () => {
 
   it('wires honest Playground starter examples and field route compatibility', () => {
     const t2vExample = getPlaygroundExample(MODEL_ID, 'text-to-video');
-    expect(t2vExample?.result).toBeUndefined();
+    expect(t2vExample?.result?.src).toBe('/playground-examples/seedance-2-6-sailboat.mp4');
+    expect(t2vExample?.result?.kind).toBe('video');
+    expect(t2vExample?.badgeLabel).toBe('Verified preview');
     expect(t2vExample?.input.resolution).toBe('720p');
+    expect(t2vExample?.input.duration).toBe(4);
     expect(getPlaygroundExample(MODEL_ID, 'image-to-video')?.result).toBeUndefined();
 
     const t2vCompat = computeControlRouteCompatibility({

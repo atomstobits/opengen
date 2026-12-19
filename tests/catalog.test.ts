@@ -465,7 +465,7 @@ describe('regional quote selection', () => {
       catalog.deployments.map((deployment) => [deployment.id, deployment]),
     );
     const liveRoutes = catalog.routes.filter((route) => route.status === 'live-verified');
-    expect(liveRoutes).toHaveLength(52);
+    expect(liveRoutes).toHaveLength(53);
     const verifiedProviders = new Set(
       liveRoutes.map((route) => deployments.get(route.deploymentId)?.providerId),
     );
@@ -791,6 +791,14 @@ describe('regional quote selection', () => {
         resolution: '480p',
         duration: 4,
         expectedNotice: 'Live verification covered text-to-video at 480p for 4s.',
+      },
+      {
+        id: 'byteplus-modelark-ap-southeast-1/bytedance-seedance-2.6',
+        checkedAt: '2026-12-19',
+        operation: 'text-to-video',
+        resolution: '720p',
+        duration: 4,
+        expectedNotice: 'Live verification covered text-to-video at 720p for 4s.',
       },
     ];
 
