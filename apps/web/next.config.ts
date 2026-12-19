@@ -62,6 +62,8 @@ const NEGOTIATED_HTML_SOURCES = [
   '/pricing',
   '/terms',
   '/privacy',
+  '/data-processing',
+  '/subprocessors',
   '/docs',
   '/docs/:slug((?!llms\\.txt$)(?!.*\\.md$)[^/]+)',
   '/docs/guides/:slug((?!.*\\.md$)[^/]+)',

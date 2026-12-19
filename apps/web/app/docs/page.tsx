@@ -16,6 +16,7 @@ export const metadata = pageMetadata({
   description:
     'Inspect exact image, video, and audio models, browse 24 REST endpoints, connect MCP agents or CLI, and run durable generation jobs.',
   path: '/docs',
+  markdownPath: '/docs.md',
 });
 
 const HUB_AGENT_PROMPT = `Read {{ORIGIN}}/docs/llms.txt and {{ORIGIN}}/openapi.json (or connect zero-auth MCP at {{ORIGIN}}/mcp/readonly).

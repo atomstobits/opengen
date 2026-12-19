@@ -6,7 +6,11 @@ import { unstable_doesMiddlewareMatch } from 'next/experimental/testing/server';
 import { catalog, modelProviders, modelSeries, previewModelSeries } from '@media-router/catalog';
 import { webEdition } from '@opengen/web-edition';
 import nextConfig from '../apps/web/next.config';
-import { config as proxyConfig, proxy } from '../apps/web/proxy';
+import {
+  config as proxyConfig,
+  isNonCanonicalVercelProductionHost,
+  proxy,
+} from '../apps/web/proxy';
 import {
   DOC_PAGES,
   buildPreviewModelAgentPrompt,
@@ -164,8 +168,26 @@ describe('Next.js 16 root proxy: homepage Markdown negotiation', () => {
       const response = proxy(makeRequest('/', accept));
       expect(isPassThrough(response)).toBe(true);
       expect(response.headers.get('vary')).toContain('Accept');
-      expect(response.headers.get('link')).toBe('<https://opengen.dev/>; rel="canonical"');
+      expect(response.headers.get('link')).toBe(
+        '<https://opengen.dev/>; rel="canonical", <https://opengen.dev/index.md>; rel="alternate"; type="text/markdown"',
+      );
     }
+
+    const indexMd = proxy(makeRequest('/index.md', 'text/html'));
+    expect(indexMd.status).toBe(200);
+    expect(isPassThrough(indexMd)).toBe(false);
+    expect(indexMd.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+    expect(indexMd.headers.get('vary')).toBe('Accept');
+    expect(indexMd.headers.get('link')).toBe('<https://opengen.dev/>; rel="canonical"');
+    expect(indexMd.headers.get('x-robots-tag')).toBe('noindex, follow');
+    const homeMd = proxy(makeRequest('/', 'text/markdown'));
+    expect(await indexMd.text()).toBe(await homeMd.text());
+
+    const seriesHtml = proxy(makeRequest('/bytedance/seedance-2.5', 'text/html'));
+    expect(isPassThrough(seriesHtml)).toBe(true);
+    expect(seriesHtml.headers.get('link')).toBe(
+      '<https://opengen.dev/bytedance/seedance-2.5.md>; rel="alternate"; type="text/markdown"',
+    );
 
     const configuredHeaders = (await nextConfig.headers?.()) ?? [];
     const rootRule = configuredHeaders.find((rule) => rule.source === '/');
@@ -424,20 +446,26 @@ describe('Next.js 16 root proxy: homepage Markdown negotiation', () => {
           ...webEdition,
           edition: 'ee',
           features: { ...webEdition.features, hostedLegal: true },
-          renderLegalMarkdown: (slug: 'terms' | 'privacy') =>
-            new Response(
-              `# OpenGen ${slug === 'terms' ? 'Terms of Service' : 'Privacy Notice'}\n`,
-              {
-                status: 200,
-                headers: {
-                  'Content-Type': 'text/markdown; charset=utf-8',
-                  'Cache-Control': 'no-store',
-                  'X-Content-Type-Options': 'nosniff',
-                  Link: `<https://opengen.dev/${slug}>; rel="canonical"`,
-                  'X-Robots-Tag': 'noindex, follow',
-                },
+          renderLegalMarkdown: (
+            slug: 'terms' | 'privacy' | 'data-processing' | 'subprocessors',
+          ) => {
+            const titles: Record<typeof slug, string> = {
+              terms: 'Terms of Service',
+              privacy: 'Privacy Notice',
+              'data-processing': 'Business Data Processing Addendum',
+              subprocessors: 'Business Subprocessor Schedule',
+            };
+            return new Response(`# OpenGen ${titles[slug]}\n`, {
+              status: 200,
+              headers: {
+                'Content-Type': 'text/markdown; charset=utf-8',
+                'Cache-Control': 'no-store',
+                'X-Content-Type-Options': 'nosniff',
+                Link: `<https://opengen.dev/${slug}>; rel="canonical"`,
+                'X-Robots-Tag': 'noindex, follow',
               },
-            ),
+            });
+          },
         },
       }));
       const { proxy: hostedProxy } = await import('../apps/web/proxy');
@@ -445,6 +473,8 @@ describe('Next.js 16 root proxy: homepage Markdown negotiation', () => {
       for (const [slug, heading] of [
         ['terms', '# OpenGen Terms of Service'],
         ['privacy', '# OpenGen Privacy Notice'],
+        ['data-processing', '# OpenGen Business Data Processing Addendum'],
+        ['subprocessors', '# OpenGen Business Subprocessor Schedule'],
       ] as const) {
         const mdRes = hostedProxy(makeRequest(`/${slug}`, 'text/markdown'));
         expect(mdRes.status).toBe(200);
@@ -464,6 +494,9 @@ describe('Next.js 16 root proxy: homepage Markdown negotiation', () => {
         const htmlRes = hostedProxy(makeRequest(`/${slug}`, 'text/html'));
         expect(isPassThrough(htmlRes)).toBe(true);
         expect(htmlRes.headers.get('vary')).toContain('Accept');
+        expect(htmlRes.headers.get('link')).toBe(
+          `<https://opengen.dev/${slug}.md>; rel="alternate"; type="text/markdown"`,
+        );
 
         // Explicit .md twin routes remain native App Router pass-through.
         const nativeMd = hostedProxy(makeRequest(`/${slug}.md`, 'text/markdown'));
@@ -473,6 +506,49 @@ describe('Next.js 16 root proxy: homepage Markdown negotiation', () => {
       vi.doUnmock('@opengen/web-edition');
       vi.resetModules();
     }
+  });
+
+  it('blocks indexing and serves Disallow / robots.txt on non-canonical *.vercel.app production mirror hosts', async () => {
+    const makeHostRequest = (path: string, host: string, method = 'GET') =>
+      new NextRequest(new URL(path, `https://${host}`), {
+        method,
+        headers: { host, 'x-forwarded-host': host, accept: 'text/html' },
+      });
+
+    vi.stubEnv('VERCEL_ENV', 'production');
+    const mirrorHomeReq = makeHostRequest('/', 'opengen-navy.vercel.app');
+    expect(isNonCanonicalVercelProductionHost(mirrorHomeReq)).toBe(true);
+    const mirrorHomeRes = proxy(mirrorHomeReq);
+    expect(isPassThrough(mirrorHomeRes)).toBe(true);
+    expect(mirrorHomeRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+
+    const mirrorRobotsRes = proxy(makeHostRequest('/robots.txt', 'opengen-navy.vercel.app'));
+    expect(mirrorRobotsRes.status).toBe(200);
+    expect(isPassThrough(mirrorRobotsRes)).toBe(false);
+    expect(mirrorRobotsRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(await mirrorRobotsRes.text()).toBe('User-Agent: *\nDisallow: /\n');
+
+    const mirrorRobotsHead = proxy(
+      makeHostRequest('/robots.txt', 'opengen-navy.vercel.app', 'HEAD'),
+    );
+    expect(mirrorRobotsHead.status).toBe(200);
+    expect(mirrorRobotsHead.headers.get('content-length')).toBe(
+      String(new TextEncoder().encode('User-Agent: *\nDisallow: /\n').byteLength),
+    );
+    expect(await mirrorRobotsHead.text()).toBe('');
+
+    const mirrorSitemapRes = proxy(makeHostRequest('/sitemap.xml', 'opengen-navy.vercel.app'));
+    expect(isPassThrough(mirrorSitemapRes)).toBe(true);
+    expect(mirrorSitemapRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+
+    const canonicalReq = makeHostRequest('/', 'opengen.dev');
+    expect(isNonCanonicalVercelProductionHost(canonicalReq)).toBe(false);
+    const canonicalRes = proxy(canonicalReq);
+    expect(canonicalRes.headers.get('x-robots-tag')).toBeNull();
+    expect(isPassThrough(proxy(makeHostRequest('/robots.txt', 'opengen.dev')))).toBe(true);
+
+    vi.stubEnv('VERCEL_ENV', 'preview');
+    expect(isNonCanonicalVercelProductionHost(mirrorHomeReq)).toBe(false);
   });
 });
 

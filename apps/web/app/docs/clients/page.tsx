@@ -16,6 +16,7 @@ export const metadata = pageMetadata({
   description:
     'Set up OpenGen with hosted assistants, local coding agents, the portable CLI or raw HTTP API. Inspect dated setup instructions and verification status.',
   path: '/docs/clients',
+  markdownPath: '/docs/clients.md',
 });
 
 const onThisPage = [

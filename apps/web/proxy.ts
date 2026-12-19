@@ -11,7 +11,47 @@ import {
   resolveMarkdownRoute,
   resolveSeriesVariantQuery,
 } from './app/agentic-markdown';
-import { canonicalUrl } from './app/origin';
+import { canonicalUrl, siteOrigin } from './app/origin';
+
+function normalizeHostHeader(raw: string | null | undefined): string {
+  if (!raw) return '';
+  const first = raw.split(',')[0]?.trim().toLowerCase() ?? '';
+  if (!first) return '';
+  if (first.startsWith('[')) {
+    const closeIdx = first.indexOf(']');
+    return closeIdx === -1 ? first : first.slice(0, closeIdx + 1);
+  }
+  const colonIdx = first.indexOf(':');
+  return colonIdx === -1 ? first : first.slice(0, colonIdx);
+}
+
+/**
+ * Returns true on Vercel production deployments when a request arrives on an auto-assigned
+ * `*.vercel.app` mirror hostname instead of the configured canonical custom domain.
+ */
+export function isNonCanonicalVercelProductionHost(request: NextRequest): boolean {
+  if (process.env.VERCEL_ENV !== 'production') return false;
+  const incomingHost = normalizeHostHeader(
+    request.headers.get('x-forwarded-host') ?? request.headers.get('host') ?? request.nextUrl.host,
+  );
+  if (!incomingHost || !incomingHost.endsWith('.vercel.app')) return false;
+  const canonicalHost = new URL(siteOrigin()).hostname.toLowerCase();
+  return incomingHost !== canonicalHost;
+}
+
+function disallowRobotsResponse(method: string): NextResponse {
+  const body = 'User-Agent: *\nDisallow: /\n';
+  const headers = new Headers({
+    'Content-Type': 'text/plain; charset=utf-8',
+    'Cache-Control': 'public, max-age=300',
+    'X-Robots-Tag': 'noindex, nofollow',
+  });
+  if (method === 'HEAD') {
+    headers.set('Content-Length', String(new TextEncoder().encode(body).byteLength));
+    return new NextResponse(null, { status: 200, headers });
+  }
+  return new NextResponse(body, { status: 200, headers });
+}
 
 function markdownResponse(
   body: string,
@@ -79,13 +119,25 @@ function htmlNotFoundResponse(method: string): NextResponse {
 }
 
 export function proxy(request: NextRequest): NextResponse {
+  const nonCanonicalMirror = isNonCanonicalVercelProductionHost(request);
+  const finalize = (response: NextResponse): NextResponse => {
+    if (nonCanonicalMirror) {
+      response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+    }
+    return response;
+  };
+
   if (request.method !== 'GET' && request.method !== 'HEAD') {
-    return NextResponse.next();
+    return finalize(NextResponse.next());
   }
 
   const { pathname, searchParams } = request.nextUrl;
+  if (nonCanonicalMirror && pathname === '/robots.txt') {
+    return disallowRobotsResponse(request.method);
+  }
+
   if (isBypassedPath(pathname)) {
-    return NextResponse.next();
+    return finalize(NextResponse.next());
   }
 
   if (pathname === '/playground') {
@@ -93,7 +145,7 @@ export function proxy(request: NextRequest): NextResponse {
     if (target) {
       const destination = request.nextUrl.clone();
       destination.pathname = target;
-      return NextResponse.rewrite(destination);
+      return finalize(NextResponse.rewrite(destination));
     }
   }
 
@@ -101,7 +153,7 @@ export function proxy(request: NextRequest): NextResponse {
   if (legacyRedirect) {
     const targetUrl = new URL(legacyRedirect, request.url);
     targetUrl.search = request.nextUrl.search;
-    return NextResponse.redirect(targetUrl, 308);
+    return finalize(NextResponse.redirect(targetUrl, 308));
   }
 
   const wantsMarkdown = prefersMarkdown(request.headers.get('accept'));
@@ -109,12 +161,14 @@ export function proxy(request: NextRequest): NextResponse {
   if (pathname === '/') {
     const legacyHome = resolveLegacyHomeQuery(searchParams);
     if (legacyHome.type === 'redirect') {
-      return NextResponse.redirect(new URL(legacyHome.destination, request.url), 308);
+      return finalize(NextResponse.redirect(new URL(legacyHome.destination, request.url), 308));
     }
     if (legacyHome.type === 'not-found') {
-      return wantsMarkdown
-        ? markdownResponse(renderNotFoundMarkdown(pathname), request.method, 404, 'no-store')
-        : htmlNotFoundResponse(request.method);
+      return finalize(
+        wantsMarkdown
+          ? markdownResponse(renderNotFoundMarkdown(pathname), request.method, 404, 'no-store')
+          : htmlNotFoundResponse(request.method),
+      );
     }
   }
 
@@ -126,56 +180,72 @@ export function proxy(request: NextRequest): NextResponse {
   if (markdownMatch) {
     if (markdownMatch.explicitMd || wantsMarkdown) {
       if (markdownMatch.respond) {
-        return respondFromMarkdownRoute(
-          markdownMatch.respond(),
-          request.method,
-          markdownMatch.canonicalPath,
+        return finalize(
+          respondFromMarkdownRoute(
+            markdownMatch.respond(),
+            request.method,
+            markdownMatch.canonicalPath,
+          ),
         );
       }
-      return markdownResponse(markdownMatch.render(), request.method, 200, 'public, max-age=300', {
-        canonicalPath: markdownMatch.canonicalPath,
-        noindex: markdownMatch.explicitMd || isFilteredModelsQuery,
-      });
+      return finalize(
+        markdownResponse(markdownMatch.render(), request.method, 200, 'public, max-age=300', {
+          canonicalPath: markdownMatch.canonicalPath,
+          noindex: markdownMatch.explicitMd || isFilteredModelsQuery,
+        }),
+      );
     }
     const seriesQuery = resolveSeriesVariantQuery(pathname, searchParams);
     if (seriesQuery.type === 'redirect') {
-      return NextResponse.redirect(new URL(seriesQuery.destination, request.url), 308);
+      return finalize(NextResponse.redirect(new URL(seriesQuery.destination, request.url), 308));
     }
     if (seriesQuery.type === 'not-found') {
-      return htmlNotFoundResponse(request.method);
+      return finalize(htmlNotFoundResponse(request.method));
     }
     const response = NextResponse.next();
     appendVaryToken(response.headers, 'Accept');
+    const markdownTwinPath =
+      markdownMatch.canonicalPath === '/' ? '/index.md' : `${markdownMatch.canonicalPath}.md`;
+    const alternateMdLink = `<${canonicalUrl(markdownTwinPath)}>; rel="alternate"; type="text/markdown"`;
     if (pathname === '/') {
-      response.headers.set('Link', `<${canonicalUrl('/')}>; rel="canonical"`);
+      response.headers.set(
+        'Link',
+        `<${canonicalUrl('/')}>; rel="canonical", ${alternateMdLink}`,
+      );
+    } else {
+      response.headers.set('Link', alternateMdLink);
     }
     if (isFilteredModelsQuery) {
       response.headers.set('X-Robots-Tag', 'noindex, follow');
     }
-    return response;
+    return finalize(response);
   }
 
   const seriesQuery = resolveSeriesVariantQuery(pathname, searchParams);
   if (seriesQuery.type === 'redirect') {
-    return NextResponse.redirect(new URL(seriesQuery.destination, request.url), 308);
+    return finalize(NextResponse.redirect(new URL(seriesQuery.destination, request.url), 308));
   }
   if (seriesQuery.type === 'not-found') {
-    return wantsMarkdown
-      ? markdownResponse(renderNotFoundMarkdown(pathname), request.method, 404, 'no-store')
-      : htmlNotFoundResponse(request.method);
+    return finalize(
+      wantsMarkdown
+        ? markdownResponse(renderNotFoundMarkdown(pathname), request.method, 404, 'no-store')
+        : htmlNotFoundResponse(request.method),
+    );
   }
 
   if (isKnownWebRoute(pathname, searchParams)) {
-    return NextResponse.next();
+    return finalize(NextResponse.next());
   }
 
   if (wantsMarkdown) {
-    return markdownResponse(renderNotFoundMarkdown(pathname), request.method, 404, 'no-store');
+    return finalize(
+      markdownResponse(renderNotFoundMarkdown(pathname), request.method, 404, 'no-store'),
+    );
   }
 
   const response = NextResponse.next();
   appendVaryToken(response.headers, 'Accept');
-  return response;
+  return finalize(response);
 }
 
 export const config = {

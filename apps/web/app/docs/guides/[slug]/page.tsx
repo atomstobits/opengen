@@ -24,6 +24,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     title: page.frontmatter.title,
     description: page.frontmatter.description,
     path: page.frontmatter.path,
+    markdownPath: `${page.frontmatter.path}.md`,
   });
 }
 

@@ -153,9 +153,27 @@ export function applyWebPromotionDiscountMicros(
   return Number((BigInt(Math.trunc(listMicros)) * BigInt(10_000 - clampedBps)) / 10_000n);
 }
 
+export interface WebEditionFooterLink {
+  readonly section: 'product' | 'developers' | 'company';
+  readonly label: string;
+  readonly href: string;
+}
+
+export interface WebEditionSitemapEntry {
+  readonly path: string;
+  readonly lastModified?: string;
+}
+
+export interface WebEditionLlmsLink {
+  readonly label: string;
+  readonly url: string;
+  readonly note?: string;
+}
+
 export interface WebEditionClient {
   readonly edition: 'oss' | 'ee';
   readonly features: WebEditionFeatures;
+  readonly extraFooterLinks?: readonly WebEditionFooterLink[];
   readonly AnalyticsProvider: ComponentType<{ children: ReactNode }> | null;
   readonly AnalyticsFooterControl: ComponentType | null;
   readonly trackEvent: (name: string, properties?: WebAnalyticsProperties) => void;
@@ -255,6 +273,8 @@ export interface WebEdition {
   readonly extraOperationTargets: Readonly<Record<string, WebProtocolTarget>>;
   readonly hiddenOperationIds: readonly string[];
   readonly extraSitemapPaths?: readonly string[];
+  readonly extraSitemapEntries?: () => readonly WebEditionSitemapEntry[];
+  readonly extraLlmsCoreLinks?: (origin: string) => readonly WebEditionLlmsLink[];
   readonly paymentWebhookPath?: string;
   readonly isExactRegisteredPath?: (
     matchedPath: string,
