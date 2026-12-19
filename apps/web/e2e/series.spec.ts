@@ -208,8 +208,8 @@ test('Wan keeps Standard and Prime in separate provider tables with all regional
       await expect(section.locator('.route-table')).toContainText(location);
     }
   }
-  await expect(standard).toContainText('$0.082513');
-  await expect(prime).toContainText('$0.127199');
+  await expect(standard).toContainText('$0.08');
+  await expect(prime).toContainText('$0.13');
   const verified = standard.locator('[data-route-id="alibaba/ap-southeast-1/wan-3.0"]');
   await expect(verified.getByText('Verified', { exact: true })).toBeVisible();
   await expect(standard.getByText('Verified', { exact: true })).toHaveCount(1);
@@ -587,10 +587,10 @@ test('cheapest route highlight shows xx% off vs highest priced route with hover 
   await byteplus.locator('.cheapest-trigger').hover();
   await expect(byteplusTooltip).toBeVisible();
   await expect(byteplusTooltip).toContainText('480p · Text to video');
-  await expect(byteplusTooltip).toContainText('vs fal (≈$0.2205 / sec)');
+  await expect(byteplusTooltip).toContainText('vs fal (≈$0.22 / sec)');
   await expect(byteplusTooltip).toContainText('53% off');
   await expect(byteplusTooltip).toContainText('720p · Text to video');
-  await expect(byteplusTooltip).toContainText('vs fal (≈$0.473 / sec)');
+  await expect(byteplusTooltip).toContainText('vs fal (≈$0.47 / sec)');
   await expect(byteplusTooltip).toContainText('51% off');
   // Clicking after hover pins the tooltip open instead of immediately collapsing it; a second click closes it.
   await byteplus.locator('.cheapest-trigger').click();
@@ -880,7 +880,7 @@ test('series pricing links, MCP instructions and route prompts use the selected 
   const sidebar = page.getByRole('complementary', { name: 'Series navigation' });
   await expect(sidebar.locator('a[aria-current="location"]')).toHaveCount(1);
   await expect(sidebar.getByRole('group', { name: 'Variants' }).getByRole('link')).toHaveCount(2);
-  await expect(sidebar).toContainText('$0.2688');
+  await expect(sidebar).toContainText('$0.27');
   await expect(sidebar).toContainText('53% at 480p');
   await sidebar.getByRole('link', { name: /MCP & API/ }).click();
   await expect(sidebar.locator('a[aria-current="location"]')).toContainText('MCP & API');
@@ -1103,7 +1103,7 @@ test('series pages surface headline price in hero, lead straight into variant ta
   await expect(page.getByTestId('series-pricing-summary')).toHaveCount(0);
   const heroPrice = page.getByTestId('series-hero-price');
   await expect(heroPrice).toBeVisible();
-  await expect(heroPrice).toContainText('From $0.2688 per clip');
+  await expect(heroPrice).toContainText('From $0.27 per clip');
   await expect(heroPrice).toContainText('Save up to 53%');
 
   // Verify the main column leads directly with Providers & variants (no duplicate summary block above it).
@@ -1121,10 +1121,10 @@ test('series pages surface headline price in hero, lead straight into variant ta
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/alibaba/wan-3.0');
   await expect(page).toHaveTitle(
-    'Wan 3.0 API & MCP Pricing: From $0.033/s, Up to 35% Off | OpenGen',
+    'Wan 3.0 API & MCP Pricing: From $0.03/s, Up to 35% Off | OpenGen',
   );
   await expect(page.getByTestId('series-pricing-summary')).toHaveCount(0);
-  await expect(page.getByTestId('series-hero-price')).toContainText('From $0.065 per clip');
+  await expect(page.getByTestId('series-hero-price')).toContainText('From $0.07 per clip');
   await expect(page.getByTestId('series-about-pricing-summary')).toContainText(
     'CN, SG, JP, DE, US, HK',
   );
@@ -1235,7 +1235,7 @@ test('H3 picker, savings, guide and Playground share the exact managed sample', 
   const card = page.locator('#estimate');
   const picker = card.getByRole('combobox', { name: 'Model', exact: true });
   await expect(picker).toHaveText('MiniMax H3 Max');
-  await expect(card).toContainText('$0.046');
+  await expect(card).toContainText('$0.05');
   await expect(card.getByLabel('Duration')).toHaveValue('0.92');
   await picker.click();
   const options = card.getByRole('listbox').getByRole('option');
@@ -1418,7 +1418,7 @@ test('editing the generation prompt refreshes the exact route, previews and cap 
         operation: input.operation,
         selectedRouteId: input.routeId,
         estimateOnly: true,
-        recommendedMaxCostMicros: 54000,
+        recommendedMaxCostMicros: 56000,
         candidates: [
           { routeId: input.routeId, executable: true, estimatedCostMicros: 51000, issues: [] },
         ],
@@ -1440,8 +1440,8 @@ test('editing the generation prompt refreshes the exact route, previews and cap 
   const edited = 'Sunrise over a lake.\nA small boat called "Dawn" crosses the water.';
   await editor.fill(edited);
   await expect(curl).toBeDisabled();
-  await expect(c.getByText('$0.051', { exact: true })).toBeVisible();
-  await expect(c.getByText('$0.054', { exact: true })).toBeVisible();
+  await expect(c.getByText('$0.05', { exact: true })).toBeVisible();
+  await expect(c.getByText('$0.06', { exact: true })).toBeVisible();
   await copy.click();
   const prompt = await preview.innerText();
   const call = JSON.parse(prompt.slice(prompt.indexOf('{')));
@@ -1450,14 +1450,14 @@ test('editing the generation prompt refreshes the exact route, previews and cap 
     modelId: 'minimax/h3-max',
     routeId: 'fal-undisclosed/minimax-h3-max',
     input: { prompt: edited, duration: 0.92, resolution: '480p' },
-    maxCostMicros: 54000,
+    maxCostMicros: 56000,
   });
   await curl.click();
   const command = await c.locator('pre[aria-label="API request"]').innerText();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(command);
   expect(command).toContain(JSON.stringify(edited));
   expect(command).toContain(call.arguments.idempotencyKey);
-  expect(command).toContain('"maxCostMicros": 54000');
+  expect(command).toContain('"maxCostMicros": 56000');
   await editor.fill('   ');
   await expect(copy).toBeDisabled();
   await expect(curl).toBeDisabled();
@@ -1468,7 +1468,7 @@ test('editing the generation prompt refreshes the exact route, previews and cap 
   await reset.click();
   await expect(editor).toHaveValue(sample);
   await expect(copy).toBeEnabled();
-  await expect(c).toContainText('$0.046');
+  await expect(c).toContainText('$0.05');
   expect(posts).toEqual(['/v1/pricing/estimate', '/v1/pricing/estimate']);
 });
 
@@ -1626,7 +1626,7 @@ test('a speech edit separates published rate, total and cap and rejects unselect
   const text = c.getByRole('textbox', { name: 'Speech text' });
   await text.fill('A new line of narration.');
   await expect(c).toContainText('Published rate $0.0025/s');
-  await expect(c.getByText('$0.125', { exact: true })).toBeVisible();
+  await expect(c.getByText('$0.13', { exact: true })).toBeVisible();
   await expect(c.getByText('$0.45', { exact: true })).toBeVisible();
   await text.fill('Unavailable');
   await expect(c.getByText(/No estimate for this prompt/)).toBeVisible();

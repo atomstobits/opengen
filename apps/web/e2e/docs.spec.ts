@@ -931,8 +931,8 @@ test('an inline guide edit updates the exact request and opens a private Playgro
   await expect(field).toHaveValue(initial);
   const text = 'An observatory dome opens to reveal the northern lights.';
   await field.fill(text);
-  await expect(guide).toContainText('$0.423');
-  await expect(guide).toContainText('$0.465');
+  await expect(guide).toContainText('$0.42');
+  await expect(guide).toContainText('$0.47');
   await guide
     .getByRole('combobox', { name: 'Settings', exact: true })
     .selectOption({ label: '720p · 5s' });

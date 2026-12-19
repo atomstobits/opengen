@@ -462,7 +462,7 @@ describe('model card pricing and % off summaries', () => {
     );
     expect(homeHtml).toContain('≈$0.07');
     expect(homeHtml).toContain('Up to 53% off');
-    expect(homeHtml).toContain('$0.0175');
+    expect(homeHtml).toContain('$0.02');
     expect(homeHtml).toContain('Up to 63% off');
     expect(homeHtml).toContain('$0.01');
     expect(homeHtml).toContain('Up to 76% off');
@@ -472,7 +472,7 @@ describe('model card pricing and % off summaries', () => {
     const klingHtml = renderToStaticMarkup(
       createElement(SeriesCards, { series: [getSeries('kling/kling-4.0')!], compact: true }),
     );
-    expect(klingHtml).toContain('$0.06594');
+    expect(klingHtml).toContain('$0.07');
     expect(klingHtml).toContain('Up to 42% off');
 
     const emptyHtml = renderToStaticMarkup(
@@ -483,9 +483,9 @@ describe('model card pricing and % off summaries', () => {
     const wanAllHtml = renderToStaticMarkup(
       createElement(ModelsCatalog, { catalog, initialQuery: 'Wan 3.0' }),
     );
-    expect(wanAllHtml).toContain('$0.0325');
+    expect(wanAllHtml).toContain('$0.03');
     expect(wanAllHtml).toContain('Up to 35% off');
-    expect(wanAllHtml).toContain('$0.051');
+    expect(wanAllHtml).toContain('$0.05');
     expect(wanAllHtml).toContain('Up to 25% off');
 
     const wanSingaporeHtml = renderToStaticMarkup(
@@ -496,7 +496,7 @@ describe('model card pricing and % off summaries', () => {
       }),
     );
     expect(wanSingaporeHtml).toContain('$0.05');
-    expect(wanSingaporeHtml).toContain('$0.068');
+    expect(wanSingaporeHtml).toContain('$0.07');
     expect(wanSingaporeHtml).not.toContain('data-testid="card-savings"');
 
     // Per-megapixel routes render explicit / MP denominator rather than unscoped / image
@@ -533,7 +533,7 @@ describe('model card pricing and % off summaries', () => {
       approximate: false,
     });
     const briaHtml = renderToStaticMarkup(createElement(CardPricing, { summary: briaSummary }));
-    expect(briaHtml).toContain('$0.018');
+    expect(briaHtml).toContain('$0.02');
     expect(briaHtml).toContain('/ image');
   });
 });

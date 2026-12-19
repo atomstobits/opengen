@@ -26,14 +26,11 @@ import {
   writeRecovery,
   type RecoveryContext,
 } from '../../playground-recovery';
+import { formatUsdPrice } from '../../format-usd';
 import { formatDisclosedRegion } from '../../route-identity';
 import styles from './comparison.module.css';
 
-const usd = (micros: number) =>
-  `$${(micros / 1_000_000).toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 6,
-  })}`;
+const usd = (micros: number) => formatUsdPrice(micros);
 const runPath = (id: string) => `/v1/comparisons/${encodeURIComponent(id)}`;
 const lookupPath = (idempotencyKey: string) =>
   `/v1/comparisons/lookup?idempotencyKey=${encodeURIComponent(idempotencyKey)}`;

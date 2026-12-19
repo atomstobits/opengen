@@ -83,8 +83,8 @@ test('rounds prices to cents and uses the unrounded preset for each provider dis
   expect(await badgeColor('Runway')).toBe(colors[2]);
   await panel.getByRole('button', { name: 'Sources', exact: true }).click();
   const source = page.getByRole('dialog').getByRole('link', { name: /BytePlus/ });
-  await expect(source).toContainText('Est. $1.1556');
-  await expect(source).toContainText('≈$0.23112');
+  await expect(source).toContainText('Est. $1.16');
+  await expect(source).toContainText('≈$0.23');
 });
 
 test('phone model picker shows provider icons, supports keyboard selection and switches to image rates', async ({
@@ -181,8 +181,8 @@ test('phone audio comparison distinguishes variable-duration and per-character m
   };
   await choose('Seed Audio 1.5');
   await expect(panel.getByLabel('Text length')).toHaveCount(0);
-  await expect(panel).toContainText('<$0.01');
-  await expect(panel).not.toContainText('$0.00', { useInnerText: true });
+  await expect(panel).toContainText('$0.0025');
+  expect(await panel.innerText()).not.toMatch(/\$0\.00(?!\d)/);
   await panel.getByRole('button', { name: 'Sources', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('$0.0025');
   await page.keyboard.press('Escape');

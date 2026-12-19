@@ -283,10 +283,10 @@ describe('informational provider tariffs', () => {
         }),
       );
 
-    // Default draft quality is medium: Replicate resolves $0.047 (medium), Runway (high-only) stays out of the numeric range.
+    // Default draft quality is medium: Replicate resolves $0.047 ($0.05 displayed), Runway (high-only) stays out of the numeric range.
     const defaultAutoHtml = renderFlare();
     expect(defaultAutoHtml).toContain('Rates vary by provider and endpoint region');
-    expect(defaultAutoHtml).toContain('$0.047 USD / output image · 1K');
+    expect(defaultAutoHtml).toContain('$0.05 USD / output image · 1K');
     expect(defaultAutoHtml).not.toContain('$0.25 USD / output image · 1K');
     expect(defaultAutoHtml).toContain('<dt>Maximum spend</dt><dd>No cap set</dd>');
 
@@ -300,14 +300,14 @@ describe('informational provider tariffs', () => {
     const highDraft = initialPlaygroundRequest(flareModel, flareRoutes);
     highDraft.input.quality = 'high';
     const highAutoHtml = renderFlare(highDraft);
-    expect(highAutoHtml).toContain('≈$0.0342–$0.128 USD / output image · 1K');
+    expect(highAutoHtml).toContain('≈$0.03–$0.13 USD / output image · 1K');
     expect(highAutoHtml).toContain('≈$0.11 USD / output image · 1K');
 
     // Selecting Replicate updates dynamically across quality tiers and omits the automatic-routing spend cap row.
     for (const [quality, expected] of [
-      ['low', '$0.012 USD / output image · 1K'],
-      ['medium', '$0.047 USD / output image · 1K'],
-      ['high', '$0.128 USD / output image · 1K'],
+      ['low', '$0.01 USD / output image · 1K'],
+      ['medium', '$0.05 USD / output image · 1K'],
+      ['high', '$0.13 USD / output image · 1K'],
       ['xhigh', '$0.25 USD / output image · 1K'],
       ['max', '$0.50 USD / output image · 1K'],
     ] as const) {
@@ -346,7 +346,7 @@ describe('informational provider tariffs', () => {
         error: '',
       }),
     );
-    expect(grokMediumHtml).toContain('$0.021–$0.066 USD / output image · 1K');
+    expect(grokMediumHtml).toContain('$0.02–$0.07 USD / output image · 1K');
     expect(grokMediumHtml).not.toContain('$0.04 USD / output image · 1K');
 
     // Media-reference inputs drop output-only fallback rates and show qualified tariff descriptions instead.

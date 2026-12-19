@@ -10,6 +10,7 @@ import {
   type Rate,
   type Route,
 } from '@media-router/contracts';
+import { formatUsdPrice } from './format-usd';
 import { formatDisclosedRegion } from './route-identity';
 import {
   formatRouteUnitPrice,
@@ -18,26 +19,6 @@ import {
   type CardPricingSummary,
   type PublishedQuality,
 } from './route-pricing-comparison';
-
-const per1kFormatter = new Intl.NumberFormat('en-US', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 3,
-});
-
-const compactUsdFormatter = new Intl.NumberFormat('en-US', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 3,
-});
-
-const compactSubCentUsdFormatter = new Intl.NumberFormat('en-US', {
-  minimumFractionDigits: 3,
-  maximumFractionDigits: 4,
-});
-
-const compactTinyUsdFormatter = new Intl.NumberFormat('en-US', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 6,
-});
 
 const SERIES_TITLE_MAX_CHARS = 65;
 const SERIES_DESCRIPTION_MAX_CHARS = 165;
@@ -130,24 +111,16 @@ export interface SeriesPricingSummary {
 }
 
 export function formatCostPer1kMicros(usdMicros: number, approximate = false): string {
-  // 1 unit = usdMicros / 1_000_000 USD -> 1,000 units = usdMicros / 1_000 USD.
-  return `${approximate ? '≈' : ''}$${per1kFormatter.format(usdMicros / 1_000)}`;
+  // 1 unit = usdMicros / 1_000_000 USD -> 1,000 units = usdMicros * 1_000 micros.
+  return formatUsdPrice(usdMicros * 1_000, approximate);
 }
 
 /**
  * Formats USD micros cleanly for compact headlines (`<title>`, hero summary, OG images),
- * trimming noisy 5–6 decimal rates (e.g. `$0.03438` -> `$0.034`, `$0.061885` -> `$0.062`)
- * while preserving precision on sub-cent rates so positive prices never round to `$0.00`.
+ * showing up to 2 decimal places unless both decimal places are zero on a non-zero sub-cent rate.
  */
 export function formatCompactUsdMicros(usdMicros: number, approximate = false): string {
-  const prefix = `${approximate ? '≈' : ''}$`;
-  if (usdMicros >= 10_000) {
-    return `${prefix}${compactUsdFormatter.format(Math.round(usdMicros / 1_000) / 1_000)}`;
-  }
-  if (usdMicros >= 1_000) {
-    return `${prefix}${compactSubCentUsdFormatter.format(Math.round(usdMicros / 100) / 10_000)}`;
-  }
-  return `${prefix}${compactTinyUsdFormatter.format(usdMicros / 1_000_000)}`;
+  return formatUsdPrice(usdMicros, approximate);
 }
 
 /**

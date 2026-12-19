@@ -113,7 +113,7 @@ test('the model catalog filters discovery while model pages preserve every regio
     'Endpoint: HK',
   ])
     await expect(standard.locator('.route-table')).toContainText(region);
-  await expect(standard.locator('.route-table')).toContainText('$0.082513');
+  await expect(standard.locator('.route-table')).toContainText('$0.08');
   await expect(standard.locator('.route-table')).toContainText('$0.10');
 });
 

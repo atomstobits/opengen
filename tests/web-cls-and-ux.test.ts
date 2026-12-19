@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { billingFocusTopUpEvent, notifyBillingFocusTopUp } from '../apps/web/app/billing-events.js';
+import { formatUsdPrice } from '../apps/web/app/format-usd.js';
 
 const webAppDir = join(import.meta.dirname, '..', 'apps', 'web', 'app');
 
@@ -240,5 +241,28 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     );
     expect(uiTsx).toContain('data-metric-label="Attempt completion"');
     expect(uiTsx).toContain('data-metric-label="Success rate"');
+  });
+
+  it('formats displayed USD pricing to at most 2 decimals unless both decimal places are zero', () => {
+    expect(formatUsdPrice(0)).toBe('$0.00');
+    expect(formatUsdPrice(10_000)).toBe('$0.01');
+    expect(formatUsdPrice(17_500)).toBe('$0.02');
+    expect(formatUsdPrice(32_500)).toBe('$0.03');
+    expect(formatUsdPrice(41_256)).toBe('$0.04');
+    expect(formatUsdPrice(78_745, true)).toBe('≈$0.08');
+    expect(formatUsdPrice(134_500, true)).toBe('≈$0.13');
+    expect(formatUsdPrice(169_344, true)).toBe('≈$0.17');
+    expect(formatUsdPrice(268_800)).toBe('$0.27');
+    expect(formatUsdPrice(302_400, true)).toBe('≈$0.30');
+    expect(formatUsdPrice(1_004_000)).toBe('$1.00');
+    expect(formatUsdPrice(41_256_000)).toBe('$41.26');
+    expect(formatUsdPrice(-50_000)).toBe('-$0.05');
+
+    // Non-zero sub-cent prices where both of the first two decimal places are 0 keep precision.
+    expect(formatUsdPrice(8_000)).toBe('$0.008');
+    expect(formatUsdPrice(2_500)).toBe('$0.0025');
+    expect(formatUsdPrice(250, true)).toBe('≈$0.00025');
+    expect(formatUsdPrice(1)).toBe('$0.000001');
+    expect(formatUsdPrice(-2_500)).toBe('-$0.0025');
   });
 });

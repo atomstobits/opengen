@@ -6,7 +6,7 @@ import { CopyButton, Icon } from './ui';
 import { usePublicOrigin } from './public-origin';
 import { samplePlaygroundHref } from './links';
 import { formatUsdMicros } from './route-pricing-comparison';
-import { formatUsdCents } from './format-usd';
+import { formatUsdPrice } from './format-usd';
 import { homePriceInput } from './home-price-input';
 import type { ComparisonModel, HomeRate, SearchResult } from './home-price-data';
 import { ComparisonSearchBox } from './comparison-search-box';
@@ -20,8 +20,7 @@ function listPrice(rate: HomeRate) {
 }
 
 function shortListPrice(rate: HomeRate) {
-  const price = formatUsdCents(rate.list);
-  return rate.approximate && rate.list !== null && rate.list >= 10_000 ? '≈' + price : price;
+  return rate.list === null ? '—' : formatUsdPrice(rate.list, rate.approximate);
 }
 
 function percentOff(estimate: number | null, highest: number | undefined) {
@@ -246,7 +245,7 @@ export function HomePriceComparison({ directory }: { directory: SearchResult[] }
                   ? 'List only'
                   : perSecond
                     ? 'By duration'
-                    : formatUsdCents(r.estimate);
+                    : formatUsdPrice(r.estimate);
               return (
                 <button
                   key={r.id}
@@ -308,7 +307,7 @@ export function HomePriceComparison({ directory }: { directory: SearchResult[] }
             <strong>
               {perSecond || rate.estimate === null
                 ? shortListPrice(rate)
-                : formatUsdCents(rate.estimate)}{' '}
+                : formatUsdPrice(rate.estimate)}{' '}
               <small>/ {listOnly ? unit : quantity}</small>
             </strong>
             <p>
@@ -317,7 +316,7 @@ export function HomePriceComparison({ directory }: { directory: SearchResult[] }
               ) : highest !== undefined && savings > 0 ? (
                 <>
                   <DiscountBadge percent={savings} /> Highest {perSecond ? 'rate' : 'estimate'}{' '}
-                  {formatUsdCents(highest)}
+                  {formatUsdPrice(highest)}
                 </>
               ) : perSecond ? (
                 'Billed by actual output duration.'
@@ -337,11 +336,11 @@ export function HomePriceComparison({ directory }: { directory: SearchResult[] }
                 {rate.estimate === cheapest.estimate ? (
                   <>
                     <span>Saved per {audio ? 'script' : video ? 'clip' : 'image'}</span>
-                    <strong>{formatUsdCents(difference)}</strong>
+                    <strong>{formatUsdPrice(difference)}</strong>
                   </>
                 ) : (
                   <button type="button" onClick={() => setPin(undefined)}>
-                    Switch to lowest · Save {formatUsdCents(rate.estimate - cheapest.estimate)}{' '}
+                    Switch to lowest · Save {formatUsdPrice(rate.estimate - cheapest.estimate)}{' '}
                     <Icon name="arrow" size={15} />
                   </button>
                 )}

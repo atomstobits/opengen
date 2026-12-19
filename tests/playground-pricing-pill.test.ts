@@ -128,8 +128,8 @@ describe('Live Cost & Savings Pill (catalog-derived only)', () => {
         error: '',
       }),
     );
-    expect(html).toContain('Estimated hold $' + plan.reservationMicros! / 1_000_000);
-    expect(html).toContain('Estimated credit hold $' + primary / 1_000_000);
+    expect(html).toContain('Estimated hold ' + formatEstimatedCostUsd(plan.reservationMicros!));
+    expect(html).toContain('Estimated credit hold ' + formatEstimatedCostUsd(primary));
     expect(
       computePlaygroundCostSummary({ ...draft, catalog, routes, billing: 'byok' })
         .reservationMicros,

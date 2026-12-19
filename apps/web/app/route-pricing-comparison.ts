@@ -8,6 +8,7 @@ import {
 } from '@media-router/contracts/route-helpers';
 import type { Catalog, Model, Operation, Rate, Route } from '@media-router/contracts';
 import { formatRouteLabel, routeIdentity } from './route-identity';
+import { formatUsdPrice } from './format-usd';
 
 export type PublishedOutputRate = NonNullable<
   NonNullable<Route['publishedPricing']>['outputRates']
@@ -122,13 +123,8 @@ export interface CheapestRouteHighlight {
   usesPublishedEstimates: boolean;
 }
 
-const priceFormatter = new Intl.NumberFormat('en-US', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 6,
-});
-
 export function formatUsdMicros(usdMicros: number, approximate = false): string {
-  return `${approximate ? '≈' : ''}$${priceFormatter.format(usdMicros / 1_000_000)}`;
+  return formatUsdPrice(usdMicros, approximate);
 }
 
 export function formatRateUnitShort(unit: Rate['unit']): string {
