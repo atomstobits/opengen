@@ -88,7 +88,7 @@ test('the model catalog filters discovery while model pages preserve every regio
   await expect(seriesGroups(page)).toHaveCount(1);
   await expect(cards(page)).toHaveCount(2);
   await expect(card(page, 'alibaba/wan-3.0').getByTestId('card-price')).toHaveText(
-    /From\s*\$0\.0325\s*\/ sec/,
+    /From\s*\$0\.03\s*\/ sec/,
   );
   await expect(card(page, 'alibaba/wan-3.0').getByTestId('card-savings')).toHaveText(
     'Up to 35% off',
@@ -276,7 +276,7 @@ test('home keeps the agent-first hero and curated discovery while provider pages
   await expect(homeSeedance.getByTestId('card-price')).toHaveText(/From\s*≈\$0\.07\s*\/ sec/);
   await expect(homeSeedance.getByTestId('card-savings')).toHaveText('Up to 53% off');
   const homeNanoBanana = page.locator('.home-discovery [data-series-id="google/nano-banana-2.1"]');
-  await expect(homeNanoBanana.getByTestId('card-price')).toHaveText(/From\s*\$0\.0175\s*\/ image/);
+  await expect(homeNanoBanana.getByTestId('card-price')).toHaveText(/From\s*\$0\.02\s*\/ image/);
   await expect(homeNanoBanana.getByTestId('card-savings')).toHaveText('Up to 63% off');
   const homeH3 = page.locator('.home-discovery [data-series-id="minimax/h3"]');
   await expect(homeH3.getByTestId('card-price')).toHaveText(/From\s*\$0\.01\s*\/ sec/);

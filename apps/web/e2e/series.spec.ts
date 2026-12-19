@@ -29,7 +29,7 @@ test('company pages expose every owned variant through its canonical series', as
   await expect(seedance25Card.getByTestId('card-price')).toHaveText(/From\s*≈\$0\.07\s*\/ sec/);
   await expect(seedance25Card.getByTestId('card-savings')).toHaveText('Up to 53% off');
   const seedream5ProCard = page.locator('[data-series-id="bytedance/seedream-5.0-pro"]');
-  await expect(seedream5ProCard.getByTestId('card-price')).toHaveText(/From\s*\$0\.036\s*\/ image/);
+  await expect(seedream5ProCard.getByTestId('card-price')).toHaveText(/From\s*\$0\.04\s*\/ image/);
   await expect(seedream5ProCard.getByTestId('card-savings')).toHaveText('Up to 47% off');
   const seedance10Card = page.locator('[data-series-id="bytedance/seedance-1.0"]');
   await expect(seedance10Card.getByTestId('card-price')).toHaveText(/From\s*\$0\.009\s*\/ sec/);
@@ -85,18 +85,18 @@ test('company pages expose every owned variant through its canonical series', as
     '[data-route-id="byteplus-modelark-ap-southeast-1/bytedance-seedance-2.5"]',
   );
   await expect(byteplus.locator('.price-details summary')).toHaveText([
-    /480p\s*≈\$0\.10272\s*\/ sec/,
-    /720p\s*≈\$0\.23112\s*\/ sec/,
-    /1080p\s*≈\$0\.56862\s*\/ sec/,
+    /480p\s*≈\$0\.10\s*\/ sec/,
+    /720p\s*≈\$0\.23\s*\/ sec/,
+    /1080p\s*≈\$0\.57\s*\/ sec/,
   ]);
   await expect(
     prices.locator(
       '[data-route-id="fal-undisclosed/bytedance-seedance-2.5"] .price-details summary',
     ),
   ).toHaveText([
-    /480p\s*≈\$0\.2205\s*\/ sec/,
-    /720p\s*≈\$0\.473\s*\/ sec/,
-    /1080p\s*≈\$1\.164\s*\/ sec/,
+    /480p\s*≈\$0\.22\s*\/ sec/,
+    /720p\s*≈\$0\.47\s*\/ sec/,
+    /1080p\s*≈\$1\.16\s*\/ sec/,
   ]);
   await expect(prices.locator('.unknown-price')).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'ByteDance', exact: true }).first()).toHaveAttribute(
@@ -426,7 +426,7 @@ test.describe('phone series pages', () => {
     await expect(seedance25Card.getByTestId('card-savings')).toHaveText('Up to 53% off');
     const seedream5ProCard = page.locator('[data-series-id="bytedance/seedream-5.0-pro"]');
     await expect(seedream5ProCard.getByTestId('card-price')).toHaveText(
-      /From\s*\$0\.036\s*\/ image/,
+      /From\s*\$0\.04\s*\/ image/,
     );
     await expect(seedream5ProCard.getByTestId('card-savings')).toHaveText('Up to 47% off');
     const seedance10Card = page.locator('[data-series-id="bytedance/seedance-1.0"]');
@@ -458,9 +458,9 @@ test('published token tariffs render as crawlable information without claiming a
   const row = variant(page, route.modelId).locator(`[data-route-id="${route.id}"]`);
   const summaries = row.locator('.price-details summary');
   await expect(summaries).toHaveText([
-    /1K\s*≈\$0\.0132\s*\/ image/,
-    /2K\s*≈\$0\.0268\s*\/ image/,
-    /4K\s*≈\$0\.026\s*\/ image/,
+    /1K\s*≈\$0\.01\s*\/ image/,
+    /2K\s*≈\$0\.03\s*\/ image/,
+    /4K\s*≈\$0\.03\s*\/ image/,
   ]);
   const price = summaries.first();
   await expect(price).toHaveAttribute('title', /per 1M tokens/i);
@@ -482,7 +482,7 @@ test('published token tariffs render as crawlable information without claiming a
     page.locator(
       '[data-route-id="replicate-undisclosed/bytedance-seedream-5.0-pro"] .price-details summary',
     ),
-  ).toHaveText([/1K\s*\$0\.045\s*\/ image/, /2K\s*\$0\.09\s*\/ image/]);
+  ).toHaveText([/1K\s*\$0\.05\s*\/ image/, /2K\s*\$0\.09\s*\/ image/]);
   await expect(page.locator('.unknown-price')).toHaveCount(0);
 });
 
