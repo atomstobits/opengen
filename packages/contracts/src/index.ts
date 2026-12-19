@@ -381,7 +381,16 @@ export interface RouteMetrics {
 
 export { operationTargets, operationRequest, type OperationId } from './operations';
 
-export { agentSkill, agentEntry, imageToVideoGuide } from './onboarding';
+export {
+  agentSkill,
+  agentEntry,
+  imageToVideoGuide,
+  featureSkill,
+  featureSkillSlugs,
+  skillBySlug,
+  skillCatalog,
+  type SkillSummary,
+} from './onboarding';
 
 export { generationWebhookEvents, defaultGenerationWebhookEvents } from './generation-types';
 export type {
@@ -408,6 +417,7 @@ export * from './pricing';
 export * from './privacy';
 export * from './collections';
 export * from './mcp-accept';
+export * from './media-tasks';
 
 export type { DoctorReport, DoctorBlocker, WorkspaceReadiness } from './doctor';
 

@@ -22,7 +22,12 @@ import {
   inspectInputVideoDimensions,
   inspectInputVideoDurationSeconds,
 } from './input-media.js';
-import { downloadInput } from './input-download.js';
+import { downloadInput, MAX_INPUT_REDIRECTS } from './input-download.js';
+import {
+  detectSocialVideoPlatform,
+  SocialVideoResolutionError,
+  type SocialVideoResolver,
+} from './social-video-resolver.js';
 import { originalOutputSlot, projectOutputEvidence } from './output-evidence.js';
 
 export const DIRECT_UPLOAD_MAX_BYTES = 4 * 1024 * 1024;
@@ -173,6 +178,8 @@ export class OwnedAssetService {
     readonly storage: AssetStore,
     private readonly options: {
       download?: typeof downloadInput;
+      /** Optional resolver for public social-platform video webpage URLs. */
+      socialVideoResolver?: SocialVideoResolver;
       /** No hosted retention promise is implied when unset. */
       retainedInputMs?: number;
     } = {},
@@ -470,6 +477,61 @@ export class OwnedAssetService {
       throw error;
     }
   }
+  /**
+   * Persist verified server-derived media bytes (up to 100 MiB, e.g. from media-runner trim/extract/render)
+   * as a ready workspace-private owned asset usable directly in subsequent generation requests.
+   */
+  async registerDerivedAsset(
+    workspaceId: string,
+    bytes: Uint8Array,
+    options: { mediaType?: string } = {},
+  ): Promise<OwnedAssetView> {
+    if (!/^[a-zA-Z0-9_-]+$/.test(workspaceId)) notFound();
+    const normalizedDeclared = options.mediaType?.split(';')[0]?.trim().toLowerCase();
+    const declaredType =
+      normalizedDeclared && !genericUploadTypes.has(normalizedDeclared)
+        ? normalizedDeclared
+        : undefined;
+    const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    let facts: { mediaType: string; byteLength: number; sha256: string };
+    try {
+      facts = inspectInputBytes(buffer, declaredType);
+    } catch {
+      throw new AssetError(
+        'invalid_derived_media',
+        'Derived media output does not match a supported image, video, audio, or PDF file signature.',
+        422,
+      );
+    }
+    const assetKey = createInputKey(workspaceId, facts.mediaType);
+    const frozen = await this.storage.writeInput(workspaceId, assetKey, buffer, facts.mediaType);
+    try {
+      const inserted = await this.pool.query<AssetRow>(
+        `INSERT INTO mr_owned_assets(asset_key,workspace_id,state,media_type,expected_media_type,expected_size,byte_length,sha256,expires_at)
+         VALUES($1,$2,'ready',$3,$3,$4,$4,$5,$6) RETURNING *`,
+        [assetKey, workspaceId, frozen.mediaType, frozen.size, frozen.sha256, this.expiry()],
+      );
+      const base = view(inserted.rows[0]!);
+      let dims: { width: number; height: number } | null = null;
+      let durationSeconds: number | null = null;
+      if (frozen.mediaType.startsWith('image/')) {
+        dims = inspectInputImageDimensions(buffer, frozen.mediaType);
+      } else if (frozen.mediaType.startsWith('video/')) {
+        dims = inspectInputVideoDimensions(buffer, frozen.mediaType);
+        durationSeconds = inspectInputVideoDurationSeconds(buffer, frozen.mediaType);
+      }
+      return {
+        ...base,
+        ...(dims ? { width: dims.width, height: dims.height } : {}),
+        ...(typeof durationSeconds === 'number' && Number.isFinite(durationSeconds)
+          ? { durationSeconds }
+          : {}),
+      };
+    } catch (error) {
+      await this.storage.removeUpload(workspaceId, assetKey).catch(() => {});
+      throw error;
+    }
+  }
   /** Staging PUT credentials never address the eventual immutable ready object. */
   async prepareUpload(workspaceId: string, mediaType: string, size: number) {
     const upload = await this.storage.prepareUpload(workspaceId, mediaType, size);
@@ -672,7 +734,15 @@ export class OwnedAssetService {
         input: { references: [{ type, asset: { url } }] },
       },
     });
-    return this.requireReady(workspaceId, prepared.manifest[0]!.assetKey, type);
+    const entry = prepared.manifest[0]!;
+    const ready = await this.requireReady(workspaceId, entry.assetKey, type);
+    return {
+      ...ready,
+      ...(entry.durationSeconds !== undefined ? { durationSeconds: entry.durationSeconds } : {}),
+      ...(entry.width !== undefined && entry.height !== undefined
+        ? { width: entry.width, height: entry.height }
+        : {}),
+    };
   }
   /** Existing accepted uses may resolve tombstoned/expired bytes until their pin is released. */
   async signForJob(workspaceId: string, jobId: string, assetKey: string) {
@@ -1158,7 +1228,27 @@ export class OwnedAssetService {
                     'import_already_claimed',
                     'The input import is already claimed.',
                   );
-                const source = await (this.options.download ?? downloadInput)(asset.url);
+                let downloadUrl = asset.url;
+                const socialPlatform =
+                  type === 'video' ? detectSocialVideoPlatform(asset.url) : null;
+                if (socialPlatform) {
+                  if (!this.options.socialVideoResolver) {
+                    throw new AssetError(
+                      'social_url_resolver_not_configured',
+                      `Social webpage video URLs (${socialPlatform}) require a configured social video resolver on this gateway. Supply a direct HTTPS MP4/WebM/MOV URL or upload the video file instead.`,
+                      422,
+                    );
+                  }
+                  const resolved = await this.options.socialVideoResolver.resolve({
+                    url: asset.url,
+                    platform: socialPlatform,
+                    workspaceId,
+                  });
+                  downloadUrl = resolved.mediaUrl;
+                }
+                const source = this.options.download
+                  ? await this.options.download(downloadUrl)
+                  : await downloadInput(downloadUrl, { maxRedirects: MAX_INPUT_REDIRECTS });
                 if (!matchesRole(source.mediaType, type))
                   throw new AssetError(
                     'invalid_reference_type',
@@ -1286,11 +1376,18 @@ export class OwnedAssetService {
         );
       if (
         error instanceof AssetError &&
-        ['invalid_reference_type', 'asset_not_ready', 'asset_not_found', 'invalid_asset'].includes(
-          error.code,
-        )
+        [
+          'invalid_reference_type',
+          'asset_not_ready',
+          'asset_not_found',
+          'invalid_asset',
+          'social_url_resolver_not_configured',
+        ].includes(error.code)
       )
         throw error;
+      if (error instanceof SocialVideoResolutionError) {
+        throw new AssetError(error.code, error.message, error.statusCode);
+      }
       throw new AssetError(
         'input_preparation_failed',
         'Input preparation failed. No generation was admitted.',
@@ -1485,6 +1582,18 @@ export class OwnedAssetService {
     }
   }
   /** Tombstone immediately for new reads/admission; accepted job pins retain bytes. */
+  private mediaTaskPinsTablePresent?: boolean;
+
+  private async hasMediaTaskPinsTable(queryable: Pick<PoolClient, 'query'>): Promise<boolean> {
+    if (this.mediaTaskPinsTablePresent === true) return true;
+    const { rows } = await queryable.query<{ exists: boolean }>(
+      `SELECT to_regclass('mr_media_task_asset_pins') IS NOT NULL AS exists`,
+    );
+    const exists = Boolean(rows[0]?.exists);
+    if (exists) this.mediaTaskPinsTablePresent = true;
+    return exists;
+  }
+
   async delete(
     workspaceId: string,
     assetKey: string,
@@ -1501,8 +1610,14 @@ export class OwnedAssetService {
         `UPDATE mr_owned_assets SET state='deleted',delete_requested_at=COALESCE(delete_requested_at,now()),updated_at=now() WHERE workspace_id=$1 AND asset_key=$2`,
         [workspaceId, assetKey],
       );
+      const hasMediaPins = await this.hasMediaTaskPinsTable(client);
       const pins = await client.query(
-        'SELECT 1 FROM mr_asset_pins WHERE workspace_id=$1 AND asset_key=$2 LIMIT 1',
+        hasMediaPins
+          ? `SELECT 1 FROM mr_asset_pins WHERE workspace_id=$1 AND asset_key=$2
+             UNION ALL
+             SELECT 1 FROM mr_media_task_asset_pins WHERE workspace_id=$1 AND asset_key=$2
+             LIMIT 1`
+          : `SELECT 1 FROM mr_asset_pins WHERE workspace_id=$1 AND asset_key=$2 LIMIT 1`,
         [workspaceId, assetKey],
       );
       return { state: 'deleted', inUse: Boolean(pins.rowCount) };
@@ -1540,9 +1655,18 @@ export class OwnedAssetService {
         /* Retry after a storage outage. */
       }
     }
+    const hasMediaPins = await this.hasMediaTaskPinsTable(this.pool);
     const candidates = (
       await this.pool.query<AssetRow>(
-        `SELECT a.* FROM mr_owned_assets a WHERE purged_at IS NULL AND
+        hasMediaPins
+          ? `SELECT a.* FROM mr_owned_assets a WHERE purged_at IS NULL AND
+       (state IN ('deleted','failed','expired') OR expires_at<=now())
+       AND (upload_key IS NULL OR upload_expires_at<=now())
+       AND (write_lease_until IS NULL OR write_lease_until<=now())
+       AND NOT EXISTS(SELECT 1 FROM mr_asset_pins p WHERE p.asset_key=a.asset_key)
+       AND NOT EXISTS(SELECT 1 FROM mr_media_task_asset_pins mp WHERE mp.asset_key=a.asset_key)
+       ORDER BY a.created_at,a.asset_key LIMIT $1`
+          : `SELECT a.* FROM mr_owned_assets a WHERE purged_at IS NULL AND
        (state IN ('deleted','failed','expired') OR expires_at<=now())
        AND (upload_key IS NULL OR upload_expires_at<=now())
        AND (write_lease_until IS NULL OR write_lease_until<=now())
@@ -1567,9 +1691,15 @@ export class OwnedAssetService {
           [candidate.asset_key],
         );
         if (writer.rowCount) return null;
-        const pin = await client.query('SELECT 1 FROM mr_asset_pins WHERE asset_key=$1 LIMIT 1', [
-          row.asset_key,
-        ]);
+        const pin = await client.query(
+          hasMediaPins
+            ? `SELECT 1 FROM mr_asset_pins WHERE asset_key=$1
+               UNION ALL
+               SELECT 1 FROM mr_media_task_asset_pins WHERE asset_key=$1
+               LIMIT 1`
+            : `SELECT 1 FROM mr_asset_pins WHERE asset_key=$1 LIMIT 1`,
+          [row.asset_key],
+        );
         if (pin.rowCount) return null;
         if (
           !['deleted', 'failed', 'expired'].includes(row.state) &&

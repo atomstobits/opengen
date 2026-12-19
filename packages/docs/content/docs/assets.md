@@ -50,13 +50,13 @@ Choose the upload path that matches your file size and runtime environment:
 OpenGen validates actual file magic bytes and container structure (not just file extensions or `Content-Type` headers) across **12** supported MIME types:
 
 - **Images**: `image/png`, `image/jpeg`, `image/webp`
-- **Video**: `video/mp4`, `video/webm`
+- **Video**: `video/mp4`, `video/quicktime` (`.mov`), `video/webm`
 - **Audio**: `audio/mpeg`, `audio/wav`, `audio/ogg`, `audio/flac`, `audio/mp4`, `audio/webm`
 - **Documents**: `application/pdf` (strict `%PDF-` magic-byte verification, up to the shared `100 MiB` storage limit via presigned PUT or URL import — `4 MiB` multipart, `3 MiB` JSON base64, `64 KiB` MCP inline base64; route-specific adapters may enforce stricter reference-size caps, such as Google Direct's `20 MiB` total reference limit, for models supporting PDF/document references like `alibaba/wan-3.0` and `google/nano-banana-2.1`)
 
 ### Public HTTPS URL import security (`source: "url"`)
 
-URL imports are strictly credential-free, no-redirect HTTPS `GET` fetches on public IP addresses (DNS is resolved and pinned before TLS connection; local, private, link-local, mapped, and reserved addresses are rejected), with `Accept-Encoding: identity`, `30`-second timeout (`408 input_download_timeout`), and strict magic-byte verification.
+URL imports are strictly credential-free HTTPS `GET` fetches on public IP addresses (DNS is resolved and pinned before every TLS connection; local, private, link-local, mapped, and reserved addresses are rejected), following at most `3` SSRF-validated HTTPS redirects (`Accept-Encoding: identity`, `30`-second total timeout `408 input_download_timeout`, strict magic-byte verification, and `100 MiB` cap). Gateways may optionally configure a pluggable social video URL resolver for allowlisted public platforms (`youtube.com`, `youtu.be`, `tiktok.com`, `instagram.com`, `x.com`, `twitter.com`, `linkedin.com`); when unconfigured, social webpage URLs fail cleanly with `422 social_url_resolver_not_configured`. Ready imported assets also include optional probed `width`, `height`, and `durationSeconds` metadata when available.
 
 ## Uploading and reusing assets
 

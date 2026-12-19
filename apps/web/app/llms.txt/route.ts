@@ -1,5 +1,5 @@
 import { catalog, modelProviders, modelSeries, previewModelSeries } from '@media-router/catalog';
-import { agentEntry } from '@media-router/contracts';
+import { agentEntry, skillCatalog } from '@media-router/contracts';
 import { listDocsBySection, renderWhenToUseOpenGenMarkdown } from '@media-router/docs';
 import { webEdition } from '@opengen/web-edition';
 import { CLI_NPM_PACKAGE_URL } from '../agentic-markdown';
@@ -84,6 +84,13 @@ ${renderWhenToUseOpenGenMarkdown(origin)}
 - [Documentation Markdown index (docs/llms.txt)](${canonicalUrl('/docs/llms.txt')})
 - [Full single-file documentation corpus (llms-full.txt)](${canonicalUrl('/llms-full.txt')})
 - [Installable OpenGen skill (skill.md)](${canonicalUrl('/skill.md')})
+${skillCatalog
+  .filter((item) => item.slug !== 'opengen')
+  .map(
+    (item) =>
+      `- [Workflow skill: ${item.name}](${canonicalUrl(`/skills/${item.slug}/SKILL.md`)}) — ${item.description}`,
+  )
+  .join('\n')}
 - [Documentation hub](${canonicalUrl('/docs')}) ([Markdown](${canonicalUrl('/docs.md')}))
 - [Image-to-video walkthrough](${canonicalUrl('/docs/guides/image-to-video')}) ([Markdown](${canonicalUrl('/docs/guides/image-to-video.md')}))
 - [Agent setup and client support evidence](${canonicalUrl('/docs/clients')}) ([Markdown](${canonicalUrl('/docs/clients.md')}))
@@ -94,7 +101,8 @@ ${agentEntry(origin)}
 
 - [Home](${canonicalUrl('/')}) ([Markdown](${canonicalUrl('/index.md')}), supports \`Accept: text/markdown\`)
 - [Model catalog](${canonicalUrl('/models')}) ([Markdown](${canonicalUrl('/models.md')}))
-- [Playground](${canonicalUrl('/playground')})
+- [Playground](${canonicalUrl('/playground')}) (Model Playground — single-model browser execution)
+- [MCP Skills Playground](${canonicalUrl('/skills')}) ([Markdown](${canonicalUrl('/skills.md')})) — MCP-only playground for multi-step agent skills like [Reverse Video](${canonicalUrl('/skills/reverse-video')}) ([Markdown](${canonicalUrl('/skills/reverse-video.md')}))
 - [Model providers](${canonicalUrl('/providers')}) ([Markdown](${canonicalUrl('/providers.md')}))
 - [Documentation hub](${canonicalUrl('/docs')}) ([Markdown](${canonicalUrl('/docs.md')}))
 - [Interactive API explorer](${canonicalUrl('/docs/api')}) ([Markdown](${canonicalUrl('/docs/api.md')}))
@@ -106,10 +114,10 @@ ${pricingLine}${billingLine}${extraCoreLines}- [About OpenGen](${canonicalUrl('/
 - [Workspace](${canonicalUrl('/app')})
 - [API keys](${canonicalUrl('/app/keys')}) (self-serve scoped workspace API keys with spend caps and routing policies)
 - [Models API](${canonicalUrl('/v1/models')}) (slim catalog by default; pass \`?expand=schemas\` for full input schemas via [expanded Models API](${canonicalUrl('/v1/models')}?expand=schemas), or inspect one variant via \`GET /v1/models/{provider}/{model}\`)
-- [Pricing API](${canonicalUrl('/v1/pricing')}) and stateless [Cost Estimator](${canonicalUrl('/v1/pricing/estimate')})
+- [Pricing API](${canonicalUrl('/v1/pricing')}) and stateless [Cost Estimator](${canonicalUrl('/v1/pricing/estimate')}) (batch 1–20: \`POST /v1/pricing/estimate/batch\`)
 - [Assets API](${canonicalUrl('/v1/assets')}) (\`POST /v1/assets\`, \`GET /v1/assets\`, \`DELETE /v1/assets?key=\`)
 - [Workspace Analytics API](${canonicalUrl('/v1/analytics')}) (\`GET /v1/analytics\` — spend, usage, and latency cohorts; MCP \`analytics\`)
-- [Zero-auth Read-Only MCP](${canonicalUrl('/mcp/readonly')}) (try read-only model/pricing discovery with zero login — 4 public tools when unauthenticated: \`find_models\`, \`get_model\`, \`estimate_cost\`, \`search_docs\`; supply \`read\` auth to unlock all 10 read-only tools including \`analytics\`, \`balance\`, \`job_get\`, \`job_preview\`, \`jobs_list\`, \`assets_list\`) or connect [Full MCP](${canonicalUrl('/mcp')}) with OAuth to generate (16 tools)
+- [Zero-auth Read-Only MCP](${canonicalUrl('/mcp/readonly')}) (try read-only model/pricing discovery with zero login — 4 public tools when unauthenticated: \`find_models\`, \`get_model\`, \`estimate_cost\`, \`search_docs\`; supply \`read\` auth to unlock all 11 read-only tools including \`analytics\`, \`balance\`, \`job_get\`, \`job_preview\`, \`jobs_list\`, \`assets_list\`, \`media_task_get\`) or connect [Full MCP](${canonicalUrl('/mcp')}) with OAuth to generate (21 tools)
 - [Sitemap](${canonicalUrl('/sitemap.xml')})
 
 ## Documentation (.md twins)

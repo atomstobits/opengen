@@ -88,7 +88,13 @@ const paths = {
     'package.json',
   ],
   skill: ['LICENSE', 'NOTICE', 'SKILL.md'],
-  plugin: ['.claude-plugin/plugin.json', 'LICENSE', 'NOTICE', 'skills/opengen/SKILL.md'],
+  plugin: [
+    '.claude-plugin/plugin.json',
+    'LICENSE',
+    'NOTICE',
+    'skills/opengen/SKILL.md',
+    'skills/reverse-video/SKILL.md',
+  ],
 };
 export async function installOpenGen(args) {
   const [major, minor] = process.versions.node.split('.').map(Number);

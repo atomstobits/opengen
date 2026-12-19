@@ -7,8 +7,16 @@ import {
   governancePolicyArchiveSchema,
 } from './governance.js';
 import { assetCreateSchema, assetGetQuerySchema, assetKeySchema } from './owned-assets.js';
+import {
+  mediaDiffSchema,
+  mediaInspectSchema,
+  mediaPrepareClipSchema,
+  mediaRenderSchema,
+  mediaTaskLookupQuerySchema,
+} from './media-tasks.js';
 import { z } from 'zod';
 import {
+  MAX_PRICING_ESTIMATE_BATCH,
   operationRequest,
   operationTargets,
   pricingQuerySchema,
@@ -33,6 +41,12 @@ export const modelSchemaQuerySchema = z
 
 export const modelGetQuerySchema = z
   .object({ operation: generationSchema.shape.operation.optional() })
+  .strict();
+
+export const pricingEstimateBatchSchema = z
+  .object({
+    requests: z.array(generationSchema).min(1).max(MAX_PRICING_ESTIMATE_BATCH),
+  })
   .strict();
 
 export const routesListQuerySchema = z
@@ -87,6 +101,15 @@ const coreCallOptions = [
     input: generationSchema,
     idempotencyKey: z.string().min(1).max(200),
   }),
+  paid('media.inspect', mediaInspectSchema),
+  paid('media.prepareClip', mediaPrepareClipSchema),
+  paid('media.render', mediaRenderSchema),
+  paid('media.diff', mediaDiffSchema),
+  body('media.lookupTask', mediaTaskLookupQuerySchema),
+  body(
+    'media.getTask',
+    z.object({ id: keyId, waitMs: z.number().int().min(0).max(25_000).optional() }).strict(),
+  ),
   body('catalog.list', empty),
   body('doctor.get', empty),
   body('collections.list', empty),
@@ -106,6 +129,7 @@ const coreCallOptions = [
   body('routes.list', routesListQuerySchema),
   body('pricing.list', pricingQuerySchema),
   body('pricing.estimate', generationSchema),
+  body('pricing.estimateBatch', pricingEstimateBatchSchema),
   body('metrics.list', empty),
   z.object({
     operationId: z.literal('assets.create'),
@@ -239,7 +263,9 @@ export const coreCallOperationIds = coreCallOptions.map(
 ) as [CoreCallOperationId, ...CoreCallOperationId[]];
 export const callOperationIds = coreCallOperationIds;
 const isReadOnlyOperation = (id: CoreCallOperationId): boolean =>
-  id === 'pricing.estimate' || operationTargets[id].method === 'GET';
+  id === 'pricing.estimate' ||
+  id === 'pricing.estimateBatch' ||
+  operationTargets[id].method === 'GET';
 export const coreReadOnlyCallOperationIds = coreCallOperationIds.filter(isReadOnlyOperation) as [
   CoreCallOperationId,
   ...CoreCallOperationId[],
@@ -323,10 +349,15 @@ export const publicOperationIds = new Set<string>([
   'routes.list',
   'pricing.list',
   'pricing.estimate',
+  'pricing.estimateBatch',
   'metrics.list',
 ]);
 export const idempotentOperationIds = new Set<string>([
   'media.generate',
+  'media.inspect',
+  'media.prepareClip',
+  'media.render',
+  'media.diff',
   'comparisons.create',
   'assets.create',
 ]);

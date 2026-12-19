@@ -479,6 +479,7 @@ describe('Phase 1: Filtered GET /v1/generations, comparisons parity, typed MCP t
         'job_preview',
         'jobs_list',
         'assets_list',
+        'media_task_get',
       ];
       const expectedWriteTools = [
         'generate',
@@ -487,6 +488,10 @@ describe('Phase 1: Filtered GET /v1/generations, comparisons parity, typed MCP t
         'upload_asset',
         'upload_attachment',
         'delete_asset',
+        'inspect_video',
+        'prepare_video_clip',
+        'render_composition',
+        'diff_video',
       ];
       expect([...fullNames].sort()).toEqual(
         [...expectedReadOnlyTools, ...expectedWriteTools].sort(),

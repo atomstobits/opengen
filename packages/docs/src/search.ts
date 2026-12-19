@@ -148,7 +148,7 @@ export function buildStaticSearchEntriesFromPages(
       path: '/docs/api',
       section: 'Reference',
       summary:
-        'Explore all 24 public OpenAPI endpoints across models, pricing, generations, assets, webhooks, and account.',
+        'Explore all 31 public OpenAPI endpoints across models, pricing, generations, assets, media processing, webhooks, and account.',
       keywords: ['api', 'openapi', 'rest', 'endpoints', 'reference', 'curl'],
     },
     {

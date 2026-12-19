@@ -78,9 +78,9 @@ const googleStorageEndpoint = 'https://storage.googleapis.com';
 const googleCreateOnlyHeader = 'x-goog-if-generation-match';
 const googleSha256Header = 'x-goog-meta-sha256';
 const inputKeyPattern =
-  /^inputs\/[a-zA-Z0-9_-]+\/[a-f0-9-]+\.(png|jpg|webp|mp4|webm|mp3|wav|ogg|flac|m4a|weba|pdf|bin)$/;
+  /^inputs\/[a-zA-Z0-9_-]+\/[a-f0-9-]+\.(png|jpg|webp|mp4|mov|webm|mp3|wav|ogg|flac|m4a|weba|pdf|bin)$/;
 const outputKeyPattern =
-  /^outputs\/[a-zA-Z0-9_-]+\/[a-f0-9-]+\.(png|jpg|webp|mp4|webm|mp3|wav|ogg|flac|m4a|weba)$/;
+  /^outputs\/[a-zA-Z0-9_-]+\/[a-f0-9-]+\.(png|jpg|webp|mp4|mov|webm|mp3|wav|ogg|flac|m4a|weba)$/;
 function bad(message: string) {
   return Object.assign(new Error(message), { statusCode: 400 });
 }
@@ -286,7 +286,7 @@ export class AssetStore {
     if (
       !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(canonicalId) ||
       !key.startsWith(`outputs/${canonicalId}/`) ||
-      !/^[a-f0-9-]{36}\.(png|jpg|jpeg|webp|mp4|mp3|wav)$/.test(
+      !/^[a-f0-9-]{36}\.(png|jpg|jpeg|webp|mp4|mov|webm|mp3|wav|ogg|flac|m4a|weba)$/.test(
         key.slice(`outputs/${canonicalId}/`.length),
       )
     )
@@ -376,7 +376,9 @@ export class AssetStore {
       const bytes = await boundedBytes(value.Body, signal);
       if (bytes.length !== value.ContentLength)
         throw bad('Stored input length does not match its body.');
-      const facts = validateInputMedia(bytes, value.ContentType ?? '');
+      const facts = validateInputMedia(bytes, value.ContentType ?? '', {
+        allowLegacyQuicktimeAsMp4: true,
+      });
       if (!key.endsWith('.bin') && !key.endsWith(`.${inputMediaExtension(facts.mediaType)}`))
         throw bad('Stored input type does not match its key.');
       signal.throwIfAborted();
@@ -466,6 +468,24 @@ export class AssetStore {
       );
     } catch (error) {
       if (!this.googleXml || (error as { name?: string })?.name !== 'NoSuchKey') throw error;
+    }
+  }
+  async removeOutputKey(jobId: string, key: string): Promise<void> {
+    const canonicalId = jobId.toLowerCase();
+    if (
+      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(canonicalId) ||
+      !key.startsWith(`outputs/${canonicalId}/`) ||
+      !outputKeyPattern.test(key)
+    )
+      throw notFound();
+    try {
+      await inputDeadline((signal) =>
+        this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }), {
+          abortSignal: signal,
+        }),
+      );
+    } catch (error) {
+      if (!missing(error)) throw error;
     }
   }
   /** Delete all archived output objects belonging to one job under `outputs/<jobId>/`. */

@@ -31,7 +31,8 @@ function safePathSegments(pathname: string): string[] | null {
 export function publicCorsAllowMethods(pathname: string): string | null {
   if (pathname === '/mcp' || pathname === '/mcp/readonly') return 'POST, OPTIONS';
   if (pathname === '/openapi.json' || pathname === '/health') return 'GET, HEAD, OPTIONS';
-  if (pathname === '/v1/pricing/estimate') return 'POST, OPTIONS';
+  if (pathname === '/v1/pricing/estimate' || pathname === '/v1/pricing/estimate/batch')
+    return 'POST, OPTIONS';
   const segments = safePathSegments(pathname);
   if (!segments || segments[0] !== 'v1') return null;
   if (
@@ -126,6 +127,7 @@ const PREFLIGHT_ROUTES = [
   '/v1/routes',
   '/v1/pricing',
   '/v1/pricing/estimate',
+  '/v1/pricing/estimate/batch',
 ] as const;
 
 export function registerPublicHttp(app: FastifyInstance): void {

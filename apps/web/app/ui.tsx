@@ -391,7 +391,15 @@ export function SiteHeader({
   overlay = false,
 }: {
   docsSearch?: React.ReactNode;
-  active?: 'catalog' | 'providers' | 'companies' | 'playground' | 'docs' | 'dashboard' | 'pricing';
+  active?:
+    | 'catalog'
+    | 'providers'
+    | 'companies'
+    | 'playground'
+    | 'skills'
+    | 'docs'
+    | 'dashboard'
+    | 'pricing';
   overlay?: boolean;
 }) {
   const showBilling = webEditionClient.features.billing;
@@ -619,6 +627,13 @@ export function SiteHeader({
               href="/playground"
             >
               Playground
+            </AppLink>
+            <AppLink
+              className={active === 'skills' ? 'nav-skills nav-active' : 'nav-skills'}
+              href="/skills"
+              prefetch={active === 'playground' ? false : undefined}
+            >
+              Skills
             </AppLink>
             <AppLink
               className={active === 'docs' ? 'nav-docs nav-active' : 'nav-docs'}
@@ -892,6 +907,9 @@ export function SiteHeader({
                 </AppLink>
                 <AppLink href="/playground" onClick={closeMobileNav}>
                   Playground
+                </AppLink>
+                <AppLink href="/skills" onClick={closeMobileNav}>
+                  MCP Skills
                 </AppLink>
                 {overlay && (
                   <a href="#compare" onClick={closeMobileNav}>
@@ -2464,6 +2482,7 @@ export function Footer() {
           <span className="footer-col-title">Product</span>
           <AppLink href="/models">Models</AppLink>
           <AppLink href="/playground">Playground</AppLink>
+          <AppLink href="/skills">MCP Skills</AppLink>
           <AppLink href="/playground/compare">Compare</AppLink>
           {pricingPage && <AppLink href="/pricing">Pricing</AppLink>}
           <AppLink href="/providers">Providers</AppLink>

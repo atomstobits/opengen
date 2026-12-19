@@ -5,8 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const transport = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('node:https', () => ({ request: transport.request }));
-import { readPublicInput } from '../packages/engine/src/input-download.js';
-import { maxInputBytes } from '../packages/engine/src/input-media.js';
+import { MAX_INPUT_REDIRECTS, readPublicInput } from '../packages/engine/src/input-download.js';
+import {
+  inspectInputVideoDimensions,
+  inspectInputVideoDurationSeconds,
+  maxInputBytes,
+} from '../packages/engine/src/input-media.js';
 
 const png = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
@@ -40,6 +44,63 @@ function webm(trackType: number) {
     element([0x18, 0x53, 0x80, 0x67], Buffer.concat([tracks, cluster])),
   ]);
 }
+function isobmffVideo(majorBrand: string, width = 1280, height = 720, durationSeconds = 5) {
+  const box = (type: string, payload: Buffer) => {
+    const out = Buffer.alloc(8 + payload.length);
+    out.writeUInt32BE(out.length, 0);
+    out.write(type, 4, 'ascii');
+    payload.copy(out, 8);
+    return out;
+  };
+  const ftyp = box('ftyp', Buffer.concat([Buffer.from(majorBrand, 'ascii'), Buffer.alloc(4)]));
+  const mvhdPayload = Buffer.alloc(100);
+  mvhdPayload.writeUInt32BE(1000, 12); // timescale
+  mvhdPayload.writeUInt32BE(durationSeconds * 1000, 16); // duration
+  const mvhd = box('mvhd', mvhdPayload);
+  const tkhdPayload = Buffer.alloc(84);
+  tkhdPayload.writeUInt32BE(width << 16, 76);
+  tkhdPayload.writeUInt32BE(height << 16, 80);
+  const tkhd = box('tkhd', tkhdPayload);
+  const hdlrPayload = Buffer.alloc(24);
+  hdlrPayload.write('vide', 8, 'ascii');
+  const hdlr = box('hdlr', hdlrPayload);
+  const mdhdPayload = Buffer.alloc(24);
+  mdhdPayload.writeUInt32BE(1000, 12);
+  mdhdPayload.writeUInt32BE(durationSeconds * 1000, 16);
+  const mdhd = box('mdhd', mdhdPayload);
+  const sttsPayload = Buffer.alloc(16);
+  sttsPayload.writeUInt32BE(1, 4); // entryCount
+  sttsPayload.writeUInt32BE(durationSeconds, 8); // sampleCount
+  sttsPayload.writeUInt32BE(1000, 12); // sampleDelta
+  const stbl = box('stbl', box('stts', sttsPayload));
+  const minf = box('minf', stbl);
+  const mdia = box('mdia', Buffer.concat([mdhd, hdlr, minf]));
+  const trak = box('trak', Buffer.concat([tkhd, mdia]));
+  const moov = box('moov', Buffer.concat([mvhd, trak]));
+  const mdat = box('mdat', Buffer.from([0x00, 0x01, 0x02, 0x03]));
+  return Buffer.concat([ftyp, moov, mdat]);
+}
+
+function replySequence(
+  responses: Array<{ chunks?: Buffer[]; headers?: Record<string, string>; statusCode?: number }>,
+) {
+  let index = 0;
+  const created: Array<Readable & { statusCode: number; headers: Record<string, string> }> = [];
+  transport.request.mockImplementation((_url, _options, receive) => {
+    const spec = responses[index++] ?? {};
+    const response = Object.assign(Readable.from(spec.chunks ?? []), {
+      statusCode: spec.statusCode ?? 200,
+      headers: spec.headers ?? {},
+    });
+    created.push(response);
+    const outgoing = new EventEmitter();
+    return Object.assign(outgoing, {
+      end: () => queueMicrotask(() => receive(response)),
+    });
+  });
+  return created;
+}
+
 const publicDns = vi.fn(async () => [{ address: '1.1.1.1', family: 4 }]);
 const url = 'https://media.example.org/input.png?private-token=synthetic';
 
@@ -99,6 +160,7 @@ describe('immutable public input download', () => {
     ['audio/wav', wave()],
     ['audio/webm', webm(2)],
     ['video/webm', webm(1)],
+    ['video/quicktime', isobmffVideo('qt  ')],
   ])('imports owned-reference container %s without changing bytes', async (mediaType, bytes) => {
     reply([bytes], { 'content-type': mediaType });
     expect(await readPublicInput(url, { resolve: publicDns })).toEqual({
@@ -106,6 +168,15 @@ describe('immutable public input download', () => {
       mediaType,
       byteLength: bytes.length,
       sha256: createHash('sha256').update(bytes).digest('hex'),
+    });
+  });
+
+  it('probes duration and dimensions on QuickTime MOV containers', () => {
+    const mov = isobmffVideo('qt  ', 1080, 1920, 7);
+    expect(inspectInputVideoDurationSeconds(mov, 'video/quicktime')).toBe(7);
+    expect(inspectInputVideoDimensions(mov, 'video/quicktime')).toEqual({
+      width: 1080,
+      height: 1920,
     });
   });
 
@@ -164,7 +235,7 @@ describe('immutable public input download', () => {
     ).rejects.toThrow('Input media must resolve only to public HTTPS addresses.');
   });
 
-  it('never follows redirects, including redirects to private targets', async () => {
+  it('never follows redirects by default, including redirects to private targets', async () => {
     const response = reply([], { location: 'https://127.0.0.1/private' }, 302);
     await expect(readPublicInput(url, { resolve: publicDns })).rejects.toMatchObject({
       code: 'input_download_failed',
@@ -172,6 +243,55 @@ describe('immutable public input download', () => {
     expect(response.destroyed).toBe(true);
     expect(transport.request).toHaveBeenCalledTimes(1);
     expect(publicDns).toHaveBeenCalledTimes(1);
+  });
+
+  it('follows bounded public HTTPS redirects when maxRedirects is enabled and pins DNS per hop', async () => {
+    replySequence([
+      { statusCode: 302, headers: { location: 'https://cdn1.example.org/hop1' } },
+      { statusCode: 307, headers: { location: '/final.png' } },
+      { statusCode: 200, headers: { 'content-type': 'image/png' }, chunks: [png] },
+    ]);
+    const result = await readPublicInput(url, { resolve: publicDns, maxRedirects: 3 });
+    expect(result).toMatchObject({ mediaType: 'image/png', byteLength: png.length });
+    expect(transport.request).toHaveBeenCalledTimes(3);
+    expect(publicDns.mock.calls.map((call) => call[0])).toEqual([
+      'media.example.org',
+      'cdn1.example.org',
+      'cdn1.example.org',
+    ]);
+  });
+
+  it('rejects private, non-HTTPS, looped, and excess redirect hops when maxRedirects > 0', async () => {
+    replySequence([{ statusCode: 302, headers: { location: 'https://127.0.0.1/private.png' } }]);
+    await expect(
+      readPublicInput(url, { resolve: publicDns, maxRedirects: 3 }),
+    ).rejects.toMatchObject({ code: 'invalid_input_url' });
+    expect(transport.request).toHaveBeenCalledTimes(1);
+
+    transport.request.mockReset();
+    replySequence([
+      { statusCode: 302, headers: { location: 'https://cdn1.example.org/a' } },
+      { statusCode: 302, headers: { location: 'https://cdn1.example.org/a' } },
+    ]);
+    await expect(
+      readPublicInput(url, { resolve: publicDns, maxRedirects: 3 }),
+    ).rejects.toMatchObject({ code: 'input_download_failed' });
+
+    transport.request.mockReset();
+    replySequence([
+      { statusCode: 302, headers: { location: 'https://cdn1.example.org/1' } },
+      { statusCode: 302, headers: { location: 'https://cdn2.example.org/2' } },
+    ]);
+    await expect(
+      readPublicInput(url, { resolve: publicDns, maxRedirects: 1 }),
+    ).rejects.toMatchObject({ code: 'input_download_failed' });
+
+    await expect(
+      readPublicInput(url, { resolve: publicDns, maxRedirects: MAX_INPUT_REDIRECTS + 1 }),
+    ).rejects.toMatchObject({ code: 'invalid_input_limit' });
+    await expect(
+      readPublicInput(url, { resolve: publicDns, maxRedirects: -1 }),
+    ).rejects.toMatchObject({ code: 'invalid_input_limit' });
   });
 
   it('rejects declared oversize before reading, and streamed oversize without a declared length', async () => {

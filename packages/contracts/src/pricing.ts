@@ -111,3 +111,35 @@ export interface PricingEstimateResponse extends Omit<
   /** Present only for authenticated estimates when the engine database is configured. */
   workspaceEligibility?: WorkspaceEstimateEligibility;
 }
+
+export const MAX_PRICING_ESTIMATE_BATCH = 20;
+
+export interface PricingEstimateBatchWorkspaceEligibility {
+  /** True/false when all managed items have a known ceiling and balance is checked; null for BYOK-only or unpriced batches. */
+  sufficientBalance: boolean | null;
+  hasActiveBillingHold: boolean;
+  allPolicyAllowed: boolean;
+  allExecutable: boolean;
+  blockers: string[];
+}
+
+export interface PricingEstimateBatchResponse {
+  estimateOnly: true;
+  currency: 'USD';
+  count: number;
+  estimates: PricingEstimateResponse[];
+  /** Sum of selected route estimates across all items when every item has a known estimate; otherwise null. */
+  totalEstimatedCostMicros: number | null;
+  /** Sum of lowestEstimatedCostMicros across all items when every item has a known lowest estimate; otherwise null. */
+  totalLowestEstimatedCostMicros: number | null;
+  /** Sum of recommendedMaxCostMicros across all items when every item has a known ceiling; otherwise null. */
+  totalRecommendedMaxCostMicros: number | null;
+  /** Partial sum across items whose selected route has a known estimatedCostMicros (0 when none are known). */
+  knownEstimatedCostMicros: number;
+  /** Partial sum across items with a known recommendedMaxCostMicros (0 when none are known). */
+  knownRecommendedMaxCostMicros: number;
+  unknownEstimateCount: number;
+  unknownRecommendedMaxCount: number;
+  /** Present only for authenticated batch estimates when the engine database is configured. */
+  workspaceEligibility?: PricingEstimateBatchWorkspaceEligibility;
+}

@@ -30,6 +30,17 @@ import { exchangeFalCdnReadToken, falDeliveryApiKey, isFalRestrictedAssetUrl } f
 export { falDeliveryApiKey } from './fal-cdn.js';
 import type { CaptureProviderOutputs } from './adapter-output.js';
 import type { downloadInput } from './input-download.js';
+import type { SocialVideoResolver } from './social-video-resolver.js';
+export {
+  SOCIAL_VIDEO_PLATFORMS,
+  SocialVideoResolutionError,
+  detectSocialVideoPlatform,
+  isSocialVideoUrl,
+  type ResolvedSocialVideo,
+  type SocialVideoPlatform,
+  type SocialVideoResolveRequest,
+  type SocialVideoResolver,
+} from './social-video-resolver.js';
 import { JobStatusStore } from './job-status.js';
 import {
   configurePoolInTransaction,
@@ -70,12 +81,14 @@ import { Pool, type PoolClient } from 'pg';
 import {
   boundedVideoInputSeconds,
   buildPricingEstimate,
+  buildPricingEstimateBatch,
   minimumBlockedHold,
   catalog as defaultCatalog,
   planGeneration as defaultPlanGeneration,
   type InputMediaHints,
 } from '@media-router/catalog';
 import {
+  MAX_PRICING_ESTIMATE_BATCH,
   defaultGenerationWebhookEvents,
   resolveCatalogRoute,
   type CancellationState,
@@ -94,6 +107,7 @@ import {
   type Job,
   type JobOutputsPurgeResult,
   type JobStatus,
+  type PricingEstimateBatchResponse,
   type PricingEstimateResponse,
   type Route,
   type RouteMetrics,
@@ -112,7 +126,11 @@ import {
   type ProviderResult,
 } from './adapters.js';
 import { createDefaultAdapters } from './providers.js';
-import { mapGenerationAssets, parseGenerationRequest } from '@media-router/contracts/generation';
+import {
+  GenerationValidationError,
+  mapGenerationAssets,
+  parseGenerationRequest,
+} from '@media-router/contracts/generation';
 import { AccountStore, type Principal } from './accounts.js';
 import {
   attributionForPrincipal,
@@ -159,6 +177,10 @@ export * from './activity.js';
 export * from './notifications.js';
 export * from './owned-output-access.js';
 export * from './owned-assets.js';
+export * from './media-runner.js';
+export * from './media-tasks.js';
+import { createHttpMediaRunnerFromEnv, type MediaRunner } from './media-runner.js';
+import { MediaTaskService } from './media-tasks.js';
 import {
   inspectAudioDurationSeconds,
   inspectInputImageDimensions,
@@ -167,6 +189,7 @@ import {
 } from './input-media.js';
 import { outputLimitBytes } from './output-limits.js';
 export {
+  detectInputMediaType,
   inspectAudioDurationSeconds,
   inspectInputImageDimensions,
   inspectInputVideoDimensions,
@@ -305,6 +328,7 @@ export const CORE_LEGACY_MIGRATION_NAMES = [
   '045.sql',
   '046.sql',
   '047.sql',
+  '048.sql',
 ] as const;
 
 export async function readCoreMigrationFile(name: string): Promise<string> {
@@ -316,7 +340,7 @@ export async function listFutureCoreMigrationNames(): Promise<string[]> {
   return entries
     .filter((name) => {
       const match = /^(\d{3,})\.sql$/.exec(name);
-      return match !== null && Number(match[1]) >= 48;
+      return match !== null && Number(match[1]) >= 49;
     })
     .sort((a, b) => Number(a.slice(0, -4)) - Number(b.slice(0, -4)));
 }
@@ -531,6 +555,18 @@ export interface EngineOptions {
   delivery?: Pick<DeliveryOptions, 'download' | 'inspect' | 'provenance' | 'maxAttempts'>;
   /** Trusted transport injection for deterministic, unpaid input fixtures. */
   inputDownloader?: typeof downloadInput;
+  /** Optional pluggable resolver for public social-platform video webpage URLs. */
+  socialVideoResolver?: SocialVideoResolver;
+  /** Optional pluggable server-side media runner powering `/v1/media/*` tasks. */
+  mediaRunner?: MediaRunner;
+  /** Explicit override indicating media tasks can be enqueued on this server even if executed remotely by workers. */
+  mediaRunnerConfigured?: boolean;
+  /** Optional Option A quota/funding configuration for included media utility tasks. */
+  mediaTaskQuotas?: {
+    requireFundedWorkspace?: boolean;
+    maxActivePerWorkspace?: number;
+    maxDailyPerWorkspace?: number;
+  };
   /** Trusted transport injection for deterministic, unpaid provider fixtures. */
   providerFetch?: typeof fetch;
   statusPoolSize?: number;
@@ -976,6 +1012,7 @@ export class Engine {
   readonly notifications: NotificationStore;
   readonly ownedOutputAccess: OwnedOutputAccess;
   readonly ownedAssets?: OwnedAssetService;
+  readonly mediaTasks: MediaTaskService;
   readonly delivery: DeliveryStore;
   private readonly attemptCredentials: AttemptCredentialStore;
   private readonly injectedAdapters: boolean;
@@ -1105,10 +1142,28 @@ export class Engine {
               ? Number(process.env.MR_INPUT_RETENTION_MS)
               : undefined),
           download: options.inputDownloader,
+          socialVideoResolver: options.socialVideoResolver,
         })
       : undefined;
     this.vaultKey = options.vaultKey ?? process.env.MR_VAULT_KEY;
     this.providerEnv = { ...(options.providerEnv ?? process.env) } as NodeJS.ProcessEnv;
+    const mediaRunner =
+      options.mediaRunner ??
+      createHttpMediaRunnerFromEnv(this.providerEnv, { fetch: options.providerFetch });
+    this.mediaTasks = new MediaTaskService({
+      pool: this.pool,
+      storage: this.storage,
+      ownedAssets: this.ownedAssets,
+      ownedOutputAccess: this.ownedOutputAccess,
+      runner: mediaRunner,
+      runnerConfigured: options.mediaRunnerConfigured ?? Boolean(mediaRunner),
+      publicUrl: options.publicUrl ?? process.env.OPENGEN_PUBLIC_URL,
+      mediaSigningSecret,
+      requireFundedWorkspace:
+        options.mediaTaskQuotas?.requireFundedWorkspace ?? Boolean(options.commercialHooks),
+      maxActivePerWorkspace: options.mediaTaskQuotas?.maxActivePerWorkspace,
+      maxDailyPerWorkspace: options.mediaTaskQuotas?.maxDailyPerWorkspace,
+    });
     this.providerFetch = options.providerFetch;
     this.injectedAdapters = options.adapters !== undefined;
     this.attemptCredentials = new AttemptCredentialStore(this.pool, {
@@ -3285,6 +3340,58 @@ export class Engine {
       ...estimate,
       workspaceEligibility,
     };
+  }
+
+  /**
+   * Stateless, read-only batch dry-run cost and eligibility estimator (1–20 requests).
+   * Validates all requests upfront, computes per-item estimates, and checks aggregate
+   * managed spend against workspace available balance when authenticated.
+   */
+  async estimateGenerationBatch(
+    rawInputs: readonly GenerateInput[],
+    principal?: Principal,
+  ): Promise<PricingEstimateBatchResponse> {
+    if (
+      !Array.isArray(rawInputs) ||
+      rawInputs.length < 1 ||
+      rawInputs.length > MAX_PRICING_ESTIMATE_BATCH
+    ) {
+      throw new EngineError(
+        'invalid_batch_estimate',
+        `Batch cost estimation accepts between 1 and ${MAX_PRICING_ESTIMATE_BATCH} requests.`,
+        400,
+      );
+    }
+    const parsedInputs = rawInputs.map((raw, index) => {
+      try {
+        return parseGenerationRequest(raw);
+      } catch (error) {
+        if (error instanceof GenerationValidationError) {
+          throw new GenerationValidationError(
+            error.issues.map((issue) => ({
+              ...issue,
+              field: issue.field ? `requests[${index}].${issue.field}` : `requests[${index}]`,
+            })),
+          );
+        }
+        throw error;
+      }
+    });
+    const estimates: PricingEstimateResponse[] = [];
+    for (const item of parsedInputs) {
+      estimates.push(await this.estimateGeneration(item, principal));
+    }
+    if (!principal) {
+      return buildPricingEstimateBatch(estimates);
+    }
+    const balanceResult = await this.pool.query<{ available_micros: string | number }>(
+      'SELECT available_micros FROM mr_workspaces WHERE id=$1',
+      [principal.workspaceId],
+    );
+    const availableMicros = balanceResult.rows[0]
+      ? Number(balanceResult.rows[0].available_micros)
+      : 0;
+    return buildPricingEstimateBatch(estimates, { availableMicros });
   }
 
   async submit(options: Submission): Promise<Job> {

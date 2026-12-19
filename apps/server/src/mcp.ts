@@ -12,6 +12,8 @@ import {
   mcpAcceptsEventStream,
   mcpAcceptsJson,
   normalizeMcpAcceptHeader,
+  skillBySlug,
+  skillCatalog,
   type GenerateInput,
   type GenerationIssue,
   type Job,
@@ -68,6 +70,12 @@ import {
   type ServerExtension,
 } from './extensions.js';
 import { generationSchema } from './validation.js';
+import {
+  mediaDiffSchema,
+  mediaInspectSchema,
+  mediaPrepareClipSchema,
+  mediaRenderSchema,
+} from './media-tasks.js';
 import { jobResultHtml } from './mcp-job-preview.js';
 import { DOC_TOPICS, searchOpenGenDocs } from './mcp-docs.js';
 import { publicCorsHeaders } from './public-http.js';
@@ -147,7 +155,7 @@ function buildReadOnlyInstructions(publicUrl?: string, signInEnabled = false): s
     ? `Ready to generate media, upload files, or check workspace balance? Connect your client to ${mcpUrl} (supports automatic OAuth 2.1 DCR + PKCE browser sign-in — creates a free workspace with no manual API key; add prepaid credit or configure BYOK at 0% markup before generating; setup guides at ${clientsUrl}) or create a scoped workspace API key at ${keysUrl}.`
     : `Ready to generate media, upload files, or check workspace balance? Connect your client to ${mcpUrl} with a scoped workspace API key from ${keysUrl} (setup guides at ${clientsUrl}; configure BYOK at 0% markup or fund workspace credit before generating).`;
   return (
-    'Read-only OpenGen MCP server — helps you compare available published prices to find the cheapest provider for Seedance, Nano Banana, GPT Image, MiniMax, Kling, Wan, Seedream, FLUX, and other supported exact image, video, and audio models across official and partner providers (keeping unknown or usage-dependent rates explicit; purely pay-as-you-go, no subscription, 0% direct markup). Public catalog discovery (find_models, get_model, estimate_cost, search_docs, and opengen:// resources) works with zero authentication — unauthenticated tools/list advertises only those 4 public tools. Supply an OpenGen Bearer token or OAuth grant with read scope to unlock all 10 read-only tools (adding balance, analytics, job_get, job_preview, jobs_list, and assets_list); unauthenticated calls to workspace-private tools return HTTP 401 with RFC 9728 WWW-Authenticate metadata. ' +
+    'Read-only OpenGen MCP server — helps you compare available published prices to find the cheapest provider for Seedance, Nano Banana, GPT Image, MiniMax, Kling, Wan, Seedream, FLUX, and other supported exact image, video, and audio models across official and partner providers (keeping unknown or usage-dependent rates explicit; purely pay-as-you-go, no subscription, 0% direct markup). Public catalog discovery (find_models, get_model, estimate_cost, search_docs, and opengen:// resources) works with zero authentication — unauthenticated tools/list advertises only those 4 public tools. Supply an OpenGen Bearer token or OAuth grant with read scope to unlock all 11 read-only tools (adding balance, analytics, job_get, job_preview, jobs_list, assets_list, and media_task_get); unauthenticated calls to workspace-private tools return HTTP 401 with RFC 9728 WWW-Authenticate metadata. ' +
     upgradeGuidance
   );
 }
@@ -159,6 +167,7 @@ const workspaceReadOnlyToolNames = new Set([
   'job_preview',
   'jobs_list',
   'assets_list',
+  'media_task_get',
 ]);
 
 function hasUnsupportedMcpProtocolVersion(header: string | string[] | undefined): boolean {
@@ -241,6 +250,7 @@ const supportedAssetMediaTypes = [
   'image/jpeg',
   'image/webp',
   'video/mp4',
+  'video/quicktime',
   'video/webm',
   'audio/mpeg',
   'audio/wav',
@@ -906,6 +916,48 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         }),
       );
       server.registerResource(
+        'OpenGen workflow skills',
+        new ResourceTemplate('opengen://skills/{slug}', {
+          list: async () => ({
+            resources: skillCatalog.map((item) => ({
+              uri: `opengen://skills/${item.slug}`,
+              name: item.name,
+              description: item.description,
+              mimeType: 'text/markdown',
+            })),
+          }),
+        }),
+        {
+          mimeType: 'text/markdown',
+          description:
+            'Installable OpenGen core and workflow feature skills (for example opengen://skills/reverse-video).',
+        },
+        async (uri, variables) => {
+          const slug = String(variables.slug ?? '');
+          const text = skillBySlug(slug, publicOrigin);
+          if (text === null) {
+            return {
+              contents: [
+                {
+                  uri: uri.href,
+                  mimeType: 'application/json',
+                  text: JSON.stringify({ error: 'not_found', slug }),
+                },
+              ],
+            };
+          }
+          return {
+            contents: [
+              {
+                uri: uri.href,
+                mimeType: 'text/markdown',
+                text,
+              },
+            ],
+          };
+        },
+      );
+      server.registerResource(
         'OpenGen LLM index',
         'opengen://llms',
         {
@@ -1071,6 +1123,52 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                   `2. If still running or delivery is pending, call job_get(id="${jobId}", waitMs=15000).\n` +
                   `3. If blocked on balance or authorization, call balance and report exact recovery steps.\n` +
                   `4. Never submit a replacement generation for an unknown or pending job.`,
+              },
+            },
+          ],
+        }),
+      );
+      server.registerPrompt(
+        'reverse-video',
+        {
+          title: 'Reverse-engineer and recreate a video',
+          description:
+            'Ingest a reference video URL or upload, break it down into a shot-by-shot OpenGen generation plan, run a batch cost estimate, and generate with explicit spend approval.',
+          argsSchema: {
+            videoUrl: z
+              .string()
+              .optional()
+              .describe(
+                'Public HTTPS video URL or supported social video URL to import via upload_asset.',
+              ),
+            mode: z
+              .enum(['replicate', 'remix'])
+              .optional()
+              .describe('Whether to replicate closely ("replicate") or re-theme ("remix").'),
+            theme: z
+              .string()
+              .optional()
+              .describe('Optional new theme, product, or script adaptation when mode="remix".'),
+            budgetUsd: z
+              .string()
+              .optional()
+              .describe('Optional maximum USD budget ceiling specified by the user.'),
+          },
+        },
+        async ({ videoUrl, mode, theme, budgetUsd }) => ({
+          messages: [
+            {
+              role: 'user',
+              content: {
+                type: 'text',
+                text:
+                  `Follow the OpenGen reverse-video workflow (read resource opengen://skills/reverse-video if needed).\n` +
+                  `Mode: ${mode ?? 'replicate'}${theme ? ` | Theme: ${JSON.stringify(theme)}` : ''}${budgetUsd ? ` | Target budget ceiling: $${budgetUsd}` : ''}\n` +
+                  `${videoUrl ? `Source video URL: ${videoUrl} — import privately via upload_asset(source="url", url=..., type="video", idempotencyKey=...). If the gateway reports social_url_resolver_not_configured, ask me for a direct HTTPS MP4/WebM/MOV URL or uploaded video file.\n` : 'Ask me for the reference video URL (direct HTTPS MP4/WebM/MOV or supported social URL) or a video attachment via upload_attachment.\n'}` +
+                  `1. Confirm rights/likeness permissions and scope before spending.\n` +
+                  `2. Call inspect_video on the imported assetKey (and poll via media_task_get) to extract probe metadata, shot boundaries, contact sheet, audio beats, and transcript; use prepare_video_clip when shot trims, keyframes, or audio stems are needed as generation references.\n` +
+                  `3. Map each planned image, video, and audio job to exact OpenGen models via find_models and get_model, then call balance and estimate_cost in batch mode ({ requests: [...] }) to show itemized routes, totalEstimatedCostMicros, and totalRecommendedMaxCostMicros. Wait for my explicit spend approval.\n` +
+                  `4. Execute staged jobs tagged under one metadata.project with persisted idempotencyKeys and maxCostMicros (clean plates -> pilot shot -> remaining shots), assemble/composite the final cut with render_composition (mode="timeline" or headless HTML/CSS/SVG mode="composition", never GSAP), optionally verify fidelity with diff_video, and report clickable Open/Download output links plus settled spend.`,
               },
             },
           ],
@@ -1505,14 +1603,24 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         {
           ...readOnlyTool('Estimate Generation Cost'),
           description:
-            'Stateless dry-run cost and route-eligibility estimator. Validates the exact generation request and computes per-route estimatedCostMicros, recommendedMaxCostMicros, and workspaceEligibility without reserving credits, creating a quoteId, or calling upstream providers. Read-only.',
+            'Stateless dry-run cost and route-eligibility estimator for either a single generation request ({ modelId, operation, input, ... }) or a batch of 1–20 requests ({ requests: [...] }, ideal for multi-shot video plans). Computes per-route estimatedCostMicros, recommendedMaxCostMicros, aggregate batch totals (keeping unknown totals null), and workspaceEligibility without reserving credits, creating a quoteId, or calling upstream providers. Read-only.',
           inputSchema: {
-            modelId: z.string().min(1).max(160).describe('Exact model ID.'),
-            operation: generationSchema.shape.operation.describe('Exact generation operation.'),
+            modelId: z
+              .string()
+              .min(1)
+              .max(160)
+              .optional()
+              .describe('Exact model ID (single-request mode; omit when passing requests[]).'),
+            operation: generationSchema.shape.operation
+              .optional()
+              .describe(
+                'Exact generation operation (single-request mode; omit when passing requests[]).',
+              ),
             input: z
               .looseObject({})
+              .optional()
               .describe(
-                'Canonical generation input object ({ prompt, resolution, duration, aspectRatio, count, quality, ... }).',
+                'Canonical generation input object ({ prompt, resolution, duration, aspectRatio, count, quality, ... }; single-request mode).',
               ),
             billing: z.enum(['managed', 'byok']).optional().describe('Billing mode.'),
             routeId: z.string().min(1).max(200).optional().describe('Optional pinned route ID.'),
@@ -1528,9 +1636,45 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               .nonnegative()
               .optional()
               .describe('Optional spend ceiling in integer micro-USD.'),
+            requests: z
+              .array(z.looseObject({}))
+              .min(1)
+              .max(20)
+              .optional()
+              .describe(
+                'Batch mode: array of 1–20 canonical generation request objects ({ modelId, operation, input, billing?, routeId?, routing?, maxCostMicros? }). Mutually exclusive with top-level modelId/operation/input.',
+              ),
           },
         },
-        async (args) => executeOperation('pricing.estimate', args, undefined, true),
+        async (args) => {
+          if (args.requests !== undefined) {
+            if (
+              args.modelId !== undefined ||
+              args.operation !== undefined ||
+              args.input !== undefined ||
+              args.billing !== undefined ||
+              args.routeId !== undefined ||
+              args.routing !== undefined ||
+              args.maxCostMicros !== undefined
+            ) {
+              return invalidArgsError(
+                'Pass either requests[] (batch mode) or top-level single-request fields (modelId, operation, input), not both.',
+              );
+            }
+            return executeOperation(
+              'pricing.estimateBatch',
+              { requests: args.requests },
+              undefined,
+              true,
+            );
+          }
+          if (!args.modelId || !args.operation || !args.input) {
+            return invalidArgsError(
+              'Single-request estimate_cost requires modelId, operation, and input (or pass requests[] for batch mode).',
+            );
+          }
+          return executeOperation('pricing.estimate', args, undefined, true);
+        },
       );
 
       server.registerTool(
@@ -1972,6 +2116,29 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             },
           },
           async (args) => executeOperation('analytics.get', args, undefined, true),
+        );
+
+        server.registerTool(
+          'media_task_get',
+          {
+            ...readOnlyTool('Get Media Task Status'),
+            description:
+              'Poll or retrieve a workspace-private server-side media processing task created by inspect_video, prepare_video_clip, render_composition, or diff_video, refreshing expiring private download links. Pass optional waitMs (0–25000) to wait for completion. Read-only (requires read scope).',
+            inputSchema: {
+              id: z
+                .string()
+                .uuid()
+                .describe('Media task UUID returned by a media processing tool.'),
+              waitMs: z
+                .number()
+                .int()
+                .min(0)
+                .max(25_000)
+                .optional()
+                .describe('Optional bounded wait in milliseconds (0–25000) before returning.'),
+            },
+          },
+          async (args) => executeOperation('media.getTask', args, undefined, true),
         );
       }
 
@@ -2523,6 +2690,154 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             formatError: formatStatusError,
           });
         }
+
+        server.registerTool(
+          'inspect_video',
+          {
+            ...writeTool('Inspect Video Structure', {
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: false,
+            }),
+            description:
+              'Analyze a workspace-owned private video server-side (zero local installs): probes dimensions/fps/duration/codecs, detects shot cuts, builds a keyframe contact sheet, detects audio beats, and extracts speech transcript when available. Included utility operation for funded workspaces under daily/concurrency quotas (requires generate scope). Pass optional waitMs (0–25000) to wait inline.',
+            inputSchema: {
+              ...mediaInspectSchema.shape,
+              idempotencyKey: z
+                .string()
+                .min(1)
+                .max(200)
+                .describe('Saved unique idempotency key (1–200 chars).'),
+              waitMs: z
+                .number()
+                .int()
+                .min(0)
+                .max(25_000)
+                .optional()
+                .describe('Optional bounded wait in milliseconds (0–25000) via Prefer: wait.'),
+            },
+          },
+          async ({ idempotencyKey, waitMs, ...input }) =>
+            invoke(
+              'media.inspect',
+              input,
+              idempotencyKey,
+              waitMs && waitMs > 0
+                ? { prefer: `wait=${Math.max(1, Math.ceil(waitMs / 1000))}` }
+                : undefined,
+            ),
+        );
+
+        server.registerTool(
+          'prepare_video_clip',
+          {
+            ...writeTool('Prepare Video or Audio Clip', {
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: false,
+            }),
+            description:
+              'Trim a video shot, extract a clean keyframe image, extract or normalize an audio stem, or run background cutout server-side from a workspace-owned asset or generation output, optionally registering the result as a ready private assetKey for subsequent generate calls (requires generate scope).',
+            inputSchema: {
+              ...mediaPrepareClipSchema.shape,
+              idempotencyKey: z
+                .string()
+                .min(1)
+                .max(200)
+                .describe('Saved unique idempotency key (1–200 chars).'),
+              waitMs: z
+                .number()
+                .int()
+                .min(0)
+                .max(25_000)
+                .optional()
+                .describe('Optional bounded wait in milliseconds (0–25000) via Prefer: wait.'),
+            },
+          },
+          async ({ idempotencyKey, waitMs, ...input }) =>
+            invoke(
+              'media.prepareClip',
+              input,
+              idempotencyKey,
+              waitMs && waitMs > 0
+                ? { prefer: `wait=${Math.max(1, Math.ceil(waitMs / 1000))}` }
+                : undefined,
+            ),
+        );
+
+        server.registerTool(
+          'render_composition',
+          {
+            ...writeTool('Render Video Composition', {
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: false,
+            }),
+            description:
+              'Assemble and composite workspace-owned clips, audio tracks, and overlays into a private MP4 server-side. Supports fast mode="timeline" (FFmpeg concat/scale/audio mix) and headless mode="composition" (self-contained HTML + CSS Animations/WAAPI + SVG rendered deterministically with noNetwork=true and zero UI; GSAP and external scripts are disallowed). Requires generate scope.',
+            inputSchema: {
+              ...mediaRenderSchema.shape,
+              idempotencyKey: z
+                .string()
+                .min(1)
+                .max(200)
+                .describe('Saved unique idempotency key (1–200 chars).'),
+              waitMs: z
+                .number()
+                .int()
+                .min(0)
+                .max(25_000)
+                .optional()
+                .describe('Optional bounded wait in milliseconds (0–25000) via Prefer: wait.'),
+            },
+          },
+          async ({ idempotencyKey, waitMs, ...input }) =>
+            invoke(
+              'media.render',
+              input,
+              idempotencyKey,
+              waitMs && waitMs > 0
+                ? { prefer: `wait=${Math.max(1, Math.ceil(waitMs / 1000))}` }
+                : undefined,
+            ),
+        );
+
+        server.registerTool(
+          'diff_video',
+          {
+            ...writeTool('Diff Reference vs Candidate Video', {
+              destructiveHint: false,
+              idempotentHint: true,
+              openWorldHint: false,
+            }),
+            description:
+              'Compare a generated candidate video against a reference video server-side across aligned timestamps, returning duration delta, SSIM/PSNR metrics, and a side-by-side comparison contact sheet for visual QA (requires generate scope).',
+            inputSchema: {
+              ...mediaDiffSchema.shape,
+              idempotencyKey: z
+                .string()
+                .min(1)
+                .max(200)
+                .describe('Saved unique idempotency key (1–200 chars).'),
+              waitMs: z
+                .number()
+                .int()
+                .min(0)
+                .max(25_000)
+                .optional()
+                .describe('Optional bounded wait in milliseconds (0–25000) via Prefer: wait.'),
+            },
+          },
+          async ({ idempotencyKey, waitMs, ...input }) =>
+            invoke(
+              'media.diff',
+              input,
+              idempotencyKey,
+              waitMs && waitMs > 0
+                ? { prefer: `wait=${Math.max(1, Math.ceil(waitMs / 1000))}` }
+                : undefined,
+            ),
+        );
       }
 
       const normalizedAccept = normalizeMcpAcceptHeader(request.raw.headers.accept);

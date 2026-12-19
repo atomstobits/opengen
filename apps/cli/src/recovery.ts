@@ -52,6 +52,14 @@ export function serializeCommandError(error: unknown, options: { baseUrl?: strin
     (error.operation === 'comparisons.create' ||
       error.recoveryOperation === 'comparisons.lookup' ||
       error.recoveryPath === '/v1/comparisons/lookup');
+  const isMediaTaskUncertain =
+    uncertain &&
+    (['media.inspect', 'media.prepareClip', 'media.render', 'media.diff'].includes(
+      error.operation ?? '',
+    ) ||
+      error.recoveryOperation === 'media.lookupTask' ||
+      error.recoveryOperation === 'media.getTask' ||
+      error.recoveryPath.startsWith('/v1/media/tasks'));
   const code = uncertain
     ? 'submission_unknown'
     : error instanceof JobWaitTimeoutError
@@ -97,14 +105,20 @@ export function serializeCommandError(error: unknown, options: { baseUrl?: strin
             resume: recoveryCommand(
               isComparisonUncertain
                 ? ['comparison', 'recover', '--idempotency-key', error.idempotencyKey]
-                : error.jobId
-                  ? ['job', 'resume', error.jobId, '--timeout-ms', '900000']
-                  : ['job', 'recover', '--idempotency-key', error.idempotencyKey],
+                : isMediaTaskUncertain
+                  ? error.jobId
+                    ? ['media', 'task', error.jobId]
+                    : ['media', 'recover', '--idempotency-key', error.idempotencyKey]
+                  : error.jobId
+                    ? ['job', 'resume', error.jobId, '--timeout-ms', '900000']
+                    : ['job', 'recover', '--idempotency-key', error.idempotencyKey],
               options.baseUrl,
             ),
             nextAction: isComparisonUncertain
               ? 'Retain the exact original input and key. This command performs read-only comparison lookup (GET /v1/comparisons/lookup). A missing lookup is not proof of rejection; repeat lookup later or ask the operator to reconcile. Never switch keys or automatically submit again.'
-              : 'Retain the exact original input and key. This command performs read-only lookup. A missing lookup is not proof of rejection; repeat lookup later or ask the operator to reconcile. Never switch keys or automatically submit again.',
+              : isMediaTaskUncertain
+                ? `Retain the exact original input and key. This command performs read-only media task recovery (${error.jobId ? `GET /v1/media/tasks/${error.jobId}` : 'GET /v1/media/tasks/lookup'}). A missing lookup is not proof of rejection; repeat lookup later before starting a new key.`
+                : 'Retain the exact original input and key. This command performs read-only lookup. A missing lookup is not proof of rejection; repeat lookup later or ask the operator to reconcile. Never switch keys or automatically submit again.',
           }
         : {}),
     },

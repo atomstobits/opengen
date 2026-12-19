@@ -14,8 +14,10 @@ import type {
   GenerateInput,
   GenerationIssue,
   GenerationProfile,
+  InspectVideoRequest,
   JobHistoryQuery,
   JobOutputsPurgeResult,
+  MediaTask,
   Operation,
   Job,
   Model,
@@ -24,12 +26,16 @@ import type {
   OwnedAssetListPage,
   OwnedAssetListQuery,
   OwnedAssetView,
+  PrepareVideoClipRequest,
+  PricingEstimateBatchResponse,
   PricingEstimateResponse,
   PricingQuery,
   PrivacyEvidence,
   PrivacyFact,
   Provider,
   PublicPrivacyDisclosure,
+  RenderCompositionRequest,
+  DiffVideoRequest,
   Route,
   RouteMetrics,
   RoutePricing,
@@ -55,6 +61,7 @@ export type {
   OwnedAssetListPage,
   OwnedAssetListQuery,
   OwnedAssetView,
+  PricingEstimateBatchResponse,
   PricingEstimateResponse,
   PricingQuery,
   PrivacyEvidence,
@@ -110,7 +117,7 @@ export interface JobsPage {
 }
 export interface SubmitOptions extends RequestOptions {
   idempotencyKey: string;
-  /** Optional RFC 7240 Prefer: wait=<N> seconds (0–25) on POST /v1/generations. */
+  /** Optional RFC 7240 Prefer: wait=<N> seconds (0–25) on POST /v1/generations and /v1/media/* submissions. */
   preferWaitSeconds?: number;
 }
 export interface WaitOptions extends RequestOptions {
@@ -138,15 +145,28 @@ export class OpenGenAPIError extends Error {
     this.name = 'OpenGenAPIError';
   }
 }
+export type MediaSubmitOperation =
+  'media.inspect' | 'media.prepareClip' | 'media.render' | 'media.diff';
+
+const MEDIA_SUBMIT_OPERATIONS = new Set<string>([
+  'media.inspect',
+  'media.prepareClip',
+  'media.render',
+  'media.diff',
+]);
+
+export type SubmissionRecoveryOperation =
+  'jobs.lookup' | 'comparisons.lookup' | 'media.lookupTask' | 'media.getTask';
+
 export interface SubmissionUncertainContext {
   operation?: RegisteredOperation | string;
-  recoveryOperation?: 'jobs.lookup' | 'comparisons.lookup';
+  recoveryOperation?: SubmissionRecoveryOperation;
   recoveryPath?: string;
 }
 /** The caller must retain the original input/key; the SDK never repeats a paid POST. */
 export class SubmissionUncertainError extends Error {
   public readonly operation?: string;
-  public readonly recoveryOperation: 'jobs.lookup' | 'comparisons.lookup';
+  public readonly recoveryOperation: SubmissionRecoveryOperation;
   public readonly recoveryPath: string;
   constructor(
     public readonly idempotencyKey: string,
@@ -159,18 +179,39 @@ export class SubmissionUncertainError extends Error {
       context.operation === 'comparisons.create' ||
       context.recoveryOperation === 'comparisons.lookup' ||
       context.recoveryPath === '/v1/comparisons/lookup';
+    const isMediaTask =
+      (typeof context.operation === 'string' && MEDIA_SUBMIT_OPERATIONS.has(context.operation)) ||
+      context.recoveryOperation === 'media.lookupTask' ||
+      context.recoveryOperation === 'media.getTask' ||
+      Boolean(context.recoveryPath?.startsWith('/v1/media/tasks'));
     super(
       isComparison
         ? 'Comparison acceptance is unknown. Retain this idempotency key and original input; recover the existing comparison before creating another submission.'
-        : 'Generation acceptance is unknown. Retain this idempotency key and original input; recover the existing job before creating another submission.',
+        : isMediaTask
+          ? 'Media task acceptance is unknown. Retain this idempotency key and original input; recover the existing media task before creating another submission.'
+          : 'Generation acceptance is unknown. Retain this idempotency key and original input; recover the existing job before creating another submission.',
       { cause },
     );
     this.name = 'SubmissionUncertainError';
     this.operation = context.operation;
     this.recoveryOperation =
-      context.recoveryOperation ?? (isComparison ? 'comparisons.lookup' : 'jobs.lookup');
+      context.recoveryOperation ??
+      (isComparison
+        ? 'comparisons.lookup'
+        : isMediaTask
+          ? jobId
+            ? 'media.getTask'
+            : 'media.lookupTask'
+          : 'jobs.lookup');
     this.recoveryPath =
-      context.recoveryPath ?? (isComparison ? '/v1/comparisons/lookup' : '/v1/generations/lookup');
+      context.recoveryPath ??
+      (isComparison
+        ? '/v1/comparisons/lookup'
+        : isMediaTask
+          ? jobId
+            ? `/v1/media/tasks/${jobId}`
+            : '/v1/media/tasks/lookup'
+          : '/v1/generations/lookup');
   }
 }
 export class JobWaitTimeoutError extends Error {
@@ -236,6 +277,13 @@ export interface OperationInputs {
   'routes.list': { modelId?: string; operation?: Operation };
   'pricing.list': PricingQuery;
   'pricing.estimate': GenerateInput;
+  'pricing.estimateBatch': { requests: GenerateInput[] };
+  'media.inspect': InspectVideoRequest;
+  'media.prepareClip': PrepareVideoClipRequest;
+  'media.render': RenderCompositionRequest;
+  'media.diff': DiffVideoRequest;
+  'media.lookupTask': { idempotencyKey: string };
+  'media.getTask': { id: string; waitMs?: number };
   'metrics.list': Empty;
   'assets.create':
     | { source?: 'presign'; mediaType: string; size: number }
@@ -301,6 +349,13 @@ export interface OperationOutputs extends Record<RegisteredOperation, unknown> {
   'routes.list': { data: Route[] };
   'pricing.list': { data: RoutePricing[] };
   'pricing.estimate': PricingEstimateResponse;
+  'pricing.estimateBatch': PricingEstimateBatchResponse;
+  'media.inspect': MediaTask;
+  'media.prepareClip': MediaTask;
+  'media.render': MediaTask;
+  'media.diff': MediaTask;
+  'media.lookupTask': MediaTask;
+  'media.getTask': MediaTask;
   'metrics.list': { data: RouteMetrics[] };
   'assets.create': PreparedUpload | OwnedAssetView;
   'assets.get': OwnedAssetView | OwnedAssetListPage;
@@ -479,8 +534,8 @@ export class OpenGen {
         data: { statusCode: 303, location: response.headers.get('location') } as T,
         meta,
       };
-    const acceptedGenerationId =
-      /^\/v1\/generations\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(
+    const acceptedResourceId =
+      /^\/v1\/(?:generations|media\/tasks)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(
         meta.location ?? '',
       )?.[1];
     let data: unknown;
@@ -488,7 +543,7 @@ export class OpenGen {
       const text = await response.text();
       data = text ? JSON.parse(text) : undefined;
     } catch {
-      // A known 4xx (except request timeout, or post-submit 401/403 carrying a committed job Location)
+      // A known 4xx (except request timeout, or post-submit 401/403 carrying a committed Location)
       // rejects admission even if its body is unreadable. A successful/5xx/408 response or
       // post-submit 401/403 with Location may follow paid acceptance, so recover by read-only lookup.
       if (
@@ -496,13 +551,13 @@ export class OpenGen {
         (response.ok ||
           response.status >= 500 ||
           response.status === 408 ||
-          ((response.status === 401 || response.status === 403) && Boolean(acceptedGenerationId)))
+          ((response.status === 401 || response.status === 403) && Boolean(acceptedResourceId)))
       )
         throw new SubmissionUncertainError(
           options.idempotencyKey!,
           response.status,
           undefined,
-          acceptedGenerationId,
+          acceptedResourceId,
           { operation: options.operation },
         );
       if (!response.ok)
@@ -520,20 +575,20 @@ export class OpenGen {
           options.idempotencyKey!,
           response.status,
           undefined,
-          acceptedGenerationId,
+          acceptedResourceId,
           { operation: options.operation },
         );
       if (
         options.paidAdmission &&
         (response.status === 401 || response.status === 403) &&
-        acceptedGenerationId &&
+        acceptedResourceId &&
         options.idempotencyKey
       )
         throw new SubmissionUncertainError(
           options.idempotencyKey,
           response.status,
           undefined,
-          acceptedGenerationId,
+          acceptedResourceId,
           { operation: options.operation },
         );
       const error = data && typeof data === 'object' && 'error' in data ? data.error : undefined;
@@ -598,6 +653,9 @@ export class OpenGen {
   }
   lookupComparison(idempotencyKey: string, options?: RequestOptions) {
     return this.call('comparisons.lookup', { idempotencyKey }, options);
+  }
+  lookupMediaTask(idempotencyKey: string, options?: RequestOptions) {
+    return this.call('media.lookupTask', { idempotencyKey }, options);
   }
   async models(
     query: Partial<CatalogSearchFilters & { q: string; expand?: CatalogModelsExpand }> = {},
@@ -701,10 +759,13 @@ export class OpenGen {
   estimatePricing(input: GenerateInput, options?: RequestOptions) {
     return this.call('pricing.estimate', input, options);
   }
+  estimatePricingBatch(requests: GenerateInput[], options?: RequestOptions) {
+    return this.call('pricing.estimateBatch', { requests }, options);
+  }
   call<K extends RegisteredOperation, I extends OperationInputs[K] = OperationInputs[K]>(
     operationId: K,
     input: I,
-    ...options: K extends 'media.generate' | 'comparisons.create'
+    ...options: K extends 'media.generate' | MediaSubmitOperation | 'comparisons.create'
       ? [SubmitOptions]
       : K extends 'assets.create'
         ? I extends { source: 'url' | 'job_output' }
@@ -717,7 +778,7 @@ export class OpenGen {
   callWithMeta<K extends RegisteredOperation, I extends OperationInputs[K] = OperationInputs[K]>(
     operationId: K,
     input: I,
-    ...options: K extends 'media.generate' | 'comparisons.create'
+    ...options: K extends 'media.generate' | MediaSubmitOperation | 'comparisons.create'
       ? [SubmitOptions]
       : K extends 'assets.create'
         ? I extends { source: 'url' | 'job_output' }
@@ -729,7 +790,14 @@ export class OpenGen {
       idempotencyKey?: string;
       preferWaitSeconds?: number;
     } = options[0] ?? {};
-    const paidAdmission = ['media.generate', 'comparisons.create'].includes(operationId);
+    const paidAdmission = [
+      'media.generate',
+      'media.inspect',
+      'media.prepareClip',
+      'media.render',
+      'media.diff',
+      'comparisons.create',
+    ].includes(operationId);
     const requiresIdempotencyKey =
       paidAdmission ||
       (operationId === 'assets.create' &&
@@ -745,8 +813,15 @@ export class OpenGen {
     const { method, path, payload } = operationRequest(operationId, input);
     return this.requestWithMeta<OperationOutputs[K]>(path, method, payload, {
       ...requestOptions,
-      preferWaitSeconds:
-        operationId === 'media.generate' ? requestOptions.preferWaitSeconds : undefined,
+      preferWaitSeconds: [
+        'media.generate',
+        'media.inspect',
+        'media.prepareClip',
+        'media.render',
+        'media.diff',
+      ].includes(operationId)
+        ? requestOptions.preferWaitSeconds
+        : undefined,
       paidAdmission,
       nativeJob: operationId === 'media.generate',
       operation: operationId,

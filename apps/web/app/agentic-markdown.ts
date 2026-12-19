@@ -20,6 +20,7 @@ import {
 } from '@media-router/catalog';
 import {
   canonicalModelId,
+  featureSkillSlugs,
   operationLabel,
   sortOperations,
   type ModelProvider,
@@ -58,6 +59,15 @@ import { previewMediaBaseUrl } from './preview-media-url';
 import { formatRouteUnitPrice } from './route-pricing-comparison';
 import { isDisclosedRegion } from './route-identity';
 import { buildSeriesPricingSummary } from './series-pricing-summary';
+import {
+  DEFAULT_REVERSE_VIDEO_BRIEF,
+  SKILLS_HUB_FAQS,
+  SKILLS_HUB_SEO,
+  buildReverseVideoPipelineSteps,
+  findPublishedMcpSkill,
+  listPublishedMcpSkills,
+  type McpSkillCatalogCard,
+} from './skills/skill-catalog-ui';
 
 const QVALUE_RE = /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/;
 
@@ -83,6 +93,8 @@ const STATIC_ASSET_EXT_RE =
 /** Native App Router `.md` route handlers that serve their own responses directly. */
 const NATIVE_APP_ROUTER_MD_ROUTES = new Set<string>([
   '/skill.md',
+  '/skills/opengen/SKILL.md',
+  ...featureSkillSlugs.map((slug) => `/skills/${slug}/SKILL.md`),
   '/privacy.md',
   '/terms.md',
   '/refunds.md',
@@ -141,6 +153,12 @@ export const KNOWN_STATIC_WEB_ROUTES = new Set<string>([
   '/robots.txt',
   '/sitemap.xml',
   '/skill.md',
+  '/skills',
+  '/skills.md',
+  ...featureSkillSlugs.map((slug) => `/skills/${slug}`),
+  ...featureSkillSlugs.map((slug) => `/skills/${slug}.md`),
+  '/skills/opengen/SKILL.md',
+  ...featureSkillSlugs.map((slug) => `/skills/${slug}/SKILL.md`),
   '/start',
   ...(webEdition.features.hostedLegal
     ? [
@@ -166,6 +184,7 @@ const API_TAG_ORDER = [
   'pricing',
   'generations',
   'assets',
+  'media',
   'webhooks',
   'account',
 ] as const;
@@ -175,6 +194,7 @@ const API_TAG_LABELS: Record<string, string> = {
   pricing: 'Pricing & Cost Estimation',
   generations: 'Generations & Jobs',
   assets: 'Private Workspace Assets',
+  media: 'Media Processing',
   webhooks: 'Per-Request Ed25519 Webhooks',
   account: 'Account, Analytics & Health',
 };
@@ -484,6 +504,13 @@ export function resolveMarkdownRoute(
         render: () => renderProvidersDirectoryMarkdown(),
       };
     }
+    if (first === 'skills') {
+      return {
+        explicitMd,
+        canonicalPath: '/skills',
+        render: () => renderSkillsHubMarkdown(),
+      };
+    }
     if (
       !explicitMd &&
       (first === 'terms' ||
@@ -542,6 +569,18 @@ export function resolveMarkdownRoute(
           explicitMd,
           canonicalPath: page.frontmatter.path,
           render: () => renderDocPageMarkdown(page, siteOrigin()),
+        };
+      }
+      return null;
+    }
+
+    if (first === 'skills') {
+      const skill = findPublishedMcpSkill(second);
+      if (skill) {
+        return {
+          explicitMd,
+          canonicalPath: `/skills/${skill.slug}`,
+          render: () => renderSkillDetailMarkdown(skill),
         };
       }
       return null;
@@ -826,21 +865,22 @@ Use OpenGen at ${base} (AI index: ${base}/llms.txt, Docs index: ${base}/docs/llm
 - **Manage private workspace inputs and outputs:** upload, import, reuse, list, and delete workspace-private assets (\`/v1/assets\`) and retrieve outputs via first-party expiring \`/media\` capability URLs (all user generations stay private; there is no public gallery).
 - **Track workspace spend and latency:** query spend, job counts, and observed latency cohorts with \`GET /v1/analytics\` or MCP \`analytics\`.
 
-## Public Developer REST API (24 endpoints across 6 tags)
+## Public Developer REST API (31 endpoints across 7 tags)
 
 Full OpenAPI 3.1 specification: [${base}/openapi.json](${base}/openapi.json) · Markdown Reference: [${base}/docs/api.md](${base}/docs/api.md) · Health check: [${base}/health](${base}/health)
 
 - **Models:** \`GET /v1/models\` (slim catalog by default; pass \`?expand=schemas\` for full input schemas), \`GET /v1/models/{provider}/{model}\` (single-call schemas, series, regional routes, privacy disclosures, and pricing), \`GET /v1/models/schema\`, \`GET /v1/collections\`, \`GET /v1/collections/{slug}\`, \`GET /v1/routes\`
-- **Pricing:** \`GET /v1/pricing\`, \`POST /v1/pricing/estimate\`
+- **Pricing:** \`GET /v1/pricing\`, \`POST /v1/pricing/estimate\`, \`POST /v1/pricing/estimate/batch\`
 - **Generations:** \`POST /v1/generations\` (requires \`Idempotency-Key\`; supports \`Prefer: wait\`), \`GET /v1/generations\`, \`GET /v1/generations/lookup\`, \`GET /v1/generations/{id}\`, \`GET /v1/generations/{id}/status\`, \`GET /v1/generations/{id}/events\` (SSE), \`POST /v1/generations/{id}/cancel\`, \`DELETE /v1/generations/{id}/outputs\`
 - **Assets:** \`POST /v1/assets\` (multipart, base64, HTTPS import, owned output reuse, or presigned PUT <= 100 MiB), \`POST /v1/assets/complete\`, \`GET /v1/assets\` (\`?key=\` to inspect one), \`DELETE /v1/assets?key=\`
+- **Media Processing:** \`POST /v1/media/inspect\`, \`POST /v1/media/prepare-clip\`, \`POST /v1/media/render\`, \`POST /v1/media/diff\`, \`GET /v1/media/tasks/{id}\`
 - **Webhooks:** per-request \`webhookUrl\` and \`webhookEvents\` on \`POST /v1/generations\`, verified with Ed25519 keys from \`GET /.well-known/webhook-jwks.json\`
 - **Account:** \`GET /v1/balance\`, \`GET /v1/analytics\`, \`GET /health\` (plus internal \`GET /v1/doctor\` for workspace readiness)
 
 ## MCP Servers & CLI
 
-- **Zero-auth Read-Only MCP:** [${base}/mcp/readonly](${base}/mcp/readonly) — try read-only model/pricing discovery with zero login (4 public tools when unauthenticated: \`find_models\`, \`get_model\`, \`estimate_cost\`, \`search_docs\`, plus public \`opengen://\` resources); supply a \`read\` token or OAuth grant to unlock all 10 read-only tools (\`balance\`, \`analytics\`, \`job_get\`, \`job_preview\`, \`jobs_list\`, \`assets_list\`; unauthenticated calls to workspace-private tools return HTTP \`401\` with RFC 9728 \`WWW-Authenticate\` metadata).
-- **Full MCP (OAuth 2.1 DCR + PKCE or Bearer key):** [${base}/mcp](${base}/mcp) — 16 focused typed tools adding \`generate\`, \`job_cancel\`, \`purge_job_outputs\`, \`upload_asset\`, \`upload_attachment\`, and \`delete_asset\`.
+- **Zero-auth Read-Only MCP:** [${base}/mcp/readonly](${base}/mcp/readonly) — try read-only model/pricing discovery with zero login (4 public tools when unauthenticated: \`find_models\`, \`get_model\`, \`estimate_cost\`, \`search_docs\`, plus public \`opengen://\` resources); supply a \`read\` token or OAuth grant to unlock all 11 read-only tools (\`balance\`, \`analytics\`, \`job_get\`, \`job_preview\`, \`jobs_list\`, \`assets_list\`, \`media_task_get\`; unauthenticated calls to workspace-private tools return HTTP \`401\` with RFC 9728 \`WWW-Authenticate\` metadata).
+- **Full MCP (OAuth 2.1 DCR + PKCE or Bearer key):** [${base}/mcp](${base}/mcp) — 21 focused typed tools adding \`generate\`, \`job_cancel\`, \`purge_job_outputs\`, \`upload_asset\`, \`upload_attachment\`, \`delete_asset\`, \`inspect_video\`, \`prepare_video_clip\`, \`render_composition\`, and \`diff_video\`.
 - **Portable CLI (npm):** [@opengen-dev/cli](${CLI_NPM_PACKAGE_URL}) — Node 22.12+ CLI with browser PKCE login and offline bundle support.
 
 ## Key Links
@@ -857,6 +897,7 @@ Full OpenAPI 3.1 specification: [${base}/openapi.json](${base}/openapi.json) · 
 - [Image-to-Video Guide](${base}/docs/guides/image-to-video) ([Markdown](${base}/docs/guides/image-to-video.md))
 - [Model Catalog](${base}/models) ([Markdown](${base}/models.md))
 - [Interactive Playground](${base}/playground)
+- [MCP Skills Playground](${base}/skills) ([Markdown](${base}/skills.md)) — MCP-only multi-step workflows including [Reverse Video](${base}/skills/reverse-video) ([Markdown](${base}/skills/reverse-video.md))
 - [Self-Serve Sign In](${base}/auth/login) · [Workspace API Keys](${base}/app/keys)
 - [Model Providers](${base}/providers) ([Markdown](${base}/providers.md))${
     webEdition.features.pricingPage
@@ -892,7 +933,7 @@ export function renderDocsHubMarkdown(origin?: string): string {
 
   return `# OpenGen Documentation
 
-> Single-source developer documentation for OpenGen’s 24-endpoint Public Developer REST API, MCP server (plus zero-auth \`/mcp/readonly\`), all 10 catalog media operations, Ed25519 webhooks, and self-hosting. Every documentation page has a clean \`.md\` twin and supports \`Accept: text/markdown\`.
+> Single-source developer documentation for OpenGen’s 31-endpoint Public Developer REST API, MCP server (plus zero-auth \`/mcp/readonly\`), all 10 catalog media operations, Ed25519 webhooks, and self-hosting. Every documentation page has a clean \`.md\` twin and supports \`Accept: text/markdown\`.
 
 ## Agent Prompt
 
@@ -935,7 +976,7 @@ ${agentClients.map((client) => `- [${client.name}](${base}/docs/clients/${client
 
 ## Reference
 
-- [Public Developer API Reference (24 endpoints)](${base}/docs/api.md) ([Interactive HTML](${base}/docs/api)): All 24 OpenAPI 3.1 endpoints across 6 tags with auth, idempotency, rate-limit, and raw-HTTP guidance.
+- [Public Developer API Reference (31 endpoints)](${base}/docs/api.md) ([Interactive HTML](${base}/docs/api)): All 31 OpenAPI 3.1 endpoints across 7 tags with auth, idempotency, rate-limit, and raw-HTTP guidance.
 ${formatDocList(reference)}
 `;
 }
@@ -1563,7 +1604,7 @@ Summarize OpenGen's architecture, license (Apache-2.0), privacy model (private w
 - **Single-source, source-linked pricing:** Published tariffs live strictly in \`@media-router/catalog\` with positive integer micro-USD rates and dated HTTPS provider sources. Unknown prices remain \`Unknown\`, never \`$0\` or free.
 - **Transactional execution & money safety:** Every paid generation requires an explicit \`Idempotency-Key\`. Durable job IDs, upstream task IDs, and micro-USD ledger holds are persisted transactionally so timeouts trigger read-only recovery instead of blind duplicate paid retries.
 - **Private by default:** All user prompts, uploaded inputs, generated outputs, and receipts remain private to the owning workspace and authorized scopes. There is no public generation gallery, public share toggle, or private-content SEO.
-- **Agent-native open standards:** OpenGen ships a 24-endpoint OpenAPI 3.1 REST API, an OAuth 2.1 MCP server (\`/mcp\`) plus zero-auth read-only MCP (\`/mcp/readonly\`), portable \`@opengen-dev/cli\`, Markdown twins (\`.md\` and \`Accept: text/markdown\`), and \`/llms.txt\` / \`/docs/llms.txt\` / \`/llms-full.txt\`.
+- **Agent-native open standards:** OpenGen ships a 31-endpoint OpenAPI 3.1 REST API, an OAuth 2.1 MCP server (\`/mcp\`) plus zero-auth read-only MCP (\`/mcp/readonly\`), portable \`@opengen-dev/cli\`, Markdown twins (\`.md\` and \`Accept: text/markdown\`), and \`/llms.txt\` / \`/docs/llms.txt\` / \`/llms-full.txt\`.
 
 ## Key Links
 
@@ -1724,6 +1765,106 @@ Preview pages document curated pre-launch showcase outputs only. They are exclud
 `;
 }
 
+export function renderSkillsHubMarkdown(origin?: string): string {
+  const base = normalizeOrigin(origin);
+  const skills = listPublishedMcpSkills();
+  const skillLines = skills
+    .map(
+      (skill) =>
+        `- [${skill.title}](${base}/skills/${skill.slug}.md) ([HTML](${base}/skills/${skill.slug}) · [SKILL.md](${base}${skill.skillDocPath})) — ${skill.tagline}`,
+    )
+    .join('\n');
+  const faqBlocks = SKILLS_HUB_FAQS.map((item) => `### ${item.question}\n\n${item.answer}`).join(
+    '\n\n',
+  );
+
+  return `# OpenGen MCP Skills Playground
+
+> ${SKILLS_HUB_SEO.description}
+
+- **Canonical HTML:** ${base}/skills
+- **Markdown Twin:** ${base}/skills.md
+- **Reviewed:** ${SKILLS_HUB_SEO.reviewedAt}
+- **MCP Endpoint (OAuth / Bearer):** ${base}/mcp
+- **Zero-Auth Discovery MCP:** ${base}/mcp/readonly
+
+## Agent Prompt
+
+\`\`\`text
+Use OpenGen MCP (${base}/mcp) for multi-step workflow skills listed at ${base}/skills.md. For Reverse Video, load ${base}/skills/reverse-video/SKILL.md (or MCP resource opengen://skills/reverse-video), inspect the reference video server-side with inspect_video, quote every planned generation in one batch via estimate_cost, and wait for explicit user approval before submitting any paid generate call.
+\`\`\`
+
+## Published MCP Skills (${skills.length})
+
+${skillLines}
+
+## Two Playgrounds, Two Workflows
+
+- **MCP Skills Playground ([${base}/skills](${base}/skills)):** MCP-only workbench for multi-step agent skills orchestrated by Claude, ChatGPT, Cursor, Claude Code, or Codex ($0 OpenGen LLM markup, zero local FFmpeg/Chromium installs).
+- **Model Playground ([${base}/playground](${base}/playground)):** Browser-direct single-model studio for running one exact image, video, or audio variant immediately without an MCP assistant.
+
+## Frequently Asked Questions
+
+${faqBlocks}
+
+## Related Links
+
+- [Media Processing & Reverse-Video Utilities API](${base}/docs/media-processing.md) ([HTML](${base}/docs/media-processing))
+- [MCP Integration & 21 Tools](${base}/docs/mcp.md) ([HTML](${base}/docs/mcp))
+- [Connect an Agent Client](${base}/docs/clients.md) ([HTML](${base}/docs/clients))
+- [AI Index (llms.txt)](${base}/llms.txt)
+`;
+}
+
+export function renderSkillDetailMarkdown(skill: McpSkillCatalogCard, origin?: string): string {
+  const base = normalizeOrigin(origin);
+  const steps = buildReverseVideoPipelineSteps(DEFAULT_REVERSE_VIDEO_BRIEF);
+  const pipelineRows = steps
+    .map(
+      (step) =>
+        `| ${step.index} | \`${step.tool}\` | \`${step.restEndpoint}\` | ${escapeMdCell(step.billingLabel)} | ${escapeMdCell(step.summary)} |`,
+    )
+    .join('\n');
+  const faqBlocks = skill.faqs.map((item) => `### ${item.question}\n\n${item.answer}`).join('\n\n');
+
+  return `# ${skill.title} — OpenGen MCP Skill
+
+> ${skill.seoDescription}
+
+- **Canonical HTML:** ${base}/skills/${skill.slug}
+- **Markdown Twin:** ${base}/skills/${skill.slug}.md
+- **Executable Skill Instructions:** [${base}${skill.skillDocPath}](${base}${skill.skillDocPath})
+- **MCP Resource URI:** \`${skill.resourceUri}\`
+- **MCP Prompt Name:** \`${skill.mcpPromptName}\`
+- **Reviewed:** ${skill.reviewedAt}
+- **Execution Model:** MCP-only · Zero local installs · $0 OpenGen LLM markup
+
+## Agent Prompt
+
+\`\`\`text
+Use OpenGen MCP (${base}/mcp) and follow the ${skill.slug} skill at ${base}${skill.skillDocPath} (MCP resource ${skill.resourceUri} or prompt "${skill.mcpPromptName}"). Keep all media inspection, clip prep, timeline or HTML/CSS/SVG composition, and visual diff QA server-side on OpenGen. Run batch estimate_cost and obtain explicit user approval before calling generate.
+\`\`\`
+
+## 6-Step MCP Execution Pipeline
+
+| Step | MCP Tool | REST Endpoint | Billing | What It Does |
+| --- | --- | --- | --- | --- |
+${pipelineRows}
+
+## Frequently Asked Questions
+
+${faqBlocks}
+
+## Related Links
+
+- [All MCP Skills](${base}/skills.md) ([HTML](${base}/skills))
+- [Bundled ${skill.slug}/SKILL.md](${base}${skill.skillDocPath})
+- [Media Processing & Reverse-Video Utilities API](${base}/docs/media-processing.md) ([HTML](${base}/docs/media-processing))
+- [MCP Integration Guide](${base}/docs/mcp.md) ([HTML](${base}/docs/mcp))
+- [Connect Claude, ChatGPT, Cursor, Claude Code, or Codex](${base}/docs/clients.md) ([HTML](${base}/docs/clients))
+`;
+}
+
 export function sanitizeNotFoundPath(pathname: string): string {
   const cleaned = pathname
     .replace(/[\r\n\t\u0000-\u001f\u007f]/g, '')
@@ -1745,7 +1886,7 @@ The requested path \`${safePath}\` was not found on OpenGen.
 - [Documentation Index (docs/llms.txt)](${canonicalUrl('/docs/llms.txt')}) — Markdown links for every guide, concept, API reference, and client setup page
 - [Full Documentation Corpus (llms-full.txt)](${canonicalUrl('/llms-full.txt')}) — complete single-file developer documentation
 - [Documentation Hub](${canonicalUrl('/docs')}) — quickstart, REST/MCP guides, client setup, and workflows
-- [OpenAPI 3.1 Specification](${canonicalUrl('/openapi.json')}) — 24 public Developer API endpoints across 6 tags
+- [OpenAPI 3.1 Specification](${canonicalUrl('/openapi.json')}) — 31 public Developer API endpoints across 7 tags
 - [Model Catalog](${canonicalUrl('/models')}) — browse all ${catalog.models.length} exact image, video, and audio variants
 - [Sitemap](${canonicalUrl('/sitemap.xml')}) — canonical list of all public pages
 `;

@@ -5277,7 +5277,8 @@ select option {
     border-right: 0;
     padding-right: 0;
   }
-  .header-links .nav-docs {
+  .header-links .nav-docs,
+  .header-links .nav-skills {
     display: none;
   }
   .header-connect.header-connect-compact {

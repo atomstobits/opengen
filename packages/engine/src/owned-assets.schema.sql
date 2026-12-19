@@ -69,3 +69,13 @@ CREATE TABLE IF NOT EXISTS mr_asset_pins (
   FOREIGN KEY(workspace_id,job_id) REFERENCES mr_jobs(workspace_id,id)
 );
 CREATE INDEX IF NOT EXISTS mr_asset_pins_job ON mr_asset_pins(workspace_id,job_id);
+
+CREATE TABLE IF NOT EXISTS mr_media_task_asset_pins (
+  asset_key text NOT NULL,
+  workspace_id text NOT NULL REFERENCES mr_workspaces(id),
+  task_id uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(asset_key,task_id),
+  FOREIGN KEY(workspace_id,asset_key) REFERENCES mr_owned_assets(workspace_id,asset_key) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS mr_media_task_asset_pins_task_idx ON mr_media_task_asset_pins(workspace_id,task_id);

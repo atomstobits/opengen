@@ -14,6 +14,7 @@ const extensions = new Map([
   ['image/jpeg', 'jpg'],
   ['image/webp', 'webp'],
   ['video/mp4', 'mp4'],
+  ['video/quicktime', 'mov'],
   ['video/webm', 'webm'],
   ['audio/mpeg', 'mp3'],
   ['audio/wav', 'wav'],
@@ -137,6 +138,7 @@ function riff(bytes: Buffer, kind: 'WEBP' | 'WAVE'): boolean {
 }
 function mp4(bytes: Buffer): string | null {
   let ftyp = false;
+  let majorBrand = '';
   let data = false;
   const tracks = new Set<string>();
   let boxes = 0;
@@ -155,7 +157,10 @@ function mp4(bytes: Buffer): string | null {
       } else if (size === 0) size = end - offset;
       if (size < header || offset + size > end) return false;
       const type = ascii(bytes, offset + 4, 4);
-      if (depth === 0 && offset === 0 && type === 'ftyp' && size >= header + 8) ftyp = true;
+      if (depth === 0 && offset === 0 && type === 'ftyp' && size >= header + 8) {
+        ftyp = true;
+        majorBrand = ascii(bytes, offset + header, 4);
+      }
       if (depth === 0 && type === 'mdat' && size > header) data = true;
       if (type === 'hdlr' && depth === 3 && size >= header + 12)
         tracks.add(ascii(bytes, offset + header + 8, 4));
@@ -167,7 +172,10 @@ function mp4(bytes: Buffer): string | null {
     return offset === end;
   }
   if (!walk(0, bytes.length, 0) || !ftyp || !data) return null;
-  return tracks.has('vide') ? 'video/mp4' : tracks.has('soun') ? 'audio/mp4' : null;
+  if (tracks.has('vide')) {
+    return majorBrand === 'qt  ' ? 'video/quicktime' : 'video/mp4';
+  }
+  return tracks.has('soun') ? 'audio/mp4' : null;
 }
 function webm(bytes: Buffer): string | null {
   // EBML lengths use bounded vints; reject unknown-length metadata, allow streaming Segment/Cluster.
@@ -314,22 +322,44 @@ export function detectInputMediaType(value: Uint8Array): string | null {
   if (pdf(bytes)) return 'application/pdf';
   return mp4(bytes) ?? webm(bytes);
 }
+export function isCompatibleStoredMediaType(detected: string, declared: string): boolean {
+  return detected === declared || (detected === 'video/quicktime' && declared === 'video/mp4');
+}
+
 export function inspectInputBytes(
   bytes: Uint8Array,
   declaredType?: string,
+  options: { allowLegacyQuicktimeAsMp4?: boolean } = {},
 ): { mediaType: string; byteLength: number; sha256: string } {
   if (!bytes.byteLength || bytes.byteLength > maxInputBytes)
     throw invalid('Input must contain 1 byte to 100 MiB.');
-  const mediaType = detectInputMediaType(bytes);
-  if (!mediaType || (declaredType !== undefined && declaredType !== mediaType)) throw invalid();
+  const detected = detectInputMediaType(bytes);
+  if (!detected) throw invalid();
+  if (declaredType !== undefined && declaredType !== detected) {
+    if (!(
+      options.allowLegacyQuicktimeAsMp4 && isCompatibleStoredMediaType(detected, declaredType)
+    )) {
+      throw invalid();
+    }
+  }
+  const mediaType =
+    options.allowLegacyQuicktimeAsMp4 &&
+    declaredType === 'video/mp4' &&
+    detected === 'video/quicktime'
+      ? 'video/mp4'
+      : detected;
   return {
     mediaType,
     byteLength: bytes.byteLength,
     sha256: createHash('sha256').update(bytes).digest('hex'),
   };
 }
-export function validateInputMedia(bytes: Uint8Array, mediaType: string) {
-  const facts = inspectInputBytes(bytes, mediaType);
+export function validateInputMedia(
+  bytes: Uint8Array,
+  mediaType: string,
+  options: { allowLegacyQuicktimeAsMp4?: boolean } = {},
+) {
+  const facts = inspectInputBytes(bytes, mediaType, options);
   return { mediaType: facts.mediaType, size: facts.byteLength, sha256: facts.sha256 };
 }
 
@@ -994,7 +1024,8 @@ export function inspectInputVideoDurationSeconds(
   const maxBytes = resolveProbeMaxBytes(options?.maxBytes);
   if (maxBytes === null || !value.byteLength || value.byteLength > maxBytes) return null;
   const bytes = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
-  if (mediaType === 'video/mp4') return inspectMp4DurationSeconds(bytes, maxBytes);
+  if (mediaType === 'video/mp4' || mediaType === 'video/quicktime')
+    return inspectMp4DurationSeconds(bytes, maxBytes);
   if (mediaType === 'video/webm') return inspectWebmDurationSeconds(bytes);
   return null;
 }
@@ -1454,7 +1485,8 @@ export function inspectInputVideoDimensions(
   const maxBytes = resolveProbeMaxBytes(options?.maxBytes);
   if (maxBytes === null || !value.byteLength || value.byteLength > maxBytes) return null;
   const bytes = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
-  if (mediaType === 'video/mp4') return inspectMp4VideoDimensions(bytes, maxBytes);
+  if (mediaType === 'video/mp4' || mediaType === 'video/quicktime')
+    return inspectMp4VideoDimensions(bytes, maxBytes);
   if (mediaType === 'video/webm') return inspectWebmVideoDimensions(bytes);
   return null;
 }

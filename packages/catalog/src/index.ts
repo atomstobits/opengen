@@ -1,4 +1,5 @@
 import {
+  GenerationValidationError,
   parseGenerationRequest,
   validateRouteInput,
   getGenerationDefinition,
@@ -6,6 +7,7 @@ import {
   generationOperations,
 } from '@media-router/contracts/generation';
 import {
+  MAX_PRICING_ESTIMATE_BATCH,
   catalogSearchFiltersSchema,
   catalogSearchQuerySchema,
   canonicalModelId,
@@ -24,6 +26,8 @@ import type {
   GenerateInput,
   Model,
   Operation,
+  PricingEstimateBatchResponse,
+  PricingEstimateBatchWorkspaceEligibility,
   PricingEstimateResponse,
   ResolvedCatalogRoute,
   Route,
@@ -1362,4 +1366,157 @@ export function estimateGenerationPricing(
   const parsed = parseGenerationRequest(input);
   const plan = planGeneration(parsed, options);
   return buildPricingEstimate(plan, parsed);
+}
+
+function selectedEstimatedMicros(estimate: PricingEstimateResponse): number | null {
+  if (!estimate.selectedRouteId) return null;
+  const match = estimate.candidates.find(
+    (candidate) => candidate.routeId === estimate.selectedRouteId,
+  );
+  return match?.estimatedCostMicros ?? null;
+}
+
+/**
+ * Pure aggregate rollup over 1..20 single-request pricing estimates.
+ * Unknown prices stay null (never zero/free): any item missing an estimate or ceiling
+ * yields null for the corresponding aggregate total while keeping known subtotals explicit.
+ */
+export function buildPricingEstimateBatch(
+  estimates: readonly PricingEstimateResponse[],
+  options: { availableMicros?: number } = {},
+): PricingEstimateBatchResponse {
+  let knownEstimatedCostMicros = 0;
+  let unknownEstimateCount = 0;
+  let knownLowestCostMicros = 0;
+  let unknownLowestCount = 0;
+  let knownRecommendedMaxCostMicros = 0;
+  let unknownRecommendedMaxCount = 0;
+
+  for (const item of estimates) {
+    const selectedCost = selectedEstimatedMicros(item);
+    if (typeof selectedCost === 'number') {
+      knownEstimatedCostMicros += selectedCost;
+    } else {
+      unknownEstimateCount += 1;
+    }
+    if (typeof item.lowestEstimatedCostMicros === 'number') {
+      knownLowestCostMicros += item.lowestEstimatedCostMicros;
+    } else {
+      unknownLowestCount += 1;
+    }
+    if (typeof item.recommendedMaxCostMicros === 'number') {
+      knownRecommendedMaxCostMicros += item.recommendedMaxCostMicros;
+    } else {
+      unknownRecommendedMaxCount += 1;
+    }
+  }
+
+  let workspaceEligibility: PricingEstimateBatchWorkspaceEligibility | undefined;
+  if (estimates.length > 0 && estimates.every((item) => item.workspaceEligibility !== undefined)) {
+    const itemEligibilities = estimates.map((item) => item.workspaceEligibility!);
+    const hasActiveBillingHold = itemEligibilities.some((entry) => entry.hasActiveBillingHold);
+    const allPolicyAllowed = itemEligibilities.every((entry) => entry.policyAllowed);
+    const allExecutable = itemEligibilities.every((entry) => entry.executableCandidateCount > 0);
+    const blockerSet = new Set<string>();
+    for (const entry of itemEligibilities) {
+      for (const blocker of entry.blockers) blockerSet.add(blocker);
+    }
+
+    const managedPairs = estimates
+      .map((item, idx) => ({ item, eligibility: itemEligibilities[idx]! }))
+      .filter(({ eligibility }) => eligibility.billingMode === 'managed');
+
+    let sufficientBalance: boolean | null = null;
+    if (managedPairs.length > 0) {
+      const allManagedKnown = managedPairs.every(
+        ({ item, eligibility }) =>
+          typeof item.recommendedMaxCostMicros === 'number' &&
+          eligibility.sufficientBalance !== null,
+      );
+      if (allManagedKnown) {
+        const managedAggregateRequired = managedPairs.reduce(
+          (sum, { item }) => sum + item.recommendedMaxCostMicros!,
+          0,
+        );
+        sufficientBalance =
+          options.availableMicros !== undefined
+            ? options.availableMicros >= managedAggregateRequired
+            : managedPairs.every(({ eligibility }) => eligibility.sufficientBalance === true);
+        if (!sufficientBalance) {
+          blockerSet.add(
+            'Workspace available balance is below the aggregate batch recommended spend ceiling.',
+          );
+        }
+      }
+    }
+
+    workspaceEligibility = {
+      sufficientBalance,
+      hasActiveBillingHold,
+      allPolicyAllowed,
+      allExecutable,
+      blockers: [...blockerSet],
+    };
+  }
+
+  return {
+    estimateOnly: true,
+    currency: 'USD',
+    count: estimates.length,
+    estimates: [...estimates],
+    totalEstimatedCostMicros: unknownEstimateCount === 0 ? knownEstimatedCostMicros : null,
+    totalLowestEstimatedCostMicros: unknownLowestCount === 0 ? knownLowestCostMicros : null,
+    totalRecommendedMaxCostMicros:
+      unknownRecommendedMaxCount === 0 ? knownRecommendedMaxCostMicros : null,
+    knownEstimatedCostMicros,
+    knownRecommendedMaxCostMicros,
+    unknownEstimateCount,
+    unknownRecommendedMaxCount,
+    ...(workspaceEligibility ? { workspaceEligibility } : {}),
+  };
+}
+
+/**
+ * Stateless, side-effect-free batch dry-run cost estimator (1–20 requests).
+ */
+export function estimateGenerationPricingBatch(
+  inputs: readonly GenerateInput[],
+  options: {
+    executableRouteIdsFor?: (input: GenerateInput, index: number) => string[];
+    executableRouteIds?: string[];
+    metrics?: RouteMetrics[];
+    inputMedia?: InputMediaHints;
+  } = {},
+): PricingEstimateBatchResponse {
+  if (!Array.isArray(inputs) || inputs.length < 1 || inputs.length > MAX_PRICING_ESTIMATE_BATCH) {
+    throw new CatalogError(
+      'invalid_batch_estimate',
+      `Batch cost estimation accepts between 1 and ${MAX_PRICING_ESTIMATE_BATCH} requests.`,
+    );
+  }
+  const parsedInputs = inputs.map((raw, index) => {
+    try {
+      return parseGenerationRequest(raw);
+    } catch (error) {
+      if (error instanceof GenerationValidationError) {
+        throw new GenerationValidationError(
+          error.issues.map((issue) => ({
+            ...issue,
+            field: issue.field ? `requests[${index}].${issue.field}` : `requests[${index}]`,
+          })),
+        );
+      }
+      throw error;
+    }
+  });
+  const estimates = parsedInputs.map((parsed, index) =>
+    estimateGenerationPricing(parsed, {
+      executableRouteIds: options.executableRouteIdsFor
+        ? options.executableRouteIdsFor(parsed, index)
+        : options.executableRouteIds,
+      metrics: options.metrics,
+      inputMedia: options.inputMedia,
+    }),
+  );
+  return buildPricingEstimateBatch(estimates);
 }

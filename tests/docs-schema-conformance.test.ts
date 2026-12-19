@@ -348,8 +348,8 @@ describe('API, MCP, catalog, and single-source docs conformance', () => {
         endpoints.push({ method, path, tags: opTags });
       }
     }
-    expect(endpoints).toHaveLength(24);
-    expect(tags.size).toBe(6);
+    expect(endpoints).toHaveLength(31);
+    expect(tags.size).toBe(7);
     expect(DOC_PAGES.length).toBeGreaterThanOrEqual(24);
 
     const corpus = DOC_PAGES.map((page) => renderDocPageMarkdown(page, canonicalOrigin)).join(
@@ -430,14 +430,14 @@ describe('API, MCP, catalog, and single-source docs conformance', () => {
       const fullTools = await listTools('/mcp');
       const unauthReadonlyTools = await listTools('/mcp/readonly');
       const authReadonlyTools = await listTools('/mcp/readonly', 'Bearer conformance-read-token');
-      expect(fullTools).toHaveLength(16);
+      expect(fullTools).toHaveLength(21);
       expect(unauthReadonlyTools.sort()).toEqual([
         'estimate_cost',
         'find_models',
         'get_model',
         'search_docs',
       ]);
-      expect(authReadonlyTools).toHaveLength(10);
+      expect(authReadonlyTools).toHaveLength(11);
       for (const roTool of authReadonlyTools) {
         expect(fullTools).toContain(roTool);
       }

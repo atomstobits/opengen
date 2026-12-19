@@ -5,7 +5,7 @@ import { gzipSync } from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { packageCli, tarHeader } from './package-cli.mjs';
 import { claimDirectory, sha256 } from './build-cli.mjs';
-import { onboardingOutputs } from './build-onboarding.mjs';
+import { listFeatureSkillSlugs, onboardingOutputs } from './build-onboarding.mjs';
 import { parseArgs } from 'node:util';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -64,6 +64,25 @@ export async function packageOnboarding({ sourceRoot = root, outputDirectory } =
     };
     const license = await sourceFile(source, 'LICENSE'),
       notice = await sourceFile(source, 'NOTICE');
+    const featureSlugs = await listFeatureSkillSlugs(source);
+    const pluginEntries = new Map([
+      [
+        '.claude-plugin/plugin.json',
+        await sourceFile(source, 'plugins/opengen/.claude-plugin/plugin.json'),
+      ],
+      [
+        'skills/opengen/SKILL.md',
+        await sourceFile(source, 'plugins/opengen/skills/opengen/SKILL.md'),
+      ],
+      ['LICENSE', license],
+      ['NOTICE', notice],
+    ]);
+    for (const slug of featureSlugs) {
+      pluginEntries.set(
+        `skills/${slug}/SKILL.md`,
+        await sourceFile(source, `plugins/opengen/skills/${slug}/SKILL.md`),
+      );
+    }
     for (const [kind, entries] of [
       [
         'skill',
@@ -73,21 +92,7 @@ export async function packageOnboarding({ sourceRoot = root, outputDirectory } =
           ['NOTICE', notice],
         ]),
       ],
-      [
-        'plugin',
-        new Map([
-          [
-            '.claude-plugin/plugin.json',
-            await sourceFile(source, 'plugins/opengen/.claude-plugin/plugin.json'),
-          ],
-          [
-            'skills/opengen/SKILL.md',
-            await sourceFile(source, 'plugins/opengen/skills/opengen/SKILL.md'),
-          ],
-          ['LICENSE', license],
-          ['NOTICE', notice],
-        ]),
-      ],
+      ['plugin', pluginEntries],
     ]) {
       const { bytes, files } = archiveFiles(entries);
       const file = `opengen-${kind}-${version}.tgz`;
@@ -97,6 +102,7 @@ export async function packageOnboarding({ sourceRoot = root, outputDirectory } =
     const inputs = [];
     for (const path of [
       'docs/agent/SKILL.md',
+      ...featureSlugs.map((slug) => `docs/agent/skills/${slug}/SKILL.md`),
       'docs/IMAGE-TO-VIDEO.md',
       'scripts/build-onboarding.mjs',
       'scripts/package-onboarding.mjs',

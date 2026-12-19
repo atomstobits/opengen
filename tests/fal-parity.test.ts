@@ -208,7 +208,7 @@ async function createFixtureApp(options: { oauthEnabled?: boolean } = {}) {
 }
 
 describe('fal/Replicate API & MCP parity upgrades', () => {
-  it('publishes exactly 24 public OpenAPI endpoints across 6 tags and fixes GET /health proxy', async () => {
+  it('publishes exactly 31 public OpenAPI endpoints across 7 tags and fixes GET /health proxy', async () => {
     const endpoints: string[] = [];
     const tags = new Set<string>();
     for (const [path, methods] of Object.entries(spec.paths)) {
@@ -217,11 +217,12 @@ describe('fal/Replicate API & MCP parity upgrades', () => {
         for (const tag of op.tags ?? []) tags.add(tag);
       }
     }
-    expect(endpoints).toHaveLength(24);
+    expect(endpoints).toHaveLength(31);
     expect([...tags].sort()).toEqual([
       'account',
       'assets',
       'generations',
+      'media',
       'models',
       'pricing',
       'webhooks',
@@ -229,6 +230,12 @@ describe('fal/Replicate API & MCP parity upgrades', () => {
     expect(endpoints).toEqual(
       expect.arrayContaining([
         'GET /v1/models/{provider}/{model}',
+        'POST /v1/pricing/estimate/batch',
+        'POST /v1/media/inspect',
+        'POST /v1/media/prepare-clip',
+        'POST /v1/media/render',
+        'POST /v1/media/diff',
+        'GET /v1/media/tasks/{id}',
         'GET /v1/analytics',
         'GET /health',
         'POST /v1/assets',
@@ -435,7 +442,7 @@ describe('fal/Replicate API & MCP parity upgrades', () => {
       await anon.close();
     }
 
-    // Authenticated read-scoped caller on /mcp/readonly sees all 10 read-only tools!
+    // Authenticated read-scoped caller on /mcp/readonly sees all 11 read-only tools!
     const authedRo = new Client({ name: 'authed-readonly-agent', version: '1.0.0' });
     await authedRo.connect(
       new StreamableHTTPClientTransport(new URL('/mcp/readonly', app.listeningOrigin), {
@@ -454,6 +461,7 @@ describe('fal/Replicate API & MCP parity upgrades', () => {
         'job_get',
         'job_preview',
         'jobs_list',
+        'media_task_get',
         'search_docs',
       ]);
     } finally {

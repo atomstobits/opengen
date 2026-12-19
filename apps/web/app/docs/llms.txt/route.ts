@@ -1,3 +1,4 @@
+import { skillCatalog } from '@media-router/contracts';
 import { renderDocsLlmsIndex } from '@media-router/docs';
 import { agentClients } from '../clients/clients';
 import { siteOrigin } from '../../origin';
@@ -9,7 +10,7 @@ export function GET() {
 
 ## Interactive API Reference
 
-- [Public Developer API Reference (Markdown)](${origin}/docs/api.md): All 24 OpenAPI 3.1 endpoints across 6 tags with auth, idempotency, caching, and rate-limit rules.
+- [Public Developer API Reference (Markdown)](${origin}/docs/api.md): All 31 OpenAPI 3.1 endpoints across 7 tags with auth, idempotency, caching, and rate-limit rules.
 - [Interactive API Explorer (HTML)](${origin}/docs/api)
 - [OpenAPI 3.1 JSON Specification](${origin}/openapi.json)
 - [API Versioning & Deprecation Policy (Markdown)](${origin}/docs/versioning.md): /v1 stability, RFC 8594 Sunset and RFC 9745 Deprecation headers (minimum 30 days advance notice for non-security breaking removals), caching, CORS, and RateLimit headers.
@@ -29,6 +30,14 @@ ${agentClients
 - [Full Documentation Corpus (llms-full.txt)](${origin}/llms-full.txt)
 - [Site AI Index (llms.txt)](${origin}/llms.txt)
 - [Installable Agent Skill (skill.md)](${origin}/skill.md)
+- [MCP Skills Playground (Markdown)](${origin}/skills.md): MCP-only workbench for zero-local-install multi-step agent skills.
+${skillCatalog
+  .filter((item) => item.slug !== 'opengen')
+  .map(
+    (item) =>
+      `- [Workflow Skill: ${item.name}](${origin}/skills/${item.slug}/SKILL.md) ([Playground Markdown](${origin}/skills/${item.slug}.md)): ${item.description}`,
+  )
+  .join('\n')}
 - [About OpenGen](${origin}/about.md)
 - [Contact OpenGen](${origin}/contact.md)
 `;
