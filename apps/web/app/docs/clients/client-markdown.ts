@@ -1,5 +1,11 @@
 import { renderWhenToUseOpenGenMarkdown } from '@media-router/docs';
-import { AGENT_EVIDENCE_DATE, AGENT_REVIEW_DATE, agentClients, type AgentClient } from './clients';
+import {
+  AGENT_EVIDENCE_DATE,
+  AGENT_REVIEW_DATE,
+  agentClients,
+  agentSetupPrompt,
+  type AgentClient,
+} from './clients';
 
 export function buildClientsHubAgentPrompt(): string {
   return `Read {{ORIGIN}}/docs/clients.md and {{ORIGIN}}/docs/mcp.md.
@@ -8,6 +14,7 @@ export function buildClientsHubAgentPrompt(): string {
 }
 
 export function buildClientAgentPrompt(client: AgentClient): string {
+  if (client.publicDiscoveryOnly) return agentSetupPrompt(client, '{{ORIGIN}}');
   if (client.slug === 'cli') {
     return `Read {{ORIGIN}}/docs/clients/cli.md.
 Use the OpenGen CLI (@opengen-dev/cli) to run \`opengen doctor\`, inspect \`openai/gpt-image-2\` for \`text-to-image\` and its published pricing for a 1K low-quality studio product photo of a matte ceramic teapot on dark slate, confirm the paying workspace and maxCostMicros spend cap, and wait for my approval before running \`opengen generate\` with a saved Idempotency-Key.`;
@@ -76,7 +83,7 @@ export function renderClientPageMarkdown(client: AgentClient, origin: string): s
     '',
   ];
 
-  if (client.slug !== 'pi' && client.slug !== 'cli') {
+  if (!client.publicDiscoveryOnly && client.slug !== 'pi' && client.slug !== 'cli') {
     lines.push('## Remote MCP Endpoint', '', '```text', `${cleanOrigin}/mcp`, '```', '');
   }
 

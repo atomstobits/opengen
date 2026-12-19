@@ -8,6 +8,7 @@ export type AgentClient = {
   monogram: string;
   kind: 'Hosted assistant' | 'Local agent' | 'CLI / API';
   reviewedAt?: string;
+  publicDiscoveryOnly?: boolean;
   summary: string;
   approach: string;
   steps: string[];
@@ -300,6 +301,7 @@ export const agentClients: AgentClient[] = [
   },
   {
     slug: 'instinct',
+    publicDiscoveryOnly: true,
     name: 'Instinct',
     monogram: 'In',
     kind: 'Hosted assistant',
@@ -429,6 +431,9 @@ export function agentSetupPrompt(client: AgentClient, origin: string): string {
       ? 'opengen login'
       : `OPENGEN_API_URL='${origin.replace(/'/g, "'\\''")}' opengen login`;
 
+  if (client.publicDiscoveryOnly) {
+    return `Read ${guideUrl}.md. If your client supports remote MCP, connect to ${mcpUrl}/readonly without credentials. Call find_models and list two video models. Do not sign in or start a generation.`;
+  }
   switch (client.slug) {
     case 'chatgpt':
       return `Help me connect OpenGen to ChatGPT using ${guideUrl}. Walk me through adding ${mcpUrl} as a custom OAuth MCP plugin, then check my workspace balance.`;
@@ -450,8 +455,7 @@ export function agentSetupPrompt(client: AgentClient, origin: string): string {
       return `Set up OpenGen in OpenCode following ${guideUrl}: merge the remote MCP entry for ${mcpUrl} into opencode.json, guide me through OAuth login, and verify opencode mcp list.`;
     case 'pi':
       return `Set up OpenGen for pi following ${guideUrl}: install @opengen-dev/cli in an isolated prefix, guide me through ${cliLogin}, and run opengen doctor.`;
-    case 'instinct':
-      return `Check whether you can use a remote MCP server with OpenGen following ${guideUrl}. If supported, use ${mcpUrl}/readonly to call find_models and list two video models. Do not sign in or start a generation.`;
+
     case 'grok-bot':
       return `Help me connect OpenGen to Grok Bot using ${guideUrl}. Walk me through adding ${mcpUrl} as a custom Remote HTTPS MCP connector with OAuth, then check my workspace balance.`;
     case 'cli':

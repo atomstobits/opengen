@@ -197,6 +197,7 @@ export function composeClientAgentPrompt(
   const resolvedPagePrompt = resolveOriginPlaceholders(pageAgentPrompt, cleanOrigin).trim();
   const client = findAgentClient(clientSlug);
   if (!client) return resolveBridgeAgentPrompt(cleanOrigin, pageAgentPrompt, signInEnabled);
+  if (client.publicDiscoveryOnly) return agentSetupPrompt(client, cleanOrigin);
   if (!signInEnabled) {
     const guideUrl = `${cleanOrigin}/docs/clients/${client.slug}`;
     const selfHostingUrl = `${cleanOrigin}/docs/guides/self-hosting`;

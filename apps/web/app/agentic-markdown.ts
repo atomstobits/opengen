@@ -48,6 +48,7 @@ import {
   AGENT_EVIDENCE_DATE,
   AGENT_REVIEW_DATE,
   agentClients,
+  agentSetupPrompt,
   findAgentClient,
   type AgentClient,
 } from './docs/clients/clients';
@@ -1014,7 +1015,9 @@ export function renderClientDetailMarkdown(client: AgentClient, origin?: string)
     '## Agent Prompt',
     '',
     '```text',
-    `Walk the user through connecting ${client.name} to OpenGen (${base}/mcp for authenticated read+generate OAuth, ${base}/mcp/readonly for zero-auth catalog discovery, or @opengen-dev/cli for shell workflows) following ${base}/docs/clients/${client.slug}.md. Review configuration commands before running them, keep credentials out of prompts and version control, and verify read-only access (balance / find_models / opengen doctor) before proposing any paid generation.`,
+    client.publicDiscoveryOnly
+      ? agentSetupPrompt(client, base)
+      : `Walk the user through connecting ${client.name} to OpenGen (${base}/mcp for authenticated read+generate OAuth, ${base}/mcp/readonly for zero-auth catalog discovery, or @opengen-dev/cli for shell workflows) following ${base}/docs/clients/${client.slug}.md. Review configuration commands before running them, keep credentials out of prompts and version control, and verify read-only access (balance / find_models / opengen doctor) before proposing any paid generation.`,
     '```',
     '',
     '## Setup Steps',
