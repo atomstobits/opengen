@@ -73,7 +73,7 @@ export const SKILLS_HUB_FAQS: readonly SkillFaqItem[] = [
   {
     question: 'Which AI assistants and MCP clients work with OpenGen Skills?',
     answer:
-      'Any Streamable HTTP MCP client supporting OAuth 2.1 DCR + PKCE or Bearer keys works with OpenGen /mcp, including Claude, ChatGPT, Claude Code, Cursor, and Codex. Local workflows can also install the SKILL.md bundle via npx @opengen-dev/cli skills install.',
+      'Any Streamable HTTP MCP client supporting OAuth 2.1 DCR + PKCE or Bearer keys works with OpenGen /mcp, including Claude, ChatGPT, Claude Code, Cursor, and Codex. Local workflows can also download /skills/reverse-video/SKILL.md directly or read MCP resource opengen://skills/reverse-video.',
   },
 ];
 
@@ -345,8 +345,10 @@ export function buildReverseVideoPipelineSteps(
   state: ReverseVideoBriefState,
 ): readonly McpPipelineStepSpec[] {
   const canvas = resolveCanvasDimensions(state.aspectRatio);
+  const matchSourceCanvas = state.aspectRatio === 'match';
   const renderMode = state.renderPreference === 'timeline' ? 'timeline' : 'composition';
-  const maxCostMicros = state.budgetCap === 'ask' ? 5_000_000 : Number(state.budgetCap) * 1_000_000;
+  const maxCostMicros: number | string =
+    state.budgetCap === 'ask' ? '<approved-budget-micros>' : Number(state.budgetCap) * 1_000_000;
 
   const ingestPayload: Record<string, unknown> =
     state.sourceMode === 'url'
@@ -469,26 +471,28 @@ export function buildReverseVideoPipelineSteps(
         'Assembles generated clips and audio tracks via Stage 2A FFmpeg timeline or Stage 2B headless HTML/CSS/SVG motion graphics (zero UI, no GSAP, noNetwork=true).',
       payload: {
         mode: renderMode,
-        width: canvas.width,
-        height: canvas.height,
-        fps: 30,
+        width: matchSourceCanvas ? '<from inspect_video.probe.width>' : canvas.width,
+        height: matchSourceCanvas ? '<from inspect_video.probe.height>' : canvas.height,
+        fps: matchSourceCanvas ? '<from inspect_video.probe.fps>' : 30,
         durationSeconds: 10,
         clips: [
           {
             id: 'shot_1',
             asset: { jobId: '<shot-1-job-uuid>', outputIndex: 0 },
+            startSeconds: 0,
             durationSeconds: 5,
           },
           {
             id: 'shot_2',
             asset: { jobId: '<shot-2-job-uuid>', outputIndex: 0 },
+            startSeconds: 5,
             durationSeconds: 5,
           },
         ],
         ...(renderMode === 'composition'
           ? {
               compositionHtml:
-                '<!doctype html><html><head><style>@keyframes rise{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}.cap{animation:rise .6s ease both}</style></head><body><video src="./assets/shot_1.mp4"></video><div class="cap">Fresh kinetic lower-third</div></body></html>',
+                '<!doctype html><html><head><style>@keyframes rise{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}@keyframes s1{0%,49.9%{opacity:1}50%,100%{opacity:0}}@keyframes s2{0%,49.9%{opacity:0}50%,100%{opacity:1}}.clip{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.shot1{animation:s1 10s linear forwards}.shot2{animation:s2 10s linear forwards}.cap{position:absolute;left:48px;bottom:64px;animation:rise .6s ease both}</style></head><body><video class="clip shot1" data-start="0" data-duration="5" src="./assets/shot_1.mp4"></video><video class="clip shot2" data-start="5" data-duration="5" src="./assets/shot_2.mp4"></video><div class="cap">Fresh kinetic lower-third</div></body></html>',
             }
           : {}),
         registerAsAsset: true,

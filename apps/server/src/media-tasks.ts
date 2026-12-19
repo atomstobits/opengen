@@ -137,6 +137,12 @@ export const mediaTaskGetQuerySchema = z
   })
   .strict();
 
+export const mediaTaskLookupQuerySchema = z
+  .object({
+    idempotencyKey: z.string().min(1).max(200),
+  })
+  .strict();
+
 function requireIdempotencyKey(request: FastifyRequest): string {
   const key = request.headers['idempotency-key'];
   if (typeof key !== 'string' || key.length < 1 || key.length > 200) {
@@ -200,6 +206,20 @@ export async function registerMediaTaskRoutes(
   registerSubmitRoute('/v1/media/prepare-clip', 'prepare-clip', mediaPrepareClipSchema);
   registerSubmitRoute('/v1/media/render', 'render', mediaRenderSchema);
   registerSubmitRoute('/v1/media/diff', 'diff', mediaDiffSchema);
+
+  app.get('/v1/media/tasks/lookup', async (request, reply) => {
+    const principal = await options.authenticate(request, 'read');
+    const query = mediaTaskLookupQuerySchema.parse(request.query ?? {});
+    const service = requireService();
+    const task = await service.lookupTask(principal.workspaceId, query.idempotencyKey);
+    reply.header('Cache-Control', 'no-store');
+    if (!task) {
+      return reply.code(404).send({
+        error: { code: 'media_task_not_found', message: 'Media task not found.' },
+      });
+    }
+    return task;
+  });
 
   app.get<{ Params: { id: string } }>('/v1/media/tasks/:id', async (request, reply) => {
     const principal = await options.authenticate(request, 'read');

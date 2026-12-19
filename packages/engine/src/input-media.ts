@@ -322,22 +322,44 @@ export function detectInputMediaType(value: Uint8Array): string | null {
   if (pdf(bytes)) return 'application/pdf';
   return mp4(bytes) ?? webm(bytes);
 }
+export function isCompatibleStoredMediaType(detected: string, declared: string): boolean {
+  return detected === declared || (detected === 'video/quicktime' && declared === 'video/mp4');
+}
+
 export function inspectInputBytes(
   bytes: Uint8Array,
   declaredType?: string,
+  options: { allowLegacyQuicktimeAsMp4?: boolean } = {},
 ): { mediaType: string; byteLength: number; sha256: string } {
   if (!bytes.byteLength || bytes.byteLength > maxInputBytes)
     throw invalid('Input must contain 1 byte to 100 MiB.');
-  const mediaType = detectInputMediaType(bytes);
-  if (!mediaType || (declaredType !== undefined && declaredType !== mediaType)) throw invalid();
+  const detected = detectInputMediaType(bytes);
+  if (!detected) throw invalid();
+  if (declaredType !== undefined && declaredType !== detected) {
+    if (!(
+      options.allowLegacyQuicktimeAsMp4 && isCompatibleStoredMediaType(detected, declaredType)
+    )) {
+      throw invalid();
+    }
+  }
+  const mediaType =
+    options.allowLegacyQuicktimeAsMp4 &&
+    declaredType === 'video/mp4' &&
+    detected === 'video/quicktime'
+      ? 'video/mp4'
+      : detected;
   return {
     mediaType,
     byteLength: bytes.byteLength,
     sha256: createHash('sha256').update(bytes).digest('hex'),
   };
 }
-export function validateInputMedia(bytes: Uint8Array, mediaType: string) {
-  const facts = inspectInputBytes(bytes, mediaType);
+export function validateInputMedia(
+  bytes: Uint8Array,
+  mediaType: string,
+  options: { allowLegacyQuicktimeAsMp4?: boolean } = {},
+) {
+  const facts = inspectInputBytes(bytes, mediaType, options);
   return { mediaType: facts.mediaType, size: facts.byteLength, sha256: facts.sha256 };
 }
 

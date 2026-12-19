@@ -106,8 +106,26 @@ export async function workServerOnce(
   await engine.events.workOnce();
   await engine.events.scanAlerts();
   await engine.notificationEmail?.workOnce();
-  await engine.mediaTasks?.workOnce();
-  await billing?.workOnce();
+  let mediaError: unknown;
+  try {
+    await engine.mediaTasks?.workOnce();
+  } catch (error) {
+    mediaError = error;
+  }
+  let billingError: unknown;
+  try {
+    await billing?.workOnce();
+  } catch (error) {
+    billingError = error;
+  }
+  if (mediaError && billingError) {
+    throw new AggregateError(
+      [mediaError, billingError],
+      'Both media task processing and billing maintenance failed during worker turn.',
+    );
+  }
+  if (mediaError) throw mediaError;
+  if (billingError) throw billingError;
 }
 
 /**

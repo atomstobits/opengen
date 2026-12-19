@@ -25,6 +25,7 @@ import {
 import { createMediaCapabilityToken, resolveMediaCapabilityOrigin } from './media-capability.js';
 import {
   MediaRunnerError,
+  validateMediaRunnerOutput,
   type MediaRunner,
   type MediaRunnerResolvedAsset,
 } from './media-runner.js';
@@ -214,6 +215,23 @@ function hasExternalUrlAttribute(tagSlice: string): boolean {
   return false;
 }
 
+function findTagEnd(lower: string, fromIndex: number): number {
+  let quote: '"' | "'" | null = null;
+  for (let i = fromIndex; i < lower.length; i += 1) {
+    const ch = lower[i]!;
+    if (quote) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === '>') return i;
+  }
+  return -1;
+}
+
 function hasDisallowedExternalNetworkReference(html: string): boolean {
   const lower = html.toLowerCase();
   let pos = 0;
@@ -223,7 +241,7 @@ function hasDisallowedExternalNetworkReference(html: string): boolean {
     let nameEnd = nameStart;
     while (nameEnd < lower.length && /[a-z0-9]/.test(lower[nameEnd]!)) nameEnd += 1;
     const tagName = lower.slice(nameStart, nameEnd);
-    const closeIdx = lower.indexOf('>', nameEnd);
+    const closeIdx = findTagEnd(lower, nameEnd);
     if (closeIdx === -1) break;
     if (
       DISALLOWED_EXTERNAL_TAGS.has(tagName) &&
@@ -236,16 +254,14 @@ function hasDisallowedExternalNetworkReference(html: string): boolean {
 
   let importIdx = 0;
   while ((importIdx = lower.indexOf('@import', importIdx)) !== -1) {
-    const endIdx = Math.min(
-      lower.length,
-      importIdx + 512,
-      ...[lower.indexOf(';', importIdx), lower.indexOf('\n', importIdx)].filter((i) => i !== -1),
-    );
+    const semiIdx = lower.indexOf(';', importIdx);
+    const tagIdx = lower.indexOf('<', importIdx);
+    const endIdx = Math.min(lower.length, ...[semiIdx, tagIdx].filter((i) => i !== -1));
     const clause = lower.slice(importIdx + '@import'.length, endIdx);
     if (clause.includes('http:') || clause.includes('https:') || clause.includes('//')) {
       return true;
     }
-    importIdx += '@import'.length;
+    importIdx = endIdx > importIdx ? endIdx : importIdx + '@import'.length;
   }
   return false;
 }
@@ -712,6 +728,7 @@ export class MediaTaskService {
     workspaceId: string,
     slotId: string,
     ref: MediaAssetRef,
+    options: { pinnedTaskId?: string } = {},
   ): Promise<MediaRunnerResolvedAsset> {
     if (!this.storage) {
       throw new MediaTaskErrorResponse(
@@ -721,6 +738,40 @@ export class MediaTaskService {
       );
     }
     if ('assetKey' in ref) {
+      if (options.pinnedTaskId) {
+        const pinned = (
+          await this.pool.query<{
+            asset_key: string;
+            media_type: string | null;
+            byte_length: string | number | null;
+            sha256: string | null;
+            purged_at: Date | null;
+          }>(
+            `SELECT a.asset_key, a.media_type, a.byte_length, a.sha256, a.purged_at
+             FROM mr_owned_assets a
+             JOIN mr_media_task_asset_pins p
+               ON p.workspace_id = a.workspace_id AND p.asset_key = a.asset_key
+             WHERE p.workspace_id = $1 AND p.task_id = $2 AND p.asset_key = $3`,
+            [workspaceId, options.pinnedTaskId, ref.assetKey],
+          )
+        ).rows[0];
+        if (
+          pinned &&
+          !pinned.purged_at &&
+          pinned.media_type &&
+          pinned.byte_length !== null &&
+          pinned.sha256
+        ) {
+          const signed = await this.storage.sign(pinned.asset_key, pinned.media_type, 900);
+          return {
+            id: slotId,
+            url: signed.url,
+            mediaType: pinned.media_type,
+            byteLength: Number(pinned.byte_length),
+            sha256: pinned.sha256,
+          };
+        }
+      }
       if (!this.ownedAssets) {
         throw new MediaTaskErrorResponse(
           'owned_assets_not_configured',
@@ -964,6 +1015,45 @@ export class MediaTaskService {
 
       await this.assertWorkspaceEligible(options.workspaceId, db, wsLock);
 
+      // Lock and validate referenced owned assets before pinning so cleanup cannot expire/purge
+      // them between admission and worker execution.
+      const referencedAssetKeys = [
+        ...new Set(
+          slots
+            .map((slot) => ('assetKey' in slot.ref ? slot.ref.assetKey : null))
+            .filter((key): key is string => Boolean(key)),
+        ),
+      ].sort();
+      for (const assetKey of referencedAssetKeys) {
+        const assetRow = (
+          await db.query<{
+            state: string;
+            delete_requested_at: Date | null;
+            purged_at: Date | null;
+            expires_at: Date | null;
+          }>(
+            `SELECT state, delete_requested_at, purged_at, expires_at
+             FROM mr_owned_assets
+             WHERE workspace_id=$1 AND asset_key=$2
+             FOR UPDATE`,
+            [options.workspaceId, assetKey],
+          )
+        ).rows[0];
+        if (
+          !assetRow ||
+          assetRow.state !== 'ready' ||
+          assetRow.delete_requested_at ||
+          assetRow.purged_at ||
+          (assetRow.expires_at && assetRow.expires_at.getTime() <= Date.now())
+        ) {
+          throw new MediaTaskErrorResponse(
+            'asset_not_ready',
+            `Referenced asset ${assetKey} is not in a ready state.`,
+            409,
+          );
+        }
+      }
+
       const inserted = await db.query<MediaTaskRow>(
         `INSERT INTO mr_media_tasks(id,workspace_id,idempotency_key,request_hash,kind,status,input,mode)
          VALUES($1,$2,$3,$4,$5,'queued',$6,$7)
@@ -980,6 +1070,14 @@ export class MediaTaskService {
         ],
       );
       if (inserted.rows[0]) {
+        for (const assetKey of referencedAssetKeys) {
+          await db.query(
+            `INSERT INTO mr_media_task_asset_pins(asset_key,workspace_id,task_id)
+             VALUES($1,$2,$3)
+             ON CONFLICT DO NOTHING`,
+            [assetKey, options.workspaceId, inserted.rows[0].id],
+          );
+        }
         return inserted.rows[0];
       }
       const raced = (
@@ -1037,6 +1135,31 @@ export class MediaTaskService {
     return this.projectTask(row);
   }
 
+  async lookupTask(workspaceId: string, idempotencyKey: string): Promise<MediaTask | null> {
+    const key = validateIdempotencyKey(idempotencyKey);
+    const row = (
+      await this.pool.query<MediaTaskRow>(
+        'SELECT * FROM mr_media_tasks WHERE workspace_id=$1 AND idempotency_key=$2',
+        [workspaceId, key],
+      )
+    ).rows[0];
+    if (!row) return null;
+    return this.projectTask(row);
+  }
+
+  private async releaseTaskPins(workspaceId: string, taskId: string): Promise<void> {
+    await this.pool
+      .query(
+        `DELETE FROM mr_media_task_asset_pins p
+         USING mr_media_tasks t
+         WHERE p.workspace_id=$1 AND p.task_id=$2
+           AND t.id=p.task_id AND t.workspace_id=p.workspace_id
+           AND t.status IN ('succeeded','failed','cancelled')`,
+        [workspaceId, taskId],
+      )
+      .catch(() => {});
+  }
+
   async waitForTask(
     workspaceId: string,
     taskId: string,
@@ -1061,9 +1184,10 @@ export class MediaTaskService {
    * Safe to invoke from multiple concurrent worker instances via `FOR UPDATE SKIP LOCKED`.
    */
   async workOnce(signal?: AbortSignal): Promise<boolean> {
-    if (!this.runner || !this.storage) return false;
+    if (!this.runner || !this.storage || signal?.aborted) return false;
 
     const leaseSeconds = Math.max(30, Math.ceil(this.leaseMs / 1000));
+    const attemptLeaseOwner = `${this.workerId}:${randomUUID()}`;
     const claimed = (
       await this.pool.query<MediaTaskRow>(
         `UPDATE mr_media_tasks
@@ -1080,18 +1204,38 @@ export class MediaTaskService {
            FOR UPDATE SKIP LOCKED
          )
          RETURNING *`,
-        [this.workerId, String(leaseSeconds)],
+        [attemptLeaseOwner, String(leaseSeconds)],
       )
     ).rows[0];
     if (!claimed) return false;
+
+    // If shutdown arrived while the claim query was in flight, release the lease cleanly
+    // so another worker can reclaim the task instead of marking it failed.
+    if (signal?.aborted) {
+      await this.pool
+        .query(
+          `UPDATE mr_media_tasks
+           SET status='queued',
+               lease_owner=NULL,
+               lease_until=NULL,
+               updated_at=now()
+           WHERE id=$1 AND lease_owner=$2 AND status='running'`,
+          [claimed.id, attemptLeaseOwner],
+        )
+        .catch(() => {});
+      return false;
+    }
 
     const startedAt = Date.now();
     const abortController = new AbortController();
     const onExternalAbort = () => abortController.abort(signal?.reason);
     signal?.addEventListener('abort', onExternalAbort, { once: true });
+    if (signal?.aborted) {
+      abortController.abort(signal.reason);
+    }
 
-    // Renew worker lease periodically during long-running renders/archival so another
-    // worker cannot reclaim an actively executing task, and abort if ownership is lost.
+    // Renew attempt-specific worker lease periodically throughout runner execution and
+    // artifact archival so another worker cannot reclaim healthy work, and abort on lost ownership.
     let leaseLost = false;
     const renewIntervalMs = Math.max(10_000, Math.floor((leaseSeconds * 1000) / 3));
     const leaseTimer = setInterval(() => {
@@ -1101,7 +1245,7 @@ export class MediaTaskService {
            SET lease_until=now() + ($3 || ' seconds')::interval,
                updated_at=now()
            WHERE id=$1 AND lease_owner=$2 AND status='running'`,
-          [claimed.id, this.workerId, String(leaseSeconds)],
+          [claimed.id, attemptLeaseOwner, String(leaseSeconds)],
         )
         .then((res) => {
           if (!res.rowCount) {
@@ -1115,12 +1259,29 @@ export class MediaTaskService {
     }, renewIntervalMs);
     leaseTimer.unref?.();
 
+    const writtenOutputKeys: string[] = [];
+    const registeredAssetKeys: string[] = [];
+    const cleanupAttemptWrites = async () => {
+      for (const outputKey of writtenOutputKeys) {
+        if (typeof this.storage?.removeOutputKey === 'function') {
+          await this.storage.removeOutputKey(claimed.id, outputKey).catch(() => {});
+        }
+      }
+      for (const assetKey of registeredAssetKeys) {
+        if (this.ownedAssets && typeof this.ownedAssets.delete === 'function') {
+          await this.ownedAssets.delete(claimed.workspace_id, assetKey).catch(() => {});
+        }
+      }
+    };
+
     try {
       const slots = this.collectAssetSlots(claimed.kind, claimed.input);
       const resolvedAssets: MediaRunnerResolvedAsset[] = [];
       for (const slot of slots) {
         resolvedAssets.push(
-          await this.resolveSingleAssetRef(claimed.workspace_id, slot.id, slot.ref),
+          await this.resolveSingleAssetRef(claimed.workspace_id, slot.id, slot.ref, {
+            pinnedTaskId: claimed.id,
+          }),
         );
       }
 
@@ -1134,14 +1295,11 @@ export class MediaTaskService {
         abortController.signal,
       );
 
-      const storedOutputs: StoredMediaOutputRecord[] = [];
-      const shouldRegisterDefault =
-        (claimed.kind === 'prepare-clip' &&
-          (claimed.input as PrepareVideoClipRequest).registerAsAsset !== false) ||
-        (claimed.kind === 'render' &&
-          (claimed.input as RenderCompositionRequest).registerAsAsset !== false);
-
-      for (const artifact of execution.artifacts) {
+      // Validate the full runner result and every artifact container BEFORE writing any storage
+      // object or registering any derived workspace asset so a malformed artifact never leaves
+      // partial unreferenced writes behind.
+      validateMediaRunnerOutput(claimed.kind, execution.result, execution.artifacts);
+      const validatedArtifacts = execution.artifacts.map((artifact) => {
         const buffer = Buffer.from(
           artifact.bytes.buffer,
           artifact.bytes.byteOffset,
@@ -1156,7 +1314,25 @@ export class MediaTaskService {
             false,
           );
         }
-        const sha256 = createHash('sha256').update(buffer).digest('hex');
+        return {
+          artifact,
+          buffer,
+          detected,
+          sha256: createHash('sha256').update(buffer).digest('hex'),
+        };
+      });
+
+      const storedOutputs: StoredMediaOutputRecord[] = [];
+      const shouldRegisterDefault =
+        (claimed.kind === 'prepare-clip' &&
+          (claimed.input as PrepareVideoClipRequest).registerAsAsset !== false) ||
+        (claimed.kind === 'render' &&
+          (claimed.input as RenderCompositionRequest).registerAsAsset !== false);
+
+      for (const { artifact, buffer, detected, sha256 } of validatedArtifacts) {
+        if (leaseLost || signal?.aborted) {
+          throw new Error(leaseLost ? 'media_task_lease_lost' : 'media_task_shutdown_aborted');
+        }
         const archived = await this.storage.putOutput({
           jobId: claimed.id,
           bytes: buffer,
@@ -1170,6 +1346,7 @@ export class MediaTaskService {
             true,
           );
         }
+        writtenOutputKeys.push(archived.storageKey);
         let registeredAssetKey: string | undefined;
         const shouldRegister = artifact.registerAsAsset ?? shouldRegisterDefault;
         if (shouldRegister && this.ownedAssets) {
@@ -1177,6 +1354,7 @@ export class MediaTaskService {
             mediaType: detected,
           });
           registeredAssetKey = owned.assetKey;
+          registeredAssetKeys.push(owned.assetKey);
         }
         storedOutputs.push({
           kind: artifact.kind,
@@ -1210,7 +1388,7 @@ export class MediaTaskService {
       const outputSeconds = execution.telemetry.outputSeconds ?? null;
       const mode = execution.telemetry.mode ?? claimed.mode;
 
-      await this.pool.query(
+      const updated = await this.pool.query(
         `UPDATE mr_media_tasks
          SET status='succeeded',
              result=$3,
@@ -1223,10 +1401,10 @@ export class MediaTaskService {
              lease_until=NULL,
              updated_at=now(),
              completed_at=now()
-         WHERE id=$1 AND lease_owner=$2`,
+         WHERE id=$1 AND lease_owner=$2 AND status='running'`,
         [
           claimed.id,
-          this.workerId,
+          attemptLeaseOwner,
           JSON.stringify(finalResult),
           JSON.stringify(storedOutputs),
           wallMs,
@@ -1234,9 +1412,32 @@ export class MediaTaskService {
           mode,
         ],
       );
+      if (!updated.rowCount) {
+        leaseLost = true;
+        await cleanupAttemptWrites();
+        return true;
+      }
+      await this.releaseTaskPins(claimed.workspace_id, claimed.id);
       return true;
     } catch (error) {
+      await cleanupAttemptWrites();
       if (leaseLost) return true;
+      if (signal?.aborted) {
+        // Worker shutdown interrupted this attempt; release the lease back to queued
+        // so another healthy worker can reclaim it while keeping input pins intact.
+        await this.pool
+          .query(
+            `UPDATE mr_media_tasks
+             SET status='queued',
+                 lease_owner=NULL,
+                 lease_until=NULL,
+                 updated_at=now()
+             WHERE id=$1 AND lease_owner=$2 AND status='running'`,
+            [claimed.id, attemptLeaseOwner],
+          )
+          .catch(() => {});
+        return true;
+      }
       const taskError: MediaTaskError =
         error instanceof MediaRunnerError
           ? { code: error.code, message: error.message, retryable: error.retryable }
@@ -1248,7 +1449,7 @@ export class MediaTaskService {
                 retryable: true,
               };
       const wallMs = Date.now() - startedAt;
-      await this.pool.query(
+      const failedUpdate = await this.pool.query(
         `UPDATE mr_media_tasks
          SET status='failed',
              error=$3,
@@ -1257,9 +1458,12 @@ export class MediaTaskService {
              lease_until=NULL,
              updated_at=now(),
              completed_at=now()
-         WHERE id=$1 AND lease_owner=$2`,
-        [claimed.id, this.workerId, JSON.stringify(taskError), wallMs],
+         WHERE id=$1 AND lease_owner=$2 AND status='running'`,
+        [claimed.id, attemptLeaseOwner, JSON.stringify(taskError), wallMs],
       );
+      if (failedUpdate.rowCount) {
+        await this.releaseTaskPins(claimed.workspace_id, claimed.id);
+      }
       return true;
     } finally {
       clearInterval(leaseTimer);

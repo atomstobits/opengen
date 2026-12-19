@@ -1582,6 +1582,18 @@ export class OwnedAssetService {
     }
   }
   /** Tombstone immediately for new reads/admission; accepted job pins retain bytes. */
+  private mediaTaskPinsTablePresent?: boolean;
+
+  private async hasMediaTaskPinsTable(queryable: Pick<PoolClient, 'query'>): Promise<boolean> {
+    if (this.mediaTaskPinsTablePresent === true) return true;
+    const { rows } = await queryable.query<{ exists: boolean }>(
+      `SELECT to_regclass('mr_media_task_asset_pins') IS NOT NULL AS exists`,
+    );
+    const exists = Boolean(rows[0]?.exists);
+    if (exists) this.mediaTaskPinsTablePresent = true;
+    return exists;
+  }
+
   async delete(
     workspaceId: string,
     assetKey: string,
@@ -1598,8 +1610,14 @@ export class OwnedAssetService {
         `UPDATE mr_owned_assets SET state='deleted',delete_requested_at=COALESCE(delete_requested_at,now()),updated_at=now() WHERE workspace_id=$1 AND asset_key=$2`,
         [workspaceId, assetKey],
       );
+      const hasMediaPins = await this.hasMediaTaskPinsTable(client);
       const pins = await client.query(
-        'SELECT 1 FROM mr_asset_pins WHERE workspace_id=$1 AND asset_key=$2 LIMIT 1',
+        hasMediaPins
+          ? `SELECT 1 FROM mr_asset_pins WHERE workspace_id=$1 AND asset_key=$2
+             UNION ALL
+             SELECT 1 FROM mr_media_task_asset_pins WHERE workspace_id=$1 AND asset_key=$2
+             LIMIT 1`
+          : `SELECT 1 FROM mr_asset_pins WHERE workspace_id=$1 AND asset_key=$2 LIMIT 1`,
         [workspaceId, assetKey],
       );
       return { state: 'deleted', inUse: Boolean(pins.rowCount) };
@@ -1637,9 +1655,18 @@ export class OwnedAssetService {
         /* Retry after a storage outage. */
       }
     }
+    const hasMediaPins = await this.hasMediaTaskPinsTable(this.pool);
     const candidates = (
       await this.pool.query<AssetRow>(
-        `SELECT a.* FROM mr_owned_assets a WHERE purged_at IS NULL AND
+        hasMediaPins
+          ? `SELECT a.* FROM mr_owned_assets a WHERE purged_at IS NULL AND
+       (state IN ('deleted','failed','expired') OR expires_at<=now())
+       AND (upload_key IS NULL OR upload_expires_at<=now())
+       AND (write_lease_until IS NULL OR write_lease_until<=now())
+       AND NOT EXISTS(SELECT 1 FROM mr_asset_pins p WHERE p.asset_key=a.asset_key)
+       AND NOT EXISTS(SELECT 1 FROM mr_media_task_asset_pins mp WHERE mp.asset_key=a.asset_key)
+       ORDER BY a.created_at,a.asset_key LIMIT $1`
+          : `SELECT a.* FROM mr_owned_assets a WHERE purged_at IS NULL AND
        (state IN ('deleted','failed','expired') OR expires_at<=now())
        AND (upload_key IS NULL OR upload_expires_at<=now())
        AND (write_lease_until IS NULL OR write_lease_until<=now())
@@ -1664,9 +1691,15 @@ export class OwnedAssetService {
           [candidate.asset_key],
         );
         if (writer.rowCount) return null;
-        const pin = await client.query('SELECT 1 FROM mr_asset_pins WHERE asset_key=$1 LIMIT 1', [
-          row.asset_key,
-        ]);
+        const pin = await client.query(
+          hasMediaPins
+            ? `SELECT 1 FROM mr_asset_pins WHERE asset_key=$1
+               UNION ALL
+               SELECT 1 FROM mr_media_task_asset_pins WHERE asset_key=$1
+               LIMIT 1`
+            : `SELECT 1 FROM mr_asset_pins WHERE asset_key=$1 LIMIT 1`,
+          [row.asset_key],
+        );
         if (pin.rowCount) return null;
         if (
           !['deleted', 'failed', 'expired'].includes(row.state) &&

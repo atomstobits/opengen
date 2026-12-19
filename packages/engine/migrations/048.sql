@@ -38,3 +38,14 @@ CREATE INDEX IF NOT EXISTS mr_media_tasks_claim_idx
 CREATE INDEX IF NOT EXISTS mr_media_tasks_workspace_status_idx
   ON mr_media_tasks (workspace_id, status)
   WHERE status IN ('queued', 'running');
+
+CREATE TABLE IF NOT EXISTS mr_media_task_asset_pins (
+  asset_key text NOT NULL REFERENCES mr_owned_assets(asset_key) ON DELETE CASCADE,
+  workspace_id text NOT NULL REFERENCES mr_workspaces(id) ON DELETE CASCADE,
+  task_id uuid NOT NULL REFERENCES mr_media_tasks(id) ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (asset_key, task_id)
+);
+
+CREATE INDEX IF NOT EXISTS mr_media_task_asset_pins_task_idx
+  ON mr_media_task_asset_pins (workspace_id, task_id);

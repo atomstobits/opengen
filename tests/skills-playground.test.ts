@@ -103,6 +103,24 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
     expect(steps[0]?.tool).toBe('upload_attachment');
     expect(steps[4]?.payload).toMatchObject({ mode: 'timeline', width: 1080, height: 1080 });
     expect(resolveCanvasDimensions('9:16')).toMatchObject({ width: 1080, height: 1920 });
+
+    // Match source canvas and "Ask" budget cap remain unresolved placeholders, and both clips appear in compositionHtml.
+    const defaultSteps = buildReverseVideoPipelineSteps({
+      ...DEFAULT_REVERSE_VIDEO_BRIEF,
+      aspectRatio: 'match',
+      budgetCap: 'ask',
+      renderPreference: 'composition',
+    });
+    expect(defaultSteps[3]?.payload.maxCostMicros).toBe('<approved-budget-micros>');
+    expect(defaultSteps[4]?.payload).toMatchObject({
+      mode: 'composition',
+      width: '<from inspect_video.probe.width>',
+      height: '<from inspect_video.probe.height>',
+      fps: '<from inspect_video.probe.fps>',
+    });
+    expect(String(defaultSteps[4]?.payload.compositionHtml)).toContain('./assets/shot_1.mp4');
+    expect(String(defaultSteps[4]?.payload.compositionHtml)).toContain('./assets/shot_2.mp4');
+    expect(SKILLS_HUB_FAQS.map((f) => f.answer).join(' ')).not.toContain('skills install');
   });
 
   it('produces a valid multi-modality live batch estimate for the $0 MCP dry-run sample', () => {

@@ -12,6 +12,7 @@ import {
   mediaInspectSchema,
   mediaPrepareClipSchema,
   mediaRenderSchema,
+  mediaTaskLookupQuerySchema,
 } from './media-tasks.js';
 import { z } from 'zod';
 import {
@@ -104,6 +105,7 @@ const coreCallOptions = [
   paid('media.prepareClip', mediaPrepareClipSchema),
   paid('media.render', mediaRenderSchema),
   paid('media.diff', mediaDiffSchema),
+  body('media.lookupTask', mediaTaskLookupQuerySchema),
   body(
     'media.getTask',
     z.object({ id: keyId, waitMs: z.number().int().min(0).max(25_000).optional() }).strict(),

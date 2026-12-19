@@ -582,15 +582,11 @@ export async function buildApp(options: AppOptions = {}) {
           },
         })),
       );
-      const routeIdsByRequest = new Map<GenerateInput, string[]>();
-      for (const { input, preflight } of preflightByIndex) {
-        routeIdsByRequest.set(
-          input,
-          input.billing === 'byok' ? [] : options.engine.getExecutableRouteIds(preflight),
-        );
-      }
+      const routeIdsByIndex = preflightByIndex.map(({ input, preflight }) =>
+        input.billing === 'byok' ? [] : options.engine!.getExecutableRouteIds(preflight),
+      );
       return estimateGenerationPricingBatch(parsedInputs, {
-        executableRouteIdsFor: (input) => routeIdsByRequest.get(input) ?? [],
+        executableRouteIdsFor: (_input, index) => routeIdsByIndex[index] ?? [],
       });
     }
     return estimateGenerationPricingBatch(parsedInputs, { executableRouteIds: [] });

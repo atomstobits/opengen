@@ -101,9 +101,10 @@ const operationSummaries: Record<string, string> = {
     'Estimate aggregate cost and route eligibility for 1–20 requests without spending',
   'media.generate': 'Submit one generation',
   'media.inspect': 'Inspect a private video for shots, contact sheet, beats, and transcript',
-  'media.prepareClip': 'Trim, extract frame/audio, normalize audio, or cut out background',
+  'media.prepareClip': 'Trim, extract frame or audio, or normalize audio',
   'media.render': 'Assemble and composite clips, audio, and HTML/CSS/SVG overlays into MP4',
   'media.diff': 'Compare a candidate video against a reference video with SSIM/PSNR and diff sheet',
+  'media.lookupTask': 'Recover a private media utility task by its idempotency key',
   'media.getTask':
     'Read or wait for a private media utility task and refresh output download links',
   'comparisons.list': 'List recent private admitted comparisons',
@@ -597,9 +598,14 @@ function responseSchema(id: string): Schema {
   )
     return ref('Job');
   if (
-    ['media.inspect', 'media.prepareClip', 'media.render', 'media.diff', 'media.getTask'].includes(
-      id,
-    )
+    [
+      'media.inspect',
+      'media.prepareClip',
+      'media.render',
+      'media.diff',
+      'media.lookupTask',
+      'media.getTask',
+    ].includes(id)
   )
     return ref('MediaTask');
   if (id === 'doctor.get') return ref('DoctorReport');

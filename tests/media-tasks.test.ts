@@ -1,4 +1,5 @@
 import { PGlite } from '@electric-sql/pglite';
+import { PutObjectCommand } from '@aws-sdk/client-s3';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -7,9 +8,15 @@ import {
   assertSafeCompositionHtml,
   createEngine,
   createHttpMediaRunnerFromEnv,
+  validateMediaRunnerOutput,
   type MediaRunner,
 } from '@media-router/engine';
+import { OpenGen, SubmissionUncertainError } from '@media-router/sdk';
+import { catalog } from '@media-router/catalog';
 import { buildApp } from '../apps/server/src/app';
+import { workServerOnce } from '../apps/server/src/worker-turn';
+import { serializeCommandError } from '../apps/cli/src/recovery';
+import { proxyUpstreamTimeoutMs } from '../apps/web/app/proxy';
 import { privateStorageFixture } from './helpers/private-storage';
 
 const SAMPLE_PNG = Buffer.from(
@@ -96,6 +103,336 @@ describe('composition HTML guardrails & HttpMediaRunner wire contract', () => {
         '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter">',
       ),
     ).toThrow(/cannot load external scripts/i);
+
+    // Quoted `>` inside an attribute must not terminate tag scanning early.
+    expect(() =>
+      assertSafeCompositionHtml('<script data-note=">" src="https://example.org/a.js"></script>'),
+    ).toThrow(/cannot load external scripts/i);
+
+    // Multiline and long-whitespace @import rules must still be caught.
+    expect(() =>
+      assertSafeCompositionHtml('<style>@import\nurl("https://example.org/a.css");</style>'),
+    ).toThrow(/cannot load external scripts/i);
+    expect(() =>
+      assertSafeCompositionHtml(
+        `<style>@import${' '.repeat(700)}url("https://example.org/b.css");</style>`,
+      ),
+    ).toThrow(/cannot load external scripts/i);
+
+    // Worst-case 256 KB pathological shapes must scan linearly without blocking the event loop.
+    const started = performance.now();
+    expect(() => assertSafeCompositionHtml(`<script src=${' '.repeat(240_000)}>`)).not.toThrow();
+    expect(() => assertSafeCompositionHtml('<script '.repeat(30_000))).not.toThrow();
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it('rejects pre-aborted signals, enforces streaming response limits, parses NDJSON frames, and validates result shapes', async () => {
+    const preAborted = new AbortController();
+    preAborted.abort(new Error('already cancelled'));
+    const neverCalledFetch = vi.fn<typeof fetch>(async () => {
+      throw new Error('fetch must not be invoked for pre-aborted signal');
+    });
+    const abortRunner = new HttpMediaRunner({
+      baseUrl: 'http://127.0.0.1:4390',
+      authToken: 'secret',
+      fetch: neverCalledFetch,
+    });
+    await expect(
+      abortRunner.execute(
+        {
+          taskId: '00000000-0000-4000-8000-000000000001',
+          kind: 'inspect',
+          input: { asset: { assetKey: 'inputs/ws-1/00000000-0000-4000-8000-000000000002.mp4' } },
+          resolvedAssets: [],
+        },
+        preAborted.signal,
+      ),
+    ).rejects.toThrow('already cancelled');
+    expect(neverCalledFetch).not.toHaveBeenCalled();
+
+    // Streaming NDJSON response reassembles chunked binary artifacts cleanly.
+    const mid = Math.floor(SAMPLE_PNG.byteLength / 2);
+    const ndjson = [
+      JSON.stringify({
+        type: 'meta',
+        result: {
+          probe: { durationSeconds: 4, width: 1080, height: 1920, fps: 30, hasAudio: false },
+          shots: [{ index: 0, startSeconds: 0, endSeconds: 4, durationSeconds: 4, midSeconds: 2 }],
+          contactSheetAssetIndex: 0,
+        },
+        telemetry: { wallMs: 120, outputSeconds: 4, mode: 'inspect' },
+      }),
+      JSON.stringify({
+        type: 'artifact_start',
+        index: 0,
+        kind: 'contact-sheet',
+        label: 'contact-sheet',
+        mediaType: 'image/png',
+        width: 1,
+        height: 1,
+      }),
+      JSON.stringify({
+        type: 'artifact_chunk',
+        index: 0,
+        dataBase64: SAMPLE_PNG.subarray(0, mid).toString('base64'),
+      }),
+      JSON.stringify({
+        type: 'artifact_chunk',
+        index: 0,
+        dataBase64: SAMPLE_PNG.subarray(mid).toString('base64'),
+      }),
+    ].join('\n');
+    const ndjsonRunner = new HttpMediaRunner({
+      baseUrl: 'http://127.0.0.1:4390',
+      authToken: 'secret',
+      fetch: vi.fn<typeof fetch>(
+        async () =>
+          new Response(ndjson + '\n', {
+            status: 200,
+            headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
+          }),
+      ),
+    });
+    const streamed = await ndjsonRunner.execute(
+      {
+        taskId: '00000000-0000-4000-8000-000000000001',
+        kind: 'inspect',
+        input: { asset: { assetKey: 'inputs/ws-1/00000000-0000-4000-8000-000000000002.mp4' } },
+        resolvedAssets: [],
+      },
+      new AbortController().signal,
+    );
+    expect(streamed.artifacts).toHaveLength(1);
+    expect(Buffer.from(streamed.artifacts[0]!.bytes)).toEqual(SAMPLE_PNG);
+
+    // Oversized response rejected before full buffering.
+    const smallLimitRunner = new HttpMediaRunner({
+      baseUrl: 'http://127.0.0.1:4390',
+      authToken: 'secret',
+      maxResponseBytes: 64,
+      fetch: vi.fn<typeof fetch>(
+        async () =>
+          new Response('x'.repeat(512), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+      ),
+    });
+    await expect(
+      smallLimitRunner.execute(
+        {
+          taskId: '00000000-0000-4000-8000-000000000001',
+          kind: 'inspect',
+          input: { asset: { assetKey: 'inputs/ws-1/00000000-0000-4000-8000-000000000002.mp4' } },
+          resolvedAssets: [],
+        },
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ code: 'media_runner_response_too_large', retryable: false });
+
+    // Malformed result (primitive or out-of-bounds artifact index) rejected strictly.
+    expect(() => validateMediaRunnerOutput('inspect', true, [])).toThrow(MediaRunnerError);
+    expect(() =>
+      validateMediaRunnerOutput(
+        'render',
+        {
+          mode: 'timeline',
+          width: 1080,
+          height: 1920,
+          fps: 30,
+          durationSeconds: 4,
+          outputAssetIndex: 2,
+        },
+        [{ kind: 'video', mediaType: 'video/mp4', bytes: sampleMp4() }],
+      ),
+    ).toThrow(/out of bounds/i);
+  });
+
+  it('preserves QuickTime .mov output parity, legacy qt-branded .mp4 reads, worker-turn isolation, proxy deadlines, batch fallback, and SDK/CLI media recovery', async () => {
+    const storage = privateStorageFixture();
+    const qtBytes = sampleMp4(1080, 1920, 4);
+    qtBytes.write('qt  ', 8, 'ascii');
+
+    // Legacy qt-branded bytes stored under .mp4 / video/mp4 remain readable.
+    const legacyKey = 'inputs/ws-legacy/00000000-0000-4000-8000-000000000010.mp4';
+    await (
+      storage as unknown as { client: { send: (cmd: PutObjectCommand) => Promise<unknown> } }
+    ).client.send(
+      new PutObjectCommand({
+        Bucket: 'synthetic-private-bucket',
+        Key: legacyKey,
+        Body: qtBytes,
+        ContentType: 'video/mp4',
+        ContentLength: qtBytes.byteLength,
+      }),
+    );
+    const legacyRead = await storage.readObject(legacyKey, 'video/mp4');
+    expect(legacyRead.bytes.byteLength).toBe(qtBytes.byteLength);
+
+    // QuickTime runner outputs (.mov) can be stored, read, verified, and purged consistently.
+    const jobId = '00000000-0000-4000-8000-000000000099';
+    const movOutput = await storage.putOutput({
+      jobId,
+      bytes: qtBytes,
+      mediaType: 'video/quicktime',
+    });
+    expect(movOutput.storageKey).toMatch(/\.mov$/);
+    await expect(
+      storage.assertOutputAvailable(jobId, movOutput.storageKey, 'video/quicktime'),
+    ).resolves.toBeUndefined();
+    const movRead = await storage.readOwnedOutput(jobId, movOutput.storageKey, 'video/quicktime');
+    expect(movRead.bytes.byteLength).toBe(qtBytes.byteLength);
+    expect(await storage.deleteJobOutputs(jobId)).toBe(1);
+
+    // Worker turn keeps billing maintenance independent from media task errors.
+    let billingRan = false;
+    await expect(
+      workServerOnce(
+        {
+          workOnce: async () => false,
+          events: {
+            workOnce: async () => 0,
+            scanAlerts: async () => {},
+          },
+          mediaTasks: {
+            workOnce: async () => {
+              throw new Error('media db hiccup');
+            },
+          },
+        } as unknown as Parameters<typeof workServerOnce>[0],
+        {
+          workOnce: async () => {
+            billingRan = true;
+          },
+        },
+      ),
+    ).rejects.toThrow(/media db hiccup/);
+    expect(billingRan).toBe(true);
+
+    // Web proxy grants extended deadlines to /v1/media/* submissions and polling.
+    expect(
+      proxyUpstreamTimeoutMs(
+        { method: 'POST', headers: new Headers({ prefer: 'wait=20' }) },
+        '/v1/media/render',
+      ),
+    ).toBe(52_000);
+    expect(
+      proxyUpstreamTimeoutMs({ method: 'POST', headers: new Headers() }, '/v1/media/inspect'),
+    ).toBe(30_000);
+    expect(
+      proxyUpstreamTimeoutMs(
+        { method: 'GET', headers: new Headers() },
+        '/v1/media/tasks/00000000-0000-4000-8000-000000000001?waitMs=25000',
+      ),
+    ).toBe(52_000);
+
+    // SDK requires SubmitOptions on media submissions and provides media-task-specific recovery.
+    const taskUuid = '00000000-0000-4000-8000-000000000777';
+    const sdkWithLocation = new OpenGen({
+      baseUrl: 'https://opengen.dev',
+      apiKey: 'og-test',
+      fetch: vi.fn<typeof fetch>(
+        async () =>
+          new Response('upstream timeout', {
+            status: 504,
+            headers: { location: `/v1/media/tasks/${taskUuid}` },
+          }),
+      ),
+    });
+    let uncertainWithId: unknown;
+    try {
+      await sdkWithLocation.call(
+        'media.inspect',
+        { asset: { assetKey: 'inputs/ws-1/00000000-0000-4000-8000-000000000002.mp4' } },
+        { idempotencyKey: 'media-key-1', preferWaitSeconds: 20 },
+      );
+    } catch (err) {
+      uncertainWithId = err;
+    }
+    expect(uncertainWithId).toBeInstanceOf(SubmissionUncertainError);
+    expect(uncertainWithId).toMatchObject({
+      jobId: taskUuid,
+      recoveryOperation: 'media.getTask',
+      recoveryPath: `/v1/media/tasks/${taskUuid}`,
+    });
+    const cliWithId = serializeCommandError(uncertainWithId, { baseUrl: 'https://opengen.dev' });
+    expect(cliWithId.error.resume?.command).toContain('media.getTask');
+    expect(cliWithId.error.resume?.command).toContain(taskUuid);
+
+    const sdkNoLocation = new OpenGen({
+      baseUrl: 'https://opengen.dev',
+      apiKey: 'og-test',
+      fetch: vi.fn<typeof fetch>(async () => {
+        throw new Error('socket reset');
+      }),
+    });
+    let uncertainNoId: unknown;
+    try {
+      await sdkNoLocation.call(
+        'media.render',
+        {
+          mode: 'timeline',
+          width: 1080,
+          height: 1920,
+          durationSeconds: 5,
+          clips: [
+            {
+              id: 'shot_1',
+              asset: { assetKey: 'inputs/ws-1/00000000-0000-4000-8000-000000000002.mp4' },
+            },
+          ],
+        },
+        { idempotencyKey: 'media-key-2' },
+      );
+    } catch (err) {
+      uncertainNoId = err;
+    }
+    expect(uncertainNoId).toBeInstanceOf(SubmissionUncertainError);
+    expect(uncertainNoId).toMatchObject({
+      recoveryOperation: 'media.lookupTask',
+      recoveryPath: '/v1/media/tasks/lookup',
+    });
+    const cliNoId = serializeCommandError(uncertainNoId, { baseUrl: 'https://opengen.dev' });
+    expect(cliNoId.error.resume?.command).toContain('media.lookupTask');
+    expect(cliNoId.error.resume?.command).toContain('media-key-2');
+
+    // Batch estimate fallback without engine.estimateGenerationBatch preserves executable routes.
+    const gptImageRouteId = catalog.routes.find((r) => r.modelId === 'openai/gpt-image-2')?.id;
+    expect(gptImageRouteId).toBeTruthy();
+    const fallbackApp = await buildApp({
+      engine: {
+        getExecutableRouteIds: (req: { modelId: string }) =>
+          req.modelId === 'openai/gpt-image-2' && gptImageRouteId ? [gptImageRouteId] : [],
+      } as unknown as Parameters<typeof buildApp>[0]['engine'],
+      apiToken: 'test-token',
+      workspaceId: 'ws-fallback',
+    });
+    try {
+      const batchRes = await fallbackApp.inject({
+        method: 'POST',
+        url: '/v1/pricing/estimate/batch',
+        payload: {
+          requests: [
+            {
+              modelId: 'openai/gpt-image-2',
+              operation: 'text-to-image',
+              billing: 'managed',
+              input: { prompt: 'Test plate', quality: 'low', resolution: '1K' },
+            },
+          ],
+        },
+      });
+      expect(batchRes.statusCode).toBe(200);
+      const firstEstimate = batchRes.json().estimates[0];
+      expect(firstEstimate.selectedRouteId).toBe(gptImageRouteId);
+      expect(
+        firstEstimate.candidates.find(
+          (c: { routeId: string; executable?: boolean }) => c.routeId === gptImageRouteId,
+        )?.executable,
+      ).toBe(true);
+    } finally {
+      await fallbackApp.close();
+    }
   });
 
   it('calls isolated HTTP media runner with Bearer token or GCP metadata ID token', async () => {
@@ -494,8 +831,163 @@ describe('mr_media_tasks lifecycle, Option A quotas, REST routes, and MCP media 
       expect(q2.statusCode).toBe(202);
       expect(q3.statusCode).toBe(429);
       expect(q3.json().error.code).toBe('media_concurrency_limit_exceeded');
+
+      // Read-only lookup by idempotency key recovers accepted media tasks cleanly.
+      const lookedUp = await app.inject({
+        method: 'GET',
+        url: '/v1/media/tasks/lookup?idempotencyKey=inspect-1',
+        headers: { authorization: 'Bearer test-token' },
+      });
+      expect(lookedUp.statusCode).toBe(200);
+      expect(lookedUp.json().id).toBe(queuedInspect.id);
+
+      const missingLookup = await app.inject({
+        method: 'GET',
+        url: '/v1/media/tasks/lookup?idempotencyKey=does-not-exist',
+        headers: { authorization: 'Bearer test-token' },
+      });
+      expect(missingLookup.statusCode).toBe(404);
     } finally {
       await app.close();
+      await engine.close();
+    }
+  }, 60_000);
+
+  it('pins referenced assets across cleanup, requeues on worker shutdown abort, and rolls back partial artifacts on failure', async () => {
+    const storage = privateStorageFixture();
+    const mp4Bytes = sampleMp4(1080, 1920, 4);
+    let mode: 'abort' | 'partial-fail' | 'succeed' = 'abort';
+    const runner: MediaRunner = {
+      async execute(_req, signal) {
+        if (mode === 'abort') {
+          return await new Promise((_resolve, reject) => {
+            const fail = () =>
+              reject(
+                new MediaRunnerError('media_runner_aborted', 'Worker shutting down.', 503, true),
+              );
+            if (signal.aborted) {
+              fail();
+              return;
+            }
+            signal.addEventListener('abort', fail, { once: true });
+          });
+        }
+        if (mode === 'partial-fail') {
+          return {
+            result: {
+              probe: { durationSeconds: 4, width: 1080, height: 1920, fps: 30, hasAudio: false },
+              shots: [
+                { index: 0, startSeconds: 0, endSeconds: 4, durationSeconds: 4, midSeconds: 2 },
+              ],
+              contactSheetAssetIndex: 0,
+            },
+            artifacts: [
+              {
+                kind: 'contact-sheet',
+                label: 'valid-first',
+                mediaType: 'image/png',
+                bytes: SAMPLE_PNG,
+                registerAsAsset: true,
+              },
+              {
+                kind: 'image',
+                label: 'corrupt-second',
+                mediaType: 'image/png',
+                bytes: Buffer.from('not-a-valid-png-payload'),
+              },
+            ],
+            telemetry: { wallMs: 50, outputSeconds: 4, mode: 'inspect' },
+          };
+        }
+        return {
+          result: {
+            probe: { durationSeconds: 4, width: 1080, height: 1920, fps: 30, hasAudio: false },
+            shots: [
+              { index: 0, startSeconds: 0, endSeconds: 4, durationSeconds: 4, midSeconds: 2 },
+            ],
+            contactSheetAssetIndex: 0,
+          },
+          artifacts: [
+            {
+              kind: 'contact-sheet',
+              label: 'contact-sheet',
+              mediaType: 'image/png',
+              bytes: SAMPLE_PNG,
+            },
+          ],
+          telemetry: { wallMs: 40, outputSeconds: 4, mode: 'inspect' },
+        };
+      },
+    };
+
+    const engine = createEngine({
+      databaseUrl: 'postgres://pglite/test',
+      pool,
+      storage,
+      publicUrl: 'https://opengen.dev',
+      mediaSigningSecret: 'm'.repeat(40),
+      mediaRunner: runner,
+    });
+    try {
+      await engine.ensureWorkspace('ws-pin', 5_000_000);
+      const source = await engine.ownedAssets!.registerDerivedAsset('ws-pin', mp4Bytes, {
+        mediaType: 'video/mp4',
+      });
+
+      const task = await engine.mediaTasks.submitTask({
+        workspaceId: 'ws-pin',
+        idempotencyKey: 'pin-lifecycle-1',
+        kind: 'inspect',
+        input: { asset: { assetKey: source.assetKey } },
+      });
+
+      // Asset is pinned while task is queued: delete marks inUse=true and cleanup must NOT purge bytes.
+      await db.query(
+        `UPDATE mr_owned_assets SET expires_at = now() - interval '1 hour' WHERE asset_key = $1`,
+        [source.assetKey],
+      );
+      const del = await engine.ownedAssets!.delete('ws-pin', source.assetKey);
+      expect(del.inUse).toBe(true);
+      expect(await engine.ownedAssets!.cleanup(10)).toBe(0);
+
+      // Worker shutdown abort during execution releases claim back to queued (recoverable, not failed).
+      const shutdown = new AbortController();
+      const pendingTurn = engine.mediaTasks.workOnce(shutdown.signal);
+      setTimeout(() => shutdown.abort(new Error('SIGTERM')), 30);
+      await pendingTurn;
+      const afterShutdown = await engine.mediaTasks.getTask('ws-pin', task.id);
+      expect(afterShutdown?.status).toBe('queued');
+
+      // Subsequent worker turn executes cleanly with the still-pinned asset and releases pin on completion.
+      mode = 'succeed';
+      expect(await engine.mediaTasks.workOnce()).toBe(true);
+      const completed = await engine.mediaTasks.getTask('ws-pin', task.id);
+      expect(completed?.status).toBe('succeeded');
+      // Now that pins are released, cleanup can purge the deleted source asset.
+      expect(await engine.ownedAssets!.cleanup(10)).toBe(1);
+
+      // Partial invalid artifact list fails before writing any objects or registering any assets.
+      const source2 = await engine.ownedAssets!.registerDerivedAsset('ws-pin', mp4Bytes, {
+        mediaType: 'video/mp4',
+      });
+      const beforeCount = (
+        await db.query<{ count: string }>('SELECT count(*)::text AS count FROM mr_owned_assets')
+      ).rows[0]!.count;
+      const failTask = await engine.mediaTasks.submitTask({
+        workspaceId: 'ws-pin',
+        idempotencyKey: 'partial-fail-1',
+        kind: 'inspect',
+        input: { asset: { assetKey: source2.assetKey } },
+      });
+      mode = 'partial-fail';
+      expect(await engine.mediaTasks.workOnce()).toBe(true);
+      const failed = await engine.mediaTasks.getTask('ws-pin', failTask.id);
+      expect(failed?.status).toBe('failed');
+      const afterCount = (
+        await db.query<{ count: string }>('SELECT count(*)::text AS count FROM mr_owned_assets')
+      ).rows[0]!.count;
+      expect(afterCount).toBe(beforeCount);
+    } finally {
       await engine.close();
     }
   }, 60_000);

@@ -73,9 +73,10 @@ const MCP_CLIENT_OPTIONS: readonly McpClientOption[] = [
   {
     id: 'cli-skill',
     label: 'Install skill',
-    docSlug: 'cli',
-    code: (origin) => `npx @opengen-dev/cli skills install --origin ${origin}`,
-    hint: 'Optional local install of the opengen + reverse-video SKILL.md bundle for local agent hosts.',
+    docSlug: 'mcp',
+    code: (origin) =>
+      `mkdir -p ~/.agents/skills/reverse-video\ncurl -fsSL ${origin}/skills/reverse-video/SKILL.md -o ~/.agents/skills/reverse-video/SKILL.md`,
+    hint: 'Download reverse-video SKILL.md locally, or read it over MCP via resource opengen://skills/reverse-video.',
   },
 ];
 
@@ -118,6 +119,8 @@ interface BatchQuoteItem {
 
 interface LiveDryRunResult {
   readonlyToolsCount: number | null;
+  skillOk: boolean;
+  skillStatus: number | null;
   skillBytes: number | null;
   totalEstimatedMicros: number | null;
   items: BatchQuoteItem[];
@@ -256,7 +259,9 @@ export function SkillsPlayground({
         }>;
       };
 
-      const skillText = skillRes.ok ? await skillRes.text() : null;
+      const skillOk = skillRes.ok;
+      const skillStatus = skillRes.status;
+      const skillText = skillOk ? await skillRes.text() : null;
 
       let readonlyToolsCount: number | null = null;
       if (mcpRes && mcpRes.ok) {
@@ -293,16 +298,25 @@ export function SkillsPlayground({
         };
       });
 
+      const skillNote = skillOk
+        ? 'reverse-video/SKILL.md'
+        : `SKILL.md unavailable (HTTP ${skillStatus})`;
       setDryRunResult({
         readonlyToolsCount,
-        skillBytes: skillText ? new TextEncoder().encode(skillText).byteLength : null,
+        skillOk,
+        skillStatus,
+        skillBytes: skillText !== null ? new TextEncoder().encode(skillText).byteLength : null,
         totalEstimatedMicros:
           batchJson.totalEstimatedCostMicros ?? batchJson.totalLowestEstimatedCostMicros ?? null,
         items,
         sourceNote:
           readonlyToolsCount !== null
-            ? `Verified ${readonlyToolsCount} public /mcp/readonly tools, reverse-video/SKILL.md, and live batch quotes.`
-            : 'Verified reverse-video/SKILL.md and live catalog batch quotes (zero auth, $0 spent).',
+            ? skillOk
+              ? `Verified ${readonlyToolsCount} public /mcp/readonly tools, ${skillNote}, and live batch quotes.`
+              : `Verified ${readonlyToolsCount} public /mcp/readonly tools and live batch quotes; ${skillNote}.`
+            : skillOk
+              ? `Verified ${skillNote} and live catalog batch quotes (zero auth, $0 spent).`
+              : `Verified live catalog batch quotes (zero auth, $0 spent); ${skillNote}.`,
       });
     } catch (error) {
       setDryRunError(
@@ -835,10 +849,14 @@ export function SkillsPlayground({
                   <>
                     <div className={styles.quoteSummaryRow}>
                       <span className={styles.quoteHeadline}>
-                        3-step sample total · SKILL.md{' '}
-                        {dryRunResult.skillBytes !== null
-                          ? `${(dryRunResult.skillBytes / 1024).toFixed(1)} KiB`
-                          : 'ready'}
+                        3-step sample total ·{' '}
+                        {dryRunResult.skillOk
+                          ? `SKILL.md ${
+                              dryRunResult.skillBytes !== null
+                                ? `${(dryRunResult.skillBytes / 1024).toFixed(1)} KiB`
+                                : 'ready'
+                            }`
+                          : `SKILL.md unavailable (HTTP ${dryRunResult.skillStatus ?? 'error'})`}
                       </span>
                       <span className={styles.quoteTotal}>
                         {dryRunResult.totalEstimatedMicros !== null

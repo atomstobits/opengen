@@ -339,6 +339,13 @@ async function requestBody(
 
 const COMPACT_STATUS_PATH_RE = /^\/v1\/generations\/[a-f0-9-]{36}\/status$/i;
 const STATUS_EVENTS_PATH_RE = /^\/v1\/generations\/[a-f0-9-]{36}\/events$/i;
+const MEDIA_TASK_STATUS_PATH_RE = /^\/v1\/media\/tasks\/[a-f0-9-]{36}$/i;
+const MEDIA_TASK_SUBMIT_PATHS = new Set([
+  '/v1/media/inspect',
+  '/v1/media/prepare-clip',
+  '/v1/media/render',
+  '/v1/media/diff',
+]);
 
 export function proxyUpstreamTimeoutMs(
   request: Pick<Request, 'method' | 'headers'>,
@@ -347,17 +354,21 @@ export function proxyUpstreamTimeoutMs(
   const normalizedPath = pathname.split('?')[0]!;
   if (STATUS_EVENTS_PATH_RE.test(normalizedPath)) return 55_000;
   const isGenerationPost = normalizedPath === '/v1/generations' && request.method === 'POST';
+  const isMediaSubmitPost =
+    MEDIA_TASK_SUBMIT_PATHS.has(normalizedPath) && request.method === 'POST';
   if (
     COMPACT_STATUS_PATH_RE.test(normalizedPath) ||
+    MEDIA_TASK_STATUS_PATH_RE.test(normalizedPath) ||
     normalizedPath === '/mcp' ||
     normalizedPath === '/mcp/readonly' ||
     (isGenerationPost && request.headers.has('prefer')) ||
+    (isMediaSubmitPost && request.headers.has('prefer')) ||
     (normalizedPath === '/v1/assets' && request.method === 'POST') ||
     normalizedPath.startsWith('/media/')
   ) {
     return 52_000;
   }
-  if (isGenerationPost) return 30_000;
+  if (isGenerationPost || isMediaSubmitPost) return 30_000;
   return 15_000;
 }
 

@@ -1482,7 +1482,7 @@ export function buildPricingEstimateBatch(
 export function estimateGenerationPricingBatch(
   inputs: readonly GenerateInput[],
   options: {
-    executableRouteIdsFor?: (input: GenerateInput) => string[];
+    executableRouteIdsFor?: (input: GenerateInput, index: number) => string[];
     executableRouteIds?: string[];
     metrics?: RouteMetrics[];
     inputMedia?: InputMediaHints;
@@ -1509,10 +1509,10 @@ export function estimateGenerationPricingBatch(
       throw error;
     }
   });
-  const estimates = parsedInputs.map((parsed) =>
+  const estimates = parsedInputs.map((parsed, index) =>
     estimateGenerationPricing(parsed, {
       executableRouteIds: options.executableRouteIdsFor
-        ? options.executableRouteIdsFor(parsed)
+        ? options.executableRouteIdsFor(parsed, index)
         : options.executableRouteIds,
       metrics: options.metrics,
       inputMedia: options.inputMedia,

@@ -87,7 +87,7 @@ const OPERATION_SUMMARIES: Partial<Record<OperationId, string>> = {
   'assets.get': 'List workspace-owned input assets or inspect one asset by key',
   'assets.delete': 'Tombstone a workspace-owned input asset (?key= or JSON { key })',
   'media.inspect': 'Inspect a private video for shots, contact sheet, beats, and transcript',
-  'media.prepareClip': 'Trim, extract frame/audio, normalize audio, or cut out background',
+  'media.prepareClip': 'Trim, extract frame or audio, or normalize audio',
   'media.render': 'Assemble and composite clips, audio, and HTML/CSS/SVG overlays into MP4',
   'media.diff': 'Compare a candidate video against a reference video with SSIM/PSNR and diff sheet',
   'media.getTask':
