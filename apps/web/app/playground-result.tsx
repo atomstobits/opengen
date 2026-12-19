@@ -12,6 +12,7 @@ import {
 import { AudioWaveformPlayer, buildMediaDownloadUrl } from './audio-waveform-player';
 import { BeforeAfterSlider, supportsBeforeAfterComparison } from './before-after-slider';
 import { PlaygroundHistory } from './playground-history';
+import { PlaygroundVideo } from './playground-video';
 import { routeIdentity } from './playground-pricing';
 import {
   buildQuickChainDraft,
@@ -537,6 +538,7 @@ export async function extractLastFrameFromVideoUrl({
 
 function OutputPreview({
   output,
+  suspended,
   job,
   index,
   beforePreviewUrl,
@@ -547,6 +549,7 @@ function OutputPreview({
   onRefresh,
 }: {
   output: OutputAsset;
+  suspended: boolean;
   job: Job;
   index: number;
   beforePreviewUrl?: string;
@@ -604,12 +607,11 @@ function OutputPreview({
             // eslint-disable-next-line @next/next/no-img-element
             <img src={output.url} alt="Generated output" referrerPolicy="no-referrer" />
           ) : output.mediaType.startsWith('video/') ? (
-            <video
+            <PlaygroundVideo
+              key={output.url}
               src={output.url}
-              controls
-              playsInline
-              preload="metadata"
-              aria-label="Generated video"
+              suspended={suspended}
+              label="Generated video"
             />
           ) : output.mediaType.startsWith('audio/') ? (
             <AudioWaveformPlayer
@@ -641,6 +643,7 @@ export function PlaygroundResult({
   resultKey,
   expectedHeaders = {},
   view = 'preview',
+  suspendVideo = false,
   allowModelTransfer = true,
   onReuse,
   onRefresh,
@@ -668,6 +671,7 @@ export function PlaygroundResult({
   resultKey?: string;
   expectedHeaders?: Record<string, string>;
   view?: 'preview' | 'json';
+  suspendVideo?: boolean;
   allowModelTransfer?: boolean;
   onReuse?: (
     request: GenerateInput,
@@ -1202,6 +1206,7 @@ export function PlaygroundResult({
             >
               <OutputPreview
                 output={activeOutput}
+                suspended={suspendVideo || lightboxOpen}
                 job={job}
                 index={selectedOutputIdx}
                 beforePreviewUrl={beforePreviewUrl}
@@ -1409,12 +1414,10 @@ export function PlaygroundResult({
                 referrerPolicy="no-referrer"
               />
             ) : activeOutput.mediaType.startsWith('video/') ? (
-              <video
+              <PlaygroundVideo
+                key={activeOutput.url}
                 src={activeOutput.url}
-                controls
-                autoPlay
-                playsInline
-                aria-label={`Full screen video ${selectedOutputIdx + 1}`}
+                label={`Full screen video ${selectedOutputIdx + 1}`}
               />
             ) : null}
           </div>
