@@ -35,19 +35,26 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
   {
     // === Video Families ===
     'bytedance/seedance-2.6:text-to-video': {
-      title: 'Wet asphalt drift through neon Tokyo tunnel',
-      settings: '720p · 5 seconds · 16:9 · Audio on',
+      title: 'Wooden sailboat on alpine lake at sunrise',
+      settings: '720p · 4 seconds · 16:9 · Audio on',
       input: {
         prompt:
-          'Low-angle tracking shot behind a midnight-blue coupe drifting through a rain-slicked Tokyo tunnel at night, sodium lamps streaking across wet asphalt with crisp tire screech and engine roar.',
+          'A small wooden sailboat gliding smoothly across a calm alpine lake at golden sunrise, soft mist rising over mirror-like water, gentle lapping waves and distant morning birdsong, steady cinematic wide shot.',
         resolution: '720p',
-        duration: 5,
+        duration: 4,
         aspectRatio: '16:9',
         audio: true,
         count: 1,
       },
+      result: {
+        src: '/playground-examples/seedance-2-6-sailboat.mp4',
+        description:
+          'Verified Seedance 2.6 720p 4-second video with native audio of a wooden sailboat gliding across a calm alpine lake at golden sunrise',
+        kind: 'video',
+      },
+      badgeLabel: 'Verified preview',
       notes:
-        'An original OpenGen starter prompt for Seedance 2.6. No preview clip is fabricated; load the settings and review before generating.',
+        'Verified OpenGen preview generated via byteplus-modelark-ap-southeast-1/bytedance-seedance-2.6 (2026-12-19).',
     },
     'bytedance/seedance-2.6:image-to-video': {
       title: 'Sunset billboard camera glide at 720p',
