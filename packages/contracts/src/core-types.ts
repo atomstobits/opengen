@@ -85,6 +85,9 @@ export interface OwnedAssetView {
   sha256: string | null;
   expiresAt: string | null;
   deletionPending: boolean;
+  width?: number;
+  height?: number;
+  durationSeconds?: number;
 }
 
 export type OwnedAssetMediaPrefix = 'image/' | 'video/' | 'audio/' | 'application/pdf';

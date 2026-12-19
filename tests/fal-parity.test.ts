@@ -208,7 +208,7 @@ async function createFixtureApp(options: { oauthEnabled?: boolean } = {}) {
 }
 
 describe('fal/Replicate API & MCP parity upgrades', () => {
-  it('publishes exactly 24 public OpenAPI endpoints across 6 tags and fixes GET /health proxy', async () => {
+  it('publishes exactly 25 public OpenAPI endpoints across 6 tags and fixes GET /health proxy', async () => {
     const endpoints: string[] = [];
     const tags = new Set<string>();
     for (const [path, methods] of Object.entries(spec.paths)) {
@@ -217,7 +217,7 @@ describe('fal/Replicate API & MCP parity upgrades', () => {
         for (const tag of op.tags ?? []) tags.add(tag);
       }
     }
-    expect(endpoints).toHaveLength(24);
+    expect(endpoints).toHaveLength(25);
     expect([...tags].sort()).toEqual([
       'account',
       'assets',
@@ -229,6 +229,7 @@ describe('fal/Replicate API & MCP parity upgrades', () => {
     expect(endpoints).toEqual(
       expect.arrayContaining([
         'GET /v1/models/{provider}/{model}',
+        'POST /v1/pricing/estimate/batch',
         'GET /v1/analytics',
         'GET /health',
         'POST /v1/assets',

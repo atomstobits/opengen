@@ -96,6 +96,7 @@ const mediaTypes = new Map([
   ['.jpeg', 'image/jpeg'],
   ['.webp', 'image/webp'],
   ['.mp4', 'video/mp4'],
+  ['.mov', 'video/quicktime'],
   ['.webm', 'video/webm'],
   ['.mp3', 'audio/mpeg'],
   ['.wav', 'audio/wav'],

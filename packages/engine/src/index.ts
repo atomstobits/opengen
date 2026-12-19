@@ -30,6 +30,17 @@ import { exchangeFalCdnReadToken, falDeliveryApiKey, isFalRestrictedAssetUrl } f
 export { falDeliveryApiKey } from './fal-cdn.js';
 import type { CaptureProviderOutputs } from './adapter-output.js';
 import type { downloadInput } from './input-download.js';
+import type { SocialVideoResolver } from './social-video-resolver.js';
+export {
+  SOCIAL_VIDEO_PLATFORMS,
+  SocialVideoResolutionError,
+  detectSocialVideoPlatform,
+  isSocialVideoUrl,
+  type ResolvedSocialVideo,
+  type SocialVideoPlatform,
+  type SocialVideoResolveRequest,
+  type SocialVideoResolver,
+} from './social-video-resolver.js';
 import { JobStatusStore } from './job-status.js';
 import {
   configurePoolInTransaction,
@@ -70,12 +81,14 @@ import { Pool, type PoolClient } from 'pg';
 import {
   boundedVideoInputSeconds,
   buildPricingEstimate,
+  buildPricingEstimateBatch,
   minimumBlockedHold,
   catalog as defaultCatalog,
   planGeneration as defaultPlanGeneration,
   type InputMediaHints,
 } from '@media-router/catalog';
 import {
+  MAX_PRICING_ESTIMATE_BATCH,
   defaultGenerationWebhookEvents,
   resolveCatalogRoute,
   type CancellationState,
@@ -94,6 +107,7 @@ import {
   type Job,
   type JobOutputsPurgeResult,
   type JobStatus,
+  type PricingEstimateBatchResponse,
   type PricingEstimateResponse,
   type Route,
   type RouteMetrics,
@@ -112,7 +126,11 @@ import {
   type ProviderResult,
 } from './adapters.js';
 import { createDefaultAdapters } from './providers.js';
-import { mapGenerationAssets, parseGenerationRequest } from '@media-router/contracts/generation';
+import {
+  GenerationValidationError,
+  mapGenerationAssets,
+  parseGenerationRequest,
+} from '@media-router/contracts/generation';
 import { AccountStore, type Principal } from './accounts.js';
 import {
   attributionForPrincipal,
@@ -531,6 +549,8 @@ export interface EngineOptions {
   delivery?: Pick<DeliveryOptions, 'download' | 'inspect' | 'provenance' | 'maxAttempts'>;
   /** Trusted transport injection for deterministic, unpaid input fixtures. */
   inputDownloader?: typeof downloadInput;
+  /** Optional pluggable resolver for public social-platform video webpage URLs. */
+  socialVideoResolver?: SocialVideoResolver;
   /** Trusted transport injection for deterministic, unpaid provider fixtures. */
   providerFetch?: typeof fetch;
   statusPoolSize?: number;
@@ -1105,6 +1125,7 @@ export class Engine {
               ? Number(process.env.MR_INPUT_RETENTION_MS)
               : undefined),
           download: options.inputDownloader,
+          socialVideoResolver: options.socialVideoResolver,
         })
       : undefined;
     this.vaultKey = options.vaultKey ?? process.env.MR_VAULT_KEY;
@@ -3285,6 +3306,58 @@ export class Engine {
       ...estimate,
       workspaceEligibility,
     };
+  }
+
+  /**
+   * Stateless, read-only batch dry-run cost and eligibility estimator (1–20 requests).
+   * Validates all requests upfront, computes per-item estimates, and checks aggregate
+   * managed spend against workspace available balance when authenticated.
+   */
+  async estimateGenerationBatch(
+    rawInputs: readonly GenerateInput[],
+    principal?: Principal,
+  ): Promise<PricingEstimateBatchResponse> {
+    if (
+      !Array.isArray(rawInputs) ||
+      rawInputs.length < 1 ||
+      rawInputs.length > MAX_PRICING_ESTIMATE_BATCH
+    ) {
+      throw new EngineError(
+        'invalid_batch_estimate',
+        `Batch cost estimation accepts between 1 and ${MAX_PRICING_ESTIMATE_BATCH} requests.`,
+        400,
+      );
+    }
+    const parsedInputs = rawInputs.map((raw, index) => {
+      try {
+        return parseGenerationRequest(raw);
+      } catch (error) {
+        if (error instanceof GenerationValidationError) {
+          throw new GenerationValidationError(
+            error.issues.map((issue) => ({
+              ...issue,
+              field: issue.field ? `requests[${index}].${issue.field}` : `requests[${index}]`,
+            })),
+          );
+        }
+        throw error;
+      }
+    });
+    const estimates: PricingEstimateResponse[] = [];
+    for (const item of parsedInputs) {
+      estimates.push(await this.estimateGeneration(item, principal));
+    }
+    if (!principal) {
+      return buildPricingEstimateBatch(estimates);
+    }
+    const balanceResult = await this.pool.query<{ available_micros: string | number }>(
+      'SELECT available_micros FROM mr_workspaces WHERE id=$1',
+      [principal.workspaceId],
+    );
+    const availableMicros = balanceResult.rows[0]
+      ? Number(balanceResult.rows[0].available_micros)
+      : 0;
+    return buildPricingEstimateBatch(estimates, { availableMicros });
   }
 
   async submit(options: Submission): Promise<Job> {

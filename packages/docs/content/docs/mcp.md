@@ -200,12 +200,12 @@ Every tool advertises an explicit human-readable MCP `title` alongside `annotati
 
 ### Public zero-auth discovery tools (4 — `/mcp/readonly` & `/mcp`)
 
-| Tool            | Required Auth           | Key Arguments                                                                                                               | Purpose                                                                                                                                                                       |
-| --------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `find_models`   | None on `/mcp/readonly` | `query?`, `listCollections?`, `collection?`, `modality?`, `providerId?`, `region?`, `familyId?`, `operation?`, `inputRole?` | Search exact catalog variants or list/inspect the 9 curated factual collections                                                                                               |
-| `get_model`     | None on `/mcp/readonly` | `id`, `operation?`                                                                                                          | Single-call inspection of an exact model, alias, series, or route: returns `generationProfiles`, regional routes with `privacyDisclosure`, deployments, and published pricing |
-| `estimate_cost` | None on `/mcp/readonly` | `modelId`, `operation`, `input`, `billing?`, `routeId?`, `routing?`, `maxCostMicros?`                                       | Stateless dry-run cost estimator (`estimatedCostMicros`, `recommendedMaxCostMicros`, route candidates, plus `workspaceEligibility` when authenticated)                        |
-| `search_docs`   | None on `/mcp/readonly` | `query`, `topic?`, `limit?` (`1–10`)                                                                                        | Search OpenGen documentation chunks across `quickstart`, `models`, `generation`, `pricing`, `assets`, `webhooks`, `recovery`, `analytics`, `privacy`, and `mcp-cli`           |
+| Tool            | Required Auth           | Key Arguments                                                                                                                              | Purpose                                                                                                                                                                                        |
+| --------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `find_models`   | None on `/mcp/readonly` | `query?`, `listCollections?`, `collection?`, `modality?`, `providerId?`, `region?`, `familyId?`, `operation?`, `inputRole?`                | Search exact catalog variants or list/inspect the 9 curated factual collections                                                                                                                |
+| `get_model`     | None on `/mcp/readonly` | `id`, `operation?`                                                                                                                         | Single-call inspection of an exact model, alias, series, or route: returns `generationProfiles`, regional routes with `privacyDisclosure`, deployments, and published pricing                  |
+| `estimate_cost` | None on `/mcp/readonly` | Single (`modelId`, `operation`, `input`, `billing?`, `routeId?`, `routing?`, `maxCostMicros?`) or Batch (`requests: [...]`, 1–20 requests) | Stateless dry-run single or batch cost estimator (`estimatedCostMicros`, `recommendedMaxCostMicros`, aggregate batch totals, route candidates, plus `workspaceEligibility` when authenticated) |
+| `search_docs`   | None on `/mcp/readonly` | `query`, `topic?`, `limit?` (`1–10`)                                                                                                       | Search OpenGen documentation chunks across `quickstart`, `models`, `generation`, `pricing`, `assets`, `webhooks`, `recovery`, `analytics`, `privacy`, and `mcp-cli`                            |
 
 ### Workspace read-only tools (6 — `/mcp` & `read`-authenticated `/mcp/readonly`)
 
@@ -238,10 +238,11 @@ Both `/mcp` and `/mcp/readonly` register five MCP Resources and three guided Pro
 - **Resources**:
   - `ui://opengen/job-result` (`text/html;profile=mcp-app`) — sandboxed interactive MCP App preview card attached to `generate` and `job_preview` responses (while keeping `job_get` polling headless so multi-poll runs never stack duplicate cards). Displays model/job context, auto-updates in place via `job_get` while running in compatible hosts (`serverTools`), and renders first-party signed images, videos, and audio with explicit CSP `resourceDomains`.
   - `opengen://skill` (`text/markdown`) — safe discovery, estimation, upload, submit, and recovery workflow instructions.
+  - `opengen://skills/{slug}` (`text/markdown`) — ResourceTemplate listing and serving OpenGen's core and workflow feature skills (for example `opengen://skills/reverse-video`).
   - `opengen://llms` (`text/plain`) — compact endpoint and discovery index.
   - `opengen://pricing` (`application/json`) — full single-source published route pricing table from `@media-router/catalog`.
   - `opengen://models/{provider}/{model}` (`application/json`) — resource template listing all 76 exact models with schemas, regional routes, privacy disclosures, and pricing.
-- **Prompts**: `generate-image`, `image-to-video`, and `troubleshoot-job`.
+- **Prompts**: `generate-image`, `image-to-video`, `troubleshoot-job`, and `reverse-video`.
 
 > [!TIP]
 > Not every MCP host renders interactive MCP App cards. Always surface clickable Open/Download URLs alongside `expiresAt` and the job UUID directly in chat text whenever `deliveryStatus` is `"available"` or `"partial"`.

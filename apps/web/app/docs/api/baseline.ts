@@ -41,6 +41,7 @@ const PUBLIC_DEVELOPER_OPERATIONS: readonly OperationId[] = [
   'routes.list',
   'pricing.list',
   'pricing.estimate',
+  'pricing.estimateBatch',
   'media.generate',
   'jobs.list',
   'jobs.lookup',
@@ -65,6 +66,8 @@ const OPERATION_SUMMARIES: Partial<Record<OperationId, string>> = {
   'routes.list': 'List regional serving routes with privacy and residency disclosures',
   'pricing.list': 'List source-linked published micro-USD tariffs per route',
   'pricing.estimate': 'Estimate generation cost and route eligibility without reserving credit',
+  'pricing.estimateBatch':
+    'Estimate aggregate cost and route eligibility for 1–20 generation requests without reserving credit',
   'media.generate': 'Submit a billable generation once with an Idempotency-Key',
   'jobs.list': 'List recent private generation jobs in the authenticated workspace',
   'jobs.lookup': 'Recover an admitted job by its original Idempotency-Key',
@@ -89,6 +92,7 @@ const PUBLIC_OPERATIONS = new Set<string>([
   'routes.list',
   'pricing.list',
   'pricing.estimate',
+  'pricing.estimateBatch',
 ]);
 
 const IDEMPOTENT_OPERATIONS = new Set<string>(['media.generate']);

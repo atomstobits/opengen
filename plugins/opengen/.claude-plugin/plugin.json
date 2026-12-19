@@ -1,7 +1,7 @@
 {
   "name": "opengen",
   "version": "0.1.4",
-  "description": "Exact image/video discovery, authorized generation and safe job recovery.",
+  "description": "Exact image/video/audio discovery, reverse-video planning, authorized generation and safe job recovery.",
   "license": "Apache-2.0",
   "homepage": "https://opengen.dev/docs/clients/claude-code",
   "mcpServers": {

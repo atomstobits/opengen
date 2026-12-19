@@ -23,7 +23,13 @@ import {
   type OwnedOutputAccess,
   type AssetStore,
 } from '@media-router/engine';
-import { agentEntry, agentSkill, pricingQuerySchema } from '@media-router/contracts';
+import {
+  agentEntry,
+  agentSkill,
+  featureSkillSlugs,
+  pricingQuerySchema,
+  skillBySlug,
+} from '@media-router/contracts';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import { projectCustomerLedgerEntry, type Principal } from '@media-router/engine';
@@ -31,6 +37,7 @@ import { registerAccounts, type AccountsEngine } from './accounts.js';
 import {
   catalog,
   estimateGenerationPricing,
+  estimateGenerationPricingBatch,
   modelProviders,
   modelSeries,
   generationProfiles,
@@ -46,6 +53,7 @@ import {
 import type {
   GenerateInput,
   JobOutputsPurgeResult,
+  PricingEstimateBatchResponse,
   PricingEstimateResponse,
   RouteMetrics,
   Catalog,
@@ -69,6 +77,7 @@ import { openApiDocument } from './openapi.js';
 import {
   modelGetQuerySchema,
   modelSchemaQuerySchema,
+  pricingEstimateBatchSchema,
   routesListQuerySchema,
 } from './operations.js';
 import { registerEvents } from './events.js';
@@ -102,6 +111,10 @@ export interface EngineLike extends AccountsEngine, Partial<ComparisonEngine> {
     input: GenerateInput,
     principal?: Principal,
   ): Promise<PricingEstimateResponse>;
+  estimateGenerationBatch?(
+    inputs: readonly GenerateInput[],
+    principal?: Principal,
+  ): Promise<PricingEstimateBatchResponse>;
   submit(args: {
     workspaceId: string;
     idempotencyKey: string;
@@ -528,6 +541,57 @@ export async function buildApp(options: AppOptions = {}) {
     }
     return estimateGenerationPricing(input, { executableRouteIds: [] });
   });
+  app.post('/v1/pricing/estimate/batch', async (request, reply) => {
+    const hasAuth =
+      request.headers.authorization !== undefined || Boolean(request.cookies.og_session);
+    const principal = hasAuth ? await authenticate(request, 'read') : undefined;
+    const { requests } = pricingEstimateBatchSchema.parse(request.body);
+    const parsedInputs = requests.map((entry, index) => {
+      try {
+        return parseInput(entry);
+      } catch (error) {
+        if (error instanceof GenerationValidationError) {
+          throw new GenerationValidationError(
+            error.issues.map((issue) => ({
+              ...issue,
+              field: issue.field ? `requests[${index}].${issue.field}` : `requests[${index}]`,
+            })),
+          );
+        }
+        throw error;
+      }
+    });
+    reply.header('Cache-Control', hasAuth ? 'private, no-store' : 'public, max-age=0, s-maxage=60');
+    if (options.engine?.estimateGenerationBatch) {
+      return options.engine.estimateGenerationBatch(parsedInputs, principal);
+    }
+    if (options.engine) {
+      const preflightByIndex = await Promise.all(
+        parsedInputs.map(async (input) => ({
+          input,
+          preflight: {
+            ...input,
+            input: await mapGenerationAssets(input.input, async (asset) =>
+              'assetKey' in asset && typeof asset.assetKey === 'string'
+                ? { url: `https://assets.opengen.dev/owned/${encodeURIComponent(asset.assetKey)}` }
+                : asset,
+            ),
+          },
+        })),
+      );
+      const routeIdsByRequest = new Map<GenerateInput, string[]>();
+      for (const { input, preflight } of preflightByIndex) {
+        routeIdsByRequest.set(
+          input,
+          input.billing === 'byok' ? [] : options.engine.getExecutableRouteIds(preflight),
+        );
+      }
+      return estimateGenerationPricingBatch(parsedInputs, {
+        executableRouteIdsFor: (input) => routeIdsByRequest.get(input) ?? [],
+      });
+    }
+    return estimateGenerationPricingBatch(parsedInputs, { executableRouteIds: [] });
+  });
   app.get('/v1/metrics', async () => ({
     data: options.engine
       ? await options.engine.routeMetrics()
@@ -722,17 +786,27 @@ export async function buildApp(options: AppOptions = {}) {
           '',
           '- **Compare regional pricing and privacy disclosures before generating:** inspect exact model variants, endpoint regions, inference scopes, storage residency disclosures, billing units, and dated provider sources before committing spend.',
           '- **Run exact image, video, and audio variants across providers with one canonical schema:** invoke different serving providers through one `{ modelId, operation, input }` contract with durable job IDs and safe idempotent resume.',
-          '- **Estimate request cost before spending:** run dry-run cost estimates with MCP `estimate_cost` or `POST /v1/pricing/estimate` before submitting managed credit or BYOK work.',
+          '- **Estimate request cost before spending:** run dry-run single or batch (1–20 requests) cost estimates with MCP `estimate_cost`, `POST /v1/pricing/estimate`, or `POST /v1/pricing/estimate/batch` before submitting managed credit or BYOK work.',
           '- **Manage private workspace assets and outputs:** upload, import, reuse, list, and delete workspace-private media (`POST /v1/assets`, `GET /v1/assets`, `DELETE /v1/assets?key=`, and MCP `upload_asset` / `delete_asset` / `purge_job_outputs`); all user generations stay private to the owning workspace.',
           '- **Check workspace spend and latency:** inspect workspace spend, usage, and observed latency cohorts with `GET /v1/analytics` or MCP `analytics`.',
           '',
-          `${agentEntry(publicUrl)}Docs: ${publicUrl}/docs (${publicUrl}/docs/llms.txt, ${publicUrl}/llms-full.txt). Versioning & deprecation policy: ${publicUrl}/docs/versioning (${publicUrl}/docs/versioning.md). Guides: ${publicUrl}/docs/guides/image-to-video (${publicUrl}/docs/guides/image-to-video.md). Clients: ${publicUrl}/docs/clients (${publicUrl}/docs/clients.md). Sign in: ${publicUrl}/auth/login. API keys: ${publicUrl}/app/keys. Playground: ${publicUrl}/playground. Models: ${publicUrl}/v1/models (slim summaries by default; pass ?expand=schemas for full input schemas, or inspect one variant via ${publicUrl}/v1/models/{provider}/{model}). Pricing: ${publicUrl}/v1/pricing. Estimate: ${publicUrl}/v1/pricing/estimate. Assets: ${publicUrl}/v1/assets (DELETE /v1/assets?key=). Analytics: ${publicUrl}/v1/analytics (MCP analytics). Zero-auth read-only MCP: ${publicUrl}/mcp/readonly (RFC 9728 metadata: ${publicUrl}/.well-known/oauth-protected-resource/mcp/readonly). Full MCP: ${publicUrl}/mcp. CLI: https://www.npmjs.com/package/@opengen-dev/cli. OpenAPI: ${publicUrl}/openapi.json.`,
+          `${agentEntry(publicUrl)}Docs: ${publicUrl}/docs (${publicUrl}/docs/llms.txt, ${publicUrl}/llms-full.txt). Workflow skills: ${featureSkillSlugs.map((slug) => `${publicUrl}/skills/${slug}/SKILL.md`).join(', ')}. Versioning & deprecation policy: ${publicUrl}/docs/versioning (${publicUrl}/docs/versioning.md). Guides: ${publicUrl}/docs/guides/image-to-video (${publicUrl}/docs/guides/image-to-video.md). Clients: ${publicUrl}/docs/clients (${publicUrl}/docs/clients.md). Sign in: ${publicUrl}/auth/login. API keys: ${publicUrl}/app/keys. Playground: ${publicUrl}/playground. Models: ${publicUrl}/v1/models (slim summaries by default; pass ?expand=schemas for full input schemas, or inspect one variant via ${publicUrl}/v1/models/{provider}/{model}). Pricing: ${publicUrl}/v1/pricing. Estimate: ${publicUrl}/v1/pricing/estimate (batch: ${publicUrl}/v1/pricing/estimate/batch). Assets: ${publicUrl}/v1/assets (DELETE /v1/assets?key=). Analytics: ${publicUrl}/v1/analytics (MCP analytics). Zero-auth read-only MCP: ${publicUrl}/mcp/readonly (RFC 9728 metadata: ${publicUrl}/.well-known/oauth-protected-resource/mcp/readonly). Full MCP: ${publicUrl}/mcp. CLI: https://www.npmjs.com/package/@opengen-dev/cli. OpenAPI: ${publicUrl}/openapi.json.`,
         ].join('\n'),
       ),
   );
   app.get('/skill.md', async (_request, reply) =>
     reply.type('text/markdown').send(agentSkill(publicUrl)),
   );
+  app.get<{ Params: { slug: string } }>('/skills/:slug/SKILL.md', async (request, reply) => {
+    const text = skillBySlug(request.params.slug, publicUrl);
+    if (text === null) {
+      return reply
+        .code(404)
+        .header('Cache-Control', 'no-store')
+        .send({ error: { code: 'not_found', message: 'Skill not found.' } });
+    }
+    return reply.type('text/markdown; charset=utf-8').send(text);
+  });
   app.get('/v1/ledger', async (request) => {
     const principal = await authenticate(request);
     const engine = requireEngine();

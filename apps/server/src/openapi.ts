@@ -35,6 +35,7 @@ export const publicDeveloperOperationIds = new Set<string>([
   'routes.list',
   'pricing.list',
   'pricing.estimate',
+  'pricing.estimateBatch',
   'media.generate',
   'jobs.list',
   'jobs.lookup',
@@ -60,7 +61,8 @@ function publicDeveloperTag(id: string): string {
     id === 'routes.list'
   )
     return 'models';
-  if (id === 'pricing.list' || id === 'pricing.estimate') return 'pricing';
+  if (id === 'pricing.list' || id === 'pricing.estimate' || id === 'pricing.estimateBatch')
+    return 'pricing';
   if (id === 'media.generate' || id.startsWith('jobs.')) return 'generations';
   if (id.startsWith('assets.')) return 'assets';
   if (id === 'balance.get' || id === 'analytics.get') return 'account';
@@ -89,6 +91,8 @@ const operationSummaries: Record<string, string> = {
   'routes.list': 'List documented regional routes',
   'pricing.list': 'List published route pricing',
   'pricing.estimate': 'Estimate request cost and route eligibility without spending',
+  'pricing.estimateBatch':
+    'Estimate aggregate cost and route eligibility for 1–20 requests without spending',
   'media.generate': 'Submit one generation',
   'comparisons.list': 'List recent private admitted comparisons',
   'comparisons.create': 'Submit a private two-model image comparison',
@@ -603,6 +607,7 @@ function responseSchema(id: string): Schema {
   if (id === 'models.get') return ref('ModelDetail');
   if (id === 'pricing.list') return envelope(ref('RoutePricing'));
   if (id === 'pricing.estimate') return ref('PricingEstimate');
+  if (id === 'pricing.estimateBatch') return ref('PricingEstimateBatch');
   if (id === 'comparisons.list')
     return object({ data: { ...array(ref('ComparisonSummary')), maxItems: 20 } });
   if (['comparisons.create', 'comparisons.lookup', 'comparisons.get'].includes(id))
@@ -975,21 +980,26 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
                     description:
                       'Stateless, side-effect-free dry-run cost estimator backed strictly by the canonical catalog and route planner. Validates the exact generation request, computes per-route estimatedCostMicros and recommendedMaxCostMicros without reserving credits or creating a quoteId, and includes workspaceEligibility when authenticated.',
                   }
-                : id === 'assets.create'
+                : id === 'pricing.estimateBatch'
                   ? {
-                      description: `Unified private asset upload endpoint (requires generate scope). Send multipart/form-data with a single "file" part (<= ${DIRECT_ASSET_UPLOAD_LIMIT_BYTES} bytes / 4 MiB) or JSON { source: "base64", mediaType, dataBase64 } (<= 3 MiB decoded) for single-step ready upload; JSON { source: "url", url, type } with Idempotency-Key for bounded public HTTPS import; JSON { source: "job_output", sourceJobId, outputIndex } with Idempotency-Key for owned output reuse; or JSON { mediaType, size } for a presigned single-PUT upload plan up to 100 MiB (finalized via POST /v1/assets/complete).`,
+                      description:
+                        'Stateless, side-effect-free batch dry-run cost estimator for 1–20 generation requests (for example multi-shot video plans). Validates every request upfront, reuses single-request route planning, keeps unknown totals null (never zero), and checks aggregate managed spend against workspace balance when authenticated.',
                     }
-                  : id === 'assets.delete'
+                  : id === 'assets.create'
                     ? {
-                        description:
-                          'Tombstone and delete a workspace-owned asset (requires generate scope). Pass the asset key via ?key=<assetKey> query parameter or JSON body { "key": "<assetKey>" }; returns 400 if both are missing or if both are supplied with conflicting values.',
+                        description: `Unified private asset upload endpoint (requires generate scope). Send multipart/form-data with a single "file" part (<= ${DIRECT_ASSET_UPLOAD_LIMIT_BYTES} bytes / 4 MiB) or JSON { source: "base64", mediaType, dataBase64 } (<= 3 MiB decoded) for single-step ready upload; JSON { source: "url", url, type } with Idempotency-Key for bounded public HTTPS import; JSON { source: "job_output", sourceJobId, outputIndex } with Idempotency-Key for owned output reuse; or JSON { mediaType, size } for a presigned single-PUT upload plan up to 100 MiB (finalized via POST /v1/assets/complete).`,
                       }
-                    : id === 'analytics.get'
+                    : id === 'assets.delete'
                       ? {
                           description:
-                            'Bounded private workspace usage, spend (settledMicros, heldMicros, byKey, byTag), and per-model/route reliability and latency cohorts (p50Ms, p95Ms) over a date window of at most 31 days. Requires read scope.',
+                            'Tombstone and delete a workspace-owned asset (requires generate scope). Pass the asset key via ?key=<assetKey> query parameter or JSON body { "key": "<assetKey>" }; returns 400 if both are missing or if both are supplied with conflicting values.',
                         }
-                      : {}),
+                      : id === 'analytics.get'
+                        ? {
+                            description:
+                              'Bounded private workspace usage, spend (settledMicros, heldMicros, byKey, byTag), and per-model/route reliability and latency cohorts (p50Ms, p95Ms) over a date window of at most 31 days. Requires read scope.',
+                          }
+                        : {}),
       security: publicOperationIds.has(id)
         ? []
         : operatorOnly
@@ -1696,6 +1706,41 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
             'candidates',
           ],
         ),
+        PricingEstimateBatch: object(
+          {
+            estimateOnly: { const: true },
+            currency: { const: 'USD' },
+            count: { ...integer, minimum: 1, maximum: 20 },
+            estimates: array(ref('PricingEstimate')),
+            totalEstimatedCostMicros: nullableMoney,
+            totalLowestEstimatedCostMicros: nullableMoney,
+            totalRecommendedMaxCostMicros: nullableMoney,
+            knownEstimatedCostMicros: money,
+            knownRecommendedMaxCostMicros: money,
+            unknownEstimateCount: { ...integer, minimum: 0 },
+            unknownRecommendedMaxCount: { ...integer, minimum: 0 },
+            workspaceEligibility: object({
+              sufficientBalance: { type: ['boolean', 'null'] },
+              hasActiveBillingHold: { type: 'boolean' },
+              allPolicyAllowed: { type: 'boolean' },
+              allExecutable: { type: 'boolean' },
+              blockers: array(string),
+            }),
+          },
+          [
+            'estimateOnly',
+            'currency',
+            'count',
+            'estimates',
+            'totalEstimatedCostMicros',
+            'totalLowestEstimatedCostMicros',
+            'totalRecommendedMaxCostMicros',
+            'knownEstimatedCostMicros',
+            'knownRecommendedMaxCostMicros',
+            'unknownEstimateCount',
+            'unknownRecommendedMaxCount',
+          ],
+        ),
         ...mergeExtensionOpenApiSchemas(extensions),
         RouteAlias: {
           ...object(
@@ -1842,17 +1887,39 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
           ),
           additionalProperties: false,
         },
-        OwnedAsset: object({
-          assetKey: string,
-          state: {
-            enum: ['prepared', 'uploading', 'processing', 'ready', 'failed', 'expired', 'deleted'],
+        OwnedAsset: object(
+          {
+            assetKey: string,
+            state: {
+              enum: [
+                'prepared',
+                'uploading',
+                'processing',
+                'ready',
+                'failed',
+                'expired',
+                'deleted',
+              ],
+            },
+            mediaType: { type: ['string', 'null'] },
+            byteLength: nullableMoney,
+            sha256: { type: ['string', 'null'] },
+            expiresAt: { type: ['string', 'null'], format: 'date-time' },
+            deletionPending: { type: 'boolean' },
+            width: { type: 'integer', minimum: 1 },
+            height: { type: 'integer', minimum: 1 },
+            durationSeconds: { type: 'number', exclusiveMinimum: 0 },
           },
-          mediaType: { type: ['string', 'null'] },
-          byteLength: nullableMoney,
-          sha256: { type: ['string', 'null'] },
-          expiresAt: { type: ['string', 'null'], format: 'date-time' },
-          deletionPending: { type: 'boolean' },
-        }),
+          [
+            'assetKey',
+            'state',
+            'mediaType',
+            'byteLength',
+            'sha256',
+            'expiresAt',
+            'deletionPending',
+          ],
+        ),
         OwnedAssetListPage: object({
           items: array(ref('OwnedAsset')),
           nextCursor: { type: ['string', 'null'] },

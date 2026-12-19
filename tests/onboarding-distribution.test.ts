@@ -9,9 +9,10 @@ import { createHash } from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { onboardingOutputs } from '../scripts/build-onboarding.mjs';
 import { packageOnboarding } from '../scripts/package-onboarding.mjs';
-import { agentSkill, agentEntry } from '@media-router/contracts';
+import { agentSkill, agentEntry, skillBySlug } from '@media-router/contracts';
 import { getGuideBySlug, renderDocPageMarkdown } from '@media-router/docs';
 import { GET as webSkill } from '../apps/web/app/skill.md/route';
+import { GET as webFeatureSkill } from '../apps/web/app/skills/[slug]/SKILL.md/route';
 import { GET as webLlms } from '../apps/web/app/llms.txt/route';
 import { proxy as webProxy } from '../apps/web/proxy';
 import { siteOrigin } from '../apps/web/app/seo';
@@ -61,6 +62,18 @@ describe('private checkout-free onboarding release', () => {
       const skill = await app.inject('/skill.md');
       expect(skill.body).toBe(agentSkill(origin));
       expect(skill.body.startsWith('---\nname: opengen\ndescription: ')).toBe(true);
+      const reverseSkill = await app.inject('/skills/reverse-video/SKILL.md');
+      expect(reverseSkill.statusCode).toBe(200);
+      expect(reverseSkill.body).toBe(skillBySlug('reverse-video', origin));
+      expect(reverseSkill.body.startsWith('---\nname: reverse-video\ndescription: ')).toBe(true);
+      const unknownSkill = await app.inject('/skills/unknown-skill/SKILL.md');
+      expect(unknownSkill.statusCode).toBe(404);
+      const webReverse = await webFeatureSkill(
+        new Request(`${siteOrigin()}/skills/reverse-video/SKILL.md`),
+        { params: Promise.resolve({ slug: 'reverse-video' }) },
+      );
+      expect(webReverse.status).toBe(200);
+      expect(await webReverse.text()).toBe(skillBySlug('reverse-video', siteOrigin()));
       const entry = await app.inject('/llms.txt');
       expect(entry.body).toContain(`${origin}/skill.md`);
       expect(entry.body).toContain('## When to use OpenGen');
@@ -122,6 +135,9 @@ describe('private checkout-free onboarding release', () => {
     expect(await readFile(join(installed.skillDirectory, 'SKILL.md'), 'utf8')).toBe(
       agentSkill('https://opengen.dev'),
     );
+    expect(
+      await readFile(join(installed.pluginDirectory, 'skills/reverse-video/SKILL.md'), 'utf8'),
+    ).toBe(skillBySlug('reverse-video', 'https://opengen.dev'));
     const plugin = JSON.parse(
       await readFile(join(installed.pluginDirectory, '.claude-plugin/plugin.json'), 'utf8'),
     );

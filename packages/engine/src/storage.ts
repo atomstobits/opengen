@@ -78,7 +78,7 @@ const googleStorageEndpoint = 'https://storage.googleapis.com';
 const googleCreateOnlyHeader = 'x-goog-if-generation-match';
 const googleSha256Header = 'x-goog-meta-sha256';
 const inputKeyPattern =
-  /^inputs\/[a-zA-Z0-9_-]+\/[a-f0-9-]+\.(png|jpg|webp|mp4|webm|mp3|wav|ogg|flac|m4a|weba|pdf|bin)$/;
+  /^inputs\/[a-zA-Z0-9_-]+\/[a-f0-9-]+\.(png|jpg|webp|mp4|mov|webm|mp3|wav|ogg|flac|m4a|weba|pdf|bin)$/;
 const outputKeyPattern =
   /^outputs\/[a-zA-Z0-9_-]+\/[a-f0-9-]+\.(png|jpg|webp|mp4|webm|mp3|wav|ogg|flac|m4a|weba)$/;
 function bad(message: string) {

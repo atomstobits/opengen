@@ -200,7 +200,7 @@ export function renderDocsLlmsIndex(origin: string, pages: readonly DocPage[] = 
     '',
     `- [Docs Hub](${cleanOrigin}/docs.md): Entry point for quickstart, core concepts, operation guides, and API reference.`,
     `- [Full Documentation Bundle](${cleanOrigin}/llms-full.txt): Concatenated Markdown corpus of all documentation and operation guides.`,
-    `- [Interactive API Reference](${cleanOrigin}/docs/api.md): 24 public REST endpoints across 6 tags, backed by [\`/openapi.json\`](${cleanOrigin}/openapi.json).`,
+    `- [Interactive API Reference](${cleanOrigin}/docs/api.md): 25 public REST endpoints across 6 tags, backed by [\`/openapi.json\`](${cleanOrigin}/openapi.json).`,
     `- [Agent & MCP Client Setup](${cleanOrigin}/docs/clients.md): Setup guides and live verification boundaries for hosted and local MCP/CLI clients.`,
   ];
 

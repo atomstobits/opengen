@@ -22,7 +22,12 @@ import {
   inspectInputVideoDimensions,
   inspectInputVideoDurationSeconds,
 } from './input-media.js';
-import { downloadInput } from './input-download.js';
+import { downloadInput, MAX_INPUT_REDIRECTS } from './input-download.js';
+import {
+  detectSocialVideoPlatform,
+  SocialVideoResolutionError,
+  type SocialVideoResolver,
+} from './social-video-resolver.js';
 import { originalOutputSlot, projectOutputEvidence } from './output-evidence.js';
 
 export const DIRECT_UPLOAD_MAX_BYTES = 4 * 1024 * 1024;
@@ -173,6 +178,8 @@ export class OwnedAssetService {
     readonly storage: AssetStore,
     private readonly options: {
       download?: typeof downloadInput;
+      /** Optional resolver for public social-platform video webpage URLs. */
+      socialVideoResolver?: SocialVideoResolver;
       /** No hosted retention promise is implied when unset. */
       retainedInputMs?: number;
     } = {},
@@ -672,7 +679,15 @@ export class OwnedAssetService {
         input: { references: [{ type, asset: { url } }] },
       },
     });
-    return this.requireReady(workspaceId, prepared.manifest[0]!.assetKey, type);
+    const entry = prepared.manifest[0]!;
+    const ready = await this.requireReady(workspaceId, entry.assetKey, type);
+    return {
+      ...ready,
+      ...(entry.durationSeconds !== undefined ? { durationSeconds: entry.durationSeconds } : {}),
+      ...(entry.width !== undefined && entry.height !== undefined
+        ? { width: entry.width, height: entry.height }
+        : {}),
+    };
   }
   /** Existing accepted uses may resolve tombstoned/expired bytes until their pin is released. */
   async signForJob(workspaceId: string, jobId: string, assetKey: string) {
@@ -1158,7 +1173,27 @@ export class OwnedAssetService {
                     'import_already_claimed',
                     'The input import is already claimed.',
                   );
-                const source = await (this.options.download ?? downloadInput)(asset.url);
+                let downloadUrl = asset.url;
+                const socialPlatform =
+                  type === 'video' ? detectSocialVideoPlatform(asset.url) : null;
+                if (socialPlatform) {
+                  if (!this.options.socialVideoResolver) {
+                    throw new AssetError(
+                      'social_url_resolver_not_configured',
+                      `Social webpage video URLs (${socialPlatform}) require a configured social video resolver on this gateway. Supply a direct HTTPS MP4/WebM/MOV URL or upload the video file instead.`,
+                      422,
+                    );
+                  }
+                  const resolved = await this.options.socialVideoResolver.resolve({
+                    url: asset.url,
+                    platform: socialPlatform,
+                    workspaceId,
+                  });
+                  downloadUrl = resolved.mediaUrl;
+                }
+                const source = this.options.download
+                  ? await this.options.download(downloadUrl)
+                  : await downloadInput(downloadUrl, { maxRedirects: MAX_INPUT_REDIRECTS });
                 if (!matchesRole(source.mediaType, type))
                   throw new AssetError(
                     'invalid_reference_type',
@@ -1286,11 +1321,18 @@ export class OwnedAssetService {
         );
       if (
         error instanceof AssetError &&
-        ['invalid_reference_type', 'asset_not_ready', 'asset_not_found', 'invalid_asset'].includes(
-          error.code,
-        )
+        [
+          'invalid_reference_type',
+          'asset_not_ready',
+          'asset_not_found',
+          'invalid_asset',
+          'social_url_resolver_not_configured',
+        ].includes(error.code)
       )
         throw error;
+      if (error instanceof SocialVideoResolutionError) {
+        throw new AssetError(error.code, error.message, error.statusCode);
+      }
       throw new AssetError(
         'input_preparation_failed',
         'Input preparation failed. No generation was admitted.',

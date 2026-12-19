@@ -9,6 +9,7 @@ export const operationTargets = {
   'routes.list': { method: 'GET', path: '/v1/routes' },
   'pricing.list': { method: 'GET', path: '/v1/pricing' },
   'pricing.estimate': { method: 'POST', path: '/v1/pricing/estimate' },
+  'pricing.estimateBatch': { method: 'POST', path: '/v1/pricing/estimate/batch' },
   'metrics.list': { method: 'GET', path: '/v1/metrics' },
   'media.generate': { method: 'POST', path: '/v1/generations' },
   'assets.create': { method: 'POST', path: '/v1/assets' },

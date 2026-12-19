@@ -266,9 +266,9 @@ describe('Sitewide .md twins and Accept: text/markdown negotiation', () => {
       expect(htmlRes.headers.get('vary')).toContain('Accept');
     }
 
-    // All 24 OpenAPI endpoints appear in /docs/api.md.
+    // All 25 OpenAPI endpoints appear in /docs/api.md.
     const apiMd = renderApiReferenceMarkdown('https://opengen.dev');
-    expect(apiMd).toContain('24 Public Developer REST API endpoints across 6 tags');
+    expect(apiMd).toContain('25 Public Developer REST API endpoints across 6 tags');
   });
 
   it('serves provider and series .md twins, passes native .md routes through, and 404s retired/unknown paths', async () => {

@@ -6,6 +6,7 @@ export const apiTools: Readonly<Record<string, string>> = {
   'collections.get': 'find_models',
   'collections.list': 'find_models',
   'pricing.estimate': 'estimate_cost',
+  'pricing.estimateBatch': 'estimate_cost',
   'media.generate': 'generate',
   'jobs.list': 'jobs_list',
   'jobs.lookup': 'job_get',

@@ -14,7 +14,7 @@ import styles from './page.module.css';
 export const metadata = pageMetadata({
   title: 'OpenGen API, MCP & Self-Hosting Documentation',
   description:
-    'Inspect exact image, video, and audio models, browse 24 REST endpoints, connect MCP agents or CLI, and run durable generation jobs.',
+    'Inspect exact image, video, and audio models, browse 25 REST endpoints, connect MCP agents or CLI, and run durable generation jobs.',
   path: '/docs',
   markdownPath: '/docs.md',
 });
@@ -139,7 +139,7 @@ export default function DocsPage() {
                 <a href="/docs/api" className={styles.topicCard}>
                   <div className={styles.topicTop}>
                     <h3>Interactive OpenAPI 3.1 Reference</h3>
-                    <span className={styles.topicBadge}>24 endpoints</span>
+                    <span className={styles.topicBadge}>25 endpoints</span>
                   </div>
                   <p>
                     Search, filter by HTTP method or tag group, inspect schemas, and copy cURL,

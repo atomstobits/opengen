@@ -24,6 +24,7 @@ import type {
   OwnedAssetListPage,
   OwnedAssetListQuery,
   OwnedAssetView,
+  PricingEstimateBatchResponse,
   PricingEstimateResponse,
   PricingQuery,
   PrivacyEvidence,
@@ -55,6 +56,7 @@ export type {
   OwnedAssetListPage,
   OwnedAssetListQuery,
   OwnedAssetView,
+  PricingEstimateBatchResponse,
   PricingEstimateResponse,
   PricingQuery,
   PrivacyEvidence,
@@ -236,6 +238,7 @@ export interface OperationInputs {
   'routes.list': { modelId?: string; operation?: Operation };
   'pricing.list': PricingQuery;
   'pricing.estimate': GenerateInput;
+  'pricing.estimateBatch': { requests: GenerateInput[] };
   'metrics.list': Empty;
   'assets.create':
     | { source?: 'presign'; mediaType: string; size: number }
@@ -301,6 +304,7 @@ export interface OperationOutputs extends Record<RegisteredOperation, unknown> {
   'routes.list': { data: Route[] };
   'pricing.list': { data: RoutePricing[] };
   'pricing.estimate': PricingEstimateResponse;
+  'pricing.estimateBatch': PricingEstimateBatchResponse;
   'metrics.list': { data: RouteMetrics[] };
   'assets.create': PreparedUpload | OwnedAssetView;
   'assets.get': OwnedAssetView | OwnedAssetListPage;
@@ -700,6 +704,9 @@ export class OpenGen {
   }
   estimatePricing(input: GenerateInput, options?: RequestOptions) {
     return this.call('pricing.estimate', input, options);
+  }
+  estimatePricingBatch(requests: GenerateInput[], options?: RequestOptions) {
+    return this.call('pricing.estimateBatch', { requests }, options);
   }
   call<K extends RegisteredOperation, I extends OperationInputs[K] = OperationInputs[K]>(
     operationId: K,

@@ -12,6 +12,8 @@ import {
   mcpAcceptsEventStream,
   mcpAcceptsJson,
   normalizeMcpAcceptHeader,
+  skillBySlug,
+  skillCatalog,
   type GenerateInput,
   type GenerationIssue,
   type Job,
@@ -241,6 +243,7 @@ const supportedAssetMediaTypes = [
   'image/jpeg',
   'image/webp',
   'video/mp4',
+  'video/quicktime',
   'video/webm',
   'audio/mpeg',
   'audio/wav',
@@ -906,6 +909,48 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         }),
       );
       server.registerResource(
+        'OpenGen workflow skills',
+        new ResourceTemplate('opengen://skills/{slug}', {
+          list: async () => ({
+            resources: skillCatalog.map((item) => ({
+              uri: `opengen://skills/${item.slug}`,
+              name: item.name,
+              description: item.description,
+              mimeType: 'text/markdown',
+            })),
+          }),
+        }),
+        {
+          mimeType: 'text/markdown',
+          description:
+            'Installable OpenGen core and workflow feature skills (for example opengen://skills/reverse-video).',
+        },
+        async (uri, variables) => {
+          const slug = String(variables.slug ?? '');
+          const text = skillBySlug(slug, publicOrigin);
+          if (text === null) {
+            return {
+              contents: [
+                {
+                  uri: uri.href,
+                  mimeType: 'application/json',
+                  text: JSON.stringify({ error: 'not_found', slug }),
+                },
+              ],
+            };
+          }
+          return {
+            contents: [
+              {
+                uri: uri.href,
+                mimeType: 'text/markdown',
+                text,
+              },
+            ],
+          };
+        },
+      );
+      server.registerResource(
         'OpenGen LLM index',
         'opengen://llms',
         {
@@ -1071,6 +1116,52 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                   `2. If still running or delivery is pending, call job_get(id="${jobId}", waitMs=15000).\n` +
                   `3. If blocked on balance or authorization, call balance and report exact recovery steps.\n` +
                   `4. Never submit a replacement generation for an unknown or pending job.`,
+              },
+            },
+          ],
+        }),
+      );
+      server.registerPrompt(
+        'reverse-video',
+        {
+          title: 'Reverse-engineer and recreate a video',
+          description:
+            'Ingest a reference video URL or upload, break it down into a shot-by-shot OpenGen generation plan, run a batch cost estimate, and generate with explicit spend approval.',
+          argsSchema: {
+            videoUrl: z
+              .string()
+              .optional()
+              .describe(
+                'Public HTTPS video URL or supported social video URL to import via upload_asset.',
+              ),
+            mode: z
+              .enum(['replicate', 'remix'])
+              .optional()
+              .describe('Whether to replicate closely ("replicate") or re-theme ("remix").'),
+            theme: z
+              .string()
+              .optional()
+              .describe('Optional new theme, product, or script adaptation when mode="remix".'),
+            budgetUsd: z
+              .string()
+              .optional()
+              .describe('Optional maximum USD budget ceiling specified by the user.'),
+          },
+        },
+        async ({ videoUrl, mode, theme, budgetUsd }) => ({
+          messages: [
+            {
+              role: 'user',
+              content: {
+                type: 'text',
+                text:
+                  `Follow the OpenGen reverse-video workflow (read resource opengen://skills/reverse-video if needed).\n` +
+                  `Mode: ${mode ?? 'replicate'}${theme ? ` | Theme: ${JSON.stringify(theme)}` : ''}${budgetUsd ? ` | Target budget ceiling: $${budgetUsd}` : ''}\n` +
+                  `${videoUrl ? `Source video URL: ${videoUrl} — import privately via upload_asset(source="url", url=..., type="video", idempotencyKey=...). If the gateway reports social_url_resolver_not_configured, ask me for a direct HTTPS MP4/WebM/MOV URL or uploaded video file.\n` : 'Ask me for the reference video URL (direct HTTPS MP4/WebM/MOV or supported social URL) or a video attachment via upload_attachment.\n'}` +
+                  `1. Confirm rights/likeness permissions and scope before spending.\n` +
+                  `2. Break down the video shot by shot (canvas/fps, cuts, footage vs motion graphics, script/audio) and map each planned image, video, and audio job to exact OpenGen models via find_models and get_model.\n` +
+                  `3. Call balance and estimate_cost in batch mode ({ requests: [...] }) to show itemized routes, totalEstimatedCostMicros, and totalRecommendedMaxCostMicros. Wait for my explicit spend approval.\n` +
+                  `4. Execute staged jobs tagged under one metadata.project with persisted idempotencyKeys and maxCostMicros (clean plates -> pilot shot -> remaining shots), follow via headless job_get, and report clickable Open/Download output links plus settled spend.`,
               },
             },
           ],
@@ -1505,14 +1596,24 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         {
           ...readOnlyTool('Estimate Generation Cost'),
           description:
-            'Stateless dry-run cost and route-eligibility estimator. Validates the exact generation request and computes per-route estimatedCostMicros, recommendedMaxCostMicros, and workspaceEligibility without reserving credits, creating a quoteId, or calling upstream providers. Read-only.',
+            'Stateless dry-run cost and route-eligibility estimator for either a single generation request ({ modelId, operation, input, ... }) or a batch of 1–20 requests ({ requests: [...] }, ideal for multi-shot video plans). Computes per-route estimatedCostMicros, recommendedMaxCostMicros, aggregate batch totals (keeping unknown totals null), and workspaceEligibility without reserving credits, creating a quoteId, or calling upstream providers. Read-only.',
           inputSchema: {
-            modelId: z.string().min(1).max(160).describe('Exact model ID.'),
-            operation: generationSchema.shape.operation.describe('Exact generation operation.'),
+            modelId: z
+              .string()
+              .min(1)
+              .max(160)
+              .optional()
+              .describe('Exact model ID (single-request mode; omit when passing requests[]).'),
+            operation: generationSchema.shape.operation
+              .optional()
+              .describe(
+                'Exact generation operation (single-request mode; omit when passing requests[]).',
+              ),
             input: z
               .looseObject({})
+              .optional()
               .describe(
-                'Canonical generation input object ({ prompt, resolution, duration, aspectRatio, count, quality, ... }).',
+                'Canonical generation input object ({ prompt, resolution, duration, aspectRatio, count, quality, ... }; single-request mode).',
               ),
             billing: z.enum(['managed', 'byok']).optional().describe('Billing mode.'),
             routeId: z.string().min(1).max(200).optional().describe('Optional pinned route ID.'),
@@ -1528,9 +1629,45 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               .nonnegative()
               .optional()
               .describe('Optional spend ceiling in integer micro-USD.'),
+            requests: z
+              .array(z.looseObject({}))
+              .min(1)
+              .max(20)
+              .optional()
+              .describe(
+                'Batch mode: array of 1–20 canonical generation request objects ({ modelId, operation, input, billing?, routeId?, routing?, maxCostMicros? }). Mutually exclusive with top-level modelId/operation/input.',
+              ),
           },
         },
-        async (args) => executeOperation('pricing.estimate', args, undefined, true),
+        async (args) => {
+          if (args.requests !== undefined) {
+            if (
+              args.modelId !== undefined ||
+              args.operation !== undefined ||
+              args.input !== undefined ||
+              args.billing !== undefined ||
+              args.routeId !== undefined ||
+              args.routing !== undefined ||
+              args.maxCostMicros !== undefined
+            ) {
+              return invalidArgsError(
+                'Pass either requests[] (batch mode) or top-level single-request fields (modelId, operation, input), not both.',
+              );
+            }
+            return executeOperation(
+              'pricing.estimateBatch',
+              { requests: args.requests },
+              undefined,
+              true,
+            );
+          }
+          if (!args.modelId || !args.operation || !args.input) {
+            return invalidArgsError(
+              'Single-request estimate_cost requires modelId, operation, and input (or pass requests[] for batch mode).',
+            );
+          }
+          return executeOperation('pricing.estimate', args, undefined, true);
+        },
       );
 
       server.registerTool(

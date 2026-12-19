@@ -68,7 +68,8 @@ function applyFallbackRateLimitHeaders(
   if (!isRateLimitAnnotatedEdgePath(pathname) || request.method === 'OPTIONS') return false;
   const hasAuthOrCookie = request.headers.has('authorization') || request.headers.has('cookie');
   const policy =
-    pathname === '/v1/pricing/estimate' && request.method === 'POST'
+    (pathname === '/v1/pricing/estimate' || pathname === '/v1/pricing/estimate/batch') &&
+    request.method === 'POST'
       ? { name: 'public-estimate', quota: 120, windowSeconds: 60 }
       : ['GET', 'HEAD'].includes(request.method)
         ? hasAuthOrCookie

@@ -146,7 +146,7 @@ export function buildDocsSearchIndex(): DocsSearchItem[] {
       path: '/docs/api',
       section: 'Reference',
       summary:
-        'Browse all 24 public REST API endpoints across 6 groups with schemas, parameters, and cURL, TypeScript, and Python examples.',
+        'Browse all 25 public REST API endpoints across 6 groups with schemas, parameters, and cURL, TypeScript, and Python examples.',
       keywords: ['openapi', 'swagger', 'rest', 'api', 'endpoints', 'reference', 'http'],
     },
     {

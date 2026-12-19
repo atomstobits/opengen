@@ -3,6 +3,7 @@ import {
   catalog,
   CatalogError,
   estimateGenerationPricing,
+  estimateGenerationPricingBatch,
   generationProfiles,
   catalogSearchQuerySchema,
   modelProviders,
@@ -279,7 +280,10 @@ export async function nativeGateway(request: Request): Promise<Response> {
       { status: 405, headers: { Allow: methods.join(', ') } },
     );
   if (!process.env.MEDIA_ROUTER_API_URL) {
-    if (request.method === 'POST' && url.pathname === '/v1/pricing/estimate') {
+    if (
+      request.method === 'POST' &&
+      (url.pathname === '/v1/pricing/estimate' || url.pathname === '/v1/pricing/estimate/batch')
+    ) {
       if (request.headers.has('authorization') || hasSessionCookie(request.headers.get('cookie'))) {
         return Response.json(
           {
@@ -293,6 +297,34 @@ export async function nativeGateway(request: Request): Promise<Response> {
       }
       try {
         const parsedBody = await request.json();
+        if (url.pathname === '/v1/pricing/estimate/batch') {
+          if (
+            !parsedBody ||
+            typeof parsedBody !== 'object' ||
+            Array.isArray(parsedBody) ||
+            !Array.isArray((parsedBody as { requests?: unknown }).requests) ||
+            Object.keys(parsedBody as Record<string, unknown>).some((key) => key !== 'requests')
+          ) {
+            return publicJson(
+              {
+                error: {
+                  code: 'invalid_input',
+                  message: 'Batch estimate body must be { "requests": [...] } with 1–20 items.',
+                },
+              },
+              'POST',
+              400,
+            );
+          }
+          return publicJson(
+            estimateGenerationPricingBatch(
+              (parsedBody as { requests: Parameters<typeof estimateGenerationPricingBatch>[0] })
+                .requests,
+              { executableRouteIds: [] },
+            ),
+            'POST',
+          );
+        }
         const input = parseGenerationRequest(parsedBody);
         return publicJson(estimateGenerationPricing(input, { executableRouteIds: [] }), 'POST');
       } catch (error) {

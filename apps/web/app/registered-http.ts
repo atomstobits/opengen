@@ -62,7 +62,8 @@ export const PUBLIC_CDN_CACHE_CONTROL = 'public, max-age=60, s-maxage=300';
 export function publicCorsAllowMethods(pathname: string): string | null {
   if (pathname === '/mcp' || pathname === '/mcp/readonly') return 'POST, OPTIONS';
   if (pathname === '/openapi.json' || pathname === '/health') return 'GET, HEAD, OPTIONS';
-  if (pathname === '/v1/pricing/estimate') return 'POST, OPTIONS';
+  if (pathname === '/v1/pricing/estimate' || pathname === '/v1/pricing/estimate/batch')
+    return 'POST, OPTIONS';
   const segments = pathSegments(pathname);
   if (!segments || segments[0] !== 'v1') return null;
   if (
