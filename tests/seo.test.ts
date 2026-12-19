@@ -38,9 +38,9 @@ import {
   sitemapPaths,
 } from '../apps/web/app/seo';
 import { webEdition } from '@opengen/web-edition';
-import sitemap from '../apps/web/app/sitemap';
+import sitemap, { dynamic as sitemapDynamic } from '../apps/web/app/sitemap';
 import robots from '../apps/web/app/robots';
-import { GET as llms } from '../apps/web/app/llms.txt/route';
+import { GET as llms, dynamic as llmsDynamic } from '../apps/web/app/llms.txt/route';
 import { buildDocPageJsonLd } from '../apps/web/app/docs/docs-jsonld';
 import { groupRoutesByProvider } from '../apps/web/app/provider-order';
 import { DOC_PAGES, getGuideBySlug } from '@media-router/docs';
@@ -562,11 +562,13 @@ describe('crawler discovery', () => {
     expect(
       paths.every((path) => !path.includes('?') && !path.includes('#') && !path.startsWith('/api')),
     ).toBe(true);
+    expect(sitemapDynamic).toBe('force-dynamic');
     expect(sitemap().every((item) => item.url.startsWith('https://opengen.dev/'))).toBe(true);
     expect(paths).not.toContain('/playground');
   });
 
   it('serves a public AI-readable index with canonical sources and no credentials', async () => {
+    expect(llmsDynamic).toBe('force-dynamic');
     const response = llms();
     const text = await response.text();
     expect(text).toContain('# OpenGen');
