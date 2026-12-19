@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
+import { agentClients } from '../app/docs/clients/clients';
 import type { ActivityItem } from '../app/dashboard/activity-view';
 import type { Job, KeyScope } from '@media-router/contracts';
 import { mkdir } from 'node:fs/promises';
@@ -2179,7 +2180,8 @@ test('dashboard search scrolls all models, shows user profile/avatar, consistent
   ).toBeVisible();
   await expect(page.getByTestId('agents-quickstart-prompt')).toContainText('llms.txt');
   const toolImgs = page.locator('article img[src^="/agent-icons/"]');
-  await expect(toolImgs).toHaveCount(12);
+  await expect(toolImgs).toHaveCount(agentClients.length);
+  await expect(page.locator('article img[src="/agent-icons/instinct.png"]')).toBeVisible();
   await page
     .locator('article', { hasText: 'ChatGPT' })
     .getByRole('button', { name: 'Setup', exact: true })

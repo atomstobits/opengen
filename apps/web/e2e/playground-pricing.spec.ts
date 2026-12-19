@@ -557,6 +557,11 @@ test('signed-out sign-in CTA passes returnTo and restores the sanitized draft on
   });
 
   const isOss = process.env.OPENGEN_EDITION === 'oss';
+  await page.route('**/api/promotions', (route) =>
+    route.fulfill({
+      json: { data: { enabled: false, authenticated: false, promotions: [], banner: null } },
+    }),
+  );
   // Exercise the no-output layout in both the standalone and hosted galleries.
   const targetHref = '/playground?model=openai%2Fgpt-image-2.5-sunburst&operation=text-to-image';
   const expectedLoginHref = `/auth/login?returnTo=${encodeURIComponent(targetHref)}`;
@@ -565,7 +570,8 @@ test('signed-out sign-in CTA passes returnTo and restores the sanitized draft on
   await expect(page.getByRole('button', { name: 'Generate', exact: true })).toHaveCount(0);
   const signInCta = page.getByTestId('playground-signin-cta');
   await expect(signInCta).toHaveRole('link');
-  await expect(signInCta).toHaveAccessibleName('Sign up to generate');
+  await expect(signInCta).toHaveAccessibleName(isOss ? 'Sign up to generate' : 'Sign up free');
+  if (!isOss) await expect(page.getByText('No card needed', { exact: true })).toBeVisible();
   await expect(signInCta).toHaveAttribute('href', expectedLoginHref);
   await expect(signInCta).toHaveAttribute('rel', 'nofollow');
 

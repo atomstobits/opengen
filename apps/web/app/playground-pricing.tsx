@@ -1,5 +1,12 @@
 'use client';
 
+import {
+  usePublicSignup,
+  signupLabel,
+  generationSignupLabel,
+  hasGenerationOffer,
+  SignupNote,
+} from './signup-offer';
 import { useRef } from 'react';
 import { ModelIcon, ProviderIcon } from './brand-icons';
 import studio from './playground-studio.module.css';
@@ -973,7 +980,9 @@ export function PlaygroundPricing({
       : 'Pricing details';
   const matchRoutePromotion = webEditionClient.useRoutePromotionMatcher?.();
   const promotionsPending = webEditionClient.usePromotionsPending?.() ?? false;
-  const promotionBanner = webEditionClient.usePromotionBanner?.() ?? null;
+  const publicSignup = usePublicSignup();
+  const liveBanner = webEditionClient.usePromotionBanner?.() ?? null;
+  const promotionBanner = promotionsPending ? publicSignup?.offer : liveBanner;
   const costSummary = computePlaygroundCostSummary({
     modelId: model.id,
     operation: draft.operation,
@@ -1051,6 +1060,7 @@ export function PlaygroundPricing({
     const percent = item.promotion?.discountPercent || percentOff(item.price, highest);
     return <DiscountBadge percent={percent} className={studio.discount} />;
   }
+  const signupOffer = signInNotice && hasGenerationOffer(promotionBanner) ? promotionBanner : null;
   const teaser =
     signInNotice && requestedCount === 1 && activePromotion
       ? activePromotion.kind === 'free-generations' && !activePromotion.coversFullCost
@@ -1246,7 +1256,7 @@ export function PlaygroundPricing({
             <Icon name="spark" />
             <span>
               <strong>{teaser}</strong>
-              <small>No card required · New verified Google or GitHub personal accounts.</small>
+              <small>New verified Google or GitHub personal accounts.</small>
             </span>
           </div>
         )}
@@ -1400,9 +1410,13 @@ export function PlaygroundPricing({
               data-testid="playground-signin-cta"
             >
               <span>
-                {activePromotion?.coversFullCost
-                  ? 'Generate free — no card'
-                  : 'Sign up to generate'}
+                {signupOffer
+                  ? generationSignupLabel
+                  : activePromotion?.coversFullCost
+                    ? 'Generate free'
+                    : signInNotice.billingEnabled
+                      ? signupLabel
+                      : 'Sign up to generate'}
               </span>
               <kbd className={styles.shortcutHint} aria-hidden="true">
                 ⌘↵
@@ -1427,6 +1441,7 @@ export function PlaygroundPricing({
           )}
         </div>
 
+        {signInNotice?.billingEnabled && <SignupNote offer={signupOffer} />}
         <nav className={styles.jumps} aria-label="Playground sections">
           <a href="#playground-input">Input</a>
           <a href="#playground-pricing">Pricing</a>
@@ -1484,14 +1499,15 @@ export function PlaygroundPricing({
               ? 'Your current draft is saved through sign-in.'
               : 'Keep your draft through sign-in.'}
           </p>
-          {!teaser && promotionBanner?.requiresSignUp && promotionBanner.freeQuotaLimit && (
+          {!teaser && signupOffer && (
             <p className={styles.signInPromo} data-testid="playground-signin-promo">
               New account offer:{' '}
               <a
-                href={promotionBanner.ctaHref}
-                rel={promotionBanner.ctaHref.startsWith('/auth/login') ? 'nofollow' : undefined}
+                href={signupOffer.ctaHref}
+                onClick={signInNotice.onNavigate}
+                rel={signupOffer.ctaHref.startsWith('/auth/login') ? 'nofollow' : undefined}
               >
-                {promotionBanner.headline} →
+                {signupOffer.headline} →
               </a>
             </p>
           )}

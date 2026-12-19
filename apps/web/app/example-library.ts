@@ -11,6 +11,9 @@ export interface GalleryExample {
   kind: 'video' | 'image' | 'audio';
   src: string;
   thumbnail?: string;
+  /** Optional silent, lower-bandwidth video for the model-page grid only. */
+  preview?: string;
+  portrait?: boolean;
   waveform?: string;
   settings: string;
   prompt?: string;

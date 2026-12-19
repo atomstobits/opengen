@@ -104,6 +104,9 @@ export function HomePriceComparison({ directory }: { directory: SearchResult[] }
           </svg>
           Compare prices
         </h2>
+        <button type="button" className={styles.mobileCost} onClick={() => show('Price sources')}>
+          {perSecond ? 'Rate / second' : 'Est. cost in USD'}
+        </button>
         <ComparisonSearchBox directory={directory} selectedId={model.id} onSelect={change} />
         <div className={styles.tabs} role="group" aria-label="Model type">
           {(['text-to-video', 'text-to-image', 'text-to-speech'] as const).map((op) => {
@@ -153,7 +156,11 @@ export function HomePriceComparison({ directory }: { directory: SearchResult[] }
         </div>
       </div>
       <div className={styles.results}>
-        <div className={styles.rates}>
+        <div
+          className={styles.rates}
+          data-unit-rate={video || perSecond || listOnly}
+          data-video={video}
+        >
           <div className={styles.fields} data-audio={audio}>
             <ModelSelect
               model={model}
@@ -258,7 +265,10 @@ export function HomePriceComparison({ directory }: { directory: SearchResult[] }
                       {r.official && <small>Official</small>}
                     </span>
                   </span>
-                  <span title={listPrice(r)}>{shortListPrice(r)}</span>
+                  <span className={styles.listPrice} title={listPrice(r)}>
+                    {shortListPrice(r)}
+                    {video && r.list !== null && <span className={styles.mobileRateUnit}>/s</span>}
+                  </span>
                   {r.estimate === null ? (
                     <small>List only ⓘ</small>
                   ) : (

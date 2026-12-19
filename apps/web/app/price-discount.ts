@@ -17,6 +17,12 @@ export function discountLabel(percent: number): string {
   return percent < 1 ? '<1% off' : percent + '% off';
 }
 
+// The hero manifest stores signed labels. Use the same wording as provider prices.
+export function heroDiscountLabel(label: string): string {
+  const percent = Number.parseFloat(label);
+  return Number.isFinite(percent) && percent < 0 ? discountLabel(Math.abs(percent)) : label;
+}
+
 // One palette for offer and comparison badges, from violet through aqua to lime and gold.
 export function discountColor(discount: number | string): string {
   // Hero prices arrive as signed labels, e.g. "-50%".

@@ -216,7 +216,8 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     const pricingTsx = readFileSync(join(webAppDir, 'playground-pricing.tsx'), 'utf8');
     expect(pricingTsx).toContain('webEditionClient.usePromotionBanner?.()');
     expect(pricingTsx).toContain('data-testid="playground-signin-promo"');
-    expect(pricingTsx).toContain('No card required');
+    expect(pricingTsx).toContain('<SignupNote offer={signupOffer}');
+    expect(readFileSync(join(webAppDir, 'signup-offer.tsx'), 'utf8')).toContain('No card needed');
   });
 
   it('keeps provider table 2-column scannable on mobile with 44px price targets and in-viewport Try under prices', () => {

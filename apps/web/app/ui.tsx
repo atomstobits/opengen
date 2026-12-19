@@ -17,9 +17,16 @@ import { webEditionClient } from '@opengen/web-edition/client';
 import { resolveAccountDisplay, UserAvatar } from './account-identity';
 import { formatUsdPrice } from './format-usd';
 import { DiscountBadge } from './discount-badge';
-import { discountColor, discountLabel } from './price-discount';
+import {
+  usePublicSignup,
+  signupLabel,
+  generationSignupLabel,
+  hasGenerationOffer,
+  SignupNote,
+} from './signup-offer';
+import { discountColor, discountLabel, heroDiscountLabel } from './price-discount';
 import { RouteTryMenu } from './route-try-menu';
-import { AgentIcon, ProviderIcon, McpIcon } from './brand-icons';
+import { AgentIcon, ProviderIcon, McpIcon, ModelIcon } from './brand-icons';
 import { usePublicOrigin } from './public-origin';
 import {
   buildLoginHref,
@@ -962,7 +969,7 @@ export function SiteHeader({
         )
       ) : (
         <>
-          {!docsSearch && TopPromotionBanner && <TopPromotionBanner />}
+          {TopPromotionBanner && <TopPromotionBanner />}
           {headerElement}
         </>
       )}
@@ -1003,6 +1010,12 @@ export function SiteHeader({
 export const heroAgentGuides = [
   { slug: 'claude-code', name: 'Claude Code' },
   { slug: 'codex', name: 'Codex' },
+  { slug: 'muse', name: 'Muse' },
+  { slug: 'instinct', name: 'Instinct' },
+  { slug: 'grok-bot', name: 'Grok Bot' },
+  { slug: 'chatgpt', name: 'ChatGPT' },
+  { slug: 'claude', name: 'Claude' },
+  { slug: 'cursor', name: 'Cursor' },
   { slug: 'openclaw', name: 'OpenClaw' },
   { slug: 'hermes', name: 'Hermes Agent' },
   { slug: 'opencode', name: 'OpenCode' },
@@ -1017,7 +1030,7 @@ function HeroModelBadge({ model, side }: { model: HeroModelPricing; side: 'left'
       title={model.priceNote}
       data-testid={`hero-badge-${side}`}
     >
-      <span className={`hero-model-dot is-${side}`} aria-hidden="true" />
+      <ModelIcon modelId={model.modelId} size={15} />
       <span className="hero-badge-name">{model.modelName}</span>
       {(model.resolution || model.priceLabel) && (
         <>
@@ -1025,7 +1038,7 @@ function HeroModelBadge({ model, side }: { model: HeroModelPricing; side: 'left'
           <span className="hero-price-group">
             {model.resolution && <span className="hero-price-res">{model.resolution}</span>}
             {model.priceLabel && (
-              <>
+              <span className="hero-price-figures">
                 <span className="hero-price-current">{model.priceLabel}</span>
                 {model.comparePriceLabel && (
                   <span className="hero-price-compare">{model.comparePriceLabel}</span>
@@ -1035,10 +1048,10 @@ function HeroModelBadge({ model, side }: { model: HeroModelPricing; side: 'left'
                     className="hero-price-discount"
                     style={{ color: discountColor(model.discountLabel) }}
                   >
-                    {model.discountLabel}
+                    {heroDiscountLabel(model.discountLabel)}
                   </span>
                 )}
-              </>
+              </span>
             )}
           </span>
         </>
@@ -1123,46 +1136,10 @@ function HeroComparisonModalFallback({ onClose }: { onClose: () => void }) {
   );
 }
 
-function resolvePlaygroundTryHref(ctaHref?: string): string {
-  if (!ctaHref) return '/playground';
-  if (ctaHref === '/playground' || ctaHref.startsWith('/playground?')) {
-    return ctaHref;
-  }
-  if (ctaHref.startsWith('/auth/login?')) {
-    try {
-      const returnTo = new URL(ctaHref, 'https://opengen.invalid').searchParams.get('returnTo');
-      if (returnTo && (returnTo === '/playground' || returnTo.startsWith('/playground?'))) {
-        return returnTo;
-      }
-    } catch {
-      return '/playground';
-    }
-  }
-  return '/playground';
-}
-
-export function HomeHero({
-  heroVideoUrl,
-  heroPosterUrl,
-  agentUrl,
-  comparisons = [],
-}: {
-  heroVideoUrl?: string;
-  heroPosterUrl?: string;
-  agentUrl?: string;
-  comparisons?: HeroComparisonItem[];
-}) {
+export function AgentSetup({ agentUrl }: { agentUrl?: string }) {
+  const headingId = useId();
   const publicOrigin = usePublicOrigin();
-  const headerSession = useHeaderSession();
-  const checkingAuthority = Boolean(headerSession?.checkingAuthority);
-  const signedIn = Boolean(headerSession?.session?.authenticated && !checkingAuthority);
-  const showSignupIngress = !signedIn && !checkingAuthority;
-  const oidcDisabled = Boolean(headerSession?.session && !headerSession.session.oidcEnabled);
-  const heroApiKeyHref = oidcDisabled ? '/app/keys' : buildLoginHref({ returnTo: '/app/keys' });
   const setupPrompt = `Set up OpenGen MCP - ${agentUrl ?? new URL('/llms.txt', publicOrigin).href}`;
-  const [sequenceIndex, setSequenceIndex] = useState(0);
-  const [progress, setProgress] = useState(0);
-  const [modalOpen, setModalOpen] = useState(false);
   const [desktopBridgeStatus, setDesktopBridgeStatus] = useState<'idle' | 'shared' | 'copied'>(
     'idle',
   );
@@ -1192,19 +1169,83 @@ export function HomeHero({
     window.location.href = mailto;
   }
 
+  return (
+    <section className="hero-agent-setup" aria-labelledby={headingId}>
+      <div className="hero-agent-heading">
+        <h2 id={headingId}>Give this to your agent</h2>
+        <div className="hero-agent-icons">
+          {heroAgentGuides.map(({ slug, name }) => (
+            <a
+              key={slug}
+              href={`/docs/clients/${slug}`}
+              aria-label={`${name} setup guide`}
+              title={name}
+            >
+              <AgentIcon slug={slug} size={18} />
+            </a>
+          ))}
+        </div>
+      </div>
+      <div className="hero-agent-command">
+        <span aria-hidden="true">$</span>
+        <code>{setupPrompt}</code>
+        <CopyButton text={setupPrompt} />
+      </div>
+      <div className="hero-mobile-desktop-bridge">
+        <span>On your phone?</span>
+        <button
+          type="button"
+          className="hero-desktop-bridge-btn"
+          onClick={() => void handleSendMcpToDesktop()}
+        >
+          <Icon name="external" size={14} />
+          <span aria-live="polite">
+            {desktopBridgeStatus === 'shared'
+              ? 'Shared to desktop'
+              : desktopBridgeStatus === 'copied'
+                ? 'Copied · Opening email'
+                : 'Send MCP setup to desktop'}
+          </span>
+        </button>
+      </div>
+    </section>
+  );
+}
+
+export function HomeHero({
+  heroVideoUrl,
+  heroPosterUrl,
+  agentUrl,
+  comparisons = [],
+}: {
+  heroVideoUrl?: string;
+  heroPosterUrl?: string;
+  agentUrl?: string;
+  comparisons?: HeroComparisonItem[];
+}) {
+  const publicOrigin = usePublicOrigin();
+  const headerSession = useHeaderSession();
+  const checkingAuthority = Boolean(headerSession?.checkingAuthority);
+  const signedIn = Boolean(headerSession?.session?.authenticated && !checkingAuthority);
+  const showSignupIngress = !signedIn && !checkingAuthority;
+  const oidcDisabled = Boolean(headerSession?.session && !headerSession.session.oidcEnabled);
+  const initialSignup = usePublicSignup();
+  const signupHref = initialSignup?.href ?? buildLoginHref({ returnTo: '/playground' });
+  const setupPrompt = `Set up OpenGen MCP - ${agentUrl ?? new URL('/llms.txt', publicOrigin).href}`;
+  const [sequenceIndex, setSequenceIndex] = useState(0);
+  const [progress, setProgress] = useState(0);
+  const [modalOpen, setModalOpen] = useState(false);
   const HeroMedia = webEditionClient.HeroMedia;
   const HeroSplitMedia = webEditionClient.HeroSplitMedia;
   const HeroComparisonModal = webEditionClient.HeroComparisonModal;
   const promotionBanner = webEditionClient.usePromotionBanner?.() ?? null;
-  const freeQuotaPromo =
-    showSignupIngress &&
-    promotionBanner?.requiresSignUp &&
-    typeof promotionBanner.freeQuotaLimit === 'number' &&
-    promotionBanner.freeQuotaLimit > 0
-      ? promotionBanner
-      : null;
-  const mobileTryHref = resolvePlaygroundTryHref(freeQuotaPromo?.ctaHref);
-  const hasComparisons = comparisons.length > 0 && Boolean(HeroSplitMedia);
+  const pending = webEditionClient.usePromotionsPending?.() ?? false;
+  // Only the initial lookup may use the anonymous snapshot. An explicit
+  // negative result must win, including when the offer has just ended.
+  const candidate = pending ? initialSignup?.offer : promotionBanner;
+  const offer = hasGenerationOffer(candidate) ? candidate : null;
+  const canRegister = webEditionClient.edition === 'ee' && !oidcDisabled;
+  const hasComparisons = comparisons.length > 0 && Boolean(HeroSplitMedia && HeroComparisonModal);
   const activeClip = hasComparisons ? comparisons[sequenceIndex % comparisons.length] : undefined;
   const nextClip =
     hasComparisons && comparisons.length > 1
@@ -1222,15 +1263,67 @@ export function HomeHero({
       className={`hero${hasComparisons ? ' hero-has-comparisons' : ''}`}
       aria-labelledby="home-title"
     >
+      <div className="hero-copy">
+        <h1 id="home-title">
+          <span className="hero-hl hero-hl--price">Cheapest</span> image, video &amp; audio <br />
+          MCP &amp; API. <span className="hero-hl hero-hl--payg">Pay as you go.</span>
+        </h1>
+        <p>
+          Compare official providers and aggregators. <span>Free to start, no subscription.</span>
+        </p>
+        <AgentSetup agentUrl={agentUrl} />
+        <div className="hero-setup-links">
+          <a href="/docs/mcp">MCP setup</a>
+          <a href="/docs/quickstart">API docs</a>
+          <a href="#compare">
+            Compare prices <span aria-hidden="true">↓</span>
+          </a>
+        </div>
+        {showSignupIngress && (
+          <div className="hero-cta-row">
+            {canRegister ? (
+              <div className="generation-signup">
+                <a
+                  className="button button-dark hero-primary-cta"
+                  href={offer?.ctaHref ?? signupHref}
+                  rel="nofollow"
+                >
+                  {offer ? generationSignupLabel : signupLabel} <Icon name="arrow" size={16} />
+                </a>
+                <SignupNote offer={offer} />
+              </div>
+            ) : (
+              <a
+                className="button button-dark hero-primary-cta"
+                href={oidcDisabled ? '/app/keys' : buildLoginHref({ returnTo: '/app/keys' })}
+              >
+                Get free API key <Icon name="arrow" size={16} />
+              </a>
+            )}
+          </div>
+        )}
+      </div>
+
       {activeClip && HeroSplitMedia ? (
-        <HeroSplitMedia
-          clip={activeClip}
-          nextClip={nextClip}
-          paused={modalOpen}
-          loopSingle={comparisons.length === 1}
-          onEnded={advanceClip}
-          onProgress={setProgress}
-        />
+        <div className="hero-reel">
+          <HeroSplitMedia
+            clip={activeClip}
+            nextClip={nextClip}
+            paused={modalOpen}
+            loopSingle={comparisons.length === 1}
+            onEnded={advanceClip}
+            onProgress={setProgress}
+          />
+          <button
+            className="hero-reel-trigger"
+            type="button"
+            aria-haspopup="dialog"
+            aria-label="View the shared prompt and full comparison"
+            onClick={() => setModalOpen(true)}
+          />
+          <HeroModelBadge model={activeClip.left} side="left" />
+          <HeroModelBadge model={activeClip.right} side="right" />
+        </div>
       ) : HeroMedia ? (
         <HeroMedia videoUrl={heroVideoUrl} posterUrl={heroPosterUrl} />
       ) : (
@@ -1239,122 +1332,6 @@ export function HomeHero({
           <div className="hero-scrim" />
         </div>
       )}
-
-      {activeClip && (
-        <>
-          <HeroModelBadge model={activeClip.left} side="left" />
-          <HeroModelBadge model={activeClip.right} side="right" />
-        </>
-      )}
-
-      <div className="hero-copy">
-        <h1 id="home-title">
-          <span className="hero-hl hero-hl--price">Cheapest</span> image, video &amp; audio <br />
-          MCP &amp; API. <span className="hero-hl hero-hl--payg">Pay as you go.</span>
-        </h1>
-        <p>
-          <span className="hero-desktop-copy">Compare official providers and aggregators.</span>{' '}
-          <span className="hero-mobile-copy">
-            <a href="#compare">Compare prices</a> across providers.
-          </span>{' '}
-          <span>Free to start, no subscription.</span>
-        </p>
-        <div className="hero-mobile-cta" data-testid="hero-mobile-cta">
-          <a className="button button-dark hero-mobile-try-cta" href={mobileTryHref}>
-            <span>
-              {signedIn
-                ? 'Open Playground'
-                : freeQuotaPromo?.freeQuotaLimit
-                  ? `Try ${freeQuotaPromo.freeQuotaLimit} free generation${freeQuotaPromo.freeQuotaLimit === 1 ? '' : 's'}`
-                  : 'Try in Playground'}
-            </span>
-            <Icon name="arrow" size={17} />
-          </a>
-          <div className="hero-mobile-secondary-row">
-            {showSignupIngress && (
-              <a
-                className="hero-mobile-secondary-btn"
-                href={heroApiKeyHref}
-                rel={heroApiKeyHref.startsWith('/auth/login') ? 'nofollow' : undefined}
-              >
-                <span>Get free API key</span>
-                <Icon name="arrow" size={14} />
-              </a>
-            )}
-            <a className="hero-mobile-secondary-btn" href="#compare">
-              <span>Compare prices</span>
-              <span aria-hidden="true">↓</span>
-            </a>
-          </div>
-          {showSignupIngress && (
-            <p className="hero-mobile-offer-note">
-              {freeQuotaPromo
-                ? `${freeQuotaPromo.headline} · No card required`
-                : 'Free to start · Pay as you go, no subscription'}
-            </p>
-          )}
-        </div>
-        <section className="hero-agent-setup" aria-labelledby="hero-agent-title">
-          <div className="hero-agent-heading">
-            <h2 id="hero-agent-title">Give this to your agent</h2>
-            <div className="hero-agent-icons">
-              {heroAgentGuides.map(({ slug, name }) => (
-                <a
-                  key={slug}
-                  href={`/docs/clients/${slug}`}
-                  aria-label={`${name} setup guide`}
-                  title={name}
-                >
-                  <AgentIcon slug={slug} size={18} />
-                </a>
-              ))}
-            </div>
-          </div>
-          <div className="hero-agent-command">
-            <span aria-hidden="true">$</span>
-            <code>{setupPrompt}</code>
-            <CopyButton text={setupPrompt} />
-          </div>
-          <div className="hero-mobile-desktop-bridge">
-            <span>On your phone?</span>
-            <button
-              type="button"
-              className="hero-desktop-bridge-btn"
-              onClick={() => void handleSendMcpToDesktop()}
-            >
-              <Icon name="external" size={14} />
-              <span aria-live="polite">
-                {desktopBridgeStatus === 'shared'
-                  ? 'Shared to desktop'
-                  : desktopBridgeStatus === 'copied'
-                    ? 'Copied · Opening email'
-                    : 'Send MCP setup to desktop'}
-              </span>
-            </button>
-          </div>
-        </section>
-        <div className="hero-setup-links">
-          <a href="/docs/mcp">MCP setup</a>
-          <a href="/docs/quickstart">API docs</a>
-          <a href="#compare">
-            Compare prices <span aria-hidden="true">↓</span>
-          </a>
-        </div>
-        <div className="hero-cta-row">
-          {showSignupIngress && (
-            <a
-              className="button button-dark hero-primary-cta"
-              href={heroApiKeyHref}
-              rel={heroApiKeyHref.startsWith('/auth/login') ? 'nofollow' : undefined}
-            >
-              Get free API key <Icon name="arrow" size={16} />
-            </a>
-          )}
-          <a className="hero-create-link" href="/playground">
-            Create in browser <Icon name="arrow" size={20} />
-          </a>
-        </div>
-      </div>
 
       {activeClip ? (
         <div className="hero-prompt-dock" data-testid="hero-prompt-dock">

@@ -87,6 +87,32 @@ test('rounds prices to cents and uses the unrounded preset for each provider dis
   await expect(source).toContainText('≈$0.23');
 });
 
+test('phone video rows show the published rate beside the full clip cost', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/#compare');
+  const panel = page.locator('#compare');
+  const byteplus = panel.getByRole('button', { name: 'Select BytePlus · SG', exact: true });
+  const rate = byteplus.getByText('/s', { exact: true });
+  await expect(rate).toBeVisible();
+  await expect(byteplus).toContainText('≈$0.23/s');
+  await expect(byteplus).toContainText('50% off');
+  await expect(byteplus.locator('strong')).toHaveText('$1.16');
+  await panel.getByLabel('Duration').selectOption('10');
+  await expect(byteplus).toContainText('≈$0.23/s');
+  await expect(byteplus.locator('strong')).toHaveText('$2.31');
+  await page.setViewportSize({ width: 320, height: 750 });
+  for (const row of await panel.getByRole('button', { name: /^Select / }).all()) {
+    await expect(row.getByText('/s', { exact: true })).toBeVisible();
+    expect(await row.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+  }
+  await panel.getByRole('searchbox').fill('Nano Banana 3');
+  await panel
+    .getByRole('option', { name: /Nano Banana 3/ })
+    .first()
+    .click();
+  await expect(panel.getByText('/s', { exact: true })).toHaveCount(0);
+});
+
 test('phone model picker shows provider icons, supports keyboard selection and switches to image rates', async ({
   page,
 }) => {
@@ -110,7 +136,13 @@ test('phone model picker shows provider icons, supports keyboard selection and s
     'href',
     /variant=meta%2Fmuse-video-2/,
   );
+  await panel.getByRole('searchbox').click();
   await panel.getByRole('button', { name: 'Image', exact: true }).click();
+  await expect(panel.getByRole('option', { name: /Seedance 2.5/ })).toHaveCount(0);
+  await panel
+    .getByRole('option', { name: /Nano Banana 3/ })
+    .first()
+    .click();
   await expect(picker).toHaveText('Nano Banana 3');
   await expect(picker.locator('img')).toHaveAttribute('src', '/provider-icons/google.svg');
   await expect(panel.getByLabel('Duration')).toHaveCount(0);
@@ -173,7 +205,12 @@ test('phone audio comparison distinguishes variable-duration and per-character m
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/#compare');
   const panel = page.locator('#compare');
+  await panel.getByRole('searchbox').click();
   await panel.getByRole('button', { name: 'Audio', exact: true }).click();
+  await panel
+    .getByRole('option', { name: /Eleven v4/ })
+    .first()
+    .click();
   const picker = panel.getByRole('combobox', { name: 'Model' });
   const choose = async (name: string) => {
     await picker.click();
@@ -268,10 +305,7 @@ test('phone search preserves pinned settings on cancel and offers model pages wi
   await expect(panel.getByText('Lowest estimate')).toBeVisible();
   await search.fill('gpt4o mini tts');
   await panel.getByRole('option', { name: /GPT-4o mini TTS/ }).click();
-  await expect(panel.getByRole('button', { name: 'Audio', exact: true })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
+  await expect(panel.getByRole('button', { name: 'Rate / second' })).toBeVisible();
   await expect(panel.getByRole('combobox', { name: 'Model' })).toHaveText('GPT-4o mini TTS');
   await expect(panel.getByLabel('Duration')).toHaveCount(0);
   await search.fill('clarity');

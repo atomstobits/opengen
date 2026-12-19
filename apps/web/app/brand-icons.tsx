@@ -7,6 +7,8 @@ const AGENT_ICON_FILES: Record<string, string> = {
   cursor: '/agent-icons/cursor.svg',
   codex: '/agent-icons/codex.svg',
   muse: '/agent-icons/muse.svg',
+  // Official touch icon from https://instinct.com/apple-touch-icon.png
+  instinct: '/agent-icons/instinct.png',
   openclaw: '/agent-icons/openclaw.svg',
   hermes: '/agent-icons/hermes.svg',
   opencode: '/agent-icons/opencode.svg',

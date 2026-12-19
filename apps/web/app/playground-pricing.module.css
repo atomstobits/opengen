@@ -516,6 +516,10 @@
   color: var(--subtle);
   flex: none;
 }
+.actionDock :global(.generation-signup-note) {
+  font-size: 12px;
+  margin-block: -5px;
+}
 .signInCallout p.signInPromo {
   color: var(--muted);
 }
@@ -559,6 +563,14 @@
   .pricing .actionRow button:global(.button-dark) {
     min-height: 44px;
     font-size: 15px;
+  }
+  .pricing:has(.actionDock :global(.generation-signup-note)) {
+    padding-bottom: 205px;
+  }
+  .pricing a.primaryAction {
+    padding-inline: 6px;
+    gap: 4px;
+    font-size: clamp(14px, 4vw, 15px);
   }
   .actionRow {
     gap: 5px;

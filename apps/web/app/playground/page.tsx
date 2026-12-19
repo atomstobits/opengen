@@ -1,4 +1,5 @@
 import { pageMetadata } from '../seo';
+import { PublicSignupBoundary } from '../public-signup-boundary';
 import { PlaygroundScreen } from './screen';
 
 export const metadata = pageMetadata({
@@ -12,5 +13,9 @@ export const metadata = pageMetadata({
 // This public, query-free entry point never reads request or workspace state.
 // The proxy directs links with selections to the validated, dynamic renderer.
 export default function PlaygroundPage() {
-  return <PlaygroundScreen query={{}} />;
+  return (
+    <PublicSignupBoundary>
+      <PlaygroundScreen query={{}} />
+    </PublicSignupBoundary>
+  );
 }

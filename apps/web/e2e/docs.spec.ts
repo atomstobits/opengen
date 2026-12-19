@@ -1073,3 +1073,28 @@ test('the mobile section selector stays visible and scrolls to nested headings b
   await expect(page.locator('h3#canonical-text-to-image-input-fields')).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
+
+test('Instinct uses public discovery in its setup guide, copy buttons and Markdown', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('/docs/clients/instinct');
+  const main = page.locator('main');
+  await expect(main).toContainText('VERIFICATION PENDING');
+  await expect(main).not.toContainText('workspace balance');
+  await main.getByRole('button', { name: 'Copy example', exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toMatch(/\/mcp\/readonly$/);
+  await main.getByRole('button', { name: 'Copy first prompt' }).click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toContain('/mcp/readonly');
+  const md = await page.request.get('/docs/clients/instinct.md');
+  expect(md.ok()).toBeTruthy();
+  const content = await md.text();
+  expect(content).toContain('find_models');
+  expect(content).toContain('/mcp/readonly');
+  expect(content).not.toMatch(/workspace balance|\/mcp(?:\s|$)/);
+});

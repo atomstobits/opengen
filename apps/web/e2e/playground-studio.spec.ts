@@ -289,7 +289,10 @@ test('a model page example transfers only its matching prompt and rejects unrela
   page,
 }) => {
   await page.goto('/google/nano-banana-3#examples');
-  const item = page.locator('#examples article').filter({ hasText: 'astrolabe' }).first();
+  const item = page
+    .locator('#examples article')
+    .filter({ has: page.getByRole('button', { name: /astrolabe/i }) })
+    .first();
   await item.getByRole('button', { name: 'View prompt' }).click();
   const dialog = page.getByRole('dialog');
   const text = await dialog.locator('p').innerText();
@@ -341,7 +344,7 @@ test('signed-in gallery links preserve the scoped draft and respect explicit rou
   await page.goto('/openai/gpt-image-2#examples');
   const card = page
     .locator('#examples article')
-    .filter({ hasText: 'Change the season in a billboard scene' });
+    .filter({ has: page.getByRole('button', { name: /Change the season in a billboard scene/ }) });
   const href = await card.getByRole('link', { name: 'Try in Playground' }).getAttribute('href');
   await page.evaluate(
     ({ key, saved }) =>
