@@ -6,6 +6,8 @@ import { CLI_NPM_PACKAGE_URL } from '../agentic-markdown';
 import { agentClients } from '../docs/clients/clients';
 import { canonicalUrl, siteOrigin } from '../seo';
 
+export const dynamic = 'force-dynamic';
+
 export function GET() {
   const origin = siteOrigin();
   const gettingStarted = listDocsBySection('getting-started');
