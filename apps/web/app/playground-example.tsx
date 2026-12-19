@@ -57,26 +57,76 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
         'Verified OpenGen preview generated via byteplus-modelark-ap-southeast-1/bytedance-seedance-2.6 (2026-12-19).',
     },
     'bytedance/seedance-2.6:image-to-video': {
-      title: 'Sunset billboard camera glide at 720p',
-      settings: '720p · 5 seconds · Audio on',
+      title: 'Blank canvas to botanical shopfront',
+      settings: '720p · 15 seconds · Source aspect · First + last frame · Audio on',
       input: {
         prompt:
-          '0-2s: Smooth forward dolly toward the roadside billboard as dusk traffic light trails arc past. 2-5s: Warm sunset clouds drift across the horizon while roadside pines sway in the breeze with distant highway ambience.',
-        firstFrame: { url: billboardInput },
+          'Use @Image1 as the exact opening frame and @Image2 as the exact closing frame. Create one continuous 15-second transformation moving from the blank watercolor sketchbook on the sunlit wooden table into the real three-dimensional sunlit European corner botanical shopfront, keeping the camera axis, daylight warmth, and spatial balance continuous throughout.\n\nSTYLE AND CONTINUITY: Photorealistic editorial 35mm film look transitioning naturally from tactile cotton watercolor paper and graphite into real weathered stone, sage-green painted timber, clear glass reflections, terracotta pots, trailing ivy, and white hydrangeas matching @Image2 exactly. No sudden white flash, no dissolve jump, no invented shop signage or readable lettering.\n\n[0–3 SECONDS] Opening locked directly on @Image1. Warm afternoon window light holds steady across the empty heavy-grain paper as crisp graphite pencil lines sketch themselves swiftly and legibly across the sketchbook spread, tracing the exact arched doorway, sage-green window mullions, cobbled lane edge, and flower pots of @Image2.\n\n[3–7 SECONDS] Translucent washes of sage green, warm sandstone ochre, terracotta orange, and deep emerald leaf green bloom organically along the graphite contours while preserving real cotton paper fiber texture. The camera begins a slow, steady forward push-in toward the center of the drawing as subtle parallax depth separates the arched window frame from the sunlit hydrangea blooms.\n\n[7–12 SECONDS] Painted paper fibers transform smoothly into physical timber grain, reflective glass panes, porous terracotta clay, and sunlit living leaves. Flat watercolor shadows deepen into volumetric afternoon sunlight and warm interior lamp glow as the camera glides seamlessly across the sketchbook edge directly into real cobbled street space.\n\n[12–15 SECONDS] The push-in eases into a rock-steady hold matching the exact framing, lighting, stonework, potted plants, and white hydrangeas of @Image2. A faint afternoon breeze stirs the trailing ivy beside the arch while warm interior bulbs glow softly through the glass through the final frame.\n\nAUDIO: Crisp graphite scratching on heavy cotton paper, transitioning into soft wet brush strokes, then opening naturally into gentle wooden creaks, quiet sunlit courtyard breeze, and faint rustling leaves. No music, no voiceover, no text overlays, no watermarks.',
         resolution: '720p',
-        duration: 5,
+        duration: 15,
         audio: true,
         count: 1,
       },
-      reference: {
-        src: '/playground-examples/billboard-sunset.webp',
-        alt: 'A roadside shampoo billboard in warm sunset light',
-        role: 'First frame',
-        kind: 'image',
+      source: {
+        label: 'flaqai Seedance Prompt Library',
+        url: 'https://github.com/flaqai/awesome_seedance_2_5/blob/ef5a6b8d62cb58f9c6137637d1f650e8758a95fe/prompts/prompt-library.md#L348-L363',
       },
-      source: { label: 'OpenAI Cookbook reference image', url: gptSource },
       notes:
-        'Starter image-to-video prompt for Seedance 2.6 (720p, 1080p, or 4K) using an MIT-licensed reference frame.',
+        'Detailed 15-second first-and-last-frame starter for Seedance 2.6 (720p, 1080p, or 4K). Attach your own opening (@Image1 first frame) and closing (@Image2 last frame) images before generating.',
+    },
+    'bytedance/seedance-2.6:reference-to-video': {
+      title: 'Clockwork courier in the floating garden',
+      settings: '720p · 20 seconds · 16:9 · 3 image refs · Audio on',
+      input: {
+        prompt:
+          "A 20-second stylized 3D animated adventure film reveal with tactile hand-painted brushwork textures, warm dawn volumetric light, grounded physical weight, and continuous spatial geography.\n\nASSET BINDING:\n@Image1 defines the sole protagonist: the small original courier character in a warm terracotta ceramic-toned duffle coat, round brass-rimmed explorer helmet with clear goggles resting on the brow, sturdy square tan canvas backpack with rolled blanket, dark boots, and flowing cobalt-blue woven scarf.\n@Image2 defines the floating terraced sandstone sky-garden suspended above sunlit morning clouds, weathered timber-and-hemp rope bridge spanning the misty chasm, mossy stonework, glowing lantern pavilion, and distant waterfalls.\n@Image3 defines the luminous faceted amber botanical crystal clusters with delicate golden veins and the ornate circular carved stone sun-gate fitted with interlocking brushed-brass petal shutters.\n\n[0–4 SECONDS] Wide establishing shot of the floating terraced sky-garden from @Image2 bathed in golden sunrise mist. The courier from @Image1 steps onto the sunlit left stone terrace, adjusts the square canvas backpack straps, and looks across the swaying rope bridge as the cobalt scarf streams rightward in the mountain breeze.\n\n[4–9 SECONDS] Smooth lateral side-tracking shot following the courier at a lively, grounded jog across the weathered timber rope bridge from @Image2. Each wooden plank dips subtly under believable boot weight, hemp ropes creak taut, and sunlit cloud wisps drift slowly through the misty gorge below.\n\n[9–14 SECONDS] Reaching the far mossy terrace, the courier approaches the glowing amber crystal cluster from @Image3 set into the carved stone ledge. Reaching up gently, the courier touches the central crystal; three small luminous amber seed motes lift in a clean rising arc, chime warmly, and settle softly into the satchel while golden light ripples along the stone carvings.\n\n[14–17 SECONDS] The camera glides smoothly right toward the circular carved stone doorway from @Image3. Responding to the warm amber pulse, the interlocking brushed-brass sun petals rotate and unfold smoothly outward in concentric mechanical motion, revealing a glowing warm passage inside the terrace arch.\n\n[17–20 SECONDS] The courier pauses at the open brass threshold, tilting the helmeted head upward in quiet wonder as the cobalt scarf flutters gently. The camera pulls back and rises slightly into a sweeping sunlit reveal of the entire floating sky-garden, holding steady through the final frame.\n\nCONSTRAINTS AND AUDIO: Strictly preserve the courier's exact face, helmet, terracotta coat, backpack, and cobalt scarf from @Image1, the world layout from @Image2, and the amber crystals and brass sun-gate from @Image3. Natural boot footsteps on stone and wood planks, rope creaks, three ascending crystalline chimes, heavy brass gear resonance, crisp dawn mountain wind, and a restrained warm acoustic marimba-and-strings motif. No other characters, no game HUD, no UI text, no subtitles, no watermarks.",
+        resolution: '720p',
+        duration: 20,
+        aspectRatio: '16:9',
+        audio: true,
+        count: 1,
+      },
+      source: {
+        label: 'flaqai Advanced Seedance Workflows',
+        url: 'https://github.com/flaqai/awesome_seedance_2_5/blob/ef5a6b8d62cb58f9c6137637d1f650e8758a95fe/prompts/advanced-workflows.en.md#L139-L151',
+      },
+      notes:
+        'Detailed 20-second omni-reference starter for Seedance 2.6 (supports up to 30 images, 10 videos, and 10 audio clips; 50 combined). Attach your character (@Image1), world (@Image2), and prop (@Image3) references before generating.',
+    },
+    'bytedance/seedance-2.6:video-edit': {
+      title: 'Lantern twilight on the alpine lake',
+      settings: 'Source duration · Source aspect · Audio on',
+      input: {
+        prompt:
+          "[Edit Goal]\nEdit @Video1 across its full duration. Change only the time of day, illumination, and atmospheric mood — transform the sunlit morning alpine lake into serene blue-hour twilight with a warm glowing brass lantern near the sailboat's bow and distant floating paper sky lanterns drifting gently upward above the far forested shore.\n\n[Source Video Role]\n@Video1 is the sole editing master. It strictly defines the wooden sailboat hull, mast, rigging, cream canvas sail silhouette, exact forward gliding speed, water wake, mirror-like ripples, distant alpine mountain ridge, pine treeline, lens framing, and steady wide camera trajectory.\n\n[Edit Scope]\nShift the sky, mist, and distant peaks from golden sunrise to deep cobalt-indigo blue hour with a faint warm amber ribbon lingering low on the horizon. Place one small warm-lit brass deck lantern near the sailboat's bow casting physically consistent amber light onto the varnished timber deck, the lower fold of the white sail, and the immediately adjacent water ripples. Add sparse, softly glowing warm paper lanterns rising unhurriedly high above the far treeline, casting delicate shimmering vertical golden reflections across the calm dark water.\n\n[Content to Preserve]\nKeep the sailboat's exact structure, sail folds, heading, speed, wake geometry, waterline contact, mountain silhouette, shoreline contour, camera trajectory, exposure stability, and total clip duration 100% unchanged from @Video1.\n\n[Audio]\nPreserve the gentle lapping water and calm open-air lake ambience from @Video1; soften morning birdsong into tranquil twilight air and quiet hull ripples. No music, no crowds, no fireworks, no extra boats, no altered camera motion, no text, no subtitles, no watermarks.",
+        aspectRatio: 'source',
+        audio: true,
+        count: 1,
+      },
+      source: {
+        label: 'Seedance Editing & Extension Guide',
+        url: 'https://github.com/gbeyrouti/seedance-prompting-claude-skill/blob/3a09dbdae5f7167fd48a7abff2c37704608c0ba2/seedance-25-prompting/references/editing-et-extension.md',
+      },
+      notes:
+        'Structured Seedance 2.6 video-edit preset preserving source duration, camera path, and aspect ratio. Attach a 4–30s source video (@Video1) before generating.',
+    },
+    'bytedance/seedance-2.6:video-extend': {
+      title: 'Rounding the pine headland at sunrise',
+      settings: '12 seconds · Source aspect · Audio on',
+      input: {
+        prompt:
+          "CONTINUATION START: @Video1 is the source video to extend forward. Begin seamlessly on the exact final frame of @Video1 with zero cut and zero first-frame jump. Strictly preserve the wooden sailboat's exact varnished hull proportions, mast, rigging, cream canvas sail, heading, forward gliding speed, soft mist rising over the mirror-like alpine lake, golden sunrise backlight, pine-forested mountain ridges, wide lens geometry, filmic color grade, and steady horizontal tracking pace.\n\n0–4 SECONDS: The wooden sailboat glides continuously forward across the glassy sunlit water as thin ribbons of morning mist part ahead, gradually revealing a dark rocky pine-covered headland entering from screen-right. Warm golden sunbeams skim across the calm lake surface, catching the trailing edge of the sail while the clean V-shaped wake trails uninterrupted behind the transom.\n\n4–8 SECONDS: Maintaining the same unhurried tracking velocity, the sailboat arcs gently past the shadowed pine headland into a sheltered sunlit cove. Along the quiet wooded far shore, a weathered timber boathouse and small rustic wooden jetty emerge softly through drifting mist; two white waterbirds glide gracefully low across the distant glassy water without disturbing the stillness.\n\n8–12 SECONDS: Entering the calmer cove air, the cream sail relaxes slightly while the hull drifts smoothly toward the sunlit timber jetty. Broad golden sunrise reflections shimmer softly across the calm dark water as the camera continues its level, unhurried glide and settles into a serene wide composition through the final frame.\n\nCONTINUITY AND AUDIO: Keep exactly one wooden sailboat with identical hull, mast, sail creases, and waterline reflections throughout. Seamlessly carry the gentle lapping hull waves, soft canvas flutter, and distant morning birdsong from @Video1, adding faint pine breeze as the boat clears the headland. No music swell, no narration.\n\nAVOID: First-frame jump, camera cut, sudden drone climb or orbit, duplicate sailboats, modern marinas or people appearing, changed sail color, speed ramp, weather jump, text, captions, or watermarks.",
+        duration: 12,
+        aspectRatio: 'source',
+        audio: true,
+        count: 1,
+      },
+      source: {
+        label: 'Seedance Editing & Extension Guide',
+        url: 'https://github.com/gbeyrouti/seedance-prompting-claude-skill/blob/3a09dbdae5f7167fd48a7abff2c37704608c0ba2/seedance-25-prompting/references/editing-et-extension.md',
+      },
+      notes:
+        'Structured 12-second forward continuation preset for Seedance 2.6 video-extend (matches source aspect ratio). Attach a source video (@Video1) before generating.',
     },
     'bytedance/seedance-2.5:text-to-video': {
       title: 'Misty coastal cliff road at sunrise',

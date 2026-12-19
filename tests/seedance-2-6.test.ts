@@ -354,7 +354,20 @@ describe('Seedance 2.6 catalog, series, schema, and route validation', () => {
     expect(t2vExample?.badgeLabel).toBe('Verified preview');
     expect(t2vExample?.input.resolution).toBe('720p');
     expect(t2vExample?.input.duration).toBe(4);
-    expect(getPlaygroundExample(MODEL_ID, 'image-to-video')?.result).toBeUndefined();
+    for (const op of [
+      'image-to-video',
+      'reference-to-video',
+      'video-edit',
+      'video-extend',
+    ] as const) {
+      const ex = getPlaygroundExample(MODEL_ID, op);
+      expect(ex, `Missing starter example for ${op}`).toBeDefined();
+      expect(ex?.result).toBeUndefined();
+      expect((ex?.input.prompt ?? '').length).toBeGreaterThan(1_000);
+    }
+    expect(getPlaygroundExample(MODEL_ID, 'video-edit')?.input.duration).toBeUndefined();
+    expect(getPlaygroundExample(MODEL_ID, 'video-edit')?.input.resolution).toBeUndefined();
+    expect(getPlaygroundExample(MODEL_ID, 'video-extend')?.input.resolution).toBeUndefined();
 
     const t2vCompat = computeControlRouteCompatibility({
       modelId: MODEL_ID,
