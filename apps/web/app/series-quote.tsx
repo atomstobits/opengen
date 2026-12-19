@@ -296,6 +296,7 @@ export function PlaygroundLink({ quote, children }: { quote: Estimate; children:
     <a
       className={styles.primary}
       href={samplePlaygroundHref(model.id, rate.id, model.operation, preset)}
+      rel="nofollow"
     >
       {children}
       <Icon name="arrow" size={16} />

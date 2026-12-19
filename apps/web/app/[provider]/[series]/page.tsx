@@ -240,6 +240,24 @@ export default async function ModelSeriesPage({ params }: Props) {
         .map((route) => route.modelId),
     ),
   ];
+  const providerSiblings = [...modelSeries, ...previewModelSeries].filter(
+    (item) => item.providerId === series.providerId && item.id !== series.id,
+  );
+  const providerSiblingIds = new Set(providerSiblings.map((item) => item.id));
+  const modalitySeries = modelSeries.filter(
+    (item) => getModel(item.modelIds[0] ?? '')?.modality === first.modality,
+  );
+  const currentModalityIdx = modalitySeries.findIndex((item) => item.id === series.id);
+  const rotatedModalitySeries =
+    currentModalityIdx >= 0
+      ? [
+          ...modalitySeries.slice(currentModalityIdx + 1),
+          ...modalitySeries.slice(0, currentModalityIdx),
+        ]
+      : modalitySeries;
+  const sameModalityPeers = rotatedModalitySeries
+    .filter((item) => item.id !== series.id && !providerSiblingIds.has(item.id))
+    .slice(0, 8);
 
   return (
     <>
@@ -405,6 +423,30 @@ export default async function ModelSeriesPage({ params }: Props) {
                     </div>
                   ))}
                 </div>
+                {providerSiblings.length > 0 && (
+                  <>
+                    <h3>More models from {modelProvider.name}</h3>
+                    <ul className="operation-tags">
+                      {providerSiblings.map((sibling) => (
+                        <li key={sibling.id}>
+                          <a href={`/${sibling.id}`}>{sibling.name}</a>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+                {sameModalityPeers.length > 0 && (
+                  <>
+                    <h3>Compare other {first.modality} models</h3>
+                    <ul className="operation-tags">
+                      {sameModalityPeers.map((peer) => (
+                        <li key={peer.id}>
+                          <a href={`/${peer.id}`}>{peer.name}</a>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
                 <p className="detail-note">
                   Latest catalog source check: {seriesReviewDate(series)}. Documented offerings are
                   not live-verification claims. Published prices retain their own units; missing

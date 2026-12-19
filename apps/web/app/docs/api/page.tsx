@@ -13,6 +13,7 @@ export const metadata = pageMetadata({
   description:
     'Browse OpenGen’s 24 public REST API endpoints directly from the gateway’s OpenAPI 3.1 specification with cURL, TypeScript, and Python examples.',
   path: '/docs/api',
+  markdownPath: '/docs/api.md',
 });
 
 const API_AGENT_PROMPT = `Fetch the live OpenGen OpenAPI 3.1 specification at {{ORIGIN}}/openapi.json.

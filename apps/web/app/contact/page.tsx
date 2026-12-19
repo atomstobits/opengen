@@ -9,6 +9,7 @@ export const metadata = pageMetadata({
   description:
     'Contact OpenGen for hosted workspace support, billing and job recovery assistance, legal and privacy requests, or self-hosting documentation.',
   path: '/contact',
+  markdownPath: '/contact.md',
 });
 
 export default function ContactPage() {

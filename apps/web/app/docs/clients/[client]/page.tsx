@@ -28,6 +28,7 @@ export async function generateMetadata({ params }: { params: Promise<{ client: s
     title: buildClientSetupTitle(client),
     description: `${client.summary} Documentation-based setup, with explicit OpenGen verification status.`,
     path: `/docs/clients/${client.slug}`,
+    markdownPath: `/docs/clients/${client.slug}.md`,
   });
 }
 

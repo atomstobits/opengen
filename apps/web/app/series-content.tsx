@@ -211,6 +211,7 @@ export function SeriesProviders({
                       <a
                         className={styles.primary}
                         href={playgroundHref(model.id, undefined, operation)}
+                        rel="nofollow"
                       >
                         {tryLabel} <Icon name="arrow" size={14} />
                       </a>
@@ -335,7 +336,9 @@ export function SeriesProviders({
                       <div>
                         <dt>JSON Schema</dt>
                         <dd>
-                          <a href={specs.schemaHref}>Inspect model schema ↗</a>
+                          <a href={specs.schemaHref} rel="nofollow">
+                            Inspect model schema ↗
+                          </a>
                         </dd>
                       </div>
                     </dl>

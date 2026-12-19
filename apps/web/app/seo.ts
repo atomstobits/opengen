@@ -5,6 +5,7 @@ import {
   modelProviders,
   getModelProviderSeries,
   getSeriesDetail,
+  getSeriesForModel,
   modelSeries,
   previewModelSeries,
   seriesHref,
@@ -58,6 +59,7 @@ export function pageMetadata({
   path,
   noindex = false,
   image,
+  markdownPath,
 }: {
   title: string;
   description: string;
@@ -69,6 +71,7 @@ export function pageMetadata({
     height?: number;
     alt: string;
   };
+  markdownPath?: string;
 }): Metadata {
   const url = canonicalUrl(path);
   const index = publicIndexingEnabled() && !noindex;
@@ -81,7 +84,10 @@ export function pageMetadata({
   return {
     title,
     description,
-    alternates: { canonical: url },
+    alternates: {
+      canonical: url,
+      ...(markdownPath ? { types: { 'text/markdown': canonicalUrl(markdownPath) } } : {}),
+    },
     robots: {
       index,
       follow: true,
@@ -136,6 +142,7 @@ export function providerMetadata(provider: ModelProvider): Metadata {
     title: providerPageTitle(provider),
     description: `Compare ${seriesList.length} ${provider.name} model series${featuredClause}. Source-linked API & MCP pricing, variants & BYOK.`,
     path: `/${provider.id}`,
+    markdownPath: `/${provider.id}.md`,
   });
 }
 /** @deprecated Use providerMetadata. */
@@ -151,6 +158,7 @@ export function seriesMetadata(series: ModelSeries): Metadata {
     title: buildSeriesSeoTitle(series, summary),
     description: buildSeriesSeoDescription(series, summary),
     path: `/${series.id}`,
+    markdownPath: `/${series.id}.md`,
     image: {
       url: canonicalUrl(`/${series.id}/opengraph-image`),
       width: 1200,
@@ -170,6 +178,7 @@ export function previewSeriesMetadata(
     title: `${preview.name} — ${modalityWord} Showcase & API Status | OpenGen`,
     description: `${preview.tagline} Watch ${preview.showcase.length} curated showcase clips from ${provider.name} and track OpenGen API launch status.`,
     path: `/${preview.id}`,
+    markdownPath: `/${preview.id}.md`,
     image: {
       url: canonicalUrl(`/${preview.id}/opengraph-image`),
       width: 1200,
@@ -335,7 +344,7 @@ export function homeStructuredData(): JsonLdValue {
     keywords: PRODUCT_KEYWORDS,
     isPartOf: { '@id': websiteId() },
     mainEntity: { '@id': `${canonicalUrl('/')}#software` },
-    relatedLink: [canonicalUrl('/models'), canonicalUrl('/playground')],
+    relatedLink: [canonicalUrl('/models'), canonicalUrl('/providers'), canonicalUrl('/docs')],
   };
 }
 
@@ -355,12 +364,17 @@ export function modelsStructuredData(): JsonLdValue {
     mainEntity: {
       '@type': 'ItemList',
       numberOfItems: catalog.models.length,
-      itemListElement: catalog.models.map((model, index) => ({
-        '@type': 'ListItem',
-        position: index + 1,
-        name: model.name,
-        url: new URL(seriesHref(model.id)!, siteOrigin()).href,
-      })),
+      itemListElement: catalog.models.map((model, index) => {
+        const series = getSeriesForModel(model.id);
+        return {
+          '@type': 'ListItem',
+          position: index + 1,
+          name: model.name,
+          url: series
+            ? `${canonicalUrl(`/${series.id}`)}#variant-${model.id.replaceAll('/', '-')}`
+            : new URL(seriesHref(model.id)!, siteOrigin()).href,
+        };
+      }),
     },
   };
 }
@@ -662,6 +676,10 @@ export function sitemapEntries(): SitemapEntry[] {
       path: `/docs/clients/${client.slug}`,
       lastModified: client.reviewedAt ?? AGENT_REVIEW_DATE,
     })),
+    ...(webEdition.extraSitemapEntries?.() ?? []).map((entry) => ({
+      path: entry.path,
+      ...(entry.lastModified ? { lastModified: entry.lastModified } : {}),
+    })),
   ];
 
   const seen = new Set<string>();
@@ -739,7 +757,7 @@ export function HomeOverview() {
     createElement(
       'ul',
       { className: 'operation-tags' },
-      ...modelSeries.map((series) =>
+      ...[...modelSeries, ...previewModelSeries].map((series) =>
         createElement(
           'li',
           { key: series.id },

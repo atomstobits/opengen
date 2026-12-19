@@ -13,6 +13,7 @@ export const metadata: Metadata = pageMetadata({
   description:
     'Browse image, video, and audio model providers on OpenGen. Explore model series, exact variants, and independently listed regional API routes.',
   path: '/providers',
+  markdownPath: '/providers.md',
 });
 
 export default function ProvidersPage() {

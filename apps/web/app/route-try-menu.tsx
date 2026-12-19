@@ -212,6 +212,7 @@ export function TryActionGroup({
           <a
             className={playgroundClassName}
             href={playgroundHref}
+            rel="nofollow"
             aria-label={resolvedPlaygroundAriaLabel}
             onClick={trackPlaygroundClick}
           >
@@ -605,6 +606,7 @@ export function RouteTryMenu({
                 role="menuitem"
                 className={styles.item}
                 href={playgroundHref}
+                rel="nofollow"
                 onClick={() => {
                   trackClientEvent('model_try_clicked', {
                     model_id: modelId,

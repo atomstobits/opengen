@@ -9,6 +9,7 @@ export const metadata = pageMetadata({
   description:
     'Compare published prices to find the cheapest provider for Seedance, Nano Banana, GPT Image, MiniMax, Kling, Wan & more. Purely pay-as-you-go, no subscription.',
   path: '/about',
+  markdownPath: '/about.md',
 });
 
 export default function AboutPage() {
