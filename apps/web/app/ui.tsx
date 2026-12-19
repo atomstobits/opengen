@@ -1026,7 +1026,7 @@ function HeroModelBadge({ model, side }: { model: HeroModelPricing; side: 'left'
           <span className="hero-price-group">
             {model.resolution && <span className="hero-price-res">{model.resolution}</span>}
             {model.priceLabel && (
-              <>
+              <span className="hero-price-figures">
                 <span className="hero-price-current">{model.priceLabel}</span>
                 {model.comparePriceLabel && (
                   <span className="hero-price-compare">{model.comparePriceLabel}</span>
@@ -1039,7 +1039,7 @@ function HeroModelBadge({ model, side }: { model: HeroModelPricing; side: 'left'
                     {heroDiscountLabel(model.discountLabel)}
                   </span>
                 )}
-              </>
+              </span>
             )}
           </span>
         </>

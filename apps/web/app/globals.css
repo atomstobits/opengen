@@ -7210,6 +7210,9 @@ select option {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.hero-price-figures {
+  display: contents;
+}
 .hero-price-res {
   padding: 1px 5px;
   border-radius: 4px;
@@ -7955,9 +7958,13 @@ select option {
     height: 44px;
   }
   .hero-model-badge {
+    display: grid;
+    grid-template-columns: 15px minmax(0, 1fr) auto;
+    justify-content: start;
     z-index: 2;
     bottom: 10px;
-    max-width: calc(50% - 16px);
+    width: calc(50% - 18px);
+    max-width: none;
     background: none;
     backdrop-filter: none;
     border: none;
@@ -7966,24 +7973,31 @@ select option {
     text-shadow: 0 1px 4px #04130e;
   }
   .hero-model-badge.is-left {
-    left: 11px;
+    left: 10px;
   }
   .hero-model-badge.is-right {
-    left: calc(50% + 11px);
+    left: calc(50% + 10px);
     right: auto;
   }
   .hero-badge-name {
     font-size: 13px;
-    max-width: calc(100% - 21px);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    line-height: 1.18;
+    overflow-wrap: anywhere;
   }
   .hero-model-badge .hero-price-res {
-    display: none;
+    font: 550 10px/1.35 var(--mono);
+    color: var(--ink);
+    padding: 1px 4px;
+    background: #031712c9;
+    border-color: #ffffff54;
   }
   .hero-model-badge .hero-price-group {
-    flex-wrap: wrap;
+    display: contents;
+  }
+  .hero-price-figures {
+    display: flex;
+    grid-column: 1/-1;
+    align-items: center;
     gap: 5px;
     font-family: var(--sans);
   }
@@ -8004,6 +8018,19 @@ select option {
   }
   .hero-agent-icons a {
     width: 23px;
+  }
+  .hero-model-badge {
+    column-gap: 3px;
+    width: calc(50% - 12px);
+  }
+  .hero-model-badge.is-left {
+    left: 7px;
+  }
+  .hero-model-badge.is-right {
+    left: calc(50% + 7px);
+  }
+  .hero-model-badge .hero-price-res {
+    padding: 1px 3px;
   }
   .hero-badge-name {
     font-size: 11px;
