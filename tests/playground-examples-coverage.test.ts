@@ -124,6 +124,18 @@ describe('76-model starter examples coverage & asset verification', () => {
     expect(seedance26T2v?.result?.src).toBe('/playground-examples/seedance-2-6-sailboat.mp4');
     expect(seedance26T2v?.badgeLabel).toBe('Verified preview');
     expect(seedance26T2v?.input.duration).toBe(4);
+    for (const op of [
+      'text-to-video',
+      'image-to-video',
+      'reference-to-video',
+      'video-edit',
+      'video-extend',
+    ] as const) {
+      expect(
+        playgroundExamples[`bytedance/seedance-2.6:${op}`],
+        `Missing exact starter example for bytedance/seedance-2.6:${op}`,
+      ).toBeDefined();
+    }
 
     // Alibaba CosyVoice v3 starter examples must use Singapore+Beijing verified system voices
     expect(playgroundExamples['alibaba/cosyvoice-v3-flash:text-to-speech']?.input.voice).toBe(
@@ -150,6 +162,13 @@ describe('76-model starter examples coverage & asset verification', () => {
       }
       if (operation === 'image-to-video' && !input.firstFrame && !input.keyframes?.length) {
         input.firstFrame = { assetKey: 'inputs/test/sample.png' };
+      }
+      if (
+        operation === 'reference-to-video' &&
+        !input.references?.length &&
+        !input.elements?.length
+      ) {
+        input.references = [{ type: 'image', asset: { assetKey: 'inputs/test/sample.png' } }];
       }
 
       expect(() =>
