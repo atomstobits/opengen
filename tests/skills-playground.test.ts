@@ -560,6 +560,8 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
     expect(html).toContain('Use brief');
     expect(html).toContain('Autoplay');
     expect(html).toContain('data-testid="reverse-video-examples-reel"');
+    expect(html).toContain('data-duration-seconds="6.38"');
+    expect(html).not.toMatch(/<video[^>]*\bloop\b/);
   });
 
   it('keeps both comparison videos synced across unequal durations when either replica or original finishes first', async () => {
@@ -569,12 +571,23 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
       paused = true;
       seeking = false;
       ended = false;
+      readyState: number | undefined;
+      networkState: number | undefined;
+      preload: 'none' | 'metadata' | 'auto' | '' = 'none';
       playCalls = 0;
       pauseCalls = 0;
+      loadCalls = 0;
       private listeners = new Map<string, Set<() => void>>();
 
-      constructor(duration: number) {
+      constructor(duration: number, readyState?: number, networkState?: number) {
         this.duration = duration;
+        this.readyState = readyState;
+        this.networkState = networkState;
+      }
+
+      load() {
+        this.loadCalls += 1;
+        this.networkState = 2;
       }
 
       play() {
@@ -799,5 +812,143 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
     expect(longClip.currentTime).toBe(8.0);
     expect(shortClip.currentTime).toBe(5.0);
     ctrl5.dispose();
+
+    // Case 6: Showcase tile mode (`waitForBothReady: true`) waits for delayed loading, corrects
+    // repeated drift with realistic async seeking/seeked transitions, and loops unequal clips together.
+    const tileOrig = new MockVideo(6.0, 4, 1);
+    const tileReplica = new MockVideo(Number.NaN, 0, 0);
+    let tilePlaying = false;
+    let tileDuration = 0;
+    const tileCtrl = attachSyncedVideoPair(tileOrig, tileReplica, {
+      fallbackDuration: 6.0,
+      waitForBothReady: true,
+      onPlayingChange: (next) => {
+        tilePlaying = next;
+      },
+      onTimeChange: () => {},
+      onDurationChange: (next) => {
+        tileDuration = next;
+      },
+    });
+
+    tileCtrl.start();
+    // Repeated start() while waiting must be a no-op (no duplicate load() or premature play()).
+    tileCtrl.start();
+    expect(tileReplica.preload).toBe('auto');
+    expect(tileReplica.loadCalls).toBe(1);
+    expect(tileOrig.playCalls).toBe(0);
+    expect(tileReplica.playCalls).toBe(0);
+    expect(tileOrig.paused).toBe(true);
+    expect(tileReplica.paused).toBe(true);
+    expect(tilePlaying).toBe(false);
+
+    // Metadata arrives (readyState=1) before frame data: still must not start original early.
+    tileReplica.duration = 5.0;
+    tileReplica.readyState = 1;
+    tileReplica.emit('loadedmetadata');
+    expect(tileDuration).toBe(6.0);
+    expect(tileOrig.playCalls).toBe(0);
+
+    // Replica buffers first frame -> both clips start synchronously at 0.
+    tileReplica.readyState = 2;
+    tileReplica.emit('canplay');
+    await Promise.resolve();
+    expect(tilePlaying).toBe(true);
+    expect(tileOrig.paused).toBe(false);
+    expect(tileReplica.paused).toBe(false);
+    expect(tileOrig.currentTime).toBe(0);
+    expect(tileReplica.currentTime).toBe(0);
+    expect(tileOrig.playCalls).toBe(1);
+    expect(tileReplica.playCalls).toBe(1);
+
+    // Drift #1 with realistic async seeking/seeked lifecycle on replica.
+    tileOrig.currentTime = 2.4;
+    tileReplica.currentTime = 1.9;
+    tileOrig.emit('timeupdate');
+    expect(tileReplica.currentTime).toBe(2.4);
+    tileReplica.seeking = true;
+    tileReplica.emit('seeking');
+    tileReplica.seeking = false;
+    tileReplica.emit('seeked');
+
+    // Drift #2 verifies pendingSeekSource did not get stuck after async drift correction #1.
+    tileOrig.currentTime = 3.6;
+    tileReplica.currentTime = 3.1;
+    tileOrig.emit('timeupdate');
+    expect(tileReplica.currentTime).toBe(3.6);
+    tileReplica.seeking = true;
+    tileReplica.emit('seeking');
+    tileReplica.seeking = false;
+    tileReplica.emit('seeked');
+
+    // Shorter 5s replica finishes first -> 6s original finishes uninterrupted; then both restart at 0.
+    tileOrig.currentTime = 5.0;
+    tileReplica.finishNaturally();
+    await Promise.resolve();
+    expect(tileOrig.paused).toBe(false);
+    expect(tileReplica.paused).toBe(true);
+    expect(tileReplica.currentTime).toBe(5.0);
+
+    tileOrig.finishNaturally();
+    await Promise.resolve();
+    expect(tileOrig.currentTime).toBe(0);
+    expect(tileReplica.currentTime).toBe(0);
+    expect(tileOrig.paused).toBe(false);
+    expect(tileReplica.paused).toBe(false);
+    expect(tileOrig.playCalls).toBe(2);
+    expect(tileReplica.playCalls).toBe(2);
+
+    // Repeated start() while already playing is a clean no-op.
+    tileCtrl.start();
+    expect(tileOrig.playCalls).toBe(2);
+    expect(tileReplica.playCalls).toBe(2);
+    tileCtrl.dispose();
+
+    // Case 7: Pausing or encountering a media error while waiting cancels delayed startup cleanly.
+    const cancelOrig = new MockVideo(6.0, 4, 1);
+    const cancelReplica = new MockVideo(Number.NaN, 0, 0);
+    let cancelPlaying = false;
+    const cancelCtrl = attachSyncedVideoPair(cancelOrig, cancelReplica, {
+      fallbackDuration: 6.0,
+      waitForBothReady: true,
+      onPlayingChange: (next) => {
+        cancelPlaying = next;
+      },
+      onTimeChange: () => {},
+      onDurationChange: () => {},
+    });
+    cancelCtrl.start();
+    cancelCtrl.pause();
+    cancelReplica.duration = 5.0;
+    cancelReplica.readyState = 3;
+    cancelReplica.emit('canplay');
+    await Promise.resolve();
+    expect(cancelOrig.playCalls).toBe(0);
+    expect(cancelReplica.playCalls).toBe(0);
+    expect(cancelPlaying).toBe(false);
+    cancelCtrl.dispose();
+
+    const errOrig = new MockVideo(6.0, 4, 1);
+    const errReplica = new MockVideo(Number.NaN, 0, 0);
+    let errMsg: string | null = null;
+    const errCtrl = attachSyncedVideoPair(errOrig, errReplica, {
+      fallbackDuration: 6.0,
+      waitForBothReady: true,
+      onPlayingChange: () => {},
+      onTimeChange: () => {},
+      onDurationChange: () => {},
+      onPlaybackError: (msg) => {
+        errMsg = msg;
+      },
+    });
+    errCtrl.start();
+    errReplica.emit('error');
+    errReplica.readyState = 3;
+    errReplica.emit('canplay');
+    await Promise.resolve();
+    expect(errOrig.playCalls).toBe(0);
+    expect(errReplica.playCalls).toBe(0);
+    expect(errMsg).toContain('Unable to play both comparison videos');
+    errCtrl.dispose();
   });
 });

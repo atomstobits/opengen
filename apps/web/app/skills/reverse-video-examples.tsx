@@ -292,7 +292,11 @@ function ComparisonMasonryTile({
       data-slot={staggerSlot}
       aria-hidden={isClone ? 'true' : undefined}
     >
-      <div className={styles.masonryTile} data-pair-tile="true">
+      <div
+        className={styles.masonryTile}
+        data-pair-tile="true"
+        data-duration-seconds={example.source.durationSeconds}
+      >
         <button
           type="button"
           className={styles.tileCoverBtn}
@@ -316,7 +320,6 @@ function ComparisonMasonryTile({
                 className={styles.tileVideo}
                 muted
                 playsInline
-                loop
                 preload="none"
                 aria-hidden="true"
                 onPlaying={(event) => {
@@ -340,7 +343,6 @@ function ComparisonMasonryTile({
                 className={styles.tileVideo}
                 muted
                 playsInline
-                loop
                 preload="none"
                 aria-hidden="true"
                 onPlaying={(event) => {
@@ -924,25 +926,47 @@ export function ReverseVideoExamples({
   // Auto-play visible tile video pairs muted in sync via IntersectionObserver (SeriesExamples pattern).
   useEffect(() => {
     const scroller = scrollerRef.current;
-    if (!scroller || suspended || !('IntersectionObserver' in window)) return;
+    if (!scroller || suspended || !autoplay || !('IntersectionObserver' in window)) return;
     const tiles = Array.from(scroller.querySelectorAll<HTMLElement>('[data-pair-tile="true"]'));
     if (!tiles.length) return;
 
     const visibleTiles = new Set<HTMLElement>();
+    const controllers = new Map<HTMLElement, SyncedVideoPairController>();
     let disposed = false;
+
+    const getController = (tile: HTMLElement): SyncedVideoPairController | null => {
+      const existing = controllers.get(tile);
+      if (existing) return existing;
+      const videos = Array.from(tile.querySelectorAll<HTMLVideoElement>('video'));
+      const left = videos[0];
+      const right = videos[1];
+      if (!left || !right) return null;
+      left.muted = true;
+      right.muted = true;
+      const fallbackDuration = Number(tile.dataset.durationSeconds) || 0;
+      const controller = attachSyncedVideoPair(left, right, {
+        fallbackDuration,
+        waitForBothReady: true,
+        onPlayingChange: () => {},
+        onTimeChange: () => {},
+        onDurationChange: () => {},
+      });
+      controllers.set(tile, controller);
+      return controller;
+    };
 
     const syncTile = (tile: HTMLElement) => {
       const videos = Array.from(tile.querySelectorAll<HTMLVideoElement>('video'));
       if (!visibleTiles.has(tile) || document.hidden || !autoplay) {
+        controllers.get(tile)?.pause();
         for (const video of videos) video.pause();
         return;
       }
-      const first = videos[0];
-      const second = videos[1];
-      if (first && second && first.paused && second.paused) {
-        if (Math.abs(first.currentTime - second.currentTime) > 0.2) {
-          second.currentTime = first.currentTime;
-        }
+      const controller = getController(tile);
+      if (controller) {
+        for (const video of videos) video.muted = true;
+        controller.start();
+        return;
       }
       for (const video of videos) {
         video.muted = true;
@@ -968,13 +992,20 @@ export function ReverseVideoExamples({
     );
 
     for (const tile of tiles) observer.observe(tile);
-    const onVisibility = () => visibleTiles.forEach(syncTile);
+    const onVisibility = () => {
+      if (disposed) return;
+      visibleTiles.forEach(syncTile);
+    };
     document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
       disposed = true;
       observer.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
+      for (const controller of controllers.values()) {
+        controller.dispose();
+      }
+      controllers.clear();
       for (const tile of tiles) {
         tile.querySelectorAll('video').forEach((video) => video.pause());
       }
