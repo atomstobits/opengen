@@ -553,10 +553,26 @@ describe('WS 4.2 — Supplier Privacy Disclosures on Routes & Catalog', () => {
     const transport = new StreamableHTTPClientTransport(new URL(`${baseUrl}/mcp/readonly`));
     await mcp.connect(transport);
     try {
-      // 1. Route lookup
-      const mcpRoute = await mcp.callTool({
+      // 1. Route lookup (compact preserves honest null facts; full matches canonical PublicPrivacyDisclosure)
+      const mcpRouteCompact = await mcp.callTool({
         name: 'get_model',
         arguments: { id: 'fal-undisclosed/bria-remove-background' },
+      });
+      expect(
+        (
+          mcpRouteCompact.structuredContent as {
+            route: { privacyDisclosure: Record<string, unknown> };
+          }
+        ).route.privacyDisclosure,
+      ).toMatchObject({
+        endpointRegion: null,
+        zeroDataRetention: null,
+        processingRegions: null,
+        storageRegions: null,
+      });
+      const mcpRoute = await mcp.callTool({
+        name: 'get_model',
+        arguments: { id: 'fal-undisclosed/bria-remove-background', detail: 'full' },
       });
       const routePayload = mcpRoute.structuredContent as {
         route: Route;
@@ -566,7 +582,7 @@ describe('WS 4.2 — Supplier Privacy Disclosures on Routes & Catalog', () => {
       // 2. Non-series exact model lookup (`if (model && !series)` branch)
       const mcpModel = await mcp.callTool({
         name: 'get_model',
-        arguments: { id: 'minimax/h3-max' },
+        arguments: { id: 'minimax/h3-max', detail: 'full' },
       });
       const modelPayload = mcpModel.structuredContent as {
         model: { id: string };
@@ -581,7 +597,7 @@ describe('WS 4.2 — Supplier Privacy Disclosures on Routes & Catalog', () => {
       // 3. Series lookup (`if (series)` branch)
       const mcpSeries = await mcp.callTool({
         name: 'get_model',
-        arguments: { id: 'bria/remove-background' },
+        arguments: { id: 'bria/remove-background', detail: 'full' },
       });
       const seriesPayload = mcpSeries.structuredContent as {
         series: { id: string };
@@ -1098,7 +1114,7 @@ describe('WS 4.3 — Modality & Operation Expansion + Audio Delivery', () => {
         await pool.query<{ name: string }>('SELECT name FROM mr_migrations ORDER BY name')
       ).rows.map((row) => row.name);
       expect(applied).toEqual([...CORE_LEGACY_MIGRATION_NAMES]);
-      expect(applied.at(-1)).toBe('048.sql');
+      expect(applied.at(-1)).toBe('049.sql');
 
       const deliveryDb: DeliveryDatabase = {
         query: (text, values) => pool.query(text, values),

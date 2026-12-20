@@ -304,11 +304,10 @@ describe('MCP typed tools reuse native handlers', () => {
         name: 'get_model',
         arguments: { id: 'minimax/h3-max' },
       });
-      expect(data(model).routes.length).toBeGreaterThan(0);
+      const modelData = model.structuredContent as { routes: Array<{ modelId: string }> };
+      expect(modelData.routes.length).toBeGreaterThan(0);
       expect(
-        data(model).routes.every(
-          (route: { modelId: string }) => route.modelId === 'minimax/h3-max',
-        ),
+        modelData.routes.every((route: { modelId: string }) => route.modelId === 'minimax/h3-max'),
       ).toBe(true);
       const search = await client.callTool({
         name: 'find_models',
@@ -392,15 +391,20 @@ describe('MCP typed tools reuse native handlers', () => {
         expect(serialized, `${tool.name} schema`).not.toContain('allOf');
       }
 
-      // MCP balance adds workspaceId without advertising Checkout top-ups when unconfigured.
+      // MCP balance adds workspaceId and $0 funding guidance without advertising Checkout top-ups when unconfigured.
       const balanceResult = await client.callTool({ name: 'balance', arguments: {} });
       expect(balanceResult.isError).not.toBe(true);
-      expect(data(balanceResult)).toEqual({
+      const balancePayload = data(balanceResult);
+      expect(balancePayload).toMatchObject({
         availableMicros: 0,
         reservedMicros: 0,
         currency: 'USD',
         workspaceId: 'customer',
+        fundingRequired: true,
       });
+      expect(balancePayload.nextAction).toContain('$0.00');
+      expect(balancePayload.billingUrl).toBeUndefined();
+      expect(balancePayload.minTopUpUsd).toBeUndefined();
       // Shared REST /v1/balance remains unchanged.
       const restBalance = await app.inject({
         url: '/v1/balance',

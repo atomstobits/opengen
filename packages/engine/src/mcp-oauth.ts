@@ -260,8 +260,9 @@ export class McpOAuthStore {
         'Register one to ten exact redirect URIs.',
       );
     const redirects = [...new Set(input.redirectUris.map(validateOAuthRedirect))];
-    const name = input.clientName ?? 'MCP client';
-    if (!name.trim() || name.length > 120 || /[\u0000-\u001f]/.test(name))
+    const rawName = input.clientName?.trim();
+    const name = rawName ? rawName : 'MCP client';
+    if (name.length > 120 || /[\u0000-\u001f]/.test(name))
       throw new McpOAuthError(
         'invalid_client_metadata',
         'Client name must be 1–120 printable characters.',
@@ -386,8 +387,21 @@ export class McpOAuthStore {
       throw denied();
     if (actor.keyKind === 'browser' && actor.identity)
       return (await this.accounts.listWorkspaces(actor)).filter((row) => row.accepted_at);
-    if (actor.keyId && actor.keyKind === 'api')
-      return [{ id: actor.workspaceId, name: actor.workspaceId }];
+    if (actor.keyId && actor.keyKind === 'api') {
+      const ws = (
+        await this.pool.query<{ id: string; name: string | null; available_micros: string }>(
+          'SELECT id,coalesce(name,id) AS name,available_micros FROM mr_workspaces WHERE id=$1',
+          [actor.workspaceId],
+        )
+      ).rows[0];
+      return [
+        {
+          id: actor.workspaceId,
+          name: ws?.name ?? actor.workspaceId,
+          available_micros: ws?.available_micros,
+        },
+      ];
+    }
     throw denied();
   }
   async consentView(id: string, actor: Principal) {
@@ -404,7 +418,20 @@ export class McpOAuthStore {
       availableScopes: request.scopes.filter((scope: McpOAuthScope) =>
         actor.scopes.includes(scope),
       ),
-      workspaces: workspaces.map((row) => ({ id: row.id, name: row.name, role: row.role ?? null })),
+      workspaces: workspaces.map((row) => {
+        const parsedBalance =
+          row.available_micros !== undefined && row.available_micros !== null
+            ? Number(row.available_micros)
+            : undefined;
+        return {
+          id: row.id,
+          name: row.name,
+          role: row.role ?? null,
+          ...(parsedBalance !== undefined && Number.isSafeInteger(parsedBalance)
+            ? { availableMicros: parsedBalance }
+            : {}),
+        };
+      }),
       resource: request.resource,
     };
   }

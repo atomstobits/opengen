@@ -279,7 +279,7 @@ describe('GET /v1/pricing consistency across all APIs and MCP tools', () => {
             (
               await mcpClient.callTool({
                 name: 'get_model',
-                arguments: { id: model.id },
+                arguments: { id: model.id, detail: 'full' },
               })
             ).content as { text: string }[]
           )[0]!.text,
@@ -303,7 +303,7 @@ describe('GET /v1/pricing consistency across all APIs and MCP tools', () => {
             (
               await mcpClient.callTool({
                 name: 'get_model',
-                arguments: { id: series.id },
+                arguments: { id: series.id, detail: 'full' },
               })
             ).content as { text: string }[]
           )[0]!.text,
@@ -371,7 +371,11 @@ describe('GET /v1/pricing consistency across all APIs and MCP tools', () => {
           (
             await mcpClient.callTool({
               name: 'get_model',
-              arguments: { id: filteredInput.modelId, operation: filteredInput.operation },
+              arguments: {
+                id: filteredInput.modelId,
+                operation: filteredInput.operation,
+                detail: 'full',
+              },
             })
           ).content as { text: string }[]
         )[0]!.text,

@@ -156,6 +156,8 @@ export function searchDocPages(options: {
   topic?: McpDocTopic;
   limit?: number;
   publicOrigin: string;
+  fullContent?: boolean;
+  maxContentChars?: number;
   pages?: readonly DocPage[];
 }): DocSearchResponse {
   return searchDocPagesFromList(options.pages ?? DOC_PAGES, options);

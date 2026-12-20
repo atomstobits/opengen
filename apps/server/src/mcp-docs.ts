@@ -8,6 +8,8 @@ export function searchOpenGenDocs(options: {
   topic?: DocTopic;
   limit?: number;
   publicOrigin: string;
+  fullContent?: boolean;
+  maxContentChars?: number;
 }) {
   return searchDocPages(options);
 }

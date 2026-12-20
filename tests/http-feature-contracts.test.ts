@@ -195,7 +195,9 @@ async function fixture(status: Job['status'] = 'queued', configure?: (engine: En
     const result = response.json().result;
     return {
       ...result,
-      value: result.content?.[0]?.text ? JSON.parse(result.content[0].text) : undefined,
+      value:
+        result.structuredContent ??
+        (result.content?.[0]?.text ? JSON.parse(result.content[0].text) : undefined),
     };
   };
   return { app, engine, submit, getJob, jobs, send, rpc, fetchImpl };
@@ -333,7 +335,11 @@ describe('source-validated raw HTTP feature examples', () => {
         );
         expect(profile.inputSchema.additionalProperties).toBe(false);
         const mcp = await f.rpc(
-          mcpTool(1, 'get_model', { id: request.modelId, operation: request.operation }),
+          mcpTool(1, 'get_model', {
+            id: request.modelId,
+            operation: request.operation,
+            detail: 'full',
+          }),
         );
         expect(mcp.value.model.generationProfiles).toEqual([profile]);
         const inspected = await runFeatureExample({ request, send: f.send });

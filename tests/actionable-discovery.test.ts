@@ -177,9 +177,24 @@ describe('actionable, compact catalog discovery', () => {
           idempotentHint: true,
         });
       expect(tools.find((tool) => tool.name === 'generate')?.annotations?.readOnlyHint).toBe(false);
-      const inspected = await client.callTool({
+      const compactInspected = await client.callTool({
         name: 'get_model',
         arguments: { id: 'minimax/h3-max' },
+      });
+      const compactData = compactInspected.structuredContent as {
+        detail: string;
+        model: { generationProfiles: unknown[] };
+        routes: Array<{ deploymentId: string }>;
+        pricing: unknown[];
+      };
+      expect(compactData.detail).toBe('compact');
+      expect((compactInspected.content as { text: string }[])[0]!.text).toContain('MiniMax H3 Max');
+      expect(compactData.model.generationProfiles).toHaveLength(3);
+      expect(compactData.pricing.length).toBe(compactData.routes.length);
+
+      const inspected = await client.callTool({
+        name: 'get_model',
+        arguments: { id: 'minimax/h3-max', detail: 'full' },
       });
       const exact = data(inspected);
       expect(inspected.structuredContent).toEqual(exact);
@@ -194,7 +209,10 @@ describe('actionable, compact catalog discovery', () => {
       );
       expect(exact.deployments.length).toBeLessThan(catalog.deployments.length);
       const collision = data(
-        await client.callTool({ name: 'get_model', arguments: { id: 'minimax/h3' } }),
+        await client.callTool({
+          name: 'get_model',
+          arguments: { id: 'minimax/h3', detail: 'full' },
+        }),
       );
       expect(collision.model).toBeUndefined();
       expect(collision.models.some((model: { id: string }) => model.id === 'minimax/h3')).toBe(

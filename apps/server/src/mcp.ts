@@ -4,6 +4,7 @@ import {
   readJobStatus,
   waitForGenerationReady,
 } from './job-status.js';
+import { buildGenerationValidationHint } from './validation-hints.js';
 import {
   agentEntry,
   agentSkill,
@@ -16,8 +17,12 @@ import {
   skillCatalog,
   type GenerateInput,
   type GenerationIssue,
+  type GenerationProfile,
   type Job,
   type OperationId,
+  type PublicPrivacyDisclosure,
+  type Route,
+  type RoutePricing,
 } from '@media-router/contracts';
 export { normalizeMcpAcceptHeader } from '@media-router/contracts';
 import { createHash } from 'node:crypto';
@@ -64,9 +69,11 @@ import {
 } from './operations.js';
 import { resolveTrustedClientIp } from './client-ip.js';
 import {
+  collectExtensionMcpInstructions,
   emitTelemetryEvent,
   enabledExtensionOperations,
   mergeExtensionBalanceExtras,
+  mergeExtensionInsufficientBalanceExtras,
   type ServerExtension,
 } from './extensions.js';
 import { generationSchema } from './validation.js';
@@ -135,6 +142,218 @@ const result = (value: unknown) => ({
   content: [{ type: 'text' as const, text: JSON.stringify(value) }],
 });
 
+const compactResult = (value: Record<string, unknown>, text: string) => ({
+  structuredContent: value,
+  content: [{ type: 'text' as const, text }],
+});
+
+const MODERN_PROTOCOL_VERSION = '2026-07-28';
+const ALL_SUPPORTED_PROTOCOL_VERSIONS = [
+  MODERN_PROTOCOL_VERSION,
+  ...SUPPORTED_PROTOCOL_VERSIONS.filter((version) => version !== MODERN_PROTOCOL_VERSION),
+];
+
+const mcpUsdFormatter = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 6,
+});
+
+function formatMcpMicros(microsValue: number): string {
+  return `$${mcpUsdFormatter.format(microsValue / 1_000_000)}`;
+}
+
+function compactPrivacyDisclosure(disclosure: PublicPrivacyDisclosure | undefined) {
+  if (!disclosure) return undefined;
+  return {
+    endpointRegion: disclosure.endpointRegion.value,
+    inferenceScope: disclosure.inferenceScope.value,
+    processingRegions: disclosure.processingRegions.value,
+    storageRegions: disclosure.storageRegions.value,
+    payloadHistory: disclosure.payloadHistory.value,
+    deploymentLogs: disclosure.deploymentLogs.value,
+    maxDataRetentionSeconds: disclosure.maxDataRetentionSeconds.value,
+    zeroDataRetention: disclosure.zeroDataRetention.value,
+  };
+}
+
+function compactRouteSummary(route: Route & { privacyDisclosure?: PublicPrivacyDisclosure }) {
+  const deployment = catalog.deployments.find((item) => item.id === route.deploymentId);
+  return {
+    id: route.id,
+    modelId: route.modelId,
+    deploymentId: route.deploymentId,
+    providerId: deployment?.providerId ?? null,
+    endpointRegion: deployment?.endpointRegion ?? null,
+    processingScope: deployment?.scope ?? null,
+    adapter: route.adapter,
+    status: route.status,
+    operations: route.operations,
+    resolutions: route.resolutions,
+    durations: route.durations,
+    fidelity: route.fidelity,
+    ...(route.privacyDisclosure
+      ? { privacyDisclosure: compactPrivacyDisclosure(route.privacyDisclosure) }
+      : {}),
+  };
+}
+
+function compactPricingSummary(entry: RoutePricing) {
+  const fixedRates = entry.rates;
+  const outputRates = entry.publishedPricing?.outputRates ?? [];
+  const candidateRates = fixedRates.length ? fixedRates : outputRates;
+  let startingRate: {
+    usdMicros: number;
+    unit: string;
+    resolution?: string;
+    approximate?: true;
+  } | null = null;
+  for (const rate of candidateRates) {
+    if (!startingRate || rate.usdMicros < startingRate.usdMicros) {
+      startingRate = {
+        usdMicros: rate.usdMicros,
+        unit: rate.unit,
+        ...(rate.resolution ? { resolution: rate.resolution } : {}),
+        ...('approximate' in rate && rate.approximate ? { approximate: true as const } : {}),
+      };
+    }
+  }
+  return {
+    routeId: entry.routeId,
+    modelId: entry.modelId,
+    providerId: entry.providerId,
+    providerName: entry.providerName,
+    official: entry.official,
+    endpointRegion: entry.endpointRegion,
+    processingScope: entry.processingScope,
+    status: entry.status,
+    operations: entry.operations,
+    currency: entry.currency,
+    startingRateMicros: startingRate?.usdMicros ?? null,
+    startingRateUnit: startingRate?.unit ?? null,
+    ...(startingRate?.approximate ? { startingRateApproximate: true as const } : {}),
+    summary: entry.publishedPricing?.summary ?? null,
+    ...(fixedRates.length ? { rates: fixedRates } : {}),
+    sourceUrl: entry.pricingSource.url,
+    checkedAt: entry.pricingSource.checkedAt,
+  };
+}
+
+function compactGenerationProfile(profile: GenerationProfile) {
+  return {
+    modelId: profile.modelId,
+    operation: profile.operation,
+    modality: profile.modality,
+    commonArguments: profile.commonArguments,
+    modelSpecificArguments: profile.modelSpecificArguments,
+    defaults: profile.defaults,
+    capabilities: profile.capabilities,
+    promptRequired: profile.promptRequired,
+    promptMaximum: profile.promptMaximum,
+    verification: profile.verification,
+    example: profile.examples.request,
+  };
+}
+
+function renderCompactModelText(params: {
+  heading: string;
+  modelId?: string;
+  models?: Array<{ id: string; name: string; modality: string; operations?: string[] }>;
+  profiles: Array<ReturnType<typeof compactGenerationProfile>>;
+  pricing: Array<ReturnType<typeof compactPricingSummary>>;
+  routes: Array<ReturnType<typeof compactRouteSummary>>;
+  resourceHint?: string;
+}): string {
+  const lines: string[] = [`# ${params.heading}`];
+  if (params.models && params.models.length > 1) {
+    lines.push(
+      `Variants: ${params.models.map((item) => `\`${item.id}\` (${item.modality})`).join(', ')}`,
+    );
+  }
+  if (params.profiles.length > 0) {
+    lines.push('', '## Operations & Inputs');
+    for (const profile of params.profiles.slice(0, 6)) {
+      const args = [...profile.commonArguments, ...profile.modelSpecificArguments];
+      const capParts: string[] = [];
+      if (profile.capabilities.resolutions?.length) {
+        capParts.push(`resolutions: ${profile.capabilities.resolutions.join('/')}`);
+      }
+      if (profile.capabilities.duration) {
+        capParts.push(
+          `duration: ${profile.capabilities.duration.minimum}–${profile.capabilities.duration.maximum}s`,
+        );
+      }
+      if (profile.capabilities.aspectRatios?.length) {
+        capParts.push(`aspectRatios: ${profile.capabilities.aspectRatios.slice(0, 6).join('/')}`);
+      }
+      lines.push(
+        `- **${profile.operation}** (\`${profile.modelId}\`): fields \`${args.join(', ')}\`${capParts.length ? ` | ${capParts.join(' | ')}` : ''}`,
+      );
+      if (profile.example) {
+        lines.push(`  Example: \`${JSON.stringify(profile.example)}\``);
+      }
+    }
+  }
+  if (params.pricing.length > 0) {
+    lines.push('', '## Routes & Published Pricing');
+    const privacyByRoute = new Map(
+      params.routes.map((route) => [route.id, route.privacyDisclosure]),
+    );
+    for (const entry of params.pricing.slice(0, 12)) {
+      const priceLabel =
+        entry.startingRateMicros !== null
+          ? `from ${formatMcpMicros(entry.startingRateMicros)}/${entry.startingRateUnit ?? 'unit'}`
+          : entry.summary
+            ? entry.summary.slice(0, 120)
+            : 'unknown';
+      const priv = privacyByRoute.get(entry.routeId);
+      const zdr = priv ? `ZDR=${priv.zeroDataRetention ?? 'unknown'}` : '';
+      lines.push(
+        `- \`${entry.routeId}\` (${entry.providerName}, ${entry.endpointRegion}, ${entry.status}): ${priceLabel}${zdr ? ` · ${zdr}` : ''}`,
+      );
+    }
+    if (params.pricing.length > 12) {
+      lines.push(`- … ${params.pricing.length - 12} more routes in structuredContent`);
+    }
+  }
+  lines.push(
+    '',
+    `Next: call \`estimate_cost\` before \`generate\`. Pass \`detail: "full"\`${params.resourceHint ? ` or read \`${params.resourceHint}\`` : ''} for complete raw JSON Schemas and full publishedPricing matrices.`,
+  );
+  return lines.join('\n');
+}
+
+function renderCompactDocsText(
+  searchResult: ReturnType<typeof searchOpenGenDocs>,
+  fullContent: boolean,
+): string {
+  const lines: string[] = [
+    `# Documentation Search: "${searchResult.query}" (${searchResult.docs.length} of ${searchResult.totalMatches} matches)`,
+  ];
+  if (searchResult.docs.length === 0) {
+    lines.push('', 'No matching documentation pages found. Try broader keywords or omit topic.');
+    return lines.join('\n');
+  }
+  for (const doc of searchResult.docs) {
+    lines.push(
+      '',
+      `## ${doc.title} (${doc.topic})`,
+      `URL: ${doc.url} | Markdown: ${doc.markdownUrl}`,
+    );
+    lines.push(doc.summary);
+    const preview = fullContent ? doc.content.slice(0, 1200) : doc.content.slice(0, 700);
+    if (preview) {
+      lines.push('', preview + (doc.content.length > preview.length ? '…' : ''));
+    }
+  }
+  if (!fullContent) {
+    lines.push(
+      '',
+      'Full structured excerpts are in structuredContent. Pass `fullContent: true` or open any `markdownUrl` for complete pages.',
+    );
+  }
+  return lines.join('\n');
+}
+
 const previewUri = 'ui://opengen/job-result';
 const previewMimeType = 'text/html;profile=mcp-app';
 const previewToolMeta = {
@@ -144,7 +363,7 @@ const previewToolMeta = {
 };
 
 const fullInstructions =
-  'Before generating, check balance, discover models with find_models, inspect the exact model (schema, routes, privacy disclosures, and published pricing) in one call with get_model, verify cost and route eligibility with estimate_cost, and consult search_docs when you need workflow or signature details; use recommendedMaxCostMicros (the required hold can exceed estimatedCostMicros) and confirm the route and spend cap before submitting. Submit generations with generate (passing a persisted idempotencyKey, modelId, operation, input, billing, maxCostMicros, optional webhookUrl/webhookEvents, and optional waitMs up to 25000 for fast image models; for slower 1–4 min video models omit waitMs or keep it short). Each generate call renders one inline preview card (auto-updating in place while running in MCP Apps hosts with serverTools; otherwise check progress with job_get). For input media use upload_asset (source="url" for public HTTPS import, source="job_output" to reuse a prior output, source="presign_prepare"+"presign_complete" for local files up to 100 MiB, or source="base64" <= 64 KiB last resort) or upload_attachment for hosted chat file attachments. Browse uploaded workspace files with assets_list, remove unneeded inputs with delete_asset, purge terminal job output bytes with purge_job_outputs, and inspect workspace spend/latency rollups with analytics. To check, wait for, or recover a generation without spawning extra preview cards, call job_get with id (plus optional waitMs up to 25000 and afterRevision to long-poll with live progress until delivered; for multi-minute video models avoid tight-looping job_get back-to-back and space checks between polls) or with idempotencyKey to recover a lost submission response without resubmitting. When the user asks to view, play, or refresh the inline preview card for an existing job ID, call job_preview once with id. When private delivery is available or partial, ALWAYS include clickable Open or Download links for each returned output URL (with its expiresAt and job ID) directly in your chat reply alongside any preview card so the user can still view or save the file if a host hides or fails to render the card. To refresh an expired link, call job_get (or job_preview for the card) with the same ID. Never submit a second generation to resume or recover an existing job.';
+  'Before generating, check balance, discover models with find_models, inspect the exact model (schema, routes, privacy disclosures, and published pricing) in one call with get_model (accepts id or modelId; compact by default, pass detail="full" for complete raw JSON Schemas), verify cost and route eligibility with estimate_cost, and consult search_docs when you need workflow or signature details; use recommendedMaxCostMicros (the required hold can exceed estimatedCostMicros) and confirm the route and spend cap before submitting. If balance reports availableMicros === 0 (or generate returns 402 insufficient_balance) and the user is not using BYOK, help the user fund their workspace via the advertised top-up tool or billingUrl (or configure BYOK keys at /app/providers) before retrying. Submit generations with generate (passing a persisted idempotencyKey, modelId, operation, input, billing, maxCostMicros, optional webhookUrl/webhookEvents, and optional waitMs up to 25000 for fast image models; for slower 1–4 min video models omit waitMs or keep it short). If a generation fails before provider acceptance due to rate limits or upstream quota limits and returns structuredError.alternativeRoute, you may propose switching to that alternative routeId (confirming any updated maxCostMicros) with a fresh idempotencyKey. Each generate call renders one inline preview card (auto-updating in place while running in MCP Apps hosts with serverTools; otherwise check progress with job_get). For input media use upload_asset (source="url" for public HTTPS import, source="job_output" to reuse a prior output, source="presign_prepare"+"presign_complete" for local files up to 100 MiB, or source="base64" <= 64 KiB last resort) or upload_attachment for hosted chat file attachments. Browse uploaded workspace files with assets_list, remove unneeded inputs with delete_asset, purge terminal job output bytes with purge_job_outputs, and inspect workspace spend/latency rollups with analytics. To check, wait for, or recover a generation without spawning extra preview cards, call job_get with id (plus optional waitMs up to 25000 and afterRevision to long-poll with live progress until delivered; for multi-minute video models avoid tight-looping job_get back-to-back and space checks between polls) or with idempotencyKey to recover a lost submission response without resubmitting. When the user asks to view, play, or refresh the inline preview card for an existing job ID, call job_preview once with id. When private delivery is available or partial, ALWAYS include clickable Open or Download links for each returned output URL (with its expiresAt and job ID) directly in your chat reply alongside any preview card so the user can still view or save the file if a host hides or fails to render the card. To refresh an expired link, call job_get (or job_preview for the card) with the same ID. Never submit a second generation to resume or recover an existing job.';
 
 function buildReadOnlyInstructions(publicUrl?: string, signInEnabled = false): string {
   const cleanOrigin = publicUrl?.replace(/\/$/, '');
@@ -173,7 +392,7 @@ const workspaceReadOnlyToolNames = new Set([
 function hasUnsupportedMcpProtocolVersion(header: string | string[] | undefined): boolean {
   if (header === undefined) return false;
   const value = Array.isArray(header) ? header.join(', ') : header;
-  return !SUPPORTED_PROTOCOL_VERSIONS.includes(value);
+  return !ALL_SUPPORTED_PROTOCOL_VERSIONS.includes(value);
 }
 
 function isJsonRpcId(value: unknown): value is string | number | null {
@@ -733,13 +952,22 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             id: null,
           });
       }
+      const baseInstructions =
+        mode === 'readonly'
+          ? buildReadOnlyInstructions(context.publicUrl, Boolean(context.signInEnabled))
+          : fullInstructions;
+      const extensionInstructions = collectExtensionMcpInstructions(context.extensions, {
+        mode,
+        publicUrl: context.publicUrl,
+        signInEnabled: Boolean(context.signInEnabled),
+      });
+      const serverInstructions = extensionInstructions
+        ? `${baseInstructions} ${extensionInstructions}`
+        : baseInstructions;
       const server = new McpServer(
         { name: mode === 'readonly' ? 'opengen-readonly' : 'opengen', version: '0.1.4' },
         {
-          instructions:
-            mode === 'readonly'
-              ? buildReadOnlyInstructions(context.publicUrl, Boolean(context.signInEnabled))
-              : fullInstructions,
+          instructions: serverInstructions,
           // Stateless per-request HTTP server cannot emit cross-request listChanged events.
           // Explicitly advertise false so @modelcontextprotocol/server@2.5+ does not default
           // listChanged to true and trigger long-lived subscriptions/listen SSE streams.
@@ -1232,6 +1460,66 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             ) {
               value = { ...(body as Record<string, unknown>), nextCursor };
             }
+          } else if (
+            response.statusCode === 402 &&
+            mode === 'full' &&
+            body &&
+            typeof body === 'object' &&
+            !Array.isArray(body) &&
+            (body as { error?: { code?: unknown; message?: unknown } }).error?.code ===
+              'insufficient_balance'
+          ) {
+            const errRecord = (body as { error: Record<string, unknown> }).error;
+            let errorPrincipal: Principal | undefined = authenticatedPrincipal;
+            if (!errorPrincipal && request.headers.authorization) {
+              try {
+                errorPrincipal = await context.authenticate(request.headers.authorization, 'read');
+              } catch {
+                // Best-effort principal lookup for billing URL enrichment.
+              }
+            }
+            const workspaceId = errorPrincipal?.workspaceId;
+            const extExtras = mergeExtensionInsufficientBalanceExtras(context.extensions, {
+              publicUrl: context.publicUrl,
+              workspaceId,
+              principal: errorPrincipal,
+            });
+            const { messageSuffix, ...restExtExtras } = extExtras;
+            const coreFallbackExtras =
+              context.paymentsAvailable && Object.keys(extExtras).length === 0
+                ? {
+                    ...(context.publicUrl
+                      ? {
+                          billingUrl: (() => {
+                            const url = new URL('/billing', context.publicUrl);
+                            if (workspaceId) url.searchParams.set('workspace', workspaceId);
+                            url.searchParams.set('source', 'mcp');
+                            return url.href;
+                          })(),
+                        }
+                      : {}),
+                    ...(context.minTopUpUsd !== undefined
+                      ? { minTopUpUsd: context.minTopUpUsd }
+                      : {}),
+                  }
+                : {};
+            const baseMessage =
+              typeof errRecord.message === 'string'
+                ? errRecord.message
+                : 'Insufficient available credit.';
+            const enrichedMessage =
+              typeof messageSuffix === 'string' && messageSuffix.trim()
+                ? `${baseMessage} ${messageSuffix.trim()}`
+                : baseMessage;
+            value = {
+              ...(body as Record<string, unknown>),
+              error: {
+                ...errRecord,
+                message: enrichedMessage,
+                ...coreFallbackExtras,
+                ...restExtExtras,
+              },
+            };
           }
           return {
             ...result(value),
@@ -1274,7 +1562,12 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         });
         if (!parsed.success) {
           const isGenerationOperation =
-            operationId === 'pricing.estimate' || operationId === 'media.generate';
+            operationId === 'pricing.estimate' ||
+            operationId === 'pricing.estimateBatch' ||
+            operationId === 'media.generate';
+          const validationHint = isGenerationOperation
+            ? buildGenerationValidationHint(operationId, rawInput)
+            : undefined;
           if (
             isGenerationOperation &&
             parsed.error.issues.every((item) => item.path[0] === 'input')
@@ -1311,12 +1604,18 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 ];
               },
             );
+            const issueValidationHint = buildGenerationValidationHint(
+              operationId,
+              rawInput,
+              issues[0]?.field,
+            );
             return {
               ...result({
                 error: {
                   code: 'invalid_generation',
                   message: issues.map((item) => `${item.field}: ${item.message}`).join('; '),
                   issues,
+                  ...issueValidationHint,
                 },
               }),
               isError: true,
@@ -1327,9 +1626,16 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
           const displayPath = rawPath[0] === 'input' ? rawPath.slice(1) : rawPath;
           const path = displayPath.length ? displayPath.join('.') : 'arguments';
           const detail = (issue?.message ?? 'validation failed').replace(/\.$/, '');
-          return invalidArgsError(
-            `Invalid arguments for operation "${operationId}" at ${path}: ${detail}.`,
-          );
+          return {
+            ...result({
+              error: {
+                code: 'invalid_request',
+                message: `Invalid arguments for operation "${operationId}" at ${path}: ${detail}.`,
+                ...(validationHint ? validationHint : {}),
+              },
+            }),
+            isError: true,
+          };
         }
         const args = parsed.data;
         if (args.operationId === 'jobs.status') {
@@ -1462,29 +1768,66 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         {
           ...readOnlyTool('Inspect Model Schema & Pricing'),
           description:
-            'Inspect one exact model, series, or route in a single call. Returns canonical generationProfiles (exact JSON input schemas, defaults, capability bounds, asset roles, and example payloads), regional routes with public supplier privacy disclosures (unknown residency, logs, retention, and ZDR stay null), and published per-unit route pricing with dated sources from @media-router/catalog. Read-only.',
+            'Inspect one exact model, series, or route in a single call. Accepts id (canonical) or modelId (alias). Defaults to detail="compact" (concise input fields, defaults, capabilities, example payload, routes, privacy facts, and single-source starting pricing under ~15 KB); pass detail="full" (or read resource opengen://models/{provider}/{model}) for full raw Draft 2020-12 JSON Schemas and complete publishedPricing matrices. Read-only.',
           inputSchema: {
             id: z
               .string()
               .min(1)
               .max(200)
+              .optional()
               .describe(
-                'Exact model ID (e.g. "openai/gpt-image-2", "bytedance/seedance-2.5"), alias, series ID, or route ID.',
+                'Exact model ID (e.g. "openai/gpt-image-2", "bytedance/seedance-2.5"), alias, series ID, or route ID. Alias: modelId.',
+              ),
+            modelId: z
+              .string()
+              .min(1)
+              .max(200)
+              .optional()
+              .describe(
+                'Optional alias for id (matches estimate_cost and generate parameter naming).',
               ),
             operation: generationSchema.shape.operation
               .optional()
               .describe(
                 'Optional exact generation operation (e.g. "text-to-image", "image-to-video") to filter schemas, routes, and pricing.',
               ),
+            detail: z
+              .enum(['compact', 'full'])
+              .optional()
+              .describe(
+                'Response verbosity: "compact" (default, concise schemas/routes/pricing) or "full" (complete raw JSON Schemas, privacy evidence, and publishedPricing matrices).',
+              ),
           },
         },
-        async ({ id, operation }) => {
+        async ({ id: rawId, modelId: rawModelId, operation, detail }) => {
+          const trimmedId = rawId?.trim();
+          const trimmedModelId = rawModelId?.trim();
+          if (trimmedId && trimmedModelId && trimmedId !== trimmedModelId) {
+            return invalidArgsError(
+              'Provide either id or modelId (or identical values), not conflicting identifiers.',
+            );
+          }
+          const id = trimmedId || trimmedModelId;
+          if (!id) {
+            return {
+              ...result({
+                error: {
+                  code: 'invalid_request',
+                  message:
+                    'get_model requires id (or modelId) — for example { "id": "openai/gpt-image-2" }. Call find_models first to discover model IDs.',
+                  example: { id: 'openai/gpt-image-2', operation: 'text-to-image' },
+                },
+              }),
+              isError: true,
+            };
+          }
+          const fullDetail = detail === 'full';
           const normalizedId = canonicalModelId(id);
           const model = catalog.models.find(
             (item) => item.id === normalizedId || item.aliases.includes(id),
           );
           const series = getSeriesDetail(id);
-          if (model && !series) {
+          if (model && (!series || series.models.length === 1)) {
             const allProfiles = generationProfiles(model.id);
             const profiles = operation
               ? allProfiles.filter((profile) => profile.operation === operation)
@@ -1494,7 +1837,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 ...result({
                   error: {
                     code: 'generation_schema_not_found',
-                    message: 'No schema is registered for this exact model and operation.',
+                    message: `No schema is registered for "${model.id}" with operation "${operation}". Supported operations: ${allProfiles.map((p) => p.operation).join(', ')}.`,
+                    supportedOperations: allProfiles.map((p) => p.operation),
                   },
                 }),
                 isError: true,
@@ -1503,21 +1847,60 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             const routes = getModelRoutes(model.id)
               .filter((route) => !operation || route.operations.includes(operation))
               .map((route) => withRoutePrivacyDisclosure(route, catalog));
-            const deploymentIds = new Set(routes.map((route) => route.deploymentId));
-            return result({
-              model: { ...model, generationProfiles: profiles },
-              series: getSeriesForModel(model.id),
-              routes,
-              pricing: listRoutePricing(
-                { modelId: model.id, ...(operation ? { operation } : {}) },
-                catalog,
-              ),
-              deployments: catalog.deployments.filter((item) => deploymentIds.has(item.id)),
-            });
+            const pricing = listRoutePricing(
+              { modelId: model.id, ...(operation ? { operation } : {}) },
+              catalog,
+            );
+            const modelSeriesInfo = getSeriesForModel(model.id);
+            if (fullDetail) {
+              const deploymentIds = new Set(routes.map((route) => route.deploymentId));
+              return result({
+                detail: 'full',
+                model: { ...model, generationProfiles: profiles },
+                series: modelSeriesInfo,
+                routes,
+                pricing,
+                deployments: catalog.deployments.filter((item) => deploymentIds.has(item.id)),
+              });
+            }
+            const compactProfiles = profiles.map(compactGenerationProfile);
+            const compactRoutes = routes.map(compactRouteSummary);
+            const compactPricing = pricing.map(compactPricingSummary);
+            const compactPayload = {
+              detail: 'compact' as const,
+              model: {
+                id: model.id,
+                name: model.name,
+                creator: model.creator,
+                modality: model.modality,
+                familyId: model.familyId,
+                aliases: model.aliases,
+                openness: model.openness,
+                description: model.description,
+                generationProfiles: compactProfiles,
+              },
+              ...(modelSeriesInfo
+                ? { series: { id: modelSeriesInfo.id, name: modelSeriesInfo.name } }
+                : {}),
+              routes: compactRoutes,
+              pricing: compactPricing,
+              fullDetailHint: `Pass detail="full" or read resource opengen://models/${model.id} for complete Draft 2020-12 JSON Schemas and full publishedPricing matrices.`,
+            };
+            return compactResult(
+              compactPayload,
+              renderCompactModelText({
+                heading: `${model.name} (${model.id})`,
+                modelId: model.id,
+                profiles: compactProfiles,
+                pricing: compactPricing,
+                routes: compactRoutes,
+                resourceHint: `opengen://models/${model.id}`,
+              }),
+            );
           }
           if (series) {
             const matchedModel =
-              model && (operation !== undefined || series.models.length === 1)
+              model && operation !== undefined
                 ? {
                     ...model,
                     generationProfiles: generationProfiles(model.id).filter(
@@ -1540,20 +1923,69 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               .filter((route) => !operation || route.operations.includes(operation))
               .map((route) => withRoutePrivacyDisclosure(route, catalog));
             const routeIds = new Set(routes.map((route) => route.id));
-            return result({
-              ...series,
-              ...(matchedModel ? { model: matchedModel } : {}),
-              models: series.models.map((item) => ({
-                ...item,
-                generationProfiles: generationProfiles(item.id).filter(
-                  (profile) => !operation || profile.operation === operation,
-                ),
-              })),
-              routes,
-              pricing: listRoutePricing(operation ? { operation } : {}, catalog).filter((entry) =>
-                routeIds.has(entry.routeId),
-              ),
-            });
+            const pricing = listRoutePricing(operation ? { operation } : {}, catalog).filter(
+              (entry) => routeIds.has(entry.routeId),
+            );
+            if (fullDetail) {
+              return result({
+                detail: 'full',
+                ...series,
+                ...(matchedModel ? { model: matchedModel } : {}),
+                models: series.models.map((item) => ({
+                  ...item,
+                  generationProfiles: generationProfiles(item.id).filter(
+                    (profile) => !operation || profile.operation === operation,
+                  ),
+                })),
+                routes,
+                pricing,
+              });
+            }
+            const compactModels = series.models.map((item) => ({
+              id: item.id,
+              name: item.name,
+              creator: item.creator,
+              modality: item.modality,
+              aliases: item.aliases,
+              description: item.description,
+              generationProfiles: generationProfiles(item.id)
+                .filter((profile) => !operation || profile.operation === operation)
+                .map(compactGenerationProfile),
+            }));
+            const matchedCompactModel = matchedModel
+              ? compactModels.find((item) => item.id === matchedModel.id)
+              : undefined;
+            const compactRoutes = routes.map(compactRouteSummary);
+            const compactPricing = pricing.map(compactPricingSummary);
+            const compactPayload = {
+              detail: 'compact' as const,
+              company: {
+                id: series.company.id,
+                name: series.company.name,
+              },
+              series: {
+                id: series.series.id,
+                name: series.series.name,
+                description: series.series.description,
+                modelIds: series.series.modelIds,
+              },
+              ...(matchedCompactModel ? { model: matchedCompactModel } : {}),
+              models: compactModels,
+              routes: compactRoutes,
+              pricing: compactPricing,
+              fullDetailHint:
+                'Pass detail="full" for complete raw JSON Schemas and full publishedPricing matrices.',
+            };
+            return compactResult(
+              compactPayload,
+              renderCompactModelText({
+                heading: `${series.series.name} (${series.series.id})`,
+                models: compactModels,
+                profiles: compactModels.flatMap((item) => item.generationProfiles),
+                pricing: compactPricing,
+                routes: compactRoutes,
+              }),
+            );
           }
           const resolvedRoute = resolveRoute(id);
           const route = resolvedRoute?.route;
@@ -1563,34 +1995,73 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                 ...result({
                   error: {
                     code: 'generation_schema_not_found',
-                    message: 'Route does not support the requested operation.',
+                    message: `Route "${route.id}" does not support operation "${operation}". Supported operations: ${route.operations.join(', ')}.`,
+                    supportedOperations: route.operations,
                   },
                 }),
                 isError: true,
               };
             }
             const routeModel = catalog.models.find((item) => item.id === route.modelId);
-            return result({
-              route: withRoutePrivacyDisclosure(route, catalog),
+            const profiles = generationProfiles(route.modelId).filter((profile) =>
+              operation
+                ? profile.operation === operation
+                : route.operations.includes(profile.operation),
+            );
+            const pricing = listRoutePricing(
+              { routeId: route.id, ...(operation ? { operation } : {}) },
+              catalog,
+            );
+            const disclosedRoute = withRoutePrivacyDisclosure(route, catalog);
+            if (fullDetail) {
+              return result({
+                detail: 'full',
+                route: disclosedRoute,
+                ...(resolvedRoute?.alias ? { resolvedFromAlias: resolvedRoute.alias } : {}),
+                ...(routeModel ? { model: routeModel } : {}),
+                generationProfiles: profiles,
+                pricing,
+                deployment: catalog.deployments.find((item) => item.id === route.deploymentId),
+              });
+            }
+            const compactProfiles = profiles.map(compactGenerationProfile);
+            const compactRoute = compactRouteSummary(disclosedRoute);
+            const compactPricing = pricing.map(compactPricingSummary);
+            const compactPayload = {
+              detail: 'compact' as const,
+              route: compactRoute,
               ...(resolvedRoute?.alias ? { resolvedFromAlias: resolvedRoute.alias } : {}),
-              ...(routeModel ? { model: routeModel } : {}),
-              generationProfiles: generationProfiles(route.modelId).filter((profile) =>
-                operation
-                  ? profile.operation === operation
-                  : route.operations.includes(profile.operation),
-              ),
-              pricing: listRoutePricing(
-                { routeId: route.id, ...(operation ? { operation } : {}) },
-                catalog,
-              ),
-              deployment: catalog.deployments.find((item) => item.id === route.deploymentId),
-            });
+              ...(routeModel
+                ? {
+                    model: {
+                      id: routeModel.id,
+                      name: routeModel.name,
+                      creator: routeModel.creator,
+                      modality: routeModel.modality,
+                    },
+                  }
+                : {}),
+              generationProfiles: compactProfiles,
+              pricing: compactPricing,
+              fullDetailHint: `Pass detail="full" or read resource opengen://models/${route.modelId} for complete Draft 2020-12 JSON Schemas and full publishedPricing matrices.`,
+            };
+            return compactResult(
+              compactPayload,
+              renderCompactModelText({
+                heading: `Route ${route.id}`,
+                modelId: route.modelId,
+                profiles: compactProfiles,
+                pricing: compactPricing,
+                routes: [compactRoute],
+                resourceHint: `opengen://models/${route.modelId}`,
+              }),
+            );
           }
           return {
             ...result({
               error: {
                 code: 'not_found',
-                message: `Model, series, or route "${id}" was not found.`,
+                message: `Model, series, or route "${id}" was not found. Call find_models({ query }) to discover valid exact model IDs.`,
               },
             }),
             isError: true,
@@ -1669,9 +2140,18 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             );
           }
           if (!args.modelId || !args.operation || !args.input) {
-            return invalidArgsError(
-              'Single-request estimate_cost requires modelId, operation, and input (or pass requests[] for batch mode).',
-            );
+            const hint = buildGenerationValidationHint('pricing.estimate', args);
+            return {
+              ...result({
+                error: {
+                  code: 'invalid_request',
+                  message:
+                    'Single-request estimate_cost requires modelId, operation, and input (or pass requests[] for batch mode).',
+                  ...hint,
+                },
+              }),
+              isError: true,
+            };
           }
           return executeOperation('pricing.estimate', args, undefined, true);
         },
@@ -1682,7 +2162,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         {
           ...readOnlyTool('Search OpenGen Documentation'),
           description:
-            'Search OpenGen API, MCP, webhook verification, upload, pricing, recovery, and CLI documentation. Public and read-only (no authentication required on /mcp/readonly).',
+            'Search OpenGen API, MCP, webhook verification, upload, pricing, recovery, and CLI documentation. Returns compact query-relevant excerpts by default (limit default 3, under ~12 KB); pass fullContent=true or fetch any returned markdownUrl for complete pages. Public and read-only (no authentication required on /mcp/readonly).',
           inputSchema: {
             query: z
               .string()
@@ -1698,11 +2178,30 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               .min(1)
               .max(10)
               .optional()
-              .describe('Maximum documentation sections to return (1–10, default 5).'),
+              .describe('Maximum documentation pages to return (1–10, default 3).'),
+            fullContent: z
+              .boolean()
+              .optional()
+              .describe(
+                'Set true to return full markdown pages instead of compact query-relevant excerpts (default false).',
+              ),
           },
         },
-        async ({ query, topic, limit }) =>
-          result(searchOpenGenDocs({ query, topic, limit, publicOrigin })),
+        async ({ query, topic, limit, fullContent }) => {
+          const wantFull = Boolean(fullContent);
+          const searchResult = searchOpenGenDocs({
+            query,
+            topic,
+            limit: limit ?? 3,
+            publicOrigin,
+            fullContent: wantFull,
+            ...(wantFull ? {} : { maxContentChars: 2_000 }),
+          });
+          return compactResult(
+            searchResult as unknown as Record<string, unknown>,
+            renderCompactDocsText(searchResult, wantFull),
+          );
+        },
       );
 
       // =========================================================================
@@ -1739,10 +2238,23 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               workspaceId ? { 'x-opengen-expected-workspace': workspaceId } : undefined,
             );
             if (response.isError || !response.structuredContent) return response;
+            const balanceBody = response.structuredContent as Record<string, unknown>;
+            const rawAvailable = balanceBody.availableMicros;
+            const rawReserved = balanceBody.reservedMicros;
+            const availableMicros =
+              typeof rawAvailable === 'number' && Number.isFinite(rawAvailable)
+                ? rawAvailable
+                : undefined;
+            const reservedMicros =
+              typeof rawReserved === 'number' && Number.isFinite(rawReserved)
+                ? rawReserved
+                : undefined;
             const balanceExtras = mergeExtensionBalanceExtras(context.extensions, {
               publicUrl: context.publicUrl,
               workspaceId,
               principal: balancePrincipal,
+              availableMicros,
+              reservedMicros,
             });
             const directPaymentExtras =
               context.paymentsAvailable && Object.keys(balanceExtras).length === 0
@@ -1762,9 +2274,23 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
                       : {}),
                   }
                 : {};
+            const providersUrl = context.publicUrl
+              ? new URL('/app/providers', context.publicUrl).href
+              : '/app/providers';
+            const zeroBalanceDefaults =
+              availableMicros === 0
+                ? {
+                    fundingRequired: true,
+                    nextAction:
+                      typeof directPaymentExtras.billingUrl === 'string'
+                        ? `Available balance is $0.00. Add prepaid credit at ${directPaymentExtras.billingUrl} or connect BYOK provider keys at ${providersUrl} before running managed generations.`
+                        : `Available balance is $0.00. Ask your gateway operator for workspace credit or connect BYOK provider keys at ${providersUrl} before generating.`,
+                  }
+                : {};
             return result({
               ...response.structuredContent,
               ...(workspaceId ? { workspaceId } : {}),
+              ...zeroBalanceDefaults,
               ...directPaymentExtras,
               ...balanceExtras,
             });
@@ -2865,18 +3391,35 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         const legacy = await isLegacyRequest(webRequest, request.body);
 
         if (legacy) {
-          if (!hasUnsupportedMcpProtocolVersion(request.headers['mcp-protocol-version'])) {
-            const unknownToolError = buildUnknownToolJsonRpcError(
-              request.body,
-              registeredToolNames,
-            );
-            if (unknownToolError) {
-              return reply
-                .code(200)
-                .header('Cache-Control', 'no-store')
-                .header('Vary', 'Authorization')
-                .send(unknownToolError);
+          if (hasUnsupportedMcpProtocolVersion(request.headers['mcp-protocol-version'])) {
+            const rawVersion = Array.isArray(request.headers['mcp-protocol-version'])
+              ? request.headers['mcp-protocol-version'].join(', ')
+              : (request.headers['mcp-protocol-version'] ?? '');
+            const safeVersion = rawVersion.replace(/[\r\n\t]/g, '').slice(0, 64);
+            const corsHeaders = publicCorsHeaders(mcpPath) ?? {};
+            for (const [key, value] of Object.entries(corsHeaders)) {
+              reply.header(key, value);
             }
+            return reply
+              .code(400)
+              .header('Cache-Control', 'no-store')
+              .header('Vary', 'Authorization')
+              .send({
+                jsonrpc: '2.0',
+                error: {
+                  code: -32000,
+                  message: `Bad Request: Unsupported protocol version: ${safeVersion} (supported versions: ${ALL_SUPPORTED_PROTOCOL_VERSIONS.join(', ')})`,
+                },
+                id: null,
+              });
+          }
+          const unknownToolError = buildUnknownToolJsonRpcError(request.body, registeredToolNames);
+          if (unknownToolError) {
+            return reply
+              .code(200)
+              .header('Cache-Control', 'no-store')
+              .header('Vary', 'Authorization')
+              .send(unknownToolError);
           }
           const transport = new WebStandardStreamableHTTPServerTransport({
             sessionIdGenerator: undefined,

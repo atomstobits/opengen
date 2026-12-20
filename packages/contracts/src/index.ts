@@ -3,6 +3,7 @@ export type {
   GenerationMetadata,
   DeliveryStatus,
   CancellationState,
+  JobAlternativeRoute,
   JobError,
   JobProgress,
   JobStatusView,

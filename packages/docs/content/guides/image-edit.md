@@ -10,7 +10,7 @@ summary: OpenGen image editing pairs workspace-private uploaded assets with per-
 agentPrompt: |
   Walk me through an image-edit generation on OpenGen ({{ORIGIN}}):
   1. Discover models supporting image-edit via GET {{ORIGIN}}/v1/models?operation=image-edit (or MCP find_models with operation="image-edit"; add inputRole="mask" if inpainting is needed).
-  2. Inspect the exact model via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=image-edit (or MCP get_model, e.g. id="openai/gpt-image-2", operation="image-edit") to check maximum reference counts, mask support, and published pricing.
+  2. Inspect the exact model via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=image-edit (or MCP get_model with detail="full", e.g. id="openai/gpt-image-2", operation="image-edit", detail="full") to check maximum reference counts, mask support, and published pricing.
   3. Upload each private source image (and optional mask) using POST {{ORIGIN}}/v1/assets (or MCP upload_asset) and confirm state="ready" before referencing its assetKey.
   4. Estimate spend via POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost) and confirm the route and maxCostMicros cap with me.
   5. Submit once with a persisted Idempotency-Key via POST {{ORIGIN}}/v1/generations (Prefer: wait=20) or MCP generate (waitMs=20000), then follow or refresh private output links via job_get without blind resubmission.
@@ -30,7 +30,7 @@ OpenGen `image-edit` transforms one or more workspace-private reference images u
 
 ## 1. Inspect an image-edit model and its media limits
 
-Reference limits, mask support, transparent-background rules, and model-specific fields vary by exact variant. Inspect `generationProfiles` via `GET /v1/models/{provider}/{model}?operation=image-edit` (or MCP `get_model`) before uploading or building a payload:
+Reference limits, mask support, transparent-background rules, and model-specific fields vary by exact variant. Inspect `generationProfiles` via `GET /v1/models/{provider}/{model}?operation=image-edit` (or MCP `get_model` with `detail: "full"`) before uploading or building a payload:
 
 - [GPT Image 2](/openai/gpt-image-2) (`openai/gpt-image-2`, official route `openai-undisclosed/openai-gpt-image-2` is live-verified for `text-to-image` at `1K`, while `image-edit` remains `documented` with an active OpenAI adapter): up to `16` image references, supports optional `mask`, `background: "transparent"` with `png`/`webp`, and `1K`–`4K` output.
 - [Seedream 5.0 Pro](/bytedance/seedream-5.0-pro) (`bytedance/seedream-5.0-pro`): up to `10` image references, supports constrained transparent PNG editing (`references.length === 1`, `background: "transparent"`, `outputFormat: "png"`).
@@ -72,7 +72,8 @@ with httpx.Client(timeout=30.0) as client:
   "tool": "get_model",
   "arguments": {
     "id": "openai/gpt-image-2",
-    "operation": "image-edit"
+    "operation": "image-edit",
+    "detail": "full"
   }
 }
 ```

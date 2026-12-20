@@ -295,7 +295,11 @@ describe('MCP shares the catalog contract', () => {
         'upload_attachment',
       ]);
       const entry = await client.callTool({ name: 'get_model', arguments: { id: 'minimax/h3' } });
-      const detail = JSON.parse((entry.content as { text: string }[])[0]!.text);
+      const detail = entry.structuredContent as {
+        company: { id: string };
+        models: unknown[];
+        routes: Array<{ modelId: string }>;
+      };
       expect(detail.company.id).toBe('minimax');
       expect(detail.models).toHaveLength(6);
       expect(
@@ -305,7 +309,10 @@ describe('MCP shares the catalog contract', () => {
         name: 'get_model',
         arguments: { id: 'fal-undisclosed/bytedance/seedance-2.5/image-to-video' },
       });
-      const aliasDetail = JSON.parse((aliasEntry.content as { text: string }[])[0]!.text);
+      const aliasDetail = aliasEntry.structuredContent as {
+        route: { id: string };
+        resolvedFromAlias: unknown;
+      };
       expect(aliasDetail.route.id).toBe('fal-undisclosed/bytedance-seedance-2.5');
       expect(aliasDetail.resolvedFromAlias).toEqual({
         id: 'fal-undisclosed/bytedance/seedance-2.5/image-to-video',

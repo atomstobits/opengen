@@ -10,7 +10,7 @@ summary: OpenGen exposes per-model text-to-image generationProfiles across suppo
 agentPrompt: |
   Walk me through a text-to-image generation on OpenGen ({{ORIGIN}}):
   1. Discover image models with GET {{ORIGIN}}/v1/models?operation=text-to-image (or MCP find_models with operation="text-to-image").
-  2. Inspect the selected exact model's schema, regional routes, privacy disclosures, and published pricing in one call via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=text-to-image (or MCP get_model, e.g. id="openai/gpt-image-2", operation="text-to-image").
+  2. Inspect the selected exact model's schema, regional routes, privacy disclosures, and published pricing in one call via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=text-to-image (or MCP get_model with detail="full", e.g. id="openai/gpt-image-2", operation="text-to-image", detail="full").
   3. Run a stateless dry-run estimate with POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost) using the exact canonical payload.
   4. Show me the selected route, published unit pricing, workspaceEligibility, and recommendedMaxCostMicros, and wait for my confirmation of the route and maxCostMicros cap before spending.
   5. After I confirm, persist a unique Idempotency-Key and submit once via POST {{ORIGIN}}/v1/generations (with Prefer: wait=20) or MCP generate (with waitMs=20000).
@@ -22,7 +22,7 @@ reviewedAt: 2026-12-02
 mcpTopic: generation
 ---
 
-OpenGen lets you generate private images across official and partner routes using a shared request envelope (`modelId`, `operation: "text-to-image"`, and typed `input`) backed by **per-model `generationProfiles` schemas**. Rather than guessing which fields a vendor accepts, you inspect the exact model schema via `GET /v1/models/{provider}/{model}?operation=text-to-image` (or MCP `get_model`), verify exact pricing with a stateless dry run, and submit once under a persisted `Idempotency-Key`.
+OpenGen lets you generate private images across official and partner routes using a shared request envelope (`modelId`, `operation: "text-to-image"`, and typed `input`) backed by **per-model `generationProfiles` schemas**. Rather than guessing which fields a vendor accepts, you inspect the exact model schema via `GET /v1/models/{provider}/{model}?operation=text-to-image` (or MCP `get_model` with `detail: "full"`), verify exact pricing with a stateless dry run, and submit once under a persisted `Idempotency-Key`.
 
 ## Prerequisites
 
@@ -82,7 +82,8 @@ with httpx.Client(timeout=30.0) as client:
   "tool": "get_model",
   "arguments": {
     "id": "openai/gpt-image-2",
-    "operation": "text-to-image"
+    "operation": "text-to-image",
+    "detail": "full"
   }
 }
 ```

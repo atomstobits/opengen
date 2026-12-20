@@ -9,7 +9,7 @@ description: Pin regional routes or declarative routing rules, inspect honest su
 summary: OpenGen keeps endpoint region, inference scope, processing regions, and storage residency strictly distinct. Every catalog route attaches a PublicPrivacyDisclosure where unestablished residency, logs, retention, and Zero Data Retention facts stay null. All user prompts, inputs, and outputs remain workspace-private with no public gallery and on-demand output purging.
 agentPrompt: |
   Apply regional routing and privacy checks before submitting OpenGen generations using {{ORIGIN}}/docs/regional-routing:
-  1. Inspect route privacy disclosures via GET {{ORIGIN}}/v1/models/{provider}/{model} or GET {{ORIGIN}}/v1/routes (or MCP get_model). Never infer processing residency, storage residency, or Zero Data Retention from endpointRegion or optional provider headers alone — check whether each fact's value is non-null with dated evidence.
+  1. Inspect route privacy disclosures via GET {{ORIGIN}}/v1/models/{provider}/{model} or GET {{ORIGIN}}/v1/routes (or MCP get_model with detail="full" for full evidence objects). Never infer processing residency, storage residency, or Zero Data Retention from endpointRegion or optional provider headers alone — check whether each fact's value is non-null with dated evidence.
   2. Constrain execution explicitly with either routeId (exact pinned route) or routing ({ providerIds, deploymentIds, endpointRegions, processingRegions, processingScopes, authorOnly, preference, fallback }).
   3. Run POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost) with those routing constraints to confirm an eligible route and spend ceiling before asking the user to approve and submitting with an Idempotency-Key.
 keywords: [regional routing, data residency, privacy disclosure, zdr, endpoint region, fallback]
@@ -34,7 +34,7 @@ Many media gateways conflate an API hostname with where inference runs or where 
 
 ## Public supplier privacy disclosures (`privacyDisclosure`)
 
-Every route returned by `GET /v1/routes`, `GET /v1/models/{provider}/{model}`, `GET /v1/collections/{slug}`, and MCP `get_model` includes a `privacyDisclosure` object. Each privacy fact is represented as `{ "value": <value | null>, "evidence": { "source": "https://...", "checkedAt": "YYYY-MM-DD", "status": "documented" | "live-verified" } | null }`.
+Every route returned by `GET /v1/routes`, `GET /v1/models/{provider}/{model}`, `GET /v1/collections/{slug}`, and MCP `get_model` (`detail: "full"` for complete `{ value, evidence }` records; compact default returns the flattened honest values/nulls) includes a `privacyDisclosure` object. Each full privacy fact is represented as `{ "value": <value | null>, "evidence": { "source": "https://...", "checkedAt": "YYYY-MM-DD", "status": "documented" | "live-verified" } | null }`.
 
 Whenever a provider has not established a guarantee at the public catalog level, OpenGen sets **`value: null` and `evidence: null`** rather than guessing:
 
@@ -64,7 +64,7 @@ You can control route selection on `POST /v1/pricing/estimate`, `POST /v1/genera
    - `authorOnly`: boolean — when `true`, restrict serving routes strictly to the model creator's own `authorProviderIds` (for example OpenAI for [GPT Image 2](/openai/gpt-image-2) or Alibaba for [Wan 3.0](/alibaba/wan-3.0)).
    - `fidelity`: `"any"` or `"native"`.
    - `preference`: `"cost"`, `"speed"`, or `"reliability"`.
-   - `fallback`: boolean — set `false` to prevent automatic failover to another candidate route if the primary route fails before dispatch.
+   - `fallback`: boolean — when omitted on an unpinned request, OpenGen still automatically fails over on verified pre-acceptance provider rate-limit or quota rejections to an eligible backup route within the primary reservation hold (never raising the hold or retrying `submission-unknown`). Set `fallback: false` to disable all automatic failover, or `fallback: true` to enable explicit pre-acceptance failover across eligible candidate routes.
 
 ```bash tab="cURL"
 # Pin Alibaba Model Studio Singapore with no cross-region fallback

@@ -105,12 +105,14 @@ import {
   type GenerationPlan,
   type GenerationWebhookEvent,
   type Job,
+  type JobAlternativeRoute,
   type JobOutputsPurgeResult,
   type JobStatus,
   type PricingEstimateBatchResponse,
   type PricingEstimateResponse,
   type Route,
   type RouteMetrics,
+  type RoutingPolicy,
   type WorkspaceEstimateEligibility,
 } from '@media-router/contracts';
 import {
@@ -329,6 +331,7 @@ export const CORE_LEGACY_MIGRATION_NAMES = [
   '046.sql',
   '047.sql',
   '048.sql',
+  '049.sql',
 ] as const;
 
 export async function readCoreMigrationFile(name: string): Promise<string> {
@@ -340,7 +343,7 @@ export async function listFutureCoreMigrationNames(): Promise<string[]> {
   return entries
     .filter((name) => {
       const match = /^(\d{3,})\.sql$/.exec(name);
-      return match !== null && Number(match[1]) >= 49;
+      return match !== null && Number(match[1]) >= 50;
     })
     .sort((a, b) => Number(a.slice(0, -4)) - Number(b.slice(0, -4)));
 }
@@ -671,6 +674,7 @@ interface JobRow {
   updated_at: Date;
   completed_at?: Date | null;
   fallback_routes: { route: Route; deployment: Deployment }[];
+  effective_policy?: RoutingPolicy | null;
   delivery_status: Job['deliveryStatus'];
   delivery_errors: Job['deliveryErrors'];
   output_evidence?: unknown;
@@ -682,6 +686,24 @@ interface JobRow {
 }
 
 const KLING45_DRAFT_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+
+const AUTOMATIC_FAILOVER_PROVIDER_CODES = new Set([
+  'provider_rate_limited',
+  'rate_limit_exceeded',
+  'RATE_LIMIT_EXCEEDED',
+  'insufficient_quota',
+  'INSUFFICIENT_QUOTA',
+]);
+
+const ALTERNATIVE_ROUTE_HINT_PROVIDER_CODES = new Set([
+  ...AUTOMATIC_FAILOVER_PROVIDER_CODES,
+  'provider_overloaded',
+  'service_unavailable',
+  'SERVICE_UNAVAILABLE',
+  'authentication_error',
+  'AUTHENTICATION_ERROR',
+  'invalid_api_key',
+]);
 
 function isKling45DraftExpired(
   row: Pick<JobRow, 'completed_at' | 'updated_at' | 'created_at'>,
@@ -3826,18 +3848,7 @@ export class Engine {
         422,
       );
     }
-    const selectedCandidates = [
-      candidate,
-      ...(prepared.routing?.fallback
-        ? plan.candidates
-            .filter(
-              (value) =>
-                value.routeId !== candidate.routeId && value.executable && value.reason === null,
-            )
-            .slice(0, 3)
-        : []),
-    ];
-    const effectiveCandidateCost = (value: (typeof selectedCandidates)[number]) => {
+    const effectiveCandidateCost = (value: (typeof plan.candidates)[number]) => {
       if (value.promotion) {
         const listCost = micros(value.promotion.listCostMicros);
         const effectiveCost = micros(value.promotion.effectiveCostMicros);
@@ -3853,6 +3864,62 @@ export class Engine {
       if (value.promotion) return micros(value.promotion.effectiveCostMicros);
       return micros(value.estimatedCostMicros!);
     };
+    const explicitFallback = prepared.routing?.fallback === true;
+    const isDiscountedPrimary = Boolean(
+      candidate.promotion &&
+      micros(candidate.promotion.effectiveCostMicros) < micros(candidate.promotion.listCostMicros),
+    );
+    const implicitFallbackEligible =
+      prepared.routing?.fallback === undefined &&
+      !prepared.routeId &&
+      !comparisonRouteId &&
+      input.billing !== 'byok' &&
+      effectivePolicy?.fallback !== false &&
+      !isDiscountedPrimary;
+    const primaryImplicitHoldCeiling = snapshot
+      ? candidate.billing?.customerEstimateMicros !== null &&
+        candidate.billing?.customerEstimateMicros !== undefined
+        ? micros(candidate.billing.customerEstimateMicros)
+        : null
+      : input.billing === 'byok'
+        ? 0
+        : this.commercialHooks?.promotions &&
+            plan.reservationMicros !== undefined &&
+            plan.reservationMicros !== null
+          ? micros(plan.reservationMicros)
+          : effectiveCandidateCost(candidate);
+    const extraCandidates = explicitFallback
+      ? plan.candidates
+          .filter(
+            (value) =>
+              value.routeId !== candidate.routeId && value.executable && value.reason === null,
+          )
+          .slice(0, 3)
+      : implicitFallbackEligible && primaryImplicitHoldCeiling !== null
+        ? plan.candidates
+            .filter((value) => {
+              if (value.routeId === candidate.routeId || !value.executable || value.reason !== null)
+                return false;
+              // Promotion grants are only recorded for the selected primary route; never attach
+              // a discounted backup whose undiscounted list price could exceed reserved_micros.
+              if (
+                value.promotion &&
+                micros(value.promotion.effectiveCostMicros) < micros(value.promotion.listCostMicros)
+              )
+                return false;
+              if (snapshot) {
+                const gross = value.billing?.customerEstimateMicros;
+                return (
+                  gross !== null &&
+                  gross !== undefined &&
+                  micros(gross) <= primaryImplicitHoldCeiling
+                );
+              }
+              return effectiveCandidateCost(value) <= primaryImplicitHoldCeiling;
+            })
+            .slice(0, 3)
+        : [];
+    const selectedCandidates = [candidate, ...extraCandidates];
     const amount = snapshot
       ? micros(
           Math.max(
@@ -5565,17 +5632,20 @@ export class Engine {
     client: PoolClient,
     row: JobRow,
     predecessorCount: number,
-    options: { forbidExtraAttempts?: boolean } = {},
+    options: { forbidExtraAttempts?: boolean; requireVerifiedZeroBill?: boolean } = {},
   ): Promise<boolean> {
     if (predecessorCount < 0) return false;
+    const rejectedPredicate = options.requireVerifiedZeroBill
+      ? "state = 'rejected' AND verified_zero_bill = true"
+      : "state = 'rejected'";
     const attempts = await client.query<{ total: string; rejected: string }>(
       options.forbidExtraAttempts
         ? `SELECT count(*)::text AS total,
-                  count(*) FILTER (WHERE number <= $2 AND state = 'rejected')::text AS rejected
+                  count(*) FILTER (WHERE number <= $2 AND ${rejectedPredicate})::text AS rejected
              FROM mr_attempts
             WHERE job_id=$1`
         : `SELECT count(*)::text AS total,
-                  count(*) FILTER (WHERE state = 'rejected')::text AS rejected
+                  count(*) FILTER (WHERE ${rejectedPredicate})::text AS rejected
              FROM mr_attempts
             WHERE job_id=$1 AND number <= $2`,
       [row.id, predecessorCount],
@@ -5615,12 +5685,13 @@ export class Engine {
       return;
     }
 
-    // Closing a queued fallback on a non-fee job says nothing about its earlier supplier bill
-    // (legacy unverified SubmissionRejected can fall back without zero-bill proof).
-    // On fee-bearing jobs, safeFallback() ONLY queues a successor when the rejected predecessor
-    // proved verifiedZeroBill === true. When the queued successor closes before submission intent
-    // and every predecessor attempt + dispatch slot is durably explicitly rejected, settle at $0.
-    if (!row.fee_admission || !slotClosed) return;
+    // Closing a queued fallback says nothing by itself about earlier supplier billing because
+    // legacy unverified SubmissionRejected can fall back on non-fee jobs without zero-bill proof.
+    // Settle at $0 ONLY when the queued successor closes before submission intent (slotClosed &&
+    // no successor submission_intent_at) and every predecessor attempt + dispatch slot is durably
+    // explicitly rejected — with verified_zero_bill=true persisted on every predecessor for
+    // non-fee jobs (fee-bearing jobs already require verifiedZeroBill in safeFallback).
+    if (!slotClosed) return;
     const relief = await this.commercialHooks?.agedCostRelief?.hasRelief(
       client,
       row.workspace_id,
@@ -5635,10 +5706,15 @@ export class Engine {
     if (
       !(await this.hasAllPredecessorsDurablyRejected(client, row, row.attempt_count, {
         forbidExtraAttempts: true,
+        requireVerifiedZeroBill: !row.fee_admission,
       }))
     )
       return;
-    await this.settleNoUpstreamChargeFee(client, row, outcome);
+    if (row.fee_admission) {
+      await this.settleNoUpstreamChargeFee(client, row, outcome);
+    } else {
+      await this.settle(client, row, 0, 0, undefined, undefined, undefined, outcome);
+    }
   }
 
   private async settleVerifiedZeroBillFailure(
@@ -6808,13 +6884,15 @@ export class Engine {
   private async safeFallback(
     row: JobRow,
     providerAssetIds?: StoredProviderAssetEntry[] | null,
-    options: { verifiedZeroBill?: boolean } = {},
+    options: { verifiedZeroBill?: boolean; implicit?: boolean } = {},
   ): Promise<boolean> {
     if (!this.providerExecutionEnabled) return false;
     if (this.executionScope.profile !== 'unrestricted') return false;
-    // A fee-bearing job can fall back ONLY when the rejected attempt has a verified zero bill
-    // (no billable upstream task was accepted) and candidate ceilings are bounded by reserved_micros.
-    if (row.fee_admission && !options.verifiedZeroBill) return false;
+    // A fee-bearing job or implicit rate-limit/quota failover can fall back ONLY when the
+    // rejected attempt proved a verified zero bill (no billable upstream task was accepted)
+    // and candidate ceilings are bounded by reserved_micros.
+    if ((row.fee_admission || options.implicit) && !options.verifiedZeroBill) return false;
+    if (options.implicit && row.upstream_id) return false;
     if (
       row.fee_admission &&
       micros(row.fee_admission.customerCeilingMicros) > micros(row.reserved_micros)
@@ -6851,7 +6929,9 @@ export class Engine {
       if (
         !current ||
         current.attempt_count !== row.attempt_count ||
-        !['submitting', 'submission-unknown'].includes(current.status)
+        (options.implicit
+          ? current.status !== 'submitting' || current.upstream_id !== null
+          : !['submitting', 'submission-unknown'].includes(current.status))
       )
         return false;
       await this.configureDispatchPools(
@@ -6876,8 +6956,8 @@ export class Engine {
         startDeadlineAt: row.queue_start_deadline_at?.toISOString() ?? null,
       });
       await client.query(
-        "UPDATE mr_attempts SET state='rejected',completed_at=now() WHERE job_id=$1 AND number=$2",
-        [row.id, row.attempt_count],
+        "UPDATE mr_attempts SET state='rejected',verified_zero_bill=$3,completed_at=now() WHERE job_id=$1 AND number=$2",
+        [row.id, row.attempt_count, options.verifiedZeroBill === true],
       );
       const updateProviderAssets = providerAssetIds !== undefined;
       await client.query(
@@ -6892,6 +6972,86 @@ export class Engine {
       );
       return true;
     });
+  }
+
+  private async findAlternativeRouteHint(row: JobRow): Promise<JobAlternativeRoute | undefined> {
+    if (!this.providerExecutionEnabled) return undefined;
+    try {
+      const attemptedRows = await this.pool.query<{ route_id: string }>(
+        'SELECT route_id FROM mr_attempts WHERE job_id=$1',
+        [row.id],
+      );
+      const excludedRouteIds = new Set<string>([
+        row.route_snapshot.id,
+        ...attemptedRows.rows.map((entry) => entry.route_id),
+      ]);
+      const baseRouting = row.effective_policy
+        ? materializeRoutingPolicy(this.catalog, row.effective_policy, row.input.modelId)
+        : row.input.routing
+          ? { ...row.input.routing }
+          : undefined;
+      if (baseRouting) {
+        delete baseRouting.fallback;
+      }
+      const altInput: GenerateInput = {
+        ...row.input,
+        routeId: undefined,
+        maxCostMicros: undefined,
+        ...(baseRouting && Object.keys(baseRouting).length > 0
+          ? { routing: baseRouting }
+          : { routing: undefined }),
+      };
+      const preflightInput: GenerateInput = {
+        ...altInput,
+        input: await mapGenerationAssets(altInput.input, async (asset) =>
+          'assetKey' in asset && typeof asset.assetKey === 'string'
+            ? { url: `https://assets.opengen.dev/owned/${encodeURIComponent(asset.assetKey)}` }
+            : asset,
+        ),
+      };
+      const executableRouteIds = (
+        await this.executableForWorkspace(row.workspace_id, preflightInput, altInput)
+      ).filter((routeId) => !excludedRouteIds.has(routeId));
+      if (!executableRouteIds.length) return undefined;
+      const { plan } = this.generationPlan(altInput, { executableRouteIds });
+      const candidates = plan.candidates.filter(
+        (candidate) =>
+          candidate.executable &&
+          candidate.reason === null &&
+          !excludedRouteIds.has(candidate.routeId) &&
+          (altInput.billing === 'byok' || candidate.estimatedCostMicros !== null),
+      );
+      for (const candidate of candidates) {
+        if (row.effective_policy) {
+          try {
+            assertGovernedRoutes(this.catalog, row.effective_policy, altInput.modelId, [
+              candidate.routeId,
+            ]);
+          } catch {
+            continue;
+          }
+        }
+        const estimatedCostMicros =
+          altInput.billing === 'byok'
+            ? null
+            : (candidate.billing?.customerEstimateMicros ?? candidate.estimatedCostMicros ?? null);
+        const recommendedMaxCostMicros =
+          altInput.billing === 'byok'
+            ? null
+            : (plan.candidateReservationMicros?.[candidate.routeId] ??
+              candidate.billing?.customerEstimateMicros ??
+              candidate.estimatedCostMicros ??
+              null);
+        return {
+          routeId: candidate.routeId,
+          estimatedCostMicros,
+          recommendedMaxCostMicros,
+        };
+      }
+      return undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Pool identities are private logical-account IDs; credential revisions are
@@ -7851,11 +8011,28 @@ export class Engine {
             row.attempt_count,
             remainingForAttempt ?? [],
           );
-          const fellBack = await this.safeFallback(
-            row,
-            serializeProviderAssetEntries(mergedOnReject, row.attempt_count + 1),
-            { verifiedZeroBill: error.verifiedZeroBill === true },
-          );
+          const explicitFallback = row.input.routing?.fallback === true;
+          const implicitRateOrQuotaFallback =
+            row.input.routing?.fallback === undefined &&
+            !row.input.routeId &&
+            row.input.billing !== 'byok' &&
+            row.effective_policy?.fallback !== false &&
+            error.failureCategory === 'technical' &&
+            error.verifiedZeroBill === true &&
+            !row.upstream_id &&
+            typeof error.providerCode === 'string' &&
+            AUTOMATIC_FAILOVER_PROVIDER_CODES.has(error.providerCode);
+          const fellBack =
+            explicitFallback || implicitRateOrQuotaFallback
+              ? await this.safeFallback(
+                  row,
+                  serializeProviderAssetEntries(mergedOnReject, row.attempt_count + 1),
+                  {
+                    verifiedZeroBill: error.verifiedZeroBill === true,
+                    implicit: !explicitFallback,
+                  },
+                )
+              : false;
           if (fellBack) return true;
           const serializedOnFailure = serializeProviderAssetEntries(
             mergedOnReject,
@@ -7879,13 +8056,28 @@ export class Engine {
             );
           }
         }
+        const alternativeRoute =
+          error instanceof SubmissionRejected &&
+          error.failureCategory === 'technical' &&
+          error.verifiedZeroBill === true &&
+          !row.upstream_id &&
+          typeof error.providerCode === 'string' &&
+          ALTERNATIVE_ROUTE_HINT_PROVIDER_CODES.has(error.providerCode)
+            ? await this.findAlternativeRouteHint(row)
+            : undefined;
         const rejectedStructuredError =
           error instanceof SubmissionRejected
             ? error.failureCategory
-              ? providerFailureError(error.failureCategory, error.providerCode, error.field)
+              ? providerFailureError(
+                  error.failureCategory,
+                  error.providerCode,
+                  error.field,
+                  alternativeRoute,
+                )
               : jobError('submission_rejected', {
                   field: error.field,
                   providerCode: error.providerCode,
+                  alternativeRoute,
                 })
             : null;
         await this.applyProviderResult(

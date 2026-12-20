@@ -10,6 +10,7 @@ import {
   MAX_PRICING_ESTIMATE_BATCH,
   catalogSearchFiltersSchema,
   catalogSearchQuerySchema,
+  resolveCatalogSearchTerm,
   canonicalModelId,
   resolveCatalogRoute,
   resolveRouteUpstreamModelId,
@@ -263,7 +264,7 @@ export function getModelRoutes(
   return selectModelRoutes(id, sourceCatalog);
 }
 
-export { catalogSearchFiltersSchema, catalogSearchQuerySchema };
+export { catalogSearchFiltersSchema, catalogSearchQuerySchema, resolveCatalogSearchTerm };
 
 function profileAcceptsRole(profile: GenerationDefinition, role: string) {
   const [field, type] = role.split('.');

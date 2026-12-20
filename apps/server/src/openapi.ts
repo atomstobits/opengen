@@ -169,6 +169,18 @@ const structuredJobError: Schema = {
     recovery: { enum: ['same_job', 'edit_request', 'operator', 'none'] },
     field: string,
     providerCode: string,
+    alternativeRoute: {
+      type: 'object',
+      properties: {
+        routeId: string,
+        estimatedCostMicros: nullableMoney,
+        recommendedMaxCostMicros: nullableMoney,
+      },
+      required: ['routeId', 'estimatedCostMicros', 'recommendedMaxCostMicros'],
+      additionalProperties: false,
+      description:
+        'Cheapest healthy executable alternative route suggested when a pre-acceptance rate-limit, quota, availability, or credential rejection could not fail over automatically.',
+    },
   },
   required: ['code', 'category', 'message', 'retryable', 'recovery'],
   additionalProperties: false,
@@ -1019,7 +1031,7 @@ export function openApiDocument(options: boolean | OpenApiOptions = false) {
       ...(id === 'models.list'
         ? {
             description:
-              'List and search exact model variants. By default returns compact model summaries without embedded generationProfiles (fetch full schemas per model via GET /v1/models/{provider}/{model} or GET /v1/models/schema, or pass ?expand=schemas to embed generationProfiles). Supports optional keyword search (q) and filters by modality, providerId, region, familyId, operation, inputRole, and curated collection slug.',
+              'List and search exact model variants. By default returns compact model summaries without embedded generationProfiles (fetch full schemas per model via GET /v1/models/{provider}/{model} or GET /v1/models/schema, or pass ?expand=schemas to embed generationProfiles). Supports optional keyword search (q, or alias query) and filters by modality, providerId, region, familyId, operation, inputRole, and curated collection slug.',
           }
         : id === 'models.get'
           ? {

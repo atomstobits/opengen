@@ -1,4 +1,5 @@
 import { operationalError } from './operational-error.js';
+import { buildGenerationValidationHint } from './validation-hints.js';
 import { parseTrustedProxies } from './client-ip.js';
 import { registerGovernance } from './governance.js';
 import {
@@ -24,7 +25,9 @@ import {
   type OwnedOutputAccess,
   type AssetStore,
 } from '@media-router/engine';
+import { z } from 'zod';
 import {
+  MAX_PRICING_ESTIMATE_BATCH,
   agentEntry,
   agentSkill,
   featureSkillSlugs,
@@ -43,6 +46,7 @@ import {
   modelSeries,
   generationProfiles,
   catalogSearchQuerySchema,
+  resolveCatalogSearchTerm,
   getCollectionDetail,
   getModelDetail,
   getModelRoutes,
@@ -225,10 +229,28 @@ export async function buildApp(options: AppOptions = {}) {
   });
   await app.register(cors, { origin: false });
   app.setErrorHandler((error, request, reply) => {
-    if (error instanceof GenerationValidationError)
-      return reply
-        .code(400)
-        .send({ error: { code: error.code, message: error.message, issues: error.issues } });
+    if (error instanceof GenerationValidationError) {
+      const path = request.url.split('?')[0];
+      const operationId =
+        path === '/v1/pricing/estimate/batch'
+          ? 'pricing.estimateBatch'
+          : path === '/v1/pricing/estimate'
+            ? 'pricing.estimate'
+            : 'media.generate';
+      const validationHint = buildGenerationValidationHint(
+        operationId,
+        request.body,
+        error.issues[0]?.field,
+      );
+      return reply.code(400).send({
+        error: {
+          code: error.code,
+          message: error.message,
+          issues: error.issues,
+          ...validationHint,
+        },
+      });
+    }
     const e = error as {
       statusCode?: number;
       code?: string;
@@ -243,13 +265,44 @@ export async function buildApp(options: AppOptions = {}) {
       e.retryAfterSeconds > 0
     )
       reply.header('Retry-After', String(e.retryAfterSeconds));
-    if (e.name === 'ZodError')
+    if (e.name === 'ZodError') {
+      const path = request.url.split('?')[0];
+      if (path === '/v1/models/schema') {
+        return reply.code(400).send({
+          error: {
+            code: 'invalid_input',
+            message:
+              'Query parameters "modelId" and "operation" are required (example: /v1/models/schema?modelId=openai/gpt-image-2&operation=text-to-image).',
+          },
+        });
+      }
+      if (path === '/v1/pricing/estimate/batch') {
+        return reply.code(400).send({
+          error: {
+            code: 'invalid_input',
+            message: `Request body must be { "requests": [ ... ] } with 1 to ${MAX_PRICING_ESTIMATE_BATCH} canonical generation request objects ({ modelId, operation, input }).`,
+          },
+        });
+      }
+      const firstIssue =
+        typeof error === 'object' &&
+        error !== null &&
+        'issues' in error &&
+        Array.isArray((error as { issues?: unknown[] }).issues)
+          ? ((error as { issues: Array<{ code?: string; path?: unknown[]; message?: string }> })
+              .issues[0] ?? undefined)
+          : undefined;
+      const customMessage =
+        firstIssue?.code === 'custom' && typeof firstIssue.message === 'string'
+          ? firstIssue.message
+          : undefined;
       return reply.code(400).send({
         error: {
           code: 'invalid_input',
-          message: 'Request parameters do not match the documented schema.',
+          message: customMessage ?? 'Request parameters do not match the documented schema.',
         },
       });
+    }
     const status =
       e.statusCode ?? (e.name === 'CatalogError' || e.code?.startsWith('FST_') ? 400 : 500);
     if (status === 413 && request.url.split('?')[0] === '/v1/assets') {
@@ -452,12 +505,15 @@ export async function buildApp(options: AppOptions = {}) {
   app.get('/v1/models', async (request) => {
     const rawQuery = (request.query ?? {}) as Record<string, unknown>;
     if (Object.keys(rawQuery).length === 0) return { data: catalog.models };
-    const { q, expand, ...filters } = catalogSearchQuerySchema.parse(rawQuery);
-    const hasFilters = Boolean(q) || Object.values(filters).some((value) => value !== undefined);
+    const parsedQuery = catalogSearchQuerySchema.parse(rawQuery);
+    const { q: _q, query: _query, expand, ...filters } = parsedQuery;
+    const searchTerm = resolveCatalogSearchTerm(parsedQuery);
+    const hasFilters =
+      Boolean(searchTerm) || Object.values(filters).some((value) => value !== undefined);
     if (!hasFilters) {
       return { data: expand === 'schemas' ? discoveredModels : catalog.models };
     }
-    const matching = searchCatalog(q, filters);
+    const matching = searchCatalog(searchTerm, filters);
     if (expand === 'schemas') {
       return {
         data: matching.map(
@@ -544,11 +600,16 @@ export async function buildApp(options: AppOptions = {}) {
     }
     return estimateGenerationPricing(input, { executableRouteIds: [] });
   });
+  const pricingEstimateBatchEnvelopeSchema = z
+    .object({
+      requests: z.array(z.unknown()).min(1).max(MAX_PRICING_ESTIMATE_BATCH),
+    })
+    .strict();
   app.post('/v1/pricing/estimate/batch', async (request, reply) => {
     const hasAuth =
       request.headers.authorization !== undefined || Boolean(request.cookies.og_session);
     const principal = hasAuth ? await authenticate(request, 'read') : undefined;
-    const { requests } = pricingEstimateBatchSchema.parse(request.body);
+    const { requests } = pricingEstimateBatchEnvelopeSchema.parse(request.body);
     const parsedInputs = requests.map((entry, index) => {
       try {
         return parseInput(entry);

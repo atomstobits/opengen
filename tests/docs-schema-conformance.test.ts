@@ -2011,7 +2011,7 @@ describe('Model page connect docs, agent instructions, and HTML/.md single-sourc
         expect(mcpWorkflow.endpoints.readonly).toBe(`${canonicalOrigin}/mcp/readonly`);
         expect(mcpWorkflow.endpoints.authenticated).toBe(`${canonicalOrigin}/mcp`);
         expect(mcpWorkflow.discover.tool).toBe('get_model');
-        expect(mcpWorkflow.discover.arguments).toEqual({ id: model.id, operation });
+        expect(mcpWorkflow.discover.arguments).toEqual({ id: model.id, operation, detail: 'full' });
         expect(mcpWorkflow.discover.arguments).not.toHaveProperty('modelId');
         expect(mcpWorkflow.estimate.tool).toBe('estimate_cost');
         expect(mcpWorkflow.generate.tool).toBe('generate');
@@ -2645,5 +2645,37 @@ class Client:
     expect(seriesContentSrc).toContain('agentPromptByModel');
     expect(agenticMdSrc).toContain('buildModelConnectGuide');
     expect(agenticMdSrc).toContain('renderModelConnectMarkdown');
+  });
+
+  it('requires detail="full" on every guide and doc MCP get_model schema-inspection recipe', () => {
+    let checkedBlocks = 0;
+    let checkedGuides = 0;
+    for (const page of DOC_PAGES) {
+      if (page.frontmatter.supportedOperation) {
+        checkedGuides += 1;
+        expect(
+          page.frontmatter.agentPrompt,
+          `${page.frontmatter.path} agentPrompt must pass detail="full" for get_model schema inspection`,
+        ).toMatch(/detail\s*[:=]\s*"full"/);
+      }
+      const codeBlocks = page.blocks.flatMap((block) =>
+        block.type === 'code' ? [block] : block.type === 'code-tabs' ? block.tabs : [],
+      );
+      for (const block of codeBlocks) {
+        if (block.language !== 'json' || !block.code.includes('"get_model"')) continue;
+        const parsed = JSON.parse(block.code) as {
+          tool?: string;
+          arguments?: Record<string, unknown>;
+        };
+        if (parsed.tool !== 'get_model') continue;
+        checkedBlocks += 1;
+        expect(
+          parsed.arguments?.detail,
+          `${page.frontmatter.path} MCP get_model recipe must specify detail: "full"`,
+        ).toBe('full');
+      }
+    }
+    expect(checkedGuides).toBe(10);
+    expect(checkedBlocks).toBeGreaterThanOrEqual(12);
   });
 });

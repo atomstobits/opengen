@@ -46,9 +46,27 @@ export const catalogModelsExpandSchema = z.enum(['schemas']);
 export type CatalogModelsExpand = z.infer<typeof catalogModelsExpandSchema>;
 export const catalogSearchQuerySchema = catalogSearchFiltersSchema
   .extend({
-    q: z.string().max(200).default(''),
+    q: z.string().max(200).optional(),
+    query: z.string().max(200).optional(),
     expand: catalogModelsExpandSchema.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    const qTrimmed = value.q?.trim() ?? '';
+    const queryTrimmed = value.query?.trim() ?? '';
+    if (qTrimmed && queryTrimmed && qTrimmed !== queryTrimmed) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['query'],
+        message: 'Provide either q or query (or identical values), not conflicting search terms.',
+      });
+    }
+  });
 export type CatalogSearchFilters = z.infer<typeof catalogSearchFiltersSchema>;
 export type CatalogSearchQuery = z.input<typeof catalogSearchQuerySchema>;
+
+export function resolveCatalogSearchTerm(parsed: { q?: string; query?: string }): string {
+  const q = parsed.q ?? '';
+  const query = parsed.query ?? '';
+  return q.trim() ? q : query;
+}

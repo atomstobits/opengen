@@ -226,7 +226,7 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
     '/oauth/register',
     protocolBody,
     oauth(async (request, reply) => {
-      const input = z
+      const parsed = z
         .object({
           client_name: z.string().max(120).optional(),
           redirect_uris: z.array(z.string().max(2048)).min(1).max(10),
@@ -234,7 +234,25 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
           grant_types: z.array(z.enum(['authorization_code', 'refresh_token'])).optional(),
           response_types: z.array(z.literal('code')).optional(),
         })
-        .parse(request.body);
+        .safeParse(request.body);
+      if (!parsed.success) {
+        const first = parsed.error.issues[0];
+        const field = first?.path?.[0];
+        const description =
+          field === 'redirect_uris'
+            ? 'redirect_uris must be an array of 1–10 HTTPS or loopback redirect URI strings.'
+            : field === 'token_endpoint_auth_method'
+              ? 'Only public PKCE clients (token_endpoint_auth_method: "none") are supported.'
+              : field === 'grant_types'
+                ? 'grant_types may only include "authorization_code" and "refresh_token".'
+                : field === 'response_types'
+                  ? 'response_types may only include "code".'
+                  : field === 'client_name'
+                    ? 'client_name must be a string up to 120 characters.'
+                    : 'Registration body must be JSON with redirect_uris (1–10 HTTPS or loopback URIs) and public PKCE metadata (token_endpoint_auth_method: "none").';
+        throw new McpOAuthError('invalid_client_metadata', description, 400);
+      }
+      const input = parsed.data;
       reply.code(201);
       const registered = await store().registerClient(
         { clientName: input.client_name, redirectUris: input.redirect_uris },

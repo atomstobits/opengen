@@ -10,7 +10,7 @@ summary: OpenGen reference-to-video preserves characters, products, and style ac
 agentPrompt: |
   Walk me through a reference-to-video generation on OpenGen ({{ORIGIN}}):
   1. Discover models supporting reference-to-video via GET {{ORIGIN}}/v1/models?operation=reference-to-video (or MCP find_models with operation="reference-to-video"; filter by inputRole="references.image", "references.video", "references.audio", or "elements" as needed).
-  2. Inspect the exact chosen model via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=reference-to-video (or MCP get_model, e.g. id="alibaba/happy-horse-1.1", operation="reference-to-video") to verify per-type reference caps, resolution limits, and published pricing.
+  2. Inspect the exact chosen model via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=reference-to-video (or MCP get_model with detail="full", e.g. id="alibaba/happy-horse-1.1", operation="reference-to-video", detail="full") to verify per-type reference caps, resolution limits, and published pricing.
   3. Upload each private reference file via POST {{ORIGIN}}/v1/assets (or MCP upload_asset) and confirm state="ready".
   4. Run POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost) and obtain my explicit confirmation of the route and maxCostMicros spend cap.
   5. Submit once with a persisted Idempotency-Key via POST {{ORIGIN}}/v1/generations or MCP generate, then follow via job_get(id, afterRevision, waitMs=25000) without blind resubmission.
@@ -25,7 +25,7 @@ OpenGen `reference-to-video` conditions video generation on one or more workspac
 
 ## 1. Pick a model for your reference types and caps
 
-Every model exposes its own `generationProfiles` schema with distinct reference media types, per-type caps, structured `elements`/`shots` support, and resolution limits. Inspect `GET /v1/models/{provider}/{model}?operation=reference-to-video` (or MCP `get_model`) before uploading:
+Every model exposes its own `generationProfiles` schema with distinct reference media types, per-type caps, structured `elements`/`shots` support, and resolution limits. Inspect `GET /v1/models/{provider}/{model}?operation=reference-to-video` (or MCP `get_model` with `detail: "full"`) before uploading:
 
 - [HappyWan](/alibaba/happy-wan) (`alibaba/happy-wan` and `alibaba/happy-wan-prime`): documented across Singapore and Virginia Alibaba Model Studio deployments plus fal (standard) and Pika (standard and Prime), supporting up to `70` multimodal references (`50` images, `10` videos, `10` audio clips), `2`–`45` seconds (or `"auto"`), `480p`/`720p`/`1080p`, and switchable native audio.
 - [HappyHorse 1.1](/alibaba/happy-horse-1.1) (`alibaba/happy-horse-1.1`): active official routes across Alibaba Model Studio Singapore (`alibaba-model-studio-ap-southeast-1/alibaba-happy-horse-1.1`), Tokyo (`ap-northeast-1`), and Virginia (`us-east-1`)—each live-verified for `text-to-video` at `480p` / `3s`, while `reference-to-video` remains `documented`. Supports up to `9` image references, `3`–`15` seconds, `480p`/`720p`/`1080p`, and always-on synchronized audio.
@@ -68,7 +68,8 @@ with httpx.Client(timeout=30.0) as client:
   "tool": "get_model",
   "arguments": {
     "id": "alibaba/happy-horse-1.1",
-    "operation": "reference-to-video"
+    "operation": "reference-to-video",
+    "detail": "full"
   }
 }
 ```
