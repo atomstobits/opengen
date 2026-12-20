@@ -17,6 +17,8 @@ export interface GalleryExample {
   waveform?: string;
   settings: string;
   prompt?: string;
+  /** Verified ISO-8601 publication or generation date (`YYYY-MM-DD` or RFC-3339 with timezone). */
+  publishedAt?: string;
   source?: { label: string; url: string };
 }
 
@@ -31,7 +33,7 @@ export const starterMedia: GalleryExample[] = Object.entries(playgroundExamples)
   ([key, item]) => {
     if (!item?.result) return [];
     const [modelId, operation] = key.split(':') as [string, Operation];
-    const { src, kind = 'image' } = item.result;
+    const { src, thumbnail, publishedAt, kind = 'image' } = item.result;
     return [
       {
         id: key,
@@ -39,6 +41,8 @@ export const starterMedia: GalleryExample[] = Object.entries(playgroundExamples)
         operation,
         kind,
         src,
+        ...(thumbnail ? { thumbnail } : {}),
+        ...(publishedAt ? { publishedAt } : {}),
         settings: item.settings,
         title: item.title,
         prompt: item.input.prompt,

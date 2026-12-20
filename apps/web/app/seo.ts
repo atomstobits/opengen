@@ -514,9 +514,114 @@ export const EXAMPLES_HUB_TITLE = 'AI Video, Image & Audio Model Examples & Prom
 export const EXAMPLES_HUB_DESCRIPTION =
   'Curated first-party AI video, image & audio examples with full prompts, exact settings, and direct links to API & MCP pricing across OpenGen models.';
 
+const ISO_CALENDAR_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const ISO_DATETIME_WITH_TZ_RE =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(Z|([+-])(\d{2}):(\d{2}))$/;
+
+function isValidCalendarDateParts(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const check = new Date(Date.UTC(year, month - 1, day));
+  return (
+    check.getUTCFullYear() === year &&
+    check.getUTCMonth() === month - 1 &&
+    check.getUTCDate() === day
+  );
+}
+
+/**
+ * Normalizes a verified ISO-8601 date (`YYYY-MM-DD`) or RFC-3339 date-time with explicit timezone
+ * into a canonical UTC ISO-8601 timestamp (`YYYY-MM-DDTHH:mm:ssZ`) suitable for Schema.org
+ * `VideoObject.uploadDate`. Rejects invalid calendar dates and timezone-less timestamps.
+ */
+export function normalizeIsoUploadDate(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+
+  const dateOnly = ISO_CALENDAR_DATE_RE.exec(trimmed);
+  if (dateOnly) {
+    const year = Number(dateOnly[1]);
+    const month = Number(dateOnly[2]);
+    const day = Number(dateOnly[3]);
+    if (!isValidCalendarDateParts(year, month, day)) return undefined;
+    return `${trimmed}T00:00:00Z`;
+  }
+
+  const dt = ISO_DATETIME_WITH_TZ_RE.exec(trimmed);
+  if (!dt) return undefined;
+  const year = Number(dt[1]);
+  const month = Number(dt[2]);
+  const day = Number(dt[3]);
+  const hour = Number(dt[4]);
+  const minute = Number(dt[5]);
+  const second = Number(dt[6]);
+  if (!isValidCalendarDateParts(year, month, day)) return undefined;
+  if (hour > 23 || minute > 59 || second > 59) return undefined;
+  if (dt[7] !== 'Z') {
+    const tzHour = Number(dt[9]);
+    const tzMinute = Number(dt[10]);
+    if (tzHour > 23 || tzMinute > 59) return undefined;
+  }
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) return undefined;
+  return parsed.toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
+/**
+ * Resolves a truthful, deterministic `uploadDate` (ISO-8601 with UTC timezone) for a curated
+ * example strictly from verified metadata:
+ * 1. Explicit item-level `example.publishedAt` (recorded generation/publication timestamp).
+ * 2. Fallback to the verified catalog source-check date for the example's model series/variant.
+ * Never fabricates `Date.now()` or arbitrary placeholder dates.
+ */
+export function resolveExampleUploadDate(example: GalleryExample): string | undefined {
+  if (example.publishedAt !== undefined) {
+    return normalizeIsoUploadDate(example.publishedAt);
+  }
+  const series = getSeriesForModel(example.modelId);
+  const catalogDate =
+    (series ? seriesReviewDate(series) : undefined) ?? getModel(example.modelId)?.source.checkedAt;
+  return normalizeIsoUploadDate(catalogDate);
+}
+
+const NON_IMAGE_MEDIA_EXT_RE = /\.(?:mp4|webm|mov|m4v|mp3|wav|ogg|m4a)$/i;
+
+function resolveValidPublicMediaUrl(
+  src: string | undefined,
+  options?: { requireHttpsUnlessSameOrigin?: boolean; requireImagePath?: boolean },
+): string | undefined {
+  const trimmed = src?.trim();
+  if (!trimmed) return undefined;
+  let resolved: string;
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.username || parsed.password) return undefined;
+      if (
+        options?.requireHttpsUnlessSameOrigin &&
+        parsed.protocol !== 'https:' &&
+        parsed.origin !== siteOrigin()
+      ) {
+        return undefined;
+      }
+      if (options?.requireImagePath && NON_IMAGE_MEDIA_EXT_RE.test(parsed.pathname)) {
+        return undefined;
+      }
+      resolved = parsed.toString();
+    } catch {
+      return undefined;
+    }
+  } else {
+    if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return undefined;
+    resolved = canonicalUrl(trimmed);
+    if (options?.requireImagePath && NON_IMAGE_MEDIA_EXT_RE.test(new URL(resolved).pathname)) {
+      return undefined;
+    }
+  }
+  return resolved;
+}
+
 function resolvePublicMediaUrl(src: string): string {
-  if (/^https?:\/\//i.test(src)) return src;
-  return canonicalUrl(src.startsWith('/') ? src : `/${src}`);
+  return resolveValidPublicMediaUrl(src) ?? canonicalUrl(src.startsWith('/') ? src : `/${src}`);
 }
 
 function inferMediaEncodingFormat(src: string): string | undefined {
@@ -586,10 +691,30 @@ export function exampleMetadata(
   });
 }
 
+function buildExampleMediaDescription(
+  example: GalleryExample,
+  options?: { maxDescriptionLength?: number },
+): string {
+  const opLabel = operationLabel(example.operation);
+  const rawPrompt = example.prompt?.trim();
+  if (rawPrompt) {
+    return options?.maxDescriptionLength
+      ? truncateText(rawPrompt, options.maxDescriptionLength)
+      : rawPrompt;
+  }
+  return `${example.title} — curated ${opLabel.toLowerCase()} example (${example.settings}).`;
+}
+
 export function exampleMediaStructuredData(
   example: GalleryExample,
   options?: { maxDescriptionLength?: number },
-): JsonLdValue {
+): JsonLdValue | null {
+  const name = example.title.trim();
+  const contentUrl = resolveValidPublicMediaUrl(example.src, {
+    requireHttpsUnlessSameOrigin: true,
+  });
+  if (!name || !contentUrl) return null;
+
   const slug = exampleSlug(example);
   const pageUrl = canonicalUrl(`/examples/${slug}`);
   const mediaType =
@@ -598,27 +723,50 @@ export function exampleMediaStructuredData(
       : example.kind === 'audio'
         ? 'AudioObject'
         : 'ImageObject';
-  const opLabel = operationLabel(example.operation);
-  const rawPrompt = example.prompt?.trim();
-  const description = rawPrompt
-    ? options?.maxDescriptionLength
-      ? truncateText(rawPrompt, options.maxDescriptionLength)
-      : rawPrompt
-    : `${example.title} — curated ${opLabel.toLowerCase()} example (${example.settings}).`;
+  const description = buildExampleMediaDescription(example, options);
   const encodingFormat = inferMediaEncodingFormat(example.src);
+  const thumbnailUrl = resolveValidPublicMediaUrl(example.thumbnail, {
+    requireHttpsUnlessSameOrigin: true,
+    requireImagePath: true,
+  });
+  const sourceUrl = resolveValidPublicMediaUrl(example.source?.url);
+
+  if (mediaType === 'VideoObject') {
+    const uploadDate = resolveExampleUploadDate(example);
+    // Schema.org and Google Video rich results require thumbnailUrl and ISO-8601 uploadDate
+    // with timezone; omit VideoObject rather than emitting an invalid node.
+    if (!thumbnailUrl || !uploadDate) return null;
+    return {
+      '@type': 'VideoObject',
+      '@id': `${pageUrl}#media`,
+      name,
+      description,
+      url: pageUrl,
+      contentUrl,
+      thumbnailUrl,
+      uploadDate,
+      ...(encodingFormat ? { encodingFormat } : {}),
+      about: { '@id': variantId(example.modelId) },
+      publisher: { '@id': organizationId() },
+      ...(example.source && sourceUrl
+        ? { creditText: example.source.label, isBasedOn: sourceUrl }
+        : {}),
+    };
+  }
+
   return {
     '@type': mediaType,
     '@id': `${pageUrl}#media`,
-    name: example.title,
+    name,
     description,
     url: pageUrl,
-    contentUrl: resolvePublicMediaUrl(example.src),
-    ...(example.thumbnail ? { thumbnailUrl: resolvePublicMediaUrl(example.thumbnail) } : {}),
+    contentUrl,
+    ...(thumbnailUrl ? { thumbnailUrl } : {}),
     ...(encodingFormat ? { encodingFormat } : {}),
     about: { '@id': variantId(example.modelId) },
     publisher: { '@id': organizationId() },
-    ...(example.source
-      ? { creditText: example.source.label, isBasedOn: resolvePublicMediaUrl(example.source.url) }
+    ...(example.source && sourceUrl
+      ? { creditText: example.source.label, isBasedOn: sourceUrl }
       : {}),
   };
 }
@@ -663,6 +811,9 @@ export function exampleDetailStructuredData(example: GalleryExample): JsonLdValu
   const series = getSeriesForModel(example.modelId);
   const modelName = model?.name ?? example.modelId;
   const mediaNode = exampleMediaStructuredData(example);
+  const description = mediaNode
+    ? String(mediaNode.description)
+    : buildExampleMediaDescription(example);
   return {
     '@context': 'https://schema.org',
     '@graph': [
@@ -675,13 +826,13 @@ export function exampleDetailStructuredData(example: GalleryExample): JsonLdValu
         '@type': 'WebPage',
         '@id': `${pageUrl}#page`,
         name: `${example.title} — ${modelName} Prompt Example`,
-        description: String(mediaNode.description),
+        description,
         url: pageUrl,
         inLanguage: 'en',
         isPartOf: { '@id': websiteId() },
         publisher: { '@id': organizationId() },
         ...(series ? { relatedLink: [canonicalUrl(`/${series.id}`)] } : {}),
-        mainEntity: mediaNode,
+        ...(mediaNode ? { mainEntity: mediaNode } : {}),
       },
     ],
   };
@@ -695,9 +846,10 @@ export function seriesStructuredData(
   const summary = buildSeriesPricingSummary(series);
   const pageUrl = canonicalUrl(`/${series.id}`);
   const reviewed = seriesReviewDate(series);
-  const mediaNodes = examples.map((example) =>
-    exampleMediaStructuredData(example, { maxDescriptionLength: 800 }),
-  );
+  const mediaNodes = examples.flatMap((example) => {
+    const node = exampleMediaStructuredData(example, { maxDescriptionLength: 800 });
+    return node ? [node] : [];
+  });
   return {
     '@context': 'https://schema.org',
     '@graph': [

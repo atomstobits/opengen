@@ -885,6 +885,12 @@ describe('3. Challenger UI probes: Result Studio, History, Pricing, Compare & Ex
           ).toBe(true);
         }
       }
+      if (entry.result?.thumbnail?.startsWith('/playground-examples/')) {
+        expect(
+          existsSync(resolve(publicRoot, entry.result.thumbnail.slice(1))),
+          `Non-existent poster path ${entry.result.thumbnail} in ${key}`,
+        ).toBe(true);
+      }
     }
 
     const inspectedFiles = [
