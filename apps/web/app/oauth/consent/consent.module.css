@@ -75,6 +75,71 @@
   background: var(--panel-stat);
   border: 0;
 }
+.endpointBox {
+  display: grid;
+  gap: 10px;
+  max-width: 38ch;
+  margin-top: 24px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.endpointRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+  padding: 8px 10px 8px 12px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 6px;
+  background: var(--surface-code);
+}
+.endpointRow code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+.endpointRow input {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--control-line);
+  border-radius: 5px;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 16px;
+  line-height: 1.4;
+}
+.endpointCopy {
+  flex-shrink: 0;
+  min-height: 34px;
+  padding: 6px 11px;
+  border: 1px solid var(--control-line);
+  background: var(--raised);
+  color: var(--ink);
+  font-size: 13px;
+}
+.endpointCopy:hover {
+  border-color: var(--control-line-hover);
+  background: var(--canvas);
+}
+.intro .endpointNote {
+  margin: 0;
+  max-width: none;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--subtle);
+}
 .request {
   min-width: 0;
 }
@@ -307,6 +372,10 @@
   .assurance {
     margin-top: 16px;
     max-width: 44ch;
+  }
+  .endpointBox {
+    margin-top: 16px;
+    max-width: none;
   }
   .card {
     border-radius: 8px;

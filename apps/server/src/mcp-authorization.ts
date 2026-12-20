@@ -114,6 +114,7 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
     '/.well-known/oauth-authorization-server',
     '/.well-known/oauth-protected-resource',
     '/.well-known/oauth-protected-resource/mcp',
+    '/.well-known/oauth-protected-resource/mpc',
     '/.well-known/oauth-protected-resource/mcp/readonly',
   ] as const;
   for (const path of discoveryPaths)
@@ -150,6 +151,10 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
     return resourceMetadata();
   });
   app.get('/.well-known/oauth-protected-resource/mcp', async (_request, reply) => {
+    reply.header('Access-Control-Allow-Origin', '*');
+    return resourceMetadata();
+  });
+  app.get('/.well-known/oauth-protected-resource/mpc', async (_request, reply) => {
     reply.header('Access-Control-Allow-Origin', '*');
     return resourceMetadata();
   });

@@ -4,7 +4,8 @@ import { webEditionClient } from '@opengen/web-edition/client';
 import { trackClientEvent } from '../../edition-analytics';
 import { GatewayAccess } from '../../gateway-access';
 import { useLegalPresentation } from '../../legal/presentation';
-import { Icon } from '../../ui';
+import { usePublicOrigin } from '../../public-origin';
+import { CopyButton, Icon } from '../../ui';
 import styles from './consent.module.css';
 
 interface View {
@@ -41,6 +42,8 @@ export function McpConsent({
   initialNeedsLogin?: boolean;
 }) {
   const legal = useLegalPresentation();
+  const publicOrigin = usePublicOrigin();
+  const canonicalMcpUrl = new URL('/mcp', publicOrigin).href;
   const [view, setView] = useState<View | null>(null),
     [workspace, setWorkspace] = useState('');
   const [selected, setSelected] = useState<('read' | 'generate')[]>([]),
@@ -147,6 +150,23 @@ export function McpConsent({
             <span>
               Your provider credentials stay on OpenGen. You can revoke access in Connected apps.
             </span>
+          </div>
+          <div className={styles.endpointBox} data-testid="oauth-canonical-mcp-endpoint">
+            <span className={styles.eyebrow}>Canonical MCP endpoint</span>
+            <div className={styles.endpointRow}>
+              <code>{canonicalMcpUrl}</code>
+              <CopyButton
+                text={canonicalMcpUrl}
+                label="Copy"
+                ariaLabel="Copy MCP endpoint URL"
+                manualCopyLabel="Canonical MCP endpoint URL"
+                className={styles.endpointCopy}
+              />
+            </div>
+            <p className={styles.endpointNote}>
+              If your client asks to authorize again, verify the connector URL ends with /mcp (not
+              /mpc or the bare domain).
+            </p>
           </div>
         </header>
 

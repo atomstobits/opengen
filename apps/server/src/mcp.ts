@@ -6,10 +6,14 @@ import {
 } from './job-status.js';
 import { buildGenerationValidationHint } from './validation-hints.js';
 import {
+  MCP_URL_RESCUE_VARY_HEADER,
   agentEntry,
   agentSkill,
   canonicalModelId,
   generationWebhookEvents,
+  hasMcpClientRequestHeaders,
+  isBrowserHtmlNavigation,
+  legacySseGonePayload,
   mcpAcceptsEventStream,
   mcpAcceptsJson,
   normalizeMcpAcceptHeader,
@@ -665,6 +669,7 @@ function acceptsEventStream(acceptHeader: string | string[] | undefined): boolea
 function buildMcpWebRequest(
   request: FastifyRequest,
   publicOrigin: string,
+  mcpPath: '/mcp' | '/mcp/readonly',
   normalizedAccept: string,
   signal: AbortSignal,
 ): Request {
@@ -687,7 +692,9 @@ function buildMcpWebRequest(
     }
   }
   headers.set('accept', normalizedAccept);
-  return new Request(new URL(request.url, publicOrigin).href, {
+  const url = new URL(request.url, publicOrigin);
+  url.pathname = mcpPath;
+  return new Request(url.href, {
     method: request.method,
     headers,
     signal,
@@ -3383,6 +3390,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         const webRequest = buildMcpWebRequest(
           request,
           publicOrigin,
+          mcpPath,
           normalizedAccept,
           abortController.signal,
         );
@@ -3458,13 +3466,47 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
       }
     };
 
-  app.post('/mcp', handleMcp('full'));
-  app.get('/mcp', async (_request, reply) =>
+  const mcpUnavailable = async (_request: FastifyRequest, reply: FastifyReply) =>
     reply
       .code(405)
       .header('Allow', 'POST, OPTIONS')
-      .send({ error: 'Use Streamable HTTP POST /mcp.' }),
-  );
+      .header('Cache-Control', 'no-store')
+      .send({ error: 'Use Streamable HTTP POST /mcp.' });
+  const mcpDocsRedirect = (reply: FastifyReply) =>
+    reply
+      .header('Cache-Control', 'no-store')
+      .header('Vary', MCP_URL_RESCUE_VARY_HEADER)
+      .redirect('/docs/mcp', 308);
+  const sseGone = (reply: FastifyReply) => {
+    const payload = legacySseGonePayload(publicOrigin);
+    return reply
+      .code(410)
+      .header('Cache-Control', 'no-store')
+      .header('Vary', MCP_URL_RESCUE_VARY_HEADER)
+      .header('Link', `<${payload.mcp_url}>; rel="alternate", <${payload.docs_url}>; rel="help"`)
+      .send(payload);
+  };
+
+  app.post('/mcp', handleMcp('full'));
+  app.get('/mcp', mcpUnavailable);
+  app.delete('/mcp', mcpUnavailable);
+  app.post('/mpc', handleMcp('full'));
+  app.get('/mpc', async (request, reply) => {
+    if (hasMcpClientRequestHeaders(request.headers)) {
+      reply.header('Vary', MCP_URL_RESCUE_VARY_HEADER);
+      return mcpUnavailable(request, reply);
+    }
+    return mcpDocsRedirect(reply);
+  });
+  app.delete('/mpc', mcpUnavailable);
+  app.get('/sse', async (request, reply) => {
+    if (isBrowserHtmlNavigation(request.headers)) {
+      return mcpDocsRedirect(reply);
+    }
+    return sseGone(reply);
+  });
+  app.post('/sse', async (_request, reply) => sseGone(reply));
+  app.delete('/sse', async (_request, reply) => sseGone(reply));
   app.post('/mcp/readonly', handleMcp('readonly'));
   app.get('/mcp/readonly', async (_request, reply) =>
     reply

@@ -26,6 +26,8 @@ const EXCLUDED_CATALOG_PREFIXES = [
   'v1',
   'api',
   'mcp',
+  'mpc',
+  'sse',
   'oauth',
   'auth',
   'media',
@@ -95,7 +97,7 @@ const NEGOTIATED_HTML_SOURCES = [
 // Apply public web HTML security headers without overriding stricter route-owned policies
 // on /auth/*, /media/*, or JSON/MCP API endpoints.
 const PUBLIC_HTML_SECURITY_SOURCE =
-  '/((?!_next/static/|_next/image|auth(?:/|$)|media(?:/|$)|v1(?:/|$)|api(?:/|$)|oauth(?:/|$)|mcp(?:/|$)|webhooks(?:/|$)|\\.well-known(?:/|$)|openapi\\.json$|health$).*)';
+  '/((?!_next/static/|_next/image|auth(?:/|$)|media(?:/|$)|v1(?:/|$)|api(?:/|$)|oauth(?:/|$)|mcp(?:/|$)|mpc(?:/|$)|sse(?:/|$)|webhooks(?:/|$)|\\.well-known(?:/|$)|openapi\\.json$|health$).*)';
 
 function buildPublicWebCsp(): string {
   const isDevelopment = process.env.NODE_ENV === 'development';
