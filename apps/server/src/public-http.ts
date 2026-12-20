@@ -31,7 +31,7 @@ function safePathSegments(pathname: string): string[] | null {
 export function publicCorsAllowMethods(pathname: string): string | null {
   if (pathname === '/mcp' || pathname === '/mcp/readonly' || pathname === '/mpc')
     return 'POST, OPTIONS';
-  if (pathname === '/sse') return 'GET, POST, OPTIONS';
+  if (pathname === '/sse') return 'GET, POST, DELETE, OPTIONS';
   if (pathname === '/openapi.json' || pathname === '/health') return 'GET, HEAD, OPTIONS';
   if (pathname === '/v1/pricing/estimate' || pathname === '/v1/pricing/estimate/batch')
     return 'POST, OPTIONS';

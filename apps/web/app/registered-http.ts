@@ -60,7 +60,8 @@ export const PUBLIC_CORS_EXPOSE_HEADERS =
 export const PUBLIC_CDN_CACHE_CONTROL = 'public, max-age=60, s-maxage=300';
 
 export function publicCorsAllowMethods(pathname: string): string | null {
-  if (pathname === '/mcp' || pathname === '/mcp/readonly') return 'POST, OPTIONS';
+  if (pathname === '/mcp' || pathname === '/mcp/readonly' || pathname === '/mpc')
+    return 'POST, OPTIONS';
   if (pathname === '/openapi.json' || pathname === '/health') return 'GET, HEAD, OPTIONS';
   if (pathname === '/v1/pricing/estimate' || pathname === '/v1/pricing/estimate/batch')
     return 'POST, OPTIONS';
@@ -136,6 +137,7 @@ export function registeredBackendPath(path: string, method: string): boolean {
       [
         '/.well-known/oauth-protected-resource',
         '/.well-known/oauth-protected-resource/mcp',
+        '/.well-known/oauth-protected-resource/mpc',
         '/.well-known/oauth-protected-resource/mcp/readonly',
         '/.well-known/oauth-authorization-server',
         '/.well-known/webhook-jwks.json',
@@ -160,6 +162,6 @@ export function registeredBackendPath(path: string, method: string): boolean {
       (url.pathname === '/auth/login' || url.pathname === '/auth/billing-handoff')) ||
     (method === 'POST' && url.pathname === '/oauth/consent') ||
     (['POST', 'OPTIONS'].includes(method) &&
-      (url.pathname === '/mcp' || url.pathname === '/mcp/readonly'))
+      (url.pathname === '/mcp' || url.pathname === '/mcp/readonly' || url.pathname === '/mpc'))
   );
 }

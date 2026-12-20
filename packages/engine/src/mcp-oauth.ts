@@ -159,6 +159,7 @@ export class McpOAuthStore {
   readonly issuer: string;
   readonly resource: string;
   readonly readonlyResource: string;
+  readonly rescueAliasResource: string;
   readonly allowedResources: readonly string[];
   constructor(
     readonly pool: Pool,
@@ -179,7 +180,8 @@ export class McpOAuthStore {
     this.issuer = url.origin;
     this.resource = `${this.issuer}/mcp`;
     this.readonlyResource = `${this.issuer}/mcp/readonly`;
-    this.allowedResources = [this.resource, this.readonlyResource];
+    this.rescueAliasResource = `${this.issuer}/mpc`;
+    this.allowedResources = [this.resource, this.readonlyResource, this.rescueAliasResource];
   }
   metadata() {
     return {
@@ -213,8 +215,18 @@ export class McpOAuthStore {
       resource_name: 'OpenGen',
     };
   }
+  rescueAliasResourceMetadata() {
+    return {
+      ...this.resourceMetadata(),
+      resource: this.rescueAliasResource,
+    };
+  }
   private isAllowedResource(value: string): boolean {
-    return value === this.resource || value === this.readonlyResource;
+    return (
+      value === this.resource ||
+      value === this.readonlyResource ||
+      value === this.rescueAliasResource
+    );
   }
   private resourceMatches(value?: string) {
     if (value !== undefined && !this.isAllowedResource(value))

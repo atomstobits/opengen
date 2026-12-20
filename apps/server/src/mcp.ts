@@ -885,14 +885,24 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
   const publicOrigin = context.publicUrl ?? 'https://opengen.dev';
 
   const handleMcp =
-    (mode: 'full' | 'readonly') => async (request: FastifyRequest, reply: FastifyReply) => {
+    (mode: 'full' | 'readonly', options: { aliasPath?: '/mpc' } = {}) =>
+    async (request: FastifyRequest, reply: FastifyReply) => {
       const mcpPath = mode === 'readonly' ? '/mcp/readonly' : '/mcp';
+      const requestPath = options.aliasPath ?? mcpPath;
       const metadataPath =
-        mode === 'readonly'
-          ? '/.well-known/oauth-protected-resource/mcp/readonly'
-          : '/.well-known/oauth-protected-resource/mcp';
+        requestPath === '/mpc'
+          ? '/.well-known/oauth-protected-resource/mpc'
+          : mode === 'readonly'
+            ? '/.well-known/oauth-protected-resource/mcp/readonly'
+            : '/.well-known/oauth-protected-resource/mcp';
       const metadataUrl = new URL(metadataPath, publicOrigin).href;
       const expectedResource = new URL(mcpPath, publicOrigin).href;
+      const acceptedResources =
+        requestPath === '/mpc'
+          ? new Set([new URL('/mpc', publicOrigin).href, expectedResource])
+          : new Set([expectedResource]);
+      const isAcceptedResource = (resource: string | undefined) =>
+        !resource || acceptedResources.has(resource);
       const useSseProgress = requestWantsProgressSse(request.headers.accept, request.body);
       let authenticatedPrincipal: Principal | undefined;
       const unauthorizedChallenge = () =>
@@ -917,11 +927,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
       ) {
         try {
           authenticatedPrincipal = await context.authenticate(request.headers.authorization, null);
-          if (
-            authenticatedPrincipal.oauthResource &&
-            authenticatedPrincipal.oauthResource !== expectedResource
-          ) {
-            throw new Error(`OAuth token resource does not match ${mcpPath}.`);
+          if (!isAcceptedResource(authenticatedPrincipal.oauthResource)) {
+            throw new Error(`OAuth token resource does not match ${requestPath}.`);
           }
         } catch {
           return unauthorizedChallenge();
@@ -1005,7 +1012,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         }
         try {
           const candidate = await context.authenticate(request.headers.authorization, null);
-          if (candidate.oauthResource && candidate.oauthResource !== expectedResource) {
+          if (!isAcceptedResource(candidate.oauthResource)) {
             return undefined;
           }
           resolvedTelemetryPrincipal = candidate;
@@ -3211,7 +3218,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             authorizationHeader: request.headers.authorization,
             authenticate: async (scope = 'read') => {
               const principal = await context.authenticate(request.headers.authorization, scope);
-              if (principal.oauthResource && principal.oauthResource !== expectedResource) {
+              if (!isAcceptedResource(principal.oauthResource)) {
                 throw Object.assign(new Error('Token audience does not match this MCP resource.'), {
                   statusCode: 401,
                   code: 'invalid_token',
@@ -3490,7 +3497,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
   app.post('/mcp', handleMcp('full'));
   app.get('/mcp', mcpUnavailable);
   app.delete('/mcp', mcpUnavailable);
-  app.post('/mpc', handleMcp('full'));
+  app.post('/mpc', handleMcp('full', { aliasPath: '/mpc' }));
   app.get('/mpc', async (request, reply) => {
     if (hasMcpClientRequestHeaders(request.headers)) {
       reply.header('Vary', MCP_URL_RESCUE_VARY_HEADER);

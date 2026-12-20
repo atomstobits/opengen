@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -5,15 +6,18 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { PGlite } from '@electric-sql/pglite';
+import { PGLiteSocketServer } from '@electric-sql/pglite-socket';
 import { build } from 'esbuild';
 import { NextRequest } from 'next/server';
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { modelProviders } from '@media-router/catalog';
 import {
   MCP_URL_RESCUE_VARY_HEADER,
   hasMcpClientRequestHeaders,
   isBrowserHtmlNavigation,
 } from '@media-router/contracts';
+import { createEngine, McpOAuthStore } from '@media-router/engine';
 import { buildApp, type EngineLike } from '../apps/server/src/app.js';
 import {
   PUBLIC_CORS_ALLOW_HEADERS,
@@ -29,6 +33,7 @@ import {
   isKnownWebRoute,
   resolveMarkdownRoute,
 } from '../apps/web/app/agentic-markdown';
+import { POST as mcpPost } from '../apps/web/app/mcp/route';
 import {
   DELETE as mpcDelete,
   GET as mpcGet,
@@ -45,6 +50,7 @@ import {
 } from '../apps/web/app/sse/route';
 import nextConfig from '../apps/web/next.config';
 import { proxy } from '../apps/web/proxy';
+import { isolatedEngineDatabase } from './helpers/isolated-engine';
 
 const ossRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const requireFromTest = createRequire(import.meta.url);
@@ -99,9 +105,33 @@ const { McpConsent, ConsentPage, PublicOriginProvider, ProviderPage } = createRe
   ProviderPage: typeof import('../apps/web/app/[provider]/page').default;
 };
 
-afterAll(() => rm(temporary, { recursive: true, force: true }));
-
 const activeApps: Awaited<ReturnType<typeof buildApp>>[] = [];
+const activeEngines: ReturnType<typeof createEngine>[] = [];
+const isolatedDatabases: Awaited<ReturnType<typeof isolatedEngineDatabase>>[] = [];
+
+let sharedDatabaseUrl = process.env.TEST_DATABASE_URL;
+let pgliteDb: PGlite | undefined;
+let pgliteServer: PGLiteSocketServer | undefined;
+
+beforeAll(async () => {
+  if (!sharedDatabaseUrl) {
+    pgliteDb = new PGlite();
+    pgliteServer = new PGLiteSocketServer({
+      db: pgliteDb,
+      host: '127.0.0.1',
+      port: 0,
+      maxConnections: 20,
+    });
+    await pgliteServer.start();
+    sharedDatabaseUrl = `postgres://postgres:postgres@${pgliteServer.getServerConn()}/postgres`;
+  }
+}, 30_000);
+
+afterAll(async () => {
+  if (pgliteServer) await pgliteServer.stop();
+  if (pgliteDb) await pgliteDb.close();
+  await rm(temporary, { recursive: true, force: true });
+});
 
 afterEach(async () => {
   vi.unstubAllEnvs();
@@ -109,6 +139,13 @@ afterEach(async () => {
     const app = activeApps.pop()!;
     app.server.closeAllConnections?.();
     await app.close();
+  }
+  while (activeEngines.length) {
+    const eng = activeEngines.pop()!;
+    if (!eng.pool.ended) await eng.close();
+  }
+  while (isolatedDatabases.length) {
+    await isolatedDatabases.pop()!.close();
   }
 });
 
@@ -125,20 +162,33 @@ async function createLiveMcpApp() {
               keyId: 'key-rg',
               oauthResource: 'https://opengen.dev/mcp',
             }
-          : token === 'token-readonly-aud'
+          : token === 'token-mpc-aud'
             ? {
                 workspaceId: 'ws-rescue',
-                scopes: ['read'],
-                keyId: 'key-ro',
-                oauthResource: 'https://opengen.dev/mcp/readonly',
+                scopes: ['read', 'generate'],
+                keyId: 'key-mpc',
+                oauthResource: 'https://opengen.dev/mpc',
               }
-            : null,
+            : token === 'token-readonly-aud'
+              ? {
+                  workspaceId: 'ws-rescue',
+                  scopes: ['read'],
+                  keyId: 'key-ro',
+                  oauthResource: 'https://opengen.dev/mcp/readonly',
+                }
+              : null,
       session: async () => null,
     } as EngineLike['accounts'],
     mcpOAuth: {
       issuer: 'https://opengen.dev',
       resourceMetadata: () => ({
         resource: 'https://opengen.dev/mcp',
+        authorization_servers: ['https://opengen.dev'],
+        bearer_methods_supported: ['header'],
+        scopes_supported: ['read', 'generate'],
+      }),
+      rescueAliasResourceMetadata: () => ({
+        resource: 'https://opengen.dev/mpc',
         authorization_servers: ['https://opengen.dev'],
         bearer_methods_supported: ['header'],
         scopes_supported: ['read', 'generate'],
@@ -151,7 +201,14 @@ async function createLiveMcpApp() {
               keyId: 'oauth-rg',
               oauthResource: 'https://opengen.dev/mcp',
             }
-          : null,
+          : token === 'token-mpc-aud'
+            ? {
+                workspaceId: 'ws-rescue',
+                scopes: ['read', 'generate'],
+                keyId: 'oauth-mpc',
+                oauthResource: 'https://opengen.dev/mpc',
+              }
+            : null,
     } as unknown as EngineLike['mcpOAuth'],
     getExecutableRouteIds: () => ['openai-undisclosed/openai-gpt-image-2'],
     executableForWorkspace: async () => ['openai-undisclosed/openai-gpt-image-2'],
@@ -308,7 +365,7 @@ describe('/mpc typo rescue and /.well-known/oauth-protected-resource/mpc', () =>
     const app = await createLiveMcpApp();
     vi.stubEnv('MEDIA_ROUTER_API_URL', app.listeningOrigin);
 
-    // 1. Unauthenticated POST /mpc triggers canonical RFC 9728 401 challenge for /mcp
+    // 1. Unauthenticated POST /mpc triggers RFC 9728 401 challenge matching /mpc
     const unauth = await mpcPost(
       new Request('https://opengen.dev/mpc', {
         method: 'POST',
@@ -318,20 +375,20 @@ describe('/mpc typo rescue and /.well-known/oauth-protected-resource/mpc', () =>
     );
     expect(unauth.status).toBe(401);
     expect(unauth.headers.get('www-authenticate')).toBe(
-      'Bearer resource_metadata="https://opengen.dev/.well-known/oauth-protected-resource/mcp", scope="read generate"',
+      'Bearer resource_metadata="https://opengen.dev/.well-known/oauth-protected-resource/mpc", scope="read generate"',
     );
     expect(unauth.headers.get('access-control-allow-origin')).toBe('*');
     expect(unauth.headers.get('cache-control')).toBe('no-store');
     await unauth.body?.cancel();
 
-    // 2. /.well-known/oauth-protected-resource/mpc serves canonical /mcp protected resource metadata
+    // 2. /.well-known/oauth-protected-resource/mpc serves RFC 9728 §3.3 matching resource https://opengen.dev/mpc
     const metaGet = await mpcMetadataGet(
       new Request('https://opengen.dev/.well-known/oauth-protected-resource/mpc'),
     );
     expect(metaGet.status).toBe(200);
     expect(metaGet.headers.get('access-control-allow-origin')).toBe('*');
     expect(await metaGet.json()).toMatchObject({
-      resource: 'https://opengen.dev/mcp',
+      resource: 'https://opengen.dev/mpc',
       authorization_servers: ['https://opengen.dev'],
       scopes_supported: ['read', 'generate'],
       bearer_methods_supported: ['header'],
@@ -407,6 +464,41 @@ describe('/mpc typo rescue and /.well-known/oauth-protected-resource/mpc', () =>
     };
     expect(discoverBody.result?.supportedVersions).toContain('2026-07-28');
     expect(discoverBody.result?.capabilities?.tools).toBeDefined();
+
+    // 3c. Strict RFC 9728 /mpc-audience token succeeds on POST /mpc and is rejected on canonical POST /mcp
+    const mpcAudOnMpc = await mpcPost(
+      new Request('https://opengen.dev/mpc', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer token-mpc-aud',
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: toolsListPayload,
+      }),
+    );
+    expect(mpcAudOnMpc.status).toBe(200);
+    const mpcAudTools = (await mpcAudOnMpc.json()) as {
+      result?: { tools?: Array<{ name: string }> };
+    };
+    expect(mpcAudTools.result?.tools?.some((tool) => tool.name === 'generate')).toBe(true);
+
+    const mpcAudOnCanonicalMcp = await mcpPost(
+      new Request('https://opengen.dev/mcp', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer token-mpc-aud',
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: toolsListPayload,
+      }),
+    );
+    expect(mpcAudOnCanonicalMcp.status).toBe(401);
+    expect(mpcAudOnCanonicalMcp.headers.get('www-authenticate')).toBe(
+      'Bearer resource_metadata="https://opengen.dev/.well-known/oauth-protected-resource/mcp", scope="read generate"',
+    );
+    await mpcAudOnCanonicalMcp.body?.cancel();
 
     // 4. Audience-isolated /mcp/readonly token is still rejected on POST /mpc (same security boundary as /mcp)
     const wrongAud = await mpcPost(
@@ -533,9 +625,9 @@ describe('/sse actionable Streamable HTTP guidance and browser redirect', () => 
 
     const optRes = sseOptions();
     expect(optRes.status).toBe(204);
-    expect(optRes.headers.get('allow')).toBe('GET, POST, OPTIONS');
+    expect(optRes.headers.get('allow')).toBe('GET, POST, DELETE, OPTIONS');
     expect(optRes.headers.get('access-control-allow-origin')).toBe('*');
-    expect(optRes.headers.get('access-control-allow-methods')).toBe('GET, POST, OPTIONS');
+    expect(optRes.headers.get('access-control-allow-methods')).toBe('GET, POST, DELETE, OPTIONS');
     expect(optRes.headers.get('cache-control')).toBe('no-store');
 
     for (const headers of [
@@ -607,7 +699,7 @@ describe('Direct Fastify server parity for /mpc, /.well-known/oauth-protected-re
     expect(meta.statusCode).toBe(200);
     expect(meta.headers['access-control-allow-origin']).toBe('*');
     expect(meta.json()).toMatchObject({
-      resource: 'https://opengen.dev/mcp',
+      resource: 'https://opengen.dev/mpc',
       scopes_supported: ['read', 'generate'],
     });
 
@@ -674,7 +766,156 @@ describe('Direct Fastify server parity for /mpc, /.well-known/oauth-protected-re
 
     const optSse = await app.inject({ method: 'OPTIONS', url: '/sse' });
     expect(optSse.statusCode).toBe(204);
-    expect(optSse.headers['access-control-allow-methods']).toBe('GET, POST, OPTIONS');
+    expect(optSse.headers.allow).toBe('GET, POST, DELETE, OPTIONS');
+    expect(optSse.headers['access-control-allow-methods']).toBe('GET, POST, DELETE, OPTIONS');
+  });
+
+  it('completes end-to-end OAuth 2.1 DCR + PKCE flow for RFC 9728 /mpc resource while keeping /mcp audience isolated', async () => {
+    const isolated = await isolatedEngineDatabase(sharedDatabaseUrl!);
+    isolatedDatabases.push(isolated);
+    const engine = createEngine({ databaseUrl: isolated.databaseUrl });
+    activeEngines.push(engine);
+    await engine.initialize();
+
+    const issuer = 'https://opengen.dev';
+    const store = new McpOAuthStore(engine.pool, engine.accounts, { issuer });
+    const app = await buildApp({
+      engine: Object.assign(engine, { mcpOAuth: store }),
+      publicUrl: issuer,
+      env: { NODE_ENV: 'test', OPENGEN_MEDIA_SIGNING_SECRET: 'c'.repeat(64) },
+    });
+    activeApps.push(app);
+
+    const mpcResource = `${issuer}/mpc`;
+    const canonicalResource = `${issuer}/mcp`;
+    expect(store.rescueAliasResourceMetadata()).toMatchObject({
+      resource: mpcResource,
+      authorization_servers: [issuer],
+      scopes_supported: ['read', 'generate'],
+      bearer_methods_supported: ['header'],
+    });
+
+    const actor = await engine.accounts.identity('https://identity.example', randomUUID());
+    const client = await store.registerClient(
+      { clientName: 'Strict RFC 9728 client', redirectUris: ['https://client.example/callback'] },
+      randomUUID(),
+    );
+    const verifier = 'v'.repeat(43);
+    const challenge = createHash('sha256').update(verifier).digest('base64url');
+
+    const started = await store.beginAuthorization(
+      {
+        clientId: client.client_id,
+        redirectUri: client.redirect_uris[0]!,
+        responseType: 'code',
+        codeChallenge: challenge,
+        codeChallengeMethod: 'S256',
+        resource: mpcResource,
+      },
+      randomUUID(),
+    );
+    const approved = await store.approve(
+      started.requestId,
+      actor,
+      actor.workspaceId,
+      ['read', 'generate'],
+      true,
+    );
+    const code = new URL(approved.redirectTo).searchParams.get('code')!;
+    const tokens = await store.exchangeCode({
+      clientId: client.client_id,
+      code,
+      redirectUri: client.redirect_uris[0]!,
+      verifier,
+      resource: mpcResource,
+    });
+
+    // /mpc-audience token succeeds on POST /mpc
+    const mpcOk = await app.inject({
+      method: 'POST',
+      url: '/mpc',
+      headers: {
+        authorization: `Bearer ${tokens.access_token}`,
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      payload: toolsListPayload,
+    });
+    expect(mpcOk.statusCode).toBe(200);
+    expect(
+      mpcOk.json().result?.tools?.some((tool: { name: string }) => tool.name === 'generate'),
+    ).toBe(true);
+
+    // /mpc-audience token does NOT widen canonical POST /mcp
+    const mcpRejected = await app.inject({
+      method: 'POST',
+      url: '/mcp',
+      headers: {
+        authorization: `Bearer ${tokens.access_token}`,
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      payload: toolsListPayload,
+    });
+    expect(mcpRejected.statusCode).toBe(401);
+    expect(mcpRejected.headers['www-authenticate']).toBe(
+      `Bearer resource_metadata="${issuer}/.well-known/oauth-protected-resource/mcp", scope="read generate"`,
+    );
+
+    // Refresh & revoke work cleanly for /mpc grants
+    const refreshed = await store.refresh({
+      clientId: client.client_id,
+      refreshToken: tokens.refresh_token,
+      resource: mpcResource,
+    });
+    expect(await store.authenticate(refreshed.access_token)).toMatchObject({
+      workspaceId: actor.workspaceId,
+      oauthResource: mpcResource,
+    });
+    await store.revoke(client.client_id, refreshed.access_token);
+    expect(await store.authenticate(refreshed.access_token)).toBeNull();
+
+    // Existing saved Claude connector token minted for canonical /mcp STILL succeeds on POST /mpc
+    const savedStart = await store.beginAuthorization(
+      {
+        clientId: client.client_id,
+        redirectUri: client.redirect_uris[0]!,
+        responseType: 'code',
+        codeChallenge: challenge,
+        codeChallengeMethod: 'S256',
+        resource: canonicalResource,
+      },
+      randomUUID(),
+    );
+    const savedApproved = await store.approve(
+      savedStart.requestId,
+      actor,
+      actor.workspaceId,
+      ['read', 'generate'],
+      true,
+    );
+    const savedCode = new URL(savedApproved.redirectTo).searchParams.get('code')!;
+    const savedTokens = await store.exchangeCode({
+      clientId: client.client_id,
+      code: savedCode,
+      redirectUri: client.redirect_uris[0]!,
+      verifier,
+      resource: canonicalResource,
+    });
+    const savedOnMpc = await app.inject({
+      method: 'POST',
+      url: '/mpc',
+      headers: {
+        authorization: `Bearer ${savedTokens.access_token}`,
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      payload: toolsListPayload,
+    });
+    expect(savedOnMpc.statusCode).toBe(200);
+    expect(
+      savedOnMpc.json().result?.tools?.some((tool: { name: string }) => tool.name === 'generate'),
+    ).toBe(true);
   });
 });
 

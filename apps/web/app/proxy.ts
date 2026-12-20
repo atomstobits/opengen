@@ -39,6 +39,7 @@ const OAUTH_AND_WELL_KNOWN_CORS_PATHS = new Set([
   '/.well-known/oauth-authorization-server',
   '/.well-known/oauth-protected-resource',
   '/.well-known/oauth-protected-resource/mcp',
+  '/.well-known/oauth-protected-resource/mpc',
   '/.well-known/oauth-protected-resource/mcp/readonly',
   '/.well-known/webhook-jwks.json',
   '/oauth/token',
@@ -361,6 +362,7 @@ export function proxyUpstreamTimeoutMs(
     MEDIA_TASK_STATUS_PATH_RE.test(normalizedPath) ||
     normalizedPath === '/mcp' ||
     normalizedPath === '/mcp/readonly' ||
+    normalizedPath === '/mpc' ||
     (isGenerationPost && request.headers.has('prefer')) ||
     (isMediaSubmitPost && request.headers.has('prefer')) ||
     (normalizedPath === '/v1/assets' && request.method === 'POST') ||
@@ -465,7 +467,10 @@ export function createForwarder(
         if (value) headers.set(name, value);
       }
       if (body !== undefined) headers.set('content-type', body.contentType);
-      if (request.method === 'POST' && (pathname === '/mcp' || pathname === '/mcp/readonly')) {
+      if (
+        request.method === 'POST' &&
+        (pathname === '/mcp' || pathname === '/mcp/readonly' || pathname === '/mpc')
+      ) {
         headers.set('accept', normalizeMcpAcceptHeader(headers.get('accept')));
       }
       const proxyClientSecret = env.OPENGEN_PROXY_CLIENT_SECRET?.trim() ?? '';
@@ -583,6 +588,7 @@ export function createForwarder(
           : []),
         ...(pathname === '/mcp' ||
         pathname === '/mcp/readonly' ||
+        pathname === '/mpc' ||
         isPublicCdnCacheablePath(pathname)
           ? ['vary']
           : []),

@@ -45,7 +45,7 @@ export function mcpDocsPermanentRedirect() {
 function sseCorsHeaders(options: { preflight?: boolean } = {}): Record<string, string> {
   return {
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': PUBLIC_CORS_ALLOW_HEADERS,
     'Access-Control-Expose-Headers': PUBLIC_CORS_EXPOSE_HEADERS,
     ...(options.preflight ? { 'Access-Control-Max-Age': '600' } : {}),
@@ -79,7 +79,7 @@ export function legacySseOptionsResponse() {
   return new Response(null, {
     status: 204,
     headers: {
-      Allow: 'GET, POST, OPTIONS',
+      Allow: 'GET, POST, DELETE, OPTIONS',
       'Cache-Control': 'no-store',
       ...sseCorsHeaders({ preflight: true }),
     },
