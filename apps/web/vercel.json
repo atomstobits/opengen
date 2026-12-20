@@ -65,7 +65,7 @@
       "continue": true
     },
     {
-      "src": "^/(?!(?:v1|api|mcp|oauth|auth|media|webhooks|_next|app|dashboard|billing|playground|docs|about|contact|models|pricing|providers|skills|start|privacy|terms|refunds|data-processing|subprocessors|resources|feedback|health|agents|guides|agent-icons|provider-icons|brand|licenses|playground-examples)(?:/|$))[a-z0-9-]+(?:/(?!.*\\.md$)(?!opengraph-image$)[^/]+)?$",
+      "src": "^/(?!(?:v1|api|mcp|oauth|auth|media|webhooks|_next|app|dashboard|billing|playground|docs|about|contact|models|pricing|providers|skills|start|privacy|terms|refunds|data-processing|subprocessors|resources|feedback|health|agents|guides|companies|governance|legal|onboarding|operator|settings|curated-examples|agent-icons|provider-icons|brand|licenses|playground-examples)(?:/|$))[a-z0-9-]+(?:/(?!.*\\.(?:md|mp4|webm|webp|avif|png|jpe?g|gif|svg|ico|css|js|json|txt|xml|woff2?)$)(?!opengraph-image$)[^/]+)?$",
       "missing": [
         {
           "type": "header",
