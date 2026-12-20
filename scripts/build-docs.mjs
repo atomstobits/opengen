@@ -46,6 +46,7 @@ const KNOWN_STATIC_ROUTES = new Set([
   '/skill.md',
   '/openapi.json',
   '/sitemap.xml',
+  '/feed.xml',
   '/robots.txt',
   '/health',
   '/models',

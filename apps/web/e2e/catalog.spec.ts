@@ -275,16 +275,19 @@ test('home keeps the agent-first hero and curated discovery while provider pages
     '/playground',
   );
   await expect(nav.getByRole('link', { name: 'Companies', exact: true })).toHaveCount(0);
-  await expect(page.locator('.home-discovery').getByTestId('series-card')).toHaveCount(3);
-  const homeSeedance = page.locator('.home-discovery [data-series-id="bytedance/seedance-2.5"]');
-  await expect(homeSeedance.getByTestId('card-price')).toHaveText(/From\s*≈\$0\.07\s*\/ sec/);
-  await expect(homeSeedance.getByTestId('card-savings')).toHaveText('Up to 53% off');
-  const homeNanoBanana = page.locator('.home-discovery [data-series-id="google/nano-banana-2.1"]');
+  await expect(page.locator('.home-discovery').getByTestId('series-card')).toHaveCount(6);
+  await expect(page.locator('.home-discovery [data-media="video"]')).toHaveCount(2);
+  await expect(page.locator('.home-discovery [data-media="image"]')).toHaveCount(2);
+  await expect(page.locator('.home-discovery [data-media="audio"]')).toHaveCount(2);
+  const homeSeedance = page.locator('.home-discovery [data-series-id="bytedance/seedance-2.6"]');
+  await expect(homeSeedance.getByTestId('card-price')).toHaveText(/From\s*≈\$0\.24\s*\/ sec/);
+  await expect(homeSeedance.getByTestId('card-savings')).toHaveText('Up to 50% off');
+  const homeNanoBanana = page.locator('.home-discovery [data-series-id="google/nano-banana-3"]');
   await expect(homeNanoBanana.getByTestId('card-price')).toHaveText(/From\s*\$0\.02\s*\/ image/);
-  await expect(homeNanoBanana.getByTestId('card-savings')).toHaveText('Up to 63% off');
-  const homeH3 = page.locator('.home-discovery [data-series-id="minimax/h3"]');
-  await expect(homeH3.getByTestId('card-price')).toHaveText(/From\s*\$0\.01\s*\/ sec/);
-  await expect(homeH3.getByTestId('card-savings')).toHaveText('Up to 76% off');
+  await expect(homeNanoBanana.getByTestId('card-savings')).toHaveText('Up to 57% off');
+  const homeEleven = page.locator('.home-discovery [data-series-id="elevenlabs/eleven-v4"]');
+  await expect(homeEleven.getByTestId('card-price')).toHaveText(/From\s*\$0\.03\s*\/ 1k chars/);
+  await expect(homeEleven.getByTestId('card-savings')).toHaveText('Up to 40% off');
   await expect(cards(page)).toHaveCount(0);
   await expect(page.getByLabel('Prompt', { exact: true })).toHaveCount(0);
   await mkdir(evidenceDir, { recursive: true });

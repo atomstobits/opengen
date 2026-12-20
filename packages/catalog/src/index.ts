@@ -26,6 +26,7 @@ import type {
   GenerationProfile,
   GenerateInput,
   Model,
+  ModelSeries,
   Operation,
   PricingEstimateBatchResponse,
   PricingEstimateBatchWorkspaceEligibility,
@@ -374,8 +375,39 @@ function validatePublishedPricingEvidence(
     errors.push(`Published tariff output rate lists unsupported operation for ${label}`);
 }
 
+export const MIN_SERIES_DESCRIPTION_LENGTH = 80;
+
+/**
+ * Enforces that every public ModelSeries declares a unique, informative description
+ * of at least MIN_SERIES_DESCRIPTION_LENGTH normalized characters.
+ */
+export function validateSeriesDescriptions(
+  seriesList: readonly Pick<ModelSeries, 'id' | 'description'>[] = modelSeries,
+): string[] {
+  const errors: string[] = [];
+  const seenDescriptions = new Map<string, string>();
+  for (const series of seriesList) {
+    const normalized = series.description.trim().replace(/\s+/g, ' ');
+    if (normalized.length < MIN_SERIES_DESCRIPTION_LENGTH) {
+      errors.push(
+        `Series ${series.id} description is too short (${normalized.length} chars; minimum ${MIN_SERIES_DESCRIPTION_LENGTH}).`,
+      );
+    }
+    const dedupeKey = normalized.toLowerCase();
+    const existing = seenDescriptions.get(dedupeKey);
+    if (existing) {
+      errors.push(
+        `Series ${series.id} duplicates description of ${existing}; every ModelSeries must have a unique description.`,
+      );
+    } else if (dedupeKey.length > 0) {
+      seenDescriptions.set(dedupeKey, series.id);
+    }
+  }
+  return errors;
+}
+
 export function validateCatalog(): string[] {
-  const errors: string[] = validateSeriesCatalog();
+  const errors: string[] = [...validateSeriesCatalog(), ...validateSeriesDescriptions(modelSeries)];
   const providerIds = new Set(catalog.providers.map((provider) => provider.id));
   for (const [name, items] of Object.entries(catalog)) {
     if (!Array.isArray(items)) continue;

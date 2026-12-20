@@ -107,14 +107,15 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'bytedance',
     name: 'Seedance 2.5',
     description:
-      'Seedance 2.5 and Seedance 2.5 Flash are separate variants in ByteDance’s Seedance 2.5 series.',
+      'ByteDance’s Seedance 2.5 (480p–1080p with draft mode and up to 50 multimodal references) and lower-cost 480p–720p Seedance 2.5 Flash 4–30s native-audio video generation, editing, and extension variants across BytePlus, Runway, Replicate, fal, Pika, and Atlas Cloud.',
     modelIds: ['bytedance/seedance-2.5', 'bytedance/seedance-2.5-flash'],
   },
   {
     id: 'bytedance/seedance-2.0',
     providerId: 'bytedance',
     name: 'Seedance 2.0',
-    description: 'Standard, Fast and Mini are separate variants in the Seedance 2.0 series.',
+    description:
+      'ByteDance’s Seedance 2.0 Standard (480p–4K) plus 480p–720p Fast and Mini 4–15s video generation and multimodal reference-to-video variants across video-token-billed (BytePlus, fal, Pika, Atlas Cloud) and per-second (Replicate, Runway) routes.',
     modelIds: [
       'bytedance/seedance-2.0',
       'bytedance/seedance-2.0-fast',
@@ -126,7 +127,7 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'bytedance',
     name: 'Seedance 1.0',
     description:
-      'Seedance 1.0 Pro and Pro Fast silent video generation variants across BytePlus and fal.',
+      'ByteDance’s Seedance 1.0 Pro and Pro Fast silent 480p–1080p 2–12s text-to-video and first/last-frame image-to-video variants across video-token-billed (BytePlus, fal) and per-second (Atlas Cloud) routes.',
     modelIds: ['bytedance/seedance-1.0-pro', 'bytedance/seedance-1.0-pro-fast'],
   },
   {
@@ -158,7 +159,7 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'alibaba',
     name: 'Wan 3.0',
     description:
-      'Standard and Prime variants, each with independently listed regional provider routes.',
+      'Alibaba’s Wan 3.0 Standard and accelerated Prime 2–30s 480p–1080p video generation and multimodal reference variants (image, video, audio, and document inputs) across six Alibaba Cloud regional deployments and documented third-party routes.',
     modelIds: ['alibaba/wan-3.0', 'alibaba/wan-3.0-prime'],
   },
   {
@@ -166,7 +167,7 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'alibaba',
     name: 'HappyHorse 1.1',
     description:
-      'Alibaba’s HappyHorse 1.1 synchronized audio-video generation and multi-image reference series.',
+      'Alibaba’s HappyHorse 1.1 3–15s 480p–1080p synchronized audio-video generation and multi-image reference-to-video model (up to 9 image references) across Alibaba Cloud, fal, and Atlas Cloud.',
     modelIds: ['alibaba/happy-horse-1.1'],
   },
   {
@@ -221,7 +222,7 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'bfl',
     name: 'FLUX 3 Video',
     description:
-      'Black Forest Labs’ FLUX 3 Video alongside fal Research’s post-trained FLUX 3 Max Video derivative.',
+      'Black Forest Labs’ FLUX 3 Video (5–20s 720p–4K generation, editing, and extension with switchable audio) alongside fal Research’s post-trained FLUX 3 Max Video derivative with reasoning complexity controls.',
     modelIds: ['bfl/flux-3-video', 'fal/flux-3-max-video'],
   },
   {
@@ -229,7 +230,7 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'bfl',
     name: 'FLUX 3 Image',
     description:
-      'Black Forest Labs’ flagship FLUX 3 Image and distinct 5.6B open-weights FLUX 3 Klein variants.',
+      'Black Forest Labs’ flagship FLUX 3 Image and distinct 5.6B open-weights FLUX 3 Klein 768sq–4K image generation and up to 10-reference editing variants across Black Forest Labs, fal, and Atlas Cloud.',
     modelIds: ['bfl/flux-3-image', 'bfl/flux-3-klein'],
   },
   {
@@ -237,7 +238,7 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'xai',
     name: 'Grok Imagine Video',
     description:
-      'Video 1.5, Lite and the distinct editing/extension model retain their own execution identities.',
+      'xAI’s Grok Imagine Video 1.5 (1–15s 480p–1080p text, image, and reference video with generated audio), lower-cost 1.5 Lite, and the distinct editing and extension model across xAI, fal, Pika, Replicate, Runway, and Atlas Cloud.',
     modelIds: [
       'xai/grok-imagine-video-1.5',
       'xai/grok-imagine-video-1.5-lite',
@@ -249,21 +250,23 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'openai',
     name: 'GPT Image 2.6',
     description:
-      'OpenAI’s latest GPT Image 2.6 Sunburst and Flare variants with explicit reasoning complexity controls.',
+      'OpenAI’s GPT Image 2.6 Sunburst (highest-detail flagship) and lower-latency Flare 1K–4K image generation and editing variants with explicit reasoning complexity controls, background options, and up to 16 reference images across OpenAI, fal, and Atlas Cloud.',
     modelIds: ['openai/gpt-image-2.6-sunburst', 'openai/gpt-image-2.6-flare'],
   },
   {
     id: 'openai/gpt-image-2.5',
     providerId: 'openai',
     name: 'GPT Image 2.5',
-    description: 'Sunburst and Flare are separate image generation and editing variants.',
+    description:
+      'OpenAI’s GPT Image 2.5 Sunburst and Flare 1K–4K image generation and multi-reference editing variants (low through max quality tiers, background controls, up to 16 references) across token-metered (OpenAI, fal, Pika, Atlas Cloud) and per-image (Replicate, Runway, Atlas Cloud Developer) routes.',
     modelIds: ['openai/gpt-image-2.5-sunburst', 'openai/gpt-image-2.5-flare'],
   },
   {
     id: 'openai/gpt-image-2',
     providerId: 'openai',
     name: 'GPT Image 2',
-    description: 'GPT Image 2, also discoverable as GPT Image 2.0, with its serving providers.',
+    description:
+      'OpenAI’s GPT Image 2 (also discoverable as GPT Image 2.0) 1K–4K image generation and editing model with low–high quality tiers, background controls, and up to 16 reference images across OpenAI, fal, Pika, Replicate, Runway, and Atlas Cloud.',
     modelIds: ['openai/gpt-image-2'],
   },
   {
@@ -278,14 +281,16 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     id: 'google/nano-banana-2.1',
     providerId: 'google',
     name: 'Nano Banana 2.1',
-    description: 'Google’s Nano Banana 2.1 image generation and editing release.',
+    description:
+      'Google’s Nano Banana 2.1 native Gemini 1K–4K image generation and up to 14-reference editing release with configurable thinking level and grounding across Google AI Studio, fal, Pika, Replicate, Runway, and Atlas Cloud.',
     modelIds: ['google/nano-banana-2.1'],
   },
   {
     id: 'google/nano-banana-pro',
     providerId: 'google',
     name: 'Nano Banana Pro',
-    description: 'Google’s Gemini 3 Pro Image reasoning tier across Google AI Studio and fal.',
+    description:
+      'Google’s Gemini 3 Pro Image high-reasoning 1K–4K image generation and up to 14-reference editing tier with configurable thinking level and grounding across Google AI Studio, fal, and Atlas Cloud.',
     modelIds: ['google/nano-banana-pro'],
   },
   {
@@ -308,7 +313,8 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     id: 'xai/grok-imagine-image-2.0',
     providerId: 'xai',
     name: 'Grok Imagine Image 2.0',
-    description: 'Grok Imagine Image 2.0 generation and editing routes.',
+    description:
+      'xAI’s Grok Imagine Image 2.0 1K–2K text-to-image and multi-reference image editing model (up to 5 image references, per-image billing) across xAI, fal, Pika, Replicate, Runway, and Atlas Cloud.',
     modelIds: ['xai/grok-imagine-image-2.0'],
   },
   {
@@ -316,7 +322,7 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'bytedance',
     name: 'Seedream 5.5',
     description:
-      'ByteDance’s Seedream 5.5 image generation and editing release across BytePlus and fal.',
+      'ByteDance’s Seedream 5.5 1K–2K image generation and multi-reference editing release (up to 14 image references, up to 6 outputs per request, background controls) across BytePlus, fal, and Atlas Cloud.',
     modelIds: ['bytedance/seedream-5.5'],
   },
   {
@@ -324,7 +330,7 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'bytedance',
     name: 'Seedream 5.0 Pro',
     description:
-      'ByteDance’s Pro image generation and editing release, with separate serving-provider routes.',
+      'ByteDance’s Seedream 5.0 Pro 1K–2K image generation, multi-reference editing (up to 10 references), interactive edits, and layer decomposition release across BytePlus, Replicate, fal, Pika, Runway, and Atlas Cloud.',
     modelIds: ['bytedance/seedream-5.0-pro'],
   },
   {
@@ -332,7 +338,7 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'bytedance',
     name: 'Seedream 5.0 Flash',
     description:
-      'Fast Seedream 5.0 image generation and multi-reference editing across BytePlus and fal.',
+      'ByteDance’s fast Seedream 5.0 Flash 1K–2K image generation and multi-reference editing model (up to 10 image references, up to 6 outputs per request, background controls) across BytePlus, fal, and Atlas Cloud.',
     modelIds: ['bytedance/seedream-5.0-flash'],
   },
   {
@@ -340,21 +346,23 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'bytedance',
     name: 'Seedream 5.0 Lite',
     description:
-      'High-resolution 2K–4K Seedream 5.0 Lite image generation and editing across BytePlus and fal.',
+      'ByteDance’s high-resolution 2K–4K Seedream 5.0 Lite image generation and multi-reference editing model (up to 14 image references, per-image billing) across BytePlus, fal, and Atlas Cloud.',
     modelIds: ['bytedance/seedream-5.0-lite'],
   },
   {
     id: 'bytedance/seedream-4.5',
     providerId: 'bytedance',
     name: 'Seedream 4.5',
-    description: 'Seedream 4.5 2K and 4K image generation and editing across BytePlus and fal.',
+    description:
+      'ByteDance’s Seedream 4.5 native 2K and 4K image generation and multi-reference editing model (up to 14 image references, per-image billing) across BytePlus, fal, and Atlas Cloud.',
     modelIds: ['bytedance/seedream-4.5'],
   },
   {
     id: 'bytedance/seedream-4.0',
     providerId: 'bytedance',
     name: 'Seedream 4.0',
-    description: 'Seedream 4.0 1K–4K image generation and editing across BytePlus and fal.',
+    description:
+      'ByteDance’s Seedream 4.0 1K–4K image generation and multi-reference editing model (up to 14 image references, per-image billing) across BytePlus, fal, and Atlas Cloud.',
     modelIds: ['bytedance/seedream-4.0'],
   },
   {
@@ -378,7 +386,7 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'clarity',
     name: 'Clarity Upscaler',
     description:
-      'Open-weights detail-preserving image upscaler documented on fal with megapixel-based list pricing.',
+      'Clarity AI’s AGPL-3.0 open-weights detail-preserving image upscaler with configurable scale factor and strength, documented on fal with per-megapixel list pricing.',
     modelIds: ['clarity/clarity-upscaler'],
   },
   {
@@ -386,7 +394,7 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'bria',
     name: 'BRIA RMBG 2.0',
     description:
-      'Foreground segmentation and transparent background removal documented across fal and Replicate.',
+      'BRIA AI’s RMBG 2.0 licensed-dataset foreground segmentation and transparent background removal model (per-image billing) across fal, Replicate, and Atlas Cloud.',
     modelIds: ['bria/remove-background'],
   },
   {
@@ -394,7 +402,7 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'openai',
     name: 'GPT-4o mini TTS',
     description:
-      'OpenAI’s steerable text-to-speech synthesis model with token-based audio billing.',
+      'OpenAI’s steerable GPT-4o mini TTS speech synthesis model with prompt-guided delivery instructions, voice and speed controls, and token-based audio billing on OpenAI.',
     modelIds: ['openai/gpt-4o-mini-tts'],
   },
   {
@@ -402,7 +410,7 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'minimax',
     name: 'MiniMax Speech-02 HD',
     description:
-      'MiniMax’s high-definition multilingual text-to-speech synthesis model across MiniMax and fal.',
+      'MiniMax’s Speech-02 HD high-definition multilingual text-to-speech synthesis model with voice and speed controls and per-1,000-character billing across MiniMax and fal.',
     modelIds: ['minimax/speech-02-hd'],
   },
   {
@@ -426,7 +434,7 @@ const rawModelSeries: Array<Omit<ModelSeries, 'companyId'>> = [
     providerId: 'xai',
     name: 'Grok TTS',
     description:
-      'xAI’s expressive multilingual text-to-speech model with inline speech tags across xAI and fal.',
+      'xAI’s expressive multilingual Grok TTS text-to-speech model with inline speech tags, voice and speed controls, and per-1,000-character billing across xAI, fal, and Atlas Cloud.',
     modelIds: ['xai/grok-tts'],
   },
   {

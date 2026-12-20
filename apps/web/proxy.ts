@@ -13,6 +13,12 @@ import {
 } from './app/agentic-markdown';
 import { canonicalUrl, siteOrigin } from './app/origin';
 
+const INDEXNOW_KEY_RE = /^[A-Za-z0-9-]{8,128}$/;
+
+function isPlaygroundPath(pathname: string): boolean {
+  return pathname === '/playground' || pathname.startsWith('/playground/');
+}
+
 function normalizeHostHeader(raw: string | null | undefined): string {
   if (!raw) return '';
   const first = raw.split(',')[0]?.trim().toLowerCase() ?? '';
@@ -37,6 +43,34 @@ export function isNonCanonicalVercelProductionHost(request: NextRequest): boolea
   if (!incomingHost || !incomingHost.endsWith('.vercel.app')) return false;
   const canonicalHost = new URL(siteOrigin()).hostname.toLowerCase();
   return incomingHost !== canonicalHost;
+}
+
+/**
+ * Returns true only when the incoming request targets the configured canonical host
+ * (never on Vercel preview deployments or non-canonical `*.vercel.app` mirrors).
+ */
+export function isCanonicalRequestHost(request: NextRequest): boolean {
+  if (process.env.VERCEL_ENV === 'preview') return false;
+  if (isNonCanonicalVercelProductionHost(request)) return false;
+  const incomingHost = normalizeHostHeader(
+    request.headers.get('x-forwarded-host') ?? request.headers.get('host') ?? request.nextUrl.host,
+  );
+  if (!incomingHost) return false;
+  const canonicalHost = new URL(siteOrigin()).hostname.toLowerCase();
+  return incomingHost === canonicalHost;
+}
+
+function indexNowKeyResponse(key: string, method: string): NextResponse {
+  const body = `${key}\n`;
+  const headers = new Headers({
+    'Content-Type': 'text/plain; charset=utf-8',
+    'Cache-Control': 'public, max-age=3600',
+  });
+  if (method === 'HEAD') {
+    headers.set('Content-Length', String(new TextEncoder().encode(body).byteLength));
+    return new NextResponse(null, { status: 200, headers });
+  }
+  return new NextResponse(body, { status: 200, headers });
 }
 
 function disallowRobotsResponse(method: string): NextResponse {
@@ -119,10 +153,14 @@ function htmlNotFoundResponse(method: string): NextResponse {
 }
 
 export function proxy(request: NextRequest): NextResponse {
+  const { pathname, searchParams } = request.nextUrl;
   const nonCanonicalMirror = isNonCanonicalVercelProductionHost(request);
+  const playgroundPath = isPlaygroundPath(pathname);
   const finalize = (response: NextResponse): NextResponse => {
     if (nonCanonicalMirror) {
       response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+    } else if (playgroundPath && !response.headers.has('X-Robots-Tag')) {
+      response.headers.set('X-Robots-Tag', 'noindex, follow');
     }
     return response;
   };
@@ -131,13 +169,22 @@ export function proxy(request: NextRequest): NextResponse {
     return finalize(NextResponse.next());
   }
 
-  const { pathname, searchParams } = request.nextUrl;
   if (nonCanonicalMirror && pathname === '/robots.txt') {
     return disallowRobotsResponse(request.method);
   }
 
   if (isBypassedPath(pathname)) {
     return finalize(NextResponse.next());
+  }
+
+  const indexNowKey = process.env.OPENGEN_INDEXNOW_KEY?.trim();
+  if (
+    indexNowKey &&
+    INDEXNOW_KEY_RE.test(indexNowKey) &&
+    isCanonicalRequestHost(request) &&
+    pathname === `/${indexNowKey}.txt`
+  ) {
+    return finalize(indexNowKeyResponse(indexNowKey, request.method));
   }
 
   if (pathname === '/playground') {
@@ -234,7 +281,7 @@ export function proxy(request: NextRequest): NextResponse {
     return finalize(NextResponse.next());
   }
 
-  if (wantsMarkdown) {
+  if (wantsMarkdown && !/\.xml$/i.test(pathname)) {
     return finalize(
       markdownResponse(renderNotFoundMarkdown(pathname), request.method, 404, 'no-store'),
     );
