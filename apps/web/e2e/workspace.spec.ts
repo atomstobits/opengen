@@ -245,6 +245,14 @@ test('workspace creates a scoped key and keeps the one-time token out of browser
   await expect(confirmButton).toBeDisabled();
   await page.keyboard.press('Escape');
   await expect(createdDialog).toBeVisible();
+  await expect(createdDialog.getByRole('alert')).toContainText(
+    'Confirm that you have saved this one-time key',
+  );
+  await expect(
+    createdDialog.getByRole('checkbox', {
+      name: /I have copied and saved this API key/,
+    }),
+  ).toBeFocused();
   expect(input).toMatchObject({ name: 'Test agent', scopes: ['read', 'generate'] });
   expect(Date.parse(String(input?.expiresAt))).toBeGreaterThan(Date.now() + 29 * 86400000);
   const storage = await page.evaluate(() => JSON.stringify({ ...sessionStorage, ...localStorage }));

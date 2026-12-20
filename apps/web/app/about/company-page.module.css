@@ -164,12 +164,23 @@
   color: var(--muted);
 }
 
+.contactEmailRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
 .contactEmail {
   font-family: var(--mono);
   font-size: 14px;
   font-weight: 600;
   color: var(--link);
   overflow-wrap: anywhere;
+}
+
+.cardAction {
+  margin-top: 4px;
 }
 
 .callout {

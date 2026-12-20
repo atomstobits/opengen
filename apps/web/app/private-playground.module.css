@@ -675,6 +675,21 @@
   border-radius: 6px;
 }
 
+.mediaLightboxBtn {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  border-radius: 6px;
+  cursor: zoom-in;
+  max-width: 100%;
+}
+
+.mediaLightboxBtn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 .mediaStage audio {
   width: 100%;
 }

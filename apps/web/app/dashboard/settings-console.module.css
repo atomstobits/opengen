@@ -800,6 +800,36 @@
   font-size: 13px;
   line-height: 1.45;
   cursor: pointer;
+  transition:
+    border-color 0.14s ease,
+    box-shadow 0.14s ease,
+    background-color 0.14s ease;
+}
+
+.confirmCheck[data-attention='true'] {
+  border-color: var(--warning-line);
+  background: color-mix(in srgb, var(--warning) 14%, var(--surface));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning) 35%, transparent);
+}
+
+.confirmRequiredHint {
+  margin: 0;
+  color: var(--warning);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.confirmActionWrap {
+  display: inline-flex;
+}
+
+.confirmActionWrap[data-disabled='true'] {
+  cursor: not-allowed;
+}
+
+.confirmActionWrap[data-disabled='true'] > button:disabled {
+  pointer-events: none;
 }
 
 .confirmCheck input[type='checkbox'] {
