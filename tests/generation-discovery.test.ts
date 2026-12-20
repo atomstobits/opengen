@@ -118,25 +118,52 @@ describe('canonical generation discovery transport parity', () => {
       await client.connect(new StreamableHTTPClientTransport(new URL('/mcp', app.listeningOrigin)));
       const input = { modelId: 'minimax/h3-max', operation: 'text-to-video' as const };
       const profile = (await app.inject({ url: query(input.modelId, input.operation) })).json();
-      const filtered = content(
+      const compactFiltered = (
         await client.callTool({
           name: 'get_model',
           arguments: { id: input.modelId, operation: input.operation },
+        })
+      ).structuredContent as {
+        detail: string;
+        model: {
+          generationProfiles: Array<{ modelId: string; operation: string; defaults: unknown }>;
+        };
+      };
+      expect(compactFiltered.detail).toBe('compact');
+      expect(compactFiltered.model.generationProfiles).toHaveLength(1);
+      expect(compactFiltered.model.generationProfiles[0]).toMatchObject({
+        modelId: profile.modelId,
+        operation: profile.operation,
+        defaults: profile.defaults,
+      });
+      const filtered = content(
+        await client.callTool({
+          name: 'get_model',
+          arguments: { id: input.modelId, operation: input.operation, detail: 'full' },
         }),
       );
       expect(filtered.model.generationProfiles).toEqual([profile]);
       const exact = content(
-        await client.callTool({ name: 'get_model', arguments: { id: input.modelId } }),
+        await client.callTool({
+          name: 'get_model',
+          arguments: { id: input.modelId, detail: 'full' },
+        }),
       );
       expect(exact.model.generationProfiles).toContainEqual(profile);
       const legacy = content(
-        await client.callTool({ name: 'get_model', arguments: { id: 'fal/h3-max' } }),
+        await client.callTool({
+          name: 'get_model',
+          arguments: { id: 'fal/h3-max', detail: 'full' },
+        }),
       );
       expect(legacy).toEqual(exact);
       expect(legacy.model.id).toBe('minimax/h3-max');
       expect(legacy.routes).toHaveLength(4);
       const series = content(
-        await client.callTool({ name: 'get_model', arguments: { id: 'minimax/h3' } }),
+        await client.callTool({
+          name: 'get_model',
+          arguments: { id: 'minimax/h3', detail: 'full' },
+        }),
       );
       expect(
         series.models.find((model: { id: string }) => model.id === input.modelId)

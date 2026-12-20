@@ -11,8 +11,16 @@ interface View {
   client: { id: string; name: string; redirectOrigin: string };
   requestedScopes: ('read' | 'generate')[];
   availableScopes: ('read' | 'generate')[];
-  workspaces: { id: string; name: string; role: string | null }[];
+  workspaces: { id: string; name: string; role: string | null; availableMicros?: number }[];
   resource: string;
+}
+function formatBalanceUsd(micros: number): string {
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(micros / 1_000_000);
 }
 const permissionCopy = {
   read: {
@@ -41,6 +49,7 @@ export function McpConsent({
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
   const [loginUrl, setLoginUrl] = useState<string | null>(null);
+  const [approvedRedirect, setApprovedRedirect] = useState<string | null>(null);
   const [sessionVersion, setSessionVersion] = useState(0);
   const onSession = useCallback((authenticated: boolean) => {
     if (authenticated) setSessionVersion((value) => value + 1);
@@ -102,12 +111,25 @@ export function McpConsent({
       // The server validated the full registered URI; the UI additionally binds the displayed origin.
       if (target.origin !== view.client.redirectOrigin)
         throw new Error('The client redirect changed. Start again from your agent.');
+      if (approve) {
+        setApprovedRedirect(target.href);
+      }
       window.location.assign(target.href);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Authorization could not be completed.');
       setBusy(false);
     }
   }
+  const selectedWorkspace = view?.workspaces.find((item) => item.id === workspace);
+  const selectedBalanceMicros =
+    typeof selectedWorkspace?.availableMicros === 'number'
+      ? selectedWorkspace.availableMicros
+      : null;
+  const needsFunding = selectedBalanceMicros === 0 && selected.includes('generate');
+  const billingHref = workspace
+    ? `/billing?workspace=${encodeURIComponent(workspace)}&source=mcp&topup=1&amount=5`
+    : '/billing?source=mcp&topup=1&amount=5';
+  const showBilling = webEditionClient.features.billing;
   return (
     <main className={styles.page} aria-labelledby="consent-title">
       <div className={styles.layout}>
@@ -201,11 +223,91 @@ export function McpConsent({
                   )}
                   {view.workspaces.map((item) => (
                     <option key={item.id} value={item.id}>
-                      {item.name} ({item.role ?? 'workspace key'})
+                      {item.name} ({item.role ?? 'workspace key'}
+                      {typeof item.availableMicros === 'number'
+                        ? ` · ${formatBalanceUsd(item.availableMicros)}`
+                        : ''}
+                      )
                     </option>
                   ))}
                 </select>
               </label>
+              {needsFunding && !approvedRedirect && (
+                <div className={styles.fundingCallout} data-testid="oauth-zero-balance-callout">
+                  <p>
+                    <strong>Workspace credit is $0.00.</strong>{' '}
+                    {showBilling
+                      ? 'You can authorize now and add $5 prepaid credit (or configure BYOK) before your first paid generation — or try a free model in Playground.'
+                      : 'You can authorize now and connect BYOK provider keys (or request operator credit) before your first generation.'}
+                  </p>
+                  <div className={styles.fundingLinks}>
+                    {showBilling ? (
+                      <a
+                        href={billingHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="button button-outline"
+                      >
+                        Add $5 credit
+                      </a>
+                    ) : (
+                      <a
+                        href="/app/providers"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="button button-outline"
+                      >
+                        Configure BYOK
+                      </a>
+                    )}
+                    <a
+                      href="/playground"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={styles.secondaryLink}
+                    >
+                      Try a free model in Playground
+                    </a>
+                  </div>
+                </div>
+              )}
+              {approvedRedirect && (
+                <div
+                  className={styles.fundingCallout}
+                  role="status"
+                  data-testid="oauth-approved-handoff"
+                >
+                  <p>
+                    <strong>Authorized {view.client.name}.</strong> Returning to your agent…{' '}
+                    {showBilling
+                      ? 'Need credit to start generating? Add $5 credit or try a free model in Playground.'
+                      : 'Ready to test? Open Playground or configure BYOK provider keys.'}
+                  </p>
+                  <div className={styles.fundingLinks}>
+                    <a href={approvedRedirect} className="button button-dark">
+                      Return to {view.client.name}
+                    </a>
+                    {showBilling && (
+                      <a
+                        href={billingHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="button button-outline"
+                      >
+                        Add $5 credit
+                      </a>
+                    )}
+                    <a
+                      href="/playground"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={styles.secondaryLink}
+                    >
+                      Try a free model
+                    </a>
+                  </div>
+                </div>
+              )}
               <fieldset className={styles.permissions} disabled={busy}>
                 <legend>Permissions</legend>
                 {view.requestedScopes.map((scope) => (

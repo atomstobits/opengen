@@ -384,6 +384,7 @@ function buildMcpCode(params: {
       arguments: {
         id: modelId,
         operation,
+        detail: 'full',
       },
     },
     estimate: {
@@ -582,7 +583,7 @@ export function buildModelConnectGuideFromPages(
 
   const promptSteps: string[] = [
     `Connect to OpenGen (${originToken}/llms.txt) to inspect exact variant "${model.id}" (${operation}) (series ${seriesId}; model docs: ${originToken}${markdownPath}, guide: ${originToken}${guidePage.frontmatter.path}.md):`,
-    `1. Inspect schema, regional routes, privacy disclosures, and single-source published pricing with zero auth via GET ${originToken}${apiDetailPath} or MCP get_model({ id: "${model.id}", operation: "${operation}" }) on ${originToken}/mcp/readonly.`,
+    `1. Inspect exact JSON Schema, regional routes, privacy disclosures, and single-source published pricing with zero auth via GET ${originToken}${apiDetailPath} or MCP get_model({ id: "${model.id}", operation: "${operation}", detail: "full" }) on ${originToken}/mcp/readonly (omit detail for a compact summary).`,
   ];
 
   if (!hasActiveRoutes) {

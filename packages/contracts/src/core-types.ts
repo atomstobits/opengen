@@ -18,6 +18,11 @@ export interface GenerationMetadata {
 export type DeliveryStatus =
   'pending' | 'available' | 'partial' | 'failed' | 'expired' | 'unverified';
 export type CancellationState = 'none' | 'requested' | 'confirmed' | 'rejected' | 'unsupported';
+export interface JobAlternativeRoute {
+  routeId: string;
+  estimatedCostMicros: number | null;
+  recommendedMaxCostMicros: number | null;
+}
 export interface JobError {
   code: string;
   category: 'invalid_input' | 'policy' | 'technical' | 'unknown';
@@ -26,6 +31,7 @@ export interface JobError {
   recovery: 'same_job' | 'edit_request' | 'operator' | 'none';
   field?: string;
   providerCode?: string;
+  alternativeRoute?: JobAlternativeRoute;
 }
 export interface JobProgress {
   phase: 'queued' | 'submitting' | 'running' | 'delivery' | 'complete';

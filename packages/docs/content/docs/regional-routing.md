@@ -64,7 +64,7 @@ You can control route selection on `POST /v1/pricing/estimate`, `POST /v1/genera
    - `authorOnly`: boolean — when `true`, restrict serving routes strictly to the model creator's own `authorProviderIds` (for example OpenAI for [GPT Image 2](/openai/gpt-image-2) or Alibaba for [Wan 3.0](/alibaba/wan-3.0)).
    - `fidelity`: `"any"` or `"native"`.
    - `preference`: `"cost"`, `"speed"`, or `"reliability"`.
-   - `fallback`: boolean — set `false` to prevent automatic failover to another candidate route if the primary route fails before dispatch.
+   - `fallback`: boolean — when omitted on an unpinned request, OpenGen still automatically fails over on verified pre-acceptance provider rate-limit or quota rejections to an eligible backup route within the primary reservation hold (never raising the hold or retrying `submission-unknown`). Set `fallback: false` to disable all automatic failover, or `fallback: true` to enable explicit pre-acceptance failover across eligible candidate routes.
 
 ```bash tab="cURL"
 # Pin Alibaba Model Studio Singapore with no cross-region fallback

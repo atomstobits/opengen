@@ -238,6 +238,33 @@
   line-height: 1.5;
   color: var(--subtle);
 }
+.fundingCallout {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 6px;
+  background: var(--canvas);
+}
+.fundingCallout p {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.fundingCallout strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.fundingLinks {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.secondaryLink {
+  font-size: 14px;
+  font-weight: 500;
+}
 .confirmation {
   border-top: 1px solid var(--line-subtle);
   padding-top: 18px;

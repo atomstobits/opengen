@@ -2011,7 +2011,7 @@ describe('Model page connect docs, agent instructions, and HTML/.md single-sourc
         expect(mcpWorkflow.endpoints.readonly).toBe(`${canonicalOrigin}/mcp/readonly`);
         expect(mcpWorkflow.endpoints.authenticated).toBe(`${canonicalOrigin}/mcp`);
         expect(mcpWorkflow.discover.tool).toBe('get_model');
-        expect(mcpWorkflow.discover.arguments).toEqual({ id: model.id, operation });
+        expect(mcpWorkflow.discover.arguments).toEqual({ id: model.id, operation, detail: 'full' });
         expect(mcpWorkflow.discover.arguments).not.toHaveProperty('modelId');
         expect(mcpWorkflow.estimate.tool).toBe('estimate_cost');
         expect(mcpWorkflow.generate.tool).toBe('generate');

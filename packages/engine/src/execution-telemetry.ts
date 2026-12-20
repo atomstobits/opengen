@@ -1,4 +1,5 @@
 import type {
+  JobAlternativeRoute,
   JobError as CoreJobError,
   JobProgress as CoreJobProgress,
 } from '@media-router/contracts';
@@ -132,6 +133,7 @@ export interface JobError extends CoreJobError {
   recovery: JobRecovery;
   field?: string;
   providerCode?: string;
+  alternativeRoute?: JobAlternativeRoute;
 }
 
 // A syntactically bounded string can still contain a prompt or credential. These
@@ -266,38 +268,83 @@ const technicalProviderCodeMessages: Record<string, string> = {
     'The provider failed to ingest temporary input media assets before generation started.',
 };
 
+const telemetryUsdFormatter = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 6,
+});
+
+function formatTelemetryUsd(microsValue: number): string {
+  const formatted = telemetryUsdFormatter.format(Math.abs(microsValue) / 1_000_000);
+  return microsValue < 0 ? `-$${formatted}` : `$${formatted}`;
+}
+
+const ROUTE_ID_RE = /^[a-z0-9][a-z0-9._/-]{0,199}$/i;
+
+function normalizeAlternativeRoute(value: unknown): JobAlternativeRoute | undefined {
+  const row = object(value);
+  if (!row || typeof row.routeId !== 'string' || !ROUTE_ID_RE.test(row.routeId)) return undefined;
+  const parseMicros = (raw: unknown): number | null | undefined => {
+    if (raw === null || raw === undefined) return null;
+    if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0) return raw;
+    return undefined;
+  };
+  const estimatedCostMicros = parseMicros(row.estimatedCostMicros);
+  const recommendedMaxCostMicros = parseMicros(row.recommendedMaxCostMicros);
+  if (estimatedCostMicros === undefined || recommendedMaxCostMicros === undefined) return undefined;
+  return {
+    routeId: row.routeId,
+    estimatedCostMicros,
+    recommendedMaxCostMicros,
+  };
+}
+
+function appendAlternativeRouteHint(
+  baseMessage: string,
+  alternativeRoute: JobAlternativeRoute | undefined,
+): string {
+  if (!alternativeRoute) return baseMessage;
+  const parts: string[] = [];
+  if (alternativeRoute.estimatedCostMicros !== null) {
+    parts.push(`estimated ${formatTelemetryUsd(alternativeRoute.estimatedCostMicros)}`);
+  }
+  if (alternativeRoute.recommendedMaxCostMicros !== null) {
+    parts.push(`recommended maxCostMicros ${alternativeRoute.recommendedMaxCostMicros}`);
+  }
+  const details = parts.length > 0 ? ` (${parts.join(', ')})` : '';
+  return `${baseMessage} Try alternative route "${alternativeRoute.routeId}"${details} with a new idempotencyKey.`;
+}
+
 function resolvedErrorMessage(
   code: JobErrorCode,
   safeProviderCode: string | undefined,
   safeField: string | undefined,
+  safeAlternativeRoute?: JobAlternativeRoute,
 ): string {
+  let base: string = errorDefinitions[code].message;
   if (code === 'provider_invalid_input') {
     if (safeProviderCode && Object.hasOwn(invalidProviderCodeMessages, safeProviderCode)) {
-      return invalidProviderCodeMessages[safeProviderCode]!;
-    }
-    if (safeField) {
-      return `The provider reported an invalid or unsupported value for ${safeField}.`;
+      base = invalidProviderCodeMessages[safeProviderCode]!;
+    } else if (safeField) {
+      base = `The provider reported an invalid or unsupported value for ${safeField}.`;
     }
   } else if (code === 'provider_policy_rejected') {
     if (safeProviderCode && Object.hasOwn(policyProviderCodeMessages, safeProviderCode)) {
-      return policyProviderCodeMessages[safeProviderCode]!;
+      base = policyProviderCodeMessages[safeProviderCode]!;
     }
   } else if (code === 'provider_failed') {
     if (safeProviderCode && Object.hasOwn(technicalProviderCodeMessages, safeProviderCode)) {
-      return technicalProviderCodeMessages[safeProviderCode]!;
+      base = technicalProviderCodeMessages[safeProviderCode]!;
     }
   } else if (code === 'submission_rejected' && safeProviderCode) {
     if (Object.hasOwn(invalidProviderCodeMessages, safeProviderCode)) {
-      return invalidProviderCodeMessages[safeProviderCode]!;
-    }
-    if (Object.hasOwn(policyProviderCodeMessages, safeProviderCode)) {
-      return policyProviderCodeMessages[safeProviderCode]!;
-    }
-    if (Object.hasOwn(technicalProviderCodeMessages, safeProviderCode)) {
-      return technicalProviderCodeMessages[safeProviderCode]!;
+      base = invalidProviderCodeMessages[safeProviderCode]!;
+    } else if (Object.hasOwn(policyProviderCodeMessages, safeProviderCode)) {
+      base = policyProviderCodeMessages[safeProviderCode]!;
+    } else if (Object.hasOwn(technicalProviderCodeMessages, safeProviderCode)) {
+      base = technicalProviderCodeMessages[safeProviderCode]!;
     }
   }
-  return errorDefinitions[code].message;
+  return appendAlternativeRouteHint(base, safeAlternativeRoute);
 }
 
 function object(value: unknown): Record<string, unknown> | null {
@@ -309,7 +356,7 @@ function object(value: unknown): Record<string, unknown> | null {
 /** Safe, closed messages: even a stored structured message is never echoed. */
 export function jobError(
   code: JobErrorCode,
-  details: { field?: unknown; providerCode?: unknown } = {},
+  details: { field?: unknown; providerCode?: unknown; alternativeRoute?: unknown } = {},
 ): JobError {
   const safeField =
     typeof details.field === 'string' && fields.has(details.field) ? details.field : undefined;
@@ -317,12 +364,14 @@ export function jobError(
     typeof details.providerCode === 'string' && providerCodes.has(details.providerCode)
       ? details.providerCode
       : undefined;
+  const safeAlternativeRoute = normalizeAlternativeRoute(details.alternativeRoute);
   return {
     code,
     ...errorDefinitions[code],
-    message: resolvedErrorMessage(code, safeProviderCode, safeField),
+    message: resolvedErrorMessage(code, safeProviderCode, safeField, safeAlternativeRoute),
     ...(safeField ? { field: safeField } : {}),
     ...(safeProviderCode ? { providerCode: safeProviderCode } : {}),
+    ...(safeAlternativeRoute ? { alternativeRoute: safeAlternativeRoute } : {}),
   };
 }
 
@@ -339,6 +388,7 @@ export function providerFailureError(
   category: 'technical' | 'policy' | 'invalid' | 'unknown' | undefined,
   providerCode?: unknown,
   field?: unknown,
+  alternativeRoute?: unknown,
 ): JobError {
   const code =
     category === 'technical'
@@ -348,7 +398,7 @@ export function providerFailureError(
         : category === 'invalid'
           ? 'provider_invalid_input'
           : 'provider_outcome_unknown';
-  return jobError(code, { providerCode, field });
+  return jobError(code, { providerCode, field, alternativeRoute });
 }
 
 export type ProgressPhase = CoreJobProgress['phase'];

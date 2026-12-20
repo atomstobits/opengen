@@ -110,9 +110,11 @@ export interface DocSearchHit {
   topic: McpDocTopic;
   title: string;
   url: string;
+  markdownUrl: string;
   summary: string;
   agentPrompt: string;
   content: string;
+  truncated?: boolean;
 }
 
 export interface DocSearchResponse {

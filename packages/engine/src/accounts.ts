@@ -599,7 +599,7 @@ export class AccountStore {
     ) {
       return (
         await this.pool.query(
-          `SELECT m.workspace_id AS id,coalesce(w.name,w.id) AS name,m.id AS membership_id,m.role,m.accepted_at,m.created_at
+          `SELECT m.workspace_id AS id,coalesce(w.name,w.id) AS name,m.id AS membership_id,m.role,m.accepted_at,m.created_at,w.available_micros
         FROM mr_memberships m JOIN mr_workspaces w ON w.id=m.workspace_id
         WHERE m.issuer=$1 AND m.subject=$2 AND m.removed_at IS NULL ORDER BY m.created_at`,
           [principal.identity.issuer, principal.identity.subject],
@@ -607,9 +607,10 @@ export class AccountStore {
       ).rows;
     }
     return (
-      await this.pool.query('SELECT id,coalesce(name,id) AS name FROM mr_workspaces WHERE id=$1', [
-        principal.workspaceId,
-      ])
+      await this.pool.query(
+        'SELECT id,coalesce(name,id) AS name,available_micros FROM mr_workspaces WHERE id=$1',
+        [principal.workspaceId],
+      )
     ).rows;
   }
 

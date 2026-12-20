@@ -6,6 +6,7 @@ import {
   estimateGenerationPricingBatch,
   generationProfiles,
   catalogSearchQuerySchema,
+  resolveCatalogSearchTerm,
   modelProviders,
   modelSeries,
   getCollectionDetail,
@@ -97,20 +98,28 @@ export function localCatalog(request: Request): Response | undefined {
     if (
       !parsed.success ||
       [...url.searchParams.keys()].some((key) => url.searchParams.getAll(key).length !== 1)
-    )
+    ) {
+      const firstIssue = !parsed.success ? parsed.error.issues[0] : undefined;
+      const customMessage =
+        firstIssue?.code === 'custom' && typeof firstIssue.message === 'string'
+          ? firstIssue.message
+          : undefined;
       return publicJson(
         {
           error: {
             code: 'invalid_input',
-            message: 'Request parameters do not match the documented schema.',
+            message: customMessage ?? 'Request parameters do not match the documented schema.',
           },
         },
         method,
         400,
       );
-    const { q, expand, ...filters } = parsed.data;
-    const hasFilters = Boolean(q) || Object.values(filters).some((value) => value !== undefined);
-    const matching = hasFilters ? searchCatalog(q, filters) : catalog.models;
+    }
+    const { q: _q, query: _query, expand, ...filters } = parsed.data;
+    const searchTerm = resolveCatalogSearchTerm(parsed.data);
+    const hasFilters =
+      Boolean(searchTerm) || Object.values(filters).some((value) => value !== undefined);
+    const matching = hasFilters ? searchCatalog(searchTerm, filters) : catalog.models;
     return publicJson(
       {
         data:
@@ -180,7 +189,8 @@ export function localCatalog(request: Request): Response | undefined {
         {
           error: {
             code: 'invalid_input',
-            message: 'Request parameters do not match the documented schema.',
+            message:
+              'Query parameters "modelId" and "operation" are required (example: /v1/models/schema?modelId=openai/gpt-image-2&operation=text-to-image).',
           },
         },
         method,

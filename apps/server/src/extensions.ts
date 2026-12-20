@@ -128,6 +128,14 @@ export interface ServerBalanceExtrasContext {
   readonly publicUrl?: string;
   readonly workspaceId?: string;
   readonly principal?: Principal;
+  readonly availableMicros?: number;
+  readonly reservedMicros?: number;
+}
+
+export interface McpInstructionsContext {
+  readonly mode: 'full' | 'readonly';
+  readonly publicUrl?: string;
+  readonly signInEnabled: boolean;
 }
 
 export interface ServerExtension {
@@ -139,8 +147,14 @@ export interface ServerExtension {
   readonly billingAvailable?: boolean;
   /** Optional fire-and-forget non-PII product telemetry sink. Never awaited and sync/async errors are ignored. */
   onTelemetryEvent?(event: ServerTelemetryEvent): void | Promise<void>;
+  /** Optional extra instructions appended to MCP server initialize/discover instructions (keeping Open Core boundary clean). */
+  getMcpInstructions?(ctx: McpInstructionsContext): string | undefined;
   /** Optional extra fields merged into MCP balance tool output (e.g. hosted billing URL / min top-up). */
   getBalanceExtras?(ctx: ServerBalanceExtrasContext): Record<string, unknown> | undefined;
+  /** Optional extra fields/hint merged into MCP 402 insufficient_balance tool errors (e.g. create_topup_link guidance). */
+  getInsufficientBalanceExtras?(
+    ctx: ServerBalanceExtrasContext,
+  ): Record<string, unknown> | undefined;
   /** Optional hook to register additional extension-owned MCP tools (e.g. hosted billing links on full /mcp). */
   registerMcpTools?(ctx: McpExtensionToolContext): void;
   /** Validate extension-specific AppOptions invariants before registering routes. */
@@ -185,6 +199,32 @@ export function mergeExtensionBalanceExtras(
   const merged: Record<string, unknown> = {};
   for (const ext of extensions) {
     const extras = ext.getBalanceExtras?.(ctx);
+    if (extras) Object.assign(merged, extras);
+  }
+  return merged;
+}
+
+export function collectExtensionMcpInstructions(
+  extensions: readonly ServerExtension[] | undefined,
+  ctx: McpInstructionsContext,
+): string {
+  if (!extensions?.length) return '';
+  const parts: string[] = [];
+  for (const ext of extensions) {
+    const snippet = ext.getMcpInstructions?.(ctx)?.trim();
+    if (snippet) parts.push(snippet);
+  }
+  return parts.join(' ');
+}
+
+export function mergeExtensionInsufficientBalanceExtras(
+  extensions: readonly ServerExtension[] | undefined,
+  ctx: ServerBalanceExtrasContext,
+): Record<string, unknown> {
+  if (!extensions?.length) return {};
+  const merged: Record<string, unknown> = {};
+  for (const ext of extensions) {
+    const extras = ext.getInsufficientBalanceExtras?.(ctx);
     if (extras) Object.assign(merged, extras);
   }
   return merged;

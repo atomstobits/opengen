@@ -65,7 +65,7 @@ Over Streamable HTTP MCP (`/mcp` and `/mcp/readonly`), tool failures set `isErro
 
 ## Job `structuredError` taxonomy
 
-When an admitted generation encounters an execution, policy, or delivery issue, `GET /v1/generations/{id}` and `GET /v1/generations/{id}/status` populate `structuredError` (`{ code, category, message, retryable, recovery, field?, providerCode? }`).
+When an admitted generation encounters an execution, policy, or delivery issue, `GET /v1/generations/{id}` and `GET /v1/generations/{id}/status` populate `structuredError` (`{ code, category, message, retryable, recovery, field?, providerCode?, alternativeRoute? }`). When a pre-acceptance provider rate-limit, quota, or outage rejection cannot fail over automatically (for example because `routeId` was pinned or every healthy backup exceeds the current hold), `alternativeRoute` (`{ routeId, estimatedCostMicros, recommendedMaxCostMicros }`) identifies the cheapest healthy alternative route so you can re-estimate and ask for approval before submitting with a new `Idempotency-Key`.
 
 > [!IMPORTANT]
 > `structuredError.retryable: true` means it is safe to **retry reading or resuming the same existing job** (`recovery: "same_job"`). It is **never** an authorization to submit a second paid generation!
