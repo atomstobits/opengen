@@ -195,6 +195,21 @@ describe('76-model starter examples coverage & asset verification', () => {
           ).toBe(true);
         }
       }
+      if (example.result?.thumbnail?.startsWith('/')) {
+        const thumbPath = resolve(publicRoot, example.result.thumbnail.slice(1));
+        expect(
+          existsSync(thumbPath),
+          `Referenced local poster ${example.result.thumbnail} for ${key} does not exist at ${thumbPath}`,
+        ).toBe(true);
+      }
+      if (example.result?.kind === 'video') {
+        expect(example.result.thumbnail, `Missing poster thumbnail for video ${key}`).toMatch(
+          /^\/playground-examples\/[a-z0-9-]+\.webp$/,
+        );
+        expect(example.result.publishedAt, `Missing verified publishedAt for video ${key}`).toMatch(
+          /^\d{4}-\d{2}-\d{2}$/,
+        );
+      }
     }
   });
 
