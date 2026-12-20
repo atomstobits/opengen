@@ -2,7 +2,7 @@
 
 An independent, Apache-2.0 image, video, and audio API gateway, native MCP server, and source-linked pricing catalog for Seedance, Nano Banana, GPT Image, MiniMax, Gemini, Kling, Wan, Muse Video, Seedream, FLUX, ElevenLabs, and more — **purely pay-as-you-go with no subscription** and 0% markup on direct routes. Compare official providers (BytePlus, Google Gemini, OpenAI, Black Forest Labs / BFL, Alibaba Cloud, MiniMax, Kling AI, xAI, ElevenLabs, Meta) and multi-model aggregators (fal, Replicate, Runway, Pika, Atlas Cloud) on source-linked published pricing and observed latency and reliability (keeping unknown or usage-dependent rates explicit), then run configured routes through HTTP, MCP, [`@opengen-dev/cli`](https://www.npmjs.com/package/@opengen-dev/cli), or the private browser workspace.
 
-- **Live catalog & docs:** [opengen.dev](https://opengen.dev) · [Model Catalog](https://opengen.dev/models) · [Provider Directory](https://opengen.dev/providers) · [MCP Docs](https://opengen.dev/docs/mcp) · [llms.txt](https://opengen.dev/llms.txt)
+- **Live catalog & docs:** [opengen.dev](https://opengen.dev) · [Model Catalog](https://opengen.dev/models) · [Provider Directory](https://opengen.dev/providers) · [MCP Docs](https://opengen.dev/docs/mcp) · [llms.txt](https://opengen.dev/llms.txt) · [Atom Feed](https://opengen.dev/feed.xml)
 - **Zero-auth MCP discovery:** connect `https://opengen.dev/mcp/readonly` (no login required for `find_models`, `get_model`, `estimate_cost`, `search_docs`) or `https://opengen.dev/mcp` (OAuth 2.1 / Bearer token) to generate.
 - **Popular live pricing comparisons:** [Seedance 2.6](https://opengen.dev/bytedance/seedance-2.6) · [Seedance 2.5](https://opengen.dev/bytedance/seedance-2.5) · [Kling 4.5](https://opengen.dev/kling/kling-4.5) · [Nano Banana 3](https://opengen.dev/google/nano-banana-3) · [GPT Image 2.6](https://opengen.dev/openai/gpt-image-2.6) · [MiniMax H3](https://opengen.dev/minimax/h3) · [Wan 3.0](https://opengen.dev/alibaba/wan-3.0) · [Kling 4.0](https://opengen.dev/kling/kling-4.0)
 
@@ -81,7 +81,17 @@ The [TypeScript SDK](packages/sdk/README.md) is a private source-workspace packa
 
 Company, regional deployment and exact model route have separate identities. Wan 3.0 Standard and Prime have six documented Alibaba regions each. Price, capability, credential requirements and observations belong to each route; an endpoint in Frankfurt with Global scope does not imply EU-only inference.
 
-Model metadata includes Seedance 2.6; Seedance 2.5; Seedance 2.0 Standard/Fast/Mini; Kling 4.0; Wan 3.0 Standard/Prime; official and third-party H3 variants; Gemini Omni Flash; Grok Imagine Video; GPT Image 2.5 Sunburst/Flare; GPT Image 2; Nano Banana 2.1; Grok Imagine Image 2; Seedream 5 Pro; and Qwen Image 2.1/3.0 offerings. Exact source and license evidence lives in the catalog. Most non-Alibaba regional audits remain pending.
+### Supported models
+
+<!-- BEGIN:SUPPORTED_MODELS -->
+
+- **Video (15 series):** [Seedance 2.6](https://opengen.dev/bytedance/seedance-2.6) · [Seedance 2.5](https://opengen.dev/bytedance/seedance-2.5) · [Seedance 2.0](https://opengen.dev/bytedance/seedance-2.0) · [Seedance 1.0](https://opengen.dev/bytedance/seedance-1.0) · [Kling 4.5](https://opengen.dev/kling/kling-4.5) · [Kling 4.0](https://opengen.dev/kling/kling-4.0) · [Wan 3.0](https://opengen.dev/alibaba/wan-3.0) · [HappyHorse 1.1](https://opengen.dev/alibaba/happy-horse-1.1) · [HappyWan](https://opengen.dev/alibaba/happy-wan) · [MiniMax H3](https://opengen.dev/minimax/h3) · [Gemini Omni 1.2 Flash](https://opengen.dev/google/gemini-omni-1.2-flash) · [Gemini Omni 1.1 Flash](https://opengen.dev/google/gemini-omni-1.1-flash) · [FLUX 3 Video](https://opengen.dev/bfl/flux-3-video) · [Grok Imagine Video](https://opengen.dev/xai/grok-imagine-video) · [Muse Video 2](https://opengen.dev/meta/muse-video-2)
+- **Image (22 series):** [Kling Image 4](https://opengen.dev/kling/kling-image-4) · [MiniMax H3 Image](https://opengen.dev/minimax/h3-image) · [FLUX 3 Image](https://opengen.dev/bfl/flux-3-image) · [GPT Image 2.6](https://opengen.dev/openai/gpt-image-2.6) · [GPT Image 2.5](https://opengen.dev/openai/gpt-image-2.5) · [GPT Image 2](https://opengen.dev/openai/gpt-image-2) · [Nano Banana 3](https://opengen.dev/google/nano-banana-3) · [Nano Banana 2.1](https://opengen.dev/google/nano-banana-2.1) · [Nano Banana Pro](https://opengen.dev/google/nano-banana-pro) · [Nano Banana 2](https://opengen.dev/google/nano-banana-2) · [Nano Banana 2 Lite](https://opengen.dev/google/nano-banana-2-lite) · [Grok Imagine Image 2.0](https://opengen.dev/xai/grok-imagine-image-2.0) · [Seedream 5.5](https://opengen.dev/bytedance/seedream-5.5) · [Seedream 5.0 Pro](https://opengen.dev/bytedance/seedream-5.0-pro) · [Seedream 5.0 Flash](https://opengen.dev/bytedance/seedream-5.0-flash) · [Seedream 5.0 Lite](https://opengen.dev/bytedance/seedream-5.0-lite) · [Seedream 4.5](https://opengen.dev/bytedance/seedream-4.5) · [Seedream 4.0](https://opengen.dev/bytedance/seedream-4.0) · [Qwen Image 2.1](https://opengen.dev/qwen/image-2.1) · [Qwen Image 3.0 Pro](https://opengen.dev/qwen/image-3.0-pro) · [Clarity Upscaler](https://opengen.dev/clarity/clarity-upscaler) · [BRIA RMBG 2.0](https://opengen.dev/bria/remove-background)
+- **Audio & Speech (13 series):** [GPT-4o mini TTS](https://opengen.dev/openai/gpt-4o-mini-tts) · [MiniMax Speech-02 HD](https://opengen.dev/minimax/speech-02-hd) · [Alibaba CosyVoice v3](https://opengen.dev/alibaba/cosyvoice-v3) · [Qwen3-TTS](https://opengen.dev/qwen/qwen3-tts) · [Grok TTS](https://opengen.dev/xai/grok-tts) · [MiniMax Speech 2.8](https://opengen.dev/minimax/speech-2.8) · [Seed TTS 3.0](https://opengen.dev/bytedance/seed-tts-3.0) · [Seed Audio 1.5](https://opengen.dev/bytedance/seed-audio-1.5) · [Eleven v4](https://opengen.dev/elevenlabs/eleven-v4) · [Eleven v3](https://opengen.dev/elevenlabs/eleven-v3) · [Eleven Multilingual v2](https://opengen.dev/elevenlabs/multilingual-v2) · [Eleven Turbo v2.5](https://opengen.dev/elevenlabs/turbo-v2.5) · [Eleven Flash v2.5](https://opengen.dev/elevenlabs/flash-v2.5)
+
+<!-- END:SUPPORTED_MODELS -->
+
+Exact source and license evidence lives in the catalog. Most non-Alibaba regional audits remain pending.
 
 ## Verification
 
@@ -89,6 +99,7 @@ Model metadata includes Seedance 2.6; Seedance 2.5; Seedance 2.0 Standard/Fast/M
 npm run typecheck
 npm run catalog:check
 node scripts/build-docs.mjs --check
+node scripts/build-readme-catalog.mjs --check
 node scripts/build-onboarding.mjs --check
 npm test
 npm run build
