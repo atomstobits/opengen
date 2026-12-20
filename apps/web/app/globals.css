@@ -5282,6 +5282,7 @@ select option {
     padding-right: 0;
   }
   .header-links .nav-docs,
+  .header-links .nav-examples,
   .header-links .nav-skills {
     display: none;
   }

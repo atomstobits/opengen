@@ -1,4 +1,4 @@
-import type { GalleryExample } from './example-library';
+import type { GalleryExample } from './example-library-core';
 import type { Metadata } from 'next';
 import type { ComponentType, ReactNode } from 'react';
 import type { Catalog, Model, Operation } from '@media-router/contracts';
@@ -288,6 +288,7 @@ export interface WebEdition {
   readonly getPublicSignup?: () => Promise<PublicSignup>;
   readonly publicPromotionPreview?: (request: Request) => Promise<Response | null>;
   readonly getGalleryExamples?: () => Promise<readonly GalleryExample[]>;
+  readonly getGalleryExamplesSync?: () => readonly GalleryExample[];
   readonly edition: 'oss' | 'ee';
   readonly features: WebEditionFeatures;
   readonly extraProtocolTargets: readonly WebProtocolTarget[];

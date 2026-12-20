@@ -69,7 +69,7 @@ import {
   matchingExamples,
   promptIdeas,
   type GalleryExample,
-} from './example-library';
+} from './example-library-core';
 import { McpIcon } from './brand-icons';
 import studio from './playground-studio.module.css';
 import type { UploadedReference } from './reference-upload';

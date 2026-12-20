@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { operationLabel } from '@media-router/contracts/route-helpers';
 import { ModelIcon } from './brand-icons';
-import type { GalleryExample } from './example-library';
+import { exampleSlug, type GalleryExample } from './example-library-core';
 import { ExampleDialog, ExampleThumbnail } from './gallery-media';
 import { playgroundHref } from './links';
 import { PlaygroundVideo } from './playground-video';
@@ -178,27 +178,76 @@ export function SeriesExamples({
         <h2 id="examples-heading">
           Examples <span>{examples.length}</span>
         </h2>
-        {examples.some((item) => item.kind === 'video') && (
-          <button
-            type="button"
-            role="switch"
-            aria-checked={autoplay}
-            className={styles.motion}
-            onClick={toggle}
-          >
-            Autoplay <span aria-hidden="true" />
-          </button>
-        )}
+        <div className={styles.headingTools}>
+          <a href="/examples" className={styles.hubLink}>
+            All examples <Icon name="arrow" size={14} />
+          </a>
+          {examples.some((item) => item.kind === 'video') && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoplay}
+              className={styles.motion}
+              onClick={toggle}
+            >
+              Autoplay <span aria-hidden="true" />
+            </button>
+          )}
+        </div>
       </div>
       <div className={styles.grid} data-count={Math.min(3, examples.length)} ref={grid}>
         {examples.map((example) => (
           <ExampleCard
             key={example.id}
             example={example}
-            modelName={names.get(example.modelId)!}
+            modelName={names.get(example.modelId) ?? example.modelId}
             open={() => setOpen(example)}
           />
         ))}
+      </div>
+      <div className={styles.promptList} data-testid="series-example-prompts">
+        {examples.map((example) => {
+          const prompt = example.prompt?.trim();
+          const excerpt = prompt?.match(/^.{0,190}/su)?.[0].trimEnd();
+          const modelName = names.get(example.modelId) ?? example.modelId;
+          const slug = exampleSlug(example);
+          const detailHref = `/examples/${slug}`;
+          return (
+            <div key={example.id} className={styles.promptRow}>
+              <div className={styles.promptRowHead}>
+                <a href={detailHref} className={styles.promptTitleLink}>
+                  {example.title}
+                </a>
+                <span className={styles.promptMeta}>
+                  {modelName} · {operationLabel(example.operation)} · {example.settings}
+                </span>
+              </div>
+              {excerpt && (
+                <p className={styles.promptExcerpt}>
+                  {excerpt}
+                  {excerpt !== prompt && '…'}
+                </p>
+              )}
+              <details className={styles.promptDetails}>
+                <summary>Prompt &amp; settings</summary>
+                <div className={styles.promptDetailsBody}>
+                  <p className={styles.promptDetailsMeta}>
+                    {modelName} · {operationLabel(example.operation)} · {example.settings}
+                  </p>
+                  {prompt && <p className={styles.promptFull}>{prompt}</p>}
+                  <div className={styles.promptDetailsLinks}>
+                    <a href={detailHref}>Open example page</a>
+                    {example.source && (
+                      <a href={example.source.url} target="_blank" rel="noreferrer">
+                        Source · {example.source.label}
+                      </a>
+                    )}
+                  </div>
+                </div>
+              </details>
+            </div>
+          );
+        })}
       </div>
       {open && (
         <ExampleDialog
@@ -209,9 +258,12 @@ export function SeriesExamples({
               <PlaygroundVideo src={open.src} poster={open.thumbnail} label={open.title} />
             ) : undefined
           }
-          modelName={names.get(open.modelId)!}
+          modelName={names.get(open.modelId) ?? open.modelId}
           close={() => setOpen(undefined)}
         >
+          <a href={`/examples/${exampleSlug(open)}`} className={styles.detailLink}>
+            Example page <Icon name="arrow" size={14} />
+          </a>
           <TryExample example={open} />
         </ExampleDialog>
       )}

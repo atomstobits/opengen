@@ -52,6 +52,7 @@ import { renderSeriesMarkdown } from '../apps/web/app/agentic-markdown';
 import sitemap, { dynamic as sitemapDynamic } from '../apps/web/app/sitemap';
 import robots from '../apps/web/app/robots';
 import { GET as llms, dynamic as llmsDynamic } from '../apps/web/app/llms.txt/route';
+import { getCuratedExamplesSync } from '../apps/web/app/example-library';
 import { GET as feedGet, dynamic as feedDynamic } from '../apps/web/app/feed.xml/route';
 import {
   buildFeedEntries,
@@ -858,7 +859,9 @@ describe('crawler discovery', () => {
     expect(xml).toContain('<author>\n    <name>OpenGen</name>');
 
     const entryMatches = [...xml.matchAll(/<entry>([\s\S]*?)<\/entry>/g)];
-    expect(entryMatches).toHaveLength(modelSeries.length + previewModelSeries.length);
+    expect(entryMatches).toHaveLength(
+      modelSeries.length + previewModelSeries.length + getCuratedExamplesSync().length,
+    );
 
     const parsedEntries = entryMatches.map((match) => {
       const block = match[1]!;
