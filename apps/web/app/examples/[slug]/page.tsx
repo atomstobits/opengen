@@ -6,7 +6,8 @@ import { ModelIcon } from '../../brand-icons';
 import {
   exampleSlug,
   findCuratedExampleBySlug,
-  getCuratedExamplesSync,
+  findCuratedExampleBySlugAsync,
+  getCuratedExamples,
   parseExampleSettings,
   type GalleryExample,
 } from '../../example-library';
@@ -25,14 +26,15 @@ type Props = {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
-  const example = findCuratedExampleBySlug(slug);
+  const example = await findCuratedExampleBySlugAsync(slug);
   if (!example) {
     return {
       title: 'Example Not Found | OpenGen',
       robots: { index: false, follow: false },
     };
   }
-  return exampleMetadata(example);
+  const hasMarkdownTwin = Boolean(findCuratedExampleBySlug(exampleSlug(example)));
+  return exampleMetadata(example, { hasMarkdownTwin });
 }
 
 function selectRelatedExamples(
@@ -51,10 +53,11 @@ function selectRelatedExamples(
 
 export default async function ExampleDetailPage({ params }: Props) {
   const { slug } = await params;
-  const example = findCuratedExampleBySlug(slug);
+  const example = await findCuratedExampleBySlugAsync(slug);
   if (!example) notFound();
 
   const canonicalSlug = exampleSlug(example);
+  const hasMarkdownTwin = Boolean(findCuratedExampleBySlug(canonicalSlug));
   const model = getModel(example.modelId);
   const series = getSeriesForModel(example.modelId);
   const provider = series ? getModelProvider(series.providerId) : undefined;
@@ -66,7 +69,7 @@ export default async function ExampleDetailPage({ params }: Props) {
   const prompt = example.prompt?.trim();
   const tryHref = `${playgroundHref(example.modelId, undefined, example.operation)}&example=${encodeURIComponent(example.id)}`;
 
-  const allExamples = getCuratedExamplesSync();
+  const allExamples = await getCuratedExamples();
   const related = selectRelatedExamples(
     example,
     allExamples,
@@ -224,7 +227,7 @@ export default async function ExampleDetailPage({ params }: Props) {
             </dl>
 
             <div className={styles.utilityLinks}>
-              <a href={`/examples/${canonicalSlug}.md`}>View Markdown (.md)</a>
+              {hasMarkdownTwin && <a href={`/examples/${canonicalSlug}.md`}>View Markdown (.md)</a>}
               <a href="/examples">All curated examples</a>
             </div>
           </aside>

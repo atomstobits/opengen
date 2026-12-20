@@ -28,8 +28,18 @@ export {
 };
 
 /**
+ * Loads raw curated first-party examples from the active web edition across both sync and async
+ * hooks, preferring `getGalleryExamplesSync` when defined and falling back to `getGalleryExamples`.
+ */
+export async function getEditionGalleryExamples(): Promise<readonly GalleryExample[]> {
+  if (webEdition.getGalleryExamplesSync) return webEdition.getGalleryExamplesSync();
+  return (await webEdition.getGalleryExamples?.()) ?? [];
+}
+
+/**
  * Returns all curated first-party examples synchronously from the active web edition
- * (plus verified OSS starter media), filtered against active catalog routes.
+ * (`getGalleryExamplesSync`) plus verified OSS starter media, filtered against active catalog routes.
+ * Used by synchronous surfaces (`sitemap()` and `proxy()` Markdown twins).
  * Strictly first-party curated showcase data — never user-generated outputs.
  */
 export function getCuratedExamplesSync(sourceCatalog: Catalog = defaultCatalog): GalleryExample[] {
@@ -38,13 +48,35 @@ export function getCuratedExamplesSync(sourceCatalog: Catalog = defaultCatalog):
 }
 
 /**
- * Resolves a curated first-party example by its deterministic URL slug.
+ * Returns all curated first-party examples asynchronously from the active web edition
+ * (supporting both `getGalleryExamplesSync` and legacy async `getGalleryExamples`) plus verified
+ * OSS starter media, filtered against active catalog routes.
+ * Strictly first-party curated showcase data — never user-generated outputs.
+ */
+export async function getCuratedExamples(
+  sourceCatalog: Catalog = defaultCatalog,
+): Promise<GalleryExample[]> {
+  return collectExamples(sourceCatalog, await getEditionGalleryExamples());
+}
+
+/**
+ * Resolves a curated first-party example synchronously by its deterministic URL slug.
  */
 export function findCuratedExampleBySlug(
   slug: string,
   sourceCatalog: Catalog = defaultCatalog,
 ): GalleryExample | undefined {
   return findExampleBySlug(getCuratedExamplesSync(sourceCatalog), slug);
+}
+
+/**
+ * Resolves a curated first-party example asynchronously across both sync and async edition hooks.
+ */
+export async function findCuratedExampleBySlugAsync(
+  slug: string,
+  sourceCatalog: Catalog = defaultCatalog,
+): Promise<GalleryExample | undefined> {
+  return findExampleBySlug(await getCuratedExamples(sourceCatalog), slug);
 }
 
 /**

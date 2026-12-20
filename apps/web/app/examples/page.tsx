@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { getModel, getSeriesForModel } from '@media-router/catalog';
 import { operationLabel } from '@media-router/contracts';
-import { exampleSlug, getCuratedExamplesSync } from '../example-library';
+import { exampleSlug, getCuratedExamples } from '../example-library';
 import { playgroundHref } from '../links';
 import { JsonLd, examplesHubMetadata, examplesHubStructuredData } from '../seo';
 import { Footer, SiteHeader } from '../ui';
@@ -25,8 +25,8 @@ function buildExcerpt(prompt?: string): string | null {
   return `${cut.trimEnd()}…`;
 }
 
-export default function ExamplesPage() {
-  const examples = getCuratedExamplesSync();
+export default async function ExamplesPage() {
+  const examples = await getCuratedExamples();
   const items: CuratedExampleCardItem[] = examples.map((example) => {
     const model = getModel(example.modelId);
     const series = getSeriesForModel(example.modelId);

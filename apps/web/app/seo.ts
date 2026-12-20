@@ -548,7 +548,10 @@ export function examplesHubMetadata(): Metadata {
   });
 }
 
-export function exampleMetadata(example: GalleryExample): Metadata {
+export function exampleMetadata(
+  example: GalleryExample,
+  options?: { hasMarkdownTwin?: boolean },
+): Metadata {
   const slug = exampleSlug(example);
   const model = getModel(example.modelId);
   const modelName = model?.name ?? example.modelId;
@@ -563,11 +566,12 @@ export function exampleMetadata(example: GalleryExample): Metadata {
     160,
   );
   const previewSrc = example.thumbnail ?? (example.kind === 'image' ? example.src : undefined);
+  const hasMarkdownTwin = options?.hasMarkdownTwin ?? true;
   return pageMetadata({
     title,
     description,
     path: `/examples/${slug}`,
-    markdownPath: `/examples/${slug}.md`,
+    ...(hasMarkdownTwin ? { markdownPath: `/examples/${slug}.md` } : {}),
     ...(previewSrc
       ? {
           image: {

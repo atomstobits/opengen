@@ -11,7 +11,10 @@ import {
   curatedExamplesForSeries,
   exampleSlug,
   findCuratedExampleBySlug,
+  findCuratedExampleBySlugAsync,
+  getCuratedExamples,
   getCuratedExamplesSync,
+  getEditionGalleryExamples,
   parseExampleSettings,
   starterMedia,
   type GalleryExample,
@@ -34,6 +37,7 @@ import {
 import sitemap from '../apps/web/app/sitemap';
 import { GET as feedGet, dynamic as feedDynamic } from '../apps/web/app/feed.xml/route';
 import { GET as llmsGet } from '../apps/web/app/llms.txt/route';
+import { GET as playgroundGalleryGet } from '../apps/web/app/playground/gallery/[operation]/route';
 import { proxy } from '../apps/web/proxy';
 import nextConfig from '../apps/web/next.config';
 
@@ -51,6 +55,7 @@ type ExamplesUiBundle = {
     params: Promise<{ slug: string }>;
   }) => Promise<Metadata>;
   ModelSeriesPage: typeof import('../apps/web/app/[provider]/[series]/page').default;
+  PlaygroundScreen: typeof import('../apps/web/app/playground/screen').PlaygroundScreen;
   SiteHeader: ComponentType<{ active?: string }>;
   Footer: ComponentType;
 };
@@ -74,6 +79,7 @@ beforeAll(async () => {
           generateMetadata as generateExampleDetailMetadata,
         } from './apps/web/app/examples/[slug]/page';
         export { default as ModelSeriesPage } from './apps/web/app/[provider]/[series]/page';
+        export { PlaygroundScreen } from './apps/web/app/playground/screen';
         export { SiteHeader, Footer } from './apps/web/app/ui';
       `,
       resolveDir: process.cwd(),
@@ -209,6 +215,29 @@ async function withEditionExamplesAsync<T>(
   const origAsync = mutable.getGalleryExamples;
   mutable.getGalleryExamplesSync = examples ? () => examples : undefined;
   mutable.getGalleryExamples = examples ? async () => examples : undefined;
+  try {
+    return await fn();
+  } finally {
+    mutable.getGalleryExamplesSync = origSync;
+    mutable.getGalleryExamples = origAsync;
+  }
+}
+
+async function withEditionHookMode<T>(
+  mode: {
+    sync?: readonly GalleryExample[];
+    async?: readonly GalleryExample[];
+  },
+  fn: () => Promise<T>,
+): Promise<T> {
+  const mutable = webEdition as unknown as {
+    getGalleryExamplesSync?: () => readonly GalleryExample[];
+    getGalleryExamples?: () => Promise<readonly GalleryExample[]>;
+  };
+  const origSync = mutable.getGalleryExamplesSync;
+  const origAsync = mutable.getGalleryExamples;
+  mutable.getGalleryExamplesSync = mode.sync ? () => mode.sync! : undefined;
+  mutable.getGalleryExamples = mode.async ? async () => mode.async! : undefined;
   try {
     return await fn();
   } finally {
@@ -447,9 +476,9 @@ describe('Layer 2: /examples hub, /examples/[slug] detail pages, and discovery s
     );
   });
 
-  it('renders /examples hub SSR HTML with all curated examples, JSON-LD, and filter controls', () => {
-    withEditionExamples(SYNTHETIC_CURATED_EXAMPLES, () => {
-      const html = renderToStaticMarkup(createElement(ui.ExamplesPage));
+  it('renders /examples hub SSR HTML with all curated examples, JSON-LD, and filter controls', async () => {
+    await withEditionExamplesAsync(SYNTHETIC_CURATED_EXAMPLES, async () => {
+      const html = renderToStaticMarkup(await ui.ExamplesPage());
       expect(html).toContain('CollectionPage');
       expect(html).toContain('ItemList');
       expect(html).toContain('BreadcrumbList');
@@ -558,12 +587,12 @@ describe('Layer 2: /examples hub, /examples/[slug] detail pages, and discovery s
 
     // /feed.xml dynamically includes curated /examples/[slug] items in both OSS and edition modes.
     expect(feedDynamic).toBe('force-dynamic');
-    const ossFeedXml = await feedGet().text();
+    const ossFeedXml = await (await feedGet()).text();
     expect(ossFeedXml).toContain(`<id>https://opengen.dev/examples/${firstOssSlug}</id>`);
     expect(ossFeedXml).toContain('<category term="example"/>');
 
     await withEditionExamplesAsync(SYNTHETIC_CURATED_EXAMPLES, async () => {
-      const eeFeedXml = await feedGet().text();
+      const eeFeedXml = await (await feedGet()).text();
       for (const sample of SYNTHETIC_CURATED_EXAMPLES) {
         const sampleSlug = exampleSlug(sample);
         expect(eeFeedXml).toContain(`<id>https://opengen.dev/examples/${sampleSlug}</id>`);
@@ -666,5 +695,113 @@ describe('Layer 2: /examples hub, /examples/[slug] detail pages, and discovery s
     const backtickMd = renderExampleDetailMarkdown(backtickExample, 'https://opengen.dev');
     expect(backtickMd).toContain('````text');
     expect(backtickMd).toContain('{"ok": true}');
+  });
+
+  it('supports sync-only and async-only edition gallery hooks consistently across Playground, /examples, /examples/[slug], series pages, and /feed.xml', async () => {
+    const sample = SYNTHETIC_CURATED_EXAMPLES[0]!;
+    const slug = exampleSlug(sample);
+
+    // 1. Sync-only edition (getGalleryExamplesSync defined, async getGalleryExamples undefined).
+    await withEditionHookMode({ sync: SYNTHETIC_CURATED_EXAMPLES }, async () => {
+      expect((await getEditionGalleryExamples()).map((e) => e.id)).toEqual(
+        SYNTHETIC_CURATED_EXAMPLES.map((e) => e.id),
+      );
+      expect((await findCuratedExampleBySlugAsync(slug))?.id).toBe(sample.id);
+
+      // Playground deep-link (&example=<id>) and gallery JSON API must both succeed without 404.
+      const playgroundEl = await ui.PlaygroundScreen({
+        query: {
+          model: sample.modelId,
+          operation: sample.operation,
+          example: sample.id,
+        },
+      });
+      const playgroundHtml = renderToStaticMarkup(playgroundEl);
+      expect(playgroundHtml).toContain('playground-page');
+
+      const galleryApiRes = await playgroundGalleryGet(
+        new Request('https://opengen.dev/playground/gallery/text-to-video'),
+        { params: Promise.resolve({ operation: 'text-to-video' }) },
+      );
+      const galleryApiItems = (await galleryApiRes.json()) as GalleryExample[];
+      expect(galleryApiItems.some((item) => item.id === sample.id)).toBe(true);
+
+      const hubHtml = renderToStaticMarkup(await ui.ExamplesPage());
+      expect(hubHtml).toContain(`href="/examples/${slug}"`);
+
+      const detailHtml = renderToStaticMarkup(
+        await ui.ExampleDetailPage({ params: Promise.resolve({ slug }) }),
+      );
+      expect(detailHtml).toContain(sample.title);
+      expect(detailHtml).toContain(`href="/examples/${slug}.md"`);
+
+      const detailMeta = await ui.generateExampleDetailMetadata({
+        params: Promise.resolve({ slug }),
+      });
+      expect(detailMeta.alternates?.types?.['text/markdown']).toBe(
+        `https://opengen.dev/examples/${slug}.md`,
+      );
+
+      expect(sitemapPaths()).toContain(`/examples/${slug}`);
+      expect(await (await feedGet()).text()).toContain(
+        `<id>https://opengen.dev/examples/${slug}</id>`,
+      );
+      expect(proxy(makeRequest(`/examples/${slug}.md`, 'text/html')).status).toBe(200);
+    });
+
+    // 2. Async-only edition (legacy getGalleryExamples defined, getGalleryExamplesSync undefined).
+    await withEditionHookMode({ async: SYNTHETIC_CURATED_EXAMPLES }, async () => {
+      expect((await getEditionGalleryExamples()).map((e) => e.id)).toEqual(
+        SYNTHETIC_CURATED_EXAMPLES.map((e) => e.id),
+      );
+      expect((await getCuratedExamples()).some((item) => item.id === sample.id)).toBe(true);
+      expect((await findCuratedExampleBySlugAsync(slug))?.id).toBe(sample.id);
+      expect(findCuratedExampleBySlug(slug)).toBeUndefined();
+
+      // Series page links to /examples/<slug>, and hub/detail/feed/Playground all resolve it without 404.
+      const seriesHtml = renderToStaticMarkup(
+        await ui.ModelSeriesPage({
+          params: Promise.resolve({ provider: 'bytedance', series: 'seedance-2.5' }),
+        }),
+      );
+      expect(seriesHtml).toContain(`href="/examples/${slug}"`);
+
+      const hubHtml = renderToStaticMarkup(await ui.ExamplesPage());
+      expect(hubHtml).toContain(`href="/examples/${slug}"`);
+
+      const detailHtml = renderToStaticMarkup(
+        await ui.ExampleDetailPage({ params: Promise.resolve({ slug }) }),
+      );
+      expect(detailHtml).toContain(sample.title);
+      expect(detailHtml).toContain(sample.prompt!);
+      // Sync-only Markdown twin link is omitted when synchronous lookup cannot serve it.
+      expect(detailHtml).not.toContain(`href="/examples/${slug}.md"`);
+
+      const detailMeta = await ui.generateExampleDetailMetadata({
+        params: Promise.resolve({ slug }),
+      });
+      expect(detailMeta.alternates?.canonical).toBe(`https://opengen.dev/examples/${slug}`);
+      expect(detailMeta.alternates?.types?.['text/markdown']).toBeUndefined();
+
+      expect(await (await feedGet()).text()).toContain(
+        `<id>https://opengen.dev/examples/${slug}</id>`,
+      );
+
+      const playgroundEl = await ui.PlaygroundScreen({
+        query: {
+          model: sample.modelId,
+          operation: sample.operation,
+          example: sample.id,
+        },
+      });
+      expect(renderToStaticMarkup(playgroundEl)).toContain('playground-page');
+
+      const galleryApiRes = await playgroundGalleryGet(
+        new Request('https://opengen.dev/playground/gallery/text-to-video'),
+        { params: Promise.resolve({ operation: 'text-to-video' }) },
+      );
+      const galleryApiItems = (await galleryApiRes.json()) as GalleryExample[];
+      expect(galleryApiItems.some((item) => item.id === sample.id)).toBe(true);
+    });
   });
 });

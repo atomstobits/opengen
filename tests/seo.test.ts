@@ -843,7 +843,7 @@ describe('crawler discovery', () => {
       new URL(String(pages.layoutMetadata.alternates?.types?.['application/atom+xml'])).pathname,
     ).toBe('/feed.xml');
 
-    const response = feedGet();
+    const response = await feedGet();
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toBe('application/atom+xml; charset=utf-8');
     expect(response.headers.get('cache-control')).toBe('public, max-age=300');
