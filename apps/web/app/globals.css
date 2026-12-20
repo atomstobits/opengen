@@ -5275,6 +5275,23 @@ select option {
     display: inline;
   }
 }
+@media (max-width: 1180px) {
+  .site-header .brand,
+  .site-header-overlay .brand {
+    padding-right: 18px;
+  }
+  .header-links,
+  .site-header-overlay .header-links {
+    gap: 18px;
+  }
+  .header-links .nav-examples,
+  .header-links .nav-skills {
+    display: none;
+  }
+  .mobile-nav {
+    display: block;
+  }
+}
 @media (max-width: 960px) {
   .site-header .brand,
   .site-header-overlay .brand {
