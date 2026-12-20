@@ -28,6 +28,28 @@ function resolveOrigin(text: string, origin: string): string {
   return text.replaceAll('{{ORIGIN}}', origin.replace(/\/$/, ''));
 }
 
+// POST-only MCP and auth-gated private REST endpoints return HTTP 405/401 on browser/crawler GET,
+// so keep them rendered as inline labels (for example <code>/mcp</code>) instead of broken links.
+const NON_BROWSABLE_ENDPOINT_PREFIXES = [
+  '/mcp',
+  '/v1/keys',
+  '/v1/assets',
+  '/v1/analytics',
+  '/v1/generations',
+  '/v1/balance',
+  '/v1/billing',
+  '/v1/webhooks',
+  '/v1/doctor',
+  '/v1/quotes',
+] as const;
+
+export function isNonBrowsableEndpointHref(href: string): boolean {
+  const pathname = href.split(/[?#]/, 1)[0]?.replace(/\/+$/, '') ?? '';
+  return NON_BROWSABLE_ENDPOINT_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
+}
+
 function sanitizeHref(rawHref: string, origin: string): { href: string; external: boolean } | null {
   const trimmed = rawHref.trim();
   if (!trimmed) return null;
@@ -112,7 +134,7 @@ export function renderInlineMarkdown(rawText: string, origin: string): ReactNode
       const rawHref = match[3] ?? '';
       const safe = sanitizeHref(rawHref, origin);
       const children = renderEmphasisAndCode(label, `lnk-${index}`);
-      if (safe) {
+      if (safe && (safe.external || !isNonBrowsableEndpointHref(safe.href))) {
         nodes.push(
           safe.external ? (
             <a key={`a-${index++}`} href={safe.href} target="_blank" rel="noreferrer">

@@ -13,7 +13,11 @@ import { Footer } from '../ui';
 import { JsonLd, siteOrigin } from '../seo';
 import { AgentPromptBox } from './agent-prompt-box';
 import { DocsConnectBridge, type DocsConnectBridgeVariant } from './docs-connect-bridge';
-import { buildDocPageJsonLd, type BreadcrumbItem } from './docs-jsonld';
+import {
+  buildDocPageJsonLd,
+  extractHowToStepsFromBlocks,
+  type BreadcrumbItem,
+} from './docs-jsonld';
 import { DocsShell } from './docs-shell';
 import type { SectionLink } from './page-outline';
 import { MarkdownArticle } from './markdown-article';
@@ -64,12 +68,7 @@ export function DocPageView({
 
   const howToSteps =
     page.frontmatter.schemaType === 'HowTo'
-      ? page.headings
-          .filter((heading) => heading.level === 2)
-          .map((heading) => ({
-            name: heading.text,
-            url: `${origin.replace(/\/$/, '')}${page.frontmatter.path}#${heading.id}`,
-          }))
+      ? extractHowToStepsFromBlocks(page.blocks, page.frontmatter.path, origin)
       : [];
 
   return (

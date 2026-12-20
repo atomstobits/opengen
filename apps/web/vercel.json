@@ -1,0 +1,61 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "routes": [
+    {
+      "src": "^/(?:models|providers|pricing|terms|privacy|refunds|data-processing|subprocessors|docs|skills|about|contact)?$",
+      "transforms": [
+        {
+          "type": "response.headers",
+          "op": "append",
+          "target": {
+            "key": "Vary"
+          },
+          "args": "Accept"
+        }
+      ],
+      "continue": true
+    },
+    {
+      "src": "^/docs/(?:(?:guides|clients)/)?(?!llms\\.txt$)(?!.*\\.md$)[^/]+$",
+      "transforms": [
+        {
+          "type": "response.headers",
+          "op": "append",
+          "target": {
+            "key": "Vary"
+          },
+          "args": "Accept"
+        }
+      ],
+      "continue": true
+    },
+    {
+      "src": "^/skills/(?!.*\\.md$)[^/]+$",
+      "transforms": [
+        {
+          "type": "response.headers",
+          "op": "append",
+          "target": {
+            "key": "Vary"
+          },
+          "args": "Accept"
+        }
+      ],
+      "continue": true
+    },
+    {
+      "src": "^/(?!(?:v1|api|mcp|oauth|auth|media|webhooks|_next|app|dashboard|billing|playground|docs|about|contact|models|pricing|providers|skills|start|privacy|terms|refunds|data-processing|subprocessors|resources|feedback|health|agents|guides|companies|governance|legal|onboarding|operator|settings|curated-examples|agent-icons|provider-icons|brand|licenses|playground-examples)(?:/|$))[a-z0-9-]+(?:/(?!.*\\.(?:md|mp4|webm|webp|avif|png|jpe?g|gif|svg|ico|css|js|json|txt|xml|woff2?)$)(?!opengraph-image$)[^/]+)?$",
+      "transforms": [
+        {
+          "type": "response.headers",
+          "op": "append",
+          "target": {
+            "key": "Vary"
+          },
+          "args": "Accept"
+        }
+      ],
+      "continue": true
+    }
+  ]
+}

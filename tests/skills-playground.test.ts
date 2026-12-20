@@ -187,9 +187,17 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
       mainEntity: unknown[];
     };
     expect(faqNode.mainEntity).toHaveLength(REVERSE_VIDEO_FAQS.length);
-    expect(JSON.stringify(detailJsonLd)).not.toMatch(
-      /aggregateRating|ratingValue|priceCurrency|offers/,
-    );
+    const skillNode = detailGraph.find((node) => node['@type'] === 'SoftwareApplication')!;
+    expect(skillNode).toMatchObject({
+      operatingSystem: expect.any(String),
+      offers: {
+        '@type': 'Offer',
+        price: '0',
+        priceCurrency: 'USD',
+        availability: 'https://schema.org/InStock',
+      },
+    });
+    expect(JSON.stringify(detailJsonLd)).not.toMatch(/aggregateRating|ratingValue/);
 
     const paths = sitemapPaths();
     expect(paths).toContain('/skills');

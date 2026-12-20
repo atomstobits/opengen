@@ -35,6 +35,7 @@ import {
   seriesPageTitle,
   seriesStructuredData,
   siteOrigin,
+  siteStructuredData,
   sitemapPaths,
 } from '../apps/web/app/seo';
 import { webEdition } from '@opengen/web-edition';
@@ -42,7 +43,7 @@ import { renderSeriesMarkdown } from '../apps/web/app/agentic-markdown';
 import sitemap, { dynamic as sitemapDynamic } from '../apps/web/app/sitemap';
 import robots from '../apps/web/app/robots';
 import { GET as llms, dynamic as llmsDynamic } from '../apps/web/app/llms.txt/route';
-import { buildDocPageJsonLd } from '../apps/web/app/docs/docs-jsonld';
+import { buildDocPageJsonLd, extractHowToStepsFromBlocks } from '../apps/web/app/docs/docs-jsonld';
 import { groupRoutesByProvider } from '../apps/web/app/provider-order';
 import { DOC_PAGES, getGuideBySlug } from '@media-router/docs';
 import { agentClients, buildClientSetupTitle } from '../apps/web/app/docs/clients/clients';
@@ -62,6 +63,8 @@ type PageMetaBundle = {
   playgroundMetadata: Metadata;
   compareMetadata: Metadata;
   ModelSeriesPage: typeof import('../apps/web/app/[provider]/[series]/page').default;
+  isNonBrowsableEndpointHref: typeof import('../apps/web/app/docs/markdown-article').isNonBrowsableEndpointHref;
+  renderInlineMarkdown: typeof import('../apps/web/app/docs/markdown-article').renderInlineMarkdown;
 };
 
 let pages: PageMetaBundle;
@@ -82,6 +85,7 @@ beforeAll(async () => {
         export { metadata as playgroundMetadata } from './apps/web/app/playground/page';
         export { metadata as compareMetadata } from './apps/web/app/playground/compare/page';
         export { default as ModelSeriesPage } from './apps/web/app/[provider]/[series]/page';
+        export { isNonBrowsableEndpointHref, renderInlineMarkdown } from './apps/web/app/docs/markdown-article';
       `,
       resolveDir: process.cwd(),
       loader: 'tsx',
@@ -321,10 +325,12 @@ describe('public canonical identity', () => {
         userAgent: '*',
         allow: '/',
         disallow: expect.arrayContaining([
+          '/cdn-cgi/',
           '/media/',
           '/auth/',
           '/oauth/',
           '/v1/generations',
+          '/v1/keys',
           '/v1/assets',
           '/v1/balance',
           '/v1/analytics',
@@ -401,6 +407,55 @@ describe('truthful server-rendered evidence', () => {
     });
     expect(techArticle.image).toBe('https://opengen.dev/opengraph-image.png');
     expect(techArticle.author).toEqual({ '@id': 'https://opengen.dev/#organization' });
+
+    const siteGraph = siteStructuredData()['@graph'] as Record<string, unknown>[];
+    const software = siteGraph.find((node) => node['@type'] === 'SoftwareApplication')!;
+    expect(software).toMatchObject({
+      '@id': 'https://opengen.dev/#software',
+      operatingSystem: 'Any',
+      applicationCategory: 'DeveloperApplication',
+      offers: {
+        '@type': 'Offer',
+        price: '0',
+        priceCurrency: 'USD',
+        availability: 'https://schema.org/InStock',
+      },
+    });
+    expect(JSON.stringify(software)).not.toMatch(/aggregateRating|ratingValue/);
+
+    for (const docPage of DOC_PAGES.filter((page) => page.frontmatter.schemaType === 'HowTo')) {
+      const steps = extractHowToStepsFromBlocks(
+        docPage.blocks,
+        docPage.frontmatter.path,
+        'https://opengen.dev',
+      );
+      expect(steps.length, `${docPage.frontmatter.path} HowTo steps`).toBeGreaterThan(0);
+      const howToGraph = buildDocPageJsonLd({
+        schemaType: 'HowTo',
+        title: docPage.frontmatter.title,
+        h1: docPage.frontmatter.h1,
+        description: docPage.frontmatter.description,
+        path: docPage.frontmatter.path,
+        reviewedAt: docPage.frontmatter.reviewedAt,
+        breadcrumbs: [
+          { name: 'OpenGen', path: '/' },
+          { name: 'Docs', path: '/docs' },
+          { name: docPage.frontmatter.h1, path: docPage.frontmatter.path },
+        ],
+        steps,
+      })['@graph'] as Record<string, unknown>[];
+      const howToNode = howToGraph.find((node) => node['@type'] === 'HowTo') as {
+        step: Array<{ '@type': string; name: string; text?: string }>;
+      };
+      expect(howToNode.step.length).toBeGreaterThan(0);
+      for (const step of howToNode.step) {
+        expect(step['@type']).toBe('HowToStep');
+        expect(
+          step.text?.trim().length,
+          `${docPage.frontmatter.path} step "${step.name}"`,
+        ).toBeGreaterThan(0);
+      }
+    }
   });
 
   it('describes every exact catalog variant at its selectable model-series URL', () => {
@@ -462,8 +517,15 @@ describe('truthful server-rendered evidence', () => {
     >[];
     const family = graph.find((item) => item['@type'] === 'CreativeWorkSeries')!;
     expect(family.creator).toEqual({ '@id': 'https://opengen.dev/minimax#provider' });
-    const variants = graph.filter((item) => item['@type'] === 'SoftwareApplication');
+    expect(graph.some((item) => item['@type'] === 'SoftwareApplication')).toBe(false);
+    const variants = graph.filter(
+      (item) =>
+        item['@type'] === 'CreativeWork' && item.additionalType === 'https://schema.org/WebAPI',
+    );
     expect(variants).toHaveLength(6);
+    expect(
+      variants.every((item) => typeof item.genre === 'string' && !('applicationCategory' in item)),
+    ).toBe(true);
     expect(variants.some((item) => item.identifier === 'fal/h3-max')).toBe(false);
     expect(variants.find((item) => item.identifier === 'minimax/h3-max')?.creator).toEqual({
       '@type': 'Organization',
@@ -474,6 +536,48 @@ describe('truthful server-rendered evidence', () => {
       name: 'Pika',
     });
     expect(JSON.stringify(graph)).not.toMatch(/aggregateRating|ratingValue|priceCurrency|offers/);
+
+    // Avoid emitting broken 401/405 internal anchors for non-browsable MCP/private REST endpoints in docs HTML.
+    for (const nonBrowsable of [
+      '/mcp',
+      '/mcp/readonly',
+      '/v1/keys',
+      '/v1/assets',
+      '/v1/analytics',
+      '/v1/generations',
+      '/v1/balance',
+    ]) {
+      expect(pages.isNonBrowsableEndpointHref(nonBrowsable), nonBrowsable).toBe(true);
+    }
+    for (const browsable of [
+      '/docs/mcp',
+      '/v1/models',
+      '/v1/routes',
+      '/v1/pricing',
+      '/.well-known/oauth-protected-resource/mcp',
+    ]) {
+      expect(pages.isNonBrowsableEndpointHref(browsable), browsable).toBe(false);
+    }
+    const docsHtml = renderToStaticMarkup(
+      createElement(
+        'div',
+        null,
+        pages.renderInlineMarkdown(
+          'Use [`/mcp`]({{ORIGIN}}/mcp), [`/mcp/readonly`]({{ORIGIN}}/mcp/readonly), [`POST /v1/keys`]({{ORIGIN}}/v1/keys), [`GET /v1/assets`]({{ORIGIN}}/v1/assets), [`GET /v1/analytics`]({{ORIGIN}}/v1/analytics), [`GET /v1/models`]({{ORIGIN}}/v1/models), [MCP docs](/docs/mcp), and [Glama](https://glama.ai/mcp/connectors/dev.opengen/opengen).',
+          'https://opengen.dev',
+        ),
+      ),
+    );
+    expect(docsHtml).toContain('<code>/mcp</code>');
+    expect(docsHtml).toContain('<code>POST /v1/keys</code>');
+    expect(docsHtml).not.toContain('href="/mcp"');
+    expect(docsHtml).not.toContain('href="/mcp/readonly"');
+    expect(docsHtml).not.toContain('href="/v1/keys"');
+    expect(docsHtml).not.toContain('href="/v1/assets"');
+    expect(docsHtml).not.toContain('href="/v1/analytics"');
+    expect(docsHtml).toContain('href="/v1/models"');
+    expect(docsHtml).toContain('href="/docs/mcp"');
+    expect(docsHtml).toContain('href="https://glama.ai/mcp/connectors/dev.opengen/opengen"');
     const providerGraph = providerStructuredData(getModelProvider('bytedance')!)[
       '@graph'
     ] as Record<string, unknown>[];

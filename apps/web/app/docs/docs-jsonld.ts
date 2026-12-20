@@ -1,3 +1,4 @@
+import type { DocBlock } from '@media-router/docs';
 import { canonicalUrl } from '../seo';
 
 export interface BreadcrumbItem {
@@ -29,6 +30,49 @@ export function buildBreadcrumbJsonLd(items: readonly BreadcrumbItem[]): Record<
       item: canonicalUrl(item.path),
     })),
   };
+}
+
+function stripInlineMarkdownToText(raw: string, origin: string): string {
+  return raw
+    .replaceAll('{{ORIGIN}}', origin.replace(/\/$/, ''))
+    .replace(/\[([^\]]+)\]\([^)\s]+\)/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+    .replace(/\*([^*\n]+)\*/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function extractHowToStepsFromBlocks(
+  blocks: readonly DocBlock[],
+  pagePath: string,
+  origin: string,
+): HowToStepInput[] {
+  const cleanOrigin = origin.replace(/\/$/, '');
+  const steps: HowToStepInput[] = [];
+  for (let i = 0; i < blocks.length; i += 1) {
+    const block = blocks[i];
+    if (!block || block.type !== 'heading' || block.level !== 2) continue;
+    let text = '';
+    for (let j = i + 1; j < blocks.length; j += 1) {
+      const next = blocks[j];
+      if (!next || (next.type === 'heading' && next.level === 2)) break;
+      if (next.type === 'paragraph' || next.type === 'callout') {
+        text = stripInlineMarkdownToText(next.text, cleanOrigin);
+        if (text) break;
+      } else if (next.type === 'list' && next.items.length > 0) {
+        text = stripInlineMarkdownToText(next.items[0] ?? '', cleanOrigin);
+        if (text) break;
+      }
+    }
+    const trimmedName = stripInlineMarkdownToText(block.text, cleanOrigin) || block.text;
+    steps.push({
+      name: trimmedName,
+      text: text || trimmedName,
+      url: `${cleanOrigin}${pagePath}#${block.id}`,
+    });
+  }
+  return steps;
 }
 
 export function buildDocPageJsonLd({
@@ -94,7 +138,7 @@ export function buildDocPageJsonLd({
               '@type': 'HowToStep',
               position: index + 1,
               name: step.name,
-              ...(step.text ? { text: step.text } : {}),
+              text: step.text?.trim() || step.name,
               ...(step.url ? { url: step.url } : {}),
             })),
           }
