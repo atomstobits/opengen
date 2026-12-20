@@ -1095,9 +1095,10 @@ export function ReverseVideoExamples({
       if (resumeTimerRef.current !== null) {
         window.clearTimeout(resumeTimerRef.current);
         resumeTimerRef.current = null;
+        interactionPausedRef.current = false;
       }
     };
-  }, [autoplay, suspended, reelItems]);
+  }, [autoplay, suspended, inViewport, reelItems]);
 
   const pauseAutoScrollTemporarily = useCallback((resumeAfterMs?: number) => {
     interactionPausedRef.current = true;
