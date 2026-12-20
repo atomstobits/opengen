@@ -10,7 +10,7 @@ summary: OpenGen catalogs 76 exact image, video, and audio model variants across
 agentPrompt: |
   Discover and inspect exact OpenGen model contracts using {{ORIGIN}}/docs/models-and-catalog:
   1. Search compact model summaries via GET {{ORIGIN}}/v1/models (filters: q, modality, providerId, region, familyId, operation, inputRole, collection; omit expand=schemas unless bulk schemas are needed) or MCP find_models on {{ORIGIN}}/mcp/readonly.
-  2. Inspect one exact variant, its effective generationProfiles (JSON input schema, defaults, bounds), regional routes with privacy disclosures, and published pricing in one call via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=<op> (or MCP get_model).
+  2. Inspect one exact variant, its effective generationProfiles (JSON input schema, defaults, bounds), regional routes with privacy disclosures, and published pricing in one call via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=<op> (or MCP get_model with detail="full"; omit detail for a compact summary).
   3. Never substitute a derivative or sibling variant by marketing name, and never assume a documented route is live-verified — inspect route.status and call POST {{ORIGIN}}/v1/pricing/estimate before asking the user to confirm spend and submitting with an Idempotency-Key.
 keywords: [models, catalog, collections, schemas, routes, variants, input roles, operations]
 schemaType: TechArticle
@@ -47,7 +47,7 @@ All six endpoints under the `models` OpenAPI tag are unauthenticated, CORS-enabl
 | `GET /v1/routes`                    | `routes.list`      | Lists documented and live-verified regional routes with `privacyDisclosure`, `rates`, `publishedPricing`, and `pricingSource`. Filters: `?modelId=` and `?operation=`                                                                                                               |
 
 > [!NOTE]
-> Free-text model search uses REST query param `q` on `GET /v1/models` and MCP `find_models` argument `query`; single-model inspection uses `GET /v1/models/{provider}/{model}` on REST and argument `id` on MCP `get_model`.
+> Free-text model search uses REST query param `q` (or alias `query`) on `GET /v1/models` and MCP `find_models` argument `query`; single-model inspection uses `GET /v1/models/{provider}/{model}` on REST and argument `id` (or alias `modelId`) on MCP `get_model` (compact by default; pass `detail: "full"` for complete raw JSON Schemas and full pricing/privacy matrices).
 
 ### Compact search and single-call inspection
 
@@ -113,7 +113,8 @@ print(len(models["data"]), detail["routes"][0]["id"])
   "tool": "get_model",
   "arguments": {
     "id": "bytedance/seedance-2.5",
-    "operation": "image-to-video"
+    "operation": "image-to-video",
+    "detail": "full"
   }
 }
 ```

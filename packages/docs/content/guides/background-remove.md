@@ -10,7 +10,7 @@ summary: OpenGen exposes foreground segmentation and alpha cutout extraction und
 agentPrompt: |
   Walk me through a background-remove workflow on OpenGen ({{ORIGIN}}):
   1. Discover background removal models with GET {{ORIGIN}}/v1/models?operation=background-remove (or MCP find_models with operation="background-remove").
-  2. Inspect exact schema limits and published pricing via GET {{ORIGIN}}/v1/models/bria/remove-background?operation=background-remove (or MCP get_model with id="bria/remove-background", operation="background-remove"). Note that prompt is NOT accepted and outputFormat must be "png" or "webp".
+  2. Inspect exact schema limits and published pricing via GET {{ORIGIN}}/v1/models/bria/remove-background?operation=background-remove (or MCP get_model with id="bria/remove-background", operation="background-remove", detail="full"). Note that prompt is NOT accepted and outputFormat must be "png" or "webp".
   3. Upload the single private source image via POST {{ORIGIN}}/v1/assets (or MCP upload_asset) and confirm state="ready".
   4. Run POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost) to inspect workspaceEligibility and published per-image rates. Stop and report if routes are documented/comparison-only on the current gateway.
   5. Only when an executable route is eligible and I approve the spend cap, submit once with a persisted Idempotency-Key via POST {{ORIGIN}}/v1/generations or MCP generate.
@@ -21,7 +21,7 @@ reviewedAt: 2026-12-16
 mcpTopic: generation
 ---
 
-OpenGen models transparent foreground segmentation under the dedicated `background-remove` operation. Because background removal does not use text prompts or opaque JPEG outputs, each model's `generationProfiles` schema (inspectable via `GET /v1/models/{provider}/{model}?operation=background-remove` or MCP `get_model`) enforces those guardrails before any credit reservation or upstream call occurs.
+OpenGen models transparent foreground segmentation under the dedicated `background-remove` operation. Because background removal does not use text prompts or opaque JPEG outputs, each model's `generationProfiles` schema (inspectable via `GET /v1/models/{provider}/{model}?operation=background-remove` or MCP `get_model` with `detail: "full"`) enforces those guardrails before any credit reservation or upstream call occurs.
 
 > [!NOTE]
 > Check route executability before promising live dispatch. `fal-undisclosed/bria-remove-background` (`fal-ai/bria/background/remove`), `replicate-undisclosed/bria-remove-background` (`bria/remove-background`), and `atlascloud-undisclosed/bria-remove-background` (`bria/rmbg-2.0/remove-background`, PNG only) all carry active execution adapters supporting `"billing": "managed"` and `"billing": "byok"` with `status: "documented"` (live execution remains unverified until configured and smoke-tested on your target gateway). Also note the licensing distinction: BRIA RMBG 2.0 open weights carry a `CC BY-NC 4.0` non-commercial license, while partner API routes include commercial usage under each provider's terms.
@@ -64,7 +64,8 @@ with httpx.Client(timeout=30.0) as client:
   "tool": "get_model",
   "arguments": {
     "id": "bria/remove-background",
-    "operation": "background-remove"
+    "operation": "background-remove",
+    "detail": "full"
   }
 }
 ```

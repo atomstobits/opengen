@@ -12,7 +12,7 @@ agentPrompt: |
   1. Never invent a new Idempotency-Key after a timeout, 5xx, or dropped connection on POST {{ORIGIN}}/v1/generations — call read-only GET {{ORIGIN}}/v1/generations/lookup?idempotencyKey=... or MCP job_get({ idempotencyKey }) first.
   2. Never treat a 404 lookup on an in-flight request as proof of rejection, and NEVER submit a replacement job when status is submission-unknown or structuredError.recovery is "operator".
   3. Inspect RateLimit, RateLimit-Policy, and Retry-After headers on 429 responses before backing off; only retry read/status polls automatically, or replay POST with the exact persisted Idempotency-Key and byte-identical payload.
-  4. On 400 invalid_generation, read error.issues[] and inspect GET {{ORIGIN}}/v1/models/{provider}/{model} (or get_model) to correct unsupported arguments before asking the user to re-confirm budget.
+  4. On 400 invalid_generation, read error.issues[] and inspect GET {{ORIGIN}}/v1/models/{provider}/{model} (or MCP get_model with detail="full") to correct unsupported arguments before asking the user to re-confirm budget.
 keywords: [errors, error codes, rate limit, retry-after, submission-unknown, recovery]
 schemaType: TechArticle
 reviewedAt: 2026-12-02

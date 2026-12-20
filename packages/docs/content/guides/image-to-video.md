@@ -10,7 +10,7 @@ summary: OpenGen image-to-video animates workspace-private start and optional en
 agentPrompt: |
   Walk me through an image-to-video generation on OpenGen ({{ORIGIN}}):
   1. Discover image-to-video models with GET {{ORIGIN}}/v1/models?operation=image-to-video&inputRole=firstFrame (or MCP find_models with operation="image-to-video", inputRole="firstFrame").
-  2. Inspect the exact chosen model via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=image-to-video (or MCP get_model, e.g. id="bytedance/seedance-2.5", operation="image-to-video") to verify supported resolutions, duration bounds, firstFrame/lastFrame support, regional routes, and published pricing.
+  2. Inspect the exact chosen model via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=image-to-video (or MCP get_model with detail="full", e.g. id="bytedance/seedance-2.5", operation="image-to-video", detail="full") to verify supported resolutions, duration bounds, firstFrame/lastFrame support, regional routes, and published pricing.
   3. Upload the user's private image via POST {{ORIGIN}}/v1/assets (or MCP upload_asset / upload_attachment) and require state="ready" before placing its assetKey in input.firstFrame.
   4. Run POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost) and wait for my confirmation of the selected route, billing payer, and maxCostMicros spend cap.
   5. Persist a unique Idempotency-Key and submit once via POST {{ORIGIN}}/v1/generations or MCP generate, then follow via job_get(id, afterRevision, waitMs=25000) without ever resubmitting under a new key.
@@ -30,7 +30,7 @@ OpenGen `image-to-video` animates an owned start frame (and optional end frame o
 
 ## 1. Inspect the exact model, frame roles, and routes
 
-Frame controls, duration bounds, audio policies, and model-specific fields vary by model and route. Inspect `generationProfiles` via `GET /v1/models/{provider}/{model}?operation=image-to-video` (or MCP `get_model`) before uploading:
+Frame controls, duration bounds, audio policies, and model-specific fields vary by model and route. Inspect `generationProfiles` via `GET /v1/models/{provider}/{model}?operation=image-to-video` (or MCP `get_model` with `detail: "full"`) before uploading:
 
 - [Seedance 2.6](/bytedance/seedance-2.6) (`bytedance/seedance-2.6`): documented across BytePlus ModelArk Singapore, fal, Pika, and Runway; `firstFrame` and optional `lastFrame`, `720p`/`1080p`/`4K`, `4`–`30` seconds (or `"auto"`). **BytePlus**, **fal**, and **Pika** preserve source framing (`aspectRatio: "source"`, plus `"auto"` on Pika; native BytePlus prohibits mixing strict frames with `references`), whereas **Runway** requires an explicit `aspectRatio` (`21:9`, `16:9`, `4:3`, `1:1`, `3:4`, or `9:16` — rejecting omitted, `"source"`, and `"auto"`).
 - [Seedance 2.5](/bytedance/seedance-2.5) (`bytedance/seedance-2.5`): `firstFrame` and optional `lastFrame`, `480p`/`720p`/`1080p`, `4`–`30` seconds (or `"auto"`). BytePlus, fal, Pika, Replicate, and Atlas Cloud support `aspectRatio: "source"` (native BytePlus prohibits mixing strict frames with `references`), whereas Runway requires an explicit `aspectRatio` (`21:9`, `16:9`, `4:3`, `1:1`, `3:4`, or `9:16`).
@@ -73,7 +73,8 @@ with httpx.Client(timeout=30.0) as client:
   "tool": "get_model",
   "arguments": {
     "id": "bytedance/seedance-2.5",
-    "operation": "image-to-video"
+    "operation": "image-to-video",
+    "detail": "full"
   }
 }
 ```

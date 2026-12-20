@@ -10,7 +10,7 @@ summary: OpenGen video-edit modifies an existing workspace-private clip via inpu
 agentPrompt: |
   Walk me through a video-edit generation on OpenGen ({{ORIGIN}}):
   1. Discover models supporting video-edit via GET {{ORIGIN}}/v1/models?operation=video-edit (or MCP find_models with operation="video-edit").
-  2. Inspect the exact model via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=video-edit (or MCP get_model, e.g. id="bfl/flux-3-video" or "xai/grok-imagine-video", operation="video-edit") to check which override fields (duration, resolution, aspectRatio, audio) are forbidden vs allowed.
+  2. Inspect the exact model via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=video-edit (or MCP get_model with detail="full", e.g. id="bfl/flux-3-video" or "xai/grok-imagine-video", operation="video-edit", detail="full") to check which override fields (duration, resolution, aspectRatio, audio) are forbidden vs allowed.
   3. Upload the source MP4/WebM via POST {{ORIGIN}}/v1/assets (presigned PUT up to 100 MiB) or reuse an owned OpenGen video output via POST {{ORIGIN}}/v1/assets with source="job_output" (or pass top-level previousJobId when supported).
   4. Run POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost) and wait for my confirmation of the selected route and maxCostMicros spend ceiling.
   5. Submit once with a persisted Idempotency-Key via POST {{ORIGIN}}/v1/generations or MCP generate, and follow read-only via job_get until delivered.
@@ -21,7 +21,7 @@ reviewedAt: 2026-12-18
 mcpTopic: generation
 ---
 
-OpenGen `video-edit` transforms an existing private video clip (`input.sourceVideo`) or continues a prior owned generation (`previousJobId`) with prompt-guided lighting, weather, object, or style edits. Because models and providers enforce very different override rules on video editing, inspect each model's `generationProfiles` via `GET /v1/models/{provider}/{model}?operation=video-edit` (or MCP `get_model`)—OpenGen validates every field before admission instead of silently discarding unsupported parameters.
+OpenGen `video-edit` transforms an existing private video clip (`input.sourceVideo`) or continues a prior owned generation (`previousJobId`) with prompt-guided lighting, weather, object, or style edits. Because models and providers enforce very different override rules on video editing, inspect each model's `generationProfiles` via `GET /v1/models/{provider}/{model}?operation=video-edit` (or MCP `get_model` with `detail: "full"`)—OpenGen validates every field before admission instead of silently discarding unsupported parameters.
 
 ## 1. Check per-model `video-edit` constraints
 
@@ -70,7 +70,8 @@ with httpx.Client(timeout=30.0) as client:
   "tool": "get_model",
   "arguments": {
     "id": "bfl/flux-3-video",
-    "operation": "video-edit"
+    "operation": "video-edit",
+    "detail": "full"
   }
 }
 ```

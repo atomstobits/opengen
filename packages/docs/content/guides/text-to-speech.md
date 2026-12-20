@@ -10,7 +10,7 @@ summary: OpenGen models speech synthesis and zero-shot reference-vocal cloning u
 agentPrompt: |
   Walk me through a text-to-speech synthesis request on OpenGen ({{ORIGIN}}):
   1. Discover speech models via GET {{ORIGIN}}/v1/models?operation=text-to-speech (or add inputRole=references.audio to find models supporting zero-shot reference-vocal voice cloning).
-  2. Inspect any TTS model via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=text-to-speech (or MCP get_model) to verify prompt length limits, speed range, outputFormat, voice, references, and optional systemPrompt support.
+  2. Inspect any TTS model via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=text-to-speech (or MCP get_model with detail="full") to verify prompt length limits, speed range, outputFormat, voice, references, and optional systemPrompt support.
   3. Run POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost) to compare published regional and multi-provider rates and inspect workspaceEligibility. Stop and report if routes are documented/comparison-only on the current gateway.
   4. Only when an executable route is eligible and I confirm the spend cap, submit once with a persisted Idempotency-Key via POST {{ORIGIN}}/v1/generations or MCP generate, then retrieve the private audio output via job_get.
 keywords: [text-to-speech API, voice cloning, Seed Audio 1.5, CosyVoice v3, Qwen3-TTS, Eleven v4]
@@ -20,7 +20,7 @@ reviewedAt: 2026-12-17
 mcpTopic: generation
 ---
 
-OpenGen `text-to-speech` uses the shared `{ modelId, operation: "text-to-speech", input }` request envelope and workspace-private `/media/...` delivery pipeline while enforcing each model's own `generationProfiles` schema (prompt length caps, `speed` bounds, `voice` options, optional style `systemPrompt`, and `references.audio` voice cloning on supported models). Inspect `GET /v1/models/{provider}/{model}?operation=text-to-speech` (or MCP `get_model`) before sending requests.
+OpenGen `text-to-speech` uses the shared `{ modelId, operation: "text-to-speech", input }` request envelope and workspace-private `/media/...` delivery pipeline while enforcing each model's own `generationProfiles` schema (prompt length caps, `speed` bounds, `voice` options, optional style `systemPrompt`, and `references.audio` voice cloning on supported models). Inspect `GET /v1/models/{provider}/{model}?operation=text-to-speech` (or MCP `get_model` with `detail: "full"`) before sending requests.
 
 > [!NOTE]
 > Verify route executability before promising live speech synthesis. All 51 `text-to-speech` routes covering 17 audio models carry official and aggregator execution adapters (`elevenlabs`, `openai`, `byteplus`, `alibaba`, `minimax`, `xai`, `fal`, `pika`, `runway`, `replicate`, and `atlascloud`) supporting both `"billing": "managed"` and `"billing": "byok"` with zero comparison-only gaps: 8 routes are `live-verified` (the 6 official `elevenlabs-undisclosed` routes `eleven-v4`, `eleven-v4-turbo`, `eleven-v3`, `multilingual-v2`, `turbo-v2.5`, and `flash-v2.5` for MP3 synthesis, plus Atlas Cloud `atlascloud-undisclosed/xai-grok-tts` for MP3 and `atlascloud-undisclosed/bytedance-seed-audio-1.5` for WAV), while the remaining 43 routes (40 `character-1k` TTS routes, 2 `output-second` routes for `bytedance/seed-audio-1.5` on official BytePlus ModelArk and fal, and 1 token-billed route for `openai/gpt-4o-mini-tts` via OpenAI `/v1/audio/speech`) have `status: "documented"` (live execution remains unverified until configured and smoke-tested on your target gateway). Always check `workspaceEligibility` in `POST /v1/pricing/estimate`.
@@ -86,7 +86,8 @@ with httpx.Client(timeout=30.0) as client:
   "tool": "get_model",
   "arguments": {
     "id": "minimax/speech-02-hd",
-    "operation": "text-to-speech"
+    "operation": "text-to-speech",
+    "detail": "full"
   }
 }
 ```

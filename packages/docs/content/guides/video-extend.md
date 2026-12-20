@@ -10,7 +10,7 @@ summary: OpenGen video-extend continues an existing clip across ten video models
 agentPrompt: |
   Walk me through a video-extend generation on OpenGen ({{ORIGIN}}):
   1. Discover models supporting video-extend via GET {{ORIGIN}}/v1/models?operation=video-extend (or MCP find_models with operation="video-extend").
-  2. Inspect the exact model via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=video-extend (or MCP get_model, e.g. id="bfl/flux-3-video" or "google/gemini-omni-1.2-flash", operation="video-extend") to verify route-specific extension duration bounds and field restrictions.
+  2. Inspect the exact model via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=video-extend (or MCP get_model with detail="full", e.g. id="bfl/flux-3-video" or "google/gemini-omni-1.2-flash", operation="video-extend", detail="full") to verify route-specific extension duration bounds and field restrictions.
   3. Either upload/reuse a private source clip via POST {{ORIGIN}}/v1/assets (placed in input.sourceVideo) or pass top-level previousJobId for an owned continuation pinned to the original deployment.
   4. Run POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost) and wait for my confirmation of the selected route and maxCostMicros spend cap.
   5. Submit once with a persisted Idempotency-Key via POST {{ORIGIN}}/v1/generations or MCP generate, then follow via job_get until delivered.
@@ -21,7 +21,7 @@ reviewedAt: 2026-12-18
 mcpTopic: generation
 ---
 
-OpenGen `video-extend` lengthens an existing shot using either a workspace-private source clip (`input.sourceVideo`) or a stateful top-level `previousJobId` continuation. Every model enforces its own `generationProfiles` extension duration window and parameter rules before billing admission—inspect them via `GET /v1/models/{provider}/{model}?operation=video-extend` (or MCP `get_model`).
+OpenGen `video-extend` lengthens an existing shot using either a workspace-private source clip (`input.sourceVideo`) or a stateful top-level `previousJobId` continuation. Every model enforces its own `generationProfiles` extension duration window and parameter rules before billing admission—inspect them via `GET /v1/models/{provider}/{model}?operation=video-extend` (or MCP `get_model` with `detail: "full"`).
 
 ## 1. Choose an extension model and inspect route duration caps
 
@@ -69,7 +69,8 @@ with httpx.Client(timeout=30.0) as client:
   "tool": "get_model",
   "arguments": {
     "id": "bfl/flux-3-video",
-    "operation": "video-extend"
+    "operation": "video-extend",
+    "detail": "full"
   }
 }
 ```

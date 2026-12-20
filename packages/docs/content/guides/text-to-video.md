@@ -10,7 +10,7 @@ summary: OpenGen exposes per-model text-to-video schemas across supported video 
 agentPrompt: |
   Walk me through a text-to-video generation on OpenGen ({{ORIGIN}}):
   1. Discover video models via GET {{ORIGIN}}/v1/models?operation=text-to-video (or MCP find_models with operation="text-to-video").
-  2. Inspect the exact model's resolutions, integer duration bounds, native audio policy, regional endpoints, privacy disclosures, and published pricing via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=text-to-video (or MCP get_model, e.g. id="alibaba/wan-3.0", operation="text-to-video").
+  2. Inspect the exact model's resolutions, integer duration bounds, native audio policy, regional endpoints, privacy disclosures, and published pricing via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=text-to-video (or MCP get_model with detail="full", e.g. id="alibaba/wan-3.0", operation="text-to-video", detail="full").
   3. Run a stateless dry-run estimate with POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost) and present the selected regional route, estimatedCostMicros, recommendedMaxCostMicros, and workspaceEligibility.
   4. Wait for my confirmation of the route and maxCostMicros spend ceiling before submitting.
   5. Persist a unique Idempotency-Key and submit once via POST {{ORIGIN}}/v1/generations or MCP generate, then follow progress via GET {{ORIGIN}}/v1/generations/{id}/status (or /events SSE) or MCP job_get(id, afterRevision, waitMs=25000) without ever creating a second Idempotency-Key.
@@ -23,7 +23,7 @@ mcpTopic: generation
 
 OpenGen `text-to-video` turns a text prompt into a private MP4 clip across supported video variants while keeping each model's **distinct generation schema**, regional endpoints, native audio policy, and per-second or token pricing explicit before you spend.
 
-While every job uses the same top-level `{ modelId, operation: "text-to-video", input }` envelope, **there is no single fixed `input` schema across video models**. Accepted resolutions, integer vs. fractional duration bounds, `"auto"` duration support, audio toggles, and model-specific controls vary by model and serving provider. Always inspect the target variant's live `generationProfiles` via `GET /v1/models/{provider}/{model}?operation=text-to-video` (or MCP `get_model`, or `GET /v1/models/schema?modelId=...&operation=text-to-video`) before constructing a payload—OpenGen rejects unsupported fields upfront instead of silently ignoring them.
+While every job uses the same top-level `{ modelId, operation: "text-to-video", input }` envelope, **there is no single fixed `input` schema across video models**. Accepted resolutions, integer vs. fractional duration bounds, `"auto"` duration support, audio toggles, and model-specific controls vary by model and serving provider. Always inspect the target variant's live `generationProfiles` via `GET /v1/models/{provider}/{model}?operation=text-to-video` (or MCP `get_model` with `detail: "full"`, or `GET /v1/models/schema?modelId=...&operation=text-to-video`) before constructing a payload—OpenGen rejects unsupported fields upfront instead of silently ignoring them.
 
 ## 1. Compare per-model `text-to-video` schemas and regional routes
 
@@ -90,7 +90,8 @@ with httpx.Client(timeout=30.0) as client:
   "tool": "get_model",
   "arguments": {
     "id": "alibaba/wan-3.0",
-    "operation": "text-to-video"
+    "operation": "text-to-video",
+    "detail": "full"
   }
 }
 ```

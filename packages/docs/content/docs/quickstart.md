@@ -10,7 +10,7 @@ summary: OpenGen is a purely pay-as-you-go (no subscription, 0% direct markup) i
 agentPrompt: |
   Follow {{ORIGIN}}/docs/quickstart to run a safe, budget-checked OpenGen generation:
   1. Check gateway health at GET {{ORIGIN}}/health and discover models via GET {{ORIGIN}}/v1/models (or MCP find_models on {{ORIGIN}}/mcp/readonly with zero auth).
-  2. Inspect an exact variant such as openai/gpt-image-2 via GET {{ORIGIN}}/v1/models/openai/gpt-image-2?operation=text-to-image (or MCP get_model).
+  2. Inspect an exact variant such as openai/gpt-image-2 via GET {{ORIGIN}}/v1/models/openai/gpt-image-2?operation=text-to-image (or MCP get_model with detail="full" for the full JSON Schema, or omit detail for a compact summary).
   3. Estimate cost without spending via POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost) and check balance via GET {{ORIGIN}}/v1/balance (or MCP balance).
   4. Ask the user to confirm the exact model, route, and maxCostMicros spend cap before submitting.
   5. Persist a unique Idempotency-Key before calling POST {{ORIGIN}}/v1/generations with Prefer: wait=20 (or MCP generate with waitMs=20000). Never blind-retry on timeout; recover with GET {{ORIGIN}}/v1/generations/lookup?idempotencyKey=... or job_get({ idempotencyKey }).
@@ -93,7 +93,8 @@ print(health["status"], detail["model"]["id"], len(detail["routes"]))
   "tool": "get_model",
   "arguments": {
     "id": "openai/gpt-image-2",
-    "operation": "text-to-image"
+    "operation": "text-to-image",
+    "detail": "full"
   }
 }
 ```
