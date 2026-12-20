@@ -133,6 +133,10 @@ export function AppLink({ href, onClick, ...props }: ComponentProps<typeof Link>
           if (window.location.hash) {
             event.preventDefault();
             window.history.pushState(null, '', target);
+          } else if (!window.location.search && window.scrollY > 0) {
+            event.preventDefault();
+            const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+            window.scrollTo({ top: 0, behavior: reducedMotion ? 'instant' : 'smooth' });
           }
           window.dispatchEvent(new HashChangeEvent('hashchange'));
         }

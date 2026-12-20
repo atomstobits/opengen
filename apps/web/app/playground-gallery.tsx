@@ -105,6 +105,7 @@ function ExamplePicker({
         <button
           type="button"
           key={item.id}
+          className={inDialog && example.id === item.id ? 'ph-no-deadclick' : undefined}
           aria-pressed={example.id === item.id}
           aria-haspopup={inDialog ? undefined : 'dialog'}
           aria-label={item.title}
@@ -253,6 +254,9 @@ export function PromptDialog({
       className={styles.modal}
       aria-label="Prompt ideas"
       onCancel={close}
+      onClick={(event) => {
+        if (event.target === dialog.current) close();
+      }}
       onKeyDown={(e) => e.stopPropagation()}
     >
       <header>

@@ -1,6 +1,13 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type PointerEvent,
+} from 'react';
 
 // The desktop stage and compact mobile preview share a source. Only start
 // playback on the visible surface, and preserve a user's pause across dialogs.
@@ -17,6 +24,10 @@ export function PlaygroundVideo({
 }) {
   const ref = useRef<HTMLVideoElement>(null);
   const resume = useRef(true);
+  const pausedAtPointerDown = useRef<boolean | undefined>(undefined);
+  const [playing, setPlaying] = useState(false);
+  const [muted, setMuted] = useState(true);
+  const interactive = !!label;
 
   useEffect(() => {
     const video = ref.current!;
@@ -61,18 +72,61 @@ export function PlaygroundVideo({
     };
   }, [suspended]);
 
+  const handlePointerDown = useCallback(
+    (event: PointerEvent<HTMLVideoElement>) => {
+      if (!interactive) return;
+      pausedAtPointerDown.current = event.currentTarget.paused;
+    },
+    [interactive],
+  );
+
+  const handleClick = useCallback(
+    (event: MouseEvent<HTMLVideoElement>) => {
+      if (!interactive) return;
+      const video = event.currentTarget;
+      const rect = video.getBoundingClientRect();
+      // Ignore clicks in the native bottom controls bar.
+      if (rect.height > 0 && event.clientY - rect.top > rect.height - 52) return;
+      const pausedBefore = pausedAtPointerDown.current;
+      pausedAtPointerDown.current = undefined;
+      if (pausedBefore === undefined) return;
+      // Defer one frame so browsers that natively toggle <video controls> on click
+      // flip `video.paused` first and never get double-toggled.
+      window.requestAnimationFrame(() => {
+        if (!video.isConnected || video.paused !== pausedBefore) return;
+        if (video.paused) {
+          void video.play().catch(() => {});
+        } else {
+          video.pause();
+        }
+      });
+    },
+    [interactive],
+  );
+
   return (
     <video
       ref={ref}
       src={src}
       poster={poster}
-      controls={!!label}
+      className={interactive ? 'ph-no-deadclick' : undefined}
+      controls={interactive}
       aria-label={label}
-      aria-hidden={label ? undefined : true}
+      aria-hidden={interactive ? undefined : true}
+      data-playing={playing ? 'true' : 'false'}
+      data-muted={muted ? 'true' : 'false'}
       muted
       playsInline
       loop
       preload={poster ? 'none' : 'metadata'}
+      onPointerDown={handlePointerDown}
+      onClick={handleClick}
+      onPlay={() => setPlaying(true)}
+      onPause={() => setPlaying(false)}
+      onEnded={() => setPlaying(false)}
+      onVolumeChange={(event) =>
+        setMuted(event.currentTarget.muted || event.currentTarget.volume === 0)
+      }
     />
   );
 }

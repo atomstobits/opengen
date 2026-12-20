@@ -2130,6 +2130,7 @@ export function Playground({
                   id={`${workspaceTabBaseId}-tab-${tab.id}`}
                   type="button"
                   role="tab"
+                  className={workspaceTab === tab.id ? 'ph-no-deadclick' : undefined}
                   aria-selected={workspaceTab === tab.id}
                   aria-controls={`${workspaceTabBaseId}-panel-${tab.id}`}
                   tabIndex={workspaceTab === tab.id ? 0 : -1}
@@ -2214,6 +2215,7 @@ export function Playground({
                       <button
                         key={value}
                         type="button"
+                        className={mode === value ? 'ph-no-deadclick' : undefined}
                         aria-pressed={mode === value}
                         disabled={value === 'json' && !controlsValid}
                         onClick={() => {

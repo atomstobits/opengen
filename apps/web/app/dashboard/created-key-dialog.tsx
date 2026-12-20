@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { CopyButton } from '../ui';
 import { useDialogFocus } from './dialog-focus';
 import styles from './settings-console.module.css';
@@ -25,24 +25,41 @@ export function CreatedKeyDialog({
   fallbackFocusRef,
 }: CreatedKeyDialogProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const confirmCheckboxRef = useRef<HTMLInputElement | null>(null);
   const [copied, setCopied] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
+  const [dismissAttempted, setDismissAttempted] = useState(false);
 
   useEffect(() => {
     setCopied(false);
     setConfirmed(false);
+    setDismissAttempted(false);
   }, [token]);
+
+  const handleBlockedDismiss = useCallback(() => {
+    setDismissAttempted(true);
+    confirmCheckboxRef.current?.focus();
+  }, []);
 
   useDialogFocus({
     open: true,
     dialogRef,
     canClose: false,
     onClose: () => {},
+    onBlockedClose: handleBlockedDismiss,
     fallbackFocusRef,
   });
 
   return (
-    <div className={styles.modalBackdrop} role="presentation">
+    <div
+      className={styles.modalBackdrop}
+      role="presentation"
+      onClick={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (confirmed) onConfirmSaved();
+        else handleBlockedDismiss();
+      }}
+    >
       <div
         ref={dialogRef}
         tabIndex={-1}
@@ -88,26 +105,47 @@ export function CreatedKeyDialog({
             </p>
           )}
 
-          <label className={styles.confirmCheck}>
+          <label
+            className={styles.confirmCheck}
+            data-attention={dismissAttempted && !confirmed ? 'true' : undefined}
+          >
             <input
+              ref={confirmCheckboxRef}
               type="checkbox"
               checked={confirmed}
-              onChange={(event) => setConfirmed(event.target.checked)}
+              onChange={(event) => {
+                setConfirmed(event.target.checked);
+                if (event.target.checked) setDismissAttempted(false);
+              }}
             />
             <span>
               I have copied and saved this API key. I understand it will not be shown again.
             </span>
           </label>
 
+          {dismissAttempted && !confirmed && (
+            <p className={styles.confirmRequiredHint} role="alert">
+              Confirm that you have saved this one-time key using the checkbox above before closing.
+            </p>
+          )}
+
           <div className={styles.modalFooter}>
-            <button
-              type="button"
-              className="button button-dark button-sm"
-              disabled={!confirmed}
-              onClick={onConfirmSaved}
+            <span
+              className={styles.confirmActionWrap}
+              data-disabled={!confirmed ? 'true' : undefined}
+              onClick={() => {
+                if (!confirmed) handleBlockedDismiss();
+              }}
             >
-              I’ve saved this key
-            </button>
+              <button
+                type="button"
+                className="button button-dark button-sm"
+                disabled={!confirmed}
+                onClick={onConfirmSaved}
+              >
+                I’ve saved this key
+              </button>
+            </span>
           </div>
         </div>
       </div>

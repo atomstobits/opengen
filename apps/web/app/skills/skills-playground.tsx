@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { McpIcon } from '../brand-icons';
 import { formatUsdCents } from '../format-usd';
 import { usePublicOrigin } from '../public-origin';
@@ -128,10 +128,26 @@ interface LiveDryRunResult {
 }
 
 async function copyText(text: string): Promise<boolean> {
-  if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return false;
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to legacy selection copy fallback.
+    }
+  }
+  if (typeof document === 'undefined') return false;
   try {
-    await navigator.clipboard.writeText(text);
-    return true;
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
   } catch {
     return false;
   }
@@ -160,6 +176,8 @@ export function SkillsPlayground({
   const [inspectOpen, setInspectOpen] = useState<boolean>(false);
   const [selectedStepId, setSelectedStepId] = useState<string>('inspect');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [skillMenuOpen, setSkillMenuOpen] = useState(false);
+  const skillMenuRef = useRef<HTMLDivElement | null>(null);
   const [dryRunLoading, setDryRunLoading] = useState(false);
   const [dryRunError, setDryRunError] = useState<string | null>(null);
   const [dryRunResult, setDryRunResult] = useState<LiveDryRunResult | null>(null);
@@ -200,6 +218,32 @@ export function SkillsPlayground({
       window.setTimeout(() => setCopiedKey((curr) => (curr === key ? null : curr)), 2000);
     }
   }, []);
+
+  const handlePreCopy = useCallback(
+    (key: string, text: string) => {
+      if (typeof window !== 'undefined' && window.getSelection()?.toString()) return;
+      void handleCopy(key, text);
+    },
+    [handleCopy],
+  );
+
+  useEffect(() => {
+    if (!skillMenuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!skillMenuRef.current?.contains(event.target as Node | null)) {
+        setSkillMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSkillMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [skillMenuOpen]);
 
   const applyPreset = useCallback((presetId: string) => {
     const found = REVERSE_VIDEO_PRESETS.find((p) => p.id === presetId);
@@ -362,17 +406,104 @@ export function SkillsPlayground({
           {/* Left column: Playground-consistent composer card */}
           <section className={styles.editor} aria-label={`${activeSkill.title} brief composer`}>
             <div className={styles.editorHeader}>
-              <div className={styles.skillPicker}>
-                <span className={styles.skillPickerLabel}>Skill</span>
-                <span className={styles.skillPickerDivider} aria-hidden="true" />
-                <span className={styles.skillPickerName}>{activeSkill.title}</span>
-                <span className={styles.skillPickerTag}>MCP skill</span>
-              </div>
+              {mode === 'hub' ? (
+                <AppLink
+                  href={`/skills/${activeSkill.slug}`}
+                  className={styles.skillPicker}
+                  aria-label={`Open ${activeSkill.title} MCP skill details`}
+                >
+                  <span className={styles.skillPickerLabel}>Skill</span>
+                  <span className={styles.skillPickerDivider} aria-hidden="true" />
+                  <span className={styles.skillPickerName}>{activeSkill.title}</span>
+                  <span className={styles.skillPickerTag}>MCP skill</span>
+                  <span className={styles.skillPickerArrow} aria-hidden="true">
+                    <Icon name="arrow" size={14} />
+                  </span>
+                </AppLink>
+              ) : (
+                <div className={styles.skillPickerWrap} ref={skillMenuRef}>
+                  <button
+                    type="button"
+                    className={styles.skillPicker}
+                    aria-haspopup="menu"
+                    aria-expanded={skillMenuOpen}
+                    aria-label={`Skill: ${activeSkill.title}. Open skill switcher`}
+                    onClick={() => setSkillMenuOpen((open) => !open)}
+                  >
+                    <span className={styles.skillPickerLabel}>Skill</span>
+                    <span className={styles.skillPickerDivider} aria-hidden="true" />
+                    <span className={styles.skillPickerName}>{activeSkill.title}</span>
+                    <span className={styles.skillPickerTag}>MCP skill</span>
+                    <span
+                      className={styles.skillPickerChevron}
+                      data-open={skillMenuOpen}
+                      aria-hidden="true"
+                    >
+                      <Icon name="chevron" size={14} />
+                    </span>
+                  </button>
+                  {skillMenuOpen ? (
+                    <div
+                      className={styles.skillPickerMenu}
+                      role="menu"
+                      aria-label="Published MCP skills"
+                    >
+                      {skills.map((skill) =>
+                        skill.slug === activeSkill.slug ? (
+                          <button
+                            key={skill.slug}
+                            type="button"
+                            role="menuitem"
+                            aria-current="page"
+                            className={`${styles.skillMenuItem} ${styles.skillMenuItemActive}`}
+                            onClick={() => setSkillMenuOpen(false)}
+                          >
+                            <span>{skill.title}</span>
+                            <span className={styles.skillMenuBadge}>Active</span>
+                          </button>
+                        ) : (
+                          <AppLink
+                            key={skill.slug}
+                            href={`/skills/${skill.slug}`}
+                            role="menuitem"
+                            className={styles.skillMenuItem}
+                            onClick={() => setSkillMenuOpen(false)}
+                          >
+                            <span>{skill.title}</span>
+                            <span className={styles.skillMenuBadge}>MCP skill</span>
+                          </AppLink>
+                        ),
+                      )}
+                      <div className={styles.skillMenuDivider} aria-hidden="true" />
+                      <AppLink
+                        href="/skills"
+                        role="menuitem"
+                        className={styles.skillMenuItem}
+                        onClick={() => setSkillMenuOpen(false)}
+                      >
+                        <span>All MCP Skills</span>
+                        <span className={styles.skillMenuMeta}>/skills</span>
+                      </AppLink>
+                      <a
+                        href={activeSkill.skillDocPath}
+                        target="_blank"
+                        rel="noreferrer"
+                        role="menuitem"
+                        className={styles.skillMenuItem}
+                        onClick={() => setSkillMenuOpen(false)}
+                      >
+                        <span>Open SKILL.md ↗</span>
+                        <span className={styles.skillMenuMeta}>Markdown</span>
+                      </a>
+                    </div>
+                  ) : null}
+                </div>
+              )}
 
               <div className={styles.tasks} role="group" aria-label="Workflow mode">
                 <button
                   type="button"
-                  className={styles.taskBtn}
+                  className={`${styles.taskBtn}${state.workMode === 'remix' ? ' ph-no-deadclick' : ''}`}
                   data-active={state.workMode === 'remix'}
                   aria-pressed={state.workMode === 'remix'}
                   onClick={() => setState((prev) => ({ ...prev, workMode: 'remix' }))}
@@ -381,7 +512,7 @@ export function SkillsPlayground({
                 </button>
                 <button
                   type="button"
-                  className={styles.taskBtn}
+                  className={`${styles.taskBtn}${state.workMode === 'replicate' ? ' ph-no-deadclick' : ''}`}
                   data-active={state.workMode === 'replicate'}
                   aria-pressed={state.workMode === 'replicate'}
                   onClick={() => setState((prev) => ({ ...prev, workMode: 'replicate' }))}
@@ -410,7 +541,7 @@ export function SkillsPlayground({
                     <button
                       key={value}
                       type="button"
-                      className={styles.sourceTab}
+                      className={`${styles.sourceTab}${state.sourceMode === value ? ' ph-no-deadclick' : ''}`}
                       aria-pressed={state.sourceMode === value}
                       onClick={() => setState((prev) => ({ ...prev, sourceMode: value }))}
                     >
@@ -507,7 +638,7 @@ export function SkillsPlayground({
                     <button
                       key={value}
                       type="button"
-                      className={styles.budgetBtn}
+                      className={`${styles.budgetBtn}${state.budgetCap === value ? ' ph-no-deadclick' : ''}`}
                       aria-pressed={state.budgetCap === value}
                       onClick={() => setState((prev) => ({ ...prev, budgetCap: value }))}
                     >
@@ -639,7 +770,7 @@ export function SkillsPlayground({
                     type="button"
                     role="tab"
                     aria-selected={bridgeTab === 'prompt'}
-                    className={styles.clientTab}
+                    className={`${styles.clientTab}${bridgeTab === 'prompt' ? ' ph-no-deadclick' : ''}`}
                     onClick={() => setBridgeTab('prompt')}
                   >
                     <Icon name="spark" size={12} />
@@ -651,7 +782,7 @@ export function SkillsPlayground({
                       type="button"
                       role="tab"
                       aria-selected={bridgeTab === client.id}
-                      className={styles.clientTab}
+                      className={`${styles.clientTab}${bridgeTab === client.id ? ' ph-no-deadclick' : ''}`}
                       onClick={() => setBridgeTab(client.id)}
                     >
                       {client.label}
@@ -667,7 +798,7 @@ export function SkillsPlayground({
                       className={styles.copyablePre}
                       data-copied={copiedKey === 'prompt'}
                       title="Click to copy prompt"
-                      onClick={() => void handleCopy('prompt', generatedPrompt)}
+                      onClick={() => handlePreCopy('prompt', generatedPrompt)}
                     >
                       {generatedPrompt}
                     </pre>
@@ -706,7 +837,7 @@ export function SkillsPlayground({
                       data-copied={copiedKey === `client:${activeClient.id}`}
                       title="Click to copy setup snippet"
                       onClick={() =>
-                        void handleCopy(`client:${activeClient.id}`, activeClient.code(origin))
+                        handlePreCopy(`client:${activeClient.id}`, activeClient.code(origin))
                       }
                     >
                       {activeClient.code(origin)}

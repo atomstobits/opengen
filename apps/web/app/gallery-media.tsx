@@ -1,6 +1,14 @@
 'use client';
 
-import { useEffect, useRef, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type PointerEvent,
+  type ReactNode,
+} from 'react';
 import { operationLabel } from '@media-router/contracts/route-helpers';
 import { ModelIcon } from './brand-icons';
 import type { GalleryExample } from './example-library';
@@ -54,17 +62,53 @@ export function ExampleMedia({
   example: GalleryExample;
   autoPlay?: boolean;
 }) {
+  const pausedAtPointerDown = useRef<boolean | undefined>(undefined);
+  const [playing, setPlaying] = useState(false);
+  const [muted, setMuted] = useState(false);
+
+  const handleVideoPointerDown = useCallback((event: PointerEvent<HTMLVideoElement>) => {
+    pausedAtPointerDown.current = event.currentTarget.paused;
+  }, []);
+
+  const handleVideoClick = useCallback((event: MouseEvent<HTMLVideoElement>) => {
+    const video = event.currentTarget;
+    const rect = video.getBoundingClientRect();
+    if (rect.height > 0 && event.clientY - rect.top > rect.height - 52) return;
+    const pausedBefore = pausedAtPointerDown.current;
+    pausedAtPointerDown.current = undefined;
+    if (pausedBefore === undefined) return;
+    window.requestAnimationFrame(() => {
+      if (!video.isConnected || video.paused !== pausedBefore) return;
+      if (video.paused) {
+        void video.play().catch(() => {});
+      } else {
+        video.pause();
+      }
+    });
+  }, []);
+
   if (example.kind === 'video')
     return (
       <video
         key={example.src}
         src={example.src}
         poster={example.thumbnail}
+        className="ph-no-deadclick"
         controls
         playsInline
         preload={example.thumbnail && !autoPlay ? 'none' : 'metadata'}
         autoPlay={autoPlay}
         aria-label={example.title}
+        data-playing={playing ? 'true' : 'false'}
+        data-muted={muted ? 'true' : 'false'}
+        onPointerDown={handleVideoPointerDown}
+        onClick={handleVideoClick}
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => setPlaying(false)}
+        onVolumeChange={(event) =>
+          setMuted(event.currentTarget.muted || event.currentTarget.volume === 0)
+        }
       />
     );
   if (example.kind === 'audio')
@@ -76,10 +120,15 @@ export function ExampleMedia({
         <audio
           key={example.src}
           src={example.src}
+          className="ph-no-deadclick"
           preload="metadata"
           autoPlay={autoPlay}
           controls
           aria-label={example.title}
+          data-playing={playing ? 'true' : 'false'}
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          onEnded={() => setPlaying(false)}
         />
       </div>
     );

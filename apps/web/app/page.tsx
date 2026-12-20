@@ -1,4 +1,4 @@
-import { preconnect } from 'react-dom';
+import { preconnect, preload } from 'react-dom';
 import { catalog, modelSeries } from '@media-router/catalog';
 import { AgentSetup, Footer, HomeHero, Icon, SiteHeader } from './ui';
 import { HomePriceComparison } from './home-price-comparison';
@@ -64,12 +64,46 @@ function HomeContent() {
     },
   );
   const comparisons = webEdition.getHeroComparisonsSafe();
-  const firstPoster = comparisons[0]?.media.heroPosterAvif ?? comparisons[0]?.media.heroPosterWebp;
-  if (firstPoster && /^https?:\/\//i.test(firstPoster)) {
-    const mediaOrigin = new URL(firstPoster).origin;
-    if (mediaOrigin !== siteOrigin()) {
-      preconnect(mediaOrigin);
+  const firstMedia = comparisons[0]?.media;
+  const firstDesktopPoster = firstMedia?.heroPosterAvif ?? firstMedia?.heroPosterWebp;
+  const firstMobilePoster = firstMedia?.heroPosterMobileAvif ?? firstMedia?.heroPosterMobileWebp;
+  const posterType = (href: string) => {
+    const pathname = href.split(/[?#]/, 1)[0]!.toLowerCase();
+    return pathname.endsWith('.avif')
+      ? 'image/avif'
+      : pathname.endsWith('.webp')
+        ? 'image/webp'
+        : undefined;
+  };
+  const preconnectedOrigins = new Set<string>();
+  for (const poster of [firstDesktopPoster, firstMobilePoster]) {
+    if (poster && /^https?:\/\//i.test(poster)) {
+      const mediaOrigin = new URL(poster).origin;
+      if (mediaOrigin !== siteOrigin() && !preconnectedOrigins.has(mediaOrigin)) {
+        preconnectedOrigins.add(mediaOrigin);
+        preconnect(mediaOrigin);
+      }
     }
+  }
+  if (firstMobilePoster && firstDesktopPoster) {
+    preload(firstMobilePoster, {
+      as: 'image',
+      fetchPriority: 'high',
+      media: '(max-width: 740px)',
+      type: posterType(firstMobilePoster),
+    });
+    preload(firstDesktopPoster, {
+      as: 'image',
+      fetchPriority: 'high',
+      media: '(min-width: 741px)',
+      type: posterType(firstDesktopPoster),
+    });
+  } else if (firstDesktopPoster) {
+    preload(firstDesktopPoster, {
+      as: 'image',
+      fetchPriority: 'high',
+      type: posterType(firstDesktopPoster),
+    });
   }
   return (
     <>
