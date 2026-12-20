@@ -42,10 +42,16 @@ test.describe('UX friction regressions (/skills, /contact, /playground, /bytedan
 
     if (!isOss) {
       const supportCard = page.locator('article', { hasText: 'Technical support & billing' });
-      const copyBtn = supportCard.getByRole('button', { name: 'Copy', exact: true });
+      const copyBtn = supportCard.getByRole('button', {
+        name: 'Copy support@opengen.dev',
+        exact: true,
+      });
       await expect(copyBtn).toBeVisible();
       await copyBtn.click();
       await expect(supportCard.getByRole('button', { name: 'Copied' })).toBeVisible();
+      await expect(
+        page.getByRole('button', { name: 'Copy legal@opengen.dev', exact: true }),
+      ).toBeVisible();
       await expect(page.getByRole('link', { name: /Open feedback form/ })).toHaveAttribute(
         'href',
         '/feedback',

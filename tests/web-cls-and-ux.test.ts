@@ -301,7 +301,8 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(galleryMediaTsx).toContain('event.clientY - rect.top > rect.height - 52');
     expect(galleryMediaTsx).toContain('[example.src, example.kind]');
 
-    expect(galleryTsx).toContain('if (event.target === dialog.current) close();');
+    expect(galleryTsx).toContain('pointerDownOutside.current');
+    expect(galleryTsx).toContain('isOutsideDialog(event.clientX, event.clientY)');
     expect(resultTsx).toContain('aria-label="Open generated image full screen"');
     expect(resultTsx).toContain(
       'onOpenLightbox={canLightbox ? () => setLightboxOpen(true) : undefined}',
@@ -325,10 +326,15 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(dialogTsx).toContain('data-attention={dismissAttempted && !confirmed');
     expect(dialogTsx).toContain('role="alert"');
 
-    expect(contactTsx).toContain('<CopyButton text="support@opengen.dev" label="Copy" />');
-    expect(contactTsx).toContain('<CopyButton text="legal@opengen.dev" label="Copy" />');
+    expect(contactTsx).toContain('ariaLabel="Copy support@opengen.dev"');
+    expect(contactTsx).toContain('manualCopyLabel="Support email address"');
+    expect(contactTsx).toContain('ariaLabel="Copy legal@opengen.dev"');
+    expect(contactTsx).toContain('manualCopyLabel="Legal email address"');
     expect(contactTsx).toContain('aria-current="page"');
     expect(contactTsx).toContain('Open feedback form');
+
+    const uiTsx = readFileSync(join(webAppDir, 'ui.tsx'), 'utf8');
+    expect(uiTsx).toContain("props.target && props.target !== '_self'");
 
     expect(pageTsx).toContain('preload(');
     expect(pageTsx).toContain("fetchPriority: 'high'");

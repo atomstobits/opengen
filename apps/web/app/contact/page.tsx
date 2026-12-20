@@ -66,7 +66,12 @@ export default function ContactPage() {
                     <a className={styles.contactEmail} href="mailto:support@opengen.dev">
                       support@opengen.dev
                     </a>
-                    <CopyButton text="support@opengen.dev" label="Copy" />
+                    <CopyButton
+                      text="support@opengen.dev"
+                      label="Copy"
+                      ariaLabel="Copy support@opengen.dev"
+                      manualCopyLabel="Support email address"
+                    />
                   </div>
                   <p>
                     Use this address for hosted gateway issues, prepaid credit or settlement
@@ -83,7 +88,12 @@ export default function ContactPage() {
                       <a className={styles.contactEmail} href="mailto:legal@opengen.dev">
                         legal@opengen.dev
                       </a>
-                      <CopyButton text="legal@opengen.dev" label="Copy" />
+                      <CopyButton
+                        text="legal@opengen.dev"
+                        label="Copy"
+                        ariaLabel="Copy legal@opengen.dev"
+                        manualCopyLabel="Legal email address"
+                      />
                     </div>
                     <p>
                       Use this address for privacy rights requests, data processing addendum (DPA)

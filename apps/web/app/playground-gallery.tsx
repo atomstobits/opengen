@@ -243,6 +243,14 @@ export function PromptDialog({
   close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const pointerDownOutside = useRef(false);
+  const isOutsideDialog = (clientX: number, clientY: number) => {
+    const rect = dialog.current?.getBoundingClientRect();
+    if (!rect || rect.width === 0 || rect.height === 0) return false;
+    return (
+      clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom
+    );
+  };
   useEffect(() => {
     const node = dialog.current!;
     node.showModal();
@@ -254,8 +262,20 @@ export function PromptDialog({
       className={styles.modal}
       aria-label="Prompt ideas"
       onCancel={close}
+      onPointerDown={(event) => {
+        pointerDownOutside.current =
+          event.target === dialog.current && isOutsideDialog(event.clientX, event.clientY);
+      }}
       onClick={(event) => {
-        if (event.target === dialog.current) close();
+        const startedOutside = pointerDownOutside.current;
+        pointerDownOutside.current = false;
+        if (
+          startedOutside &&
+          event.target === dialog.current &&
+          isOutsideDialog(event.clientX, event.clientY)
+        ) {
+          close();
+        }
       }}
       onKeyDown={(e) => e.stopPropagation()}
     >
