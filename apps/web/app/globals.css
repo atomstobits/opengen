@@ -1236,14 +1236,8 @@ body:has(.generation-signup-note, [data-signup='true']) .header-auth-signup {
   box-shadow: 0 6px 24px #0008;
 }
 .home-action-bar .generation-signup {
-  display: flex;
-  align-items: center;
   width: auto;
   max-width: none;
-  gap: 8px;
-}
-.home-action-bar .generation-signup-note {
-  padding-inline-end: 6px;
 }
 .home-action-bar .button {
   min-height: 44px;
@@ -1251,15 +1245,25 @@ body:has(.generation-signup-note, [data-signup='true']) .header-auth-signup {
   border-radius: 10px;
   box-shadow: none;
 }
+.home-action-bar .generation-signup .button {
+  flex-direction: column;
+  line-height: 1.15;
+  gap: 2px;
+  transform: none;
+}
+.home-action-bar .generation-signup small {
+  font-size: 10px;
+  font-weight: 500;
+}
 .home-action-bar .button-outline svg {
   color: var(--panel-stat);
 }
 /* Keep the last footer link and keyboard focus clear of the fixed actions. */
 html:has(.home-action-bar) {
-  scroll-padding-bottom: calc(100px + env(safe-area-inset-bottom));
+  scroll-padding-bottom: calc(88px + env(safe-area-inset-bottom));
 }
 .home-action-bar ~ .site-footer {
-  padding-bottom: calc(110px + env(safe-area-inset-bottom));
+  padding-bottom: calc(96px + env(safe-area-inset-bottom));
 }
 body:has(
     #compare :is(input:focus, textarea:focus, input[aria-controls], [aria-expanded='true']),
@@ -1277,34 +1281,27 @@ body:has(
     gap: 0 6px;
     padding: 6px;
   }
-  .home-action-bar .generation-signup {
-    display: contents;
-  }
-  .home-action-bar .generation-signup-note {
-    grid-row: 2;
-    grid-column: 1 / -1;
-    padding-inline-end: 0;
-    font-size: 12px;
-  }
-  .home-action-bar .generation-signup-note,
-  .home-action-bar .generation-signup-note button {
-    min-height: 24px;
-  }
-  .home-action-bar:has(.generation-signup-note) {
-    padding-bottom: 1px;
-  }
   .home-action-bar .button {
-    font-size: clamp(12px, 3.4vw, 14px);
-    padding-inline: 9px;
+    font-size: clamp(12px, 3.3vw, 14px);
+    padding-inline: 7px;
     gap: 5px;
   }
   .home-action-bar .hero-primary-cta {
+    padding-inline: 4px;
+    letter-spacing: -0.015em;
     text-align: center;
     white-space: normal;
     text-wrap: balance;
   }
   .home-action-bar .hero-primary-cta svg {
     display: none;
+  }
+}
+@media (max-width: 359px) {
+  .home-action-bar .button-outline {
+    max-width: 84px;
+    white-space: normal;
+    padding-inline: 4px;
   }
 }
 .generation-signup-details {

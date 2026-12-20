@@ -113,16 +113,8 @@ for (const viewport of [
       const signupBox = (await primary.boundingBox())!;
       expect(agentBox.x + agentBox.width).toBeLessThan(signupBox.x);
       expect(agentBox.y).toBeCloseTo(signupBox.y, 0);
-      if (!isOss) {
-        const note = bar.getByText('No card needed');
-        await expect(note).toBeVisible();
-        const noteBox = (await note.boundingBox())!;
-        if (viewport.width > 640) {
-          expect(noteBox.x).toBeGreaterThanOrEqual(signupBox.x + signupBox.width);
-        } else {
-          expect(noteBox.y).toBeGreaterThanOrEqual(signupBox.y + signupBox.height - 1);
-        }
-      }
+      if (!isOss) await expect(primary.getByText('No card needed')).toBeVisible();
+      await expect(bar.getByRole('button', { name: 'Offer details' })).toHaveCount(0);
       await connect.focus();
       await page.keyboard.press('Tab');
       await expect(primary).toBeFocused();
@@ -148,7 +140,9 @@ for (const viewport of [
     });
 
     if (!isOss) {
-      test('active offer note stays after signup visually and in Tab order', async ({ page }) => {
+      test('floating signup includes the no-card note without a separate details button', async ({
+        page,
+      }) => {
         await page.route('**/api/session', (route) =>
           route.fulfill({ json: buildSession({ authenticated: false }) }),
         );
@@ -183,20 +177,19 @@ for (const viewport of [
         await expect(bar).toBeInViewport({ ratio: 1 });
         const connect = bar.getByRole('button', { name: 'Connect agent' });
         const primary = bar.getByRole('link', { name: 'Sign up for free generations' });
-        const noteBtn = bar.getByRole('button', { name: /No card needed/ });
-        await expect(noteBtn).toBeVisible();
+        const note = primary.getByText('No card needed');
+        await expect(note).toBeVisible();
+        await expect(note).toHaveCSS('font-size', '10px');
+        await expect(bar.getByRole('button')).toHaveCount(1);
+        await expect(primary).toHaveAccessibleName('Sign up for free generations No card needed');
         const signupBox = (await primary.boundingBox())!;
-        const noteBox = (await noteBtn.boundingBox())!;
-        if (viewport.width > 640) {
-          expect(noteBox.x).toBeGreaterThanOrEqual(signupBox.x + signupBox.width);
-        } else {
-          expect(noteBox.y).toBeGreaterThanOrEqual(signupBox.y + signupBox.height - 1);
-        }
+        const noteBox = (await note.boundingBox())!;
+        expect(noteBox.y + noteBox.height).toBeLessThanOrEqual(signupBox.y + signupBox.height);
+        expect((await bar.boundingBox())!.height).toBeLessThanOrEqual(62);
         await connect.focus();
         await page.keyboard.press('Tab');
         await expect(primary).toBeFocused();
-        await page.keyboard.press('Tab');
-        await expect(noteBtn).toBeFocused();
+        await expect(primary).toHaveAttribute('href', '/auth/login?returnTo=%2Fplayground');
         await noOverflow(page);
       });
     }
