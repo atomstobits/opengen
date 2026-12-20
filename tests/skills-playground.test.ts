@@ -181,15 +181,25 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
     });
     const detailGraph = detailJsonLd['@graph'] as Record<string, unknown>[];
     expect(detailGraph.some((node) => node['@type'] === 'BreadcrumbList')).toBe(true);
-    expect(detailGraph.some((node) => node['@type'] === 'SoftwareApplication')).toBe(true);
+    expect(detailGraph.some((node) => node['@type'] === 'SoftwareApplication')).toBe(false);
+    expect(detailGraph.some((node) => node['@type'] === 'SoftwareSourceCode')).toBe(true);
     expect(detailGraph.some((node) => node['@type'] === 'WebPage')).toBe(true);
     const faqNode = detailGraph.find((node) => node['@type'] === 'FAQPage') as {
       mainEntity: unknown[];
     };
     expect(faqNode.mainEntity).toHaveLength(REVERSE_VIDEO_FAQS.length);
-    const skillNode = detailGraph.find((node) => node['@type'] === 'SoftwareApplication')!;
+    const skillNode = detailGraph.find((node) => node['@type'] === 'SoftwareSourceCode')!;
     expect(skillNode).toMatchObject({
-      operatingSystem: expect.any(String),
+      '@id': 'https://opengen.dev/skills/reverse-video#skill',
+      codeRepository: 'https://github.com/atomstobits/opengen',
+      programmingLanguage: 'Markdown',
+      runtimePlatform: 'Model Context Protocol (MCP)',
+      license: 'https://www.apache.org/licenses/LICENSE-2.0',
+      isAccessibleForFree: true,
+      author: { '@id': 'https://opengen.dev/#organization' },
+      creator: { '@id': 'https://opengen.dev/#organization' },
+      publisher: { '@id': 'https://opengen.dev/#organization' },
+      keywords: [...rv.tools],
       offers: {
         '@type': 'Offer',
         price: '0',
@@ -197,7 +207,15 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
         availability: 'https://schema.org/InStock',
       },
     });
-    expect(JSON.stringify(detailJsonLd)).not.toMatch(/aggregateRating|ratingValue/);
+    for (const disallowedProp of [
+      'operatingSystem',
+      'applicationCategory',
+      'applicationSubCategory',
+      'featureList',
+    ]) {
+      expect(skillNode).not.toHaveProperty(disallowedProp);
+    }
+    expect(JSON.stringify(detailJsonLd)).not.toMatch(/aggregateRating|ratingValue|"review"/);
 
     const paths = sitemapPaths();
     expect(paths).toContain('/skills');

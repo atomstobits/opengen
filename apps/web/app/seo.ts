@@ -36,8 +36,10 @@ export const SITE_NAME = 'OpenGen';
 export const SITE_DESCRIPTION =
   'Find the cheapest API & MCP route for Seedance, GPT Image, MiniMax & Gemini. Compare BytePlus, Gemini, BFL, fal & Replicate — pay-as-you-go, no subscription.';
 
+const OPENGEN_GITHUB_REPO = 'https://github.com/atomstobits/opengen';
+
 const VERIFIED_ORG_SAME_AS = [
-  'https://github.com/atomstobits/opengen',
+  OPENGEN_GITHUB_REPO,
   'https://www.npmjs.com/package/@opengen-dev/cli',
 ] as const;
 
@@ -323,19 +325,20 @@ export function siteStructuredData(): JsonLdValue {
         alternateName: 'opengen.dev',
         url: canonicalUrl('/'),
         description: SITE_DESCRIPTION,
+        keywords: PRODUCT_KEYWORDS,
         publisher: { '@id': organizationId() },
         inLanguage: 'en',
       },
       {
-        '@type': 'SoftwareApplication',
+        '@type': 'WebAPI',
         '@id': `${canonicalUrl('/')}#software`,
         name: SITE_NAME,
         url: canonicalUrl('/'),
-        applicationCategory: 'DeveloperApplication',
-        operatingSystem: 'Any',
         description: 'Open-source catalog and gateway for image, video, and audio generation APIs.',
-        keywords: PRODUCT_KEYWORDS,
-        license: 'https://www.apache.org/licenses/LICENSE-2.0',
+        serviceType: 'AI media generation API and MCP gateway',
+        category: PRODUCT_KEYWORDS,
+        documentation: canonicalUrl('/docs'),
+        ...(webEdition.features.hostedLegal ? { termsOfService: canonicalUrl('/terms') } : {}),
         offers: {
           '@type': 'Offer',
           price: '0',
@@ -344,7 +347,7 @@ export function siteStructuredData(): JsonLdValue {
           description:
             'Free Apache-2.0 open-source software, public model catalog, and free API key; optional pay-as-you-go managed generation credits with no subscription.',
         },
-        publisher: { '@id': organizationId() },
+        provider: { '@id': organizationId() },
       },
     ],
   };
@@ -894,16 +897,22 @@ export function skillDetailStructuredData({
       { name: title, path: `/skills/${slug}` },
     ]),
     {
-      '@type': 'SoftwareApplication',
+      '@type': 'SoftwareSourceCode',
       '@id': skillId,
       name: `${title} MCP Skill`,
       description,
       url: pageUrl,
       sameAs: canonicalUrl(skillDocPath),
-      applicationCategory: 'DeveloperApplication',
-      applicationSubCategory: 'MCP agent workflow skill',
-      operatingSystem: 'Any MCP client (Claude, ChatGPT, Cursor, Claude Code, Codex)',
+      codeRepository: OPENGEN_GITHUB_REPO,
+      programmingLanguage: 'Markdown',
+      runtimePlatform: 'Model Context Protocol (MCP)',
       license: 'https://www.apache.org/licenses/LICENSE-2.0',
+      isAccessibleForFree: true,
+      ...(reviewedAt ? { dateModified: reviewedAt } : {}),
+      author: { '@id': organizationId() },
+      creator: { '@id': organizationId() },
+      publisher: { '@id': organizationId() },
+      keywords: [...tools],
       offers: {
         '@type': 'Offer',
         price: '0',
@@ -912,9 +921,6 @@ export function skillDetailStructuredData({
         description:
           'Free Apache-2.0 open-source MCP skill workflow; underlying model generation runs via BYOK or optional pay-as-you-go credits.',
       },
-      creator: { '@id': organizationId() },
-      publisher: { '@id': organizationId() },
-      featureList: [...tools],
     },
     {
       '@type': 'WebPage',
