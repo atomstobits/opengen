@@ -13,6 +13,14 @@
     border-color 0.15s ease;
 }
 
+.dropzone[data-interactive='true'] {
+  cursor: pointer;
+}
+
+.dropzone[data-interactive='true']:hover {
+  border-color: var(--control-line-hover);
+}
+
 .dropzone[data-drag-active='true'] {
   background: color-mix(in srgb, var(--accent) 14%, var(--raised));
   border-color: var(--accent);

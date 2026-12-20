@@ -239,6 +239,7 @@ export function ReferenceUpload({
   const [error, setError] = useState('');
   const [announcement, setAnnouncement] = useState('');
   const activeUpload = useRef<AbortController | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const attach = useRef(onAttach);
   attach.current = onAttach;
   const interactive = authenticated && !disabled;
@@ -303,12 +304,20 @@ export function ReferenceUpload({
       className={[
         controlStyles.intake,
         mediaStyles.dropzone,
-        !interactive || busy ? mediaStyles.dropzoneDisabled : '',
+        !interactive || busy ? mediaStyles.dropzoneDisabled : 'ph-no-deadclick',
         className ?? '',
       ]
         .filter(Boolean)
         .join(' ')}
       data-drag-active={dragActive ? 'true' : undefined}
+      data-interactive={interactive && !busy ? 'true' : undefined}
+      onClick={(event) => {
+        if (!interactive || busy) return;
+        if (typeof window !== 'undefined' && window.getSelection()?.toString()) return;
+        const target = event.target as HTMLElement | null;
+        if (target?.closest('label, input, button, a')) return;
+        fileInputRef.current?.click();
+      }}
       onPaste={(event) => {
         if (!interactive || busy) return;
         const files = event.clipboardData.files;
@@ -343,10 +352,12 @@ export function ReferenceUpload({
         void uploadFiles(files);
       }}
     >
-      <label className={`upload-picker ${!interactive || busy ? 'disabled' : ''}`}>
+      <label className={`upload-picker ${!interactive || busy ? 'disabled' : 'ph-no-deadclick'}`}>
         <span>{pickerLabel}</span>
         <input
+          ref={fileInputRef}
           type="file"
+          className="ph-no-deadclick"
           aria-label={`Upload ${label.toLowerCase()} ${media}`}
           aria-describedby={showHint ? helpId : undefined}
           accept={ACCEPT_BY_MEDIA_KIND[media]}

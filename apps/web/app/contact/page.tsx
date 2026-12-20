@@ -1,5 +1,5 @@
 import { webEdition } from '@opengen/web-edition';
-import { Footer, SiteHeader } from '../ui';
+import { CopyButton, Footer, SiteHeader } from '../ui';
 import { JsonLd, pageMetadata } from '../seo';
 import { buildStaticEntityPageJsonLd } from '../docs/docs-jsonld';
 import styles from '../about/company-page.module.css';
@@ -37,7 +37,7 @@ export default function ContactPage() {
         <nav className={styles.breadcrumb} aria-label="Breadcrumb">
           <a href="/">OpenGen</a>
           <span aria-hidden="true">/</span>
-          <span>Contact</span>
+          <span aria-current="page">Contact</span>
         </nav>
 
         <header className={styles.hero}>
@@ -62,9 +62,17 @@ export default function ContactPage() {
                 <article className={styles.card}>
                   <span className={styles.cardKicker}>DEVELOPER &amp; WORKSPACE SUPPORT</span>
                   <h3>Technical support &amp; billing</h3>
-                  <a className={styles.contactEmail} href="mailto:support@opengen.dev">
-                    support@opengen.dev
-                  </a>
+                  <div className={styles.contactEmailRow}>
+                    <a className={styles.contactEmail} href="mailto:support@opengen.dev">
+                      support@opengen.dev
+                    </a>
+                    <CopyButton
+                      text="support@opengen.dev"
+                      label="Copy"
+                      ariaLabel="Copy support@opengen.dev"
+                      manualCopyLabel="Support email address"
+                    />
+                  </div>
                   <p>
                     Use this address for hosted gateway issues, prepaid credit or settlement
                     inquiries, unresolved <code>submission-unknown</code> or terminal delivery
@@ -76,9 +84,17 @@ export default function ContactPage() {
                   <article className={styles.card}>
                     <span className={styles.cardKicker}>LEGAL &amp; PRIVACY</span>
                     <h3>Privacy, terms &amp; compliance</h3>
-                    <a className={styles.contactEmail} href="mailto:legal@opengen.dev">
-                      legal@opengen.dev
-                    </a>
+                    <div className={styles.contactEmailRow}>
+                      <a className={styles.contactEmail} href="mailto:legal@opengen.dev">
+                        legal@opengen.dev
+                      </a>
+                      <CopyButton
+                        text="legal@opengen.dev"
+                        label="Copy"
+                        ariaLabel="Copy legal@opengen.dev"
+                        manualCopyLabel="Legal email address"
+                      />
+                    </div>
                     <p>
                       Use this address for privacy rights requests, data processing addendum (DPA)
                       inquiries, subprocessor questions, or formal legal notices. Review our{' '}
@@ -99,6 +115,11 @@ export default function ContactPage() {
                       <a href="/feedback">private feedback form</a>. Reports remain private to your
                       workspace and installation operators.
                     </p>
+                    <div className={styles.cardAction}>
+                      <a className="button button-outline button-sm" href="/feedback">
+                        Open feedback form →
+                      </a>
+                    </div>
                   </article>
                 )}
               </>

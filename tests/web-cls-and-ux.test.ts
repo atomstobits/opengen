@@ -266,4 +266,77 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(formatUsdPrice(1)).toBe('$0.000001');
     expect(formatUsdPrice(-2_500)).toBe('-$0.0025');
   });
+
+  it('keeps /skills skill picker interactive, guards selection-safe copy, and wraps /skills in PublicSignupBoundary', () => {
+    const skillsLayout = readFileSync(join(webAppDir, 'skills', 'layout.tsx'), 'utf8');
+    const skillsTsx = readFileSync(join(webAppDir, 'skills', 'skills-playground.tsx'), 'utf8');
+    const skillsCss = readFileSync(
+      join(webAppDir, 'skills', 'skills-playground.module.css'),
+      'utf8',
+    );
+    expect(skillsLayout).toContain('PublicSignupBoundary');
+    expect(skillsTsx).toContain('href={`/skills/${activeSkill.slug}`}');
+    expect(skillsTsx).toContain('aria-haspopup="menu"');
+    expect(skillsTsx).toContain('window.getSelection()?.toString()');
+    expect(skillsCss).toMatch(/\.skillPicker\s*\{[^}]*cursor:\s*pointer;/s);
+    expect(skillsCss).toContain('.skillPickerMenu');
+  });
+
+  it('prevents native media dead clicks on PlaygroundVideo/ExampleMedia and fixes Playground dialog/lightbox/upload friction', () => {
+    const videoTsx = readFileSync(join(webAppDir, 'playground-video.tsx'), 'utf8');
+    const galleryMediaTsx = readFileSync(join(webAppDir, 'gallery-media.tsx'), 'utf8');
+    const galleryTsx = readFileSync(join(webAppDir, 'playground-gallery.tsx'), 'utf8');
+    const resultTsx = readFileSync(join(webAppDir, 'playground-result.tsx'), 'utf8');
+    const opsTsx = readFileSync(join(webAppDir, 'playground-operations.tsx'), 'utf8');
+    const controlsTsx = readFileSync(join(webAppDir, 'playground-controls.tsx'), 'utf8');
+    const uploadTsx = readFileSync(join(webAppDir, 'reference-upload.tsx'), 'utf8');
+
+    expect(videoTsx).toContain("className={interactive ? 'ph-no-deadclick' : undefined}");
+    expect(videoTsx).toContain("data-playing={playing ? 'true' : 'false'}");
+    expect(videoTsx).toContain('event.clientY - rect.top > rect.height - 52');
+    expect(videoTsx).toContain('pausedAtPointerDown.current = undefined;');
+
+    expect(galleryMediaTsx).toContain('className="ph-no-deadclick"');
+    expect(galleryMediaTsx).toContain("data-playing={playing ? 'true' : 'false'}");
+    expect(galleryMediaTsx).toContain('event.clientY - rect.top > rect.height - 52');
+    expect(galleryMediaTsx).toContain('[example.src, example.kind]');
+
+    expect(galleryTsx).toContain('pointerDownOutside.current');
+    expect(galleryTsx).toContain('isOutsideDialog(event.clientX, event.clientY)');
+    expect(resultTsx).toContain('aria-label="Open generated image full screen"');
+    expect(resultTsx).toContain(
+      'onOpenLightbox={canLightbox ? () => setLightboxOpen(true) : undefined}',
+    );
+    expect(opsTsx).toContain("className={op === value ? 'ph-no-deadclick' : undefined}");
+    expect(controlsTsx).toContain('`${styles.rangeSlider} ph-no-deadclick`');
+    expect(uploadTsx).toContain('fileInputRef.current?.click()');
+  });
+
+  it('guides users to confirm before closing CreatedKeyDialog and adds copy/CTA ergonomics on /contact', () => {
+    const dialogTsx = readFileSync(join(webAppDir, 'dashboard', 'created-key-dialog.tsx'), 'utf8');
+    const focusTs = readFileSync(join(webAppDir, 'dashboard', 'dialog-focus.ts'), 'utf8');
+    const contactTsx = readFileSync(join(webAppDir, 'contact', 'page.tsx'), 'utf8');
+    const pageTsx = readFileSync(join(webAppDir, 'page.tsx'), 'utf8');
+
+    expect(focusTs).toContain('onBlockedCloseRef.current?.()');
+    expect(dialogTsx).toContain('canClose: confirmed');
+    expect(dialogTsx).toContain('onClose: onConfirmSaved');
+    expect(dialogTsx).toContain('onBlockedClose: handleBlockedDismiss');
+    expect(dialogTsx).toContain('confirmCheckboxRef.current?.focus()');
+    expect(dialogTsx).toContain('data-attention={dismissAttempted && !confirmed');
+    expect(dialogTsx).toContain('role="alert"');
+
+    expect(contactTsx).toContain('ariaLabel="Copy support@opengen.dev"');
+    expect(contactTsx).toContain('manualCopyLabel="Support email address"');
+    expect(contactTsx).toContain('ariaLabel="Copy legal@opengen.dev"');
+    expect(contactTsx).toContain('manualCopyLabel="Legal email address"');
+    expect(contactTsx).toContain('aria-current="page"');
+    expect(contactTsx).toContain('Open feedback form');
+
+    const uiTsx = readFileSync(join(webAppDir, 'ui.tsx'), 'utf8');
+    expect(uiTsx).toContain("props.target && props.target !== '_self'");
+
+    expect(pageTsx).toContain('preload(');
+    expect(pageTsx).toContain("fetchPriority: 'high'");
+  });
 });

@@ -113,7 +113,8 @@ export function AppLink({ href, onClick, ...props }: ComponentProps<typeof Link>
           event.ctrlKey ||
           event.shiftKey ||
           event.altKey ||
-          event.button !== 0
+          event.button !== 0 ||
+          (props.target && props.target !== '_self')
         )
           return;
         if (hashIndex !== -1) {
@@ -133,6 +134,10 @@ export function AppLink({ href, onClick, ...props }: ComponentProps<typeof Link>
           if (window.location.hash) {
             event.preventDefault();
             window.history.pushState(null, '', target);
+          } else if (!window.location.search && window.scrollY > 0) {
+            event.preventDefault();
+            const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+            window.scrollTo({ top: 0, behavior: reducedMotion ? 'instant' : 'smooth' });
           }
           window.dispatchEvent(new HashChangeEvent('hashchange'));
         }
@@ -268,6 +273,7 @@ export function Icon({
 export function CopyButton({
   text,
   label = 'Copy',
+  ariaLabel,
   className,
   onCopied,
   onCopyStart,
@@ -279,6 +285,7 @@ export function CopyButton({
 }: {
   text: string;
   label?: string;
+  ariaLabel?: string;
   className?: string;
   onCopied?: () => void;
   onCopyStart?: () => void;
@@ -309,9 +316,12 @@ export function CopyButton({
       <button
         type="button"
         className={className ? `copy-button ${className}` : 'copy-button'}
+        aria-label={
+          ariaLabel ? (isCopied ? copiedLabel : failed ? 'Select text' : ariaLabel) : undefined
+        }
         onClick={copy}
         disabled={disabled}
-        title={failed ? 'Select and copy the text manually' : label}
+        title={failed ? 'Select and copy the text manually' : (ariaLabel ?? label)}
       >
         {prefix}
         <Icon name={isCopied ? 'check' : 'copy'} size={15} />

@@ -46,18 +46,22 @@ export function useDialogFocus({
   dialogRef,
   onClose,
   canClose = true,
+  onBlockedClose,
   fallbackFocusRef,
 }: {
   open: boolean;
   dialogRef: RefObject<HTMLElement | null>;
   onClose: () => void;
   canClose?: boolean;
+  onBlockedClose?: () => void;
   fallbackFocusRef?: RefObject<HTMLElement | null>;
 }) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const canCloseRef = useRef(canClose);
   canCloseRef.current = canClose;
+  const onBlockedCloseRef = useRef(onBlockedClose);
+  onBlockedCloseRef.current = onBlockedClose;
   const fallbackRef = useRef(fallbackFocusRef);
   fallbackRef.current = fallbackFocusRef;
 
@@ -108,6 +112,7 @@ export function useDialogFocus({
       if (event.key === 'Escape') {
         event.preventDefault();
         if (canCloseRef.current) onCloseRef.current();
+        else onBlockedCloseRef.current?.();
         return;
       }
 
