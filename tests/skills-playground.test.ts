@@ -738,11 +738,20 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
     expect(playing3).toBe(false);
     ctrl3.dispose();
 
-    // Case 4: Rejected replica `play()` pauses original and reports comparison playback error.
+    // Case 4: Delayed replica `play()` rejection AFTER async queued `play` events still pauses original and reports error.
     const okOrig = new MockVideo(8.0);
     const brokenReplica = new MockVideo(8.0);
+    let rejectReplicaPlay!: (err: Error) => void;
+    okOrig.play = () => {
+      okOrig.paused = false;
+      okOrig.ended = false;
+      queueMicrotask(() => okOrig.emit('play'));
+      return Promise.resolve();
+    };
     brokenReplica.play = () =>
-      Promise.reject(Object.assign(new Error('Unsupported'), { name: 'NotSupportedError' }));
+      new Promise<void>((_resolve, reject) => {
+        rejectReplicaPlay = reject;
+      });
     let playing4 = false;
     let playbackErr: string | null = null;
     const ctrl4 = attachSyncedVideoPair(okOrig, brokenReplica, {
@@ -757,11 +766,38 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
       },
     });
     ctrl4.start();
+    // Deliver okOrig's queued `play` event BEFORE brokenReplica rejects.
+    await Promise.resolve();
+    expect(okOrig.paused).toBe(false);
+    rejectReplicaPlay(Object.assign(new Error('Unsupported'), { name: 'NotSupportedError' }));
     await Promise.resolve();
     await Promise.resolve();
     expect(okOrig.paused).toBe(true);
     expect(playing4).toBe(false);
     expect(playbackErr).toContain('Unable to play both comparison videos');
     ctrl4.dispose();
+
+    // Case 5: Scrubbing past shorter clip preserves the shared target even when both clips fire async seeking/seeked events.
+    const longClip = new MockVideo(10.0);
+    const shortClip = new MockVideo(5.0);
+    const ctrl5 = attachSyncedVideoPair(longClip, shortClip, {
+      fallbackDuration: 10.0,
+      onPlayingChange: () => {},
+      onTimeChange: () => {},
+      onDurationChange: () => {},
+    });
+    ctrl5.seek(8.0);
+    // Simulate browser-queued async seeking/seeked events completing on longClip first, then shortClip.
+    longClip.seeking = true;
+    longClip.emit('seeking');
+    longClip.seeking = false;
+    longClip.emit('seeked');
+    shortClip.seeking = true;
+    shortClip.emit('seeking');
+    shortClip.seeking = false;
+    shortClip.emit('seeked');
+    expect(longClip.currentTime).toBe(8.0);
+    expect(shortClip.currentTime).toBe(5.0);
+    ctrl5.dispose();
   });
 });

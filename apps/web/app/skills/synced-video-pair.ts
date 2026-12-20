@@ -83,6 +83,10 @@ export function attachSyncedVideoPair(
   let desiredPlaying = false;
   let disposed = false;
   let playAttemptToken = 0;
+  const expectedSeekTarget: Record<'left' | 'right', number | null> = {
+    left: null,
+    right: null,
+  };
 
   const withGuard = (fn: () => void) => {
     if (syncing) return;
@@ -92,6 +96,13 @@ export function attachSyncedVideoPair(
     } finally {
       syncing = false;
     }
+  };
+
+  const setVideoTime = (video: SyncedVideoLike, side: 'left' | 'right', seconds: number) => {
+    const clamped = clampToDuration(video, seconds);
+    if (Math.abs(video.currentTime - clamped) <= 0.001) return;
+    expectedSeekTarget[side] = clamped;
+    video.currentTime = clamped;
   };
 
   const failComparisonPlayback = (token: number, err: unknown) => {
@@ -138,8 +149,8 @@ export function attachSyncedVideoPair(
     callbacks.onPlayingChange(true);
     withGuard(() => {
       if (resetFromEnd) {
-        left.currentTime = 0;
-        right.currentTime = 0;
+        setVideoTime(left, 'left', 0);
+        setVideoTime(right, 'right', 0);
         callbacks.onTimeChange(0);
         attemptPlay(left, token);
         attemptPlay(right, token);
@@ -149,8 +160,9 @@ export function attachSyncedVideoPair(
       const targetTime = currentSharedTime();
       const leftTarget = clampToDuration(left, targetTime);
       const rightTarget = clampToDuration(right, targetTime);
-      if (Math.abs(left.currentTime - leftTarget) > 0.15) left.currentTime = leftTarget;
-      if (Math.abs(right.currentTime - rightTarget) > 0.15) right.currentTime = rightTarget;
+      if (Math.abs(left.currentTime - leftTarget) > 0.15) setVideoTime(left, 'left', leftTarget);
+      if (Math.abs(right.currentTime - rightTarget) > 0.15)
+        setVideoTime(right, 'right', rightTarget);
 
       if (!isAtEnd(left, leftTarget) && left.paused) attemptPlay(left, token);
       if (!isAtEnd(right, rightTarget) && right.paused) attemptPlay(right, token);
@@ -182,8 +194,8 @@ export function attachSyncedVideoPair(
     callbacks.onPlaybackError?.(null);
     callbacks.onPlayingChange(true);
     withGuard(() => {
-      left.currentTime = 0;
-      right.currentTime = 0;
+      setVideoTime(left, 'left', 0);
+      setVideoTime(right, 'right', 0);
       callbacks.onTimeChange(0);
       attemptPlay(left, token);
       attemptPlay(right, token);
@@ -196,8 +208,9 @@ export function attachSyncedVideoPair(
     withGuard(() => {
       const leftTarget = clampToDuration(left, safeTime);
       const rightTarget = clampToDuration(right, safeTime);
-      left.currentTime = leftTarget;
-      right.currentTime = rightTarget;
+      pendingSeekSource = null;
+      setVideoTime(left, 'left', leftTarget);
+      setVideoTime(right, 'right', rightTarget);
       if (desiredPlaying) {
         const leftAtEnd = isAtEnd(left, leftTarget);
         const rightAtEnd = isAtEnd(right, rightTarget);
@@ -208,7 +221,7 @@ export function attachSyncedVideoPair(
           if (!left.paused) left.pause();
           if (!right.paused) right.pause();
         } else {
-          const token = ++playAttemptToken;
+          const token = playAttemptToken;
           if (leftAtEnd) {
             if (!left.paused) left.pause();
           } else if (left.paused) {
@@ -224,23 +237,26 @@ export function attachSyncedVideoPair(
     });
   };
 
-  const syncPlay = (source: SyncedVideoLike, target: SyncedVideoLike) => () => {
-    // Guard against stale queued `play` tasks delivered after an intervening Pause.
-    if (syncing || source.paused) return;
-    const token = ++playAttemptToken;
-    desiredPlaying = true;
-    callbacks.onPlaybackError?.(null);
-    callbacks.onPlayingChange(true);
-    withGuard(() => {
-      const desired = clampToDuration(target, source.currentTime);
-      if (Math.abs(desired - target.currentTime) > 0.2) {
-        target.currentTime = desired;
-      }
-      if (!isAtEnd(target, desired) && target.paused) {
-        attemptPlay(target, token);
-      }
-    });
-  };
+  const syncPlay =
+    (source: SyncedVideoLike, target: SyncedVideoLike, targetSide: 'left' | 'right') => () => {
+      // Guard against stale queued `play` tasks delivered after an intervening Pause.
+      if (syncing || source.paused) return;
+      // Preserve the active attempt token when playback was already requested so pending
+      // rejections from start()/replay() on the peer video stay valid across queued `play` events.
+      const token = desiredPlaying ? playAttemptToken : ++playAttemptToken;
+      desiredPlaying = true;
+      callbacks.onPlaybackError?.(null);
+      callbacks.onPlayingChange(true);
+      withGuard(() => {
+        const desired = clampToDuration(target, source.currentTime);
+        if (Math.abs(desired - target.currentTime) > 0.2) {
+          setVideoTime(target, targetSide, desired);
+        }
+        if (!isAtEnd(target, desired) && target.paused) {
+          attemptPlay(target, token);
+        }
+      });
+    };
 
   const syncPause = (source: SyncedVideoLike, target: SyncedVideoLike) => () => {
     // Browsers emit `pause` right before `ended` on natural completion; never stop the longer clip.
@@ -254,23 +270,42 @@ export function attachSyncedVideoPair(
   };
 
   const markSeeking = (side: 'left' | 'right') => () => {
-    if (syncing) return;
+    if (syncing || expectedSeekTarget[side] !== null) return;
     if (pendingSeekSource === null || pendingSeekSource === side) {
       pendingSeekSource = side;
     }
   };
 
   const syncSeek =
-    (source: SyncedVideoLike, target: SyncedVideoLike, side: 'left' | 'right') => () => {
+    (
+      source: SyncedVideoLike,
+      target: SyncedVideoLike,
+      side: 'left' | 'right',
+      targetSide: 'left' | 'right',
+    ) =>
+    () => {
+      const expected = expectedSeekTarget[side];
+      if (expected !== null && Math.abs(source.currentTime - expected) <= 0.15) {
+        expectedSeekTarget[side] = null;
+        if (pendingSeekSource === side) pendingSeekSource = null;
+        return;
+      }
+      expectedSeekTarget[side] = null;
+
       if (pendingSeekSource !== null && pendingSeekSource !== side) {
         if (!target.seeking) pendingSeekSource = null;
+        return;
+      }
+      // Never pull a longer clip backward when the shorter clip sits at its clamped end.
+      if (isAtEnd(source) && target.currentTime > source.currentTime) {
+        pendingSeekSource = null;
         return;
       }
       const desired = clampToDuration(target, source.currentTime);
       if (Math.abs(desired - target.currentTime) > 0.1) {
         pendingSeekSource = side;
         withGuard(() => {
-          target.currentTime = desired;
+          setVideoTime(target, targetSide, desired);
         });
         if (!target.seeking) pendingSeekSource = null;
       } else {
@@ -283,6 +318,8 @@ export function attachSyncedVideoPair(
     if (
       syncing ||
       pendingSeekSource !== null ||
+      expectedSeekTarget.left !== null ||
+      expectedSeekTarget.right !== null ||
       left.seeking ||
       right.seeking ||
       left.paused ||
@@ -299,7 +336,7 @@ export function attachSyncedVideoPair(
     if (Math.abs(left.currentTime - right.currentTime) > 0.22) {
       pendingSeekSource = 'left';
       withGuard(() => {
-        right.currentTime = clampToDuration(right, left.currentTime);
+        setVideoTime(right, 'right', left.currentTime);
       });
       if (!right.seeking) pendingSeekSource = null;
     }
@@ -319,8 +356,8 @@ export function attachSyncedVideoPair(
     }
     const token = ++playAttemptToken;
     withGuard(() => {
-      left.currentTime = 0;
-      right.currentTime = 0;
+      setVideoTime(left, 'left', 0);
+      setVideoTime(right, 'right', 0);
       callbacks.onTimeChange(0);
       callbacks.onPlayingChange(true);
       attemptPlay(left, token);
@@ -328,14 +365,14 @@ export function attachSyncedVideoPair(
     });
   };
 
-  const onLeftPlay = syncPlay(left, right);
-  const onRightPlay = syncPlay(right, left);
+  const onLeftPlay = syncPlay(left, right, 'right');
+  const onRightPlay = syncPlay(right, left, 'left');
   const onLeftPause = syncPause(left, right);
   const onRightPause = syncPause(right, left);
   const onLeftSeeking = markSeeking('left');
   const onRightSeeking = markSeeking('right');
-  const onLeftSeeked = syncSeek(left, right, 'left');
-  const onRightSeeked = syncSeek(right, left, 'right');
+  const onLeftSeeked = syncSeek(left, right, 'left', 'right');
+  const onRightSeeked = syncSeek(right, left, 'right', 'left');
   const onLeftEnded = onVideoEnded(left, right);
   const onRightEnded = onVideoEnded(right, left);
 
