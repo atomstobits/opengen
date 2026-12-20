@@ -55,6 +55,7 @@ import {
 } from './docs/clients/clients';
 import { webEdition } from '@opengen/web-edition';
 import type { SkillShowcaseExample } from './edition-contract';
+import { parsePublishedInstantMs, sortByPublishedAtDesc } from './skills/skill-examples-sort';
 import {
   curatedExamplesForSeries,
   exampleSlug,
@@ -2025,7 +2026,7 @@ function formatSkillExampleMarkdownSection(
   heading: string,
 ): string {
   if (examples.length === 0) return '';
-  const sorted = [...examples].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
+  const sorted = sortByPublishedAtDesc(examples);
   const safeHref = (raw: string): string | null => {
     const trimmed = raw.trim();
     if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
@@ -2094,20 +2095,9 @@ ${briefs}
 function latestSkillDate(baseDate: string, examples: readonly SkillShowcaseExample[]): string {
   let latest = baseDate;
   for (const ex of examples) {
-    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(ex.publishedAt.trim());
-    if (!match) continue;
-    const year = Number(match[1]);
-    const month = Number(match[2]);
-    const day = Number(match[3]);
-    const check = new Date(Date.UTC(year, month - 1, day));
-    if (
-      check.getUTCFullYear() !== year ||
-      check.getUTCMonth() !== month - 1 ||
-      check.getUTCDate() !== day
-    ) {
-      continue;
-    }
-    const iso = `${match[1]}-${match[2]}-${match[3]}`;
+    const ms = parsePublishedInstantMs(ex.publishedAt);
+    if (ms === null) continue;
+    const iso = new Date(ms).toISOString().slice(0, 10);
     if (iso > latest) latest = iso;
   }
   return latest;

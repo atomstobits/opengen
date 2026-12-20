@@ -21,6 +21,7 @@ import {
 import { DOC_PAGES } from '@media-router/docs';
 import { webEdition } from '@opengen/web-edition';
 import type { SkillShowcaseExample } from './edition-contract';
+import { sortByPublishedAtDesc } from './skills/skill-examples-sort';
 import { AGENT_EVIDENCE_DATE, AGENT_REVIEW_DATE, agentClients } from './docs/clients/clients';
 import { exampleSlug, getCuratedExamplesSync, type GalleryExample } from './example-library';
 import { canonicalUrl, siteOrigin } from './origin';
@@ -969,13 +970,13 @@ export function skillExampleVideoStructuredData(
     requireImagePath: true,
   });
   const uploadDate = normalizeIsoUploadDate(example.publishedAt);
-  if (!name || !contentUrl || !thumbnailUrl || !uploadDate) return null;
-
-  const encodingFormat = inferMediaEncodingFormat(example.media.replicaVideoUrl);
   const duration = formatIsoVideoDuration(example.source.durationSeconds);
   const isBasedOn = resolveValidPublicMediaUrl(example.source.postUrl, {
     requireHttpsUnlessSameOrigin: true,
   });
+  if (!name || !contentUrl || !thumbnailUrl || !uploadDate || !duration || !isBasedOn) return null;
+
+  const encodingFormat = inferMediaEncodingFormat(example.media.replicaVideoUrl);
   const description = truncateText(
     example.summary.trim() ||
       example.workflow.brief.trim() ||
@@ -992,10 +993,10 @@ export function skillExampleVideoStructuredData(
     contentUrl,
     thumbnailUrl,
     uploadDate,
-    ...(duration ? { duration } : {}),
+    duration,
     ...(encodingFormat ? { encodingFormat } : {}),
     publisher: { '@id': organizationId() },
-    ...(isBasedOn ? { isBasedOn } : {}),
+    isBasedOn,
   };
 }
 
@@ -1015,7 +1016,7 @@ export function skillsHubStructuredData({
   examples?: readonly SkillShowcaseExample[];
 }): JsonLdValue {
   const pageUrl = canonicalUrl('/skills');
-  const sortedExamples = [...examples].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
+  const sortedExamples = sortByPublishedAtDesc(examples);
   const videoNodes = sortedExamples.flatMap((example) => {
     const node = skillExampleVideoStructuredData(example, pageUrl);
     return node ? [node] : [];
@@ -1106,7 +1107,7 @@ export function skillDetailStructuredData({
 }): JsonLdValue {
   const pageUrl = canonicalUrl(`/skills/${slug}`);
   const skillId = `${pageUrl}#skill`;
-  const sortedExamples = [...examples].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
+  const sortedExamples = sortByPublishedAtDesc(examples);
   const videoNodes = sortedExamples.flatMap((example) => {
     const node = skillExampleVideoStructuredData(example, pageUrl);
     return node ? [node] : [];

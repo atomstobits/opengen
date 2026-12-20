@@ -22,6 +22,11 @@ import {
   skillExampleVideoStructuredData,
   skillsHubStructuredData,
 } from '../apps/web/app/seo';
+import { sortByPublishedAtDesc } from '../apps/web/app/skills/skill-examples-sort';
+import {
+  attachSyncedVideoPair,
+  type SyncedVideoLike,
+} from '../apps/web/app/skills/synced-video-pair';
 import {
   DEFAULT_REVERSE_VIDEO_BRIEF,
   REVERSE_VIDEO_FAQS,
@@ -382,7 +387,7 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
       },
     ];
 
-    // Fail-closed VideoObject guard rejects invalid uploadDate or non-image thumbnail.
+    // Fail-closed VideoObject guard rejects invalid uploadDate, non-image thumbnail, missing duration, or invalid postUrl.
     expect(
       skillExampleVideoStructuredData(
         { ...sampleExamples[0]!, publishedAt: '2026-02-31' },
@@ -401,6 +406,31 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
         'https://opengen.dev/skills/reverse-video',
       ),
     ).toBeNull();
+    expect(
+      skillExampleVideoStructuredData(
+        {
+          ...sampleExamples[0]!,
+          source: { ...sampleExamples[0]!.source, durationSeconds: 0 },
+        },
+        'https://opengen.dev/skills/reverse-video',
+      ),
+    ).toBeNull();
+    expect(
+      skillExampleVideoStructuredData(
+        {
+          ...sampleExamples[0]!,
+          source: { ...sampleExamples[0]!.source, postUrl: '' },
+        },
+        'https://opengen.dev/skills/reverse-video',
+      ),
+    ).toBeNull();
+
+    // Instant-based timestamp sorting normalizes differing timezone offsets cleanly.
+    const offsetSorted = sortByPublishedAtDesc([
+      { id: 'plus-two-older', publishedAt: '2026-12-21T00:30:00+02:00' }, // 2026-12-20T22:30:00Z
+      { id: 'utc-newer', publishedAt: '2026-12-20T23:00:00Z' }, // 2026-12-20T23:00:00Z (30m newer)
+    ]);
+    expect(offsetSorted.map((x) => x.id)).toEqual(['utc-newer', 'plus-two-older']);
 
     const rv = findPublishedMcpSkill('reverse-video')!;
     const detailJsonLd = skillDetailStructuredData({
@@ -523,10 +553,215 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
     expect(html).toContain('Original social post vs. OpenGen Reverse Video');
     expect(html).toContain('Neo-Tokyo Coffee Remix');
     expect(html).toContain('Baroque Perfume Replica');
-    expect(html).toContain('https://www.tiktok.com/@thenitrobar/video/7051783344266300718');
+    expect(html).toContain('@thenitrobar');
     expect(html).toContain(
       'https://media.opengen.dev/skills/reverse-video/v1/newer/replica-poster.webp',
     );
-    expect(html).toContain('Use this brief in composer');
+    expect(html).toContain('Use brief');
+    expect(html).toContain('Autoplay');
+    expect(html).toContain('data-testid="reverse-video-examples-reel"');
+  });
+
+  it('keeps both comparison videos synced across unequal durations when either replica or original finishes first', async () => {
+    class MockVideo implements SyncedVideoLike {
+      currentTime = 0;
+      duration: number;
+      paused = true;
+      seeking = false;
+      ended = false;
+      playCalls = 0;
+      pauseCalls = 0;
+      private listeners = new Map<string, Set<() => void>>();
+
+      constructor(duration: number) {
+        this.duration = duration;
+      }
+
+      play() {
+        this.playCalls += 1;
+        this.paused = false;
+        this.ended = false;
+        this.emit('play');
+        return Promise.resolve();
+      }
+
+      pause() {
+        this.pauseCalls += 1;
+        this.paused = true;
+        this.emit('pause');
+      }
+
+      finishNaturally() {
+        this.currentTime = this.duration;
+        this.paused = true;
+        this.ended = true;
+        // Mirrors HTML5 media spec: browser fires pause (with ended=true) right before ended.
+        this.emit('pause');
+        this.emit('ended');
+      }
+
+      emit(type: string) {
+        for (const fn of this.listeners.get(type) ?? []) fn();
+      }
+
+      addEventListener(type: string, listener: () => void) {
+        if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+        this.listeners.get(type)!.add(listener);
+      }
+
+      removeEventListener(type: string, listener: () => void) {
+        this.listeners.get(type)?.delete(listener);
+      }
+    }
+
+    // Case 1: Shorter replica (6.38s) vs longer original (6.50s).
+    const orig = new MockVideo(6.5);
+    const replica = new MockVideo(6.38);
+    let playing = false;
+    let time = 0;
+    let sharedDur = 0;
+    const ctrl = attachSyncedVideoPair(orig, replica, {
+      fallbackDuration: 6.38,
+      onPlayingChange: (next) => {
+        playing = next;
+      },
+      onTimeChange: (next) => {
+        time = next;
+      },
+      onDurationChange: (next) => {
+        sharedDur = next;
+      },
+    });
+
+    orig.emit('loadedmetadata');
+    replica.emit('loadedmetadata');
+    expect(sharedDur).toBe(6.5);
+
+    ctrl.start();
+    await Promise.resolve();
+    expect(playing).toBe(true);
+    expect(orig.paused).toBe(false);
+    expect(replica.paused).toBe(false);
+
+    // Shorter replica reaches end first: original must continue uninterrupted!
+    orig.currentTime = 6.38;
+    replica.finishNaturally();
+    await Promise.resolve();
+    expect(orig.paused).toBe(false);
+    expect(orig.ended).toBe(false);
+    expect(playing).toBe(true);
+
+    // Original plays final segment and finishes -> both loop back to 0 and play again.
+    orig.currentTime = 6.45;
+    orig.emit('timeupdate');
+    expect(time).toBe(6.45);
+    orig.finishNaturally();
+    await Promise.resolve();
+    expect(orig.currentTime).toBe(0);
+    expect(replica.currentTime).toBe(0);
+    expect(orig.paused).toBe(false);
+    expect(replica.paused).toBe(false);
+    expect(playing).toBe(true);
+    expect(time).toBe(0);
+
+    // Scrubbing past shorter replica clamps replica to 6.38 while original continues playing.
+    ctrl.seek(6.42);
+    await Promise.resolve();
+    expect(orig.currentTime).toBe(6.42);
+    expect(replica.currentTime).toBe(6.38);
+    expect(orig.paused).toBe(false);
+    expect(replica.paused).toBe(true);
+
+    // Manual pause (ended=false) pauses both immediately.
+    orig.pause();
+    await Promise.resolve();
+    expect(orig.paused).toBe(true);
+    expect(replica.paused).toBe(true);
+    expect(playing).toBe(false);
+    ctrl.dispose();
+
+    // Case 2: Shorter original (5.0s) vs longer replica (6.0s).
+    const shortOrig = new MockVideo(5.0);
+    const longReplica = new MockVideo(6.0);
+    let playing2 = false;
+    let time2 = 0;
+    const ctrl2 = attachSyncedVideoPair(shortOrig, longReplica, {
+      fallbackDuration: 5.0,
+      onPlayingChange: (next) => {
+        playing2 = next;
+      },
+      onTimeChange: (next) => {
+        time2 = next;
+      },
+      onDurationChange: () => {},
+    });
+
+    ctrl2.start();
+    await Promise.resolve();
+    longReplica.currentTime = 5.0;
+    shortOrig.finishNaturally();
+    await Promise.resolve();
+    expect(longReplica.paused).toBe(false);
+    expect(playing2).toBe(true);
+
+    longReplica.currentTime = 5.7;
+    longReplica.emit('timeupdate');
+    expect(time2).toBe(5.7);
+
+    longReplica.finishNaturally();
+    await Promise.resolve();
+    expect(shortOrig.currentTime).toBe(0);
+    expect(longReplica.currentTime).toBe(0);
+    expect(shortOrig.paused).toBe(false);
+    expect(longReplica.paused).toBe(false);
+    expect(playing2).toBe(true);
+    ctrl2.dispose();
+
+    // Case 3: Stale queued `play` task after Pause must not restart the peer video.
+    const staleLeft = new MockVideo(8.0);
+    const staleRight = new MockVideo(8.0);
+    let playing3 = false;
+    const ctrl3 = attachSyncedVideoPair(staleLeft, staleRight, {
+      fallbackDuration: 8.0,
+      onPlayingChange: (next) => {
+        playing3 = next;
+      },
+      onTimeChange: () => {},
+      onDurationChange: () => {},
+    });
+    ctrl3.pause();
+    await Promise.resolve();
+    // Simulate a stale queued `play` event arriving while staleLeft is already paused.
+    staleLeft.emit('play');
+    await Promise.resolve();
+    expect(staleRight.paused).toBe(true);
+    expect(playing3).toBe(false);
+    ctrl3.dispose();
+
+    // Case 4: Rejected replica `play()` pauses original and reports comparison playback error.
+    const okOrig = new MockVideo(8.0);
+    const brokenReplica = new MockVideo(8.0);
+    brokenReplica.play = () =>
+      Promise.reject(Object.assign(new Error('Unsupported'), { name: 'NotSupportedError' }));
+    let playing4 = false;
+    let playbackErr: string | null = null;
+    const ctrl4 = attachSyncedVideoPair(okOrig, brokenReplica, {
+      fallbackDuration: 8.0,
+      onPlayingChange: (next) => {
+        playing4 = next;
+      },
+      onTimeChange: () => {},
+      onDurationChange: () => {},
+      onPlaybackError: (msg) => {
+        playbackErr = msg;
+      },
+    });
+    ctrl4.start();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(okOrig.paused).toBe(true);
+    expect(playing4).toBe(false);
+    expect(playbackErr).toContain('Unable to play both comparison videos');
+    ctrl4.dispose();
   });
 });
