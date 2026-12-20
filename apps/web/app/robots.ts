@@ -16,6 +16,7 @@ export default function robots(): MetadataRoute.Robots {
           allow: '/',
           disallow: [
             '/api/',
+            '/cdn-cgi/',
             '/dashboard/',
             '/operator/',
             '/settings/',
@@ -23,6 +24,7 @@ export default function robots(): MetadataRoute.Robots {
             '/oauth/',
             '/media/',
             '/v1/generations',
+            '/v1/keys',
             '/v1/assets',
             '/v1/balance',
             '/v1/analytics',

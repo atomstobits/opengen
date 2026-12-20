@@ -1,4 +1,4 @@
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
@@ -936,10 +936,148 @@ describe('/llms.txt and homepage JSON-LD enhancements', () => {
     );
     expect(String(software.keywords)).toContain('AI media generation API');
     expect(String(software.keywords)).toContain('MCP server');
+    expect(software.operatingSystem).toBe('Any');
+    expect(software.offers).toMatchObject({
+      '@type': 'Offer',
+      price: '0',
+      priceCurrency: 'USD',
+      availability: 'https://schema.org/InStock',
+    });
     expect(String(home.keywords)).toContain('image and video generation API');
 
     const serialized = JSON.stringify({ site, home });
-    expect(serialized).not.toMatch(/streetAddress|postalCode|telephone/i);
+    expect(serialized).not.toMatch(
+      /streetAddress|postalCode|telephone|aggregateRating|ratingValue/i,
+    );
+  });
+
+  it('appends Vary: Accept on negotiated HTML routes via apps/web/vercel.json without overwriting Next.js RSC Vary headers', () => {
+    const vercelConfig = JSON.parse(
+      readFileSync(resolve(process.cwd(), 'apps/web/vercel.json'), 'utf8'),
+    ) as {
+      routes: Array<{
+        src: string;
+        continue?: boolean;
+        missing?: Array<{ type: string; key: string; value?: string }>;
+        transforms?: Array<{
+          type: string;
+          op: string;
+          target: { key: string };
+          args?: string;
+        }>;
+      }>;
+    };
+
+    expect(Array.isArray(vercelConfig.routes)).toBe(true);
+    expect(vercelConfig.routes.length).toBeGreaterThan(0);
+
+    const matchers = vercelConfig.routes.map((route) => {
+      expect(route.continue).toBe(true);
+      expect(route.transforms).toEqual([
+        {
+          type: 'response.headers',
+          op: 'append',
+          target: { key: 'Vary' },
+          args: 'Accept',
+        },
+      ]);
+      const acceptMissing = route.missing?.find(
+        (rule) => rule.type === 'header' && rule.key.toLowerCase() === 'accept',
+      );
+      expect(acceptMissing?.value).toBeTruthy();
+      return {
+        pathRe: new RegExp(route.src),
+        missingAcceptRe: new RegExp(acceptMissing!.value!),
+      };
+    });
+
+    const matchesHtmlVaryTransform = (pathname: string, acceptHeader?: string): boolean =>
+      matchers.some(
+        ({ pathRe, missingAcceptRe }) =>
+          pathRe.test(pathname) && !(acceptHeader && missingAcceptRe.test(acceptHeader)),
+      );
+
+    const negotiatedHtmlPaths = [
+      '/',
+      '/models',
+      '/providers',
+      '/pricing',
+      '/terms',
+      '/privacy',
+      '/refunds',
+      '/data-processing',
+      '/subprocessors',
+      '/docs',
+      '/docs/api',
+      '/docs/clients',
+      '/docs/mcp',
+      '/skills',
+      '/skills/reverse-video',
+      '/about',
+      '/contact',
+      ...DOC_PAGES.map((page) => page.frontmatter.path),
+      ...agentClients.map((client) => `/docs/clients/${client.slug}`),
+      ...modelProviders.map((provider) => `/${provider.id}`),
+      ...modelSeries.map((series) => `/${series.id}`),
+      ...previewModelSeries.map((series) => `/${series.id}`),
+    ];
+
+    for (const pathname of negotiatedHtmlPaths) {
+      expect(
+        matchesHtmlVaryTransform(pathname),
+        `expected Vary: Accept transform on ${pathname}`,
+      ).toBe(true);
+      expect(
+        matchesHtmlVaryTransform(pathname, 'text/html,application/xhtml+xml,*/*;q=0.8'),
+        `expected Vary: Accept transform on browser HTML request for ${pathname}`,
+      ).toBe(true);
+      expect(
+        matchesHtmlVaryTransform(pathname, 'text/html, text/markdown;q=0.5'),
+        `expected Vary: Accept transform when text/html outranks text/markdown for ${pathname}`,
+      ).toBe(true);
+      expect(
+        matchesHtmlVaryTransform(pathname, 'text/markdown'),
+        `expected Markdown response to avoid duplicate Vary append on ${pathname}`,
+      ).toBe(false);
+    }
+
+    const nonNegotiatedOrExcludedPaths = [
+      '/v1/models',
+      '/api/session',
+      '/mcp',
+      '/mcp/readonly',
+      '/oauth/authorize',
+      '/auth/login',
+      '/media/v1.abc.png',
+      '/_next/static/chunks/main.js',
+      '/_next/image',
+      '/webhooks/stripe',
+      '/.well-known/oauth-authorization-server',
+      '/playground',
+      '/app',
+      '/billing',
+      '/resources',
+      '/resources/cheapest-seedance-2-5-api',
+      '/index.md',
+      '/models.md',
+      '/docs/mcp.md',
+      '/docs/llms.txt',
+      '/skills/reverse-video.md',
+      '/bytedance/seedance-2.5.md',
+      '/bytedance/seedance-2.5/opengraph-image',
+      '/robots.txt',
+      '/sitemap.xml',
+      '/llms.txt',
+      '/openapi.json',
+      '/favicon.ico',
+    ];
+
+    for (const pathname of nonNegotiatedOrExcludedPaths) {
+      expect(
+        matchesHtmlVaryTransform(pathname),
+        `expected Vary: Accept transform to skip ${pathname}`,
+      ).toBe(false);
+    }
   });
 });
 
