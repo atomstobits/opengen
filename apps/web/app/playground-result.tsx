@@ -545,6 +545,7 @@ function OutputPreview({
   refreshing = false,
   onDownload,
   onRefresh,
+  onOpenLightbox,
 }: {
   output: OutputAsset;
   suspended: boolean;
@@ -556,6 +557,7 @@ function OutputPreview({
   refreshing?: boolean;
   onDownload: () => void;
   onRefresh?: () => void;
+  onOpenLightbox?: () => void;
 }) {
   if (!linkUsable) {
     const purged = Boolean(job.outputsPurgedAt || job.deliveryStatus === 'expired');
@@ -602,8 +604,21 @@ function OutputPreview({
       ) : (
         <div className={baseStyles.mediaStage}>
           {output.mediaType.startsWith('image/') ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={output.url} alt="Generated output" referrerPolicy="no-referrer" />
+            onOpenLightbox ? (
+              <button
+                type="button"
+                className={baseStyles.mediaLightboxBtn}
+                aria-label="Open generated image full screen"
+                title="Open full screen"
+                onClick={onOpenLightbox}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={output.url} alt="Generated output" referrerPolicy="no-referrer" />
+              </button>
+            ) : (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={output.url} alt="Generated output" referrerPolicy="no-referrer" />
+            )
           ) : output.mediaType.startsWith('video/') ? (
             <PlaygroundVideo
               key={output.url}
@@ -1014,7 +1029,7 @@ export function PlaygroundResult({
           type="button"
           role="tab"
           aria-selected={activeTab === 'output'}
-          className={studioStyles.tabButton}
+          className={`${studioStyles.tabButton}${activeTab === 'output' ? ' ph-no-deadclick' : ''}`}
           onClick={() => setActiveTab('output')}
         >
           Output
@@ -1023,7 +1038,7 @@ export function PlaygroundResult({
           type="button"
           role="tab"
           aria-selected={activeTab === 'history'}
-          className={studioStyles.tabButton}
+          className={`${studioStyles.tabButton}${activeTab === 'history' ? ' ph-no-deadclick' : ''}`}
           onClick={() => setActiveTab('history')}
         >
           History
@@ -1172,7 +1187,7 @@ export function PlaygroundResult({
                     <button
                       key={slot}
                       type="button"
-                      className={studioStyles.thumbBtn}
+                      className={`${studioStyles.thumbBtn}${selectedOutputIdx === index ? ' ph-no-deadclick' : ''}`}
                       aria-pressed={selectedOutputIdx === index}
                       aria-label={`Select output ${index + 1} of ${job.outputs.length}`}
                       onClick={() => setSelectedOutputIdx(index)}
@@ -1213,6 +1228,7 @@ export function PlaygroundResult({
                 refreshing={refreshing}
                 onDownload={() => void triggerDownload(activeOutput, selectedOutputIdx)}
                 onRefresh={onRefresh}
+                onOpenLightbox={canLightbox ? () => setLightboxOpen(true) : undefined}
               />
 
               {hasActionBarControls && (

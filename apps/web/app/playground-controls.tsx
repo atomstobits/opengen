@@ -1115,7 +1115,7 @@ export function CanonicalControls({
                 <div className={styles.sliderRow}>
                   <input
                     type="range"
-                    className={styles.rangeSlider}
+                    className={`${styles.rangeSlider} ph-no-deadclick`}
                     aria-label={`${fieldLabel} slider`}
                     min={min}
                     max={max}
@@ -1160,7 +1160,7 @@ export function CanonicalControls({
                         <button
                           key={pill}
                           type="button"
-                          className={styles.chipBtn}
+                          className={`${styles.chipBtn}${current === pill ? ' ph-no-deadclick' : ''}`}
                           aria-pressed={current === pill}
                           title={
                             supportedRoutes && route === undefined
@@ -1187,7 +1187,7 @@ export function CanonicalControls({
                       <button
                         key={pill}
                         type="button"
-                        className={styles.chipBtn}
+                        className={`${styles.chipBtn}${current === pill ? ' ph-no-deadclick' : ''}`}
                         aria-pressed={current === pill}
                         onClick={() => set(name, pill)}
                       >

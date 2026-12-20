@@ -20,6 +20,8 @@ export interface HeroModelPricing {
 export interface HeroComparisonMedia {
   readonly heroPosterWebp: string;
   readonly heroPosterAvif?: string;
+  readonly heroPosterMobileWebp?: string;
+  readonly heroPosterMobileAvif?: string;
   readonly heroVideoAv1?: string;
   readonly heroVideoH264: string;
   readonly inputThumbWebp: string;

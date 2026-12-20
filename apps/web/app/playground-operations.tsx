@@ -295,6 +295,7 @@ export function PlaygroundOperationSelector(props: Props) {
         <div key={op} data-active={op === value}>
           <button
             type="button"
+            className={op === value ? 'ph-no-deadclick' : undefined}
             title={operationLabels[op]}
             aria-pressed={op === value}
             data-operation={op}
