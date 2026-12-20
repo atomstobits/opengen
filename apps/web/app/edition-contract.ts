@@ -161,6 +161,46 @@ export function applyWebPromotionDiscountMicros(
   return Number((BigInt(Math.trunc(listMicros)) * BigInt(10_000 - clampedBps)) / 10_000n);
 }
 
+export interface SkillShowcaseExample {
+  readonly id: string;
+  readonly skillSlug: string;
+  /** Verified ISO-8601 publication date (`YYYY-MM-DD`) or RFC-3339 timestamp with explicit timezone. */
+  readonly publishedAt: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly mode: 'remix' | 'replicate';
+  readonly source: {
+    readonly platform: 'tiktok' | 'youtube' | 'instagram' | 'x' | 'linkedin' | 'direct';
+    readonly postUrl: string;
+    readonly authorHandle: string;
+    readonly caption: string;
+    readonly aspectRatio: '9:16' | '16:9' | '1:1';
+    readonly durationSeconds: number;
+  };
+  readonly media: {
+    readonly originalVideoUrl: string;
+    readonly originalPosterUrl: string;
+    readonly replicaVideoUrl: string;
+    readonly replicaPosterUrl: string;
+    /** Verified duration in seconds of the hosted replica video (`replicaVideoUrl`). */
+    readonly replicaDurationSeconds?: number;
+  };
+  readonly workflow: {
+    readonly brief: string;
+    readonly models: readonly string[];
+    readonly renderMode: 'timeline' | 'composition';
+    readonly shotCount: number;
+    readonly estimatedCostUsd: number;
+    readonly actualCostUsd?: number;
+    readonly wallTimeLabel?: string;
+  };
+  readonly metrics?: {
+    readonly durationDeltaSeconds?: number;
+    readonly ssimMean?: number;
+    readonly psnrMean?: number;
+  };
+}
+
 export interface WebEditionFooterLink {
   readonly section: 'product' | 'developers' | 'company';
   readonly label: string;
@@ -295,6 +335,11 @@ export interface WebEdition {
    * `/[provider]/[series]`, `/playground`). Required for synchronous sitemap and `.md` twin discovery.
    */
   readonly getGalleryExamplesSync?: () => readonly GalleryExample[];
+  /**
+   * Synchronous curated side-by-side showcase examples for an MCP skill slug (e.g. `'reverse-video'`).
+   * Rendered above the brief composer and emitted into JSON-LD, Markdown twins, and sitemap freshness.
+   */
+  readonly getSkillExamplesSync?: (skillSlug: string) => readonly SkillShowcaseExample[];
   readonly edition: 'oss' | 'ee';
   readonly features: WebEditionFeatures;
   readonly extraProtocolTargets: readonly WebProtocolTarget[];

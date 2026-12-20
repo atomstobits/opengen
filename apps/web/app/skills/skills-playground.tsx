@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { McpIcon } from '../brand-icons';
+import type { SkillShowcaseExample } from '../edition-contract';
 import { formatUsdCents } from '../format-usd';
 import { usePublicOrigin } from '../public-origin';
 import { AppLink, Footer, Icon, SiteHeader } from '../ui';
+import { ReverseVideoExamples } from './reverse-video-examples';
 import {
   DEFAULT_REVERSE_VIDEO_BRIEF,
   REVERSE_VIDEO_PRESETS,
@@ -157,15 +159,21 @@ export function SkillsPlayground({
   mode = 'hub',
   initialSkillSlug = 'reverse-video',
   initialOrigin,
+  examples = [],
 }: {
   mode?: 'hub' | 'detail';
   initialSkillSlug?: string;
   initialOrigin: string;
+  examples?: readonly SkillShowcaseExample[];
 }) {
   const origin = usePublicOrigin() || initialOrigin;
   const skills = useMemo(() => listPublishedMcpSkills(), []);
   const activeSkill: McpSkillCatalogCard =
     skills.find((item) => item.slug === initialSkillSlug) ?? skills[0]!;
+  const activeExamples = useMemo(
+    () => examples.filter((item) => item.skillSlug === activeSkill.slug),
+    [examples, activeSkill.slug],
+  );
   const visibleFaqs = mode === 'detail' ? activeSkill.faqs : SKILLS_HUB_FAQS;
   const markdownTwinPath = mode === 'detail' ? `/skills/${activeSkill.slug}.md` : '/skills.md';
 
@@ -178,6 +186,7 @@ export function SkillsPlayground({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
   const skillMenuRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLDivElement | null>(null);
   const [dryRunLoading, setDryRunLoading] = useState(false);
   const [dryRunError, setDryRunError] = useState<string | null>(null);
   const [dryRunResult, setDryRunResult] = useState<LiveDryRunResult | null>(null);
@@ -250,6 +259,22 @@ export function SkillsPlayground({
     if (!found) return;
     setActivePreset(presetId);
     setState((prev) => ({ ...prev, ...found.state }));
+  }, []);
+
+  const handleUseExampleBrief = useCallback((example: SkillShowcaseExample) => {
+    setActivePreset(`example:${example.id}`);
+    setState((prev) => ({
+      ...prev,
+      sourceMode: 'url',
+      sourceUrl: example.source.postUrl,
+      workMode: example.mode,
+      brief: example.workflow.brief,
+      aspectRatio: example.source.aspectRatio,
+      renderPreference: example.workflow.renderMode,
+      includeDiffQa: true,
+    }));
+    setBridgeTab('prompt');
+    composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, []);
 
   const selectStage = useCallback(
@@ -402,7 +427,11 @@ export function SkillsPlayground({
           </div>
         </div>
 
-        <div className={styles.layout}>
+        {activeExamples.length > 0 ? (
+          <ReverseVideoExamples examples={activeExamples} onUseBrief={handleUseExampleBrief} />
+        ) : null}
+
+        <div className={styles.layout} id="composer" ref={composerRef}>
           {/* Left column: Playground-consistent composer card */}
           <section className={styles.editor} aria-label={`${activeSkill.title} brief composer`}>
             <div className={styles.editorHeader}>

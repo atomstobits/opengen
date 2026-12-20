@@ -20,6 +20,8 @@ import {
 } from '@media-router/contracts';
 import { DOC_PAGES } from '@media-router/docs';
 import { webEdition } from '@opengen/web-edition';
+import type { SkillShowcaseExample } from './edition-contract';
+import { sortByPublishedAtDesc } from './skills/skill-examples-sort';
 import { AGENT_EVIDENCE_DATE, AGENT_REVIEW_DATE, agentClients } from './docs/clients/clients';
 import { exampleSlug, getCuratedExamplesSync, type GalleryExample } from './example-library';
 import { canonicalUrl, siteOrigin } from './origin';
@@ -945,20 +947,84 @@ export function previewSeriesStructuredData(
   };
 }
 
+function normalizeIsoDateOnly(raw: string | undefined): string | undefined {
+  const normalized = normalizeIsoUploadDate(raw);
+  return normalized ? normalized.slice(0, 10) : undefined;
+}
+
+function formatIsoVideoDuration(seconds: number | undefined): string | undefined {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) return undefined;
+  return `PT${Math.max(1, Math.round(seconds))}S`;
+}
+
+export function skillExampleVideoStructuredData(
+  example: SkillShowcaseExample,
+  pageUrl: string,
+): JsonLdValue | null {
+  const name = example.title.trim();
+  const contentUrl = resolveValidPublicMediaUrl(example.media.replicaVideoUrl, {
+    requireHttpsUnlessSameOrigin: true,
+  });
+  const thumbnailUrl = resolveValidPublicMediaUrl(example.media.replicaPosterUrl, {
+    requireHttpsUnlessSameOrigin: true,
+    requireImagePath: true,
+  });
+  const uploadDate = normalizeIsoUploadDate(example.publishedAt);
+  const duration = formatIsoVideoDuration(example.media.replicaDurationSeconds);
+  const isBasedOn = resolveValidPublicMediaUrl(example.source.postUrl, {
+    requireHttpsUnlessSameOrigin: true,
+  });
+  if (!name || !contentUrl || !thumbnailUrl || !uploadDate || !duration || !isBasedOn) return null;
+
+  const encodingFormat = inferMediaEncodingFormat(example.media.replicaVideoUrl);
+  const description = truncateText(
+    example.summary.trim() ||
+      example.workflow.brief.trim() ||
+      `${name} — OpenGen Reverse Video side-by-side example.`,
+    300,
+  );
+
+  return {
+    '@type': 'VideoObject',
+    '@id': `${pageUrl}#example-${example.id}`,
+    name,
+    description,
+    url: `${pageUrl}#examples`,
+    contentUrl,
+    thumbnailUrl,
+    uploadDate,
+    duration,
+    ...(encodingFormat ? { encodingFormat } : {}),
+    publisher: { '@id': organizationId() },
+    isBasedOn,
+  };
+}
+
 export function skillsHubStructuredData({
   name,
   description,
   reviewedAt,
   skills,
   faqs = [],
+  examples = [],
 }: {
   name: string;
   description: string;
   reviewedAt?: string;
   skills: readonly { slug: string; title: string; tagline: string }[];
   faqs?: readonly { question: string; answer: string }[];
+  examples?: readonly SkillShowcaseExample[];
 }): JsonLdValue {
   const pageUrl = canonicalUrl('/skills');
+  const sortedExamples = sortByPublishedAtDesc(examples);
+  const videoNodes = sortedExamples.flatMap((example) => {
+    const node = skillExampleVideoStructuredData(example, pageUrl);
+    return node ? [node] : [];
+  });
+  const effectiveModified = latestIsoDate([
+    reviewedAt,
+    ...sortedExamples.map((example) => normalizeIsoDateOnly(example.publishedAt)),
+  ]);
   const graph: JsonLdValue[] = [
     breadcrumbs([
       { name: 'OpenGen', path: '/' },
@@ -971,7 +1037,7 @@ export function skillsHubStructuredData({
       description,
       url: pageUrl,
       inLanguage: 'en',
-      ...(reviewedAt ? { dateModified: reviewedAt } : {}),
+      ...(effectiveModified ? { dateModified: effectiveModified } : {}),
       isPartOf: { '@id': websiteId() },
       publisher: { '@id': organizationId() },
       relatedLink: [
@@ -990,7 +1056,11 @@ export function skillsHubStructuredData({
           url: canonicalUrl(`/skills/${skill.slug}`),
         })),
       },
+      ...(videoNodes.length > 0
+        ? { hasPart: videoNodes.map((node) => ({ '@id': node['@id'] })) }
+        : {}),
     },
+    ...videoNodes,
   ];
 
   if (faqs.length > 0) {
@@ -1024,6 +1094,7 @@ export function skillDetailStructuredData({
   reviewedAt,
   tools,
   faqs = [],
+  examples = [],
 }: {
   slug: string;
   title: string;
@@ -1032,9 +1103,19 @@ export function skillDetailStructuredData({
   reviewedAt?: string;
   tools: readonly string[];
   faqs?: readonly { question: string; answer: string }[];
+  examples?: readonly SkillShowcaseExample[];
 }): JsonLdValue {
   const pageUrl = canonicalUrl(`/skills/${slug}`);
   const skillId = `${pageUrl}#skill`;
+  const sortedExamples = sortByPublishedAtDesc(examples);
+  const videoNodes = sortedExamples.flatMap((example) => {
+    const node = skillExampleVideoStructuredData(example, pageUrl);
+    return node ? [node] : [];
+  });
+  const effectiveModified = latestIsoDate([
+    reviewedAt,
+    ...sortedExamples.map((example) => normalizeIsoDateOnly(example.publishedAt)),
+  ]);
   const graph: JsonLdValue[] = [
     breadcrumbs([
       { name: 'OpenGen', path: '/' },
@@ -1053,7 +1134,7 @@ export function skillDetailStructuredData({
       runtimePlatform: 'Model Context Protocol (MCP)',
       license: 'https://www.apache.org/licenses/LICENSE-2.0',
       isAccessibleForFree: true,
-      ...(reviewedAt ? { dateModified: reviewedAt } : {}),
+      ...(effectiveModified ? { dateModified: effectiveModified } : {}),
       author: { '@id': organizationId() },
       creator: { '@id': organizationId() },
       publisher: { '@id': organizationId() },
@@ -1074,7 +1155,7 @@ export function skillDetailStructuredData({
       description,
       url: pageUrl,
       inLanguage: 'en',
-      ...(reviewedAt ? { dateModified: reviewedAt } : {}),
+      ...(effectiveModified ? { dateModified: effectiveModified } : {}),
       isPartOf: { '@id': websiteId() },
       about: { '@id': skillId },
       relatedLink: [
@@ -1082,7 +1163,11 @@ export function skillDetailStructuredData({
         canonicalUrl('/docs/media-processing'),
         canonicalUrl('/docs/mcp'),
       ],
+      ...(videoNodes.length > 0
+        ? { hasPart: videoNodes.map((node) => ({ '@id': node['@id'] })) }
+        : {}),
     },
+    ...videoNodes,
   ];
 
   if (faqs.length > 0) {
@@ -1139,6 +1224,16 @@ export function sitemapEntries(): SitemapEntry[] {
   const latestDocsDate = latestIsoDate(DOC_PAGES.map((page) => page.frontmatter.reviewedAt));
   const latestSiteDate = latestIsoDate([latestCatalogDate, latestDocsDate, AGENT_EVIDENCE_DATE]);
   const curatedExamples = getCuratedExamplesSync();
+  const skillExampleDateBySlug = new Map<string, string | undefined>();
+  const allSkillExampleDates: (string | undefined)[] = [];
+  for (const slug of featureSkillSlugs) {
+    const skillExamples = webEdition.getSkillExamplesSync?.(slug) ?? [];
+    const dates = skillExamples.map((example) => normalizeIsoDateOnly(example.publishedAt));
+    allSkillExampleDates.push(...dates);
+    skillExampleDateBySlug.set(slug, latestIsoDate([latestDocsDate, ...dates]) ?? latestSiteDate);
+  }
+  const skillsHubLastModified =
+    latestIsoDate([latestDocsDate, ...allSkillExampleDates]) ?? latestSiteDate;
 
   const rawEntries: SitemapEntry[] = [
     { path: '/', ...(latestSiteDate ? { lastModified: latestSiteDate } : {}) },
@@ -1201,16 +1296,15 @@ export function sitemapEntries(): SitemapEntry[] {
     })),
     {
       path: '/skills',
-      ...((latestDocsDate ?? latestSiteDate)
-        ? { lastModified: latestDocsDate ?? latestSiteDate }
-        : {}),
+      ...(skillsHubLastModified ? { lastModified: skillsHubLastModified } : {}),
     },
-    ...featureSkillSlugs.map((slug) => ({
-      path: `/skills/${slug}`,
-      ...((latestDocsDate ?? latestSiteDate)
-        ? { lastModified: latestDocsDate ?? latestSiteDate }
-        : {}),
-    })),
+    ...featureSkillSlugs.map((slug) => {
+      const lastModified = skillExampleDateBySlug.get(slug);
+      return {
+        path: `/skills/${slug}`,
+        ...(lastModified ? { lastModified } : {}),
+      };
+    }),
     ...curatedExamples.map((example) => {
       const series = getSeriesForModel(example.modelId);
       const reviewed = (series ? seriesReviewDate(series) : undefined) ?? latestCatalogDate;

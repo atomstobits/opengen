@@ -54,6 +54,8 @@ import {
   type AgentClient,
 } from './docs/clients/clients';
 import { webEdition } from '@opengen/web-edition';
+import type { SkillShowcaseExample } from './edition-contract';
+import { parsePublishedInstantMs, sortByPublishedAtDesc } from './skills/skill-examples-sort';
 import {
   curatedExamplesForSeries,
   exampleSlug,
@@ -2018,15 +2020,105 @@ Preview pages document curated pre-launch showcase outputs only. They are exclud
 `;
 }
 
+function formatSkillExampleMarkdownSection(
+  examples: readonly SkillShowcaseExample[],
+  base: string,
+  heading: string,
+): string {
+  if (examples.length === 0) return '';
+  const sorted = sortByPublishedAtDesc(examples);
+  const safeHref = (raw: string): string | null => {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+      return `${base}${trimmed}`;
+    }
+    try {
+      const parsed = new URL(trimmed);
+      return (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+        !parsed.username &&
+        !parsed.password
+        ? parsed.toString()
+        : null;
+    } catch {
+      return null;
+    }
+  };
+  const rows = sorted
+    .map((ex) => {
+      const modeText = ex.mode === 'replicate' ? 'Faithful replica' : 'Theme remix';
+      const spend = ex.workflow.actualCostUsd ?? ex.workflow.estimatedCostUsd;
+      const models = ex.workflow.models.map((id) => `\`${id}\``).join(', ');
+      const qaBits: string[] = [];
+      if (ex.metrics?.durationDeltaSeconds !== undefined) {
+        qaBits.push(`Δ ${ex.metrics.durationDeltaSeconds.toFixed(3)}s`);
+      }
+      if (ex.metrics?.ssimMean !== undefined) {
+        qaBits.push(`SSIM ${ex.metrics.ssimMean.toFixed(2)}`);
+      }
+      const qaText =
+        qaBits.length > 0 ? qaBits.join(', ') : `${ex.source.durationSeconds.toFixed(1)}s`;
+      const handle = ex.source.authorHandle.startsWith('@')
+        ? ex.source.authorHandle
+        : `@${ex.source.authorHandle}`;
+      const postUrl = safeHref(ex.source.postUrl);
+      const origMp4 = safeHref(ex.media.originalVideoUrl);
+      const repMp4 = safeHref(ex.media.replicaVideoUrl);
+      const origCell = [
+        postUrl ? `[${escapeMdCell(handle)}](${postUrl})` : escapeMdCell(handle),
+        origMp4 ? `([Original MP4](${origMp4}))` : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const repCell = repMp4 ? `[OpenGen MP4](${repMp4})` : '—';
+      return `| ${escapeMdCell(ex.title)} | ${modeText} | ${escapeMdCell(ex.publishedAt.slice(0, 10))} | ${origCell} | ${repCell} | ${models} | $${spend.toFixed(2)} | ${escapeMdCell(qaText)} |`;
+    })
+    .join('\n');
+
+  const briefs = sorted
+    .map((ex) => {
+      const oneLineSummary = ex.summary.replace(/\s+/g, ' ').trim();
+      const oneLineBrief = ex.workflow.brief.replace(/\s+/g, ' ').trim();
+      return `- **${ex.title}** (${ex.publishedAt.slice(0, 10)}, [compare on ${base}/skills/${ex.skillSlug}](${base}/skills/${ex.skillSlug}#examples)): ${oneLineSummary} Brief: "${oneLineBrief}"`;
+    })
+    .join('\n');
+
+  return `\n## ${heading} (${sorted.length})
+
+| Example | Mode | Published | Original Post | Replicated Output | Models | Spend | Diff QA |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+${rows}
+
+${briefs}
+`;
+}
+
+function latestSkillDate(baseDate: string, examples: readonly SkillShowcaseExample[]): string {
+  let latest = baseDate;
+  for (const ex of examples) {
+    const ms = parsePublishedInstantMs(ex.publishedAt);
+    if (ms === null) continue;
+    const iso = new Date(ms).toISOString().slice(0, 10);
+    if (iso > latest) latest = iso;
+  }
+  return latest;
+}
+
 export function renderSkillsHubMarkdown(origin?: string): string {
   const base = normalizeOrigin(origin);
   const skills = listPublishedMcpSkills();
+  const examples = skills.flatMap((skill) => webEdition.getSkillExamplesSync?.(skill.slug) ?? []);
+  const updatedAt = latestSkillDate(SKILLS_HUB_SEO.reviewedAt, examples);
   const skillLines = skills
     .map(
       (skill) =>
         `- [${skill.title}](${base}/skills/${skill.slug}.md) ([HTML](${base}/skills/${skill.slug}) · [SKILL.md](${base}${skill.skillDocPath})) — ${skill.tagline}`,
     )
     .join('\n');
+  const examplesBlock = formatSkillExampleMarkdownSection(
+    examples,
+    base,
+    'Featured Side-by-Side Examples',
+  );
   const faqBlocks = SKILLS_HUB_FAQS.map((item) => `### ${item.question}\n\n${item.answer}`).join(
     '\n\n',
   );
@@ -2037,7 +2129,7 @@ export function renderSkillsHubMarkdown(origin?: string): string {
 
 - **Canonical HTML:** ${base}/skills
 - **Markdown Twin:** ${base}/skills.md
-- **Reviewed:** ${SKILLS_HUB_SEO.reviewedAt}
+- **Reviewed:** ${updatedAt}
 - **MCP Endpoint (OAuth / Bearer):** ${base}/mcp
 - **Zero-Auth Discovery MCP:** ${base}/mcp/readonly
 
@@ -2050,7 +2142,7 @@ Use OpenGen MCP (${base}/mcp) for multi-step workflow skills listed at ${base}/s
 ## Published MCP Skills (${skills.length})
 
 ${skillLines}
-
+${examplesBlock}
 ## Two Playgrounds, Two Workflows
 
 - **MCP Skills Playground ([${base}/skills](${base}/skills)):** MCP-only workbench for multi-step agent skills orchestrated by Claude, ChatGPT, Cursor, Claude Code, or Codex ($0 OpenGen LLM markup, zero local FFmpeg/Chromium installs).
@@ -2071,6 +2163,8 @@ ${faqBlocks}
 
 export function renderSkillDetailMarkdown(skill: McpSkillCatalogCard, origin?: string): string {
   const base = normalizeOrigin(origin);
+  const examples = webEdition.getSkillExamplesSync?.(skill.slug) ?? [];
+  const updatedAt = latestSkillDate(skill.reviewedAt, examples);
   const steps = buildReverseVideoPipelineSteps(DEFAULT_REVERSE_VIDEO_BRIEF);
   const pipelineRows = steps
     .map(
@@ -2078,6 +2172,7 @@ export function renderSkillDetailMarkdown(skill: McpSkillCatalogCard, origin?: s
         `| ${step.index} | \`${step.tool}\` | \`${step.restEndpoint}\` | ${escapeMdCell(step.billingLabel)} | ${escapeMdCell(step.summary)} |`,
     )
     .join('\n');
+  const examplesBlock = formatSkillExampleMarkdownSection(examples, base, 'Side-by-Side Examples');
   const faqBlocks = skill.faqs.map((item) => `### ${item.question}\n\n${item.answer}`).join('\n\n');
 
   return `# ${skill.title} — OpenGen MCP Skill
@@ -2089,7 +2184,7 @@ export function renderSkillDetailMarkdown(skill: McpSkillCatalogCard, origin?: s
 - **Executable Skill Instructions:** [${base}${skill.skillDocPath}](${base}${skill.skillDocPath})
 - **MCP Resource URI:** \`${skill.resourceUri}\`
 - **MCP Prompt Name:** \`${skill.mcpPromptName}\`
-- **Reviewed:** ${skill.reviewedAt}
+- **Reviewed:** ${updatedAt}
 - **Execution Model:** MCP-only · Zero local installs · $0 OpenGen LLM markup
 
 ## Agent Prompt
@@ -2097,7 +2192,7 @@ export function renderSkillDetailMarkdown(skill: McpSkillCatalogCard, origin?: s
 \`\`\`text
 Use OpenGen MCP (${base}/mcp) and follow the ${skill.slug} skill at ${base}${skill.skillDocPath} (MCP resource ${skill.resourceUri} or prompt "${skill.mcpPromptName}"). Keep all media inspection, clip prep, timeline or HTML/CSS/SVG composition, and visual diff QA server-side on OpenGen. Run batch estimate_cost and obtain explicit user approval before calling generate.
 \`\`\`
-
+${examplesBlock}
 ## 6-Step MCP Execution Pipeline
 
 | Step | MCP Tool | REST Endpoint | Billing | What It Does |
