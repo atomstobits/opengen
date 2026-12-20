@@ -1,4 +1,4 @@
-import type { GalleryExample } from './example-library';
+import type { GalleryExample } from './example-library-core';
 import type { Metadata } from 'next';
 import type { ComponentType, ReactNode } from 'react';
 import type { Catalog, Model, Operation } from '@media-router/contracts';
@@ -287,7 +287,14 @@ export interface WebEdition {
   /** Supply stable, globally unique IDs. Core reserves the modelId:operation IDs of starter results. */
   readonly getPublicSignup?: () => Promise<PublicSignup>;
   readonly publicPromotionPreview?: (request: Request) => Promise<Response | null>;
+  /** Backwards-compatible async curated gallery hook consumed by async pages/routes when `getGalleryExamplesSync` is absent. */
   readonly getGalleryExamples?: () => Promise<readonly GalleryExample[]>;
+  /**
+   * Preferred single curated gallery hook: consumed by both synchronous discovery (`sitemap()`,
+   * `proxy()` Markdown twins) and async pages/routes (`/examples`, `/examples/[slug]`, `/feed.xml`,
+   * `/[provider]/[series]`, `/playground`). Required for synchronous sitemap and `.md` twin discovery.
+   */
+  readonly getGalleryExamplesSync?: () => readonly GalleryExample[];
   readonly edition: 'oss' | 'ee';
   readonly features: WebEditionFeatures;
   readonly extraProtocolTargets: readonly WebProtocolTarget[];

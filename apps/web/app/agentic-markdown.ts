@@ -54,6 +54,14 @@ import {
   type AgentClient,
 } from './docs/clients/clients';
 import { webEdition } from '@opengen/web-edition';
+import {
+  curatedExamplesForSeries,
+  exampleSlug,
+  findCuratedExampleBySlug,
+  getCuratedExamplesSync,
+  parseExampleSettings,
+  type GalleryExample,
+} from './example-library';
 import { canonicalUrl, siteOrigin } from './origin';
 import { previewMediaBaseUrl } from './preview-media-url';
 import { formatRouteUnitPrice } from './route-pricing-comparison';
@@ -136,6 +144,8 @@ export const KNOWN_STATIC_WEB_ROUTES = new Set<string>([
   '/docs/clients.md',
   '/docs/llms.txt',
   '/docs/search-index.json',
+  '/examples',
+  '/examples.md',
   ...(webEdition.features.feedback ? ['/feedback'] : []),
   '/feed.xml',
   '/health',
@@ -498,6 +508,13 @@ export function resolveMarkdownRoute(
         render: () => renderModelsCatalogMarkdown(),
       };
     }
+    if (first === 'examples') {
+      return {
+        explicitMd,
+        canonicalPath: '/examples',
+        render: () => renderExamplesHubMarkdown(),
+      };
+    }
     if (first === 'providers') {
       return {
         explicitMd,
@@ -582,6 +599,18 @@ export function resolveMarkdownRoute(
           explicitMd,
           canonicalPath: `/skills/${skill.slug}`,
           render: () => renderSkillDetailMarkdown(skill),
+        };
+      }
+      return null;
+    }
+
+    if (first === 'examples') {
+      const example = findCuratedExampleBySlug(second);
+      if (example) {
+        return {
+          explicitMd,
+          canonicalPath: `/examples/${exampleSlug(example)}`,
+          render: () => renderExampleDetailMarkdown(example),
         };
       }
       return null;
@@ -897,6 +926,7 @@ Full OpenAPI 3.1 specification: [${base}/openapi.json](${base}/openapi.json) · 
 - [Agent Clients & Setup Evidence](${base}/docs/clients) ([Markdown](${base}/docs/clients.md))
 - [Image-to-Video Guide](${base}/docs/guides/image-to-video) ([Markdown](${base}/docs/guides/image-to-video.md))
 - [Model Catalog](${base}/models) ([Markdown](${base}/models.md))
+- [Curated Examples & Prompts](${base}/examples) ([Markdown](${base}/examples.md))
 - [Interactive Playground](${base}/playground)
 - [MCP Skills Playground](${base}/skills) ([Markdown](${base}/skills.md)) — MCP-only multi-step workflows including [Reverse Video](${base}/skills/reverse-video) ([Markdown](${base}/skills/reverse-video.md))
 - [Self-Serve Sign In](${base}/auth/login) · [Workspace API Keys](${base}/app/keys)
@@ -1525,12 +1555,75 @@ export function renderSeriesMarkdownShell(
   };
 }
 
+function markdownCodeBlock(content: string, lang = 'text'): string {
+  const longestBacktickRun = Math.max(
+    0,
+    ...Array.from(content.matchAll(/`+/g), (match) => match[0].length),
+  );
+  const fence = '`'.repeat(Math.max(3, longestBacktickRun + 1));
+  return `${fence}${lang}\n${content}\n${fence}`;
+}
+
+function compactPromptExcerpt(prompt: string, maxLength = 360): string {
+  const normalized = prompt.replace(/\s+/g, ' ').trim();
+  if (normalized.length <= maxLength) return normalized;
+  const candidate = normalized.slice(0, maxLength - 1);
+  const boundary = candidate.lastIndexOf(' ');
+  const cut = boundary >= Math.floor(maxLength * 0.6) ? candidate.slice(0, boundary) : candidate;
+  return `${cut.trimEnd()}…`;
+}
+
+function renderSeriesExamplesSection(
+  seriesId: string,
+  base: string,
+  examplesOverride?: readonly GalleryExample[],
+): string {
+  const examples = examplesOverride ?? curatedExamplesForSeries(seriesId);
+  if (examples.length === 0) return '';
+  const blocks = examples.map((example) => {
+    const slug = exampleSlug(example);
+    const detailUrl = `${base}/examples/${slug}`;
+    const detailMdUrl = `${base}/examples/${slug}.md`;
+    const mediaUrl = resolveHref(example.src, base);
+    const prompt = example.prompt?.trim();
+    const lines = [
+      `### ${example.title}`,
+      '',
+      `- **Model:** \`${example.modelId}\` · **Operation:** \`${example.operation}\` · **Settings:** ${example.settings}`,
+      `- **Example Page:** [${detailUrl}](${detailUrl}) ([Markdown](${detailMdUrl}))`,
+      `- **Output Media (${example.kind}):** [${mediaUrl}](${mediaUrl})`,
+      ...(example.source
+        ? [
+            `- **Source Attribution:** [${example.source.label}](${resolveHref(example.source.url, base)})`,
+          ]
+        : []),
+    ];
+    if (prompt) {
+      const excerpt = compactPromptExcerpt(prompt, 360);
+      lines.push('', markdownCodeBlock(excerpt, 'text'));
+      if (excerpt !== prompt.replace(/\s+/g, ' ').trim()) {
+        lines.push('', `Full prompt: [${detailMdUrl}](${detailMdUrl})`);
+      }
+    }
+    return lines.join('\n');
+  });
+
+  return [
+    `## Curated Prompt Examples (${examples.length})`,
+    '',
+    `Curated first-party examples for this series. Browse the full library at [${base}/examples](${base}/examples) ([Markdown](${base}/examples.md)).`,
+    '',
+    blocks.join('\n\n'),
+  ].join('\n');
+}
+
 export function renderSeriesMarkdown(
   series: ModelSeries,
   origin?: string,
   selectedModelId?: string,
   requestedAlias?: string,
   selectedOperation?: Operation,
+  examplesOverride?: readonly GalleryExample[],
 ): string {
   const base = normalizeOrigin(origin);
   const detail = getSeriesDetail(series.id)!;
@@ -1547,6 +1640,7 @@ export function renderSeriesMarkdown(
   const extraLinks = shell.extraSeriesGuideLinksByKey[primaryModel.id] ?? '';
   const connectMarkdown = renderModelConnectMarkdown(connectGuide, base);
   const fullConnectMarkdown = extraLinks ? `${connectMarkdown}\n${extraLinks}` : connectMarkdown;
+  const examplesSection = renderSeriesExamplesSection(series.id, base, examplesOverride);
 
   const aliasBanner = requestedAlias
     ? `> Note: \`${requestedAlias}\` resolves to canonical variant \`${primaryModel.id}\` in series [${series.name}](${base}/${series.id}.md).\n\n`
@@ -1580,11 +1674,166 @@ export function renderSeriesMarkdown(
     shell.pricingSection,
     '',
     shell.variantsSection,
+    ...(examplesSection ? ['', examplesSection] : []),
     '',
     fullConnectMarkdown,
     '',
     shell.footerSection,
   ].join('\n');
+}
+
+export function renderExamplesHubMarkdown(
+  origin?: string,
+  examplesOverride?: readonly GalleryExample[],
+): string {
+  const base = normalizeOrigin(origin);
+  const examples = examplesOverride ?? getCuratedExamplesSync();
+  const byKind = {
+    video: examples.filter((item) => item.kind === 'video'),
+    image: examples.filter((item) => item.kind === 'image'),
+    audio: examples.filter((item) => item.kind === 'audio'),
+  };
+
+  const renderTable = (items: readonly GalleryExample[]) =>
+    items
+      .map((item) => {
+        const slug = exampleSlug(item);
+        const model = getModel(item.modelId);
+        const series = getSeriesForModel(item.modelId);
+        const modelCell = series
+          ? `[${escapeMdCell(model?.name ?? item.modelId)}](${base}/${series.id}.md)`
+          : `\`${item.modelId}\``;
+        const promptPreview = item.prompt?.trim()
+          ? escapeMdCell(compactPromptExcerpt(item.prompt, 140))
+          : '—';
+        return `| [${escapeMdCell(item.title)}](${base}/examples/${slug}.md) ([HTML](${base}/examples/${slug})) | ${modelCell} | ${escapeMdCell(operationLabel(item.operation))} | ${escapeMdCell(item.settings)} | ${promptPreview} |`;
+      })
+      .join('\n');
+
+  const sections: string[] = [];
+  for (const [label, items] of [
+    ['Video Examples', byKind.video],
+    ['Image Examples', byKind.image],
+    ['Audio Examples', byKind.audio],
+  ] as const) {
+    if (items.length === 0) continue;
+    sections.push(
+      [
+        `## ${label} (${items.length})`,
+        '',
+        '| Example | Model | Operation | Settings | Prompt Excerpt |',
+        '| --- | --- | --- | --- | --- |',
+        renderTable(items),
+      ].join('\n'),
+    );
+  }
+
+  return `# AI Video, Image & Audio Model Examples & Prompts
+
+> Curated first-party examples across ${examples.length} verified outputs (${byKind.video.length} video, ${byKind.image.length} image, ${byKind.audio.length} audio) with exact settings, full prompts, and direct links to source-linked API & MCP pricing.
+
+- **Canonical HTML:** ${base}/examples
+- **Markdown Twin:** ${base}/examples.md
+- **Model Catalog:** [${base}/models](${base}/models) ([Markdown](${base}/models.md))
+- **Privacy Boundary:** Curated first-party showcase outputs only — all user generations remain private to their owning workspace.
+
+## Agent Prompt
+
+\`\`\`text
+Browse curated first-party model examples at ${base}/examples.md and open any item at ${base}/examples/<slug>.md to inspect its exact modelId, operation, settings, and full prompt. Before submitting a paid generation, inspect the target series (${base}/<provider>/<series>.md) or call POST ${base}/v1/pricing/estimate (or MCP estimate_cost on ${base}/mcp/readonly) and confirm route and spend cap with the user.
+\`\`\`
+
+${
+  sections.length > 0
+    ? sections.join('\n\n')
+    : 'No curated first-party examples are currently configured in this edition. Explore the live catalog at ' +
+      `[${base}/models](${base}/models) ([Markdown](${base}/models.md)).`
+}
+`;
+}
+
+export function renderExampleDetailMarkdown(example: GalleryExample, origin?: string): string {
+  const base = normalizeOrigin(origin);
+  const slug = exampleSlug(example);
+  const model = getModel(example.modelId);
+  const series = getSeriesForModel(example.modelId);
+  const provider = series ? getModelProvider(series.providerId) : undefined;
+  const parsed = parseExampleSettings(example.settings);
+  const mediaUrl = resolveHref(example.src, base);
+  const thumbUrl = example.thumbnail ? resolveHref(example.thumbnail, base) : undefined;
+  const prompt = example.prompt?.trim();
+  const modelName = model?.name ?? example.modelId;
+
+  const specLines = [
+    `- **Exact Model ID:** \`${example.modelId}\` (${modelName})`,
+    ...(series
+      ? [
+          `- **Model Series & Pricing:** [${series.name}](${base}/${series.id}) ([Markdown](${base}/${series.id}.md))`,
+        ]
+      : []),
+    ...(provider
+      ? [
+          `- **Model Provider:** [${provider.name}](${base}/${provider.id}) ([Markdown](${base}/${provider.id}.md))`,
+        ]
+      : []),
+    `- **Operation:** ${operationLabel(example.operation)} (\`${example.operation}\`) — [Guide](${base}/docs/guides/${example.operation}.md)`,
+    `- **Modality:** ${example.kind}`,
+    `- **Settings:** ${example.settings}`,
+    ...(parsed.resolution ? [`- **Resolution:** ${parsed.resolution}`] : []),
+    ...(parsed.aspectRatio ? [`- **Aspect Ratio:** ${parsed.aspectRatio}`] : []),
+    ...(parsed.duration ? [`- **Duration:** ${parsed.duration}`] : []),
+    ...(parsed.audio ? [`- **Audio:** ${parsed.audio}`] : []),
+    `- **Output Media:** [${mediaUrl}](${mediaUrl})`,
+    ...(thumbUrl ? [`- **Thumbnail:** [${thumbUrl}](${thumbUrl})`] : []),
+    ...(example.source
+      ? [
+          `- **Source Attribution:** [${example.source.label}](${resolveHref(example.source.url, base)})`,
+        ]
+      : []),
+  ];
+
+  const lines = [
+    `# ${example.title} — ${modelName} Example`,
+    '',
+    `> Curated first-party ${example.kind} example generated with ${modelName} (\`${example.modelId}\`) using ${operationLabel(example.operation)} (${example.settings}).`,
+    '',
+    `- **Canonical HTML:** ${base}/examples/${slug}`,
+    `- **Markdown Twin:** ${base}/examples/${slug}.md`,
+    `- **All Curated Examples:** [${base}/examples](${base}/examples) ([Markdown](${base}/examples.md))`,
+    '',
+    '## Agent Prompt',
+    '',
+    '```text',
+    `Inspect ${modelName} (${example.modelId}) for ${example.operation} via GET ${base}/v1/models/${example.modelId} (or MCP get_model on ${base}/mcp/readonly), run POST ${base}/v1/pricing/estimate with the settings from ${base}/examples/${slug}.md, and confirm exact route and maxCostMicros budget with the user before submitting with a persisted Idempotency-Key.`,
+    '```',
+    '',
+    '## Exact Settings & Model Specifications',
+    '',
+    ...specLines,
+    '',
+    example.kind === 'audio' ? '## Full Script / Prompt' : '## Full Prompt',
+    '',
+    prompt
+      ? markdownCodeBlock(prompt, 'text')
+      : 'This curated example demonstrates a prompt-free visual operation using the exact settings listed above.',
+    '',
+    '## Next Steps',
+    '',
+    ...(series
+      ? [
+          `- [Compare ${series.name} API & MCP Pricing](${base}/${series.id}) ([Markdown](${base}/${series.id}.md))`,
+        ]
+      : []),
+    `- [Browse All Curated Examples](${base}/examples) ([Markdown](${base}/examples.md))`,
+    `- [${operationLabel(example.operation)} API Guide](${base}/docs/guides/${example.operation}) ([Markdown](${base}/docs/guides/${example.operation}.md))`,
+    '',
+    '## Privacy & Evidence Boundary',
+    '',
+    'This page presents a curated first-party example only. All user-generated outputs remain private to their owning OpenGen workspace.',
+    '',
+  ];
+
+  return lines.join('\n');
 }
 
 export function renderAboutMarkdown(origin?: string): string {

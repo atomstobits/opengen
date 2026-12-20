@@ -101,6 +101,7 @@ ${agentEntry(origin)}
 
 - [Home](${canonicalUrl('/')}) ([Markdown](${canonicalUrl('/index.md')}), supports \`Accept: text/markdown\`)
 - [Model catalog](${canonicalUrl('/models')}) ([Markdown](${canonicalUrl('/models.md')}))
+- [Curated examples & prompts](${canonicalUrl('/examples')}) ([Markdown](${canonicalUrl('/examples.md')})) — first-party curated video, image, and audio prompt examples with exact settings
 - [Playground](${canonicalUrl('/playground')}) (Model Playground — single-model browser execution)
 - [MCP Skills Playground](${canonicalUrl('/skills')}) ([Markdown](${canonicalUrl('/skills.md')})) — MCP-only playground for multi-step agent skills like [Reverse Video](${canonicalUrl('/skills/reverse-video')}) ([Markdown](${canonicalUrl('/skills/reverse-video.md')}))
 - [Model providers](${canonicalUrl('/providers')}) ([Markdown](${canonicalUrl('/providers.md')}))

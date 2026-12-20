@@ -11,7 +11,7 @@ import {
 } from 'react';
 import { operationLabel } from '@media-router/contracts/route-helpers';
 import { ModelIcon } from './brand-icons';
-import type { GalleryExample } from './example-library';
+import type { GalleryExample } from './example-library-core';
 import { CopyButton, Icon } from './ui';
 import styles from './gallery-media.module.css';
 

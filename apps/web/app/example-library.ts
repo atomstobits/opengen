@@ -1,92 +1,92 @@
-import type { Catalog, Operation } from '@media-router/contracts';
-import { getGenerationDefinition } from '@media-router/contracts/generation';
-import { playgroundExamples } from './playground-example';
+import { catalog as defaultCatalog, getSeries } from '@media-router/catalog';
+import type { Catalog } from '@media-router/contracts';
+import { webEdition } from '@opengen/web-edition';
+import {
+  collectExamples,
+  examplesForModelIds,
+  exampleSlug,
+  findExampleBySlug,
+  matchingExamples,
+  parseExampleSettings,
+  promptIdeas,
+  starterMedia,
+  type GalleryExample,
+  type ParsedExampleSettings,
+} from './example-library-core';
 
-// Display fields only. Keep request settings, workspace handles and private inputs separate.
-export interface GalleryExample {
-  id: string;
-  modelId: string;
-  operation: Operation;
-  title: string;
-  kind: 'video' | 'image' | 'audio';
-  src: string;
-  thumbnail?: string;
-  /** Optional silent, lower-bandwidth video for the model-page grid only. */
-  preview?: string;
-  portrait?: boolean;
-  waveform?: string;
-  settings: string;
-  prompt?: string;
-  source?: { label: string; url: string };
+export {
+  collectExamples,
+  examplesForModelIds,
+  exampleSlug,
+  findExampleBySlug,
+  matchingExamples,
+  parseExampleSettings,
+  promptIdeas,
+  starterMedia,
+  type GalleryExample,
+  type ParsedExampleSettings,
+};
+
+/**
+ * Loads raw curated first-party examples from the active web edition across both sync and async
+ * hooks, preferring `getGalleryExamplesSync` when defined and falling back to `getGalleryExamples`.
+ */
+export async function getEditionGalleryExamples(): Promise<readonly GalleryExample[]> {
+  if (webEdition.getGalleryExamplesSync) return webEdition.getGalleryExamplesSync();
+  return (await webEdition.getGalleryExamples?.()) ?? [];
 }
 
-export const starterMedia: GalleryExample[] = Object.entries(playgroundExamples).flatMap(
-  ([key, item]) => {
-    if (!item?.result) return [];
-    const [modelId, operation] = key.split(':') as [string, Operation];
-    const { src, kind = 'image' } = item.result;
-    return [
-      {
-        id: key,
-        modelId,
-        operation,
-        kind,
-        src,
-        settings: item.settings,
-        title: item.title,
-        prompt: item.input.prompt,
-        source: item.source,
-      },
-    ];
-  },
-);
-
-export function collectExamples(catalog: Catalog, extra: readonly GalleryExample[] = []) {
-  const supported = new Set(
-    catalog.routes.flatMap((r) =>
-      r.status === 'retired' ? [] : r.operations.map((op) => r.modelId + ':' + op),
-    ),
-  );
-  // IDs identify both React cards and deep links. Check the whole collection
-  // before filtering to a single model page so every entry point agrees.
-  const seen = new Set<string>();
-  const entries = [...extra, ...starterMedia];
-  for (const { id } of entries) {
-    if (!id.trim()) throw new Error('Gallery examples require a non-empty ID.');
-    if (seen.has(id)) throw new Error('Duplicate gallery example ID: ' + id);
-    seen.add(id);
-  }
-  return entries.filter((item) => item.src && supported.has(item.modelId + ':' + item.operation));
+/**
+ * Returns all curated first-party examples synchronously from the active web edition
+ * (`getGalleryExamplesSync`) plus verified OSS starter media, filtered against active catalog routes.
+ * Used by synchronous surfaces (`sitemap()` and `proxy()` Markdown twins).
+ * Strictly first-party curated showcase data — never user-generated outputs.
+ */
+export function getCuratedExamplesSync(sourceCatalog: Catalog = defaultCatalog): GalleryExample[] {
+  const editionExamples = webEdition.getGalleryExamplesSync?.() ?? [];
+  return collectExamples(sourceCatalog, editionExamples);
 }
 
-export function matchingExamples(
-  entries: readonly GalleryExample[],
-  modelId: string,
-  operation: Operation,
-) {
-  return entries.filter((item) => item.modelId === modelId && item.operation === operation);
+/**
+ * Returns all curated first-party examples asynchronously from the active web edition
+ * (supporting both `getGalleryExamplesSync` and legacy async `getGalleryExamples`) plus verified
+ * OSS starter media, filtered against active catalog routes.
+ * Strictly first-party curated showcase data — never user-generated outputs.
+ */
+export async function getCuratedExamples(
+  sourceCatalog: Catalog = defaultCatalog,
+): Promise<GalleryExample[]> {
+  return collectExamples(sourceCatalog, await getEditionGalleryExamples());
 }
 
-export function promptIdeas(
-  catalog: Catalog,
-  entries: readonly GalleryExample[],
-  modelId: string,
-  operation: Operation,
-) {
-  const definition = getGenerationDefinition(modelId, operation);
-  if (!definition?.commonArguments.includes('prompt')) return [];
-  const models = new Map(catalog.models.map((m) => [m.id, m]));
-  return entries.flatMap((example) => {
-    const model = models.get(example.modelId);
-    const text = example.prompt;
-    if (
-      !model ||
-      model.id === modelId ||
-      example.operation !== operation ||
-      !text ||
-      (definition.promptMaximum && text.length > definition.promptMaximum)
-    )
-      return [];
-    return [{ model, text, example }];
-  });
+/**
+ * Resolves a curated first-party example synchronously by its deterministic URL slug.
+ */
+export function findCuratedExampleBySlug(
+  slug: string,
+  sourceCatalog: Catalog = defaultCatalog,
+): GalleryExample | undefined {
+  return findExampleBySlug(getCuratedExamplesSync(sourceCatalog), slug);
+}
+
+/**
+ * Resolves a curated first-party example asynchronously across both sync and async edition hooks.
+ */
+export async function findCuratedExampleBySlugAsync(
+  slug: string,
+  sourceCatalog: Catalog = defaultCatalog,
+): Promise<GalleryExample | undefined> {
+  return findExampleBySlug(await getCuratedExamples(sourceCatalog), slug);
+}
+
+/**
+ * Returns curated first-party examples belonging to a model series (by canonical series ID).
+ */
+export function curatedExamplesForSeries(
+  seriesId: string,
+  sourceCatalog: Catalog = defaultCatalog,
+): GalleryExample[] {
+  const series = getSeries(seriesId);
+  if (!series) return [];
+  return examplesForModelIds(getCuratedExamplesSync(sourceCatalog), series.modelIds);
 }

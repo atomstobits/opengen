@@ -1,5 +1,5 @@
 import { generationOperations } from '@media-router/contracts/generation';
-import { webEdition } from '@opengen/web-edition';
+import { getEditionGalleryExamples } from '../../../example-library';
 
 export const dynamic = 'force-static';
 export const dynamicParams = false;
@@ -13,7 +13,7 @@ export async function GET(
   { params }: { params: Promise<{ operation: string }> },
 ) {
   const { operation } = await params;
-  const examples = (await webEdition.getGalleryExamples?.()) ?? [];
+  const examples = await getEditionGalleryExamples();
   return Response.json(
     examples.filter((entry) => entry.operation === operation),
     {

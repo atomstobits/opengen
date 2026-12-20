@@ -1,11 +1,20 @@
 import {
+  getModel,
   getModelProvider,
   getSeriesDetail,
+  getSeriesForModel,
   modelSeries,
   previewModelSeries,
 } from '@media-router/catalog';
-import type { ModelSeries, PreviewModelSeries } from '@media-router/contracts';
-import { SITE_DESCRIPTION, SITE_NAME, canonicalUrl, seriesReviewDate } from './seo';
+import { operationLabel, type ModelSeries, type PreviewModelSeries } from '@media-router/contracts';
+import { exampleSlug, getCuratedExamplesSync, type GalleryExample } from './example-library';
+import {
+  SITE_DESCRIPTION,
+  SITE_NAME,
+  canonicalUrl,
+  latestCatalogReviewDate,
+  seriesReviewDate,
+} from './seo';
 
 const FALLBACK_ATOM_TIMESTAMP = '1970-01-01T00:00:00Z';
 const INVALID_XML_CONTROL_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
@@ -99,6 +108,44 @@ export function buildModelFeedEntries(options?: {
   }
 
   return entries;
+}
+
+function compactExampleSummary(example: GalleryExample, modelName: string): string {
+  const opLabel = operationLabel(example.operation).toLowerCase();
+  const base = `${modelName} ${opLabel} example (${example.settings}).`;
+  const prompt = example.prompt?.replace(/\s+/g, ' ').trim();
+  if (!prompt) return base;
+  const maxPrompt = 240;
+  const excerpt =
+    prompt.length <= maxPrompt ? prompt : `${prompt.slice(0, maxPrompt - 1).trimEnd()}…`;
+  return `${base} ${excerpt}`;
+}
+
+/**
+ * Builds Atom feed entries for curated first-party showcase examples.
+ * Timestamps use only verified catalog review dates for the example's series (never fabricated dates).
+ */
+export function buildExampleFeedEntries(
+  examples: readonly GalleryExample[] = getCuratedExamplesSync(),
+): AtomFeedEntry[] {
+  const fallbackDate = latestCatalogReviewDate();
+  return examples.map((example) => {
+    const slug = exampleSlug(example);
+    const model = getModel(example.modelId);
+    const series = getSeriesForModel(example.modelId);
+    const provider = series ? getModelProvider(series.providerId) : undefined;
+    const modelName = model?.name ?? example.modelId;
+    const reviewed = (series ? seriesReviewDate(series) : undefined) ?? fallbackDate;
+    return {
+      id: `examples/${slug}`,
+      path: `/examples/${slug}`,
+      title: `${example.title} — ${modelName} Example`,
+      summary: compactExampleSummary(example, modelName),
+      updated: toRfc3339Timestamp(reviewed),
+      categories: [example.kind, 'example'],
+      ...(provider?.name ? { authorName: provider.name } : {}),
+    };
+  });
 }
 
 /**

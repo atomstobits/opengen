@@ -1115,6 +1115,8 @@ describe('/llms.txt and homepage JSON-LD enhancements', () => {
     const negotiatedHtmlPaths = [
       '/',
       '/models',
+      '/examples',
+      '/examples/seedance-2-6-sample-slug',
       '/providers',
       '/pricing',
       '/terms',
@@ -1183,6 +1185,8 @@ describe('/llms.txt and homepage JSON-LD enhancements', () => {
       '/resources/cheapest-seedance-2-5-api',
       '/index.md',
       '/models.md',
+      '/examples.md',
+      '/examples/sample-slug.md',
       '/docs/mcp.md',
       '/docs/llms.txt',
       '/skills/reverse-video.md',

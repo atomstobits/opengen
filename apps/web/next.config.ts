@@ -36,6 +36,7 @@ const EXCLUDED_CATALOG_PREFIXES = [
   'billing',
   'playground',
   'docs',
+  'examples',
   'about',
   'contact',
   'models',
@@ -70,6 +71,8 @@ const EXCLUDED_CATALOG_PREFIXES = [
 const NEGOTIATED_HTML_SOURCES = [
   '/',
   '/models',
+  '/examples',
+  '/examples/:slug((?!.*\\.md$)[^/]+)',
   '/providers',
   '/pricing',
   '/terms',
