@@ -903,6 +903,7 @@ export function ReverseVideoExamples({
   const resumeTimerRef = useRef<number | null>(null);
 
   const [autoplay, setAutoplay] = useState(false);
+  const [inViewport, setInViewport] = useState(false);
   const [openExampleId, setOpenExampleId] = useState<string | null>(null);
 
   const openDetail = useCallback((example: SkillShowcaseExample) => {
@@ -926,6 +927,7 @@ export function ReverseVideoExamples({
     [ordered, openExampleId],
   );
   const suspended = Boolean(openExample);
+  const hasExamples = ordered.length > 0;
 
   // Respect prefers-reduced-motion and Save-Data just like SeriesExamples.
   useEffect(() => {
@@ -938,10 +940,34 @@ export function ReverseVideoExamples({
     return () => motion.removeEventListener('change', sync);
   }, []);
 
-  // Auto-play visible tile video pairs muted in sync via IntersectionObserver (SeriesExamples pattern).
+  // Gate both video playback and horizontal auto-scroll on whether the showcase is in the viewport.
   useEffect(() => {
     const scroller = scrollerRef.current;
-    if (!scroller || suspended || !autoplay || !('IntersectionObserver' in window)) return;
+    if (!scroller || !hasExamples) {
+      setInViewport(false);
+      return;
+    }
+    if (!('IntersectionObserver' in window)) {
+      setInViewport(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry) setInViewport(entry.isIntersecting);
+      },
+      { threshold: 0.01 },
+    );
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, [hasExamples]);
+
+  // Auto-play visible tile video pairs muted in sync via a viewport-rooted IntersectionObserver
+  // (which clips against both the browser viewport and the horizontal carousel scroll container).
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller || suspended || !autoplay || !inViewport || !('IntersectionObserver' in window))
+      return;
     const tiles = Array.from(scroller.querySelectorAll<HTMLElement>('[data-pair-tile="true"]'));
     if (!tiles.length) return;
 
@@ -1003,7 +1029,7 @@ export function ReverseVideoExamples({
           syncTile(tile);
         }
       },
-      { root: scroller, threshold: 0.15 },
+      { threshold: 0.15 },
     );
 
     for (const tile of tiles) observer.observe(tile);
@@ -1025,13 +1051,14 @@ export function ReverseVideoExamples({
         tile.querySelectorAll('video').forEach((video) => video.pause());
       }
     };
-  }, [autoplay, suspended, reelItems]);
+  }, [autoplay, suspended, inViewport, reelItems]);
 
-  // Smooth continuous horizontal auto-scroll with seamless infinite wrapping.
+  // Smooth continuous horizontal auto-scroll with seamless infinite wrapping (paused offscreen).
   useEffect(() => {
     const scroller = scrollerRef.current;
     const track = trackRef.current;
-    if (!scroller || !track || !autoplay || suspended || reelItems.length === 0) return;
+    if (!scroller || !track || !autoplay || suspended || !inViewport || reelItems.length === 0)
+      return;
 
     let rafId = 0;
     let lastTs = 0;
