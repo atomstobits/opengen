@@ -333,6 +333,7 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
           replicaVideoUrl: 'https://media.opengen.dev/skills/reverse-video/v1/older/replica.mp4',
           replicaPosterUrl:
             'https://media.opengen.dev/skills/reverse-video/v1/older/replica-poster.webp',
+          replicaDurationSeconds: 14.51,
         },
         workflow: {
           brief: 'Recreate all 4 baroque perfume shots with clean studio lighting.',
@@ -361,7 +362,7 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
           authorHandle: '@thenitrobar',
           caption: '#coffeetok #coffeepour',
           aspectRatio: '9:16',
-          durationSeconds: 6.38,
+          durationSeconds: 10.0,
         },
         media: {
           originalVideoUrl: 'https://media.opengen.dev/skills/reverse-video/v1/newer/original.mp4',
@@ -370,6 +371,7 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
           replicaVideoUrl: 'https://media.opengen.dev/skills/reverse-video/v1/newer/replica.mp4',
           replicaPosterUrl:
             'https://media.opengen.dev/skills/reverse-video/v1/newer/replica-poster.webp',
+          replicaDurationSeconds: 5.0,
         },
         workflow: {
           brief: 'Restyle the rapid-cut latte pours into a rainy Neo-Tokyo espresso bar.',
@@ -387,7 +389,7 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
       },
     ];
 
-    // Fail-closed VideoObject guard rejects invalid uploadDate, non-image thumbnail, missing duration, or invalid postUrl.
+    // Fail-closed VideoObject guard rejects invalid uploadDate, non-image thumbnail, missing/invalid replica duration, or invalid postUrl.
     expect(
       skillExampleVideoStructuredData(
         { ...sampleExamples[0]!, publishedAt: '2026-02-31' },
@@ -410,7 +412,16 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
       skillExampleVideoStructuredData(
         {
           ...sampleExamples[0]!,
-          source: { ...sampleExamples[0]!.source, durationSeconds: 0 },
+          media: { ...sampleExamples[0]!.media, replicaDurationSeconds: undefined },
+        },
+        'https://opengen.dev/skills/reverse-video',
+      ),
+    ).toBeNull();
+    expect(
+      skillExampleVideoStructuredData(
+        {
+          ...sampleExamples[0]!,
+          media: { ...sampleExamples[0]!.media, replicaDurationSeconds: 0 },
         },
         'https://opengen.dev/skills/reverse-video',
       ),
@@ -448,12 +459,12 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
     expect(webPage.dateModified).toBe('2026-12-28');
     const videoNodes = detailGraph.filter((node) => node['@type'] === 'VideoObject');
     expect(videoNodes).toHaveLength(2);
-    // Newest example appears first in JSON-LD.
+    // Newest example appears first in JSON-LD and uses replicaDurationSeconds (5s -> PT5S), not source durationSeconds (10s).
     expect(videoNodes[0]).toMatchObject({
       '@id': 'https://opengen.dev/skills/reverse-video#example-newer-remix',
       name: 'Neo-Tokyo Coffee Remix',
       uploadDate: '2026-12-28T00:00:00Z',
-      duration: 'PT6S',
+      duration: 'PT5S',
       encodingFormat: 'video/mp4',
       thumbnailUrl: 'https://media.opengen.dev/skills/reverse-video/v1/newer/replica-poster.webp',
       contentUrl: 'https://media.opengen.dev/skills/reverse-video/v1/newer/replica.mp4',
@@ -560,7 +571,7 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
     expect(html).toContain('Use brief');
     expect(html).toContain('Autoplay');
     expect(html).toContain('data-testid="reverse-video-examples-reel"');
-    expect(html).toContain('data-duration-seconds="6.38"');
+    expect(html).toContain('data-duration-seconds="10"');
     expect(html).not.toMatch(/<video[^>]*\bloop\b/);
   });
 

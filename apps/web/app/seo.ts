@@ -970,7 +970,7 @@ export function skillExampleVideoStructuredData(
     requireImagePath: true,
   });
   const uploadDate = normalizeIsoUploadDate(example.publishedAt);
-  const duration = formatIsoVideoDuration(example.source.durationSeconds);
+  const duration = formatIsoVideoDuration(example.media.replicaDurationSeconds);
   const isBasedOn = resolveValidPublicMediaUrl(example.source.postUrl, {
     requireHttpsUnlessSameOrigin: true,
   });

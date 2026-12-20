@@ -82,6 +82,20 @@ function formatHandle(handle: string): string {
   return clean.startsWith('@') ? clean : `@${clean}`;
 }
 
+function sharedExampleDuration(example: SkillShowcaseExample): number {
+  const sourceDur =
+    Number.isFinite(example.source.durationSeconds) && example.source.durationSeconds > 0
+      ? example.source.durationSeconds
+      : 0;
+  const replicaDur =
+    typeof example.media.replicaDurationSeconds === 'number' &&
+    Number.isFinite(example.media.replicaDurationSeconds) &&
+    example.media.replicaDurationSeconds > 0
+      ? example.media.replicaDurationSeconds
+      : 0;
+  return Math.max(sourceDur, replicaDur);
+}
+
 async function copyBriefText(text: string): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
     try {
@@ -295,7 +309,7 @@ function ComparisonMasonryTile({
       <div
         className={styles.masonryTile}
         data-pair-tile="true"
-        data-duration-seconds={example.source.durationSeconds}
+        data-duration-seconds={sharedExampleDuration(example)}
       >
         <button
           type="button"
@@ -405,10 +419,11 @@ function ComparisonDetailDialog({
   const rightVideoRef = useRef<HTMLVideoElement | null>(null);
   const controllerRef = useRef<SyncedVideoPairController | null>(null);
 
+  const fallbackDuration = sharedExampleDuration(example);
   const [isPlaying, setIsPlaying] = useState(false);
   const [audio, setAudio] = useState<AudioChannel>('mute');
   const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState<number>(example.source.durationSeconds);
+  const [duration, setDuration] = useState<number>(fallbackDuration);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [copiedBrief, setCopiedBrief] = useState(false);
 
@@ -435,10 +450,10 @@ function ComparisonDetailDialog({
     setIsPlaying(false);
     setAudio('mute');
     setCurrentTime(0);
-    setDuration(example.source.durationSeconds);
+    setDuration(fallbackDuration);
     setPlaybackError(null);
     setCopiedBrief(false);
-  }, [example]);
+  }, [example, fallbackDuration]);
 
   useEffect(() => {
     const lv = leftVideoRef.current;
@@ -453,7 +468,7 @@ function ComparisonDetailDialog({
     if (!lv || !rv) return;
 
     const controller = attachSyncedVideoPair(lv, rv, {
-      fallbackDuration: example.source.durationSeconds,
+      fallbackDuration,
       onPlayingChange: setIsPlaying,
       onTimeChange: setCurrentTime,
       onDurationChange: setDuration,
@@ -477,7 +492,7 @@ function ComparisonDetailDialog({
         controllerRef.current = null;
       }
     };
-  }, [example]);
+  }, [example, fallbackDuration]);
 
   const togglePlayPause = useCallback(() => {
     controllerRef.current?.toggle();
@@ -510,7 +525,7 @@ function ComparisonDetailDialog({
   }, [example.workflow.brief]);
 
   const safePostUrl = isSafeHttpUrl(example.source.postUrl) ? example.source.postUrl : null;
-  const effectiveDuration = duration > 0 ? duration : example.source.durationSeconds;
+  const effectiveDuration = duration > 0 ? duration : fallbackDuration;
   const spendValue = example.workflow.actualCostUsd ?? example.workflow.estimatedCostUsd;
   const spendLabel =
     example.workflow.actualCostUsd !== undefined ? 'Settled spend' : 'Estimated spend';

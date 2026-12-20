@@ -182,6 +182,8 @@ export interface SkillShowcaseExample {
     readonly originalPosterUrl: string;
     readonly replicaVideoUrl: string;
     readonly replicaPosterUrl: string;
+    /** Verified duration in seconds of the hosted replica video (`replicaVideoUrl`). */
+    readonly replicaDurationSeconds?: number;
   };
   readonly workflow: {
     readonly brief: string;
