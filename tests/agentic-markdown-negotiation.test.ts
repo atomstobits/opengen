@@ -973,6 +973,7 @@ describe('/llms.txt and homepage JSON-LD enhancements', () => {
 
     const matchers = vercelConfig.routes.map((route) => {
       expect(route.continue).toBe(true);
+      expect(route.missing).toBeUndefined();
       expect(route.transforms).toEqual([
         {
           type: 'response.headers',
@@ -981,21 +982,11 @@ describe('/llms.txt and homepage JSON-LD enhancements', () => {
           args: 'Accept',
         },
       ]);
-      const acceptMissing = route.missing?.find(
-        (rule) => rule.type === 'header' && rule.key.toLowerCase() === 'accept',
-      );
-      expect(acceptMissing?.value).toBeTruthy();
-      return {
-        pathRe: new RegExp(route.src),
-        missingAcceptRe: new RegExp(acceptMissing!.value!),
-      };
+      return new RegExp(route.src);
     });
 
-    const matchesHtmlVaryTransform = (pathname: string, acceptHeader?: string): boolean =>
-      matchers.some(
-        ({ pathRe, missingAcceptRe }) =>
-          pathRe.test(pathname) && !(acceptHeader && missingAcceptRe.test(acceptHeader)),
-      );
+    const matchesHtmlVaryTransform = (pathname: string): boolean =>
+      matchers.some((pathRe) => pathRe.test(pathname));
 
     const negotiatedHtmlPaths = [
       '/',
@@ -1025,20 +1016,21 @@ describe('/llms.txt and homepage JSON-LD enhancements', () => {
     for (const pathname of negotiatedHtmlPaths) {
       expect(
         matchesHtmlVaryTransform(pathname),
-        `expected Vary: Accept transform on ${pathname}`,
+        `expected unconditional Vary: Accept transform on ${pathname}`,
       ).toBe(true);
-      expect(
-        matchesHtmlVaryTransform(pathname, 'text/html,application/xhtml+xml,*/*;q=0.8'),
-        `expected Vary: Accept transform on browser HTML request for ${pathname}`,
-      ).toBe(true);
-      expect(
-        matchesHtmlVaryTransform(pathname, 'text/html, text/markdown;q=0.5'),
-        `expected Vary: Accept transform when text/html outranks text/markdown for ${pathname}`,
-      ).toBe(true);
-      expect(
-        matchesHtmlVaryTransform(pathname, 'text/markdown'),
-        `expected Markdown response to avoid duplicate Vary append on ${pathname}`,
-      ).toBe(false);
+    }
+
+    // Confirm Markdown-first headers that still negotiate HTML via q-values are never skipped.
+    for (const accept of [
+      'text/html,application/xhtml+xml,*/*;q=0.8',
+      'text/markdown;q=0, text/html',
+      'text/markdown;q=0.5, text/html',
+      'text/html, text/markdown;q=0.5',
+    ]) {
+      expect(prefersMarkdown(accept), accept).toBe(false);
+      expect(matchesHtmlVaryTransform('/'), `Vary transform must apply for Accept: ${accept}`).toBe(
+        true,
+      );
     }
 
     const nonNegotiatedOrExcludedPaths = [

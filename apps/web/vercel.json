@@ -3,13 +3,6 @@
   "routes": [
     {
       "src": "^/(?:models|providers|pricing|terms|privacy|refunds|data-processing|subprocessors|docs|skills|about|contact)?$",
-      "missing": [
-        {
-          "type": "header",
-          "key": "accept",
-          "value": "^[Tt][Ee][Xx][Tt]/[Mm][Aa][Rr][Kk][Dd][Oo][Ww][Nn]"
-        }
-      ],
       "transforms": [
         {
           "type": "response.headers",
@@ -24,13 +17,6 @@
     },
     {
       "src": "^/docs/(?:(?:guides|clients)/)?(?!llms\\.txt$)(?!.*\\.md$)[^/]+$",
-      "missing": [
-        {
-          "type": "header",
-          "key": "accept",
-          "value": "^[Tt][Ee][Xx][Tt]/[Mm][Aa][Rr][Kk][Dd][Oo][Ww][Nn]"
-        }
-      ],
       "transforms": [
         {
           "type": "response.headers",
@@ -45,13 +31,6 @@
     },
     {
       "src": "^/skills/(?!.*\\.md$)[^/]+$",
-      "missing": [
-        {
-          "type": "header",
-          "key": "accept",
-          "value": "^[Tt][Ee][Xx][Tt]/[Mm][Aa][Rr][Kk][Dd][Oo][Ww][Nn]"
-        }
-      ],
       "transforms": [
         {
           "type": "response.headers",
@@ -66,13 +45,6 @@
     },
     {
       "src": "^/(?!(?:v1|api|mcp|oauth|auth|media|webhooks|_next|app|dashboard|billing|playground|docs|about|contact|models|pricing|providers|skills|start|privacy|terms|refunds|data-processing|subprocessors|resources|feedback|health|agents|guides|companies|governance|legal|onboarding|operator|settings|curated-examples|agent-icons|provider-icons|brand|licenses|playground-examples)(?:/|$))[a-z0-9-]+(?:/(?!.*\\.(?:md|mp4|webm|webp|avif|png|jpe?g|gif|svg|ico|css|js|json|txt|xml|woff2?)$)(?!opengraph-image$)[^/]+)?$",
-      "missing": [
-        {
-          "type": "header",
-          "key": "accept",
-          "value": "^[Tt][Ee][Xx][Tt]/[Mm][Aa][Rr][Kk][Dd][Oo][Ww][Nn]"
-        }
-      ],
       "transforms": [
         {
           "type": "response.headers",
