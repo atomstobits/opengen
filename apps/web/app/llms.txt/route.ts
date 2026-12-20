@@ -119,6 +119,7 @@ ${pricingLine}${billingLine}${extraCoreLines}- [About OpenGen](${canonicalUrl('/
 - [Workspace Analytics API](${canonicalUrl('/v1/analytics')}) (\`GET /v1/analytics\` — spend, usage, and latency cohorts; MCP \`analytics\`)
 - [Zero-auth Read-Only MCP](${canonicalUrl('/mcp/readonly')}) (try read-only model/pricing discovery with zero login — 4 public tools when unauthenticated: \`find_models\`, \`get_model\`, \`estimate_cost\`, \`search_docs\`; supply \`read\` auth to unlock all 11 read-only tools including \`analytics\`, \`balance\`, \`job_get\`, \`job_preview\`, \`jobs_list\`, \`assets_list\`, \`media_task_get\`) or connect [Full MCP](${canonicalUrl('/mcp')}) with OAuth to generate (21 tools)
 - [Sitemap](${canonicalUrl('/sitemap.xml')})
+- [Atom feed](${canonicalUrl('/feed.xml')})
 
 ## Documentation (.md twins)
 

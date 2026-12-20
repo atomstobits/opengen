@@ -137,6 +137,7 @@ export const KNOWN_STATIC_WEB_ROUTES = new Set<string>([
   '/docs/llms.txt',
   '/docs/search-index.json',
   ...(webEdition.features.feedback ? ['/feedback'] : []),
+  '/feed.xml',
   '/health',
   '/llms-full.txt',
   '/llms.txt',
@@ -459,7 +460,7 @@ export function resolveMarkdownRoute(
   if (pathname.endsWith('.md/')) return null;
 
   const normalized = pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
-  if (NATIVE_APP_ROUTER_MD_ROUTES.has(normalized)) return null;
+  if (NATIVE_APP_ROUTER_MD_ROUTES.has(normalized) || /\.xml$/i.test(normalized)) return null;
 
   const rawSegments = normalized.slice(1).split('/');
   if (rawSegments.some((segment) => segment.length === 0)) return null;
@@ -907,6 +908,7 @@ Full OpenAPI 3.1 specification: [${base}/openapi.json](${base}/openapi.json) · 
 - [About OpenGen](${base}/about) ([Markdown](${base}/about.md))
 - [Contact OpenGen](${base}/contact) ([Markdown](${base}/contact.md))
 - [Sitemap](${base}/sitemap.xml)
+- [Atom Feed](${base}/feed.xml)
 
 ## Evidence & Safety
 

@@ -3,6 +3,7 @@ import { catalog, modelSeries } from '@media-router/catalog';
 import { AgentSetup, Footer, HomeHero, Icon, SiteHeader } from './ui';
 import { HomePriceComparison } from './home-price-comparison';
 import { comparisonDirectory } from './home-price-data';
+import { buildHomepageProviderChips, selectHomepageFeaturedSeries } from './home-discovery';
 import { PublicSignupBoundary } from './public-signup-boundary';
 import { HomeEntry } from './home-entry';
 import { SeriesCards } from './provider-cards';
@@ -27,27 +28,6 @@ const { alternates: _homeAlternates, ...homeMetadata } = pageMetadata({
 
 export const metadata = homeMetadata;
 
-const officialProviderChips = [
-  { name: 'BytePlus', href: '/bytedance' },
-  { name: 'Google Gemini', href: '/google' },
-  { name: 'OpenAI', href: '/openai' },
-  { name: 'Black Forest Labs (BFL)', href: '/bfl' },
-  { name: 'Alibaba Cloud', href: '/alibaba' },
-  { name: 'MiniMax', href: '/minimax' },
-  { name: 'Kling AI', href: '/kling' },
-  { name: 'xAI', href: '/xai' },
-  { name: 'ElevenLabs', href: '/elevenlabs' },
-  { name: 'Meta', href: '/meta' },
-] as const;
-
-const aggregatorProviderChips = [
-  { name: 'fal', href: '/models' },
-  { name: 'Replicate', href: '/models' },
-  { name: 'Runway', href: '/models' },
-  { name: 'Pika', href: '/models' },
-  { name: 'Atlas Cloud', href: '/models' },
-] as const;
-
 export default function Home() {
   return (
     <PublicSignupBoundary>
@@ -57,12 +37,9 @@ export default function Home() {
 }
 
 function HomeContent() {
-  const featured = ['bytedance/seedance-2.5', 'google/nano-banana-2.1', 'minimax/h3'].flatMap(
-    (id) => {
-      const series = modelSeries.find((item) => item.id === id);
-      return series ? [series] : [];
-    },
-  );
+  const featured = selectHomepageFeaturedSeries(modelSeries);
+  const { official: officialProviderChips, aggregators: aggregatorProviderChips } =
+    buildHomepageProviderChips();
   const comparisons = webEdition.getHeroComparisonsSafe();
   const firstPoster = comparisons[0]?.media.heroPosterAvif ?? comparisons[0]?.media.heroPosterWebp;
   if (firstPoster && /^https?:\/\//i.test(firstPoster)) {
@@ -102,8 +79,8 @@ function HomeContent() {
           >
             <div className="section-heading">
               <div>
-                <span className="eyebrow">START WITH A MODEL</span>
-                <h2 id="featured-models-title">Find a model for your next idea.</h2>
+                <span className="eyebrow">LATEST MODELS</span>
+                <h2 id="featured-models-title">Latest video, image &amp; audio models.</h2>
               </div>
               <a className="text-link" href="/models">
                 Explore all {catalog.models.length} models <Icon name="arrow" size={16} />

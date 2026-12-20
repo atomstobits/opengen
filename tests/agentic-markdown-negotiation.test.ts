@@ -8,6 +8,7 @@ import { webEdition } from '@opengen/web-edition';
 import nextConfig from '../apps/web/next.config';
 import {
   config as proxyConfig,
+  isCanonicalRequestHost,
   isNonCanonicalVercelProductionHost,
   proxy,
 } from '../apps/web/proxy';
@@ -127,6 +128,7 @@ describe('Next.js 16 root proxy: homepage Markdown negotiation', () => {
     expect(body).toContain('https://opengen.dev/docs');
     expect(body).toContain('https://opengen.dev/docs/llms.txt');
     expect(body).toContain('https://opengen.dev/llms-full.txt');
+    expect(body).toContain('https://opengen.dev/feed.xml');
     expect(body).toContain('https://opengen.dev/models');
     expect(body).toContain('https://opengen.dev/models.md');
     if (webEdition.features.pricingPage) {
@@ -541,6 +543,10 @@ describe('Next.js 16 root proxy: homepage Markdown negotiation', () => {
     expect(isPassThrough(mirrorSitemapRes)).toBe(true);
     expect(mirrorSitemapRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
 
+    const mirrorFeedRes = proxy(makeHostRequest('/feed.xml', 'opengen-navy.vercel.app'));
+    expect(isPassThrough(mirrorFeedRes)).toBe(true);
+    expect(mirrorFeedRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+
     const canonicalReq = makeHostRequest('/', 'opengen.dev');
     expect(isNonCanonicalVercelProductionHost(canonicalReq)).toBe(false);
     const canonicalRes = proxy(canonicalReq);
@@ -549,6 +555,124 @@ describe('Next.js 16 root proxy: homepage Markdown negotiation', () => {
 
     vi.stubEnv('VERCEL_ENV', 'preview');
     expect(isNonCanonicalVercelProductionHost(mirrorHomeReq)).toBe(false);
+  });
+
+  it('serves /<key>.txt IndexNow verification strictly on the canonical host and enforces X-Robots-Tag on /playground*', async () => {
+    const makeHostRequest = (
+      path: string,
+      host: string,
+      options?: { method?: string; accept?: string },
+    ) =>
+      new NextRequest(new URL(path, `https://${host}`), {
+        method: options?.method ?? 'GET',
+        headers: {
+          host,
+          'x-forwarded-host': host,
+          accept: options?.accept ?? 'text/html',
+        },
+      });
+
+    const testKey = 'test-indexnow-key-fixture-0000';
+    vi.stubEnv('VERCEL_ENV', 'production');
+    vi.stubEnv('OPENGEN_INDEXNOW_KEY', testKey);
+
+    expect(
+      unstable_doesMiddlewareMatch({
+        config: proxyConfig,
+        nextConfig,
+        url: `/${testKey}.txt`,
+      }),
+    ).toBe(true);
+
+    const canonicalKeyReq = makeHostRequest(`/${testKey}.txt`, 'opengen.dev');
+    expect(isCanonicalRequestHost(canonicalKeyReq)).toBe(true);
+    const canonicalKeyRes = proxy(canonicalKeyReq);
+    expect(canonicalKeyRes.status).toBe(200);
+    expect(isPassThrough(canonicalKeyRes)).toBe(false);
+    expect(canonicalKeyRes.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+    expect(canonicalKeyRes.headers.get('cache-control')).toBe('public, max-age=3600');
+    expect(canonicalKeyRes.headers.get('x-robots-tag')).toBeNull();
+    expect(await canonicalKeyRes.text()).toBe(`${testKey}\n`);
+
+    const canonicalKeyHead = proxy(
+      makeHostRequest(`/${testKey}.txt`, 'opengen.dev', { method: 'HEAD' }),
+    );
+    expect(canonicalKeyHead.status).toBe(200);
+    expect(canonicalKeyHead.headers.get('content-length')).toBe(String(testKey.length + 1));
+    expect(await canonicalKeyHead.text()).toBe('');
+
+    const canonicalKeyMdAccept = proxy(
+      makeHostRequest(`/${testKey}.txt`, 'opengen.dev', { accept: 'text/markdown' }),
+    );
+    expect(canonicalKeyMdAccept.status).toBe(200);
+    expect(canonicalKeyMdAccept.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+    expect(await canonicalKeyMdAccept.text()).toBe(`${testKey}\n`);
+
+    // Wrong key falls through normally (404 from Next.js).
+    const wrongKeyRes = proxy(makeHostRequest('/not-the-right-key-12345.txt', 'opengen.dev'));
+    expect(isPassThrough(wrongKeyRes)).toBe(true);
+
+    // Non-canonical *.vercel.app mirror MUST NEVER serve /<key>.txt and stays noindex, nofollow.
+    const mirrorKeyReq = makeHostRequest(`/${testKey}.txt`, 'opengen-navy.vercel.app');
+    expect(isCanonicalRequestHost(mirrorKeyReq)).toBe(false);
+    const mirrorKeyRes = proxy(mirrorKeyReq);
+    expect(isPassThrough(mirrorKeyRes)).toBe(true);
+    expect(mirrorKeyRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+
+    // Preview deployments never serve IndexNow verification even on matching hostnames.
+    vi.stubEnv('VERCEL_ENV', 'preview');
+    expect(isCanonicalRequestHost(canonicalKeyReq)).toBe(false);
+    expect(isPassThrough(proxy(canonicalKeyReq))).toBe(true);
+
+    // Unset or malformed keys fall through normally.
+    vi.stubEnv('VERCEL_ENV', 'production');
+    vi.stubEnv('OPENGEN_INDEXNOW_KEY', '');
+    expect(isPassThrough(proxy(canonicalKeyReq))).toBe(true);
+
+    vi.stubEnv('OPENGEN_INDEXNOW_KEY', 'short');
+    expect(isPassThrough(proxy(makeHostRequest('/short.txt', 'opengen.dev')))).toBe(true);
+
+    vi.stubEnv('OPENGEN_INDEXNOW_KEY', 'invalid/key-with-slash');
+    expect(
+      isPassThrough(proxy(makeHostRequest('/invalid/key-with-slash.txt', 'opengen.dev'))),
+    ).toBe(true);
+
+    // Strict X-Robots-Tag: noindex, follow on /playground and /playground/* on canonical host.
+    for (const pgPath of [
+      '/playground',
+      '/playground/',
+      '/playground?model=bytedance%2Fseedance-2.5&operation=text-to-video',
+      '/playground?model=minimax%2Fh3',
+      '/playground/selection',
+      '/playground/selection/bytedance/seedance-2.5/text-to-video',
+      '/playground/compare',
+    ]) {
+      const res = proxy(makeHostRequest(pgPath, 'opengen.dev'));
+      expect(res.headers.get('x-robots-tag'), `canonical ${pgPath}`).toBe('noindex, follow');
+
+      const mirrorRes = proxy(makeHostRequest(pgPath, 'opengen-navy.vercel.app'));
+      expect(mirrorRes.headers.get('x-robots-tag'), `mirror ${pgPath}`).toBe('noindex, nofollow');
+    }
+
+    const pgHead = proxy(makeHostRequest('/playground', 'opengen.dev', { method: 'HEAD' }));
+    expect(pgHead.headers.get('x-robots-tag')).toBe('noindex, follow');
+
+    // Static /playground-examples/* assets are NOT playground pages.
+    const exampleAsset = proxy(makeHostRequest('/playground-examples/sample.mp4', 'opengen.dev'));
+    expect(exampleAsset.headers.get('x-robots-tag')).toBeNull();
+  });
+
+  it('never triggers markdown negotiation on /feed.xml or other .xml paths', () => {
+    expect(isKnownWebRoute('/feed.xml')).toBe(true);
+    expect(resolveMarkdownRoute('/feed.xml')).toBeNull();
+    expect(resolveMarkdownRoute('/sitemap.xml')).toBeNull();
+    expect(resolveMarkdownRoute('/bytedance/seedance-2.5.xml')).toBeNull();
+
+    for (const xmlPath of ['/feed.xml', '/sitemap.xml', '/unknown-feed.xml']) {
+      const res = proxy(makeRequest(xmlPath, 'text/markdown'));
+      expect(isPassThrough(res), `expected pass-through for ${xmlPath}`).toBe(true);
+      expect(res.headers.get('content-type')).not.toBe('text/markdown; charset=utf-8');
+    }
   });
 });
 

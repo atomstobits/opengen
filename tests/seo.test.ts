@@ -1,10 +1,16 @@
 import { build } from 'esbuild';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createElement, type ComponentType } from 'react';
 import type { Metadata } from 'next';
 import {
+  MIN_SERIES_DESCRIPTION_LENGTH,
   catalog,
   modelProviders,
   getModel,
@@ -13,6 +19,9 @@ import {
   getRoute,
   getSeries,
   modelSeries,
+  previewModelSeries,
+  validateCatalog,
+  validateSeriesDescriptions,
 } from '@media-router/catalog';
 import {
   buildPrecomputedModelsCatalog,
@@ -43,6 +52,19 @@ import { renderSeriesMarkdown } from '../apps/web/app/agentic-markdown';
 import sitemap, { dynamic as sitemapDynamic } from '../apps/web/app/sitemap';
 import robots from '../apps/web/app/robots';
 import { GET as llms, dynamic as llmsDynamic } from '../apps/web/app/llms.txt/route';
+import { GET as feedGet, dynamic as feedDynamic } from '../apps/web/app/feed.xml/route';
+import {
+  buildFeedEntries,
+  buildModelFeedEntries,
+  escapeXml,
+  renderAtomFeedXml,
+  toRfc3339Timestamp,
+} from '../apps/web/app/feed';
+import {
+  buildHomepageProviderChips,
+  selectHomepageFeaturedSeries,
+  selectLatestModelSeries,
+} from '../apps/web/app/home-discovery';
 import { buildDocPageJsonLd, extractHowToStepsFromBlocks } from '../apps/web/app/docs/docs-jsonld';
 import { groupRoutesByProvider } from '../apps/web/app/provider-order';
 import { DOC_PAGES, getGuideBySlug } from '@media-router/docs';
@@ -50,6 +72,7 @@ import { agentClients, buildClientSetupTitle } from '../apps/web/app/docs/client
 import { listPublishedMcpSkills } from '../apps/web/app/skills/skill-catalog-ui';
 
 type PageMetaBundle = {
+  layoutMetadata: Metadata;
   NotFound: ComponentType;
   notFoundMetadata: Metadata;
   aboutMetadata: Metadata;
@@ -73,6 +96,7 @@ beforeAll(async () => {
   const result = await build({
     stdin: {
       contents: `
+        export { metadata as layoutMetadata } from './apps/web/app/layout';
         export { default as NotFound, metadata as notFoundMetadata } from './apps/web/app/not-found';
         export { metadata as aboutMetadata } from './apps/web/app/about/page';
         export { metadata as contactMetadata } from './apps/web/app/contact/page';
@@ -102,6 +126,15 @@ beforeAll(async () => {
         setup(builder) {
           builder.onLoad({ filter: /\.css$/ }, () => ({
             contents: 'export default {};',
+            loader: 'js',
+          }));
+        },
+      },
+      {
+        name: 'fonts-fixture',
+        setup(builder) {
+          builder.onLoad({ filter: /apps\/web\/app\/fonts\.ts$/ }, () => ({
+            contents: 'export const fontVariableClassName = "";',
             loader: 'js',
           }));
         },
@@ -702,6 +735,7 @@ describe('crawler discovery', () => {
     expect(text).toContain('[Grok Bot setup](https://opengen.dev/docs/clients/grok-bot)');
     expect(text).toContain('[Muse setup](https://opengen.dev/docs/clients/muse)');
     expect(text).toContain('[Models API](https://opengen.dev/v1/models)');
+    expect(text).toContain('[Atom feed](https://opengen.dev/feed.xml)');
     expect(text).toContain('Unknown prices and measurements remain unknown');
     expect(text).not.toContain('MR_API_TOKEN=');
     expect(text).not.toContain('Bearer ');
@@ -800,5 +834,346 @@ describe('crawler discovery', () => {
       mutableEdition.extraLlmsSections = origSections;
       mutableEdition.getSeriesEditorialGuide = origGuide;
     }
+  });
+
+  it('serves a valid RFC 4287 Atom 1.0 feed at /feed.xml and advertises it from root layout metadata', async () => {
+    expect(feedDynamic).toBe('force-dynamic');
+    expect(
+      new URL(String(pages.layoutMetadata.alternates?.types?.['application/atom+xml'])).pathname,
+    ).toBe('/feed.xml');
+
+    const response = feedGet();
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('application/atom+xml; charset=utf-8');
+    expect(response.headers.get('cache-control')).toBe('public, max-age=300');
+
+    const xml = await response.text();
+    expect(xml.startsWith('<?xml version="1.0" encoding="utf-8"?>\n')).toBe(true);
+    expect(xml).toContain('<feed xmlns="http://www.w3.org/2005/Atom">');
+    expect(xml).toContain('<id>https://opengen.dev/feed.xml</id>');
+    expect(xml).toContain(
+      '<link rel="self" type="application/atom+xml" href="https://opengen.dev/feed.xml"/>',
+    );
+    expect(xml).toContain('<link rel="alternate" type="text/html" href="https://opengen.dev/"/>');
+    expect(xml).toContain('<author>\n    <name>OpenGen</name>');
+
+    const entryMatches = [...xml.matchAll(/<entry>([\s\S]*?)<\/entry>/g)];
+    expect(entryMatches).toHaveLength(modelSeries.length + previewModelSeries.length);
+
+    const parsedEntries = entryMatches.map((match) => {
+      const block = match[1]!;
+      return {
+        id: /<id>([^<]+)<\/id>/.exec(block)?.[1] ?? '',
+        title: /<title>([^<]+)<\/title>/.exec(block)?.[1] ?? '',
+        href: /<link rel="alternate" type="text\/html" href="([^"]+)"\/>/.exec(block)?.[1] ?? '',
+        updated: /<updated>([^<]+)<\/updated>/.exec(block)?.[1] ?? '',
+        summary: /<summary>([^<]+)<\/summary>/.exec(block)?.[1] ?? '',
+        categories: [...block.matchAll(/<category term="([^"]+)"\/>/g)].map((m) => m[1]!),
+      };
+    });
+
+    // Entries are sorted descending by RFC 3339 updated timestamp with deterministic id tie-breaking.
+    const rfc3339Re = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+    for (let i = 0; i < parsedEntries.length; i += 1) {
+      const entry = parsedEntries[i]!;
+      expect(entry.id).toMatch(/^https:\/\/opengen\.dev\//);
+      expect(entry.href).toBe(entry.id);
+      expect(entry.title.length).toBeGreaterThan(0);
+      expect(entry.summary.length).toBeGreaterThan(0);
+      expect(entry.updated).toMatch(rfc3339Re);
+      expect(entry.categories.some((cat) => ['video', 'image', 'audio'].includes(cat))).toBe(true);
+      if (i > 0) {
+        const prev = parsedEntries[i - 1]!;
+        expect(prev.updated >= entry.updated).toBe(true);
+      }
+    }
+    expect(parsedEntries[0]!.id).toBe('https://opengen.dev/bytedance/seedance-2.6');
+
+    // Escapes XML entities, strips invalid XML 1.0 control chars, and merges extra feed items cleanly.
+    expect(escapeXml(`A & B <tag> "q" 'a'\u0000`)).toBe(
+      'A &amp; B &lt;tag&gt; &quot;q&quot; &apos;a&apos;',
+    );
+    expect(toRfc3339Timestamp('2026-12-19')).toBe('2026-12-19T00:00:00Z');
+    const customXml = renderAtomFeedXml(
+      buildFeedEntries([
+        {
+          id: 'examples/alpha-demo',
+          path: '/examples/alpha-demo',
+          title: 'Cinema & Rain <4K> "Test"',
+          summary: "Curated prompt's <example> & settings",
+          updated: '2026-12-25',
+          categories: ['video', 'example'],
+        },
+      ]),
+    );
+    expect(customXml).toContain('<updated>2026-12-25T00:00:00Z</updated>');
+    expect(customXml).toContain('<title>Cinema &amp; Rain &lt;4K&gt; &quot;Test&quot;</title>');
+    expect(customXml).toContain(
+      '<summary>Curated prompt&apos;s &lt;example&gt; &amp; settings</summary>',
+    );
+    expect(customXml).toContain('<category term="example"/>');
+
+    // Preview series are included cleanly when present.
+    const syntheticPreviewEntries = buildModelFeedEntries({
+      series: [],
+      previews: [
+        {
+          id: 'kling/kling-future',
+          providerId: 'kling',
+          companyId: 'kling',
+          name: 'Kling Future',
+          tagline: 'Upcoming preview video model.',
+          description: 'Upcoming preview video model showcase.',
+          modality: 'video',
+          availabilityNote: 'Preview only.',
+          source: { url: 'https://kling.ai/', checkedAt: '2026-12-22' },
+          featuredCaseSlug: 'demo',
+          relatedSeriesIds: ['kling/kling-4.5'],
+          categories: [{ id: 'all', label: 'All' }],
+          showcase: [],
+        },
+      ],
+    });
+    expect(syntheticPreviewEntries).toEqual([
+      expect.objectContaining({
+        id: 'kling/kling-future',
+        path: '/kling/kling-future',
+        updated: '2026-12-22T00:00:00Z',
+        categories: ['video', 'preview'],
+      }),
+    ]);
+  });
+
+  it('dynamically selects newest featured homepage series across all 3 modalities and derives provider chips', () => {
+    const featured = selectHomepageFeaturedSeries(modelSeries);
+    expect(featured).toHaveLength(6);
+    expect(new Set(featured.map((item) => item.id)).size).toBe(6);
+
+    const modalities = featured.map((item) => getModel(item.modelIds[0]!)?.modality);
+    expect(modalities.filter((m) => m === 'video')).toHaveLength(2);
+    expect(modalities.filter((m) => m === 'image')).toHaveLength(2);
+    expect(modalities.filter((m) => m === 'audio')).toHaveLength(2);
+    expect(featured[0]!.id).toBe('bytedance/seedance-2.6');
+    expect(featured[1]!.id).toBe('google/nano-banana-3');
+    expect(featured[2]!.id).toBe('elevenlabs/eleven-v4');
+
+    // Deterministic output on repeated calls and automatic promotion of newer catalog launches.
+    expect(selectHomepageFeaturedSeries(modelSeries).map((s) => s.id)).toEqual(
+      featured.map((s) => s.id),
+    );
+    const latest = selectLatestModelSeries(modelSeries, { limit: 3 });
+    expect(latest).toHaveLength(3);
+    expect(latest[0]!.id).toBe('bytedance/seedance-2.6');
+
+    const syntheticNewSeries = {
+      id: 'acme/future-image-5',
+      providerId: 'acme',
+      companyId: 'acme',
+      name: 'Future Image 5',
+      description: 'Synthetic newest image series for dynamic homepage discovery verification.',
+      modelIds: ['acme/future-image-5'],
+    };
+    const withSynthetic = selectHomepageFeaturedSeries([...modelSeries, syntheticNewSeries], {
+      count: 3,
+      getMetadata: (series) =>
+        series.id === syntheticNewSeries.id
+          ? {
+              modality: 'image',
+              reviewDate: '2026-12-31',
+              latestModelDate: '2026-12-31',
+              providerCount: 2,
+              routeCount: 2,
+            }
+          : {
+              modality: getModel(series.modelIds[0]!)!.modality,
+              reviewDate: '2026-12-17',
+              latestModelDate: '2026-12-10',
+              providerCount: 1,
+              routeCount: 1,
+            },
+    });
+    expect(withSynthetic.map((s) => s.id)).toContain(syntheticNewSeries.id);
+
+    // Provider chips are derived dynamically from catalog + modelProviders.
+    const chips = buildHomepageProviderChips();
+    expect(chips.official.map((chip) => chip.href)).toEqual(
+      expect.arrayContaining([
+        '/bytedance',
+        '/google',
+        '/openai',
+        '/bfl',
+        '/alibaba',
+        '/minimax',
+        '/kling',
+        '/xai',
+        '/elevenlabs',
+        '/meta',
+      ]),
+    );
+    expect(chips.aggregators.map((chip) => chip.name)).toEqual(
+      expect.arrayContaining(['fal', 'Replicate', 'Runway', 'Pika', 'Atlas Cloud']),
+    );
+    expect(chips.aggregators.every((chip) => chip.href === '/models')).toBe(true);
+
+    // Newly onboarded official provider automatically appears with its own crawl link.
+    const sampleRoute = catalog.routes[0]!;
+    const sampleModel = catalog.models[0]!;
+    const sampleDeployment = catalog.deployments[0]!;
+    const expandedChips = buildHomepageProviderChips({
+      catalogData: {
+        providers: [
+          ...catalog.providers,
+          { id: 'acme', name: 'Acme Labs', website: 'https://acme.example/' },
+        ],
+        deployments: [
+          ...catalog.deployments,
+          { ...sampleDeployment, id: 'acme-us', providerId: 'acme' },
+        ],
+        models: [
+          ...catalog.models,
+          {
+            ...sampleModel,
+            id: 'acme/future-image-5',
+            name: 'Future Image 5',
+            authorProviderIds: ['acme'],
+          },
+        ],
+        routes: [
+          ...catalog.routes,
+          {
+            ...sampleRoute,
+            id: 'acme-us/future-image-5',
+            modelId: 'acme/future-image-5',
+            deploymentId: 'acme-us',
+            status: 'documented',
+          },
+        ],
+      },
+      providers: [
+        ...modelProviders,
+        {
+          id: 'acme',
+          name: 'Acme Labs',
+          website: 'https://acme.example/',
+          description: 'Synthetic provider.',
+        },
+      ],
+      seriesList: [...modelSeries, syntheticNewSeries],
+    });
+    expect(expandedChips.official).toContainEqual({
+      id: 'acme',
+      name: 'Acme Labs',
+      href: '/acme',
+    });
+  });
+
+  it('keeps README.md and apps/cli/README.md model backlinks synced and rejects stale blocks', async () => {
+    const execFileAsync = promisify(execFile);
+    const { stdout } = await execFileAsync(
+      process.execPath,
+      [resolve(process.cwd(), 'scripts/build-readme-catalog.mjs'), '--check'],
+      { cwd: process.cwd() },
+    );
+    expect(stdout).toContain(`(${modelSeries.length} live series`);
+
+    const rootReadme = await readFile(resolve(process.cwd(), 'README.md'), 'utf8');
+    const cliReadme = await readFile(resolve(process.cwd(), 'apps/cli/README.md'), 'utf8');
+    for (const content of [rootReadme, cliReadme]) {
+      expect(content).toContain('<!-- BEGIN:SUPPORTED_MODELS -->');
+      expect(content).toContain('<!-- END:SUPPORTED_MODELS -->');
+      expect(content).toContain('**Video (');
+      expect(content).toContain('**Image (');
+      expect(content).toContain('**Audio & Speech (');
+      for (const series of modelSeries) {
+        expect(content).toContain(`[${series.name}](https://opengen.dev/${series.id})`);
+      }
+    }
+
+    // Verify stale detection & auto-repair via the real syncReadmeCatalog() against a temp directory.
+    const { syncReadmeCatalog, replaceSupportedModelsBlock, renderSupportedModelsMarkdown } =
+      await import('../scripts/build-readme-catalog.mjs');
+    const tempDir = await mkdtemp(join(tmpdir(), 'opengen-readme-sync-'));
+    try {
+      const tempRootReadme = join(tempDir, 'README.md');
+      const tempCliReadme = join(tempDir, 'apps/cli/README.md');
+      await mkdir(join(tempDir, 'apps/cli'), { recursive: true });
+      await writeFile(
+        tempRootReadme,
+        '# Test\n\n<!-- BEGIN:SUPPORTED_MODELS -->\n- stale\n<!-- END:SUPPORTED_MODELS -->\n',
+      );
+      await writeFile(
+        tempCliReadme,
+        '# CLI\n\n<!-- BEGIN:SUPPORTED_MODELS -->\n- stale\n<!-- END:SUPPORTED_MODELS -->\n',
+      );
+
+      await expect(
+        syncReadmeCatalog({
+          rootDir: process.cwd(),
+          check: true,
+          targets: [tempRootReadme, tempCliReadme],
+        }),
+      ).rejects.toThrow(/Supported model links are stale/);
+
+      const synced = await syncReadmeCatalog({
+        rootDir: process.cwd(),
+        check: false,
+        targets: [tempRootReadme, tempCliReadme],
+      });
+      expect(synced.updated).toEqual([tempRootReadme, tempCliReadme]);
+      expect(await readFile(tempRootReadme, 'utf8')).toContain(
+        'https://opengen.dev/bytedance/seedance-2.6',
+      );
+      expect(await readFile(tempRootReadme, 'utf8')).not.toContain('- stale');
+
+      await expect(
+        syncReadmeCatalog({
+          rootDir: process.cwd(),
+          check: true,
+          targets: [tempRootReadme, tempCliReadme],
+        }),
+      ).resolves.toMatchObject({ seriesCount: modelSeries.length, updated: [] });
+
+      const rendered = renderSupportedModelsMarkdown(modelSeries, catalog.models);
+      expect(() => replaceSupportedModelsBlock('# No markers\n', rendered, 'README.md')).toThrow(
+        /missing <!-- BEGIN:SUPPORTED_MODELS -->/,
+      );
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces unique >= 80-char descriptions for every ModelSeries in validateCatalog()', () => {
+    expect(validateCatalog()).toEqual([]);
+    expect(MIN_SERIES_DESCRIPTION_LENGTH).toBe(80);
+
+    for (const series of modelSeries) {
+      expect(
+        series.description.trim().length,
+        `${series.id} description length >= 80`,
+      ).toBeGreaterThanOrEqual(80);
+    }
+
+    const gpt26 = getSeries('openai/gpt-image-2.6')!.description;
+    const gpt25 = getSeries('openai/gpt-image-2.5')!.description;
+    const gpt2 = getSeries('openai/gpt-image-2')!.description;
+    expect(new Set([gpt26, gpt25, gpt2]).size).toBe(3);
+    expect(gpt26).toContain('complexity');
+    expect(gpt25).toContain('low through max');
+    expect(gpt2).toContain('low–high');
+
+    const tooShort = validateSeriesDescriptions([
+      { id: 'test/short', description: 'Too short description.' },
+    ]);
+    expect(tooShort).toHaveLength(1);
+    expect(tooShort[0]).toContain('too short');
+
+    const validText =
+      'A sufficiently detailed factual model series description exceeding eighty characters in length.';
+    const duplicated = validateSeriesDescriptions([
+      { id: 'test/first', description: validText },
+      { id: 'test/second', description: `  ${validText.toUpperCase()}  ` },
+    ]);
+    expect(duplicated).toHaveLength(1);
+    expect(duplicated[0]).toContain('duplicates description of test/first');
   });
 });
