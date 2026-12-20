@@ -1237,11 +1237,13 @@ body:has(.generation-signup-note, [data-signup='true']) .header-auth-signup {
 }
 .home-action-bar .generation-signup {
   display: flex;
-  flex-direction: row-reverse;
   align-items: center;
   width: auto;
   max-width: none;
   gap: 8px;
+}
+.home-action-bar .generation-signup-note {
+  padding-inline-end: 6px;
 }
 .home-action-bar .button {
   min-height: 44px;
@@ -1281,6 +1283,7 @@ body:has(
   .home-action-bar .generation-signup-note {
     grid-row: 2;
     grid-column: 1 / -1;
+    padding-inline-end: 0;
     font-size: 12px;
   }
   .home-action-bar .generation-signup-note,

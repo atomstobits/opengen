@@ -108,12 +108,21 @@ for (const viewport of [
         'href',
         (await hero.locator('.hero-primary-cta').getAttribute('href'))!,
       );
-      if (!isOss) await expect(bar.getByText('No card needed')).toBeVisible();
       const connect = bar.getByRole('button', { name: 'Connect agent' });
       const agentBox = (await connect.boundingBox())!;
       const signupBox = (await primary.boundingBox())!;
       expect(agentBox.x + agentBox.width).toBeLessThan(signupBox.x);
       expect(agentBox.y).toBeCloseTo(signupBox.y, 0);
+      if (!isOss) {
+        const note = bar.getByText('No card needed');
+        await expect(note).toBeVisible();
+        const noteBox = (await note.boundingBox())!;
+        if (viewport.width > 640) {
+          expect(noteBox.x).toBeGreaterThanOrEqual(signupBox.x + signupBox.width);
+        } else {
+          expect(noteBox.y).toBeGreaterThanOrEqual(signupBox.y + signupBox.height - 1);
+        }
+      }
       await connect.focus();
       await page.keyboard.press('Tab');
       await expect(primary).toBeFocused();
@@ -137,6 +146,60 @@ for (const viewport of [
       await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
       await expect(bar).toHaveCount(0);
     });
+
+    if (!isOss) {
+      test('active offer note stays after signup visually and in Tab order', async ({ page }) => {
+        await page.route('**/api/session', (route) =>
+          route.fulfill({ json: buildSession({ authenticated: false }) }),
+        );
+        await page.route('**/api/promotions', (route) =>
+          route.fulfill({
+            json: {
+              data: {
+                authenticated: false,
+                enabled: true,
+                promotions: [],
+                banner: {
+                  campaignKey: 'action-bar-offer',
+                  eyebrow: 'NEW USER OFFER',
+                  headline: '2 free generations',
+                  detail: 'Sign up with Google or GitHub for free generations.',
+                  ctaLabel: 'Sign up free',
+                  ctaHref: '/auth/login?returnTo=%2Fplayground',
+                  requiresSignUp: true,
+                  freeQuotaLimit: 2,
+                },
+              },
+            },
+          }),
+        );
+        await page.goto('/');
+        const bar = page.getByRole('group', { name: 'Get started', exact: true });
+        await page
+          .locator('.hero')
+          .evaluate((node) =>
+            window.scrollBy({ top: node.getBoundingClientRect().bottom + 4, behavior: 'instant' }),
+          );
+        await expect(bar).toBeInViewport({ ratio: 1 });
+        const connect = bar.getByRole('button', { name: 'Connect agent' });
+        const primary = bar.getByRole('link', { name: 'Sign up for free generations' });
+        const noteBtn = bar.getByRole('button', { name: /No card needed/ });
+        await expect(noteBtn).toBeVisible();
+        const signupBox = (await primary.boundingBox())!;
+        const noteBox = (await noteBtn.boundingBox())!;
+        if (viewport.width > 640) {
+          expect(noteBox.x).toBeGreaterThanOrEqual(signupBox.x + signupBox.width);
+        } else {
+          expect(noteBox.y).toBeGreaterThanOrEqual(signupBox.y + signupBox.height - 1);
+        }
+        await connect.focus();
+        await page.keyboard.press('Tab');
+        await expect(primary).toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(noteBtn).toBeFocused();
+        await noOverflow(page);
+      });
+    }
 
     test('persists Connect an agent and Sign in across home overlay and inner pages when signed out', async ({
       page,
