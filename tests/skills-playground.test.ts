@@ -1,6 +1,14 @@
+import { build } from 'esbuild';
+import { createRequire } from 'node:module';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createElement, type ComponentType } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { estimateGenerationPricingBatch } from '@media-router/catalog';
+import { webEdition } from '@opengen/web-edition';
+import type { SkillShowcaseExample } from '../apps/web/app/edition-contract';
 import nextConfig from '../apps/web/next.config';
 import { proxy } from '../apps/web/proxy';
 import { GET as llmsGet } from '../apps/web/app/llms.txt/route';
@@ -8,8 +16,10 @@ import { GET as docsLlmsGet } from '../apps/web/app/docs/llms.txt/route';
 import { GET as llmsFullGet } from '../apps/web/app/llms-full.txt/route';
 import { GET as skillMdGet } from '../apps/web/app/skills/[slug]/SKILL.md/route';
 import {
+  sitemapEntries,
   sitemapPaths,
   skillDetailStructuredData,
+  skillExampleVideoStructuredData,
   skillsHubStructuredData,
 } from '../apps/web/app/seo';
 import {
@@ -292,5 +302,231 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
     expect(llmsFullText).toContain('# OpenGen MCP Skills Playground');
     expect(llmsFullText).toContain('# Reverse Video — OpenGen MCP Skill');
     expect(llmsFullText).toContain('## 6-Step MCP Execution Pipeline');
+  });
+
+  it('emits verified VideoObject JSON-LD, sitemap freshness, Markdown tables, and SSR markup for side-by-side examples', async () => {
+    const sampleExamples: readonly SkillShowcaseExample[] = [
+      {
+        id: 'older-example',
+        skillSlug: 'reverse-video',
+        publishedAt: '2026-12-20',
+        title: 'Baroque Perfume Replica',
+        summary: 'Faithful 4-shot luxury perfume recreation matching original pacing.',
+        mode: 'replicate',
+        source: {
+          platform: 'tiktok',
+          postUrl: 'https://www.tiktok.com/@pixury_official/video/7664258461705751821',
+          authorHandle: '@pixury_official',
+          caption: 'Luxury perfume visuals',
+          aspectRatio: '9:16',
+          durationSeconds: 14.51,
+        },
+        media: {
+          originalVideoUrl: 'https://media.opengen.dev/skills/reverse-video/v1/older/original.mp4',
+          originalPosterUrl:
+            'https://media.opengen.dev/skills/reverse-video/v1/older/original-poster.webp',
+          replicaVideoUrl: 'https://media.opengen.dev/skills/reverse-video/v1/older/replica.mp4',
+          replicaPosterUrl:
+            'https://media.opengen.dev/skills/reverse-video/v1/older/replica-poster.webp',
+        },
+        workflow: {
+          brief: 'Recreate all 4 baroque perfume shots with clean studio lighting.',
+          models: ['google/nano-banana-3', 'alibaba/happy-wan'],
+          renderMode: 'timeline',
+          shotCount: 4,
+          estimatedCostUsd: 1.3,
+          actualCostUsd: 1.26,
+        },
+        metrics: {
+          durationDeltaSeconds: -0.002,
+          ssimMean: 0.5714,
+          psnrMean: 14.29,
+        },
+      },
+      {
+        id: 'newer-remix',
+        skillSlug: 'reverse-video',
+        publishedAt: '2026-12-28',
+        title: 'Neo-Tokyo Coffee Remix',
+        summary: 'Rapid-cut TikTok espresso reel restyled into a midnight Tokyo bar.',
+        mode: 'remix',
+        source: {
+          platform: 'tiktok',
+          postUrl: 'https://www.tiktok.com/@thenitrobar/video/7051783344266300718',
+          authorHandle: '@thenitrobar',
+          caption: '#coffeetok #coffeepour',
+          aspectRatio: '9:16',
+          durationSeconds: 6.38,
+        },
+        media: {
+          originalVideoUrl: 'https://media.opengen.dev/skills/reverse-video/v1/newer/original.mp4',
+          originalPosterUrl:
+            'https://media.opengen.dev/skills/reverse-video/v1/newer/original-poster.webp',
+          replicaVideoUrl: 'https://media.opengen.dev/skills/reverse-video/v1/newer/replica.mp4',
+          replicaPosterUrl:
+            'https://media.opengen.dev/skills/reverse-video/v1/newer/replica-poster.webp',
+        },
+        workflow: {
+          brief: 'Restyle the rapid-cut latte pours into a rainy Neo-Tokyo espresso bar.',
+          models: ['google/nano-banana-3', 'kling/kling-4.0-flash'],
+          renderMode: 'timeline',
+          shotCount: 6,
+          estimatedCostUsd: 0.72,
+          actualCostUsd: 0.7,
+        },
+        metrics: {
+          durationDeltaSeconds: -0.003,
+          ssimMean: 0.4962,
+          psnrMean: 12.11,
+        },
+      },
+    ];
+
+    // Fail-closed VideoObject guard rejects invalid uploadDate or non-image thumbnail.
+    expect(
+      skillExampleVideoStructuredData(
+        { ...sampleExamples[0]!, publishedAt: '2026-02-31' },
+        'https://opengen.dev/skills/reverse-video',
+      ),
+    ).toBeNull();
+    expect(
+      skillExampleVideoStructuredData(
+        {
+          ...sampleExamples[0]!,
+          media: {
+            ...sampleExamples[0]!.media,
+            replicaPosterUrl: 'https://media.opengen.dev/video.mp4',
+          },
+        },
+        'https://opengen.dev/skills/reverse-video',
+      ),
+    ).toBeNull();
+
+    const rv = findPublishedMcpSkill('reverse-video')!;
+    const detailJsonLd = skillDetailStructuredData({
+      slug: rv.slug,
+      title: rv.title,
+      description: rv.seoDescription,
+      skillDocPath: rv.skillDocPath,
+      reviewedAt: rv.reviewedAt,
+      tools: rv.tools,
+      faqs: REVERSE_VIDEO_FAQS,
+      examples: sampleExamples,
+    });
+    const detailGraph = detailJsonLd['@graph'] as Record<string, unknown>[];
+    const webPage = detailGraph.find((node) => node['@type'] === 'WebPage')!;
+    expect(webPage.dateModified).toBe('2026-12-28');
+    const videoNodes = detailGraph.filter((node) => node['@type'] === 'VideoObject');
+    expect(videoNodes).toHaveLength(2);
+    // Newest example appears first in JSON-LD.
+    expect(videoNodes[0]).toMatchObject({
+      '@id': 'https://opengen.dev/skills/reverse-video#example-newer-remix',
+      name: 'Neo-Tokyo Coffee Remix',
+      uploadDate: '2026-12-28T00:00:00Z',
+      duration: 'PT6S',
+      encodingFormat: 'video/mp4',
+      thumbnailUrl: 'https://media.opengen.dev/skills/reverse-video/v1/newer/replica-poster.webp',
+      contentUrl: 'https://media.opengen.dev/skills/reverse-video/v1/newer/replica.mp4',
+      isBasedOn: 'https://www.tiktok.com/@thenitrobar/video/7051783344266300718',
+    });
+
+    const hubJsonLd = skillsHubStructuredData({
+      name: 'OpenGen MCP Skills Playground',
+      description: SKILLS_HUB_SEO.description,
+      reviewedAt: SKILLS_HUB_SEO.reviewedAt,
+      skills: listPublishedMcpSkills(),
+      faqs: SKILLS_HUB_FAQS,
+      examples: sampleExamples,
+    });
+    const hubGraph = hubJsonLd['@graph'] as Record<string, unknown>[];
+    expect(hubGraph.find((node) => node['@type'] === 'CollectionPage')?.dateModified).toBe(
+      '2026-12-28',
+    );
+    expect(hubGraph.filter((node) => node['@type'] === 'VideoObject')).toHaveLength(2);
+    expect(JSON.stringify(hubJsonLd)).not.toMatch(
+      /aggregateRating|ratingValue|priceCurrency|offers/,
+    );
+
+    // Sitemap freshness + Markdown twins react automatically when webEdition supplies examples.
+    const spy = vi
+      .spyOn(webEdition, 'getSkillExamplesSync')
+      .mockImplementation((slug) => (slug === 'reverse-video' ? sampleExamples : []));
+    try {
+      const entries = sitemapEntries();
+      expect(entries.find((e) => e.path === '/skills')?.lastModified).toBe('2026-12-28');
+      expect(entries.find((e) => e.path === '/skills/reverse-video')?.lastModified).toBe(
+        '2026-12-28',
+      );
+
+      const detailMd = await proxy(makeRequest('/skills/reverse-video.md', 'text/html')).text();
+      expect(detailMd).toContain('- **Reviewed:** 2026-12-28');
+      expect(detailMd).toContain('## Side-by-Side Examples (2)');
+      expect(detailMd).toContain('Neo-Tokyo Coffee Remix');
+      expect(detailMd).toContain(
+        'https://media.opengen.dev/skills/reverse-video/v1/newer/replica.mp4',
+      );
+      expect(detailMd).not.toMatch(/https?:\/\/[^\s`)]+`/);
+
+      const hubMd = await proxy(makeRequest('/skills.md', 'text/html')).text();
+      expect(hubMd).toContain('## Featured Side-by-Side Examples (2)');
+      expect(hubMd).not.toMatch(/https?:\/\/[^\s`)]+`/);
+    } finally {
+      spy.mockRestore();
+    }
+
+    // SSR rendering via esbuild (matching apps/web Next.js jsx:preserve setup):
+    // empty list renders nothing; populated list defaults to newest-first example.
+    const ossDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+    const built = await build({
+      entryPoints: [resolve(ossDir, 'apps/web/app/skills/reverse-video-examples.tsx')],
+      bundle: true,
+      write: false,
+      platform: 'node',
+      format: 'cjs',
+      target: 'node22',
+      jsx: 'automatic',
+      external: ['react', 'react-dom', 'react/jsx-runtime'],
+      plugins: [
+        {
+          name: 'css-module-stub',
+          setup(b) {
+            b.onResolve({ filter: /\.css$/ }, (args) => ({
+              path: args.path,
+              namespace: 'css-stub',
+            }));
+            b.onLoad({ filter: /.*/, namespace: 'css-stub' }, () => ({
+              contents: 'export default new Proxy({}, { get: (_t, key) => String(key) });',
+              loader: 'js',
+            }));
+          },
+        },
+      ],
+    });
+    const requireFromTest = createRequire(import.meta.url);
+    const mod: { exports: Record<string, unknown> } = { exports: {} };
+    const code = built.outputFiles[0]?.text ?? '';
+    new Function('require', 'module', 'exports', code)(requireFromTest, mod, mod.exports);
+    const { ReverseVideoExamples } = mod.exports as {
+      ReverseVideoExamples: ComponentType<{
+        examples: readonly SkillShowcaseExample[];
+        onUseBrief: (example: SkillShowcaseExample) => void;
+      }>;
+    };
+    expect(
+      renderToStaticMarkup(
+        createElement(ReverseVideoExamples, { examples: [], onUseBrief: () => {} }),
+      ),
+    ).toBe('');
+    const html = renderToStaticMarkup(
+      createElement(ReverseVideoExamples, { examples: sampleExamples, onUseBrief: () => {} }),
+    );
+    expect(html).toContain('Original social post vs. OpenGen Reverse Video');
+    expect(html).toContain('Neo-Tokyo Coffee Remix');
+    expect(html).toContain('Baroque Perfume Replica');
+    expect(html).toContain('https://www.tiktok.com/@thenitrobar/video/7051783344266300718');
+    expect(html).toContain(
+      'https://media.opengen.dev/skills/reverse-video/v1/newer/replica-poster.webp',
+    );
+    expect(html).toContain('Use this brief in composer');
   });
 });

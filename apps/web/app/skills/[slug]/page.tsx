@@ -1,5 +1,6 @@
 import { notFound } from 'next/navigation';
 import { featureSkillSlugs } from '@media-router/contracts';
+import { webEdition } from '@opengen/web-edition';
 import {
   JsonLd,
   canonicalUrl,
@@ -46,6 +47,7 @@ export default async function SkillDetailPlaygroundPage({
   const { slug } = await params;
   const skill = findPublishedMcpSkill(slug);
   if (!skill) notFound();
+  const examples = webEdition.getSkillExamplesSync?.(skill.slug) ?? [];
   return (
     <>
       <JsonLd
@@ -57,9 +59,15 @@ export default async function SkillDetailPlaygroundPage({
           reviewedAt: skill.reviewedAt,
           tools: skill.tools,
           faqs: skill.faqs,
+          examples,
         })}
       />
-      <SkillsPlayground mode="detail" initialSkillSlug={skill.slug} initialOrigin={siteOrigin()} />
+      <SkillsPlayground
+        mode="detail"
+        initialSkillSlug={skill.slug}
+        initialOrigin={siteOrigin()}
+        examples={examples}
+      />
     </>
   );
 }

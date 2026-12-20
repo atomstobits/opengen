@@ -1,3 +1,4 @@
+import { webEdition } from '@opengen/web-edition';
 import { JsonLd, canonicalUrl, pageMetadata, siteOrigin, skillsHubStructuredData } from '../seo';
 import { SKILLS_HUB_FAQS, SKILLS_HUB_SEO, listPublishedMcpSkills } from './skill-catalog-ui';
 import { SkillsPlayground } from './skills-playground';
@@ -16,6 +17,7 @@ export const metadata = pageMetadata({
 
 export default function SkillsPlaygroundPage() {
   const skills = listPublishedMcpSkills();
+  const examples = skills.flatMap((skill) => webEdition.getSkillExamplesSync?.(skill.slug) ?? []);
   return (
     <>
       <JsonLd
@@ -25,9 +27,15 @@ export default function SkillsPlaygroundPage() {
           reviewedAt: SKILLS_HUB_SEO.reviewedAt,
           skills,
           faqs: SKILLS_HUB_FAQS,
+          examples,
         })}
       />
-      <SkillsPlayground mode="hub" initialSkillSlug="reverse-video" initialOrigin={siteOrigin()} />
+      <SkillsPlayground
+        mode="hub"
+        initialSkillSlug="reverse-video"
+        initialOrigin={siteOrigin()}
+        examples={examples}
+      />
     </>
   );
 }
