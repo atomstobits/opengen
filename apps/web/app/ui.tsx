@@ -1288,7 +1288,6 @@ function HomeActionBar({
   if (!pastHero) return null;
   return (
     <div className="home-action-bar" role="group" aria-label="Get started">
-      <HomeSignup oidcDisabled={oidcDisabled} />
       <button
         type="button"
         className="button button-outline"
@@ -1298,6 +1297,7 @@ function HomeActionBar({
         <McpIcon size={17} />
         Connect agent
       </button>
+      <HomeSignup oidcDisabled={oidcDisabled} />
     </div>
   );
 }

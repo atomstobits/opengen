@@ -110,6 +110,13 @@ for (const viewport of [
       );
       if (!isOss) await expect(bar.getByText('No card needed')).toBeVisible();
       const connect = bar.getByRole('button', { name: 'Connect agent' });
+      const agentBox = (await connect.boundingBox())!;
+      const signupBox = (await primary.boundingBox())!;
+      expect(agentBox.x + agentBox.width).toBeLessThan(signupBox.x);
+      expect(agentBox.y).toBeCloseTo(signupBox.y, 0);
+      await connect.focus();
+      await page.keyboard.press('Tab');
+      await expect(primary).toBeFocused();
       await connect.click();
       await expect(
         page.getByRole('dialog', { name: 'One catalog. Every interface.' }),

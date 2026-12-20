@@ -1237,6 +1237,7 @@ body:has(.generation-signup-note, [data-signup='true']) .header-auth-signup {
 }
 .home-action-bar .generation-signup {
   display: flex;
+  flex-direction: row-reverse;
   align-items: center;
   width: auto;
   max-width: none;
@@ -1270,7 +1271,7 @@ body:has(
     bottom: calc(8px + env(safe-area-inset-bottom));
     width: min(440px, calc(100% - 16px));
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr);
     gap: 0 6px;
     padding: 6px;
   }
