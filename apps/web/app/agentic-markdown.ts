@@ -83,6 +83,8 @@ const BYPASS_PREFIXES = [
   '/v1',
   '/api',
   '/mcp',
+  '/mpc',
+  '/sse',
   '/oauth',
   '/auth',
   '/media',

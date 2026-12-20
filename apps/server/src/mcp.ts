@@ -6,10 +6,14 @@ import {
 } from './job-status.js';
 import { buildGenerationValidationHint } from './validation-hints.js';
 import {
+  MCP_URL_RESCUE_VARY_HEADER,
   agentEntry,
   agentSkill,
   canonicalModelId,
   generationWebhookEvents,
+  hasMcpClientRequestHeaders,
+  isBrowserHtmlNavigation,
+  legacySseGonePayload,
   mcpAcceptsEventStream,
   mcpAcceptsJson,
   normalizeMcpAcceptHeader,
@@ -665,6 +669,7 @@ function acceptsEventStream(acceptHeader: string | string[] | undefined): boolea
 function buildMcpWebRequest(
   request: FastifyRequest,
   publicOrigin: string,
+  mcpPath: '/mcp' | '/mcp/readonly',
   normalizedAccept: string,
   signal: AbortSignal,
 ): Request {
@@ -687,7 +692,9 @@ function buildMcpWebRequest(
     }
   }
   headers.set('accept', normalizedAccept);
-  return new Request(new URL(request.url, publicOrigin).href, {
+  const url = new URL(request.url, publicOrigin);
+  url.pathname = mcpPath;
+  return new Request(url.href, {
     method: request.method,
     headers,
     signal,
@@ -878,14 +885,24 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
   const publicOrigin = context.publicUrl ?? 'https://opengen.dev';
 
   const handleMcp =
-    (mode: 'full' | 'readonly') => async (request: FastifyRequest, reply: FastifyReply) => {
+    (mode: 'full' | 'readonly', options: { aliasPath?: '/mpc' } = {}) =>
+    async (request: FastifyRequest, reply: FastifyReply) => {
       const mcpPath = mode === 'readonly' ? '/mcp/readonly' : '/mcp';
+      const requestPath = options.aliasPath ?? mcpPath;
       const metadataPath =
-        mode === 'readonly'
-          ? '/.well-known/oauth-protected-resource/mcp/readonly'
-          : '/.well-known/oauth-protected-resource/mcp';
+        requestPath === '/mpc'
+          ? '/.well-known/oauth-protected-resource/mpc'
+          : mode === 'readonly'
+            ? '/.well-known/oauth-protected-resource/mcp/readonly'
+            : '/.well-known/oauth-protected-resource/mcp';
       const metadataUrl = new URL(metadataPath, publicOrigin).href;
       const expectedResource = new URL(mcpPath, publicOrigin).href;
+      const acceptedResources =
+        requestPath === '/mpc'
+          ? new Set([new URL('/mpc', publicOrigin).href, expectedResource])
+          : new Set([expectedResource]);
+      const isAcceptedResource = (resource: string | undefined) =>
+        !resource || acceptedResources.has(resource);
       const useSseProgress = requestWantsProgressSse(request.headers.accept, request.body);
       let authenticatedPrincipal: Principal | undefined;
       const unauthorizedChallenge = () =>
@@ -910,11 +927,8 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
       ) {
         try {
           authenticatedPrincipal = await context.authenticate(request.headers.authorization, null);
-          if (
-            authenticatedPrincipal.oauthResource &&
-            authenticatedPrincipal.oauthResource !== expectedResource
-          ) {
-            throw new Error(`OAuth token resource does not match ${mcpPath}.`);
+          if (!isAcceptedResource(authenticatedPrincipal.oauthResource)) {
+            throw new Error(`OAuth token resource does not match ${requestPath}.`);
           }
         } catch {
           return unauthorizedChallenge();
@@ -998,7 +1012,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         }
         try {
           const candidate = await context.authenticate(request.headers.authorization, null);
-          if (candidate.oauthResource && candidate.oauthResource !== expectedResource) {
+          if (!isAcceptedResource(candidate.oauthResource)) {
             return undefined;
           }
           resolvedTelemetryPrincipal = candidate;
@@ -3204,7 +3218,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
             authorizationHeader: request.headers.authorization,
             authenticate: async (scope = 'read') => {
               const principal = await context.authenticate(request.headers.authorization, scope);
-              if (principal.oauthResource && principal.oauthResource !== expectedResource) {
+              if (!isAcceptedResource(principal.oauthResource)) {
                 throw Object.assign(new Error('Token audience does not match this MCP resource.'), {
                   statusCode: 401,
                   code: 'invalid_token',
@@ -3383,6 +3397,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
         const webRequest = buildMcpWebRequest(
           request,
           publicOrigin,
+          mcpPath,
           normalizedAccept,
           abortController.signal,
         );
@@ -3458,13 +3473,47 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
       }
     };
 
-  app.post('/mcp', handleMcp('full'));
-  app.get('/mcp', async (_request, reply) =>
+  const mcpUnavailable = async (_request: FastifyRequest, reply: FastifyReply) =>
     reply
       .code(405)
       .header('Allow', 'POST, OPTIONS')
-      .send({ error: 'Use Streamable HTTP POST /mcp.' }),
-  );
+      .header('Cache-Control', 'no-store')
+      .send({ error: 'Use Streamable HTTP POST /mcp.' });
+  const mcpDocsRedirect = (reply: FastifyReply) =>
+    reply
+      .header('Cache-Control', 'no-store')
+      .header('Vary', MCP_URL_RESCUE_VARY_HEADER)
+      .redirect('/docs/mcp', 308);
+  const sseGone = (reply: FastifyReply) => {
+    const payload = legacySseGonePayload(publicOrigin);
+    return reply
+      .code(410)
+      .header('Cache-Control', 'no-store')
+      .header('Vary', MCP_URL_RESCUE_VARY_HEADER)
+      .header('Link', `<${payload.mcp_url}>; rel="alternate", <${payload.docs_url}>; rel="help"`)
+      .send(payload);
+  };
+
+  app.post('/mcp', handleMcp('full'));
+  app.get('/mcp', mcpUnavailable);
+  app.delete('/mcp', mcpUnavailable);
+  app.post('/mpc', handleMcp('full', { aliasPath: '/mpc' }));
+  app.get('/mpc', async (request, reply) => {
+    if (hasMcpClientRequestHeaders(request.headers)) {
+      reply.header('Vary', MCP_URL_RESCUE_VARY_HEADER);
+      return mcpUnavailable(request, reply);
+    }
+    return mcpDocsRedirect(reply);
+  });
+  app.delete('/mpc', mcpUnavailable);
+  app.get('/sse', async (request, reply) => {
+    if (isBrowserHtmlNavigation(request.headers)) {
+      return mcpDocsRedirect(reply);
+    }
+    return sseGone(reply);
+  });
+  app.post('/sse', async (_request, reply) => sseGone(reply));
+  app.delete('/sse', async (_request, reply) => sseGone(reply));
   app.post('/mcp/readonly', handleMcp('readonly'));
   app.get('/mcp/readonly', async (_request, reply) =>
     reply

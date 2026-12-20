@@ -29,7 +29,9 @@ function safePathSegments(pathname: string): string[] | null {
 }
 
 export function publicCorsAllowMethods(pathname: string): string | null {
-  if (pathname === '/mcp' || pathname === '/mcp/readonly') return 'POST, OPTIONS';
+  if (pathname === '/mcp' || pathname === '/mcp/readonly' || pathname === '/mpc')
+    return 'POST, OPTIONS';
+  if (pathname === '/sse') return 'GET, POST, DELETE, OPTIONS';
   if (pathname === '/openapi.json' || pathname === '/health') return 'GET, HEAD, OPTIONS';
   if (pathname === '/v1/pricing/estimate' || pathname === '/v1/pricing/estimate/batch')
     return 'POST, OPTIONS';
@@ -117,6 +119,8 @@ const PRIVATE_NO_STORE_PATH =
 const PREFLIGHT_ROUTES = [
   '/mcp',
   '/mcp/readonly',
+  '/mpc',
+  '/sse',
   '/openapi.json',
   '/health',
   '/v1/models',
@@ -197,6 +201,8 @@ export function registerPublicHttp(app: FastifyInstance): void {
       pathname === '/health' ||
       pathname === '/mcp' ||
       pathname === '/mcp/readonly' ||
+      pathname === '/mpc' ||
+      pathname === '/sse' ||
       PRIVATE_NO_STORE_PATH.test(pathname)
     ) {
       if (!hasNoStore) {

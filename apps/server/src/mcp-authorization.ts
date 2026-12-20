@@ -114,6 +114,7 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
     '/.well-known/oauth-authorization-server',
     '/.well-known/oauth-protected-resource',
     '/.well-known/oauth-protected-resource/mcp',
+    '/.well-known/oauth-protected-resource/mpc',
     '/.well-known/oauth-protected-resource/mcp/readonly',
   ] as const;
   for (const path of discoveryPaths)
@@ -141,6 +142,11 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
       scopes_supported: ['read'],
       bearer_methods_supported: ['header'],
     };
+  const rescueAliasResourceMetadata = () =>
+    context.store?.rescueAliasResourceMetadata?.() ?? {
+      ...resourceMetadata(),
+      resource: `${issuer}/mpc`,
+    };
   app.get('/.well-known/oauth-authorization-server', async (_request, reply) => {
     reply.header('Access-Control-Allow-Origin', '*');
     return metadata();
@@ -152,6 +158,10 @@ export async function registerMcpAuthorization(app: FastifyInstance, context: Co
   app.get('/.well-known/oauth-protected-resource/mcp', async (_request, reply) => {
     reply.header('Access-Control-Allow-Origin', '*');
     return resourceMetadata();
+  });
+  app.get('/.well-known/oauth-protected-resource/mpc', async (_request, reply) => {
+    reply.header('Access-Control-Allow-Origin', '*');
+    return rescueAliasResourceMetadata();
   });
   app.get('/.well-known/oauth-protected-resource/mcp/readonly', async (_request, reply) => {
     reply.header('Access-Control-Allow-Origin', '*');
