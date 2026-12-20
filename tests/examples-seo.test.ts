@@ -171,6 +171,7 @@ const SYNTHETIC_CURATED_EXAMPLES: readonly GalleryExample[] = [
     kind: 'video',
     src: '/example-media/curated-video-01.mp4',
     thumbnail: '/example-media/curated-video-01.webp',
+    publishedAt: '2026-12-17T07:56:31Z',
     settings: '720p · 16:9 · 15s',
     prompt:
       '0-5s: Wide shot inside a clay-vaulted lunar greenhouse café as a ceramic cup slides cleanly across a basalt counter. 5-15s: A single coral-orange seed arcs slowly into dark soil in one-sixth gravity with tactile room tone only.',
@@ -381,7 +382,6 @@ describe('Layer 1: series SSR prompts, media JSON-LD, and series Markdown', () =
 
   it('emits truthful VideoObject, ImageObject, and AudioObject JSON-LD with verified uploadDate, thumbnailUrl, and zero fabricated metrics', () => {
     const seedance = getSeries('bytedance/seedance-2.5')!;
-    const expectedSeedanceDate = `${seriesReviewDate(seedance)!}T00:00:00Z`;
     const videoGraph = seriesStructuredData(seedance, [SYNTHETIC_CURATED_EXAMPLES[0]!])[
       '@graph'
     ] as Record<string, unknown>[];
@@ -391,7 +391,7 @@ describe('Layer 1: series SSR prompts, media JSON-LD, and series Markdown', () =
     expect(String(videoNode.description)).toContain('lunar greenhouse café');
     expect(videoNode.contentUrl).toBe('https://opengen.dev/example-media/curated-video-01.mp4');
     expect(videoNode.thumbnailUrl).toBe('https://opengen.dev/example-media/curated-video-01.webp');
-    expect(videoNode.uploadDate).toBe(expectedSeedanceDate);
+    expect(videoNode.uploadDate).toBe('2026-12-17T07:56:31Z');
     expect(videoNode.encodingFormat).toBe('video/mp4');
     const seriesPageNode = videoGraph.find((node) => node['@type'] === 'CollectionPage')!;
     expect(seriesPageNode.hasPart).toEqual([{ '@id': videoNode['@id'] }]);
@@ -1055,6 +1055,20 @@ describe('VideoObject JSON-LD Schema.org & Google Video rich-result contract', (
     expect(
       exampleMediaStructuredData({ ...baseVideo, thumbnail: 'data:image/png;base64,AAAA' }),
     ).toBeNull();
+
+    // Missing publishedAt — even for a known catalog model with a catalog review date — must
+    // omit VideoObject rather than substituting unrelated catalog/pricing review dates.
+    const undatedCatalogVideo: GalleryExample = {
+      ...baseVideo,
+      publishedAt: undefined,
+    };
+    expect(seriesReviewDate(seedance)).toBeTruthy();
+    expect(resolveExampleUploadDate(undatedCatalogVideo)).toBeUndefined();
+    expect(exampleMediaStructuredData(undatedCatalogVideo)).toBeNull();
+    expect(collectVideoObjectNodes(exampleDetailStructuredData(undatedCatalogVideo))).toEqual([]);
+    expect(collectVideoObjectNodes(seriesStructuredData(seedance, [undatedCatalogVideo]))).toEqual(
+      [],
+    );
 
     // Unknown model with no publishedAt, or explicitly invalid publishedAt -> omit VideoObject.
     expect(

@@ -568,19 +568,12 @@ export function normalizeIsoUploadDate(raw: string | undefined): string | undefi
 
 /**
  * Resolves a truthful, deterministic `uploadDate` (ISO-8601 with UTC timezone) for a curated
- * example strictly from verified metadata:
- * 1. Explicit item-level `example.publishedAt` (recorded generation/publication timestamp).
- * 2. Fallback to the verified catalog source-check date for the example's model series/variant.
- * Never fabricates `Date.now()` or arbitrary placeholder dates.
+ * example strictly from verified item-level media publication metadata (`example.publishedAt`).
+ * Never falls back to catalog pricing/source review dates or fabricates timestamps; videos
+ * lacking verified publication evidence omit `VideoObject`.
  */
 export function resolveExampleUploadDate(example: GalleryExample): string | undefined {
-  if (example.publishedAt !== undefined) {
-    return normalizeIsoUploadDate(example.publishedAt);
-  }
-  const series = getSeriesForModel(example.modelId);
-  const catalogDate =
-    (series ? seriesReviewDate(series) : undefined) ?? getModel(example.modelId)?.source.checkedAt;
-  return normalizeIsoUploadDate(catalogDate);
+  return normalizeIsoUploadDate(example.publishedAt);
 }
 
 const NON_IMAGE_MEDIA_EXT_RE = /\.(?:mp4|webm|mov|m4v|mp3|wav|ogg|m4a)$/i;
