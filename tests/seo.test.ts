@@ -442,11 +442,18 @@ describe('truthful server-rendered evidence', () => {
     expect(techArticle.author).toEqual({ '@id': 'https://opengen.dev/#organization' });
 
     const siteGraph = siteStructuredData()['@graph'] as Record<string, unknown>[];
-    const software = siteGraph.find((node) => node['@type'] === 'SoftwareApplication')!;
-    expect(software).toMatchObject({
+    expect(siteGraph.some((node) => node['@type'] === 'SoftwareApplication')).toBe(false);
+    const website = siteGraph.find((node) => node['@type'] === 'WebSite')!;
+    expect(String(website.keywords)).toContain('AI media generation API');
+    const webApi = siteGraph.find((node) => node['@type'] === 'WebAPI')!;
+    expect(webApi).toMatchObject({
+      '@type': 'WebAPI',
       '@id': 'https://opengen.dev/#software',
-      operatingSystem: 'Any',
-      applicationCategory: 'DeveloperApplication',
+      name: 'OpenGen',
+      url: 'https://opengen.dev/',
+      documentation: 'https://opengen.dev/docs',
+      provider: { '@id': 'https://opengen.dev/#organization' },
+      serviceType: 'AI media generation API and MCP gateway',
       offers: {
         '@type': 'Offer',
         price: '0',
@@ -454,7 +461,21 @@ describe('truthful server-rendered evidence', () => {
         availability: 'https://schema.org/InStock',
       },
     });
-    expect(JSON.stringify(software)).not.toMatch(/aggregateRating|ratingValue/);
+    if (webEdition.features.hostedLegal) {
+      expect(webApi.termsOfService).toBe('https://opengen.dev/terms');
+    } else {
+      expect(webApi.termsOfService).toBeUndefined();
+    }
+    for (const disallowedProp of [
+      'operatingSystem',
+      'applicationCategory',
+      'keywords',
+      'license',
+      'publisher',
+    ]) {
+      expect(webApi).not.toHaveProperty(disallowedProp);
+    }
+    expect(JSON.stringify(webApi)).not.toMatch(/aggregateRating|ratingValue|"review"/);
 
     for (const docPage of DOC_PAGES.filter((page) => page.frontmatter.schemaType === 'HowTo')) {
       const steps = extractHowToStepsFromBlocks(
@@ -488,6 +509,29 @@ describe('truthful server-rendered evidence', () => {
           `${docPage.frontmatter.path} step "${step.name}"`,
         ).toBeGreaterThan(0);
       }
+    }
+  });
+
+  it('advertises termsOfService on site WebAPI JSON-LD when hostedLegal is enabled', async () => {
+    vi.resetModules();
+    try {
+      vi.doMock('@opengen/web-edition', () => ({
+        webEdition: {
+          ...webEdition,
+          edition: 'ee',
+          features: { ...webEdition.features, hostedLegal: true },
+        },
+      }));
+      const hostedSeo = await import('../apps/web/app/seo');
+      const hostedGraph = hostedSeo.siteStructuredData()['@graph'] as Record<string, unknown>[];
+      expect(hostedGraph.some((node) => node['@type'] === 'SoftwareApplication')).toBe(false);
+      const hostedWebApi = hostedGraph.find((node) => node['@type'] === 'WebAPI')!;
+      expect(hostedWebApi.termsOfService).toBe('https://opengen.dev/terms');
+      expect(hostedWebApi.documentation).toBe('https://opengen.dev/docs');
+      expect(hostedWebApi.provider).toEqual({ '@id': 'https://opengen.dev/#organization' });
+    } finally {
+      vi.doUnmock('@opengen/web-edition');
+      vi.resetModules();
     }
   });
 

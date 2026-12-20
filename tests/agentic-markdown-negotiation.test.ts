@@ -1020,8 +1020,10 @@ describe('/llms.txt and homepage JSON-LD enhancements', () => {
   it('includes product keywords, knowsAbout, sameAs, alternateName, Delaware PostalAddress, and official contactPoint in JSON-LD without fake addresses or phones', () => {
     const site = siteStructuredData();
     const graph = site['@graph'] as Record<string, unknown>[];
+    expect(graph.some((node) => node['@type'] === 'SoftwareApplication')).toBe(false);
     const org = graph.find((node) => node['@type'] === 'Organization')!;
-    const software = graph.find((node) => node['@type'] === 'SoftwareApplication')!;
+    const website = graph.find((node) => node['@type'] === 'WebSite')!;
+    const webApi = graph.find((node) => node['@type'] === 'WebAPI')!;
     const home = homeStructuredData();
 
     expect(org.legalName).toBe('ATOMSTOBITS LABS INC.');
@@ -1058,10 +1060,18 @@ describe('/llms.txt and homepage JSON-LD enhancements', () => {
           : []),
       ]),
     );
-    expect(String(software.keywords)).toContain('AI media generation API');
-    expect(String(software.keywords)).toContain('MCP server');
-    expect(software.operatingSystem).toBe('Any');
-    expect(software.offers).toMatchObject({
+    expect(String(website.keywords)).toContain('AI media generation API');
+    expect(String(website.keywords)).toContain('MCP server');
+    expect(String(webApi.category)).toContain('AI media generation API');
+    expect(String(webApi.category)).toContain('MCP server');
+    expect(webApi.documentation).toBe('https://opengen.dev/docs');
+    expect(webApi.provider).toEqual({ '@id': 'https://opengen.dev/#organization' });
+    if (webEdition.features.hostedLegal) {
+      expect(webApi.termsOfService).toBe('https://opengen.dev/terms');
+    } else {
+      expect(webApi.termsOfService).toBeUndefined();
+    }
+    expect(webApi.offers).toMatchObject({
       '@type': 'Offer',
       price: '0',
       priceCurrency: 'USD',
