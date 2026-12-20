@@ -294,10 +294,12 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     expect(videoTsx).toContain("className={interactive ? 'ph-no-deadclick' : undefined}");
     expect(videoTsx).toContain("data-playing={playing ? 'true' : 'false'}");
     expect(videoTsx).toContain('event.clientY - rect.top > rect.height - 52');
+    expect(videoTsx).toContain('pausedAtPointerDown.current = undefined;');
 
     expect(galleryMediaTsx).toContain('className="ph-no-deadclick"');
     expect(galleryMediaTsx).toContain("data-playing={playing ? 'true' : 'false'}");
     expect(galleryMediaTsx).toContain('event.clientY - rect.top > rect.height - 52');
+    expect(galleryMediaTsx).toContain('[example.src, example.kind]');
 
     expect(galleryTsx).toContain('if (event.target === dialog.current) close();');
     expect(resultTsx).toContain('aria-label="Open generated image full screen"');
@@ -316,6 +318,8 @@ describe('Playground CLS, model card links, sidebar switcher, and preview video 
     const pageTsx = readFileSync(join(webAppDir, 'page.tsx'), 'utf8');
 
     expect(focusTs).toContain('onBlockedCloseRef.current?.()');
+    expect(dialogTsx).toContain('canClose: confirmed');
+    expect(dialogTsx).toContain('onClose: onConfirmSaved');
     expect(dialogTsx).toContain('onBlockedClose: handleBlockedDismiss');
     expect(dialogTsx).toContain('confirmCheckboxRef.current?.focus()');
     expect(dialogTsx).toContain('data-attention={dismissAttempted && !confirmed');

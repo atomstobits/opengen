@@ -66,6 +66,12 @@ export function ExampleMedia({
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
 
+  useEffect(() => {
+    pausedAtPointerDown.current = undefined;
+    setPlaying(false);
+    setMuted(false);
+  }, [example.src, example.kind]);
+
   const handleVideoPointerDown = useCallback((event: PointerEvent<HTMLVideoElement>) => {
     pausedAtPointerDown.current = event.currentTarget.paused;
   }, []);

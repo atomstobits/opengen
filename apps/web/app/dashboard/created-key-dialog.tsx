@@ -44,8 +44,8 @@ export function CreatedKeyDialog({
   useDialogFocus({
     open: true,
     dialogRef,
-    canClose: false,
-    onClose: () => {},
+    canClose: confirmed,
+    onClose: onConfirmSaved,
     onBlockedClose: handleBlockedDismiss,
     fallbackFocusRef,
   });

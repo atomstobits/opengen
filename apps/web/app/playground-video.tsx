@@ -30,6 +30,12 @@ export function PlaygroundVideo({
   const interactive = !!label;
 
   useEffect(() => {
+    pausedAtPointerDown.current = undefined;
+    setPlaying(false);
+    setMuted(true);
+  }, [src]);
+
+  useEffect(() => {
     const video = ref.current!;
     if (suspended) return;
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
