@@ -403,6 +403,7 @@ export function SiteHeader({
   docsSearch?: React.ReactNode;
   active?:
     | 'catalog'
+    | 'examples'
     | 'providers'
     | 'companies'
     | 'playground'
@@ -625,6 +626,13 @@ export function SiteHeader({
               prefetch={active === 'playground' ? false : undefined}
             >
               Models
+            </AppLink>
+            <AppLink
+              className={active === 'examples' ? 'nav-examples nav-active' : 'nav-examples'}
+              href="/examples"
+              prefetch={active === 'playground' ? false : undefined}
+            >
+              Examples
             </AppLink>
             {overlay && (
               <a className="home-price-link" href="#compare">
@@ -914,6 +922,9 @@ export function SiteHeader({
               <div>
                 <AppLink href="/models" onClick={closeMobileNav}>
                   Models
+                </AppLink>
+                <AppLink href="/examples" onClick={closeMobileNav}>
+                  Examples
                 </AppLink>
                 <AppLink href="/playground" onClick={closeMobileNav}>
                   Playground
@@ -2491,6 +2502,7 @@ export function Footer() {
         <div className="footer-col">
           <span className="footer-col-title">Product</span>
           <AppLink href="/models">Models</AppLink>
+          <AppLink href="/examples">Examples</AppLink>
           <AppLink href="/playground">Playground</AppLink>
           <AppLink href="/skills">MCP Skills</AppLink>
           <AppLink href="/playground/compare">Compare</AppLink>

@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import type { GenerateInput } from '@media-router/contracts';
-import type { PlaygroundExampleMediaKind, PlaygroundExampleEntry } from './playground-example';
+import type { PlaygroundExampleMediaKind, PlaygroundExampleEntry } from './playground-example-data';
 import styles from './playground-example.module.css';
 
 function ExampleMediaFigure({

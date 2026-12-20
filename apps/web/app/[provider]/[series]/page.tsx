@@ -36,7 +36,7 @@ import {
   SeriesMobileStickyBar,
 } from '../../series-quote';
 import { webEdition } from '@opengen/web-edition';
-import { collectExamples } from '../../example-library';
+import { collectExamples, getEditionGalleryExamples } from '../../example-library';
 import { SeriesExamples } from '../../series-examples';
 import { SeriesSidebar } from '../../series-sidebar';
 import {
@@ -170,7 +170,7 @@ export default async function ModelSeriesPage({ params }: Props) {
   );
   const routes = models.flatMap((model) => routesByModel.get(model.id) ?? []);
   const seriesCatalog = sliceCatalogForModels(catalog, models, routes);
-  const examples = collectExamples(seriesCatalog, await webEdition.getGalleryExamples?.());
+  const examples = collectExamples(seriesCatalog, await getEditionGalleryExamples());
   const pricingSummary = buildSeriesPricingSummary(series, seriesCatalog);
   const servingProviderIds = [
     ...new Set(
@@ -262,7 +262,7 @@ export default async function ModelSeriesPage({ params }: Props) {
 
   return (
     <>
-      <JsonLd data={seriesStructuredData(series)} />
+      <JsonLd data={seriesStructuredData(series, examples)} />
       <SiteHeader active="catalog" />
       <main className="series-page series-pricing page-width" data-media={first.modality}>
         <div className="page-breadcrumb">

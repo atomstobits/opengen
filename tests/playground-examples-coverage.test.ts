@@ -1,4 +1,9 @@
-import type { GalleryExample } from '../apps/web/app/example-library';
+import {
+  collectExamples,
+  matchingExamples,
+  promptIdeas,
+  type GalleryExample,
+} from '../apps/web/app/example-library';
 import { afterAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
 import { existsSync } from 'node:fs';
@@ -31,7 +36,6 @@ const entry = join(temporary, 'examples.cjs');
 await build({
   stdin: {
     contents: `
-      export { collectExamples, matchingExamples, promptIdeas } from './apps/web/app/example-library';
       export {
         PlaygroundExample,
         playgroundExamples,
@@ -63,15 +67,11 @@ await build({
 });
 
 const {
-  collectExamples,
-  matchingExamples,
-  promptIdeas,
   PlaygroundExample,
   playgroundExamples,
   getPlaygroundExample,
   adaptExampleInputForOperation,
-} = requireFromTest(entry) as typeof import('../apps/web/app/playground-example') &
-  typeof import('../apps/web/app/example-library');
+} = requireFromTest(entry) as typeof import('../apps/web/app/playground-example');
 
 afterAll(() => rm(temporary, { recursive: true, force: true }));
 

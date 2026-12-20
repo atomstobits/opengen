@@ -5,8 +5,7 @@ import { playgroundHref } from '../links';
 import { notFound, permanentRedirect } from 'next/navigation';
 import { selectModelRoutes } from '@media-router/catalog/route-order';
 import { catalog, resolveRoute } from '@media-router/catalog';
-import { webEdition } from '@opengen/web-edition';
-import { collectExamples } from '../example-library';
+import { collectExamples, getEditionGalleryExamples } from '../example-library';
 import { PlaygroundApp } from '../playground-app';
 import { Footer, SiteHeader } from '../ui';
 import { siteOrigin } from '../seo';
@@ -75,7 +74,7 @@ export async function PlaygroundScreen({ query }: { query: SearchParams }) {
       ? 'text-to-image'
       : selectModelRoutes(initialModelId, catalog).find((r) => r.status !== 'retired')
           ?.operations[0]);
-  const extraExamples = await webEdition.getGalleryExamples?.();
+  const extraExamples = await getEditionGalleryExamples();
   const example =
     typeof exampleQuery === 'string' && !sampleQuery
       ? collectExamples(catalog, extraExamples).find(

@@ -5,7 +5,7 @@ import { catalog as defaultCatalog } from '@media-router/catalog/data';
 import { selectModelRoutes } from '@media-router/catalog/route-order';
 import type { Catalog, Operation } from '@media-router/contracts';
 import type { PlaygroundPromptPrefill } from './playground-prefill';
-import type { GalleryExample } from './example-library';
+import type { GalleryExample } from './example-library-core';
 import { Playground, type PlaygroundDraftTransfer } from './private-playground';
 
 export function PlaygroundApp({

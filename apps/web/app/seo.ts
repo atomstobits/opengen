@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import type { Metadata } from 'next';
 import {
   catalog,
+  getModel,
   modelProviders,
   getModelProviderSeries,
   getSeriesDetail,
@@ -12,6 +13,7 @@ import {
 } from '@media-router/catalog';
 import {
   featureSkillSlugs,
+  operationLabel,
   type ModelProvider,
   type ModelSeries,
   type PreviewModelSeries,
@@ -19,6 +21,7 @@ import {
 import { DOC_PAGES } from '@media-router/docs';
 import { webEdition } from '@opengen/web-edition';
 import { AGENT_EVIDENCE_DATE, AGENT_REVIEW_DATE, agentClients } from './docs/clients/clients';
+import { exampleSlug, getCuratedExamplesSync, type GalleryExample } from './example-library';
 import { canonicalUrl, siteOrigin } from './origin';
 import {
   buildSeriesPricingSummary,
@@ -507,11 +510,194 @@ export function providerStructuredData(provider: ModelProvider): JsonLdValue {
 /** @deprecated Use providerStructuredData. */
 export const companyStructuredData = providerStructuredData;
 
-export function seriesStructuredData(series: ModelSeries): JsonLdValue {
+export const EXAMPLES_HUB_TITLE = 'AI Video, Image & Audio Model Examples & Prompts | OpenGen';
+export const EXAMPLES_HUB_DESCRIPTION =
+  'Curated first-party AI video, image & audio examples with full prompts, exact settings, and direct links to API & MCP pricing across OpenGen models.';
+
+function resolvePublicMediaUrl(src: string): string {
+  if (/^https?:\/\//i.test(src)) return src;
+  return canonicalUrl(src.startsWith('/') ? src : `/${src}`);
+}
+
+function inferMediaEncodingFormat(src: string): string | undefined {
+  const cleanPath = src.split(/[?#]/)[0]?.toLowerCase() ?? '';
+  if (cleanPath.endsWith('.mp4')) return 'video/mp4';
+  if (cleanPath.endsWith('.webm')) return 'video/webm';
+  if (cleanPath.endsWith('.webp')) return 'image/webp';
+  if (cleanPath.endsWith('.png')) return 'image/png';
+  if (cleanPath.endsWith('.jpg') || cleanPath.endsWith('.jpeg')) return 'image/jpeg';
+  if (cleanPath.endsWith('.mp3')) return 'audio/mpeg';
+  if (cleanPath.endsWith('.wav')) return 'audio/wav';
+  if (cleanPath.endsWith('.ogg')) return 'audio/ogg';
+  if (cleanPath.endsWith('.m4a')) return 'audio/mp4';
+  return undefined;
+}
+
+function truncateText(text: string, maxLength: number): string {
+  const collapsed = text.replace(/\s+/g, ' ').trim();
+  if (collapsed.length <= maxLength) return collapsed;
+  const candidate = collapsed.slice(0, maxLength - 1);
+  const boundary = candidate.lastIndexOf(' ');
+  const cut = boundary >= Math.floor(maxLength * 0.6) ? candidate.slice(0, boundary) : candidate;
+  return `${cut.trimEnd()}…`;
+}
+
+export function examplesHubMetadata(): Metadata {
+  return pageMetadata({
+    title: EXAMPLES_HUB_TITLE,
+    description: EXAMPLES_HUB_DESCRIPTION,
+    path: '/examples',
+    markdownPath: '/examples.md',
+  });
+}
+
+export function exampleMetadata(
+  example: GalleryExample,
+  options?: { hasMarkdownTwin?: boolean },
+): Metadata {
+  const slug = exampleSlug(example);
+  const model = getModel(example.modelId);
+  const modelName = model?.name ?? example.modelId;
+  const opLabel = operationLabel(example.operation);
+  const fullTitle = `${example.title} — ${modelName} Prompt Example | OpenGen`;
+  const title = fullTitle.length <= 70 ? fullTitle : `${example.title} — ${modelName} | OpenGen`;
+  const promptSnippet = example.prompt?.trim()
+    ? ` Prompt: ${truncateText(example.prompt, 84)}`
+    : '';
+  const description = truncateText(
+    `${modelName} ${opLabel.toLowerCase()} example (${example.settings}).${promptSnippet} Compare API & MCP pricing on OpenGen.`,
+    160,
+  );
+  const previewSrc = example.thumbnail ?? (example.kind === 'image' ? example.src : undefined);
+  const hasMarkdownTwin = options?.hasMarkdownTwin ?? true;
+  return pageMetadata({
+    title,
+    description,
+    path: `/examples/${slug}`,
+    ...(hasMarkdownTwin ? { markdownPath: `/examples/${slug}.md` } : {}),
+    ...(previewSrc
+      ? {
+          image: {
+            url: resolvePublicMediaUrl(previewSrc),
+            alt: `${example.title} — ${modelName} curated example`,
+          },
+        }
+      : {}),
+  });
+}
+
+export function exampleMediaStructuredData(
+  example: GalleryExample,
+  options?: { maxDescriptionLength?: number },
+): JsonLdValue {
+  const slug = exampleSlug(example);
+  const pageUrl = canonicalUrl(`/examples/${slug}`);
+  const mediaType =
+    example.kind === 'video'
+      ? 'VideoObject'
+      : example.kind === 'audio'
+        ? 'AudioObject'
+        : 'ImageObject';
+  const opLabel = operationLabel(example.operation);
+  const rawPrompt = example.prompt?.trim();
+  const description = rawPrompt
+    ? options?.maxDescriptionLength
+      ? truncateText(rawPrompt, options.maxDescriptionLength)
+      : rawPrompt
+    : `${example.title} — curated ${opLabel.toLowerCase()} example (${example.settings}).`;
+  const encodingFormat = inferMediaEncodingFormat(example.src);
+  return {
+    '@type': mediaType,
+    '@id': `${pageUrl}#media`,
+    name: example.title,
+    description,
+    url: pageUrl,
+    contentUrl: resolvePublicMediaUrl(example.src),
+    ...(example.thumbnail ? { thumbnailUrl: resolvePublicMediaUrl(example.thumbnail) } : {}),
+    ...(encodingFormat ? { encodingFormat } : {}),
+    about: { '@id': variantId(example.modelId) },
+    publisher: { '@id': organizationId() },
+    ...(example.source
+      ? { creditText: example.source.label, isBasedOn: resolvePublicMediaUrl(example.source.url) }
+      : {}),
+  };
+}
+
+export function examplesHubStructuredData(examples: readonly GalleryExample[]): JsonLdValue {
+  const pageUrl = canonicalUrl('/examples');
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      breadcrumbs([
+        { name: 'Home', path: '/' },
+        { name: 'Examples', path: '/examples' },
+      ]),
+      {
+        '@type': 'CollectionPage',
+        '@id': `${pageUrl}#page`,
+        name: EXAMPLES_HUB_TITLE,
+        description: EXAMPLES_HUB_DESCRIPTION,
+        url: pageUrl,
+        inLanguage: 'en',
+        isPartOf: { '@id': websiteId() },
+        publisher: { '@id': organizationId() },
+        mainEntity: {
+          '@type': 'ItemList',
+          numberOfItems: examples.length,
+          itemListElement: examples.map((example, index) => ({
+            '@type': 'ListItem',
+            position: index + 1,
+            name: example.title,
+            url: canonicalUrl(`/examples/${exampleSlug(example)}`),
+          })),
+        },
+      },
+    ],
+  };
+}
+
+export function exampleDetailStructuredData(example: GalleryExample): JsonLdValue {
+  const slug = exampleSlug(example);
+  const pageUrl = canonicalUrl(`/examples/${slug}`);
+  const model = getModel(example.modelId);
+  const series = getSeriesForModel(example.modelId);
+  const modelName = model?.name ?? example.modelId;
+  const mediaNode = exampleMediaStructuredData(example);
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      breadcrumbs([
+        { name: 'Home', path: '/' },
+        { name: 'Examples', path: '/examples' },
+        { name: example.title, path: `/examples/${slug}` },
+      ]),
+      {
+        '@type': 'WebPage',
+        '@id': `${pageUrl}#page`,
+        name: `${example.title} — ${modelName} Prompt Example`,
+        description: String(mediaNode.description),
+        url: pageUrl,
+        inLanguage: 'en',
+        isPartOf: { '@id': websiteId() },
+        publisher: { '@id': organizationId() },
+        ...(series ? { relatedLink: [canonicalUrl(`/${series.id}`)] } : {}),
+        mainEntity: mediaNode,
+      },
+    ],
+  };
+}
+
+export function seriesStructuredData(
+  series: ModelSeries,
+  examples: readonly GalleryExample[] = [],
+): JsonLdValue {
   const detail = getSeriesDetail(series.id)!;
   const summary = buildSeriesPricingSummary(series);
   const pageUrl = canonicalUrl(`/${series.id}`);
   const reviewed = seriesReviewDate(series);
+  const mediaNodes = examples.map((example) =>
+    exampleMediaStructuredData(example, { maxDescriptionLength: 800 }),
+  );
   return {
     '@context': 'https://schema.org',
     '@graph': [
@@ -548,6 +734,9 @@ export function seriesStructuredData(series: ModelSeries): JsonLdValue {
             item: { '@id': variantId(model.id) },
           })),
         },
+        ...(mediaNodes.length > 0
+          ? { hasPart: mediaNodes.map((node) => ({ '@id': node['@id'] })) }
+          : {}),
         mentions: detail.providers.map((provider) => ({
           '@type': 'Organization',
           name: provider.name,
@@ -568,6 +757,7 @@ export function seriesStructuredData(series: ModelSeries): JsonLdValue {
         conditionsOfAccess: model.license,
         sameAs: model.source.url,
       })),
+      ...mediaNodes,
     ],
   };
 }
@@ -803,10 +993,14 @@ export function sitemapEntries(): SitemapEntry[] {
   const latestCatalogDate = latestIsoDate(modelSeries.map((series) => seriesReviewDate(series)));
   const latestDocsDate = latestIsoDate(DOC_PAGES.map((page) => page.frontmatter.reviewedAt));
   const latestSiteDate = latestIsoDate([latestCatalogDate, latestDocsDate, AGENT_EVIDENCE_DATE]);
+  const curatedExamples = getCuratedExamplesSync();
 
   const rawEntries: SitemapEntry[] = [
     { path: '/', ...(latestSiteDate ? { lastModified: latestSiteDate } : {}) },
     { path: '/models', ...(latestCatalogDate ? { lastModified: latestCatalogDate } : {}) },
+    ...(curatedExamples.length > 0
+      ? [{ path: '/examples', ...(latestCatalogDate ? { lastModified: latestCatalogDate } : {}) }]
+      : []),
     { path: '/providers', ...(latestCatalogDate ? { lastModified: latestCatalogDate } : {}) },
     ...(webEdition.features.pricingPage
       ? [{ path: '/pricing', ...(latestCatalogDate ? { lastModified: latestCatalogDate } : {}) }]
@@ -872,6 +1066,14 @@ export function sitemapEntries(): SitemapEntry[] {
         ? { lastModified: latestDocsDate ?? latestSiteDate }
         : {}),
     })),
+    ...curatedExamples.map((example) => {
+      const series = getSeriesForModel(example.modelId);
+      const reviewed = (series ? seriesReviewDate(series) : undefined) ?? latestCatalogDate;
+      return {
+        path: `/examples/${exampleSlug(example)}`,
+        ...(reviewed ? { lastModified: reviewed } : {}),
+      };
+    }),
   ];
 
   const seen = new Set<string>();
@@ -961,6 +1163,8 @@ export function HomeOverview() {
       'p',
       null,
       createElement('a', { href: '/models' }, 'Browse the model catalog'),
+      ' · ',
+      createElement('a', { href: '/examples' }, 'Explore curated examples & prompts'),
       ' · ',
       createElement('a', { href: '/docs' }, 'Read the API and self-hosting documentation'),
     ),

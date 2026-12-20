@@ -50,6 +50,7 @@ const KNOWN_STATIC_ROUTES = new Set([
   '/robots.txt',
   '/health',
   '/models',
+  '/examples',
   '/pricing',
   '/providers',
   '/playground',
