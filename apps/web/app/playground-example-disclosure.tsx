@@ -7,12 +7,14 @@ import styles from './playground-example.module.css';
 
 function ExampleMediaFigure({
   src,
+  poster,
   caption,
   alt,
   kind = 'image',
   crossOriginExternal = false,
 }: {
   src: string;
+  poster?: string;
   caption: string;
   alt: string;
   kind?: PlaygroundExampleMediaKind;
@@ -22,7 +24,15 @@ function ExampleMediaFigure({
     <figure>
       <figcaption>{caption}</figcaption>
       {kind === 'video' ? (
-        <video src={src} controls muted playsInline preload="metadata" aria-label={alt} />
+        <video
+          src={src}
+          poster={poster}
+          controls
+          muted
+          playsInline
+          preload={poster ? 'none' : 'metadata'}
+          aria-label={alt}
+        />
       ) : kind === 'audio' ? (
         <audio src={src} controls preload="metadata" aria-label={alt} />
       ) : (
@@ -79,6 +89,7 @@ export function ExampleDisclosure({
               {example.result && (
                 <ExampleMediaFigure
                   src={example.result.src}
+                  poster={example.result.thumbnail}
                   caption={
                     example.badgeLabel === 'Verified preview'
                       ? 'Verified output'

@@ -1090,6 +1090,19 @@ describe('Black-box acceptance: R3 Cost/Savings Pill, Compare Cheapest vs. Faste
           expect(existsSync(resolve(publicDir, media.src.slice(1)))).toBe(true);
         }
       }
+      if (example.result?.thumbnail?.startsWith('/playground-examples/')) {
+        const thumbFilename = example.result.thumbnail.slice('/playground-examples/'.length);
+        referencedFiles.add(thumbFilename);
+        expect(existsSync(resolve(publicDir, example.result.thumbnail.slice(1)))).toBe(true);
+      }
+      if (example.result?.kind === 'video') {
+        expect(example.result.thumbnail, `Missing poster thumbnail for ${example.title}`).toMatch(
+          /^\/playground-examples\/[a-z0-9-]+\.webp$/,
+        );
+        expect(example.result.publishedAt, `Missing publishedAt for ${example.title}`).toMatch(
+          /^\d{4}-\d{2}-\d{2}$/,
+        );
+      }
     }
     for (const diskFile of diskFiles) {
       expect(

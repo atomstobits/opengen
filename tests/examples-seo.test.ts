@@ -1,11 +1,20 @@
 import { build } from 'esbuild';
+import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
 import { createElement, type ComponentType } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { Metadata } from 'next';
 import { NextRequest } from 'next/server';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { catalog, getSeries } from '@media-router/catalog';
+import {
+  catalog,
+  getModelProvider,
+  getSeries,
+  modelSeries,
+  previewModelSeries,
+} from '@media-router/catalog';
+import { DOC_PAGES } from '@media-router/docs';
 import { webEdition } from '@opengen/web-edition';
 import {
   curatedExamplesForSeries,
@@ -24,16 +33,29 @@ import {
   renderExamplesHubMarkdown,
   renderSeriesMarkdown,
 } from '../apps/web/app/agentic-markdown';
+import { buildDocPageJsonLd } from '../apps/web/app/docs/docs-jsonld';
 import {
   EXAMPLES_HUB_TITLE,
   HomeOverview,
   exampleDetailStructuredData,
+  exampleMediaStructuredData,
   exampleMetadata,
   examplesHubMetadata,
   examplesHubStructuredData,
+  normalizeIsoUploadDate,
+  previewSeriesStructuredData,
+  resolveExampleUploadDate,
+  seriesReviewDate,
   seriesStructuredData,
   sitemapPaths,
+  skillDetailStructuredData,
+  skillsHubStructuredData,
 } from '../apps/web/app/seo';
+import {
+  SKILLS_HUB_FAQS,
+  SKILLS_HUB_SEO,
+  listPublishedMcpSkills,
+} from '../apps/web/app/skills/skill-catalog-ui';
 import sitemap from '../apps/web/app/sitemap';
 import { GET as feedGet, dynamic as feedDynamic } from '../apps/web/app/feed.xml/route';
 import { GET as llmsGet } from '../apps/web/app/llms.txt/route';
@@ -149,6 +171,7 @@ const SYNTHETIC_CURATED_EXAMPLES: readonly GalleryExample[] = [
     kind: 'video',
     src: '/example-media/curated-video-01.mp4',
     thumbnail: '/example-media/curated-video-01.webp',
+    publishedAt: '2026-12-17T07:56:31Z',
     settings: '720p · 16:9 · 15s',
     prompt:
       '0-5s: Wide shot inside a clay-vaulted lunar greenhouse café as a ceramic cup slides cleanly across a basalt counter. 5-15s: A single coral-orange seed arcs slowly into dark soil in one-sixth gravity with tactile room tone only.',
@@ -357,7 +380,7 @@ describe('Layer 1: series SSR prompts, media JSON-LD, and series Markdown', () =
     expect(html).toContain('rel="nofollow"');
   });
 
-  it('emits truthful VideoObject, ImageObject, and AudioObject JSON-LD with zero fabricated metrics or timestamps', () => {
+  it('emits truthful VideoObject, ImageObject, and AudioObject JSON-LD with verified uploadDate, thumbnailUrl, and zero fabricated metrics', () => {
     const seedance = getSeries('bytedance/seedance-2.5')!;
     const videoGraph = seriesStructuredData(seedance, [SYNTHETIC_CURATED_EXAMPLES[0]!])[
       '@graph'
@@ -368,6 +391,7 @@ describe('Layer 1: series SSR prompts, media JSON-LD, and series Markdown', () =
     expect(String(videoNode.description)).toContain('lunar greenhouse café');
     expect(videoNode.contentUrl).toBe('https://opengen.dev/example-media/curated-video-01.mp4');
     expect(videoNode.thumbnailUrl).toBe('https://opengen.dev/example-media/curated-video-01.webp');
+    expect(videoNode.uploadDate).toBe('2026-12-17T07:56:31Z');
     expect(videoNode.encodingFormat).toBe('video/mp4');
     const seriesPageNode = videoGraph.find((node) => node['@type'] === 'CollectionPage')!;
     expect(seriesPageNode.hasPart).toEqual([{ '@id': videoNode['@id'] }]);
@@ -382,6 +406,7 @@ describe('Layer 1: series SSR prompts, media JSON-LD, and series Markdown', () =
     expect(imageNode.thumbnailUrl).toBe(
       'https://opengen.dev/example-media/curated-image-01-thumb.webp',
     );
+    expect(imageNode.uploadDate).toBeUndefined();
 
     const tts = getSeries('openai/gpt-4o-mini-tts')!;
     const audioGraph = seriesStructuredData(tts, [SYNTHETIC_CURATED_EXAMPLES[2]!])[
@@ -391,10 +416,11 @@ describe('Layer 1: series SSR prompts, media JSON-LD, and series Markdown', () =
     expect(audioNode).toBeDefined();
     expect(audioNode.encodingFormat).toBe('audio/mpeg');
     expect(audioNode.thumbnailUrl).toBeUndefined();
+    expect(audioNode.uploadDate).toBeUndefined();
 
     const serialized = JSON.stringify({ videoGraph, imageGraph, audioGraph });
     expect(serialized).not.toMatch(
-      /uploadDate|datePublished|interactionStatistic|userInteractionCount|aggregateRating|ratingValue|priceCurrency|offers/,
+      /datePublished|interactionStatistic|userInteractionCount|aggregateRating|ratingValue|priceCurrency|offers/,
     );
   });
 
@@ -553,9 +579,16 @@ describe('Layer 2: /examples hub, /examples/[slug] detail pages, and discovery s
           },
         ]);
         const webPage = graph.find((node) => node['@type'] === 'WebPage')!;
-        expect((webPage.mainEntity as Record<string, unknown>)['@type']).toBe(expectedType);
+        const mainEntity = webPage.mainEntity as Record<string, unknown>;
+        expect(mainEntity['@type']).toBe(expectedType);
+        if (expectedType === 'VideoObject') {
+          expect(mainEntity.thumbnailUrl).toMatch(/^https:\/\/opengen\.dev\/.+\.webp$/);
+          expect(mainEntity.uploadDate).toMatch(
+            /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$/,
+          );
+        }
         expect(JSON.stringify(jsonLd)).not.toMatch(
-          /uploadDate|datePublished|interactionStatistic|userInteractionCount|aggregateRating|ratingValue|offers/,
+          /datePublished|interactionStatistic|userInteractionCount|aggregateRating|ratingValue|offers/,
         );
       }
 
@@ -803,5 +836,253 @@ describe('Layer 2: /examples hub, /examples/[slug] detail pages, and discovery s
       const galleryApiItems = (await galleryApiRes.json()) as GalleryExample[];
       expect(galleryApiItems.some((item) => item.id === sample.id)).toBe(true);
     });
+  });
+});
+
+const ISO_UPLOAD_DATE_WITH_TZ_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$/;
+
+function collectVideoObjectNodes(value: unknown): Record<string, unknown>[] {
+  const found: Record<string, unknown>[] = [];
+  const visit = (node: unknown) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item);
+      return;
+    }
+    const record = node as Record<string, unknown>;
+    const rawType = record['@type'];
+    if (rawType === 'VideoObject' || (Array.isArray(rawType) && rawType.includes('VideoObject'))) {
+      found.push(record);
+    }
+    for (const child of Object.values(record)) visit(child);
+  };
+  visit(value);
+  return found;
+}
+
+function assertValidVideoObject(
+  node: Record<string, unknown>,
+  contextLabel: string,
+  publicDir: string,
+) {
+  expect(
+    typeof node.name === 'string' && node.name.trim().length > 0,
+    `${contextLabel}: VideoObject requires non-empty name`,
+  ).toBe(true);
+  expect(
+    typeof node.description === 'string' && node.description.trim().length > 0,
+    `${contextLabel}: VideoObject requires non-empty description`,
+  ).toBe(true);
+
+  const mediaUrl =
+    typeof node.contentUrl === 'string'
+      ? node.contentUrl
+      : typeof node.embedUrl === 'string'
+        ? node.embedUrl
+        : '';
+  expect(mediaUrl, `${contextLabel}: VideoObject requires https contentUrl or embedUrl`).toMatch(
+    /^https:\/\/[^/\s]+\/.+/,
+  );
+
+  expect(
+    typeof node.thumbnailUrl === 'string' ? node.thumbnailUrl : '',
+    `${contextLabel}: VideoObject requires absolute https thumbnailUrl`,
+  ).toMatch(/^https:\/\/[^/\s]+\/.+/);
+  const thumbUrl = new URL(String(node.thumbnailUrl));
+  expect(thumbUrl.protocol).toBe('https:');
+  expect(thumbUrl.pathname).not.toMatch(/\.(?:mp4|webm|mov|m4v|mp3|wav|ogg|m4a)$/i);
+  if (
+    thumbUrl.origin === 'https://opengen.dev' &&
+    thumbUrl.pathname.startsWith('/playground-examples/')
+  ) {
+    expect(
+      existsSync(resolve(publicDir, thumbUrl.pathname.slice(1))),
+      `${contextLabel}: VideoObject thumbnailUrl asset missing on disk: ${thumbUrl.pathname}`,
+    ).toBe(true);
+  }
+
+  const uploadDate = typeof node.uploadDate === 'string' ? node.uploadDate : '';
+  expect(
+    uploadDate,
+    `${contextLabel}: VideoObject requires ISO-8601 uploadDate with timezone`,
+  ).toMatch(ISO_UPLOAD_DATE_WITH_TZ_RE);
+  expect(Number.isNaN(Date.parse(uploadDate))).toBe(false);
+
+  expect(JSON.stringify(node)).not.toMatch(
+    /interactionStatistic|userInteractionCount|aggregateRating|ratingValue|"offers"/,
+  );
+}
+
+describe('VideoObject JSON-LD Schema.org & Google Video rich-result contract', () => {
+  it('validates every emitted VideoObject across all model series, curated examples, previews, skills, and docs', () => {
+    const publicDir = resolve(process.cwd(), 'apps/web/public');
+    const allCurated = getCuratedExamplesSync();
+    const videoExamples = allCurated.filter((item) => item.kind === 'video');
+    expect(videoExamples.length).toBeGreaterThanOrEqual(11);
+
+    // 1. Every /examples/[slug] detail page
+    let detailVideoCount = 0;
+    for (const example of allCurated) {
+      const jsonLd = exampleDetailStructuredData(example);
+      const videos = collectVideoObjectNodes(jsonLd);
+      if (example.kind === 'video') {
+        expect(videos, `Expected VideoObject on /examples/${exampleSlug(example)}`).toHaveLength(1);
+        detailVideoCount += 1;
+        assertValidVideoObject(videos[0]!, `/examples/${exampleSlug(example)}`, publicDir);
+        expect(videos[0]!.uploadDate).toBe(resolveExampleUploadDate(example));
+      } else {
+        expect(videos).toHaveLength(0);
+      }
+    }
+    expect(detailVideoCount).toBe(videoExamples.length);
+
+    // 2. Every /[provider]/[series] model page
+    let seriesVideoCount = 0;
+    for (const series of modelSeries) {
+      const examples = curatedExamplesForSeries(series.id);
+      const jsonLd = seriesStructuredData(series, examples);
+      const videos = collectVideoObjectNodes(jsonLd);
+      const expectedCount = examples.filter((item) => item.kind === 'video').length;
+      expect(videos, `VideoObject count mismatch on /${series.id}`).toHaveLength(expectedCount);
+      for (const node of videos) {
+        seriesVideoCount += 1;
+        assertValidVideoObject(node, `/${series.id}`, publicDir);
+      }
+    }
+    expect(seriesVideoCount).toBe(videoExamples.length);
+
+    // 3. Every preview series, /skills, /skills/[slug], and /docs/* structured-data builder
+    for (const preview of previewModelSeries) {
+      const provider = getModelProvider(preview.providerId)!;
+      for (const node of collectVideoObjectNodes(previewSeriesStructuredData(preview, provider))) {
+        assertValidVideoObject(node, `/${preview.id}`, publicDir);
+      }
+    }
+
+    const publishedSkills = listPublishedMcpSkills();
+    const skillsHubJsonLd = skillsHubStructuredData({
+      name: SKILLS_HUB_SEO.title,
+      description: SKILLS_HUB_SEO.description,
+      skills: publishedSkills.map((s) => ({ slug: s.slug, title: s.title, tagline: s.tagline })),
+      faqs: SKILLS_HUB_FAQS,
+    });
+    for (const node of collectVideoObjectNodes(skillsHubJsonLd)) {
+      assertValidVideoObject(node, '/skills', publicDir);
+    }
+
+    for (const skill of publishedSkills) {
+      const detailJsonLd = skillDetailStructuredData({
+        slug: skill.slug,
+        title: skill.title,
+        description: skill.seoDescription,
+        skillDocPath: skill.skillDocPath,
+        tools: skill.tools,
+        faqs: skill.faqs,
+      });
+      for (const node of collectVideoObjectNodes(detailJsonLd)) {
+        assertValidVideoObject(node, `/skills/${skill.slug}`, publicDir);
+      }
+    }
+
+    for (const docPage of DOC_PAGES) {
+      const docJsonLd = buildDocPageJsonLd({
+        schemaType: docPage.frontmatter.schemaType,
+        title: docPage.frontmatter.title,
+        h1: docPage.frontmatter.h1,
+        description: docPage.frontmatter.description,
+        path: docPage.frontmatter.path,
+        reviewedAt: docPage.frontmatter.reviewedAt,
+        breadcrumbs: [
+          { name: 'OpenGen', path: '/' },
+          { name: 'Docs', path: '/docs' },
+          { name: docPage.frontmatter.h1, path: docPage.frontmatter.path },
+        ],
+      });
+      for (const node of collectVideoObjectNodes(docJsonLd)) {
+        assertValidVideoObject(node, docPage.frontmatter.path, publicDir);
+      }
+    }
+  });
+
+  it('normalizes verified ISO-8601 dates strictly and omits VideoObject when thumbnailUrl or uploadDate is missing or invalid', () => {
+    expect(normalizeIsoUploadDate('2026-12-19')).toBe('2026-12-19T00:00:00Z');
+    expect(normalizeIsoUploadDate('2026-12-18T19:59:21-08:00')).toBe('2026-12-19T03:59:21Z');
+    expect(normalizeIsoUploadDate('2026-12-17T07:56:31.500Z')).toBe('2026-12-17T07:56:31Z');
+    // Rejects timezone-less timestamps, impossible calendar dates, and garbage strings.
+    expect(normalizeIsoUploadDate('2026-12-19T12:00:00')).toBeUndefined();
+    expect(normalizeIsoUploadDate('2026-02-30')).toBeUndefined();
+    expect(normalizeIsoUploadDate('2026-02-30T00:00:00Z')).toBeUndefined();
+    expect(normalizeIsoUploadDate('not-a-date')).toBeUndefined();
+    expect(normalizeIsoUploadDate('')).toBeUndefined();
+
+    const baseVideo: GalleryExample = {
+      ...SYNTHETIC_CURATED_EXAMPLES[0]!,
+      publishedAt: '2026-12-18T19:59:21-08:00',
+    };
+    const validNode = exampleMediaStructuredData(baseVideo);
+    expect(validNode).not.toBeNull();
+    expect(validNode?.['@type']).toBe('VideoObject');
+    expect(validNode?.uploadDate).toBe('2026-12-19T03:59:21Z');
+
+    // Thumbnail-less video -> omit VideoObject cleanly on both detail and series pages.
+    const noThumbVideo: GalleryExample = { ...baseVideo, thumbnail: undefined };
+    expect(exampleMediaStructuredData(noThumbVideo)).toBeNull();
+    expect(collectVideoObjectNodes(exampleDetailStructuredData(noThumbVideo))).toEqual([]);
+    const detailGraphNoThumb = exampleDetailStructuredData(noThumbVideo)['@graph'] as Record<
+      string,
+      unknown
+    >[];
+    const webPageNoThumb = detailGraphNoThumb.find((n) => n['@type'] === 'WebPage')!;
+    expect(webPageNoThumb.mainEntity).toBeUndefined();
+    expect(String(webPageNoThumb.description)).toContain('lunar greenhouse');
+
+    const seedance = getSeries('bytedance/seedance-2.5')!;
+    const seriesGraphNoThumb = seriesStructuredData(seedance, [noThumbVideo])['@graph'] as Record<
+      string,
+      unknown
+    >[];
+    expect(collectVideoObjectNodes(seriesGraphNoThumb)).toEqual([]);
+    const seriesPageNoThumb = seriesGraphNoThumb.find((n) => n['@type'] === 'CollectionPage')!;
+    expect(seriesPageNoThumb.hasPart).toBeUndefined();
+
+    // Non-image, insecure external http://, or data: thumbnail -> omit VideoObject.
+    expect(
+      exampleMediaStructuredData({ ...baseVideo, thumbnail: '/example-media/video.mp4' }),
+    ).toBeNull();
+    expect(
+      exampleMediaStructuredData({ ...baseVideo, thumbnail: 'http://insecure.example/thumb.webp' }),
+    ).toBeNull();
+    expect(
+      exampleMediaStructuredData({ ...baseVideo, thumbnail: 'data:image/png;base64,AAAA' }),
+    ).toBeNull();
+
+    // Missing publishedAt — even for a known catalog model with a catalog review date — must
+    // omit VideoObject rather than substituting unrelated catalog/pricing review dates.
+    const undatedCatalogVideo: GalleryExample = {
+      ...baseVideo,
+      publishedAt: undefined,
+    };
+    expect(seriesReviewDate(seedance)).toBeTruthy();
+    expect(resolveExampleUploadDate(undatedCatalogVideo)).toBeUndefined();
+    expect(exampleMediaStructuredData(undatedCatalogVideo)).toBeNull();
+    expect(collectVideoObjectNodes(exampleDetailStructuredData(undatedCatalogVideo))).toEqual([]);
+    expect(collectVideoObjectNodes(seriesStructuredData(seedance, [undatedCatalogVideo]))).toEqual(
+      [],
+    );
+
+    // Unknown model with no publishedAt, or explicitly invalid publishedAt -> omit VideoObject.
+    expect(
+      exampleMediaStructuredData({
+        ...baseVideo,
+        modelId: 'unknown/model-not-in-catalog',
+        publishedAt: undefined,
+      }),
+    ).toBeNull();
+    expect(
+      exampleMediaStructuredData({
+        ...baseVideo,
+        publishedAt: '2026-12-19T12:00:00',
+      }),
+    ).toBeNull();
   });
 });

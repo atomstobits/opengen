@@ -15,6 +15,9 @@ export type PlaygroundExampleEntry = {
   };
   result?: {
     src: string;
+    thumbnail?: string;
+    /** Verified ISO-8601 generation/publication date (`YYYY-MM-DD` or RFC-3339 with timezone). */
+    publishedAt?: string;
     description: string;
     kind?: PlaygroundExampleMediaKind;
   };
@@ -47,6 +50,8 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/seedance-2-6-sailboat.mp4',
+        thumbnail: '/playground-examples/seedance-2-6-sailboat.webp',
+        publishedAt: '2026-12-19',
         description:
           'Verified Seedance 2.6 720p 4-second video with native audio of a wooden sailboat gliding across a calm alpine lake at golden sunrise',
         kind: 'video',
@@ -178,6 +183,8 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/seedance-2-5-flash-bridge.mp4',
+        thumbnail: '/playground-examples/seedance-2-5-flash-bridge.webp',
+        publishedAt: '2026-12-07',
         description:
           'Verified Seedance 2.5 Flash 480p 4-second video of a misty steel truss river bridge at dusk',
         kind: 'video',
@@ -268,6 +275,8 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/kling-4-5-preview-bridge.mp4',
+        thumbnail: '/playground-examples/kling-4-5-preview-bridge.webp',
+        publishedAt: '2026-12-16',
         description:
           'Verified Kling 4.5 Preview 1080p draft-finalized 3-second native-audio video of a commuter train crossing a misty iron bridge at dusk',
         kind: 'video',
@@ -353,6 +362,8 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/kling-4-0-flash-greenhouse.mp4',
+        thumbnail: '/playground-examples/kling-4-0-flash-greenhouse.webp',
+        publishedAt: '2026-12-07',
         description:
           'Verified Kling 4.0 Flash 720p 4-second video of rain droplets on greenhouse glass with lush ferns swaying behind',
         kind: 'video',
@@ -388,6 +399,8 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/muse-video-2-diner.mp4',
+        thumbnail: '/playground-examples/muse-video-2-diner.webp',
+        publishedAt: '2026-12-16',
         description:
           'Verified Meta Muse Video 2 720p 4-second native-audio video of a late-night roadside diner scene with synchronized dialogue and rain ambience',
         kind: 'video',
@@ -440,6 +453,8 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/happy-wan-harbor-ferry.mp4',
+        thumbnail: '/playground-examples/happy-wan-harbor-ferry.webp',
+        publishedAt: '2026-12-08',
         description:
           'Verified HappyWan 480p 2-second native-audio video of a lantern-lit wooden harbor ferry gliding past a timber pier at blue hour',
         kind: 'video',
@@ -491,6 +506,8 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/happy-wan-prime-kyoto-tram.mp4',
+        thumbnail: '/playground-examples/happy-wan-prime-kyoto-tram.webp',
+        publishedAt: '2026-12-08',
         description:
           'Verified HappyWan Prime 480p 2-second native-audio video of a vintage Kyoto tram turning past glowing paper shoji screens in dusk rain',
         kind: 'video',
@@ -541,6 +558,8 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/wan-3-0-espresso.mp4',
+        thumbnail: '/playground-examples/wan-3-0-espresso.webp',
+        publishedAt: '2026-12-07',
         description:
           'Verified Wan 3.0 480p 2-second macro video of rich espresso pouring into a stoneware cup',
         kind: 'video',
@@ -623,6 +642,8 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/minimax-h3-lite-harbor.mp4',
+        thumbnail: '/playground-examples/minimax-h3-lite-harbor.webp',
+        publishedAt: '2026-12-07',
         description:
           'Verified MiniMax H3 Lite 480p 4-second aerial video of two sailboats gliding past a stone breakwater',
         kind: 'video',
@@ -696,6 +717,8 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/gemini-omni-1-1-flash-cafe.mp4',
+        thumbnail: '/playground-examples/gemini-omni-1-1-flash-cafe.webp',
+        publishedAt: '2026-12-07',
         description:
           'Verified Gemini Omni 1.1 Flash 360p 4-second handheld video of a sunlit cafe table with coffee and newspaper',
         kind: 'video',
@@ -760,6 +783,8 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/grok-imagine-video-1-5-lite-tea.mp4',
+        thumbnail: '/playground-examples/grok-imagine-video-1-5-lite-tea.webp',
+        publishedAt: '2026-12-07',
         description:
           'Verified Grok Imagine Video 1.5 Lite 480p 4-second aerial video over terraced emerald tea hills at dawn',
         kind: 'video',
@@ -903,6 +928,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/kling-image-4-coffee-pour.webp',
+        publishedAt: '2026-12-10',
         description:
           'Verified Kling Image 4.0 2K 3:2 editorial photograph of a handcrafted speckled stoneware pour-over dripper steaming into a ribbed glass carafe on pale hinoki wood inside a sunlit Kyoto ceramics workshop',
         kind: 'image',
@@ -945,6 +971,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/nano-banana-3-astrolabe.webp',
+        publishedAt: '2026-12-09',
         description:
           "Verified Nano Banana 3 1K 3:2 studio macro photograph of an engraved solid brass pocket astrolabe reading 'SOLSTICE III' resting on dark honed slate",
         kind: 'image',
@@ -1059,6 +1086,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/nano-banana-2-lite-librairie.webp',
+        publishedAt: '2026-12-07',
         description:
           "Verified Nano Banana 2 Lite 1K street photograph of a Paris bookshop with 'LIBRAIRIE' fascia and crates of vintage art books",
         kind: 'image',
@@ -1114,6 +1142,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/flux-3-klein-apothecary.webp',
+        publishedAt: '2026-12-07',
         description:
           "Verified FLUX 3 Klein 1K photograph of an amber apothecary bottle labeled 'LUMEN' on raw unbleached linen",
         kind: 'image',
@@ -1135,6 +1164,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/grok-imagine-image-2-ceramic.webp',
+        publishedAt: '2026-12-07',
         description:
           'Verified Grok Imagine Image 2.0 1K image of a matte sage-green ceramic pour-over dripper on a warm oak counter',
         kind: 'image',
@@ -1154,6 +1184,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/seedream-5-5-atelier.webp',
+        publishedAt: '2026-12-07',
         description:
           "Verified Seedream 5.5 1K studio portrait wearing an olive linen jacket with woven 'ATELIER 09' label",
         kind: 'image',
@@ -1206,6 +1237,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/seedream-5-0-flash-solstice.webp',
+        publishedAt: '2026-12-07',
         description:
           "Verified Seedream 5.0 Flash 1K studio shot of a matte forest-green skincare box labeled 'SOLSTICE 05' on travertine",
         kind: 'image',
@@ -1275,6 +1307,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/qwen-image-2-1-turbo-monograph.webp',
+        publishedAt: '2026-12-07',
         description:
           "Verified Qwen Image 2.1 Turbo 1K photograph of a design bookstore window with gold-leaf 'MONOGRAPH' lettering and stacked linen books",
         kind: 'image',
@@ -1319,6 +1352,7 @@ export const playgroundExamples: Partial<Record<`${string}:${Operation}`, Playgr
       },
       result: {
         src: '/playground-examples/fal-qwen-image-3-atelier-mer.webp',
+        publishedAt: '2026-12-07',
         description:
           "Verified Qwen Image 3 1K architectural exterior of a bleached oak and limestone cafe with 'ATELIER MER' enamel sign",
         kind: 'image',
