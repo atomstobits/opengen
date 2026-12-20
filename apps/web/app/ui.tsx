@@ -21,6 +21,7 @@ import {
   usePublicSignup,
   signupLabel,
   generationSignupLabel,
+  noCardNote,
   hasGenerationOffer,
   SignupNote,
 } from './signup-offer';
@@ -1254,7 +1255,13 @@ export function AgentSetup({ agentUrl }: { agentUrl?: string }) {
   );
 }
 
-function HomeSignup({ oidcDisabled }: { oidcDisabled: boolean }) {
+function HomeSignup({
+  oidcDisabled,
+  compact = false,
+}: {
+  oidcDisabled: boolean;
+  compact?: boolean;
+}) {
   const initialSignup = usePublicSignup();
   const signupHref = initialSignup?.href ?? buildLoginHref({ returnTo: '/playground' });
   const promotionBanner = webEditionClient.usePromotionBanner?.() ?? null;
@@ -1280,9 +1287,10 @@ function HomeSignup({ oidcDisabled }: { oidcDisabled: boolean }) {
         href={offer?.ctaHref ?? signupHref}
         rel="nofollow"
       >
-        {offer ? generationSignupLabel : signupLabel} <Icon name="arrow" size={16} />
+        {offer ? generationSignupLabel : signupLabel}
+        {compact ? <small>{noCardNote}</small> : <Icon name="arrow" size={16} />}
       </a>
-      <SignupNote offer={offer} />
+      {!compact && <SignupNote offer={offer} />}
     </div>
   );
 }
@@ -1318,7 +1326,7 @@ function HomeActionBar({
         <McpIcon size={17} />
         Connect agent
       </button>
-      <HomeSignup oidcDisabled={oidcDisabled} />
+      <HomeSignup oidcDisabled={oidcDisabled} compact />
     </div>
   );
 }
