@@ -135,6 +135,7 @@ describe('Workstream 1 — Safe automatic pre-acceptance failover & alternativeR
       await engine.ensureWorkspace(ws, 1_000_000);
 
       for (const code of ['provider_rate_limited', 'insufficient_quota'] as const) {
+        await pool.query('DELETE FROM mr_managed_route_cooldowns');
         rejectCode = code;
         attempts.length = 0;
         const job = await engine.submit({
@@ -178,6 +179,7 @@ describe('Workstream 1 — Safe automatic pre-acceptance failover & alternativeR
       }
 
       // Even when an equal-cost backup route IS attached, a policy rejection MUST NOT fail over or suggest an alternative route!
+      await pool.query('DELETE FROM mr_managed_route_cooldowns');
       rejectCategory = 'policy';
       rejectCode = 'provider_rate_limited';
       attempts.length = 0;
@@ -199,6 +201,7 @@ describe('Workstream 1 — Safe automatic pre-acceptance failover & alternativeR
       expect(attempts).toEqual(['atlascloud-undisclosed/openai-gpt-image-2']);
 
       // Non-fee cancellation while queued on backup after verified-zero-bill implicit failover MUST settle at $0 and release hold!
+      await pool.query('DELETE FROM mr_managed_route_cooldowns');
       rejectCategory = 'technical';
       rejectCode = 'provider_rate_limited';
       const balanceBeforeCancel = await engine.getBalance(ws);
@@ -224,6 +227,7 @@ describe('Workstream 1 — Safe automatic pre-acceptance failover & alternativeR
       expect(await engine.getBalance(ws)).toEqual(balanceBeforeCancel);
 
       // Non-fee queue_start_deadline_at expiry while queued on backup after verified-zero-bill implicit failover MUST settle at $0!
+      await pool.query('DELETE FROM mr_managed_route_cooldowns');
       const deadlineJob = await engine.submit({
         workspaceId: ws,
         idempotencyKey: 'implicit-deadline-after-failover',
@@ -573,6 +577,7 @@ describe('Workstream 1 — Safe automatic pre-acceptance failover & alternativeR
       expect(governedFinal.structuredError?.alternativeRoute).toBeUndefined();
 
       // 4. SubmissionUnknown MUST NEVER trigger failover and keeps reservation held.
+      await pool.query('DELETE FROM mr_managed_route_cooldowns');
       replicateMode = 'unknown';
       const unknownJob = await engine.submit({
         workspaceId: ws,
@@ -591,6 +596,7 @@ describe('Workstream 1 — Safe automatic pre-acceptance failover & alternativeR
 
       // 5. Unverified rejection & policy rejection MUST NEVER fail over.
       for (const guardMode of ['unverified', 'policy'] as const) {
+        await pool.query('DELETE FROM mr_managed_route_cooldowns');
         replicateMode = guardMode;
         const job = await engine.submit({
           workspaceId: ws,

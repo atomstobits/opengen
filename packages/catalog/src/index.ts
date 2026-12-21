@@ -989,6 +989,7 @@ export function planGeneration(
   input: GenerateInput,
   options: {
     executableRouteIds?: string[];
+    deprioritizedRouteIds?: ReadonlySet<string> | readonly string[];
     metrics?: RouteMetrics[];
     inputMedia?: InputMediaHints;
     sourceCatalog?: Catalog;
@@ -1055,6 +1056,17 @@ export function planGeneration(
       return [resolved?.route.id ?? id];
     }),
   );
+  const deprioritizedIds =
+    input.billing === 'byok'
+      ? new Set<string>()
+      : new Set(
+          [...(options.deprioritizedRouteIds ?? [])].flatMap((id) => {
+            const resolved = resolveRoute(id, activeCatalog);
+            if (resolved?.alias?.operation && resolved.alias.operation !== input.operation)
+              return [];
+            return [resolved?.route.id ?? id];
+          }),
+        );
   const candidateReservationMicros: Record<string, number> = {};
   const candidates: RouteCandidate[] = evaluated
     .map((route) => {
@@ -1240,12 +1252,20 @@ export function planGeneration(
           ...(deployment.processingRegions === null
             ? ['Inference location is undisclosed; endpoint region does not establish residency.']
             : []),
+          ...(deprioritizedIds.has(route.id)
+            ? [
+                'This managed route is temporarily deprioritized due to recent upstream rate-limit, overload, or quota rejections; healthy routes are preferred while cooldown is active.',
+              ]
+            : []),
           ...(rate?.note ? [rate.note] : []),
         ],
       };
     })
     .sort(
       (a, b) =>
+        (pinnedRouteId
+          ? 0
+          : Number(deprioritizedIds.has(a.routeId)) - Number(deprioritizedIds.has(b.routeId))) ||
         (a.estimatedCostMicros ?? Infinity) - (b.estimatedCostMicros ?? Infinity) ||
         a.routeId.localeCompare(b.routeId),
     );
@@ -1273,6 +1293,11 @@ export function planGeneration(
       );
     })
     .sort((a, b) => {
+      if (!pinnedRouteId) {
+        const healthCmp =
+          Number(deprioritizedIds.has(a.routeId)) - Number(deprioritizedIds.has(b.routeId));
+        if (healthCmp !== 0) return healthCmp;
+      }
       const x = evidence.get(a.routeId)!,
         y = evidence.get(b.routeId)!;
       return policy.preference === 'speed'
@@ -1392,6 +1417,7 @@ export function estimateGenerationPricing(
   input: GenerateInput,
   options: {
     executableRouteIds?: string[];
+    deprioritizedRouteIds?: ReadonlySet<string> | readonly string[];
     metrics?: RouteMetrics[];
     inputMedia?: InputMediaHints;
   } = {},
@@ -1517,6 +1543,7 @@ export function estimateGenerationPricingBatch(
   options: {
     executableRouteIdsFor?: (input: GenerateInput, index: number) => string[];
     executableRouteIds?: string[];
+    deprioritizedRouteIds?: ReadonlySet<string> | readonly string[];
     metrics?: RouteMetrics[];
     inputMedia?: InputMediaHints;
   } = {},
@@ -1547,6 +1574,7 @@ export function estimateGenerationPricingBatch(
       executableRouteIds: options.executableRouteIdsFor
         ? options.executableRouteIdsFor(parsed, index)
         : options.executableRouteIds,
+      deprioritizedRouteIds: options.deprioritizedRouteIds,
       metrics: options.metrics,
       inputMedia: options.inputMedia,
     }),
