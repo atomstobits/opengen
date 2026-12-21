@@ -401,6 +401,35 @@ describe('Promotion-aware Smart Routing in PlaygroundPricing', () => {
     expect(emptyPromptHtml).toContain('Enter a prompt or tap an idea above to generate.');
     expect(emptyPromptHtml).not.toContain('Free generation ready — no credit deducted');
 
+    // When fallback is enabled and a paid backup exists, do not promise $0 hold or suppress zero-balance notice.
+    const paidFallbackHtml = renderToStaticMarkup(
+      createElement(PlaygroundPricing, {
+        catalog,
+        model,
+        routes,
+        draft: { ...draft, routing: { preference: 'cost', fallback: true } },
+        job: null,
+        readiness:
+          'Review the estimated cost below and select Generate to submit this billable request.',
+        mobileStatus: 'Ready to generate',
+        busy: false,
+        canGenerate: true,
+        onGenerate: () => {},
+        error: '',
+        creditNotice: {
+          kind: 'zero-balance',
+          billingHref: '/billing',
+          showByokOption: true,
+        },
+      }),
+    );
+    expect(paidFallbackHtml).toContain('Reserved at submission');
+    expect(paidFallbackHtml).not.toContain('$0.00 (free generation)');
+    expect(paidFallbackHtml).not.toContain('Free generation ready — no credit deducted');
+    expect(paidFallbackHtml).not.toContain('Generate free (2 left)');
+    expect(paidFallbackHtml).toContain('Paid fallback may reserve credit');
+    expect(paidFallbackHtml).toContain('$0.00 credit');
+
     __setMockPromotions({ routeMatcher: null, pending: false, banner: null });
   });
 });

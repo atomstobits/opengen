@@ -1228,6 +1228,16 @@ export function PlaygroundPricing({
         (costSummary.reservationMicros != null
           ? applyWebPromotionDiscountMicros(costSummary.reservationMicros, activePromotion)
           : undefined));
+  const hasPaidFallbackExposure =
+    fallback &&
+    offers.some(
+      (offer) =>
+        offer.routeId !== selected?.routeId &&
+        offer.eligible &&
+        offer.promotion?.promotionId !== activePromotion?.promotionId,
+    );
+  const guaranteedZeroHold =
+    Boolean(activePromotion?.coversFullCost) && draftHold === 0 && !hasPaidFallbackExposure;
   const highest = Math.max(0, ...offers.map((item) => (item.issue ? 0 : (item.price ?? 0))));
   function savingsBadge(item: (typeof offers)[number] | undefined) {
     if (!item || item.price === null || item.price <= 0 || item.issue) return null;
@@ -1242,7 +1252,7 @@ export function PlaygroundPricing({
       : undefined;
   const effectiveCreditNotice =
     creditNotice?.kind === 'zero-balance' &&
-    (activePromotion?.coversFullCost || (promotionsPending && Boolean(activePromoTarget)))
+    (guaranteedZeroHold || (promotionsPending && !fallback && Boolean(activePromoTarget)))
       ? undefined
       : creditNotice;
 
@@ -1298,7 +1308,7 @@ export function PlaygroundPricing({
     !signInNotice &&
     canGenerate &&
     submissionLabel === 'Generate' &&
-    Boolean(activePromotion?.coversFullCost);
+    guaranteedZeroHold;
   const effectiveReadiness = freeReadyState
     ? 'Free generation ready — no credit deducted. Select Generate free to submit.'
     : readiness;
@@ -1399,7 +1409,7 @@ export function PlaygroundPricing({
                 <dd>
                   {direct
                     ? 'No OpenGen hold'
-                    : activePromotion?.coversFullCost
+                    : guaranteedZeroHold
                       ? '$0.00 (free generation)'
                       : 'Reserved at submission'}
                 </dd>
@@ -1514,7 +1524,7 @@ export function PlaygroundPricing({
                   ? `${activePromotion.remainingFreeUnits} of ${activePromotion.quotaLimit} free generations left`
                   : activePromotion.badgeLabel}
               </strong>
-              {' · No credit deducted'}
+              {guaranteedZeroHold ? ' · No credit deducted' : ' · Paid fallback may reserve credit'}
             </span>
           </div>
         )}
@@ -1702,7 +1712,7 @@ export function PlaygroundPricing({
             >
               {busy
                 ? 'Submitting…'
-                : submissionLabel === 'Generate' && activePromotion?.coversFullCost
+                : submissionLabel === 'Generate' && guaranteedZeroHold
                   ? signedInFreeRemaining != null
                     ? `Generate free (${signedInFreeRemaining} left)`
                     : 'Generate free'
