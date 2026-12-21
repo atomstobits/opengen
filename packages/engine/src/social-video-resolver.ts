@@ -1,3 +1,5 @@
+import type { QuotaExceededDetails } from '@media-router/contracts';
+
 /**
  * Vendor-neutral contract for resolving public social-platform webpage URLs into
  * direct HTTPS video media URLs before OpenGen's SSRF-safe input downloader ingests
@@ -94,6 +96,9 @@ export interface SocialVideoResolver {
 }
 
 export class SocialVideoResolutionError extends Error {
+  readonly retryAfterSeconds?: number;
+  readonly quota?: QuotaExceededDetails;
+
   constructor(
     readonly code:
       | 'social_url_resolver_not_configured'
@@ -105,8 +110,11 @@ export class SocialVideoResolutionError extends Error {
       | 'social_video_resolution_failed',
     message: string,
     readonly statusCode = 422,
+    details?: { retryAfterSeconds?: number; quota?: QuotaExceededDetails },
   ) {
     super(message);
     this.name = 'SocialVideoResolutionError';
+    this.retryAfterSeconds = details?.retryAfterSeconds;
+    this.quota = details?.quota;
   }
 }

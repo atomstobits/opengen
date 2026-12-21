@@ -3,6 +3,7 @@ import type {
   OwnedAssetListQuery,
   OwnedAssetMediaPrefix,
   OwnedAssetView,
+  QuotaExceededDetails,
 } from '@media-router/contracts';
 export type {
   OwnedAssetListPage,
@@ -53,13 +54,19 @@ const genericUploadTypes = new Set(['application/octet-stream', 'binary/octet-st
 const cursorTimestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
 
 export class AssetError extends Error {
+  public readonly retryAfterSeconds?: number;
+  public readonly quota?: QuotaExceededDetails;
+
   constructor(
     public code: string,
     message: string,
     public statusCode = 409,
+    details?: { retryAfterSeconds?: number; quota?: QuotaExceededDetails },
   ) {
     super(message);
     this.name = 'AssetError';
+    this.retryAfterSeconds = details?.retryAfterSeconds;
+    this.quota = details?.quota;
   }
 }
 export type OwnedAssetState =
@@ -1386,7 +1393,10 @@ export class OwnedAssetService {
       )
         throw error;
       if (error instanceof SocialVideoResolutionError) {
-        throw new AssetError(error.code, error.message, error.statusCode);
+        throw new AssetError(error.code, error.message, error.statusCode, {
+          retryAfterSeconds: error.retryAfterSeconds,
+          quota: error.quota,
+        });
       }
       throw new AssetError(
         'input_preparation_failed',

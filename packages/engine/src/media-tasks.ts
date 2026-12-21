@@ -2,7 +2,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import {
   DEFAULT_MEDIA_TASK_DAILY_QUOTA,
+  DEFAULT_MEDIA_TASK_DAILY_QUOTA_MAX,
+  DEFAULT_MEDIA_TASK_DAILY_QUOTA_PER_USD,
   DEFAULT_MEDIA_TASK_MAX_ACTIVE,
+  DEFAULT_MEDIA_TASK_SPEND_WINDOW_DAYS,
   MAX_COMPOSITION_HTML_BYTES,
   MAX_INSPECT_DURATION_SECONDS,
   MAX_MEDIA_AUDIO_TRACKS,
@@ -20,7 +23,9 @@ import {
   type MediaTaskResult,
   type MediaTaskStatus,
   type PrepareVideoClipRequest,
+  type QuotaExceededDetails,
   type RenderCompositionRequest,
+  type SpendScaledDailyQuotaPolicy,
 } from '@media-router/contracts';
 import { createMediaCapabilityToken, resolveMediaCapabilityOrigin } from './media-capability.js';
 import {
@@ -75,14 +80,234 @@ interface MediaTaskRow {
 }
 
 export class MediaTaskErrorResponse extends Error {
+  public readonly retryAfterSeconds?: number;
+  public readonly quota?: QuotaExceededDetails;
+
   constructor(
     public readonly code: string,
     message: string,
     public readonly statusCode = 400,
+    details?: { retryAfterSeconds?: number; quota?: QuotaExceededDetails },
   ) {
     super(message);
     this.name = 'MediaTaskErrorResponse';
+    this.retryAfterSeconds = details?.retryAfterSeconds;
+    this.quota = details?.quota;
   }
+}
+
+export interface ResolvedSpendScaledDailyQuota {
+  limit: number;
+  baseLimit: number;
+  spendBonus: number;
+  hardCap: number;
+  spendWindowDays: number;
+  qualifyingSpendMicros: number;
+}
+
+export interface MediaTaskQuotaConfiguration {
+  maxActivePerWorkspace?: number;
+  maxDailyPerWorkspace?: number;
+  dailyQuotaPerUsd?: number;
+  maxDailyCapPerWorkspace?: number;
+  spendWindowDays?: number;
+}
+
+const MICROS_PER_USD = 1_000_000n;
+const ROLLING_DAILY_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+function normalizeBoundedInt(value: number | undefined, fallback: number, min: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.max(min, Math.floor(value));
+}
+
+export function computeSpendScaledDailyQuota(
+  qualifyingSpendMicros: number,
+  policy: SpendScaledDailyQuotaPolicy,
+): ResolvedSpendScaledDailyQuota {
+  const baseLimit = normalizeBoundedInt(policy.baseDaily, DEFAULT_MEDIA_TASK_DAILY_QUOTA, 1);
+  const hardCap = Math.max(
+    baseLimit,
+    normalizeBoundedInt(policy.maxDailyCap, DEFAULT_MEDIA_TASK_DAILY_QUOTA_MAX, 1),
+  );
+  const extraPerUsd = normalizeBoundedInt(
+    policy.extraDailyPerUsd,
+    DEFAULT_MEDIA_TASK_DAILY_QUOTA_PER_USD,
+    0,
+  );
+  const spendWindowDays = normalizeBoundedInt(
+    policy.spendWindowDays,
+    DEFAULT_MEDIA_TASK_SPEND_WINDOW_DAYS,
+    1,
+  );
+  const safeSpendMicros =
+    Number.isFinite(qualifyingSpendMicros) && qualifyingSpendMicros > 0
+      ? Math.min(Number.MAX_SAFE_INTEGER, Math.floor(qualifyingSpendMicros))
+      : 0;
+  const rawBonus =
+    extraPerUsd > 0 && safeSpendMicros > 0
+      ? Number((BigInt(safeSpendMicros) * BigInt(extraPerUsd)) / MICROS_PER_USD)
+      : 0;
+  const limit = Math.min(hardCap, baseLimit + rawBonus);
+  const spendBonus = Math.max(0, limit - baseLimit);
+  return {
+    limit,
+    baseLimit,
+    spendBonus,
+    hardCap,
+    spendWindowDays,
+    qualifyingSpendMicros: safeSpendMicros,
+  };
+}
+
+export async function queryWorkspaceSettledSpendMicros(
+  db: Pick<Pool, 'query'>,
+  workspaceId: string,
+  spendWindowDays: number,
+): Promise<number> {
+  const windowDays = Math.max(1, Math.floor(spendWindowDays));
+  const res = await db.query<{ settled_micros: string | number | null }>(
+    `SELECT COALESCE(SUM(settled_micros), 0)::bigint AS settled_micros
+     FROM mr_jobs
+     WHERE workspace_id = $1
+       AND settled_micros > 0
+       AND created_at >= now() - ($2::int * interval '1 day')`,
+    [workspaceId, windowDays],
+  );
+  const parsed = Number(res.rows[0]?.settled_micros ?? 0);
+  if (!Number.isFinite(parsed) || parsed <= 0) return 0;
+  return Math.min(Number.MAX_SAFE_INTEGER, Math.floor(parsed));
+}
+
+export async function resolveSpendScaledDailyQuota(
+  db: Pick<Pool, 'query'>,
+  workspaceId: string,
+  policy: SpendScaledDailyQuotaPolicy,
+): Promise<ResolvedSpendScaledDailyQuota> {
+  const baseLimit = normalizeBoundedInt(policy.baseDaily, DEFAULT_MEDIA_TASK_DAILY_QUOTA, 1);
+  const hardCap = Math.max(
+    baseLimit,
+    normalizeBoundedInt(policy.maxDailyCap, DEFAULT_MEDIA_TASK_DAILY_QUOTA_MAX, 1),
+  );
+  const extraPerUsd = normalizeBoundedInt(
+    policy.extraDailyPerUsd,
+    DEFAULT_MEDIA_TASK_DAILY_QUOTA_PER_USD,
+    0,
+  );
+  const spendWindowDays = normalizeBoundedInt(
+    policy.spendWindowDays,
+    DEFAULT_MEDIA_TASK_SPEND_WINDOW_DAYS,
+    1,
+  );
+  if (extraPerUsd === 0 || hardCap <= baseLimit) {
+    return {
+      limit: baseLimit,
+      baseLimit,
+      spendBonus: 0,
+      hardCap,
+      spendWindowDays,
+      qualifyingSpendMicros: 0,
+    };
+  }
+  const qualifyingSpendMicros = await queryWorkspaceSettledSpendMicros(
+    db,
+    workspaceId,
+    spendWindowDays,
+  );
+  return computeSpendScaledDailyQuota(qualifyingSpendMicros, {
+    baseDaily: baseLimit,
+    extraDailyPerUsd: extraPerUsd,
+    maxDailyCap: hardCap,
+    spendWindowDays,
+  });
+}
+
+export function computeRollingWindowReset(
+  oldestCreatedAt: Date | string | number | null | undefined,
+  windowMs = ROLLING_DAILY_WINDOW_MS,
+  nowMs = Date.now(),
+): { resetAt?: string; retryAfterSeconds?: number } {
+  if (oldestCreatedAt === null || oldestCreatedAt === undefined) return {};
+  const oldestMs =
+    oldestCreatedAt instanceof Date
+      ? oldestCreatedAt.getTime()
+      : typeof oldestCreatedAt === 'number'
+        ? oldestCreatedAt
+        : Date.parse(String(oldestCreatedAt));
+  if (!Number.isFinite(oldestMs)) return {};
+  const resetAtMs = oldestMs + windowMs;
+  const retryAfterSeconds = Math.max(1, Math.ceil((resetAtMs - nowMs) / 1000));
+  return {
+    resetAt: new Date(resetAtMs).toISOString(),
+    retryAfterSeconds,
+  };
+}
+
+function parseOptionalQuotaIntEnv(
+  env: Readonly<Record<string, string | undefined>>,
+  name: string,
+  min: number,
+  max: number,
+): number | undefined {
+  const raw = env[name];
+  if (raw === undefined || raw.trim() === '') return undefined;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new MediaTaskErrorResponse(
+      'media_quota_configuration',
+      `${name} must be an integer between ${min} and ${max}.`,
+      503,
+    );
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
+    throw new MediaTaskErrorResponse(
+      'media_quota_configuration',
+      `${name} must be an integer between ${min} and ${max}.`,
+      503,
+    );
+  }
+  return parsed;
+}
+
+export function readMediaTaskQuotaConfiguration(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): MediaTaskQuotaConfiguration {
+  const maxActivePerWorkspace = parseOptionalQuotaIntEnv(env, 'OPENGEN_MEDIA_MAX_ACTIVE', 1, 64);
+  const maxDailyPerWorkspace = parseOptionalQuotaIntEnv(
+    env,
+    'OPENGEN_MEDIA_DAILY_QUOTA_BASE',
+    1,
+    100_000,
+  );
+  const dailyQuotaPerUsd = parseOptionalQuotaIntEnv(
+    env,
+    'OPENGEN_MEDIA_DAILY_QUOTA_PER_USD',
+    0,
+    10_000,
+  );
+  const maxDailyCapPerWorkspace = parseOptionalQuotaIntEnv(
+    env,
+    'OPENGEN_MEDIA_DAILY_QUOTA_MAX',
+    1,
+    100_000,
+  );
+  const spendWindowDays = parseOptionalQuotaIntEnv(env, 'OPENGEN_MEDIA_SPEND_WINDOW_DAYS', 1, 365);
+  const effectiveBase = maxDailyPerWorkspace ?? DEFAULT_MEDIA_TASK_DAILY_QUOTA;
+  if (maxDailyCapPerWorkspace !== undefined && maxDailyCapPerWorkspace < effectiveBase) {
+    throw new MediaTaskErrorResponse(
+      'media_quota_configuration',
+      `OPENGEN_MEDIA_DAILY_QUOTA_MAX must be greater than or equal to the base daily quota (${effectiveBase}).`,
+      503,
+    );
+  }
+  return {
+    ...(maxActivePerWorkspace !== undefined ? { maxActivePerWorkspace } : {}),
+    ...(maxDailyPerWorkspace !== undefined ? { maxDailyPerWorkspace } : {}),
+    ...(dailyQuotaPerUsd !== undefined ? { dailyQuotaPerUsd } : {}),
+    ...(maxDailyCapPerWorkspace !== undefined ? { maxDailyCapPerWorkspace } : {}),
+    ...(spendWindowDays !== undefined ? { spendWindowDays } : {}),
+  };
 }
 
 export type MediaTaskPool = Pick<Pool, 'query'> & Partial<Pick<Pool, 'connect'>>;
@@ -100,7 +325,14 @@ export interface MediaTaskServiceOptions {
   /** Option A v1 guardrail: require a funded workspace (balance > 0 or prior top-up/activity) for free utility compute. */
   requireFundedWorkspace?: boolean;
   maxActivePerWorkspace?: number;
+  /** Base 24h media utility allowance before spend scaling (default 50). */
   maxDailyPerWorkspace?: number;
+  /** Extra 24h media tasks earned per $1.00 of settled managed credit spend in the rolling spend window (default 50; 0 disables scaling). */
+  dailyQuotaPerUsd?: number;
+  /** Hard 24h media utility cap per workspace (default max(base, 2000)). */
+  maxDailyCapPerWorkspace?: number;
+  /** Rolling lookback window in days for settled managed credit spend (default 30). */
+  spendWindowDays?: number;
   leaseMs?: number;
   workerId?: string;
 }
@@ -634,6 +866,9 @@ export class MediaTaskService {
   private readonly requireFundedWorkspace: boolean;
   private readonly maxActivePerWorkspace: number;
   private readonly maxDailyPerWorkspace: number;
+  private readonly dailyQuotaPerUsd: number;
+  private readonly maxDailyCapPerWorkspace: number;
+  private readonly spendWindowDays: number;
   private readonly leaseMs: number;
   private readonly workerId: string;
 
@@ -647,8 +882,30 @@ export class MediaTaskService {
     this.mediaOrigin = resolveMediaCapabilityOrigin(options.publicUrl);
     this.mediaSigningSecret = options.mediaSigningSecret;
     this.requireFundedWorkspace = options.requireFundedWorkspace ?? false;
-    this.maxActivePerWorkspace = options.maxActivePerWorkspace ?? DEFAULT_MEDIA_TASK_MAX_ACTIVE;
-    this.maxDailyPerWorkspace = options.maxDailyPerWorkspace ?? DEFAULT_MEDIA_TASK_DAILY_QUOTA;
+    this.maxActivePerWorkspace = normalizeBoundedInt(
+      options.maxActivePerWorkspace,
+      DEFAULT_MEDIA_TASK_MAX_ACTIVE,
+      1,
+    );
+    this.maxDailyPerWorkspace = normalizeBoundedInt(
+      options.maxDailyPerWorkspace,
+      DEFAULT_MEDIA_TASK_DAILY_QUOTA,
+      1,
+    );
+    this.dailyQuotaPerUsd = normalizeBoundedInt(
+      options.dailyQuotaPerUsd,
+      DEFAULT_MEDIA_TASK_DAILY_QUOTA_PER_USD,
+      0,
+    );
+    this.maxDailyCapPerWorkspace = Math.max(
+      this.maxDailyPerWorkspace,
+      normalizeBoundedInt(options.maxDailyCapPerWorkspace, DEFAULT_MEDIA_TASK_DAILY_QUOTA_MAX, 1),
+    );
+    this.spendWindowDays = normalizeBoundedInt(
+      options.spendWindowDays,
+      DEFAULT_MEDIA_TASK_SPEND_WINDOW_DAYS,
+      1,
+    );
     this.leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
     this.workerId = options.workerId ?? `worker-${randomUUID().slice(0, 8)}`;
   }
@@ -711,16 +968,48 @@ export class MediaTaskService {
       );
     }
 
-    const daily = await db.query<{ count: string | number }>(
-      "SELECT COUNT(*)::int AS count FROM mr_media_tasks WHERE workspace_id=$1 AND created_at >= now() - interval '24 hours'",
+    const daily = await db.query<{
+      count: string | number;
+      oldest_created_at: Date | string | null;
+    }>(
+      `SELECT COUNT(*)::int AS count, MIN(created_at) AS oldest_created_at
+       FROM mr_media_tasks
+       WHERE workspace_id=$1
+         AND created_at >= now() - interval '24 hours'
+         AND NOT (status = 'cancelled' AND attempt_count = 0)`,
       [workspaceId],
     );
-    if (Number(daily.rows[0]?.count ?? 0) >= this.maxDailyPerWorkspace) {
-      throw new MediaTaskErrorResponse(
-        'media_daily_quota_exceeded',
-        `Workspace reached its included daily media utility limit (${this.maxDailyPerWorkspace} tasks / 24h).`,
-        429,
-      );
+    const used = Number(daily.rows[0]?.count ?? 0);
+    if (used >= this.maxDailyPerWorkspace) {
+      const quota = await resolveSpendScaledDailyQuota(db, workspaceId, {
+        baseDaily: this.maxDailyPerWorkspace,
+        extraDailyPerUsd: this.dailyQuotaPerUsd,
+        maxDailyCap: this.maxDailyCapPerWorkspace,
+        spendWindowDays: this.spendWindowDays,
+      });
+      if (used >= quota.limit) {
+        const { resetAt, retryAfterSeconds } = computeRollingWindowReset(
+          daily.rows[0]?.oldest_created_at,
+        );
+        const canScaleFurther = this.dailyQuotaPerUsd > 0 && quota.limit < quota.hardCap;
+        const detailSuffix = canScaleFurther
+          ? ` (${quota.baseLimit} base + ${quota.spendBonus} from ${quota.spendWindowDays}d credit spend; scales by +${this.dailyQuotaPerUsd}/$1 up to ${quota.hardCap}).`
+          : '.';
+        throw new MediaTaskErrorResponse(
+          'media_daily_quota_exceeded',
+          `Workspace reached its included daily media utility limit (${quota.limit} tasks / 24h)${detailSuffix}`,
+          429,
+          {
+            retryAfterSeconds,
+            quota: {
+              used,
+              ...quota,
+              windowHours: 24,
+              ...(resetAt ? { resetAt } : {}),
+            },
+          },
+        );
+      }
     }
   }
 
