@@ -349,6 +349,7 @@ export function SiteHeader({
   docsSearch,
   active,
   overlay = false,
+  skillLanding = false,
 }: {
   docsSearch?: React.ReactNode;
   active?:
@@ -362,6 +363,7 @@ export function SiteHeader({
     | 'dashboard'
     | 'pricing';
   overlay?: boolean;
+  skillLanding?: boolean;
 }) {
   const showBilling = webEditionClient.features.billing;
   const showPricing = webEditionClient.features.pricingPage;
@@ -541,7 +543,11 @@ export function SiteHeader({
   const headerElement = (
     <header className={`site-header ${overlay ? 'site-header-overlay' : ''}`}>
       <div className="header-inner">
-        <AppLink href="/" className="brand" prefetch={active === 'playground' ? false : undefined}>
+        <AppLink
+          href="/"
+          className="brand"
+          prefetch={active === 'playground' || skillLanding ? false : undefined}
+        >
           <img src="/brand/opengen-wordmark-on-dark.svg" width="142" height="34" alt="OpenGen" />
         </AppLink>
         <nav aria-label="Main navigation">
@@ -553,14 +559,14 @@ export function SiteHeader({
                   : ''
               }
               href="/models"
-              prefetch={active === 'playground' ? false : undefined}
+              prefetch={active === 'playground' || skillLanding ? false : undefined}
             >
               Models
             </AppLink>
             <AppLink
               className={active === 'examples' ? 'nav-examples nav-active' : 'nav-examples'}
               href="/examples"
-              prefetch={active === 'playground' ? false : undefined}
+              prefetch={active === 'playground' || skillLanding ? false : undefined}
             >
               Examples
             </AppLink>
@@ -579,14 +585,14 @@ export function SiteHeader({
             <AppLink
               className={active === 'skills' ? 'nav-skills nav-active' : 'nav-skills'}
               href="/skills"
-              prefetch={active === 'playground' ? false : undefined}
+              prefetch={active === 'playground' || skillLanding ? false : undefined}
             >
               Skills
             </AppLink>
             <AppLink
               className={active === 'docs' ? 'nav-docs nav-active' : 'nav-docs'}
               href="/docs"
-              prefetch={active === 'playground' ? false : undefined}
+              prefetch={active === 'playground' || skillLanding ? false : undefined}
             >
               Docs
             </AppLink>
@@ -941,7 +947,7 @@ export function SiteHeader({
         )
       ) : (
         <>
-          {TopPromotionBanner && <TopPromotionBanner />}
+          {TopPromotionBanner && !skillLanding && <TopPromotionBanner />}
           {headerElement}
         </>
       )}

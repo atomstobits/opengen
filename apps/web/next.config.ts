@@ -88,6 +88,8 @@ const NEGOTIATED_HTML_SOURCES = [
   '/docs/clients/:client((?!.*\\.md$)[^/]+)',
   '/skills',
   '/skills/:slug((?!.*\\.md$)[^/]+)',
+  '/skills/:slug/examples',
+  '/skills/:slug/examples/:id((?!.*\\.md$)[^/]+)',
   '/about',
   '/contact',
   `/:provider((?!(?:${EXCLUDED_CATALOG_PREFIXES})$)[a-z0-9-]+)`,

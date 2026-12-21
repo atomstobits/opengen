@@ -1,6 +1,6 @@
+import { publishedExamples } from '../published-examples';
 import { notFound } from 'next/navigation';
 import { featureSkillSlugs } from '@media-router/contracts';
-import { webEdition } from '@opengen/web-edition';
 import {
   JsonLd,
   canonicalUrl,
@@ -47,7 +47,7 @@ export default async function SkillDetailPlaygroundPage({
   const { slug } = await params;
   const skill = findPublishedMcpSkill(slug);
   if (!skill) notFound();
-  const examples = webEdition.getSkillExamplesSync?.(skill.slug) ?? [];
+  const examples = publishedExamples(skill.slug);
   return (
     <>
       <JsonLd

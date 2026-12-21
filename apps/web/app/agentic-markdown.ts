@@ -1,3 +1,5 @@
+import { publishedExamples } from './skills/published-examples';
+import { galleryPath, watchPath, composerPath, sourceMetric } from './skills/example-paths';
 import { publicSetupPrompt } from './agent-setup-prompt';
 import {
   catalog,
@@ -681,6 +683,42 @@ export function resolveMarkdownRoute(
       }
     }
     return null;
+  }
+
+  if (
+    (segments.length === 3 || segments.length === 4) &&
+    segments[0] === 'skills' &&
+    segments[1] === 'reverse-video' &&
+    segments[2] === 'examples'
+  ) {
+    const items = publishedExamples();
+    const example = segments.length === 4 ? items.find((item) => item.id === segments[3]) : null;
+    if (!items.length || (segments.length === 4 && !example)) return null;
+    const base = siteOrigin();
+    const path = example ? watchPath(example.id) : galleryPath;
+    return {
+      explicitMd,
+      canonicalPath: path,
+      render: () =>
+        [
+          '# ' + (example?.title ?? 'Reverse Video examples'),
+          '[Watch on OpenGen](' + base + path + ')',
+          formatSkillExampleMarkdownSection(
+            example ? [example] : items,
+            base,
+            example ? 'Video comparison' : 'Originals and remixes',
+          ),
+          example
+            ? '[Use in Reverse Video](' + base + composerPath(example.id) + ')'
+            : '[Try Reverse Video](' + base + '/skills#composer)',
+          '[All examples](' +
+            base +
+            galleryPath +
+            ') · [Skill instructions](' +
+            base +
+            '/skills/reverse-video/SKILL.md)',
+        ].join('\n\n') + '\n',
+    };
   }
 
   if (segments.length === 3) {
@@ -2051,7 +2089,7 @@ function formatSkillExampleMarkdownSection(
   const rows = sorted
     .map((ex) => {
       const modeText = ex.mode === 'replicate' ? 'Faithful replica' : 'Theme remix';
-      const spend = ex.workflow.actualCostUsd ?? ex.workflow.estimatedCostUsd;
+      const metric = sourceMetric(ex);
       const models = ex.workflow.models.map((id) => `\`${id}\``).join(', ');
       const qaBits: string[] = [];
       if (ex.metrics?.durationDeltaSeconds !== undefined) {
@@ -2075,7 +2113,7 @@ function formatSkillExampleMarkdownSection(
         .filter(Boolean)
         .join(' ');
       const repCell = repMp4 ? `[OpenGen MP4](${repMp4})` : '—';
-      return `| ${escapeMdCell(ex.title)} | ${modeText} | ${escapeMdCell(ex.publishedAt.slice(0, 10))} | ${origCell} | ${repCell} | ${models} | $${spend.toFixed(2)} | ${escapeMdCell(qaText)} |`;
+      return `| [${escapeMdCell(ex.title)}](${base}${watchPath(ex.id)}) | ${modeText} | ${escapeMdCell(ex.publishedAt.slice(0, 10))} | ${origCell} | ${repCell} | ${models} | ${metric ? escapeMdCell(metric.exact + ' · ' + metric.date + ' · ' + metric.source) : '—'} | ${escapeMdCell(qaText)} |`;
     })
     .join('\n');
 
@@ -2083,13 +2121,13 @@ function formatSkillExampleMarkdownSection(
     .map((ex) => {
       const oneLineSummary = ex.summary.replace(/\s+/g, ' ').trim();
       const oneLineBrief = ex.workflow.brief.replace(/\s+/g, ' ').trim();
-      return `- **${ex.title}** (${ex.publishedAt.slice(0, 10)}, [compare on ${base}/skills/${ex.skillSlug}](${base}/skills/${ex.skillSlug}#examples)): ${oneLineSummary} Brief: "${oneLineBrief}"`;
+      return `- **${ex.title}** (${ex.publishedAt.slice(0, 10)}, [compare videos](${base}${watchPath(ex.id)})): ${oneLineSummary} Brief: "${oneLineBrief}"`;
     })
     .join('\n');
 
   return `\n## ${heading} (${sorted.length})
 
-| Example | Mode | Published | Original Post | Replicated Output | Models | Spend | Diff QA |
+| Example | Mode | Published | Original Post | Replicated Output | Models | Original post metric | Diff QA |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 ${rows}
 
@@ -2111,7 +2149,7 @@ function latestSkillDate(baseDate: string, examples: readonly SkillShowcaseExamp
 export function renderSkillsHubMarkdown(origin?: string): string {
   const base = normalizeOrigin(origin);
   const skills = listPublishedMcpSkills();
-  const examples = skills.flatMap((skill) => webEdition.getSkillExamplesSync?.(skill.slug) ?? []);
+  const examples = skills.flatMap((skill) => publishedExamples(skill.slug));
   const updatedAt = latestSkillDate(SKILLS_HUB_SEO.reviewedAt, examples);
   const skillLines = skills
     .map(
@@ -2147,6 +2185,8 @@ Use OpenGen MCP (${base}/mcp) for multi-step workflow skills listed at ${base}/s
 ## Published MCP Skills (${skills.length})
 
 ${skillLines}
+
+${examples.length ? '[Browse Reverse Video examples](' + base + galleryPath + ')' : ''}
 ${examplesBlock}
 ## Two Playgrounds, Two Workflows
 
@@ -2160,7 +2200,7 @@ ${faqBlocks}
 ## Related Links
 
 - [Media Processing & Reverse-Video Utilities API](${base}/docs/media-processing.md) ([HTML](${base}/docs/media-processing))
-- [MCP Integration & 21 Tools](${base}/docs/mcp.md) ([HTML](${base}/docs/mcp))
+- [MCP Integration & Tools](${base}/docs/mcp.md) ([HTML](${base}/docs/mcp))
 - [Connect an Agent Client](${base}/docs/clients.md) ([HTML](${base}/docs/clients))
 - [AI Index (llms.txt)](${base}/llms.txt)
 `;
@@ -2168,7 +2208,7 @@ ${faqBlocks}
 
 export function renderSkillDetailMarkdown(skill: McpSkillCatalogCard, origin?: string): string {
   const base = normalizeOrigin(origin);
-  const examples = webEdition.getSkillExamplesSync?.(skill.slug) ?? [];
+  const examples = publishedExamples(skill.slug);
   const updatedAt = latestSkillDate(skill.reviewedAt, examples);
   const steps = buildReverseVideoPipelineSteps(DEFAULT_REVERSE_VIDEO_BRIEF);
   const pipelineRows = steps

@@ -1,6 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { galleryPath, watchPath, composerPath, sourceMetric, lengthLabel } from './example-paths';
+import { ModelIcon } from '../brand-icons';
 import type { SkillShowcaseExample } from '../edition-contract';
 import { sortByPublishedAtDesc } from './skill-examples-sort';
 import { attachSyncedVideoPair, type SyncedVideoPairController } from './synced-video-pair';
@@ -72,8 +74,26 @@ function formatPublishedDate(raw: string, includeYear = false): string {
   return includeYear ? `${month} ${day}, ${year}` : `${month} ${day}`;
 }
 
-function formatUsd(usd: number): string {
-  return `$${usd.toFixed(2)}`;
+function OriginalCount({ example }: { example: SkillShowcaseExample }) {
+  const metric = sourceMetric(example);
+  if (!metric) return null;
+  return (
+    <span className={styles.originalCount} aria-label={metric.description}>
+      <svg
+        width="12"
+        height="12"
+        viewBox="0 0 20 20"
+        stroke="currentColor"
+        fill="none"
+        strokeWidth="1.7"
+        aria-hidden="true"
+      >
+        <path d="M1 10s3.2-6.1 9-6.1 9 6.1 9 6.1-3.2 6.1-9 6.1S1 10 1 10Z" />
+        <circle cx="10" cy="10" r="2.8" />
+      </svg>
+      {metric.short}
+    </span>
+  );
 }
 
 function formatHandle(handle: string): string {
@@ -254,7 +274,7 @@ function buildRowItems(
   seenCanonicalIds: Set<string>,
 ): ReelItem[] {
   if (sequence.length === 0) return [];
-  const baseRepeats = Math.max(1, Math.ceil(6 / sequence.length));
+  const baseRepeats = Math.max(1, Math.ceil(5 / sequence.length));
   const halfCycle: ReelItem[] = [];
   for (let rep = 0; rep < baseRepeats; rep += 1) {
     for (let i = 0; i < sequence.length; i += 1) {
@@ -286,6 +306,186 @@ function buildTwoReelRows(ordered: readonly SkillShowcaseExample[]): [ReelItem[]
   return [row0, row1];
 }
 
+// Preserve the existing two-row reel. Each public example has a crawlable page.
+// Decorative repeat tiles stay out of the tab order and load only as they approach.
+function HubTile({
+  item,
+  onOpenDetail,
+  onUseBrief,
+  immediate,
+  allowMotion,
+}: {
+  item: ReelItem;
+  onOpenDetail: (example: SkillShowcaseExample) => void;
+  onUseBrief: (example: SkillShowcaseExample) => void;
+  immediate: boolean;
+  allowMotion: boolean;
+}) {
+  const { example: ex, isClone } = item;
+  const aspect = normalizeDisplayAspect(ex.source.aspectRatio);
+  const metric = sourceMetric(ex);
+  const el = useRef<HTMLElement>(null);
+  const [near, setNear] = useState(immediate);
+  const [hover, setHover] = useState(false);
+  const [preview, setPreview] = useState(false);
+  const source = useRef<HTMLVideoElement>(null),
+    result = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const tile = el.current;
+    if (!tile || near) return;
+    if (!('IntersectionObserver' in window)) {
+      setNear(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting) {
+          setNear(true);
+          observer.disconnect();
+        }
+      },
+      { root: tile.parentElement?.parentElement, rootMargin: '0px 110px' },
+    );
+    observer.observe(tile);
+    return () => observer.disconnect();
+  }, [near]);
+  useEffect(() => {
+    if (!allowMotion || !hover) {
+      setPreview(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setPreview(true), 240);
+    return () => window.clearTimeout(timer);
+  }, [allowMotion, hover]);
+  useEffect(() => {
+    if (!preview || !source.current || !result.current) return;
+    const pair = attachSyncedVideoPair(source.current, result.current, {
+      waitForBothReady: true,
+      fallbackDuration: sharedExampleDuration(ex),
+      onTimeChange: () => {},
+      onPlayingChange: () => {},
+      onDurationChange: () => {},
+    });
+    pair.start();
+    const stop = () => {
+      if (document.hidden) setHover(false);
+    };
+    document.addEventListener('visibilitychange', stop);
+    return () => {
+      document.removeEventListener('visibilitychange', stop);
+      pair.dispose();
+    };
+  }, [preview, ex]);
+  return (
+    <article
+      className={styles.masonryCard}
+      data-aspect={aspect}
+      id={isClone ? undefined : 'example-' + ex.id}
+      ref={el}
+      aria-hidden={isClone ? 'true' : undefined}
+      onPointerMove={(ev) => {
+        if (ev.pointerType === 'mouse' && !hover) setHover(true);
+      }}
+      onPointerLeave={() => setHover(false)}
+    >
+      <div className={styles.masonryTile}>
+        <button
+          type="button"
+          className={styles.tileCoverBtn}
+          tabIndex={isClone ? -1 : 0}
+          aria-haspopup="dialog"
+          aria-label={'Play original and ' + ex.title + (metric ? ' · ' + metric.description : '')}
+          onClick={() => {
+            setHover(false);
+            onOpenDetail(ex);
+          }}
+        >
+          <div className={styles.tileSplitGrid} data-aspect={aspect}>
+            {(['source', 'result'] as const).map((kind) => {
+              const original = kind === 'source';
+              const poster = original ? ex.media.originalPosterUrl : ex.media.replicaPosterUrl;
+              return (
+                <div key={kind} className={styles.tileHalf}>
+                  {near && (
+                    <img
+                      src={poster}
+                      alt=""
+                      loading="eager"
+                      fetchPriority={immediate ? 'high' : 'low'}
+                      decoding="async"
+                      className={styles.tilePoster}
+                    />
+                  )}
+                  {preview && (
+                    <video
+                      muted
+                      playsInline
+                      preload="none"
+                      aria-hidden="true"
+                      className={styles.tileVideo}
+                      ref={original ? source : result}
+                      src={original ? ex.media.originalVideoUrl : ex.media.replicaVideoUrl}
+                      poster={poster}
+                      onPlaying={(event) => {
+                        event.currentTarget.dataset.playing = 'true';
+                      }}
+                    />
+                  )}
+                  {original ? (
+                    <span className={styles.tileHalfPill} data-platform={ex.source.platform}>
+                      <span className={styles.tileHalfOrigPrefix}>Original · </span>
+                      <span className={styles.tileHalfPlatform}>
+                        {platformLabel(ex.source.platform)}
+                      </span>
+                      <OriginalCount example={ex} />
+                    </span>
+                  ) : (
+                    <span className={styles.tileHalfPillAccent} data-mode={ex.mode}>
+                      OpenGen
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <ExpandCornersSvg />
+        </button>
+        <div className={styles.tileOverlay}>
+          <div className={styles.tileIdentity}>
+            <a
+              className={styles.tileTitle}
+              href={watchPath(ex.id)}
+              tabIndex={isClone ? -1 : 0}
+              title={ex.title}
+            >
+              {ex.title}
+            </a>
+            <div className={styles.hubFacts}>
+              <span>
+                {lengthLabel(ex)} · {ex.workflow.shotCount} shots
+              </span>
+            </div>
+          </div>
+          <a
+            className={styles.hubUse}
+            href={composerPath(ex.id)}
+            tabIndex={isClone ? -1 : 0}
+            aria-label={'Use ' + ex.title}
+            onClick={(ev) => {
+              if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+              ev.preventDefault();
+              setHover(false);
+              onUseBrief(ex);
+            }}
+          >
+            Use <span aria-hidden="true">→</span>
+          </a>
+        </div>
+      </div>
+    </article>
+  );
+}
+
 function ComparisonMasonryTile({
   item,
   onOpenDetail,
@@ -295,7 +495,6 @@ function ComparisonMasonryTile({
 }) {
   const { example, isClone } = item;
   const displayAspect = normalizeDisplayAspect(example.source.aspectRatio);
-  const spendValue = example.workflow.actualCostUsd ?? example.workflow.estimatedCostUsd;
   const platformTag =
     example.source.platform === 'direct' ? null : platformLabel(example.source.platform);
 
@@ -346,6 +545,7 @@ function ComparisonMasonryTile({
                 {platformTag ? (
                   <span className={styles.tileHalfPlatform}>{platformTag}</span>
                 ) : null}
+                <OriginalCount example={example} />
               </span>
             </div>
 
@@ -382,8 +582,7 @@ function ComparisonMasonryTile({
           <div className={styles.tileIdentity}>
             <strong className={styles.tileTitle}>{example.title}</strong>
             <span className={styles.tileMeta}>
-              {formatHandle(example.source.authorHandle)} · {formatUsd(spendValue)} ·{' '}
-              {displayAspect}
+              {formatHandle(example.source.authorHandle)} · {lengthLabel(example)} · {displayAspect}
             </span>
           </div>
         </div>
@@ -392,7 +591,7 @@ function ComparisonMasonryTile({
   );
 }
 
-function ComparisonDetailDialog({
+export function ComparisonDetailDialog({
   example,
   examplesCount,
   onStep,
@@ -519,9 +718,7 @@ function ComparisonDetailDialog({
   const safePostUrl = isSafeHttpUrl(example.source.postUrl) ? example.source.postUrl : null;
   const displayAspect = normalizeDisplayAspect(example.source.aspectRatio);
   const effectiveDuration = duration > 0 ? duration : fallbackDuration;
-  const spendValue = example.workflow.actualCostUsd ?? example.workflow.estimatedCostUsd;
-  const spendLabel =
-    example.workflow.actualCostUsd !== undefined ? 'Settled spend' : 'Estimated spend';
+  const metric = sourceMetric(example);
   const renderLabel =
     example.workflow.renderMode === 'composition' ? 'Stage 2B HTML/SVG' : 'Stage 2A FFmpeg';
   const modeLabel = example.mode === 'replicate' ? 'Faithful replica' : 'Theme remix';
@@ -674,7 +871,7 @@ function ComparisonDetailDialog({
                       OpenGen · {example.mode === 'replicate' ? 'Replica' : 'Remix'}
                     </span>
                     <span className={styles.paneHandle}>
-                      {formatUsd(spendValue)} · {example.workflow.shotCount} shots
+                      {lengthLabel(example)} · {example.workflow.shotCount} shots
                     </span>
                   </div>
                   {example.metrics?.durationDeltaSeconds !== undefined ? (
@@ -788,13 +985,17 @@ function ComparisonDetailDialog({
             <p className={styles.breakdownSummary}>{example.summary}</p>
 
             <dl className={styles.specGrid}>
-              <div className={styles.specCell}>
-                <dt>{spendLabel}</dt>
-                <dd>
-                  <strong>{formatUsd(spendValue)}</strong>
-                  <span>Utilities $0</span>
-                </dd>
-              </div>
+              {metric && (
+                <div className={styles.specCell}>
+                  <dt>Original post</dt>
+                  <dd>
+                    <strong>{metric.exact}</strong>
+                    <span>
+                      {metric.date} · {metric.source}
+                    </span>
+                  </dd>
+                </div>
+              )}
               <div className={styles.specCell}>
                 <dt>Pipeline</dt>
                 <dd>
@@ -806,7 +1007,10 @@ function ComparisonDetailDialog({
                 <dt>Models</dt>
                 <dd className={styles.specModels}>
                   {example.workflow.models.map((modelId) => (
-                    <code key={modelId}>{modelId}</code>
+                    <code key={modelId}>
+                      <ModelIcon modelId={modelId} inline size={13} />
+                      {modelId}
+                    </code>
                   ))}
                 </dd>
               </div>
@@ -859,8 +1063,11 @@ function ComparisonDetailDialog({
                   onUseBrief(example);
                 }}
               >
-                Use this brief in composer ↓
+                Use in Reverse Video →
               </button>
+              <a className={styles.originalPostBtn} href={watchPath(example.id)}>
+                Full example ↗
+              </a>
               {safePostUrl ? (
                 <a
                   href={safePostUrl}
@@ -882,9 +1089,13 @@ function ComparisonDetailDialog({
 export function ReverseVideoExamples({
   examples,
   onUseBrief,
+  hub = false,
+  onViewerChange,
 }: {
   examples: readonly SkillShowcaseExample[];
   onUseBrief: (example: SkillShowcaseExample) => void;
+  hub?: boolean;
+  onViewerChange?: (open: boolean) => void;
 }) {
   const ordered = useMemo(() => sortByPublishedAtDesc(examples), [examples]);
   const [row0Items, row1Items] = useMemo(() => buildTwoReelRows(ordered), [ordered]);
@@ -902,21 +1113,26 @@ export function ReverseVideoExamples({
   const [inViewport, setInViewport] = useState(false);
   const [openExampleId, setOpenExampleId] = useState<string | null>(null);
 
-  const openDetail = useCallback((example: SkillShowcaseExample) => {
-    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
-      openerRef.current = document.activeElement;
-    }
-    setOpenExampleId(example.id);
-  }, []);
+  const openDetail = useCallback(
+    (example: SkillShowcaseExample) => {
+      if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+        openerRef.current = document.activeElement;
+      }
+      setOpenExampleId(example.id);
+      onViewerChange?.(true);
+    },
+    [onViewerChange],
+  );
 
   const closeDetail = useCallback(() => {
     setOpenExampleId(null);
+    onViewerChange?.(false);
     const opener = openerRef.current;
     openerRef.current = null;
     if (opener && opener.isConnected) {
       queueMicrotask(() => opener.focus());
     }
-  }, []);
+  }, [onViewerChange]);
 
   const openExample = useMemo(
     () => (openExampleId ? (ordered.find((item) => item.id === openExampleId) ?? null) : null),
@@ -962,7 +1178,14 @@ export function ReverseVideoExamples({
   // IntersectionObserver (clipping against both the browser viewport and each horizontal row).
   useEffect(() => {
     const container = reelContainerRef.current;
-    if (!container || suspended || !autoplay || !inViewport || !('IntersectionObserver' in window))
+    if (
+      hub ||
+      !container ||
+      suspended ||
+      !autoplay ||
+      !inViewport ||
+      !('IntersectionObserver' in window)
+    )
       return;
     const tiles = Array.from(container.querySelectorAll<HTMLElement>('[data-pair-tile="true"]'));
     if (!tiles.length) return;
@@ -1047,7 +1270,7 @@ export function ReverseVideoExamples({
         tile.querySelectorAll('video').forEach((video) => video.pause());
       }
     };
-  }, [autoplay, suspended, inViewport, row0Items, row1Items]);
+  }, [hub, autoplay, suspended, inViewport, row0Items, row1Items]);
 
   // Smooth continuous two-row horizontal auto-scroll with seamless infinite wrapping (paused offscreen).
   useEffect(() => {
@@ -1162,33 +1385,66 @@ export function ReverseVideoExamples({
 
   if (ordered.length === 0) return null;
 
+  const renderTile = (item: ReelItem, i: number) =>
+    hub ? (
+      <HubTile
+        key={item.key}
+        item={item}
+        onUseBrief={onUseBrief}
+        onOpenDetail={openDetail}
+        immediate={i === 0}
+        allowMotion={autoplay && inViewport && !suspended}
+      />
+    ) : (
+      <ComparisonMasonryTile key={item.key} item={item} onOpenDetail={openDetail} />
+    );
   const latestDate = formatPublishedDate(ordered[0]!.publishedAt);
 
   return (
-    <section className={styles.showcase} id="examples" aria-labelledby="rv-examples-heading">
+    <section
+      className={styles.showcase}
+      data-hub={hub || undefined}
+      id="examples"
+      aria-labelledby="rv-examples-heading"
+    >
       <div className={styles.showcaseTopBar}>
         <div className={styles.showcaseHeadingGroup}>
           <span className={styles.showcaseDot} aria-hidden="true" />
           <h2 id="rv-examples-heading" className={styles.showcaseSectionTitle}>
-            Original social post vs. OpenGen Reverse Video
+            {hub ? 'Originals & remixes' : 'Original social post vs. OpenGen Reverse Video'}
           </h2>
-          <span className={styles.showcaseCount}>
-            {ordered.length} {ordered.length === 1 ? 'pair' : 'pairs'}
-            {latestDate ? ` · ${latestDate}` : ''}
-          </span>
+          {!hub && (
+            <>
+              {' '}
+              <span className={styles.showcaseCount}>
+                {ordered.length} {ordered.length === 1 ? 'pair' : 'pairs'}
+                {latestDate ? ` · ${latestDate}` : ''}
+              </span>
+            </>
+          )}
         </div>
 
         <div className={styles.showcaseHeaderTools}>
-          <span className={styles.showcaseClickHint}>Click any pair for details &amp; audio</span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={autoplay}
-            className={styles.motionSwitch}
-            onClick={() => setAutoplay((prev) => !prev)}
-          >
-            Autoplay <span aria-hidden="true" />
-          </button>
+          {hub ? (
+            <a className={styles.allExamples} href={galleryPath}>
+              View more →
+            </a>
+          ) : (
+            <>
+              <span className={styles.showcaseClickHint}>
+                Click any pair for details &amp; audio
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoplay}
+                className={styles.motionSwitch}
+                onClick={() => setAutoplay((prev) => !prev)}
+              >
+                Autoplay <span aria-hidden="true" />
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -1209,17 +1465,13 @@ export function ReverseVideoExamples({
       >
         <div ref={row0ScrollerRef} className={styles.masonryScroller} data-reel-row="0">
           <div ref={row0TrackRef} className={styles.masonryTrack}>
-            {row0Items.map((item) => (
-              <ComparisonMasonryTile key={item.key} item={item} onOpenDetail={openDetail} />
-            ))}
+            {row0Items.map(renderTile)}
           </div>
         </div>
 
         <div ref={row1ScrollerRef} className={styles.masonryScroller} data-reel-row="1">
           <div ref={row1TrackRef} className={styles.masonryTrack}>
-            {row1Items.map((item) => (
-              <ComparisonMasonryTile key={item.key} item={item} onOpenDetail={openDetail} />
-            ))}
+            {row1Items.map(renderTile)}
           </div>
         </div>
       </div>

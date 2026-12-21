@@ -250,7 +250,7 @@ describe('public canonical identity', () => {
       'Connect MCP, CLI & API to AI Agents | OpenGen',
     );
     expect(String(pages.skillsMetadata.title)).toBe(
-      'MCP Skills Playground — Multi-Step AI Workflows | OpenGen',
+      'Video Remix with AI Agents | OpenGen MCP Skills',
     );
     expect(String(pages.playgroundMetadata.title)).toBe(
       'Image, Video & Audio Playground | OpenGen',

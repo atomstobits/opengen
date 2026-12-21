@@ -10,6 +10,14 @@ import { estimateGenerationPricingBatch } from '@media-router/catalog';
 import { webEdition } from '@opengen/web-edition';
 import type { SkillShowcaseExample } from '../apps/web/app/edition-contract';
 import nextConfig from '../apps/web/next.config';
+import { resolveMarkdownRoute } from '../apps/web/app/agentic-markdown';
+import { publishedExamples } from '../apps/web/app/skills/published-examples';
+import {
+  sourceMetric,
+  galleryPath,
+  watchPath,
+  composerPath,
+} from '../apps/web/app/skills/example-paths';
 import { proxy } from '../apps/web/proxy';
 import { GET as llmsGet } from '../apps/web/app/llms.txt/route';
 import { GET as docsLlmsGet } from '../apps/web/app/docs/llms.txt/route';
@@ -357,6 +365,7 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
         summary: 'Rapid-cut TikTok espresso reel restyled into a midnight Tokyo bar.',
         mode: 'remix',
         source: {
+          metric: { kind: 'views', count: 12345, observedOn: '2026-12-28', via: 'TikTok' },
           platform: 'tiktok',
           postUrl: 'https://www.tiktok.com/@thenitrobar/video/7051783344266300718',
           authorHandle: '@thenitrobar',
@@ -462,6 +471,7 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
     // Newest example appears first in JSON-LD and uses replicaDurationSeconds (5s -> PT5S), not source durationSeconds (10s).
     expect(videoNodes[0]).toMatchObject({
       '@id': 'https://opengen.dev/skills/reverse-video#example-newer-remix',
+      url: 'https://opengen.dev/skills/reverse-video/examples/newer-remix',
       name: 'Neo-Tokyo Coffee Remix',
       uploadDate: '2026-12-28T00:00:00Z',
       duration: 'PT5S',
@@ -488,6 +498,28 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
       /aggregateRating|ratingValue|priceCurrency|offers/,
     );
 
+    expect(videoNodes[0]).not.toHaveProperty('interactionStatistic');
+    expect(sourceMetric(sampleExamples[0]!)).toBeNull();
+    const sample = sampleExamples[1]!;
+    expect(sourceMetric(sample)).toMatchObject({
+      exact: '12,345 views',
+      short: '12.3K views',
+      date: 'Dec 28, 2026',
+    });
+    for (const invalid of [
+      { count: -1 },
+      { count: NaN },
+      { observedOn: '2026-02-30' },
+      { via: '' },
+    ]) {
+      expect(
+        sourceMetric({
+          ...sample,
+          source: { ...sample.source, metric: { ...sample.source.metric!, ...invalid } },
+        }),
+      ).toBeNull();
+    }
+
     // Sitemap freshness + Markdown twins react automatically when webEdition supplies examples.
     const spy = vi
       .spyOn(webEdition, 'getSkillExamplesSync')
@@ -499,6 +531,25 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
         '2026-12-28',
       );
 
+      const watch = watchPath(sample.id);
+      for (const page of [galleryPath, watch]) {
+        expect(entries).toContainEqual({ path: page, lastModified: '2026-12-28' });
+        const md = proxy(makeRequest(page + '.md', 'text/html'));
+        const accept = proxy(makeRequest(page, 'text/markdown'));
+        expect(md.headers.get('link')).toBe('<https://opengen.dev' + page + '>; rel="canonical"');
+        expect(accept.headers.get('vary')).toBe('Accept');
+        const text = await md.text();
+        expect(await accept.text()).toBe(text);
+        expect(text).toContain('12,345 views · Dec 28, 2026 · TikTok');
+        expect(text).not.toMatch(/\$1\.26|\$0\.70|\| Spend \|/);
+        expect(text).toContain(sample.workflow.brief);
+        if (page === watch) {
+          expect(text).toContain(composerPath(sample.id));
+          expect(text).not.toContain(sampleExamples[0]!.title);
+        }
+      }
+      expect(resolveMarkdownRoute(galleryPath + '/unknown.md')).toBeNull();
+      expect(resolveMarkdownRoute('/skills/other/examples.md')).toBeNull();
       const detailMd = await proxy(makeRequest('/skills/reverse-video.md', 'text/html')).text();
       expect(detailMd).toContain('- **Reviewed:** 2026-12-28');
       expect(detailMd).toContain('## Side-by-Side Examples (2)');
@@ -510,6 +561,23 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
 
       const hubMd = await proxy(makeRequest('/skills.md', 'text/html')).text();
       expect(hubMd).toContain('## Featured Side-by-Side Examples (2)');
+      expect(hubMd).toContain(watch);
+      spy.mockReturnValue([
+        sample,
+        sample,
+        { ...sample, id: 'bad/id' },
+        { ...sample, id: 'missing-image', media: { ...sample.media, originalPosterUrl: '' } },
+        {
+          ...sample,
+          id: 'invalid-post',
+          source: { ...sample.source, postUrl: 'javascript:alert(1)' },
+        },
+      ]);
+      expect(publishedExamples()).toEqual([sample]);
+      spy.mockReturnValue([]);
+      expect(sitemapPaths()).not.toContain(galleryPath);
+      expect(resolveMarkdownRoute(galleryPath + '.md')).toBeNull();
+      expect(resolveMarkdownRoute(watch)).toBeNull();
       expect(hubMd).not.toMatch(/https?:\/\/[^\s`)]+`/);
     } finally {
       spy.mockRestore();
@@ -551,6 +619,7 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
       ReverseVideoExamples: ComponentType<{
         examples: readonly SkillShowcaseExample[];
         onUseBrief: (example: SkillShowcaseExample) => void;
+        hub?: boolean;
       }>;
     };
     expect(
@@ -558,6 +627,23 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
         createElement(ReverseVideoExamples, { examples: [], onUseBrief: () => {} }),
       ),
     ).toBe('');
+    const hub = renderToStaticMarkup(
+      createElement(ReverseVideoExamples, {
+        examples: sampleExamples,
+        hub: true,
+        onUseBrief: () => {},
+      }),
+    );
+    expect(hub).toContain('View more');
+    expect(hub).toContain('12.3K views');
+    expect(hub).toContain('data-reel-row="0"');
+    expect(hub).toContain('data-reel-row="1"');
+    expect(hub).not.toMatch(/<video|role="switch"|\$1\.26|\$0\.70|0 views/);
+    for (const ex of sampleExamples) {
+      expect(hub).toContain('href="' + watchPath(ex.id) + '"');
+      expect(hub).toContain('href="' + composerPath(ex.id) + '"');
+      expect(hub.split('id="example-' + ex.id + '"')).toHaveLength(2);
+    }
     const html = renderToStaticMarkup(
       createElement(ReverseVideoExamples, { examples: sampleExamples, onUseBrief: () => {} }),
     );

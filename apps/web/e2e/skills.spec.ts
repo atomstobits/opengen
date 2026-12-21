@@ -1,0 +1,151 @@
+import { test, expect } from '@playwright/test';
+
+test.describe('Reverse Video', () => {
+  test.use({ reducedMotion: 'reduce' });
+
+  test('prepares a private prompt locally and falls back to manual copy', async ({ page }) => {
+    const privateRequests: string[] = [];
+    await page.route('**/api/session', (r) =>
+      r.fulfill({ json: { authenticated: false, oidcEnabled: true } }),
+    );
+    await page.route('**/api/oauth/grants', (r) => {
+      privateRequests.push('grants');
+      return r.abort();
+    });
+    await page.route('**/v1/generations', (r) => {
+      privateRequests.push('generation');
+      return r.abort();
+    });
+    await page.addInitScript(() =>
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {
+          writeText: async () => {
+            throw Error('clipboard unavailable');
+          },
+        },
+      }),
+    );
+    await page.goto('/skills?preview=authorized');
+    const panel = page.locator('#handoff');
+    await expect(panel).toHaveAttribute('data-state', 'guest');
+    const copy = panel.getByRole('button', { name: 'Copy MCP prompt' });
+    await copy.click();
+    await expect(page.locator('#composer [role=alert]')).toContainText('public HTTPS');
+    await page.getByRole('button', { name: 'Chat attachment' }).click();
+    await page.getByLabel('Creative direction').fill('Unique local draft');
+    await copy.click();
+    const preview = panel.getByLabel('Generated MCP prompt');
+    await expect(preview).toBeVisible();
+    await expect(preview).toHaveValue(/upload_attachment/);
+    await expect(preview).toHaveValue(/explicit spend ceiling/);
+    await expect(preview).toHaveValue(/Unique local draft/);
+    await expect(panel).toContainText('copy it manually');
+    expect(
+      await page
+        .locator('a')
+        .evaluateAll((links) =>
+          links.some((link) =>
+            decodeURIComponent(link.getAttribute('href') ?? '').includes('Unique local draft'),
+          ),
+        ),
+    ).toBe(false);
+    expect(privateRequests).toEqual([]);
+  });
+
+  test('rechecks client permissions within the current workspace', async ({ page }) => {
+    let workspaceId = 'ws-1';
+    let scopes = ['read', 'generate'];
+    const workspaces: string[] = [];
+    await page.route('**/api/session', (r) =>
+      r.fulfill({
+        json: {
+          authenticated: true,
+          oidcEnabled: true,
+          workspaceId,
+          recoveryScope: 'scope-' + workspaceId,
+          scopes: ['read', 'generate'],
+          role: 'member',
+        },
+      }),
+    );
+    await page.route('**/api/balance', (r) =>
+      r.fulfill({ json: { availableMicros: 0, reservedMicros: 0 } }),
+    );
+    await page.route('**/api/oauth/grants', (r) => {
+      const headers = r.request().headers();
+      workspaces.push(headers['x-opengen-workspace'] + '/' + headers['x-opengen-recovery-scope']);
+      return r.fulfill({
+        json: {
+          data:
+            workspaceId === 'ws-1'
+              ? [
+                  {
+                    client_name: 'Codex',
+                    scopes,
+                    expires_at: new Date(Date.now() + 600000).toISOString(),
+                    revoked_at: null,
+                  },
+                ]
+              : [],
+        },
+      });
+    });
+    await page.goto('/skills');
+    const panel = page.locator('#handoff');
+    await expect(panel).toHaveAttribute('data-state', 'authorized');
+    await expect(panel).toContainText('Continue in Codex');
+    scopes = ['read'];
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(panel).toHaveAttribute('data-state', 'limited');
+    workspaceId = 'ws-2';
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('opengen:session-changed')));
+    await expect(panel).toHaveAttribute('data-state', 'setup');
+    await expect(panel).not.toContainText('Authorized');
+    expect(new Set(workspaces)).toEqual(new Set(['ws-1/scope-ws-1', 'ws-2/scope-ws-2']));
+  });
+
+  test('keeps the hub poster-only and returns from the watch page with a public example ID', async ({
+    page,
+  }) => {
+    const media: string[] = [];
+    await page.route('**/api/session', (r) =>
+      r.fulfill({ json: { authenticated: false, oidcEnabled: true } }),
+    );
+    await page.route('**/*.mp4', (r) => {
+      media.push(r.request().url());
+      return r.abort();
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/skills');
+    await expect(page.locator('main video')).toHaveCount(0);
+    await expect(page.locator('#examples [role=switch]')).toHaveCount(0);
+    const more = page.getByRole('link', { name: /View more/ });
+    if (process.env.OPENGEN_EDITION !== 'ee') {
+      await expect(more).toHaveCount(0);
+      await expect(page.locator('#examples')).toHaveCount(0);
+      return;
+    }
+    await expect(page.locator('[data-reel-row]')).toHaveCount(2);
+    await more.click();
+    const card = page.locator('main article').first();
+    const title = card.getByRole('heading').getByRole('link');
+    const href = await title.getAttribute('href');
+    expect(href).toMatch(/^\/skills\/reverse-video\/examples\/[a-z0-9-]+$/);
+    await expect(card.getByRole('button')).toBeEnabled();
+    await page.getByRole('searchbox', { name: 'Search examples' }).fill('no-match-xyz-123');
+    await expect(page.locator('main article')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Clear filters' }).click();
+    await title.click();
+    await expect(page.locator('main video[preload=none]')).toHaveCount(2);
+    expect(media).toEqual([]);
+    await page.getByRole('link', { name: 'Use in Reverse Video' }).click();
+    await expect(page).toHaveURL(
+      new RegExp('/skills\\?example=' + href!.split('/').pop() + '#composer$'),
+    );
+    await expect(
+      page.locator('#handoff').getByRole('button', { name: 'Copy MCP prompt' }),
+    ).toBeEnabled();
+    await expect(page.getByLabel('Source video URL')).toHaveValue(/^https:/);
+    await expect(page.getByLabel('Creative direction')).not.toHaveValue('');
+  });
+});
