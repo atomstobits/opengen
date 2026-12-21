@@ -1,6 +1,16 @@
 'use client';
 
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import {
+  createContext,
+  lazy,
+  Suspense,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { AgentIcon, McpIcon } from './brand-icons';
 import { publicSetupPrompt } from './agent-setup-prompt';
@@ -25,14 +35,12 @@ export async function copySetup(text: string) {
   }
 }
 
-type Launch = { opener: HTMLElement | null; copied?: Promise<boolean> };
+type Launch = { opener: HTMLElement | null; copyBlocked: boolean };
 
 export function useAgentSetup() {
-  const origin = usePublicOrigin();
   const [launch, setLaunch] = useState<Launch | null>(null);
-  // Start clipboard access during the click, before loading the instructions chunk.
-  function open(opener: HTMLElement | null, copy = false) {
-    setLaunch({ opener, copied: copy ? copySetup(publicSetupPrompt(origin)) : undefined });
+  function open(opener: HTMLElement | null, copyBlocked = false) {
+    setLaunch({ opener, copyBlocked });
   }
   const dialog =
     launch &&
@@ -42,21 +50,8 @@ export function useAgentSetup() {
 
 function SetupDialog({ launch, close }: { launch: Launch; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const closeButton = useRef<HTMLButtonElement>(null);
-  const [view, setView] = useState<'copying' | 'copied' | 'blocked' | 'instructions'>(
-    launch.copied ? 'copying' : 'instructions',
-  );
-  const compact = view === 'copying' || view === 'copied';
-  useEffect(() => {
-    let active = true;
-    void launch.copied?.then((ok) => {
-      if (active) setView(ok ? 'copied' : 'blocked');
-    });
-    return () => {
-      active = false;
-    };
-  }, [launch]);
-  useEffect(() => {
+  // Open before the instructions' focus effect, even when the lazy chunk is cached.
+  useLayoutEffect(() => {
     const dialog = ref.current!;
     const previous = document.body.style.overflow;
     dialog.showModal();
@@ -70,9 +65,8 @@ function SetupDialog({ launch, close }: { launch: Launch; close: () => void }) {
   return (
     <dialog
       ref={ref}
-      className={compact ? 'agent-dialog agent-confirmation' : 'agent-dialog'}
+      className="agent-dialog"
       aria-labelledby="agent-setup-title"
-      aria-describedby={view === 'copied' ? 'agent-paste-hint' : undefined}
       onClose={(e) => {
         if (!e.currentTarget.open) close();
       }}
@@ -86,75 +80,83 @@ function SetupDialog({ launch, close }: { launch: Launch; close: () => void }) {
     >
       <div className="agent-dialog-inner">
         <header>
-          {compact ? (
-            <div role="status">
-              <h2 id="agent-setup-title">
-                {view === 'copied' && (
-                  <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
-                    <circle cx="12" cy="12" r="11" fill="currentColor" />
-                    <path
-                      d="m7 12 3.3 3.4L17 8.7"
-                      stroke="#0b251d"
-                      strokeWidth="2.3"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      fill="none"
-                    />
-                  </svg>
-                )}
-                {view === 'copied' ? 'Setup prompt copied' : 'Copying setup prompt…'}
-              </h2>
-              {view === 'copied' && (
-                <p id="agent-paste-hint">Paste it into your agent to connect OpenGen.</p>
-              )}
-            </div>
-          ) : (
-            <h2 id="agent-setup-title">
-              <McpIcon size={24} />
-              Connect agent
-            </h2>
-          )}
-          <button ref={closeButton} type="button" aria-label="Close setup" onClick={close}>
+          <h2 id="agent-setup-title">
+            <McpIcon size={24} />
+            Connect agent
+          </h2>
+          <button type="button" aria-label="Close setup" onClick={close}>
             ×
           </button>
         </header>
-        {view === 'copied' && (
-          <button
-            type="button"
-            className="agent-view-instructions"
-            onClick={() => {
-              closeButton.current?.focus();
-              setView('instructions');
-            }}
-          >
-            View setup instructions <span aria-hidden="true">→</span>
-          </button>
-        )}
-        {!compact && (
-          <Suspense fallback={<p role="status">Loading instructions…</p>}>
-            <Instructions copyBlocked={view === 'blocked'} />
-          </Suspense>
-        )}
+        <Suspense fallback={<p role="status">Loading instructions…</p>}>
+          <Instructions copyBlocked={launch.copyBlocked} />
+        </Suspense>
       </div>
     </dialog>
   );
 }
 
+type OpenSetup = (opener: HTMLElement, copyBlocked: boolean) => void;
+const CopyContext = createContext<{
+  copied: boolean;
+  copy: (opener: HTMLButtonElement, openSetup: OpenSetup) => Promise<void>;
+} | null>(null);
+
+// The floating bar mounts only after scrolling. Keep the timer and announcement
+// on the page, so both buttons reflect the same clipboard write.
+export function HomeAgentCopy({ children }: { children: ReactNode }) {
+  const origin = usePublicOrigin();
+  const [copied, setCopied] = useState(false);
+  const revision = useRef(0);
+  const reset = useRef<number | undefined>(undefined);
+  useEffect(
+    () => () => {
+      revision.current++;
+      window.clearTimeout(reset.current);
+    },
+    [],
+  );
+
+  async function copy(opener: HTMLButtonElement, openSetup: OpenSetup) {
+    const id = ++revision.current;
+    const ok = await copySetup(publicSetupPrompt(origin));
+    if (id !== revision.current) return;
+    window.clearTimeout(reset.current);
+    setCopied(ok);
+    if (ok) {
+      reset.current = window.setTimeout(() => setCopied(false), 3000);
+    } else if (
+      opener.isConnected &&
+      !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')
+    ) {
+      openSetup(opener, true);
+    }
+  }
+
+  return (
+    <CopyContext.Provider value={{ copied, copy }}>
+      {children}
+      <span className="sr-only" role="status" aria-atomic="true">
+        {copied ? 'Prompt copied. Paste it into your agent.' : ''}
+      </span>
+    </CopyContext.Provider>
+  );
+}
+
 const featured = ['claude-code', 'codex', 'muse', 'chatgpt', 'cursor', 'grok-bot'];
 
-export function ConnectAgentButton({
-  onConnect,
-}: {
-  onConnect: (opener: HTMLElement, copy: boolean) => void;
-}) {
+export function ConnectAgentButton({ onConnect }: { onConnect: OpenSetup }) {
+  const feedback = useContext(CopyContext);
+  if (!feedback) throw new Error('ConnectAgentButton requires HomeAgentCopy');
   return (
     <button
       type="button"
       className="button button-outline home-connect"
-      aria-haspopup="dialog"
+      data-copied={feedback.copied || undefined}
       aria-label="Connect agent"
+      aria-description="Copy setup prompt"
       title="Copy setup prompt"
-      onClick={(event) => onConnect(event.currentTarget, true)}
+      onClick={(event) => void feedback.copy(event.currentTarget, onConnect)}
     >
       <span className="home-agent-icons" aria-hidden="true">
         {featured.map((slug) => (
@@ -166,8 +168,30 @@ export function ConnectAgentButton({
           <circle cx="12" cy="7" r="1.5" />
         </svg>
       </span>
-      <span>
-        Connect agent<small>Copy setup prompt</small>
+      <span className="home-agent-label" aria-hidden="true">
+        <span>
+          Connect agent<small>Copy setup prompt</small>
+        </span>
+        {feedback.copied && (
+          <span className="home-copy-result">
+            <strong>
+              <svg width="1.12em" height="1.12em" viewBox="0 0 18 18" fill="none">
+                <circle cx="9" cy="9" r="9" fill="currentColor" />
+                <path
+                  d="m5 9 2.7 2.7L13 6.3"
+                  stroke="var(--canvas)"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <span>
+                <span className="home-copy-prefix">Prompt </span>copied
+              </span>
+            </strong>
+            <small>Paste into your agent</small>
+          </span>
+        )}
       </span>
     </button>
   );

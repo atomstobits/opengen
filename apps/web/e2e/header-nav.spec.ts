@@ -120,13 +120,13 @@ for (const viewport of [
       await page.keyboard.press('Tab');
       await expect(primary).toBeFocused();
       await connect.click();
-      const receipt = page.getByRole('dialog', { name: 'Setup prompt copied' });
-      await expect(receipt).toContainText('Paste it into your agent');
-      await expect(receipt.getByRole('combobox')).toHaveCount(0);
-      await expect(receipt.getByRole('textbox')).toHaveCount(0);
-      expect((await receipt.boundingBox())!.height).toBeLessThan(200);
-      await page.keyboard.press('Escape');
+      await expect(connect.getByText('Paste into your agent')).toBeVisible();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
       await expect(connect).toBeFocused();
+      expect(await connect.boundingBox()).toEqual(agentBox);
+      expect(await primary.boundingBox()).toEqual(signupBox);
+      await page.keyboard.press('Tab');
+      await expect(primary).toBeFocused();
       const search = page.getByRole('searchbox', { name: 'Search all models' });
       await search.focus();
       await expect(bar).toBeHidden();
@@ -260,10 +260,8 @@ for (const viewport of [
         .locator('.hero')
         .getByRole('button', { name: 'Connect agent', exact: true });
       await connect.click();
-      const dialog = page.getByRole('dialog', { name: 'Setup prompt copied' });
-      await expect(dialog).toBeVisible();
-      await page.keyboard.press('Escape');
-      await expect(dialog).not.toBeVisible();
+      await expect(connect.getByText('Paste into your agent')).toBeVisible();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
       await expect(connect).toBeFocused();
 
       // Self-hosted / unconfigured OIDC links Sign in to /app and Get free API key — Sign up to /app/keys.
