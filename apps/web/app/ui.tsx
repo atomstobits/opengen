@@ -513,19 +513,6 @@ export function SiteHeader({
         setBillingHref(`/billing?topup=1&returnTo=${encodeURIComponent(returnTo)}`);
         return;
       }
-      // Preserve a recent Playground return path when the user detours briefly (e.g. via /app)
-      // before opening Billing, while keeping /billing itself clean.
-      if (currentPathname !== '/billing') {
-        try {
-          const recent = safeReturnToPath(window.sessionStorage.getItem(LAST_PLAYGROUND_KEY));
-          if (recent && (recent === '/playground' || recent.startsWith('/playground'))) {
-            setBillingHref(`/billing?topup=1&returnTo=${encodeURIComponent(recent)}`);
-            return;
-          }
-        } catch {
-          // Ignore storage restrictions.
-        }
-      }
       setBillingHref('/billing');
     };
     syncBillingHref();
