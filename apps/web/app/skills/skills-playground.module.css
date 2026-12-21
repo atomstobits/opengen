@@ -349,13 +349,14 @@
   z-index: 2;
   padding: 2px 6px;
   border-radius: 5px;
-  background: rgba(2, 17, 14, 0.56);
+  background: rgba(2, 17, 14, 0.58);
   backdrop-filter: blur(4px);
-  color: rgba(246, 243, 236, 0.86);
-  font-family: var(--mono);
-  font-size: 9.5px;
+  color: rgba(246, 243, 236, 0.88);
+  font-family: var(--sans);
+  font-size: 10px;
   font-weight: 560;
-  letter-spacing: 0.02em;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
   pointer-events: none;
   max-width: calc(100% - 12px);
   white-space: nowrap;
@@ -363,8 +364,18 @@
   text-overflow: ellipsis;
 }
 
+.tileHalfOrigPrefix {
+  color: rgba(246, 243, 236, 0.72);
+}
+
+.tileHalfPlatform {
+  color: #fff;
+  font-weight: 620;
+}
+
 .tileHalfPillAccent {
   color: var(--panel-stat);
+  font-weight: 600;
 }
 
 .tileHalfPillAccent[data-mode='remix'] {
@@ -564,6 +575,10 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.videoCompareGrid[data-aspect='1:1'] {
+  align-content: center;
 }
 
 .videoCompareGrid[data-aspect='1:1'] .videoPane {
@@ -970,9 +985,8 @@
   font-family: var(--mono);
   font-size: 11px;
   color: var(--panel-stat);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .modalBriefBox {
@@ -2383,6 +2397,9 @@
   .masonryRows {
     --tile-h: 172px;
     --tile-gap: 5px;
+  }
+  .tileSplitGrid[data-aspect='9:16'] .tileHalfOrigPrefix {
+    display: none;
   }
   .masonryScroller {
     mask-image: linear-gradient(
