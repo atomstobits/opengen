@@ -1,6 +1,50 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+
+async function recordClipboard(page: Page) {
+  const writes: string[] = [];
+  await page.exposeFunction('recordCopy', (text: string) => writes.push(text));
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: (text: string) =>
+          (window as Window & { recordCopy?: (s: string) => Promise<number> }).recordCopy?.(text),
+      },
+    }),
+  );
+  return writes;
+}
 
 test.describe('agent setup flow', () => {
+  test('the first enabled phone tap copies once even when scripts arrive late', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const writes = await recordClipboard(page);
+    let releaseScripts!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      releaseScripts = resolve;
+    });
+    await page.route('**/_next/static/**', async (route) => {
+      if (route.request().resourceType() === 'script') await pending;
+      await route.continue();
+    });
+    const hero = page.locator('.hero');
+    const connect = hero.getByRole('button', { name: 'Connect agent' });
+    try {
+      await page.goto('/', { waitUntil: 'commit' });
+      await expect(connect).toBeVisible();
+      await expect(connect).toBeDisabled();
+      await expect(hero.locator('a.hero-primary-cta')).toHaveAttribute('href', /.+/);
+    } finally {
+      releaseScripts();
+    }
+    await expect(connect).toBeEnabled();
+    await connect.click();
+    await expect(connect.getByText('Paste into your agent')).toBeVisible();
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toContain('/mcp/readonly');
+  });
+
   test('serves setup instructions for direct links and Markdown clients', async ({ request }) => {
     for (const accept of ['text/markdown', 'text/html', '*/*']) {
       const response = await request.get('/setup.md', { headers: { Accept: accept } });
@@ -112,16 +156,7 @@ test.describe('agent setup flow', () => {
   });
 
   test('one copy per click and no stale text when switching instructions', async ({ page }) => {
-    const writes: string[] = [];
-    await page.exposeFunction('recordCopy', (text: string) => writes.push(text));
-    await page.addInitScript(() =>
-      Object.defineProperty(navigator, 'clipboard', {
-        value: {
-          writeText: (text: string) =>
-            (window as Window & { recordCopy?: (s: string) => Promise<number> }).recordCopy?.(text),
-        },
-      }),
-    );
+    const writes = await recordClipboard(page);
     await page.goto('/');
     const hero = page.locator('.hero');
     const button = hero.getByRole('button', { name: 'Connect agent' });
