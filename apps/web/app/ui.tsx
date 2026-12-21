@@ -430,10 +430,10 @@ export function SiteHeader({
     if (mobileNavRef.current) mobileNavRef.current.open = false;
   };
 
-  const openSetup = (opener: HTMLElement | null, copy = false) => {
+  const openSetup = (opener: HTMLElement | null, copyBlocked = false) => {
     setAccountOpen(false);
     closeMobileNav();
-    setup.open(opener, copy);
+    setup.open(opener, copyBlocked);
   };
 
   useEffect(() => {
@@ -1127,7 +1127,7 @@ function HomeActionBar({
   onConnect,
 }: {
   oidcDisabled: boolean;
-  onConnect: (opener: HTMLElement, copy: boolean) => void;
+  onConnect: (opener: HTMLElement, copyBlocked: boolean) => void;
 }) {
   const [pastHero, setPastHero] = useState(false);
   useEffect(() => {
@@ -1210,7 +1210,24 @@ export function HomeHero({
           <a href="#compare">
             Compare prices <span aria-hidden="true">↓</span>
           </a>
-          <a href="/docs/mcp">MCP setup</a>
+          <a
+            href="/docs/mcp"
+            aria-haspopup="dialog"
+            onClick={(event) => {
+              if (
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey ||
+                event.button !== 0
+              )
+                return;
+              event.preventDefault();
+              setup.open(event.currentTarget);
+            }}
+          >
+            MCP setup
+          </a>
           <a href="/docs/quickstart">API docs</a>
         </div>
         {setup.dialog}
