@@ -15,7 +15,12 @@ import {
   type AdapterContext,
   type ProviderAdapter,
 } from './adapters.js';
-import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
+import {
+  pollProviderJsonWithResponse,
+  providerObject,
+  ProviderPollHttpError,
+  submitProviderJson,
+} from './provider-http.js';
 import { customerTariffFloorMicros } from './opaque-tariff.js';
 import { providerFailureError, providerProgress } from './execution-telemetry.js';
 import {
@@ -337,12 +342,27 @@ export function createBflAdapter(
       return { upstreamId };
     },
     async poll(context) {
-      const body = await pollProviderJson(
+      const response = await pollProviderJsonWithResponse(
         request,
-        'Black Forest Labs',
         buildBflPollUrl(context.upstreamId),
         auth(),
       );
+      if (!response.ok) {
+        const detailText = String(response.body.detail ?? response.body.message ?? '');
+        if (
+          response.status === 404 &&
+          (response.body.status === 'Task not found' || /task\s+not\s+found/i.test(detailText))
+        ) {
+          return {
+            status: 'unknown',
+            error: 'Black Forest Labs cannot resolve this task; billing requires reconciliation.',
+          };
+        }
+        throw new ProviderPollHttpError('Black Forest Labs', response.status, response.body, {
+          retryAfterMs: response.retryAfterMs,
+        });
+      }
+      const body = response.body;
       const status = body.status;
       if (status === 'Pending' || status === 'Reasoning' || status === 'Generating')
         return {
@@ -412,8 +432,16 @@ export function createBflAdapter(
       if (status !== 'Ready')
         throw new Error('Black Forest Labs returned an unrecognized task status.');
       const sample = providerObject(body.result).sample;
-      if (typeof sample !== 'string' || !isPublicHttpsAssetUrl(sample))
-        throw new Error('Black Forest Labs has not returned a supported output asset.');
+      if (typeof sample !== 'string' || !isPublicHttpsAssetUrl(sample)) {
+        const structuredError = providerFailureError('technical', 'internal_error');
+        return {
+          status: 'failed',
+          failureCategory: 'technical',
+          structuredError,
+          error: structuredError.message,
+          billedCostMicros: null,
+        };
+      }
       const image = isImageOperation(context.input.operation);
       const pathname = new URL(sample).pathname.toLowerCase();
       const mediaType = image

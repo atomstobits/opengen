@@ -22,9 +22,11 @@ import {
   classifyHttpRejection,
   classifyProviderErrorBody,
   credentialsRejected,
+  hasNonZeroUsage,
   preflightRejected,
   readBoundedErrorBody,
 } from './failure-classification.js';
+import { pollProviderJson } from './provider-http.js';
 
 export interface AdapterCostScope {
   attemptId: string;
@@ -437,6 +439,19 @@ export function classifyAlibabaTaskFailure(
       : typeof body.code === 'string' && body.code.trim()
         ? body.code.trim()
         : '';
+  const rawMessage =
+    typeof output.message === 'string' && output.message.trim()
+      ? output.message
+      : typeof body.message === 'string' && body.message.trim()
+        ? body.message
+        : undefined;
+
+  const detail = classifyProviderErrorBody({
+    ...body,
+    output,
+    ...(rawCode ? { code: rawCode } : {}),
+    ...(rawMessage ? { message: rawMessage } : {}),
+  });
 
   let failureCategory: 'policy' | 'invalid' | 'technical' | 'unknown' = 'unknown';
   if (
@@ -474,35 +489,14 @@ export function classifyAlibabaTaskFailure(
     rawCode === 'Arrearage'
   ) {
     failureCategory = 'technical';
+  } else if (detail.failureCategory !== 'unknown') {
+    failureCategory = detail.failureCategory;
   }
 
   const hasOutputUrl = hasAlibabaOutputMedia(output);
-  let hasBillableOrUnknownUsage = false;
-  if (body.usage !== undefined && body.usage !== null) {
-    if (typeof body.usage !== 'object' || Array.isArray(body.usage)) {
-      hasBillableOrUnknownUsage = true;
-    } else {
-      const usage = body.usage as JsonObject;
-      for (const field of ALIBABA_BILLABLE_USAGE_FIELDS) {
-        const value = usage[field];
-        if (value !== undefined && value !== null && value !== 0) {
-          hasBillableOrUnknownUsage = true;
-          break;
-        }
-      }
-    }
-  }
+  const hasBillableOrUnknownUsage = hasNonZeroUsage(body.usage, ALIBABA_BILLABLE_USAGE_FIELDS);
 
-  if (failureCategory !== 'unknown' && !hasOutputUrl && !hasBillableOrUnknownUsage) {
-    const detail = classifyProviderErrorBody({
-      code: rawCode,
-      message:
-        typeof output.message === 'string'
-          ? output.message
-          : typeof body.message === 'string'
-            ? body.message
-            : undefined,
-    });
+  if (failureCategory !== 'unknown') {
     const providerCode =
       detail.failureCategory === failureCategory
         ? detail.providerCode
@@ -513,13 +507,14 @@ export function classifyAlibabaTaskFailure(
             : 'internal_error';
     const field = detail.failureCategory === failureCategory ? detail.field : undefined;
     const structuredError = providerFailureError(failureCategory, providerCode, field);
+    const confirmedZeroBill = !hasOutputUrl && !hasBillableOrUnknownUsage;
     return {
       status: 'failed',
       failureCategory,
       structuredError,
       error: structuredError.message,
-      billedCostMicros: 0,
-      verifiedZeroBill: true,
+      billedCostMicros: confirmedZeroBill ? 0 : null,
+      ...(confirmedZeroBill ? { verifiedZeroBill: true as const } : {}),
     };
   }
 
@@ -531,6 +526,42 @@ export function classifyAlibabaTaskFailure(
     error: 'Provider generation failed; billing requires reconciliation.',
     billedCostMicros: null,
   };
+}
+
+const ALIBABA_AMBIGUOUS_SUBMIT_CODES = new Set([
+  'internal_error',
+  'timeout',
+  'provider_overloaded',
+]);
+
+/**
+ * Extracts `output.task_id` from a DashScope HTTP 200 submission body, converting documented
+ * pre-acceptance business error bodies (without `task_id`) into `SubmissionRejected` while
+ * keeping server/timeout/unrecognized responses fail-closed as `SubmissionUnknown`.
+ */
+export function assertAlibabaTaskId(body: JsonObject): string {
+  const taskId = object(body.output).task_id;
+  if (typeof taskId === 'string' && taskId) return taskId;
+  if (typeof body.code === 'string' && body.code.trim().length > 0) {
+    const rawCode = body.code.trim();
+    const codeOnly = classifyProviderErrorBody({ code: rawCode });
+    if (codeOnly.providerCode && ALIBABA_AMBIGUOUS_SUBMIT_CODES.has(codeOnly.providerCode)) {
+      throw new SubmissionUnknown();
+    }
+    const classified = classifyProviderErrorBody(body);
+    if (
+      classified.failureCategory !== 'unknown' &&
+      !(classified.providerCode && ALIBABA_AMBIGUOUS_SUBMIT_CODES.has(classified.providerCode))
+    ) {
+      throw new SubmissionRejected(classified.error, {
+        failureCategory: classified.failureCategory,
+        ...(classified.providerCode ? { providerCode: classified.providerCode } : {}),
+        ...(classified.field ? { field: classified.field } : {}),
+        verifiedZeroBill: true,
+      });
+    }
+  }
+  throw new SubmissionUnknown();
 }
 
 export function createAlibabaAdapter(
@@ -717,22 +748,16 @@ export function createAlibabaAdapter(
       } catch {
         throw new SubmissionUnknown();
       }
-      const upstreamId = object(body.output).task_id;
-      if (typeof upstreamId !== 'string' || !upstreamId) throw new SubmissionUnknown();
-      return { upstreamId };
+      return { upstreamId: assertAlibabaTaskId(body) };
     },
     async poll(context) {
       const auth = credentials(context);
-      const response = await request(
+      const body = await pollProviderJson(
+        request,
+        'Alibaba',
         `${auth.base}/tasks/${encodeURIComponent(context.upstreamId)}`,
-        {
-          headers: { Authorization: `Bearer ${auth.apiKey}` },
-          redirect: 'error',
-          signal: AbortSignal.timeout(20_000),
-        },
+        { Authorization: `Bearer ${auth.apiKey}` },
       );
-      if (!response.ok) throw new Error(`Alibaba status request failed (HTTP ${response.status}).`);
-      const body = object(await response.json());
       const output = object(body.output);
       const state = output.task_status;
       if (state === 'PENDING' || state === 'RUNNING')
@@ -754,12 +779,18 @@ export function createAlibabaAdapter(
           status: 'cancelled',
           error: 'Provider cancelled the task; billing requires reconciliation.',
         };
-      if (
-        state !== 'SUCCEEDED' ||
-        typeof output.video_url !== 'string' ||
-        !isPublicHttpsAssetUrl(output.video_url)
-      ) {
+      if (state !== 'SUCCEEDED') {
         throw new Error('Provider returned an unrecognized task status.');
+      }
+      if (typeof output.video_url !== 'string' || !isPublicHttpsAssetUrl(output.video_url)) {
+        const structuredError = providerFailureError('technical', 'internal_error');
+        return {
+          status: 'failed',
+          failureCategory: 'technical',
+          structuredError,
+          error: structuredError.message,
+          billedCostMicros: null,
+        };
       }
       const usage = object(body.usage);
       const duration = usage.duration;

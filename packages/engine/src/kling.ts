@@ -11,13 +11,14 @@ import {
   referenceTypeIssue,
   referenceUrls,
   sourceVideoUrl,
+  SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
   type ProviderAdapter,
 } from './adapters.js';
 import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
 import { customerTariffFloorMicros } from './opaque-tariff.js';
-import { providerProgress } from './execution-telemetry.js';
+import { providerFailureError, providerProgress } from './execution-telemetry.js';
 import {
   classifyProviderErrorBody,
   credentialsRejected,
@@ -27,6 +28,9 @@ import {
 } from './failure-classification.js';
 
 const baseUrl = 'https://api-singapore.klingai.com';
+const KLING_SUBMIT_REJECT_CODES = new Set([
+  1000, 1001, 1002, 1003, 1004, 1100, 1101, 1102, 1200, 1201, 1202, 1203, 1301, 1302, 1303, 1304,
+]);
 const klingModels = new Set(['kling-4.0', 'kling-4.0-flash']);
 const kling45Models = new Set(['kling-4.5-preview']);
 const klingImageModels = new Set(['kling-image-4.0']);
@@ -524,11 +528,28 @@ export function createKlingAdapter(
         `${baseUrl}${endpointPath}`,
         auth(),
         payload,
+        { providerKind: 'kling' },
       );
-      if (body.code !== 0)
-        throw new SubmissionUnknown('Kling AI submission acceptance could not be confirmed.');
       const taskId = providerObject(body.data).id;
-      if (typeof taskId !== 'string' || !taskId) throw new SubmissionUnknown();
+      const hasTaskId = typeof taskId === 'string' && taskId.trim().length > 0;
+      if (body.code !== 0) {
+        const classified = classifyProviderErrorBody(body, { provider: 'kling' });
+        if (
+          !hasTaskId &&
+          typeof body.code === 'number' &&
+          KLING_SUBMIT_REJECT_CODES.has(body.code) &&
+          classified.failureCategory !== 'unknown'
+        ) {
+          throw new SubmissionRejected(classified.error, {
+            failureCategory: classified.failureCategory,
+            ...(classified.providerCode ? { providerCode: classified.providerCode } : {}),
+            ...(classified.field ? { field: classified.field } : {}),
+            verifiedZeroBill: true,
+          });
+        }
+        throw new SubmissionUnknown('Kling AI submission acceptance could not be confirmed.');
+      }
+      if (!hasTaskId) throw new SubmissionUnknown();
       return { upstreamId: taskId };
     },
     async poll(context) {
@@ -538,8 +559,17 @@ export function createKlingAdapter(
         `${baseUrl}/tasks?task_ids=${encodeURIComponent(context.upstreamId)}`,
         auth(),
       );
-      if (body.code !== 0 || !Array.isArray(body.data))
+      if (body.code !== 0 || !Array.isArray(body.data)) {
+        const startedMs = context.attemptStartedAt ? Date.parse(context.attemptStartedAt) : NaN;
+        const elapsedMs = Number.isFinite(startedMs) ? Math.max(0, Date.now() - startedMs) : 0;
+        if (body.code === 1201 && elapsedMs >= 5 * 60_000) {
+          return {
+            status: 'unknown',
+            error: 'Kling AI cannot resolve this task; billing requires reconciliation.',
+          };
+        }
         throw new Error('Kling AI returned an unrecognized task query response.');
+      }
       const tasks = body.data.map(providerObject);
       const task = tasks.find((item) => item.id === context.upstreamId);
       if (!task || typeof task.status !== 'string')
@@ -626,7 +656,16 @@ export function createKlingAdapter(
             typeof item.url === 'string' &&
             isPublicHttpsAssetUrl(item.url),
         );
-        if (!images.length) throw new Error('Kling AI has not returned a supported image output.');
+        if (!images.length) {
+          const structuredError = providerFailureError('technical', 'internal_error');
+          return {
+            status: 'failed',
+            failureCategory: 'technical',
+            structuredError,
+            error: structuredError.message,
+            billedCostMicros: null,
+          };
+        }
         return {
           status: 'succeeded',
           ...settleCost(true),
@@ -638,8 +677,16 @@ export function createKlingAdapter(
         };
       }
       const video = outputs.find((item) => item.type === 'video' && typeof item.url === 'string');
-      if (!video || typeof video.url !== 'string' || !isPublicHttpsAssetUrl(video.url))
-        throw new Error('Kling AI has not returned a supported video output.');
+      if (!video || typeof video.url !== 'string' || !isPublicHttpsAssetUrl(video.url)) {
+        const structuredError = providerFailureError('technical', 'internal_error');
+        return {
+          status: 'failed',
+          failureCategory: 'technical',
+          structuredError,
+          error: structuredError.message,
+          billedCostMicros: null,
+        };
+      }
       const isKling45Draft =
         kling45Models.has(context.route.upstreamModelId) &&
         !context.input.input.draftJobId &&

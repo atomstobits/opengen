@@ -152,6 +152,8 @@ import { resolvePublicTarget, type PublicResolver, type WebhookSender } from './
 import { loadWebhookKeyRingFromEnv, type WebhookKeyRing } from './webhook-jwks.js';
 import { McpOAuthStore } from './mcp-oauth.js';
 
+import { ProviderPollHttpError } from './provider-http.js';
+export { ProviderPollHttpError } from './provider-http.js';
 export * from './adapters.js';
 export * from './dispatch-capacity.js';
 export * from './execution-telemetry.js';
@@ -523,6 +525,20 @@ export interface TerminalFailureObservation {
   readonly billingPollPending: boolean;
 }
 
+/**
+ * Leak-free, closed-set observation emitted when a worker poll attempt fails transiently
+ * and reschedules with backoff (`status_unavailable` or terminal deferred-billing poll retry).
+ */
+export interface PollUnavailableObservation {
+  readonly jobId: string;
+  readonly routeId: string;
+  readonly adapter: string | null;
+  readonly status: JobStatus;
+  readonly httpStatus: number | null;
+  readonly elapsedMs: number;
+  readonly billingPollPending: boolean;
+}
+
 export interface EngineOptions {
   databaseUrl: string;
   /** Optional pre-constructed PostgreSQL pool (e.g. for isolated PGlite harnesses). */
@@ -604,6 +620,8 @@ export interface EngineOptions {
   webhookSend?: WebhookSender;
   /** Optional leak-free observer invoked after a job commits a terminal `failed` or `cancelled` state. */
   onTerminalFailure?: (observation: TerminalFailureObservation) => void | Promise<void>;
+  /** Optional leak-free observer invoked when a provider poll fails transiently and backs off. */
+  onPollUnavailable?: (observation: PollUnavailableObservation) => void | Promise<void>;
   execution?: {
     workspaceMaxActive?: number;
     workspaceMaxQueued?: number;
@@ -628,17 +646,42 @@ export const DEFAULT_PROVIDER_MAX_QUEUED = 100;
 export const PROGRESSIVE_POLL_FAST_MS = 3_000;
 export const PROGRESSIVE_POLL_MEDIUM_MS = 5_000;
 export const PROGRESSIVE_POLL_SLOW_MS = 10_000;
+export const PROGRESSIVE_POLL_EXTENDED_MS = 30_000;
+export const PROGRESSIVE_POLL_HOUR_MS = 60_000;
+export const PROGRESSIVE_POLL_STALLED_MS = 300_000;
+export const PROGRESSIVE_POLL_MAX_MS = 900_000;
+export const POLL_NOT_FOUND_GRACE_MS = 5 * 60_000;
 
 /**
  * Progressive provider-status polling delay based on elapsed attempt runtime:
  *  - 0–60s: 3s (catches image and fast 15–45s video models promptly)
  *  - 60–180s: 5s (catches standard 1–3 min renders)
- *  - >180s: 10s (reduces upstream status traffic for long 5–20 min renders)
+ *  - 180s–10m: 10s (reduces upstream status traffic for standard long renders)
+ *  - 10m–30m: 30s (slow queue / extended renders)
+ *  - 30m–2h: 60s (long-stalled upstream jobs)
+ *  - 2h–6h: 5m (multi-hour stuck upstream jobs)
+ *  - >6h: 15m cap (prevents tight polling storms on abandoned upstream tasks)
  */
 export function progressivePollDelayMs(elapsedMs: number): number {
   if (!Number.isFinite(elapsedMs) || elapsedMs < 60_000) return PROGRESSIVE_POLL_FAST_MS;
   if (elapsedMs < 180_000) return PROGRESSIVE_POLL_MEDIUM_MS;
-  return PROGRESSIVE_POLL_SLOW_MS;
+  if (elapsedMs <= 600_000) return PROGRESSIVE_POLL_SLOW_MS;
+  if (elapsedMs <= 1_800_000) return PROGRESSIVE_POLL_EXTENDED_MS;
+  if (elapsedMs <= 7_200_000) return PROGRESSIVE_POLL_HOUR_MS;
+  if (elapsedMs <= 21_600_000) return PROGRESSIVE_POLL_STALLED_MS;
+  return PROGRESSIVE_POLL_MAX_MS;
+}
+
+/**
+ * Backoff delay for transient provider-status poll errors: starts at 10s, scales with elapsed
+ * attempt age up to 15m, and honors a bounded upstream `Retry-After` hint when larger.
+ */
+export function pollErrorBackoffMs(elapsedMs: number, retryAfterMs?: number): number {
+  const base = Math.max(PROGRESSIVE_POLL_SLOW_MS, progressivePollDelayMs(elapsedMs));
+  if (typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs) && retryAfterMs > 0) {
+    return Math.min(PROGRESSIVE_POLL_MAX_MS, Math.max(base, Math.ceil(retryAfterMs)));
+  }
+  return base;
 }
 
 function parseOptionalIntEnv(
@@ -1111,6 +1154,7 @@ export class Engine {
   private readonly publicOrigin: string | null;
   private readonly hostedBillingEnabled: boolean;
   private readonly onTerminalFailure?: EngineOptions['onTerminalFailure'];
+  private readonly onPollUnavailable?: EngineOptions['onPollUnavailable'];
   private readonly execution: NonNullable<EngineOptions['execution']>;
   /** Process-local cadence only; durable work identity remains in PostgreSQL. */
   private workerTurn = 0;
@@ -1194,6 +1238,7 @@ export class Engine {
     );
     this.hostedBillingEnabled = options.hostedBillingEnabled ?? Boolean(options.commercialHooks);
     this.onTerminalFailure = options.onTerminalFailure;
+    this.onPollUnavailable = options.onPollUnavailable;
     this.mcpOAuth = new McpOAuthStore(this.pool, this.accounts, {
       issuer: options.publicUrl ?? process.env.OPENGEN_PUBLIC_URL ?? 'http://localhost:4320',
     });
@@ -1456,6 +1501,24 @@ export class Engine {
     }
   }
 
+  private emitPollUnavailable(observation: PollUnavailableObservation): void {
+    if (!this.onPollUnavailable) return;
+    try {
+      const result: unknown = this.onPollUnavailable(observation);
+      if (
+        result !== null &&
+        (typeof result === 'object' || typeof result === 'function') &&
+        typeof (result as PromiseLike<unknown>).then === 'function'
+      ) {
+        void Promise.resolve(result).catch(() => {
+          // Non-critical poll observability must never cause unhandled rejections.
+        });
+      }
+    } catch {
+      // Non-critical poll observability must never disrupt worker loops.
+    }
+  }
+
   private resolvePollDelayMs(attemptStartedAtMs?: number | null): number {
     if (this.pollIntervalMs !== null) return this.pollIntervalMs;
     const elapsedMs =
@@ -1463,6 +1526,18 @@ export class Engine {
         ? Math.max(0, Date.now() - attemptStartedAtMs)
         : 0;
     return progressivePollDelayMs(elapsedMs);
+  }
+
+  private resolvePollErrorDelayMs(
+    attemptStartedAtMs?: number | null,
+    retryAfterMs?: number,
+  ): number {
+    if (this.pollIntervalMs !== null) return this.pollIntervalMs;
+    const elapsedMs =
+      typeof attemptStartedAtMs === 'number' && Number.isFinite(attemptStartedAtMs)
+        ? Math.max(0, Date.now() - attemptStartedAtMs)
+        : 0;
+    return pollErrorBackoffMs(elapsedMs, retryAfterMs);
   }
 
   async initialize(): Promise<void> {
@@ -6044,7 +6119,7 @@ export class Engine {
   private async settleVerifiedZeroBillFailure(
     client: PoolClient,
     row: JobRow,
-    options: { requireNoUpstreamId?: boolean } = {},
+    options: { requireNoUpstreamId?: boolean; outcome?: 'failed' | 'cancelled' } = {},
   ): Promise<boolean> {
     if (!row.fee_admission) return false;
     if (options.requireNoUpstreamId && row.upstream_id !== null) return false;
@@ -6058,7 +6133,7 @@ export class Engine {
     // verifiedZeroBill === true. Confirm every earlier attempt + dispatch slot is durably rejected.
     if (!(await this.hasAllPredecessorsDurablyRejected(client, row, row.attempt_count - 1)))
       return false;
-    await this.settleNoUpstreamChargeFee(client, row, 'failed');
+    await this.settleNoUpstreamChargeFee(client, row, options.outcome ?? 'failed');
     return true;
   }
 
@@ -6265,7 +6340,10 @@ export class Engine {
       (result.billedCostMicros === undefined || result.billedCostMicros === null)
         ? await this.attemptDeferredBillingIntent(existing)
         : 'disabled';
-    let terminalFailureObservation: TerminalFailureObservation | null = null;
+    const terminalFailure: {
+      observation: TerminalFailureObservation | null;
+      row: JobRow | null;
+    } = { observation: null, row: null };
     const committed = await this.transaction(async (client) => {
       await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [workspaceId]);
       const { rows } = await client.query<JobRow>(
@@ -6438,12 +6516,13 @@ export class Engine {
           if (
             !reconciliation &&
             expectedAttempt?.verifiedZeroBillFailure === true &&
-            row.status === 'failed' &&
-            result.status === 'failed' &&
+            (row.status === 'failed' || row.status === 'cancelled') &&
+            result.status === row.status &&
             result.billedCostMicros === 0 &&
             (result.supplierCostMicros === undefined || result.supplierCostMicros === 0) &&
             (await this.settleVerifiedZeroBillFailure(client, row, {
               requireNoUpstreamId: expectedAttempt.requireNoUpstreamIdForZeroBill,
+              outcome: row.status,
             }))
           ) {
             const refreshed = await client.query<JobRow>('SELECT * FROM mr_jobs WHERE id=$1', [id]);
@@ -6490,19 +6569,24 @@ export class Engine {
             );
             return job(refreshed.rows[0]!);
           }
-          if (
-            row.upstream_id &&
-            (row.billing_poll_pending ||
-              result.retryAfterMs ||
-              (!reconciliation &&
-                !result.costEvidence &&
-                result.status === 'succeeded' &&
-                row.status === 'succeeded' &&
-                (result.billedCostMicros === undefined || result.billedCostMicros === null) &&
-                deferredBilling !== 'disabled')) &&
-            (!row.lease_until ||
-              row.lease_until.getTime() === expectedAttempt?.leaseUntil?.getTime())
-          )
+          const leaseMatches =
+            !row.lease_until ||
+            row.lease_until.getTime() === expectedAttempt?.leaseUntil?.getTime();
+          const nonSucceededDeferredExpired =
+            (row.status === 'failed' || row.status === 'cancelled') &&
+            this.isDeferredBillingFallbackDue(row);
+          const keepFeeBillingPoll =
+            Boolean(row.upstream_id) &&
+            !nonSucceededDeferredExpired &&
+            (Boolean(result.retryAfterMs) ||
+              (row.status === 'succeeded' &&
+                (row.billing_poll_pending ||
+                  (!reconciliation &&
+                    !result.costEvidence &&
+                    result.status === 'succeeded' &&
+                    (result.billedCostMicros === undefined || result.billedCostMicros === null) &&
+                    deferredBilling !== 'disabled'))));
+          if (keepFeeBillingPoll && leaseMatches) {
             await client.query(
               "UPDATE mr_jobs SET billing_poll_pending=true,lease_until=NULL,next_poll_at=now()+($2 * interval '1 millisecond') WHERE id=$1",
               [
@@ -6514,6 +6598,13 @@ export class Engine {
                     : (this.pollIntervalMs ?? PROGRESSIVE_POLL_SLOW_MS),
               ],
             );
+          } else if (row.billing_poll_pending && leaseMatches) {
+            const refreshed = await client.query<JobRow>(
+              'UPDATE mr_jobs SET billing_poll_pending=false,lease_until=NULL,updated_at=now() WHERE id=$1 RETURNING *',
+              [row.id],
+            );
+            return job(refreshed.rows[0]!);
+          }
           return job(row);
         }
         if (
@@ -6537,6 +6628,22 @@ export class Engine {
             row.status as 'succeeded' | 'failed' | 'cancelled',
           );
           const refreshed = await client.query<JobRow>('SELECT * FROM mr_jobs WHERE id=$1', [id]);
+          return job(refreshed.rows[0]!);
+        }
+        const nonFeeLeaseMatches =
+          !row.lease_until || row.lease_until.getTime() === expectedAttempt?.leaseUntil?.getTime();
+        if (
+          result.status === row.status &&
+          row.settled_micros === null &&
+          (row.status === 'failed' || row.status === 'cancelled') &&
+          row.billing_poll_pending &&
+          nonFeeLeaseMatches &&
+          (!result.retryAfterMs || this.isDeferredBillingFallbackDue(row))
+        ) {
+          const refreshed = await client.query<JobRow>(
+            'UPDATE mr_jobs SET billing_poll_pending=false,lease_until=NULL,updated_at=now() WHERE id=$1 RETURNING *',
+            [row.id],
+          );
           return job(refreshed.rows[0]!);
         }
         if (result.status === row.status && row.settled_micros === null && result.retryAfterMs) {
@@ -6715,12 +6822,13 @@ export class Engine {
           !feeSettled &&
           !reconciliation &&
           expectedAttempt?.verifiedZeroBillFailure === true &&
-          status === 'failed' &&
+          (status === 'failed' || status === 'cancelled') &&
           result.billedCostMicros === 0 &&
           (result.supplierCostMicros === undefined || result.supplierCostMicros === 0)
         ) {
           feeSettled = await this.settleVerifiedZeroBillFailure(client, row, {
             requireNoUpstreamId: expectedAttempt.requireNoUpstreamIdForZeroBill,
+            outcome: status,
           });
         }
         if (
@@ -6904,8 +7012,9 @@ export class Engine {
           );
         }
         if (status === 'failed' || status === 'cancelled') {
-          terminalFailureObservation = this.buildTerminalFailureObservation(
-            updated.rows[0]!,
+          terminalFailure.row = updated.rows[0]!;
+          terminalFailure.observation = this.buildTerminalFailureObservation(
+            terminalFailure.row,
             status,
             Boolean(result.costEvidence),
           );
@@ -6913,7 +7022,22 @@ export class Engine {
       }
       return job(updated.rows[0]!);
     });
-    this.emitTerminalFailure(terminalFailureObservation);
+    this.emitTerminalFailure(terminalFailure.observation);
+    if (
+      !reconciliation &&
+      !expectedAttempt?.requireNoUpstreamIdForZeroBill &&
+      terminalFailure.row &&
+      terminalFailure.observation &&
+      terminalFailure.observation.status === 'failed' &&
+      terminalFailure.row.input.billing !== 'byok' &&
+      terminalFailure.observation.providerCode &&
+      AUTOMATIC_FAILOVER_PROVIDER_CODES.has(terminalFailure.observation.providerCode)
+    ) {
+      await this.recordManagedCooldown(
+        terminalFailure.row,
+        terminalFailure.observation.providerCode,
+      );
+    }
     return this.withFreshAssets(committed);
   }
 
@@ -8070,7 +8194,16 @@ export class Engine {
             requireNoUpstreamIdForZeroBill: true,
           },
         );
-      else if (!(
+      else if (
+        (row.status === 'failed' || row.status === 'cancelled') &&
+        row.billing_poll_pending &&
+        this.isDeferredBillingFallbackDue(row)
+      ) {
+        await this.pool.query(
+          "UPDATE mr_jobs SET billing_poll_pending=false,lease_until=NULL,updated_at=now() WHERE id=$1 AND workspace_id=$2 AND attempt_count=$3 AND upstream_id IS NOT DISTINCT FROM $4 AND date_trunc('milliseconds',lease_until)=$5::timestamptz AND billing_poll_pending=true",
+          [row.id, row.workspace_id, row.attempt_count, row.upstream_id, row.lease_until],
+        );
+      } else if (!(
         row.status === 'succeeded' &&
         row.billing_poll_pending &&
         !row.fee_admission &&
@@ -8259,6 +8392,34 @@ export class Engine {
         const submitted = await adapter.submit(prepared);
         if (submitted.immediateResult) {
           const submittedAssets = normalizeProviderAssetIds(submitted.providerAssetIds);
+          const immediate = submitted.immediateResult;
+          const normalizedImmediateError = normalizeJobError(immediate.structuredError);
+          const immediateProviderCode = normalizedImmediateError?.providerCode;
+          if (
+            immediate.status === 'failed' &&
+            immediate.verifiedZeroBill === true &&
+            immediate.billedCostMicros === 0 &&
+            (immediate.supplierCostMicros === undefined || immediate.supplierCostMicros === 0) &&
+            immediate.failureCategory === 'technical' &&
+            !(immediate.outputs && immediate.outputs.length > 0) &&
+            !row.upstream_id &&
+            !submitted.upstreamId &&
+            typeof immediateProviderCode === 'string' &&
+            AUTOMATIC_FAILOVER_PROVIDER_CODES.has(immediateProviderCode)
+          ) {
+            const combinedRemainingAssets = [
+              ...new Set([...recordedProviderAssetIdsDuringSubmit, ...(submittedAssets ?? [])]),
+            ];
+            throw new SubmissionRejected(immediate.error ?? 'Provider rejected submission.', {
+              failureCategory: 'technical',
+              providerCode: immediateProviderCode,
+              ...(normalizedImmediateError?.field ? { field: normalizedImmediateError.field } : {}),
+              verifiedZeroBill: true,
+              ...(combinedRemainingAssets.length > 0
+                ? { remainingProviderAssetIds: combinedRemainingAssets }
+                : {}),
+            });
+          }
           const hasNewSubmittedAssets = Boolean(
             submittedAssets?.some((id) => !recordedProviderAssetIdsDuringSubmit.has(id)),
           );
@@ -8571,7 +8732,9 @@ export class Engine {
           ...this.resultAttempt(row),
           leaseUntil: row.lease_until,
           attemptStartedAtMs,
-          verifiedZeroBillFailure: result.status === 'failed' && result.verifiedZeroBill === true,
+          verifiedZeroBillFailure:
+            (result.status === 'failed' || result.status === 'cancelled') &&
+            result.verifiedZeroBill === true,
         });
         if (result.status !== 'unknown' && terminal.has(result.status)) {
           const fresh = await this.privateJobRow(row.workspace_id, row.id);
@@ -8579,10 +8742,43 @@ export class Engine {
             await this.cleanupJobProviderAssets(fresh);
           }
         }
-      } catch {
+      } catch (error) {
         // A status-read failure does not establish generation failure or refundability.
         // Only fall back to listed price when the provider read itself failed; a DB persistence
         // error after a successful read must reschedule so the next poll stores exact supplier cost.
+        const pollStartedAtMs = attemptStartedAtMs ?? row.created_at.getTime();
+        const elapsedMs = Math.max(0, Date.now() - pollStartedAtMs);
+        if (
+          !providerReadSucceeded &&
+          row.status === 'running' &&
+          error instanceof ProviderPollHttpError &&
+          (error.httpStatus === 410 ||
+            (error.httpStatus === 404 && elapsedMs >= POLL_NOT_FOUND_GRACE_MS))
+        ) {
+          try {
+            await this.applyProviderResult(
+              row.workspace_id,
+              row.id,
+              {
+                status: 'unknown',
+                error: `The provider can no longer resolve this task (HTTP ${error.httpStatus}). Keep its ID for reconciliation.`,
+              },
+              undefined,
+              {
+                ...this.resultAttempt(row),
+                leaseUntil: row.lease_until,
+                requireLeaseMatch: true,
+                attemptStartedAtMs,
+              },
+            );
+          } catch (applyError) {
+            if (applyError instanceof EngineError && applyError.code === 'result_lease_mismatch') {
+              return true;
+            }
+            throw applyError;
+          }
+          return true;
+        }
         if (
           !providerReadSucceeded &&
           row.status === 'succeeded' &&
@@ -8592,12 +8788,27 @@ export class Engine {
           (await this.trySettleExpiredDeferredBilling(row.workspace_id, row.id))
         )
           return true;
-        if (row.fee_admission) {
+        if (
+          !providerReadSucceeded &&
+          (row.status === 'failed' || row.status === 'cancelled') &&
+          row.billing_poll_pending &&
+          this.isDeferredBillingFallbackDue(row)
+        ) {
           await this.pool.query(
-            "UPDATE mr_jobs SET lease_until=NULL,next_poll_at=now()+($2 * interval '1 millisecond') WHERE id=$1 AND workspace_id=$3 AND attempt_count=$4 AND upstream_id=$5 AND date_trunc('milliseconds',lease_until)=$6::timestamptz AND (status='running' OR billing_poll_pending=true)",
+            "UPDATE mr_jobs SET billing_poll_pending=false,lease_until=NULL,updated_at=now() WHERE id=$1 AND workspace_id=$2 AND attempt_count=$3 AND upstream_id IS NOT DISTINCT FROM $4 AND date_trunc('milliseconds',lease_until)=$5::timestamptz AND billing_poll_pending=true",
+            [row.id, row.workspace_id, row.attempt_count, row.upstream_id, row.lease_until],
+          );
+          return true;
+        }
+        const retryAfterMs =
+          error instanceof ProviderPollHttpError ? error.retryAfterMs : undefined;
+        const nextDelayMs = this.resolvePollErrorDelayMs(pollStartedAtMs, retryAfterMs);
+        if (terminal.has(row.status)) {
+          await this.pool.query(
+            "UPDATE mr_jobs SET lease_until=NULL,next_poll_at=now()+($2 * interval '1 millisecond') WHERE id=$1 AND workspace_id=$3 AND attempt_count=$4 AND upstream_id IS NOT DISTINCT FROM $5 AND date_trunc('milliseconds',lease_until)=$6::timestamptz AND billing_poll_pending=true",
             [
               row.id,
-              this.resolvePollDelayMs(attemptStartedAtMs ?? row.created_at.getTime()),
+              nextDelayMs,
               row.workspace_id,
               row.attempt_count,
               row.upstream_id,
@@ -8606,10 +8817,10 @@ export class Engine {
           );
         } else {
           await this.pool.query(
-            "UPDATE mr_jobs SET lease_until=NULL,next_poll_at=now()+($2 * interval '1 millisecond'),error='Provider status is temporarily unavailable. Resume reading the same job.',execution_error=$3,updated_at=now() WHERE id=$1 AND workspace_id=$4 AND attempt_count=$5 AND upstream_id IS NOT DISTINCT FROM $6 AND date_trunc('milliseconds',lease_until)=$7::timestamptz AND (status='running' OR billing_poll_pending=true)",
+            "UPDATE mr_jobs SET lease_until=NULL,next_poll_at=now()+($2 * interval '1 millisecond'),error='Provider status is temporarily unavailable. Resume reading the same job.',execution_error=$3,updated_at=now() WHERE id=$1 AND workspace_id=$4 AND attempt_count=$5 AND upstream_id IS NOT DISTINCT FROM $6 AND date_trunc('milliseconds',lease_until)=$7::timestamptz AND status='running'",
             [
               row.id,
-              this.resolvePollDelayMs(attemptStartedAtMs ?? row.created_at.getTime()),
+              nextDelayMs,
               JSON.stringify(jobError('status_unavailable')),
               row.workspace_id,
               row.attempt_count,
@@ -8618,6 +8829,15 @@ export class Engine {
             ],
           );
         }
+        this.emitPollUnavailable({
+          jobId: row.id,
+          routeId: row.route_snapshot.id,
+          adapter: row.route_snapshot.adapter ?? null,
+          status: row.status,
+          httpStatus: error instanceof ProviderPollHttpError ? error.httpStatus : null,
+          elapsedMs,
+          billingPollPending: Boolean(row.billing_poll_pending),
+        });
       }
     }
     return true;

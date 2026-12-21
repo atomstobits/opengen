@@ -276,7 +276,7 @@ describe('concurrent drain-while-busy worker loop and polling defaults', () => {
     expect((errors[0] as Error).message).toBe('Webhook transport timeout');
   });
 
-  it('applies progressive polling backoff (3s -> 5s -> 10s) and raised workspace default capacity', () => {
+  it('applies progressive polling backoff (3s -> 5s -> 10s -> 30s -> 60s -> 5m -> 15m) and raised workspace default capacity', () => {
     expect(DEFAULT_WORKSPACE_MAX_ACTIVE).toBe(32);
     expect(DEFAULT_PROVIDER_MAX_ACTIVE).toBe(8);
     expect(progressivePollDelayMs(0)).toBe(PROGRESSIVE_POLL_FAST_MS);
@@ -285,5 +285,9 @@ describe('concurrent drain-while-busy worker loop and polling defaults', () => {
     expect(progressivePollDelayMs(179_999)).toBe(5_000);
     expect(progressivePollDelayMs(180_000)).toBe(PROGRESSIVE_POLL_SLOW_MS);
     expect(progressivePollDelayMs(600_000)).toBe(10_000);
+    expect(progressivePollDelayMs(600_001)).toBe(30_000);
+    expect(progressivePollDelayMs(1_800_001)).toBe(60_000);
+    expect(progressivePollDelayMs(7_200_001)).toBe(300_000);
+    expect(progressivePollDelayMs(21_600_001)).toBe(900_000);
   });
 });

@@ -1,6 +1,7 @@
 import { atlasCloudSeedanceTokenRateNano } from '@media-router/catalog';
 import {
   isPublicHttpsAssetUrl,
+  SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
   type AdapterCostEvidence,
@@ -23,9 +24,20 @@ import {
   preflightRejected,
 } from './failure-classification.js';
 import { customerTariffFloorMicros } from './opaque-tariff.js';
-import { providerJson, providerObject, submitProviderJson } from './provider-http.js';
+import {
+  parseRetryAfterHeaderMs,
+  providerJson,
+  providerObject,
+  ProviderPollHttpError,
+  submitProviderJson,
+} from './provider-http.js';
 
 const ATLASCLOUD_API_BASE = 'https://api.atlascloud.ai/api/v1';
+const ATLASCLOUD_AMBIGUOUS_SUBMIT_CODES = new Set([
+  'internal_error',
+  'timeout',
+  'provider_overloaded',
+]);
 
 /**
  * Parses an Atlas Cloud USD price string/number (e.g. `"0.5114844"`, `"0.0096"`, `"0.028"`, `"0"`)
@@ -251,7 +263,9 @@ export function createAtlasCloudAdapter(
     return { Authorization: `Bearer ${env.ATLASCLOUD_API_KEY}` };
   }
 
-  async function fetchPrediction(upstreamId: string): Promise<Record<string, unknown>> {
+  async function fetchPrediction(
+    upstreamId: string,
+  ): Promise<{ body: Record<string, unknown>; httpStatus: number }> {
     const url = `${ATLASCLOUD_API_BASE}/model/prediction/${encodeURIComponent(upstreamId)}`;
     const response = await request(url, {
       redirect: 'error',
@@ -259,14 +273,17 @@ export function createAtlasCloudAdapter(
       signal: AbortSignal.timeout(20_000),
     });
     if (response.ok) {
-      return providerJson(response);
+      return { body: await providerJson(response), httpStatus: response.status };
     }
     // Atlas Cloud mirrors upstream 429/4xx/5xx error codes onto the GET /prediction/:id HTTP status
     // even when the JSON body carries the terminal prediction record (`status: "failed"`,
     // `charge_status: "not_charged"`). Accept non-OK JSON ONLY when it matches this exact upstreamId
     // and reports a recognized terminal status so failed predictions settle instead of polling forever.
+    const retryAfterMs = parseRetryAfterHeaderMs(response.headers.get('retry-after'));
+    let parsedErrorBody: Record<string, unknown> = {};
     try {
       const parsed = await providerJson(response, 512_000);
+      parsedErrorBody = parsed;
       const data = providerObject(parsed.data ?? parsed);
       const status = typeof data.status === 'string' ? data.status.toLowerCase() : '';
       if (
@@ -276,15 +293,14 @@ export function createAtlasCloudAdapter(
           status === 'cancelled' ||
           status === 'canceled')
       ) {
-        return {
-          ...parsed,
-          ...(typeof parsed.code !== 'number' ? { code: response.status } : {}),
-        };
+        return { body: parsed, httpStatus: response.status };
       }
     } catch {
       // Fall through to standard transient status error.
     }
-    throw new Error(`Atlas Cloud status request failed (HTTP ${response.status}).`);
+    throw new ProviderPollHttpError('Atlas Cloud', response.status, parsedErrorBody, {
+      retryAfterMs,
+    });
   }
 
   return {
@@ -321,25 +337,49 @@ export function createAtlasCloudAdapter(
         `${ATLASCLOUD_API_BASE}/model/${built.spec.endpoint}`,
         auth(),
         built.spec.body,
+        { providerKind: 'atlascloud' },
       );
-      if (typeof response.code === 'number' && response.code >= 400 && response.code < 500) {
-        if (response.code === 408) {
-          throw new SubmissionUnknown('Atlas Cloud submission timed out before confirmation.');
-        }
-        throw classifyHttpRejection('Atlas Cloud', response.code, response);
-      }
-      if (typeof response.code === 'number' && response.code >= 500) {
-        throw new SubmissionUnknown('Atlas Cloud submission acceptance could not be confirmed.');
-      }
       const data = providerObject(response.data ?? response);
       const id = typeof data.id === 'string' && data.id.trim() ? data.id.trim() : null;
+      if (typeof response.code === 'number' && response.code >= 400 && response.code < 500) {
+        if (response.code === 408 || id) {
+          throw new SubmissionUnknown('Atlas Cloud submission acceptance could not be confirmed.');
+        }
+        throw classifyHttpRejection('Atlas Cloud', response.code, response, {
+          providerKind: 'atlascloud',
+        });
+      }
+      if (typeof response.code === 'number' && response.code >= 500 && response.code <= 599) {
+        throw new SubmissionUnknown('Atlas Cloud submission acceptance could not be confirmed.');
+      }
+      if (typeof response.code === 'number' && response.code >= 1000) {
+        const classified = classifyProviderErrorBody(response, { provider: 'atlascloud' });
+        if (
+          !id &&
+          classified.failureCategory !== 'unknown' &&
+          !(
+            classified.providerCode &&
+            ATLASCLOUD_AMBIGUOUS_SUBMIT_CODES.has(classified.providerCode)
+          )
+        ) {
+          throw new SubmissionRejected('Atlas Cloud rejected submission.', {
+            failureCategory: classified.failureCategory,
+            ...(classified.providerCode ? { providerCode: classified.providerCode } : {}),
+            ...(classified.field ? { field: classified.field } : {}),
+            verifiedZeroBill: true,
+          });
+        }
+        throw new SubmissionUnknown('Atlas Cloud submission acceptance could not be confirmed.');
+      }
       if (!id) {
         throw new SubmissionUnknown('Atlas Cloud submission did not return a prediction ID.');
       }
       return { upstreamId: id };
     },
     async poll(context): Promise<ProviderResult> {
-      let response = await fetchPrediction(context.upstreamId);
+      let fetched = await fetchPrediction(context.upstreamId);
+      let response = fetched.body;
+      let httpStatus = fetched.httpStatus;
       let data = providerObject(response.data ?? response);
       const status = typeof data.status === 'string' ? data.status.toLowerCase() : '';
 
@@ -378,12 +418,14 @@ export function createAtlasCloudAdapter(
           await new Promise((resolve) => setTimeout(resolve, billingSettleDelayMs));
         }
         try {
-          const settledResponse = await fetchPrediction(context.upstreamId);
-          const settledData = providerObject(settledResponse.data ?? settledResponse);
+          const settledFetched = await fetchPrediction(context.upstreamId);
+          const settledData = providerObject(settledFetched.body.data ?? settledFetched.body);
           const settledStatus =
             typeof settledData.status === 'string' ? settledData.status.toLowerCase() : '';
           if (settledStatus === 'completed' || settledStatus === 'succeeded') {
-            response = settledResponse;
+            fetched = settledFetched;
+            response = settledFetched.body;
+            httpStatus = settledFetched.httpStatus;
             data = settledData;
           }
         } catch {
@@ -404,54 +446,67 @@ export function createAtlasCloudAdapter(
 
       if (status === 'cancelled' || status === 'canceled') {
         const settledCancel = atlasCloudAuthoritativeCost(context, data, { succeeded: false });
+        const hasBillableUsage =
+          hasBillableCharge ||
+          (parsedPriceMicros !== null && parsedPriceMicros > 0) ||
+          rawChargeStatus === 'pending' ||
+          hasNonEmptyOrMalformedArray(data.outputs) ||
+          hasNonZeroUsage(data.usage, ['completion_tokens', 'total_tokens', 'output_tokens']) ||
+          hasNonZeroUsage(data, ['completion_tokens', 'total_tokens', 'output_tokens']);
+        const confirmedZeroCancel =
+          !settledCancel &&
+          !hasBillableUsage &&
+          (rawChargeStatus === 'refunded' ||
+            rawChargeStatus === 'not_charged' ||
+            rawChargeStatus === 'unbilled');
         return {
           status: 'cancelled',
           error:
             'Atlas Cloud cancelled this prediction. Balance holds are released by the provider.',
-          ...(settledCancel ?? {
-            billedCostMicros: null,
-            ...(isManagedWorkerPoll && rawChargeStatus === 'pending'
-              ? { retryAfterMs: 15_000 }
-              : {}),
-          }),
+          ...(settledCancel ??
+            (confirmedZeroCancel
+              ? { billedCostMicros: 0, supplierCostMicros: 0, verifiedZeroBill: true }
+              : {
+                  billedCostMicros: null,
+                  ...(isManagedWorkerPoll && rawChargeStatus === 'pending'
+                    ? { retryAfterMs: 15_000 }
+                    : {}),
+                })),
         };
       }
 
       if (status === 'failed' || status === 'timeout') {
-        const errorCode = data.error_code ?? response.code;
-        const rawError = typeof data.error === 'string' ? data.error : '';
-        const isPolicy =
-          errorCode === 1039 ||
-          errorCode === '1039' ||
-          /nsfw|moderation|safety|content.?policy/i.test(rawError);
-        const classified = isPolicy
-          ? {
-              failureCategory: 'policy' as const,
-              structuredError: providerFailureError('policy', {
-                providerCode: 'content_policy_violation',
-              }),
-              error: 'Atlas Cloud blocked this generation under content moderation.',
-            }
-          : status === 'timeout'
-            ? {
-                failureCategory: 'technical' as const,
-                structuredError: providerFailureError('technical', { providerCode: 'timeout' }),
-                error: 'Atlas Cloud prediction timed out.',
-              }
+        const envelopeCode =
+          typeof response.code === 'number' && response.code !== 200 ? response.code : undefined;
+        const envelopeMessage =
+          typeof response.message === 'string' && response.message.trim()
+            ? response.message.trim()
+            : undefined;
+        const effectiveHttpStatus =
+          httpStatus >= 400 && httpStatus <= 599
+            ? httpStatus
+            : envelopeCode !== undefined && envelopeCode >= 400 && envelopeCode <= 599
+              ? envelopeCode
+              : undefined;
+        const classified =
+          status === 'timeout'
+            ? (() => {
+                const structuredError = providerFailureError('technical', 'timeout');
+                return {
+                  failureCategory: 'technical' as const,
+                  structuredError,
+                  error: structuredError.message,
+                };
+              })()
             : classifyProviderErrorBody(
                 {
-                  ...(typeof response.code === 'number' && response.code !== 200
-                    ? { code: response.code }
-                    : {}),
-                  ...(typeof response.message === 'string' && response.message.trim()
-                    ? { message: response.message }
-                    : {}),
                   ...data,
+                  ...(envelopeCode !== undefined ? { status_code: envelopeCode } : {}),
+                  ...(envelopeMessage !== undefined ? { status_msg: envelopeMessage } : {}),
                 },
                 {
-                  ...(typeof response.code === 'number' && response.code >= 400
-                    ? { httpStatus: response.code }
-                    : {}),
+                  provider: 'atlascloud',
+                  ...(effectiveHttpStatus !== undefined ? { httpStatus: effectiveHttpStatus } : {}),
                 },
               );
         const settledFailure = hasBillableCharge
@@ -503,13 +558,12 @@ export function createAtlasCloudAdapter(
           rawChargeStatus === 'pending' ||
           hasNonZeroUsage(data.usage, ['completion_tokens', 'total_tokens', 'output_tokens']) ||
           hasNonZeroUsage(data, ['completion_tokens', 'total_tokens', 'output_tokens']);
+        const structuredError = providerFailureError('policy', 'output_moderated');
         return {
           status: 'failed',
           failureCategory: 'policy',
-          structuredError: providerFailureError('policy', {
-            providerCode: 'content_policy_violation',
-          }),
-          error: 'Atlas Cloud blocked the output under content moderation.',
+          structuredError,
+          error: structuredError.message,
           ...(settledPolicy
             ? settledPolicy
             : hasBillableUsage
@@ -606,7 +660,7 @@ export function createAtlasCloudAdapter(
       };
     },
     async pollBilling(context) {
-      const response = await fetchPrediction(context.upstreamId);
+      const { body: response } = await fetchPrediction(context.upstreamId);
       const data = providerObject(response.data ?? response);
       const succeeded =
         context.terminalStatus !== 'failed' && context.terminalStatus !== 'cancelled';

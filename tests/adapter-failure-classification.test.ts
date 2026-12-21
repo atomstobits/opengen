@@ -1425,7 +1425,7 @@ describe('Remaining adapters: failure classification and billing safety', () => 
     });
     assertNoLeak(ttsFailZero);
 
-    // Non-zero usage.characters MUST fail closed (null)!
+    // Non-zero usage.characters MUST fail closed (null) while preserving known failureCategory!
     const ttsFailWithChars = await createAlibabaTtsAdapter({
       env: ttsEnv,
       fetch: async () =>
@@ -1436,9 +1436,11 @@ describe('Remaining adapters: failure classification and billing safety', () => 
     }).submit(ttsCtx);
     expect(ttsFailWithChars.immediateResult).toMatchObject({
       status: 'failed',
-      failureCategory: 'unknown',
+      failureCategory: 'technical',
+      structuredError: { code: 'provider_failed', providerCode: 'internal_error' },
       billedCostMicros: null,
     });
+    expect(ttsFailWithChars.immediateResult?.verifiedZeroBill).toBeUndefined();
   });
 
   it('runway classifies failureCode and proves $0 only on non-safety pre-compute INPUT_PREPROCESSING failures', async () => {

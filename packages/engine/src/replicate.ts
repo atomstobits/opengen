@@ -23,7 +23,11 @@ import {
   submitProviderJson,
 } from './provider-http.js';
 import { captureProviderResult, type CaptureProviderOutputs } from './adapter-output.js';
-import { providerExecutionTimings, providerProgress } from './execution-telemetry.js';
+import {
+  providerExecutionTimings,
+  providerFailureError,
+  providerProgress,
+} from './execution-telemetry.js';
 import {
   isReplicateExtendedModel,
   replicateExtendedFields,
@@ -489,12 +493,22 @@ export function createReplicateAdapter(
         : typeof body.output === 'string'
           ? [body.output]
           : [];
+      if (body.status !== 'succeeded')
+        throw new Error('Replicate returned an unrecognized prediction status.');
       if (
-        body.status !== 'succeeded' ||
         urls.length !== expectedCount ||
         urls.some((u) => typeof u !== 'string' || !isPublicHttpsAssetUrl(u))
-      )
-        throw new Error('Replicate has not returned the expected media outputs.');
+      ) {
+        const structuredError = providerFailureError('technical', 'internal_error');
+        return {
+          status: 'failed',
+          failureCategory: 'technical',
+          structuredError,
+          error: structuredError.message,
+          billedCostMicros: null,
+          ...(timings ? { timings } : {}),
+        };
+      }
       for (const u of urls as string[]) {
         const target = new URL(u);
         if (

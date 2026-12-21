@@ -331,7 +331,7 @@ export function createGoogleImageAdapter(
             ...(!isUpscale && args.background !== undefined ? { background: args.background } : {}),
           },
         },
-        { timeoutMs: 90_000, maxBytes: maxResponseBytes },
+        { timeoutMs: 90_000, maxBytes: maxResponseBytes, providerKind: 'google' },
       );
       if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
       return { upstreamId: body.id };
@@ -359,6 +359,7 @@ export function createGoogleImageAdapter(
           structuredError,
           error: structuredError.message,
           billedCostMicros,
+          ...(billedCostMicros === 0 ? { verifiedZeroBill: true } : {}),
         };
       }
       if (body.status === 'failed') {
@@ -383,6 +384,39 @@ export function createGoogleImageAdapter(
           ? step.content.map(providerObject).filter((block) => block.type === 'image')
           : [];
       });
+      if (images.length === 0) {
+        const classified = classifyProviderErrorBody(body, { provider: 'google' });
+        const hasTextOnlyModelOutput = (Array.isArray(body.steps) ? body.steps : []).some(
+          (value) => {
+            const step = providerObject(value);
+            return (
+              step.type === 'model_output' &&
+              Array.isArray(step.content) &&
+              step.content.some((block) => providerObject(block).type === 'text')
+            );
+          },
+        );
+        const failureCategory =
+          classified.failureCategory !== 'unknown'
+            ? classified.failureCategory
+            : hasTextOnlyModelOutput
+              ? 'policy'
+              : 'technical';
+        const structuredError =
+          classified.failureCategory !== 'unknown'
+            ? classified.structuredError
+            : hasTextOnlyModelOutput
+              ? providerFailureError('policy', 'output_moderated')
+              : providerFailureError('technical', 'internal_error');
+        return {
+          status: 'failed',
+          failureCategory,
+          structuredError,
+          error: structuredError.message,
+          billedCostMicros,
+          ...(billedCostMicros === 0 ? { verifiedZeroBill: true } : {}),
+        };
+      }
       const image = images[0];
       const spec = googleImageModels[context.route.upstreamModelId];
       const expectedType =

@@ -22,9 +22,11 @@ import {
   type ProviderAdapter,
 } from './adapters.js';
 import {
+  parseRetryAfterHeaderMs,
   pollProviderJson,
   providerJson,
   providerObject,
+  ProviderPollHttpError,
   submitProviderJson,
 } from './provider-http.js';
 import { providerFailureError, providerProgress } from './execution-telemetry.js';
@@ -32,6 +34,7 @@ import {
   classifyProviderErrorBody,
   credentialsRejected,
   preflightRejected,
+  readBoundedErrorBody,
 } from './failure-classification.js';
 import {
   falImageDefaultFormat,
@@ -2127,8 +2130,9 @@ export function createFalAdapter(
         signal: AbortSignal.timeout(20_000),
       });
       if (!resultResponse.ok) {
+        const contentType = (resultResponse.headers.get('content-type') ?? '').toLowerCase();
+        const errorBody = await readBoundedErrorBody(resultResponse);
         if (resultResponse.status >= 400 && resultResponse.status < 500) {
-          const errorBody = providerObject(await providerJson(resultResponse).catch(() => ({})));
           if (isFalCancellationSignal(errorBody, resultResponse.status)) {
             const billing = await lookupBillingCost(
               context,
@@ -2142,59 +2146,101 @@ export function createFalAdapter(
               ...billing,
             };
           }
-          // Once fal's queue status is COMPLETED, a 400/422 result error or a 404 with no
-          // response_url is terminal (fal drops result payloads for failed/expired queue entries
-          // while status remains COMPLETED with response_url: null). Keep 401/403/408/429 and
-          // 404 with a concrete response_url transient.
-          const terminalMissingResult =
-            resultResponse.status === 404 &&
-            (typeof status.response_url !== 'string' || !status.response_url.trim());
-          if (
-            resultResponse.status === 400 ||
-            resultResponse.status === 422 ||
-            terminalMissingResult
-          ) {
-            const billing = await lookupBillingCost(
-              context,
-              context.upstreamId,
-              context.attemptStartedAt,
-              false,
-            );
-            const classified = terminalMissingResult
-              ? null
-              : classifyProviderErrorBody(errorBody, { httpStatus: resultResponse.status });
-            const failureCategory = terminalMissingResult
-              ? 'technical'
-              : isFalPolicySignal(errorBody)
-                ? 'policy'
-                : classified && classified.failureCategory !== 'unknown'
-                  ? classified.failureCategory
-                  : 'invalid';
-            const structuredError = terminalMissingResult
-              ? providerFailureError('technical', 'internal_error')
-              : failureCategory === 'policy'
-                ? providerFailureError(
-                    'policy',
-                    classified?.failureCategory === 'policy'
-                      ? classified.providerCode
-                      : 'content_policy_violation',
-                    classified?.field,
-                  )
-                : classified && classified.failureCategory === failureCategory
-                  ? classified.structuredError
-                  : providerFailureError(failureCategory);
-            return {
-              status: 'failed',
-              failureCategory,
-              structuredError,
-              error: structuredError.message,
-              ...billing,
-            };
-          }
-        } else {
-          await resultResponse.body?.cancel();
         }
-        throw new Error(`fal status request failed (HTTP ${resultResponse.status}).`);
+        const hasStructuredDetailArray =
+          Array.isArray(errorBody.detail) &&
+          errorBody.detail.some(
+            (item) =>
+              item !== null &&
+              typeof item === 'object' &&
+              !Array.isArray(item) &&
+              typeof (item as Record<string, unknown>).type === 'string',
+          );
+        const hasStructuredFalError =
+          hasStructuredDetailArray ||
+          typeof errorBody.error_type === 'string' ||
+          typeof errorBody.type === 'string';
+        const isJsonBody = contentType.includes('json');
+        const attemptAgeMs = context.attemptStartedAt
+          ? Date.now() - Date.parse(context.attemptStartedAt)
+          : NaN;
+        const pastMissingResultGrace = Number.isFinite(attemptAgeMs) && attemptAgeMs >= 5 * 60_000;
+        const missingDetailText =
+          typeof errorBody.detail === 'string' &&
+          /(?:not\s*found|expired|purged)/i.test(errorBody.detail);
+        // Once fal's queue status is COMPLETED:
+        // - 400/413/415/422/424 are terminal replayed execution errors.
+        // - 404 with no response_url (or expired/not-found past 5m grace) is terminal.
+        // - 403/429/5xx carrying fal's structured JSON model-error schema (e.g. FastAPI detail[]
+        //   with typed items like downstream_service_error or content_policy_violation) are terminal
+        //   replayed execution errors; non-JSON/Cloudflare HTML 5xx, 401, 408, plain-text 500/429,
+        //   and fresh 404 with a concrete response_url remain transient.
+        const terminalMissingResult =
+          resultResponse.status === 404 &&
+          (typeof status.response_url !== 'string' ||
+            !status.response_url.trim() ||
+            (pastMissingResultGrace && missingDetailText));
+        const terminalReplayedError =
+          resultResponse.status === 400 ||
+          resultResponse.status === 413 ||
+          resultResponse.status === 415 ||
+          resultResponse.status === 422 ||
+          resultResponse.status === 424 ||
+          (resultResponse.status === 403 &&
+            (hasStructuredFalError || isFalPolicySignal(errorBody))) ||
+          (resultResponse.status === 429 &&
+            hasStructuredFalError &&
+            !resultResponse.headers.get('retry-after')) ||
+          (resultResponse.status >= 500 &&
+            resultResponse.status <= 599 &&
+            isJsonBody &&
+            hasStructuredFalError);
+        if (terminalReplayedError || terminalMissingResult) {
+          const billing = await lookupBillingCost(
+            context,
+            context.upstreamId,
+            context.attemptStartedAt,
+            false,
+          );
+          const classified = terminalMissingResult
+            ? null
+            : classifyProviderErrorBody(errorBody, { httpStatus: resultResponse.status });
+          const failureCategory = terminalMissingResult
+            ? 'technical'
+            : isFalPolicySignal(errorBody)
+              ? 'policy'
+              : classified && classified.failureCategory !== 'unknown'
+                ? classified.failureCategory
+                : resultResponse.status >= 500
+                  ? 'technical'
+                  : 'invalid';
+          const structuredError = terminalMissingResult
+            ? providerFailureError('technical', 'internal_error')
+            : failureCategory === 'policy'
+              ? providerFailureError(
+                  'policy',
+                  classified?.failureCategory === 'policy'
+                    ? classified.providerCode
+                    : 'content_policy_violation',
+                  classified?.field,
+                )
+              : classified && classified.failureCategory === failureCategory
+                ? classified.structuredError
+                : providerFailureError(
+                    failureCategory,
+                    resultResponse.status >= 500 ? 'internal_error' : undefined,
+                  );
+          return {
+            status: 'failed',
+            failureCategory,
+            structuredError,
+            error: structuredError.message,
+            ...billing,
+          };
+        }
+        throw new ProviderPollHttpError('fal', resultResponse.status, errorBody, {
+          retryAfterMs: parseRetryAfterHeaderMs(resultResponse.headers.get('retry-after')),
+        });
       }
       const output = await providerJson(resultResponse);
       if (
@@ -2274,8 +2320,22 @@ export function createFalAdapter(
       if (
         assets.length !== (image ? (context.input.input.count ?? 1) : 1) ||
         assets.some((asset) => typeof asset.url !== 'string' || !isPublicHttpsAssetUrl(asset.url))
-      )
-        throw new Error('Fal has not returned the requested output assets.');
+      ) {
+        const billing = await lookupBillingCost(
+          context,
+          context.upstreamId,
+          context.attemptStartedAt,
+          false,
+        );
+        const structuredError = providerFailureError('technical', 'internal_error');
+        return {
+          status: 'failed',
+          failureCategory: 'technical',
+          structuredError,
+          error: structuredError.message,
+          ...billing,
+        };
+      }
       const defaultMediaType = image
         ? `image/${falImageDefaultFormat(upstreamModel, context.input.input.outputFormat)}`
         : tts
