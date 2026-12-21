@@ -852,6 +852,9 @@ describe('Cross-provider failure classification & poll resilience', () => {
     expect(() => assertAlibabaTaskId({ code: 'InternalError', message: 'Oops' })).toThrow(
       SubmissionUnknown,
     );
+    expect(() =>
+      assertAlibabaTaskId({ code: 'InternalError', message: 'Rate limit exceeded' }),
+    ).toThrow(SubmissionUnknown);
     expect(
       classifyAlibabaTaskFailure(
         { code: 'AccountOverdueError', message: 'Arrears' },
@@ -1831,6 +1834,206 @@ describe('Cross-provider failure classification & poll resilience', () => {
         await engine.close();
         await pg.close();
       }
+    }
+  }, 30_000);
+
+  it('retains billing_poll_pending on succeeded fee jobs when initial costEvidence is rejected and fences stale aged 410 poll errors on reclaimed leases', async () => {
+    const pg = new PGlite();
+    const pool = createSerializedPglitePool(pg);
+    const storage = privateStorageFixture();
+
+    let pollBillingCalls = 0;
+    let triggerReclaimInPoll = false;
+    let reclaimPollFired = false;
+    let activeJobIdForReclaim = '';
+    const adapter: ProviderAdapter = {
+      id: 'replicate',
+      isConfigured: (route) => route.adapter === 'replicate',
+      submit: async () => ({ upstreamId: `up-${randomUUID().slice(0, 8)}` }),
+      poll: async (ctx) => {
+        if (triggerReclaimInPoll && ctx.jobId === activeJobIdForReclaim) {
+          reclaimPollFired = true;
+          // Simulate Worker B reclaiming the expired lease while Worker A's poll is in flight
+          await pool.query(
+            "UPDATE mr_jobs SET lease_until = now() + interval '5 minutes' WHERE id = $1",
+            [activeJobIdForReclaim],
+          );
+          throw new ProviderPollHttpError('Replicate', 410, { detail: 'Gone' });
+        }
+        return {
+          status: 'succeeded',
+          billedCostMicros: null,
+          retryAfterMs: 30_000,
+          outputs: [
+            {
+              url: 'https://replicate.example.com/fee-out.png',
+              mediaType: 'image/png',
+              fidelity: 'unverified',
+            },
+          ],
+        };
+      },
+      pollBilling: async (ctx) => {
+        pollBillingCalls++;
+        const scope = ctx.costEvidenceScope!;
+        if (pollBillingCalls === 1) {
+          // First poll returns numeric cost + evidence rejected by feePolicy (no retryAfterMs)
+          return {
+            billedCostMicros: 47_000,
+            costEvidence: {
+              workspaceId: scope.workspaceId,
+              jobId: scope.jobId,
+              routeId: scope.routeId,
+              credentialIdentity: scope.credentialIdentity,
+              evidence: {
+                basis: 'provider-billed-usd',
+                attemptId: scope.attemptId,
+                providerId: scope.providerId,
+                deploymentId: scope.deploymentId,
+                upstreamReference: scope.upstreamReference,
+                currency: 'USD',
+                amountMicros: 47_000,
+                accepted: false,
+              },
+            },
+          };
+        }
+        // Second poll supplies acceptable evidence
+        return {
+          billedCostMicros: 47_000,
+          costEvidence: {
+            workspaceId: scope.workspaceId,
+            jobId: scope.jobId,
+            routeId: scope.routeId,
+            credentialIdentity: scope.credentialIdentity,
+            evidence: {
+              basis: 'provider-billed-usd',
+              attemptId: scope.attemptId,
+              providerId: scope.providerId,
+              deploymentId: scope.deploymentId,
+              upstreamReference: scope.upstreamReference,
+              currency: 'USD',
+              amountMicros: 47_000,
+              accepted: true,
+            },
+          },
+        };
+      },
+    };
+
+    const baseFeeHooks = createSimpleFeeCommercialHooks();
+    const hooks: EngineCommercialHooks = {
+      ...baseFeeHooks,
+      feePolicy: {
+        id: 'test-fee-policy',
+        version: 1,
+        settleVerifiedCost: (_snapshot, { evidence }) => {
+          if (evidence.accepted !== true) return { status: 'pending' };
+          return {
+            status: 'settled',
+            statement: {
+              providerCostMicros: 47_000,
+              customerProviderDebitMicros: 47_000,
+              nominalFeeMicros: 2_350,
+              collectedFeeMicros: 2_350,
+              waivedFeeMicros: 0,
+              operatorOverrunMicros: 0,
+              customerTotalMicros: 49_350,
+              evidence,
+            },
+          };
+        },
+      },
+    };
+
+    const engine = createEngine({
+      databaseUrl: 'postgres://pglite/test',
+      pool,
+      vaultKey: '55'.repeat(32),
+      storage,
+      adapters: [adapter],
+      delivery: { download: async () => PNG_1X1 },
+      pollIntervalMs: 0,
+      commercialHooks: hooks,
+      migrationProvider: async () => [
+        ...(await loadCoreMigrations()),
+        {
+          name: '999-test-fee-columns.sql',
+          sql: 'ALTER TABLE mr_jobs ADD COLUMN IF NOT EXISTS fee_admission jsonb, ADD COLUMN IF NOT EXISTS fee_settlement jsonb, ADD COLUMN IF NOT EXISTS fee_cost_evidence jsonb;',
+        },
+      ],
+    });
+
+    try {
+      await engine.initialize();
+      const ws = `ws-cr-${randomUUID().slice(0, 8)}`;
+      await engine.ensureWorkspace(ws, 10_000_000);
+      const input: GenerateInput = {
+        modelId: 'openai/gpt-image-2',
+        operation: 'text-to-image',
+        routeId: 'replicate-undisclosed/openai-gpt-image-2',
+        input: { prompt: 'Fee recovery & lease fence', resolution: '2K', quality: 'medium' },
+      };
+
+      // 1. Succeeded fee job keeps billing_poll_pending=true when initial costEvidence is rejected
+      const feeJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: `fee-ev-${randomUUID()}`,
+        input,
+      });
+      await engine.workOnce(); // submit -> running
+      await engine.workOnce(); // poll -> succeeded + billing_poll_pending=true
+      await pool.query(
+        "UPDATE mr_jobs SET next_poll_at = now() - interval '1 second' WHERE id=$1",
+        [feeJob.id],
+      );
+      await engine.workOnce(); // pollBilling #1 (rejected evidence, no retryAfterMs)
+      const afterRejectedEv = (
+        await pool.query<{ billing_poll_pending: boolean; settled_micros: string | null }>(
+          'SELECT billing_poll_pending, settled_micros FROM mr_jobs WHERE id=$1',
+          [feeJob.id],
+        )
+      ).rows[0]!;
+      expect(afterRejectedEv.billing_poll_pending).toBe(true);
+      expect(afterRejectedEv.settled_micros).toBeNull();
+
+      await pool.query(
+        "UPDATE mr_jobs SET next_poll_at = now() - interval '1 second' WHERE id=$1",
+        [feeJob.id],
+      );
+      await engine.workOnce(); // pollBilling #2 (accepted evidence) -> settles!
+      const afterAcceptedEv = (
+        await pool.query<{ billing_poll_pending: boolean; settled_micros: string | null }>(
+          'SELECT billing_poll_pending, settled_micros FROM mr_jobs WHERE id=$1',
+          [feeJob.id],
+        )
+      ).rows[0]!;
+      expect(afterAcceptedEv.billing_poll_pending).toBe(false);
+      expect(Number(afterAcceptedEv.settled_micros)).toBe(49_350);
+
+      // 2. Stale 410 poll after another worker reclaimed the lease MUST NOT mark job submission-unknown
+      triggerReclaimInPoll = true;
+      const leaseJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: `lease-410-${randomUUID()}`,
+        input,
+      });
+      activeJobIdForReclaim = leaseJob.id;
+      for (let tick = 0; tick < 6 && !reclaimPollFired; tick++) {
+        await engine.workOnce();
+      }
+      expect(reclaimPollFired).toBe(true);
+      const afterStale410 = (
+        await pool.query<{ status: string; lease_until: Date | null }>(
+          'SELECT status, lease_until FROM mr_jobs WHERE id=$1',
+          [leaseJob.id],
+        )
+      ).rows[0]!;
+      expect(afterStale410.status).toBe('running');
+      expect(afterStale410.lease_until).not.toBeNull();
+    } finally {
+      await engine.close();
+      await pg.close();
     }
   }, 30_000);
 });

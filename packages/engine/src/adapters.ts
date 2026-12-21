@@ -543,6 +543,11 @@ export function assertAlibabaTaskId(body: JsonObject): string {
   const taskId = object(body.output).task_id;
   if (typeof taskId === 'string' && taskId) return taskId;
   if (typeof body.code === 'string' && body.code.trim().length > 0) {
+    const rawCode = body.code.trim();
+    const codeOnly = classifyProviderErrorBody({ code: rawCode });
+    if (codeOnly.providerCode && ALIBABA_AMBIGUOUS_SUBMIT_CODES.has(codeOnly.providerCode)) {
+      throw new SubmissionUnknown();
+    }
     const classified = classifyProviderErrorBody(body);
     if (
       classified.failureCategory !== 'unknown' &&

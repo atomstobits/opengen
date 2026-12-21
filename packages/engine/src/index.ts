@@ -6569,12 +6569,13 @@ export class Engine {
             Boolean(row.upstream_id) &&
             !nonSucceededDeferredExpired &&
             (Boolean(result.retryAfterMs) ||
-              (!reconciliation &&
-                !result.costEvidence &&
-                result.status === 'succeeded' &&
-                row.status === 'succeeded' &&
-                (result.billedCostMicros === undefined || result.billedCostMicros === null) &&
-                deferredBilling !== 'disabled'));
+              (row.status === 'succeeded' &&
+                (row.billing_poll_pending ||
+                  (!reconciliation &&
+                    !result.costEvidence &&
+                    result.status === 'succeeded' &&
+                    (result.billedCostMicros === undefined || result.billedCostMicros === null) &&
+                    deferredBilling !== 'disabled'))));
           if (keepFeeBillingPoll && leaseMatches) {
             await client.query(
               "UPDATE mr_jobs SET billing_poll_pending=true,lease_until=NULL,next_poll_at=now()+($2 * interval '1 millisecond') WHERE id=$1",
@@ -8744,20 +8745,28 @@ export class Engine {
           (error.httpStatus === 410 ||
             (error.httpStatus === 404 && elapsedMs >= POLL_NOT_FOUND_GRACE_MS))
         ) {
-          await this.applyProviderResult(
-            row.workspace_id,
-            row.id,
-            {
-              status: 'unknown',
-              error: `The provider can no longer resolve this task (HTTP ${error.httpStatus}). Keep its ID for reconciliation.`,
-            },
-            undefined,
-            {
-              ...this.resultAttempt(row),
-              leaseUntil: row.lease_until,
-              attemptStartedAtMs,
-            },
-          );
+          try {
+            await this.applyProviderResult(
+              row.workspace_id,
+              row.id,
+              {
+                status: 'unknown',
+                error: `The provider can no longer resolve this task (HTTP ${error.httpStatus}). Keep its ID for reconciliation.`,
+              },
+              undefined,
+              {
+                ...this.resultAttempt(row),
+                leaseUntil: row.lease_until,
+                requireLeaseMatch: true,
+                attemptStartedAtMs,
+              },
+            );
+          } catch (applyError) {
+            if (applyError instanceof EngineError && applyError.code === 'result_lease_mismatch') {
+              return true;
+            }
+            throw applyError;
+          }
           return true;
         }
         if (
