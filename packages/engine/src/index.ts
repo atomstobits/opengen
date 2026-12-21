@@ -23,7 +23,9 @@ import {
   createMediaCapabilitySigner,
   resolveMediaCapabilityOrigin,
   resolveMediaCapabilitySecret,
+  resolveMediaCapabilityTtlSeconds,
   validateMediaCapabilitySecret,
+  validateMediaCapabilityTtlSeconds,
 } from './media-capability.js';
 import { readPublicAsset } from './output.js';
 import { exchangeFalCdnReadToken, falDeliveryApiKey, isFalRestrictedAssetUrl } from './fal-cdn.js';
@@ -559,6 +561,8 @@ export interface EngineOptions {
   publicUrl?: string;
   /** Optional HMAC secret (>= 32 chars) for first-party `/media/:token` output capability URLs. */
   mediaSigningSecret?: string;
+  /** Optional TTL in seconds (1–604800, default 86400 / 24h) for first-party `/media/:token` output capability URLs. */
+  mediaCapabilityTtlSeconds?: number;
   catalog?: Catalog;
   adapters?: ProviderAdapter[];
   /** Immutable runtime fence: false permits billing/account reads but no provider execution. */
@@ -1262,12 +1266,17 @@ export class Engine {
       options.mediaSigningSecret !== undefined
         ? validateMediaCapabilitySecret(options.mediaSigningSecret)
         : resolveMediaCapabilitySecret(process.env);
+    const mediaCapabilityTtlSeconds =
+      options.mediaCapabilityTtlSeconds !== undefined
+        ? validateMediaCapabilityTtlSeconds(options.mediaCapabilityTtlSeconds)
+        : resolveMediaCapabilityTtlSeconds(process.env);
     this.customerOutputSigner =
       this.storage && publicOrigin && mediaSigningSecret
         ? createMediaCapabilitySigner({
             publicOrigin,
             secret: mediaSigningSecret,
             storage: this.storage,
+            defaultTtlSeconds: mediaCapabilityTtlSeconds,
           })
         : this.storage;
     this.ownedAssets = this.storage
@@ -1296,6 +1305,7 @@ export class Engine {
       runnerConfigured: options.mediaRunnerConfigured ?? Boolean(mediaRunner),
       publicUrl: options.publicUrl ?? process.env.OPENGEN_PUBLIC_URL,
       mediaSigningSecret,
+      mediaCapabilityTtlSeconds,
       requireFundedWorkspace:
         options.mediaTaskQuotas?.requireFundedWorkspace ?? Boolean(options.commercialHooks),
       maxActivePerWorkspace:

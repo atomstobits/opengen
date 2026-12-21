@@ -130,7 +130,7 @@ For delivered outputs, retrieve the existing job immediately before downloading:
 opengen job get EXISTING_JOB_ID
 ```
 
-Use each output’s current `url`, `expiresAt` and `mediaType`. Signed retrieval URLs expire after roughly one hour; fetch the job again to receive fresh URLs while the private object is retained. URL refresh does not recreate deleted or retention-expired objects. Download privately, check that the file decodes and matches the expected duration/geometry, and keep delivery errors distinct from upstream generation status. Never expose signed input/output URLs in public feedback, commits or agent configuration. Record actual settled cost separately from the original estimate; an unknown charge is not zero.
+Use each output’s current `url`, `expiresAt` and `mediaType`. Signed first-party `/media/...` retrieval URLs expire after 24 hours by default (direct object-storage fallback links expire within 1 hour); fetch the job again to receive fresh URLs while the private object is retained. URL refresh does not recreate deleted or retention-expired objects. Download privately, check that the file decodes and matches the expected duration/geometry, and keep delivery errors distinct from upstream generation status. Never expose signed input/output URLs in public feedback, commits or agent configuration. Record actual settled cost separately from the original estimate; an unknown charge is not zero.
 
 ## Review evidence
 

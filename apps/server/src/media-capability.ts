@@ -69,7 +69,7 @@ function renderStatusHtml(options: {
     .map((text) => `<p>${escapeHtml(text)}</p>`)
     .join('\n  ');
   const jobGuidance = options.expiredJobId
-    ? `<p>Ask your assistant to refresh job <code>${escapeHtml(options.expiredJobId)}</code> using <code>job_get</code>, or open your OpenGen workspace for a fresh link.</p>`
+    ? `<p>Ask your assistant to refresh job <code>${escapeHtml(options.expiredJobId)}</code> using <code>job_get</code>, call <code>GET /v1/generations/${escapeHtml(options.expiredJobId)}</code>, or open Generation Activity in your OpenGen workspace for a fresh link.</p>`
     : '';
   const action =
     options.actionHref && options.actionLabel
@@ -116,7 +116,14 @@ function sendError(
   message: string,
   extra?: {
     jobId?: string;
-    html?: { title: string; heading: string; paragraphs: string[]; expiredJobId?: string };
+    html?: {
+      title: string;
+      heading: string;
+      paragraphs: string[];
+      expiredJobId?: string;
+      actionHref?: string;
+      actionLabel?: string;
+    };
   },
 ) {
   applyBaseMediaHeaders(reply);
@@ -132,8 +139,8 @@ function sendError(
         heading: extra?.html?.heading ?? 'Private media unavailable',
         paragraphs: extra?.html?.paragraphs ?? [message],
         expiredJobId: extra?.html?.expiredJobId,
-        actionHref: '/app',
-        actionLabel: 'Open OpenGen workspace',
+        actionHref: extra?.html?.actionHref ?? '/app',
+        actionLabel: extra?.html?.actionLabel ?? 'Open OpenGen workspace',
       }),
     );
   }
@@ -223,9 +230,11 @@ export async function registerMediaCapabilityRoutes(
               title: 'Private media link expired',
               heading: 'This private media link has expired',
               paragraphs: [
-                'Private OpenGen download links are short-lived and expire automatically.',
+                'Private OpenGen download links expire automatically, while retained outputs remain available in your workspace until purged or retention ends.',
               ],
               expiredJobId: verified.jobId,
+              actionHref: '/app/activity',
+              actionLabel: 'Open Generation Activity',
             },
           },
         );
