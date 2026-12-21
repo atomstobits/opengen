@@ -1,0 +1,16 @@
+.layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  pointer-events: none;
+}
+.layer video {
+  min-width: 0;
+  flex: 1 1 0;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+}
+.layer video[data-playing] {
+  opacity: 1;
+}

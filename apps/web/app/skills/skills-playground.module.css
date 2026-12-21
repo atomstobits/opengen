@@ -326,19 +326,13 @@
   aspect-ratio: 1 / 1;
 }
 
-.tilePoster,
-.tileVideo {
+.tilePoster {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
-}
-
-/* Instant WebP poster layer behind auto-playing video (SeriesExamples zero-flash pattern) */
-.tilePoster + .tileVideo:not([data-playing]) {
-  opacity: 0;
 }
 
 .tileHalfPill,

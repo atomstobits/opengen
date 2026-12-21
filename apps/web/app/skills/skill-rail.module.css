@@ -95,7 +95,7 @@
   outline: 2px solid var(--panel-stat);
   outline-offset: -3px;
 }
-.preview > span {
+.preview > span:not([data-comparison-preview]) {
   display: block;
   position: relative;
   overflow: hidden;
@@ -110,6 +110,7 @@
 }
 .preview b,
 .frame figcaption {
+  z-index: 1;
   position: absolute;
   top: 10px;
   left: 10px;
@@ -137,6 +138,9 @@
   box-shadow: 0 4px 18px #00160e54;
   display: grid;
   place-items: center;
+}
+.preview:has(video[data-playing]):not(:hover, :focus-visible) i {
+  opacity: 0;
 }
 .preview:hover i {
   background: var(--panel-stat);
@@ -547,7 +551,7 @@
 .frame video {
   background: var(--surface-code);
 }
-.preview > span {
+.preview > span:not([data-comparison-preview]) {
   background: var(--raised);
 }
 .credit strong {

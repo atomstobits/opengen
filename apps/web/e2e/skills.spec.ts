@@ -104,7 +104,7 @@ test.describe('Reverse Video', () => {
     expect(new Set(workspaces)).toEqual(new Set(['ws-1/scope-ws-1', 'ws-2/scope-ws-2']));
   });
 
-  test('keeps the hub poster-only and returns from the watch page with a public example ID', async ({
+  test('honors reduced motion and returns from the watch page with a public example ID', async ({
     page,
   }) => {
     const media: string[] = [];
@@ -149,3 +149,68 @@ test.describe('Reverse Video', () => {
     await expect(page.getByLabel('Creative direction')).not.toHaveValue('');
   });
 });
+
+for (const phone of [false, true]) {
+  test.describe('Reverse Video inline autoplay ' + (phone ? 'on touch' : 'on desktop'), () => {
+    test.skip(process.env.OPENGEN_EDITION !== 'ee', 'Requires hosted comparison media');
+    test.use({
+      viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+      isMobile: phone,
+      hasTouch: phone,
+      reducedMotion: 'no-preference',
+    });
+    test('starts visible loops after load and advances both tracks together', async ({ page }) => {
+      // Keep this test local. No CDN or provider requests are needed to play the staged loops.
+      await page.route('https://media.opengen.dev/**', (r) => r.abort());
+      const rows = page.locator('[data-reel-row]');
+      await page.goto('/skills');
+      const positions = () => rows.evaluateAll((nodes) => nodes.map((node) => node.scrollLeft));
+      await expect(rows).toHaveCount(2);
+      await expect
+        .poll(async () => Math.min(...(await positions())), { timeout: 10000 })
+        .toBeGreaterThan(3);
+      const [top, bottom] = await positions();
+      expect(top).toEqual(bottom);
+      const playing = () =>
+        rows.evaluateAll((nodes) => {
+          let visible = 0;
+          for (const node of nodes) {
+            const row = node.getBoundingClientRect();
+            for (const tile of node.querySelectorAll('[data-comparison-preview]')) {
+              const rect = tile.getBoundingClientRect();
+              const inView =
+                Math.min(rect.right, row.right) - Math.max(rect.left, row.left) > 5 &&
+                rect.top < innerHeight &&
+                rect.bottom > 0;
+              const video = tile.querySelector('video');
+              if (!inView) continue;
+              if (
+                !video ||
+                !video.muted ||
+                !video.playsInline ||
+                video.paused ||
+                video.currentTime <= 0
+              )
+                return false;
+              visible++;
+            }
+          }
+          return visible >= 2;
+        });
+      await expect.poll(playing, { timeout: 10000 }).toBe(true);
+      const timing = await page.evaluate(() => {
+        const doc = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming;
+        return performance
+          .getEntriesByType('resource')
+          .filter((e) => e.name.endsWith('.mp4'))
+          .map((e) => e.startTime >= doc.loadEventEnd);
+      });
+      expect(timing.length).toBeGreaterThan(0);
+      expect(timing.every(Boolean)).toBe(true);
+      await page.locator('#faq').evaluate((el) => el.scrollIntoView({ behavior: 'instant' }));
+      await expect(rows.locator('video')).toHaveCount(0);
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+      await expect.poll(playing, { timeout: 10000 }).toBe(true);
+    });
+  });
+}

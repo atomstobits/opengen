@@ -1,6 +1,7 @@
 'use client';
 
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { ComparisonPreview, usePreviewMotion } from './comparison-preview';
 import { Icon } from '../ui';
 import type { SkillShowcaseExample as Example } from '../edition-contract';
 import {
@@ -19,6 +20,7 @@ const Pair = lazy(() =>
 );
 
 export function SkillGallery({ examples }: { examples: readonly Example[] }) {
+  const { ready: loaded, autoplay } = usePreviewMotion();
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
   const [active, setActive] = useState<string | null>(null);
@@ -115,6 +117,7 @@ export function SkillGallery({ examples }: { examples: readonly Example[] }) {
                   />
                   <b>OpenGen {modeLabel(ex).toLowerCase()}</b>
                 </span>
+                {loaded && autoplay && !active && <ComparisonPreview example={ex} />}
                 <i>
                   <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
                     <path

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { galleryPath, watchPath, composerPath, sourceMetric, lengthLabel } from './example-paths';
+import { ComparisonPreview, usePreviewMotion } from './comparison-preview';
 import { ModelIcon } from '../brand-icons';
 import type { SkillShowcaseExample } from '../edition-contract';
 import { sortByPublishedAtDesc } from './skill-examples-sort';
@@ -308,7 +309,7 @@ function buildTwoReelRows(ordered: readonly SkillShowcaseExample[]): [ReelItem[]
 
 // Preserve the existing two-row reel. Each public example has a crawlable page.
 // Decorative repeat tiles stay out of the tab order and load only as they approach.
-function HubTile({
+function ComparisonMasonryTile({
   item,
   onOpenDetail,
   onUseBrief,
@@ -317,7 +318,7 @@ function HubTile({
 }: {
   item: ReelItem;
   onOpenDetail: (example: SkillShowcaseExample) => void;
-  onUseBrief: (example: SkillShowcaseExample) => void;
+  onUseBrief?: (example: SkillShowcaseExample) => void;
   immediate: boolean;
   allowMotion: boolean;
 }) {
@@ -326,10 +327,7 @@ function HubTile({
   const metric = sourceMetric(ex);
   const el = useRef<HTMLElement>(null);
   const [near, setNear] = useState(immediate);
-  const [hover, setHover] = useState(false);
-  const [preview, setPreview] = useState(false);
-  const source = useRef<HTMLVideoElement>(null),
-    result = useRef<HTMLVideoElement>(null);
+  const tag = ex.source.platform === 'direct' ? null : platformLabel(ex.source.platform);
   useEffect(() => {
     const tile = el.current;
     if (!tile || near) return;
@@ -349,33 +347,6 @@ function HubTile({
     observer.observe(tile);
     return () => observer.disconnect();
   }, [near]);
-  useEffect(() => {
-    if (!allowMotion || !hover) {
-      setPreview(false);
-      return;
-    }
-    const timer = window.setTimeout(() => setPreview(true), 240);
-    return () => window.clearTimeout(timer);
-  }, [allowMotion, hover]);
-  useEffect(() => {
-    if (!preview || !source.current || !result.current) return;
-    const pair = attachSyncedVideoPair(source.current, result.current, {
-      waitForBothReady: true,
-      fallbackDuration: sharedExampleDuration(ex),
-      onTimeChange: () => {},
-      onPlayingChange: () => {},
-      onDurationChange: () => {},
-    });
-    pair.start();
-    const stop = () => {
-      if (document.hidden) setHover(false);
-    };
-    document.addEventListener('visibilitychange', stop);
-    return () => {
-      document.removeEventListener('visibilitychange', stop);
-      pair.dispose();
-    };
-  }, [preview, ex]);
   return (
     <article
       className={styles.masonryCard}
@@ -383,22 +354,22 @@ function HubTile({
       id={isClone ? undefined : 'example-' + ex.id}
       ref={el}
       aria-hidden={isClone ? 'true' : undefined}
-      onPointerMove={(ev) => {
-        if (ev.pointerType === 'mouse' && !hover) setHover(true);
-      }}
-      onPointerLeave={() => setHover(false)}
     >
-      <div className={styles.masonryTile}>
+      <div className={styles.masonryTile} data-duration-seconds={sharedExampleDuration(ex)}>
         <button
           type="button"
           className={styles.tileCoverBtn}
           tabIndex={isClone ? -1 : 0}
           aria-haspopup="dialog"
-          aria-label={'Play original and ' + ex.title + (metric ? ' · ' + metric.description : '')}
-          onClick={() => {
-            setHover(false);
-            onOpenDetail(ex);
-          }}
+          aria-label={
+            onUseBrief
+              ? 'Play original and ' + ex.title + (metric ? ' · ' + metric.description : '')
+              : 'Inspect side-by-side comparison · Original' +
+                (tag ? ' ' + tag : '') +
+                ' · ' +
+                ex.title
+          }
+          onClick={() => onOpenDetail(ex)}
         >
           <div className={styles.tileSplitGrid} data-aspect={aspect}>
             {(['source', 'result'] as const).map((kind) => {
@@ -416,27 +387,12 @@ function HubTile({
                       className={styles.tilePoster}
                     />
                   )}
-                  {preview && (
-                    <video
-                      muted
-                      playsInline
-                      preload="none"
-                      aria-hidden="true"
-                      className={styles.tileVideo}
-                      ref={original ? source : result}
-                      src={original ? ex.media.originalVideoUrl : ex.media.replicaVideoUrl}
-                      poster={poster}
-                      onPlaying={(event) => {
-                        event.currentTarget.dataset.playing = 'true';
-                      }}
-                    />
-                  )}
                   {original ? (
                     <span className={styles.tileHalfPill} data-platform={ex.source.platform}>
-                      <span className={styles.tileHalfOrigPrefix}>Original · </span>
-                      <span className={styles.tileHalfPlatform}>
-                        {platformLabel(ex.source.platform)}
+                      <span className={tag ? styles.tileHalfOrigPrefix : undefined}>
+                        Original{tag ? ' · ' : ''}
                       </span>
+                      {tag && <span className={styles.tileHalfPlatform}>{tag}</span>}
                       <OriginalCount example={ex} />
                     </span>
                   ) : (
@@ -448,143 +404,49 @@ function HubTile({
               );
             })}
           </div>
+          {allowMotion && <ComparisonPreview example={ex} />}
           <ExpandCornersSvg />
         </button>
         <div className={styles.tileOverlay}>
-          <div className={styles.tileIdentity}>
-            <a
-              className={styles.tileTitle}
-              href={watchPath(ex.id)}
-              tabIndex={isClone ? -1 : 0}
-              title={ex.title}
-            >
-              {ex.title}
-            </a>
-            <div className={styles.hubFacts}>
-              <span>
-                {lengthLabel(ex)} · {ex.workflow.shotCount} shots
-              </span>
-            </div>
-          </div>
-          <a
-            className={styles.hubUse}
-            href={composerPath(ex.id)}
-            tabIndex={isClone ? -1 : 0}
-            aria-label={'Use ' + ex.title}
-            onClick={(ev) => {
-              if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
-              ev.preventDefault();
-              setHover(false);
-              onUseBrief(ex);
-            }}
-          >
-            Use <span aria-hidden="true">→</span>
-          </a>
-        </div>
-      </div>
-    </article>
-  );
-}
-
-function ComparisonMasonryTile({
-  item,
-  onOpenDetail,
-}: {
-  item: ReelItem;
-  onOpenDetail: (example: SkillShowcaseExample) => void;
-}) {
-  const { example, isClone } = item;
-  const displayAspect = normalizeDisplayAspect(example.source.aspectRatio);
-  const platformTag =
-    example.source.platform === 'direct' ? null : platformLabel(example.source.platform);
-
-  return (
-    <article
-      className={styles.masonryCard}
-      data-aspect={displayAspect}
-      aria-hidden={isClone ? 'true' : undefined}
-    >
-      <div
-        className={styles.masonryTile}
-        data-pair-tile="true"
-        data-duration-seconds={sharedExampleDuration(example)}
-      >
-        <button
-          type="button"
-          className={styles.tileCoverBtn}
-          tabIndex={isClone ? -1 : 0}
-          aria-haspopup="dialog"
-          aria-label={`Inspect side-by-side comparison · ${platformTag ? `Original ${platformTag}` : 'Original'} · ${example.title}`}
-          onClick={() => onOpenDetail(example)}
-        >
-          <div className={styles.tileSplitGrid} data-aspect={displayAspect}>
-            <div className={styles.tileHalf}>
-              <img
-                src={example.media.originalPosterUrl}
-                alt=""
-                loading="eager"
-                decoding="async"
-                className={styles.tilePoster}
-              />
-              <video
-                src={example.media.originalVideoUrl}
-                poster={example.media.originalPosterUrl}
-                className={styles.tileVideo}
-                muted
-                playsInline
-                preload="none"
-                aria-hidden="true"
-                onPlaying={(event) => {
-                  event.currentTarget.dataset.playing = 'true';
+          {onUseBrief ? (
+            <>
+              <div className={styles.tileIdentity}>
+                <a
+                  className={styles.tileTitle}
+                  href={watchPath(ex.id)}
+                  tabIndex={isClone ? -1 : 0}
+                  title={ex.title}
+                >
+                  {ex.title}
+                </a>
+                <div className={styles.hubFacts}>
+                  <span>
+                    {lengthLabel(ex)} · {ex.workflow.shotCount} shots
+                  </span>
+                </div>
+              </div>
+              <a
+                className={styles.hubUse}
+                href={composerPath(ex.id)}
+                tabIndex={isClone ? -1 : 0}
+                aria-label={'Use ' + ex.title}
+                onClick={(ev) => {
+                  if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+                  ev.preventDefault();
+                  onUseBrief(ex);
                 }}
-              />
-              <span className={styles.tileHalfPill} data-platform={example.source.platform}>
-                <span className={platformTag ? styles.tileHalfOrigPrefix : undefined}>
-                  Original{platformTag ? ' · ' : ''}
-                </span>
-                {platformTag ? (
-                  <span className={styles.tileHalfPlatform}>{platformTag}</span>
-                ) : null}
-                <OriginalCount example={example} />
+              >
+                Use <span aria-hidden="true">→</span>
+              </a>
+            </>
+          ) : (
+            <div className={styles.tileIdentity}>
+              <strong className={styles.tileTitle}>{ex.title}</strong>
+              <span className={styles.tileMeta}>
+                {formatHandle(ex.source.authorHandle)} · {lengthLabel(ex)} · {aspect}
               </span>
             </div>
-
-            <div className={styles.tileHalf}>
-              <img
-                src={example.media.replicaPosterUrl}
-                alt=""
-                loading="eager"
-                decoding="async"
-                className={styles.tilePoster}
-              />
-              <video
-                src={example.media.replicaVideoUrl}
-                poster={example.media.replicaPosterUrl}
-                className={styles.tileVideo}
-                muted
-                playsInline
-                preload="none"
-                aria-hidden="true"
-                onPlaying={(event) => {
-                  event.currentTarget.dataset.playing = 'true';
-                }}
-              />
-              <span className={styles.tileHalfPillAccent} data-mode={example.mode}>
-                OpenGen
-              </span>
-            </div>
-          </div>
-
-          <ExpandCornersSvg />
-        </button>
-
-        <div className={styles.tileOverlay}>
-          <div className={styles.tileIdentity}>
-            <strong className={styles.tileTitle}>{example.title}</strong>
-            <span className={styles.tileMeta}>
-              {formatHandle(example.source.authorHandle)} · {lengthLabel(example)} · {displayAspect}
-            </span>
-          </div>
+          )}
         </div>
       </div>
     </article>
@@ -660,6 +522,7 @@ export function ComparisonDetailDialog({
 
     const controller = attachSyncedVideoPair(lv, rv, {
       fallbackDuration,
+      waitForBothReady: true,
       onPlayingChange: setIsPlaying,
       onTimeChange: setCurrentTime,
       onDurationChange: setDuration,
@@ -1109,7 +972,7 @@ export function ReverseVideoExamples({
   const interactionPausedRef = useRef(false);
   const resumeTimerRef = useRef<number | null>(null);
 
-  const [autoplay, setAutoplay] = useState(false);
+  const { autoplay, setAutoplay, ready } = usePreviewMotion();
   const [inViewport, setInViewport] = useState(false);
   const [openExampleId, setOpenExampleId] = useState<string | null>(null);
 
@@ -1141,17 +1004,6 @@ export function ReverseVideoExamples({
   const suspended = Boolean(openExample);
   const hasExamples = ordered.length > 0;
 
-  // Respect prefers-reduced-motion and Save-Data just like SeriesExamples.
-  useEffect(() => {
-    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const connection = (navigator as Navigator & { connection?: { saveData?: boolean } })
-      .connection;
-    const sync = () => setAutoplay(!motion.matches && !connection?.saveData);
-    sync();
-    motion.addEventListener('change', sync);
-    return () => motion.removeEventListener('change', sync);
-  }, []);
-
   // Gate both video playback and horizontal auto-scroll on whether the showcase is in the viewport.
   useEffect(() => {
     const container = reelContainerRef.current;
@@ -1174,130 +1026,27 @@ export function ReverseVideoExamples({
     return () => observer.disconnect();
   }, [hasExamples]);
 
-  // Auto-play visible tile video pairs muted in sync across both rows via a viewport-rooted
-  // IntersectionObserver (clipping against both the browser viewport and each horizontal row).
-  useEffect(() => {
-    const container = reelContainerRef.current;
-    if (
-      hub ||
-      !container ||
-      suspended ||
-      !autoplay ||
-      !inViewport ||
-      !('IntersectionObserver' in window)
-    )
-      return;
-    const tiles = Array.from(container.querySelectorAll<HTMLElement>('[data-pair-tile="true"]'));
-    if (!tiles.length) return;
-
-    const visibleTiles = new Set<HTMLElement>();
-    const controllers = new Map<HTMLElement, SyncedVideoPairController>();
-    let disposed = false;
-
-    const getController = (tile: HTMLElement): SyncedVideoPairController | null => {
-      const existing = controllers.get(tile);
-      if (existing) return existing;
-      const videos = Array.from(tile.querySelectorAll<HTMLVideoElement>('video'));
-      const left = videos[0];
-      const right = videos[1];
-      if (!left || !right) return null;
-      left.muted = true;
-      right.muted = true;
-      const fallbackDuration = Number(tile.dataset.durationSeconds) || 0;
-      const controller = attachSyncedVideoPair(left, right, {
-        fallbackDuration,
-        waitForBothReady: true,
-        onPlayingChange: () => {},
-        onTimeChange: () => {},
-        onDurationChange: () => {},
-      });
-      controllers.set(tile, controller);
-      return controller;
-    };
-
-    const syncTile = (tile: HTMLElement) => {
-      const videos = Array.from(tile.querySelectorAll<HTMLVideoElement>('video'));
-      if (!visibleTiles.has(tile) || document.hidden || !autoplay) {
-        controllers.get(tile)?.pause();
-        for (const video of videos) video.pause();
-        return;
-      }
-      const controller = getController(tile);
-      if (controller) {
-        for (const video of videos) video.muted = true;
-        controller.start();
-        return;
-      }
-      for (const video of videos) {
-        video.muted = true;
-        if (video.paused) {
-          void video.play().catch(() => {
-            /* Poster remains visible if browser blocks autoplay. */
-          });
-        }
-      }
-    };
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (disposed) return;
-        for (const entry of entries) {
-          const tile = entry.target as HTMLElement;
-          if (entry.isIntersecting && entry.intersectionRatio >= 0.15) visibleTiles.add(tile);
-          else visibleTiles.delete(tile);
-          syncTile(tile);
-        }
-      },
-      { threshold: 0.15 },
-    );
-
-    for (const tile of tiles) observer.observe(tile);
-    const onVisibility = () => {
-      if (disposed) return;
-      visibleTiles.forEach(syncTile);
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-
-    return () => {
-      disposed = true;
-      observer.disconnect();
-      document.removeEventListener('visibilitychange', onVisibility);
-      for (const controller of controllers.values()) {
-        controller.dispose();
-      }
-      controllers.clear();
-      for (const tile of tiles) {
-        tile.querySelectorAll('video').forEach((video) => video.pause());
-      }
-    };
-  }, [hub, autoplay, suspended, inViewport, row0Items, row1Items]);
-
   // Smooth continuous two-row horizontal auto-scroll with seamless infinite wrapping (paused offscreen).
   useEffect(() => {
     const rows: Array<{
       scroller: HTMLDivElement | null;
       track: HTMLDivElement | null;
       halfCount: number;
-      speedPxPerSec: number;
-      carryPx: number;
     }> = [
       {
         scroller: row0ScrollerRef.current,
         track: row0TrackRef.current,
         halfCount: Math.floor(row0Items.length / 2),
-        speedPxPerSec: 24,
-        carryPx: 0,
       },
       {
         scroller: row1ScrollerRef.current,
         track: row1TrackRef.current,
         halfCount: Math.floor(row1Items.length / 2),
-        speedPxPerSec: 18,
-        carryPx: 0,
       },
     ];
     if (
       !autoplay ||
+      !ready ||
       suspended ||
       !inViewport ||
       row0Items.length === 0 ||
@@ -1308,6 +1057,9 @@ export function ReverseVideoExamples({
 
     let rafId = 0;
     let lastTs = 0;
+    // Both tracks advance by the same whole pixels, even after fractional frames.
+    const pixelsPerSecond = 20;
+    let carryPx = 0;
 
     const tick = (ts: number) => {
       if (lastTs === 0) lastTs = ts;
@@ -1315,26 +1067,21 @@ export function ReverseVideoExamples({
       lastTs = ts;
 
       if (!interactionPausedRef.current && !document.hidden) {
-        for (const row of rows) {
-          if (!row.scroller || !row.track) continue;
-          const firstChild = row.track.children[0] as HTMLElement | undefined;
-          const mirrorStart = row.track.children[row.halfCount] as HTMLElement | undefined;
-          const measuredWrap =
-            firstChild && mirrorStart ? mirrorStart.offsetLeft - firstChild.offsetLeft : 0;
-          const wrapWidth = measuredWrap > 0 ? measuredWrap : row.track.scrollWidth / 2;
-          if (wrapWidth > row.scroller.clientWidth) {
-            row.carryPx += row.speedPxPerSec * dt;
-            if (row.carryPx >= 1) {
-              const step = Math.floor(row.carryPx);
-              row.carryPx -= step;
-              let next = row.scroller.scrollLeft + step;
-              if (next >= wrapWidth) {
-                next -= wrapWidth;
-              }
-              row.scroller.scrollLeft = next;
+        carryPx += pixelsPerSecond * dt;
+        const step = Math.floor(carryPx);
+        carryPx -= step;
+        if (step > 0)
+          for (const row of rows) {
+            if (!row.scroller || !row.track) continue;
+            const firstChild = row.track.children[0] as HTMLElement | undefined;
+            const mirrorStart = row.track.children[row.halfCount] as HTMLElement | undefined;
+            const measuredWrap =
+              firstChild && mirrorStart ? mirrorStart.offsetLeft - firstChild.offsetLeft : 0;
+            const wrapWidth = measuredWrap > 0 ? measuredWrap : row.track.scrollWidth / 2;
+            if (wrapWidth > row.scroller.clientWidth) {
+              row.scroller.scrollLeft = (row.scroller.scrollLeft + step) % wrapWidth;
             }
           }
-        }
       }
 
       rafId = window.requestAnimationFrame(tick);
@@ -1349,7 +1096,7 @@ export function ReverseVideoExamples({
         interactionPausedRef.current = false;
       }
     };
-  }, [autoplay, suspended, inViewport, row0Items, row1Items]);
+  }, [autoplay, ready, suspended, inViewport, row0Items, row1Items]);
 
   const pauseAutoScrollTemporarily = useCallback((resumeAfterMs?: number) => {
     interactionPausedRef.current = true;
@@ -1385,19 +1132,16 @@ export function ReverseVideoExamples({
 
   if (ordered.length === 0) return null;
 
-  const renderTile = (item: ReelItem, i: number) =>
-    hub ? (
-      <HubTile
-        key={item.key}
-        item={item}
-        onUseBrief={onUseBrief}
-        onOpenDetail={openDetail}
-        immediate={i === 0}
-        allowMotion={autoplay && inViewport && !suspended}
-      />
-    ) : (
-      <ComparisonMasonryTile key={item.key} item={item} onOpenDetail={openDetail} />
-    );
+  const renderTile = (item: ReelItem, i: number) => (
+    <ComparisonMasonryTile
+      key={item.key}
+      item={item}
+      onUseBrief={hub ? onUseBrief : undefined}
+      onOpenDetail={openDetail}
+      immediate={i === 0}
+      allowMotion={ready && autoplay && inViewport && !suspended}
+    />
+  );
   const latestDate = formatPublishedDate(ordered[0]!.publishedAt);
 
   return (

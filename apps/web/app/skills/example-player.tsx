@@ -2,10 +2,15 @@
 import { useEffect, useState, useRef } from 'react';
 import type { SkillShowcaseExample as Example } from '../edition-contract';
 import { attachSyncedVideoPair, type SyncedVideoPairController } from './synced-video-pair';
+import { usePreviewMotion, useVisible } from './comparison-preview';
 import { platform, modeLabel } from './example-paths';
 import g from './skill-rail.module.css';
 
 export function ExamplePlayer({ example: e }: { example: Example }) {
+  const frame = useRef<HTMLDivElement>(null);
+  const visible = useVisible(frame);
+  const { ready: loaded, autoplay } = usePreviewMotion();
+  const manual = useRef(false);
   const a = useRef<HTMLVideoElement>(null),
     b = useRef<HTMLVideoElement>(null);
   const pair = useRef<SyncedVideoPairController | null>(null);
@@ -19,6 +24,7 @@ export function ExamplePlayer({ example: e }: { example: Example }) {
   const [ready, setReady] = useState(false);
   useEffect(() => {
     const control = attachSyncedVideoPair(a.current!, b.current!, {
+      waitForBothReady: true,
       fallbackDuration: Math.max(e.source.durationSeconds, e.media.replicaDurationSeconds ?? 0),
       onPlayingChange: setPlaying,
       onTimeChange: setTime,
@@ -26,6 +32,7 @@ export function ExamplePlayer({ example: e }: { example: Example }) {
       onPlaybackError: setError,
     });
     pair.current = control;
+    manual.current = false;
     setReady(true);
     const pause = () => {
       if (document.hidden) control.pause();
@@ -37,9 +44,13 @@ export function ExamplePlayer({ example: e }: { example: Example }) {
       document.removeEventListener('visibilitychange', pause);
     };
   }, [e]);
+  useEffect(() => {
+    if (!visible || !loaded || !autoplay) pair.current?.pause();
+    else if (!manual.current) pair.current?.start();
+  }, [e, visible, loaded, autoplay]);
   return (
     <section aria-label="Video comparison" className={g.cinema}>
-      <div className={g.frame} data-tall={e.source.aspectRatio === '9:16'}>
+      <div ref={frame} className={g.frame} data-tall={e.source.aspectRatio === '9:16'}>
         <figure>
           <video
             playsInline
@@ -68,7 +79,13 @@ export function ExamplePlayer({ example: e }: { example: Example }) {
         </figure>
       </div>
       <div className={g.transport}>
-        <button disabled={!ready} onClick={() => pair.current?.toggle()}>
+        <button
+          disabled={!ready}
+          onClick={() => {
+            manual.current = true;
+            pair.current?.toggle();
+          }}
+        >
           {playing ? 'Pause both' : 'Play both'}
         </button>
         <input

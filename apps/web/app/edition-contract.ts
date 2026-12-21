@@ -187,6 +187,8 @@ export interface SkillShowcaseExample {
     readonly durationSeconds: number;
   };
   readonly media: {
+    /** Optional silent, synchronized side-by-side clip for inline autoplay only. */
+    readonly comparisonPreviewUrl?: string;
     readonly originalVideoUrl: string;
     readonly originalPosterUrl: string;
     readonly replicaVideoUrl: string;
