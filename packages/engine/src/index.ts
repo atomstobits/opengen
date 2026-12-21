@@ -437,6 +437,7 @@ export interface EnginePromotionHooks {
       input: GenerateInput;
       plan: GenerationPlan;
       executableRouteIds: readonly string[];
+      deprioritizedRouteIds?: readonly string[];
       workspaceId?: string;
     },
   ): Promise<GenerationPlan>;
@@ -453,6 +454,7 @@ export interface EnginePromotionHooks {
       input: GenerateInput;
       plan: GenerationPlan;
       executableRouteIds: readonly string[];
+      deprioritizedRouteIds?: readonly string[];
       hasFeeAdmission: boolean;
     },
   ): Promise<{
@@ -484,10 +486,18 @@ export interface EngineCommercialHooks {
   hasActiveBillingHold: (db: Pick<PoolClient, 'query'>, workspaceId: string) => Promise<boolean>;
   applyPlanFee?: (
     input: GenerateInput,
-    options: { executableRouteIds?: string[]; metrics?: RouteMetrics[] },
+    options: {
+      executableRouteIds?: string[];
+      deprioritizedRouteIds?: ReadonlySet<string> | readonly string[];
+      metrics?: RouteMetrics[];
+    },
     plan: (
       input: GenerateInput,
-      options?: { executableRouteIds?: string[]; metrics?: RouteMetrics[] },
+      options?: {
+        executableRouteIds?: string[];
+        deprioritizedRouteIds?: ReadonlySet<string> | readonly string[];
+        metrics?: RouteMetrics[];
+      },
     ) => GenerationPlan,
   ) => { plan: GenerationPlan; snapshot: EngineFeeAdmissionSnapshot | null };
   feePolicy?: EngineFeePolicyHook;
@@ -539,10 +549,23 @@ export interface EngineOptions {
     input: GenerateInput,
     options: {
       executableRouteIds: string[];
+      deprioritizedRouteIds?: ReadonlySet<string> | readonly string[];
       metrics?: RouteMetrics[];
       inputMedia?: InputMediaHints;
     },
   ) => GenerationPlan;
+  /** Durable cooldown windows for managed routes/supplies after pre-acceptance quota/429/503 rejections. */
+  managedCooldown?: {
+    enabled?: boolean;
+    quotaBaseMs?: number;
+    quotaMaxMs?: number;
+    rateLimitBaseMs?: number;
+    rateLimitMaxMs?: number;
+  };
+  /** Static operator-configured managed route IDs to deprioritize (falls back if all executable routes are deprioritized). */
+  deprioritizedRouteIds?: readonly string[];
+  /** Static operator-configured managed deployment IDs to deprioritize (never blocks BYOK or explicit routeId pins). */
+  deprioritizedDeploymentIds?: readonly string[];
   pollIntervalMs?: number;
   leaseMs?: number;
   /** Grace window before a succeeded, delivered job waiting on deferred billing settles at listed price. Defaults to 10 minutes. */
@@ -633,6 +656,25 @@ function parseOptionalIntEnv(
   return parsed;
 }
 
+function parseOptionalCsvEnv(
+  env: Readonly<Record<string, string | undefined>>,
+  name: string,
+): string[] {
+  const raw = env[name];
+  if (!raw) return [];
+  return raw
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+}
+
+const DEFAULT_QUOTA_COOLDOWN_BASE_MS = 15 * 60_000;
+const DEFAULT_QUOTA_COOLDOWN_MAX_MS = 60 * 60_000;
+const DEFAULT_RATE_LIMIT_COOLDOWN_BASE_MS = 60_000;
+const DEFAULT_RATE_LIMIT_COOLDOWN_MAX_MS = 5 * 60_000;
+const IMPLICIT_HEADROOM_MAX_DELTA_MICROS = 50_000;
+const IMPLICIT_HEADROOM_MAX_RATIO = 1.25;
+
 type StoredProviderAssetEntry = string | { id: string; attempt: number };
 
 interface NormalizedProviderAssetEntry {
@@ -687,19 +729,21 @@ interface JobRow {
 
 const KLING45_DRAFT_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
+const QUOTA_COOLDOWN_PROVIDER_CODES = new Set(['insufficient_quota', 'INSUFFICIENT_QUOTA']);
+
 const AUTOMATIC_FAILOVER_PROVIDER_CODES = new Set([
   'provider_rate_limited',
   'rate_limit_exceeded',
   'RATE_LIMIT_EXCEEDED',
   'insufficient_quota',
   'INSUFFICIENT_QUOTA',
+  'provider_overloaded',
+  'service_unavailable',
+  'SERVICE_UNAVAILABLE',
 ]);
 
 const ALTERNATIVE_ROUTE_HINT_PROVIDER_CODES = new Set([
   ...AUTOMATIC_FAILOVER_PROVIDER_CODES,
-  'provider_overloaded',
-  'service_unavailable',
-  'SERVICE_UNAVAILABLE',
   'authentication_error',
   'AUTHENTICATION_ERROR',
   'invalid_api_key',
@@ -1048,6 +1092,16 @@ export class Engine {
   private readonly commercialHooks?: EngineCommercialHooks;
   private readonly migrationProvider?: EngineMigrationProvider;
   private hasFeeColumns: boolean | null = null;
+  private hasManagedCooldownTable: boolean | null = null;
+  private readonly managedCooldownConfig: {
+    enabled: boolean;
+    quotaBaseMs: number;
+    quotaMaxMs: number;
+    rateLimitBaseMs: number;
+    rateLimitMaxMs: number;
+  };
+  private readonly staticDeprioritizedRouteIds: ReadonlySet<string>;
+  private readonly staticDeprioritizedDeploymentIds: ReadonlySet<string>;
   private readonly pollIntervalMs: number | null;
   private readonly leaseMs: number;
   private readonly deferredBillingFallbackMs: number;
@@ -1308,6 +1362,45 @@ export class Engine {
           'Invalid dispatch capacity configuration.',
           503,
         );
+    const cooldownInput = options.managedCooldown ?? {};
+    const quotaBaseMs = cooldownInput.quotaBaseMs ?? DEFAULT_QUOTA_COOLDOWN_BASE_MS;
+    const quotaMaxMs = cooldownInput.quotaMaxMs ?? DEFAULT_QUOTA_COOLDOWN_MAX_MS;
+    const rateLimitBaseMs = cooldownInput.rateLimitBaseMs ?? DEFAULT_RATE_LIMIT_COOLDOWN_BASE_MS;
+    const rateLimitMaxMs = cooldownInput.rateLimitMaxMs ?? DEFAULT_RATE_LIMIT_COOLDOWN_MAX_MS;
+    if (
+      !Number.isSafeInteger(quotaBaseMs) ||
+      quotaBaseMs < 1 ||
+      !Number.isSafeInteger(quotaMaxMs) ||
+      quotaMaxMs < quotaBaseMs ||
+      !Number.isSafeInteger(rateLimitBaseMs) ||
+      rateLimitBaseMs < 1 ||
+      !Number.isSafeInteger(rateLimitMaxMs) ||
+      rateLimitMaxMs < rateLimitBaseMs
+    )
+      throw new EngineError(
+        'invalid_cooldown_options',
+        'Managed cooldown windows must be positive integer milliseconds with base <= max.',
+        503,
+      );
+    this.managedCooldownConfig = {
+      enabled: cooldownInput.enabled ?? true,
+      quotaBaseMs,
+      quotaMaxMs,
+      rateLimitBaseMs,
+      rateLimitMaxMs,
+    };
+    const configuredDeprioritizedRoutes =
+      options.deprioritizedRouteIds ??
+      parseOptionalCsvEnv(this.providerEnv, 'OPENGEN_DEPRIORITIZED_ROUTES');
+    this.staticDeprioritizedRouteIds = new Set(
+      configuredDeprioritizedRoutes.map(
+        (id) => resolveCatalogRoute(this.catalog, id)?.route.id ?? id,
+      ),
+    );
+    this.staticDeprioritizedDeploymentIds = new Set(
+      options.deprioritizedDeploymentIds ??
+        parseOptionalCsvEnv(this.providerEnv, 'OPENGEN_DEPRIORITIZED_DEPLOYMENTS'),
+    );
   }
 
   private buildTerminalFailureObservation(
@@ -1396,7 +1489,150 @@ export class Engine {
         ]);
       }
       this.hasFeeColumns = await this.detectFeeColumns(client);
+      this.hasManagedCooldownTable = await this.detectManagedCooldownTable(client);
     });
+  }
+
+  private async detectManagedCooldownTable(queryable: Pick<PoolClient, 'query'>): Promise<boolean> {
+    const { rows } = await queryable.query<{ exists: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1
+           FROM information_schema.tables
+          WHERE table_schema = current_schema()
+            AND table_name = 'mr_managed_route_cooldowns'
+       ) AS exists`,
+    );
+    return Boolean(rows[0]?.exists);
+  }
+
+  private async supportsManagedCooldownTable(
+    queryable: Pick<PoolClient, 'query'> = this.pool,
+  ): Promise<boolean> {
+    if (this.hasManagedCooldownTable !== null) return this.hasManagedCooldownTable;
+    this.hasManagedCooldownTable = await this.detectManagedCooldownTable(queryable);
+    return this.hasManagedCooldownTable;
+  }
+
+  private managedSupplyIdFor(route: Route, deployment: Deployment, workspaceId = ''): string {
+    return (
+      this.execution.supplyId?.({ workspaceId, route, deployment, billing: 'managed' }) ??
+      `operator:${deployment.credentialEnv ?? deployment.providerId}`
+    );
+  }
+
+  private async recordManagedCooldown(row: JobRow, providerCode: string): Promise<void> {
+    if (
+      !this.managedCooldownConfig.enabled ||
+      row.input.billing === 'byok' ||
+      !AUTOMATIC_FAILOVER_PROVIDER_CODES.has(providerCode)
+    )
+      return;
+    try {
+      if (!(await this.supportsManagedCooldownTable(this.pool))) return;
+      const isQuota = QUOTA_COOLDOWN_PROVIDER_CODES.has(providerCode);
+      const scopeKind = isQuota ? 'supply' : 'route';
+      const scopeKey = isQuota
+        ? `supply:${this.managedSupplyIdFor(row.route_snapshot, row.deployment_snapshot, row.workspace_id)}`
+        : `route:${row.route_snapshot.id}`;
+      const baseMs = isQuota
+        ? this.managedCooldownConfig.quotaBaseMs
+        : this.managedCooldownConfig.rateLimitBaseMs;
+      const maxMs = isQuota
+        ? this.managedCooldownConfig.quotaMaxMs
+        : this.managedCooldownConfig.rateLimitMaxMs;
+      const resetWindowMs = maxMs * 2;
+      await this.pool.query(
+        `INSERT INTO mr_managed_route_cooldowns (
+           scope_key, scope_kind, provider_code, consecutive_rejections,
+           cooldown_until, last_rejected_at, updated_at
+         )
+         VALUES (
+           $1, $2, $3, 1,
+           now() + ($4::double precision * interval '1 millisecond'),
+           now(), now()
+         )
+         ON CONFLICT (scope_key) DO UPDATE SET
+           scope_kind = EXCLUDED.scope_kind,
+           provider_code = EXCLUDED.provider_code,
+           consecutive_rejections = CASE
+             WHEN mr_managed_route_cooldowns.last_rejected_at < now() - ($6::double precision * interval '1 millisecond')
+               THEN 1
+             ELSE LEAST(mr_managed_route_cooldowns.consecutive_rejections + 1, 10)
+           END,
+           cooldown_until = now() + (
+             LEAST(
+               $5::double precision,
+               $4::double precision * POWER(
+                 2::double precision,
+                 CASE
+                   WHEN mr_managed_route_cooldowns.last_rejected_at < now() - ($6::double precision * interval '1 millisecond')
+                     THEN 0
+                   ELSE LEAST(mr_managed_route_cooldowns.consecutive_rejections, 9)
+                 END
+               )
+             ) * interval '1 millisecond'
+           ),
+           last_rejected_at = now(),
+           updated_at = now()`,
+        [scopeKey, scopeKind, providerCode, baseMs, maxMs, resetWindowMs],
+      );
+    } catch {
+      // Cooldown bookkeeping must never interrupt rejection handling or settlement.
+    }
+  }
+
+  private async clearManagedCooldown(
+    queryable: Pick<PoolClient, 'query'>,
+    row: JobRow,
+  ): Promise<void> {
+    if (!this.managedCooldownConfig.enabled || row.input.billing === 'byok') return;
+    if (!(await this.supportsManagedCooldownTable(queryable))) return;
+    const keys = [
+      `route:${row.route_snapshot.id}`,
+      `supply:${this.managedSupplyIdFor(row.route_snapshot, row.deployment_snapshot, row.workspace_id)}`,
+    ];
+    await queryable.query(
+      'DELETE FROM mr_managed_route_cooldowns WHERE scope_key = ANY($1::text[])',
+      [keys],
+    );
+  }
+
+  private async activeDeprioritizedManagedRouteIds(
+    queryable: Pick<PoolClient, 'query'> = this.pool,
+    workspaceId = '',
+  ): Promise<Set<string>> {
+    const out = new Set<string>(this.staticDeprioritizedRouteIds);
+    if (this.staticDeprioritizedDeploymentIds.size > 0) {
+      for (const route of this.catalog.routes) {
+        if (this.staticDeprioritizedDeploymentIds.has(route.deploymentId)) {
+          out.add(route.id);
+        }
+      }
+    }
+    if (!this.managedCooldownConfig.enabled) return out;
+    if (!(await this.supportsManagedCooldownTable(queryable))) return out;
+    const { rows } = await queryable.query<{ scope_key: string; scope_kind: string }>(
+      'SELECT scope_key, scope_kind FROM mr_managed_route_cooldowns WHERE cooldown_until > now()',
+    );
+    const activeSupplies = new Set<string>();
+    for (const row of rows) {
+      if (row.scope_kind === 'route' && row.scope_key.startsWith('route:')) {
+        out.add(row.scope_key.slice('route:'.length));
+      } else if (row.scope_kind === 'supply' && row.scope_key.startsWith('supply:')) {
+        activeSupplies.add(row.scope_key.slice('supply:'.length));
+      }
+    }
+    if (activeSupplies.size > 0) {
+      const deploymentsById = new Map(this.catalog.deployments.map((d) => [d.id, d]));
+      for (const route of this.catalog.routes) {
+        const deployment = deploymentsById.get(route.deploymentId);
+        if (!deployment) continue;
+        if (activeSupplies.has(this.managedSupplyIdFor(route, deployment, workspaceId))) {
+          out.add(route.id);
+        }
+      }
+    }
+    return out;
   }
 
   private async detectFeeColumns(queryable: Pick<PoolClient, 'query'>): Promise<boolean> {
@@ -3065,6 +3301,7 @@ export class Engine {
     input: GenerateInput,
     options: {
       executableRouteIds: string[];
+      deprioritizedRouteIds?: ReadonlySet<string> | readonly string[];
       metrics?: RouteMetrics[];
       scopeInput?: GenerateInput;
       inputMedia?: InputMediaHints;
@@ -3085,14 +3322,18 @@ export class Engine {
       request: GenerateInput,
       planOptions?: {
         executableRouteIds?: string[];
+        deprioritizedRouteIds?: ReadonlySet<string> | readonly string[];
         metrics?: RouteMetrics[];
         inputMedia?: InputMediaHints;
       },
     ) => {
       const inputMedia = planOptions?.inputMedia ?? options.inputMedia;
+      const deprioritizedRouteIds =
+        planOptions?.deprioritizedRouteIds ?? options.deprioritizedRouteIds;
       return this.planRequest(request, {
         ...planOptions,
         executableRouteIds: planOptions?.executableRouteIds ?? [],
+        ...(deprioritizedRouteIds ? { deprioritizedRouteIds } : {}),
         ...(inputMedia ? { inputMedia } : {}),
       });
     };
@@ -3131,6 +3372,7 @@ export class Engine {
     input: GenerateInput,
     options: {
       executableRouteIds?: string[];
+      deprioritizedRouteIds?: ReadonlySet<string> | readonly string[];
       metrics?: RouteMetrics[];
       scopeInput?: GenerateInput;
       inputMedia?: InputMediaHints;
@@ -3166,12 +3408,17 @@ export class Engine {
       const preflightInput = await placeholderForPreflight(parsed);
       const executableRouteIds =
         billingMode === 'byok' ? [] : this.getExecutableRouteIds(preflightInput);
+      const deprioritizedRouteIds =
+        billingMode === 'byok'
+          ? new Set<string>()
+          : await this.activeDeprioritizedManagedRouteIds(this.pool);
       const metrics =
         parsed.routing?.preference && parsed.routing.preference !== 'cost'
           ? await this.routeMetrics(parsed)
           : undefined;
       let plan = this.planGeneration(parsed, {
         executableRouteIds,
+        ...(deprioritizedRouteIds.size ? { deprioritizedRouteIds } : {}),
         ...(metrics ? { metrics } : {}),
         scopeInput: parsed,
       });
@@ -3181,6 +3428,9 @@ export class Engine {
           input: parsed,
           plan,
           executableRouteIds,
+          ...(deprioritizedRouteIds.size
+            ? { deprioritizedRouteIds: [...deprioritizedRouteIds] }
+            : {}),
         });
       }
       return buildPricingEstimate(plan, parsed);
@@ -3276,8 +3526,13 @@ export class Engine {
       resolvedEstimateDraftHints && Object.keys(resolvedEstimateDraftHints).length > 0
         ? resolvedEstimateDraftHints
         : undefined;
+    const deprioritizedRouteIds =
+      billingMode === 'byok'
+        ? new Set<string>()
+        : await this.activeDeprioritizedManagedRouteIds(this.pool, principal.workspaceId);
     let plan = this.planGeneration(effectiveInput, {
       executableRouteIds: estimateExecutableRouteIds,
+      ...(deprioritizedRouteIds.size ? { deprioritizedRouteIds } : {}),
       ...(metrics ? { metrics } : {}),
       scopeInput: effectiveInput,
       ...(estimateMediaHints ? { inputMedia: estimateMediaHints } : {}),
@@ -3304,6 +3559,9 @@ export class Engine {
         input: effectiveInput,
         plan,
         executableRouteIds: estimateExecutableRouteIds,
+        ...(deprioritizedRouteIds.size
+          ? { deprioritizedRouteIds: [...deprioritizedRouteIds] }
+          : {}),
         workspaceId: principal.workspaceId,
       });
     }
@@ -3805,8 +4063,13 @@ export class Engine {
       manifestMedia || (draftMedia && Object.keys(draftMedia).length > 0)
         ? { ...manifestMedia, ...draftMedia }
         : undefined;
+    const deprioritizedRouteIds =
+      input.billing === 'byok'
+        ? new Set<string>()
+        : await this.activeDeprioritizedManagedRouteIds(client, workspaceId);
     const { plan: basePlan, snapshot } = this.generationPlan(prepared, {
       executableRouteIds: admissionExecutableRouteIds,
+      ...(deprioritizedRouteIds.size ? { deprioritizedRouteIds } : {}),
       metrics,
       scopeInput: storedInput,
       ...(inputMedia ? { inputMedia } : {}),
@@ -3819,6 +4082,9 @@ export class Engine {
             input: prepared,
             plan: basePlan,
             executableRouteIds: admissionExecutableRouteIds,
+            ...(deprioritizedRouteIds.size
+              ? { deprioritizedRouteIds: [...deprioritizedRouteIds] }
+              : {}),
             hasFeeAdmission: false,
           })
         : { plan: basePlan };
@@ -3888,7 +4154,22 @@ export class Engine {
             plan.reservationMicros !== null
           ? micros(plan.reservationMicros)
           : effectiveCandidateCost(candidate);
-    const extraCandidates = explicitFallback
+    const availableMicros = Number(balance.rows[0].available_micros);
+    const isEligibleImplicitBackup = (value: (typeof plan.candidates)[number]) => {
+      if (value.routeId === candidate.routeId || !value.executable || value.reason !== null)
+        return false;
+      if (deprioritizedRouteIds.has(value.routeId)) return false;
+      // Promotion grants are only recorded for the selected primary route; never attach
+      // a discounted backup whose undiscounted list price could exceed reserved_micros.
+      if (
+        value.promotion &&
+        micros(value.promotion.effectiveCostMicros) < micros(value.promotion.listCostMicros)
+      )
+        return false;
+      return true;
+    };
+    let attachedImplicitHeadroomBackup = false;
+    let extraCandidates = explicitFallback
       ? plan.candidates
           .filter(
             (value) =>
@@ -3898,15 +4179,7 @@ export class Engine {
       : implicitFallbackEligible && primaryImplicitHoldCeiling !== null
         ? plan.candidates
             .filter((value) => {
-              if (value.routeId === candidate.routeId || !value.executable || value.reason !== null)
-                return false;
-              // Promotion grants are only recorded for the selected primary route; never attach
-              // a discounted backup whose undiscounted list price could exceed reserved_micros.
-              if (
-                value.promotion &&
-                micros(value.promotion.effectiveCostMicros) < micros(value.promotion.listCostMicros)
-              )
-                return false;
+              if (!isEligibleImplicitBackup(value)) return false;
               if (snapshot) {
                 const gross = value.billing?.customerEstimateMicros;
                 return (
@@ -3919,6 +4192,47 @@ export class Engine {
             })
             .slice(0, 3)
         : [];
+    // When no equal-or-cheaper healthy backup exists and the caller explicitly authorized
+    // headroom via request-level maxCostMicros (non-fee, non-promo, non-draft), attach at
+    // most ONE healthy bounded backup within min(maxCostMicros, +25%, +$0.05, balance, keyCap)
+    // so a verified pre-acceptance quota/429/503 rejection on the cheapest route fails over
+    // cleanly without ever exceeding caller-authorized budget or mutating the immutable hold.
+    if (
+      !explicitFallback &&
+      implicitFallbackEligible &&
+      extraCandidates.length === 0 &&
+      primaryImplicitHoldCeiling !== null &&
+      !snapshot &&
+      !prepared.input.draftJobId &&
+      input.maxCostMicros !== undefined &&
+      prepared.maxCostMicros !== undefined &&
+      (plan.reservationMicros === null ||
+        plan.reservationMicros === undefined ||
+        micros(plan.reservationMicros) === primaryImplicitHoldCeiling)
+    ) {
+      const remainingKeyCap = await new KeyBudgetStore().remainingMonthlyCapInTransaction(client, {
+        workspaceId,
+        keyId: current?.keyKind === 'browser' ? null : (current?.keyId ?? null),
+        billing: 'managed',
+      });
+      const headroomCeiling = Math.min(
+        micros(prepared.maxCostMicros),
+        Math.floor(primaryImplicitHoldCeiling * IMPLICIT_HEADROOM_MAX_RATIO),
+        primaryImplicitHoldCeiling + IMPLICIT_HEADROOM_MAX_DELTA_MICROS,
+        availableMicros,
+        ...(remainingKeyCap !== null ? [remainingKeyCap] : []),
+      );
+      if (headroomCeiling > primaryImplicitHoldCeiling) {
+        const singleBackup = plan.candidates.find(
+          (value) =>
+            isEligibleImplicitBackup(value) && effectiveCandidateCost(value) <= headroomCeiling,
+        );
+        if (singleBackup) {
+          extraCandidates = [singleBackup];
+          attachedImplicitHeadroomBackup = true;
+        }
+      }
+    }
     const selectedCandidates = [candidate, ...extraCandidates];
     const amount = snapshot
       ? micros(
@@ -3940,6 +4254,7 @@ export class Engine {
         : (() => {
             const candidateCeiling = Math.max(...selectedCandidates.map(effectiveCandidateCost));
             if (
+              !attachedImplicitHeadroomBackup &&
               this.commercialHooks?.promotions &&
               plan.reservationMicros !== undefined &&
               plan.reservationMicros !== null
@@ -3970,7 +4285,6 @@ export class Engine {
         'The route estimate exceeds this request’s spending ceiling.',
         402,
       );
-    const availableMicros = Number(balance.rows[0].available_micros);
     if (availableMicros < amount) {
       throw this.insufficientBalanceError(amount, availableMicros);
     }
@@ -6898,11 +7212,8 @@ export class Engine {
       micros(row.fee_admission.customerCeilingMicros) > micros(row.reserved_micros)
     )
       return false;
-    const next = row.fallback_routes?.[row.attempt_count];
-    if (!next) return false;
-    // Recheck adapter/credential capability, while preserving admission-time model/region/policy snapshots.
-    const adapters = await this.adaptersForDeployment(row, next.deployment).catch(() => []);
-    const adapter = adapters.find((value) => value.id === next.route.adapter);
+    const candidates = row.fallback_routes ?? [];
+    if (row.attempt_count >= candidates.length) return false;
     let input: GenerateInput;
     try {
       input = await this.resolveInput(row.workspace_id, row.input, {
@@ -6912,15 +7223,42 @@ export class Engine {
     } catch {
       return false;
     }
-    if (
-      !adapter?.isConfigured(next.route, next.deployment) ||
-      adapter.preflight?.({
-        input,
-        route: next.route,
-        deployment: next.deployment,
-      })
-    )
-      return false;
+    const deprioritizedRouteIds =
+      options.implicit && row.input.billing !== 'byok'
+        ? await this.activeDeprioritizedManagedRouteIds(this.pool, row.workspace_id)
+        : new Set<string>();
+    const startIdx = row.attempt_count;
+    const endIdx = options.implicit ? candidates.length : startIdx + 1;
+    let chosenIdx = -1;
+    for (let idx = startIdx; idx < endIdx; idx += 1) {
+      const candidate = candidates[idx];
+      if (!candidate) continue;
+      if (options.implicit && deprioritizedRouteIds.has(candidate.route.id)) continue;
+      // Recheck adapter/credential capability, while preserving admission-time model/region/policy snapshots.
+      const adapters = await this.adaptersForDeployment(row, candidate.deployment).catch(() => []);
+      const adapter = adapters.find((value) => value.id === candidate.route.adapter);
+      if (
+        !adapter?.isConfigured(candidate.route, candidate.deployment) ||
+        adapter.preflight?.({
+          input,
+          route: candidate.route,
+          deployment: candidate.deployment,
+        })
+      )
+        continue;
+      chosenIdx = idx;
+      break;
+    }
+    if (chosenIdx < 0) return false;
+    const next = candidates[chosenIdx]!;
+    const reorderedFallbackRoutes =
+      chosenIdx > startIdx
+        ? [
+            ...candidates.slice(0, startIdx),
+            next,
+            ...candidates.slice(startIdx).filter((_, offset) => startIdx + offset !== chosenIdx),
+          ]
+        : null;
     return this.transaction(async (client) => {
       await client.query('SELECT id FROM mr_workspaces WHERE id=$1 FOR UPDATE', [row.workspace_id]);
       const current = (
@@ -6961,13 +7299,14 @@ export class Engine {
       );
       const updateProviderAssets = providerAssetIds !== undefined;
       await client.query(
-        "UPDATE mr_jobs SET status='queued',route_snapshot=$2,deployment_snapshot=$3,provider_asset_ids=CASE WHEN $4 THEN $5::jsonb ELSE provider_asset_ids END,upstream_id=NULL,lease_until=NULL,next_poll_at=now(),error='Provider explicitly rejected submission; an eligible fallback is queued.',updated_at=now() WHERE id=$1",
+        "UPDATE mr_jobs SET status='queued',route_snapshot=$2,deployment_snapshot=$3,fallback_routes=COALESCE($6::jsonb,fallback_routes),provider_asset_ids=CASE WHEN $4 THEN $5::jsonb ELSE provider_asset_ids END,upstream_id=NULL,lease_until=NULL,next_poll_at=now(),error='Provider explicitly rejected submission; an eligible fallback is queued.',updated_at=now() WHERE id=$1",
         [
           row.id,
           JSON.stringify(next.route),
           JSON.stringify(next.deployment),
           updateProviderAssets,
           providerAssetIds ? JSON.stringify(providerAssetIds) : null,
+          reorderedFallbackRoutes ? JSON.stringify(reorderedFallbackRoutes) : null,
         ],
       );
       return true;
@@ -7013,7 +7352,14 @@ export class Engine {
         await this.executableForWorkspace(row.workspace_id, preflightInput, altInput)
       ).filter((routeId) => !excludedRouteIds.has(routeId));
       if (!executableRouteIds.length) return undefined;
-      const { plan } = this.generationPlan(altInput, { executableRouteIds });
+      const deprioritizedRouteIds =
+        altInput.billing === 'byok'
+          ? new Set<string>()
+          : await this.activeDeprioritizedManagedRouteIds(this.pool, row.workspace_id);
+      const { plan } = this.generationPlan(altInput, {
+        executableRouteIds,
+        ...(deprioritizedRouteIds.size ? { deprioritizedRouteIds } : {}),
+      });
       const candidates = plan.candidates.filter(
         (candidate) =>
           candidate.executable &&
@@ -7935,6 +8281,9 @@ export class Engine {
                 submitted.immediateResult.verifiedZeroBill === true,
             },
           );
+          if (submitted.immediateResult.status === 'succeeded' && row.input.billing !== 'byok') {
+            await this.clearManagedCooldown(this.pool, row).catch(() => {});
+          }
           if (
             existingAssetEntries.length ||
             recordedProviderAssetIdsDuringSubmit.size ||
@@ -7988,6 +8337,7 @@ export class Engine {
               "UPDATE mr_attempts SET state='running' WHERE job_id=$1 AND number=$2 AND state IN ('submitting','submission-unknown')",
               [row.id, row.attempt_count],
             );
+            await this.clearManagedCooldown(client, row);
             await this.emitJobStartedInTransaction(client, row);
           }
         });
@@ -8011,17 +8361,23 @@ export class Engine {
             row.attempt_count,
             remainingForAttempt ?? [],
           );
+          const cooldownEligibleRejection =
+            row.input.billing !== 'byok' &&
+            error.failureCategory === 'technical' &&
+            error.verifiedZeroBill === true &&
+            !row.upstream_id &&
+            typeof error.providerCode === 'string' &&
+            AUTOMATIC_FAILOVER_PROVIDER_CODES.has(error.providerCode);
+          if (cooldownEligibleRejection) {
+            await this.recordManagedCooldown(row, error.providerCode!);
+          }
           const explicitFallback = row.input.routing?.fallback === true;
           const implicitRateOrQuotaFallback =
             row.input.routing?.fallback === undefined &&
             !row.input.routeId &&
             row.input.billing !== 'byok' &&
             row.effective_policy?.fallback !== false &&
-            error.failureCategory === 'technical' &&
-            error.verifiedZeroBill === true &&
-            !row.upstream_id &&
-            typeof error.providerCode === 'string' &&
-            AUTOMATIC_FAILOVER_PROVIDER_CODES.has(error.providerCode);
+            cooldownEligibleRejection;
           const fellBack =
             explicitFallback || implicitRateOrQuotaFallback
               ? await this.safeFallback(

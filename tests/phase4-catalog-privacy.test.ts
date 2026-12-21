@@ -1113,8 +1113,8 @@ describe('WS 4.3 — Modality & Operation Expansion + Audio Delivery', () => {
       const applied = (
         await pool.query<{ name: string }>('SELECT name FROM mr_migrations ORDER BY name')
       ).rows.map((row) => row.name);
-      expect(applied).toEqual([...CORE_LEGACY_MIGRATION_NAMES]);
-      expect(applied.at(-1)).toBe('049.sql');
+      expect(applied).toEqual([...CORE_LEGACY_MIGRATION_NAMES, '050.sql']);
+      expect(applied.at(-1)).toBe('050.sql');
 
       const deliveryDb: DeliveryDatabase = {
         query: (text, values) => pool.query(text, values),

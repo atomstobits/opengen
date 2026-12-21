@@ -2481,6 +2481,7 @@ describe('Engine integration: SubmissionRejected structuredError, verifiedZeroBi
       });
 
       // 2. Queue-start deadline expires on queued fallback after verified-zero-bill rejection -> settles at 0
+      await pool.query('DELETE FROM mr_managed_route_cooldowns');
       const expireJob = await engine.submit({
         workspaceId: ws,
         idempotencyKey: 'fee-fb-expire-between-attempts',

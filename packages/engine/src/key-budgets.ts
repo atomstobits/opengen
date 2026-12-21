@@ -160,6 +160,41 @@ export class KeyBudgetStore {
     return reservation(inserted);
   }
 
+  /** Read-only helper under an active workspace lock to inspect remaining monthly cap
+   * headroom before deciding whether an optional implicit failover backup fits. */
+  async remainingMonthlyCapInTransaction(
+    client: PoolClient,
+    input: {
+      workspaceId: string;
+      keyId: string | null;
+      billing: 'managed' | 'byok';
+    },
+  ): Promise<number | null> {
+    if (input.billing === 'byok' || !input.keyId) return null;
+    const key = (
+      await client.query(
+        `SELECT monthly_cap_micros,cap_coverage_started_at FROM mr_api_keys
+       WHERE workspace_id=$1 AND id=$2 AND key_kind='api' FOR SHARE`,
+        [input.workspaceId, input.keyId],
+      )
+    ).rows[0];
+    if (!key || key.monthly_cap_micros === null) return null;
+    const at = this.clock
+      ? this.clock()
+      : ((await client.query('SELECT clock_timestamp() AS at')).rows[0].at as Date);
+    if (at < key.cap_coverage_started_at) return 0;
+    const month = utcAdmissionMonth(at);
+    const bucket = (
+      await client.query(
+        `SELECT gross_debit_micros,held_micros FROM mr_key_months
+       WHERE workspace_id=$1 AND key_id=$2 AND admission_month=$3`,
+        [input.workspaceId, input.keyId, month],
+      )
+    ).rows[0];
+    const used = bucket ? money(money(bucket.gross_debit_micros) + money(bucket.held_micros)) : 0;
+    return Math.max(0, money(key.monthly_cap_micros) - used);
+  }
+
   /** Call only once the customer debit is known. Unknown acceptance/cost keeps
    * the reservation held. Credits/refunds never reduce this gross-debit bucket. */
   async settleInTransaction(
