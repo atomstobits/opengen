@@ -132,6 +132,21 @@ export interface ServerBalanceExtrasContext {
   readonly reservedMicros?: number;
 }
 
+export interface ServerUploadExtrasContext {
+  readonly mode: 'full' | 'readonly';
+  readonly publicUrl?: string;
+  readonly workspaceId?: string;
+  readonly principal?: Principal;
+}
+
+export interface ServerUploadExtras {
+  /** Name of an extension-registered MCP tool that creates an interactive browser upload link (e.g. 'create_upload_link'). */
+  readonly uploadLinkTool?: string;
+  /** Short agent-facing hint explaining when to call uploadLinkTool instead of local presign PUT or inline base64. */
+  readonly uploadLinkHint?: string;
+  readonly [key: string]: unknown;
+}
+
 export interface McpInstructionsContext {
   readonly mode: 'full' | 'readonly';
   readonly publicUrl?: string;
@@ -149,12 +164,14 @@ export interface ServerExtension {
   onTelemetryEvent?(event: ServerTelemetryEvent): void | Promise<void>;
   /** Optional extra instructions appended to MCP server initialize/discover instructions (keeping Open Core boundary clean). */
   getMcpInstructions?(ctx: McpInstructionsContext): string | undefined;
-  /** Optional extra fields merged into MCP balance tool output (e.g. hosted billing URL / min top-up). */
+  /** Optional extra fields merged into MCP balance tool output (e.g. hosted top-up tool, billing URL, min top-up, and optional textSummary lead line). */
   getBalanceExtras?(ctx: ServerBalanceExtrasContext): Record<string, unknown> | undefined;
   /** Optional extra fields/hint merged into MCP 402 insufficient_balance tool errors (e.g. create_topup_link guidance). */
   getInsufficientBalanceExtras?(
     ctx: ServerBalanceExtrasContext,
   ): Record<string, unknown> | undefined;
+  /** Optional extra upload guidance merged into MCP upload_asset tool description and upload error hints (e.g. interactive browser upload link tool). */
+  getUploadExtras?(ctx: ServerUploadExtrasContext): ServerUploadExtras | undefined;
   /** Optional hook to register additional extension-owned MCP tools (e.g. hosted billing links on full /mcp). */
   registerMcpTools?(ctx: McpExtensionToolContext): void;
   /** Validate extension-specific AppOptions invariants before registering routes. */
@@ -228,6 +245,19 @@ export function mergeExtensionInsufficientBalanceExtras(
     if (extras) Object.assign(merged, extras);
   }
   return merged;
+}
+
+export function mergeExtensionUploadExtras(
+  extensions: readonly ServerExtension[] | undefined,
+  ctx: ServerUploadExtrasContext,
+): ServerUploadExtras {
+  if (!extensions?.length) return {};
+  const merged: Record<string, unknown> = {};
+  for (const ext of extensions) {
+    const extras = ext.getUploadExtras?.(ctx);
+    if (extras) Object.assign(merged, extras);
+  }
+  return merged as ServerUploadExtras;
 }
 
 export function emitTelemetryEvent(

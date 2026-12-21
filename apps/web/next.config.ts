@@ -197,6 +197,14 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        source: '/app/upload',
+        headers: [
+          { key: 'Cache-Control', value: 'no-store' },
+          { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+          { key: 'Referrer-Policy', value: 'no-referrer' },
+        ],
+      },
+      {
         // Narrowly allow same-origin microphone access only on /playground where AudioRecorderControl is rendered.
         source: '/playground',
         headers: [

@@ -137,6 +137,140 @@ describe('OSS MCP billing & scoped browser session primitives', () => {
     }
   });
 
+  it('supports $0.00 balance textSummary lead line without raw billingUrl and advertises getUploadExtras in upload_asset', async () => {
+    const customExt: ServerExtension = {
+      id: 'test-mcp-zero-balance-and-upload-ext',
+      getBalanceExtras({ availableMicros }) {
+        if (availableMicros === 0) {
+          return {
+            minTopUpUsd: 5,
+            topUpTool: 'create_topup_link',
+            fundingRequired: true,
+            nextAction: 'Call create_topup_link({ amountUsd: 5 }) now instead of linking /billing.',
+            textSummary:
+              'ACTION REQUIRED: Workspace balance is $0.00. Call create_topup_link({ amountUsd: 5 }) directly (do NOT send the user to /billing).',
+          };
+        }
+        return {
+          billingUrl: 'https://opengen.example/billing?source=mcp',
+          minTopUpUsd: 5,
+        };
+      },
+      getUploadExtras() {
+        return {
+          uploadLinkTool: 'create_upload_link',
+          uploadLinkHint:
+            'Call create_upload_link to send the user a browser upload link (up to 100 MiB without signing in again).',
+        };
+      },
+    };
+
+    const engineStub = {
+      getBalance: vi.fn(async () => ({
+        availableMicros: 0,
+        reservedMicros: 0,
+        currency: 'USD' as const,
+      })),
+    };
+    const app = await buildApp({
+      engine: engineStub as unknown as Parameters<typeof buildApp>[0]['engine'],
+      publicUrl: 'https://opengen.example',
+      apiToken: 'oss-test-bootstrap-token',
+      workspaceId: 'ws-zero-ext',
+      extensions: [customExt],
+      env: { NODE_ENV: 'test' },
+    });
+    try {
+      const rpc = async (payload: object) => {
+        const res = await app.inject({
+          method: 'POST',
+          url: '/mcp',
+          headers: {
+            accept: 'application/json',
+            'content-type': 'application/json',
+            authorization: 'Bearer oss-test-bootstrap-token',
+          },
+          payload,
+        });
+        expect(res.statusCode).toBe(200);
+        return res.json() as { result?: Record<string, unknown> };
+      };
+
+      const init = await rpc({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-06-18',
+          capabilities: {},
+          clientInfo: { name: 'test', version: '1.0' },
+        },
+      });
+      const instructions = String(init.result?.instructions ?? '');
+      expect(instructions).toContain('ALWAYS call that top-up tool directly');
+      expect(instructions).toContain('raw /billing');
+
+      const toolsRes = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+      const tools = toolsRes.result?.tools as Array<{ name: string; description: string }>;
+      const balanceTool = tools.find((t) => t.name === 'balance');
+      expect(balanceTool?.description).toContain('topUpTool');
+      expect(balanceTool?.description).toContain('/billing');
+      const uploadTool = tools.find((t) => t.name === 'upload_asset');
+      expect(uploadTool?.description).toContain('ONLY for local/shell agents');
+      expect(uploadTool?.description).toContain('NOT hosted Claude Desktop/Mobile');
+      expect(uploadTool?.description).toContain('create_upload_link');
+
+      const balRes = await rpc({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'balance', arguments: {} },
+      });
+      const balStructured = balRes.result?.structuredContent as Record<string, unknown>;
+      expect(balStructured).toMatchObject({
+        availableMicros: 0,
+        reservedMicros: 0,
+        workspaceId: 'ws-zero-ext',
+        fundingRequired: true,
+        topUpTool: 'create_topup_link',
+        minTopUpUsd: 5,
+      });
+      // Omitting billingUrl in getBalanceExtras keeps billingUrl absent from structuredContent.
+      expect(balStructured.billingUrl).toBeUndefined();
+      // textSummary is extracted into content[0].text and stripped from structuredContent.
+      expect(balStructured.textSummary).toBeUndefined();
+      const balText = ((balRes.result?.content as Array<{ text: string }>) ?? [])[0]?.text ?? '';
+      expect(balText.startsWith('ACTION REQUIRED: Workspace balance is $0.00.')).toBe(true);
+      expect(balText).toContain('create_topup_link');
+
+      // upload_asset base64 error surfaces uploadLinkTool & hint from getUploadExtras.
+      const tooLarge = await rpc({
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: {
+          name: 'upload_asset',
+          arguments: {
+            source: 'base64',
+            mediaType: 'image/png',
+            dataBase64: Buffer.alloc(65_537, 1).toString('base64'),
+            idempotencyKey: 'too-large-ext-1',
+          },
+        },
+      });
+      expect(tooLarge.result?.isError).toBe(true);
+      const errObj = (tooLarge.result?.structuredContent as { error: Record<string, unknown> })
+        .error;
+      expect(errObj).toMatchObject({
+        code: 'upload_too_large',
+        uploadLinkTool: 'create_upload_link',
+      });
+      expect(String(errObj.message)).toContain('create_upload_link');
+    } finally {
+      await app.close();
+    }
+  });
+
   it('registers and forwards /auth/billing-handoff and forwards User-Agent on /auth/login', async () => {
     expect(registeredBackendPath('/auth/billing-handoff?t=og_bh_test', 'GET')).toBe(true);
     expect(registeredBackendPath('/auth/billing-handoff', 'POST')).toBe(true);

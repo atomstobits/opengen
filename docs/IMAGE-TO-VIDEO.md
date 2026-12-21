@@ -48,7 +48,7 @@ Use the real file size, PUT only to the returned `uploadUrl`, then complete:
 { "source": "presign_complete", "key": "KEY_RETURNED_BY_PREPARE" }
 ```
 
-A hosted client that cannot PUT local bytes should ask the user to upload in the browser Playground. Do not put a local filesystem path in `assetKey`, publish the reference to a public host, or send the signed URL to a URL proxy. Use the returned owned storage key rather than a temporary input GET URL.
+A hosted client that cannot PUT local bytes (such as Claude Desktop/Mobile) should use an advertised browser upload link tool, `upload_attachment` (ChatGPT), `source: "url"`, or the browser Playground rather than `presign_prepare`. Do not put a local filesystem path in `assetKey`, publish the reference to a public host, or send the signed URL to a URL proxy. Use the returned owned storage key rather than a temporary input GET URL.
 
 ## 4. Build and review the canonical request
 
@@ -112,7 +112,7 @@ opengen job wait EXISTING_JOB_ID --timeout-ms 900000
 opengen job resume EXISTING_JOB_ID --timeout-ms 900000
 ```
 
-These commands read the existing job. In MCP, call headless `job_get` with `{ "id": "EXISTING_JOB_ID", "waitMs": 25000 }` and pass the returned `revision` as `afterRevision` on subsequent polls (avoid tight-looping back-to-back during 1–4 minute video renders; `generate` and `job_preview` handle the live inline preview card without spawning extra cards on polls). If the host times out while work is pending, give the user the last known status and job ID. Continue with another read of that ID.
+These commands read the existing job. In MCP, call headless `job_get` with `{ "id": "EXISTING_JOB_ID", "waitMs": 40000 }` and pass the returned `revision` as `afterRevision` on subsequent polls (follow `recommendedWaitMs` and `typicalDurationSeconds`, avoid tight-looping back-to-back during 120–240s video renders, and do not call `job_cancel` while within typical duration or when `cancellable` is `false`; `generate` and `job_preview` handle the live inline preview card without spawning extra cards on polls). If the host times out while work is pending, give the user the last known status and job ID. Continue with another read of that ID.
 
 When delivery is `available` or `partial`, `generate` and `job_preview` surface the private result card in an MCP Apps host, and always also present a clickable **Open video** or **Download** link for each current returned output directly in the authorized chat alongside any preview card, together with the job ID and each output's returned `expiresAt` when available, so every file stays accessible if a host card fails to render. Show which files are ready if delivery is partial. Generation success, usable delivery and billing settlement are separate observations. `submission-unknown` requires reconciliation of the accepted attempt. Keep the reservation and contact the installation operator with the job ID.
 

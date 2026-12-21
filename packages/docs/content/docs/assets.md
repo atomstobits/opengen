@@ -9,7 +9,7 @@ description: Upload, import, reuse, list, and delete workspace-private input ima
 summary: OpenGen manages private workspace input media through four REST endpoints (POST /v1/assets, POST /v1/assets/complete, GET /v1/assets, DELETE /v1/assets) and four MCP tools. Choose direct multipart (<= 4 MiB), JSON base64 (<= 3 MiB), MCP inline base64 (<= 64 KiB), or presigned single-PUT and public HTTPS import (<= 100 MiB) to obtain reusable assetKey handles.
 agentPrompt: |
   Ingest and manage private input media safely using {{ORIGIN}}/docs/assets:
-  1. Never pass raw binary files through LLM tokens when a direct or presigned path exists. Over MCP, prefer upload_asset with source="url" (public HTTPS), source="job_output" (prior OpenGen job output), upload_attachment (hosted chat attachment), or source="presign_prepare"+"presign_complete" (local files up to 100 MiB); use source="base64" only as a last resort strictly <= 64 KiB.
+  1. Never pass raw binary files through LLM tokens when a direct or presigned path exists. Over MCP, prefer upload_asset with source="url" (public HTTPS), source="job_output" (prior OpenGen job output), upload_attachment (ChatGPT chat attachment), or an advertised browser upload link tool for hosted chat clients (Claude Desktop/Mobile); use source="presign_prepare"+"presign_complete" ONLY in local/shell agents with outbound HTTP PUT access (Cursor, Claude Code, CLI), and keep source="base64" (standard or URL-safe, optional data URI prefix) strictly <= 64 KiB as a last resort.
   2. Over REST, call POST {{ORIGIN}}/v1/assets using multipart/form-data (<= 4 MiB), JSON base64 (<= 3 MiB), JSON { source: "url", url, type } with Idempotency-Key, JSON { source: "job_output", sourceJobId, outputIndex } with Idempotency-Key, or JSON { mediaType, size } followed by PUT to uploadUrl and POST {{ORIGIN}}/v1/assets/complete (<= 100 MiB).
   3. Reference the returned ready key as { "assetKey": "<key>" } inside canonical generation input roles (firstFrame, references, sourceVideo, mask), then run POST {{ORIGIN}}/v1/pricing/estimate before confirming spend and submitting with an Idempotency-Key.
 keywords: [assets, upload, presigned put, multipart, base64, url import, assetKey]
@@ -43,7 +43,7 @@ Choose the upload path that matches your file size and runtime environment:
 | MCP inline base64 (last resort) | MCP `upload_asset` (`source: "base64"`)                                                              | **64 KiB** (`65,536` decoded bytes)   | 1 (returns `ready`)       | **Required**      |
 
 > [!WARNING]
-> Exceeding `4 MiB` on multipart or `3 MiB` on REST JSON base64 returns `413 upload_too_large`. Exceeding `64 KiB` on MCP `upload_asset(source="base64")` returns `upload_too_large` — switch to presigned PUT (`source="presign_prepare"` + `source="presign_complete"`), `source="url"`, or `upload_attachment`.
+> Exceeding `4 MiB` on multipart or `3 MiB` on REST JSON base64 returns `413 upload_too_large`. Exceeding `64 KiB` on MCP `upload_asset(source="base64")` returns `upload_too_large` — switch to `source="url"`, `source="job_output"`, `upload_attachment` (ChatGPT), an advertised browser upload link tool (hosted Claude Desktop/Mobile), or presigned PUT (`source="presign_prepare"` + `source="presign_complete"`) when running in a local/shell agent with outbound HTTP PUT access.
 
 ### Supported media types and container validation
 

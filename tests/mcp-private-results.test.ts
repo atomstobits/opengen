@@ -416,7 +416,8 @@ it('always attaches _meta.openGenPreview on generate (waitMs:0 and wait fallback
       }),
     );
 
-    // 1. generate without waitMs MUST attach _meta.openGenPreview (never "Preview unavailable").
+    // 1. generate without waitMs MUST attach _meta.openGenPreview (never "Preview unavailable")
+    // and active polling/ETA/cancellable metadata.
     const immediateGen = await client.callTool({
       name: 'generate',
       arguments: {
@@ -427,6 +428,19 @@ it('always attaches _meta.openGenPreview on generate (waitMs:0 and wait fallback
       },
     });
     expect(immediateGen.isError).not.toBe(true);
+    expect(immediateGen.structuredContent).toMatchObject({
+      id,
+      status: 'queued',
+      typicalDurationSeconds: { min: 120, max: 240 },
+      recommendedWaitMs: 40_000,
+      cancellable: true,
+    });
+    expect(typeof (immediateGen.structuredContent as Record<string, unknown>).elapsedSeconds).toBe(
+      'number',
+    );
+    expect(
+      String((immediateGen.structuredContent as Record<string, unknown>).pollGuidance),
+    ).toContain('waitMs=40000');
     expect(immediateGen._meta).toEqual({
       ui: { resourceUri: uri, preferredModelDisplayMode: 'inline' },
       'ui/resourceUri': uri,
@@ -496,7 +510,8 @@ it('always attaches _meta.openGenPreview on generate (waitMs:0 and wait fallback
       },
     });
 
-    // 3. Headless job_get(waitMs) without afterRevision actually waits across the window and attaches _meta.openGenPreview (without ui.resourceUri) on compact /status envelope.
+    // 3. Headless job_get(waitMs) without afterRevision actually waits across the window and attaches
+    // _meta.openGenPreview (without ui.resourceUri) plus active ETA/cancellable metadata (BytePlus running => cancellable: false).
     queryCount = 0;
     const polled = await client.callTool({
       name: 'job_get',
@@ -509,7 +524,13 @@ it('always attaches _meta.openGenPreview on generate (waitMs:0 and wait fallback
       status: 'running',
       changed: false,
       timedOut: true,
+      typicalDurationSeconds: { min: 120, max: 240 },
+      recommendedWaitMs: 40_000,
+      cancellable: false,
     });
+    expect(String((polled.structuredContent as Record<string, unknown>).pollGuidance)).toContain(
+      'waitMs=40000',
+    );
     expect(polled._meta).toEqual({
       openGenPreview: {
         jobId: id,
@@ -522,6 +543,13 @@ it('always attaches _meta.openGenPreview on generate (waitMs:0 and wait fallback
       },
     });
     expect(polled._meta).not.toHaveProperty('ui');
+
+    // 4. job_get accepts waitMs up to 40000 and rejects > 40000.
+    const toolsList = (await client.listTools()).tools;
+    const jobGetSchema = toolsList.find((t) => t.name === 'job_get')?.inputSchema as {
+      properties?: { waitMs?: { maximum?: number } };
+    };
+    expect(jobGetSchema?.properties?.waitMs?.maximum).toBe(40_000);
   } finally {
     await client.close();
     await app.close();
@@ -704,20 +732,82 @@ it('executes the real jobResultHtml MCP App script end-to-end: tool-input, runni
     expect(elements.status.textContent).toContain('Generating (35%)');
     expect(elements.status.textContent).toContain('Updating automatically');
 
-    // Advance 4s -> card emits tools/call('job_get', { id: jobId })!
+    // Advance 4s -> card emits tools/call('job_get', { id: jobId, waitMs: 25000, uiPoll: true })!
     vi.advanceTimersByTime(4_000);
     const pollCall = posted.find((p) => p.message.method === 'tools/call');
     expect(pollCall?.message).toMatchObject({
       jsonrpc: '2.0',
       method: 'tools/call',
-      params: { name: 'job_get', arguments: { id: jobId } },
+      params: { name: 'job_get', arguments: { id: jobId, waitMs: 25000, uiPoll: true } },
+    });
+
+    // 3b. Host replies with running status + revision -> next poll backs off to 15s and passes afterRevision!
+    const rev1 = 'a'.repeat(64);
+    dispatchMessage({
+      jsonrpc: '2.0',
+      id: pollCall!.message.id,
+      result: {
+        structuredContent: {
+          id: jobId,
+          status: 'running',
+          revision: rev1,
+          changed: false,
+          timedOut: true,
+        },
+        _meta: {
+          openGenPreview: {
+            jobId,
+            modelId: 'bytedance/seedance-2.5',
+            status: 'running',
+            providerPhase: 'processing',
+            percent: 55,
+            media: [],
+          },
+        },
+      },
+    });
+    // Does not fire after 10s (old tight-poll delay).
+    vi.advanceTimersByTime(10_000);
+    expect(posted.filter((p) => p.message.method === 'tools/call')).toHaveLength(1);
+    // Fires at 15s with afterRevision=rev1 + waitMs=25000 + uiPoll=true!
+    vi.advanceTimersByTime(5_000);
+    const pollCall2 = posted.filter((p) => p.message.method === 'tools/call')[1];
+    expect(pollCall2?.message).toMatchObject({
+      jsonrpc: '2.0',
+      method: 'tools/call',
+      params: {
+        name: 'job_get',
+        arguments: { id: jobId, waitMs: 25000, afterRevision: rev1, uiPoll: true },
+      },
+    });
+
+    // 3c. Transient poll error backs off by 15s before retrying with the same afterRevision.
+    dispatchMessage({
+      jsonrpc: '2.0',
+      id: pollCall2!.message.id,
+      result: {
+        isError: true,
+        structuredContent: { error: { code: 'status_read_timeout', message: 'Transient timeout' } },
+      },
+    });
+    vi.advanceTimersByTime(14_999);
+    expect(posted.filter((p) => p.message.method === 'tools/call')).toHaveLength(2);
+    vi.advanceTimersByTime(1);
+    const pollCall3 = posted.filter((p) => p.message.method === 'tools/call')[2];
+    expect(pollCall3?.message).toMatchObject({
+      jsonrpc: '2.0',
+      method: 'tools/call',
+      params: {
+        name: 'job_get',
+        arguments: { id: jobId, waitMs: 25000, afterRevision: rev1, uiPoll: true },
+      },
     });
 
     // 4. Host replies with finished video -> card swaps in-place to <video> and stops polling!
     const videoUrl = `https://opengen.dev/media/v1.payload.sig.mp4`;
     dispatchMessage({
       jsonrpc: '2.0',
-      id: pollCall!.message.id,
+      id: pollCall3!.message.id,
       result: {
         _meta: {
           openGenPreview: {
@@ -743,13 +833,16 @@ it('executes the real jobResultHtml MCP App script end-to-end: tool-input, runni
     expect(posted.filter((p) => p.message.method === 'tools/call').length).toBe(pollCountAfterDone);
 
     // 4b. When the delivered link expires and Refresh returns insufficient_scope (generate-only token),
-    // preserve the Expired badge instead of saying the job is still processing.
+    // manual Refresh omits waitMs/afterRevision for immediate refresh and preserves the Expired badge.
     vi.advanceTimersByTime(300_000);
     expect(elements.badge.textContent).toBe('Expired');
     expect(elements.refresh.hidden).toBe(false);
     (elements.refresh.click as () => void)();
     const refreshCall = posted.filter((p) => p.message.method === 'tools/call').at(-1);
-    expect(refreshCall?.message.params).toEqual({ name: 'job_get', arguments: { id: jobId } });
+    expect(refreshCall?.message.params).toEqual({
+      name: 'job_get',
+      arguments: { id: jobId, uiPoll: true },
+    });
     dispatchMessage({
       jsonrpc: '2.0',
       id: refreshCall!.message.id,

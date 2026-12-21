@@ -338,6 +338,45 @@ describe('OSS vendor-neutral telemetry hooks', () => {
       expect(fullMcpEvent?.properties?.endpoint).toBe('/mcp');
       expect(fullMcpEvent?.properties?.tool_name).toBe('get_model');
       expect(fullMcpEvent?.properties?.model_id).toBe('google/nano-banana-2');
+
+      // job_get distinguishes agent-initiated vs widget-initiated (uiPoll: true) calls in telemetry.
+      const jobId = '7fa8f56b-48da-4315-88ce-fc076dddbae2';
+      await app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          authorization: 'Bearer test-token',
+          accept: 'application/json',
+          'content-type': 'application/json',
+        },
+        payload: {
+          jsonrpc: '2.0',
+          id: 4,
+          method: 'tools/call',
+          params: { name: 'job_get', arguments: { id: jobId } },
+        },
+      });
+      await app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          authorization: 'Bearer test-token',
+          accept: 'application/json',
+          'content-type': 'application/json',
+        },
+        payload: {
+          jsonrpc: '2.0',
+          id: 5,
+          method: 'tools/call',
+          params: { name: 'job_get', arguments: { id: jobId, uiPoll: true } },
+        },
+      });
+      const jobGetEvents = events.filter(
+        (e) => e.name === 'mcp_tool_called' && e.properties?.tool_name === 'job_get',
+      );
+      expect(jobGetEvents).toHaveLength(2);
+      expect(jobGetEvents[0]?.properties?.caller_source).toBe('agent');
+      expect(jobGetEvents[1]?.properties?.caller_source).toBe('widget');
     } finally {
       await app.close();
     }

@@ -227,6 +227,9 @@ function delay(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+/** Maximum bounded wait duration for compact job status long-polls (kept safely inside 45s MCP SSE / 52s proxy limits). */
+export const MAX_JOB_STATUS_WAIT_MS = 40_000;
+
 /**
  * One scoped SELECT per observation. Waiting holds no connection or transaction.
  * HTTP/MCP adapters supply fresh authorization and tie the signal to disconnect.
@@ -318,12 +321,12 @@ export class JobStatusStore {
     if (
       !Number.isInteger(waitMs) ||
       waitMs < 0 ||
-      waitMs > 25_000 ||
+      waitMs > MAX_JOB_STATUS_WAIT_MS ||
       (options.afterRevision !== undefined && !/^[a-f0-9]{64}$/.test(options.afterRevision))
     )
       throw new JobStatusError(
         'invalid_status_wait',
-        'Use a status revision and a wait of 0 through 25000 milliseconds.',
+        `Use a status revision and a wait of 0 through ${MAX_JOB_STATUS_WAIT_MS} milliseconds.`,
         400,
       );
     checkSignal(options.signal);

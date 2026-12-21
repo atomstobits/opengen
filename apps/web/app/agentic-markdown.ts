@@ -137,6 +137,7 @@ export const KNOWN_STATIC_WEB_ROUTES = new Set<string>([
   '/app/keys',
   ...(webEdition.features.teams ? ['/app/members'] : []),
   '/app/providers',
+  ...(webEdition.features.uploadHandoff || webEdition.features.billing ? ['/app/upload'] : []),
   '/app/workspaces',
   '/companies',
   '/contact',
