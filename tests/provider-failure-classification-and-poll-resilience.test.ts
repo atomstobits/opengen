@@ -2129,7 +2129,7 @@ describe('Seedance 2.x input image aspect-ratio validation and failure classific
         expectedField: undefined,
       },
       {
-        name: 'BytePlus nested content.image_url param with generic ratio message',
+        name: 'BytePlus indexed content.image_url param classifies as media_dimensions_out_of_range without guessing firstFrame',
         body: {
           error: {
             code: 'InvalidParameter',
@@ -2137,7 +2137,7 @@ describe('Seedance 2.x input image aspect-ratio validation and failure classific
             message: `unsupported aspect ratio ${SECRET_SENTINEL}`,
           },
         },
-        expectedField: 'input.firstFrame',
+        expectedField: undefined,
       },
       {
         name: 'Provider sending param=ratio on input-image aspect-ratio rejection strips input.aspectRatio',
@@ -2297,6 +2297,7 @@ describe('Seedance 2.x input image aspect-ratio validation and failure classific
     for (const message of [
       'Output aspect ratio must be between 0.5 and 2.',
       'Output image aspect ratio must be between 0.5 and 2.',
+      'Output image with aspect ratio 5:4 is unsupported.',
       'Aspect ratio must be between 0.5 and 2.',
     ]) {
       const outputRangeAspect = classifyProviderErrorBody(
@@ -2309,6 +2310,24 @@ describe('Seedance 2.x input image aspect-ratio validation and failure classific
         field: 'input.aspectRatio',
       });
     }
+
+    const outputSizeErr = classifyProviderErrorBody(
+      {
+        error: {
+          code: 'InvalidParameter',
+          param: 'size',
+          message: 'Image dimensions out of range',
+        },
+      },
+      { httpStatus: 400 },
+    );
+    expect(outputSizeErr).toMatchObject({
+      failureCategory: 'invalid',
+      providerCode: 'media_dimensions_out_of_range',
+      field: 'input.size',
+    });
+    expect(outputSizeErr.error).toContain('input.size');
+    expect(outputSizeErr.error).not.toContain('input media');
 
     const downloadFailure = classifyProviderErrorBody(
       {

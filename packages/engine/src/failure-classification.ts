@@ -264,12 +264,19 @@ function collectSignalStrings(body: JsonObject): {
   return { codes, params, messages, numericCodes };
 }
 
+function isAmbiguousContentMediaParam(rawParam: string): boolean {
+  const normalized = rawParam
+    .trim()
+    .toLowerCase()
+    .replace(/^input\./, '');
+  return /^content(?:\[\d+\])?\.(?:image_url|video_url|audio_url)(?:\.url)?$/.test(normalized);
+}
+
 function mapParamToField(rawParam: string): string | undefined {
   const normalized = rawParam
     .trim()
     .toLowerCase()
     .replace(/^input\./, '')
-    .replace(/^content(?:\[\d+\])?\./, '')
     .replace(/\[\d+\](?:\.(?:url|asset))?$/, '')
     .replace(/\.(?:url|asset)$/, '');
   if (!normalized) return undefined;
@@ -424,7 +431,7 @@ const MEDIA_DOWNLOAD_RE =
   /(?:download[_\s-]?failed|fetch[_\s-]?failed|asset[_\s-]?(?:download|fetch)|url[_\s-]?(?:invalid|unreachable|download|fetch|access)|failed\s+to\s+(?:download|fetch|load|open|read)\s+(?:the\s+)?(?:image|video|audio|media|file|url|asset)|could\s+not\s+(?:download|fetch)|unable\s+to\s+(?:download|fetch)|unreachable\s+url)/i;
 
 const MEDIA_DIMENSIONS_RE =
-  /(?:dimension|pixel|resolution\s+(?:of|too)\s+(?:small|large|high|low)|(?:image|video|frame)[_\s-]?(?:size|width|height)[_\s-]?(?:error|invalid|out|too)|(?:image|video|frame)\s+(?:width|height)\s+(?:should|must|cannot|is|too)|(?:short(?:er)?|long(?:er)?)\s+side|width\s*(?:and|or|\/)\s*height|aspect[_\s-]?ratio\s+of\s+(?:the\s+)?(?:(?:input|source|reference|uploaded|first|last|start|end)\s+)?(?:input|image|video|frame|media|asset)|(?:input|source|reference|uploaded|first|last|start|end)[_\s-]+(?:image|video|frame|media|asset)[_\s-]+aspect[_\s-]?ratio|(?:image|video|frame|media|asset)\s+with\s+(?:an?\s+)?aspect[_\s-]?ratio|(?:image|video)\s+too\s+(?:small|large)|frame\s+size)/i;
+  /(?:dimension|pixel|resolution\s+(?:of|too)\s+(?:small|large|high|low)|(?:image|video|frame)[_\s-]?(?:size|width|height)[_\s-]?(?:error|invalid|out|too)|(?:image|video|frame)\s+(?:width|height)\s+(?:should|must|cannot|is|too)|(?:short(?:er)?|long(?:er)?)\s+side|width\s*(?:and|or|\/)\s*height|aspect[_\s-]?ratio\s+of\s+(?:the\s+)?(?:(?:input|source|reference|uploaded|first|last|start|end)\s+)?(?:input|image|video|frame|media|asset)|(?:input|source|reference|uploaded|first|last|start|end)[_\s-]+(?:image|video|frame|media|asset)[_\s-]+aspect[_\s-]?ratio|(?:received|input|source|reference|uploaded|first|last|start|end)\s+(?:the\s+)?(?:image|video|frame|media|asset)\s+with\s+(?:an?\s+)?aspect[_\s-]?ratio|(?:image|video)\s+too\s+(?:small|large)|frame\s+size)/i;
 
 const ASPECT_RATIO_RANGE_RE =
   /(?:expected\s+(?:the\s+)?aspect[_\s-]?ratio\s+to\s+be\s+between|aspect[_\s-]?ratio\s+(?:must|should|needs?\s+to)\s+be\s+(?:between|in\s+(?:the\s+)?(?:range|interval)|within|from)\s+[\[(]?\d+(?:\.\d+)?)/i;
@@ -460,8 +467,12 @@ const MEDIA_INPUT_FIELDS = new Set([
   'input.sourceVideo',
 ]);
 
-function hasInputMediaAspectContext(combined: string, field: string | undefined): boolean {
-  if (field && MEDIA_INPUT_FIELDS.has(field)) return true;
+function hasInputMediaAspectContext(
+  combined: string,
+  field: string | undefined,
+  hasMediaParam: boolean,
+): boolean {
+  if (hasMediaParam || (field && MEDIA_INPUT_FIELDS.has(field))) return true;
   if (/\boutput\b/i.test(combined)) return false;
   return INPUT_MEDIA_ASPECT_CONTEXT_RE.test(combined);
 }
@@ -470,13 +481,15 @@ function classifyInvalidDetails(
   combined: string,
   field: string | undefined,
   httpStatus?: number,
+  hasMediaParam = false,
 ): { providerCode: string; field?: string } {
   if (httpStatus === 413 || MEDIA_FILE_TOO_LARGE_RE.test(combined)) {
     return { providerCode: 'media_file_too_large', ...(field ? { field } : {}) };
   }
   if (
     MEDIA_DIMENSIONS_RE.test(combined) ||
-    (ASPECT_RATIO_RANGE_RE.test(combined) && hasInputMediaAspectContext(combined, field))
+    (ASPECT_RATIO_RANGE_RE.test(combined) &&
+      hasInputMediaAspectContext(combined, field, hasMediaParam))
   ) {
     const mediaField = field && field !== 'input.aspectRatio' ? field : undefined;
     return {
@@ -502,8 +515,11 @@ function classifyInvalidDetails(
   if (field === 'input.voice' || VOICE_RE.test(combined)) {
     return { providerCode: 'unsupported_voice', field: field ?? 'input.voice' };
   }
-  if (field && MEDIA_INPUT_FIELDS.has(field) && ASPECT_RATIO_RE.test(combined)) {
-    return { providerCode: 'media_dimensions_out_of_range', field };
+  if (
+    (hasMediaParam || (field && MEDIA_INPUT_FIELDS.has(field))) &&
+    ASPECT_RATIO_RE.test(combined)
+  ) {
+    return { providerCode: 'media_dimensions_out_of_range', ...(field ? { field } : {}) };
   }
   if (field === 'input.aspectRatio' || ASPECT_RATIO_RE.test(combined)) {
     return { providerCode: 'unsupported_aspect_ratio', field: field ?? 'input.aspectRatio' };
@@ -548,6 +564,7 @@ export function classifyProviderErrorBody(
   const messageText = messages.join(' ');
   const combined = `${codeText} ${messageText}`.trim();
   const field = params.map(mapParamToField).find((value): value is string => Boolean(value));
+  const hasMediaParam = params.some(isAmbiguousContentMediaParam);
 
   // Provider-specific numeric codes checked before generic regexes.
   if (options.provider === 'atlascloud') {
@@ -725,7 +742,7 @@ export function classifyProviderErrorBody(
       upperCodes.has('OUT_OF_RANGE') ||
       upperCodes.has('NOT_FOUND')
     ) {
-      const details = classifyInvalidDetails(combined, field, options.httpStatus);
+      const details = classifyInvalidDetails(combined, field, options.httpStatus, hasMediaParam);
       return buildClassified('invalid', details.providerCode, details.field);
     }
     if (upperCodes.has('CANCELLED')) {
@@ -747,12 +764,13 @@ export function classifyProviderErrorBody(
     DURATION_RE.test(combined) ||
     RESOLUTION_RE.test(combined) ||
     field !== undefined ||
+    hasMediaParam ||
     (options.httpStatus !== undefined &&
       options.httpStatus >= 400 &&
       options.httpStatus < 500 &&
       options.httpStatus !== 408)
   ) {
-    const details = classifyInvalidDetails(combined, field, options.httpStatus);
+    const details = classifyInvalidDetails(combined, field, options.httpStatus, hasMediaParam);
     return buildClassified('invalid', details.providerCode, details.field);
   }
 

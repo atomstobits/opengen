@@ -314,6 +314,9 @@ function appendAlternativeRouteHint(
   return `${baseMessage} Try alternative route "${alternativeRoute.routeId}"${details} with a new idempotencyKey.`;
 }
 
+const outputSizeOutOfRangeMessage =
+  'The provider rejected the requested output dimensions as out of range. Adjust input.size to supported pixel dimensions before editing the request.';
+
 function resolvedErrorMessage(
   code: JobErrorCode,
   safeProviderCode: string | undefined,
@@ -322,7 +325,9 @@ function resolvedErrorMessage(
 ): string {
   let base: string = errorDefinitions[code].message;
   if (code === 'provider_invalid_input') {
-    if (safeProviderCode && Object.hasOwn(invalidProviderCodeMessages, safeProviderCode)) {
+    if (safeProviderCode === 'media_dimensions_out_of_range' && safeField === 'input.size') {
+      base = outputSizeOutOfRangeMessage;
+    } else if (safeProviderCode && Object.hasOwn(invalidProviderCodeMessages, safeProviderCode)) {
       base = invalidProviderCodeMessages[safeProviderCode]!;
     } else if (safeField) {
       base = `The provider reported an invalid or unsupported value for ${safeField}.`;
@@ -336,7 +341,9 @@ function resolvedErrorMessage(
       base = technicalProviderCodeMessages[safeProviderCode]!;
     }
   } else if (code === 'submission_rejected' && safeProviderCode) {
-    if (Object.hasOwn(invalidProviderCodeMessages, safeProviderCode)) {
+    if (safeProviderCode === 'media_dimensions_out_of_range' && safeField === 'input.size') {
+      base = outputSizeOutOfRangeMessage;
+    } else if (Object.hasOwn(invalidProviderCodeMessages, safeProviderCode)) {
       base = invalidProviderCodeMessages[safeProviderCode]!;
     } else if (Object.hasOwn(policyProviderCodeMessages, safeProviderCode)) {
       base = policyProviderCodeMessages[safeProviderCode]!;
