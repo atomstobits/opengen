@@ -147,11 +147,15 @@ const featured = ['claude-code', 'codex', 'muse', 'chatgpt', 'cursor', 'grok-bot
 
 export function ConnectAgentButton({ onConnect }: { onConnect: OpenSetup }) {
   const feedback = useContext(CopyContext);
+  // Clipboard writes require a live user gesture. A pre-hydration tap cannot be replayed later.
+  const [ready, setReady] = useState(false);
+  useLayoutEffect(() => setReady(true), []);
   if (!feedback) throw new Error('ConnectAgentButton requires HomeAgentCopy');
   return (
     <button
       type="button"
       className="button button-outline home-connect"
+      disabled={!ready}
       data-copied={feedback.copied || undefined}
       aria-label="Connect agent"
       aria-description="Copy setup prompt"
