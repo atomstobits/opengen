@@ -78,6 +78,10 @@ const KNOWN_STATIC_ROUTES = new Set([
   '/.well-known/oauth-protected-resource',
   '/.well-known/oauth-protected-resource/mcp',
   '/.well-known/oauth-protected-resource/mcp/readonly',
+  '/.well-known/mcp/server-card.json',
+  '/.well-known/mcp.json',
+  '/.well-known/api-catalog',
+  '/.well-known/glama.json',
 ]);
 
 function normalizeNewlines(raw) {
