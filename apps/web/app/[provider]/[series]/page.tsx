@@ -21,7 +21,6 @@ import {
 } from '@media-router/catalog';
 import { ModelIcon, ProviderIcon } from '../../brand-icons';
 import { sliceCatalogForModels } from '../../catalog-slice';
-import { PreviewModelPage } from '../../preview-model-page';
 import { Footer, Icon, SiteHeader, CopyButton } from '../../ui';
 import { SeriesConnectSection, type SeriesConnectVariantOption } from '../../series-connect';
 import { SeriesProviders, type VariantCapabilitySummary } from '../../series-content';
@@ -148,6 +147,7 @@ export default async function ModelSeriesPage({ params }: Props) {
     if (preview) {
       const previewProvider = getModelProvider(preview.providerId);
       if (previewProvider) {
+        const { PreviewModelPage } = await import('../../preview-model-page');
         return <PreviewModelPage preview={preview} modelProvider={previewProvider} />;
       }
     }

@@ -73,6 +73,7 @@ export function AgentIcon({
         aria-hidden="true"
         width={size}
         height={size}
+        loading="lazy"
         decoding="async"
         className={className}
         style={{ display: 'block', flexShrink: 0, objectFit: 'contain', ...style }}

@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import type { Operation } from '@media-router/contracts';
 import { ModelIcon } from '../brand-icons';
-import type { GalleryExample } from '../example-library-core';
+import type { GalleryExample } from '../example-slug';
 import { ExampleThumbnail } from '../gallery-media';
 import { Icon } from '../ui';
 import styles from './examples.module.css';
