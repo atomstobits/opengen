@@ -202,12 +202,20 @@ export function PrivateComparison({
   const [session, setSession] = useState<BrowserSession>(
     () => readCachedBrowserSession() ?? { authenticated: false },
   );
+  const preAuthEdits = useRef<{ prompt?: string; routeIds?: [string, string] }>({});
   const active = Boolean(session.authenticated && !session.checkingAuthority);
   const context = recoveryContext(
     { ...session, authenticated: active || session.checkingAuthority === true },
     'comparison',
     'text-to-image',
   );
+  useEffect(() => {
+    if (active) {
+      // Clear carried pre-auth edits after the authenticated workspace initializes so
+      // a subsequent sign-out or workspace switch never reuses them.
+      preAuthEdits.current = {};
+    }
+  }, [active]);
   const choices = useMemo(
     () =>
       catalog.routes
@@ -231,6 +239,9 @@ export function PrivateComparison({
           choices={choices}
           checkingAuthority={Boolean(session.checkingAuthority)}
           initialSearch={initialSearch}
+          onDraftEdit={(patch) => {
+            preAuthEdits.current = { ...preAuthEdits.current, ...patch };
+          }}
         />
       )}
       {context && context.scopes.includes('read') && (
@@ -241,6 +252,7 @@ export function PrivateComparison({
           choices={choices}
           active={active}
           initialSearch={initialSearch}
+          initialPreAuthDraft={preAuthEdits.current}
         />
       )}
       {active && context && !context.scopes.includes('read') && (
@@ -284,11 +296,13 @@ function PublicComparisonPreview({
   choices,
   checkingAuthority,
   initialSearch,
+  onDraftEdit,
 }: {
   catalog: Catalog;
   choices: Choice[];
   checkingAuthority: boolean;
   initialSearch?: string;
+  onDraftEdit?: (patch: { prompt?: string; routeIds?: [string, string] }) => void;
 }) {
   const canonicalRouteId = (id?: string) =>
     (id ? resolveCatalogRoute(catalog, id)?.route.id : undefined) ?? id;
@@ -364,7 +378,10 @@ function PublicComparisonPreview({
           <button
             type="button"
             className={styles.presetChip}
-            onClick={() => setRouteIds(crossModelPair)}
+            onClick={() => {
+              setRouteIds(crossModelPair);
+              onDraftEdit?.({ routeIds: crossModelPair });
+            }}
           >
             Two models A vs B
           </button>
@@ -372,7 +389,10 @@ function PublicComparisonPreview({
             <button
               type="button"
               className={styles.presetChip}
-              onClick={() => setRouteIds(providerSpreadPair)}
+              onClick={() => {
+                setRouteIds(providerSpreadPair);
+                onDraftEdit?.({ routeIds: providerSpreadPair });
+              }}
             >
               Cheapest vs. alternate provider
             </button>
@@ -391,6 +411,7 @@ function PublicComparisonPreview({
               onChange={(event) => {
                 userEditedPrompt.current = true;
                 setPrompt(event.target.value);
+                onDraftEdit?.({ prompt: event.target.value });
               }}
             />
           </label>
@@ -405,6 +426,7 @@ function PublicComparisonPreview({
                       const next: [string, string] = [...routeIds];
                       next[index] = event.target.value;
                       setRouteIds(next);
+                      onDraftEdit?.({ routeIds: next });
                     }}
                   >
                     <option value="">Choose a route</option>
@@ -500,12 +522,14 @@ export function ComparisonWorkspace({
   choices,
   active,
   initialSearch,
+  initialPreAuthDraft,
 }: {
   catalog: Catalog;
   context: RecoveryContext;
   choices: Choice[];
   active: boolean;
   initialSearch?: string;
+  initialPreAuthDraft?: { prompt?: string; routeIds?: [string, string] };
 }) {
   const canonicalRouteId = (id?: string) =>
     (id ? resolveCatalogRoute(catalog, id)?.route.id : undefined) ?? id;
@@ -520,9 +544,11 @@ export function ComparisonWorkspace({
     catalog,
     choices.map((choice) => choice.route.id),
   );
-  const [prompt, setPrompt] = useState('');
+  const carriedPreAuthPrompt = useRef(initialPreAuthDraft?.prompt);
+  const carriedPreAuthRoutes = useRef(initialPreAuthDraft?.routeIds);
+  const [prompt, setPrompt] = useState(initialPreAuthDraft?.prompt ?? '');
   const [routeIds, setRouteIds] = useState<[string, string]>(
-    initialPrefill.routeIds ?? defaultRouteIds,
+    initialPreAuthDraft?.routeIds ?? initialPrefill.routeIds ?? defaultRouteIds,
   );
   const [settingsNote, setSettingsNote] = useState<string | null>(
     initialPrefill.settingsNote ?? null,
@@ -681,10 +707,41 @@ export function ComparisonWorkspace({
             workspaceId: context.workspaceId,
           });
         if (handoffPrompt) consumedHandoffPrompt.current = handoffPrompt;
-        if (urlPrefill.hasPrefill || handoffPrompt) {
-          if (handoffPrompt !== null) setPrompt(handoffPrompt);
-          if (urlPrefill.routeIds !== undefined) setRouteIds(urlPrefill.routeIds);
-          if (urlPrefill.settingsNote !== undefined) setSettingsNote(urlPrefill.settingsNote);
+        const preAuthPrompt =
+          draftRevision.current === 0
+            ? (carriedPreAuthPrompt.current ?? initialPreAuthDraft?.prompt)
+            : undefined;
+        const preAuthRoutes =
+          draftRevision.current === 0
+            ? (carriedPreAuthRoutes.current ?? initialPreAuthDraft?.routeIds)
+            : undefined;
+        // Consume carried pre-auth edits once so a later same-workspace authority recheck
+        // never reapplies stale mount-time edits over newer authenticated draft changes.
+        carriedPreAuthPrompt.current = undefined;
+        carriedPreAuthRoutes.current = undefined;
+        const hasPreAuthPrompt = preAuthPrompt !== undefined;
+        const hasPreAuthRoutes = preAuthRoutes !== undefined;
+        if (hasPreAuthPrompt) setPrompt(preAuthPrompt);
+        if (hasPreAuthRoutes) setRouteIds(preAuthRoutes);
+        if (hasPreAuthPrompt || hasPreAuthRoutes) {
+          // Mark the workspace draft as user-authored so a later same-boundary session
+          // recheck never overwrites the carried draft with an older localStorage savedRunId.
+          draftRevision.current += 1;
+        }
+        if (
+          draftRevision.current > 0 ||
+          urlPrefill.hasPrefill ||
+          handoffPrompt ||
+          hasPreAuthPrompt ||
+          hasPreAuthRoutes
+        ) {
+          if (revision === 0) {
+            if (!hasPreAuthPrompt && handoffPrompt !== null) setPrompt(handoffPrompt);
+            if (!hasPreAuthRoutes && urlPrefill.routeIds !== undefined) {
+              setRouteIds(urlPrefill.routeIds);
+            }
+            if (urlPrefill.settingsNote !== undefined) setSettingsNote(urlPrefill.settingsNote);
+          }
         } else {
           savedRunId = localStorage.getItem(namespace);
         }
@@ -788,7 +845,7 @@ export function ComparisonWorkspace({
       setRestoring(false);
     }
     return () => controller.abort();
-    // The component is keyed by workspace and authority, so session refresh can only resume this boundary.
+    // Keyed by workspace, recovery scope, and scopes; same-boundary authority rechecks preserve newer edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, namespace]);
 
