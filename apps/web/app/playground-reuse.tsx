@@ -13,6 +13,7 @@ import {
   type Route,
 } from '@media-router/contracts';
 import {
+  generationRequestDefaults,
   getGenerationDefinition,
   getGenerationSchema,
   validateGenerationInput,
@@ -429,7 +430,7 @@ function normalizeInputForDestinationOperation({
   }
 
   const next: GenerationArguments = {
-    ...structuredClone(definition.defaults),
+    ...generationRequestDefaults(definition),
     ...(filtered as GenerationArguments),
   };
 

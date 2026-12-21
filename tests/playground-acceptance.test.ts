@@ -625,7 +625,7 @@ describe('Black-box acceptance: R1 smart-routing, schema parity, TTS, Wan 3.0 & 
     expect(wanHtml).toContain('role="group"');
     expect(wanHtml).toContain('aria-pressed="true"');
     expect(wanHtml).toContain('>Default<');
-    expect(wanHtml).not.toContain('Off (default)');
+    expect(wanHtml).toContain('Off (default)');
     expect(wanHtml).toContain('type="number"');
     expect(wanHtml).toContain('Randomize');
     expect(wanHtml).toContain('11 / 100,000');

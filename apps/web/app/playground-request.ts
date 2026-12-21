@@ -17,6 +17,7 @@ import {
 import {
   generationArgumentSchema,
   routingSchema,
+  generationRequestDefaults,
   getGenerationDefinition,
   parseGenerationRequest,
   validateRouteInput,
@@ -142,7 +143,7 @@ export function initialPlaygroundRequest(
         ? 'text-to-speech'
         : 'text-to-video')) as Operation;
   const definition = getGenerationDefinition(model.id, operation);
-  const input = { ...definition?.defaults };
+  const input = generationRequestDefaults(definition);
   const pinnedResolutions = pinned ? routeResolutionsForOperation(pinned, operation) : [];
   const pinnedDurations = pinned ? routeDurationsForOperation(pinned, operation) : [];
   // Choose a documented initial configuration only before the user edits anything.

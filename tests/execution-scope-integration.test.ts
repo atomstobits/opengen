@@ -34,7 +34,13 @@ const image: GenerateInput = {
   operation: 'text-to-image',
   billing: 'managed',
   routing: { fallback: false },
-  input: { prompt: 'Synthetic guard fixture.', resolution: '1K', count: 1, aspectRatio: '1:1' },
+  input: {
+    prompt: 'Synthetic guard fixture.',
+    resolution: '1K',
+    count: 1,
+    aspectRatio: '1:1',
+    watermark: true,
+  },
 };
 async function fixture() {
   const db = await isolatedEngineDatabase(databaseUrl!, 'qualification_scope');

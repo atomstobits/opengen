@@ -381,7 +381,7 @@ export function createKlingAdapter(
       let endpointPath = resolveRouteUpstreamModelId(route, input.operation);
       const optionsPayload = {
         external_task_id: context.jobId,
-        ...(args.watermark === undefined ? {} : { watermark_info: { enabled: args.watermark } }),
+        watermark_info: { enabled: args.watermark ?? false },
       };
 
       let payload: Record<string, unknown>;

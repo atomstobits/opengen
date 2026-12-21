@@ -97,7 +97,7 @@ describe('operator qualification execution scope', () => {
       expect(() => readExecutionScopeConfiguration(env)).toThrow();
   });
 
-  it('allows precisely the five request shapes, with existing Qwen adapter defaults', () => {
+  it('requires an explicit watermark for the operator-qualified Qwen shape', () => {
     for (const modelId of ['alibaba/wan-3.0', 'alibaba/wan-3.0-prime']) {
       const request = {
         ...video,
@@ -118,7 +118,8 @@ describe('operator qualification execution scope', () => {
       ).toBe(true);
     }
     expect(allows(image)).toBe(true);
-    expect(allows({ ...image, input: { prompt: image.input.prompt } })).toBe(true);
+    expect(allows({ ...image, input: { prompt: image.input.prompt } })).toBe(false);
+    expect(allows({ ...image, input: { prompt: image.input.prompt, watermark: true } })).toBe(true);
     expect(
       executionScopeAllows({ profile: 'qualification-sg-v1' }, route(video), {
         ...video,

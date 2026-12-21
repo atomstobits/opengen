@@ -14,6 +14,7 @@ import {
   generationArgumentSchema,
   getGenerationDefinition,
   getGenerationSchema,
+  routeSupportsWatermark,
 } from '@media-router/contracts/generation';
 
 export type ArgumentName = keyof GenerationArguments;
@@ -291,6 +292,7 @@ function routeSupportsField(
   field: ArgumentName,
   args: GenerationArguments,
 ): boolean {
+  if (field === 'watermark') return routeSupportsWatermark(route, operation);
   if (field === 'resolution') {
     if (!args.resolution) return true;
     if (
@@ -750,39 +752,7 @@ function routeSupportsField(
   ) {
     return false;
   }
-  if (field === 'watermark') {
-    if (canonical === 'kling/kling-4.5-preview') {
-      return route.adapter === 'kling' || route.adapter === 'pika';
-    }
-    if (
-      (canonical.startsWith('bytedance/seedance-2.5') || canonical === 'bytedance/seedance-2.6') &&
-      route.adapter === 'runway'
-    ) {
-      return false;
-    }
-    if (canonical === 'bytedance/seedance-2.6' && route.adapter === 'fal') {
-      return false;
-    }
-    if (canonical === 'bytedance/seed-audio-1.5' && route.adapter === 'atlascloud') {
-      return false;
-    }
-    if (
-      (canonical === 'bytedance/seedance-2.5' || canonical === 'bytedance/seedance-2.0') &&
-      route.deploymentId === 'atlascloud-us'
-    ) {
-      return false;
-    }
-    if (
-      (canonical === 'alibaba/happy-wan' ||
-        canonical === 'alibaba/happy-wan-prime' ||
-        canonical === 'bytedance/seed-audio-1.5' ||
-        canonical === 'kling/kling-image-4.0') &&
-      route.adapter === 'fal'
-    ) {
-      return false;
-    }
-    return true;
-  }
+
   if (field === 'prompt') {
     if (
       canonical === 'kling/kling-4.5-preview' &&
@@ -879,7 +849,20 @@ export function getPlaygroundFields(
       ? new Set<ArgumentName>([...primary, 'voice', 'speed'])
       : primary;
 
-  return Object.entries(properties).map(([key, propSchema]): PlaygroundField => {
+  const entries = Object.entries(properties).filter(([key]) => {
+    if (key !== 'watermark') return true;
+    if (route) return routeSupportsWatermark(route, operation);
+    return (
+      !routes ||
+      routes.some(
+        (candidate) =>
+          candidate.modelId === canonical &&
+          candidate.status !== 'retired' &&
+          routeSupportsWatermark(candidate, operation),
+      )
+    );
+  });
+  return entries.map(([key, propSchema]): PlaygroundField => {
     const name = key as ArgumentName;
     const description =
       typeof propSchema.description === 'string' ? propSchema.description : undefined;

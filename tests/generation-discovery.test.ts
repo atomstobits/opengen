@@ -110,6 +110,38 @@ describe('canonical generation discovery transport parity', () => {
     const fallback = localCatalog(new Request(`https://opengen.example${aliasPath}`))!;
     expect(await fallback.json()).toEqual(canonical.json());
   });
+  it('publishes the same optional watermark default over REST and compact and full MCP', async () => {
+    const app = await fixture();
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const client = new Client({ name: 'watermark-parity', version: '1' });
+    try {
+      await client.connect(new StreamableHTTPClientTransport(new URL('/mcp', app.listeningOrigin)));
+      for (const [id, operation] of [
+        ['bytedance/seedance-2.6', 'text-to-video'],
+        ['kling/kling-image-4.0', 'text-to-image'],
+        ['bytedance/seed-audio-1.5', 'text-to-speech'],
+      ] as const) {
+        const profile = (await app.inject({ url: query(id, operation) })).json();
+        expect(profile.defaults.watermark).toBe(false);
+        expect(profile.inputSchema.properties.watermark).toMatchObject({
+          type: 'boolean',
+          default: false,
+        });
+        for (const detail of ['compact', 'full']) {
+          const result = await client.callTool({
+            name: 'get_model',
+            arguments: { id, operation, detail },
+          });
+          expect(result.structuredContent).toMatchObject({
+            model: { generationProfiles: [{ operation, defaults: { watermark: false } }] },
+          });
+        }
+      }
+    } finally {
+      await client.close();
+    }
+  });
+
   it('exposes the same schema through MCP get_model and CLI call', async () => {
     const app = await fixture();
     await app.listen({ host: '127.0.0.1', port: 0 });

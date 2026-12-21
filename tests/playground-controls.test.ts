@@ -231,14 +231,13 @@ describe('CanonicalControls modern primitives, TTS, media slots, and route badge
     expect(wanHtml).toContain('>Default<');
     expect(wanHtml).toContain('>On<');
     expect(wanHtml).toContain('>Off<');
-    expect(wanHtml).not.toContain('Off (default)');
+    expect(wanHtml).toContain('Off (default)');
     expect(wanHtml).toContain('Randomize');
     expect(wanHtml).toContain('aria-label="About Prompt"');
     expect(wanHtml).toContain('17 / 100,000');
     expect(wanHtml).toContain('>Auto<');
 
-    // Seedance 2.5 audio and BytePlus watermark omit explicit schema defaults (providers default true):
-    // untouched controls must show explicit Default state rather than false "Off (default)".
+    // Audio keeps its provider-specific default. Watermark has a shared off default.
     const seedanceHtml = renderToStaticMarkup(
       createElement(CanonicalControls, {
         modelId: 'bytedance/seedance-2.5',
@@ -252,7 +251,8 @@ describe('CanonicalControls modern primitives, TTS, media slots, and route badge
     expect(seedanceHtml).toContain('>Audio<');
     expect(seedanceHtml).toContain('>Watermark<');
     expect(seedanceHtml).toContain('>Default<');
-    expect(seedanceHtml).not.toContain('Off (default)');
+    expect(seedanceHtml).toContain('Off (default)');
+    expect(seedanceHtml).toContain('aria-checked="false" aria-label="Watermark"');
 
     const h3MaxHtml = renderToStaticMarkup(
       createElement(CanonicalControls, {

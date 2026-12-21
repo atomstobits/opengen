@@ -721,7 +721,7 @@ export function createAlibabaAdapter(
               ...(args.seed === undefined ? {} : { seed: args.seed }),
               ...(promptExtend === undefined ? {} : { prompt_extend: promptExtend }),
               ...(args.thinking === undefined ? {} : { enable_thinking: args.thinking }),
-              ...(args.watermark === undefined ? {} : { watermark: args.watermark }),
+              watermark: args.watermark ?? false,
             },
           }),
           signal: AbortSignal.timeout(30_000),

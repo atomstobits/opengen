@@ -168,6 +168,12 @@ Collections are computed deterministically from live catalog metadata via `GET /
 - `inputSchema`: JSON Schema for the nested `input` object.
 - `examples`: ready-to-edit `request`, `generate` envelope, `cli` command, `placeholders` (asset keys to replace after uploading), and `notices`.
 
+### Optional watermarks
+
+For images, video and speech, OpenGen defaults optional provider watermarks to **off**. Leave `input.watermark` unset in REST and MCP to keep all eligible routes available. OpenGen sends `false` only to providers that accept the setting for the selected operation. The Playground shows **Off (default)** on supported routes.
+
+Set `input.watermark` to `true` to opt in. An explicit value, including `false`, requires a compatible route. Check `generationProfiles` and run an estimate before submitting. Mandatory provenance labels may still appear.
+
 ## Model-specific connect instructions & `.md` twins
 
 Model series pages such as `/openai/gpt-image-2` and `/bytedance/seedance-2.5` use `@media-router/catalog` for pricing and `@media-router/docs` for connection instructions.

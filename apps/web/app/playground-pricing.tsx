@@ -30,7 +30,10 @@ import {
   type Route,
   type RouteMetrics,
 } from '@media-router/contracts';
-import { getGenerationDefinition } from '@media-router/contracts/generation';
+import {
+  getGenerationDefinition,
+  routeSupportsWatermark,
+} from '@media-router/contracts/generation';
 import { webEditionClient } from '@opengen/web-edition/client';
 import { applyWebPromotionDiscountMicros, type WebRoutePromotionTarget } from './edition-contract';
 import { formatUsdPrice } from './format-usd';
@@ -508,6 +511,7 @@ function routeDefaultQuality(
 function routeSupportsDraft(route: Route, modelId: string, draft: GenerateInput): boolean {
   if (!route.operations.includes(draft.operation)) return false;
   const args = draft.input;
+  if (args.watermark !== undefined && !routeSupportsWatermark(route, draft.operation)) return false;
   const allowedResolutions = routeResolutionsForOperation(route, draft.operation);
   if (
     args.resolution &&
@@ -536,13 +540,6 @@ function routeSupportsDraft(route: Route, modelId: string, draft: GenerateInput)
   }
   if (
     (modelId === 'alibaba/happy-wan' || modelId === 'alibaba/happy-wan-prime') &&
-    route.adapter === 'fal' &&
-    args.watermark !== undefined
-  ) {
-    return false;
-  }
-  if (
-    (modelId === 'alibaba/happy-wan' || modelId === 'alibaba/happy-wan-prime') &&
     (route.adapter === 'fal' || route.adapter === 'pika') &&
     (args.prompt ?? '').length > 20_000
   ) {
@@ -551,7 +548,6 @@ function routeSupportsDraft(route: Route, modelId: string, draft: GenerateInput)
   if (route.adapter === 'atlascloud') {
     if (modelId === 'bfl/flux-3-video' && args.duration === 'auto') return false;
     if (route.deploymentId === 'atlascloud-us' && (args.draft || args.draftJobId)) return false;
-    if (modelId === 'bytedance/seed-audio-1.5' && args.watermark !== undefined) return false;
     if (
       route.deploymentId === 'atlascloud-developer-undisclosed' &&
       (modelId === 'openai/gpt-image-2.5-sunburst' || modelId === 'openai/gpt-image-2.5-flare') &&
@@ -608,9 +604,8 @@ function routeSupportsDraft(route: Route, modelId: string, draft: GenerateInput)
     }
     if (
       route.adapter === 'fal' &&
-      (args.watermark !== undefined ||
-        (args.seed !== undefined &&
-          (draft.operation === 'text-to-video' || draft.operation === 'image-to-video')))
+      args.seed !== undefined &&
+      (draft.operation === 'text-to-video' || draft.operation === 'image-to-video')
     ) {
       return false;
     }
@@ -629,7 +624,6 @@ function routeSupportsDraft(route: Route, modelId: string, draft: GenerateInput)
       route.adapter === 'runway' &&
       (args.codec !== undefined ||
         args.bitrateMode !== undefined ||
-        args.watermark !== undefined ||
         ((draft.operation === 'video-edit' || draft.operation === 'video-extend') &&
           args.resolution !== undefined) ||
         (draft.operation === 'image-to-video' &&

@@ -5,7 +5,10 @@ import {
   planGeneration,
   seriesHref,
 } from '@media-router/catalog';
-import { getGenerationDefinition } from '@media-router/contracts/generation';
+import {
+  generationRequestDefaults,
+  getGenerationDefinition,
+} from '@media-router/contracts/generation';
 import { homePriceInput, priceSampleId, type SampleSettings } from './home-price-input';
 import type { GenerateInput, Operation } from '@media-router/contracts';
 import type { PlaygroundPromptPrefill } from './playground-prefill';
@@ -199,7 +202,7 @@ function buildSampleModels(
         ? 'image'
         : 'output-second';
     const sample = {
-      ...defaults,
+      ...generationRequestDefaults(definition),
       ...(id === 'bytedance/seedance-2.5' || id === 'bytedance/seedance-2.6'
         ? { audio: true }
         : {}),
