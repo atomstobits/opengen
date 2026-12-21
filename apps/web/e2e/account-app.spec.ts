@@ -221,6 +221,19 @@ async function accountFixture(page: Page) {
         });
       return;
     }
+    if (method === 'GET' && path === '/api/promotions') {
+      await route.fulfill({
+        json: {
+          data: {
+            enabled: false,
+            authenticated: true,
+            promotions: [],
+            banner: null,
+          },
+        },
+      });
+      return;
+    }
     if (method === 'GET' && path.startsWith('/api/generations/')) {
       if (!scopes.includes('read')) {
         await route.fulfill({ status: 403, json: { error: 'Read permission required.' } });
