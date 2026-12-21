@@ -1,6 +1,6 @@
 import { preconnect, preload } from 'react-dom';
 import { catalog, modelSeries } from '@media-router/catalog';
-import { AgentSetup, Footer, HomeHero, Icon, SiteHeader } from './ui';
+import { Footer, HomeHero, Icon, SiteHeader } from './ui';
 import { HomePriceComparison } from './home-price-comparison';
 import { comparisonDirectory } from './home-price-data';
 import { buildHomepageProviderChips, selectHomepageFeaturedSeries } from './home-discovery';
@@ -93,7 +93,6 @@ function HomeContent() {
         <SiteHeader overlay />
         <main>
           <HomeHero
-            agentUrl={canonicalUrl('/llms.txt')}
             heroVideoUrl={
               webEdition.features.heroVideo ? process.env.OPENGEN_HERO_VIDEO_URL : undefined
             }
@@ -103,9 +102,6 @@ function HomeContent() {
             comparisons={comparisons}
           />
           <HomePriceComparison directory={comparisonDirectory()} />
-          <div className="home-mobile-setup">
-            <AgentSetup agentUrl={canonicalUrl('/llms.txt')} />
-          </div>
           <section
             className="home-discovery page-width"
             id="catalog"

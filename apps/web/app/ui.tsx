@@ -27,7 +27,9 @@ import {
 } from './signup-offer';
 import { discountColor, discountLabel, heroDiscountLabel } from './price-discount';
 import { RouteTryMenu } from './route-try-menu';
-import { AgentIcon, ProviderIcon, McpIcon, ModelIcon } from './brand-icons';
+import { ProviderIcon, McpIcon, ModelIcon } from './brand-icons';
+import { ConnectAgentButton, useAgentSetup } from './agent-setup';
+import { publicSetupPrompt } from './agent-setup-prompt';
 import { usePublicOrigin } from './public-origin';
 import {
   buildLoginHref,
@@ -343,59 +345,6 @@ export function CopyButton({
   );
 }
 
-function ConnectCard() {
-  const publicOrigin = usePublicOrigin();
-  const [tab, setTab] = useState<'agent' | 'cli' | 'api'>('agent');
-  const llmsUrl = new URL('/llms.txt', publicOrigin).href;
-  const mcpUrl = new URL('/mcp', publicOrigin).href;
-  const commands = {
-    agent: `Set up OpenGen - ${llmsUrl}`,
-    cli: 'opengen login && opengen doctor',
-    api: `curl ${new URL('/v1/models', publicOrigin).href}`,
-  };
-  const guideHref =
-    tab === 'agent' ? '/docs/clients' : tab === 'cli' ? '/docs/clients/cli' : '/docs/quickstart';
-  return (
-    <div className="connect-card compact">
-      <div className="connect-tabs" role="tablist" aria-label="Connection method">
-        {(['agent', 'cli', 'api'] as const).map((t) => (
-          <button
-            key={t}
-            data-method={t}
-            role="tab"
-            aria-selected={tab === t}
-            onClick={() => setTab(t)}
-          >
-            <span className="connect-tab-symbol" aria-hidden="true">
-              {t === 'agent' ? '✳' : t === 'cli' ? '>_' : '</>'}
-            </span>
-            {t === 'agent' ? 'Agent' : t.toUpperCase()}
-          </button>
-        ))}
-      </div>
-      <p className="connect-instruction">
-        {tab === 'agent'
-          ? 'Paste this prompt into your agent:'
-          : tab === 'cli'
-            ? 'Sign in and check your workspace with the OpenGen CLI:'
-            : 'Discover models on your gateway:'}
-      </p>
-      <div className="command-box">
-        <code>{commands[tab]}</code>
-        <CopyButton text={commands[tab]} label={tab === 'agent' ? 'Copy prompt' : 'Copy'} />
-      </div>
-      <p className="connect-caption">
-        {tab === 'agent'
-          ? `Direct MCP endpoint: ${mcpUrl}. `
-          : tab === 'cli'
-            ? 'Defaults to https://opengen.dev (or set OPENGEN_API_URL). '
-            : 'Discover, inspect, then create. '}
-        <a href={guideHref}>Setup guide ↗</a>
-      </p>
-    </div>
-  );
-}
-
 export function SiteHeader({
   docsSearch,
   active,
@@ -417,14 +366,13 @@ export function SiteHeader({
   const showBilling = webEditionClient.features.billing;
   const showPricing = webEditionClient.features.pricingPage;
   const showFeedback = webEditionClient.features.feedback;
-  const [setup, setSetup] = useState(false);
+  const setup = useAgentSetup();
   const [accountOpen, setAccountOpen] = useState(false);
   const [billingHref, setBillingHref] = useState('/billing');
   const accountRef = useRef<HTMLDivElement | null>(null);
   const accountTriggerRef = useRef<HTMLButtonElement | null>(null);
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
   const menuFocusRef = useRef<'first' | 'last' | null>(null);
-  const setupOpenerRef = useRef<HTMLElement | null>(null);
   const lastAccountIdentityRef = useRef<string | null>(null);
   const mobileNavRef = useRef<HTMLDetailsElement | null>(null);
   const pathname = usePathname();
@@ -482,18 +430,10 @@ export function SiteHeader({
     if (mobileNavRef.current) mobileNavRef.current.open = false;
   };
 
-  const openSetup = (opener: HTMLElement | null) => {
-    setupOpenerRef.current = opener;
+  const openSetup = (opener: HTMLElement | null, copy = false) => {
     setAccountOpen(false);
     closeMobileNav();
-    setSetup(true);
-  };
-
-  const closeSetup = () => {
-    setSetup(false);
-    const opener = setupOpenerRef.current;
-    setupOpenerRef.current = null;
-    if (opener && opener.isConnected) opener.focus();
+    setup.open(opener, copy);
   };
 
   useEffect(() => {
@@ -531,23 +471,6 @@ export function SiteHeader({
       lastAccountIdentityRef.current = accountIdentity;
     }
   }, [signedIn, checkingAuthority, accountIdentity]);
-
-  useEffect(() => {
-    if (!setup) return;
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        closeSetup();
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.body.style.overflow = previous;
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [setup]);
 
   useEffect(() => {
     if (!accountOpen || !signedIn) return;
@@ -664,23 +587,26 @@ export function SiteHeader({
           </div>
           {docsSearch}
           <div className="header-actions">
-            <button
-              type="button"
-              className={`header-action header-connect ${signedIn ? 'header-connect-compact' : ''}`}
-              aria-label={overlay || docsSearch ? 'Connect agent' : 'Connect an agent'}
-              title={overlay || docsSearch ? 'Connect agent' : 'Connect an agent'}
-              onClick={(event) => openSetup(event.currentTarget)}
-            >
-              <span className="header-connect-icon" aria-hidden="true">
-                {overlay || docsSearch ? <McpIcon /> : <Icon name="spark" size={14} />}
-              </span>
-              <span className="header-connect-full">
-                {overlay || docsSearch ? 'Connect agent' : 'Connect an agent'}
-              </span>
-              <span className="header-connect-short" aria-hidden="true">
-                Agent
-              </span>
-            </button>
+            {(!overlay || signedIn) && (
+              <button
+                type="button"
+                className={`header-action header-connect ${signedIn ? 'header-connect-compact' : ''}`}
+                aria-haspopup="dialog"
+                aria-label={overlay || docsSearch ? 'Connect agent' : 'Connect an agent'}
+                title={overlay || docsSearch ? 'Connect agent' : 'Connect an agent'}
+                onClick={(event) => openSetup(event.currentTarget)}
+              >
+                <span className="header-connect-icon" aria-hidden="true">
+                  {overlay || docsSearch ? <McpIcon /> : <Icon name="spark" size={14} />}
+                </span>
+                <span className="header-connect-full">
+                  {overlay || docsSearch ? 'Connect agent' : 'Connect an agent'}
+                </span>
+                <span className="header-connect-short" aria-hidden="true">
+                  Agent
+                </span>
+              </button>
+            )}
             {signedIn ? (
               <>
                 {showBilling && (
@@ -1016,36 +942,7 @@ export function SiteHeader({
       {overlay && !signedIn && !checkingAuthority && (
         <HomeActionBar oidcDisabled={oidcDisabled} onConnect={openSetup} />
       )}
-      {setup && (
-        <div
-          className="modal-backdrop"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) closeSetup();
-          }}
-        >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="setup-title"
-            className="setup-modal"
-          >
-            <button className="close-button" aria-label="Close setup" onClick={closeSetup}>
-              <Icon name="close" />
-            </button>
-            <span className="eyebrow">CONNECT YOUR WORKFLOW</span>
-            <h2 id="setup-title">
-              One catalog.
-              <br />
-              Every interface.
-            </h2>
-            <ConnectCard />
-            <p className="setup-note">
-              Discovery is public. Connect your workspace when you are ready to create.{' '}
-              <a href="/docs/clients">Choose your agent setup ↗</a>
-            </p>
-          </section>
-        </div>
-      )}
+      {setup.dialog}
     </>
   );
 }
@@ -1179,82 +1076,6 @@ function HeroComparisonModalFallback({ onClose }: { onClose: () => void }) {
   );
 }
 
-export function AgentSetup({ agentUrl }: { agentUrl?: string }) {
-  const headingId = useId();
-  const publicOrigin = usePublicOrigin();
-  const setupPrompt = `Set up OpenGen MCP - ${agentUrl ?? new URL('/llms.txt', publicOrigin).href}`;
-  const [desktopBridgeStatus, setDesktopBridgeStatus] = useState<'idle' | 'shared' | 'copied'>(
-    'idle',
-  );
-
-  async function handleSendMcpToDesktop() {
-    const shareTitle = 'OpenGen MCP Setup';
-    const shareText = `${setupPrompt}\n\nOpen on desktop to connect Claude Code, Codex, Cursor, or pi:`;
-    const shareUrl = agentUrl ?? new URL('/llms.txt', publicOrigin).href;
-    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-      try {
-        await navigator.share({ title: shareTitle, text: shareText, url: shareUrl });
-        setDesktopBridgeStatus('shared');
-        setTimeout(() => setDesktopBridgeStatus('idle'), 2400);
-        return;
-      } catch (err) {
-        if (err instanceof Error && err.name === 'AbortError') return;
-      }
-    }
-    try {
-      await navigator.clipboard.writeText(setupPrompt);
-      setDesktopBridgeStatus('copied');
-      setTimeout(() => setDesktopBridgeStatus('idle'), 2400);
-    } catch {
-      /* Fallback to mailto below. */
-    }
-    const mailto = `mailto:?subject=${encodeURIComponent(shareTitle)}&body=${encodeURIComponent(`${shareText}\n${shareUrl}`)}`;
-    window.location.href = mailto;
-  }
-
-  return (
-    <section className="hero-agent-setup" aria-labelledby={headingId}>
-      <div className="hero-agent-heading">
-        <h2 id={headingId}>Give this to your agent</h2>
-        <div className="hero-agent-icons">
-          {heroAgentGuides.map(({ slug, name }) => (
-            <a
-              key={slug}
-              href={`/docs/clients/${slug}`}
-              aria-label={`${name} setup guide`}
-              title={name}
-            >
-              <AgentIcon slug={slug} size={18} />
-            </a>
-          ))}
-        </div>
-      </div>
-      <div className="hero-agent-command">
-        <span aria-hidden="true">$</span>
-        <code>{setupPrompt}</code>
-        <CopyButton text={setupPrompt} />
-      </div>
-      <div className="hero-mobile-desktop-bridge">
-        <span>On your phone?</span>
-        <button
-          type="button"
-          className="hero-desktop-bridge-btn"
-          onClick={() => void handleSendMcpToDesktop()}
-        >
-          <Icon name="external" size={14} />
-          <span aria-live="polite">
-            {desktopBridgeStatus === 'shared'
-              ? 'Shared to desktop'
-              : desktopBridgeStatus === 'copied'
-                ? 'Copied · Opening email'
-                : 'Send MCP setup to desktop'}
-          </span>
-        </button>
-      </div>
-    </section>
-  );
-}
-
 function HomeSignup({
   oidcDisabled,
   compact = false,
@@ -1288,7 +1109,7 @@ function HomeSignup({
         rel="nofollow"
       >
         {offer ? generationSignupLabel : signupLabel}
-        {compact ? <small>{noCardNote}</small> : <Icon name="arrow" size={16} />}
+        {compact && <small>{noCardNote}</small>} <Icon name="arrow" size={16} />
       </a>
       {!compact && <SignupNote offer={offer} />}
     </div>
@@ -1300,7 +1121,7 @@ function HomeActionBar({
   onConnect,
 }: {
   oidcDisabled: boolean;
-  onConnect: (opener: HTMLElement) => void;
+  onConnect: (opener: HTMLElement, copy: boolean) => void;
 }) {
   const [pastHero, setPastHero] = useState(false);
   useEffect(() => {
@@ -1317,15 +1138,7 @@ function HomeActionBar({
   if (!pastHero) return null;
   return (
     <div className="home-action-bar" role="group" aria-label="Get started">
-      <button
-        type="button"
-        className="button button-outline"
-        aria-haspopup="dialog"
-        onClick={(event) => onConnect(event.currentTarget)}
-      >
-        <McpIcon size={17} />
-        Connect agent
-      </button>
+      <ConnectAgentButton onConnect={onConnect} />
       <HomeSignup oidcDisabled={oidcDisabled} compact />
     </div>
   );
@@ -1334,12 +1147,10 @@ function HomeActionBar({
 export function HomeHero({
   heroVideoUrl,
   heroPosterUrl,
-  agentUrl,
   comparisons = [],
 }: {
   heroVideoUrl?: string;
   heroPosterUrl?: string;
-  agentUrl?: string;
   comparisons?: HeroComparisonItem[];
 }) {
   const publicOrigin = usePublicOrigin();
@@ -1348,7 +1159,8 @@ export function HomeHero({
   const signedIn = Boolean(headerSession?.session?.authenticated && !checkingAuthority);
   const showSignupIngress = !signedIn && !checkingAuthority;
   const oidcDisabled = Boolean(headerSession?.session && !headerSession.session.oidcEnabled);
-  const setupPrompt = `Set up OpenGen MCP - ${agentUrl ?? new URL('/llms.txt', publicOrigin).href}`;
+  const setupPrompt = publicSetupPrompt(publicOrigin);
+  const setup = useAgentSetup();
   const [sequenceIndex, setSequenceIndex] = useState(0);
   const [progress, setProgress] = useState(0);
   const [modalOpen, setModalOpen] = useState(false);
@@ -1382,19 +1194,20 @@ export function HomeHero({
         <p>
           Compare official providers and aggregators. <span>Free to start, no subscription.</span>
         </p>
-        <AgentSetup agentUrl={agentUrl} />
-        <div className="hero-setup-links">
-          <a href="/docs/mcp">MCP setup</a>
-          <a href="/docs/quickstart">API docs</a>
-          <a href="#compare">
-            Compare prices <span aria-hidden="true">↓</span>
-          </a>
-        </div>
         {showSignupIngress && (
           <div className="hero-cta-row">
+            <ConnectAgentButton onConnect={setup.open} />
             <HomeSignup oidcDisabled={oidcDisabled} />
           </div>
         )}
+        <div className="hero-setup-links">
+          <a href="#compare">
+            Compare prices <span aria-hidden="true">↓</span>
+          </a>
+          <a href="/docs/mcp">MCP setup</a>
+          <a href="/docs/quickstart">API docs</a>
+        </div>
+        {setup.dialog}
       </div>
 
       {activeClip && HeroSplitMedia ? (
@@ -1402,7 +1215,7 @@ export function HomeHero({
           <HeroSplitMedia
             clip={activeClip}
             nextClip={nextClip}
-            paused={modalOpen}
+            paused={modalOpen || !!setup.dialog}
             loopSingle={comparisons.length === 1}
             onEnded={advanceClip}
             onProgress={setProgress}

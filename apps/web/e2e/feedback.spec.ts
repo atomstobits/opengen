@@ -151,11 +151,14 @@ test('home onboarding uses the configured public origin and the setup dialog kee
   page,
 }) => {
   await page.goto('/');
-  const card = page.getByRole('region', { name: 'Give this to your agent' });
   const origin = new URL(
     process.env.OPENGEN_PUBLIC_URL ?? process.env.MEDIA_ROUTER_PUBLIC_URL ?? 'https://opengen.dev',
   ).origin;
-  await expect(card.locator('code')).toHaveText(`Set up OpenGen MCP - ${origin}/llms.txt`);
+  await page.locator('.hero').getByRole('button', { name: 'Connect agent' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Connect agent' });
+  const setupPrompt = await sheet.getByRole('textbox').inputValue();
+  expect(setupPrompt).toContain(origin + '/setup.md');
+  await page.keyboard.press('Escape');
   // An ordinary page exposes the shared compact dialog on both viewports.
   await page.goto('/docs/clients');
   const setupOrigin = new URL((await page.locator('link[rel=canonical]').getAttribute('href'))!)
@@ -173,23 +176,29 @@ test('home onboarding uses the configured public origin and the setup dialog kee
     .first()
     .click();
   const setup = page.getByRole('dialog');
-  await expect(setup.locator('code')).toHaveText(`Set up OpenGen - ${setupOrigin}/llms.txt`);
-  await expect(setup).toContainText(`${setupOrigin}/mcp`);
-  await expect(setup.getByRole('link', { name: /Setup guide/ })).toHaveAttribute(
+  const text = setup.getByRole('textbox');
+  await expect(text).toHaveValue(setupPrompt);
+  await expect(setup.getByRole('link', { name: /All client guides/ })).toHaveAttribute(
     'href',
     '/docs/clients',
   );
-  await setup.getByRole('tab', { name: 'CLI', exact: true }).click();
-  await expect(setup.locator('code')).toHaveText('opengen login && opengen doctor');
-  await expect(setup.getByRole('link', { name: /Setup guide/ })).toHaveAttribute(
+  await setup.getByRole('button', { name: 'Set up MCP' }).click();
+  await expect(text).toHaveValue(setupOrigin + '/mcp/readonly');
+  await setup.getByRole('button', { name: /Connect workspace/ }).click();
+  await expect(text).toHaveValue(setupOrigin + '/mcp');
+  await setup.getByLabel('Choose your agent').selectOption('cli');
+  await expect(text).toHaveValue(/opengen login\nopengen doctor/);
+  await expect(setup.getByRole('link', { name: /guide/ })).toHaveAttribute(
     'href',
     '/docs/clients/cli',
   );
-  await setup.getByRole('tab', { name: 'API', exact: true }).click();
-  await expect(setup.locator('code')).toHaveText(`curl ${setupOrigin}/v1/models`);
-  await expect(setup.getByRole('link', { name: /Setup guide/ })).toHaveAttribute(
+  await setup.getByRole('button', { name: 'API', exact: true }).click();
+  await expect(text).toHaveValue(/v1\/doctor/);
+  await setup.getByRole('button', { name: /Compare prices/ }).click();
+  expect(await text.inputValue()).toContain(setupOrigin + '/v1/pricing/estimate');
+  await expect(setup.getByRole('link', { name: /API guide/ })).toHaveAttribute(
     'href',
-    '/docs/quickstart',
+    '/docs/pricing-and-analytics',
   );
   await setup.getByRole('button', { name: 'Close setup' }).click();
   const feedbackFooterLink = page
@@ -203,7 +212,7 @@ test('home onboarding uses the configured public origin and the setup dialog kee
   const guide = await page.request.get('/docs/guides/image-to-video.md');
   expect(guide.status()).toBe(200);
   expect(guide.headers()['content-type']).toContain('text/markdown');
-  const text = await guide.text();
+  const markdown = await guide.text();
   for (const term of [
     '## Agent Prompt',
     '/v1/assets',
@@ -213,7 +222,7 @@ test('home onboarding uses the configured public origin and the setup dialog kee
     '## Supported Models',
     'resume',
   ])
-    expect(text).toContain(term);
+    expect(markdown).toContain(term);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );

@@ -1,4 +1,5 @@
 import { renderWhenToUseOpenGenMarkdown } from '@media-router/docs';
+import { publicSetupPrompt } from '../../agent-setup-prompt';
 import {
   AGENT_EVIDENCE_DATE,
   AGENT_REVIEW_DATE,
@@ -8,9 +9,7 @@ import {
 } from './clients';
 
 export function buildClientsHubAgentPrompt(): string {
-  return `Read {{ORIGIN}}/docs/clients.md and {{ORIGIN}}/docs/mcp.md.
-1. Connect to OpenGen via remote Streamable HTTP MCP at {{ORIGIN}}/mcp (OAuth DCR + PKCE) or zero-auth discovery at {{ORIGIN}}/mcp/readonly, or install the portable CLI (@opengen-dev/cli).
-2. Run read-only discovery first (balance, find_models, get_model, estimate_cost) before requesting workspace approval for any billable generation.`;
+  return publicSetupPrompt('{{ORIGIN}}');
 }
 
 export function buildClientAgentPrompt(client: AgentClient): string {

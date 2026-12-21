@@ -1,3 +1,4 @@
+import { publicSetupPrompt } from './agent-setup-prompt';
 import {
   catalog,
   generationProfiles,
@@ -105,6 +106,7 @@ const STATIC_ASSET_EXT_RE =
 /** Native App Router `.md` route handlers that serve their own responses directly. */
 const NATIVE_APP_ROUTER_MD_ROUTES = new Set<string>([
   '/skill.md',
+  '/setup.md',
   '/skills/opengen/SKILL.md',
   ...featureSkillSlugs.map((slug) => `/skills/${slug}/SKILL.md`),
   '/privacy.md',
@@ -168,6 +170,7 @@ export const KNOWN_STATIC_WEB_ROUTES = new Set<string>([
   '/robots.txt',
   '/sitemap.xml',
   '/skill.md',
+  '/setup.md',
   '/skills',
   '/skills.md',
   ...featureSkillSlugs.map((slug) => `/skills/${slug}`),
@@ -922,6 +925,7 @@ Full OpenAPI 3.1 specification: [${base}/openapi.json](${base}/openapi.json) · 
 - [AI Index (llms.txt)](${base}/llms.txt)
 - [Documentation Index (docs/llms.txt)](${base}/docs/llms.txt)
 - [Full Documentation Corpus (llms-full.txt)](${base}/llms-full.txt)
+- [Connect an agent and check pricing](${base}/setup.md)
 - [Installable Agent Skill (skill.md)](${base}/skill.md)
 - [OpenAPI 3.1 Specification](${base}/openapi.json)
 - [Documentation Hub](${base}/docs) ([Markdown](${base}/docs.md))
@@ -990,6 +994,7 @@ curl -sS ${base}/v1/pricing/estimate -H 'Content-Type: application/json' -d '{"m
 - [Docs AI Index (docs/llms.txt)](${base}/docs/llms.txt)
 - [Full Documentation Corpus (llms-full.txt)](${base}/llms-full.txt)
 - [Site AI Index (llms.txt)](${base}/llms.txt)
+- [Connect an agent and check pricing](${base}/setup.md)
 - [Installable Agent Skill (skill.md)](${base}/skill.md)
 - [OpenAPI 3.1 Specification (openapi.json)](${base}/openapi.json)
 
@@ -1038,7 +1043,7 @@ ${renderWhenToUseOpenGenMarkdown(base)}
 ## Agent Prompt
 
 \`\`\`text
-Help the user connect their current AI assistant or coding agent to OpenGen at ${base}. Inspect the client-specific guide at ${base}/docs/clients/<client>.md (or ${base}/docs/clients.md), verify whether the client supports remote HTTP MCP with OAuth 2.1 DCR + PKCE (${base}/mcp), zero-auth read-only discovery (${base}/mcp/readonly), or the portable npm CLI (@opengen-dev/cli). Never paste API keys into chat or checked-in files, and run a read-only balance / doctor check before proposing any paid generation.
+${publicSetupPrompt(base)}
 \`\`\`
 
 ## Support & Verification Matrix
@@ -1104,7 +1109,7 @@ export function renderClientDetailMarkdown(client: AgentClient, origin?: string)
     '```text',
     client.publicDiscoveryOnly
       ? agentSetupPrompt(client, base)
-      : `Walk the user through connecting ${client.name} to OpenGen (${base}/mcp for authenticated read+generate OAuth, ${base}/mcp/readonly for zero-auth catalog discovery, or @opengen-dev/cli for shell workflows) following ${base}/docs/clients/${client.slug}.md. Review configuration commands before running them, keep credentials out of prompts and version control, and verify read-only access (balance / find_models / opengen doctor) before proposing any paid generation.`,
+      : `Walk the user through connecting ${client.name} to OpenGen (${base}/mcp for authenticated read+generate OAuth, ${base}/mcp/readonly for zero-auth catalog discovery, or @opengen-dev/cli for shell workflows) following ${base}/docs/clients/${client.slug}.md. Review configuration commands before running them, keep credentials out of prompts and version control, and use find_models for public discovery or verify workspace access after sign-in with balance or opengen doctor. Stop before generation.`,
     '```',
     '',
     '## Setup Steps',

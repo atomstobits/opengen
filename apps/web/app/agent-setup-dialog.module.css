@@ -1,0 +1,249 @@
+.status {
+  background: #253e22;
+  color: var(--panel-stat);
+  border: 1px solid #a5c86c26;
+  border-radius: 9px;
+  padding: 9px 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  margin: 13px 0;
+}
+.modes,
+.steps,
+.client,
+.preview > div,
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.modes {
+  align-items: stretch;
+}
+.modes button,
+.steps button,
+.preview button,
+.client select {
+  border-radius: 9px;
+  font: 600 14px/1.35 var(--sans);
+  min-height: 40px;
+}
+.modes button {
+  text-align: left;
+  flex: 1;
+  padding: 10px 12px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+}
+.modes small {
+  display: block;
+  color: var(--subtle);
+  font-size: 12px;
+  font-weight: 500;
+  margin-top: 3px;
+}
+.modes button[aria-pressed='true'] {
+  color: var(--panel-stat);
+  background: #203727;
+  border-color: var(--panel-stat);
+}
+.modes button:hover,
+.steps button:hover {
+  background: var(--raised-hover);
+}
+.client {
+  margin: 14px 0;
+  font-size: 13px;
+  font-weight: 600;
+  gap: 16px;
+}
+.client span {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  position: relative;
+  min-width: 0;
+}
+.client img {
+  position: absolute;
+  left: 12px;
+  pointer-events: none;
+}
+.client select {
+  width: 100%;
+  background: var(--surface);
+  border: 1px solid #50705e;
+  padding: 8px 11px;
+  cursor: pointer;
+}
+.client img + select {
+  padding-inline-start: 40px;
+}
+.steps {
+  background: var(--surface-code);
+  border-radius: 11px;
+  gap: 3px;
+  padding: 4px;
+  margin: 12px 0;
+}
+.steps button {
+  flex: 1;
+  min-height: 36px;
+  font-size: 13px;
+  padding: 7px 3px;
+  color: var(--subtle);
+}
+.steps button[aria-pressed='true'] {
+  background: #254638;
+  color: var(--panel-stat);
+}
+.preview {
+  border: 1px solid #34584a;
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: var(--surface-code);
+}
+.preview > div,
+.footer {
+  justify-content: space-between;
+}
+.preview > div {
+  font: 640 14px var(--sans);
+  margin-bottom: 10px;
+}
+.preview button {
+  background: var(--panel-stat);
+  color: var(--on-light);
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.preview button:hover {
+  background: var(--ink);
+}
+.preview textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 2.9em;
+  max-height: 23svh;
+  resize: vertical;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  field-sizing: content;
+  color: var(--ink);
+  font: 430 14px/1.5 var(--sans);
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+.preview textarea[data-code='true'] {
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--panel-stat);
+  line-height: 1.6;
+}
+.hint,
+.help,
+.footer {
+  font: 500 13px/1.52 var(--sans);
+  color: var(--subtle);
+}
+.hint,
+.help p {
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+.help {
+  border-block: 1px solid var(--line);
+}
+.help summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  list-style: none;
+  color: var(--ink);
+  font-weight: 600;
+  padding: 10px 0;
+}
+.help summary::-webkit-details-marker {
+  display: none;
+}
+.help summary:after {
+  content: '+';
+  font-size: 18px;
+  color: var(--panel-stat);
+}
+.help[open] summary:after {
+  content: '−';
+}
+.help p:first-of-type {
+  margin-top: 0;
+}
+.help strong {
+  color: var(--ink);
+}
+.footer {
+  margin-top: 10px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.footer a,
+.footer button {
+  color: var(--panel-stat);
+  font-weight: 600;
+  padding: 6px 0;
+}
+.footer :is(a, button):hover,
+.help summary:hover {
+  text-decoration: underline;
+}
+@media (max-width: 540px) {
+  .modes button {
+    padding: 9px;
+    font-size: 13px;
+  }
+  .modes small {
+    font-size: 11px;
+  }
+  .client {
+    gap: 12px;
+    margin: 11px 0;
+  }
+  .client select {
+    font-size: 16px;
+  }
+  .steps button,
+  .preview button,
+  .preview > div,
+  .footer {
+    font-size: 12px;
+  }
+  .steps button:nth-child(2) {
+    flex: 1.45;
+  }
+  .preview {
+    padding: 10px;
+  }
+  .preview textarea {
+    font-size: 13px;
+  }
+  .preview button {
+    white-space: normal;
+  }
+}
+@media (max-height: 790px) {
+  .status,
+  .steps,
+  .client {
+    margin: 9px 0;
+  }
+  .modes button {
+    padding-block: 7px;
+  }
+  .preview textarea {
+    max-height: 128px;
+  }
+}

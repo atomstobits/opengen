@@ -109,6 +109,7 @@ for (const viewport of [
         (await hero.locator('.hero-primary-cta').getAttribute('href'))!,
       );
       const connect = bar.getByRole('button', { name: 'Connect agent' });
+      await expect(connect.locator('img')).toHaveCount(6);
       const agentBox = (await connect.boundingBox())!;
       const signupBox = (await primary.boundingBox())!;
       expect(agentBox.x + agentBox.width).toBeLessThan(signupBox.x);
@@ -119,9 +120,7 @@ for (const viewport of [
       await page.keyboard.press('Tab');
       await expect(primary).toBeFocused();
       await connect.click();
-      await expect(
-        page.getByRole('dialog', { name: 'One catalog. Every interface.' }),
-      ).toBeVisible();
+      await expect(page.getByRole('dialog', { name: 'Connect agent' })).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(connect).toBeFocused();
       const search = page.getByRole('searchbox', { name: 'Search all models' });
@@ -216,7 +215,7 @@ for (const viewport of [
       for (const path of ['/models', '/playground', '/docs', '/']) {
         await page.goto(path);
         const nav = page.getByRole('navigation', { name: 'Main navigation' });
-        const connect = nav.getByRole('button', {
+        const connect = (path === '/' ? page.locator('.hero') : nav).getByRole('button', {
           name: path === '/' || path === '/docs' ? 'Connect agent' : 'Connect an agent',
           exact: true,
         });
@@ -250,11 +249,14 @@ for (const viewport of [
         await assertHeaderClearance(page);
       }
 
-      // Clicking Connect an agent on the homepage overlay opens the setup dialog directly.
+      // The homepage uses the hero action instead of repeating it above the fold.
       const nav = page.getByRole('navigation', { name: 'Main navigation' });
-      const connect = nav.getByRole('button', { name: 'Connect agent', exact: true });
+      await expect(nav.locator('.header-connect')).toHaveCount(0);
+      const connect = page
+        .locator('.hero')
+        .getByRole('button', { name: 'Connect agent', exact: true });
       await connect.click();
-      const dialog = page.getByRole('dialog', { name: 'One catalog. Every interface.' });
+      const dialog = page.getByRole('dialog', { name: 'Connect agent' });
       await expect(dialog).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(dialog).not.toBeVisible();

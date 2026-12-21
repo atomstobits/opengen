@@ -235,17 +235,21 @@ test('home keeps the agent-first hero and curated discovery while provider pages
     'Cheapest image, video & audio MCP & API. Pay as you go.',
   );
   const canonical = await page.locator('link[rel=canonical]').getAttribute('href');
-  const setup = hero.getByRole('region', { name: 'Give this to your agent' });
-  const prompt = `Set up OpenGen MCP - ${new URL('/llms.txt', canonical ?? page.url()).href}`;
-  await expect(setup.locator('code')).toHaveText(prompt);
-  await expect(setup.getByRole('link')).toHaveCount(12);
-  await expect(setup.getByRole('link', { name: 'Codex setup guide' })).toHaveAttribute(
+  const connect = hero.getByRole('button', { name: 'Connect agent', exact: true });
+  await expect(connect.locator('img')).toHaveCount(6);
+  await connect.click();
+  const setup = page.getByRole('dialog', { name: 'Connect agent' });
+  await expect(setup.getByRole('status')).toContainText('Prompt copied');
+  const prompt = await setup.getByRole('textbox').inputValue();
+  expect(prompt).toContain(new URL('/setup.md', canonical ?? page.url()).href);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(prompt);
+  await setup.getByLabel('Choose your agent').selectOption('codex');
+  await expect(setup.getByRole('link', { name: /Codex guide/ })).toHaveAttribute(
     'href',
     '/docs/clients/codex',
   );
-  await setup.getByRole('button', { name: 'Copy', exact: true }).click();
-  await expect(setup.getByRole('button', { name: 'Copied', exact: true })).toBeVisible();
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(prompt);
+  await page.keyboard.press('Escape');
+  await expect(connect).toBeFocused();
   await expect(hero.getByRole('link', { name: 'MCP setup' })).toHaveAttribute('href', '/docs/mcp');
   await expect(hero.getByRole('link', { name: 'API docs' })).toHaveAttribute(
     'href',
@@ -311,7 +315,7 @@ test('home keeps the agent-first hero and curated discovery while provider pages
   await expect(page).toHaveURL(/\/providers$/);
   await expect(page.getByRole('heading', { level: 1, name: /Providers\./ })).toBeVisible();
   await page.getByRole('button', { name: 'Connect an agent', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'One catalog. Every interface.' });
+  const dialog = page.getByRole('dialog', { name: 'Connect agent' });
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Close setup', exact: true }).click();
   await expect(dialog).not.toBeVisible();
@@ -325,17 +329,24 @@ test.describe('phone model discovery', () => {
       'Cheapest image, video & audio MCP & API. Pay as you go.',
     );
     await expect(page.getByRole('searchbox', { name: 'Search all models' })).toBeInViewport();
-    const setup = page.getByRole('region', { name: 'Give this to your agent' });
-    await expect(setup.getByRole('button', { name: 'Copy', exact: true })).toBeVisible();
-    for (const [client, slug] of [
-      ['Muse', 'muse'],
-      ['Instinct', 'instinct'],
-      ['Grok Bot', 'grok-bot'],
-    ] as const) {
-      const guide = setup.getByRole('link', { name: client + ' setup guide', exact: true });
-      await expect(guide).toHaveAttribute('href', '/docs/clients/' + slug);
-      await expect(guide.locator('img')).toBeVisible();
+    const setup = page.locator('.hero-cta-row');
+    const connect = setup.getByRole('button', { name: 'Connect agent' });
+    await expect(connect).toBeInViewport();
+    await expect(connect.locator('img')).toHaveCount(6);
+    await expect(connect.locator('img[src="/agent-icons/muse.svg"]')).toBeVisible();
+    await connect.click();
+    const dialog = page.getByRole('dialog', { name: 'Connect agent' });
+    const picker = dialog.getByLabel('Choose your agent');
+    for (const slug of ['muse', 'instinct', 'grok-bot']) {
+      await picker.selectOption(slug);
+      await expect(dialog.getByRole('link', { name: /guide/ })).toHaveAttribute(
+        'href',
+        '/docs/clients/' + slug,
+      );
+      await expect(dialog.locator('img')).toBeVisible();
     }
+    await page.keyboard.press('Escape');
+    await expect(connect).toBeFocused();
     await expect(page.locator('#home-title')).toHaveText(
       'Cheapest image, video & audio MCP & API. Pay as you go.',
     );
