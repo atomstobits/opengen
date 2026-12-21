@@ -10,6 +10,7 @@ const ossFeatures: WebEditionFeatures = Object.freeze({
   teams: false,
   feedback: false,
   heroVideo: false,
+  uploadHandoff: false,
 });
 
 function ossNotFoundResponse(): Response {
@@ -62,6 +63,14 @@ export const webEdition: WebEdition = {
       title: 'Page Not Found | OpenGen',
       description: 'This route is not available in the Apache-2.0 self-hosted edition.',
       path: '/feedback',
+      noindex: true,
+    });
+  },
+  get uploadMetadata() {
+    return pageMetadata({
+      title: 'Page Not Found | OpenGen',
+      description: 'This route is not available in the Apache-2.0 self-hosted edition.',
+      path: '/app/upload',
       noindex: true,
     });
   },

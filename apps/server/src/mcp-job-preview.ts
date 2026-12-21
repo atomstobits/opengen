@@ -134,8 +134,11 @@ export const jobResultHtml = String.raw`<!doctype html>
     const audioTypes = new Set(['audio/mpeg', 'audio/wav']);
     const activeStatuses = new Set(['pending', 'queued', 'submitting', 'running']);
     const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-    const pollDelaysMs = [4000, 5000, 6000, 8000, 10000];
-    const maxPolls = 60;
+    const revisionPattern = /^[a-f0-9]{64}$/;
+    const pollWaitMs = 25000;
+    const pollDelaysMs = [4000, 15000, 25000];
+    const pollErrorDelaysMs = [15000, 25000];
+    const maxPolls = 30;
     const maxPollErrors = 3;
     const cleanup = new Set();
     let hostOrigin;
@@ -148,6 +151,7 @@ export const jobResultHtml = String.raw`<!doctype html>
     let renderEpoch = 0;
     let currentJobId;
     let currentModelLabel;
+    let lastRevision;
     let pollTimer;
     let pollRequestId;
     let pollEpoch = 0;
@@ -232,6 +236,19 @@ export const jobResultHtml = String.raw`<!doctype html>
     function clearMedia() {
       for (const dispose of cleanup) dispose();
     }
+    function extractRevision(result) {
+      const candidates = [
+        result?._meta?.openGenPreview?.revision,
+        result?.structuredContent?.revision,
+        result?.structuredContent?.job?.revision,
+      ];
+      for (const candidate of candidates) {
+        if (typeof candidate === 'string' && revisionPattern.test(candidate)) {
+          return candidate;
+        }
+      }
+      return undefined;
+    }
     function requestJobRefresh(manual) {
       if (!serverTools || !currentJobId || pollRequestId !== undefined) return;
       if (pollTimer !== undefined) {
@@ -246,12 +263,20 @@ export const jobResultHtml = String.raw`<!doctype html>
       pollCount += 1;
       pollEpoch = renderEpoch;
       pollRequestId = ++nextId;
+      const args = manual
+        ? { id: currentJobId, uiPoll: true }
+        : {
+            id: currentJobId,
+            waitMs: pollWaitMs,
+            ...(lastRevision ? { afterRevision: lastRevision } : {}),
+            uiPoll: true,
+          };
       post({
         id: pollRequestId,
         method: 'tools/call',
         params: {
           name: 'job_get',
-          arguments: { id: currentJobId },
+          arguments: args,
         },
       });
     }
@@ -264,7 +289,10 @@ export const jobResultHtml = String.raw`<!doctype html>
         reportSize();
         return;
       }
-      const delay = pollDelaysMs[Math.min(pollCount, pollDelaysMs.length - 1)];
+      const delay =
+        pollErrors > 0
+          ? pollErrorDelaysMs[Math.min(pollErrors - 1, pollErrorDelaysMs.length - 1)]
+          : pollDelaysMs[Math.min(pollCount, pollDelaysMs.length - 1)];
       pollTimer = setTimeout(() => {
         pollTimer = undefined;
         requestJobRefresh(false);
@@ -327,10 +355,13 @@ export const jobResultHtml = String.raw`<!doctype html>
       if (nextJobId && nextJobId !== currentJobId) {
         if (currentJobId !== undefined) currentModelLabel = undefined;
         currentJobId = nextJobId;
+        lastRevision = undefined;
         pollCount = 0;
         pollErrors = 0;
         clockStartedAt = undefined;
       }
+      const nextRev = extractRevision(result);
+      if (nextRev) lastRevision = nextRev;
       const label =
         typeof data.modelId === 'string' && data.modelId.trim()
           ? data.modelId.trim()

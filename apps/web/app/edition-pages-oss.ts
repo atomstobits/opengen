@@ -11,6 +11,7 @@ export const webEditionPages: WebEditionPages = {
   BillingPage: OssNotFoundPage,
   PricingPage,
   FeedbackPage: OssNotFoundPage,
+  UploadPage: OssNotFoundPage,
   renderLegalPage,
   renderRefundsPage,
 };

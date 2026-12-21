@@ -23,7 +23,7 @@ Import the reference clip into workspace-private OpenGen storage (`state: "ready
 
 - **Hosted chat attachment:** call MCP `upload_attachment` with `type: "video"` and a unique `idempotencyKey`.
 - **Direct HTTPS URL or public social video URL** (YouTube, TikTok, Instagram, X, LinkedIn when enabled on the gateway): call MCP `upload_asset(source="url", url="<https-url>", type="video", idempotencyKey="<persisted-key>")` (or [`POST /v1/assets`]({{ORIGIN}}/v1/assets) with `Idempotency-Key`). Direct URL imports follow up to 3 SSRF-validated public HTTPS redirects and accept MP4, WebM, and QuickTime MOV files up to 100 MiB.
-- **Local file (when running in a local agent):** use `upload_asset(source="presign_prepare", mediaType=..., size=...)` → `PUT` bytes → `upload_asset(source="presign_complete", key=...)`.
+- **Local file (ONLY when running in a local/shell agent with outbound HTTP PUT access):** use `upload_asset(source="presign_prepare", mediaType=..., size=...)` → `PUT` bytes → `upload_asset(source="presign_complete", key=...)`. Hosted chat clients without shell PUT should use an advertised browser upload link tool, `upload_attachment`, or `source="url"`.
 - If the gateway returns `social_url_resolver_not_configured` for a social webpage URL, do not attempt workarounds or bypasses; ask the user to attach the video file or provide a direct HTTPS MP4/WebM/MOV link.
 - Record the returned `assetKey`, `mediaType`, `byteLength`, and probed `width`, `height`, and `durationSeconds` when present.
 
@@ -57,7 +57,7 @@ Call MCP `inspect_video` ([`POST /v1/media/inspect`]({{ORIGIN}}/v1/media/inspect
    - **Stage 3B (Pilot shot):** submit one representative video shot (especially a speaking presenter shot) first and verify likeness, voice, lip sync, and absence of burned-in text before launching remaining shots.
    - **Stage 3C (Remaining shots & audio):** submit remaining planned jobs, each with a newly generated persisted `idempotencyKey` and explicit `maxCostMicros` within the approved aggregate cap.
 3. **Follow safely without duplicate billing:**
-   - Track running jobs with headless `job_get(id=..., afterRevision=..., waitMs=25000)` (spacing polls for multi-minute video jobs).
+   - Track running jobs with headless `job_get(id=..., afterRevision=..., waitMs=40000)` (following `recommendedWaitMs` and `typicalDurationSeconds`; never call `job_cancel` prematurely while a video job is still within typical duration or when `cancellable` is `false`).
    - If a submission times out or disconnects with unknown acceptance, recover read-only via `job_get(idempotencyKey=...)` — never submit a second paid job to recover an unknown or pending request.
 4. **Assemble, composite, diff-verify, and report honestly:**
    - Call `render_composition` ([`POST /v1/media/render`]({{ORIGIN}}/v1/media/render)) with all delivered shot clips (`{ jobId, outputIndex: 0 }` or `{ assetKey }`) and audio tracks:
