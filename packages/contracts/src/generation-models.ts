@@ -192,7 +192,7 @@ video('bytedance/seedance-2.6', {
   extra: ['codec', 'bitrateMode', 'watermark'],
   operations: [...videoOps, 'video-edit', 'video-extend'],
   notices: [
-    'Seedance 2.6 generates, edits, and extends 4–30s native-audio video at 720p, 1080p, or 4K (no 480p or Draft mode) with up to 30 images, 10 videos, and 10 audio clips (50 combined assets). Strict first/last-frame mode and omni references are mutually exclusive on native BytePlus. Video editing preserves source duration; edit and extension preserve source aspect ratio. Supplier wrappers expose distinct controls (codec on fal; bitrateMode on fal and Pika; watermark on BytePlus and Pika; seed on BytePlus, Pika, Runway, and fal reference/edit/extend; Runway derives 720p/1080p output on edit/extend without 4K and requires explicit aspect ratios on text/image/reference generation).',
+    'Seedance 2.6 generates, edits, and extends 4–30s native-audio video at 720p, 1080p, or 4K (no 480p or Draft mode) with up to 30 images, 10 videos, and 10 audio clips (50 combined assets). Input images (frames and image references) must have an aspect ratio (width/height) between 0.4 and 2.5 (2:5 to 5:2). Strict first/last-frame mode and omni references are mutually exclusive on native BytePlus. Video editing preserves source duration; edit and extension preserve source aspect ratio. Supplier wrappers expose distinct controls (codec on fal; bitrateMode on fal and Pika; watermark on BytePlus and Pika; seed on BytePlus, Pika, Runway, and fal reference/edit/extend; Runway derives 720p/1080p output on edit/extend without 4K and requires explicit aspect ratios on text/image/reference generation).',
   ],
 });
 video('bytedance/seedance-2.5', {
@@ -211,7 +211,7 @@ video('bytedance/seedance-2.5', {
   extra: ['draft', 'draftJobId', 'codec', 'bitrateMode', 'watermark'],
   operations: [...videoOps, 'video-edit', 'video-extend'],
   notices: [
-    'Strict first/last-frame mode and omni references are mutually exclusive on native BytePlus. Supplier wrappers can expose different controls; seed/codec/bitrate/watermark are not universal controls. Video editing preserves source duration; edit and extension preserve source aspect ratio. Draft/finalization is deployment-bound.',
+    'Input images (frames and image references) must have an aspect ratio (width/height) between 0.4 and 2.5 (2:5 to 5:2). Strict first/last-frame mode and omni references are mutually exclusive on native BytePlus. Supplier wrappers can expose different controls; seed/codec/bitrate/watermark are not universal controls. Video editing preserves source duration; edit and extension preserve source aspect ratio. Draft/finalization is deployment-bound.',
   ],
 });
 video('bytedance/seedance-2.5-flash', {
@@ -232,7 +232,7 @@ video('bytedance/seedance-2.5-flash', {
   extra: ['codec', 'bitrateMode', 'watermark'],
   operations: [...videoOps, 'video-edit', 'video-extend'],
   notices: [
-    'Seedance 2.5 Flash supports 480p and 720p (no 1080p, 4K or Draft mode), 4–30s duration and up to 10 images, 5 videos and 5 audio clips (20 combined assets). Strict first/last-frame mode and omni references are mutually exclusive on native BytePlus. Video editing preserves source duration; edit and extension preserve source aspect ratio. Supplier wrappers can expose different controls; seed/codec/bitrate/watermark are not universal controls.',
+    'Seedance 2.5 Flash supports 480p and 720p (no 1080p, 4K or Draft mode), 4–30s duration and up to 10 images, 5 videos and 5 audio clips (20 combined assets). Input images (frames and image references) must have an aspect ratio (width/height) between 0.4 and 2.5 (2:5 to 5:2). Strict first/last-frame mode and omni references are mutually exclusive on native BytePlus. Video editing preserves source duration; edit and extension preserve source aspect ratio. Supplier wrappers can expose different controls; seed/codec/bitrate/watermark are not universal controls.',
   ],
 });
 for (const [id, resolutions] of [
@@ -249,7 +249,7 @@ for (const [id, resolutions] of [
     totalMaximum: 12,
     extra: ['watermark'],
     notices: [
-      'Audio-only conditioning is not qualified for this model. Strict frame mode cannot be mixed with omni references. A resolution tier is not an exact pixel-dimension guarantee across wrappers.',
+      'Input images (frames and image references) must have an aspect ratio (width/height) between 0.4 and 2.5 (2:5 to 5:2). Audio-only conditioning is not qualified for this model. Strict frame mode cannot be mixed with omni references. A resolution tier is not an exact pixel-dimension guarantee across wrappers.',
     ],
   });
 video('bytedance/seedance-1.0-pro', {
