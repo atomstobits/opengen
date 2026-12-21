@@ -6619,10 +6619,14 @@ export class Engine {
           const refreshed = await client.query<JobRow>('SELECT * FROM mr_jobs WHERE id=$1', [id]);
           return job(refreshed.rows[0]!);
         }
+        const nonFeeLeaseMatches =
+          !row.lease_until || row.lease_until.getTime() === expectedAttempt?.leaseUntil?.getTime();
         if (
+          result.status === row.status &&
           row.settled_micros === null &&
           (row.status === 'failed' || row.status === 'cancelled') &&
           row.billing_poll_pending &&
+          nonFeeLeaseMatches &&
           (!result.retryAfterMs || this.isDeferredBillingFallbackDue(row))
         ) {
           const refreshed = await client.query<JobRow>(
@@ -8185,8 +8189,8 @@ export class Engine {
         this.isDeferredBillingFallbackDue(row)
       ) {
         await this.pool.query(
-          'UPDATE mr_jobs SET billing_poll_pending=false,lease_until=NULL,updated_at=now() WHERE id=$1',
-          [row.id],
+          "UPDATE mr_jobs SET billing_poll_pending=false,lease_until=NULL,updated_at=now() WHERE id=$1 AND workspace_id=$2 AND attempt_count=$3 AND upstream_id IS NOT DISTINCT FROM $4 AND date_trunc('milliseconds',lease_until)=$5::timestamptz AND billing_poll_pending=true",
+          [row.id, row.workspace_id, row.attempt_count, row.upstream_id, row.lease_until],
         );
       } else if (!(
         row.status === 'succeeded' &&
@@ -8388,6 +8392,7 @@ export class Engine {
             immediate.failureCategory === 'technical' &&
             !(immediate.outputs && immediate.outputs.length > 0) &&
             !row.upstream_id &&
+            !submitted.upstreamId &&
             typeof immediateProviderCode === 'string' &&
             AUTOMATIC_FAILOVER_PROVIDER_CODES.has(immediateProviderCode)
           ) {

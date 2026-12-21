@@ -33,7 +33,7 @@ export class ProviderPollHttpError extends Error {
   }
 }
 
-function parseRetryAfterHeaderMs(headerValue: string | null): number | undefined {
+export function parseRetryAfterHeaderMs(headerValue: string | null): number | undefined {
   if (!headerValue) return undefined;
   const trimmed = headerValue.trim();
   if (/^\d+(?:\.\d+)?$/.test(trimmed)) {

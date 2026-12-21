@@ -28,6 +28,9 @@ import {
 } from './failure-classification.js';
 
 const baseUrl = 'https://api-singapore.klingai.com';
+const KLING_SUBMIT_REJECT_CODES = new Set([
+  1000, 1001, 1002, 1003, 1004, 1100, 1101, 1102, 1200, 1201, 1202, 1203, 1301, 1302, 1303, 1304,
+]);
 const klingModels = new Set(['kling-4.0', 'kling-4.0-flash']);
 const kling45Models = new Set(['kling-4.5-preview']);
 const klingImageModels = new Set(['kling-image-4.0']);
@@ -527,12 +530,14 @@ export function createKlingAdapter(
         payload,
         { providerKind: 'kling' },
       );
+      const taskId = providerObject(body.data).id;
+      const hasTaskId = typeof taskId === 'string' && taskId.trim().length > 0;
       if (body.code !== 0) {
         const classified = classifyProviderErrorBody(body, { provider: 'kling' });
         if (
+          !hasTaskId &&
           typeof body.code === 'number' &&
-          body.code >= 1000 &&
-          body.code < 5000 &&
+          KLING_SUBMIT_REJECT_CODES.has(body.code) &&
           classified.failureCategory !== 'unknown'
         ) {
           throw new SubmissionRejected(classified.error, {
@@ -544,8 +549,7 @@ export function createKlingAdapter(
         }
         throw new SubmissionUnknown('Kling AI submission acceptance could not be confirmed.');
       }
-      const taskId = providerObject(body.data).id;
-      if (typeof taskId !== 'string' || !taskId) throw new SubmissionUnknown();
+      if (!hasTaskId) throw new SubmissionUnknown();
       return { upstreamId: taskId };
     },
     async poll(context) {

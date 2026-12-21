@@ -384,11 +384,14 @@ const OUTPUT_MODERATION_RE =
 const POLICY_CODE_RE =
   /(?:content_policy|policy_violation|security_policy|platform_security|user_blocked|moderation|safety|nsfw|sensitive_?content|sensitivecontent|datainspection|contentinspection|content_?filter|prohibited_content|blocklist|recitation|\bspii\b|jailbreak|flagged|harmful|risk_control|image_safety|audit_failed|guardrail|content_blocked|prompt_blocked|output_blocked|privacy_?information|\be005\b)/i;
 
+const EMBEDDED_POLICY_CODE_RE =
+  /(?:content_policy|policy_violation|security_policy|platform_security|user_blocked|sensitive_?content|sensitivecontent|datainspection|contentinspection|prohibited_content|image_safety|audit_failed|risk_control|content_blocked|prompt_blocked|output_blocked|privacy_?information|\be005\b)/i;
+
 const POLICY_MESSAGE_RE =
-  /(?:content\s*policy|policy\s*violation|platform\s+(?:security|safety|content)\s+policy|security\s*policy|safety\s*(?:system|checker|filter|policy|violation|guidelines?)|nsfw|moderated|moderation\s*(?:system|filter|check|policy|failed|blocked|rejected)|sensitive\s*(?:content|information|text|image|video|audio)|violat(?:es|ed|ing)\s+(?:our\s+|the\s+|platform\s+)?(?:[\w-]+\s+){0,2}(?:polic(?:y|ies)|guidelines?|terms\s+of\s+(?:service|use))|prohibited\s*content|risk\s*control|data\s*inspection\s*failed|content\s*(?:filter(?:ing)?|moderation|guidelines?|blocked|check(?:er)?\s*failed)|(?:usage|community|acceptable\s+use|ethical)\s*(?:polic(?:y|ies)|guidelines?)|blocked\s*(?:by|due\s+to|for|under)\s*(?:safety|moderation|policy|security|content|prohibited|this\s+model\s+provider)|failed\s+(?:content|safety|moderation|security|risk)\s+(?:check|inspection|review|audit|verification|control)|flagged\s+as\s+(?:sensitive|nsfw|unsafe|inappropriate|harmful|explicit)|(?:inappropriate|unsafe|harmful|restricted|disallowed)\s*content|copyright(?:ed)?\s+(?:content|material|character|image|video|audio|restrictions?)|intellectual\s+property|celebrity\s+likeness|public\s+figure|guardrail)/i;
+  /(?:content\s*policy|policy\s*violation|platform\s+(?:security|safety|content)\s+policy|security\s*policy|\bsafety\s+(?:system|checker|filter|policy|violation|guidelines?)|nsfw|moderated|\bmoderation\s+(?:system|filter|check|policy|failed|blocked|rejected)|sensitive\s*(?:content|information|text|image|video|audio)|violat(?:es|ed|ing)\s+(?:our\s+|the\s+|platform\s+)?(?:[\w-]+\s+){0,2}(?:polic(?:y|ies)|guidelines?|terms\s+of\s+(?:service|use))|prohibited\s*content|risk\s*control|data\s*inspection\s*failed|content\s*(?:filter(?:ing)?|moderation|guidelines?|blocked|check(?:er)?\s*failed)|(?:usage|community|acceptable\s+use|ethical)\s*(?:polic(?:y|ies)|guidelines?)|blocked\s*(?:by|due\s+to|for|under)\s*(?:safety|moderation|policy|security|content|prohibited|this\s+model\s+provider)|failed\s+(?:content|safety|moderation|security|risk)\s+(?:check|inspection|review|audit|verification|control)|flagged\s+as\s+(?:sensitive|nsfw|unsafe|inappropriate|harmful|explicit)|(?:inappropriate|unsafe|harmful|restricted|disallowed)\s*content|copyright(?:ed)?\s+(?:content|material|character|image|video|audio|restrictions?)|intellectual\s+property|celebrity\s+likeness|public\s+figure|guardrail)/i;
 
 const RATE_LIMIT_CODE_RE =
-  /(?:rate[_\s-]?limit|too[_\s-]?many[_\s-]?requests|throttl|resource[_\s-]?exhausted|(?:qps|rpm|tpm|rpd|concurrency|concurrent|request)[_\s-]?limit)/i;
+  /(?:rate[_\s-]?limit|too[_\s-]?many[_\s-]?requests|throttl|resource[_\s-]?exhausted|(?:qps|rpm|tpm|rpd|concurrency|concurrent)[_\s-]?limit|request[_\s-]?rate[_\s-]?limit|requests?[_\s-]?per[_\s-]?(?:second|minute|hour|day))/i;
 
 const QUOTA_CODE_RE =
   /(?:insufficient[_\s-]?(?:quota|balance|credits?|funds)|not[_\s-]?enough[_\s-]?(?:credits?|balance|quota|funds)|balance[_\s-]?(?:not[_\s-]?enough|insufficient|exhausted|depleted)|exceeded[_\s-]?(?:your\s+)?(?:current\s+)?quota|account[_\s-]?overdue|billing[_\s-]?hard[_\s-]?limit|quota[_\s-]?exceeded|out[_\s-]?of[_\s-]?credits|payment[_\s-]?required|arrearage|spending[_\s-]?limit)/i;
@@ -402,7 +405,10 @@ const OVERLOADED_CODE_RE =
 const TIMEOUT_CODE_RE = /(?:timeout|timed[_\s-]?out|deadline[_\s-]?exceeded|tasktimeout)/i;
 
 const INTERNAL_CODE_RE =
-  /(?:internal[_\s-]?(?:error|service|server)|system[_\s-]?error|server[_\s-]?error|cuda|out[_\s-]?of[_\s-]?memory|\boom\b|backend[_\s-]?error|unexpected[_\s-]?error|downstream[_\s-]?(?:service[_\s-]?)?error|upstream[_\s-]?(?:service[_\s-]?)?error|generation[_\s-]?failed|inference[_\s-]?(?:error|failed)|service[_\s-]?error|worker[_\s-]?(?:error|crash|died|failed)|aborted|data_loss|failed[_\s-]?to[_\s-]?start|crashed|\be003\b)/i;
+  /(?:internal[_\s-]?(?:error|service|server)|system[_\s-]?error|server[_\s-]?error|cuda|out[_\s-]?of[_\s-]?memory|\boom\b|backend[_\s-]?error|unexpected[_\s-]?error|downstream[_\s-]?(?:service[_\s-]?)?error|upstream[_\s-]?(?:service[_\s-]?)?error|worker[_\s-]?(?:error|crash|died|failed)|aborted|data_loss|failed[_\s-]?to[_\s-]?start|crashed|\be003\b)/i;
+
+const GENERIC_INTERNAL_FALLBACK_RE =
+  /(?:generation[_\s-]?failed|inference[_\s-]?(?:error|failed)|service[_\s-]?error)/i;
 
 const MEDIA_DOWNLOAD_RE =
   /(?:download[_\s-]?failed|fetch[_\s-]?failed|asset[_\s-]?(?:download|fetch)|url[_\s-]?(?:invalid|unreachable|download|fetch|access)|failed\s+to\s+(?:download|fetch|load|open|read)\s+(?:the\s+)?(?:image|video|audio|media|file|url|asset)|could\s+not\s+(?:download|fetch)|unable\s+to\s+(?:download|fetch)|unreachable\s+url)/i;
@@ -600,7 +606,11 @@ export function classifyProviderErrorBody(
   if (OUTPUT_MODERATION_RE.test(combined)) {
     return buildClassified('policy', 'output_moderated', field);
   }
-  if (POLICY_CODE_RE.test(combined) || POLICY_MESSAGE_RE.test(messageText)) {
+  if (
+    POLICY_CODE_RE.test(codeText) ||
+    EMBEDDED_POLICY_CODE_RE.test(combined) ||
+    POLICY_MESSAGE_RE.test(messageText)
+  ) {
     return buildClassified('policy', 'content_policy_violation', field);
   }
 
@@ -702,6 +712,10 @@ export function classifyProviderErrorBody(
   ) {
     const details = classifyInvalidDetails(combined, field, options.httpStatus);
     return buildClassified('invalid', details.providerCode, details.field);
+  }
+
+  if (GENERIC_INTERNAL_FALLBACK_RE.test(combined)) {
+    return buildClassified('technical', 'internal_error');
   }
 
   if (options.httpStatus === 503) {

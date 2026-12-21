@@ -381,9 +381,16 @@ export function createXaiAdapter(
         if (response.status === 404) {
           const startedMs = context.attemptStartedAt ? Date.parse(context.attemptStartedAt) : NaN;
           const elapsedMs = Number.isFinite(startedMs) ? Math.max(0, Date.now() - startedMs) : 0;
-          const detailText = String(
-            response.body.error ?? response.body.message ?? response.body.detail ?? '',
-          );
+          const errObj = providerObject(response.body.error);
+          const detailText = [
+            typeof response.body.error === 'string' ? response.body.error : '',
+            errObj.message,
+            errObj.code,
+            response.body.message,
+            response.body.detail,
+          ]
+            .filter((value): value is string => typeof value === 'string')
+            .join(' ');
           if (elapsedMs >= 5 * 60_000 && /(?:not\s*found|expired)/i.test(detailText)) {
             return {
               status: 'unknown',

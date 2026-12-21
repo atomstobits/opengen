@@ -182,6 +182,7 @@ export function createMiniMaxAdapter(
         },
         { providerKind: 'minimax' },
       );
+      const hasTaskId = typeof body.task_id === 'string' && body.task_id.trim().length > 0;
       const baseResp = providerObject(body.base_resp);
       if (typeof baseResp.status_code === 'number' && baseResp.status_code !== 0) {
         const classified = classifyProviderErrorBody(
@@ -189,6 +190,7 @@ export function createMiniMaxAdapter(
           { provider: 'minimax' },
         );
         if (
+          !hasTaskId &&
           MINIMAX_SUBMIT_REJECT_CODES.has(baseResp.status_code) &&
           classified.failureCategory !== 'unknown'
         ) {
@@ -201,8 +203,8 @@ export function createMiniMaxAdapter(
         }
         throw new SubmissionUnknown('MiniMax submission acceptance could not be confirmed.');
       }
-      if (typeof body.task_id !== 'string' || !body.task_id) throw new SubmissionUnknown();
-      return { upstreamId: body.task_id };
+      if (!hasTaskId) throw new SubmissionUnknown();
+      return { upstreamId: body.task_id as string };
     },
     async poll(context) {
       const response = await pollProviderJsonWithResponse(
@@ -215,22 +217,29 @@ export function createMiniMaxAdapter(
         rawBody: Record<string, unknown>,
         httpStatus?: number,
       ) => {
-        const classified = classifyProviderErrorBody(
-          {
-            ...taskObj,
-            ...(rawBody.base_resp !== undefined ? { base_resp: rawBody.base_resp } : {}),
-          },
-          { provider: 'minimax', ...(httpStatus !== undefined ? { httpStatus } : {}) },
-        );
-        const hasVideo = hasNonEmptyStringField(taskObj.content, 'url');
-        const hasUsage = hasNonZeroUsage(taskObj.usage, [
+        const errorPayload = {
+          ...taskObj,
+          ...(rawBody.base_resp !== undefined ? { base_resp: rawBody.base_resp } : {}),
+        };
+        const bodyClassified = classifyProviderErrorBody(errorPayload, { provider: 'minimax' });
+        const classified =
+          bodyClassified.failureCategory !== 'unknown' || httpStatus === undefined
+            ? bodyClassified
+            : classifyProviderErrorBody(errorPayload, { provider: 'minimax', httpStatus });
+        const hasVideo =
+          hasNonEmptyStringField(taskObj.content, 'url') ||
+          hasNonEmptyStringField(rawBody.content, 'url');
+        const usageFields = [
           'total_tokens',
           'output_tokens',
           'video_duration',
           'duration',
-        ]);
+        ] as const;
+        const hasUsage =
+          hasNonZeroUsage(taskObj.usage, usageFields) ||
+          hasNonZeroUsage(rawBody.usage, usageFields);
         const confirmedZeroBill =
-          classified.failureCategory !== 'unknown' && !hasVideo && !hasUsage;
+          bodyClassified.failureCategory !== 'unknown' && !hasVideo && !hasUsage;
         return {
           status: 'failed' as const,
           failureCategory: classified.failureCategory,

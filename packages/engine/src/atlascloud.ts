@@ -25,6 +25,7 @@ import {
 } from './failure-classification.js';
 import { customerTariffFloorMicros } from './opaque-tariff.js';
 import {
+  parseRetryAfterHeaderMs,
   providerJson,
   providerObject,
   ProviderPollHttpError,
@@ -32,6 +33,11 @@ import {
 } from './provider-http.js';
 
 const ATLASCLOUD_API_BASE = 'https://api.atlascloud.ai/api/v1';
+const ATLASCLOUD_AMBIGUOUS_SUBMIT_CODES = new Set([
+  'internal_error',
+  'timeout',
+  'provider_overloaded',
+]);
 
 /**
  * Parses an Atlas Cloud USD price string/number (e.g. `"0.5114844"`, `"0.0096"`, `"0.028"`, `"0"`)
@@ -273,6 +279,7 @@ export function createAtlasCloudAdapter(
     // even when the JSON body carries the terminal prediction record (`status: "failed"`,
     // `charge_status: "not_charged"`). Accept non-OK JSON ONLY when it matches this exact upstreamId
     // and reports a recognized terminal status so failed predictions settle instead of polling forever.
+    const retryAfterMs = parseRetryAfterHeaderMs(response.headers.get('retry-after'));
     let parsedErrorBody: Record<string, unknown> = {};
     try {
       const parsed = await providerJson(response, 512_000);
@@ -291,7 +298,9 @@ export function createAtlasCloudAdapter(
     } catch {
       // Fall through to standard transient status error.
     }
-    throw new ProviderPollHttpError('Atlas Cloud', response.status, parsedErrorBody);
+    throw new ProviderPollHttpError('Atlas Cloud', response.status, parsedErrorBody, {
+      retryAfterMs,
+    });
   }
 
   return {
@@ -330,9 +339,11 @@ export function createAtlasCloudAdapter(
         built.spec.body,
         { providerKind: 'atlascloud' },
       );
+      const data = providerObject(response.data ?? response);
+      const id = typeof data.id === 'string' && data.id.trim() ? data.id.trim() : null;
       if (typeof response.code === 'number' && response.code >= 400 && response.code < 500) {
-        if (response.code === 408) {
-          throw new SubmissionUnknown('Atlas Cloud submission timed out before confirmation.');
+        if (response.code === 408 || id) {
+          throw new SubmissionUnknown('Atlas Cloud submission acceptance could not be confirmed.');
         }
         throw classifyHttpRejection('Atlas Cloud', response.code, response, {
           providerKind: 'atlascloud',
@@ -343,7 +354,14 @@ export function createAtlasCloudAdapter(
       }
       if (typeof response.code === 'number' && response.code >= 1000) {
         const classified = classifyProviderErrorBody(response, { provider: 'atlascloud' });
-        if (classified.failureCategory !== 'unknown') {
+        if (
+          !id &&
+          classified.failureCategory !== 'unknown' &&
+          !(
+            classified.providerCode &&
+            ATLASCLOUD_AMBIGUOUS_SUBMIT_CODES.has(classified.providerCode)
+          )
+        ) {
           throw new SubmissionRejected('Atlas Cloud rejected submission.', {
             failureCategory: classified.failureCategory,
             ...(classified.providerCode ? { providerCode: classified.providerCode } : {}),
@@ -353,8 +371,6 @@ export function createAtlasCloudAdapter(
         }
         throw new SubmissionUnknown('Atlas Cloud submission acceptance could not be confirmed.');
       }
-      const data = providerObject(response.data ?? response);
-      const id = typeof data.id === 'string' && data.id.trim() ? data.id.trim() : null;
       if (!id) {
         throw new SubmissionUnknown('Atlas Cloud submission did not return a prediction ID.');
       }
@@ -432,6 +448,7 @@ export function createAtlasCloudAdapter(
         const settledCancel = atlasCloudAuthoritativeCost(context, data, { succeeded: false });
         const hasBillableUsage =
           hasBillableCharge ||
+          (parsedPriceMicros !== null && parsedPriceMicros > 0) ||
           rawChargeStatus === 'pending' ||
           hasNonEmptyOrMalformedArray(data.outputs) ||
           hasNonZeroUsage(data.usage, ['completion_tokens', 'total_tokens', 'output_tokens']) ||

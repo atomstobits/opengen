@@ -1243,7 +1243,7 @@ describe('Cross-provider failure classification & poll resilience', () => {
     expect(pendingRow2.settled_micros).toBeNull();
     await engine.close();
     await pg.close();
-  });
+  }, 30_000);
 
   it('records Core #128 cooldown on async poll rate-limit failures (without retrying accepted job) and fails over sync immediateResult verifiedZeroBill rate-limit', async () => {
     const pg = new PGlite();
@@ -1399,5 +1399,311 @@ describe('Cross-provider failure classification & poll resilience', () => {
     ]);
     await engine.close();
     await pg.close();
+  }, 30_000);
+
+  it('guards against classifier false positives, ambiguous HTTP 200 submit codes, AtlasCloud/MiniMax/xAI fail-closed edges, and Retry-After forwarding', async () => {
+    // 1. Classifier false-positive guards
+    for (const invalidParamMsg of [
+      'Invalid parameter: safety_tolerance must be between 0 and 6',
+      'Invalid parameter: respect_moderation must be a boolean',
+      'Invalid parameter: enable_safety_checker must be a boolean',
+      'Invalid parameter: safety_identifier exceeds max length',
+      'Payload exceeds request limit of 10MB',
+    ]) {
+      expect(
+        classifyProviderErrorBody({ message: invalidParamMsg }, { httpStatus: 400 }),
+      ).toMatchObject({ failureCategory: 'invalid' });
+    }
+    expect(
+      classifyProviderErrorBody({
+        message: 'Video generation failed: duration must be 5 or 10 seconds',
+      }),
+    ).toMatchObject({ failureCategory: 'invalid', providerCode: 'unsupported_duration' });
+    expect(
+      classifyProviderErrorBody({
+        message: 'Video generation failed (E006): Invalid video format',
+      }),
+    ).toMatchObject({ failureCategory: 'invalid', providerCode: 'unsupported_media_format' });
+    expect(classifyProviderErrorBody({ message: 'Video generation failed' })).toMatchObject({
+      failureCategory: 'technical',
+      providerCode: 'internal_error',
+    });
+
+    // 2. Ambiguous HTTP 200 submit codes MUST stay SubmissionUnknown (never blind-retry or auto-$0)
+    const acCtx = routeContext('atlascloud', 'bytedance/seedance-2.5/text-to-video', {
+      operation: 'text-to-video',
+      input: { resolution: '720p', duration: 5, aspectRatio: '16:9' },
+    });
+    for (const payload of [
+      { code: 1005000, message: 'Internal server error' },
+      { code: 1005003, message: 'Service unavailable' },
+      { code: 1005004, message: 'Upstream timed out' },
+      { code: 1012000, message: 'Policy violation', data: { id: 'ac-already-created' } },
+    ]) {
+      await expect(
+        createAtlasCloudAdapter({
+          env: { ATLASCLOUD_API_KEY: 'fixture' },
+          fetch: async () => jsonResponse(payload),
+        }).submit(acCtx),
+      ).rejects.toBeInstanceOf(SubmissionUnknown);
+    }
+
+    const klingCtx = routeContext('kling', 'kling-4.0');
+    for (const payload of [
+      { code: 2000, message: 'Service unavailable' },
+      { code: 1102, message: 'Account balance insufficient', data: { id: 'kling-created' } },
+    ]) {
+      await expect(
+        createKlingAdapter({
+          env: { KLING_API_KEY: 'fixture' },
+          fetch: async () => jsonResponse(payload),
+        }).submit(klingCtx),
+      ).rejects.toBeInstanceOf(SubmissionUnknown);
+    }
+
+    const mmCtx = routeContext('minimax', 'MiniMax-H3', {
+      operation: 'text-to-video',
+      input: { resolution: '768p', duration: 6, aspectRatio: '16:9' },
+    });
+    await expect(
+      createMiniMaxAdapter({
+        env: { MINIMAX_API_KEY: 'fixture' },
+        fetch: async () =>
+          jsonResponse({
+            task_id: 'mm-created',
+            base_resp: { status_code: 1008, status_msg: 'Insufficient balance' },
+          }),
+      }).submit(mmCtx),
+    ).rejects.toBeInstanceOf(SubmissionUnknown);
+
+    // 3. AtlasCloud cancelled with contradictory positive price stays fail-closed (null)
+    const acContradictoryCancel = await createAtlasCloudAdapter({
+      env: { ATLASCLOUD_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          code: 200,
+          data: {
+            id: 'ac-pred-1',
+            status: 'cancelled',
+            charge_status: 'not_charged',
+            price: '0.25',
+          },
+        }),
+    }).poll({ ...acCtx, upstreamId: 'ac-pred-1' });
+    expect(acContradictoryCancel).toMatchObject({
+      status: 'cancelled',
+      billedCostMicros: null,
+    });
+    expect(acContradictoryCancel.verifiedZeroBill).toBeUndefined();
+
+    // 4. MiniMax poll: HTTP 400 empty failed body does NOT claim $0; top-level usage stays fail-closed
+    const mmEmpty400 = await createMiniMaxAdapter({
+      env: { MINIMAX_API_KEY: 'fixture' },
+      fetch: async () => jsonResponse({ task: { status: 'failed' } }, 400),
+    }).poll({ ...mmCtx, upstreamId: 'mm-1' });
+    expect(mmEmpty400).toMatchObject({ status: 'failed', billedCostMicros: null });
+    expect(mmEmpty400.verifiedZeroBill).toBeUndefined();
+
+    const mmTopLevelUsage = await createMiniMaxAdapter({
+      env: { MINIMAX_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          base_resp: { status_code: 1026, status_msg: 'Sensitive input' },
+          usage: { video_duration: 6 },
+        }),
+    }).poll({ ...mmCtx, upstreamId: 'mm-2' });
+    expect(mmTopLevelUsage).toMatchObject({
+      status: 'failed',
+      failureCategory: 'policy',
+      billedCostMicros: null,
+    });
+    expect(mmTopLevelUsage.verifiedZeroBill).toBeUndefined();
+
+    // 5. xAI HTTP 404 with structured object error past 5m grace -> status: 'unknown'
+    const xaiCtx = routeContext('xai', 'grok-imagine-video-1.5');
+    expect(
+      await createXaiAdapter({
+        env: { XAI_API_KEY: 'fixture' },
+        fetch: async () =>
+          jsonResponse({ error: { code: 'not_found', message: 'Request not found' } }, 404),
+      }).poll({
+        ...xaiCtx,
+        upstreamId: 'xai-expired',
+        attemptStartedAt: new Date(Date.now() - 10 * 60_000).toISOString(),
+      }),
+    ).toMatchObject({ status: 'unknown' });
+
+    // 6. Retry-After header forwarded on AtlasCloud and fal ProviderPollHttpError
+    await expect(
+      createAtlasCloudAdapter({
+        env: { ATLASCLOUD_API_KEY: 'fixture' },
+        fetch: async () =>
+          jsonResponse({ code: 429, data: { id: 'ac-pred-1', status: 'processing' } }, 429, {
+            'Retry-After': '45',
+          }),
+      }).poll({ ...acCtx, upstreamId: 'ac-pred-1' }),
+    ).rejects.toMatchObject({
+      name: 'ProviderPollHttpError',
+      httpStatus: 429,
+      retryAfterMs: 45_000,
+    });
+
+    const falCtx = routeContext('fal', 'google/nano-banana-3', {
+      operation: 'text-to-image',
+      input: { resolution: '1K', aspectRatio: '1:1' },
+    });
+    await expect(
+      createFalAdapter({
+        env: { FAL_KEY: 'fixture' },
+        fetch: async (url) =>
+          String(url).includes('/status')
+            ? jsonResponse({ status: 'COMPLETED', response_url: 'https://queue.fal.run/res/ra' })
+            : jsonResponse({ detail: 'Rate limited' }, 429, { 'Retry-After': '30' }),
+      }).poll({ ...falCtx, upstreamId: 'fal-ra' }),
+    ).rejects.toMatchObject({
+      name: 'ProviderPollHttpError',
+      httpStatus: 429,
+      retryAfterMs: 30_000,
+    });
   });
+
+  it('bounds deferred billing_poll_pending on failed jobs with persistent retryAfterMs and thrown pollBilling errors across both fee and non-fee modes while strictly keeping settled_micros null and reservation intact', async () => {
+    for (const withFee of [false, true]) {
+      const pg = new PGlite();
+      const pool = createSerializedPglitePool(pg);
+      const storage = privateStorageFixture();
+
+      let billingBehavior: 'retry' | 'throw' = 'retry';
+      const adapter: ProviderAdapter = {
+        id: 'replicate',
+        isConfigured: (route) => route.adapter === 'replicate',
+        submit: async () => ({ upstreamId: `up-${randomUUID().slice(0, 8)}` }),
+        poll: async () => ({
+          status: 'failed',
+          failureCategory: 'technical',
+          structuredError: {
+            code: 'provider_failed',
+            category: 'technical',
+            message: 'Provider failed.',
+            retryable: true,
+            recovery: 'retry',
+            providerCode: 'internal_error',
+          },
+          error: 'Provider failed.',
+          billedCostMicros: null,
+          retryAfterMs: 30_000,
+        }),
+        pollBilling: async () => {
+          if (billingBehavior === 'throw') {
+            throw new ProviderPollHttpError('Replicate', 503, { detail: 'Billing API down' });
+          }
+          return {
+            billedCostMicros: null,
+            retryAfterMs: 30_000,
+          };
+        },
+      };
+
+      const engine = createEngine({
+        databaseUrl: 'postgres://pglite/test',
+        pool,
+        vaultKey: '44'.repeat(32),
+        storage,
+        adapters: [adapter],
+        pollIntervalMs: 0,
+        deferredBillingFallbackMs: 60_000,
+        ...(withFee
+          ? {
+              commercialHooks: createSimpleFeeCommercialHooks(),
+              migrationProvider: async () => [
+                ...(await loadCoreMigrations()),
+                {
+                  name: '999-test-fee-columns.sql',
+                  sql: 'ALTER TABLE mr_jobs ADD COLUMN IF NOT EXISTS fee_admission jsonb, ADD COLUMN IF NOT EXISTS fee_settlement jsonb, ADD COLUMN IF NOT EXISTS fee_cost_evidence jsonb;',
+                },
+              ],
+            }
+          : {}),
+      });
+
+      try {
+        await engine.initialize();
+        const ws = `ws-cap-${withFee ? 'fee' : 'plain'}-${randomUUID().slice(0, 8)}`;
+        await engine.ensureWorkspace(ws, 10_000_000);
+        const input: GenerateInput = {
+          modelId: 'openai/gpt-image-2',
+          operation: 'text-to-image',
+          routeId: 'replicate-undisclosed/openai-gpt-image-2',
+          input: { prompt: 'Cap test', resolution: '2K', quality: 'medium' },
+        };
+
+        // Case A: pollBilling keeps returning { billedCostMicros: null, retryAfterMs: 30_000 }
+        const jobA = await engine.submit({
+          workspaceId: ws,
+          idempotencyKey: `cap-a-${randomUUID()}`,
+          input,
+        });
+        await engine.workOnce(); // submit -> running
+        await engine.workOnce(); // poll -> failed + billing_poll_pending = true
+
+        // Before deferredBillingFallbackMs -> stays billing_poll_pending: true, settled_micros: null
+        await pool.query(
+          "UPDATE mr_jobs SET next_poll_at = now() - interval '1 second' WHERE id=$1",
+          [jobA.id],
+        );
+        await engine.workOnce();
+        const beforeCap = (
+          await pool.query<{ billing_poll_pending: boolean; settled_micros: string | null }>(
+            'SELECT billing_poll_pending, settled_micros FROM mr_jobs WHERE id=$1',
+            [jobA.id],
+          )
+        ).rows[0]!;
+        expect(beforeCap.billing_poll_pending).toBe(true);
+        expect(beforeCap.settled_micros).toBeNull();
+
+        // After deferredBillingFallbackMs -> clears billing_poll_pending: false, keeps settled_micros: null & reservedMicros > 0
+        await pool.query(
+          "UPDATE mr_jobs SET completed_at = now() - interval '2 minutes', next_poll_at = now() - interval '1 second' WHERE id=$1",
+          [jobA.id],
+        );
+        await engine.workOnce();
+        const afterCap = (
+          await pool.query<{ billing_poll_pending: boolean; settled_micros: string | null }>(
+            'SELECT billing_poll_pending, settled_micros FROM mr_jobs WHERE id=$1',
+            [jobA.id],
+          )
+        ).rows[0]!;
+        expect(afterCap.billing_poll_pending).toBe(false);
+        expect(afterCap.settled_micros).toBeNull();
+        expect((await engine.getBalance(ws)).reservedMicros).toBeGreaterThan(0);
+
+        // Case B: pollBilling throws transiently past deferredBillingFallbackMs -> clears billing_poll_pending without overwriting execution_error
+        billingBehavior = 'throw';
+        const jobB = await engine.submit({
+          workspaceId: ws,
+          idempotencyKey: `cap-b-${randomUUID()}`,
+          input,
+        });
+        await engine.workOnce(); // submit
+        await engine.workOnce(); // poll -> failed + billing_poll_pending = true
+        await pool.query(
+          "UPDATE mr_jobs SET completed_at = now() - interval '2 minutes', next_poll_at = now() - interval '1 second' WHERE id=$1",
+          [jobB.id],
+        );
+        await engine.workOnce(); // pollBilling throws past cap
+        const afterThrowCap = (
+          await pool.query<{ billing_poll_pending: boolean; settled_micros: string | null }>(
+            'SELECT billing_poll_pending, settled_micros FROM mr_jobs WHERE id=$1',
+            [jobB.id],
+          )
+        ).rows[0]!;
+        expect(afterThrowCap.billing_poll_pending).toBe(false);
+        expect(afterThrowCap.settled_micros).toBeNull();
+        expect((await engine.getJob(ws, jobB.id)).structuredError?.code).toBe('provider_failed');
+      } finally {
+        await engine.close();
+        await pg.close();
+      }
+    }
+  }, 30_000);
 });

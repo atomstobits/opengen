@@ -22,6 +22,7 @@ import {
   type ProviderAdapter,
 } from './adapters.js';
 import {
+  parseRetryAfterHeaderMs,
   pollProviderJson,
   providerJson,
   providerObject,
@@ -2237,7 +2238,9 @@ export function createFalAdapter(
             ...billing,
           };
         }
-        throw new ProviderPollHttpError('fal', resultResponse.status, errorBody);
+        throw new ProviderPollHttpError('fal', resultResponse.status, errorBody, {
+          retryAfterMs: parseRetryAfterHeaderMs(resultResponse.headers.get('retry-after')),
+        });
       }
       const output = await providerJson(resultResponse);
       if (
