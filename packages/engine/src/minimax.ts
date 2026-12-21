@@ -7,12 +7,18 @@ import {
   frameUrl,
   assetReferenceUrl,
   numericDuration,
+  SubmissionRejected,
   SubmissionUnknown,
   type AdapterContext,
   type ProviderAdapter,
 } from './adapters.js';
-import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
-import { providerProgress } from './execution-telemetry.js';
+import {
+  pollProviderJsonWithResponse,
+  providerObject,
+  ProviderPollHttpError,
+  submitProviderJson,
+} from './provider-http.js';
+import { providerFailureError, providerProgress } from './execution-telemetry.js';
 import {
   classifyProviderErrorBody,
   credentialsRejected,
@@ -23,6 +29,10 @@ import {
 
 const models = new Set(['MiniMax-H3', 'MiniMax-H3-Highspeed', 'MiniMax-H3-Lite', 'MiniMax-H3-Max']);
 const ratios = new Set(['21:9', '16:9', '4:3', '1:1', '3:4', '9:16']);
+const MINIMAX_SUBMIT_REJECT_CODES = new Set([
+  1002, 1004, 1008, 1026, 1039, 1041, 1042, 2013, 2014, 2037, 2038, 2045, 2048, 2049, 2054, 2056,
+]);
+const MINIMAX_TERMINAL_POLL_BASE_RESP_CODES = new Set([1026, 1027, 2013, 2014, 2037, 2038, 2048]);
 
 export function createMiniMaxAdapter(
   options: { env?: NodeJS.ProcessEnv; fetch?: typeof fetch } = {},
@@ -170,18 +180,95 @@ export function createMiniMaxAdapter(
               }
             : {}),
         },
+        { providerKind: 'minimax' },
       );
+      const baseResp = providerObject(body.base_resp);
+      if (typeof baseResp.status_code === 'number' && baseResp.status_code !== 0) {
+        const classified = classifyProviderErrorBody(
+          { ...body, base_resp: baseResp },
+          { provider: 'minimax' },
+        );
+        if (
+          MINIMAX_SUBMIT_REJECT_CODES.has(baseResp.status_code) &&
+          classified.failureCategory !== 'unknown'
+        ) {
+          throw new SubmissionRejected(classified.error, {
+            failureCategory: classified.failureCategory,
+            ...(classified.providerCode ? { providerCode: classified.providerCode } : {}),
+            ...(classified.field ? { field: classified.field } : {}),
+            verifiedZeroBill: true,
+          });
+        }
+        throw new SubmissionUnknown('MiniMax submission acceptance could not be confirmed.');
+      }
       if (typeof body.task_id !== 'string' || !body.task_id) throw new SubmissionUnknown();
       return { upstreamId: body.task_id };
     },
     async poll(context) {
-      const body = await pollProviderJson(
+      const response = await pollProviderJsonWithResponse(
         request,
-        'MiniMax',
         `https://api.minimax.io/v2/query/video_generation/${encodeURIComponent(context.upstreamId)}`,
         auth(),
       );
+      const classifyFailedTask = (
+        taskObj: Record<string, unknown>,
+        rawBody: Record<string, unknown>,
+        httpStatus?: number,
+      ) => {
+        const classified = classifyProviderErrorBody(
+          {
+            ...taskObj,
+            ...(rawBody.base_resp !== undefined ? { base_resp: rawBody.base_resp } : {}),
+          },
+          { provider: 'minimax', ...(httpStatus !== undefined ? { httpStatus } : {}) },
+        );
+        const hasVideo = hasNonEmptyStringField(taskObj.content, 'url');
+        const hasUsage = hasNonZeroUsage(taskObj.usage, [
+          'total_tokens',
+          'output_tokens',
+          'video_duration',
+          'duration',
+        ]);
+        const confirmedZeroBill =
+          classified.failureCategory !== 'unknown' && !hasVideo && !hasUsage;
+        return {
+          status: 'failed' as const,
+          failureCategory: classified.failureCategory,
+          structuredError: classified.structuredError,
+          error: classified.error,
+          billedCostMicros: confirmedZeroBill ? 0 : null,
+          ...(confirmedZeroBill ? { verifiedZeroBill: true } : {}),
+        };
+      };
+      if (!response.ok) {
+        const failedTask = providerObject(response.body.task);
+        if (
+          response.status >= 400 &&
+          response.status < 500 &&
+          response.status !== 401 &&
+          response.status !== 408 &&
+          response.status !== 429 &&
+          failedTask.status === 'failed'
+        ) {
+          return classifyFailedTask(failedTask, response.body, response.status);
+        }
+        throw new ProviderPollHttpError('MiniMax', response.status, response.body, {
+          retryAfterMs: response.retryAfterMs,
+        });
+      }
+      const body = response.body;
       const task = providerObject(body.task);
+      const baseResp = providerObject(body.base_resp);
+      if (
+        typeof task.status !== 'string' &&
+        typeof baseResp.status_code === 'number' &&
+        baseResp.status_code !== 0
+      ) {
+        if (MINIMAX_TERMINAL_POLL_BASE_RESP_CODES.has(baseResp.status_code)) {
+          return classifyFailedTask(task, body);
+        }
+        throw new Error('MiniMax returned an unrecognized task query response.');
+      }
       if (task.status === 'queued' || task.status === 'running')
         return {
           status: 'running',
@@ -197,38 +284,21 @@ export function createMiniMaxAdapter(
           billedCostMicros: null,
         };
       if (task.status === 'failed') {
-        const classified = classifyProviderErrorBody(
-          {
-            ...task,
-            ...(body.base_resp !== undefined ? { base_resp: body.base_resp } : {}),
-          },
-          { provider: 'minimax' },
-        );
-        const hasVideo = hasNonEmptyStringField(task.content, 'url');
-        const hasUsage = hasNonZeroUsage(task.usage, [
-          'total_tokens',
-          'output_tokens',
-          'video_duration',
-          'duration',
-        ]);
-        const confirmedZeroBill =
-          classified.failureCategory !== 'unknown' && !hasVideo && !hasUsage;
+        return classifyFailedTask(task, body);
+      }
+      if (task.status !== 'succeeded')
+        throw new Error('MiniMax returned an unrecognized task status.');
+      const video = providerObject(task.content);
+      if (typeof video.url !== 'string' || !isPublicHttpsAssetUrl(video.url)) {
+        const structuredError = providerFailureError('technical', 'internal_error');
         return {
           status: 'failed',
-          failureCategory: classified.failureCategory,
-          structuredError: classified.structuredError,
-          error: classified.error,
-          billedCostMicros: confirmedZeroBill ? 0 : null,
-          ...(confirmedZeroBill ? { verifiedZeroBill: true } : {}),
+          failureCategory: 'technical',
+          structuredError,
+          error: structuredError.message,
+          billedCostMicros: null,
         };
       }
-      const video = providerObject(task.content);
-      if (
-        task.status !== 'succeeded' ||
-        typeof video.url !== 'string' ||
-        !isPublicHttpsAssetUrl(video.url)
-      )
-        throw new Error('MiniMax has not returned a supported video asset.');
       return {
         status: 'succeeded',
         billedCostMicros: null,

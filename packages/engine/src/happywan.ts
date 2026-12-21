@@ -7,6 +7,7 @@ import { assetUrl } from '@media-router/contracts/generation';
 import {
   alibabaCredentials,
   adapterInputIssue,
+  assertAlibabaTaskId,
   classifyAlibabaTaskFailure,
   frameUrl,
   isPublicHttpsAssetUrl,
@@ -14,13 +15,12 @@ import {
   referenceTypeIssue,
   referenceUrls,
   sourceVideoUrl,
-  SubmissionUnknown,
   type AdapterContext,
   type ProviderAdapter,
 } from './adapters.js';
 import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
 import { createPublicPinnedFetch, type PublicResolver } from './public-network.js';
-import { providerProgress } from './execution-telemetry.js';
+import { providerFailureError, providerProgress } from './execution-telemetry.js';
 import { credentialsRejected, preflightRejected } from './failure-classification.js';
 
 const happyWanRegions = new Set(['ap-southeast-1', 'us-east-1']);
@@ -244,9 +244,7 @@ export function createHappyWanAdapter(
           },
         },
       );
-      const taskId = providerObject(body.output).task_id;
-      if (typeof taskId !== 'string' || !taskId) throw new SubmissionUnknown();
-      return { upstreamId: taskId };
+      return { upstreamId: assertAlibabaTaskId(body) };
     },
     async poll(context) {
       const credentials = auth(context);
@@ -280,7 +278,14 @@ export function createHappyWanAdapter(
         throw new Error('Alibaba HappyWan returned an unrecognized task status.');
       }
       if (typeof output.video_url !== 'string' || !isPublicHttpsAssetUrl(output.video_url)) {
-        throw new Error('Alibaba HappyWan task succeeded without a valid public HTTPS video URL.');
+        const structuredError = providerFailureError('technical', 'internal_error');
+        return {
+          status: 'failed',
+          failureCategory: 'technical',
+          structuredError,
+          error: structuredError.message,
+          billedCostMicros: null,
+        };
       }
       const usage = providerObject(body.usage);
       const requestedResolution = (context.input.input.resolution ?? '').toLowerCase();

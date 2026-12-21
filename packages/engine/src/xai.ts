@@ -13,8 +13,9 @@ import {
   type ProviderResult,
 } from './adapters.js';
 import {
-  pollProviderJson,
+  pollProviderJsonWithResponse,
   providerObject,
+  ProviderPollHttpError,
   submitProviderBytes,
   submitProviderJson,
 } from './provider-http.js';
@@ -346,12 +347,74 @@ export function createXaiAdapter(
         throw new Error('xAI text-to-speech returns a synchronous result, not a pollable task.');
       }
       const image = isImage(context.input.operation);
-      const body = await pollProviderJson(
+      const response = await pollProviderJsonWithResponse(
         request,
-        'xAI',
         `https://api.x.ai/v1/${image ? 'images' : 'videos'}/${encodeURIComponent(context.upstreamId)}`,
         auth(),
       );
+      const settleCostForBody = (payload: Record<string, unknown>, succeeded: boolean) => {
+        const rawSeconds = providerObject(payload.usage).output_seconds;
+        const observedQuantity =
+          typeof rawSeconds === 'number' && Number.isFinite(rawSeconds) && rawSeconds > 0
+            ? rawSeconds
+            : null;
+        const cost = customerTariffFloorMicros(
+          context.route,
+          context.input,
+          observedCostMicros(payload),
+          { succeeded, observedQuantity },
+        );
+        return {
+          billedCostMicros: cost.billedCostMicros,
+          ...(cost.supplierCostMicros !== null && cost.supplierCostMicros !== cost.billedCostMicros
+            ? { supplierCostMicros: cost.supplierCostMicros }
+            : {}),
+        };
+      };
+      if (!response.ok) {
+        if (response.status === 410) {
+          return {
+            status: 'unknown',
+            error: 'xAI request expired; billing requires reconciliation.',
+          };
+        }
+        if (response.status === 404) {
+          const startedMs = context.attemptStartedAt ? Date.parse(context.attemptStartedAt) : NaN;
+          const elapsedMs = Number.isFinite(startedMs) ? Math.max(0, Date.now() - startedMs) : 0;
+          const detailText = String(
+            response.body.error ?? response.body.message ?? response.body.detail ?? '',
+          );
+          if (elapsedMs >= 5 * 60_000 && /(?:not\s*found|expired)/i.test(detailText)) {
+            return {
+              status: 'unknown',
+              error: 'xAI request expired; billing requires reconciliation.',
+            };
+          }
+        }
+        if (
+          (response.status === 400 || response.status === 422) &&
+          (response.body.error !== undefined ||
+            response.body.code !== undefined ||
+            response.body.message !== undefined)
+        ) {
+          const classified = classifyProviderErrorBody(response.body, {
+            httpStatus: response.status,
+          });
+          const settled = settleCostForBody(response.body, false);
+          return {
+            status: 'failed',
+            failureCategory: classified.failureCategory,
+            structuredError: classified.structuredError,
+            error: classified.error,
+            ...settled,
+            ...(settled.billedCostMicros === 0 ? { verifiedZeroBill: true } : {}),
+          };
+        }
+        throw new ProviderPollHttpError('xAI', response.status, response.body, {
+          retryAfterMs: response.retryAfterMs,
+        });
+      }
+      const body = response.body;
       if (body.status === 'pending')
         return {
           status: 'running',
@@ -362,25 +425,7 @@ export function createXaiAdapter(
           status: 'unknown',
           error: 'xAI request expired; billing requires reconciliation.',
         };
-      const rawSeconds = providerObject(body.usage).output_seconds;
-      const observedQuantity =
-        typeof rawSeconds === 'number' && Number.isFinite(rawSeconds) && rawSeconds > 0
-          ? rawSeconds
-          : null;
-      const settleCost = (succeeded: boolean) => {
-        const cost = customerTariffFloorMicros(
-          context.route,
-          context.input,
-          observedCostMicros(body),
-          { succeeded, observedQuantity },
-        );
-        return {
-          billedCostMicros: cost.billedCostMicros,
-          ...(cost.supplierCostMicros !== null && cost.supplierCostMicros !== cost.billedCostMicros
-            ? { supplierCostMicros: cost.supplierCostMicros }
-            : {}),
-        };
-      };
+      const settleCost = (succeeded: boolean) => settleCostForBody(body, succeeded);
       if (body.status === 'failed') {
         const classified = classifyProviderErrorBody(body);
         const settled = settleCost(false);
@@ -411,8 +456,16 @@ export function createXaiAdapter(
           ...(settled.billedCostMicros === 0 ? { verifiedZeroBill: true } : {}),
         };
       }
-      if (typeof asset.url !== 'string' || !isPublicHttpsAssetUrl(asset.url))
-        throw new Error('xAI has not returned a supported output asset.');
+      if (typeof asset.url !== 'string' || !isPublicHttpsAssetUrl(asset.url)) {
+        const structuredError = providerFailureError('technical', 'internal_error');
+        return {
+          status: 'failed',
+          failureCategory: 'technical',
+          structuredError,
+          error: structuredError.message,
+          billedCostMicros: null,
+        };
+      }
       const result: ProviderResult = {
         status: 'succeeded',
         ...settleCost(true),

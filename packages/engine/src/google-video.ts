@@ -256,7 +256,7 @@ export function createGoogleVideoAdapter(
             ? { previous_interaction_id: context.previousUpstreamId }
             : {}),
         },
-        { maxBytes: 32_000_000 },
+        { maxBytes: 32_000_000, providerKind: 'google' },
       );
       if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
       return { upstreamId: body.id };
@@ -286,6 +286,7 @@ export function createGoogleVideoAdapter(
           structuredError,
           error: structuredError.message,
           billedCostMicros,
+          ...(billedCostMicros === 0 ? { verifiedZeroBill: true } : {}),
         };
       }
       if (body.status === 'failed') {
@@ -310,6 +311,39 @@ export function createGoogleVideoAdapter(
           ? step.content.map(providerObject).filter((block) => block.type === 'video')
           : [];
       });
+      if (videos.length === 0) {
+        const classified = classifyProviderErrorBody(body, { provider: 'google' });
+        const hasTextOnlyModelOutput = (Array.isArray(body.steps) ? body.steps : []).some(
+          (value) => {
+            const step = providerObject(value);
+            return (
+              step.type === 'model_output' &&
+              Array.isArray(step.content) &&
+              step.content.some((block) => providerObject(block).type === 'text')
+            );
+          },
+        );
+        const failureCategory =
+          classified.failureCategory !== 'unknown'
+            ? classified.failureCategory
+            : hasTextOnlyModelOutput
+              ? 'policy'
+              : 'technical';
+        const structuredError =
+          classified.failureCategory !== 'unknown'
+            ? classified.structuredError
+            : hasTextOnlyModelOutput
+              ? providerFailureError('policy', 'output_moderated')
+              : providerFailureError('technical', 'internal_error');
+        return {
+          status: 'failed',
+          failureCategory,
+          structuredError,
+          error: structuredError.message,
+          billedCostMicros,
+          ...(billedCostMicros === 0 ? { verifiedZeroBill: true } : {}),
+        };
+      }
       const video = videos[0];
       if (
         videos.length !== 1 ||

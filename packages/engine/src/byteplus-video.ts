@@ -24,7 +24,7 @@ import {
   type BytePlusAssetType,
 } from './byteplus-assets.js';
 import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
-import { providerProgress } from './execution-telemetry.js';
+import { providerFailureError, providerProgress } from './execution-telemetry.js';
 import {
   classifyProviderErrorBody,
   configurationRejected,
@@ -611,83 +611,90 @@ export function createBytePlusVideoAdapter(
 
       let body: Record<string, unknown>;
       try {
-        body = await submitProviderJson(request, 'BytePlus', endpoint, authHeaders, {
-          model: route.upstreamModelId,
-          content: [
-            ...(input.input.prompt === undefined
-              ? []
-              : [{ type: 'text', text: input.input.prompt }]),
-            ...(firstFrameUrl
-              ? [
-                  {
-                    type: 'image_url',
-                    image_url: { url: resolveMediaUri('Image', firstFrameUrl) },
-                    role: 'first_frame',
-                  },
-                ]
-              : []),
-            ...(lastFrameUrl
-              ? [
-                  {
-                    type: 'image_url',
-                    image_url: { url: resolveMediaUri('Image', lastFrameUrl) },
-                    role: 'last_frame',
-                  },
-                ]
-              : []),
-            ...(sourceVidUrl
-              ? [
-                  {
-                    type: 'video_url',
-                    video_url: { url: resolveMediaUri('Video', sourceVidUrl) },
-                    role: 'reference_video',
-                  },
-                ]
-              : []),
-            ...refs.map((reference) => ({
-              type: `${reference.type}_url`,
-              [`${reference.type}_url`]: {
-                url: resolveMediaUri(bytePlusAssetType(reference.type), reference.url),
-              },
-              role: `reference_${reference.type}`,
-            })),
-          ],
-          resolution: (is26
-            ? (input.input.resolution ?? '720p')
-            : input.input.resolution
-          )?.toLowerCase(),
-          duration:
-            input.operation === 'video-edit' ||
-            input.input.duration === 'auto' ||
-            (is26 && input.input.duration === undefined)
-              ? -1
-              : input.input.duration,
-          ratio:
-            input.operation === 'video-edit' ||
-            input.operation === 'video-extend' ||
-            input.input.aspectRatio === 'source' ||
-            input.input.aspectRatio === 'auto'
-              ? 'adaptive'
-              : input.input.aspectRatio,
-          ...(isV1 ? {} : { generate_audio: input.input.audio ?? true }),
-          watermark: input.input.watermark ?? true,
-          ...(input.input.seed === undefined ? {} : { seed: input.input.seed }),
-          ...(input.input.draft === undefined ? {} : { draft: input.input.draft }),
-          ...(latest && input.operation === 'reference-to-video'
-            ? { omni_reference_task_type: 'reference' }
-            : is26 && input.operation === 'video-edit'
-              ? { omni_reference_task_type: 'edit' }
-              : is26 && input.operation === 'video-extend'
-                ? { omni_reference_task_type: 'extend' }
-                : {}),
-          ...(context.workspaceId
-            ? {
-                safety_identifier: createHash('sha256')
-                  .update(`opengen:${context.workspaceId}`)
-                  .digest('hex'),
-              }
-            : {}),
-        });
+        body = await submitProviderJson(
+          request,
+          'BytePlus',
+          endpoint,
+          authHeaders,
+          {
+            model: route.upstreamModelId,
+            content: [
+              ...(input.input.prompt === undefined
+                ? []
+                : [{ type: 'text', text: input.input.prompt }]),
+              ...(firstFrameUrl
+                ? [
+                    {
+                      type: 'image_url',
+                      image_url: { url: resolveMediaUri('Image', firstFrameUrl) },
+                      role: 'first_frame',
+                    },
+                  ]
+                : []),
+              ...(lastFrameUrl
+                ? [
+                    {
+                      type: 'image_url',
+                      image_url: { url: resolveMediaUri('Image', lastFrameUrl) },
+                      role: 'last_frame',
+                    },
+                  ]
+                : []),
+              ...(sourceVidUrl
+                ? [
+                    {
+                      type: 'video_url',
+                      video_url: { url: resolveMediaUri('Video', sourceVidUrl) },
+                      role: 'reference_video',
+                    },
+                  ]
+                : []),
+              ...refs.map((reference) => ({
+                type: `${reference.type}_url`,
+                [`${reference.type}_url`]: {
+                  url: resolveMediaUri(bytePlusAssetType(reference.type), reference.url),
+                },
+                role: `reference_${reference.type}`,
+              })),
+            ],
+            resolution: (is26
+              ? (input.input.resolution ?? '720p')
+              : input.input.resolution
+            )?.toLowerCase(),
+            duration:
+              input.operation === 'video-edit' ||
+              input.input.duration === 'auto' ||
+              (is26 && input.input.duration === undefined)
+                ? -1
+                : input.input.duration,
+            ratio:
+              input.operation === 'video-edit' ||
+              input.operation === 'video-extend' ||
+              input.input.aspectRatio === 'source' ||
+              input.input.aspectRatio === 'auto'
+                ? 'adaptive'
+                : input.input.aspectRatio,
+            ...(isV1 ? {} : { generate_audio: input.input.audio ?? true }),
+            watermark: input.input.watermark ?? true,
+            ...(input.input.seed === undefined ? {} : { seed: input.input.seed }),
+            ...(input.input.draft === undefined ? {} : { draft: input.input.draft }),
+            ...(latest && input.operation === 'reference-to-video'
+              ? { omni_reference_task_type: 'reference' }
+              : is26 && input.operation === 'video-edit'
+                ? { omni_reference_task_type: 'edit' }
+                : is26 && input.operation === 'video-extend'
+                  ? { omni_reference_task_type: 'extend' }
+                  : {}),
+            ...(context.workspaceId
+              ? {
+                  safety_identifier: createHash('sha256')
+                    .update(`opengen:${context.workspaceId}`)
+                    .digest('hex'),
+                }
+              : {}),
+          },
+          { providerKind: 'byteplus' },
+        );
       } catch (error) {
         if (error instanceof SubmissionRejected && activeAssetsConfig && createdAssetIds.size > 0) {
           const { failed } = await deleteBytePlusAssets(
@@ -752,7 +759,7 @@ export function createBytePlusVideoAdapter(
         };
       if (body.status === 'failed') {
         const classified = classifyProviderErrorBody(
-          body.error !== undefined ? { error: body.error } : body,
+          body.error !== undefined && body.error !== null ? { error: body.error } : body,
           { provider: 'byteplus' },
         );
         const hasOutput = hasNonEmptyStringField(body.content, 'video_url');
@@ -773,13 +780,19 @@ export function createBytePlusVideoAdapter(
           ...(confirmedZeroBill ? { verifiedZeroBill: true } : {}),
         };
       }
+      if (body.status !== 'succeeded')
+        throw new Error('BytePlus returned an unrecognized task status.');
       const content = providerObject(body.content);
-      if (
-        body.status !== 'succeeded' ||
-        typeof content.video_url !== 'string' ||
-        !isPublicHttpsAssetUrl(content.video_url)
-      )
-        throw new Error('BytePlus has not returned a supported video asset.');
+      if (typeof content.video_url !== 'string' || !isPublicHttpsAssetUrl(content.video_url)) {
+        const structuredError = providerFailureError('technical', 'internal_error');
+        return {
+          status: 'failed',
+          failureCategory: 'technical',
+          structuredError,
+          error: structuredError.message,
+          billedCostMicros: null,
+        };
+      }
       const settled = settledVideoCost(context, body);
       return {
         status: 'succeeded',

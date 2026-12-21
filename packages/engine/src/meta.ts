@@ -353,6 +353,20 @@ export function createMetaAdapter(
           billedCostMicros: null,
         };
       }
+      if (body.status === 'cancelled' || body.status === 'canceled') {
+        return {
+          status: 'cancelled',
+          error:
+            'Meta cancelled this video without delivered media. Billing requires reconciliation.',
+          billedCostMicros: null,
+        };
+      }
+      if (body.status === 'expired') {
+        return {
+          status: 'unknown',
+          error: 'Meta video task expired; billing requires reconciliation.',
+        };
+      }
       if (body.status !== 'completed') {
         throw new Error('Unrecognized Meta video job status.');
       }

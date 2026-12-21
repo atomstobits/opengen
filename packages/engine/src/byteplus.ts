@@ -405,7 +405,11 @@ export function createBytePlusAdapter(options: BytePlusAdapterOptions = {}): Pro
         );
       }
       const error = object(body.error);
-      if (typeof error.code === 'string' && error.code.length > 0) {
+      if (
+        (typeof error.code === 'string' && error.code.length > 0) ||
+        typeof error.code === 'number' ||
+        (typeof error.message === 'string' && error.message.trim().length > 0)
+      ) {
         const classified = classifyProviderErrorBody({ error }, { provider: 'byteplus' });
         const hasImages = hasNonEmptyOrMalformedArray(body.data);
         const hasUsage = hasNonZeroUsage(body.usage, [

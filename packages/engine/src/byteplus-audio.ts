@@ -140,11 +140,15 @@ export function createBytePlusAudioAdapter(
           audio_config: audioConfig,
           watermark: args.watermark ?? false,
         },
-        { timeoutMs: 180_000 },
+        { timeoutMs: 180_000, providerKind: 'byteplus' },
       );
 
       const error = providerObject(body.error);
-      if (typeof error.code === 'string' && error.code.length > 0) {
+      if (
+        (typeof error.code === 'string' && error.code.length > 0) ||
+        typeof error.code === 'number' ||
+        (typeof error.message === 'string' && error.message.trim().length > 0)
+      ) {
         const classified = classifyProviderErrorBody({ error }, { provider: 'byteplus' });
         const hasContentAudio = (container: unknown): boolean => {
           if (container === undefined || container === null) return false;

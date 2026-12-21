@@ -2,17 +2,17 @@ import type { GenerationArguments } from '@media-router/contracts';
 import {
   alibabaCredentials,
   adapterInputIssue,
+  assertAlibabaTaskId,
   classifyAlibabaTaskFailure,
   referenceUrls,
   referenceTypeIssue,
   isPublicHttpsAssetUrl,
-  SubmissionUnknown,
   type AdapterContext,
   type ProviderAdapter,
 } from './adapters.js';
 import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
 import { createPublicPinnedFetch, type PublicResolver } from './public-network.js';
-import { providerProgress } from './execution-telemetry.js';
+import { providerFailureError, providerProgress } from './execution-telemetry.js';
 import { credentialsRejected, preflightRejected } from './failure-classification.js';
 
 const models = new Set(['qwen-image-2.1-turbo', 'qwen-image-2.1-pro', 'qwen-image-3.0-pro']);
@@ -228,9 +228,7 @@ export function createQwenImageAdapter(
           },
         },
       );
-      const output = providerObject(body.output);
-      if (typeof output.task_id !== 'string' || !output.task_id) throw new SubmissionUnknown();
-      return { upstreamId: output.task_id };
+      return { upstreamId: assertAlibabaTaskId(body) };
     },
     async poll(context) {
       const credentials = auth(context);
@@ -261,6 +259,8 @@ export function createQwenImageAdapter(
           billedCostMicros: null,
         };
       if (output.task_status === 'FAILED') return classifyAlibabaTaskFailure(output, body);
+      if (output.task_status !== 'SUCCEEDED')
+        throw new Error('Qwen returned an unrecognized task status.');
       const choices = Array.isArray(output.choices) ? output.choices : [];
       const message =
         choices.length === 1 ? providerObject(providerObject(choices[0]).message) : {};
@@ -268,13 +268,16 @@ export function createQwenImageAdapter(
         ? message.content.map(providerObject).filter((item) => typeof item.image === 'string')
         : [];
       const image = content[0]?.image;
-      if (
-        output.task_status !== 'SUCCEEDED' ||
-        content.length !== 1 ||
-        typeof image !== 'string' ||
-        !isPublicHttpsAssetUrl(image)
-      )
-        throw new Error('Qwen has not returned the expected single image output.');
+      if (content.length !== 1 || typeof image !== 'string' || !isPublicHttpsAssetUrl(image)) {
+        const structuredError = providerFailureError('technical', 'internal_error');
+        return {
+          status: 'failed',
+          failureCategory: 'technical',
+          structuredError,
+          error: structuredError.message,
+          billedCostMicros: null,
+        };
+      }
       return {
         status: 'succeeded',
         billedCostMicros: observedQwenImageCostMicros(context, body),

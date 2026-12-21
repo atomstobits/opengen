@@ -627,10 +627,18 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
       billedCostMicros: null,
     });
     expect(unexpectedInputPoll.supplierCostMicros).toBeUndefined();
-    // Distinguish missing/invalid output video_url on SUCCEEDED from unrecognized task status
-    await expect(
-      adapter.poll({ ...virginiaI2v, upstreamId: 'hw-task-missing-url' }),
-    ).rejects.toThrow(/without a valid public HTTPS video URL/i);
+    // Distinguish missing/invalid output video_url on SUCCEEDED (terminal fail-closed) from unrecognized task status
+    const missingUrlPoll = await adapter.poll({
+      ...virginiaI2v,
+      upstreamId: 'hw-task-missing-url',
+    });
+    expect(missingUrlPoll).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      structuredError: { code: 'provider_failed', providerCode: 'internal_error' },
+      billedCostMicros: null,
+    });
+    expect(missingUrlPoll.verifiedZeroBill).toBeUndefined();
     await expect(
       adapter.poll({ ...virginiaI2v, upstreamId: 'hw-task-weird-status' }),
     ).rejects.toThrow(/unrecognized task status/i);
@@ -793,17 +801,22 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
       });
       expect(technical.error).not.toMatch(/InternalError|stacktrace/i);
 
-      // Fail closed if provider reports billable usage or output URL alongside FAILED
-      expect(await adapter.poll({ ...ctx, upstreamId: 'hw-policy-with-usage' })).toMatchObject({
+      // Fail closed on billing (null) if provider reports billable usage or output URL alongside FAILED,
+      // while still preserving the classified failureCategory so policy failures are not mislabeled unknown.
+      const policyWithUsage = await adapter.poll({ ...ctx, upstreamId: 'hw-policy-with-usage' });
+      expect(policyWithUsage).toMatchObject({
         status: 'failed',
-        failureCategory: 'unknown',
+        failureCategory: 'policy',
         billedCostMicros: null,
       });
-      expect(await adapter.poll({ ...ctx, upstreamId: 'hw-policy-with-url' })).toMatchObject({
+      expect(policyWithUsage.verifiedZeroBill).toBeUndefined();
+      const policyWithUrl = await adapter.poll({ ...ctx, upstreamId: 'hw-policy-with-url' });
+      expect(policyWithUrl).toMatchObject({
         status: 'failed',
-        failureCategory: 'unknown',
+        failureCategory: 'policy',
         billedCostMicros: null,
       });
+      expect(policyWithUrl.verifiedZeroBill).toBeUndefined();
 
       // Unknown codes fail closed with null cost and redacted error
       const unknown = await adapter.poll({ ...ctx, upstreamId: 'hw-unknown' });

@@ -263,14 +263,20 @@ export function createMiniMaxImageAdapter(
             ? { disable_prompt_enhanced: disablePromptEnhanced }
             : { images: referenceUrls(context.input).map((image_url) => ({ image_url })) }),
         },
-        { timeoutMs: 600_000 },
+        { timeoutMs: 600_000, providerKind: 'minimax' },
       );
 
       const topError = providerObject(body.error);
-      if (typeof topError.code === 'string' || typeof topError.message === 'string') {
+      const baseResp = providerObject(body.base_resp);
+      const hasTopError =
+        typeof topError.code === 'string' ||
+        typeof topError.code === 'number' ||
+        typeof topError.message === 'string' ||
+        (typeof baseResp.status_code === 'number' && baseResp.status_code !== 0);
+      if (hasTopError) {
         const classified = classifyProviderErrorBody(
           {
-            error: topError,
+            ...(Object.keys(topError).length > 0 ? { error: topError } : {}),
             ...(body.base_resp !== undefined ? { base_resp: body.base_resp } : {}),
           },
           { provider: 'minimax' },
@@ -315,8 +321,10 @@ export function createMiniMaxImageAdapter(
           { error: itemErrors[0]?.error },
           { provider: 'minimax' },
         );
+        const failureCategory =
+          firstErr.failureCategory !== 'unknown' ? firstErr.failureCategory : 'policy';
         const structuredError =
-          firstErr.failureCategory === 'policy'
+          firstErr.failureCategory !== 'unknown'
             ? firstErr.structuredError
             : providerFailureError('policy', 'output_moderated');
         const observedItemErrorCost = observedMiniMaxImageCostMicros(
@@ -327,7 +335,7 @@ export function createMiniMaxImageAdapter(
         return {
           immediateResult: {
             status: 'failed',
-            failureCategory: 'policy',
+            failureCategory,
             structuredError,
             error: structuredError.message,
             billedCostMicros: observedItemErrorCost,

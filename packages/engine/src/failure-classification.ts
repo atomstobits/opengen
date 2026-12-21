@@ -7,6 +7,9 @@ import {
 
 export type FailureCategory = 'policy' | 'invalid' | 'technical' | 'unknown';
 
+export type ProviderClassifierKind =
+  'minimax' | 'kling' | 'runway' | 'byteplus' | 'google' | 'atlascloud' | 'generic';
+
 export interface ClassifiedProviderFailure {
   failureCategory: FailureCategory;
   providerCode?: string;
@@ -53,10 +56,13 @@ function collectSignalStrings(body: JsonObject): {
     if (typeof value === 'string' && value.trim()) messages.push(value.trim());
   };
 
-  const inspectObject = (obj: JsonObject) => {
+  const inspectObject = (obj: JsonObject, depth = 0) => {
     pushCode(obj.code);
+    pushCode(obj.Code);
     pushCode(obj.error_code);
     pushCode(obj.errorCode);
+    pushCode(obj.err_code);
+    pushCode(obj.errCode);
     pushCode(obj.failureCode);
     pushCode(obj.failure_code);
     pushCode(obj.error_type);
@@ -64,6 +70,8 @@ function collectSignalStrings(body: JsonObject): {
     pushCode(obj.status);
     pushCode(obj.status_code);
     pushCode(obj.reason);
+    pushCode(obj.safety_reason);
+    pushCode(obj.safetyReason);
     pushCode(obj.block_reason);
     pushCode(obj.blockReason);
     pushCode(obj.finish_reason);
@@ -71,17 +79,79 @@ function collectSignalStrings(body: JsonObject): {
     pushParam(obj.param);
     pushParam(obj.field);
     pushMessage(obj.message);
+    pushMessage(obj.Message);
     pushMessage(obj.msg);
     pushMessage(obj.status_msg);
+    pushMessage(obj.status_message);
+    pushMessage(obj.statusMessage);
+    pushMessage(obj.task_status_msg);
     pushMessage(obj.error_message);
     pushMessage(obj.errorMessage);
+    pushMessage(obj.error_msg);
+    pushMessage(obj.errorMsg);
+    pushMessage(obj.err_msg);
+    pushMessage(obj.errMsg);
     pushMessage(obj.failure);
     pushMessage(obj.failure_reason);
+    pushMessage(obj.failure_message);
+    pushMessage(obj.failureMessage);
     pushMessage(obj.fail_reason);
     pushMessage(obj.fail_msg);
-    if (typeof obj.error === 'string') pushMessage(obj.error);
-    if (typeof obj.detail === 'string') pushMessage(obj.detail);
-    if (typeof obj.details === 'string') pushMessage(obj.details);
+    pushMessage(obj.moderation_reason);
+    if (Array.isArray(obj.moderation_reasons)) {
+      for (const reason of obj.moderation_reasons.slice(0, 10)) {
+        pushCode(reason);
+      }
+    }
+    if (typeof obj.error === 'string') {
+      pushMessage(obj.error);
+    } else if (
+      depth < 2 &&
+      obj.error &&
+      typeof obj.error === 'object' &&
+      !Array.isArray(obj.error)
+    ) {
+      inspectObject(obj.error as JsonObject, depth + 1);
+    }
+    if (depth < 2 && obj.Error && typeof obj.Error === 'object' && !Array.isArray(obj.Error)) {
+      inspectObject(obj.Error as JsonObject, depth + 1);
+    }
+    if (typeof obj.detail === 'string') {
+      pushMessage(obj.detail);
+    } else if (depth < 2 && Array.isArray(obj.detail)) {
+      for (const item of obj.detail.slice(0, 10)) {
+        if (item && typeof item === 'object' && !Array.isArray(item)) {
+          inspectObject(item as JsonObject, depth + 1);
+        } else if (typeof item === 'string') {
+          pushMessage(item);
+        }
+      }
+    } else if (
+      depth < 2 &&
+      obj.detail &&
+      typeof obj.detail === 'object' &&
+      !Array.isArray(obj.detail)
+    ) {
+      inspectObject(obj.detail as JsonObject, depth + 1);
+    }
+    if (typeof obj.details === 'string') {
+      pushMessage(obj.details);
+    } else if (depth < 2 && Array.isArray(obj.details)) {
+      for (const item of obj.details.slice(0, 10)) {
+        if (item && typeof item === 'object' && !Array.isArray(item)) {
+          inspectObject(item as JsonObject, depth + 1);
+        } else if (typeof item === 'string') {
+          pushMessage(item);
+        }
+      }
+    } else if (
+      depth < 2 &&
+      obj.details &&
+      typeof obj.details === 'object' &&
+      !Array.isArray(obj.details)
+    ) {
+      inspectObject(obj.details as JsonObject, depth + 1);
+    }
     if (Array.isArray(obj.loc)) {
       for (const segment of obj.loc) {
         if (typeof segment === 'string' && segment !== 'body' && segment !== 'input') {
@@ -91,30 +161,53 @@ function collectSignalStrings(body: JsonObject): {
     }
   };
 
-  inspectObject(body);
+  inspectObject(body, 0);
 
-  for (const nestedKey of ['error', 'base_resp', 'output', 'task', 'details', 'detail'] as const) {
+  for (const nestedKey of [
+    'base_resp',
+    'output',
+    'task',
+    'data',
+    'result',
+    'promptFeedback',
+    'prompt_feedback',
+    'ResponseMetadata',
+  ] as const) {
     const nested = body[nestedKey];
     if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
-      inspectObject(nested as JsonObject);
+      inspectObject(nested as JsonObject, 1);
     }
   }
 
-  if (Array.isArray(body.detail)) {
-    for (const item of body.detail.slice(0, 10)) {
+  if (Array.isArray(body.errors)) {
+    for (const item of body.errors.slice(0, 10)) {
       if (item && typeof item === 'object' && !Array.isArray(item)) {
-        inspectObject(item as JsonObject);
+        inspectObject(item as JsonObject, 1);
       } else if (typeof item === 'string') {
         pushMessage(item);
       }
     }
   }
-  if (Array.isArray(body.errors)) {
-    for (const item of body.errors.slice(0, 10)) {
-      if (item && typeof item === 'object' && !Array.isArray(item)) {
-        inspectObject(item as JsonObject);
-      } else if (typeof item === 'string') {
-        pushMessage(item);
+  if (Array.isArray(body.candidates)) {
+    for (const rawCandidate of body.candidates.slice(0, 10)) {
+      if (!rawCandidate || typeof rawCandidate !== 'object' || Array.isArray(rawCandidate))
+        continue;
+      const candidate = rawCandidate as JsonObject;
+      pushCode(candidate.finishReason);
+      pushCode(candidate.finish_reason);
+      const ratings = Array.isArray(candidate.safetyRatings)
+        ? candidate.safetyRatings
+        : Array.isArray(candidate.safety_ratings)
+          ? candidate.safety_ratings
+          : null;
+      if (ratings) {
+        for (const rating of ratings.slice(0, 10)) {
+          if (rating && typeof rating === 'object' && !Array.isArray(rating)) {
+            if ((rating as JsonObject).blocked === true) {
+              pushCode('safety');
+            }
+          }
+        }
       }
     }
   }
@@ -289,30 +382,30 @@ const OUTPUT_MODERATION_RE =
   /(?:output[_\s-]?(?:video|image|audio|content)?[_\s-]?(?:sensitive|moderated|blocked|filtered)|safety\.output|content[_\s-]?moderated|nsfw[_\s-]?output|has_nsfw_concepts)/i;
 
 const POLICY_CODE_RE =
-  /(?:content_policy|policy_violation|user_blocked|moderation|safety|nsfw|sensitive_?content|sensitivecontent|datainspection|contentinspection|prohibited_content|blocklist|jailbreak|flagged|harmful|risk_control|image_safety|e005)/i;
+  /(?:content_policy|policy_violation|security_policy|platform_security|user_blocked|moderation|safety|nsfw|sensitive_?content|sensitivecontent|datainspection|contentinspection|content_?filter|prohibited_content|blocklist|recitation|\bspii\b|jailbreak|flagged|harmful|risk_control|image_safety|audit_failed|guardrail|content_blocked|prompt_blocked|output_blocked|privacy_?information|\be005\b)/i;
 
 const POLICY_MESSAGE_RE =
-  /(?:content\s*policy|policy\s*violation|safety\s*(?:system|checker|filter|policy|violation)|nsfw|moderated|sensitive\s*(?:content|information|text|image|video|audio)|violat(?:es|ed|ing)\s+(?:our\s+)?(?:usage|content|safety)\s*polic|prohibited\s*content|risk\s*control|data\s*inspection\s*failed|blocked\s*by\s*(?:safety|moderation|policy)|inappropriate\s*content)/i;
+  /(?:content\s*policy|policy\s*violation|platform\s+(?:security|safety|content)\s+policy|security\s*policy|safety\s*(?:system|checker|filter|policy|violation|guidelines?)|nsfw|moderated|moderation\s*(?:system|filter|check|policy|failed|blocked|rejected)|sensitive\s*(?:content|information|text|image|video|audio)|violat(?:es|ed|ing)\s+(?:our\s+|the\s+|platform\s+)?(?:[\w-]+\s+){0,2}(?:polic(?:y|ies)|guidelines?|terms\s+of\s+(?:service|use))|prohibited\s*content|risk\s*control|data\s*inspection\s*failed|content\s*(?:filter(?:ing)?|moderation|guidelines?|blocked|check(?:er)?\s*failed)|(?:usage|community|acceptable\s+use|ethical)\s*(?:polic(?:y|ies)|guidelines?)|blocked\s*(?:by|due\s+to|for|under)\s*(?:safety|moderation|policy|security|content|prohibited|this\s+model\s+provider)|failed\s+(?:content|safety|moderation|security|risk)\s+(?:check|inspection|review|audit|verification|control)|flagged\s+as\s+(?:sensitive|nsfw|unsafe|inappropriate|harmful|explicit)|(?:inappropriate|unsafe|harmful|restricted|disallowed)\s*content|copyright(?:ed)?\s+(?:content|material|character|image|video|audio|restrictions?)|intellectual\s+property|celebrity\s+likeness|public\s+figure|guardrail)/i;
 
 const RATE_LIMIT_CODE_RE =
-  /(?:rate[_\s-]?limit|too[_\s-]?many[_\s-]?requests|throttl|resource_exhausted|qps_limit|rpm_limit|tpm_limit|concurrency_limit)/i;
+  /(?:rate[_\s-]?limit|too[_\s-]?many[_\s-]?requests|throttl|resource[_\s-]?exhausted|(?:qps|rpm|tpm|rpd|concurrency|concurrent|request)[_\s-]?limit)/i;
 
 const QUOTA_CODE_RE =
-  /(?:insufficient[_\s-]?(?:quota|balance|credit|funds)|account[_\s-]?overdue|billing[_\s-]?hard[_\s-]?limit|quota[_\s-]?exceeded|out[_\s-]?of[_\s-]?credits|payment[_\s-]?required|arrearage)/i;
+  /(?:insufficient[_\s-]?(?:quota|balance|credits?|funds)|not[_\s-]?enough[_\s-]?(?:credits?|balance|quota|funds)|balance[_\s-]?(?:not[_\s-]?enough|insufficient|exhausted|depleted)|exceeded[_\s-]?(?:your\s+)?(?:current\s+)?quota|account[_\s-]?overdue|billing[_\s-]?hard[_\s-]?limit|quota[_\s-]?exceeded|out[_\s-]?of[_\s-]?credits|payment[_\s-]?required|arrearage|spending[_\s-]?limit)/i;
 
 const AUTH_CODE_RE =
   /(?:authentication|unauthorized|unauthenticated|invalid[_\s-]?api[_\s-]?key|invalid[_\s-]?token|permission[_\s-]?denied|access[_\s-]?denied|forbidden)/i;
 
 const OVERLOADED_CODE_RE =
-  /(?:service[_\s-]?unavailable|overloaded|model[_\s-]?overloaded|capacity|temporarily[_\s-]?unavailable|server[_\s-]?busy|unavailable|bad[_\s-]?gateway|gateway[_\s-]?timeout|modelunavailable)/i;
+  /(?:service[_\s-]?unavailable|overloaded|model[_\s-]?overloaded|capacity|temporarily[_\s-]?unavailable|server[_\s-]?busy|system[_\s-]?busy|unavailable|bad[_\s-]?gateway|gateway[_\s-]?timeout|modelunavailable|downstream[_\s-]?service[_\s-]?unavailable|\be004\b)/i;
 
 const TIMEOUT_CODE_RE = /(?:timeout|timed[_\s-]?out|deadline[_\s-]?exceeded|tasktimeout)/i;
 
 const INTERNAL_CODE_RE =
-  /(?:internal[_\s-]?(?:error|service|server)|system[_\s-]?error|server[_\s-]?error|cuda|out[_\s-]?of[_\s-]?memory|\boom\b|backend[_\s-]?error|unexpected[_\s-]?error|aborted|data_loss|failed[_\s-]?to[_\s-]?start|crashed)/i;
+  /(?:internal[_\s-]?(?:error|service|server)|system[_\s-]?error|server[_\s-]?error|cuda|out[_\s-]?of[_\s-]?memory|\boom\b|backend[_\s-]?error|unexpected[_\s-]?error|downstream[_\s-]?(?:service[_\s-]?)?error|upstream[_\s-]?(?:service[_\s-]?)?error|generation[_\s-]?failed|inference[_\s-]?(?:error|failed)|service[_\s-]?error|worker[_\s-]?(?:error|crash|died|failed)|aborted|data_loss|failed[_\s-]?to[_\s-]?start|crashed|\be003\b)/i;
 
 const MEDIA_DOWNLOAD_RE =
-  /(?:download[_\s-]?failed|fetch[_\s-]?failed|asset[_\s-]?download|url[_\s-]?(?:invalid|unreachable|download|fetch|access)|failed\s+to\s+(?:download|fetch|load|open|read)\s+(?:the\s+)?(?:image|video|audio|media|file|url|asset)|could\s+not\s+(?:download|fetch)|unable\s+to\s+(?:download|fetch)|unreachable\s+url)/i;
+  /(?:download[_\s-]?failed|fetch[_\s-]?failed|asset[_\s-]?(?:download|fetch)|url[_\s-]?(?:invalid|unreachable|download|fetch|access)|failed\s+to\s+(?:download|fetch|load|open|read)\s+(?:the\s+)?(?:image|video|audio|media|file|url|asset)|could\s+not\s+(?:download|fetch)|unable\s+to\s+(?:download|fetch)|unreachable\s+url)/i;
 
 const MEDIA_DIMENSIONS_RE =
   /(?:dimension|pixel|resolution\s+(?:of|too)\s+(?:small|large|high|low)|(?:image|video|frame)[_\s-]?(?:size|width|height)[_\s-]?(?:error|invalid|out|too)|(?:image|video|frame)\s+(?:width|height)\s+(?:should|must|cannot|is|too)|width\s*(?:and|or|\/)\s*height|aspect\s*ratio\s+of\s+(?:the\s+)?(?:input|image|video)|(?:image|video)\s+too\s+(?:small|large)|frame\s+size)/i;
@@ -336,7 +429,7 @@ const VOICE_RE =
   /(?:voice[_\s-]?(?:id|not[_\s-]?found|invalid|unsupported)|unsupported[_\s-]?voice|invalid[_\s-]?speaker|speaker[_\s-]?not[_\s-]?found)/i;
 
 const INVALID_CODE_RE =
-  /(?:invalid[_\s-]?(?:request|parameter|argument|input|value|url|file|image|video|audio)|bad[_\s-]?request|validation[_\s-]?error|unprocessable|missing[_\s-]?(?:required|parameter|field)|input_preprocessing|out_of_range|failed_precondition)/i;
+  /(?:invalid[_\s-]?(?:request|parameter|argument|input|value|url|file|image|video|audio)|bad[_\s-]?request|validation[_\s-]?error|unprocessable|missing[_\s-]?(?:required|parameter|field)|input_preprocessing|out_of_range|failed_precondition|\be006\b)/i;
 
 function classifyInvalidDetails(
   combined: string,
@@ -402,7 +495,7 @@ export function classifyProviderErrorBody(
   body: Record<string, unknown>,
   options: {
     httpStatus?: number;
-    provider?: 'minimax' | 'kling' | 'runway' | 'byteplus' | 'google' | 'generic';
+    provider?: ProviderClassifierKind;
   } = {},
 ): ClassifiedProviderFailure {
   const { codes, params, messages, numericCodes } = collectSignalStrings(body);
@@ -412,6 +505,17 @@ export function classifyProviderErrorBody(
   const field = params.map(mapParamToField).find((value): value is string => Boolean(value));
 
   // Provider-specific numeric codes checked before generic regexes.
+  if (options.provider === 'atlascloud') {
+    for (const num of numericCodes) {
+      if (num === 1012000 || num === 1039) {
+        return buildClassified('policy', 'content_policy_violation', field);
+      }
+      if (num === 1013004) {
+        return buildClassified('technical', 'provider_rate_limited');
+      }
+    }
+  }
+
   if (options.provider === 'minimax') {
     for (const num of numericCodes) {
       if (num === 1026 || num === 1027) {
@@ -421,10 +525,10 @@ export function classifyProviderErrorBody(
           field,
         );
       }
-      if (num === 1002 || num === 1039 || num === 2045) {
+      if (num === 1002 || num === 1039 || num === 1041 || num === 1042 || num === 2045) {
         return buildClassified('technical', 'provider_rate_limited');
       }
-      if (num === 1008) {
+      if (num === 1008 || num === 2056) {
         return buildClassified('technical', 'insufficient_quota');
       }
       if (num === 1004 || num === 2049) {
@@ -432,6 +536,12 @@ export function classifyProviderErrorBody(
       }
       if (num === 1000 || num === 1001 || num === 1024 || num === 1033) {
         return buildClassified('technical', num === 1001 ? 'timeout' : 'internal_error');
+      }
+      if (num === 2054) {
+        return buildClassified('invalid', 'unsupported_voice', 'input.voice');
+      }
+      if (num === 2037 || num === 2038 || num === 2048) {
+        return buildClassified('invalid', 'prompt_too_long', 'input.prompt');
       }
       if (num === 2013 || num === 2014) {
         const details = classifyInvalidDetails(combined, field, options.httpStatus);
@@ -490,21 +600,24 @@ export function classifyProviderErrorBody(
   if (OUTPUT_MODERATION_RE.test(combined)) {
     return buildClassified('policy', 'output_moderated', field);
   }
-  if (POLICY_CODE_RE.test(codeText) || POLICY_MESSAGE_RE.test(messageText)) {
+  if (POLICY_CODE_RE.test(combined) || POLICY_MESSAGE_RE.test(messageText)) {
     return buildClassified('policy', 'content_policy_violation', field);
   }
 
-  if (options.httpStatus === 403) {
-    return buildClassified('technical', 'authentication_error');
-  }
-
-  // Technical / quota / auth / availability / timeout checks.
+  // Quota and rate-limit signals are checked BEFORE HTTP 403 because providers like Alibaba
+  // (Arrearage), BytePlus (AccountOverdueError), and Runway/ElevenLabs return HTTP 403 for
+  // billing/quota exhaustion, which must trigger Core #128 supply cooldown and failover.
   if (QUOTA_CODE_RE.test(combined)) {
     return buildClassified('technical', 'insufficient_quota');
   }
   if (RATE_LIMIT_CODE_RE.test(combined)) {
     return buildClassified('technical', 'provider_rate_limited');
   }
+  if (options.httpStatus === 403) {
+    return buildClassified('technical', 'authentication_error');
+  }
+
+  // Technical / auth / availability / timeout checks.
   if (
     AUTH_CODE_RE.test(codeText) ||
     (options.httpStatus === undefined && AUTH_CODE_RE.test(combined))
@@ -519,6 +632,19 @@ export function classifyProviderErrorBody(
   }
   if (INTERNAL_CODE_RE.test(combined)) {
     return buildClassified('technical', 'internal_error');
+  }
+
+  // Runway structured failureCode prefixes (e.g. INTERNAL.BAD_OUTPUT.CODE01, ASSET_*).
+  if (options.provider === 'runway') {
+    for (const rawCode of codes) {
+      const upper = rawCode.trim().toUpperCase();
+      if (upper === 'INTERNAL' || upper.startsWith('INTERNAL.')) {
+        return buildClassified('technical', 'internal_error');
+      }
+      if (upper.startsWith('ASSET_')) {
+        return buildClassified('invalid', 'media_download_failed', field);
+      }
+    }
   }
 
   // Google Interactions API bare gRPC status codes (e.g. INTERNAL, CANCELLED) that omit
@@ -544,7 +670,8 @@ export function classifyProviderErrorBody(
     if (
       upperCodes.has('INVALID_ARGUMENT') ||
       upperCodes.has('FAILED_PRECONDITION') ||
-      upperCodes.has('OUT_OF_RANGE')
+      upperCodes.has('OUT_OF_RANGE') ||
+      upperCodes.has('NOT_FOUND')
     ) {
       const details = classifyInvalidDetails(combined, field, options.httpStatus);
       return buildClassified('invalid', details.providerCode, details.field);
@@ -556,7 +683,7 @@ export function classifyProviderErrorBody(
 
   // Invalid input checks (specific signals or HTTP 400/404/413/415/422).
   if (
-    INVALID_CODE_RE.test(codeText) ||
+    INVALID_CODE_RE.test(combined) ||
     MEDIA_DOWNLOAD_RE.test(combined) ||
     MEDIA_DIMENSIONS_RE.test(combined) ||
     MEDIA_DURATION_RE.test(combined) ||
@@ -577,6 +704,12 @@ export function classifyProviderErrorBody(
     return buildClassified('invalid', details.providerCode, details.field);
   }
 
+  if (options.httpStatus === 503) {
+    return buildClassified('technical', 'provider_overloaded');
+  }
+  if (options.httpStatus === 504) {
+    return buildClassified('technical', 'timeout');
+  }
   if (options.httpStatus !== undefined && options.httpStatus >= 500) {
     return buildClassified('technical', 'internal_error');
   }
@@ -593,7 +726,7 @@ export function classifyHttpRejection(
   status: number,
   body: Record<string, unknown>,
   options: {
-    providerKind?: 'minimax' | 'kling' | 'runway' | 'byteplus' | 'google' | 'generic';
+    providerKind?: ProviderClassifierKind;
   } = {},
 ): SubmissionRejected {
   const classified = classifyProviderErrorBody(body, {
@@ -619,9 +752,18 @@ export async function readBoundedErrorBody(
   maxBytes = 65_536,
   timeoutMs = 2_000,
 ): Promise<Record<string, unknown>> {
-  const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
-  if (!response.body || (!contentType.includes('json') && !contentType.startsWith('text/'))) {
-    await response.body?.cancel().catch(() => {});
+  const contentType = response.headers.get('content-type')?.toLowerCase().trim() ?? '';
+  const isReadableErrorType =
+    contentType === '' ||
+    contentType.includes('json') ||
+    contentType.startsWith('text/') ||
+    contentType.includes('xml');
+  if (!response.body || typeof response.body.getReader !== 'function' || !isReadableErrorType) {
+    try {
+      await response.body?.cancel?.();
+    } catch {
+      // Ignore cancel errors on unreadable or mock streams.
+    }
     return {};
   }
   const reader = response.body.getReader();
