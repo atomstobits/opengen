@@ -784,7 +784,7 @@ describe('BytePlus Seedance complete family protocol (no network)', () => {
             duration: 5,
             ratio: '16:9',
             generate_audio: true,
-            watermark: true,
+            watermark: false,
           });
           return Response.json({ id: 'byteplus-task' });
         },

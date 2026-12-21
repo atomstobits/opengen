@@ -535,7 +535,7 @@ export function pikaExtendedVideoInput(
           ...(prompt ? { prompt } : {}),
           ...(middleFrames.length ? { middle_frame_urls: middleFrames } : {}),
           ...(args.lastFrame ? { last_frame_url: frameUrl(input, 'last') } : {}),
-          ...(args.watermark !== undefined ? { watermark: args.watermark } : {}),
+          watermark: args.watermark ?? false,
           duration: args.duration,
           resolution: res,
         },
@@ -590,7 +590,7 @@ export function pikaExtendedVideoInput(
           !args.aspectRatio || args.aspectRatio === 'auto' || args.aspectRatio === 'source'
             ? 'adaptive'
             : args.aspectRatio,
-        ...(args.watermark !== undefined ? { watermark: args.watermark } : {}),
+        watermark: args.watermark ?? false,
       },
     };
   }
@@ -621,7 +621,7 @@ export function pikaExtendedVideoInput(
       duration: args.duration,
       resolution: resUpper,
       ...(args.seed !== undefined ? { seed: args.seed } : {}),
-      ...(args.watermark !== undefined ? { aigc_watermark: args.watermark } : {}),
+      aigc_watermark: args.watermark ?? false,
     };
     if (spec.operation === 'text-to-video') {
       if (args.aspectRatio === 'source' || args.aspectRatio === 'auto') {

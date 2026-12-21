@@ -317,7 +317,7 @@ describe('BytePlus synchronous image adapter (no live calls)', () => {
           size: '1K',
           response_format: 'url',
           output_format: 'png',
-          watermark: true,
+          watermark: false,
         });
         return Response.json({
           data: [

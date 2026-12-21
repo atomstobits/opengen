@@ -82,6 +82,9 @@ const element = z.union([
     })
     .strict(),
 ]);
+const watermarkDescription =
+  'OpenGen disables optional provider watermarks by default. Set true only on a route that supports watermarking. Mandatory provider labels may still appear.';
+
 export const generationArgumentSchema = z
   .object({
     prompt: z.string().max(100_000).optional(),
@@ -156,7 +159,7 @@ export const generationArgumentSchema = z
       .max(20)
       .optional(),
     elements: z.array(element).max(15).optional(),
-    watermark: z.boolean().optional(),
+    watermark: z.boolean().optional().describe(watermarkDescription),
     promptExtend: z.boolean().optional(),
     thinking: z.boolean().optional(),
     scale: z.number().min(1).max(8).optional(),
@@ -240,8 +243,23 @@ export function getGenerationDefinition(
   operation: Operation,
 ): GenerationDefinition | undefined {
   modelId = canonicalModelId(modelId);
-  return operationDefinition(modelId, operation, modelDefinitions[modelId]);
+  const definition = operationDefinition(modelId, operation, modelDefinitions[modelId]);
+  if (definition?.modelSpecificArguments.includes('watermark'))
+    definition.defaults.watermark = false;
+  return definition;
 }
+
+/** Only materialize route-independent defaults in drafts and canonical requests.
+ * An explicit watermark value restricts routing. Omission leaves all routes eligible
+ * and each supporting adapter sends false after the provider has been chosen.
+ */
+export function generationRequestDefaults(
+  definition: GenerationDefinition | undefined,
+): GenerationArguments {
+  const { watermark: _watermark, ...defaults } = definition?.defaults ?? {};
+  return defaults;
+}
+
 function isGoogleOmni(modelId: string): boolean {
   return modelId === 'google/gemini-omni-1.1-flash' || modelId === 'google/gemini-omni-1.2-flash';
 }
@@ -416,9 +434,11 @@ function operationDefinition(
               operation === 'video-edit'
             : field === 'shots'
               ? operation !== 'video-edit' && operation !== 'video-extend'
-              : field === 'promptExpansion' && modelId.startsWith('minimax/h3-image')
-                ? operation === 'text-to-image'
-                : true,
+              : field === 'watermark' && modelId === 'minimax/h3'
+                ? operation !== 'video-edit' && operation !== 'video-extend'
+                : field === 'promptExpansion' && modelId.startsWith('minimax/h3-image')
+                  ? operation === 'text-to-image'
+                  : true,
       );
   const omniVideoEdit = isGoogleOmni(modelId) && operation === 'video-edit';
   const xaiVideoEdit = modelId === 'xai/grok-imagine-video' && operation === 'video-edit';
@@ -1320,7 +1340,7 @@ export function parseGenerationRequest(value: unknown): GenerationRequest {
   const normalized: GenerationRequest = {
     ...parsed,
     input: {
-      ...(parsed.input.draftJobId ? {} : definition.defaults),
+      ...(parsed.input.draftJobId ? {} : generationRequestDefaults(definition)),
       ...parsed.input,
       ...(parsed.input.draftJobId && !parsed.input.resolution ? { resolution: '1080p' } : {}),
     },
@@ -1376,7 +1396,6 @@ const argumentDescriptions: Partial<Record<keyof GenerationArguments, string>> =
   keyframes: 'Ordered or timed keyframe images anchoring intermediate video moments.',
   shots: 'Ordered multi-shot prompts and durations for multi-scene video generation.',
   elements: 'Reusable subject or character elements referenced by @Element tags in the prompt.',
-  watermark: 'Include the provider watermark on generated media.',
   promptExtend: 'Automatically expand and refine the prompt.',
   thinking: 'Enable model chain-of-thought visual planning before generation.',
   scale: 'Upscaling multiplier applied to the source image dimensions.',
@@ -1704,6 +1723,65 @@ export function getGenerationSchema(
   };
 }
 
+// Per-operation support mirrors each adapter's inputFields; covered by a catalog-wide parity test.
+export function routeSupportsWatermark(route: Route, operation: Operation): boolean {
+  if (!route.operations.includes(operation)) return false;
+  const model = canonicalModelId(route.modelId);
+  const adapter = route.adapter;
+  switch (model) {
+    case 'bytedance/seedance-2.6':
+      return adapter === 'byteplus' || adapter === 'pika';
+    case 'bytedance/seedance-2.5':
+    case 'bytedance/seedance-2.5-flash':
+    case 'bytedance/seedance-2.0':
+    case 'bytedance/seedance-2.0-fast':
+    case 'bytedance/seedance-2.0-mini':
+      return (
+        adapter === 'byteplus' ||
+        adapter === 'pika' ||
+        (adapter === 'replicate' && model === 'bytedance/seedance-2.5') ||
+        (adapter === 'atlascloud' && route.deploymentId !== 'atlascloud-us')
+      );
+    case 'bytedance/seedance-1.0-pro':
+    case 'bytedance/seedance-1.0-pro-fast':
+    case 'bytedance/seed-audio-1.5':
+    case 'bytedance/seedream-4.0':
+    case 'bytedance/seedream-4.5':
+      return adapter === 'byteplus';
+    case 'bytedance/seedream-5.0-lite':
+    case 'bytedance/seedream-5.0-flash':
+    case 'bytedance/seedream-5.0-pro':
+    case 'bytedance/seedream-5.5':
+      return adapter === 'byteplus' || adapter === 'fal';
+    case 'kling/kling-4.5-preview':
+      return adapter === 'kling' || adapter === 'pika';
+    case 'kling/kling-4.0':
+      return (
+        adapter === 'kling' ||
+        (adapter === 'pika' &&
+          (operation === 'image-to-video' || operation === 'reference-to-video'))
+      );
+    case 'kling/kling-4.0-flash':
+    case 'kling/kling-image-4.0':
+      return adapter === 'kling';
+    case 'alibaba/happy-wan':
+    case 'alibaba/happy-wan-prime':
+      return adapter === 'alibaba' || adapter === 'pika' || adapter === 'atlascloud';
+    case 'alibaba/wan-3.0':
+    case 'alibaba/wan-3.0-prime':
+      return adapter === 'alibaba' || adapter === 'pika';
+    case 'alibaba/happy-horse-1.1':
+    case 'qwen/image-2.1-turbo':
+    case 'alibaba/qwen-image-2.1-pro':
+    case 'alibaba/qwen-image-3.0-pro':
+      return adapter === 'alibaba';
+    case 'minimax/h3':
+      return adapter === 'pika' && operation !== 'video-edit' && operation !== 'video-extend';
+    default:
+      return false;
+  }
+}
+
 export function validateRouteInput(request: GenerationRequest, route: Route): GenerationIssue[] {
   request = { ...request, modelId: canonicalModelId(request.modelId) };
   const nativeOverride =
@@ -1728,6 +1806,18 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
       message: 'This regional route does not advertise the operation.',
     });
   const args = request.input;
+  if (
+    args.watermark !== undefined &&
+    !routeSupportsWatermark(route, request.operation) &&
+    !issues.some((issue) => issue.field === 'input.watermark')
+  ) {
+    issues.push({
+      code: 'unsupported_argument',
+      field: 'input.watermark',
+      message:
+        'This provider route does not support watermark configuration. Omit watermark or choose a supporting route.',
+    });
+  }
   const allowedResolutions = routeResolutionsForOperation(route, request.operation);
   const runwaySeedanceVideoTransform =
     isSeedance25Or26(request.modelId) &&
@@ -1837,12 +1927,6 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
       });
   }
   if (isSeedance26(request.modelId) && route.adapter === 'fal') {
-    if (args.watermark !== undefined)
-      issues.push({
-        code: 'unsupported_argument',
-        field: 'input.watermark',
-        message: 'fal Seedance 2.6 does not support watermark.',
-      });
     if (
       args.seed !== undefined &&
       (request.operation === 'text-to-video' || request.operation === 'image-to-video')
@@ -2037,7 +2121,7 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
     const runwayLabel = isSeedance26(request.modelId)
       ? 'Runway Seedance 2.6'
       : 'Runway Seedance 2.5';
-    for (const field of ['codec', 'bitrateMode', 'watermark'] as const) {
+    for (const field of ['codec', 'bitrateMode'] as const) {
       if (args[field] !== undefined)
         issues.push({
           code: 'unsupported_argument',
@@ -2094,12 +2178,6 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
         received: (args.prompt ?? '').length,
       });
   }
-  if (isHappyWan(request.modelId) && route.adapter === 'fal' && args.watermark !== undefined)
-    issues.push({
-      code: 'unsupported_argument',
-      field: 'input.watermark',
-      message: 'This fal Happy Wan endpoint does not support watermark.',
-    });
   if (request.modelId === 'google/nano-banana-3') {
     const refs = args.references ?? [];
     if (route.adapter === 'google') {
@@ -2290,13 +2368,6 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
     }
   }
   if (isKling45Preview(request.modelId)) {
-    if (args.watermark !== undefined && route.adapter !== 'kling' && route.adapter !== 'pika') {
-      issues.push({
-        code: 'unsupported_argument',
-        field: 'input.watermark',
-        message: `${route.adapter ?? 'This'} Kling 4.5 Preview route does not support watermark configuration.`,
-      });
-    }
     if (route.adapter === 'replicate') {
       if (args.draft) {
         issues.push({
@@ -2441,17 +2512,6 @@ export function validateRouteInput(request: GenerationRequest, route: Route): Ge
         'xAI direct images support 1K and 2K resolution only (1.5K is unsupported by this adapter).',
       limit: '1K,2K',
       received: args.resolution,
-    });
-  }
-  if (
-    request.modelId === 'bytedance/seed-audio-1.5' &&
-    (route.deploymentId === 'fal-undisclosed' || route.adapter === 'atlascloud') &&
-    args.watermark !== undefined
-  ) {
-    issues.push({
-      code: 'unsupported_argument',
-      field: 'input.watermark',
-      message: `${route.adapter === 'atlascloud' ? 'Atlas Cloud' : 'fal'} Seed Audio 1.5 does not support watermark configuration.`,
     });
   }
   if (route.adapter === 'atlascloud') {

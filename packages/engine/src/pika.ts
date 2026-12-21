@@ -1009,7 +1009,7 @@ export function createPikaAdapter(
         endpointPath = 'kling/kling-4.5-preview/draft-to-video';
         payload = {
           draft_job_id: context.previousUpstreamId,
-          ...(args.watermark !== undefined ? { watermark: args.watermark } : {}),
+          watermark: args.watermark ?? false,
         };
       } else if (kling45Op) {
         const res = (args.resolution ?? '1080p').toLowerCase();
@@ -1020,7 +1020,7 @@ export function createPikaAdapter(
                 resolution: res,
                 aspect_ratio: args.aspectRatio ?? '16:9',
                 duration: numericDuration(input),
-                ...(args.watermark !== undefined ? { watermark: args.watermark } : {}),
+                watermark: args.watermark ?? false,
               }
             : {
                 ...(args.firstFrame ? { image_url: frameUrl(input, 'first') } : {}),
@@ -1028,7 +1028,7 @@ export function createPikaAdapter(
                 ...(args.prompt?.trim() ? { prompt: args.prompt } : {}),
                 resolution: res,
                 duration: numericDuration(input),
-                ...(args.watermark !== undefined ? { watermark: args.watermark } : {}),
+                watermark: args.watermark ?? false,
               };
       } else if (seedanceSpec && args.draftJobId) {
         if (!context.previousUpstreamId)
@@ -1039,7 +1039,7 @@ export function createPikaAdapter(
         payload = {
           draft_job_id: context.previousUpstreamId,
           resolution: '1080p',
-          ...(args.watermark !== undefined ? { watermark: args.watermark } : {}),
+          watermark: args.watermark ?? false,
           ...(args.outputFormat ? { output_format: args.outputFormat } : {}),
         };
       } else if (seedanceSpec) {

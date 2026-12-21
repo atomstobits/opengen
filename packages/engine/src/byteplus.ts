@@ -370,7 +370,7 @@ export function createBytePlusAdapter(options: BytePlusAdapterOptions = {}): Pro
               ...(config.jpegOnly
                 ? {}
                 : { output_format: context.input.input.outputFormat ?? 'png' }),
-              watermark: context.input.input.watermark ?? true,
+              watermark: context.input.input.watermark ?? false,
               ...(context.input.input.background === undefined
                 ? {}
                 : { background: context.input.input.background }),

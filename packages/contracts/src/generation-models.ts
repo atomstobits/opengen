@@ -330,7 +330,7 @@ video('kling/kling-4.0', {
   mix: true,
   audio: 'always-on',
   operations: [...videoOps, 'video-edit'],
-  extra: ['keyframes', 'elements', 'shots'],
+  extra: ['keyframes', 'elements', 'shots', 'watermark'],
   promptMax: 26000,
   notices: [
     'Official Kling 4.0 API (api-singapore.klingai.com) documents 720p/1080p/4K (plus optional HDR at 1080p/4K), 3–30s duration and up to 15 combined assets; reseller wrappers expose independent resolution and feature subsets. Keyframes and reference images share one combined ten-image budget. Timed placement is not inferred from ordered middle frames.',
@@ -351,7 +351,7 @@ video('kling/kling-4.0-flash', {
   mix: true,
   audio: 'always-on',
   operations: [...videoOps, 'video-edit'],
-  extra: ['elements'],
+  extra: ['elements', 'watermark'],
   promptMax: 26000,
   aspectRatios: ['auto', 'source', '21:9', '16:9', '1:1', '9:16'],
   notices: [
@@ -372,6 +372,7 @@ video('alibaba/happy-horse-1.1', {
   referenceMaximum: { image: 9 },
   audio: 'always-on',
   aspectRatios: ['source', '16:9', '9:16', '1:1', '4:3', '3:4', '21:9', '9:21', '5:4', '4:5'],
+  extra: ['watermark'],
   notices: [
     'HappyHorse 1.1 generates video with native synchronized audio and up to nine reference images across 480p/720p/1080p on Alibaba Model Studio (720p/1080p on fal); end-frame interpolation is not exposed.',
   ],
@@ -518,7 +519,7 @@ video('minimax/h3', {
   minimum: 4,
   maximum: 15,
   referenceMaximum: { image: 9, video: 3, audio: 3 },
-  extra: ['promptExpansion', 'targetAudio'],
+  extra: ['promptExpansion', 'targetAudio', 'watermark'],
   promptMax: 50000,
   notices: [
     'MiniMax H3 is served natively by MiniMax (768p/2K) and on fal (480p/768p/2K/4K). The model profile is a capability union; native MiniMax and fal route limits are validated separately.',

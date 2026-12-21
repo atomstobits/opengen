@@ -182,7 +182,7 @@ export function createHappyHorseAdapter(
             args.aspectRatio !== 'source'
               ? { ratio: args.aspectRatio }
               : {}),
-            ...(args.watermark === undefined ? {} : { watermark: args.watermark }),
+            watermark: args.watermark ?? false,
             ...(args.seed === undefined ? {} : { seed: args.seed }),
           },
         },

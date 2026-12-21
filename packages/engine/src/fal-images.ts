@@ -946,7 +946,7 @@ export function falImageInput(
         ? args.seed === undefined
           ? {}
           : { seed: args.seed }
-        : { watermark: args.watermark ?? true }),
+        : { watermark: args.watermark ?? false }),
       enable_safety_checker: true,
       ...(args.background ? { background: args.background } : {}),
       ...(modelId.startsWith('bytedance/seedream/v5/pro/') && args.promptExpansion !== undefined

@@ -2292,7 +2292,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               .looseObject({})
               .optional()
               .describe(
-                'Canonical generation input object ({ prompt, resolution, duration, aspectRatio, count, quality, ... }; single-request mode).',
+                'Canonical generation input object ({ prompt, resolution, duration, aspectRatio, count, quality, ... }; single-request mode). Optional provider watermarks default to off.',
               ),
             billing: z.enum(['managed', 'byok']).optional().describe('Billing mode.'),
             routeId: z.string().min(1).max(200).optional().describe('Optional pinned route ID.'),
@@ -2941,7 +2941,7 @@ export async function registerMcp(app: FastifyInstance, context: Context) {
               input: z
                 .looseObject({})
                 .describe(
-                  'Canonical model input object ({ prompt, resolution, duration, aspectRatio, firstFrame, references, ... }).',
+                  'Canonical model input object ({ prompt, resolution, duration, aspectRatio, firstFrame, references, ... }). Optional provider watermarks default to off.',
                 ),
               idempotencyKey: z
                 .string()
