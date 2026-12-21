@@ -135,6 +135,7 @@ export interface EngineLike extends AccountsEngine, Partial<ComparisonEngine> {
     filters?: ActivityFilters,
   ): Promise<{ items: unknown[]; nextCursor: string | null }>;
   cancel(workspaceId: string, id: string): Promise<unknown>;
+  supportsRouteCancellation?(routeId: string): boolean;
   getBalance(workspaceId: string): Promise<unknown>;
   routeMetrics(configuration?: GenerateInput): Promise<RouteMetrics[]>;
   ledger?(workspaceId: string, options?: { after?: string; limit?: number }): Promise<unknown>;
@@ -258,6 +259,7 @@ export async function buildApp(options: AppOptions = {}) {
       name?: string;
       retryAfterSeconds?: number;
       quota?: unknown;
+      details?: Record<string, unknown>;
     };
     if (
       e.statusCode === 429 &&
@@ -339,6 +341,12 @@ export async function buildApp(options: AppOptions = {}) {
             : e.message,
         ...(responseStatus < 500 && e.quota && typeof e.quota === 'object'
           ? { quota: e.quota }
+          : {}),
+        ...(responseStatus < 500 &&
+        e.details &&
+        typeof e.details === 'object' &&
+        !Array.isArray(e.details)
+          ? e.details
           : {}),
       },
     });

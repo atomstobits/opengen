@@ -370,7 +370,11 @@ describe('source-validated raw HTTP feature examples', () => {
       expect(f.submit).toHaveBeenCalledOnce();
       expect(f.submit.mock.calls[0]![0].input.input.firstFrame).toEqual({ assetKey: upload.key });
       const mcpRead = await f.rpc(mcpTool(2, 'job_get', { id }));
-      expect(mcpRead.value).toEqual(result.current);
+      expect(mcpRead.value).toMatchObject({
+        ...result.current,
+        cancellable: true,
+        recommendedWaitMs: 40_000,
+      });
       const foreign = await f.rpc(mcpTool(3, 'job_get', { id }), 'foreign-token');
       expect(foreign.isError).toBe(true);
       expect(foreign.value.error.code).toBe('not_found');
@@ -506,7 +510,7 @@ describe('source-validated raw HTTP feature examples', () => {
       expect(unchanged).toMatchObject({ changed: false, timedOut: false });
       const invalid = await f.app.inject({
         method: 'GET',
-        url: `/v1/generations/${id}/status?waitMs=25001`,
+        url: `/v1/generations/${id}/status?waitMs=40001`,
         headers: { authorization: 'Bearer fixture-token' },
       });
       expect(invalid.statusCode).toBe(400);

@@ -116,3 +116,44 @@ export interface JobOutputsPurgeResult {
   outputsPurgedAt: string;
   deletedCount: number;
 }
+
+export interface JobTypicalDurationSeconds {
+  min: number;
+  max: number;
+}
+
+export interface ActiveJobPollGuidance {
+  elapsedSeconds: number;
+  typicalDurationSeconds: JobTypicalDurationSeconds;
+  recommendedWaitMs: number;
+  cancellable: boolean;
+  pollGuidance: string;
+}
+
+export interface CancellationUnconfirmedDetails {
+  readonly jobStatus: JobStatus;
+  readonly elapsedSeconds: number;
+  readonly typicalDurationSeconds: JobTypicalDurationSeconds;
+  readonly recommendedWaitMs: number;
+  readonly cancellable: false;
+  readonly nextAction: string;
+}
+
+export function inferModalityFromOperation(operation?: string | null): 'image' | 'video' | 'audio' {
+  if (operation && operation.includes('video')) return 'video';
+  if (operation === 'text-to-speech' || (operation && operation.includes('audio'))) return 'audio';
+  return 'image';
+}
+
+export function typicalDurationForModality(modality: 'image' | 'video' | 'audio'): {
+  typicalDurationSeconds: JobTypicalDurationSeconds;
+  recommendedWaitMs: number;
+} {
+  if (modality === 'video') {
+    return { typicalDurationSeconds: { min: 120, max: 240 }, recommendedWaitMs: 40_000 };
+  }
+  if (modality === 'audio') {
+    return { typicalDurationSeconds: { min: 10, max: 45 }, recommendedWaitMs: 15_000 };
+  }
+  return { typicalDurationSeconds: { min: 10, max: 35 }, recommendedWaitMs: 15_000 };
+}
