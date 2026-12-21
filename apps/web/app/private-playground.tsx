@@ -1,5 +1,6 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import {
   useCallback,
   useEffect,
@@ -41,7 +42,6 @@ import {
   useHeaderSession,
 } from './header-session';
 import { PlaygroundAuthority } from './playground-authority';
-import { PlaygroundCodeTabs } from './playground-code-tabs';
 import {
   PlaygroundResult,
   canRefreshJobMedia,
@@ -71,6 +71,11 @@ import {
   type GalleryExample,
 } from './example-library-core';
 import { McpIcon } from './brand-icons';
+
+const PlaygroundCodeTabs = dynamic(
+  () => import('./playground-code-tabs').then((mod) => mod.PlaygroundCodeTabs),
+  { ssr: false },
+);
 import studio from './playground-studio.module.css';
 import type { UploadedReference } from './reference-upload';
 import { formatDisclosedRegion, formatRouteLabel, isDisclosedRegion } from './route-identity';

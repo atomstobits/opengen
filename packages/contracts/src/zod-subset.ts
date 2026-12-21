@@ -1,0 +1,19 @@
+// Named re-exports of the Zod v4 API surface actually used by @media-router/contracts
+// so browser bundles can tree-shake unused Zod helpers instead of pulling the namespace barrel.
+export {
+  array,
+  boolean,
+  config,
+  enum,
+  iso,
+  literal,
+  number,
+  object,
+  record,
+  string,
+  toJSONSchema,
+  union,
+  url,
+  uuid,
+} from 'zod';
+export type { infer, input, output } from 'zod';

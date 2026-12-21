@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { catalog } from '@media-router/catalog/data';
+import { selectModelRoutes } from '@media-router/catalog/route-order';
 import { playgroundDestination, playgroundTargets } from '../apps/web/app/playground/targets';
 
 it('prerenders each active public pair exactly once, independently of case-sensitive URL encoding', () => {
@@ -17,6 +18,37 @@ it('prerenders each active public pair exactly once, independently of case-sensi
       '/playground/selection/' + id + '/' + operation,
     );
   }
+});
+
+it('rewrites canonical single-param ?model= URLs to their default active operation prerender target', () => {
+  const activeModelIds = [
+    ...new Set(catalog.routes.filter((r) => r.status !== 'retired').map((r) => r.modelId)),
+  ];
+  expect(activeModelIds.length).toBeGreaterThan(0);
+  for (const modelId of activeModelIds) {
+    const defaultOperation = selectModelRoutes(modelId, catalog).find(
+      (r) => r.status !== 'retired',
+    )?.operations[0];
+    expect(defaultOperation).toBeTruthy();
+    expect(playgroundDestination(new URLSearchParams({ model: modelId }))).toBe(
+      `/playground/selection/${modelId}/${defaultOperation}`,
+    );
+    expect(
+      playgroundDestination(new URLSearchParams({ model: modelId, utm_source: 'chatgpt.com' })),
+    ).toBe(`/playground/selection/${modelId}/${defaultOperation}`);
+  }
+  // Empty operation, duplicate model, or alias must remain on the request renderer.
+  expect(
+    playgroundDestination(new URLSearchParams('model=bytedance%2Fseedance-2.5&operation=')),
+  ).toBe('/playground/selection');
+  expect(
+    playgroundDestination(
+      new URLSearchParams('model=bytedance%2Fseedance-2.5&model=openai%2Fgpt-image-2'),
+    ),
+  ).toBe('/playground/selection');
+  expect(playgroundDestination(new URLSearchParams('model=fal%2Fh3-max'))).toBe(
+    '/playground/selection',
+  );
 });
 it('retains server validation for ambiguous URLs, aliases, exact routes, samples and regions', () => {
   const query = 'model=bytedance%2Fseedance-2.5&operation=text-to-video';

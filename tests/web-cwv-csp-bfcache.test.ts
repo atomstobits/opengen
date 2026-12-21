@@ -179,3 +179,67 @@ describe('Zod browser jitless CSP safety', () => {
     z.config({ jitless: false });
   });
 });
+
+describe('Desktop CWV bundle & preload hygiene', () => {
+  it('keeps example-slug.ts free of runtime imports and decouples model pages from example-library-core', async () => {
+    const { readFileSync } = await import('node:fs');
+    const path = await import('node:path');
+    const appDir = path.resolve(import.meta.dirname, '../apps/web/app');
+    const slugSource = readFileSync(path.join(appDir, 'example-slug.ts'), 'utf8');
+    // Only type-only imports allowed so client components never pull zod/contracts/example data.
+    expect(slugSource).not.toMatch(/^\s*import\s+(?!type\b)/m);
+    expect(slugSource).not.toContain('playground-example-data');
+    expect(slugSource).not.toContain('@media-router/contracts/generation');
+
+    const seriesExamplesSource = readFileSync(path.join(appDir, 'series-examples.tsx'), 'utf8');
+    expect(seriesExamplesSource).toContain("from './example-slug'");
+    expect(seriesExamplesSource).not.toContain('./example-library-core');
+
+    const seriesPageSource = readFileSync(
+      path.join(appDir, '[provider]/[series]/page.tsx'),
+      'utf8',
+    );
+    expect(seriesPageSource).not.toMatch(/^\s*import\s+.*preview-model-page/m);
+    expect(seriesPageSource).toContain("import('../../preview-model-page')");
+  });
+
+  it('lazy-loads AgentIcon images, disables home brand prefetch, and sets Cache-Control on static public media', async () => {
+    const { readFileSync } = await import('node:fs');
+    const path = await import('node:path');
+    const appDir = path.resolve(import.meta.dirname, '../apps/web/app');
+    const brandIconsSource = readFileSync(path.join(appDir, 'brand-icons.tsx'), 'utf8');
+    const agentIconFn = brandIconsSource.slice(
+      brandIconsSource.indexOf('export function AgentIcon'),
+      brandIconsSource.indexOf('export function ProviderIcon'),
+    );
+    expect(agentIconFn).toContain('loading="lazy"');
+
+    const uiSource = readFileSync(path.join(appDir, 'ui.tsx'), 'utf8');
+    expect(uiSource).toContain('<AppLink href="/" className="brand" prefetch={false}>');
+
+    vi.resetModules();
+    const config = (await import('../apps/web/next.config')).default;
+    const rules = (await config.headers?.()) ?? [];
+    for (const prefix of [
+      '/curated-examples/:path*',
+      '/playground-examples/:path*',
+      '/provider-icons/:path*',
+      '/agent-icons/:path*',
+      '/brand/:path*',
+    ]) {
+      const rule = rules.find((entry) => entry.source === prefix);
+      expect(rule?.headers.find((h) => h.key === 'Cache-Control')?.value).toBe(
+        'public, max-age=86400, stale-while-revalidate=604800',
+      );
+    }
+  });
+
+  it('returns 404 no-store from generic /webhooks/[provider] in OSS edition when resolveWebhookPath is unset', async () => {
+    const { POST } = await import('../apps/web/app/webhooks/[provider]/route');
+    const res = await POST(new Request('https://opengen.invalid/webhooks/custom', { method: 'POST' }), {
+      params: Promise.resolve({ provider: 'custom' }),
+    });
+    expect(res.status).toBe(404);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+  });
+});
