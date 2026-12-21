@@ -83,7 +83,8 @@ export function ExamplePlayer({ example: e }: { example: Example }) {
           disabled={!ready}
           onClick={() => {
             manual.current = true;
-            pair.current?.toggle();
+            if (playing) pair.current?.pause();
+            else pair.current?.start();
           }}
         >
           {playing ? 'Pause both' : 'Play both'}

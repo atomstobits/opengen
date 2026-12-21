@@ -27,7 +27,7 @@ function matches(name: string, slug: string) {
   return (
     id === slug ||
     (slug === 'muse' && id === 'muse-code') ||
-    (slug === 'codex' && id === 'openai-codex')
+    (slug === 'codex' && ['openai-codex', 'codex-cli', 'openai-codex-cli'].includes(id))
   );
 }
 export function useAgentAccess() {

@@ -1,3 +1,4 @@
+import { shareRedirects } from './share-links';
 import { publishedExamples } from './skills/published-examples';
 import { galleryPath, watchPath, composerPath, sourceMetric } from './skills/example-paths';
 import { publicSetupPrompt } from './agent-setup-prompt';
@@ -426,7 +427,7 @@ export function resolveSeriesVariantQuery(
 }
 
 /**
- * Returns the canonical permanent redirect destination for retired legacy paths
+ * Returns the canonical permanent redirect destination for share links and retired legacy paths
  * (`/agents`, `/agents/:client`, `/guides/image-to-video`, and their `.md` twins),
  * or `null` for non-legacy paths and unknown legacy slugs.
  */
@@ -436,6 +437,8 @@ export function resolveLegacyRedirect(pathname: string): string | null {
   }
   const normalized =
     pathname.endsWith('/') && pathname.length > 1 ? pathname.slice(0, -1) : pathname;
+  const shareTarget = shareRedirects.get(normalized);
+  if (shareTarget) return shareTarget;
   if (normalized === '/agents') return '/docs/clients';
   if (normalized === '/agents.md') return '/docs/clients.md';
   if (normalized === '/guides/image-to-video') return '/docs/guides/image-to-video';
@@ -2276,6 +2279,9 @@ The requested path \`${safePath}\` was not found on OpenGen.
 
 ## Where to go next
 
+- [Reverse Video](${canonicalUrl('/skills/reverse-video')}) — inspect or remix a clip using an MCP agent
+- [Skills](${canonicalUrl('/skills')}) — browse agent workflows and prepare a prompt
+- [Playground](${canonicalUrl('/playground')}) — try a model in the browser
 - [AI Index (llms.txt)](${canonicalUrl('/llms.txt')}) — concise overview, discovery endpoints, and full model directory
 - [Documentation Index (docs/llms.txt)](${canonicalUrl('/docs/llms.txt')}) — Markdown links for every guide, concept, API reference, and client setup page
 - [Full Documentation Corpus (llms-full.txt)](${canonicalUrl('/llms-full.txt')}) — complete single-file developer documentation

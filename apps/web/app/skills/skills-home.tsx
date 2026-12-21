@@ -386,6 +386,7 @@ export function SkillsHome({ examples, origin }: { examples: readonly Example[];
                       change({
                         brief: p.state.brief ?? '',
                         workMode: p.state.workMode ?? 'remix',
+                        aspectRatio: p.state.aspectRatio ?? 'match',
                       })
                     }
                   >

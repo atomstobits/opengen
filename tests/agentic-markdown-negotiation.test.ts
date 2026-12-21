@@ -707,6 +707,46 @@ describe('Next.js 16 root proxy: agent-friendly Markdown 404s and zero false pos
     expect(await headRes.text()).toBe('');
   });
 
+  it('recovers exact share links in one hop without losing attribution or guessing routes', async () => {
+    const aliases = [
+      ['/skills/reverse', '/skills/reverse-video'],
+      ['/reverse', '/skills/reverse-video'],
+      ['/play', '/playground'],
+      ['/seedance', '/bytedance/seedance-2.6'],
+      ['/reverse.md', '/skills/reverse-video.md'],
+      ['/skills/reverse.md', '/skills/reverse-video.md'],
+      ['/seedance.md', '/bytedance/seedance-2.6.md'],
+    ] as const;
+    const query = '?utm_source=x&utm_content=post%2F1&tag=a&tag=b&next=https%3A%2F%2Fexample.org';
+    for (const [alias, target] of aliases) {
+      for (const method of ['GET', 'HEAD']) {
+        for (const accept of ['text/html', 'text/markdown']) {
+          const res = proxy(makeRequest(alias + query, accept, method));
+          expect(res.status, alias).toBe(308);
+          expect(res.headers.get('location')).toBe('https://opengen.dev' + target + query);
+          expect(await res.text()).toBe('');
+          const landing = proxy(makeRequest(target + query, accept, method));
+          expect(landing.status, target).toBe(200);
+          expect(landing.headers.has('location')).toBe(false);
+        }
+      }
+      expect(isPassThrough(proxy(makeRequest(alias, 'text/html', 'POST')))).toBe(true);
+    }
+    for (const missing of [
+      '/skills/revers',
+      '/skills/reverse-other',
+      '/reverse/extra',
+      '/skills/reverse/unknown',
+      '/play.md',
+      '/skills/reverse-video-old',
+    ]) {
+      const response = proxy(makeRequest(missing, 'text/markdown'));
+      expect(response.status, missing).toBe(404);
+      expect(response.headers.get('location')).toBeNull();
+      expect(await response.text()).toContain('https://opengen.dev/skills/reverse-video');
+    }
+  });
+
   it('permanently redirects legacy /agents* and /guides/image-to-video* paths to /docs/** and preserves ?variant= on series Markdown', async () => {
     const redirects = (await nextConfig.redirects?.()) ?? [];
     expect(redirects).toEqual(

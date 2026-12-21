@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { McpIcon } from '../brand-icons';
 import type { SkillShowcaseExample } from '../edition-contract';
 import { WorkflowPanel, useSampleQuote, useSkillCopy } from './skill-tools';
+import { reverseVideoSharePath } from '../share-links';
 import { usePublicOrigin } from '../public-origin';
 import { AppLink, Footer, Icon, SiteHeader } from '../ui';
 import { ReverseVideoExamples } from './reverse-video-examples';
@@ -130,6 +131,8 @@ export function SkillsPlayground({
 
   const quote = useSampleQuote();
   const { copiedKey, handleCopy } = useSkillCopy();
+  const [manualLink, setManualLink] = useState(false);
+  const shareUrl = origin + reverseVideoSharePath;
   const handlePreCopy = useCallback(
     (key: string, text: string) => {
       if (typeof window !== 'undefined' && window.getSelection()?.toString()) return;
@@ -202,6 +205,30 @@ export function SkillsPlayground({
             </span>
           </div>
           <div className={styles.tools}>
+            {activeSkill.slug === 'reverse-video' && (
+              <>
+                <button
+                  className={styles.shareLink}
+                  type="button"
+                  onClick={async () => setManualLink(!(await handleCopy('share', shareUrl)))}
+                >
+                  <Icon name={copiedKey === 'share' ? 'check' : 'copy'} size={14} />
+                  <span aria-live="polite">
+                    {copiedKey === 'share' ? 'Link copied' : 'Copy short link'}
+                  </span>
+                </button>
+                {manualLink && (
+                  <input
+                    aria-label="Short link to copy"
+                    className={styles.manualLink}
+                    readOnly
+                    value={shareUrl}
+                    onFocus={(e) => e.currentTarget.select()}
+                    autoFocus
+                  />
+                )}
+              </>
+            )}
             <AppLink href="/playground">Model Playground →</AppLink>
             <AppLink href="/docs/media-processing">Media docs</AppLink>
             <a href={activeSkill.skillDocPath} target="_blank" rel="noreferrer">

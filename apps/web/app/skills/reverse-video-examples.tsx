@@ -549,8 +549,9 @@ export function ComparisonDetailDialog({
   }, [example, fallbackDuration]);
 
   const togglePlayPause = useCallback(() => {
-    controllerRef.current?.toggle();
-  }, []);
+    if (isPlaying) controllerRef.current?.pause();
+    else controllerRef.current?.start();
+  }, [isPlaying]);
 
   const replayBoth = useCallback(() => {
     controllerRef.current?.replay();

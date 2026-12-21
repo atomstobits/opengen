@@ -1,0 +1,58 @@
+.page {
+  width: min(690px, calc(100% - 40px));
+  margin: clamp(48px, 10vh, 112px) auto;
+}
+.page h1 {
+  margin: 12px 0 16px;
+  font: 740 clamp(36px, 5.5vw, 58px)/1.12 var(--heading);
+  letter-spacing: -0.045em;
+}
+.page p {
+  max-width: 54ch;
+  margin: 0;
+  color: var(--subtle);
+  font: 400 17px/1.55 var(--sans);
+}
+.actions,
+.links {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 28px;
+}
+.actions a {
+  min-height: 50px;
+}
+.actions .signup {
+  min-width: 162px;
+  flex-direction: column;
+  gap: 2px;
+}
+.signup small {
+  font: 500 11px/1.2 var(--sans);
+}
+.links {
+  padding-top: 18px;
+  border-top: 1px solid var(--line-subtle);
+  gap: 4px 22px;
+}
+.links a {
+  padding: 9px 0;
+  color: var(--subtle);
+  font-size: 14px;
+}
+.links a:hover,
+.links a:focus-visible {
+  color: var(--panel-stat);
+  text-decoration: underline;
+}
+@media (max-width: 480px) {
+  .actions {
+    display: grid;
+    gap: 10px;
+  }
+  .links {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+}

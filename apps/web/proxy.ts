@@ -139,7 +139,7 @@ function respondFromMarkdownRoute(
 
 function htmlNotFoundResponse(method: string): NextResponse {
   const body =
-    '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Page Not Found | OpenGen</title><meta name="robots" content="noindex, nofollow"></head><body><h1>Page not found</h1><p><a href="/">Home</a> · <a href="/models">Model catalog</a> · <a href="/providers">Providers</a> · <a href="/docs">Documentation</a></p></body></html>';
+    '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Page Not Found | OpenGen</title><meta name="robots" content="noindex, nofollow"></head><body><h1>Page not found</h1><p><a href="/skills/reverse-video">Reverse Video</a> · <a href="/skills">Skills</a> · <a href="/playground">Playground</a></p><p><a href="/">Home</a> · <a href="/models">Model catalog</a> · <a href="/providers">Providers</a> · <a href="/docs">Documentation</a></p></body></html>';
   const headers = new Headers({
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store',

@@ -262,7 +262,15 @@ describe('public canonical identity', () => {
     });
     const notFoundHtml = renderToStaticMarkup(createElement(pages.NotFound));
     expect(notFoundHtml).toContain('<h1>Page not found</h1>');
-    for (const href of ['/', '/models', '/providers', '/docs']) {
+    for (const href of [
+      '/',
+      '/models',
+      '/providers',
+      '/docs',
+      '/skills',
+      '/skills/reverse-video',
+      '/playground',
+    ]) {
       expect(notFoundHtml).toContain(`href="${href}"`);
     }
 

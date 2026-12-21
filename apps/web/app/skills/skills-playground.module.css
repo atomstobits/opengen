@@ -82,6 +82,26 @@
   text-decoration: none;
 }
 
+.shareLink,
+.manualLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  color: var(--panel-stat);
+  background: var(--surface);
+  border: 1px solid var(--control-line);
+  border-radius: 8px;
+  font: 600 13px var(--sans);
+}
+.shareLink:hover {
+  background: var(--raised);
+}
+.manualLink {
+  width: 28ch;
+}
 .tools a:hover {
   color: var(--panel-stat);
 }
@@ -1343,6 +1363,7 @@
 .editorBody {
   padding: 14px 16px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 
@@ -1534,6 +1555,7 @@
 
 /* Progressive disclosure for advanced options */
 .advanced {
+  min-width: 0;
   border-top: 1px solid var(--line-subtle);
   padding-top: 10px;
 }
@@ -2382,6 +2404,9 @@
 }
 
 @media (max-width: 550px) {
+  .sourceTab {
+    white-space: normal;
+  }
   .showcaseTopBar {
     padding: 0 0 8px;
   }

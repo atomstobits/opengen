@@ -3,6 +3,58 @@ import { test, expect } from '@playwright/test';
 test.describe('Reverse Video', () => {
   test.use({ reducedMotion: 'reduce' });
 
+  test('recovers a truncated share and copies only the stable public URL', async ({ page }) => {
+    await page.route('https://media.opengen.dev/**', (r) => r.abort());
+    await page.route('**/api/session', (r) =>
+      r.fulfill({ json: { authenticated: false, oidcEnabled: true } }),
+    );
+    let copied = '';
+    await page.exposeFunction('recordShareLink', (value: string) => {
+      copied = value;
+    });
+    await page.addInitScript(() =>
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {
+          writeText: (window as Window & { recordShareLink?: (text: string) => void })
+            .recordShareLink,
+        },
+      }),
+    );
+    await page.setViewportSize({ width: 320, height: 844 });
+    const response = await page.goto('/skills/reverse?utm_source=x');
+    expect(response?.status()).toBe(200);
+    await expect(page).toHaveURL(/\/skills\/reverse-video\?utm_source=x$/);
+    await expect(page.locator('link[rel=canonical]')).toHaveAttribute(
+      'href',
+      /\/skills\/reverse-video$/,
+    );
+    await page.getByRole('button', { name: 'Copy short link' }).click();
+    await expect
+      .poll(() => copied)
+      .toBe(
+        new URL('/reverse', (await page.locator('link[rel=canonical]').getAttribute('href'))!).href,
+      );
+    await expect(page.getByText('Link copied', { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    const missing = await page.goto('/skills/nonexistent-workflow');
+    expect(missing?.status()).toBe(404);
+    const main = page.getByRole('main');
+    await expect(main.getByRole('link', { name: /Open Reverse Video/ })).toHaveAttribute(
+      'href',
+      '/skills/reverse-video',
+    );
+    await expect(main.getByRole('link', { name: 'Skills', exact: true })).toHaveAttribute(
+      'href',
+      '/skills',
+    );
+    if (process.env.OPENGEN_EDITION === 'ee') {
+      await expect(main.getByRole('link', { name: /Sign up free/ })).toHaveAttribute(
+        'href',
+        '/auth/login?returnTo=%2Fplayground',
+      );
+    }
+  });
+
   test('prepares a private prompt locally and falls back to manual copy', async ({ page }) => {
     const privateRequests: string[] = [];
     await page.route('**/api/session', (r) =>
@@ -80,7 +132,7 @@ test.describe('Reverse Video', () => {
             workspaceId === 'ws-1'
               ? [
                   {
-                    client_name: 'Codex',
+                    client_name: 'Codex CLI',
                     scopes,
                     expires_at: new Date(Date.now() + 600000).toISOString(),
                     revoked_at: null,
