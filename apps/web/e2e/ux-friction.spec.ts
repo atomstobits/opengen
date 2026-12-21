@@ -3,29 +3,47 @@ import { expect, test } from '@playwright/test';
 const isOss = process.env.OPENGEN_EDITION === 'oss';
 
 test.describe('UX friction regressions (/skills, /contact, /playground, /bytedance/seedance-2.6)', () => {
-  test('/skills Reverse Video picker navigates to detail page and opens skill switcher menu there', async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
+  test('/skills and the dedicated Reverse Video URL show the same workflow', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.route('https://media.opengen.dev/**', (r) => r.abort());
+    await page.route('**/api/session', (r) =>
+      r.fulfill({ json: { authenticated: false, oidcEnabled: true } }),
+    );
+    const main = page.getByRole('main');
+    const inspect = async (path: string) => {
+      expect(new URL(page.url()).pathname).toBe(path);
+      const canonical = await page.locator('link[rel=canonical]').getAttribute('href');
+      expect(new URL(canonical!).pathname).toBe(path);
+      await expect(main.getByRole('heading', { level: 1 })).toHaveText(
+        'Remix a video with your AI agent.',
+      );
+      await expect(main.getByRole('button', { name: 'Copy short link' })).toBeEnabled();
+      await expect(main.getByRole('link', { name: /Page as Markdown/ })).toHaveAttribute(
+        'href',
+        path + '.md',
+      );
+      await expect(main.getByLabel('Source video URL')).toHaveValue('');
+      await expect(main.getByLabel('Creative direction')).toHaveValue('');
+      await expect(main.locator('#handoff')).toHaveAttribute('data-state', 'guest');
+      await expect(main.getByRole('group', { name: 'Upfront spend ceiling' })).toHaveCount(0);
+      if (!isOss) {
+        await expect(main.getByRole('link', { name: /View more/ })).toHaveAttribute(
+          'href',
+          '/skills/reverse-video/examples',
+        );
+        await expect(
+          main.locator('#handoff').getByRole('link', { name: /Sign up free/ }),
+        ).toHaveAttribute('href', '/auth/login?returnTo=' + encodeURIComponent(path + '#composer'));
+      }
+      return main.innerText();
+    };
     await page.goto('/skills');
-
-    const hubPicker = page.getByRole('link', { name: 'Open Reverse Video MCP skill details' });
-    await expect(hubPicker).toBeVisible();
-    await expect(hubPicker).toContainText('Reverse Video');
-    await hubPicker.click();
-
+    const hub = await inspect('/skills');
+    await main.getByRole('link', { name: 'Open Reverse Video MCP skill details' }).click();
     await expect(page).toHaveURL(/\/skills\/reverse-video$/);
-    const detailPicker = page.getByRole('button', {
-      name: 'Skill: Reverse Video. Open skill switcher',
-    });
-    await expect(detailPicker).toBeVisible();
-    await detailPicker.click();
-
-    const menu = page.getByRole('menu', { name: 'Published MCP skills' });
-    await expect(menu).toBeVisible();
-    await expect(menu.getByRole('menuitem', { name: /All MCP Skills/ })).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(menu).toHaveCount(0);
+    expect(await inspect('/skills/reverse-video')).toEqual(hub);
+    await main.getByRole('link', { name: 'MCP Skills', exact: true }).click();
+    await expect(page).toHaveURL(/\/skills$/);
   });
 
   test('/contact provides working email copy actions, current-page breadcrumb, and feedback CTA', async ({
