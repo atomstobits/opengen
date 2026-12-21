@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
+import { HomeAgentCopy } from './agent-setup';
 import { useHeaderSession } from './header-session';
 import { Footer, SiteHeader } from './ui';
 
@@ -78,5 +79,5 @@ export function HomeEntry({ children }: { children: ReactNode }) {
     return <DashboardLoadingShell />;
   }
 
-  return <>{children}</>;
+  return <HomeAgentCopy>{children}</HomeAgentCopy>;
 }
