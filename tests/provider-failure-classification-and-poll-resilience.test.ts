@@ -2151,6 +2151,27 @@ describe('Seedance 2.x input image aspect-ratio validation and failure classific
         expectedField: undefined,
       },
       {
+        name: 'BytePlus bare image aspect ratio range phrasing',
+        body: {
+          error: {
+            code: 'InvalidParameter',
+            message: `The image aspect ratio must be between 0.4 and 2.5. ${SECRET_SENTINEL}`,
+          },
+        },
+        expectedField: undefined,
+      },
+      {
+        name: 'Media param with range-only aspect ratio message',
+        body: {
+          error: {
+            code: 'InvalidParameter',
+            param: 'image_urls[0]',
+            message: `expected the aspect ratio to be between 0.40 and 2.50 ${SECRET_SENTINEL}`,
+          },
+        },
+        expectedField: 'input.references',
+      },
+      {
         name: 'Image short side out of range',
         body: {
           error: {
@@ -2272,6 +2293,22 @@ describe('Seedance 2.x input image aspect-ratio validation and failure classific
       providerCode: 'unsupported_aspect_ratio',
       field: 'input.aspectRatio',
     });
+
+    for (const message of [
+      'Output aspect ratio must be between 0.5 and 2.',
+      'Output image aspect ratio must be between 0.5 and 2.',
+      'Aspect ratio must be between 0.5 and 2.',
+    ]) {
+      const outputRangeAspect = classifyProviderErrorBody(
+        { error: { code: 'InvalidParameter', param: 'aspect_ratio', message } },
+        { httpStatus: 400 },
+      );
+      expect(outputRangeAspect, message).toMatchObject({
+        failureCategory: 'invalid',
+        providerCode: 'unsupported_aspect_ratio',
+        field: 'input.aspectRatio',
+      });
+    }
 
     const downloadFailure = classifyProviderErrorBody(
       {

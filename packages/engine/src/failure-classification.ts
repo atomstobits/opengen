@@ -424,7 +424,13 @@ const MEDIA_DOWNLOAD_RE =
   /(?:download[_\s-]?failed|fetch[_\s-]?failed|asset[_\s-]?(?:download|fetch)|url[_\s-]?(?:invalid|unreachable|download|fetch|access)|failed\s+to\s+(?:download|fetch|load|open|read)\s+(?:the\s+)?(?:image|video|audio|media|file|url|asset)|could\s+not\s+(?:download|fetch)|unable\s+to\s+(?:download|fetch)|unreachable\s+url)/i;
 
 const MEDIA_DIMENSIONS_RE =
-  /(?:dimension|pixel|resolution\s+(?:of|too)\s+(?:small|large|high|low)|(?:image|video|frame)[_\s-]?(?:size|width|height)[_\s-]?(?:error|invalid|out|too)|(?:image|video|frame)\s+(?:width|height)\s+(?:should|must|cannot|is|too)|(?:short(?:er)?|long(?:er)?)\s+side|width\s*(?:and|or|\/)\s*height|aspect[_\s-]?ratio\s+of\s+(?:the\s+)?(?:(?:input|source|reference|uploaded|first|last|start|end)\s+)?(?:input|image|video|frame|media|asset)|(?:input|source|reference|uploaded|first|last|start|end)[_\s-]+(?:image|video|frame|media|asset)[_\s-]+aspect[_\s-]?ratio|(?:image|video|frame|media|asset)\s+with\s+(?:an?\s+)?aspect[_\s-]?ratio|expected\s+(?:the\s+)?aspect[_\s-]?ratio\s+to\s+be\s+between|aspect[_\s-]?ratio\s+(?:must|should|needs?\s+to)\s+be\s+(?:between|in\s+(?:the\s+)?(?:range|interval)|within|from)\s+[\[(]?\d+(?:\.\d+)?|(?:image|video)\s+too\s+(?:small|large)|frame\s+size)/i;
+  /(?:dimension|pixel|resolution\s+(?:of|too)\s+(?:small|large|high|low)|(?:image|video|frame)[_\s-]?(?:size|width|height)[_\s-]?(?:error|invalid|out|too)|(?:image|video|frame)\s+(?:width|height)\s+(?:should|must|cannot|is|too)|(?:short(?:er)?|long(?:er)?)\s+side|width\s*(?:and|or|\/)\s*height|aspect[_\s-]?ratio\s+of\s+(?:the\s+)?(?:(?:input|source|reference|uploaded|first|last|start|end)\s+)?(?:input|image|video|frame|media|asset)|(?:input|source|reference|uploaded|first|last|start|end)[_\s-]+(?:image|video|frame|media|asset)[_\s-]+aspect[_\s-]?ratio|(?:image|video|frame|media|asset)\s+with\s+(?:an?\s+)?aspect[_\s-]?ratio|(?:image|video)\s+too\s+(?:small|large)|frame\s+size)/i;
+
+const ASPECT_RATIO_RANGE_RE =
+  /(?:expected\s+(?:the\s+)?aspect[_\s-]?ratio\s+to\s+be\s+between|aspect[_\s-]?ratio\s+(?:must|should|needs?\s+to)\s+be\s+(?:between|in\s+(?:the\s+)?(?:range|interval)|within|from)\s+[\[(]?\d+(?:\.\d+)?)/i;
+
+const INPUT_MEDIA_ASPECT_CONTEXT_RE =
+  /(?:(?:input|source|reference|uploaded|received|downloading|downloaded|first|last|start|end)\s+(?:the\s+)?(?:image|video|frame|media|asset)|\b(?:image|frame|reference)[_\s-]+aspect[_\s-]?ratio\b)/i;
 
 const MEDIA_DURATION_RE =
   /(?:(?:input|source|reference|audio|video)\s+duration|audio\s+(?:too\s+)?(?:short|long)|video\s+(?:too\s+)?(?:short|long)|clip\s+(?:too\s+)?(?:short|long))/i;
@@ -454,6 +460,12 @@ const MEDIA_INPUT_FIELDS = new Set([
   'input.sourceVideo',
 ]);
 
+function hasInputMediaAspectContext(combined: string, field: string | undefined): boolean {
+  if (field && MEDIA_INPUT_FIELDS.has(field)) return true;
+  if (/\boutput\b/i.test(combined)) return false;
+  return INPUT_MEDIA_ASPECT_CONTEXT_RE.test(combined);
+}
+
 function classifyInvalidDetails(
   combined: string,
   field: string | undefined,
@@ -462,7 +474,10 @@ function classifyInvalidDetails(
   if (httpStatus === 413 || MEDIA_FILE_TOO_LARGE_RE.test(combined)) {
     return { providerCode: 'media_file_too_large', ...(field ? { field } : {}) };
   }
-  if (MEDIA_DIMENSIONS_RE.test(combined)) {
+  if (
+    MEDIA_DIMENSIONS_RE.test(combined) ||
+    (ASPECT_RATIO_RANGE_RE.test(combined) && hasInputMediaAspectContext(combined, field))
+  ) {
     const mediaField = field && field !== 'input.aspectRatio' ? field : undefined;
     return {
       providerCode: 'media_dimensions_out_of_range',
