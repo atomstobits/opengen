@@ -4,7 +4,8 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { webEditionClient } from '@opengen/web-edition/client';
 import { AgentIcon, McpIcon } from '../brand-icons';
 import { buildLoginHref } from '../header-session';
-import { Footer, Icon, SiteHeader } from '../ui';
+import { reverseVideoSharePath } from '../share-links';
+import { CopyButton, Footer, Icon, SiteHeader } from '../ui';
 import type { SkillShowcaseExample as Example } from '../edition-contract';
 import {
   SKILLS_HUB_FAQS,
@@ -16,7 +17,7 @@ import {
 } from './skill-catalog-ui';
 import { ReverseVideoExamples } from './reverse-video-examples';
 import { agents, useAgentAccess, type State } from './agent-access';
-import { composerPath, validUrl } from './example-paths';
+import { composerPath, validUrl, type SkillsPath } from './example-paths';
 import s from './skills-home.module.css';
 
 const Tools = lazy(() => import('./skill-tools').then((m) => ({ default: m.SkillTools })));
@@ -32,11 +33,11 @@ const cleanDraft: Draft = {
   budgetCap: 'ask',
   localFileHint: '',
 };
-function Signup({ exampleId }: { exampleId?: string }) {
+function Signup({ exampleId, pagePath }: { exampleId?: string; pagePath: SkillsPath }) {
   return (
     <a
       className={s.join}
-      href={buildLoginHref({ returnTo: exampleId ? composerPath(exampleId) : '/skills#composer' })}
+      href={buildLoginHref({ returnTo: composerPath(exampleId, pagePath) })}
       target="_blank"
       rel="noopener nofollow"
     >
@@ -47,7 +48,15 @@ function Signup({ exampleId }: { exampleId?: string }) {
     </a>
   );
 }
-export function SkillsHome({ examples, origin }: { examples: readonly Example[]; origin: string }) {
+export function SkillsHome({
+  examples,
+  origin,
+  pagePath,
+}: {
+  examples: readonly Example[];
+  origin: string;
+  pagePath: SkillsPath;
+}) {
   const [choice, setChoice] = useState('');
   const [switching, setSwitching] = useState(false);
   const [actionsVisible, setActionsVisible] = useState(false);
@@ -217,7 +226,7 @@ export function SkillsHome({ examples, origin }: { examples: readonly Example[];
     turn.current++;
   }
   const nextAction = signup ? (
-    <Signup exampleId={exampleId} />
+    <Signup exampleId={exampleId} pagePath={pagePath} />
   ) : (
     <a href="#handoff" className={s.join}>
       {primary}
@@ -231,10 +240,31 @@ export function SkillsHome({ examples, origin }: { examples: readonly Example[];
         <section className={s.hero} aria-labelledby="headline">
           <div className={s.intro}>
             <div className={s.kicker}>
-              <McpIcon size={18} /> MCP Skills <span>/</span>{' '}
-              <a href="/skills/reverse-video" aria-label="Open Reverse Video MCP skill details">
-                Reverse Video <Icon name="chevron" size={13} />
-              </a>
+              <nav aria-label="Breadcrumb">
+                <McpIcon size={18} />
+                {pagePath === '/skills' ? (
+                  <span aria-current="page">MCP Skills</span>
+                ) : (
+                  <a href="/skills">MCP Skills</a>
+                )}
+                <span aria-hidden="true">/</span>
+                {pagePath === '/skills/reverse-video' ? (
+                  <span aria-current="page">Reverse Video</span>
+                ) : (
+                  <a href="/skills/reverse-video" aria-label="Open Reverse Video MCP skill details">
+                    Reverse Video
+                  </a>
+                )}
+              </nav>
+              <CopyButton
+                disabled={!hydrated}
+                className={s.shortLink}
+                text={origin + reverseVideoSharePath}
+                label="Copy short link"
+                ariaLabel="Copy short link"
+                copiedLabel="Link copied"
+                manualCopyLabel="Short link to copy"
+              />
             </div>
             <h1 id="headline">
               Remix a video with your <em>AI agent.</em>
@@ -419,7 +449,7 @@ export function SkillsHome({ examples, origin }: { examples: readonly Example[];
                     </div>
                   </div>
                   {signup ? (
-                    <Signup exampleId={exampleId} />
+                    <Signup exampleId={exampleId} pagePath={pagePath} />
                   ) : (
                     <a className={s.join} href="/docs/clients">
                       Agent setup ↗
@@ -568,12 +598,11 @@ export function SkillsHome({ examples, origin }: { examples: readonly Example[];
             )}
           </details>
           <div className={s.resources}>
-            <a href="/skills/reverse-video">Reverse Video guide ↗</a>
             <a href="/skills/reverse-video/SKILL.md">SKILL.md ↗</a>
             <a href="/docs/media-processing">Media API ↗</a>
             <a href="/docs/mcp">MCP tools ↗</a>
             <a href="/docs/clients/cli">CLI setup ↗</a>
-            <a href="/skills.md">Page as Markdown ↗</a>
+            <a href={pagePath + '.md'}>Page as Markdown ↗</a>
           </div>
         </section>
         <section className={s.questions} id="faq">

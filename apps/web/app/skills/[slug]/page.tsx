@@ -1,15 +1,8 @@
-import { publishedExamples } from '../published-examples';
 import { notFound } from 'next/navigation';
 import { featureSkillSlugs } from '@media-router/contracts';
-import {
-  JsonLd,
-  canonicalUrl,
-  pageMetadata,
-  siteOrigin,
-  skillDetailStructuredData,
-} from '../../seo';
+import { canonicalUrl, pageMetadata } from '../../seo';
 import { findPublishedMcpSkill } from '../skill-catalog-ui';
-import { SkillsPlayground } from '../skills-playground';
+import { SkillsLanding } from '../skills-landing';
 
 export function generateStaticParams() {
   return featureSkillSlugs.map((slug) => ({ slug }));
@@ -29,6 +22,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   return pageMetadata({
     title: skill.seoTitle,
     description: skill.seoDescription,
+    markdownPath: '/skills/' + skill.slug + '.md',
     path: `/skills/${skill.slug}`,
     image: {
       url: canonicalUrl(`/skills/${skill.slug}/opengraph-image`),
@@ -47,27 +41,5 @@ export default async function SkillDetailPlaygroundPage({
   const { slug } = await params;
   const skill = findPublishedMcpSkill(slug);
   if (!skill) notFound();
-  const examples = publishedExamples(skill.slug);
-  return (
-    <>
-      <JsonLd
-        data={skillDetailStructuredData({
-          slug: skill.slug,
-          title: skill.title,
-          description: skill.seoDescription,
-          skillDocPath: skill.skillDocPath,
-          reviewedAt: skill.reviewedAt,
-          tools: skill.tools,
-          faqs: skill.faqs,
-          examples,
-        })}
-      />
-      <SkillsPlayground
-        mode="detail"
-        initialSkillSlug={skill.slug}
-        initialOrigin={siteOrigin()}
-        examples={examples}
-      />
-    </>
-  );
+  return <SkillsLanding skill={skill} />;
 }
