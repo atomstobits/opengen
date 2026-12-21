@@ -31,6 +31,21 @@ describe('agent setup', () => {
     );
     expect(publicSetupPrompt(origin)).toContain(origin + '/setup.md');
     expect(publicSetupPrompt(origin)).toMatch(/Stop before login or generation/);
+    expect(publicSetupPrompt(origin)).toContain(origin + '/mcp/readonly');
+    for (const step of ['prompt', 'verify'] as const) {
+      const { text } = setupInstruction(origin, { mode: 'price', client: 'auto', step });
+      for (const detail of [
+        'get_model',
+        'estimate_cost',
+        setupEstimate.modelId,
+        setupEstimate.input.prompt,
+        '5s',
+        '720p',
+        '16:9',
+        'audio off',
+      ])
+        expect(text).toContain(detail);
+    }
     const { text } = setupInstruction(origin, { mode: 'price', client: 'auto', step: 'api' });
     expect(text).toContain(origin + '/v1/pricing/estimate');
     expect(JSON.parse(text.split("--data '")[1]!.slice(0, -1))).toEqual(setupEstimate);

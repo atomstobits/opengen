@@ -1,4 +1,4 @@
-import { publicSetupPrompt, setupEstimate } from './agent-setup-prompt';
+import { publicPriceCheck, publicSetupPrompt, setupEstimate } from './agent-setup-prompt';
 import { agentClients, findAgentClient } from './docs/clients/clients';
 
 export type SetupMode = 'price' | 'workspace';
@@ -165,7 +165,7 @@ export function setupInstruction(origin: string, choice: SetupChoice): Instructi
       title: 'Paste in a fresh session',
       text: workspace
         ? 'Check the OpenGen tools available now. Use balance to confirm the authorized workspace. If it fails, give one recovery step. Never request secrets or spend money.'
-        : `Check this session for OpenGen tools. Use get_model and estimate_cost for the public example at ${origin}/setup.md. Report the route IDs and all cheapest ties in USD. If unavailable, say MCP is unverified. No login, edits or generation.`,
+        : `Check this session for OpenGen tools. ${publicPriceCheck()} Include route IDs. If unavailable, say MCP is unverified. No login, edits or generation.`,
       next: workspace
         ? 'Balance proves workspace read access only. Check scopes before requesting generation.'
         : 'A price from the HTTP API alone does not confirm MCP access.',
