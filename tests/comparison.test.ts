@@ -107,9 +107,10 @@ describe.skipIf(!databaseUrl)('Private comparison admission and recovery', () =>
     expect(
       before.filter((row) => corePrefixBefore026.includes(row.name)).map((row) => row.name),
     ).toEqual(corePrefixBefore026);
-    expect(before.map((row) => row.name)).toEqual(
-      CORE_LEGACY_MIGRATION_NAMES.filter((name) => !['026.sql', '039.sql'].includes(name)),
-    );
+    expect(before.map((row) => row.name)).toEqual([
+      ...CORE_LEGACY_MIGRATION_NAMES.filter((name) => !['026.sql', '039.sql'].includes(name)),
+      '050.sql',
+    ]);
     const core034Migration = before.find((row) => row.name === '034-core.sql');
     expect(core034Migration).toBeDefined();
     await engine.initialize();
