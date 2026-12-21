@@ -405,16 +405,39 @@ export function createBytePlusAdapter(options: BytePlusAdapterOptions = {}): Pro
         );
       }
       const error = object(body.error);
-      if (typeof error.code === 'string' && error.code.length > 0) {
+      const hasErrorCode =
+        (typeof error.code === 'string' && error.code.trim().length > 0) ||
+        typeof error.code === 'number';
+      const hasErrorMessage = typeof error.message === 'string' && error.message.trim().length > 0;
+      if (hasErrorCode || hasErrorMessage) {
         const classified = classifyProviderErrorBody({ error }, { provider: 'byteplus' });
+        const isAmbiguous =
+          classified.providerCode === 'internal_error' ||
+          classified.providerCode === 'timeout' ||
+          classified.providerCode === 'provider_overloaded';
+        if (!hasErrorCode && (classified.failureCategory === 'unknown' || isAmbiguous)) {
+          throw new SubmissionUnknown(
+            'BytePlus image submission acceptance could not be confirmed. Billing requires reconciliation.',
+          );
+        }
         const hasImages = hasNonEmptyOrMalformedArray(body.data);
         const hasUsage = hasNonZeroUsage(body.usage, [
           'generated_images',
           'output_tokens',
           'total_tokens',
         ]);
+        const usageObj =
+          body.usage !== null && typeof body.usage === 'object' && !Array.isArray(body.usage)
+            ? (body.usage as Record<string, unknown>)
+            : null;
+        const hasExplicitZeroUsage =
+          usageObj !== null && usageObj.generated_images === 0 && !hasUsage;
         const confirmedZeroBill =
-          classified.failureCategory !== 'unknown' && !hasImages && !hasUsage;
+          !isAmbiguous &&
+          classified.failureCategory !== 'unknown' &&
+          !hasImages &&
+          !hasUsage &&
+          (hasErrorCode || hasExplicitZeroUsage);
         return {
           immediateResult: {
             status: 'failed',

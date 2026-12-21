@@ -6,19 +6,19 @@ import {
 import {
   alibabaCredentials,
   adapterInputIssue,
+  assertAlibabaTaskId,
   classifyAlibabaTaskFailure,
   frameUrl,
   isPublicHttpsAssetUrl,
   numericDuration,
   referenceTypeIssue,
   referenceUrls,
-  SubmissionUnknown,
   type AdapterContext,
   type ProviderAdapter,
 } from './adapters.js';
 import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
 import { createPublicPinnedFetch, type PublicResolver } from './public-network.js';
-import { providerProgress } from './execution-telemetry.js';
+import { providerFailureError, providerProgress } from './execution-telemetry.js';
 import { credentialsRejected, preflightRejected } from './failure-classification.js';
 
 const happyHorseRegions = new Set([
@@ -187,9 +187,7 @@ export function createHappyHorseAdapter(
           },
         },
       );
-      const taskId = providerObject(body.output).task_id;
-      if (typeof taskId !== 'string' || !taskId) throw new SubmissionUnknown();
-      return { upstreamId: taskId };
+      return { upstreamId: assertAlibabaTaskId(body) };
     },
     async poll(context) {
       const credentials = auth(context);
@@ -219,12 +217,18 @@ export function createHappyHorseAdapter(
           status: 'cancelled',
           error: 'Provider cancelled the task; billing requires reconciliation.',
         };
-      if (
-        state !== 'SUCCEEDED' ||
-        typeof output.video_url !== 'string' ||
-        !isPublicHttpsAssetUrl(output.video_url)
-      ) {
+      if (state !== 'SUCCEEDED') {
         throw new Error('Alibaba HappyHorse returned an unrecognized task status.');
+      }
+      if (typeof output.video_url !== 'string' || !isPublicHttpsAssetUrl(output.video_url)) {
+        const structuredError = providerFailureError('technical', 'internal_error');
+        return {
+          status: 'failed',
+          failureCategory: 'technical',
+          structuredError,
+          error: structuredError.message,
+          billedCostMicros: null,
+        };
       }
       const usage = providerObject(body.usage);
       const duration = usage.duration;

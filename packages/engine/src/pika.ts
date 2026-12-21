@@ -19,7 +19,7 @@ import {
 } from './adapters.js';
 import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
 import { customerTariffFloorMicros } from './opaque-tariff.js';
-import { providerProgress } from './execution-telemetry.js';
+import { providerFailureError, providerProgress } from './execution-telemetry.js';
 import { isPikaImageEndpoint, pikaImageFields, pikaImageInput } from './pika-images.js';
 import {
   isPikaExtendedVideoEndpoint,
@@ -1247,13 +1247,21 @@ export function createPikaAdapter(
           ...(costEvidence ? { costEvidence } : {}),
         };
       };
-      if (body.status === 'cancelled')
+      if (body.status === 'expired')
+        return {
+          status: 'unknown',
+          error: 'Pika task expired; billing requires reconciliation.',
+        };
+      if (body.status === 'cancelled') {
+        const settled = settleCost(false);
         return {
           status: 'cancelled',
           error: 'Pika cancelled this job. The final provider charge is tracked separately.',
-          ...settleCost(false),
+          ...settled,
+          ...(settled.billedCostMicros === 0 ? { verifiedZeroBill: true } : {}),
           ...retry,
         };
+      }
       if (body.status === 'failed') {
         const classified = classifyProviderErrorBody(body);
         const settled = settleCost(false);
@@ -1267,16 +1275,24 @@ export function createPikaAdapter(
           ...retry,
         };
       }
+      if (body.status !== 'completed') {
+        throw new Error('Pika returned an unrecognized task status.');
+      }
       const output = providerObject(body.output);
       const upstream = resolveRouteUpstreamModelId(context.route, context.input.operation);
       if (pikaTtsEndpoints.has(upstream)) {
         const audio = providerObject(output.audio);
-        if (
-          body.status !== 'completed' ||
-          typeof audio.url !== 'string' ||
-          !isPublicHttpsAssetUrl(audio.url)
-        )
-          throw new Error('Pika has not returned a supported audio asset.');
+        if (typeof audio.url !== 'string' || !isPublicHttpsAssetUrl(audio.url)) {
+          const structuredError = providerFailureError('technical', 'internal_error');
+          return {
+            status: 'failed',
+            failureCategory: 'technical',
+            structuredError,
+            error: structuredError.message,
+            ...settleCost(false),
+            ...retry,
+          };
+        }
         const expectedType =
           (context.input.input.outputFormat ?? 'mp3') === 'wav' ? 'audio/wav' : 'audio/mpeg';
         if (typeof audio.content_type === 'string') {
@@ -1287,8 +1303,17 @@ export function createPikaAdapter(
               : normalized === 'audio/x-wav' || normalized === 'audio/wave'
                 ? 'audio/wav'
                 : normalized;
-          if (canonical !== expectedType)
-            throw new Error('Pika audio output did not match the requested format.');
+          if (canonical !== expectedType) {
+            const structuredError = providerFailureError('technical', 'internal_error');
+            return {
+              status: 'failed',
+              failureCategory: 'technical',
+              structuredError,
+              error: structuredError.message,
+              ...settleCost(false),
+              ...retry,
+            };
+          }
         }
         return {
           status: 'succeeded',
@@ -1298,19 +1323,18 @@ export function createPikaAdapter(
         };
       }
       if (nanoBanana3Endpoints.has(upstream) || isPikaImageEndpoint(upstream)) {
-        if (body.status !== 'completed') {
-          throw new Error('Pika has not returned the requested image assets.');
-        }
         const expectedCount = context.input.input.count ?? 1;
         const images = Array.isArray(output.images) ? output.images.map(providerObject) : [];
         if (
           images.length !== expectedCount ||
           images.some((img) => typeof img.url !== 'string' || !isPublicHttpsAssetUrl(img.url))
         ) {
+          const structuredError = providerFailureError('technical', 'internal_error');
           return {
             status: 'failed',
-            failureCategory: 'unknown',
-            error: 'Pika returned an unexpected image count or invalid image asset URL.',
+            failureCategory: 'technical',
+            structuredError,
+            error: structuredError.message,
             ...settleCost(false),
             ...retry,
           };
@@ -1332,10 +1356,12 @@ export function createPikaAdapter(
             const canonical = normalized === 'image/jpg' ? 'image/jpeg' : normalized;
             if (expectedType) {
               if (canonical !== expectedType) {
+                const structuredError = providerFailureError('technical', 'internal_error');
                 return {
                   status: 'failed',
-                  failureCategory: 'unknown',
-                  error: `Pika image output (${canonical}) did not match the requested format (${expectedType}).`,
+                  failureCategory: 'technical',
+                  structuredError,
+                  error: structuredError.message,
                   ...settleCost(false),
                   ...retry,
                 };
@@ -1358,12 +1384,17 @@ export function createPikaAdapter(
         };
       }
       const video = providerObject(output.video);
-      if (
-        body.status !== 'completed' ||
-        typeof video.url !== 'string' ||
-        !isPublicHttpsAssetUrl(video.url)
-      )
-        throw new Error('Pika has not returned a supported video asset.');
+      if (typeof video.url !== 'string' || !isPublicHttpsAssetUrl(video.url)) {
+        const structuredError = providerFailureError('technical', 'internal_error');
+        return {
+          status: 'failed',
+          failureCategory: 'technical',
+          structuredError,
+          error: structuredError.message,
+          ...settleCost(false),
+          ...retry,
+        };
+      }
       const seedanceSpec = seedance25Endpoints.get(upstream);
       const isKling45Draft =
         kling45Endpoints.has(upstream) &&

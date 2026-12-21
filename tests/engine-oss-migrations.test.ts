@@ -152,7 +152,7 @@ describe.skipIf(!databaseUrl)('OSS core two-stream migrations and SQL compatibil
       const applied = (
         await engine.pool.query<{ name: string }>('SELECT name FROM mr_migrations ORDER BY name')
       ).rows.map((r) => r.name);
-      expect(applied).toEqual([...CORE_LEGACY_MIGRATION_NAMES, '050.sql']);
+      expect(applied).toEqual([...CORE_LEGACY_MIGRATION_NAMES, '050.sql', '051.sql']);
       expect(applied).toContain('034-core.sql');
       expect(applied).toContain('039.sql');
       expect(applied).toContain('041.sql');

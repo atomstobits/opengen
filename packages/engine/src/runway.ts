@@ -13,7 +13,7 @@ import {
   type ProviderAdapter,
 } from './adapters.js';
 import { pollProviderJson, submitProviderJson } from './provider-http.js';
-import { providerProgress } from './execution-telemetry.js';
+import { providerFailureError, providerProgress } from './execution-telemetry.js';
 import { isRunwayImageModel, runwayImageFields, runwayImageInput } from './runway-images.js';
 import {
   isRunwayExtendedVideoModel,
@@ -611,29 +611,22 @@ export function createRunwayAdapter(
     async submit(context) {
       const issue = preflight(context);
       if (issue) throw preflightRejected(issue);
+      const submitRunway = (url: string, body: Record<string, unknown>) =>
+        submitProviderJson(request, 'Runway', url, auth(), body, { providerKind: 'runway' });
       const { input, route } = context;
       if (RUNWAY_TTS_MODELS.has(route.upstreamModelId)) {
-        const body = await submitProviderJson(
-          request,
-          'Runway',
-          'https://api.dev.runwayml.com/v1/text_to_speech',
-          auth(),
-          {
-            model: route.upstreamModelId,
-            promptText: input.input.prompt,
-            voice: runwayVoice(input.input.voice)!,
-          },
-        );
+        const body = await submitRunway('https://api.dev.runwayml.com/v1/text_to_speech', {
+          model: route.upstreamModelId,
+          promptText: input.input.prompt,
+          voice: runwayVoice(input.input.voice)!,
+        });
         if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
         return { upstreamId: body.id };
       }
       const imageRes = runwayImageInput(context);
       if (imageRes && 'body' in imageRes) {
-        const body = await submitProviderJson(
-          request,
-          'Runway',
+        const body = await submitRunway(
           'https://api.dev.runwayml.com/v1/text_to_image',
-          auth(),
           imageRes.body,
         );
         if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
@@ -641,11 +634,8 @@ export function createRunwayAdapter(
       }
       const extVideoRes = runwayExtendedVideoInput(context);
       if (extVideoRes && 'body' in extVideoRes) {
-        const body = await submitProviderJson(
-          request,
-          'Runway',
+        const body = await submitRunway(
           `https://api.dev.runwayml.com/v1/${extVideoRes.endpoint}`,
-          auth(),
           extVideoRes.body,
         );
         if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
@@ -659,16 +649,10 @@ export function createRunwayAdapter(
               'Draft finalization requires an owned completed draft job with a provider draft ID.',
             );
           }
-          const body = await submitProviderJson(
-            request,
-            'Runway',
-            'https://api.dev.runwayml.com/v1/text_to_video',
-            auth(),
-            {
-              model: RUNWAY_KLING45_MODEL,
-              draftTaskId: context.previousUpstreamId,
-            },
-          );
+          const body = await submitRunway('https://api.dev.runwayml.com/v1/text_to_video', {
+            model: RUNWAY_KLING45_MODEL,
+            draftTaskId: context.previousUpstreamId,
+          });
           if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
           return { upstreamId: body.id };
         }
@@ -684,20 +668,14 @@ export function createRunwayAdapter(
               : args.lastFrame
                 ? [{ uri: frameUrl(input, 'last'), position: 'last' as const }]
                 : frameUrl(input, 'first');
-          const body = await submitProviderJson(
-            request,
-            'Runway',
-            'https://api.dev.runwayml.com/v1/image_to_video',
-            auth(),
-            {
-              model: RUNWAY_KLING45_MODEL,
-              promptImage,
-              ratio: res === '480p' ? 'auto_480p' : 'auto_1080p',
-              ...(promptText ? { promptText } : {}),
-              ...(args.duration !== undefined ? { duration: args.duration } : {}),
-              ...(args.draft === true ? { draft: true } : {}),
-            },
-          );
+          const body = await submitRunway('https://api.dev.runwayml.com/v1/image_to_video', {
+            model: RUNWAY_KLING45_MODEL,
+            promptImage,
+            ratio: res === '480p' ? 'auto_480p' : 'auto_1080p',
+            ...(promptText ? { promptText } : {}),
+            ...(args.duration !== undefined ? { duration: args.duration } : {}),
+            ...(args.draft === true ? { draft: true } : {}),
+          });
           if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
           return { upstreamId: body.id };
         }
@@ -708,19 +686,13 @@ export function createRunwayAdapter(
               : 'auto_1080p'
             : RUNWAY_SEEDANCE25_RATIOS[res]?.[args.aspectRatio ?? '16:9'];
         if (!ratio) throw preflightRejected('Unsupported Runway Kling 4.5 Preview aspect ratio.');
-        const body = await submitProviderJson(
-          request,
-          'Runway',
-          'https://api.dev.runwayml.com/v1/text_to_video',
-          auth(),
-          {
-            model: RUNWAY_KLING45_MODEL,
-            promptText: args.prompt,
-            ratio,
-            ...(args.duration !== undefined ? { duration: args.duration } : {}),
-            ...(args.draft === true ? { draft: true } : {}),
-          },
-        );
+        const body = await submitRunway('https://api.dev.runwayml.com/v1/text_to_video', {
+          model: RUNWAY_KLING45_MODEL,
+          promptText: args.prompt,
+          ratio,
+          ...(args.duration !== undefined ? { duration: args.duration } : {}),
+          ...(args.draft === true ? { draft: true } : {}),
+        });
         if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
         return { upstreamId: body.id };
       }
@@ -732,16 +704,10 @@ export function createRunwayAdapter(
             throw preflightRejected(
               'Draft finalization requires an owned completed draft job with a provider draft ID.',
             );
-          const body = await submitProviderJson(
-            request,
-            'Runway',
-            'https://api.dev.runwayml.com/v1/text_to_video',
-            auth(),
-            {
-              model: route.upstreamModelId,
-              draftTaskId: context.previousUpstreamId,
-            },
-          );
+          const body = await submitRunway('https://api.dev.runwayml.com/v1/text_to_video', {
+            model: route.upstreamModelId,
+            draftTaskId: context.previousUpstreamId,
+          });
           if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
           return { upstreamId: body.id };
         }
@@ -769,57 +735,22 @@ export function createRunwayAdapter(
                 { uri: frameUrl(input, 'last'), position: 'last' as const },
               ]
             : frameUrl(input, 'first');
-          const body = await submitProviderJson(
-            request,
-            'Runway',
-            'https://api.dev.runwayml.com/v1/image_to_video',
-            auth(),
-            {
-              model: route.upstreamModelId,
-              promptImage,
-              duration: args.duration ?? 5,
-              ratio,
-              ...commonOptional,
-            },
-          );
+          const body = await submitRunway('https://api.dev.runwayml.com/v1/image_to_video', {
+            model: route.upstreamModelId,
+            promptImage,
+            duration: args.duration ?? 5,
+            ratio,
+            ...commonOptional,
+          });
           if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
           return { upstreamId: body.id };
         }
         if (input.operation === 'video-edit' || input.operation === 'video-extend') {
-          const body = await submitProviderJson(
-            request,
-            'Runway',
-            'https://api.dev.runwayml.com/v1/video_to_video',
-            auth(),
-            {
-              model: route.upstreamModelId,
-              promptVideo: sourceVideoUrl(input),
-              mode: input.operation === 'video-edit' ? 'edit' : 'extend',
-              duration: input.operation === 'video-edit' ? 'auto' : (args.duration ?? 5),
-              ...commonOptional,
-              ...(imageRefs.length ? { references: imageRefs.map((uri) => ({ uri })) } : {}),
-              ...(videoRefs.length
-                ? { referenceVideos: videoRefs.map((uri) => ({ type: 'video', uri })) }
-                : {}),
-              ...(audioRefs.length
-                ? { referenceAudio: audioRefs.map((uri) => ({ type: 'audio', uri })) }
-                : {}),
-            },
-          );
-          if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
-          return { upstreamId: body.id };
-        }
-        const ratio = RUNWAY_SEEDANCE25_RATIOS[res]?.[args.aspectRatio ?? '16:9'];
-        if (!ratio) throw preflightRejected('Unsupported Runway Seedance 2.5 aspect ratio.');
-        const body = await submitProviderJson(
-          request,
-          'Runway',
-          'https://api.dev.runwayml.com/v1/text_to_video',
-          auth(),
-          {
+          const body = await submitRunway('https://api.dev.runwayml.com/v1/video_to_video', {
             model: route.upstreamModelId,
-            duration: args.duration ?? 5,
-            ratio,
+            promptVideo: sourceVideoUrl(input),
+            mode: input.operation === 'video-edit' ? 'edit' : 'extend',
+            duration: input.operation === 'video-edit' ? 'auto' : (args.duration ?? 5),
             ...commonOptional,
             ...(imageRefs.length ? { references: imageRefs.map((uri) => ({ uri })) } : {}),
             ...(videoRefs.length
@@ -828,8 +759,25 @@ export function createRunwayAdapter(
             ...(audioRefs.length
               ? { referenceAudio: audioRefs.map((uri) => ({ type: 'audio', uri })) }
               : {}),
-          },
-        );
+          });
+          if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
+          return { upstreamId: body.id };
+        }
+        const ratio = RUNWAY_SEEDANCE25_RATIOS[res]?.[args.aspectRatio ?? '16:9'];
+        if (!ratio) throw preflightRejected('Unsupported Runway Seedance 2.5 aspect ratio.');
+        const body = await submitRunway('https://api.dev.runwayml.com/v1/text_to_video', {
+          model: route.upstreamModelId,
+          duration: args.duration ?? 5,
+          ratio,
+          ...commonOptional,
+          ...(imageRefs.length ? { references: imageRefs.map((uri) => ({ uri })) } : {}),
+          ...(videoRefs.length
+            ? { referenceVideos: videoRefs.map((uri) => ({ type: 'video', uri })) }
+            : {}),
+          ...(audioRefs.length
+            ? { referenceAudio: audioRefs.map((uri) => ({ type: 'audio', uri })) }
+            : {}),
+        });
         if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
         return { upstreamId: body.id };
       }
@@ -837,37 +785,28 @@ export function createRunwayAdapter(
         const res = (input.input.resolution ?? '').toLowerCase();
         const imageRefs = referenceUrls(input);
         const videoRefs = referenceUrls(input, 'video');
-        const body = await submitProviderJson(
-          request,
-          'Runway',
-          'https://api.dev.runwayml.com/v1/video_to_video',
-          auth(),
-          {
-            model: context.route.upstreamModelId,
-            videoUri: sourceVideoUrl(input),
-            promptText: input.input.prompt,
-            ...(context.route.upstreamModelId === 'kling_4'
-              ? {}
-              : { duration: input.input.duration }),
-            ratio:
-              !input.input.aspectRatio ||
-              input.input.aspectRatio === 'source' ||
-              input.input.aspectRatio === 'auto'
-                ? `auto_${res}`
-                : ratios[res]![input.input.aspectRatio],
-            ...(imageRefs.length ? { references: imageRefs.map((uri) => ({ uri })) } : {}),
-            ...(videoRefs.length ? { referenceVideos: videoRefs.map((uri) => ({ uri })) } : {}),
-          },
-        );
+        const body = await submitRunway('https://api.dev.runwayml.com/v1/video_to_video', {
+          model: context.route.upstreamModelId,
+          videoUri: sourceVideoUrl(input),
+          promptText: input.input.prompt,
+          ...(context.route.upstreamModelId === 'kling_4'
+            ? {}
+            : { duration: input.input.duration }),
+          ratio:
+            !input.input.aspectRatio ||
+            input.input.aspectRatio === 'source' ||
+            input.input.aspectRatio === 'auto'
+              ? `auto_${res}`
+              : ratios[res]![input.input.aspectRatio],
+          ...(imageRefs.length ? { references: imageRefs.map((uri) => ({ uri })) } : {}),
+          ...(videoRefs.length ? { referenceVideos: videoRefs.map((uri) => ({ uri })) } : {}),
+        });
         if (typeof body.id !== 'string' || !body.id) throw new SubmissionUnknown();
         return { upstreamId: body.id };
       }
       const image = input.operation === 'image-to-video';
-      const body = await submitProviderJson(
-        request,
-        'Runway',
+      const body = await submitRunway(
         `https://api.dev.runwayml.com/v1/${image ? 'image_to_video' : 'text_to_video'}`,
-        auth(),
         {
           model: context.route.upstreamModelId,
           promptText: input.input.prompt,
@@ -923,40 +862,53 @@ export function createRunwayAdapter(
         const rawFailureCode =
           typeof body.failureCode === 'string' ? body.failureCode.trim().toUpperCase() : '';
         const hasOutputs = hasNonEmptyOrMalformedArray(body.output);
-        // Only non-safety INPUT_PREPROCESSING.* failures reject before generation/credit deduction.
-        // Runway documents SAFETY.INPUT.* (and INPUT_PREPROCESSING.SAFETY.*) as non-refundable, so
-        // safety/policy, output moderation, and internal/unknown failures remain null for reconciliation.
+        // Runway's task response includes authoritative `cost: { credits: 0 }` on unbilled failures
+        // (including third-party moderation blocks such as `INPUT_PREPROCESSING.SAFETY.THIRD_PARTY`).
+        // Without explicit `cost.credits === 0`, only non-safety INPUT_PREPROCESSING.* failures prove
+        // pre-compute zero bill; absent/malformed/non-zero cost stays fail-closed (`null`).
+        const hasExplicitZeroCredits =
+          body.cost !== null &&
+          typeof body.cost === 'object' &&
+          !Array.isArray(body.cost) &&
+          typeof (body.cost as Record<string, unknown>).credits === 'number' &&
+          Number.isFinite((body.cost as Record<string, unknown>).credits) &&
+          (body.cost as Record<string, unknown>).credits === 0;
         const confirmedPreComputeZero =
           !hasOutputs &&
           classified.failureCategory !== 'unknown' &&
-          classified.failureCategory !== 'policy' &&
-          rawFailureCode.startsWith('INPUT_PREPROCESSING.') &&
-          !rawFailureCode.includes('SAFETY');
+          (hasExplicitZeroCredits ||
+            (classified.failureCategory !== 'policy' &&
+              rawFailureCode.startsWith('INPUT_PREPROCESSING.') &&
+              !rawFailureCode.includes('SAFETY')));
         return {
           status: 'failed',
           failureCategory: classified.failureCategory,
           structuredError: classified.structuredError,
           error: classified.error,
           billedCostMicros: confirmedPreComputeZero ? 0 : null,
-          ...(confirmedPreComputeZero ? { verifiedZeroBill: true } : {}),
+          ...(confirmedPreComputeZero ? { supplierCostMicros: 0, verifiedZeroBill: true } : {}),
         };
       }
       const isTts = RUNWAY_TTS_MODELS.has(context.route.upstreamModelId);
       const isImage = isRunwayImageModel(context.route.upstreamModelId);
       const expectedCount = isImage ? (context.input.input.count ?? 1) : 1;
+      if (body.status !== 'SUCCEEDED') {
+        throw new Error('Runway returned an unrecognized task status.');
+      }
       if (
-        body.status !== 'SUCCEEDED' ||
         !Array.isArray(body.output) ||
         body.output.length !== expectedCount ||
         body.output.some((u) => typeof u !== 'string' || !isPublicHttpsAssetUrl(u))
-      )
-        throw new Error(
-          isTts
-            ? 'Runway has not returned one supported audio asset.'
-            : isImage
-              ? 'Runway has not returned the requested image assets.'
-              : 'Runway has not returned one supported video asset.',
-        );
+      ) {
+        const structuredError = providerFailureError('technical', 'internal_error');
+        return {
+          status: 'failed',
+          failureCategory: 'technical',
+          structuredError,
+          error: structuredError.message,
+          billedCostMicros: null,
+        };
+      }
       // Task estimatedCost is an estimate, not an authoritative charge or refund.
       const isKling45Draft =
         context.route.upstreamModelId === RUNWAY_KLING45_MODEL &&

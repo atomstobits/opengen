@@ -386,9 +386,9 @@ export function normalizeJobError(value: unknown): JobError | null {
 /** Maps only a qualified adapter's explicit category; never inspect raw messages. */
 export function providerFailureError(
   category: 'technical' | 'policy' | 'invalid' | 'unknown' | undefined,
-  providerCode?: unknown,
-  field?: unknown,
-  alternativeRoute?: unknown,
+  providerCode?: string,
+  field?: string,
+  alternativeRoute?: JobAlternativeRoute,
 ): JobError {
   const code =
     category === 'technical'

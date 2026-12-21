@@ -638,17 +638,26 @@ function jobResult(
 }
 
 function formatStatusError(error: unknown): CallToolResult {
-  const failure = error as { code?: string; statusCode?: number; message?: string };
+  const failure = error as {
+    code?: string;
+    statusCode?: number;
+    message?: string;
+    quota?: unknown;
+  };
   if (failure.code === 'status_wait_aborted') throw error;
+  const status = failure.statusCode ?? 500;
   return {
     ...result({
       error: {
         code: failure.code ?? 'invalid_request',
         message:
-          (failure.statusCode ?? 500) >= 500 &&
+          status >= 500 &&
           !['database_not_configured', 'authentication_not_configured'].includes(failure.code ?? '')
             ? 'Service could not complete this request.'
             : (failure.message ?? 'Service could not complete this request.'),
+        ...(status < 500 && failure.quota && typeof failure.quota === 'object'
+          ? { quota: failure.quota }
+          : {}),
       },
     }),
     isError: true,
