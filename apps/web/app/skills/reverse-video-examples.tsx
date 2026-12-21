@@ -315,7 +315,7 @@ function ComparisonMasonryTile({
           className={styles.tileCoverBtn}
           tabIndex={isClone ? -1 : 0}
           aria-haspopup="dialog"
-          aria-label={`Inspect side-by-side comparison · ${example.title}`}
+          aria-label={`Inspect side-by-side comparison · ${platformTag ? `Original ${platformTag}` : 'Original'} · ${example.title}`}
           onClick={() => onOpenDetail(example)}
         >
           <div className={styles.tileSplitGrid} data-aspect={displayAspect}>

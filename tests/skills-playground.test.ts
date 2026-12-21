@@ -575,11 +575,14 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
     expect(html).toContain('data-aspect="9:16"');
     expect(html).toContain('data-platform="tiktok"');
     expect(html).toContain('>TikTok<');
+    expect(html).toContain(
+      'Inspect side-by-side comparison · Original TikTok · Neo-Tokyo Coffee Remix',
+    );
     expect(html).toContain('data-duration-seconds="10"');
     expect(html).not.toMatch(/<video[^>]*\bloop\b/);
 
     // Display aspect normalizes non-9:16 sources (1:1 or 16:9) strictly to 1:1,
-    // and direct-URL sources omit a synthetic platform suffix on the tile tag.
+    // and direct-URL sources omit any platform span or Source suffix while retaining Original.
     const squareHtml = renderToStaticMarkup(
       createElement(ReverseVideoExamples, {
         examples: [
@@ -595,7 +598,12 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
     expect(squareHtml).toContain('data-aspect="1:1"');
     expect(squareHtml).not.toContain('data-aspect="16:9"');
     expect(squareHtml).toContain('data-platform="direct"');
-    expect(squareHtml).not.toContain('Original · Source');
+    expect(squareHtml).toContain('>Original<');
+    expect(squareHtml).toContain(
+      'Inspect side-by-side comparison · Original · Baroque Perfume Replica',
+    );
+    expect(squareHtml).not.toContain('tileHalfPlatform');
+    expect(squareHtml).not.toContain('>Source<');
   });
 
   it('keeps both comparison videos synced across unequal durations when either replica or original finishes first', async () => {
