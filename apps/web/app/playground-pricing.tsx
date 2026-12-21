@@ -32,7 +32,11 @@ import {
 } from '@media-router/contracts';
 import { getGenerationDefinition } from '@media-router/contracts/generation';
 import { webEditionClient } from '@opengen/web-edition/client';
-import { applyWebPromotionDiscountMicros, type WebRoutePromotionTarget } from './edition-contract';
+import {
+  applyWebPromotionDiscountMicros,
+  type WebRoutePromotionPreview,
+  type WebRoutePromotionTarget,
+} from './edition-contract';
 import { formatUsdPrice } from './format-usd';
 import { DiscountBadge } from './discount-badge';
 import { percentOff } from './price-discount';
@@ -65,7 +69,79 @@ export interface PlaygroundCostSummary {
     price: number | null;
     hold: number | null;
     issue: string | null;
+    eligible?: boolean;
   }[];
+}
+
+export interface PlaygroundPricingOfferLike {
+  readonly routeId: string;
+  readonly list: number | null;
+  readonly price: number | null;
+  readonly hold: number | null | undefined;
+  readonly eligible: boolean;
+  readonly promotion: WebRoutePromotionPreview | null;
+}
+
+/**
+ * Selects the active Playground pricing offer. When Smart Routing is active under the default
+ * managed cost preference, prefer an eligible route whose active promotion yields a lower
+ * discounted cost than the undiscounted planner pick (mirroring backend promotion routing).
+ */
+export function selectPlaygroundOffer<T extends PlaygroundPricingOfferLike>({
+  offers,
+  pinnedRouteId,
+  plannerRouteId,
+  direct,
+  preference = 'cost',
+  reusePinned = false,
+}: {
+  offers: readonly T[];
+  pinnedRouteId?: string;
+  plannerRouteId?: string;
+  direct: boolean;
+  preference?: 'cost' | 'speed' | 'reliability';
+  reusePinned?: boolean;
+}): T | undefined {
+  if (pinnedRouteId) {
+    return offers.find((item) => item.routeId === pinnedRouteId);
+  }
+  const baseSelected = plannerRouteId
+    ? offers.find((item) => item.routeId === plannerRouteId)
+    : undefined;
+  if (!direct && preference === 'cost' && !reusePinned) {
+    let promotedBest: T | undefined;
+    for (const item of offers) {
+      if (
+        !item.eligible ||
+        item.price === null ||
+        item.promotion === null ||
+        item.promotion.discountBps <= 0
+      ) {
+        continue;
+      }
+      if (
+        !promotedBest ||
+        item.price < promotedBest.price! ||
+        (item.price === promotedBest.price && item.routeId.localeCompare(promotedBest.routeId) < 0)
+      ) {
+        promotedBest = item;
+      }
+    }
+    if (promotedBest) {
+      const basePrice =
+        baseSelected && baseSelected.eligible && baseSelected.price !== null
+          ? baseSelected.price
+          : Infinity;
+      if (
+        promotedBest.price! < basePrice ||
+        (promotedBest.price === basePrice &&
+          (!baseSelected || promotedBest.routeId.localeCompare(baseSelected.routeId) < 0))
+      ) {
+        return promotedBest;
+      }
+    }
+  }
+  return baseSelected;
 }
 
 export function computePlaygroundCostSummary({
@@ -204,6 +280,8 @@ export function computePlaygroundCostSummary({
           ? null
           : ((comparisonPlan ?? plan).candidateReservationMicros?.[candidate.routeId] ?? null),
       issue: candidate.issues?.[0]?.message ?? null,
+      eligible:
+        candidate.executable && candidate.reason === null && (candidate.issues?.length ?? 0) === 0,
     })),
     maxAlternativeMicros,
     highestProviderId,
@@ -1108,21 +1186,48 @@ export function PlaygroundPricing({
         promotion && item?.hold != null
           ? applyWebPromotionDiscountMicros(item.hold, promotion)
           : item?.hold;
-      return { route, identity, official, target, promotion, price, hold, issue: item?.issue };
+      const eligible = item ? (item.eligible ?? (!item.issue && list !== null)) : false;
+      return {
+        routeId: route.id,
+        route,
+        identity,
+        official,
+        target,
+        promotion,
+        list,
+        price,
+        hold,
+        eligible,
+        issue: item?.issue,
+      };
     })
-    .sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
-  const selected = offers.find((item) => item.route.id === resolvedTargetRoute?.id);
+    .sort(
+      (a, b) =>
+        (a.price ?? Infinity) - (b.price ?? Infinity) || a.route.id.localeCompare(b.route.id),
+    );
+  const selected = selectPlaygroundOffer({
+    offers,
+    pinnedRouteId: active?.id,
+    plannerRouteId: resolvedTargetRoute?.id,
+    direct,
+    preference: draft.routing?.preference ?? 'cost',
+    reusePinned: Boolean(draft.previousJobId || draft.input.draftJobId),
+  });
   const activePromotion = selected?.promotion ?? null;
   const activePromoTarget = selected?.target;
+  const selectedListMicros = selected?.list ?? costSummary.estimatedCostMicros;
   const discountedEstimatedCostMicros = selected?.price ?? null;
   // A fallback may need a larger hold and may not qualify for the primary promotion.
   // Keep the planner's full list-price reservation separate from per-route previews.
   const fallback = draft.routing?.fallback === true;
   const holdBeforePromotions = fallback && offers.some((offer) => offer.promotion);
   const draftHold =
-    fallback || !activePromotion || costSummary.reservationMicros == null
+    fallback || !activePromotion
       ? costSummary.reservationMicros
-      : applyWebPromotionDiscountMicros(costSummary.reservationMicros, activePromotion);
+      : (selected?.hold ??
+        (costSummary.reservationMicros != null
+          ? applyWebPromotionDiscountMicros(costSummary.reservationMicros, activePromotion)
+          : undefined));
   const highest = Math.max(0, ...offers.map((item) => (item.issue ? 0 : (item.price ?? 0))));
   function savingsBadge(item: (typeof offers)[number] | undefined) {
     if (!item || item.price === null || item.price <= 0 || item.issue) return null;
@@ -1186,6 +1291,20 @@ export function PlaygroundPricing({
           },
     [model.id, draft.operation, routes, metrics, pricingInput, catalog],
   );
+
+  const freeReadyState =
+    !error &&
+    !busy &&
+    !signInNotice &&
+    canGenerate &&
+    submissionLabel === 'Generate' &&
+    Boolean(activePromotion?.coversFullCost);
+  const effectiveReadiness = freeReadyState
+    ? 'Free generation ready — no credit deducted. Select Generate free to submit.'
+    : readiness;
+  const effectiveMobileStatus = freeReadyState
+    ? 'Free generation ready · No credit deducted'
+    : mobileStatus;
 
   const resolvedBillingHref =
     creditNotice?.billingHref === '/billing'
@@ -1277,7 +1396,13 @@ export function PlaygroundPricing({
               )}
               <div>
                 <dt>Credit hold at submission</dt>
-                <dd>{direct ? 'No OpenGen hold' : 'Reserved at submission'}</dd>
+                <dd>
+                  {direct
+                    ? 'No OpenGen hold'
+                    : activePromotion?.coversFullCost
+                      ? '$0.00 (free generation)'
+                      : 'Reserved at submission'}
+                </dd>
               </div>
               <div>
                 <dt>Actual settlement</dt>
@@ -1321,10 +1446,10 @@ export function PlaygroundPricing({
           </div>
         )}
         <p className={styles.desktopStatus} role="status" aria-atomic="true">
-          {error ? 'Review the request error above.' : readiness}
+          {error ? 'Review the request error above.' : effectiveReadiness}
         </p>
         <p className={styles.mobileStatus} role="status" aria-atomic="true">
-          {error ? 'Review the request error above.' : mobileStatus}
+          {error ? 'Review the request error above.' : effectiveMobileStatus}
         </p>
 
         <button
@@ -1354,9 +1479,7 @@ export function PlaygroundPricing({
                 <span>
                   {activePromotion &&
                     activePromotion.discountPercent > 0 &&
-                    costSummary.estimatedCostMicros != null && (
-                      <s>{usd(costSummary.estimatedCostMicros)}</s>
-                    )}
+                    selectedListMicros != null && <s>{usd(selectedListMicros)}</s>}
                   {savingsBadge(selected)}
                   <strong>
                     {activePromotion?.coversFullCost ? 'Free' : usd(discountedEstimatedCostMicros)}

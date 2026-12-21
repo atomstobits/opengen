@@ -480,6 +480,19 @@ body:has([data-signup='true']) .header-auth-signup {
 .header-menu-balance .header-balance-funded {
   color: var(--panel-stat);
 }
+.header-balance-promo {
+  border-color: color-mix(in srgb, var(--panel-stat) 34%, var(--line));
+  background: color-mix(in srgb, var(--panel-stat) 10%, var(--surface));
+}
+.header-balance-promo:hover {
+  border-color: color-mix(in srgb, var(--panel-stat) 58%, var(--line));
+  background: color-mix(in srgb, var(--panel-stat) 15%, var(--raised));
+}
+.header-balance-promo .header-balance-icon,
+.header-balance-promo .header-balance-amount,
+.header-menu-balance .header-balance-promo {
+  color: var(--panel-stat);
+}
 .header-balance-zero .header-balance-amount,
 .header-menu-balance .header-balance-zero {
   color: var(--warning);
