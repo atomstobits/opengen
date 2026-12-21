@@ -182,7 +182,7 @@ export * from './owned-assets.js';
 export * from './media-runner.js';
 export * from './media-tasks.js';
 import { createHttpMediaRunnerFromEnv, type MediaRunner } from './media-runner.js';
-import { MediaTaskService } from './media-tasks.js';
+import { MediaTaskService, readMediaTaskQuotaConfiguration } from './media-tasks.js';
 import {
   inspectAudioDurationSeconds,
   inspectInputImageDimensions,
@@ -592,6 +592,9 @@ export interface EngineOptions {
     requireFundedWorkspace?: boolean;
     maxActivePerWorkspace?: number;
     maxDailyPerWorkspace?: number;
+    dailyQuotaPerUsd?: number;
+    maxDailyCapPerWorkspace?: number;
+    spendWindowDays?: number;
   };
   /** Trusted transport injection for deterministic, unpaid provider fixtures. */
   providerFetch?: typeof fetch;
@@ -1226,6 +1229,7 @@ export class Engine {
     const mediaRunner =
       options.mediaRunner ??
       createHttpMediaRunnerFromEnv(this.providerEnv, { fetch: options.providerFetch });
+    const mediaQuotaEnv = readMediaTaskQuotaConfiguration(this.providerEnv);
     this.mediaTasks = new MediaTaskService({
       pool: this.pool,
       storage: this.storage,
@@ -1237,8 +1241,14 @@ export class Engine {
       mediaSigningSecret,
       requireFundedWorkspace:
         options.mediaTaskQuotas?.requireFundedWorkspace ?? Boolean(options.commercialHooks),
-      maxActivePerWorkspace: options.mediaTaskQuotas?.maxActivePerWorkspace,
-      maxDailyPerWorkspace: options.mediaTaskQuotas?.maxDailyPerWorkspace,
+      maxActivePerWorkspace:
+        options.mediaTaskQuotas?.maxActivePerWorkspace ?? mediaQuotaEnv.maxActivePerWorkspace,
+      maxDailyPerWorkspace:
+        options.mediaTaskQuotas?.maxDailyPerWorkspace ?? mediaQuotaEnv.maxDailyPerWorkspace,
+      dailyQuotaPerUsd: options.mediaTaskQuotas?.dailyQuotaPerUsd ?? mediaQuotaEnv.dailyQuotaPerUsd,
+      maxDailyCapPerWorkspace:
+        options.mediaTaskQuotas?.maxDailyCapPerWorkspace ?? mediaQuotaEnv.maxDailyCapPerWorkspace,
+      spendWindowDays: options.mediaTaskQuotas?.spendWindowDays ?? mediaQuotaEnv.spendWindowDays,
     });
     this.providerFetch = options.providerFetch;
     this.injectedAdapters = options.adapters !== undefined;

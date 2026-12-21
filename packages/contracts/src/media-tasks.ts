@@ -30,6 +30,32 @@ export const MAX_MEDIA_OVERLAYS = 64;
 export const MAX_COMPOSITION_HTML_BYTES = 256 * 1024;
 export const DEFAULT_MEDIA_TASK_MAX_ACTIVE = 2;
 export const DEFAULT_MEDIA_TASK_DAILY_QUOTA = 50;
+export const DEFAULT_MEDIA_TASK_DAILY_QUOTA_PER_USD = 50;
+export const DEFAULT_MEDIA_TASK_DAILY_QUOTA_MAX = 2_000;
+export const DEFAULT_MEDIA_TASK_SPEND_WINDOW_DAYS = 30;
+
+export interface SpendScaledDailyQuotaPolicy {
+  /** Base 24h allowance granted to an eligible workspace before spend scaling. */
+  baseDaily: number;
+  /** Additional 24h units granted per $1.00 (1,000,000 micros) of settled managed spend (0 disables scaling). */
+  extraDailyPerUsd: number;
+  /** Hard 24h ceiling per workspace (always clamped >= baseDaily). */
+  maxDailyCap: number;
+  /** Rolling lookback window in days for qualifying settled managed credit spend. */
+  spendWindowDays: number;
+}
+
+export interface QuotaExceededDetails {
+  used: number;
+  limit: number;
+  baseLimit: number;
+  spendBonus: number;
+  hardCap: number;
+  windowHours: 24;
+  spendWindowDays: number;
+  qualifyingSpendMicros: number;
+  resetAt?: string;
+}
 
 /** Workspace-owned media asset reference accepted by `/v1/media/*` endpoints and MCP media tools. */
 export type MediaAssetRef = { assetKey: string } | { jobId: string; outputIndex?: number };
@@ -136,8 +162,8 @@ export interface MediaTaskError {
 /**
  * Utility execution telemetry persisted on `mr_media_tasks`.
  * In v1, media tasks are included utility operations (`billingMode: "included-utility"`)
- * for funded workspaces under strict concurrency/duration/daily quotas, while recording
- * compute telemetry so future usage metering can be enabled without schema changes.
+ * for funded workspaces under concurrency, duration, and spend-scaled daily quotas, while
+ * recording compute telemetry so future usage metering can be enabled without schema changes.
  */
 export interface MediaTaskTelemetry {
   wallMs: number | null;

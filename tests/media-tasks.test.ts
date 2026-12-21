@@ -6,8 +6,11 @@ import {
   HttpMediaRunner,
   MediaRunnerError,
   assertSafeCompositionHtml,
+  computeRollingWindowReset,
+  computeSpendScaledDailyQuota,
   createEngine,
   createHttpMediaRunnerFromEnv,
+  readMediaTaskQuotaConfiguration,
   validateMediaRunnerOutput,
   type MediaRunner,
 } from '@media-router/engine';
@@ -1039,6 +1042,361 @@ describe('mr_media_tasks lifecycle, Option A quotas, REST routes, and MCP media 
       ).rows[0]!.count;
       expect(afterCount).toBe(beforeCount);
     } finally {
+      await engine.close();
+    }
+  }, 60_000);
+
+  it('computes spend-scaled daily quotas accurately and validates OPENGEN_MEDIA_* env configuration', () => {
+    const defaultPolicy = {
+      baseDaily: 50,
+      extraDailyPerUsd: 50,
+      maxDailyCap: 2_000,
+      spendWindowDays: 30,
+    };
+    expect(computeSpendScaledDailyQuota(0, defaultPolicy)).toEqual({
+      limit: 50,
+      baseLimit: 50,
+      spendBonus: 0,
+      hardCap: 2_000,
+      spendWindowDays: 30,
+      qualifyingSpendMicros: 0,
+    });
+    expect(computeSpendScaledDailyQuota(500_000, defaultPolicy)).toEqual({
+      limit: 75,
+      baseLimit: 50,
+      spendBonus: 25,
+      hardCap: 2_000,
+      spendWindowDays: 30,
+      qualifyingSpendMicros: 500_000,
+    });
+    expect(computeSpendScaledDailyQuota(10_000_000, defaultPolicy)).toEqual({
+      limit: 550,
+      baseLimit: 50,
+      spendBonus: 500,
+      hardCap: 2_000,
+      spendWindowDays: 30,
+      qualifyingSpendMicros: 10_000_000,
+    });
+    expect(computeSpendScaledDailyQuota(100_000_000, defaultPolicy)).toEqual({
+      limit: 2_000,
+      baseLimit: 50,
+      spendBonus: 1_950,
+      hardCap: 2_000,
+      spendWindowDays: 30,
+      qualifyingSpendMicros: 100_000_000,
+    });
+    expect(
+      computeSpendScaledDailyQuota(10_000_000, { ...defaultPolicy, extraDailyPerUsd: 0 }),
+    ).toMatchObject({ limit: 50, spendBonus: 0 });
+
+    const reset = computeRollingWindowReset(
+      new Date('2026-12-20T00:00:00.000Z'),
+      24 * 60 * 60 * 1000,
+      Date.parse('2026-12-20T23:59:00.000Z'),
+    );
+    expect(reset).toEqual({
+      resetAt: '2026-12-21T00:00:00.000Z',
+      retryAfterSeconds: 60,
+    });
+
+    expect(
+      readMediaTaskQuotaConfiguration({
+        OPENGEN_MEDIA_MAX_ACTIVE: '4',
+        OPENGEN_MEDIA_DAILY_QUOTA_BASE: '100',
+        OPENGEN_MEDIA_DAILY_QUOTA_PER_USD: '75',
+        OPENGEN_MEDIA_DAILY_QUOTA_MAX: '5000',
+        OPENGEN_MEDIA_SPEND_WINDOW_DAYS: '14',
+      }),
+    ).toEqual({
+      maxActivePerWorkspace: 4,
+      maxDailyPerWorkspace: 100,
+      dailyQuotaPerUsd: 75,
+      maxDailyCapPerWorkspace: 5000,
+      spendWindowDays: 14,
+    });
+    expect(() =>
+      readMediaTaskQuotaConfiguration({ OPENGEN_MEDIA_DAILY_QUOTA_BASE: 'abc' }),
+    ).toThrow(/OPENGEN_MEDIA_DAILY_QUOTA_BASE/);
+    expect(() =>
+      readMediaTaskQuotaConfiguration({
+        OPENGEN_MEDIA_DAILY_QUOTA_BASE: '100',
+        OPENGEN_MEDIA_DAILY_QUOTA_MAX: '50',
+      }),
+    ).toThrow(/OPENGEN_MEDIA_DAILY_QUOTA_MAX/);
+    expect(() => readMediaTaskQuotaConfiguration({ OPENGEN_MEDIA_DAILY_QUOTA_MAX: '10' })).toThrow(
+      /OPENGEN_MEDIA_DAILY_QUOTA_MAX/,
+    );
+  });
+
+  it('scales daily media utility quota with 30-day settled managed spend, emits Retry-After + error.quota, and excludes unstarted cancelled tasks', async () => {
+    const storage = privateStorageFixture();
+    const mp4Bytes = sampleMp4(1080, 1920, 4);
+    const runner: MediaRunner = {
+      async execute() {
+        return {
+          result: {
+            probe: { durationSeconds: 4, width: 1080, height: 1920, fps: 30, hasAudio: false },
+            shots: [
+              { index: 0, startSeconds: 0, endSeconds: 4, durationSeconds: 4, midSeconds: 2 },
+            ],
+            contactSheetAssetIndex: 0,
+          },
+          artifacts: [
+            {
+              kind: 'contact-sheet',
+              label: 'contact-sheet',
+              mediaType: 'image/png',
+              bytes: SAMPLE_PNG,
+            },
+          ],
+          telemetry: { wallMs: 30, outputSeconds: 4, mode: 'inspect' },
+        };
+      },
+    };
+
+    const engine = createEngine({
+      databaseUrl: 'postgres://pglite/test',
+      pool,
+      storage,
+      publicUrl: 'https://opengen.dev',
+      mediaSigningSecret: 'm'.repeat(40),
+      mediaRunner: runner,
+      mediaTaskQuotas: {
+        requireFundedWorkspace: true,
+        maxActivePerWorkspace: 10,
+        maxDailyPerWorkspace: 2,
+        dailyQuotaPerUsd: 2,
+        maxDailyCapPerWorkspace: 5,
+        spendWindowDays: 30,
+      },
+    });
+    const app = await buildApp({
+      engine,
+      publicUrl: 'https://opengen.dev',
+      apiToken: 'quota-token',
+      workspaceId: 'ws-spend-quota',
+      env: { NODE_ENV: 'test', OPENGEN_MEDIA_SIGNING_SECRET: 'm'.repeat(40) },
+    });
+
+    const insertSettledJob = async (
+      id: string,
+      ledgerId: string,
+      settledMicros: number,
+      jobAgeDays: number,
+      settledAgeDays = jobAgeDays,
+      billing: 'managed' | 'byok' = 'managed',
+    ) => {
+      await db.query(
+        `INSERT INTO mr_jobs (
+           id, workspace_id, idempotency_key, request_hash, input, route_snapshot,
+           deployment_snapshot, status, reserved_micros, settled_micros, created_at
+         ) VALUES (
+           $1, 'ws-spend-quota', $2, 'hash', $3::jsonb, '{}'::jsonb,
+           '{}'::jsonb, 'succeeded', $4, $4, now() - ($5::int * interval '1 day')
+         )`,
+        [id, `job-${id}`, JSON.stringify({ billing }), settledMicros, jobAgeDays],
+      );
+      await db.query(
+        `INSERT INTO mr_ledger (
+           id, workspace_id, job_id, kind, amount_micros, available_delta_micros,
+           reserved_delta_micros, created_at
+         ) VALUES (
+           $1, 'ws-spend-quota', $2, 'settle', $3, 0, -($3::bigint),
+           now() - ($4::int * interval '1 day')
+         )`,
+        [ledgerId, id, settledMicros, settledAgeDays],
+      );
+    };
+
+    try {
+      await engine.ensureWorkspace('ws-spend-quota', 10_000_000);
+      const settleIdx = await db.query<{ indexdef: string }>(
+        `SELECT indexdef FROM pg_indexes WHERE indexname = 'mr_ledger_workspace_settle_created_idx'`,
+      );
+      expect(settleIdx.rows[0]?.indexdef).toContain('mr_ledger');
+      expect(settleIdx.rows[0]?.indexdef).toContain('workspace_id');
+      expect(settleIdx.rows[0]?.indexdef).toContain("kind = 'settle'");
+      const source = await engine.ownedAssets!.registerDerivedAsset('ws-spend-quota', mp4Bytes, {
+        mediaType: 'video/mp4',
+      });
+
+      const submitInspect = (key: string) =>
+        app.inject({
+          method: 'POST',
+          url: '/v1/media/inspect',
+          headers: { authorization: 'Bearer quota-token', 'idempotency-key': key },
+          payload: { asset: { assetKey: source.assetKey } },
+        });
+
+      // Unstarted cancelled task does not consume daily quota.
+      await db.query(
+        `INSERT INTO mr_media_tasks (
+           id, workspace_id, idempotency_key, request_hash, kind, status, input, attempt_count
+         ) VALUES (
+           '00000000-0000-4000-8000-000000000901', 'ws-spend-quota', 'cancelled-unstarted',
+           'hash-cancel', 'inspect', 'cancelled', '{}'::jsonb, 0
+         )`,
+      );
+
+      // Base floor allows 2 tasks when settled spend is $0.
+      expect((await submitInspect('spend-q-1')).statusCode).toBe(202);
+      expect((await submitInspect('spend-q-2')).statusCode).toBe(202);
+
+      // Zero-settled promo/BYOK job and expired 31-day-old settlement do not increase quota.
+      await insertSettledJob(
+        '00000000-0000-4000-8000-000000000101',
+        '00000000-0000-4000-8000-000000000201',
+        0,
+        1,
+        1,
+        'byok',
+      );
+      await insertSettledJob(
+        '00000000-0000-4000-8000-000000000102',
+        '00000000-0000-4000-8000-000000000202',
+        10_000_000,
+        35,
+        31,
+        'managed',
+      );
+
+      const blockedAtBase = await submitInspect('spend-q-3');
+      expect(blockedAtBase.statusCode).toBe(429);
+      expect(Number(blockedAtBase.headers['retry-after'])).toBeGreaterThan(0);
+      expect(blockedAtBase.json().error).toMatchObject({
+        code: 'media_daily_quota_exceeded',
+        quota: {
+          used: 2,
+          limit: 2,
+          baseLimit: 2,
+          spendBonus: 0,
+          hardCap: 5,
+          windowHours: 24,
+          spendWindowDays: 30,
+          qualifyingSpendMicros: 0,
+        },
+      });
+      expect(typeof blockedAtBase.json().error.quota.resetAt).toBe('string');
+
+      // MCP forwards the same quota details on 429.
+      const mcpBlocked = await app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          authorization: 'Bearer quota-token',
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        payload: {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: {
+            name: 'inspect_video',
+            arguments: { asset: { assetKey: source.assetKey }, idempotencyKey: 'spend-q-mcp-3' },
+          },
+        },
+      });
+      expect(mcpBlocked.statusCode).toBe(200);
+      expect(mcpBlocked.json().result.isError).toBe(true);
+      expect(mcpBlocked.json().result.structuredContent.error).toMatchObject({
+        code: 'media_daily_quota_exceeded',
+        quota: { used: 2, limit: 2, spendBonus: 0 },
+      });
+
+      // Delayed settlement: job created 45 days ago but settled 5 days ago counts in the 30-day window (limit 2 -> 4).
+      await insertSettledJob(
+        '00000000-0000-4000-8000-000000000103',
+        '00000000-0000-4000-8000-000000000203',
+        1_000_000,
+        45,
+        5,
+        'managed',
+      );
+      expect((await submitInspect('spend-q-3')).statusCode).toBe(202);
+      expect((await submitInspect('spend-q-4')).statusCode).toBe(202);
+
+      const blockedAtScaled = await submitInspect('spend-q-5');
+      expect(blockedAtScaled.statusCode).toBe(429);
+      expect(blockedAtScaled.json().error).toMatchObject({
+        code: 'media_daily_quota_exceeded',
+        quota: {
+          used: 4,
+          limit: 4,
+          baseLimit: 2,
+          spendBonus: 2,
+          hardCap: 5,
+          qualifyingSpendMicros: 1_000_000,
+        },
+      });
+      expect(blockedAtScaled.json().error.message).toContain('+2/$1 up to 5');
+
+      // Shrinking spend-derived allowance: when the $1.00 settlement ages out and limit drops from 4 -> 2
+      // while 4 tasks remain in the 24h window, Retry-After / resetAt reflects the 3rd oldest task
+      // (enough tasks expiring to bring usage to 1 < 2), not just the 1st oldest task.
+      const nowMs = Date.now();
+      const staggeredAgesHours = [
+        ['spend-q-1', 20],
+        ['spend-q-2', 15],
+        ['spend-q-3', 10],
+        ['spend-q-4', 2],
+      ] as const;
+      for (const [key, hoursAgo] of staggeredAgesHours) {
+        await db.query(
+          `UPDATE mr_media_tasks SET created_at = $2 WHERE workspace_id = 'ws-spend-quota' AND idempotency_key = $1`,
+          [key, new Date(nowMs - hoursAgo * 3600 * 1000)],
+        );
+      }
+      await db.query(
+        `UPDATE mr_ledger SET created_at = now() - interval '31 days' WHERE id = '00000000-0000-4000-8000-000000000203'`,
+      );
+      const blockedAfterShrink = await submitInspect('spend-q-shrink');
+      expect(blockedAfterShrink.statusCode).toBe(429);
+      const shrinkBody = blockedAfterShrink.json().error;
+      expect(shrinkBody).toMatchObject({
+        code: 'media_daily_quota_exceeded',
+        quota: {
+          used: 4,
+          limit: 2,
+          baseLimit: 2,
+          spendBonus: 0,
+          hardCap: 5,
+          qualifyingSpendMicros: 0,
+        },
+      });
+      // 3rd oldest task (spend-q-3, 10h ago) expires in ~14h; oldest (spend-q-1, 20h ago) would only be ~4h.
+      const expectedShrinkResetMs = nowMs - 10 * 3600 * 1000 + 24 * 3600 * 1000;
+      expect(Math.abs(Date.parse(shrinkBody.quota.resetAt) - expectedShrinkResetMs)).toBeLessThan(
+        5_000,
+      );
+      expect(Number(blockedAfterShrink.headers['retry-after'])).toBeGreaterThan(13 * 3600);
+
+      // Additional $10.00 settled spend clamps cleanly at hardCap = 5.
+      await insertSettledJob(
+        '00000000-0000-4000-8000-000000000104',
+        '00000000-0000-4000-8000-000000000204',
+        10_000_000,
+        1,
+        1,
+        'managed',
+      );
+      expect((await submitInspect('spend-q-5')).statusCode).toBe(202);
+      const blockedAtHardCap = await submitInspect('spend-q-6');
+      expect(blockedAtHardCap.statusCode).toBe(429);
+      expect(blockedAtHardCap.json().error).toMatchObject({
+        code: 'media_daily_quota_exceeded',
+        quota: {
+          used: 5,
+          limit: 5,
+          baseLimit: 2,
+          spendBonus: 3,
+          hardCap: 5,
+          qualifyingSpendMicros: 10_000_000,
+        },
+      });
+      expect(blockedAtHardCap.json().error.message).not.toContain('scales by');
+    } finally {
+      await app.close();
       await engine.close();
     }
   }, 60_000);
