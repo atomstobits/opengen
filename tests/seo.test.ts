@@ -250,7 +250,7 @@ describe('public canonical identity', () => {
       'Connect MCP, CLI & API to AI Agents | OpenGen',
     );
     expect(String(pages.skillsMetadata.title)).toBe(
-      'MCP Skills Playground — Multi-Step AI Workflows | OpenGen',
+      'Video Remix with AI Agents | OpenGen MCP Skills',
     );
     expect(String(pages.playgroundMetadata.title)).toBe(
       'Image, Video & Audio Playground | OpenGen',
@@ -262,7 +262,15 @@ describe('public canonical identity', () => {
     });
     const notFoundHtml = renderToStaticMarkup(createElement(pages.NotFound));
     expect(notFoundHtml).toContain('<h1>Page not found</h1>');
-    for (const href of ['/', '/models', '/providers', '/docs']) {
+    for (const href of [
+      '/',
+      '/models',
+      '/providers',
+      '/docs',
+      '/skills',
+      '/skills/reverse-video',
+      '/playground',
+    ]) {
       expect(notFoundHtml).toContain(`href="${href}"`);
     }
 

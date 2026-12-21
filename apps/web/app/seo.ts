@@ -1,3 +1,5 @@
+import { publishedExamples } from './skills/published-examples';
+import { galleryPath, watchPath } from './skills/example-paths';
 import { createElement } from 'react';
 import type { Metadata } from 'next';
 import {
@@ -1030,7 +1032,7 @@ export function skillExampleVideoStructuredData(
     '@id': `${pageUrl}#example-${example.id}`,
     name,
     description,
-    url: `${pageUrl}#examples`,
+    url: canonicalUrl(watchPath(example.id)),
     contentUrl,
     thumbnailUrl,
     uploadDate,
@@ -1266,11 +1268,20 @@ export function sitemapEntries(): SitemapEntry[] {
   const latestSiteDate = latestIsoDate([latestCatalogDate, latestDocsDate, AGENT_EVIDENCE_DATE]);
   const curatedExamples = getCuratedExamplesSync();
   const skillExampleDateBySlug = new Map<string, string | undefined>();
+  const skillPages: SitemapEntry[] = [];
   const allSkillExampleDates: (string | undefined)[] = [];
   for (const slug of featureSkillSlugs) {
-    const skillExamples = webEdition.getSkillExamplesSync?.(slug) ?? [];
+    const skillExamples = publishedExamples(slug);
     const dates = skillExamples.map((example) => normalizeIsoDateOnly(example.publishedAt));
     allSkillExampleDates.push(...dates);
+    if (slug === 'reverse-video' && skillExamples.length) {
+      skillPages.push({ path: galleryPath, lastModified: latestIsoDate(dates) });
+      for (const ex of skillExamples)
+        skillPages.push({
+          path: watchPath(ex.id),
+          lastModified: normalizeIsoDateOnly(ex.publishedAt),
+        });
+    }
     skillExampleDateBySlug.set(slug, latestIsoDate([latestDocsDate, ...dates]) ?? latestSiteDate);
   }
   const skillsHubLastModified =
@@ -1339,6 +1350,7 @@ export function sitemapEntries(): SitemapEntry[] {
       path: '/skills',
       ...(skillsHubLastModified ? { lastModified: skillsHubLastModified } : {}),
     },
+    ...skillPages,
     ...featureSkillSlugs.map((slug) => {
       const lastModified = skillExampleDateBySlug.get(slug);
       return {

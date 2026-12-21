@@ -38,10 +38,12 @@ const inputs: Partial<Record<Operation, string>> = {
 };
 
 function ModelField({
+  ready,
   model,
   models,
   onChange,
 }: {
+  ready: boolean;
   model: GuideModel;
   models: GuideModel[];
   onChange: (m: GuideModel) => void;
@@ -53,7 +55,7 @@ function ModelField({
         model={model}
         options={models}
         onChange={onChange}
-        disabled={models.length === 1}
+        disabled={!ready || models.length === 1}
         describe={(item, selected, id) => {
           const start = item.sample && cheapest(item.sample);
           return (
@@ -84,10 +86,12 @@ function ModelField({
 }
 
 function SampleFields({
+  ready,
   quote,
   choose,
   edited,
 }: {
+  ready: boolean;
   edited: boolean;
   quote: Estimate;
   choose: (q: Estimate | undefined) => void;
@@ -101,7 +105,7 @@ function SampleFields({
           <span className={css.select}>
             <select
               value={model.presets.indexOf(preset)}
-              disabled={model.presets.length === 1}
+              disabled={!ready || model.presets.length === 1}
               onChange={(e) => {
                 const next = model.presets[Number(e.target.value)]!;
                 const idx = next.quotes.findIndex(
@@ -127,7 +131,7 @@ function SampleFields({
           <select
             aria-label="Provider"
             value={rate.id}
-            disabled={preset.quotes.length === 1}
+            disabled={!ready || preset.quotes.length === 1}
             onChange={(e) =>
               choose(
                 quoteAt(
@@ -171,12 +175,16 @@ function GuideForm({
   models,
   session,
 }: PickerProps & { session: ReturnType<typeof useHeaderSession>['session'] }) {
+  // A native select can accept a change before React has attached its handlers.
+  // Enable editing only after the model from the URL and the event handlers are ready.
+  const [ready, setReady] = useState(false);
   const [id, setId] = useState<string>();
   const [chosen, setChosen] = useState<Estimate>();
   useEffect(() => {
     const restore = () =>
       setId(new URLSearchParams(window.location.search).get('model') ?? undefined);
     restore();
+    setReady(true);
     window.addEventListener('popstate', restore);
     return () => window.removeEventListener('popstate', restore);
   }, []);
@@ -236,9 +244,9 @@ function GuideForm({
         data-sample={!!quote}
         data-custom-length={draft.edited && !!quote?.preset.characters}
       >
-        <ModelField model={model} models={models} onChange={choose} />
+        <ModelField ready={ready} model={model} models={models} onChange={choose} />
         {quote ? (
-          <SampleFields quote={quote} choose={setChosen} edited={draft.edited} />
+          <SampleFields ready={ready} quote={quote} choose={setChosen} edited={draft.edited} />
         ) : (
           <p>
             {inputs[operation] ?? 'Check required inputs before generating.'} Pricing depends on
@@ -263,6 +271,7 @@ function GuideForm({
             className="og-private-content ph-no-capture"
             data-og-private="true"
             id={promptId}
+            disabled={!ready}
             aria-invalid={!!draft.error && !draft.catalogCost}
             aria-describedby={promptId + '-status'}
             rows={speech ? 4 : 2}

@@ -1,7 +1,8 @@
-import { webEdition } from '@opengen/web-edition';
+import { publishedExamples } from './published-examples';
+import { preconnect } from 'react-dom';
 import { JsonLd, canonicalUrl, pageMetadata, siteOrigin, skillsHubStructuredData } from '../seo';
 import { SKILLS_HUB_FAQS, SKILLS_HUB_SEO, listPublishedMcpSkills } from './skill-catalog-ui';
-import { SkillsPlayground } from './skills-playground';
+import { SkillsHome } from './skills-home';
 
 export const metadata = pageMetadata({
   title: SKILLS_HUB_SEO.title,
@@ -11,18 +12,20 @@ export const metadata = pageMetadata({
     url: canonicalUrl('/skills/reverse-video/opengraph-image'),
     width: 1200,
     height: 630,
-    alt: 'OpenGen MCP Skills Playground — zero-local-install multi-step AI workflows',
+    alt: 'Reverse Video with OpenGen MCP Skills',
   },
 });
 
 export default function SkillsPlaygroundPage() {
   const skills = listPublishedMcpSkills();
-  const examples = skills.flatMap((skill) => webEdition.getSkillExamplesSync?.(skill.slug) ?? []);
+  const examples = publishedExamples();
+  if (examples.length)
+    preconnect(new URL(examples[0]!.media.originalPosterUrl, siteOrigin()).origin);
   return (
     <>
       <JsonLd
         data={skillsHubStructuredData({
-          name: 'OpenGen MCP Skills Playground',
+          name: 'OpenGen MCP Skills — Reverse Video',
           description: SKILLS_HUB_SEO.description,
           reviewedAt: SKILLS_HUB_SEO.reviewedAt,
           skills,
@@ -30,12 +33,7 @@ export default function SkillsPlaygroundPage() {
           examples,
         })}
       />
-      <SkillsPlayground
-        mode="hub"
-        initialSkillSlug="reverse-video"
-        initialOrigin={siteOrigin()}
-        examples={examples}
-      />
+      <SkillsHome examples={examples} origin={siteOrigin()} />
     </>
   );
 }

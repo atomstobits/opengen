@@ -1,0 +1,36 @@
+.layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  pointer-events: none;
+}
+.layer video {
+  min-width: 0;
+  flex: 1 1 0;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+}
+.layer video[data-playing] {
+  opacity: 1;
+}
+
+.control {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 8px;
+  color: var(--subtle);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  cursor: pointer;
+}
+.control:hover,
+.control:focus-visible {
+  background: var(--raised);
+  color: var(--panel-stat);
+  border-color: var(--control-line);
+}

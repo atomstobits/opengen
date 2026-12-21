@@ -48,13 +48,33 @@ export interface McpSkillCatalogCard {
 }
 
 export const SKILLS_HUB_SEO = {
-  title: 'MCP Skills Playground — Multi-Step AI Workflows | OpenGen',
+  title: 'Video Remix with AI Agents | OpenGen MCP Skills',
   description:
-    'MCP-only playground for multi-step OpenGen agent skills like Reverse Video. Configure briefs, inspect MCP payloads, quote batch costs, and run zero-install.',
-  reviewedAt: '2026-12-19',
+    'Remix a reference video with Claude, ChatGPT or Codex. Compare originals and remixes, build a free brief and approve the price before generation.',
+  reviewedAt: '2026-12-21',
 } as const;
 
 export const SKILLS_HUB_FAQS: readonly SkillFaqItem[] = [
+  {
+    question: 'What are OpenGen Skills?',
+    answer:
+      'OpenGen Skills are reusable instructions for AI agents. They use Model Context Protocol (MCP) to combine multiple tools in one workflow. Reverse Video takes a reference clip through shot planning, cost approval, generation and final assembly.',
+  },
+  {
+    question: 'What does Reverse Video do?',
+    answer:
+      'Reverse Video breaks a reference clip into shots so your AI agent can recreate its timing and camera work or apply a new visual style. It produces an MP4 after you approve the plan and generation cost.',
+  },
+  {
+    question: 'Can I try Reverse Video for free?',
+    answer:
+      'You can watch examples, build a brief, copy the prompt and check sample prices without an account. Running the workflow requires a connected OpenGen workspace with credit. Free image generations do not cover a complete video.',
+  },
+  {
+    question: 'What can I use as a reference?',
+    answer:
+      'Use a clip you own or have permission to adapt. Share a public HTTPS video link, attach a clip in a supported chat, or give a local file path to a coding agent. Your agent handles the upload. This page does not fetch or upload your clip.',
+  },
   {
     question: 'How is the MCP Skills Playground different from the Model Playground?',
     answer:
@@ -260,11 +280,19 @@ export function resolveCanvasDimensions(aspect: ReverseVideoAspect): {
     case '9:16':
       return { width: 1080, height: 1920, label: '1080×1920 (9:16 vertical)' };
     case '16:9':
-      return { width: 1920, height: 1080, label: '1920×1080 (16:9 widescreen)' };
+      return {
+        width: 1920,
+        height: 1080,
+        label: '1920×1080 (16:9 widescreen)',
+      };
     case '1:1':
       return { width: 1080, height: 1080, label: '1080×1080 (1:1 square)' };
     default:
-      return { width: 1080, height: 1920, label: 'Match inspected source canvas' };
+      return {
+        width: 1080,
+        height: 1920,
+        label: 'Match inspected source canvas',
+      };
   }
 }
 
@@ -417,7 +445,10 @@ export function buildReverseVideoPipelineSteps(
           {
             modelId: 'openai/gpt-image-2',
             operation: 'text-to-image',
-            input: { prompt: 'Clean anchor plate without burned-in text', quality: 'medium' },
+            input: {
+              prompt: 'Clean anchor plate without burned-in text',
+              quality: 'medium',
+            },
           },
           {
             modelId: 'bytedance/seedance-2.5',
@@ -512,7 +543,9 @@ export function buildReverseVideoPipelineSteps(
         'Measures duration delta and aligned SSIM/PSNR metrics between the reference and rendered MP4, plus a private side-by-side comparison contact sheet.',
       payload: {
         referenceAsset: { assetKey: 'inputs/<workspaceId>/<source-uuid>.mp4' },
-        candidateAsset: { assetKey: 'inputs/<workspaceId>/<rendered-uuid>.mp4' },
+        candidateAsset: {
+          assetKey: 'inputs/<workspaceId>/<rendered-uuid>.mp4',
+        },
         maxFrames: 6,
         idempotencyKey: 'rv-diff-001',
         waitMs: 20000,

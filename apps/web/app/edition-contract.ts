@@ -174,12 +174,21 @@ export interface SkillShowcaseExample {
   readonly source: {
     readonly platform: 'tiktok' | 'youtube' | 'instagram' | 'x' | 'linkedin' | 'direct';
     readonly postUrl: string;
+    /** Dated count for the attributed original, never for the OpenGen output. */
+    readonly metric?: {
+      readonly kind: 'views' | 'impressions';
+      readonly count: number;
+      readonly observedOn: string;
+      readonly via: string;
+    };
     readonly authorHandle: string;
     readonly caption: string;
     readonly aspectRatio: '9:16' | '16:9' | '1:1';
     readonly durationSeconds: number;
   };
   readonly media: {
+    /** Optional silent, synchronized side-by-side clip for inline autoplay only. */
+    readonly comparisonPreviewUrl?: string;
     readonly originalVideoUrl: string;
     readonly originalPosterUrl: string;
     readonly replicaVideoUrl: string;
@@ -192,7 +201,7 @@ export interface SkillShowcaseExample {
     readonly models: readonly string[];
     readonly renderMode: 'timeline' | 'composition';
     readonly shotCount: number;
-    readonly estimatedCostUsd: number;
+    readonly estimatedCostUsd?: number;
     readonly actualCostUsd?: number;
     readonly wallTimeLabel?: string;
   };
