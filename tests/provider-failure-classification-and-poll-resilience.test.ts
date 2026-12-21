@@ -8,6 +8,7 @@ import {
   type GenerateInput,
   type GenerationArguments,
 } from '@media-router/contracts';
+import { getGenerationDefinition } from '@media-router/contracts/generation';
 import {
   createEngine,
   loadCoreMigrations,
@@ -30,6 +31,7 @@ import {
 import {
   classifyHttpRejection,
   classifyProviderErrorBody,
+  preflightRejected,
   readBoundedErrorBody,
 } from '../packages/engine/src/failure-classification.js';
 import {
@@ -2075,6 +2077,432 @@ describe('Cross-provider failure classification & poll resilience', () => {
       ).rows[0]!;
       expect(afterStale410.status).toBe('running');
       expect(afterStale410.lease_until).not.toBeNull();
+    } finally {
+      await engine.close();
+      await pg.close();
+    }
+  }, 30_000);
+});
+
+describe('Seedance 2.x input image aspect-ratio validation and failure classification', () => {
+  function buildMinimalPng(width: number, height: number): Buffer {
+    const chunk = (type: string, data: Buffer) => {
+      const out = Buffer.alloc(12 + data.length);
+      out.writeUInt32BE(data.length, 0);
+      out.write(type, 4, 4, 'ascii');
+      data.copy(out, 8);
+      return out;
+    };
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(width, 0);
+    ihdr.writeUInt32BE(height, 4);
+    ihdr[8] = 8;
+    ihdr[9] = 2;
+    return Buffer.concat([
+      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+      chunk('IHDR', ihdr),
+      chunk('IDAT', Buffer.from([0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01])),
+      chunk('IEND', Buffer.alloc(0)),
+    ]);
+  }
+
+  it('classifies input-image aspect-ratio rejections as media_dimensions_out_of_range rather than unsupported_aspect_ratio', async () => {
+    const inputImageCases = [
+      {
+        name: 'Pika/Seedance wrapped download + expected aspect ratio range',
+        body: {
+          error: {
+            code: 'InvalidParameter',
+            message: `Error while downloading image, error: expected the aspect ratio to be between 0.40 and 2.50, but received image with aspect ratio: 3.00 instead. ${SECRET_SENTINEL}`,
+          },
+        },
+        expectedField: undefined,
+      },
+      {
+        name: 'BytePlus image aspect ratio range phrasing',
+        body: {
+          error: {
+            code: 'InvalidParameter',
+            message: `The reference image aspect ratio must be between 0.4 and 2.5. ${SECRET_SENTINEL}`,
+          },
+        },
+        expectedField: undefined,
+      },
+      {
+        name: 'BytePlus nested content.image_url param with generic ratio message',
+        body: {
+          error: {
+            code: 'InvalidParameter',
+            param: 'content[1].image_url',
+            message: `unsupported aspect ratio ${SECRET_SENTINEL}`,
+          },
+        },
+        expectedField: 'input.firstFrame',
+      },
+      {
+        name: 'Provider sending param=ratio on input-image aspect-ratio rejection strips input.aspectRatio',
+        body: {
+          error: {
+            code: 'InvalidParameter',
+            param: 'ratio',
+            message: `Input image aspect ratio must be in [0.4, 2.5]. ${SECRET_SENTINEL}`,
+          },
+        },
+        expectedField: undefined,
+      },
+      {
+        name: 'Image short side out of range',
+        body: {
+          error: {
+            code: 'InvalidParameter',
+            param: 'image_urls[0]',
+            message: `Image short side must be between 300 and 6000. ${SECRET_SENTINEL}`,
+          },
+        },
+        expectedField: 'input.references',
+      },
+    ] as const;
+
+    for (const tc of inputImageCases) {
+      const classified = classifyProviderErrorBody(tc.body, {
+        httpStatus: 400,
+        provider: 'byteplus',
+      });
+      expect(classified.failureCategory, tc.name).toBe('invalid');
+      expect(classified.providerCode, tc.name).toBe('media_dimensions_out_of_range');
+      expect(classified.field, tc.name).toBe(tc.expectedField);
+      expect(classified.structuredError.field, tc.name).not.toBe('input.aspectRatio');
+      expect(classified.error, tc.name).toContain('input.aspectRatio');
+      assertNoLeak(classified);
+    }
+
+    // Pika poll failure with the exact Seedance 2.5 Flash wrapped error body
+    const pikaCtx = {
+      ...routeContext('pika', 'bytedance/seedance-2.5-flash/reference-to-video', {
+        operation: 'reference-to-video',
+        input: {
+          resolution: '480p',
+          duration: 30,
+          aspectRatio: '16:9',
+          references: [{ type: 'image', asset: { url: 'https://assets.example.com/banner.png' } }],
+        },
+      }),
+      upstreamId: 'media_seedance_bad_img',
+    };
+    const pikaPoll = await createPikaAdapter({
+      env: { PIKA_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({
+          id: 'media_seedance_bad_img',
+          status: 'failed',
+          error: `Error while downloading image, error: expected the aspect ratio to be between 0.40 and 2.50, but received image with aspect ratio: 3.00 instead. ${SECRET_SENTINEL}`,
+          billing: { state: 'released', charge_micro_usd: 0 },
+        }),
+    }).poll(pikaCtx);
+    expect(pikaPoll).toMatchObject({
+      status: 'failed',
+      failureCategory: 'invalid',
+      billedCostMicros: 0,
+      verifiedZeroBill: true,
+      structuredError: {
+        code: 'provider_invalid_input',
+        providerCode: 'media_dimensions_out_of_range',
+      },
+    });
+    expect(pikaPoll.structuredError?.field).not.toBe('input.aspectRatio');
+    assertNoLeak(pikaPoll);
+
+    // BytePlus HTTP 400 submit rejection with image aspect-ratio range error
+    const bpCtx = routeContext('byteplus', 'dreamina-seedance-2-5-flash-261115', {
+      operation: 'reference-to-video',
+      input: {
+        resolution: '480p',
+        duration: 30,
+        aspectRatio: 'auto',
+        references: [{ type: 'image', asset: { url: 'https://assets.example.com/banner.png' } }],
+      },
+    });
+    const bpErr = await createBytePlusVideoAdapter({
+      env: { BYTEPLUS_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse(
+          {
+            error: {
+              code: 'InvalidParameter',
+              message: `expected the aspect ratio to be between 0.40 and 2.50, but received image with aspect ratio: 3.00 instead. ${SECRET_SENTINEL}`,
+            },
+          },
+          400,
+        ),
+    })
+      .submit(bpCtx)
+      .catch((e) => e);
+    expect(bpErr).toBeInstanceOf(SubmissionRejected);
+    expect(bpErr).toMatchObject({
+      failureCategory: 'invalid',
+      providerCode: 'media_dimensions_out_of_range',
+      verifiedZeroBill: true,
+    });
+    expect(bpErr.field).toBeUndefined();
+    assertNoLeak(bpErr);
+
+    // Control cases: genuine output aspect_ratio and genuine download failure keep their exact classifications.
+    const outputAspect = classifyProviderErrorBody(
+      {
+        error: {
+          code: 'InvalidParameter',
+          param: 'ratio',
+          message: 'Unsupported aspect_ratio value 5:4',
+        },
+      },
+      { httpStatus: 400, provider: 'byteplus' },
+    );
+    expect(outputAspect).toMatchObject({
+      failureCategory: 'invalid',
+      providerCode: 'unsupported_aspect_ratio',
+      field: 'input.aspectRatio',
+    });
+
+    const outputVideoAspect = classifyProviderErrorBody(
+      { error: { code: 'InvalidParameter', message: 'Unsupported video aspect ratio 5:4' } },
+      { httpStatus: 400 },
+    );
+    expect(outputVideoAspect).toMatchObject({
+      failureCategory: 'invalid',
+      providerCode: 'unsupported_aspect_ratio',
+      field: 'input.aspectRatio',
+    });
+
+    const downloadFailure = classifyProviderErrorBody(
+      {
+        error: {
+          code: 'InvalidParameter',
+          message: 'Failed to download image from upstream URL (404)',
+        },
+      },
+      { httpStatus: 400, provider: 'byteplus' },
+    );
+    expect(downloadFailure).toMatchObject({
+      failureCategory: 'invalid',
+      providerCode: 'media_download_failed',
+    });
+
+    const preflightImageRatio = preflightRejected(
+      'Input reference image aspect ratio must be between 0.40 and 2.50.',
+    );
+    expect(preflightImageRatio).toMatchObject({
+      failureCategory: 'invalid',
+      providerCode: 'media_dimensions_out_of_range',
+      field: 'input.references',
+    });
+
+    expect(preflightRejected('Unsupported Black Forest Labs image aspect ratio.')).toMatchObject({
+      providerCode: 'unsupported_aspect_ratio',
+      field: 'input.aspectRatio',
+    });
+    expect(preflightRejected('Unsupported xAI video aspect ratio.')).toMatchObject({
+      providerCode: 'unsupported_aspect_ratio',
+      field: 'input.aspectRatio',
+    });
+    expect(
+      preflightRejected('Unsupported Black Forest Labs custom image dimensions.'),
+    ).toMatchObject({
+      providerCode: 'media_dimensions_out_of_range',
+      field: 'input.size',
+    });
+    expect(
+      preflightRejected(
+        'MiniMax H3 Image requires an explicit X:Y aspect ratio when prompt enhancement is disabled without custom pixel dimensions.',
+      ),
+    ).toMatchObject({
+      providerCode: 'unsupported_aspect_ratio',
+      field: 'input.aspectRatio',
+    });
+    expect(preflightRejected('Source aspect ratio requires input media.')).toMatchObject({
+      providerCode: 'unsupported_aspect_ratio',
+      field: 'input.aspectRatio',
+    });
+    expect(
+      preflightRejected(
+        'xAI image-to-video inherits the reference aspect ratio; omit aspectRatio rather than silently ignoring it.',
+      ),
+    ).toMatchObject({
+      providerCode: 'unsupported_aspect_ratio',
+      field: 'input.aspectRatio',
+    });
+  });
+
+  it('rejects out-of-range Seedance 2.x input image aspect ratios at admission with zero hold and documents limits in notices', async () => {
+    const def = getGenerationDefinition('bytedance/seedance-2.5-flash', 'reference-to-video');
+    expect(def?.notices.join(' ')).toMatch(/0\.4.*2\.5/);
+
+    const pg = new PGlite();
+    const pool = createSerializedPglitePool(pg);
+    let submitCalls = 0;
+    const bpAdapter = createBytePlusVideoAdapter({
+      env: { BYTEPLUS_API_KEY: 'fixture' },
+      fetch: async () => {
+        submitCalls += 1;
+        return jsonResponse({ id: `cgt-${submitCalls}` });
+      },
+    });
+    const engine = createEngine({
+      pool,
+      storage: privateStorageFixture(),
+      adapters: [bpAdapter],
+      catalog,
+      pollIntervalMs: 0,
+    });
+    try {
+      await engine.initialize();
+      const ws = `ws_seedance_img_ratio_${randomUUID()}`;
+      await engine.ensureWorkspace(ws, 20_000_000);
+
+      const upload = (w: number, h: number) =>
+        engine.ownedAssets!.uploadDirect(ws, buildMinimalPng(w, h), { mediaType: 'image/png' });
+
+      const wideBanner = await upload(1280, 427); // 2.998:1 (> 2.50) — exact production failure
+      const tallStrip = await upload(427, 1280); // 0.334:1 (< 0.40)
+      const justBelowMin = await upload(399, 1000); // 0.399:1 (< 0.40)
+      const justAboveMax = await upload(2501, 1000); // 2.501:1 (> 2.50)
+      const exactMin = await upload(400, 1000); // 0.400:1 (valid)
+      const exactMax = await upload(2500, 1000); // 2.500:1 (valid)
+      const standard16x9 = await upload(1280, 720); // 1.778:1 (valid — exact production success)
+
+      // 1. 1280x427 reference-to-video rejected before reserving balance or calling BytePlus
+      const wideErr = await engine
+        .submit({
+          workspaceId: ws,
+          idempotencyKey: `wide-${randomUUID()}`,
+          input: {
+            modelId: 'bytedance/seedance-2.5-flash',
+            operation: 'reference-to-video',
+            billing: 'managed',
+            input: {
+              prompt: 'Animate scene from reference banner',
+              resolution: '480p',
+              duration: 5,
+              aspectRatio: '16:9',
+              references: [{ type: 'image', asset: { assetKey: wideBanner.assetKey } }],
+            },
+          },
+        })
+        .catch((e) => e);
+      expect(wideErr).toMatchObject({
+        code: 'input_image_aspect_ratio_out_of_range',
+        statusCode: 422,
+      });
+      expect(wideErr.message).toContain('input.references[0].asset');
+      expect(wideErr.message).toContain('1280x427');
+      expect(wideErr.message).toContain('3.00:1');
+      expect(wideErr.message).toContain('0.40–2.50');
+      expect(wideErr.message).toContain('not input.aspectRatio');
+
+      // 2. 427x1280 image-to-video firstFrame rejected at admission
+      const tallErr = await engine
+        .submit({
+          workspaceId: ws,
+          idempotencyKey: `tall-${randomUUID()}`,
+          input: {
+            modelId: 'bytedance/seedance-2.5-flash',
+            operation: 'image-to-video',
+            billing: 'managed',
+            input: {
+              prompt: 'Animate tall portrait frame',
+              resolution: '480p',
+              duration: 5,
+              aspectRatio: 'source',
+              firstFrame: { assetKey: tallStrip.assetKey },
+            },
+          },
+        })
+        .catch((e) => e);
+      expect(tallErr).toMatchObject({
+        code: 'input_image_aspect_ratio_out_of_range',
+        statusCode: 422,
+      });
+      expect(tallErr.message).toContain('input.firstFrame');
+      expect(tallErr.message).toContain('427x1280');
+
+      // 3. Tight boundary precision (0.399 and 2.501 rejected without misleading 2-decimal rounding)
+      const belowErr = await engine
+        .submit({
+          workspaceId: ws,
+          idempotencyKey: `below-${randomUUID()}`,
+          input: {
+            modelId: 'bytedance/seedance-2.5-flash',
+            operation: 'reference-to-video',
+            billing: 'managed',
+            input: {
+              prompt: 'Tight lower bound check',
+              resolution: '480p',
+              duration: 5,
+              aspectRatio: 'auto',
+              references: [{ type: 'image', asset: { assetKey: justBelowMin.assetKey } }],
+            },
+          },
+        })
+        .catch((e) => e);
+      expect(belowErr).toMatchObject({
+        code: 'input_image_aspect_ratio_out_of_range',
+        statusCode: 422,
+      });
+      expect(belowErr.message).toContain('0.399:1');
+
+      const aboveErr = await engine
+        .submit({
+          workspaceId: ws,
+          idempotencyKey: `above-${randomUUID()}`,
+          input: {
+            modelId: 'bytedance/seedance-2.5-flash',
+            operation: 'reference-to-video',
+            billing: 'managed',
+            input: {
+              prompt: 'Tight upper bound check',
+              resolution: '480p',
+              duration: 5,
+              aspectRatio: 'auto',
+              references: [{ type: 'image', asset: { assetKey: justAboveMax.assetKey } }],
+            },
+          },
+        })
+        .catch((e) => e);
+      expect(aboveErr).toMatchObject({
+        code: 'input_image_aspect_ratio_out_of_range',
+        statusCode: 422,
+      });
+      expect(aboveErr.message).toContain('2.501:1');
+
+      // Confirm zero balance hold and zero jobs created across all 4 rejected submissions
+      const balAfterRejects = await engine.getBalance(ws);
+      expect(balAfterRejects.reservedMicros).toBe(0);
+      expect(balAfterRejects.availableMicros).toBe(20_000_000);
+      expect(submitCalls).toBe(0);
+
+      // 4. Exact boundaries (0.40, 2.50) and 1280x720 (16:9) are admitted cleanly
+      for (const [label, uploaded] of [
+        ['min-bound', exactMin],
+        ['max-bound', exactMax],
+        ['16x9', standard16x9],
+      ] as const) {
+        const job = await engine.submit({
+          workspaceId: ws,
+          idempotencyKey: `${label}-${randomUUID()}`,
+          input: {
+            modelId: 'bytedance/seedance-2.5-flash',
+            operation: 'reference-to-video',
+            billing: 'managed',
+            input: {
+              prompt: `Valid image ${label}`,
+              resolution: '480p',
+              duration: 5,
+              aspectRatio: '16:9',
+              references: [{ type: 'image', asset: { assetKey: uploaded.assetKey } }],
+            },
+          },
+        });
+        expect(job.status, label).toBe('queued');
+      }
     } finally {
       await engine.close();
       await pg.close();

@@ -4156,6 +4156,39 @@ export class Engine {
         );
       }
     }
+    // Seedance 2.x models across all upstream providers (BytePlus ModelArk, Pika, fal, Runway,
+    // Atlas Cloud) reject input images whose width/height ratio falls outside [0.40, 2.50]
+    // (2:5 to 5:2). Reject early at admission with zero balance hold and a clear media-resize hint.
+    if (prepared.modelId.startsWith('bytedance/seedance-2.') && imageEntries.length > 0) {
+      const invalidImage = imageEntries.find(
+        (entry) =>
+          typeof entry.width === 'number' &&
+          Number.isFinite(entry.width) &&
+          entry.width > 0 &&
+          typeof entry.height === 'number' &&
+          Number.isFinite(entry.height) &&
+          entry.height > 0 &&
+          (entry.width * 5 < entry.height * 2 || entry.width * 2 > entry.height * 5),
+      );
+      if (
+        invalidImage &&
+        typeof invalidImage.width === 'number' &&
+        typeof invalidImage.height === 'number'
+      ) {
+        const rawRatio = invalidImage.width / invalidImage.height;
+        const ratioLabel =
+          rawRatio < 0.01 ||
+          (rawRatio >= 0.395 && rawRatio < 0.4) ||
+          (rawRatio > 2.5 && rawRatio <= 2.505)
+            ? rawRatio.toFixed(3)
+            : rawRatio.toFixed(2);
+        throw new EngineError(
+          'input_image_aspect_ratio_out_of_range',
+          `Input image at input.${invalidImage.path} is ${invalidImage.width}x${invalidImage.height} (aspect ratio ${ratioLabel}:1), which is outside ${prepared.modelId}'s supported input image aspect ratio range of 0.40–2.50 (2:5 to 5:2). Crop or pad the input image (not input.aspectRatio) before retrying with a new idempotency key.`,
+          422,
+        );
+      }
+    }
     const inputMedia: InputMediaHints | undefined =
       manifestMedia || (draftMedia && Object.keys(draftMedia).length > 0)
         ? { ...manifestMedia, ...draftMedia }

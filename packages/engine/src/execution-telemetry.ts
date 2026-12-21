@@ -220,7 +220,7 @@ const invalidProviderCodeMessages: Record<string, string> = {
   unsupported_voice:
     'The provider rejected the requested voice ID as unsupported for this route. Choose a supported voice preset.',
   media_dimensions_out_of_range:
-    'The provider rejected an input media asset because its pixel dimensions or aspect ratio are out of range. Resize the input media before editing the request.',
+    'The provider rejected an input media asset because its pixel dimensions or aspect ratio are out of range. Crop, pad, or resize the input media (not input.aspectRatio) before editing the request.',
   media_download_failed:
     'The provider could not download one or more input media URLs. Verify that the asset is uploaded or publicly reachable over HTTPS.',
   media_duration_out_of_range:
