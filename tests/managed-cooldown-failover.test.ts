@@ -282,6 +282,28 @@ describe('Durable managed route/supply cooldowns & bounded pre-acceptance failov
       });
       expect(onlyRepEstimate.selectedRouteId).toBe('replicate-undisclosed/openai-gpt-image-2');
 
+      // When every remaining alternative route is ALSO cooled down, structuredError.alternativeRoute is omitted rather than suggesting a known-rejected route.
+      await pool.query(
+        `INSERT INTO mr_managed_route_cooldowns(scope_key, scope_kind, provider_code, consecutive_rejections, cooldown_until)
+         VALUES('route:runway-undisclosed/openai-gpt-image-2', 'route', 'provider_rate_limited', 1, now() + interval '5 minutes')
+         ON CONFLICT(scope_key) DO UPDATE SET cooldown_until = now() + interval '5 minutes'`,
+      );
+      const allCooledJob = await engine.submit({
+        workspaceId: ws,
+        idempotencyKey: 'supply-cd-all-cooled-no-hint',
+        input: {
+          ...gpt2kInput,
+          routeId: 'replicate-undisclosed/openai-gpt-image-2',
+        },
+      });
+      await engine.workOnce();
+      const allCooledFinal = await engine.getJob(ws, allCooledJob.id);
+      expect(allCooledFinal.status).toBe('failed');
+      expect(allCooledFinal.structuredError?.alternativeRoute).toBeUndefined();
+      await pool.query(
+        "DELETE FROM mr_managed_route_cooldowns WHERE scope_key='route:runway-undisclosed/openai-gpt-image-2'",
+      );
+
       // Auto-heal (async acceptance): once Replicate accepts a submission, the supply cooldown clears immediately!
       replicateBehavior = 'succeed';
       const healJob = await engine.submit({

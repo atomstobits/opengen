@@ -7356,8 +7356,12 @@ export class Engine {
         altInput.billing === 'byok'
           ? new Set<string>()
           : await this.activeDeprioritizedManagedRouteIds(this.pool, row.workspace_id);
+      const healthyExecutableRouteIds = executableRouteIds.filter(
+        (routeId) => !deprioritizedRouteIds.has(routeId),
+      );
+      if (!healthyExecutableRouteIds.length) return undefined;
       const { plan } = this.generationPlan(altInput, {
-        executableRouteIds,
+        executableRouteIds: healthyExecutableRouteIds,
         ...(deprioritizedRouteIds.size ? { deprioritizedRouteIds } : {}),
       });
       const candidates = plan.candidates.filter(
@@ -7365,6 +7369,7 @@ export class Engine {
           candidate.executable &&
           candidate.reason === null &&
           !excludedRouteIds.has(candidate.routeId) &&
+          !deprioritizedRouteIds.has(candidate.routeId) &&
           (altInput.billing === 'byok' || candidate.estimatedCostMicros !== null),
       );
       for (const candidate of candidates) {
