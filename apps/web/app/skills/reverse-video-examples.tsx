@@ -296,6 +296,8 @@ function ComparisonMasonryTile({
   const { example, isClone } = item;
   const displayAspect = normalizeDisplayAspect(example.source.aspectRatio);
   const spendValue = example.workflow.actualCostUsd ?? example.workflow.estimatedCostUsd;
+  const platformTag =
+    example.source.platform === 'direct' ? null : platformLabel(example.source.platform);
 
   return (
     <article
@@ -313,7 +315,7 @@ function ComparisonMasonryTile({
           className={styles.tileCoverBtn}
           tabIndex={isClone ? -1 : 0}
           aria-haspopup="dialog"
-          aria-label={`Inspect side-by-side comparison · ${example.title}`}
+          aria-label={`Inspect side-by-side comparison · ${platformTag ? `Original ${platformTag}` : 'Original'} · ${example.title}`}
           onClick={() => onOpenDetail(example)}
         >
           <div className={styles.tileSplitGrid} data-aspect={displayAspect}>
@@ -337,7 +339,14 @@ function ComparisonMasonryTile({
                   event.currentTarget.dataset.playing = 'true';
                 }}
               />
-              <span className={styles.tileHalfPill}>Original</span>
+              <span className={styles.tileHalfPill} data-platform={example.source.platform}>
+                <span className={platformTag ? styles.tileHalfOrigPrefix : undefined}>
+                  Original{platformTag ? ' · ' : ''}
+                </span>
+                {platformTag ? (
+                  <span className={styles.tileHalfPlatform}>{platformTag}</span>
+                ) : null}
+              </span>
             </div>
 
             <div className={styles.tileHalf}>
