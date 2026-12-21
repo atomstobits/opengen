@@ -6,6 +6,7 @@ import {
   Suspense,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -49,7 +50,8 @@ export function useAgentSetup() {
 
 function SetupDialog({ launch, close }: { launch: Launch; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  // Open before the instructions' focus effect, even when the lazy chunk is cached.
+  useLayoutEffect(() => {
     const dialog = ref.current!;
     const previous = document.body.style.overflow;
     dialog.showModal();
@@ -123,7 +125,10 @@ export function HomeAgentCopy({ children }: { children: ReactNode }) {
     setCopied(ok);
     if (ok) {
       reset.current = window.setTimeout(() => setCopied(false), 3000);
-    } else if (opener.isConnected && !document.querySelector('dialog[open]')) {
+    } else if (
+      opener.isConnected &&
+      !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')
+    ) {
       openSetup(opener, true);
     }
   }

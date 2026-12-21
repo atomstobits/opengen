@@ -29,17 +29,24 @@ test.describe('agent setup flow', () => {
     );
     await page.goto('/');
     const trigger = page.locator('.hero .home-connect');
-    await trigger.click();
     const panel = page.getByRole('dialog', { name: 'Connect agent' });
     const field = panel.getByRole('textbox');
-    await expect(panel.getByRole('status')).toContainText('Copy unavailable');
-    await expect(field).toBeFocused();
-    expect(
-      await field.evaluate((el) => {
-        const box = el as HTMLTextAreaElement;
-        return box.value.slice(box.selectionStart, box.selectionEnd);
-      }),
-    ).toContain('/setup.md');
+    // Cover both the first lazy load and a repeat attempt with cached instructions.
+    for (const attempt of ['first', 'repeat']) {
+      await trigger.click();
+      await expect(panel.getByRole('status')).toContainText('Copy unavailable');
+      await expect(field, attempt).toBeFocused();
+      await expect(field).toHaveValue(/\/setup\.md/);
+      expect(
+        await field.evaluate((box: HTMLTextAreaElement) =>
+          box.value.slice(box.selectionStart, box.selectionEnd),
+        ),
+      ).toBe(await field.inputValue());
+      if (attempt === 'first') {
+        await page.keyboard.press('Escape');
+        await expect(trigger).toBeFocused();
+      }
+    }
     const client = panel.getByLabel('Choose your agent');
     await client.selectOption('codex');
     await panel.getByRole('button', { name: 'Set up MCP' }).click();
