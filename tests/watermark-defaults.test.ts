@@ -47,6 +47,8 @@ describe('optional watermark defaults', () => {
         const properties = profile.inputSchema.properties as Record<string, { default?: boolean }>;
         expect(properties.watermark?.default, label).toBe(ids.length ? false : undefined);
         expect(profile.defaults.watermark, label).toBe(ids.length ? false : undefined);
+        expect(profile.examples.request.input, label).not.toHaveProperty('watermark');
+        expect(profile.examples.generate.input.input, label).not.toHaveProperty('watermark');
         const compat = computeControlRouteCompatibility({ modelId: model.id, operation, routes });
         expect(compat.byField.watermark?.supportedRouteIds ?? [], label).toEqual(ids);
         expect(

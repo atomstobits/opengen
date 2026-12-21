@@ -1,4 +1,8 @@
-import { getGenerationSchema, parseGenerationRequest } from '@media-router/contracts/generation';
+import {
+  generationRequestDefaults,
+  getGenerationSchema,
+  parseGenerationRequest,
+} from '@media-router/contracts/generation';
 import type { GenerationArguments, GenerationDefinition } from '@media-router/contracts';
 
 type Schema = Record<string, unknown>;
@@ -18,11 +22,17 @@ function sample(schema: Schema, field: string): unknown {
   if (schema.type === 'boolean') return false;
   return field === 'assetKey' ? 'REPLACE_WITH_OWNED_ASSET_KEY' : 'Describe the desired result.';
 }
-function fillObject(schema: Schema): Record<string, unknown> {
+function fillObject(
+  schema: Schema,
+  requestDefaults?: GenerationArguments,
+): Record<string, unknown> {
   const properties = (schema.properties ?? {}) as Record<string, Schema>;
-  const result: Record<string, unknown> = {};
-  for (const [field, property] of Object.entries(properties))
-    if (Object.hasOwn(property, 'default')) result[field] = property.default;
+  // Top-level schema defaults can be provider-specific. Keep copied requests routable.
+  const result: Record<string, unknown> = { ...requestDefaults };
+  if (!requestDefaults) {
+    for (const [field, property] of Object.entries(properties))
+      if (Object.hasOwn(property, 'default')) result[field] = property.default;
+  }
   const add = (constraint: Schema) => {
     for (const field of (constraint.required ?? []) as string[])
       if (!Object.hasOwn(result, field) && properties[field])
@@ -37,7 +47,7 @@ function fillObject(schema: Schema): Record<string, unknown> {
 }
 export function generationExamples(definition: GenerationDefinition) {
   const schema = getGenerationSchema(definition.modelId, definition.operation)!;
-  const input = fillObject(schema) as GenerationArguments;
+  const input = fillObject(schema, generationRequestDefaults(definition)) as GenerationArguments;
   // The arguments-only schema cannot express this full-request continuation requirement.
   if (['video-edit', 'video-extend'].includes(definition.operation))
     input.sourceVideo = { assetKey: 'REPLACE_WITH_OWNED_ASSET_KEY' };
