@@ -1252,7 +1252,7 @@ export function PlaygroundPricing({
       : undefined;
   const effectiveCreditNotice =
     creditNotice?.kind === 'zero-balance' &&
-    (guaranteedZeroHold || (promotionsPending && !fallback && Boolean(activePromoTarget)))
+    (guaranteedZeroHold || (!fallback && promotionsPending && Boolean(activePromoTarget)))
       ? undefined
       : creditNotice;
 
