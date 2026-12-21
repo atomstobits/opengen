@@ -264,11 +264,21 @@ function collectSignalStrings(body: JsonObject): {
   return { codes, params, messages, numericCodes };
 }
 
-function mapParamToField(rawParam: string): string | undefined {
+function isAmbiguousContentMediaParam(rawParam: string): boolean {
   const normalized = rawParam
     .trim()
     .toLowerCase()
     .replace(/^input\./, '');
+  return /^content(?:\[\d+\])?\.(?:image_url|video_url|audio_url)(?:\.url)?$/.test(normalized);
+}
+
+function mapParamToField(rawParam: string): string | undefined {
+  const normalized = rawParam
+    .trim()
+    .toLowerCase()
+    .replace(/^input\./, '')
+    .replace(/\[\d+\](?:\.(?:url|asset))?$/, '')
+    .replace(/\.(?:url|asset)$/, '');
   if (!normalized) return undefined;
   if (normalized === 'prompt' || normalized === 'text' || normalized === 'prompttext') {
     return 'input.prompt';
@@ -305,6 +315,7 @@ function mapParamToField(rawParam: string): string | undefined {
     normalized === 'last_frame' ||
     normalized === 'last_frame_url' ||
     normalized === 'last_frame_image' ||
+    normalized === 'end_image_url' ||
     normalized === 'lastframe'
   ) {
     return 'input.lastFrame';
@@ -312,12 +323,18 @@ function mapParamToField(rawParam: string): string | undefined {
   if (
     normalized === 'references' ||
     normalized === 'image_urls' ||
+    normalized === 'video_urls' ||
     normalized === 'images' ||
     normalized === 'image_input' ||
+    normalized === 'reference_image' ||
+    normalized === 'reference_image_url' ||
     normalized === 'reference_images' ||
     normalized === 'reference_image_urls' ||
+    normalized === 'reference_video' ||
+    normalized === 'reference_video_url' ||
     normalized === 'reference_videos' ||
     normalized === 'reference_video_urls' ||
+    normalized === 'reference_audio_url' ||
     normalized === 'reference_audios' ||
     normalized === 'reference_audio_urls' ||
     normalized === 'audio_urls'
@@ -414,7 +431,13 @@ const MEDIA_DOWNLOAD_RE =
   /(?:download[_\s-]?failed|fetch[_\s-]?failed|asset[_\s-]?(?:download|fetch)|url[_\s-]?(?:invalid|unreachable|download|fetch|access)|failed\s+to\s+(?:download|fetch|load|open|read)\s+(?:the\s+)?(?:image|video|audio|media|file|url|asset)|could\s+not\s+(?:download|fetch)|unable\s+to\s+(?:download|fetch)|unreachable\s+url)/i;
 
 const MEDIA_DIMENSIONS_RE =
-  /(?:dimension|pixel|resolution\s+(?:of|too)\s+(?:small|large|high|low)|(?:image|video|frame)[_\s-]?(?:size|width|height)[_\s-]?(?:error|invalid|out|too)|(?:image|video|frame)\s+(?:width|height)\s+(?:should|must|cannot|is|too)|width\s*(?:and|or|\/)\s*height|aspect\s*ratio\s+of\s+(?:the\s+)?(?:input|image|video)|(?:image|video)\s+too\s+(?:small|large)|frame\s+size)/i;
+  /(?:dimension|pixel|resolution\s+(?:of|too)\s+(?:small|large|high|low)|(?:image|video|frame)[_\s-]?(?:size|width|height)[_\s-]?(?:error|invalid|out|too)|(?:image|video|frame)\s+(?:width|height)\s+(?:should|must|cannot|is|too)|(?:short(?:er)?|long(?:er)?)\s+side|width\s*(?:and|or|\/)\s*height|aspect[_\s-]?ratio\s+of\s+(?:the\s+)?(?:(?:input|source|reference|uploaded|first|last|start|end)\s+)?(?:input|image|video|frame|media|asset)|(?:input|source|reference|uploaded|first|last|start|end)[_\s-]+(?:image|video|frame|media|asset)[_\s-]+aspect[_\s-]?ratio|(?:received|input|source|reference|uploaded|first|last|start|end)\s+(?:the\s+)?(?:image|video|frame|media|asset)\s+with\s+(?:an?\s+)?aspect[_\s-]?ratio|(?:image|video)\s+too\s+(?:small|large)|frame\s+size)/i;
+
+const ASPECT_RATIO_RANGE_RE =
+  /(?:expected\s+(?:the\s+)?aspect[_\s-]?ratio\s+to\s+be\s+between|aspect[_\s-]?ratio\s+(?:must|should|needs?\s+to)\s+be\s+(?:between|in\s+(?:the\s+)?(?:range|interval)|within|from)\s+[\[(]?\d+(?:\.\d+)?)/i;
+
+const INPUT_MEDIA_ASPECT_CONTEXT_RE =
+  /(?:(?:input|source|reference|uploaded|received|downloading|downloaded|first|last|start|end)\s+(?:the\s+)?(?:image|video|frame|media|asset)|\b(?:image|frame|reference)[_\s-]+aspect[_\s-]?ratio\b)/i;
 
 const MEDIA_DURATION_RE =
   /(?:(?:input|source|reference|audio|video)\s+duration|audio\s+(?:too\s+)?(?:short|long)|video\s+(?:too\s+)?(?:short|long)|clip\s+(?:too\s+)?(?:short|long))/i;
@@ -437,22 +460,48 @@ const VOICE_RE =
 const INVALID_CODE_RE =
   /(?:invalid[_\s-]?(?:request|parameter|argument|input|value|url|file|image|video|audio)|bad[_\s-]?request|validation[_\s-]?error|unprocessable|missing[_\s-]?(?:required|parameter|field)|input_preprocessing|out_of_range|failed_precondition|\be006\b)/i;
 
+const MEDIA_INPUT_FIELDS = new Set([
+  'input.firstFrame',
+  'input.lastFrame',
+  'input.references',
+  'input.sourceVideo',
+]);
+
+function hasInputMediaAspectContext(
+  combined: string,
+  field: string | undefined,
+  hasMediaParam: boolean,
+): boolean {
+  if (hasMediaParam || (field && MEDIA_INPUT_FIELDS.has(field))) return true;
+  if (/\boutput\b/i.test(combined)) return false;
+  return INPUT_MEDIA_ASPECT_CONTEXT_RE.test(combined);
+}
+
 function classifyInvalidDetails(
   combined: string,
   field: string | undefined,
   httpStatus?: number,
+  hasMediaParam = false,
 ): { providerCode: string; field?: string } {
   if (httpStatus === 413 || MEDIA_FILE_TOO_LARGE_RE.test(combined)) {
     return { providerCode: 'media_file_too_large', ...(field ? { field } : {}) };
   }
-  if (MEDIA_DOWNLOAD_RE.test(combined)) {
-    return { providerCode: 'media_download_failed', ...(field ? { field } : {}) };
-  }
-  if (MEDIA_DIMENSIONS_RE.test(combined)) {
-    return { providerCode: 'media_dimensions_out_of_range', ...(field ? { field } : {}) };
+  if (
+    MEDIA_DIMENSIONS_RE.test(combined) ||
+    (ASPECT_RATIO_RANGE_RE.test(combined) &&
+      hasInputMediaAspectContext(combined, field, hasMediaParam))
+  ) {
+    const mediaField = field && field !== 'input.aspectRatio' ? field : undefined;
+    return {
+      providerCode: 'media_dimensions_out_of_range',
+      ...(mediaField ? { field: mediaField } : {}),
+    };
   }
   if (MEDIA_DURATION_RE.test(combined)) {
     return { providerCode: 'media_duration_out_of_range', ...(field ? { field } : {}) };
+  }
+  if (MEDIA_DOWNLOAD_RE.test(combined)) {
+    return { providerCode: 'media_download_failed', ...(field ? { field } : {}) };
   }
   if (httpStatus === 415 || MEDIA_FORMAT_RE.test(combined)) {
     return {
@@ -465,6 +514,12 @@ function classifyInvalidDetails(
   }
   if (field === 'input.voice' || VOICE_RE.test(combined)) {
     return { providerCode: 'unsupported_voice', field: field ?? 'input.voice' };
+  }
+  if (
+    (hasMediaParam || (field && MEDIA_INPUT_FIELDS.has(field))) &&
+    ASPECT_RATIO_RE.test(combined)
+  ) {
+    return { providerCode: 'media_dimensions_out_of_range', ...(field ? { field } : {}) };
   }
   if (field === 'input.aspectRatio' || ASPECT_RATIO_RE.test(combined)) {
     return { providerCode: 'unsupported_aspect_ratio', field: field ?? 'input.aspectRatio' };
@@ -509,6 +564,7 @@ export function classifyProviderErrorBody(
   const messageText = messages.join(' ');
   const combined = `${codeText} ${messageText}`.trim();
   const field = params.map(mapParamToField).find((value): value is string => Boolean(value));
+  const hasMediaParam = params.some(isAmbiguousContentMediaParam);
 
   // Provider-specific numeric codes checked before generic regexes.
   if (options.provider === 'atlascloud') {
@@ -686,7 +742,7 @@ export function classifyProviderErrorBody(
       upperCodes.has('OUT_OF_RANGE') ||
       upperCodes.has('NOT_FOUND')
     ) {
-      const details = classifyInvalidDetails(combined, field, options.httpStatus);
+      const details = classifyInvalidDetails(combined, field, options.httpStatus, hasMediaParam);
       return buildClassified('invalid', details.providerCode, details.field);
     }
     if (upperCodes.has('CANCELLED')) {
@@ -708,12 +764,13 @@ export function classifyProviderErrorBody(
     DURATION_RE.test(combined) ||
     RESOLUTION_RE.test(combined) ||
     field !== undefined ||
+    hasMediaParam ||
     (options.httpStatus !== undefined &&
       options.httpStatus >= 400 &&
       options.httpStatus < 500 &&
       options.httpStatus !== 408)
   ) {
-    const details = classifyInvalidDetails(combined, field, options.httpStatus);
+    const details = classifyInvalidDetails(combined, field, options.httpStatus, hasMediaParam);
     return buildClassified('invalid', details.providerCode, details.field);
   }
 
@@ -834,7 +891,20 @@ export function preflightRejected(issue: string): SubmissionRejected {
   let providerCode = 'invalid_request';
   let field: string | undefined;
 
-  if (/\baspect\s*ratio\b|\bratio\b/.test(lower)) {
+  if (
+    /(?:input|source|reference|uploaded|first|last)[_\s-]+(?:image|video|frame|media|asset)[_\s-]+aspect[_\s-]?ratio|aspect[_\s-]?ratio\s+of\s+(?:the\s+)?(?:(?:input|source|reference|first|last)\s+)?(?:image|video|frame|media|asset)/.test(
+      lower,
+    )
+  ) {
+    providerCode = 'media_dimensions_out_of_range';
+    if (/\bfirstframe\b|\bfirst frame\b|\bfirst-frame\b/.test(lower)) {
+      field = 'input.firstFrame';
+    } else if (/\blastframe\b|\blast frame\b/.test(lower)) {
+      field = 'input.lastFrame';
+    } else {
+      field = 'input.references';
+    }
+  } else if (/\baspect\s*ratio\b|\bratio\b/.test(lower)) {
     providerCode = 'unsupported_aspect_ratio';
     field = 'input.aspectRatio';
   } else if (/\bresolution\b|\boutput size\b/.test(lower)) {
