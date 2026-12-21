@@ -747,6 +747,55 @@ describe('Next.js 16 root proxy: agent-friendly Markdown 404s and zero false pos
     }
   });
 
+  it('permanently redirects duplicate /index homepage path to / without affecting /, /index.md, or /index.rsc', async () => {
+    expect(unstable_doesMiddlewareMatch({ config: proxyConfig, nextConfig, url: '/index' })).toBe(
+      true,
+    );
+    expect(unstable_doesMiddlewareMatch({ config: proxyConfig, nextConfig, url: '/index/' })).toBe(
+      true,
+    );
+
+    const query = '?utm_source=chatgpt.com&ref=home';
+    for (const duplicatePath of ['/index', '/index/']) {
+      for (const method of ['GET', 'HEAD']) {
+        for (const accept of ['text/html', 'text/markdown']) {
+          const res = proxy(makeRequest(duplicatePath, accept, method));
+          expect(res.status, `${method} ${duplicatePath} (${accept})`).toBe(308);
+          expect(res.headers.get('location')).toBe('https://opengen.dev/');
+          expect(await res.text()).toBe('');
+
+          const withQuery = proxy(makeRequest(`${duplicatePath}${query}`, accept, method));
+          expect(withQuery.status, `${method} ${duplicatePath}${query} (${accept})`).toBe(308);
+          expect(withQuery.headers.get('location')).toBe(`https://opengen.dev/${query}`);
+          expect(await withQuery.text()).toBe('');
+        }
+      }
+      expect(isPassThrough(proxy(makeRequest(duplicatePath, 'text/html', 'POST')))).toBe(true);
+    }
+
+    // Canonical / and explicit /index.md twin must never redirect; unknown subpaths stay 404 for Markdown.
+    const rootHtml = proxy(makeRequest('/', 'text/html'));
+    expect(isPassThrough(rootHtml)).toBe(true);
+    expect(rootHtml.headers.has('location')).toBe(false);
+
+    const rootMd = proxy(makeRequest('/', 'text/markdown'));
+    expect(rootMd.status).toBe(200);
+    expect(rootMd.headers.has('location')).toBe(false);
+
+    const indexMd = proxy(makeRequest('/index.md', 'text/html'));
+    expect(indexMd.status).toBe(200);
+    expect(indexMd.headers.has('location')).toBe(false);
+    expect(indexMd.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+
+    const indexRsc = proxy(makeRequest('/index.rsc', 'text/html'));
+    expect(isPassThrough(indexRsc)).toBe(true);
+    expect(indexRsc.headers.has('location')).toBe(false);
+
+    const nestedIndex = proxy(makeRequest('/index/extra', 'text/markdown'));
+    expect(nestedIndex.status).toBe(404);
+    expect(nestedIndex.headers.has('location')).toBe(false);
+  });
+
   it('permanently redirects legacy /agents* and /guides/image-to-video* paths to /docs/** and preserves ?variant= on series Markdown', async () => {
     const redirects = (await nextConfig.redirects?.()) ?? [];
     expect(redirects).toEqual(
@@ -1244,6 +1293,7 @@ describe('/llms.txt and homepage JSON-LD enhancements', () => {
       '/curated-examples/case-26-happy-wan.mp4',
       '/resources',
       '/resources/cheapest-seedance-2-5-api',
+      '/index',
       '/index.md',
       '/models.md',
       '/examples.md',
