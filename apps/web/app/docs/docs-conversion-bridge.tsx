@@ -10,6 +10,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from 'react';
+import type { Operation } from '@media-router/contracts';
 import { webEditionClient } from '@opengen/web-edition/client';
 import { copySetup, useAgentSetup } from '../agent-setup';
 import { publicSetupPrompt } from '../agent-setup-prompt';
@@ -17,6 +18,7 @@ import { AgentIcon } from '../brand-icons';
 import { trackClientEvent } from '../edition-analytics';
 import type { PublicSignup, WebPromotionBannerSummary } from '../edition-contract';
 import { buildLoginHref, useHeaderSession } from '../header-session';
+import { playgroundHref } from '../links';
 import { usePublicOrigin } from '../public-origin';
 import {
   generationSignupLabel,
@@ -57,13 +59,14 @@ export function isDocsNoFollowHref(href: string): boolean {
   return href.startsWith('/auth/login') || href.startsWith('/playground?');
 }
 
-export function buildDocsPlaygroundHref(operation?: string): string {
-  if (!operation) return '/playground';
-  return `/playground?operation=${encodeURIComponent(operation)}`;
+export function buildDocsPlaygroundHref(operation?: Operation, modelId?: string): string {
+  if (!modelId) return '/playground';
+  return playgroundHref(modelId, undefined, operation);
 }
 
 export function buildDocsConversionLinks({
   operation,
+  playgroundModelId,
   hasInlineCompare = false,
   hasConnectBridge = false,
   signedIn,
@@ -72,7 +75,8 @@ export function buildDocsConversionLinks({
   initialSignup,
   promotionOffer,
 }: {
-  operation?: string;
+  operation?: Operation;
+  playgroundModelId?: string;
   hasInlineCompare?: boolean;
   hasConnectBridge?: boolean;
   signedIn: boolean;
@@ -81,7 +85,7 @@ export function buildDocsConversionLinks({
   initialSignup?: PublicSignup;
   promotionOffer?: WebPromotionBannerSummary | null;
 }): DocsConversionModel {
-  const playgroundHref = buildDocsPlaygroundHref(operation);
+  const playgroundHrefValue = buildDocsPlaygroundHref(operation, playgroundModelId);
   const signupHref = initialSignup?.href ?? buildLoginHref({ returnTo: '/playground' });
   const keysHref =
     signedIn || oidcDisabled ? '/app/keys' : buildLoginHref({ returnTo: '/app/keys' });
@@ -92,7 +96,7 @@ export function buildDocsConversionLinks({
     primary = {
       label: 'Try in Playground',
       sublabel: 'Use your workspace',
-      href: playgroundHref,
+      href: playgroundHrefValue,
       ctaKey: 'open_playground',
       offer: null,
     };
@@ -132,7 +136,7 @@ export function buildDocsConversionLinks({
         }
       : {
           label: 'Try free in Playground →',
-          href: playgroundHref,
+          href: playgroundHrefValue,
           ctaKey: 'open_playground',
           accent: true,
         },
@@ -492,11 +496,13 @@ function DocsFloatingBar({
 export function DocsConversionStrip({
   variant,
   operation,
+  playgroundModelId,
   hasInlineCompare = false,
   hasConnectBridge = false,
 }: {
   variant: string;
-  operation?: string;
+  operation?: Operation;
+  playgroundModelId?: string;
   hasInlineCompare?: boolean;
   hasConnectBridge?: boolean;
 }) {
@@ -514,6 +520,7 @@ export function DocsConversionStrip({
 
   const model = buildDocsConversionLinks({
     operation,
+    playgroundModelId,
     hasInlineCompare,
     hasConnectBridge,
     signedIn,

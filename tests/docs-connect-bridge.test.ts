@@ -6,7 +6,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { getDocBySlug, renderDocPageMarkdown } from '@media-router/docs';
+import { catalog } from '@media-router/catalog';
+import { generationOperations } from '@media-router/contracts/generation';
+import { getDocBySlug, listDocsBySection, renderDocPageMarkdown } from '@media-router/docs';
 import { buildApp } from '../apps/server/src/app';
 
 const origin = 'https://opengen.dev';
@@ -239,22 +241,74 @@ describe('zero-auth MCP & docs -> account bridge', () => {
     expect(guideHtml.indexOf('data-testid="docs-conversion-strip"')).toBeLessThan(
       guideHtml.indexOf('id="guide-example"'),
     );
-    expect(guideHtml).toContain('href="/playground?operation=text-to-image" rel="nofollow"');
+    expect(guideHtml).toContain(
+      'href="/playground?model=openai%2Fgpt-image-2&amp;operation=text-to-image" rel="nofollow"',
+    );
 
     const apiHtml = renderToStaticMarkup(createElement(OpenApiDocsPage));
     expect(apiHtml).toContain('data-testid="docs-conversion-strip"');
     expect(apiHtml).toContain('href="/auth/login?returnTo=%2Fapp%2Fkeys" rel="nofollow"');
   });
 
+  it('pairs every operation guide Playground CTA with a compatible active catalog model so Playground never 404s', async () => {
+    const guides = listDocsBySection('guides').filter(
+      (page) => page.frontmatter.supportedOperation,
+    );
+    const coveredOps = new Set<string>();
+
+    for (const guide of guides) {
+      const op = guide.frontmatter.supportedOperation!;
+      coveredOps.add(op);
+      const html = renderToStaticMarkup(
+        await GuideDetailPage({ params: Promise.resolve({ slug: guide.frontmatter.slug }) }),
+      );
+      const stripStart = html.indexOf('data-testid="docs-conversion-strip"');
+      const stripEnd = html.indexOf('</section>', stripStart);
+      expect(stripStart, `guide ${guide.frontmatter.slug} strip start`).toBeGreaterThan(-1);
+      const stripHtml = html.slice(stripStart, stripEnd);
+      const match = stripHtml.match(/href="(\/playground\?[^"]+)"[^>]*rel="nofollow"/);
+      expect(
+        match,
+        `guide ${guide.frontmatter.slug} (${op}) must emit nofollow /playground?model=...&operation=... link`,
+      ).not.toBeNull();
+      const rawHref = match![1]!.replaceAll('&amp;', '&');
+      const parsed = new URL(rawHref, origin);
+      const modelId = parsed.searchParams.get('model');
+      const queryOp = parsed.searchParams.get('operation');
+      expect(queryOp, guide.frontmatter.slug).toBe(op);
+      expect(modelId, guide.frontmatter.slug).toBeTruthy();
+      expect(
+        catalog.models.some((m) => m.id === modelId),
+        `${modelId} must exist in catalog.models`,
+      ).toBe(true);
+      expect(
+        catalog.routes.some(
+          (r) => r.modelId === modelId && r.status !== 'retired' && r.operations.includes(op),
+        ),
+        `${modelId} must have an active non-retired route supporting ${op}`,
+      ).toBe(true);
+    }
+
+    for (const op of generationOperations) {
+      expect(coveredOps.has(op), `expected operation guide for ${op}`).toBe(true);
+    }
+  });
+
   it('resolves DocsConversionStrip CTAs across EE offers, OSS, OIDC-disabled, and signed-in sessions while enforcing nofollow rules', () => {
     expect(isDocsNoFollowHref('/auth/login')).toBe(true);
     expect(isDocsNoFollowHref('/auth/login?returnTo=%2Fplayground')).toBe(true);
-    expect(isDocsNoFollowHref('/playground?operation=text-to-image')).toBe(true);
+    expect(
+      isDocsNoFollowHref('/playground?model=openai%2Fgpt-image-2&operation=text-to-image'),
+    ).toBe(true);
     expect(isDocsNoFollowHref('/playground')).toBe(false);
     expect(isDocsNoFollowHref('/docs/clients')).toBe(false);
     expect(isDocsNoFollowHref('/app/keys')).toBe(false);
     expect(buildDocsPlaygroundHref()).toBe('/playground');
-    expect(buildDocsPlaygroundHref('text-to-image')).toBe('/playground?operation=text-to-image');
+    // Operation without a compatible modelId fails closed to /playground instead of 404ing on default image model.
+    expect(buildDocsPlaygroundHref('text-to-video')).toBe('/playground');
+    expect(buildDocsPlaygroundHref('text-to-image', 'openai/gpt-image-2')).toBe(
+      '/playground?model=openai%2Fgpt-image-2&operation=text-to-image',
+    );
 
     const eeDefault = buildDocsConversionLinks({
       signedIn: false,
@@ -279,6 +333,7 @@ describe('zero-auth MCP & docs -> account bridge', () => {
       oidcDisabled: false,
       edition: 'ee',
       operation: 'text-to-image',
+      playgroundModelId: 'openai/gpt-image-2',
       promotionOffer: {
         eyebrow: 'NEW USER OFFER',
         headline: '2 free generations',
@@ -291,7 +346,9 @@ describe('zero-auth MCP & docs -> account bridge', () => {
     });
     expect(eePromo.primary.label).toBe('Sign up for free generations');
     expect(eePromo.primary.offer?.freeQuotaLimit).toBe(2);
-    expect(eePromo.secondary[0]?.href).toBe('/playground?operation=text-to-image');
+    expect(eePromo.secondary[0]?.href).toBe(
+      '/playground?model=openai%2Fgpt-image-2&operation=text-to-image',
+    );
 
     const ossDefault = buildDocsConversionLinks({
       signedIn: false,
@@ -316,9 +373,12 @@ describe('zero-auth MCP & docs -> account bridge', () => {
       oidcDisabled: false,
       edition: 'ee',
       operation: 'text-to-video',
+      playgroundModelId: 'bytedance/seedance-2.5',
     });
     expect(signedInGuide.primary.label).toBe('Try in Playground');
-    expect(signedInGuide.primary.href).toBe('/playground?operation=text-to-video');
+    expect(signedInGuide.primary.href).toBe(
+      '/playground?model=bytedance%2Fseedance-2.5&operation=text-to-video',
+    );
     expect(signedInGuide.secondary[0]?.href).toBe('/app/keys');
   });
 

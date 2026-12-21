@@ -1202,18 +1202,38 @@ test('docs above-the-fold conversion bridge copies inline with zero shift, syncs
   await expect(dialog).toHaveCount(0);
   await expect(setupLink).toBeFocused();
 
-  // Guide pages carry rel="nofollow" on operation-scoped /playground?operation=... links
-  await page.goto('/docs/guides/text-to-image');
-  await expect(
-    page
+  // Guide pages carry rel="nofollow" on compatible model+operation /playground links and load Playground HTTP 200
+  for (const [guidePath, expectedModel, expectedOp] of [
+    ['/docs/guides/text-to-image', 'openai/gpt-image-2', 'text-to-image'],
+    ['/docs/guides/text-to-video', 'bytedance/seedance-2.5', 'text-to-video'],
+    ['/docs/guides/text-to-speech', 'elevenlabs/eleven-v4', 'text-to-speech'],
+  ] as const) {
+    await page.goto(guidePath);
+    const guidePlayLink = page
       .getByTestId('docs-conversion-strip')
-      .getByRole('link', { name: 'Try free in Playground →' }),
-  ).toHaveAttribute('href', '/playground?operation=text-to-image');
-  await expect(
-    page
-      .getByTestId('docs-conversion-strip')
-      .getByRole('link', { name: 'Try free in Playground →' }),
-  ).toHaveAttribute('rel', 'nofollow');
+      .getByRole('link', { name: 'Try free in Playground →' });
+    await expect(guidePlayLink).toHaveAttribute(
+      'href',
+      `/playground?model=${encodeURIComponent(expectedModel)}&operation=${expectedOp}`,
+    );
+    await expect(guidePlayLink).toHaveAttribute('rel', 'nofollow');
+    if (expectedOp !== 'text-to-image') {
+      const [navRes] = await Promise.all([
+        page.waitForResponse(
+          (res) =>
+            new URL(res.url()).pathname === '/playground' && res.request().isNavigationRequest(),
+        ),
+        guidePlayLink.click(),
+      ]);
+      expect(navRes.status(), `${guidePath} -> Playground status`).toBe(200);
+      await expect(page).toHaveURL(
+        new RegExp(
+          `/playground\\?model=${encodeURIComponent(expectedModel)}&operation=${expectedOp}$`,
+        ),
+      );
+      await expect(page.getByRole('heading', { level: 1 })).not.toContainText('404');
+    }
+  }
 });
 
 test('docs conversion bridge falls back to selectable prompt dialog when clipboard is blocked', async ({

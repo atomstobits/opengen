@@ -43,6 +43,19 @@ export function DocPageView({
     'text-to-speech': 'elevenlabs/eleven-v4',
   };
   const leading = supportedOperation ? recommended[supportedOperation] : undefined;
+  const playgroundModelId = supportedOperation
+    ? ([...(leading ? [leading] : []), ...models.map((m) => m.modelId)].find((id) =>
+        catalog.routes.some(
+          (route) =>
+            route.modelId === id &&
+            route.status !== 'retired' &&
+            route.operations.includes(supportedOperation),
+        ),
+      ) ??
+      catalog.routes.find(
+        (route) => route.status !== 'retired' && route.operations.includes(supportedOperation),
+      )?.modelId)
+    : undefined;
   const textSamples = supportedOperation?.startsWith('text-to-')
     ? docsPriceModels(models.map((m) => m.modelId))
     : [];
@@ -115,6 +128,7 @@ export function DocPageView({
           <DocsConversionStrip
             variant={supportedOperation ? 'guide' : slug}
             operation={supportedOperation}
+            playgroundModelId={playgroundModelId}
             hasInlineCompare={prices}
             hasConnectBridge={slug === 'mcp' || slug === 'quickstart' || slug === 'authentication'}
           />
