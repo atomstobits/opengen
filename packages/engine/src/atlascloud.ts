@@ -23,7 +23,7 @@ import {
   preflightRejected,
 } from './failure-classification.js';
 import { customerTariffFloorMicros } from './opaque-tariff.js';
-import { pollProviderJson, providerObject, submitProviderJson } from './provider-http.js';
+import { providerJson, providerObject, submitProviderJson } from './provider-http.js';
 
 const ATLASCLOUD_API_BASE = 'https://api.atlascloud.ai/api/v1';
 
@@ -252,12 +252,39 @@ export function createAtlasCloudAdapter(
   }
 
   async function fetchPrediction(upstreamId: string): Promise<Record<string, unknown>> {
-    return pollProviderJson(
-      request,
-      'Atlas Cloud',
-      `${ATLASCLOUD_API_BASE}/model/prediction/${encodeURIComponent(upstreamId)}`,
-      auth(),
-    );
+    const url = `${ATLASCLOUD_API_BASE}/model/prediction/${encodeURIComponent(upstreamId)}`;
+    const response = await request(url, {
+      redirect: 'error',
+      headers: auth(),
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (response.ok) {
+      return providerJson(response);
+    }
+    // Atlas Cloud mirrors upstream 429/4xx/5xx error codes onto the GET /prediction/:id HTTP status
+    // even when the JSON body carries the terminal prediction record (`status: "failed"`,
+    // `charge_status: "not_charged"`). Accept non-OK JSON ONLY when it matches this exact upstreamId
+    // and reports a recognized terminal status so failed predictions settle instead of polling forever.
+    try {
+      const parsed = await providerJson(response, 512_000);
+      const data = providerObject(parsed.data ?? parsed);
+      const status = typeof data.status === 'string' ? data.status.toLowerCase() : '';
+      if (
+        data.id === upstreamId &&
+        (status === 'failed' ||
+          status === 'timeout' ||
+          status === 'cancelled' ||
+          status === 'canceled')
+      ) {
+        return {
+          ...parsed,
+          ...(typeof parsed.code !== 'number' ? { code: response.status } : {}),
+        };
+      }
+    } catch {
+      // Fall through to standard transient status error.
+    }
+    throw new Error(`Atlas Cloud status request failed (HTTP ${response.status}).`);
   }
 
   return {
@@ -411,15 +438,22 @@ export function createAtlasCloudAdapter(
                 structuredError: providerFailureError('technical', { providerCode: 'timeout' }),
                 error: 'Atlas Cloud prediction timed out.',
               }
-            : classifyProviderErrorBody({
-                ...(typeof response.code === 'number' && response.code !== 200
-                  ? { code: response.code }
-                  : {}),
-                ...(typeof response.message === 'string' && response.message.trim()
-                  ? { message: response.message }
-                  : {}),
-                ...data,
-              });
+            : classifyProviderErrorBody(
+                {
+                  ...(typeof response.code === 'number' && response.code !== 200
+                    ? { code: response.code }
+                    : {}),
+                  ...(typeof response.message === 'string' && response.message.trim()
+                    ? { message: response.message }
+                    : {}),
+                  ...data,
+                },
+                {
+                  ...(typeof response.code === 'number' && response.code >= 400
+                    ? { httpStatus: response.code }
+                    : {}),
+                },
+              );
         const settledFailure = hasBillableCharge
           ? atlasCloudAuthoritativeCost(context, data, { succeeded: false })
           : null;

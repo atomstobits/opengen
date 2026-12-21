@@ -135,6 +135,65 @@ export function clearRecovery(
   }
 }
 
+const DRAFT_BACKUP_TTL_MS = 30 * 60_000;
+
+/**
+ * Short-lived localStorage fallback for Playground drafts so opening /billing in a new tab
+ * or returning after Stripe Checkout does not lose the user's scoped draft.
+ */
+export function writeDraftBackup<T>(
+  storage: RecoveryStorage,
+  context: RecoveryContext,
+  value: T,
+  nowMs = Date.now(),
+): void {
+  try {
+    const key = `${recoveryKey(context, 'draft')}:backup`;
+    storage.setItem(
+      key,
+      JSON.stringify({ version: 1, namespace: key, expiresAt: nowMs + DRAFT_BACKUP_TTL_MS, value }),
+    );
+  } catch {
+    // Optional convenience backup; never blocks generation.
+  }
+}
+
+export function readDraftBackup<T>(
+  storage: RecoveryStorage,
+  context: RecoveryContext,
+  validate: (value: unknown) => value is T,
+  nowMs = Date.now(),
+): T | null {
+  try {
+    const key = `${recoveryKey(context, 'draft')}:backup`;
+    const raw = storage.getItem(key);
+    if (raw === null) return null;
+    const saved: unknown = JSON.parse(raw);
+    if (
+      record(saved) &&
+      saved.version === 1 &&
+      saved.namespace === key &&
+      typeof saved.expiresAt === 'number' &&
+      saved.expiresAt > nowMs &&
+      validate(saved.value)
+    ) {
+      return saved.value;
+    }
+    storage.removeItem(key);
+  } catch {
+    // Ignore storage errors in private browsing.
+  }
+  return null;
+}
+
+export function clearDraftBackup(storage: RecoveryStorage, context: RecoveryContext): void {
+  try {
+    storage.removeItem(`${recoveryKey(context, 'draft')}:backup`);
+  } catch {
+    // Ignore cleanup failures.
+  }
+}
+
 /** Legacy model-only records have no trustworthy owner and must never be migrated into a session. */
 export function retireLegacyPlaygroundStorage(
   storage: Pick<Storage, 'length' | 'key' | 'removeItem'>,

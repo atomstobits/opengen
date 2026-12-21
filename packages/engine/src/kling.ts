@@ -106,6 +106,25 @@ function parseUsdMicros(value: unknown): number | null {
   return rounded <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(rounded) : null;
 }
 
+function isKlingConfirmedZeroBillingArray(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (!Array.isArray(value)) return false;
+  return value.every((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+    const entry = item as Record<string, unknown>;
+    if (parseUsdMicros(entry.amount) !== 0) return false;
+    if (
+      entry.charge_type !== undefined &&
+      entry.charge_type !== 'cash' &&
+      entry.charge_type !== 'unit'
+    ) {
+      return false;
+    }
+    if (entry.currency !== undefined && entry.currency !== 'USD') return false;
+    return true;
+  });
+}
+
 function observedKlingCostMicros(task: Record<string, unknown>): number | null {
   const billing = Array.isArray(task.billing) ? task.billing.map(providerObject) : [];
   if (!billing.length) return null;
@@ -564,7 +583,10 @@ export function createKlingAdapter(
       if (task.status === 'failed') {
         const classified = classifyProviderErrorBody(task, { provider: 'kling' });
         const cost = settleCost(false);
-        const hasBillingEntries = hasNonEmptyOrMalformedArray(task.billing);
+        // Kling's /tasks endpoint commonly emits `"billing": [{"amount": "0"}]` (omitting
+        // `charge_type`/`currency`) for unbilled failed tasks. Treat absent, empty, or all-zero
+        // billing arrays as zero charge while still failing closed on non-zero or malformed shapes.
+        const hasBillableOrMalformedBilling = !isKlingConfirmedZeroBillingArray(task.billing);
         const hasOutputs = hasNonEmptyOrMalformedArray(task.outputs);
         const hasUsage =
           observedQuantity !== null ||
@@ -578,7 +600,7 @@ export function createKlingAdapter(
         const confirmedZeroBill =
           cost.billedCostMicros === null &&
           classified.failureCategory !== 'unknown' &&
-          !hasBillingEntries &&
+          !hasBillableOrMalformedBilling &&
           !hasOutputs &&
           !hasUsage;
         return {

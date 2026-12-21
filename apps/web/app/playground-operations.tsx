@@ -317,7 +317,7 @@ export function PlaygroundOperationSelector(props: Props) {
               setHelp(op);
             }}
           >
-            <span>!</span>
+            <span>?</span>
           </button>
         </div>
       ))}

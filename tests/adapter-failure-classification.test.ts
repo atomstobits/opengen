@@ -614,6 +614,65 @@ describe('Flagship adapters: failure classification, leak-free structuredError, 
     });
     assertNoLeak(downloadInvalid);
 
+    // Kling /tasks emits `billing: [{ amount: "0" }]` (omitting charge_type/currency) on unbilled failures.
+    {
+      const klingZeroBilling = await createKlingAdapter({
+        env: { KLING_API_KEY: 'fixture' },
+        fetch: async () =>
+          jsonResponse({
+            code: 0,
+            data: [
+              {
+                id: 'kl-1',
+                status: 'failed',
+                outputs: [],
+                message: `The video height should not be less than 700px and larger than 4553px. ${SECRET_SENTINEL}`,
+                billing: [{ amount: '0' }],
+              },
+            ],
+          }),
+      }).poll(ctx);
+      expect(klingZeroBilling).toMatchObject({
+        status: 'failed',
+        failureCategory: 'invalid',
+        billedCostMicros: 0,
+        verifiedZeroBill: true,
+        structuredError: {
+          code: 'provider_invalid_input',
+          providerCode: 'media_dimensions_out_of_range',
+        },
+      });
+      assertNoLeak(klingZeroBilling);
+
+      const klingRiskControlZero = await createKlingAdapter({
+        env: { KLING_API_KEY: 'fixture' },
+        fetch: async () =>
+          jsonResponse({
+            code: 0,
+            data: [
+              {
+                id: 'kl-1',
+                status: 'failed',
+                outputs: [],
+                message: `Failure to pass the risk control system ${SECRET_SENTINEL}`,
+                billing: [{ amount: '0' }],
+              },
+            ],
+          }),
+      }).poll(ctx);
+      expect(klingRiskControlZero).toMatchObject({
+        status: 'failed',
+        failureCategory: 'policy',
+        billedCostMicros: 0,
+        verifiedZeroBill: true,
+        structuredError: {
+          code: 'provider_policy_rejected',
+          providerCode: 'content_policy_violation',
+        },
+      });
+      assertNoLeak(klingRiskControlZero);
+    }
+
     // Non-cash unit billing entry MUST stay null!
     const unitPackFail = await createKlingAdapter({
       env: { KLING_API_KEY: 'fixture' },
@@ -3033,4 +3092,110 @@ describe('Engine integration: SubmissionRejected structuredError, verifiedZeroBi
       await pg.close();
     }
   }, 30_000);
+
+  it('google pre-generation prohibited_content failure with user_input-only steps settles at $0 while omitting steps stays null', async () => {
+    const vidCtx = {
+      ...routeContext('google', 'gemini-omni-1.2-flash', {
+        operation: 'reference-to-video',
+        input: { resolution: '1080p', duration: 15, aspectRatio: '9:16' },
+      }),
+      upstreamId: 'int-pregen-block',
+    };
+    const blocked = await createGoogleVideoAdapter({
+      env: { GEMINI_API_KEY: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () =>
+        jsonResponse({
+          id: 'int-pregen-block',
+          status: 'failed',
+          steps: [{ type: 'user_input', content: [{ type: 'text', text: SECRET_SENTINEL }] }],
+          errors: [
+            {
+              code: 'prohibited_content',
+              message: `Request blocked due to prohibited content guidelines. ${SECRET_SENTINEL}`,
+            },
+          ],
+        }),
+    }).poll(vidCtx);
+    expect(blocked).toMatchObject({
+      status: 'failed',
+      failureCategory: 'policy',
+      billedCostMicros: 0,
+      verifiedZeroBill: true,
+      structuredError: {
+        code: 'provider_policy_rejected',
+        providerCode: 'content_policy_violation',
+      },
+    });
+    assertNoLeak(blocked);
+
+    // If a thought or model_output step exists with no usage, MUST stay fail-closed (null).
+    const withThought = await createGoogleVideoAdapter({
+      env: { GEMINI_API_KEY: 'fixture' },
+      storeOutput: dummyStoreOutput,
+      fetch: async () =>
+        jsonResponse({
+          id: 'int-pregen-block',
+          status: 'failed',
+          steps: [{ type: 'user_input' }, { type: 'thought' }],
+          errors: [{ code: 'prohibited_content', message: 'Blocked' }],
+        }),
+    }).poll(vidCtx);
+    expect(withThought.billedCostMicros).toBeNull();
+    expect(withThought.verifiedZeroBill).toBeUndefined();
+  });
+
+  it('atlascloud parses HTTP 429 terminal failed prediction record with not_charged instead of looping status_unavailable', async () => {
+    const { createAtlasCloudAdapter } = await import('../packages/engine/src/atlascloud.js');
+    const atlasRoute = catalog.routes.find(
+      (r) => r.id === 'atlascloud-undisclosed/google-nano-banana-3',
+    )!;
+    const atlasDeployment = catalog.deployments.find((d) => d.id === atlasRoute.deploymentId)!;
+    const result = await createAtlasCloudAdapter({
+      env: { ATLASCLOUD_API_KEY: 'fixture' },
+      billingSettleDelayMs: 0,
+      fetch: async () =>
+        new Response(
+          JSON.stringify({
+            code: 429,
+            message: `Upstream resource exhausted. ${SECRET_SENTINEL}`,
+            data: {
+              id: 'pred-429-fail',
+              status: 'failed',
+              outputs: null,
+              error: `Upstream resource exhausted. ${SECRET_SENTINEL}`,
+              error_code: 1013004,
+              executionTime: 0,
+              charge_status: 'not_charged',
+            },
+          }),
+          { status: 429, headers: { 'Content-Type': 'application/json' } },
+        ),
+    }).poll({
+      jobId: 'job-atlas-429',
+      workspaceId: 'ws-test',
+      upstreamId: 'pred-429-fail',
+      route: atlasRoute,
+      deployment: atlasDeployment,
+      input: {
+        modelId: 'google/nano-banana-3',
+        operation: 'text-to-image',
+        routeId: atlasRoute.id,
+        input: { prompt: 'A test image' },
+      },
+      pollPurpose: 'worker',
+    });
+    expect(result).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      billedCostMicros: 0,
+      supplierCostMicros: 0,
+      verifiedZeroBill: true,
+      structuredError: {
+        code: 'provider_failed',
+        providerCode: 'provider_rate_limited',
+      },
+    });
+    assertNoLeak(result);
+  });
 });

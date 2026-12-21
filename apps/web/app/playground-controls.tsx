@@ -1,6 +1,14 @@
 'use client';
 
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  useDeferredValue,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type {
   AssetRef,
   GenerationArguments,
@@ -577,9 +585,33 @@ export function CanonicalControls({
     () => getPlaygroundFields(modelId, operation, route, routes),
     [modelId, operation, route, routes],
   );
+  // Defer free-text prompt fields so typing never blocks keystroke INP while still preserving
+  // prompt-length route compatibility checks once the keystroke paints.
+  const { prompt: _p, negativePrompt: _np, systemPrompt: _sp, ...nonTextArgs } = value;
+  const nonTextArgsKey = JSON.stringify(nonTextArgs);
+  const deferredPrompt = useDeferredValue(value.prompt);
+  const deferredNegativePrompt = useDeferredValue(value.negativePrompt);
+  const deferredSystemPrompt = useDeferredValue(value.systemPrompt);
+  const compatibilityArgs = useMemo(
+    () => ({
+      ...nonTextArgs,
+      ...(deferredPrompt !== undefined ? { prompt: deferredPrompt } : {}),
+      ...(deferredNegativePrompt !== undefined ? { negativePrompt: deferredNegativePrompt } : {}),
+      ...(deferredSystemPrompt !== undefined ? { systemPrompt: deferredSystemPrompt } : {}),
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [nonTextArgsKey, deferredPrompt, deferredNegativePrompt, deferredSystemPrompt],
+  );
   const compatibility = useMemo(
-    () => computeControlRouteCompatibility({ modelId, operation, route, routes, args: value }),
-    [modelId, operation, route, routes, value],
+    () =>
+      computeControlRouteCompatibility({
+        modelId,
+        operation,
+        route,
+        routes,
+        args: compatibilityArgs,
+      }),
+    [modelId, operation, route, routes, compatibilityArgs],
   );
   const prefix = useId();
   const definition = getGenerationDefinition(modelId, operation);
@@ -870,9 +902,18 @@ export function CanonicalControls({
 
     const defaultLabel =
       field.schema.default !== undefined ? String(field.schema.default) : undefined;
-    const placeholder =
-      field.placeholder ?? (defaultLabel ? `Default (${defaultLabel})` : 'Default');
     const multiline = ['prompt', 'negativePrompt', 'systemPrompt'].includes(name);
+    const placeholder =
+      field.placeholder ??
+      (name === 'prompt'
+        ? 'Describe what you want to create…'
+        : name === 'negativePrompt'
+          ? 'Describe what to avoid…'
+          : name === 'systemPrompt'
+            ? 'Optional system instructions…'
+            : defaultLabel
+              ? `Default (${defaultLabel})`
+              : 'Default');
     const numeric =
       field.schema.type === 'number' || field.schema.type === 'integer' || name === 'duration';
     const choices = field.choices;
@@ -1285,7 +1326,7 @@ export function CanonicalControls({
               data-og-private="true"
               aria-label={fieldLabel}
               required={field.required}
-              rows={name === 'prompt' ? 4 : 3}
+              rows={name === 'prompt' ? 3 : 2}
               value={(current as string) ?? ''}
               placeholder={placeholder}
               onSelect={

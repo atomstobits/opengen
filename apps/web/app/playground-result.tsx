@@ -589,6 +589,18 @@ function OutputPreview({
     supportsBeforeAfterComparison(job.input.operation),
   );
 
+  function resolveMediaStageAspectRatio(job: Job, mediaType: string): string | undefined {
+    if (mediaType.startsWith('audio/')) return undefined;
+    const raw = job.input.input.aspectRatio;
+    if (typeof raw === 'string') {
+      const match = /^(\d{1,2}):(\d{1,2})$/.exec(raw.trim());
+      if (match) return `${match[1]} / ${match[2]}`;
+    }
+    return mediaType.startsWith('video/') ? '16 / 9' : '1 / 1';
+  }
+
+  const stageAspectRatio = resolveMediaStageAspectRatio(job, output.mediaType);
+
   return (
     <div className={`${baseStyles.mediaFrame} og-private-content`} data-og-private="true">
       {showBeforeAfter && beforePreviewUrl ? (
@@ -602,7 +614,17 @@ function OutputPreview({
           }
         />
       ) : (
-        <div className={baseStyles.mediaStage}>
+        <div
+          className={baseStyles.mediaStage}
+          data-media-kind={
+            output.mediaType.startsWith('video/')
+              ? 'video'
+              : output.mediaType.startsWith('image/')
+                ? 'image'
+                : 'audio'
+          }
+          style={stageAspectRatio ? { aspectRatio: stageAspectRatio } : undefined}
+        >
           {output.mediaType.startsWith('image/') ? (
             onOpenLightbox ? (
               <button
@@ -1421,7 +1443,63 @@ export function PlaygroundResult({
               Close (Esc)
             </button>
           </div>
-          <div className={studioStyles.lightboxStage}>
+          <div
+            className={studioStyles.lightboxStage}
+            onTouchStart={(event) => {
+              const stage = event.currentTarget as HTMLDivElement;
+              if (event.touches.length !== 1) {
+                delete stage.dataset.swipeId;
+                delete stage.dataset.swipeX;
+                return;
+              }
+              const touch = event.touches[0];
+              if (!touch) return;
+              // Never hijack horizontal drags inside native video playback controls (bottom 52px).
+              const targetVideo =
+                event.target instanceof Element ? event.target.closest('video') : null;
+              if (targetVideo) {
+                const rect = targetVideo.getBoundingClientRect();
+                if (touch.clientY - rect.top > rect.height - 52) {
+                  delete stage.dataset.swipeId;
+                  delete stage.dataset.swipeX;
+                  return;
+                }
+              }
+              stage.dataset.swipeId = String(touch.identifier);
+              stage.dataset.swipeX = String(touch.clientX);
+            }}
+            onTouchCancel={(event) => {
+              const stage = event.currentTarget as HTMLDivElement;
+              delete stage.dataset.swipeId;
+              delete stage.dataset.swipeX;
+            }}
+            onTouchEnd={(event) => {
+              const stage = event.currentTarget as HTMLDivElement;
+              const startId = Number(stage.dataset.swipeId);
+              const startX = Number(stage.dataset.swipeX);
+              delete stage.dataset.swipeId;
+              delete stage.dataset.swipeX;
+              if (
+                !Number.isFinite(startId) ||
+                !Number.isFinite(startX) ||
+                event.touches.length !== 0 ||
+                job.outputs.length < 2
+              ) {
+                return;
+              }
+              const touch = Array.from(event.changedTouches).find(
+                (item) => item.identifier === startId,
+              );
+              if (!touch) return;
+              const delta = touch.clientX - startX;
+              if (Math.abs(delta) < 48) return;
+              setSelectedOutputIdx((prev) =>
+                delta < 0
+                  ? (prev + 1) % job.outputs.length
+                  : (prev - 1 + job.outputs.length) % job.outputs.length,
+              );
+            }}
+          >
             {activeOutput.mediaType.startsWith('image/') ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img

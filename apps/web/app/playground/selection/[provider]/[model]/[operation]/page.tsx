@@ -1,3 +1,4 @@
+import { PublicSignupBoundary } from '../../../../../public-signup-boundary';
 import { PlaygroundScreen } from '../../../../screen';
 import { playgroundTargets } from '../../../../targets';
 export { metadata } from '../../../../page';
@@ -13,5 +14,9 @@ export default async function SelectedPlayground({
   params: Promise<{ provider: string; model: string; operation: string }>;
 }) {
   const { provider, model, operation } = await params;
-  return <PlaygroundScreen query={{ model: provider + '/' + model, operation }} />;
+  return (
+    <PublicSignupBoundary>
+      <PlaygroundScreen query={{ model: provider + '/' + model, operation }} />
+    </PublicSignupBoundary>
+  );
 }

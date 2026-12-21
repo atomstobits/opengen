@@ -390,11 +390,12 @@ p {
   letter-spacing: -0.01em;
   transition: background 0.14s ease;
 }
-/* Give an active offer one registration action. Keep the key shortcut and sign-in separate. */
-body:has(.generation-signup-note, [data-signup='true']) .header-auth-signup-pill {
+/* Only SSR-declared signup pages (`data-signup="true"`) collapse the header pill so async
+   client-only `.generation-signup-note` mounts never shift `.header-actions` horizontally (CLS). */
+body:has([data-signup='true']) .header-auth-signup-pill {
   display: none;
 }
-body:has(.generation-signup-note, [data-signup='true']) .header-auth-signup {
+body:has([data-signup='true']) .header-auth-signup {
   padding-inline: 9px;
 }
 .header-auth-signup:hover .header-auth-perk,
@@ -5325,8 +5326,7 @@ select option {
   .header-auth-perk {
     display: none;
   }
-  body:has(.generation-signup-note, [data-signup='true'])
-    :is(.header-auth-signup, .header-auth-divider) {
+  body:has([data-signup='true']) :is(.header-auth-signup, .header-auth-divider) {
     display: none;
   }
 }

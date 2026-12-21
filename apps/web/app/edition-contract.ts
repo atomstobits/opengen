@@ -142,6 +142,7 @@ export interface WebRoutePromotionPreview {
   readonly remainingFreeUnits?: number;
   readonly quotaLimit?: number;
   readonly secondaryBadgeLabel?: string;
+  readonly ineligibilityNote?: string;
 }
 
 /**

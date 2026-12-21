@@ -172,3 +172,35 @@ export function observedGoogleVideoCostMicros(
     BigInt(parsed.mediaOutputTokens) * videoNano;
   return nanoToMicrosCeil(nanoUsd);
 }
+
+/**
+ * Gemini Interactions API hard-blocks prohibited/invalid inputs prior to model generation:
+ * `status: 'failed'`, no `usage` object, and `steps` containing strictly `user_input` / `error`
+ * entries (zero `model_output`, zero `thought`, zero tool steps). Per Google API billing policy,
+ * pre-generation hard blocks are unbilled. Interactions omitting `steps` or containing any
+ * `model_output`/`thought` step remain fail-closed (`false`) so holds wait for reconciliation.
+ */
+export function isGooglePreGenerationZeroBillFailure(
+  body: Record<string, unknown>,
+  failureCategory: 'policy' | 'invalid' | 'technical' | 'unknown',
+): boolean {
+  if (body.status !== 'failed') return false;
+  if (failureCategory !== 'policy' && failureCategory !== 'invalid') return false;
+  if (body.usage !== undefined && body.usage !== null) return false;
+  if (!Array.isArray(body.steps) || body.steps.length === 0) return false;
+  let sawUserInput = false;
+  for (const rawStep of body.steps) {
+    if (!rawStep || typeof rawStep !== 'object' || Array.isArray(rawStep)) return false;
+    const stepType =
+      typeof (rawStep as Record<string, unknown>).type === 'string'
+        ? ((rawStep as Record<string, unknown>).type as string).trim().toLowerCase()
+        : '';
+    if (stepType === 'user_input') {
+      sawUserInput = true;
+      continue;
+    }
+    if (stepType === 'error') continue;
+    return false;
+  }
+  return sawUserInput;
+}
