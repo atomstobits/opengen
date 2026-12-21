@@ -26,9 +26,8 @@ it('rewrites canonical single-param ?model= URLs to their default active operati
   ];
   expect(activeModelIds.length).toBeGreaterThan(0);
   for (const modelId of activeModelIds) {
-    const defaultOperation = selectModelRoutes(modelId, catalog).find(
-      (r) => r.status !== 'retired',
-    )?.operations[0];
+    const defaultOperation = selectModelRoutes(modelId, catalog).find((r) => r.status !== 'retired')
+      ?.operations[0];
     expect(defaultOperation).toBeTruthy();
     expect(playgroundDestination(new URLSearchParams({ model: modelId }))).toBe(
       `/playground/selection/${modelId}/${defaultOperation}`,

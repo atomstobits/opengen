@@ -26,10 +26,7 @@ import {
   type ReferenceMediaKind,
   type UploadedReference,
 } from './reference-upload';
-import type {
-  WorkspaceAssetMediaPrefix,
-  WorkspaceAssetSelection,
-} from './workspace-asset-picker';
+import type { WorkspaceAssetMediaPrefix, WorkspaceAssetSelection } from './workspace-asset-picker';
 
 const MaskBrushModal = dynamic(
   () => import('./mask-brush-modal').then((mod) => mod.MaskBrushModal),

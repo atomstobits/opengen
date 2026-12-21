@@ -236,9 +236,12 @@ describe('Desktop CWV bundle & preload hygiene', () => {
 
   it('returns 404 no-store from generic /webhooks/[provider] in OSS edition when resolveWebhookPath is unset', async () => {
     const { POST } = await import('../apps/web/app/webhooks/[provider]/route');
-    const res = await POST(new Request('https://opengen.invalid/webhooks/custom', { method: 'POST' }), {
-      params: Promise.resolve({ provider: 'custom' }),
-    });
+    const res = await POST(
+      new Request('https://opengen.invalid/webhooks/custom', { method: 'POST' }),
+      {
+        params: Promise.resolve({ provider: 'custom' }),
+      },
+    );
     expect(res.status).toBe(404);
     expect(res.headers.get('cache-control')).toBe('no-store');
   });
