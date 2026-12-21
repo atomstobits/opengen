@@ -1,5 +1,4 @@
 import { catalog, listCollections, modelProviders, modelSeries } from '@media-router/catalog';
-import { featureSkillSlugs, skillCatalog } from '@media-router/contracts';
 import { generationOperations } from '@media-router/contracts/generation';
 import webPackage from '../../package.json';
 import { siteOrigin } from '../origin';
@@ -7,6 +6,9 @@ import { siteOrigin } from '../origin';
 export const WELL_KNOWN_CACHE_CONTROL = 'public, max-age=300, s-maxage=3600';
 export const WELL_KNOWN_ALLOW_METHODS = 'GET, HEAD, OPTIONS';
 export const WELL_KNOWN_ALLOW_HEADERS = 'Accept, Content-Type, MCP-Protocol-Version';
+
+export const MCP_SERVER_CARD_SCHEMA_URL =
+  'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json';
 
 export const API_CATALOG_CONTENT_TYPE =
   'application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"';
@@ -273,11 +275,16 @@ export const MCP_PROMPTS = [
 const GLAMA_CLAIM_RE = /^glama_claim_[A-Za-z0-9_-]{32}$/;
 const GITHUB_HANDLE_RE = /^(?!.*--)[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 const EMAIL_RE = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
+const SERVER_NAMESPACE_PREFIX_RE = /^[a-zA-Z0-9.-]+$/;
 
 export function serviceVersion(): string {
   return webPackage.version;
 }
 
+/**
+ * Returns a SEP-2127 reverse-DNS server name (`<namespace>/opengen`) matching
+ * `^[a-zA-Z0-9.-]+/[a-zA-Z0-9._-]+$` for every valid HTTP(S) origin including loopback.
+ */
 export function buildServerNamespace(origin: string): string {
   const hostname = new URL(origin).hostname.toLowerCase();
   if (
@@ -286,11 +293,15 @@ export function buildServerNamespace(origin: string): string {
     /^\d+(?:\.\d+){3}$/.test(hostname) ||
     hostname.includes(':')
   ) {
-    return 'opengen';
+    return 'localhost/opengen';
   }
   const labels = hostname.split('.').filter(Boolean);
-  if (labels.length < 2) return 'opengen';
-  return `${labels.reverse().join('.')}/opengen`;
+  if (labels.length < 2) return 'localhost/opengen';
+  const reversed = labels.reverse().join('.');
+  if (!SERVER_NAMESPACE_PREFIX_RE.test(reversed) || reversed.length > 190) {
+    return 'localhost/opengen';
+  }
+  return `${reversed}/opengen`;
 }
 
 export function getCatalogCoverage() {
@@ -308,8 +319,14 @@ export function getCatalogCoverage() {
   };
 }
 
-function buildGatewayDescription(coverage: ReturnType<typeof getCatalogCoverage>): string {
-  return `Open-source image, video, and audio generation API gateway and Streamable HTTP MCP server (${coverage.models} exact models across ${coverage.series} series, ${coverage.routes} documented regional routes, ${coverage.servingProviders} serving providers).`;
+/**
+ * Builds a concise dynamic gateway summary strictly within the SEP-2127
+ * ServerCard `description` limit (`maxLength: 100`).
+ */
+export function buildGatewayDescription(coverage: ReturnType<typeof getCatalogCoverage>): string {
+  const candidate = `Open-source media generation API & MCP (${coverage.models} models, ${coverage.routes} routes, ${coverage.servingProviders} providers).`;
+  if (candidate.length <= 100) return candidate;
+  return `Open-source media generation API & MCP (${coverage.models} models, ${coverage.routes} routes).`;
 }
 
 export function buildWellKnownHeaders(
@@ -366,10 +383,11 @@ export function buildMcpServerCard(origin = siteOrigin()) {
   const coverage = getCatalogCoverage();
   const publicToolsCount = MCP_TOOLS.filter((tool) => tool.access === 'public').length;
   const readonlyToolsCount = MCP_TOOLS.filter((tool) =>
-    tool.endpoints.includes('/mcp/readonly'),
+    tool.endpoints.some((endpoint) => endpoint === '/mcp/readonly'),
   ).length;
 
   return {
+    $schema: MCP_SERVER_CARD_SCHEMA_URL,
     version,
     protocolVersion: MCP_PROTOCOL_VERSIONS[0],
     supportedProtocolVersions: [...MCP_PROTOCOL_VERSIONS],
@@ -411,6 +429,11 @@ export function buildMcpServerCard(origin = siteOrigin()) {
         type: 'streamable-http',
         url: `${origin}/mcp`,
         supportedProtocolVersions: [...MCP_PROTOCOL_VERSIONS],
+        extensionsInfo: {
+          'io.modelcontextprotocol/ui': {
+            mimeTypes: ['text/html;profile=mcp-app'],
+          },
+        },
         authentication: {
           required: true,
           schemes: ['oauth2', 'bearer'],
@@ -424,6 +447,11 @@ export function buildMcpServerCard(origin = siteOrigin()) {
         type: 'streamable-http',
         url: `${origin}/mcp/readonly`,
         supportedProtocolVersions: [...MCP_PROTOCOL_VERSIONS],
+        extensionsInfo: {
+          'io.modelcontextprotocol/ui': {
+            mimeTypes: ['text/html;profile=mcp-app'],
+          },
+        },
         authentication: {
           required: false,
           schemes: ['none', 'oauth2', 'bearer'],
@@ -475,7 +503,6 @@ export function buildMcpServerCard(origin = siteOrigin()) {
     discovery: {
       mcpPointer: `${origin}/.well-known/mcp.json`,
       apiCatalog: `${origin}/.well-known/api-catalog`,
-      agentCard: `${origin}/.well-known/agent-card.json`,
       openapi: `${origin}/openapi.json`,
       llmsTxt: `${origin}/llms.txt`,
       skill: `${origin}/skill.md`,
@@ -542,7 +569,6 @@ export function buildMcpPointerDocument(origin = siteOrigin()) {
       llms: `${origin}/llms.txt`,
       openapi: `${origin}/openapi.json`,
       apiCatalog: `${origin}/.well-known/api-catalog`,
-      agentCard: `${origin}/.well-known/agent-card.json`,
       skill: `${origin}/skill.md`,
     },
   };
@@ -642,144 +668,6 @@ export function buildApiCatalogDocument(origin = siteOrigin()) {
   };
 }
 
-export function buildAgentCardDocument(origin = siteOrigin()) {
-  const version = serviceVersion();
-  const coverage = getCatalogCoverage();
-  const workflowSkillNames = skillCatalog
-    .filter((item) => item.slug !== 'opengen')
-    .map((item) => item.name);
-  const workflowSummary =
-    workflowSkillNames.length > 0 ? workflowSkillNames.join(', ') : 'multi-step media workflows';
-
-  return {
-    name: 'OpenGen',
-    description: `${buildGatewayDescription(coverage)} Discover models and published pricing with zero login via ${origin}/mcp/readonly or ${origin}/llms.txt, and execute authorized media generation via ${origin}/mcp or ${origin}/v1.`,
-    version,
-    url: `${origin}/mcp`,
-    iconUrl: `${origin}/brand/opengen-mark-on-light.png`,
-    documentationUrl: `${origin}/docs/mcp`,
-    provider: {
-      organization: 'OpenGen',
-      url: origin,
-    },
-    supportedInterfaces: [
-      {
-        url: `${origin}/mcp`,
-        protocolBinding: 'HTTP+JSON',
-        protocolVersion: '1.0',
-      },
-      {
-        url: `${origin}/mcp/readonly`,
-        protocolBinding: 'HTTP+JSON',
-        protocolVersion: '1.0',
-      },
-      {
-        url: `${origin}/v1`,
-        protocolBinding: 'HTTP+JSON',
-        protocolVersion: '1.0',
-      },
-    ],
-    capabilities: {
-      streaming: true,
-      pushNotifications: true,
-      stateTransitionHistory: false,
-    },
-    securitySchemes: {
-      oauth2: {
-        type: 'oauth2',
-        description: `OAuth 2.1 Dynamic Client Registration (RFC 7591) + S256 PKCE discovered at ${origin}/.well-known/oauth-authorization-server and ${origin}/.well-known/oauth-protected-resource/mcp.`,
-        flows: {
-          authorizationCode: {
-            authorizationUrl: `${origin}/oauth/authorize`,
-            tokenUrl: `${origin}/oauth/token`,
-            scopes: {
-              read: 'Read workspace balance, jobs, assets, media tasks, and analytics.',
-              generate:
-                'Submit media generations, upload or manage private workspace assets, and run server-side media utility tasks.',
-            },
-          },
-        },
-      },
-      bearerAuth: {
-        type: 'http',
-        scheme: 'bearer',
-        description: 'Workspace-scoped OpenGen API key (og_sk_...) or OAuth 2.1 access token.',
-      },
-    },
-    defaultInputModes: [
-      'application/json',
-      'text/plain',
-      'image/png',
-      'image/jpeg',
-      'image/webp',
-      'video/mp4',
-      'audio/mpeg',
-      'audio/wav',
-    ],
-    defaultOutputModes: [
-      'application/json',
-      'text/markdown',
-      'image/png',
-      'image/webp',
-      'video/mp4',
-      'audio/mpeg',
-      'audio/wav',
-    ],
-    skills: [
-      {
-        id: 'catalog-and-pricing-discovery',
-        name: 'Model Catalog & Pricing Discovery',
-        description: `Search ${coverage.models} exact image, video, and audio model variants across ${coverage.servingProviders} serving providers and run zero-auth dry-run cost estimates via ${origin}/mcp/readonly, ${origin}/openapi.json, or ${origin}/llms.txt.`,
-        tags: ['catalog', 'pricing', 'discovery', 'mcp', 'zero-auth'],
-        examples: [
-          'Compare published image-to-video pricing across providers before generating.',
-          'Estimate the exact cost of openai/gpt-image-2 text-to-image at 1K low quality.',
-        ],
-        inputModes: ['application/json', 'text/plain'],
-        outputModes: ['application/json', 'text/markdown'],
-      },
-      {
-        id: 'media-generation',
-        name: 'Multi-Provider Image, Video & Audio Generation',
-        description: `Submit idempotent media generation jobs across ${coverage.operations.length} operations (${coverage.operations.join(', ')}) with managed credit or BYOK routing via ${origin}/mcp or ${origin}/v1/generations.`,
-        tags: ['image-generation', 'video-generation', 'audio-generation', 'mcp', 'rest'],
-        examples: [
-          'Generate a 1K product image after estimating cost and confirming a spend cap.',
-          'Animate a reference image into a video and monitor progress via job_get.',
-        ],
-        inputModes: [
-          'application/json',
-          'text/plain',
-          'image/png',
-          'image/jpeg',
-          'image/webp',
-          'video/mp4',
-        ],
-        outputModes: [
-          'application/json',
-          'image/png',
-          'image/webp',
-          'video/mp4',
-          'audio/mpeg',
-          'audio/wav',
-        ],
-      },
-      {
-        id: 'media-processing-and-skills',
-        name: 'Server-Side Media Utilities & Workflow Skills',
-        description: `Inspect reference videos, extract keyframes or audio stems, composite timelines, diff outputs, and run OpenGen workflow skills (${workflowSummary}) via ${origin}/docs/mcp.`,
-        tags: ['video-editing', 'media-processing', 'ffmpeg', ...featureSkillSlugs],
-        examples: [
-          'Inspect a reference video for shot boundaries, beats, and a keyframe contact sheet.',
-          'Build a shot-by-shot video remake plan with a batch cost estimate.',
-        ],
-        inputModes: ['application/json', 'video/mp4', 'image/png', 'audio/wav'],
-        outputModes: ['application/json', 'video/mp4', 'image/png', 'audio/wav', 'text/markdown'],
-      },
-    ],
-  };
-}
-
 export type GlamaDocument =
   | {
       $schema: typeof GLAMA_CONNECTOR_SCHEMA_URL;
@@ -860,20 +748,4 @@ export function buildGlamaDocument(
     $schema: GLAMA_SERVER_SCHEMA_URL,
     maintainers: [...DEFAULT_GLAMA_MAINTAINERS],
   };
-}
-
-export function agentLegacyRedirectResponse(origin = siteOrigin()): Response {
-  const target = `${origin}/.well-known/agent-card.json`;
-  return new Response(null, {
-    status: 308,
-    headers: {
-      Location: target,
-      Link: `<${target}>; rel="canonical"`,
-      'Cache-Control': WELL_KNOWN_CACHE_CONTROL,
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': WELL_KNOWN_ALLOW_METHODS,
-      'Access-Control-Allow-Headers': WELL_KNOWN_ALLOW_HEADERS,
-      'X-Content-Type-Options': 'nosniff',
-    },
-  });
 }

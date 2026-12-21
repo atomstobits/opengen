@@ -1,4 +1,5 @@
 import Ajv from 'ajv';
+import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SUPPORTED_PROTOCOL_VERSIONS } from '@modelcontextprotocol/server';
@@ -14,8 +15,10 @@ import {
   DEFAULT_GLAMA_MAINTAINERS,
   GLAMA_CONNECTOR_SCHEMA_URL,
   GLAMA_SERVER_SCHEMA_URL,
+  MCP_SERVER_CARD_SCHEMA_URL,
   WELL_KNOWN_CACHE_CONTROL,
   buildGlamaDocument,
+  buildMcpServerCard,
   buildServerNamespace,
 } from '../apps/web/app/.well-known/discovery';
 import {
@@ -37,23 +40,130 @@ import {
   dynamic as glamaDynamic,
 } from '../apps/web/app/.well-known/glama.json/route';
 import {
-  GET as agentCardGet,
-  HEAD as agentCardHead,
-  OPTIONS as agentCardOptions,
-  dynamic as agentCardDynamic,
-} from '../apps/web/app/.well-known/agent-card.json/route';
-import {
-  GET as agentLegacyGet,
-  HEAD as agentLegacyHead,
-  OPTIONS as agentLegacyOptions,
-  dynamic as agentLegacyDynamic,
-} from '../apps/web/app/.well-known/agent.json/route';
-import {
   GET as mcpPointerGet,
   HEAD as mcpPointerHead,
   OPTIONS as mcpPointerOptions,
   dynamic as mcpPointerDynamic,
 } from '../apps/web/app/.well-known/mcp.json/route';
+
+/**
+ * Exact upstream SEP-2127 ServerCard JSON Schema (Draft 2020-12) from
+ * https://github.com/modelcontextprotocol/ext-server-card/blob/main/schema.json
+ */
+const SEP_2127_SERVER_CARD_SCHEMA = {
+  $schema: 'https://json-schema.org/draft/2020-12/schema',
+  $ref: '#/$defs/ServerCard',
+  $defs: {
+    Icon: {
+      type: 'object',
+      required: ['src'],
+      properties: {
+        mimeType: { type: 'string' },
+        sizes: { type: 'array', items: { type: 'string' } },
+        src: { type: 'string', format: 'uri' },
+        theme: { type: 'string', enum: ['dark', 'light'] },
+      },
+    },
+    Input: {
+      type: 'object',
+      properties: {
+        choices: { type: 'array', items: { type: 'string' } },
+        default: { type: 'string' },
+        description: { type: 'string' },
+        format: { type: 'string', enum: ['boolean', 'filepath', 'number', 'string'] },
+        isRequired: { type: 'boolean' },
+        isSecret: { type: 'boolean' },
+        placeholder: { type: 'string' },
+        value: { type: 'string' },
+      },
+    },
+    JSONObject: {
+      type: 'object',
+      additionalProperties: { $ref: '#/$defs/JSONValue' },
+    },
+    JSONValue: {
+      anyOf: [
+        { $ref: '#/$defs/JSONObject' },
+        { type: 'array', items: { $ref: '#/$defs/JSONValue' } },
+        { type: ['string', 'integer', 'boolean'] },
+      ],
+    },
+    KeyValueInput: {
+      type: 'object',
+      required: ['name'],
+      properties: {
+        choices: { type: 'array', items: { type: 'string' } },
+        default: { type: 'string' },
+        description: { type: 'string' },
+        format: { type: 'string', enum: ['boolean', 'filepath', 'number', 'string'] },
+        isRequired: { type: 'boolean' },
+        isSecret: { type: 'boolean' },
+        name: { type: 'string' },
+        placeholder: { type: 'string' },
+        value: { type: 'string' },
+        variables: { type: 'object', additionalProperties: { $ref: '#/$defs/Input' } },
+      },
+    },
+    MetaObject: {
+      type: 'object',
+      additionalProperties: {},
+    },
+    Remote: {
+      type: 'object',
+      required: ['type', 'url'],
+      properties: {
+        extensionsInfo: {
+          type: 'object',
+          additionalProperties: { $ref: '#/$defs/JSONObject' },
+        },
+        headers: { type: 'array', items: { $ref: '#/$defs/KeyValueInput' } },
+        supportedProtocolVersions: { type: 'array', items: { type: 'string' } },
+        type: { type: 'string', enum: ['sse', 'streamable-http'] },
+        url: {
+          type: 'string',
+          pattern: '^(https?://[^\\s]+|\\{[a-zA-Z_][a-zA-Z0-9_]*\\}[^\\s]*)$',
+        },
+        variables: { type: 'object', additionalProperties: { $ref: '#/$defs/Input' } },
+      },
+    },
+    Repository: {
+      type: 'object',
+      required: ['source', 'url'],
+      properties: {
+        id: { type: 'string' },
+        source: { type: 'string' },
+        subfolder: { type: 'string' },
+        url: { type: 'string', format: 'uri' },
+      },
+    },
+    ServerCard: {
+      type: 'object',
+      required: ['$schema', 'description', 'name', 'version'],
+      properties: {
+        $schema: {
+          type: 'string',
+          format: 'uri',
+          pattern:
+            '^https://static\\.modelcontextprotocol\\.io/schemas/v1/server-card\\.schema\\.json$',
+        },
+        _meta: { $ref: '#/$defs/MetaObject' },
+        description: { type: 'string', minLength: 1, maxLength: 100 },
+        icons: { type: 'array', items: { $ref: '#/$defs/Icon' } },
+        name: {
+          type: 'string',
+          minLength: 3,
+          maxLength: 200,
+          pattern: '^[a-zA-Z0-9.-]+/[a-zA-Z0-9._-]+$',
+        },
+        remotes: { type: 'array', items: { $ref: '#/$defs/Remote' } },
+        repository: { $ref: '#/$defs/Repository' },
+        title: { type: 'string', minLength: 1, maxLength: 100 },
+        version: { type: 'string', maxLength: 255 },
+        websiteUrl: { type: 'string', format: 'uri' },
+      },
+    },
+  },
+} as const;
 
 /** Exact live Glama JSON Schemas (https://glama.ai/mcp/schemas/{connector,server}.json). */
 const GLAMA_CONNECTOR_SCHEMA = {
@@ -99,6 +209,10 @@ const GLAMA_SERVER_SCHEMA = {
   },
 } as const;
 
+const ajv2020 = new Ajv2020({ allErrors: true, strict: false });
+addFormats(ajv2020);
+const validateSep2127ServerCard = ajv2020.compile(SEP_2127_SERVER_CARD_SCHEMA);
+
 const ajv = new Ajv({ allErrors: true, strict: false });
 addFormats(ajv);
 const validateGlamaConnector = ajv.compile(GLAMA_CONNECTOR_SCHEMA);
@@ -126,16 +240,14 @@ afterEach(() => {
 });
 
 describe('/.well-known/* discovery manifests', () => {
-  it('marks all 6 well-known routes force-dynamic so runtime OPENGEN_PUBLIC_URL and env overrides always apply', () => {
+  it('marks all 4 well-known routes force-dynamic so runtime OPENGEN_PUBLIC_URL and env overrides always apply', () => {
     expect(serverCardDynamic).toBe('force-dynamic');
     expect(apiCatalogDynamic).toBe('force-dynamic');
     expect(glamaDynamic).toBe('force-dynamic');
-    expect(agentCardDynamic).toBe('force-dynamic');
-    expect(agentLegacyDynamic).toBe('force-dynamic');
     expect(mcpPointerDynamic).toBe('force-dynamic');
   });
 
-  it('supports GET, HEAD (matching Content-Length, empty body), and 204 OPTIONS across all 6 endpoints', async () => {
+  it('supports GET, HEAD (matching Content-Length, empty body), and 204 OPTIONS across all 4 endpoints', async () => {
     const jsonEndpoints = [
       {
         path: '/.well-known/mcp/server-card.json',
@@ -156,13 +268,6 @@ describe('/.well-known/* discovery manifests', () => {
         get: glamaGet,
         head: glamaHead,
         options: glamaOptions,
-        contentType: 'application/json; charset=utf-8',
-      },
-      {
-        path: '/.well-known/agent-card.json',
-        get: agentCardGet,
-        head: agentCardHead,
-        options: agentCardOptions,
         contentType: 'application/json; charset=utf-8',
       },
       {
@@ -195,23 +300,29 @@ describe('/.well-known/* discovery manifests', () => {
       expect(optRes.headers.get('access-control-max-age')).toBe('600');
       expect(await optRes.text()).toBe('');
     }
-
-    // Legacy /.well-known/agent.json redirects permanently (308) to /.well-known/agent-card.json.
-    for (const res of [agentLegacyGet(), agentLegacyHead()]) {
-      expect(res.status).toBe(308);
-      expect(res.headers.get('location')).toBe('https://opengen.dev/.well-known/agent-card.json');
-      expect(res.headers.get('link')).toBe(
-        '<https://opengen.dev/.well-known/agent-card.json>; rel="canonical"',
-      );
-      expectPublicCacheAndCorsHeaders(res);
-      expect(await res.text()).toBe('');
-    }
-    const legacyOpt = agentLegacyOptions();
-    expect(legacyOpt.status).toBe(204);
-    expectPublicCacheAndCorsHeaders(legacyOpt);
   });
 
-  it('serves SEP-1649/2127 /.well-known/mcp/server-card.json in exact parity with live Fastify MCP and catalog', async () => {
+  it('validates /.well-known/mcp/server-card.json against the upstream SEP-2127 schema across canonical, custom, and loopback origins', () => {
+    for (const origin of [
+      'https://opengen.dev',
+      'https://media.example.com',
+      'http://127.0.0.1:4320',
+      'http://localhost:4320',
+      'http://[::1]:4320',
+    ]) {
+      const card = buildMcpServerCard(origin);
+      expect(
+        validateSep2127ServerCard(card),
+        `${origin} SEP-2127 validation errors: ${JSON.stringify(validateSep2127ServerCard.errors)}`,
+      ).toBe(true);
+      expect(card.$schema).toBe(MCP_SERVER_CARD_SCHEMA_URL);
+      expect(card.description.length).toBeGreaterThan(0);
+      expect(card.description.length).toBeLessThanOrEqual(100);
+      expect(card.name).toMatch(/^[a-zA-Z0-9.-]+\/[a-zA-Z0-9._-]+$/);
+    }
+  });
+
+  it('serves SEP-2127/1649 /.well-known/mcp/server-card.json in exact parity with live Fastify MCP and catalog', async () => {
     const app = await buildApp({
       publicUrl: 'https://opengen.dev',
       apiToken: 'discovery-parity-token',
@@ -219,6 +330,7 @@ describe('/.well-known/* discovery manifests', () => {
     });
     try {
       const card = (await serverCardGet().json()) as {
+        $schema: string;
         version: string;
         protocolVersion: string;
         supportedProtocolVersions: string[];
@@ -279,9 +391,15 @@ describe('/.well-known/* discovery manifests', () => {
         prompts: Array<{ name: string; title: string }>;
       };
 
+      expect(
+        validateSep2127ServerCard(card),
+        JSON.stringify(validateSep2127ServerCard.errors),
+      ).toBe(true);
+
       const health = (await app.inject({ method: 'GET', url: '/health' })).json() as {
         version: string;
       };
+      expect(card.$schema).toBe(MCP_SERVER_CARD_SCHEMA_URL);
       expect(card.version).toBe(health.version);
       expect(card.serverInfo).toEqual({
         name: 'opengen',
@@ -333,9 +451,9 @@ describe('/.well-known/* discovery manifests', () => {
         operations: [...generationOperations],
         modalities: [...new Set(catalog.models.map((m) => m.modality))].sort(),
       });
-      expect(card.description).toContain(`${catalog.models.length} exact models`);
-      expect(card.description).toContain(`${catalog.routes.length} documented regional routes`);
-      expect(card.description).toContain(`${catalog.providers.length} serving providers`);
+      expect(card.description).toContain(`${catalog.models.length} models`);
+      expect(card.description).toContain(`${catalog.routes.length} routes`);
+      expect(card.description.length).toBeLessThanOrEqual(100);
 
       // Live MCP tools, resources, resource templates, and prompts parity.
       const rpcCall = async (
@@ -374,7 +492,9 @@ describe('/.well-known/* discovery manifests', () => {
       ).toEqual(livePublicReadonlyTools.map((tool) => tool.name));
       expect(
         card.tools
-          .filter((tool) => tool.endpoints.includes('https://opengen.dev/mcp/readonly'))
+          .filter((tool) =>
+            tool.endpoints.some((endpoint) => endpoint === 'https://opengen.dev/mcp/readonly'),
+          )
           .map((tool) => tool.name),
       ).toEqual(liveAuthReadonlyTools.map((tool) => tool.name));
       expect(card.remotes[0]!.toolCount).toBe(liveFullTools.length);
@@ -529,58 +649,10 @@ describe('/.well-known/* discovery manifests', () => {
     });
   });
 
-  it('serves spec-compliant A2A /.well-known/agent-card.json and compact /.well-known/mcp.json', async () => {
-    const agentCard = (await agentCardGet().json()) as {
-      name: string;
-      description: string;
-      version: string;
-      url: string;
-      iconUrl: string;
-      documentationUrl: string;
-      provider: { organization: string; url: string };
-      supportedInterfaces: Array<{ url: string; protocolBinding: string; protocolVersion: string }>;
-      capabilities: {
-        streaming: boolean;
-        pushNotifications: boolean;
-        stateTransitionHistory: boolean;
-      };
-      securitySchemes: Record<string, unknown>;
-      defaultInputModes: string[];
-      defaultOutputModes: string[];
-      skills: Array<{
-        id: string;
-        name: string;
-        description: string;
-        tags: string[];
-        examples: string[];
-        inputModes: string[];
-        outputModes: string[];
-      }>;
-    };
-
-    expect(agentCard.name).toBe('OpenGen');
-    expect(agentCard.url).toBe('https://opengen.dev/mcp');
-    expect(agentCard.documentationUrl).toBe('https://opengen.dev/docs/mcp');
-    expect(agentCard.provider).toEqual({ organization: 'OpenGen', url: 'https://opengen.dev' });
-    expect(agentCard.supportedInterfaces.map((item) => item.url)).toEqual([
-      'https://opengen.dev/mcp',
-      'https://opengen.dev/mcp/readonly',
-      'https://opengen.dev/v1',
-    ]);
-    expect(agentCard.capabilities).toEqual({
-      streaming: true,
-      pushNotifications: true,
-      stateTransitionHistory: false,
-    });
-    expect(agentCard.defaultInputModes.length).toBeGreaterThan(0);
-    expect(agentCard.defaultOutputModes.length).toBeGreaterThan(0);
-    expect(agentCard.skills.length).toBeGreaterThanOrEqual(3);
-    expect(agentCard.securitySchemes).toHaveProperty('oauth2');
-    expect(agentCard.securitySchemes).toHaveProperty('bearerAuth');
-    expect(agentCard.description).toContain('https://opengen.dev/llms.txt');
-
+  it('serves compact /.well-known/mcp.json pointing cleanly to MCP endpoints, server card, docs, and llms.txt', async () => {
     const pointer = (await mcpPointerGet().json()) as {
       name: string;
+      description: string;
       serverCard: string;
       documentationUrl: string;
       llmsTxtUrl: string;
@@ -589,6 +661,7 @@ describe('/.well-known/* discovery manifests', () => {
       links: Record<string, string>;
     };
     expect(pointer.name).toBe('dev.opengen/opengen');
+    expect(pointer.description.length).toBeLessThanOrEqual(100);
     expect(pointer.serverCard).toBe('https://opengen.dev/.well-known/mcp/server-card.json');
     expect(pointer.documentationUrl).toBe('https://opengen.dev/docs/mcp');
     expect(pointer.llmsTxtUrl).toBe('https://opengen.dev/llms.txt');
@@ -602,19 +675,20 @@ describe('/.well-known/* discovery manifests', () => {
     ]);
     expect(pointer.links.llms).toBe('https://opengen.dev/llms.txt');
     expect(pointer.links.apiCatalog).toBe('https://opengen.dev/.well-known/api-catalog');
+    expect(pointer.links).not.toHaveProperty('agentCard');
   });
 
   it('derives every URL and namespace from siteOrigin() without hardcoding opengen.dev or leaking EE details', async () => {
     vi.stubEnv('OPENGEN_PUBLIC_URL', 'https://media.example.com');
     expect(buildServerNamespace('https://media.example.com')).toBe('com.example.media/opengen');
-    expect(buildServerNamespace('http://127.0.0.1:4320')).toBe('opengen');
-    expect(buildServerNamespace('http://localhost:4320')).toBe('opengen');
+    expect(buildServerNamespace('http://127.0.0.1:4320')).toBe('localhost/opengen');
+    expect(buildServerNamespace('http://localhost:4320')).toBe('localhost/opengen');
+    expect(buildServerNamespace('http://[::1]:4320')).toBe('localhost/opengen');
 
     const payloads = await Promise.all([
       serverCardGet().text(),
       apiCatalogGet().text(),
       glamaGet().text(),
-      agentCardGet().text(),
       mcpPointerGet().text(),
     ]);
 
@@ -625,14 +699,7 @@ describe('/.well-known/* discovery manifests', () => {
     expect(payloads[0]).toContain('https://media.example.com/mcp');
     expect(payloads[0]).toContain('"name": "com.example.media/opengen"');
     expect(payloads[1]).toContain('https://media.example.com/openapi.json');
-    expect(payloads[3]).toContain('https://media.example.com/docs/mcp');
-    expect(payloads[4]).toContain('https://media.example.com/llms.txt');
-
-    const redirect = agentLegacyGet();
-    expect(redirect.status).toBe(308);
-    expect(redirect.headers.get('location')).toBe(
-      'https://media.example.com/.well-known/agent-card.json',
-    );
+    expect(payloads[3]).toContain('https://media.example.com/llms.txt');
   });
 
   it('keeps all /.well-known/* manifest paths unblocked by proxy matcher and crawlable in robots.txt', () => {
@@ -640,8 +707,6 @@ describe('/.well-known/* discovery manifests', () => {
       '/.well-known/mcp/server-card.json',
       '/.well-known/api-catalog',
       '/.well-known/glama.json',
-      '/.well-known/agent-card.json',
-      '/.well-known/agent.json',
       '/.well-known/mcp.json',
     ];
 

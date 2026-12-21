@@ -81,8 +81,6 @@ const KNOWN_STATIC_ROUTES = new Set([
   '/.well-known/mcp/server-card.json',
   '/.well-known/mcp.json',
   '/.well-known/api-catalog',
-  '/.well-known/agent-card.json',
-  '/.well-known/agent.json',
   '/.well-known/glama.json',
 ]);
 
