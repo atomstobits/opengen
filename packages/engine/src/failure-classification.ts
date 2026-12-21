@@ -315,7 +315,7 @@ const MEDIA_DOWNLOAD_RE =
   /(?:download[_\s-]?failed|fetch[_\s-]?failed|asset[_\s-]?download|url[_\s-]?(?:invalid|unreachable|download|fetch|access)|failed\s+to\s+(?:download|fetch|load|open|read)\s+(?:the\s+)?(?:image|video|audio|media|file|url|asset)|could\s+not\s+(?:download|fetch)|unable\s+to\s+(?:download|fetch)|unreachable\s+url)/i;
 
 const MEDIA_DIMENSIONS_RE =
-  /(?:dimension|pixel|resolution\s+(?:of|too)\s+(?:small|large|high|low)|image[_\s-]?(?:size|width|height)[_\s-]?(?:error|invalid|out|too)|width\s*(?:and|or|\/)\s*height|aspect\s*ratio\s+of\s+(?:the\s+)?(?:input|image|video)|image\s+too\s+(?:small|large)|frame\s+size)/i;
+  /(?:dimension|pixel|resolution\s+(?:of|too)\s+(?:small|large|high|low)|(?:image|video|frame)[_\s-]?(?:size|width|height)[_\s-]?(?:error|invalid|out|too)|(?:image|video|frame)\s+(?:width|height)\s+(?:should|must|cannot|is|too)|width\s*(?:and|or|\/)\s*height|aspect\s*ratio\s+of\s+(?:the\s+)?(?:input|image|video)|(?:image|video)\s+too\s+(?:small|large)|frame\s+size)/i;
 
 const MEDIA_DURATION_RE =
   /(?:(?:input|source|reference|audio|video)\s+duration|audio\s+(?:too\s+)?(?:short|long)|video\s+(?:too\s+)?(?:short|long)|clip\s+(?:too\s+)?(?:short|long))/i;

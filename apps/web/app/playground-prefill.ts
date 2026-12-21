@@ -213,6 +213,53 @@ export function clearComparisonPromptHandoff(
   }
 }
 
+export function peekComparisonPromptHandoff(
+  {
+    routeIds,
+    workspaceId,
+  }: {
+    routeIds?: readonly [string, string];
+    workspaceId?: string;
+  } = {},
+  storage: Storage | null = defaultStorage(),
+): string | null {
+  if (!storage) return null;
+  const keys = workspaceId
+    ? [comparisonPrefillStorageKey(workspaceId), COMPARISON_PREFILL_KEY]
+    : [COMPARISON_PREFILL_KEY];
+  for (const key of keys) {
+    try {
+      const raw = storage.getItem(key);
+      if (!raw) continue;
+      const parsed: unknown = JSON.parse(raw);
+      if (
+        !parsed ||
+        typeof parsed !== 'object' ||
+        (parsed as { version?: unknown }).version !== 1 ||
+        typeof (parsed as { savedAt?: unknown }).savedAt !== 'number' ||
+        typeof (parsed as { prompt?: unknown }).prompt !== 'string' ||
+        !Array.isArray((parsed as { routeIds?: unknown }).routeIds) ||
+        (parsed as { routeIds: unknown[] }).routeIds.length !== 2
+      ) {
+        continue;
+      }
+      const age = Date.now() - (parsed as { savedAt: number }).savedAt;
+      if (age < 0 || age > PLAYGROUND_PREFILL_TTL_MS) continue;
+      const savedRoutes = (parsed as { routeIds: unknown[] }).routeIds;
+      if (routeIds && (savedRoutes[0] !== routeIds[0] || savedRoutes[1] !== routeIds[1])) {
+        continue;
+      }
+      const prompt = (parsed as { prompt: string }).prompt
+        .trim()
+        .slice(0, MAX_COMPARISON_PROMPT_LENGTH);
+      if (prompt) return prompt;
+    } catch {
+      /* Storage read is optional for public comparison preview. */
+    }
+  }
+  return null;
+}
+
 export function consumeComparisonPromptHandoff(
   {
     routeIds,

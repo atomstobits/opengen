@@ -437,17 +437,23 @@ export function SiteHeader({
   };
 
   useEffect(() => {
+    const LAST_PLAYGROUND_KEY = 'opengen.last_playground_href.v1';
     const syncBillingHref = () => {
       const currentPathname = window.location.pathname;
       const isPlayground =
         currentPathname === '/playground' || currentPathname.startsWith('/playground/');
-      if (!isPlayground) {
-        setBillingHref('/billing');
+      if (isPlayground) {
+        const currentLocation = `${currentPathname}${window.location.search}`;
+        const returnTo = safeReturnToPath(currentLocation) ?? '/playground';
+        try {
+          window.sessionStorage.setItem(LAST_PLAYGROUND_KEY, returnTo);
+        } catch {
+          // Ignore storage restrictions.
+        }
+        setBillingHref(`/billing?topup=1&returnTo=${encodeURIComponent(returnTo)}`);
         return;
       }
-      const currentLocation = `${currentPathname}${window.location.search}`;
-      const returnTo = safeReturnToPath(currentLocation) ?? '/playground';
-      setBillingHref(`/billing?topup=1&returnTo=${encodeURIComponent(returnTo)}`);
+      setBillingHref('/billing');
     };
     syncBillingHref();
     window.addEventListener('popstate', syncBillingHref);

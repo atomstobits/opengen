@@ -42,8 +42,10 @@ export function ExampleThumbnail({ example }: { example: GalleryExample }) {
         <Waveform peaks={example.waveform} />
       </div>
     );
-  if (example.kind === 'video' && !example.thumbnail)
-    return <video src={example.src} muted playsInline preload="metadata" aria-hidden="true" />;
+  if (example.kind === 'video' && !example.thumbnail) {
+    const srcWithFrame = example.src.includes('#') ? example.src : `${example.src}#t=0.1`;
+    return <video src={srcWithFrame} muted playsInline preload="metadata" aria-hidden="true" />;
+  }
   return (
     <img
       className={example.operation === 'background-remove' ? styles.alpha : undefined}
