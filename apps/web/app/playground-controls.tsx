@@ -1,5 +1,6 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import {
   useDeferredValue,
   useEffect,
@@ -18,7 +19,6 @@ import type {
 } from '@media-router/contracts';
 import { getGenerationDefinition } from '@media-router/contracts/generation';
 import { usePlaygroundAuthority } from './playground-authority';
-import { MaskBrushModal } from './mask-brush-modal';
 import {
   ReferenceUpload,
   revokeLocalPreviewUrl,
@@ -26,11 +26,16 @@ import {
   type ReferenceMediaKind,
   type UploadedReference,
 } from './reference-upload';
-import {
-  WorkspaceAssetPicker,
-  type WorkspaceAssetMediaPrefix,
-  type WorkspaceAssetSelection,
-} from './workspace-asset-picker';
+import type { WorkspaceAssetMediaPrefix, WorkspaceAssetSelection } from './workspace-asset-picker';
+
+const MaskBrushModal = dynamic(
+  () => import('./mask-brush-modal').then((mod) => mod.MaskBrushModal),
+  { ssr: false },
+);
+const WorkspaceAssetPicker = dynamic(
+  () => import('./workspace-asset-picker').then((mod) => mod.WorkspaceAssetPicker),
+  { ssr: false },
+);
 import {
   ElementsEditor,
   KeyframesEditor,
@@ -1487,26 +1492,30 @@ export function CanonicalControls({
         </div>
       )}
 
-      <WorkspaceAssetPicker
-        open={Boolean(pickerState)}
-        mediaPrefix={pickerState?.mediaPrefix}
-        previewCache={mergedPreviews}
-        onClose={() => setPickerState(null)}
-        onSelect={(asset) => {
-          pickerState?.onSelect(asset);
-          setPickerState(null);
-        }}
-      />
+      {Boolean(pickerState) && (
+        <WorkspaceAssetPicker
+          open
+          mediaPrefix={pickerState?.mediaPrefix}
+          previewCache={mergedPreviews}
+          onClose={() => setPickerState(null)}
+          onSelect={(asset) => {
+            pickerState?.onSelect(asset);
+            setPickerState(null);
+          }}
+        />
+      )}
 
-      <MaskBrushModal
-        open={maskModalOpen}
-        referencePreviewUrl={firstImagePreviewUrl}
-        onClose={() => setMaskModalOpen(false)}
-        onComplete={(uploaded) => {
-          rememberFile(uploaded);
-          set('mask', { assetKey: uploaded.key });
-        }}
-      />
+      {maskModalOpen && (
+        <MaskBrushModal
+          open
+          referencePreviewUrl={firstImagePreviewUrl}
+          onClose={() => setMaskModalOpen(false)}
+          onComplete={(uploaded) => {
+            rememberFile(uploaded);
+            set('mask', { assetKey: uploaded.key });
+          }}
+        />
+      )}
     </div>
   );
 }
