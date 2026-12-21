@@ -1085,11 +1085,11 @@ export function ReverseVideoExamples({
       if (!interactionPausedRef.current && !document.hidden) {
         for (const row of rows) {
           if (!row.scroller || !row.track) continue;
+          const firstChild = row.track.children[0] as HTMLElement | undefined;
           const mirrorStart = row.track.children[row.halfCount] as HTMLElement | undefined;
-          const wrapWidth =
-            mirrorStart && mirrorStart.offsetLeft > 0
-              ? mirrorStart.offsetLeft
-              : row.track.scrollWidth / 2;
+          const measuredWrap =
+            firstChild && mirrorStart ? mirrorStart.offsetLeft - firstChild.offsetLeft : 0;
+          const wrapWidth = measuredWrap > 0 ? measuredWrap : row.track.scrollWidth / 2;
           if (wrapWidth > row.scroller.clientWidth) {
             row.carryPx += row.speedPxPerSec * dt;
             if (row.carryPx >= 1) {

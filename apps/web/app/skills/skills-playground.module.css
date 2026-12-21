@@ -233,6 +233,7 @@
 }
 
 .masonryTrack {
+  position: relative;
   display: flex;
   align-items: stretch;
   gap: var(--tile-gap);
