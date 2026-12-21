@@ -13,7 +13,7 @@ agentPrompt: |
   2. Inspect the exact chosen model via GET {{ORIGIN}}/v1/models/{provider}/{model}?operation=reference-to-video (or MCP get_model with detail="full", e.g. id="alibaba/happy-horse-1.1", operation="reference-to-video", detail="full") to verify per-type reference caps, resolution limits, and published pricing.
   3. Upload each private reference file via POST {{ORIGIN}}/v1/assets (or MCP upload_asset) and confirm state="ready".
   4. Run POST {{ORIGIN}}/v1/pricing/estimate (or MCP estimate_cost) and obtain my explicit confirmation of the route and maxCostMicros spend cap.
-  5. Submit once with a persisted Idempotency-Key via POST {{ORIGIN}}/v1/generations or MCP generate, then follow via job_get(id, afterRevision, waitMs=25000) without blind resubmission.
+  5. Submit once with a persisted Idempotency-Key via POST {{ORIGIN}}/v1/generations or MCP generate, then follow via job_get(id, afterRevision, waitMs=40000) without blind resubmission.
 keywords: [reference-to-video API, consistent video, HappyHorse 1.1, Kling 4.0, OpenGen]
 schemaType: HowTo
 supportedOperation: reference-to-video

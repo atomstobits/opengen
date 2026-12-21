@@ -359,7 +359,8 @@ describe('Actionable 409 cancellation_unconfirmed and active job_get cancellable
         cancellable: false,
       });
       expect(typeof cancelErr.elapsedSeconds).toBe('number');
-      expect(String(cancelErr.message)).toContain('continue polling job_get');
+      expect(String(cancelErr.message)).toContain('GET /v1/generations/');
+      expect(String(cancelErr.message)).toContain('MCP job_get');
       expect(String(cancelErr.nextAction)).toContain('Do NOT treat this job as failed');
       expect(await engine.getBalance(ws)).toEqual(balanceBeforeCancel);
 
@@ -369,7 +370,8 @@ describe('Actionable 409 cancellation_unconfirmed and active job_get cancellable
       const doneJob = await engine.getJob(ws, bpJob.id);
       expect(doneJob?.status).toBe('succeeded');
 
-      // 5. Contrast: a running job on fal (which implements adapter.cancel) reports cancellable: true!
+      // 5. Contrast: a running job on fal (which implements adapter.cancel) reports cancellable: true,
+      // and after cancellation is requested, pollGuidance reflects pending confirmation instead of suggesting job_cancel again.
       const falJob = await engine.submit({
         workspaceId: ws,
         idempotencyKey: 'fal-video-1',
@@ -390,10 +392,62 @@ describe('Actionable 409 cancellation_unconfirmed and active job_get cancellable
         typicalDurationSeconds: { min: 120, max: 240 },
         recommendedWaitMs: 40_000,
       });
+
+      const falCancelReq = await mcpCall('job_cancel', { id: falJob.id });
+      expect(falCancelReq.isError).not.toBe(true);
+      const falRequestedGet = await mcpCall('job_get', { id: falJob.id });
+      expect(falRequestedGet.structuredContent).toMatchObject({
+        id: falJob.id,
+        status: 'running',
+        cancellationState: 'requested',
+      });
+      expect(String(falRequestedGet.structuredContent.pollGuidance)).toContain(
+        'Cancellation was already requested',
+      );
+      expect(String(falRequestedGet.structuredContent.pollGuidance)).not.toContain(
+        'or call job_cancel',
+      );
     } finally {
       await app.close();
       await engine.close();
       await pg.close();
     }
   }, 30_000);
+
+  it('never leaks arbitrary 4xx error.details or allows details to overwrite canonical code/message', async () => {
+    const app = await buildApp({
+      apiToken: 'test-token',
+      workspaceId: 'ws-err-guard',
+      engine: {
+        cancel: async () => {
+          throw Object.assign(new Error('Canonical failure message'), {
+            statusCode: 409,
+            code: 'some_other_conflict',
+            details: {
+              code: 'spoofed_code',
+              message: 'spoofed_message',
+              internalSecret: 'must-not-leak',
+            },
+          });
+        },
+      } as unknown as Parameters<typeof buildApp>[0]['engine'],
+      env: { NODE_ENV: 'test' },
+    });
+    try {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/v1/generations/11111111-1111-4111-8111-111111111111/cancel',
+        headers: { authorization: 'Bearer test-token' },
+      });
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toEqual({
+        error: {
+          code: 'some_other_conflict',
+          message: 'Canonical failure message',
+        },
+      });
+    } finally {
+      await app.close();
+    }
+  });
 });

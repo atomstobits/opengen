@@ -641,13 +641,16 @@ function buildActiveJobPollGuidance(
         : undefined;
   const afterRevHint = revision ? ` and afterRevision="${revision}"` : '';
   const { min, max } = typicalDurationSeconds;
-  const pollGuidance = !cancellable
-    ? elapsedSeconds <= max
-      ? `Still ${status} (${elapsedSeconds}s elapsed; ${modality} generations typically take ${min}–${max}s). Do NOT call job_cancel while within typical duration — this ${status} provider task is not cancellable and will keep processing. Poll job_get again with waitMs=${recommendedWaitMs}${afterRevHint}.`
-      : `Still ${status} (${elapsedSeconds}s elapsed; longer than typical ${min}–${max}s). This ${status} provider task is not cancellable — continue polling job_get with waitMs=${recommendedWaitMs}${afterRevHint} until terminal.`
-    : elapsedSeconds <= max
-      ? `Still ${status} (${elapsedSeconds}s elapsed; ${modality} generations typically take ${min}–${max}s). Do NOT call job_cancel while within typical duration. Poll job_get again with waitMs=${recommendedWaitMs}${afterRevHint}.`
-      : `Still ${status} (${elapsedSeconds}s elapsed; longer than typical ${min}–${max}s). Continue polling job_get with waitMs=${recommendedWaitMs}${afterRevHint}, or call job_cancel if you no longer want this job (refunds are only released if cancellation is confirmed non-billable).`;
+  const pollGuidance =
+    cancellationState === 'requested'
+      ? `Cancellation was already requested (${elapsedSeconds}s elapsed) and is awaiting provider confirmation. Continue polling job_get with waitMs=${recommendedWaitMs}${afterRevHint} until terminal — reserved funds are only released if cancellation is confirmed non-billable.`
+      : !cancellable
+        ? elapsedSeconds <= max
+          ? `Still ${status} (${elapsedSeconds}s elapsed; ${modality} generations typically take ${min}–${max}s). Do NOT call job_cancel while within typical duration — this ${status} provider task is not cancellable and will keep processing. Poll job_get again with waitMs=${recommendedWaitMs}${afterRevHint}.`
+          : `Still ${status} (${elapsedSeconds}s elapsed; longer than typical ${min}–${max}s). This ${status} provider task is not cancellable — continue polling job_get with waitMs=${recommendedWaitMs}${afterRevHint} until terminal.`
+        : elapsedSeconds <= max
+          ? `Still ${status} (${elapsedSeconds}s elapsed; ${modality} generations typically take ${min}–${max}s). Do NOT call job_cancel while within typical duration. Poll job_get again with waitMs=${recommendedWaitMs}${afterRevHint}.`
+          : `Still ${status} (${elapsedSeconds}s elapsed; longer than typical ${min}–${max}s). Continue polling job_get with waitMs=${recommendedWaitMs}${afterRevHint}, or call job_cancel if you no longer want this job (refunds are only released if cancellation is confirmed non-billable).`;
   return {
     elapsedSeconds,
     typicalDurationSeconds,

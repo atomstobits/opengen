@@ -134,7 +134,7 @@ const headers = { Authorization: `Bearer ${process.env.OPENGEN_API_KEY}` };
 // Follow status via compact long-poll using revision tokens
 let afterRevision: string | undefined;
 while (true) {
-  const qs = new URLSearchParams({ waitMs: '25000' });
+  const qs = new URLSearchParams({ waitMs: '40000' });
   if (afterRevision) qs.set('afterRevision', afterRevision);
   const { job } = await fetch(`${baseUrl}/v1/generations/${jobId}/status?${qs}`, {
     headers,
@@ -207,7 +207,7 @@ print(completed["outputs"])
   "arguments": {
     "id": "00000000-0000-4000-8000-000000000001",
     "afterRevision": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-    "waitMs": 25000
+    "waitMs": 40000
   }
 }
 ```

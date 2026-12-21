@@ -5312,18 +5312,19 @@ export class Engine {
       const { typicalDurationSeconds, recommendedWaitMs } =
         typicalDurationForModality(modelModality);
       const { min, max } = typicalDurationSeconds;
+      const statusPollHint = `GET /v1/generations/${row.id}/status or MCP job_get (with waitMs=${recommendedWaitMs})`;
       const nextAction =
         row.status === 'running'
-          ? `Job is still running (${elapsedSeconds}s elapsed; ${modelModality} generations typically take ${min}–${max}s). Do NOT treat this job as failed or submit a duplicate — continue polling job_get (with waitMs=${recommendedWaitMs}) until terminal.`
+          ? `Job is still running (${elapsedSeconds}s elapsed; ${modelModality} generations typically take ${min}–${max}s). Do NOT treat this job as failed or submit a duplicate — continue polling ${statusPollHint} until terminal.`
           : row.status === 'submitting'
-            ? `Job is currently being submitted to the provider (${elapsedSeconds}s elapsed). Do NOT treat it as failed or submit a duplicate — continue polling job_get (with waitMs=${recommendedWaitMs}).`
-            : `Provider acceptance is unresolved (${elapsedSeconds}s elapsed). Do NOT submit a duplicate paid job — poll job_get or contact the operator to reconcile.`;
+            ? `Job is currently being submitted to the provider (${elapsedSeconds}s elapsed). Do NOT treat it as failed or submit a duplicate — continue polling ${statusPollHint}.`
+            : `Provider acceptance is unresolved (${elapsedSeconds}s elapsed). Do NOT submit a duplicate paid job — poll ${statusPollHint} or contact the operator to reconcile.`;
       const message =
         row.status === 'running'
-          ? `This job is currently running at the provider (${elapsedSeconds}s elapsed; ${modelModality} generations typically take ${min}–${max}s) and cannot be cancelled once started. No local cancellation or refund was applied — do NOT treat it as failed; continue polling job_get with waitMs=${recommendedWaitMs} until terminal.`
+          ? `This job is currently running at the provider (${elapsedSeconds}s elapsed; ${modelModality} generations typically take ${min}–${max}s) and cannot be cancelled once started. No local cancellation or refund was applied — do NOT treat it as failed; continue polling ${statusPollHint} until terminal.`
           : row.status === 'submitting'
-            ? `This job is currently being submitted to the provider (${elapsedSeconds}s elapsed). Cancellation and a refund cannot be guaranteed while submission is in flight; no local cancellation was applied. Continue polling job_get with waitMs=${recommendedWaitMs}.`
-            : `This job has reached the provider with unresolved acceptance (${elapsedSeconds}s elapsed). Cancellation and a refund cannot be guaranteed; no local cancellation was applied. Do NOT resubmit — poll job_get or reconcile through the operator.`;
+            ? `This job is currently being submitted to the provider (${elapsedSeconds}s elapsed). Cancellation and a refund cannot be guaranteed while submission is in flight; no local cancellation was applied. Continue polling ${statusPollHint}.`
+            : `This job has reached the provider with unresolved acceptance (${elapsedSeconds}s elapsed). Cancellation and a refund cannot be guaranteed; no local cancellation was applied. Do NOT resubmit — poll ${statusPollHint} or reconcile through the operator.`;
       throw new CancellationUnconfirmedEngineError(message, {
         jobStatus: row.status,
         elapsedSeconds,

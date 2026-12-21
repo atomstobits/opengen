@@ -331,8 +331,36 @@ export async function buildApp(options: AppOptions = {}) {
         request.log.error(logEntry, 'Server request failed.');
       }
     }
+    const safeCancelDetails =
+      responseStatus < 500 &&
+      e.code === 'cancellation_unconfirmed' &&
+      e.details &&
+      typeof e.details === 'object' &&
+      !Array.isArray(e.details)
+        ? {
+            ...(typeof e.details.jobStatus === 'string' ? { jobStatus: e.details.jobStatus } : {}),
+            ...(typeof e.details.elapsedSeconds === 'number'
+              ? { elapsedSeconds: e.details.elapsedSeconds }
+              : {}),
+            ...(e.details.typicalDurationSeconds &&
+            typeof e.details.typicalDurationSeconds === 'object' &&
+            !Array.isArray(e.details.typicalDurationSeconds)
+              ? { typicalDurationSeconds: e.details.typicalDurationSeconds }
+              : {}),
+            ...(typeof e.details.recommendedWaitMs === 'number'
+              ? { recommendedWaitMs: e.details.recommendedWaitMs }
+              : {}),
+            ...(typeof e.details.cancellable === 'boolean'
+              ? { cancellable: e.details.cancellable }
+              : {}),
+            ...(typeof e.details.nextAction === 'string'
+              ? { nextAction: e.details.nextAction }
+              : {}),
+          }
+        : undefined;
     reply.status(responseStatus).send({
       error: {
+        ...(safeCancelDetails ?? {}),
         code: e.code ?? 'invalid_request',
         message:
           responseStatus >= 500 &&
@@ -341,12 +369,6 @@ export async function buildApp(options: AppOptions = {}) {
             : e.message,
         ...(responseStatus < 500 && e.quota && typeof e.quota === 'object'
           ? { quota: e.quota }
-          : {}),
-        ...(responseStatus < 500 &&
-        e.details &&
-        typeof e.details === 'object' &&
-        !Array.isArray(e.details)
-          ? e.details
           : {}),
       },
     });
