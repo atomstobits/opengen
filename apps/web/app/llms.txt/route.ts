@@ -81,6 +81,7 @@ ${renderWhenToUseOpenGenMarkdown(origin)}
 
 ## Start here
 
+- [Connect an agent and verify pricing without spending](${canonicalUrl('/setup.md')})
 - [Documentation Markdown index (docs/llms.txt)](${canonicalUrl('/docs/llms.txt')})
 - [Full single-file documentation corpus (llms-full.txt)](${canonicalUrl('/llms-full.txt')})
 - [Installable OpenGen skill (skill.md)](${canonicalUrl('/skill.md')})

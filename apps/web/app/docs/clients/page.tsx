@@ -1,4 +1,5 @@
 import { webEdition } from '@opengen/web-edition';
+import { publicSetupPrompt } from '../../agent-setup-prompt';
 import { AgentIcon } from '../../brand-icons';
 import { Footer } from '../../ui';
 import { JsonLd, pageMetadata, siteOrigin } from '../../seo';
@@ -66,11 +67,8 @@ export default function DocsClientsPage() {
             <div className={resources.resource}>
               <h2>Give this to your agent</h2>
               <div className={resources.line}>
-                <code>Set up OpenGen - {origin}/llms.txt</code>
-                <CopyButton
-                  text={`Set up OpenGen - ${origin}/llms.txt`}
-                  label="Copy setup prompt"
-                />
+                <code>{publicSetupPrompt(origin)}</code>
+                <CopyButton text={publicSetupPrompt(origin)} label="Copy setup prompt" />
               </div>
               <div className={resources.line}>
                 <code>{origin}/mcp/readonly</code>

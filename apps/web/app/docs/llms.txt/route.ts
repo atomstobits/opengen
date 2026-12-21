@@ -29,6 +29,7 @@ ${agentClients
 - [Documentation Hub (Markdown)](${origin}/docs.md)
 - [Full Documentation Corpus (llms-full.txt)](${origin}/llms-full.txt)
 - [Site AI Index (llms.txt)](${origin}/llms.txt)
+- [Agent setup and verification](${origin}/setup.md)
 - [Installable Agent Skill (skill.md)](${origin}/skill.md)
 - [MCP Skills Playground (Markdown)](${origin}/skills.md): MCP-only workbench for zero-local-install multi-step agent skills.
 ${skillCatalog
