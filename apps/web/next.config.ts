@@ -54,6 +54,7 @@ const EXCLUDED_CATALOG_PREFIXES = [
   'resources',
   'feedback',
   'health',
+  'index',
   'agents',
   'guides',
   'companies',
