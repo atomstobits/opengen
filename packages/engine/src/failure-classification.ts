@@ -424,7 +424,7 @@ const MEDIA_DOWNLOAD_RE =
   /(?:download[_\s-]?failed|fetch[_\s-]?failed|asset[_\s-]?(?:download|fetch)|url[_\s-]?(?:invalid|unreachable|download|fetch|access)|failed\s+to\s+(?:download|fetch|load|open|read)\s+(?:the\s+)?(?:image|video|audio|media|file|url|asset)|could\s+not\s+(?:download|fetch)|unable\s+to\s+(?:download|fetch)|unreachable\s+url)/i;
 
 const MEDIA_DIMENSIONS_RE =
-  /(?:dimension|pixel|resolution\s+(?:of|too)\s+(?:small|large|high|low)|(?:image|video|frame)[_\s-]?(?:size|width|height)[_\s-]?(?:error|invalid|out|too)|(?:image|video|frame)\s+(?:width|height)\s+(?:should|must|cannot|is|too)|(?:short(?:er)?|long(?:er)?)\s+side|width\s*(?:and|or|\/)\s*height|aspect[_\s-]?ratio\s+of\s+(?:the\s+)?(?:(?:input|source|reference|uploaded|first|last|start|end)[_\s-]+)?(?:input|image|video|frame|media|asset)|(?:input|source|reference|uploaded|first|last|start|end)[_\s-]+(?:image|video|frame|media|asset)[_\s-]+aspect[_\s-]?ratio|(?:image|video|frame|media|asset)\s+with\s+(?:an?\s+)?aspect[_\s-]?ratio|expected\s+(?:the\s+)?aspect[_\s-]?ratio\s+to\s+be\s+between|aspect[_\s-]?ratio\s+(?:must|should|needs?\s+to)\s+be\s+(?:between|in\s+(?:the\s+)?(?:range|interval)|within|from)\s+[\[(]?\d+(?:\.\d+)?|(?:image|video)\s+too\s+(?:small|large)|frame\s+size)/i;
+  /(?:dimension|pixel|resolution\s+(?:of|too)\s+(?:small|large|high|low)|(?:image|video|frame)[_\s-]?(?:size|width|height)[_\s-]?(?:error|invalid|out|too)|(?:image|video|frame)\s+(?:width|height)\s+(?:should|must|cannot|is|too)|(?:short(?:er)?|long(?:er)?)\s+side|width\s*(?:and|or|\/)\s*height|aspect[_\s-]?ratio\s+of\s+(?:the\s+)?(?:(?:input|source|reference|uploaded|first|last|start|end)\s+)?(?:input|image|video|frame|media|asset)|(?:input|source|reference|uploaded|first|last|start|end)[_\s-]+(?:image|video|frame|media|asset)[_\s-]+aspect[_\s-]?ratio|(?:image|video|frame|media|asset)\s+with\s+(?:an?\s+)?aspect[_\s-]?ratio|expected\s+(?:the\s+)?aspect[_\s-]?ratio\s+to\s+be\s+between|aspect[_\s-]?ratio\s+(?:must|should|needs?\s+to)\s+be\s+(?:between|in\s+(?:the\s+)?(?:range|interval)|within|from)\s+[\[(]?\d+(?:\.\d+)?|(?:image|video)\s+too\s+(?:small|large)|frame\s+size)/i;
 
 const MEDIA_DURATION_RE =
   /(?:(?:input|source|reference|audio|video)\s+duration|audio\s+(?:too\s+)?(?:short|long)|video\s+(?:too\s+)?(?:short|long)|clip\s+(?:too\s+)?(?:short|long))/i;
@@ -859,7 +859,7 @@ export function preflightRejected(issue: string): SubmissionRejected {
   let field: string | undefined;
 
   if (
-    /(?:input|source|reference|uploaded|first|last)[_\s-]+(?:image|video|frame|media|asset)[_\s-]+aspect[_\s-]?ratio|aspect[_\s-]?ratio\s+of\s+(?:the\s+)?(?:input|source|reference|first|last)?[_\s-]*(?:image|video|frame|media|asset)/.test(
+    /(?:input|source|reference|uploaded|first|last)[_\s-]+(?:image|video|frame|media|asset)[_\s-]+aspect[_\s-]?ratio|aspect[_\s-]?ratio\s+of\s+(?:the\s+)?(?:(?:input|source|reference|first|last)\s+)?(?:image|video|frame|media|asset)/.test(
       lower,
     )
   ) {
