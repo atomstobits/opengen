@@ -400,9 +400,7 @@ export function createXaiAdapter(
         }
         if (
           (response.status === 400 || response.status === 422) &&
-          (response.body.error !== undefined ||
-            response.body.code !== undefined ||
-            response.body.message !== undefined)
+          response.body.status === 'failed'
         ) {
           const classified = classifyProviderErrorBody(response.body, {
             httpStatus: response.status,

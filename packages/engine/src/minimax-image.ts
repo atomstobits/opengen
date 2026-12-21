@@ -22,6 +22,14 @@ import {
 
 const models = new Set(['MiniMax-H3-Image', 'MiniMax-H3-Image-Highspeed']);
 const NANO_PER_MICRO = 1_000n;
+const MINIMAX_IMAGE_PRE_ACCEPTANCE_CODES = new Set([
+  1002, 1004, 1008, 1026, 1039, 1041, 1042, 2013, 2014, 2037, 2038, 2045, 2048, 2049, 2054, 2056,
+]);
+const MINIMAX_IMAGE_AMBIGUOUS_PROVIDER_CODES = new Set([
+  'internal_error',
+  'timeout',
+  'provider_overloaded',
+]);
 
 export function isMiniMaxImageModel(upstreamModelId: string): boolean {
   return models.has(upstreamModelId);
@@ -268,12 +276,24 @@ export function createMiniMaxImageAdapter(
 
       const topError = providerObject(body.error);
       const baseResp = providerObject(body.base_resp);
-      const hasTopError =
+      const hasExplicitTopError =
         typeof topError.code === 'string' ||
         typeof topError.code === 'number' ||
-        typeof topError.message === 'string' ||
-        (typeof baseResp.status_code === 'number' && baseResp.status_code !== 0);
-      if (hasTopError) {
+        typeof topError.message === 'string';
+      const hasBaseRespError =
+        typeof baseResp.status_code === 'number' && baseResp.status_code !== 0;
+      if (hasExplicitTopError || hasBaseRespError) {
+        const observedCost = observedMiniMaxImageCostMicros(body, context.route.upstreamModelId, 0);
+        if (
+          !hasExplicitTopError &&
+          hasBaseRespError &&
+          observedCost === null &&
+          !MINIMAX_IMAGE_PRE_ACCEPTANCE_CODES.has(baseResp.status_code as number)
+        ) {
+          throw new SubmissionUnknown(
+            'MiniMax image submission acceptance could not be confirmed.',
+          );
+        }
         const classified = classifyProviderErrorBody(
           {
             ...(Object.keys(topError).length > 0 ? { error: topError } : {}),
@@ -281,7 +301,20 @@ export function createMiniMaxImageAdapter(
           },
           { provider: 'minimax' },
         );
-        const observedCost = observedMiniMaxImageCostMicros(body, context.route.upstreamModelId, 0);
+        const topCodeNum =
+          typeof topError.code === 'number'
+            ? topError.code
+            : typeof topError.code === 'string' && /^\d+$/.test(topError.code.trim())
+              ? Number(topError.code.trim())
+              : null;
+        const isAmbiguousZeroBillCode =
+          (hasBaseRespError &&
+            !MINIMAX_IMAGE_PRE_ACCEPTANCE_CODES.has(baseResp.status_code as number)) ||
+          (topCodeNum !== null && !MINIMAX_IMAGE_PRE_ACCEPTANCE_CODES.has(topCodeNum)) ||
+          Boolean(
+            classified.providerCode &&
+            MINIMAX_IMAGE_AMBIGUOUS_PROVIDER_CODES.has(classified.providerCode),
+          );
         const hasImages = hasNonEmptyOrMalformedArray(body.data);
         const hasUsage = hasNonZeroUsage(body.usage, [
           'input_tokens',
@@ -294,7 +327,10 @@ export function createMiniMaxImageAdapter(
         const billedCostMicros =
           observedCost !== null
             ? observedCost
-            : classified.failureCategory !== 'unknown' && !hasImages && !hasUsage
+            : !isAmbiguousZeroBillCode &&
+                classified.failureCategory !== 'unknown' &&
+                !hasImages &&
+                !hasUsage
               ? 0
               : null;
         return {

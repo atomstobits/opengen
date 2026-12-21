@@ -1023,7 +1023,7 @@ describe('Cross-provider failure classification & poll resilience', () => {
       }).poll(bflCtx),
     ).toMatchObject({ status: 'unknown' });
 
-    // 8. xAI HTTP 400 structured failure & HTTP 410 expired
+    // 8. xAI HTTP 400 terminal failure (requires status: 'failed'), query-level 400 stays transient, & HTTP 410 expired
     const xaiCtx = {
       ...routeContext('xai', 'grok-imagine-video-1.5'),
       upstreamId: 'xai-1',
@@ -1032,7 +1032,10 @@ describe('Cross-provider failure classification & poll resilience', () => {
       await createXaiAdapter({
         env: { XAI_API_KEY: 'fixture' },
         fetch: async () =>
-          jsonResponse({ error: { code: 'content_policy_violation', message: 'Unsafe' } }, 400),
+          jsonResponse(
+            { status: 'failed', error: { code: 'content_policy_violation', message: 'Unsafe' } },
+            400,
+          ),
       }).poll(xaiCtx),
     ).toMatchObject({
       status: 'failed',
@@ -1040,6 +1043,12 @@ describe('Cross-provider failure classification & poll resilience', () => {
       structuredError: { providerCode: 'content_policy_violation' },
       billedCostMicros: null,
     });
+    await expect(
+      createXaiAdapter({
+        env: { XAI_API_KEY: 'fixture' },
+        fetch: async () => jsonResponse({ error: 'invalid video request_id' }, 400),
+      }).poll(xaiCtx),
+    ).rejects.toBeInstanceOf(ProviderPollHttpError);
     expect(
       await createXaiAdapter({
         env: { XAI_API_KEY: 'fixture' },
@@ -1595,6 +1604,45 @@ describe('Cross-provider failure classification & poll resilience', () => {
       failureCategory: 'invalid',
       providerCode: 'invalid_request',
       field: 'input.prompt',
+      verifiedZeroBill: true,
+    });
+
+    // MiniMax image: ambiguous base_resp timeout/internal (1001/1000) MUST throw SubmissionUnknown,
+    // explicit top-level timeout/internal MUST NOT claim verifiedZeroBill without usage,
+    // while pre-acceptance base_resp 1008 cleanly settles $0.
+    const mmImgCtx2 = routeContext('minimax', 'MiniMax-H3-Image', {
+      operation: 'text-to-image',
+      input: { resolution: '2K', aspectRatio: '1:1' },
+    });
+    for (const statusCode of [1000, 1001, 1024, 1033]) {
+      await expect(
+        createMiniMaxImageAdapter({
+          env: { MINIMAX_API_KEY: 'fixture' },
+          fetch: async () =>
+            jsonResponse({ base_resp: { status_code: statusCode, status_msg: 'Timeout/error' } }),
+        }).submit(mmImgCtx2),
+      ).rejects.toBeInstanceOf(SubmissionUnknown);
+    }
+    const mmImgExplicitTimeout = await createMiniMaxImageAdapter({
+      env: { MINIMAX_API_KEY: 'fixture' },
+      fetch: async () => jsonResponse({ error: { code: 1001, message: 'Request timed out' } }),
+    }).submit(mmImgCtx2);
+    expect(mmImgExplicitTimeout.immediateResult).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      billedCostMicros: null,
+    });
+    expect(mmImgExplicitTimeout.immediateResult?.verifiedZeroBill).toBeUndefined();
+    const mmImgBaseRespQuota = await createMiniMaxImageAdapter({
+      env: { MINIMAX_API_KEY: 'fixture' },
+      fetch: async () =>
+        jsonResponse({ base_resp: { status_code: 1008, status_msg: 'Insufficient balance' } }),
+    }).submit(mmImgCtx2);
+    expect(mmImgBaseRespQuota.immediateResult).toMatchObject({
+      status: 'failed',
+      failureCategory: 'technical',
+      structuredError: { providerCode: 'insufficient_quota' },
+      billedCostMicros: 0,
       verifiedZeroBill: true,
     });
 
