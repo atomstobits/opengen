@@ -723,6 +723,11 @@ export function ComparisonWorkspace({
         const hasPreAuthRoutes = preAuthRoutes !== undefined;
         if (hasPreAuthPrompt) setPrompt(preAuthPrompt);
         if (hasPreAuthRoutes) setRouteIds(preAuthRoutes);
+        if (hasPreAuthPrompt || hasPreAuthRoutes) {
+          // Mark the workspace draft as user-authored so a later same-boundary session
+          // recheck never overwrites the carried draft with an older localStorage savedRunId.
+          draftRevision.current += 1;
+        }
         if (
           draftRevision.current > 0 ||
           urlPrefill.hasPrefill ||
@@ -730,7 +735,7 @@ export function ComparisonWorkspace({
           hasPreAuthPrompt ||
           hasPreAuthRoutes
         ) {
-          if (draftRevision.current === 0) {
+          if (revision === 0) {
             if (!hasPreAuthPrompt && handoffPrompt !== null) setPrompt(handoffPrompt);
             if (!hasPreAuthRoutes && urlPrefill.routeIds !== undefined) {
               setRouteIds(urlPrefill.routeIds);
