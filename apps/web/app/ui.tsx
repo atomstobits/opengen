@@ -543,11 +543,7 @@ export function SiteHeader({
   const headerElement = (
     <header className={`site-header ${overlay ? 'site-header-overlay' : ''}`}>
       <div className="header-inner">
-        <AppLink
-          href="/"
-          className="brand"
-          prefetch={active === 'playground' || skillLanding ? false : undefined}
-        >
+        <AppLink href="/" className="brand" prefetch={false}>
           <img src="/brand/opengen-wordmark-on-dark.svg" width="142" height="34" alt="OpenGen" />
         </AppLink>
         <nav aria-label="Main navigation">

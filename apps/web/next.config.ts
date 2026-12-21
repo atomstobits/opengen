@@ -101,6 +101,14 @@ const NEGOTIATED_HTML_SOURCES = [
 const PUBLIC_HTML_SECURITY_SOURCE =
   '/((?!_next/static/|_next/image|auth(?:/|$)|media(?:/|$)|v1(?:/|$)|api(?:/|$)|oauth(?:/|$)|mcp(?:/|$)|mpc(?:/|$)|sse(?:/|$)|webhooks(?:/|$)|\\.well-known(?:/|$)|openapi\\.json$|health$).*)';
 
+const STATIC_PUBLIC_MEDIA_SOURCES = [
+  '/curated-examples/:path*',
+  '/playground-examples/:path*',
+  '/provider-icons/:path*',
+  '/agent-icons/:path*',
+  '/brand/:path*',
+];
+
 function buildPublicWebCsp(): string {
   const isDevelopment = process.env.NODE_ENV === 'development';
   const isVercel = process.env.VERCEL === '1';
@@ -220,6 +228,15 @@ const nextConfig: NextConfig = {
           { key: 'Permissions-Policy', value: 'camera=(), microphone=(self), geolocation=()' },
         ],
       },
+      ...STATIC_PUBLIC_MEDIA_SOURCES.map((source) => ({
+        source,
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'public, max-age=86400, stale-while-revalidate=604800',
+          },
+        ],
+      })),
       ...NEGOTIATED_HTML_SOURCES.map((source) => ({
         source,
         headers: [

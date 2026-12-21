@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { operationLabel } from '@media-router/contracts/route-helpers';
 import { ModelIcon } from './brand-icons';
-import { exampleSlug, type GalleryExample } from './example-library-core';
+import { exampleSlug, type GalleryExample } from './example-slug';
 import { ExampleDialog, ExampleThumbnail } from './gallery-media';
 import { playgroundHref } from './links';
 import { PlaygroundVideo } from './playground-video';

@@ -363,6 +363,7 @@ export interface WebEdition {
   readonly extraLlmsSections?: readonly WebEditionLlmsSection[];
   readonly getSeriesEditorialGuide?: (seriesId: string) => WebEditionLinkItem | null;
   readonly paymentWebhookPath?: string;
+  readonly resolveWebhookPath?: (provider: string) => string | undefined;
   readonly isExactRegisteredPath?: (
     matchedPath: string,
     requestPath: string,
