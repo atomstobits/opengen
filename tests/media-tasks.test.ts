@@ -1210,6 +1210,12 @@ describe('mr_media_tasks lifecycle, Option A quotas, REST routes, and MCP media 
 
     try {
       await engine.ensureWorkspace('ws-spend-quota', 10_000_000);
+      const settleIdx = await db.query<{ indexdef: string }>(
+        `SELECT indexdef FROM pg_indexes WHERE indexname = 'mr_ledger_workspace_settle_created_idx'`,
+      );
+      expect(settleIdx.rows[0]?.indexdef).toContain('mr_ledger');
+      expect(settleIdx.rows[0]?.indexdef).toContain('workspace_id');
+      expect(settleIdx.rows[0]?.indexdef).toContain("kind = 'settle'");
       const source = await engine.ownedAssets!.registerDerivedAsset('ws-spend-quota', mp4Bytes, {
         mediaType: 'video/mp4',
       });
