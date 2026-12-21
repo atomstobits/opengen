@@ -7,7 +7,7 @@ import {
   hasGenerationOffer,
   SignupNote,
 } from './signup-offer';
-import { useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useMemo, useRef, useState } from 'react';
 import { ModelIcon, ProviderIcon } from './brand-icons';
 import studio from './playground-studio.module.css';
 import {
@@ -1019,17 +1019,24 @@ export function PlaygroundPricing({
   const publicSignup = usePublicSignup();
   const liveBanner = webEditionClient.usePromotionBanner?.() ?? null;
   const promotionBanner = promotionsPending ? publicSignup?.offer : liveBanner;
-  // Exclude prompt text from cost memoization for non-audio models so typing in the prompt
-  // box never re-runs full multi-route planning on every keystroke (eliminating INP lag).
-  const costInputKey =
-    model.modality === 'audio'
-      ? JSON.stringify(draft.input)
-      : JSON.stringify({
-          ...draft.input,
-          prompt: draft.input.prompt?.trim() ? '__nonempty__' : '',
-          negativePrompt: undefined,
-          systemPrompt: undefined,
-        });
+  // Defer free-text prompt fields via React `useDeferredValue` so typing never blocks keystroke
+  // INP while still recomputing exact token-billed image/video quotes, audio character estimates,
+  // prompt-length route limits, and `maxCostMicros` checks as soon as the keystroke paints.
+  const { prompt: _p, negativePrompt: _np, systemPrompt: _sp, ...nonTextInput } = draft.input;
+  const nonTextInputKey = JSON.stringify(nonTextInput);
+  const deferredPrompt = useDeferredValue(draft.input.prompt);
+  const deferredNegativePrompt = useDeferredValue(draft.input.negativePrompt);
+  const deferredSystemPrompt = useDeferredValue(draft.input.systemPrompt);
+  const pricingInput = useMemo(
+    () => ({
+      ...nonTextInput,
+      ...(deferredPrompt !== undefined ? { prompt: deferredPrompt } : {}),
+      ...(deferredNegativePrompt !== undefined ? { negativePrompt: deferredNegativePrompt } : {}),
+      ...(deferredSystemPrompt !== undefined ? { systemPrompt: deferredSystemPrompt } : {}),
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [nonTextInputKey, deferredPrompt, deferredNegativePrompt, deferredSystemPrompt],
+  );
   const costSummary = useMemo(
     () =>
       computePlaygroundCostSummary({
@@ -1037,20 +1044,19 @@ export function PlaygroundPricing({
         operation: draft.operation,
         route: active,
         routes,
-        input: draft.input,
+        input: pricingInput,
         catalog,
         billing: draft.billing,
         routing: draft.routing,
         maxCostMicros: draft.maxCostMicros,
         metrics,
       }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       model.id,
       draft.operation,
-      active?.id,
+      active,
       routes,
-      costInputKey,
+      pricingInput,
       catalog,
       draft.billing,
       draft.routing,
@@ -1163,7 +1169,7 @@ export function PlaygroundPricing({
             operation: draft.operation,
             routes,
             metrics,
-            input: draft.input,
+            input: pricingInput,
             catalog,
           })
         : {
@@ -1178,8 +1184,7 @@ export function PlaygroundPricing({
             fastestP50Ms: null,
             sampledCount: 0,
           },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [model.id, draft.operation, routes, metrics, costInputKey, catalog],
+    [model.id, draft.operation, routes, metrics, pricingInput, catalog],
   );
 
   const resolvedBillingHref =

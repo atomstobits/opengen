@@ -1,6 +1,14 @@
 'use client';
 
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  useDeferredValue,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type {
   AssetRef,
   GenerationArguments,
@@ -577,18 +585,33 @@ export function CanonicalControls({
     () => getPlaygroundFields(modelId, operation, route, routes),
     [modelId, operation, route, routes],
   );
-  // Exclude free-text prompt fields from route-compatibility recomputation so typing never
-  // triggers full schema-by-route evaluation on every keystroke.
-  const compatibilityArgsKey = JSON.stringify({
-    ...value,
-    prompt: undefined,
-    negativePrompt: undefined,
-    systemPrompt: undefined,
-  });
-  const compatibility = useMemo(
-    () => computeControlRouteCompatibility({ modelId, operation, route, routes, args: value }),
+  // Defer free-text prompt fields so typing never blocks keystroke INP while still preserving
+  // prompt-length route compatibility checks once the keystroke paints.
+  const { prompt: _p, negativePrompt: _np, systemPrompt: _sp, ...nonTextArgs } = value;
+  const nonTextArgsKey = JSON.stringify(nonTextArgs);
+  const deferredPrompt = useDeferredValue(value.prompt);
+  const deferredNegativePrompt = useDeferredValue(value.negativePrompt);
+  const deferredSystemPrompt = useDeferredValue(value.systemPrompt);
+  const compatibilityArgs = useMemo(
+    () => ({
+      ...nonTextArgs,
+      ...(deferredPrompt !== undefined ? { prompt: deferredPrompt } : {}),
+      ...(deferredNegativePrompt !== undefined ? { negativePrompt: deferredNegativePrompt } : {}),
+      ...(deferredSystemPrompt !== undefined ? { systemPrompt: deferredSystemPrompt } : {}),
+    }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [modelId, operation, route, routes, compatibilityArgsKey],
+    [nonTextArgsKey, deferredPrompt, deferredNegativePrompt, deferredSystemPrompt],
+  );
+  const compatibility = useMemo(
+    () =>
+      computeControlRouteCompatibility({
+        modelId,
+        operation,
+        route,
+        routes,
+        args: compatibilityArgs,
+      }),
+    [modelId, operation, route, routes, compatibilityArgs],
   );
   const prefix = useId();
   const definition = getGenerationDefinition(modelId, operation);
