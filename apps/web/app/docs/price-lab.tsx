@@ -63,6 +63,7 @@ export function PriceLab({
     const initial = models.find((m) => m.id === modes[0][3]) ?? models[0];
     return initial && cheapest(initial);
   });
+  const [ready, setReady] = useState(false);
   const [pinned, setPinned] = useState(false);
   const [panel, setPanel] = useState<Panel>(quickstart ? 'API request' : 'MCP prompt');
   const [lang, setLang] = useState<Language>('cURL');
@@ -81,6 +82,7 @@ export function PriceLab({
       }
     };
     read();
+    setReady(true);
     window.addEventListener('popstate', read);
     return () => window.removeEventListener('popstate', read);
   }, [models]);
@@ -150,6 +152,7 @@ export function PriceLab({
           <div className={styles.quote}>
             <div className={styles.selects}>
               <ModelSelect
+                disabled={!ready}
                 model={model}
                 options={models.filter((m) => m.operation === model.operation)}
                 onChange={(m) => choose(cheapest(m))}
@@ -157,6 +160,7 @@ export function PriceLab({
               <label className={styles.settings}>
                 <select
                   aria-label="Sample settings"
+                  disabled={!ready}
                   value={model.presets.indexOf(preset)}
                   onChange={(e) =>
                     choose(quoteAt(model, model.presets[Number(e.target.value)]!, 0))
@@ -184,7 +188,7 @@ export function PriceLab({
                     key={provider.id}
                     className={styles.rate}
                     aria-pressed={provider.id === rate.id}
-                    disabled={value === null}
+                    disabled={!ready || value === null}
                     onClick={() => choose(quoteAt(model, preset, i), true)}
                   >
                     <ProviderIcon providerId={provider.provider} size={16} />

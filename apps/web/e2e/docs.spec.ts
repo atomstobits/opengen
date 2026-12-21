@@ -783,6 +783,33 @@ test('a section link preserves a changed sample and a same-page MCP search opens
   await expect(page.locator('article#job_get')).toContainText('idempotencyKey');
 });
 
+test('guide controls cannot accept edits before hydration', async ({ page }) => {
+  let resume!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  await page.route('**/_next/**/*.js*', async (route) => {
+    await gate;
+    await route.continue();
+  });
+  const guide = page.locator('#guide-example');
+  const settings = guide.getByRole('combobox', { name: 'Settings', exact: true });
+  try {
+    await page.goto('/docs/guides/text-to-video', { waitUntil: 'commit' });
+    await expect(settings).toBeDisabled();
+    await expect(guide.getByRole('combobox', { name: 'Provider' })).toBeDisabled();
+    await expect(guide.getByRole('textbox', { name: 'Prompt' })).toBeDisabled();
+  } finally {
+    resume();
+  }
+  await expect(settings).toBeEnabled({ timeout: 10000 });
+  await settings.selectOption({ label: '720p · 5s' });
+  await expect(guide.getByRole('link', { name: 'Open in Playground' })).toHaveAttribute(
+    'href',
+    /720p(%3A|:)5/,
+  );
+});
+
 test('guide example updates the price, MCP and API requests and Playground together', async ({
   page,
   context,

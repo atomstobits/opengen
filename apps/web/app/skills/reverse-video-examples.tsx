@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { galleryPath, watchPath, composerPath, sourceMetric, lengthLabel } from './example-paths';
-import { ComparisonPreview, usePreviewMotion } from './comparison-preview';
+import { ComparisonPreview, PreviewMotionButton, usePreviewMotion } from './comparison-preview';
 import { ModelIcon } from '../brand-icons';
 import type { SkillShowcaseExample } from '../edition-contract';
 import { sortByPublishedAtDesc } from './skill-examples-sort';
@@ -973,7 +973,7 @@ export function ReverseVideoExamples({
   const interactionPausedRef = useRef(false);
   const resumeTimerRef = useRef<number | null>(null);
 
-  const { autoplay, setAutoplay, ready } = usePreviewMotion();
+  const { autoplay, toggleMotion, ready } = usePreviewMotion();
   const [inViewport, setInViewport] = useState(false);
   const [openExampleId, setOpenExampleId] = useState<string | null>(null);
 
@@ -1171,9 +1171,12 @@ export function ReverseVideoExamples({
 
         <div className={styles.showcaseHeaderTools}>
           {hub ? (
-            <a className={styles.allExamples} href={galleryPath}>
-              View more →
-            </a>
+            <>
+              <PreviewMotionButton autoplay={autoplay} onToggle={toggleMotion} />
+              <a className={styles.allExamples} href={galleryPath}>
+                View more →
+              </a>
+            </>
           ) : (
             <>
               <span className={styles.showcaseClickHint}>
@@ -1184,7 +1187,7 @@ export function ReverseVideoExamples({
                 role="switch"
                 aria-checked={autoplay}
                 className={styles.motionSwitch}
-                onClick={() => setAutoplay((prev) => !prev)}
+                onClick={toggleMotion}
               >
                 Autoplay <span aria-hidden="true" />
               </button>

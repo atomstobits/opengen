@@ -21,6 +21,15 @@
 .search {
   justify-content: space-between;
 }
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.controls > button {
+  width: 40px;
+  height: 40px;
+}
 .filter {
   gap: 6px;
 }
@@ -469,11 +478,17 @@
   .titleRow .primary {
     min-height: 42px;
   }
-  .filter {
+  .controls {
     width: 100%;
+    gap: 6px;
+  }
+  .filter {
+    flex: 1;
+    min-width: 0;
   }
   .filter button {
     flex: 1;
+    padding: 0 6px;
     min-height: 38px;
   }
   .bottom {

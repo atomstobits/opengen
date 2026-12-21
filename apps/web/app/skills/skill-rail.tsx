@@ -1,7 +1,7 @@
 'use client';
 
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { ComparisonPreview, usePreviewMotion } from './comparison-preview';
+import { ComparisonPreview, PreviewMotionButton, usePreviewMotion } from './comparison-preview';
 import { Icon } from '../ui';
 import type { SkillShowcaseExample as Example } from '../edition-contract';
 import {
@@ -20,7 +20,7 @@ const Pair = lazy(() =>
 );
 
 export function SkillGallery({ examples }: { examples: readonly Example[] }) {
-  const { ready: loaded, autoplay } = usePreviewMotion();
+  const { ready: loaded, autoplay, toggleMotion } = usePreviewMotion();
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
   const [active, setActive] = useState<string | null>(null);
@@ -63,18 +63,21 @@ export function SkillGallery({ examples }: { examples: readonly Example[] }) {
             aria-label="Search examples"
           />
         </label>
-        <div className={g.filter} role="group" aria-label="Example type">
-          {(
-            [
-              ['all', 'All'],
-              ['remix', 'Remixes'],
-              ['replicate', 'Replicas'],
-            ] as const
-          ).map(([v, t]) => (
-            <button key={v} aria-pressed={filter === v} onClick={() => setFilter(v)}>
-              {t}
-            </button>
-          ))}
+        <div className={g.controls}>
+          <div className={g.filter} role="group" aria-label="Example type">
+            {(
+              [
+                ['all', 'All'],
+                ['remix', 'Remixes'],
+                ['replicate', 'Replicas'],
+              ] as const
+            ).map(([v, t]) => (
+              <button key={v} aria-pressed={filter === v} onClick={() => setFilter(v)}>
+                {t}
+              </button>
+            ))}
+          </div>
+          <PreviewMotionButton autoplay={autoplay} onToggle={toggleMotion} />
         </div>
       </div>
       <div className={g.grid}>

@@ -263,6 +263,27 @@ for (const phone of [false, true]) {
       await expect(rows.locator('video')).toHaveCount(0);
       await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
       await expect.poll(playing, { timeout: 10000 }).toBe(true);
+      const pause = page.getByRole('button', { name: 'Pause previews' });
+      const play = page.getByRole('button', { name: 'Play previews' });
+      await pause.click();
+      await expect(rows.locator('video')).toHaveCount(0);
+      const paused = await positions();
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await expect(play).toBeVisible();
+      expect(await positions()).toEqual(paused);
+      await play.click();
+      await expect.poll(playing, { timeout: 10000 }).toBe(true);
+      await page.getByRole('link', { name: /View more/ }).click();
+      const gallery = page.locator('#examples article video').first();
+      await expect(gallery).toBeVisible();
+      await pause.click();
+      await expect(gallery).toHaveCount(0);
+      await page.getByRole('button', { name: 'Replicas' }).click();
+      await expect(play).toBeVisible();
+      await expect(gallery).toHaveCount(0);
+      await play.click();
+      await expect(gallery).toBeVisible();
     });
   });
 }
