@@ -1,5 +1,6 @@
 .bridge {
   margin: 24px 0 0;
+  scroll-margin-top: 24px;
   border: 1px solid var(--line);
   border-left: 3px solid var(--accent);
   border-radius: 8px;

@@ -13,6 +13,7 @@ import { Footer } from '../ui';
 import { JsonLd, siteOrigin } from '../seo';
 import { AgentPromptBox } from './agent-prompt-box';
 import { DocsConnectBridge, type DocsConnectBridgeVariant } from './docs-connect-bridge';
+import { DocsConversionStrip } from './docs-conversion-bridge';
 import {
   buildDocPageJsonLd,
   extractHowToStepsFromBlocks,
@@ -42,6 +43,19 @@ export function DocPageView({
     'text-to-speech': 'elevenlabs/eleven-v4',
   };
   const leading = supportedOperation ? recommended[supportedOperation] : undefined;
+  const playgroundModelId = supportedOperation
+    ? ([...(leading ? [leading] : []), ...models.map((m) => m.modelId)].find((id) =>
+        catalog.routes.some(
+          (route) =>
+            route.modelId === id &&
+            route.status !== 'retired' &&
+            route.operations.includes(supportedOperation),
+        ),
+      ) ??
+      catalog.routes.find(
+        (route) => route.status !== 'retired' && route.operations.includes(supportedOperation),
+      )?.modelId)
+    : undefined;
   const textSamples = supportedOperation?.startsWith('text-to-')
     ? docsPriceModels(models.map((m) => m.modelId))
     : [];
@@ -111,6 +125,13 @@ export function DocPageView({
                   ? 'Compare the same model and settings across providers. An estimate is free. Generation uses your workspace or provider balance.'
                   : page.frontmatter.description.replaceAll('{{ORIGIN}}', cleanOrigin)}
           </p>
+          <DocsConversionStrip
+            variant={supportedOperation ? 'guide' : slug}
+            operation={supportedOperation}
+            playgroundModelId={playgroundModelId}
+            hasInlineCompare={prices}
+            hasConnectBridge={slug === 'mcp' || slug === 'quickstart' || slug === 'authentication'}
+          />
           {prices && <PriceLab models={docsPriceModels()} quickstart={slug === 'quickstart'} />}
           {slug === 'models-and-catalog' && (
             <ModelDirectory

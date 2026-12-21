@@ -2,6 +2,7 @@ import { EstimateCall } from '../reference';
 import { Footer } from '../../ui';
 import { JsonLd, pageMetadata, siteOrigin } from '../../seo';
 import { AgentPromptBox } from '../agent-prompt-box';
+import { DocsConversionStrip } from '../docs-conversion-bridge';
 import { buildDocPageJsonLd } from '../docs-jsonld';
 import { DocsShell } from '../docs-shell';
 import { API_TAG_LABELS, API_TAG_ORDER, buildBaselineEndpoints } from './baseline';
@@ -106,6 +107,7 @@ export default function OpenApiDocsPage() {
               analytics. Zero external CDN dependencies or SDK required.
             </p>
           </header>
+          <DocsConversionStrip variant="api" />
           <EstimateCall origin={origin} />
           <OpenApiExplorer initialEndpoints={initialEndpoints} />{' '}
           <AgentPromptBox
