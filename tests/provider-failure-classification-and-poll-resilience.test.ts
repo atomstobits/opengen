@@ -746,7 +746,10 @@ describe('Cross-provider failure classification & poll resilience', () => {
     const mmPollPolicy = await createMiniMaxAdapter({
       env: { MINIMAX_API_KEY: 'fixture' },
       fetch: async () =>
-        jsonResponse({ base_resp: { status_code: 1026, status_msg: 'Sensitive input' } }),
+        jsonResponse({
+          task: { status: 'failed' },
+          base_resp: { status_code: 1026, status_msg: 'Sensitive input' },
+        }),
     }).poll({ ...mmCtx, upstreamId: 'mm-1' });
     expect(mmPollPolicy).toMatchObject({
       status: 'failed',
@@ -754,13 +757,17 @@ describe('Cross-provider failure classification & poll resilience', () => {
       billedCostMicros: 0,
       verifiedZeroBill: true,
     });
-    await expect(
-      createMiniMaxAdapter({
-        env: { MINIMAX_API_KEY: 'fixture' },
-        fetch: async () =>
-          jsonResponse({ base_resp: { status_code: 1002, status_msg: 'Rate limited' } }),
-      }).poll({ ...mmCtx, upstreamId: 'mm-1' }),
-    ).rejects.toThrow();
+    // Query-level base_resp errors WITHOUT an authoritative task.status (e.g. 2013 invalid query
+    // param or 1002 rate limit) MUST throw transiently instead of releasing an accepted job's hold.
+    for (const statusCode of [1002, 2013, 1026]) {
+      await expect(
+        createMiniMaxAdapter({
+          env: { MINIMAX_API_KEY: 'fixture' },
+          fetch: async () =>
+            jsonResponse({ base_resp: { status_code: statusCode, status_msg: 'Query error' } }),
+        }).poll({ ...mmCtx, upstreamId: 'mm-1' }),
+      ).rejects.toThrow();
+    }
 
     const mmImgCtx = routeContext('minimax', 'MiniMax-H3-Image', {
       operation: 'text-to-image',
@@ -1251,7 +1258,8 @@ describe('Cross-provider failure classification & poll resilience', () => {
     const storage = privateStorageFixture();
 
     let replicateSubmitCount = 0;
-    let replicateMode: 'async_rate_limit' | 'sync_immediate_quota' = 'async_rate_limit';
+    let replicateMode: 'async_rate_limit' | 'sync_immediate_quota' | 'minimax_1042_invalid' =
+      'async_rate_limit';
     const runwaySubmits: string[] = [];
 
     const replicateAdapter: ProviderAdapter = {
@@ -1259,6 +1267,19 @@ describe('Cross-provider failure classification & poll resilience', () => {
       isConfigured: (route) => route.adapter === 'replicate',
       submit: async () => {
         replicateSubmitCount++;
+        if (replicateMode === 'minimax_1042_invalid') {
+          const classified = classifyProviderErrorBody(
+            { base_resp: { status_code: 1042, status_msg: 'Invisible characters exceed limit' } },
+            { provider: 'minimax' },
+          );
+          throw new SubmissionRejected(classified.error, {
+            failureCategory:
+              classified.failureCategory === 'unknown' ? 'invalid' : classified.failureCategory,
+            ...(classified.providerCode ? { providerCode: classified.providerCode } : {}),
+            ...(classified.field ? { field: classified.field } : {}),
+            verifiedZeroBill: true,
+          });
+        }
         if (replicateMode === 'sync_immediate_quota') {
           return {
             immediateResult: {
@@ -1397,6 +1418,31 @@ describe('Cross-provider failure classification & poll resilience', () => {
         provider_code: 'insufficient_quota',
       },
     ]);
+
+    // 3. MiniMax 1042 (invisible-character ratio limit) classifies as invalid input and MUST NOT
+    // record managed cooldown or trigger implicit safeFallback onto Runway.
+    await pool.query('DELETE FROM mr_managed_route_cooldowns');
+    replicateMode = 'minimax_1042_invalid';
+    const invalid1042Job = await engine.submit({
+      workspaceId: ws,
+      idempotencyKey: `mm-1042-${randomUUID()}`,
+      input: {
+        modelId: 'openai/gpt-image-2',
+        operation: 'text-to-image',
+        maxCostMicros: 200_000,
+        input: { prompt: 'Test 1042 no cooldown', resolution: '2K', quality: 'medium' },
+      },
+    });
+    await engine.workOnce();
+    const done1042 = await engine.getJob(ws, invalid1042Job.id);
+    expect(done1042).toMatchObject({
+      status: 'failed',
+      failureCategory: 'invalid',
+      settledMicros: 0,
+    });
+    expect(runwaySubmits).toHaveLength(1); // unchanged: no fallback triggered
+    const after1042Cooldowns = (await pool.query('SELECT * FROM mr_managed_route_cooldowns')).rows;
+    expect(after1042Cooldowns).toHaveLength(0);
     await engine.close();
     await pg.close();
   }, 30_000);
@@ -1508,6 +1554,7 @@ describe('Cross-provider failure classification & poll resilience', () => {
       env: { MINIMAX_API_KEY: 'fixture' },
       fetch: async () =>
         jsonResponse({
+          task: { status: 'failed' },
           base_resp: { status_code: 1026, status_msg: 'Sensitive input' },
           usage: { video_duration: 6 },
         }),
@@ -1518,6 +1565,31 @@ describe('Cross-provider failure classification & poll resilience', () => {
       billedCostMicros: null,
     });
     expect(mmTopLevelUsage.verifiedZeroBill).toBeUndefined();
+
+    // MiniMax 1042 (invisible-character ratio limit) classifies as invalid input (input.prompt),
+    // never provider_rate_limited, so it must NOT trigger Core #128 cooldown or failover.
+    expect(
+      classifyProviderErrorBody({ base_resp: { status_code: 1042 } }, { provider: 'minimax' }),
+    ).toMatchObject({
+      failureCategory: 'invalid',
+      providerCode: 'invalid_request',
+      field: 'input.prompt',
+    });
+    await expect(
+      createMiniMaxAdapter({
+        env: { MINIMAX_API_KEY: 'fixture' },
+        fetch: async () =>
+          jsonResponse({
+            base_resp: { status_code: 1042, status_msg: 'Invisible characters exceed limit' },
+          }),
+      }).submit(mmCtx),
+    ).rejects.toMatchObject({
+      name: 'SubmissionRejected',
+      failureCategory: 'invalid',
+      providerCode: 'invalid_request',
+      field: 'input.prompt',
+      verifiedZeroBill: true,
+    });
 
     // 5. xAI HTTP 404 with structured object error past 5m grace -> status: 'unknown'
     const xaiCtx = routeContext('xai', 'grok-imagine-video-1.5');

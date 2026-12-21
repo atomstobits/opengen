@@ -32,7 +32,6 @@ const ratios = new Set(['21:9', '16:9', '4:3', '1:1', '3:4', '9:16']);
 const MINIMAX_SUBMIT_REJECT_CODES = new Set([
   1002, 1004, 1008, 1026, 1039, 1041, 1042, 2013, 2014, 2037, 2038, 2045, 2048, 2049, 2054, 2056,
 ]);
-const MINIMAX_TERMINAL_POLL_BASE_RESP_CODES = new Set([1026, 1027, 2013, 2014, 2037, 2038, 2048]);
 
 export function createMiniMaxAdapter(
   options: { env?: NodeJS.ProcessEnv; fetch?: typeof fetch } = {},
@@ -273,9 +272,8 @@ export function createMiniMaxAdapter(
         typeof baseResp.status_code === 'number' &&
         baseResp.status_code !== 0
       ) {
-        if (MINIMAX_TERMINAL_POLL_BASE_RESP_CODES.has(baseResp.status_code)) {
-          return classifyFailedTask(task, body);
-        }
+        // Query-level base_resp errors (without an authoritative task.status) do not prove
+        // that an already-accepted generation failed or incurred zero charge.
         throw new Error('MiniMax returned an unrecognized task query response.');
       }
       if (task.status === 'queued' || task.status === 'running')

@@ -531,8 +531,11 @@ export function classifyProviderErrorBody(
           field,
         );
       }
-      if (num === 1002 || num === 1039 || num === 1041 || num === 1042 || num === 2045) {
+      if (num === 1002 || num === 1039 || num === 1041 || num === 2045) {
         return buildClassified('technical', 'provider_rate_limited');
+      }
+      if (num === 1042) {
+        return buildClassified('invalid', 'invalid_request', field ?? 'input.prompt');
       }
       if (num === 1008 || num === 2056) {
         return buildClassified('technical', 'insufficient_quota');
