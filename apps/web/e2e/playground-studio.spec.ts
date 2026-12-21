@@ -406,14 +406,15 @@ test('model chooser stays usable, selected watermark is unambiguous and a snippe
     .filter({ hasText: 'Additional settings' })
     .locator('summary')
     .click();
-  const toggle = page.getByRole('group', { name: 'Watermark', exact: true });
-  await toggle.getByRole('button', { name: 'Off' }).click();
-  await expect(toggle.getByRole('button', { name: 'Off' })).toBeDisabled();
-  await toggle.getByRole('button', { name: 'On' }).click();
-  await expect(toggle.getByRole('button', { name: 'On' })).toHaveAttribute('aria-pressed', 'true');
+  const toggle = page.getByRole('switch', { name: 'Watermark', exact: true });
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await expect(toggle).toHaveText('Off (default)');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
   await page.getByRole('tab', { name: 'MCP & API', exact: true }).click();
   await page.getByRole('tab', { name: 'Request JSON' }).click();
   const snippet = page.getByRole('button', { name: 'Copy code block' });
+  await expect(snippet).toContainText(/"watermark"\s*:\s*true/);
   await snippet.click();
   await expect
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))

@@ -240,7 +240,7 @@ export function createHappyWanAdapter(
             ratio,
             duration,
             audio: args.audio ?? true,
-            ...(args.watermark === undefined ? {} : { watermark: args.watermark }),
+            watermark: args.watermark ?? false,
           },
         },
       );

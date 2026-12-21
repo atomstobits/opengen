@@ -1,5 +1,8 @@
 import type { GenerateInput, Operation } from '@media-router/contracts';
-import { getGenerationDefinition } from '@media-router/contracts/generation';
+import {
+  generationRequestDefaults,
+  getGenerationDefinition,
+} from '@media-router/contracts/generation';
 
 export type PlaygroundExampleMediaKind = 'image' | 'video' | 'audio';
 
@@ -1666,7 +1669,7 @@ export function adaptExampleInputForOperation(
   }
 
   const merged: Record<string, unknown> = {
-    ...definition.defaults,
+    ...generationRequestDefaults(definition),
     ...next,
   };
   if (merged.size !== undefined) {

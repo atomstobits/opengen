@@ -1459,7 +1459,7 @@ export function buildAtlasCloudPayload(
             draft_id: context.previousUpstreamId ?? args.draftJobId,
             resolution: '1080p',
             output_format: 'mp4',
-            ...(args.watermark !== undefined ? { watermark: args.watermark } : {}),
+            watermark: args.watermark ?? false,
           },
           expectedMediaKind: 'video',
           expectedOutputFormat: 'mp4',
@@ -1498,7 +1498,7 @@ export function buildAtlasCloudPayload(
       output_format: 'mp4',
       ...(args.prompt?.trim() ? { prompt: args.prompt } : {}),
       ...(args.audio !== undefined ? { generate_audio: args.audio } : {}),
-      ...(!isUs && args.watermark !== undefined ? { watermark: args.watermark } : {}),
+      ...(!isUs ? { watermark: args.watermark ?? false } : {}),
       ...(canDraft && args.draft ? { draft: true } : {}),
     };
 
@@ -1692,7 +1692,7 @@ export function buildAtlasCloudPayload(
       ...(args.audio !== undefined ? { generate_audio: args.audio } : {}),
       ...(args.bitrateMode ? { bitrate_mode: args.bitrateMode } : {}),
       ...(args.seed !== undefined ? { seed: args.seed } : {}),
-      ...(!isUs && args.watermark !== undefined ? { watermark: args.watermark } : {}),
+      ...(!isUs ? { watermark: args.watermark ?? false } : {}),
     };
     if (op === 'image-to-video') {
       const first = frameUrl(input, 'first');
@@ -2003,7 +2003,7 @@ export function buildAtlasCloudPayload(
       output_format: 'mp4',
       ...(args.prompt?.trim() ? { prompt: args.prompt } : {}),
       ...(args.audio !== undefined ? { generate_audio: args.audio } : {}),
-      ...(args.watermark !== undefined ? { watermark: args.watermark } : {}),
+      watermark: args.watermark ?? false,
     };
     if (op === 'video-edit') {
       const srcVid = sourceVideoUrl(input);

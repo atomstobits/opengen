@@ -218,7 +218,7 @@ export function createQwenImageAdapter(
           parameters: {
             n: 1,
             size: dimensions(input.input),
-            watermark: input.input.watermark ?? true,
+            watermark: input.input.watermark ?? false,
             prompt_extend: input.input.promptExtend ?? false,
             enable_thinking: input.input.thinking ?? false,
             ...(input.input.seed !== undefined ? { seed: input.input.seed } : {}),

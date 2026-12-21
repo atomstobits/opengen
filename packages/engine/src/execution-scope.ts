@@ -67,7 +67,8 @@ export function executionScopeAllows(
       input.operation === 'text-to-image' &&
       args.resolution === '1K' &&
       (args.aspectRatio ?? '1:1') === '1:1' &&
-      (args.watermark ?? true) === true &&
+      // This restricted qualification fixture explicitly requires a marked image.
+      args.watermark === true &&
       (args.promptExtend ?? false) === false &&
       (args.thinking ?? false) === false &&
       Object.keys(args).every((key) =>

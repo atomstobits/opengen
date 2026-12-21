@@ -670,6 +670,7 @@ describe('Alibaba HappyWan & HappyWan Prime catalog, contracts, and adapters (sy
         ratio: 'adaptive',
         duration: -1,
         audio: true,
+        watermark: false,
       },
     });
     // Video-input operations settle exact output_video_duration * outputRate + input_video_duration * inputRate:

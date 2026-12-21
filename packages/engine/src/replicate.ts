@@ -375,7 +375,7 @@ export function createReplicateAdapter(
                       args.aspectRatio === 'source' ? 'adaptive' : (args.aspectRatio ?? '16:9'),
                     generate_audio: args.audio ?? true,
                     output_format: 'mp4',
-                    watermark: args.watermark ?? true,
+                    watermark: args.watermark ?? false,
                     ...(args.seed === undefined ? {} : { seed: args.seed }),
                     ...(input.operation === 'image-to-video'
                       ? {

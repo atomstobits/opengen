@@ -675,7 +675,7 @@ export function createBytePlusVideoAdapter(
                 ? 'adaptive'
                 : input.input.aspectRatio,
             ...(isV1 ? {} : { generate_audio: input.input.audio ?? true }),
-            watermark: input.input.watermark ?? true,
+            watermark: input.input.watermark ?? false,
             ...(input.input.seed === undefined ? {} : { seed: input.input.seed }),
             ...(input.input.draft === undefined ? {} : { draft: input.input.draft }),
             ...(latest && input.operation === 'reference-to-video'

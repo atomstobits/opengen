@@ -13,6 +13,7 @@ import {
 } from '@media-router/catalog';
 import type { GenerateInput, Operation, Route } from '@media-router/contracts';
 import {
+  generationRequestDefaults,
   getGenerationDefinition,
   parseGenerationRequest,
   validateRouteInput,
@@ -97,7 +98,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 function minimalInputFor(route: Route, operation: Operation): GenerateInput['input'] {
   const def = getGenerationDefinition(route.modelId, operation)!;
   const input: GenerateInput['input'] = {
-    ...structuredClone(def.defaults),
+    ...generationRequestDefaults(def),
   };
   if (operation !== 'background-remove' && operation !== 'image-upscale') {
     input.prompt =
