@@ -345,6 +345,199 @@ export function CopyButton({
   );
 }
 
+export interface HeaderBalanceDisplay {
+  readonly text: string;
+  readonly tone:
+    | 'header-balance-funded'
+    | 'header-balance-promo'
+    | 'header-balance-zero'
+    | 'header-balance-pending'
+    | 'header-balance-unknown';
+  readonly icon: 'wallet' | 'spark';
+  readonly title: string;
+  readonly ariaLabel: string;
+  readonly creditText: string;
+  readonly creditTone:
+    | 'header-balance-funded'
+    | 'header-balance-zero'
+    | 'header-balance-pending'
+    | 'header-balance-unknown';
+  readonly freeRemainingUnits: number;
+}
+
+export function resolveHeaderBalanceDisplay(options: {
+  balance: { availableMicros: number; reservedMicros: number } | null;
+  balanceStatus: 'idle' | 'loading' | 'ready' | 'unavailable';
+  freeRemainingUnits?: number;
+  promotionsPending?: boolean;
+}): HeaderBalanceDisplay {
+  const { balance, balanceStatus, promotionsPending = false } = options;
+  const freeRemainingUnits =
+    typeof options.freeRemainingUnits === 'number' &&
+    Number.isFinite(options.freeRemainingUnits) &&
+    options.freeRemainingUnits > 0
+      ? Math.trunc(options.freeRemainingUnits)
+      : 0;
+  const freeUnitsLabel = `${freeRemainingUnits} free ${freeRemainingUnits === 1 ? 'generation' : 'generations'}`;
+
+  if (balanceStatus === 'ready' && balance) {
+    const creditText = formatRemainingUsd(balance.availableMicros);
+    const reservedNote =
+      balance.reservedMicros > 0
+        ? ` · Reserved for jobs: ${formatRemainingUsd(balance.reservedMicros)}`
+        : '';
+    if (balance.availableMicros === 0 && freeRemainingUnits > 0) {
+      return {
+        text: `${freeRemainingUnits} free`,
+        tone: 'header-balance-promo',
+        icon: 'spark',
+        title: `${freeUnitsLabel} ready · Paid credit: ${creditText}${reservedNote}. Open billing to view offers or add credit.`,
+        ariaLabel: `${freeUnitsLabel} remaining, paid credit ${creditText}. Open billing`,
+        creditText,
+        creditTone: 'header-balance-unknown',
+        freeRemainingUnits,
+      };
+    }
+    if (balance.availableMicros === 0 && promotionsPending) {
+      return {
+        text: creditText,
+        tone: 'header-balance-pending',
+        icon: 'wallet',
+        title: `Remaining credit: ${creditText}${reservedNote}. Checking active offers.`,
+        ariaLabel: `Remaining credit ${creditText}. Open billing`,
+        creditText,
+        creditTone: 'header-balance-pending',
+        freeRemainingUnits: 0,
+      };
+    }
+    const creditTone =
+      balance.availableMicros === 0 ? 'header-balance-zero' : 'header-balance-funded';
+    return {
+      text: creditText,
+      tone: creditTone,
+      icon: 'wallet',
+      title: `Remaining credit: ${creditText}${reservedNote}${freeRemainingUnits > 0 ? ` · ${freeUnitsLabel} ready` : ''}. Open billing to add credit.`,
+      ariaLabel: `Remaining credit ${creditText}${freeRemainingUnits > 0 ? `, ${freeUnitsLabel} remaining` : ''}. Open billing`,
+      creditText,
+      creditTone,
+      freeRemainingUnits,
+    };
+  }
+  if (balanceStatus === 'loading') {
+    return {
+      text: '…',
+      tone: 'header-balance-pending',
+      icon: 'wallet',
+      title: 'Checking remaining credit',
+      ariaLabel: 'Checking remaining credit. Open billing',
+      creditText: '…',
+      creditTone: 'header-balance-pending',
+      freeRemainingUnits,
+    };
+  }
+  return {
+    text: '—',
+    tone: 'header-balance-unknown',
+    icon: 'wallet',
+    title: 'Remaining credit unavailable with current permissions. Open billing.',
+    ariaLabel: 'Remaining credit unavailable. Open billing',
+    creditText: '—',
+    creditTone: 'header-balance-unknown',
+    freeRemainingUnits,
+  };
+}
+
+function HeaderBalanceLink({
+  href,
+  balance,
+  balanceStatus,
+  onClick,
+  freeRemainingUnits,
+  promotionsPending,
+}: {
+  href: string;
+  balance: { availableMicros: number; reservedMicros: number } | null;
+  balanceStatus: 'idle' | 'loading' | 'ready' | 'unavailable';
+  onClick: (event: MouseEvent<HTMLAnchorElement>) => void;
+  freeRemainingUnits?: number;
+  promotionsPending?: boolean;
+}) {
+  const display = resolveHeaderBalanceDisplay({
+    balance,
+    balanceStatus,
+    freeRemainingUnits,
+    promotionsPending,
+  });
+  return (
+    <AppLink
+      href={href}
+      className={`header-action header-balance ${display.tone}`}
+      data-testid="header-balance"
+      title={display.title}
+      aria-label={display.ariaLabel}
+      onClick={onClick}
+    >
+      <span className="header-balance-readout">
+        <span className="header-balance-icon" aria-hidden="true">
+          <Icon name={display.icon} size={14} />
+        </span>
+        <span className="header-balance-amount">{display.text}</span>
+      </span>
+      <span className="header-balance-add" aria-hidden="true">
+        <Icon name="plus" size={12} />
+      </span>
+    </AppLink>
+  );
+}
+
+function HeaderZeroBalanceLink({
+  href,
+  balance,
+  onClick,
+}: {
+  href: string;
+  balance: { availableMicros: number; reservedMicros: number };
+  onClick: (event: MouseEvent<HTMLAnchorElement>) => void;
+}) {
+  const promotionBanner = webEditionClient.usePromotionBanner?.() ?? null;
+  const promotionsPending = webEditionClient.usePromotionsPending?.() ?? false;
+  const freeRemainingUnits =
+    promotionBanner &&
+    !promotionBanner.requiresSignUp &&
+    typeof promotionBanner.freeRemainingUnits === 'number' &&
+    promotionBanner.freeRemainingUnits > 0
+      ? promotionBanner.freeRemainingUnits
+      : 0;
+  return (
+    <HeaderBalanceLink
+      href={href}
+      balance={balance}
+      balanceStatus="ready"
+      onClick={onClick}
+      freeRemainingUnits={freeRemainingUnits}
+      promotionsPending={promotionsPending}
+    />
+  );
+}
+
+function HeaderAccountMenuFreeRow() {
+  const promotionBanner = webEditionClient.usePromotionBanner?.() ?? null;
+  const freeRemainingUnits =
+    promotionBanner &&
+    !promotionBanner.requiresSignUp &&
+    typeof promotionBanner.freeRemainingUnits === 'number' &&
+    promotionBanner.freeRemainingUnits > 0
+      ? Math.trunc(promotionBanner.freeRemainingUnits)
+      : 0;
+  if (freeRemainingUnits <= 0) return null;
+  return (
+    <div className="header-menu-row">
+      <span>Free generations</span>
+      <strong className="header-balance-promo">{freeRemainingUnits} left</strong>
+    </div>
+  );
+}
+
 export function SiteHeader({
   docsSearch,
   active,
@@ -394,25 +587,17 @@ export function SiteHeader({
   const workspaceLabel = accountDisplay.headerLabel;
   const workspaceMonogram = accountDisplay.monogram;
 
-  let balanceText = '—';
-  let balanceTone = 'header-balance-unknown';
-  let balanceTitle = 'Remaining credit unavailable with current permissions. Open billing.';
-  let balanceAriaLabel = 'Remaining credit unavailable. Open billing';
-  if (balanceStatus === 'ready' && balance) {
-    balanceText = formatRemainingUsd(balance.availableMicros);
-    balanceTone = balance.availableMicros === 0 ? 'header-balance-zero' : 'header-balance-funded';
-    const reservedNote =
-      balance.reservedMicros > 0
-        ? ` · Reserved for jobs: ${formatRemainingUsd(balance.reservedMicros)}`
-        : '';
-    balanceTitle = `Remaining credit: ${balanceText}${reservedNote}. Open billing to add credit.`;
-    balanceAriaLabel = `Remaining credit ${balanceText}. Open billing`;
-  } else if (balanceStatus === 'loading') {
-    balanceText = '…';
-    balanceTone = 'header-balance-pending';
-    balanceTitle = 'Checking remaining credit';
-    balanceAriaLabel = 'Checking remaining credit. Open billing';
-  }
+  const balanceDisplay = resolveHeaderBalanceDisplay({
+    balance,
+    balanceStatus,
+  });
+  const zeroBalanceReady = Boolean(
+    signedIn &&
+    showBilling &&
+    balanceStatus === 'ready' &&
+    balance &&
+    balance.availableMicros === 0,
+  );
 
   const handleBillingLinkClick = (event: MouseEvent<HTMLAnchorElement>) => {
     setAccountOpen(false);
@@ -617,26 +802,21 @@ export function SiteHeader({
             )}
             {signedIn ? (
               <>
-                {showBilling && (
-                  <AppLink
-                    href={billingHref}
-                    className={`header-action header-balance ${balanceTone}`}
-                    data-testid="header-balance"
-                    title={balanceTitle}
-                    aria-label={balanceAriaLabel}
-                    onClick={handleBillingLinkClick}
-                  >
-                    <span className="header-balance-readout">
-                      <span className="header-balance-icon" aria-hidden="true">
-                        <Icon name="wallet" size={14} />
-                      </span>
-                      <span className="header-balance-amount">{balanceText}</span>
-                    </span>
-                    <span className="header-balance-add" aria-hidden="true">
-                      <Icon name="plus" size={12} />
-                    </span>
-                  </AppLink>
-                )}
+                {showBilling &&
+                  (zeroBalanceReady && balance ? (
+                    <HeaderZeroBalanceLink
+                      href={billingHref}
+                      balance={balance}
+                      onClick={handleBillingLinkClick}
+                    />
+                  ) : (
+                    <HeaderBalanceLink
+                      href={billingHref}
+                      balance={balance}
+                      balanceStatus={balanceStatus}
+                      onClick={handleBillingLinkClick}
+                    />
+                  ))}
                 <div className="header-account" ref={accountRef}>
                   <button
                     ref={accountTriggerRef}
@@ -710,9 +890,12 @@ export function SiteHeader({
                         </div>
                       </div>
                       <div className="header-menu-section header-menu-balance">
+                        {zeroBalanceReady && <HeaderAccountMenuFreeRow />}
                         <div className="header-menu-row">
                           <span>Remaining credit</span>
-                          <strong className={balanceTone}>{balanceText}</strong>
+                          <strong className={balanceDisplay.creditTone}>
+                            {balanceDisplay.creditText}
+                          </strong>
                         </div>
                         {balance && balance.reservedMicros > 0 && (
                           <div className="header-menu-row header-menu-row-sub">
