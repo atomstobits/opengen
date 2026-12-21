@@ -8,6 +8,7 @@ import { JsonLd, pageMetadata, siteOrigin } from '../seo';
 import { AgentPromptBox, CopyRemoteMarkdownButton } from './agent-prompt-box';
 import { renderDocsHubMarkdown } from '../agentic-markdown';
 import { buildCollectionPageJsonLd } from './docs-jsonld';
+import { DocsConversionStrip } from './docs-conversion-bridge';
 import { DocsShell } from './docs-shell';
 import styles from './page.module.css';
 
@@ -95,6 +96,7 @@ export default function DocsPage() {
             Compare image, video and speech prices across providers. Try a free estimate with MCP or
             the API. No key or subscription required.
           </p>
+          <DocsConversionStrip variant="hub" hasInlineCompare />
           <section id="workflows" aria-label="Choose your workflow">
             <PriceLab models={docsPriceModels()} />
           </section>

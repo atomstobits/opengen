@@ -13,6 +13,7 @@ import { Footer } from '../ui';
 import { JsonLd, siteOrigin } from '../seo';
 import { AgentPromptBox } from './agent-prompt-box';
 import { DocsConnectBridge, type DocsConnectBridgeVariant } from './docs-connect-bridge';
+import { DocsConversionStrip } from './docs-conversion-bridge';
 import {
   buildDocPageJsonLd,
   extractHowToStepsFromBlocks,
@@ -111,6 +112,12 @@ export function DocPageView({
                   ? 'Compare the same model and settings across providers. An estimate is free. Generation uses your workspace or provider balance.'
                   : page.frontmatter.description.replaceAll('{{ORIGIN}}', cleanOrigin)}
           </p>
+          <DocsConversionStrip
+            variant={supportedOperation ? 'guide' : slug}
+            operation={supportedOperation}
+            hasInlineCompare={prices}
+            hasConnectBridge={slug === 'mcp' || slug === 'quickstart' || slug === 'authentication'}
+          />
           {prices && <PriceLab models={docsPriceModels()} quickstart={slug === 'quickstart'} />}
           {slug === 'models-and-catalog' && (
             <ModelDirectory

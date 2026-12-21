@@ -19,9 +19,13 @@ const entry = join(temporary, 'docs-bridge.cjs');
 await build({
   stdin: {
     contents: [
+      `export { default as DocsHubPage } from './apps/web/app/docs/page';`,
       `export { default as DocDetailPage } from './apps/web/app/docs/[slug]/page';`,
+      `export { default as GuideDetailPage } from './apps/web/app/docs/guides/[slug]/page';`,
+      `export { default as OpenApiDocsPage } from './apps/web/app/docs/api/page';`,
       `export { renderInlineMarkdown } from './apps/web/app/docs/markdown-article';`,
       `export { buildCliLoginCommand, buildDocsBridgePresentation, composeClientAgentPrompt, getQuickClientOption, resolveBridgeAgentPrompt } from './apps/web/app/docs/docs-connect-bridge';`,
+      `export { buildDocsConversionLinks, buildDocsPlaygroundHref, isDocsNoFollowHref } from './apps/web/app/docs/docs-conversion-bridge';`,
     ].join(' '),
     resolveDir: ossRoot,
     loader: 'tsx',
@@ -38,21 +42,33 @@ await build({
 
 vi.stubEnv('OPENGEN_PUBLIC_URL', origin);
 const {
+  DocsHubPage,
   DocDetailPage,
+  GuideDetailPage,
+  OpenApiDocsPage,
   renderInlineMarkdown,
   buildCliLoginCommand,
   buildDocsBridgePresentation,
   composeClientAgentPrompt,
   getQuickClientOption,
   resolveBridgeAgentPrompt,
+  buildDocsConversionLinks,
+  buildDocsPlaygroundHref,
+  isDocsNoFollowHref,
 } = createRequire(import.meta.url)(entry) as {
+  DocsHubPage: typeof import('../apps/web/app/docs/page').default;
   DocDetailPage: typeof import('../apps/web/app/docs/[slug]/page').default;
+  GuideDetailPage: typeof import('../apps/web/app/docs/guides/[slug]/page').default;
+  OpenApiDocsPage: typeof import('../apps/web/app/docs/api/page').default;
   renderInlineMarkdown: typeof import('../apps/web/app/docs/markdown-article').renderInlineMarkdown;
   buildCliLoginCommand: typeof import('../apps/web/app/docs/docs-connect-bridge').buildCliLoginCommand;
   buildDocsBridgePresentation: typeof import('../apps/web/app/docs/docs-connect-bridge').buildDocsBridgePresentation;
   composeClientAgentPrompt: typeof import('../apps/web/app/docs/docs-connect-bridge').composeClientAgentPrompt;
   getQuickClientOption: typeof import('../apps/web/app/docs/docs-connect-bridge').getQuickClientOption;
   resolveBridgeAgentPrompt: typeof import('../apps/web/app/docs/docs-connect-bridge').resolveBridgeAgentPrompt;
+  buildDocsConversionLinks: typeof import('../apps/web/app/docs/docs-conversion-bridge').buildDocsConversionLinks;
+  buildDocsPlaygroundHref: typeof import('../apps/web/app/docs/docs-conversion-bridge').buildDocsPlaygroundHref;
+  isDocsNoFollowHref: typeof import('../apps/web/app/docs/docs-conversion-bridge').isDocsNoFollowHref;
 };
 vi.unstubAllEnvs();
 
@@ -191,6 +207,119 @@ describe('zero-auth MCP & docs -> account bridge', () => {
     const html = renderToStaticMarkup(rendered);
     expect(html).not.toContain('data-testid="docs-connect-bridge"');
     expect(html).toContain('data-testid="agent-prompt-box"');
+    expect(html).toContain('data-testid="docs-conversion-strip"');
+  });
+
+  it('renders above-the-fold DocsConversionStrip on /docs, detail docs, guides, and /docs/api with nofollow crawl-budget guards', async () => {
+    const hubHtml = renderToStaticMarkup(createElement(DocsHubPage));
+    expect(hubHtml).toContain('data-testid="docs-conversion-strip"');
+    expect(hubHtml).toContain('data-testid="docs-strip-connect-agent"');
+    expect(hubHtml).toContain('data-testid="docs-strip-primary-cta"');
+    expect(hubHtml).toContain('href="/auth/login?returnTo=%2Fapp%2Fkeys" rel="nofollow"');
+    expect(hubHtml).toContain('Try free in Playground');
+    expect(hubHtml).toContain('Compare live prices');
+    expect(hubHtml.indexOf('data-testid="docs-conversion-strip"')).toBeLessThan(
+      hubHtml.indexOf('id="workflows"'),
+    );
+
+    const mcpHtml = renderToStaticMarkup(
+      await DocDetailPage({ params: Promise.resolve({ slug: 'mcp' }) }),
+    );
+    expect(mcpHtml.indexOf('data-testid="docs-conversion-strip"')).toBeGreaterThan(-1);
+    expect(mcpHtml.indexOf('data-testid="docs-conversion-strip"')).toBeLessThan(
+      mcpHtml.indexOf('id="tools"'),
+    );
+    expect(mcpHtml).toContain('href="#connect-mcp"');
+    expect(mcpHtml).toContain('id="connect-mcp"');
+
+    const guideHtml = renderToStaticMarkup(
+      await GuideDetailPage({ params: Promise.resolve({ slug: 'text-to-image' }) }),
+    );
+    expect(guideHtml.indexOf('data-testid="docs-conversion-strip"')).toBeGreaterThan(-1);
+    expect(guideHtml.indexOf('data-testid="docs-conversion-strip"')).toBeLessThan(
+      guideHtml.indexOf('id="guide-example"'),
+    );
+    expect(guideHtml).toContain('href="/playground?operation=text-to-image" rel="nofollow"');
+
+    const apiHtml = renderToStaticMarkup(createElement(OpenApiDocsPage));
+    expect(apiHtml).toContain('data-testid="docs-conversion-strip"');
+    expect(apiHtml).toContain('href="/auth/login?returnTo=%2Fapp%2Fkeys" rel="nofollow"');
+  });
+
+  it('resolves DocsConversionStrip CTAs across EE offers, OSS, OIDC-disabled, and signed-in sessions while enforcing nofollow rules', () => {
+    expect(isDocsNoFollowHref('/auth/login')).toBe(true);
+    expect(isDocsNoFollowHref('/auth/login?returnTo=%2Fplayground')).toBe(true);
+    expect(isDocsNoFollowHref('/playground?operation=text-to-image')).toBe(true);
+    expect(isDocsNoFollowHref('/playground')).toBe(false);
+    expect(isDocsNoFollowHref('/docs/clients')).toBe(false);
+    expect(isDocsNoFollowHref('/app/keys')).toBe(false);
+    expect(buildDocsPlaygroundHref()).toBe('/playground');
+    expect(buildDocsPlaygroundHref('text-to-image')).toBe('/playground?operation=text-to-image');
+
+    const eeDefault = buildDocsConversionLinks({
+      signedIn: false,
+      oidcDisabled: false,
+      edition: 'ee',
+      hasInlineCompare: true,
+      hasConnectBridge: false,
+    });
+    expect(eeDefault.primary.label).toBe('Sign up free');
+    expect(eeDefault.primary.sublabel).toBe('No card needed');
+    expect(eeDefault.primary.href).toBe('/auth/login?returnTo=%2Fplayground');
+    expect(eeDefault.primary.ctaKey).toBe('sign_up');
+    expect(eeDefault.secondary.map((item) => item.href)).toEqual([
+      '/playground',
+      '#compare',
+      '/docs/clients',
+      '/auth/login?returnTo=%2Fapp%2Fkeys',
+    ]);
+
+    const eePromo = buildDocsConversionLinks({
+      signedIn: false,
+      oidcDisabled: false,
+      edition: 'ee',
+      operation: 'text-to-image',
+      promotionOffer: {
+        eyebrow: 'NEW USER OFFER',
+        headline: '2 free generations',
+        detail: 'Sign up with Google or GitHub.',
+        ctaLabel: 'Sign up free',
+        ctaHref: '/auth/login?returnTo=%2Fplayground',
+        requiresSignUp: true,
+        freeQuotaLimit: 2,
+      },
+    });
+    expect(eePromo.primary.label).toBe('Sign up for free generations');
+    expect(eePromo.primary.offer?.freeQuotaLimit).toBe(2);
+    expect(eePromo.secondary[0]?.href).toBe('/playground?operation=text-to-image');
+
+    const ossDefault = buildDocsConversionLinks({
+      signedIn: false,
+      oidcDisabled: false,
+      edition: 'oss',
+      hasConnectBridge: true,
+    });
+    expect(ossDefault.primary.label).toBe('Get free API key');
+    expect(ossDefault.primary.href).toBe('/auth/login?returnTo=%2Fapp%2Fkeys');
+    expect(ossDefault.secondary.some((item) => item.href === '#connect-mcp')).toBe(true);
+
+    const noOidc = buildDocsConversionLinks({
+      signedIn: false,
+      oidcDisabled: true,
+      edition: 'ee',
+    });
+    expect(noOidc.primary.label).toBe('Open workspace keys');
+    expect(noOidc.primary.href).toBe('/app/keys');
+
+    const signedInGuide = buildDocsConversionLinks({
+      signedIn: true,
+      oidcDisabled: false,
+      edition: 'ee',
+      operation: 'text-to-video',
+    });
+    expect(signedInGuide.primary.label).toBe('Try in Playground');
+    expect(signedInGuide.primary.href).toBe('/playground?operation=text-to-video');
+    expect(signedInGuide.secondary[0]?.href).toBe('/app/keys');
   });
 
   it('adds rel="nofollow" to /auth/ links in rendered doc markdown without marking non-auth internal links', () => {

@@ -336,6 +336,7 @@ export function DocsConnectBridge({
 
   return (
     <section
+      id="connect-mcp"
       className={styles.bridge}
       data-testid="docs-connect-bridge"
       aria-label="Connect full MCP, paste agent prompt, or get an API key"

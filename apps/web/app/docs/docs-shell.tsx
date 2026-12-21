@@ -1,6 +1,7 @@
 import type { ReactNode, ComponentProps } from 'react';
 import { McpIcon } from '../brand-icons';
 import { MobileMenu } from './disclosures';
+import { DocsConversionProvider } from './docs-conversion-bridge';
 import { PageOutline, type SectionLink } from './page-outline';
 import { DocsSearch, DocsSearchTrigger } from './docs-search';
 
@@ -139,7 +140,7 @@ function Navigation({ activePath }: { activePath: string }) {
 
 export function DocsShell({ activePath, onThisPage, children }: DocsShellProps) {
   return (
-    <>
+    <DocsConversionProvider>
       <SiteHeader
         active="docs"
         docsSearch={
@@ -169,6 +170,6 @@ export function DocsShell({ activePath, onThisPage, children }: DocsShellProps) 
         </aside>
         <div className={styles.main}>{children}</div>
       </div>
-    </>
+    </DocsConversionProvider>
   );
 }
