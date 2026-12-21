@@ -28,6 +28,7 @@ import {
 import {
   collectGenerationAssets,
   getGenerationDefinition,
+  routeSupportsWatermark,
 } from '@media-router/contracts/generation';
 import {
   GatewayAccess,
@@ -1765,11 +1766,21 @@ export function Playground({
 
   function selectProvider(routeId?: string) {
     const { routeId: _, ...rest } = draft;
+    const route = operationRoutes.find((candidate) => candidate.id === routeId);
+    const clearWatermark =
+      route &&
+      draft.input.watermark !== undefined &&
+      !routeSupportsWatermark(route, draft.operation);
+    const input = { ...draft.input };
+    if (clearWatermark) delete input.watermark;
     update({
       ...rest,
+      input,
       ...(routeId ? { routeId } : {}),
       routing: { ...draft.routing, fallback: false },
     });
+    if (clearWatermark)
+      setNotice('Watermark setting cleared. This provider controls watermarking on this route.');
   }
 
   const [blockedOperationChange, setBlockedOperationChange] = useState(false);
