@@ -639,7 +639,54 @@ function truncateText(text: string, maxLength: number): string {
   const candidate = collapsed.slice(0, maxLength - 1);
   const boundary = candidate.lastIndexOf(' ');
   const cut = boundary >= Math.floor(maxLength * 0.6) ? candidate.slice(0, boundary) : candidate;
-  return `${cut.trimEnd()}…`;
+  const cleaned = cut.replace(/[.,;:\s]+$/, '');
+  return `${cleaned || cut.trimEnd()}…`;
+}
+
+const EXAMPLE_DESCRIPTION_MAX_LENGTH = 160;
+const EXAMPLE_DESCRIPTION_SUFFIX = ' Compare API & MCP pricing on OpenGen.';
+const EXAMPLE_DESCRIPTION_SHORT_SUFFIX = ' Compare pricing on OpenGen.';
+const MIN_EXAMPLE_PROMPT_SNIPPET_LENGTH = 24;
+
+function buildExampleMetaDescription(
+  example: GalleryExample,
+  modelName: string,
+  opLabel: string,
+): string {
+  const titleText = example.title.replace(/\s+/g, ' ').trim();
+  const settingsText = example.settings.replace(/\s+/g, ' ').trim();
+  const settingsClause = settingsText ? ` (${settingsText})` : '';
+  const contextClause = `${modelName} ${opLabel.toLowerCase()} example${settingsClause}.`;
+  const lead = titleText ? `${titleText} — ${contextClause}` : contextClause;
+  const rawPrompt = example.prompt?.replace(/\s+/g, ' ').trim();
+
+  if (rawPrompt) {
+    const promptPrefix = ' Prompt: ';
+    const promptBudget =
+      EXAMPLE_DESCRIPTION_MAX_LENGTH -
+      lead.length -
+      promptPrefix.length -
+      EXAMPLE_DESCRIPTION_SUFFIX.length;
+    if (promptBudget >= MIN_EXAMPLE_PROMPT_SNIPPET_LENGTH) {
+      const needsPeriod = !/[.!?…]$/.test(rawPrompt);
+      const excerpt =
+        rawPrompt.length + (needsPeriod ? 1 : 0) <= promptBudget
+          ? `${rawPrompt}${needsPeriod ? '.' : ''}`
+          : truncateText(rawPrompt, promptBudget);
+      return `${lead}${promptPrefix}${excerpt}${EXAMPLE_DESCRIPTION_SUFFIX}`;
+    }
+  }
+
+  if (lead.length + EXAMPLE_DESCRIPTION_SUFFIX.length <= EXAMPLE_DESCRIPTION_MAX_LENGTH) {
+    return `${lead}${EXAMPLE_DESCRIPTION_SUFFIX}`;
+  }
+  if (lead.length + EXAMPLE_DESCRIPTION_SHORT_SUFFIX.length <= EXAMPLE_DESCRIPTION_MAX_LENGTH) {
+    return `${lead}${EXAMPLE_DESCRIPTION_SHORT_SUFFIX}`;
+  }
+  if (lead.length <= EXAMPLE_DESCRIPTION_MAX_LENGTH) {
+    return lead;
+  }
+  return truncateText(lead, EXAMPLE_DESCRIPTION_MAX_LENGTH);
 }
 
 export function examplesHubMetadata(): Metadata {
@@ -661,13 +708,7 @@ export function exampleMetadata(
   const opLabel = operationLabel(example.operation);
   const fullTitle = `${example.title} — ${modelName} Prompt Example | OpenGen`;
   const title = fullTitle.length <= 70 ? fullTitle : `${example.title} — ${modelName} | OpenGen`;
-  const promptSnippet = example.prompt?.trim()
-    ? ` Prompt: ${truncateText(example.prompt, 84)}`
-    : '';
-  const description = truncateText(
-    `${modelName} ${opLabel.toLowerCase()} example (${example.settings}).${promptSnippet} Compare API & MCP pricing on OpenGen.`,
-    160,
-  );
+  const description = buildExampleMetaDescription(example, modelName, opLabel);
   const previewSrc = example.thumbnail ?? (example.kind === 'image' ? example.src : undefined);
   const hasMarkdownTwin = options?.hasMarkdownTwin ?? true;
   return pageMetadata({
