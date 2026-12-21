@@ -568,11 +568,29 @@ describe('MCP-only Skills Playground (/skills & /skills/reverse-video)', () => {
     expect(html).toContain(
       'https://media.opengen.dev/skills/reverse-video/v1/newer/replica-poster.webp',
     );
-    expect(html).toContain('Use brief');
     expect(html).toContain('Autoplay');
     expect(html).toContain('data-testid="reverse-video-examples-reel"');
+    expect(html).toContain('data-reel-row="0"');
+    expect(html).toContain('data-reel-row="1"');
+    expect(html).toContain('data-aspect="9:16"');
     expect(html).toContain('data-duration-seconds="10"');
     expect(html).not.toMatch(/<video[^>]*\bloop\b/);
+
+    // Display aspect normalizes non-9:16 sources (1:1 or 16:9) strictly to 1:1.
+    const squareHtml = renderToStaticMarkup(
+      createElement(ReverseVideoExamples, {
+        examples: [
+          {
+            ...sampleExamples[0]!,
+            id: 'square-sample',
+            source: { ...sampleExamples[0]!.source, aspectRatio: '16:9' },
+          },
+        ],
+        onUseBrief: () => {},
+      }),
+    );
+    expect(squareHtml).toContain('data-aspect="1:1"');
+    expect(squareHtml).not.toContain('data-aspect="16:9"');
   });
 
   it('keeps both comparison videos synced across unequal durations when either replica or original finishes first', async () => {

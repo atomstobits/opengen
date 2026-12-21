@@ -86,13 +86,9 @@
   color: var(--panel-stat);
 }
 
-/* Side-by-side Reverse Video Examples cinema showcase (above the composer) */
+/* Side-by-side Reverse Video Examples — lightweight frameless two-row horizontal masonry */
 .showcase {
-  margin-bottom: 24px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--surface);
-  overflow: hidden;
+  margin-bottom: 20px;
   min-width: 0;
 }
 
@@ -101,58 +97,67 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px 20px;
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--line-subtle);
+  gap: 8px 16px;
+  padding: 0 0 10px;
 }
 
 .showcaseHeadingGroup {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 10px;
   min-width: 0;
 }
 
 .showcaseDot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 999px;
   background: var(--panel-stat);
-  box-shadow: 0 0 8px rgba(230, 245, 152, 0.55);
+  box-shadow: 0 0 6px rgba(230, 245, 152, 0.5);
+  align-self: center;
   flex-shrink: 0;
 }
 
 .showcaseSectionTitle {
   margin: 0;
   font-family: var(--heading);
-  font-size: clamp(1.05rem, 1.5vw, 1.2rem);
-  font-weight: 680;
-  letter-spacing: -0.02em;
+  font-size: clamp(0.95rem, 1.35vw, 1.06rem);
+  font-weight: 640;
+  letter-spacing: -0.015em;
   color: var(--ink);
   line-height: 1.25;
+}
+
+.showcaseCount {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--subtle);
+  letter-spacing: 0.02em;
 }
 
 .showcaseHeaderTools {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 16px;
+  gap: 8px 14px;
 }
 
 .showcaseClickHint {
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--subtle);
+  opacity: 0.85;
 }
 
 /* Autoplay pill switch matching SeriesExamples (.motion in gallery-media.module.css) */
 .motionSwitch {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   color: var(--subtle);
-  font: 560 12.5px var(--sans);
-  min-height: 34px;
+  font: 540 12px var(--sans);
+  min-height: 28px;
   padding: 0;
   cursor: pointer;
   border: 0;
@@ -171,8 +176,8 @@
 
 .motionSwitch span {
   display: flex;
-  padding: 3px;
-  width: 34px;
+  padding: 2.5px;
+  width: 30px;
   border-radius: 20px;
   background: var(--line);
   transition: background 140ms ease;
@@ -180,8 +185,8 @@
 
 .motionSwitch span::before {
   content: '';
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
   background: var(--ink);
   transition:
@@ -198,19 +203,27 @@
   margin-left: auto;
 }
 
-/* Horizontally auto-scrolling masonry strip of side-by-side comparison tiles */
+/* Two horizontally auto-scrolling rows with tight 6px gutters and strict 9:16 / 1:1 video frames */
+.masonryRows {
+  --tile-h: 224px;
+  --tile-gap: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--tile-gap);
+  min-width: 0;
+}
+
 .masonryScroller {
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
-  background: #06130e;
-  padding: 16px 20px 18px;
+  padding: 1px 0;
   -webkit-overflow-scrolling: touch;
   mask-image: linear-gradient(
     to right,
     transparent 0,
-    #000 22px,
-    #000 calc(100% - 22px),
+    #000 18px,
+    #000 calc(100% - 18px),
     transparent 100%
   );
 }
@@ -220,61 +233,38 @@
 }
 
 .masonryTrack {
+  position: relative;
   display: flex;
-  align-items: center;
-  gap: 14px;
+  align-items: stretch;
+  gap: var(--tile-gap);
   width: max-content;
 }
 
 .masonryCard {
   flex: 0 0 auto;
-  width: 384px;
   min-width: 0;
-}
-
-/* Editorial masonry stagger matching SeriesExamples varied tile proportions */
-.masonryCard[data-aspect='9:16'][data-slot='1'] {
-  width: 348px;
-  margin-top: 14px;
-}
-
-.masonryCard[data-aspect='9:16'][data-slot='3'] {
-  width: 362px;
-  margin-bottom: 12px;
-}
-
-.masonryCard[data-aspect='1:1'] {
-  width: 420px;
-}
-
-.masonryCard[data-aspect='16:9'] {
-  width: 500px;
 }
 
 .masonryTile {
   position: relative;
   isolation: isolate;
-  border-radius: 12px;
+  border-radius: 8px;
   overflow: hidden;
-  background: var(--surface-code);
-  border: 1px solid rgba(246, 243, 236, 0.14);
+  background: #040d0a;
+  border: 1px solid rgba(246, 243, 236, 0.09);
   transition:
-    border-color 180ms ease,
-    transform 180ms ease,
-    box-shadow 180ms ease;
+    border-color 160ms ease,
+    opacity 160ms ease;
 }
 
 .masonryTile:hover,
 .masonryTile:focus-within {
-  border-color: rgba(230, 245, 152, 0.5);
-  transform: translateY(-2px);
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+  border-color: rgba(230, 245, 152, 0.45);
 }
 
 .tileCoverBtn {
   position: relative;
   display: block;
-  width: 100%;
   padding: 0;
   border: 0;
   background: none;
@@ -288,7 +278,7 @@
 }
 
 .tileCoverBtn:focus-visible::after {
-  box-shadow: inset 0 0 0 3px var(--panel-stat);
+  box-shadow: inset 0 0 0 2.5px var(--panel-stat);
 }
 
 .tileCoverBtn::after {
@@ -298,43 +288,42 @@
   pointer-events: none;
   background: linear-gradient(
     to bottom,
-    rgba(2, 17, 14, 0.42) 0%,
+    rgba(2, 17, 14, 0.14) 0%,
     transparent 24%,
-    transparent 54%,
-    rgba(1, 13, 11, 0.9) 100%
+    transparent 68%,
+    rgba(1, 13, 11, 0.62) 100%
   );
-  transition: background 180ms ease;
+  transition: background 160ms ease;
 }
 
 .masonryTile:is(:hover, :focus-within) .tileCoverBtn::after {
   background: linear-gradient(
     to bottom,
-    rgba(2, 17, 14, 0.52) 0%,
-    rgba(2, 17, 14, 0.34) 45%,
-    rgba(1, 13, 11, 0.92) 100%
+    rgba(2, 17, 14, 0.24) 0%,
+    rgba(2, 17, 14, 0.08) 45%,
+    rgba(1, 13, 11, 0.78) 100%
   );
 }
 
 .tileSplitGrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 2px;
-  background: rgba(230, 245, 152, 0.28);
+  display: inline-grid;
+  grid-template-columns: auto auto;
+  gap: 1px;
+  background: rgba(246, 243, 236, 0.14);
 }
 
 .tileHalf {
   position: relative;
+  height: var(--tile-h);
+  width: calc(var(--tile-h) * 9 / 16);
   aspect-ratio: 9 / 16;
   overflow: hidden;
   background: #020806;
 }
 
 .tileSplitGrid[data-aspect='1:1'] .tileHalf {
+  width: var(--tile-h);
   aspect-ratio: 1 / 1;
-}
-
-.tileSplitGrid[data-aspect='16:9'] .tileHalf {
-  aspect-ratio: 16 / 9;
 }
 
 .tilePoster,
@@ -355,45 +344,42 @@
 .tileHalfPill,
 .tileHalfPillAccent {
   position: absolute;
-  top: 9px;
-  left: 9px;
+  top: 6px;
+  left: 6px;
   z-index: 2;
-  padding: 3px 8px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  background: rgba(2, 17, 14, 0.8);
-  color: rgba(246, 243, 236, 0.92);
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(2, 17, 14, 0.56);
+  backdrop-filter: blur(4px);
+  color: rgba(246, 243, 236, 0.86);
   font-family: var(--mono);
-  font-size: 10px;
-  font-weight: 620;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: 9.5px;
+  font-weight: 560;
+  letter-spacing: 0.02em;
   pointer-events: none;
-  max-width: calc(100% - 18px);
+  max-width: calc(100% - 12px);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .tileHalfPillAccent {
-  border-color: rgba(230, 245, 152, 0.42);
   color: var(--panel-stat);
 }
 
 .tileHalfPillAccent[data-mode='remix'] {
-  border-color: rgba(142, 229, 234, 0.42);
   color: var(--panel-video);
 }
 
 .tileExpandIcon {
   position: absolute;
-  right: 11px;
-  top: 11px;
+  right: 7px;
+  top: 7px;
   z-index: 3;
   opacity: 0;
-  color: #fff;
-  filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.75));
-  transition: opacity 160ms ease;
+  color: rgba(255, 255, 255, 0.92);
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.7));
+  transition: opacity 150ms ease;
 }
 
 .masonryTile:is(:hover, :focus-within) .tileExpandIcon {
@@ -408,25 +394,24 @@
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  gap: 6px;
-  padding: 44px 12px 12px;
+  padding: 8px 9px;
 }
 
 .tileIdentity {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  max-width: calc(100% - 122px);
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.72);
+  gap: 1px;
+  min-width: 0;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
 }
 
 .tileTitle {
-  font-family: var(--heading);
-  font-size: 14px;
-  font-weight: 660;
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 600;
   line-height: 1.25;
-  color: #fff;
-  letter-spacing: -0.015em;
+  color: rgba(255, 255, 255, 0.92);
+  letter-spacing: -0.01em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -434,70 +419,22 @@
 
 .tileMeta {
   font-family: var(--mono);
-  font-size: 11px;
-  color: rgba(238, 242, 235, 0.85);
+  font-size: 10px;
+  color: rgba(238, 242, 235, 0.78);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.tileExcerpt {
-  margin: 0;
-  font: 440 12.5px / 1.45 var(--sans);
-  color: #eef2eb;
-  max-width: 100%;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
   opacity: 0;
   max-height: 0;
-  transform: translateY(4px);
   transition:
-    opacity 180ms ease,
-    max-height 180ms ease,
-    transform 180ms ease;
+    opacity 150ms ease,
+    max-height 150ms ease;
 }
 
-.masonryTile:is(:hover, :focus-within) .tileExcerpt {
+.masonryTile:is(:hover, :focus-within) .tileMeta {
   opacity: 1;
-  max-height: 44px;
-  transform: none;
-}
-
-/* Direct "Use brief" action pill matching SeriesExamples .tile .try */
-.tileTryBtn {
-  position: absolute;
-  bottom: 11px;
-  right: 11px;
-  z-index: 3;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 32px;
-  padding: 0 11px;
-  border: 0;
-  border-radius: 999px;
-  background: var(--panel-stat);
-  color: var(--on-light);
-  font-family: var(--sans);
-  font-size: 12px;
-  font-weight: 640;
-  cursor: pointer;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
-  transition:
-    background 140ms ease,
-    transform 120ms ease;
-}
-
-.tileTryBtn:hover {
-  background: #f2ffc1;
-}
-
-.tileTryBtn:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+  max-height: 18px;
 }
 
 /* Full comparison detail modal matching ExampleDialog (gallery-media.module.css) */
@@ -601,10 +538,6 @@
   align-items: stretch;
 }
 
-.compareDialogStage[data-aspect='16:9'] {
-  grid-template-columns: minmax(0, 1fr);
-}
-
 .cinemaColumn {
   display: flex;
   flex-direction: column;
@@ -635,10 +568,6 @@
 
 .videoCompareGrid[data-aspect='1:1'] .videoPane {
   max-width: 310px;
-}
-
-.videoCompareGrid[data-aspect='16:9'] .videoPane {
-  max-width: none;
 }
 
 .paneHeader {
@@ -729,10 +658,6 @@
   border: 1px solid rgba(246, 243, 236, 0.14);
   background: #020806;
   cursor: pointer;
-}
-
-.videoFrame[data-aspect='16:9'] {
-  aspect-ratio: 16 / 9;
 }
 
 .videoFrame[data-aspect='1:1'] {
@@ -927,11 +852,6 @@
   border-left: 1px solid var(--line-subtle);
   background: var(--surface);
   min-width: 0;
-}
-
-.compareDialogStage[data-aspect='16:9'] .breakdownColumn {
-  border-left: 0;
-  border-top: 1px solid var(--line-subtle);
 }
 
 .breakdownMetaRow {
@@ -2455,34 +2375,23 @@
 
 @media (max-width: 550px) {
   .showcaseTopBar {
-    padding: 12px 14px;
+    padding: 0 0 8px;
   }
   .showcaseClickHint {
     display: none;
   }
+  .masonryRows {
+    --tile-h: 172px;
+    --tile-gap: 5px;
+  }
   .masonryScroller {
-    padding: 12px 14px 14px;
     mask-image: linear-gradient(
       to right,
       transparent 0,
-      #000 12px,
-      #000 calc(100% - 12px),
+      #000 10px,
+      #000 calc(100% - 10px),
       transparent 100%
     );
-  }
-  .masonryCard,
-  .masonryCard[data-aspect='9:16'][data-slot='1'],
-  .masonryCard[data-aspect='9:16'][data-slot='3'] {
-    width: 300px;
-    margin-top: 0;
-    margin-bottom: 0;
-  }
-  .masonryCard[data-aspect='16:9'],
-  .masonryCard[data-aspect='1:1'] {
-    width: 316px;
-  }
-  .tileExcerpt {
-    display: none;
   }
   .compareDialogHeader {
     padding: 12px 14px;
@@ -2490,9 +2399,6 @@
   .videoCompareGrid {
     gap: 10px;
     padding: 12px 12px 10px;
-  }
-  .videoCompareGrid[data-aspect='16:9'] {
-    grid-template-columns: minmax(0, 1fr);
   }
   .paneHeader {
     gap: 4px;
